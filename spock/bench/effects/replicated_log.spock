@@ -16,7 +16,7 @@ type Msg = | Rep(Node, Int) | Ack(Node, Int);
 
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, m: Msg) -> (Self, Sent);
     action recv(self) -> (Self, Msg);
@@ -44,7 +44,7 @@ impl Net for Lossy {
     }
 }
 
-trait Disk {
+effect Disk {
     action new() -> Self;
     action save(self, v: Int) -> Self;
     action sync(self) -> Self;

@@ -25,7 +25,7 @@ fn max_clock_type() -> Bool {
 }
 
 // The network (F0014) as an effect: FIFO channels between processes.
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, from: Proc, to: Proc, m: Message) -> Self;
     action broadcast(self, from: Proc, m: Message) -> Self;

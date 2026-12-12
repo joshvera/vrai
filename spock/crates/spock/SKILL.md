@@ -282,18 +282,21 @@ action receive(self, p: Proc) -> State {
 - An action's body is statements and then a step. A model's `init` and `next` return the
   state struct; helper actions may return any type (e.g., `action coin_flip() -> Bool`,
   `action send(self, m: Msg) -> (Self, Ack)`) and bind via `let pat = act(..);`.
-- **Traits, opaque `any Trait` fields, and linearity:** Declare an opaque interface with
-  `trait Net { action init() -> Self; fn pending(&self) -> Int; spec fn in_flight(&self) -> Set<Msg>; action send(self, m: Msg) -> (Self, Ack); }`,
+- **Effects, opaque `any Effect` fields, and linearity:** Declare a component with state as an
+  effect, `effect Net { action init() -> Self; fn pending(&self) -> Int; spec fn in_flight(&self) -> Set<Msg>; action send(self, m: Msg) -> (Self, Ack); }`,
   implement it with `impl Net for GoodNet { .. }`, and hold it in state as `net: any Net`.
+  `effect` is a keyword only at the start of an item. Leo's spelling `trait Net { .. }` means
+  the same; `spock lint` notes it (`trait-effect`) and `spock fmt --effects` rewrites it, since
+  `trait` is for pure traits (`fn`s and laws, used as bounds).
   Actions can only call methods declared on the trait (`spec fn` is invariant/property-only);
   `self` consumes the handle linearly (requiring the returned handle back in `State` and
   forbidding `require` after the call), while `&self` borrows read-only. Models that leave
   `Net` unpinned expand automatically across every `impl Net` in scope (`m[Net=GoodNet]`,
   `m[Net=ShittyNet]`), or pin one with `type Net = GoodNet;`. Wrapper structs compose over
   concrete impls (`struct Flaky { inner: Mem }`).
-- **Generics (`<T>`):** `type` (variants and aliases), `struct`, `trait`, `impl`, and
-  `any Trait<..>` accept explicit type parameters (`type Res<T, E> = | Ok(T) | Err(E)`,
-  `trait Net<N, M> { .. }`, `struct GoodNet<N, M> { .. }`,
+- **Generics (`<T>`):** `type` (variants and aliases), `struct`, `effect`, `impl`, and
+  `any Net<..>` accept explicit type parameters (`type Res<T, E> = | Ok(T) | Err(E)`,
+  `effect Net<N, M> { .. }`, `struct GoodNet<N, M> { .. }`,
   `impl<N, M> Net<N, M> for GoodNet<N, M> { .. }`, `net: any Net<Node, Msg>`). Everything
   monomorphizes with no type inference; pass explicit turbofish args when constructing
   associated items (`Net::<Node, Msg>::init()`, `Bag::<K, V>::empty()`, `Res::<Int, Err>::Ok(1)`)

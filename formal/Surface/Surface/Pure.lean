@@ -51,9 +51,10 @@ def pureMembers (t : TraitItem) : Bool :=
       | none => true
       | some s => s.mode == .move
 
-/-- Whether `t` is a pure trait: it has a law, or it has no type parameters and pure members. -/
+/-- Whether `t` is a pure trait: written `trait`, with a law, or with no type parameters and pure
+members. A declaration written `effect` never is. -/
 def isPure (t : TraitItem) : Bool :=
-  !t.laws.isEmpty || (t.typeParams.isEmpty && pureMembers t)
+  t.keyword == .trait && (!t.laws.isEmpty || (t.typeParams.isEmpty && pureMembers t))
 
 /-! ## Types as text -/
 
@@ -680,6 +681,10 @@ def desugar (file : File) (fresh : Bool := false) : R (Option File) := do
     | _ => acc) []
   for item in file.items do
     if let .trait t := item then
+      if t.keyword == .effect then
+        if let some l := t.laws.head? then
+          err l.name.span s!"{t.name.text} is an effect, which has no laws: a trait of `fn`s and laws is `trait {t.name.text}`"
+        continue
       if !t.laws.isEmpty && !t.typeParams.isEmpty then
         err t.name.span s!"{t.name.text}: a trait with laws can't have type parameters"
       if !t.laws.isEmpty && !pureMembers t then

@@ -30,7 +30,7 @@ fn n_is_natural() -> Bool {
     N >= 0
 }
 
-trait Chan {
+effect Chan {
     action new() -> Self;
     action send(self, to: Node, m: Int) -> Self;
     action recv(self, at: Node) -> (Self, Int);

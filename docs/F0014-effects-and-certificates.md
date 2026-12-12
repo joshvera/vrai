@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.19 (`effect` declarations, §1; rev 2.18 type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -54,10 +54,20 @@ how Spock implements them.
 ### Syntax
 
 Rev 2.14 (Dec 10, Josh: unify on Leo's trait syntax): an effect is a trait of the model's file
-with no type parameters. `interface` is gone; the parser points at `trait`.
+with no type parameters. `interface` is gone; the parser points at `effect`.
+
+Rev 2.19 (Dec 11, Josh: soft rename): an effect is declared `effect Net { .. }`. `effect` is a
+keyword only at the start of an item, so it stays a name elsewhere. `trait Net { .. }`, Leo's
+spelling, still parses to the same declaration and gets the same checks, so upstream files
+need no change; the syntax tree records which word was written (`TraitItem::keyword`), so
+`spock fmt` and the parser round trip keep it. `trait` is reserved for pure traits
+(`docs/pure-traits.md`): `spock lint` reports an effect written `trait` (`trait-effect`) and
+`spock fmt --effects` rewrites it. A declaration written `effect` is never pure: laws in it
+are an error. The rest of the surface (`any Net`, `impl Net for Bag`, `type Net = Bag;`)
+is unchanged.
 
 ```rust
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node, m: Msg) -> (Self, Sent);
     action recv(self) -> (Self, (Node, Msg));

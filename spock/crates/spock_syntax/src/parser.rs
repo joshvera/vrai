@@ -444,7 +444,15 @@ impl Parser {
             Tok::Keyword(Keyword::Const) => self.const_item().map(Item::Const),
             Tok::Keyword(Keyword::Type) => self.type_item().map(Item::Type),
             Tok::Keyword(Keyword::Struct) => self.struct_item().map(Item::Struct),
-            Tok::Keyword(Keyword::Trait) => self.trait_item().map(Item::Trait),
+            Tok::Keyword(Keyword::Trait) => {
+                let start = self.bump().span;
+                self.trait_item(start, TraitKeyword::Trait).map(Item::Trait)
+            }
+            // `effect` is a keyword only at the start of an item, so it stays a name.
+            Tok::Ident(word) if word == EFFECT_WORD => {
+                let start = self.bump().span;
+                self.trait_item(start, TraitKeyword::Effect).map(Item::Trait)
+            }
             Tok::Keyword(Keyword::Impl) => self.impl_item().map(Item::Impl),
             Tok::Keyword(Keyword::Fn | Keyword::Action) => self.fn_item().map(Item::Fn),
             Tok::Keyword(Keyword::Spec) if *self.peek_at(1) == Tok::Keyword(Keyword::Fn) => {
@@ -455,12 +463,12 @@ impl Parser {
             // `interface` is a keyword only at the start of an item, so it stays a name.
             Tok::Ident(word) if word == "interface" => Err(Diagnostic::new(
                 self.span(),
-                "an effect is a trait now: `trait Net { action new() -> Self; .. }`, a field \
+                "an interface is an effect now: `effect Net { action new() -> Self; .. }`, a field \
                  `net: any Net`, and handlers `impl Net for Bag { .. }`",
             )),
             _ => Err(self.unexpected(
-                "`use`, `const`, `type`, `struct`, `trait`, `impl`, `fn`, `action`, `spec`, `model` or \
-                 `interface`",
+                "`use`, `const`, `type`, `struct`, `effect`, `trait`, `impl`, `fn`, `action`, `spec`, \
+                 `model` or `interface`",
             )),
         }
     }
@@ -716,9 +724,12 @@ impl Parser {
         Ok(StructItem { name, type_params, fields, derived, span: start.to(self.prev_span()) })
     }
 
-    fn trait_item(&mut self) -> Result<TraitItem> {
-        let start = self.expect_kw(Keyword::Trait)?;
-        let name = self.ident("the trait's name")?;
+    /// A trait or an effect after its first word, `keyword`, which started at `start`.
+    fn trait_item(&mut self, start: Span, keyword: TraitKeyword) -> Result<TraitItem> {
+        let name = self.ident(match keyword {
+            TraitKeyword::Trait => "the trait's name",
+            TraitKeyword::Effect => "the effect's name",
+        })?;
         let type_params = self.type_params()?;
         self.expect(Punct::LBrace)?;
         let mut items = Vec::new();
@@ -736,7 +747,7 @@ impl Parser {
             }
             items.push(self.trait_method()?);
         }
-        Ok(TraitItem { name, type_params, items, laws, span: start.to(self.prev_span()) })
+        Ok(TraitItem { keyword, name, type_params, items, laws, span: start.to(self.prev_span()) })
     }
 
     /// `law name(a: Self, ..) { cond }`: a `fn` returning `Bool`, with no `self`. `law` is a

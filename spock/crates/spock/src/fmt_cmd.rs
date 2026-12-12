@@ -16,6 +16,10 @@ pub(crate) struct Args {
     /// Do not write; exit 1 if any source needs formatting.
     #[arg(long)]
     check: bool,
+    /// Also write each effect declared as `trait` (Leo's spelling) as `effect`, the rename
+    /// `spock lint`'s `trait-effect` suggests. Pure traits stay `trait`.
+    #[arg(long)]
+    effects: bool,
 }
 
 struct Prepared {
@@ -70,8 +74,9 @@ impl Failure {
     }
 }
 
-fn formatted(path: &Path, original: String) -> Result<Prepared, Failure> {
-    match spock_syntax::format(&original) {
+fn formatted(path: &Path, original: String, effects: bool) -> Result<Prepared, Failure> {
+    let renamed = if effects { spock_types::spell_effects(&original) } else { Ok(original.clone()) };
+    match renamed.and_then(|source| spock_syntax::format(&source)) {
         Ok(formatted) => Ok(Prepared { path: path.to_path_buf(), original, formatted }),
         Err(diagnostic) => Err(Failure {
             path: path.to_path_buf(),
@@ -80,7 +85,7 @@ fn formatted(path: &Path, original: String) -> Result<Prepared, Failure> {
     }
 }
 
-fn prepare(paths: &[PathBuf]) -> Result<Vec<Prepared>, Failure> {
+fn prepare(paths: &[PathBuf], effects: bool) -> Result<Vec<Prepared>, Failure> {
     let files =
         if paths.is_empty() { specs::default_files() } else { specs::discover_files(paths) }
             .map_err(|message| Failure {
@@ -102,7 +107,7 @@ fn prepare(paths: &[PathBuf]) -> Result<Vec<Prepared>, Failure> {
             continue;
         }
         let original = fs::read_to_string(path).map_err(|e| Failure::io(path, e))?;
-        prepared.push(formatted(path, original)?);
+        prepared.push(formatted(path, original, effects)?);
     }
     Ok(prepared)
 }
@@ -148,7 +153,7 @@ fn replace(file: &Prepared) -> Result<(), Failure> {
 }
 
 fn files(args: &Args) -> Result<ExitCode, Failure> {
-    let prepared = prepare(&args.paths)?;
+    let prepared = prepare(&args.paths, args.effects)?;
     let changed: Vec<&Prepared> = prepared.iter().filter(|f| f.original != f.formatted).collect();
     if args.check {
         for file in &changed {
@@ -167,11 +172,11 @@ fn files(args: &Args) -> Result<ExitCode, Failure> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn stdin(check: bool) -> Result<ExitCode, Failure> {
+fn stdin(check: bool, effects: bool) -> Result<ExitCode, Failure> {
     let path = Path::new("stdin");
     let mut source = String::new();
     io::stdin().read_to_string(&mut source).map_err(|e| Failure::io(path, e))?;
-    let file = formatted(path, source)?;
+    let file = formatted(path, source, effects)?;
     if check {
         if file.original == file.formatted {
             return Ok(ExitCode::SUCCESS);
@@ -191,7 +196,7 @@ pub(crate) fn run(args: Args) -> ExitCode {
             kind: FailureKind::Unsafe("stdin (-) cannot be combined with file paths"),
         })
     } else if dash {
-        stdin(args.check)
+        stdin(args.check, args.effects)
     } else {
         files(&args)
     };
@@ -213,7 +218,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("source.spock");
         fs::write(&path, "const N:Int=1;").unwrap();
-        let mut files = prepare(std::slice::from_ref(&path)).unwrap();
+        let mut files = prepare(std::slice::from_ref(&path), false).unwrap();
         fs::write(&path, "const N: Int = 2;\n").unwrap();
         let file = files.pop().unwrap();
         assert!(matches!(replace(&file), Err(Failure { kind: FailureKind::Changed, .. })));

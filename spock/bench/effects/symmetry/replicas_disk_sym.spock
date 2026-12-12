@@ -13,7 +13,7 @@ const MAXV: Int = 2;
 
 type Val = 1..=MAXV;
 
-trait Storage {
+effect Storage {
     action new() -> Self;
     action save(self, v: Int) -> Self;
     action fsync(self) -> Self;

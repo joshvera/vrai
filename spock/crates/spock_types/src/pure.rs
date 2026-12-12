@@ -40,7 +40,7 @@ use spock_syntax::{
     ast::{
         AnyBody, Arg, Arm, Binder, Block, Bound, CtorDecl, Domain, Expr, ExprKind, FieldDecl, File,
         FnItem, FnKind, Ident, ImplItem, Item, ModelEntry, ModelItem, Path, Pattern, PatternKind,
-        Payload, SelfMode, SelfParam, Stmt, StructItem, TraitItem, TypeDef, TypeExpr, TypeExprKind,
+        Payload, SelfMode, SelfParam, Stmt, StructItem, TraitItem, TraitKeyword, TypeDef, TypeExpr, TypeExprKind,
         TypeItem,
     },
 };
@@ -72,7 +72,33 @@ pub(crate) const LAW_LIMIT: u128 = 1_000_000;
 
 /// Whether `t` is a pure trait.
 pub(crate) fn is_pure(t: &TraitItem) -> bool {
-    !t.laws.is_empty() || (t.type_params.is_empty() && pure_members(t))
+    t.keyword == TraitKeyword::Trait
+        && (!t.laws.is_empty() || (t.type_params.is_empty() && pure_members(t)))
+}
+
+/// `source` with each effect it declares as `trait` declared as `effect` instead, the
+/// mechanical rename `spock fmt --effects` makes. Nothing else changes, so the file means the
+/// same: only the declaration's first word is rewritten.
+pub fn spell_effects(source: &str) -> Result<String, Diagnostic> {
+    let file = spock_syntax::parse(source)?;
+    let mut out = source.to_owned();
+    let mut starts: Vec<usize> = effects_written_trait(&file).map(|t| t.span.lo as usize).collect();
+    starts.sort_unstable();
+    for lo in starts.into_iter().rev() {
+        let word = TraitKeyword::Trait.text();
+        debug_assert_eq!(&out[lo..lo + word.len()], word);
+        out.replace_range(lo..lo + word.len(), TraitKeyword::Effect.text());
+    }
+    Ok(out)
+}
+
+/// The effects `file` declares with the word `trait`, Leo's spelling: what `spock lint`'s
+/// `trait-effect` reports and `spock fmt --effects` rewrites to `effect`.
+pub fn effects_written_trait(file: &File) -> impl Iterator<Item = &TraitItem> {
+    file.items.iter().filter_map(|item| match item {
+        Item::Trait(t) if t.keyword == TraitKeyword::Trait && !is_pure(t) => Some(t),
+        _ => None,
+    })
 }
 
 /// Whether every member of `t` is a `fn` that takes `self` by value or no `self`.
@@ -98,6 +124,19 @@ pub(crate) fn desugar(file: &File) -> R<Option<Pure>> {
         .collect();
     for item in &file.items {
         if let Item::Trait(t) = item {
+            if t.keyword == TraitKeyword::Effect {
+                if let Some(law) = t.laws.first() {
+                    return err(
+                        law.name.span,
+                        format!(
+                            "{0} is an effect, which has no laws: a trait of `fn`s and laws is \
+                             `trait {0}`",
+                            t.name.text
+                        ),
+                    );
+                }
+                continue;
+            }
             if !t.laws.is_empty() && !t.type_params.is_empty() {
                 return err(
                     t.name.span,

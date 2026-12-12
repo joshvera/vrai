@@ -16,7 +16,7 @@ type TMState = | Init | Done { committed: Bool }
 
 type Decision = | Commit | Abort
 
-trait Net {
+effect Net {
     action new() -> Self;
     // RM `rm` tells the TM it is prepared.
     action prepared(self, rm: RM) -> Self;

@@ -2,7 +2,7 @@
 // `cells` (F0014 rev 2.15). A trace line names the field an operation ran on as `left.add`.
 
 type Node = 0..2;
-trait Counter {
+effect Counter {
     action new() -> Self;
     action add(self, by: Node) -> (Self, Int);
 }

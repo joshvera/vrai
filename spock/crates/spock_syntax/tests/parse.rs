@@ -374,7 +374,7 @@ fn errors_say_what_to_write() {
     assert_eq!(error("struct S { x: Int y: Int }"), "expected `,` or `}`, found `y`");
     assert_eq!(
         error("let x = 1;"),
-        "expected `use`, `const`, `type`, `struct`, `trait`, `impl`, `fn`, `action`, `spec`, `model` or `interface`, found `let`"
+        "expected `use`, `const`, `type`, `struct`, `effect`, `trait`, `impl`, `fn`, `action`, `spec`, `model` or `interface`, found `let`"
     );
     assert_eq!(error("fn f(n: Int) -> Int { let in = 1; in }"), "expected a pattern, found `in`");
     let arm = "after `=>`, braces start a block, so a set or a map here needs parentheses: \
@@ -671,4 +671,27 @@ use base::voting {
     assert!(formatted.contains("use base::net::{Rpc, GoodRpc as G};"), "{formatted}");
     assert!(formatted.contains("use base::net::*;"), "{formatted}");
     assert_eq!(spock_syntax::format(&formatted).expect("idempotent"), formatted);
+}
+
+#[test]
+fn effect_is_a_keyword_only_at_the_start_of_an_item() {
+    let file = parse(
+        "effect Net { action new() -> Self; action send(self, m: Int) -> (Self, Bool); }\n\
+         trait Crdt { fn merge(self, o: Self) -> Self; }\n\
+         const effect: Int = 1;\n\
+         fn f(effect: Int) -> Int { let effect = effect + 1; effect }",
+    )
+    .unwrap();
+    let words: Vec<(&str, TraitKeyword)> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Trait(t) => Some((t.name.text.as_str(), t.keyword)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(words, [("Net", TraitKeyword::Effect), ("Crdt", TraitKeyword::Trait)]);
+    let Item::Trait(net) = &file.items[0] else { unreachable!() };
+    assert_eq!(net.span.lo, 0, "the declaration starts at `effect`");
+    assert_eq!(error("effect { }"), "expected the effect's name, found `{`");
 }
