@@ -1,0 +1,288 @@
+// Two threads each increment a counter once, reading it and writing it back in two steps
+// under a lock. A port of tlaplus/Examples specifications/SpecificationRefinement/good.tla
+// with good.cfg, which checks that it refines abstract.tla (Refinement) and bad.tla
+// (RefinesBad).
+
+use increment_abstract;
+
+use increment_racy;
+
+type Thread = 1..=2;
+
+type Pc = | Start | Inc | Done
+
+struct State {
+    pc: Map<Thread, Pc>,
+    counter: Int,
+    // What each thread read.
+    tmp: Map<Thread, Int>,
+    // The thread that holds the lock.
+    lock: Option<Thread>,
+}
+
+impl State {
+    fn inferred_inv(self) -> Bool { (self.pc.len() <= 2)
+        && (self.pc.len() >= 2)
+        && (self.counter >= 0)
+        && (self.tmp.len() <= 2)
+        && (self.tmp.len() >= 2)
+        && (all q0_Thread: Thread { !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] >= 0 })
+        && (all q0_Thread: Thread { self.pc.contains_key(q0_Thread) })
+        && (all q0_Thread: Thread { self.tmp.contains_key(q0_Thread) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 2 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.counter <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.counter >= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 2 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 2 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 2 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 2 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 2 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { self.lock != None || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 2 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { self.lock != None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || self.lock != None || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || self.lock != None || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { self.lock == None || !self.tmp.contains_key(q0_Thread) || (self.counter <= self.tmp[q0_Thread] || self.counter - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.counter })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || self.lock == None || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] <= self.tmp[q1_Thread] || self.tmp[q0_Thread] - 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || self.lock == None || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] <= self.tmp[q0_Thread] || self.tmp[q1_Thread] - 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.tmp.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || self.pc.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || self.tmp.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || self.pc.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || self.tmp.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || self.lock != None })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.pc.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.tmp.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q0_Thread) || self.tmp.contains_key(q1_Thread) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || self.counter <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.counter <= 2 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q0_Thread) || (self.tmp[q0_Thread] < self.counter && self.tmp[q0_Thread] + 1 <= self.counter) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter >= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q0_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.lock != None || self.counter <= 2 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.lock != None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.lock == None || self.counter <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.counter <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || self.counter <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter >= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.tmp.contains_key(q1_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || self.lock != None || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || self.lock != None || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || self.lock == None || self.counter <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || self.lock == None || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q1_Thread] <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.counter <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter >= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] >= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] < self.tmp[q0_Thread] && self.tmp[q1_Thread] + 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q1_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || self.lock == None || self.counter <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Inc || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q0_Thread] < self.counter && self.tmp[q0_Thread] + 1 <= self.counter) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] < self.tmp[q1_Thread] && self.tmp[q0_Thread] + 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.counter >= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q0_Thread) || (self.tmp[q0_Thread] < self.counter && self.tmp[q0_Thread] + 1 <= self.counter) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q1_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q0_Thread] < self.counter && self.tmp[q0_Thread] + 1 <= self.counter) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.lock != None || self.counter <= 2 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.lock != None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.lock != None || !self.tmp.contains_key(q0_Thread) || (self.tmp[q0_Thread] < self.counter && self.tmp[q0_Thread] + 1 <= self.counter) })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.lock == None || self.counter <= 1 })
+        && (all q0_Thread: Thread { !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Done || self.lock == None || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || (self.tmp[q0_Thread] < self.tmp[q1_Thread] && self.tmp[q0_Thread] + 1 <= self.tmp[q1_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.lock != None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.lock != None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.lock != None || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.counter <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.lock == None || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= self.tmp[q1_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.counter <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 0 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.counter >= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.lock != None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.lock != None || !self.tmp.contains_key(q0_Thread) || (self.tmp[q0_Thread] < self.counter && self.tmp[q0_Thread] + 1 <= self.counter) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] >= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.counter <= self.tmp[q0_Thread] })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.lock == None || !self.tmp.contains_key(q1_Thread) || !self.tmp.contains_key(q0_Thread) || (self.tmp[q1_Thread] < self.tmp[q0_Thread] && self.tmp[q1_Thread] + 1 <= self.tmp[q0_Thread]) })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.counter <= 2 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q0_Thread) || !self.tmp.contains_key(q1_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.tmp.contains_key(q0_Thread) || self.lock != None || self.counter <= 2 })
+        && (all q0_Thread: Thread { !self.tmp.contains_key(q0_Thread) || self.lock != None || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread { !self.tmp.contains_key(q0_Thread) || self.lock == None || self.counter <= 1 })
+        && (all q0_Thread: Thread { !self.tmp.contains_key(q0_Thread) || self.lock == None || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q1_Thread) || self.lock != None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.tmp.contains_key(q1_Thread) || self.lock == None || !self.tmp.contains_key(q0_Thread) || self.tmp[q0_Thread] <= 1 })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || self.lock != None })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Start || self.lock == None })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Inc || self.lock != None })
+        && (all q0_Thread: Thread, q1_Thread: Thread { q0_Thread == q1_Thread || !self.pc.contains_key(q0_Thread) || self.pc[q0_Thread] != Start || !self.pc.contains_key(q1_Thread) || self.pc[q1_Thread] != Done || self.lock == None }) }
+    action init() -> State {
+        State {
+            pc: { t -> Start for t: Thread },
+            counter: 0,
+            tmp: { t -> 0 for t: Thread },
+            lock: None,
+        }
+    }
+
+    // Take the lock and read the counter.
+    action get_counter(self, t: Thread) -> State {
+        require self.pc[t] == Start && self.lock == None;
+        Self {
+            ..self,
+            pc: self.pc.update(t, Inc),
+            tmp: self.tmp.update(t, self.counter),
+            lock: Some(t),
+        }
+    }
+
+    // Write back what was read, plus one, and release the lock.
+    action inc_counter(self, t: Thread) -> State {
+        require self.pc[t] == Inc && self.lock == Some(t);
+        Self { ..self, pc: self.pc.update(t, Done), counter: self.tmp[t] + 1, lock: None }
+    }
+
+    action next(self) -> State {
+        any t: Thread {
+            any { self.get_counter(t), self.inc_counter(t) }
+        }
+    }
+
+    // good.tla's Mapping: a thread that read the counter hasn't incremented it yet.
+    fn as_abstract(self) -> increment_abstract::State {
+        increment_abstract::State {
+            pc: { t -> as_abstract_pc(self.pc[t]) for t: Thread },
+            counter: self.counter,
+        }
+    }
+
+    // good.tla's BadMapping: bad.tla's state is good.tla's, without the lock.
+    fn as_racy(self) -> increment_racy::State {
+        increment_racy::State {
+            pc: { t -> as_racy_pc(self.pc[t]) for t: Thread },
+            counter: self.counter,
+            tmp: self.tmp,
+        }
+    }
+}
+
+fn as_abstract_pc(pc: Pc) -> increment_abstract::Pc {
+    match pc {
+        Start | Inc => increment_abstract::Pc::Start,
+        Done => increment_abstract::Pc::Done,
+    }
+}
+
+fn as_racy_pc(pc: Pc) -> increment_racy::Pc {
+    match pc {
+        Start => increment_racy::Pc::Start,
+        Inc => increment_racy::Pc::Inc,
+        Done => increment_racy::Pc::Done,
+    }
+}
+
+model two_threads { inductive = [State::inferred_inv];
+    init = State::init;
+    next = State::next;
+    refines = [
+        increment_abstract::main via State::as_abstract,
+        increment_racy::main via State::as_racy,
+    ];
+    deadlock = false;
+}

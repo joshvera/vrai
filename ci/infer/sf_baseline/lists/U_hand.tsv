@@ -1,0 +1,5 @@
+hand/bare.spock	live
+hand/drain_safe.spock	live
+hand/twophase_safe.spock	live
+hand/counters_safe.spock	live
+hand/queue_safe.spock	live
