@@ -40,4 +40,4 @@ def main (args : List String) : IO Unit := do
   checkModel fe "unproved" false [("turns_on", "not shown")]
   checkModel fe "safety" true []
   checkModel fe "fairness_only" false [] (some "fairness not modelled")
-  checkModel fe "refuted" false [("stays_off", "not shown")] (some "safety not shown") "unsafe"
+  checkModel fe "refuted" false [holds] (some "safety not shown") "unsafe"
