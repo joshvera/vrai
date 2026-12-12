@@ -24,6 +24,12 @@ jobs:
       artifact: ${{ steps.memo.outputs.artifact }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      # The memo key excludes docs/review/items.toml and the parent tree.
+      # A revert can restore a passing tree while dropping a checked request.
+      - name: check headline coverage against the first parent
+        run: python3 ci/elabdiff.py props-inventory --base HEAD^1
       - id: memo
         env:
           GH_TOKEN: ${{ github.token }}
@@ -176,7 +182,7 @@ jobs:
         run: python3 ci/elabdiff.py effects formal/Pipeline/.lake/build/bin/pipeline src ir spock ci/effects_expected.txt --max-states 300 --samples 200
       - name: the handle discipline of the effect form against spock's effect test cases
         run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/surface_ast_dump spock ci/discipline_expected.txt
-      - name: temporal properties of the corpus, and spock check's verdicts beside them
+      - name: reconcile headline coverage with the corpus and both temporal checkers
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           python3 ci/props_test.py

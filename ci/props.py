@@ -1,14 +1,15 @@
 """F0019 temporal regression accounting. No model theorem or counterexample replay.
 
-The source tree, fresh export and Lean census determine the keys. The ledger
-only chooses search policy and pins observations. A short CLI name is usable
-only after checking a bijection with the resolved names in that model.
+The source tree, fresh export and Lean census determine the corpus keys.
+Pinned testbed requests outside that corpus carry no checker evidence.
+A short CLI name is usable only after checking a bijection with the resolved names in that model.
 """
 from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -189,6 +190,8 @@ def reconcile(path, graph, raw, request, census, ir, declared, laws):
     if request["bindings"]:
         values = [raw[lo:hi] for lo, hi in request["bindings"]]
         settings += " bindings=" + sha256(b"\0".join(values)).hexdigest()
+    if request["constrained"]:
+        settings += " constrained"
     if name in declared:
         # Cases omitted by the limit belong to the parent, even if *no*
         # generated model exists. Never infer generation from a suffix alone.
@@ -340,19 +343,239 @@ def observe(a, m, policy):
 
 
 def expectations(path, only):
-    rows = {}
     with open(path) as f:
-        for i, line in enumerate(f, 1):
-            if line.startswith("#") or not line.strip():
-                continue
-            model, claim, policy, lean, rust = (s.strip() for s in line.split("|"))
-            if only and only not in model:
-                continue
-            key = (model, claim)
-            if key in rows:
-                raise ValueError(f"{path}:{i}: duplicate {key} (first at {rows[key][0]})")
-            rows[key] = i, (policy, lean, rust)
+        return parse_expectations(path, only, f)
+
+
+def parse_expectations(path, only, lines):
+    rows = {}
+    for i, line in enumerate(lines, 1):
+        if line.startswith("#") or not line.strip():
+            continue
+        model, claim, policy, lean, rust = (s.strip() for s in line.split("|"))
+        if only and only not in model:
+            continue
+        key = (model, claim)
+        if key in rows:
+            raise ValueError(f"{path}:{i}: duplicate {key} (first at {rows[key][0]})")
+        rows[key] = i, (policy, lean, rust)
     return {k: row for k, (_, row) in rows.items()}
+
+
+INVENTORY = "ci/props_inventory.txt"
+EXPLANATIONS = "ci/props_explanations.txt"
+ITEMS = "docs/review/items.toml"
+STATUS = {"established": "checked", "refuted": "checked", "unsupported": "refused",
+          "unknown": "unknown", "unchecked": "omitted"}
+TIERS = ("lean", "rust")
+KINDS = ("invariant", "step_property", "law", "temporal", "refinement")
+SCOPES = {
+    "C1": "safety (invariants, steps and laws)",
+    "C2": "all temporal requests, including shapes beyond weak fairness of next",
+    "C3": "all refinements",
+    "C4": "all corpus requests",
+    "C5": "lowering of safety requests (invariants, steps and laws)",
+    "C6": "examples/effects",
+    "C7": "trace examples (sensor_trace and ewd998_chan trace)",
+    "C8": "pinned redb model",
+    "C9": "pinned raft-rs models",
+    "C10": "pinned consensus, byte-identical to specs/consensus.spock",
+}
+
+
+def claim_scopes(manifest):
+    claims = indexed(manifest["claim"], "id", ITEMS)
+    items = indexed(manifest["item"], "id", ITEMS)
+    external = []
+    for cid, claim in claims.items():
+        require(cid in SCOPES and claim["items"], f"{cid}: missing inventory scope")
+        sources = [items[k] for k in claim["items"]]
+        if cid in ("C8", "C9"):
+            require(all(i["repo"] == "testbed" for i in sources)
+                    and len({i["rev"] for i in sources}) == 1, f"{cid}: inconsistent pins")
+            models = [f"testbed@{i['rev']}/{i['file']} {i['decl'][6:]}" for i in sources
+                      if i.get("decl", "").startswith("model ")]
+            require(models, f"{cid}: missing pinned model")
+            external.extend((m, cid) for m in models)
+        elif cid == "C10":
+            require([(i["repo"], i["rev"], i["file"]) for i in sources] ==
+                    [("testbed", "4fe6f53", "specs/paxos/consensus.spock")],
+                    "C10: recheck the consensus pin")
+        else:
+            require(all(i["repo"] == "vrai" for i in sources), f"{cid}: review model scope")
+    return claims, unique(external, ITEMS)
+
+
+def corpus_claims(model, kind):
+    # C1-C7 cite generic Lean declarations, not particular model instances.
+    # Use overlapping populations. Membership does not assert theorem applicability.
+    yield "C4"
+    if kind == "temporal":
+        yield "C2"
+    elif kind == "refinement":
+        yield "C3"
+    else:
+        yield "C1"
+        yield "C5"
+    if model.startswith("examples/effects/"):
+        yield "C6"
+    if model.startswith("examples/sensor_trace.spock ") or model == "specs/ewd998_chan.spock trace":
+        yield "C7"
+    if model.startswith("specs/consensus.spock "):
+        yield "C10"
+
+
+def model_instance(model, settings):
+    bindings = [field for field in settings.split() if field.startswith("bindings=")]
+    if not bindings:
+        return model
+    require(len(bindings) == 1 and re.fullmatch(r"bindings=[0-9a-f]{64}", bindings[0]),
+            f"{model}: invalid bindings fingerprint")
+    return f"{model} {bindings[0]}"
+
+
+def headline_inventory(ledger, manifest, bootstrap=False):
+    claims, external = claim_scopes(manifest)
+    rows = []
+    counts = {cid: [Counter(), Counter()] for cid in claims}
+    seen_external = set()
+    for (model, prop), (policy, lean, rust) in sorted(ledger.items()):
+        if prop == "model":
+            require(not model.startswith("testbed@"), f"unexpected external model row: {model}")
+            continue
+        kind, _, name = prop.partition(" ")
+        require(kind in KINDS and name, f"{model}: invalid property {prop}")
+        gaps = []
+        if model.startswith("testbed@"):
+            require(model in external and policy == "external" and
+                    lean == rust == "unchecked:legacy effects", f"invalid external row: {model}")
+            seen_external.add(model)
+            ids = [external[model]]
+            gaps.append("legacy effects")
+        else:
+            settings, _, _ = ledger[model, "model"]
+            ids = sorted(corpus_claims(model, kind), key=lambda cid: int(cid[1:]))
+            require(set(ids) <= claims.keys(), f"{model} {prop}: missing headline in {ITEMS}")
+            if kind == "temporal":
+                gaps.append("antecedent")
+            if "constrained" in settings.split():
+                gaps.append("constrained closure")
+            model = model_instance(model, settings)
+        statuses = [STATUS[s.partition(":")[0]] for s in (lean, rust)]
+        for cid in ids:
+            for counter, status in zip(counts[cid], statuses):
+                counter[status] += 1
+        rows.append(" | ".join([",".join(ids), model, prop, *statuses, ", ".join(gaps) or "-"]))
+    require(rows, "empty property inventory")
+    if not bootstrap:
+        exact("pinned models", external, seen_external)
+    lines = [
+        "# Generated by python3 ci/elabdiff.py props-inventory --write",
+        "# Requested = named and inline ledger rows. Totals overlap across claims.",
+        "# Only the temporal differential is counted. Other suites and proofs are out of scope.",
+        "# Checked = decisive CLI observation by that tier. See ci/props_expected.txt for reasons.",
+        "# Gaps (#163): antecedent non-vacuity where applicable and constrained machine closure",
+        "# are unchecked even when a property is checked. Legacy effects are outside this run.",
+        "# claim | requested | Lean checked refused unknown omitted | Rust checked refused unknown omitted | scope",
+    ]
+    for cid, tiers in counts.items():
+        n = sum(tiers[0].values())
+        require(n or (bootstrap and cid in ("C8", "C9")), f"{cid}: empty property inventory")
+        totals = [" ".join(str(c[s]) for s in ("checked", "refused", "unknown", "omitted"))
+                  for c in tiers]
+        lines.append(" | ".join([f"# {cid}", str(n), *totals, SCOPES[cid]]))
+    lines.append("# claims | entry model [bindings=SHA256] | requested property | Lean | Rust | gaps")
+    return "\n".join(lines + rows) + "\n"
+
+
+def records(data):
+    for line in data.splitlines():
+        if line.strip() and not line.startswith("#"):
+            yield [s.strip() for s in line.split("|")]
+
+
+def dispositions(data, legacy_ledger=None):
+    results = []
+    for ids, model, prop, lean, rust, _ in records(data):
+        require(lean in STATUS.values() and rust in STATUS.values(), f"bad status for {model} {prop}")
+        if legacy_ledger is not None and not model.startswith("testbed@"):
+            model = model_instance(model, legacy_ledger[model, "model"][0])
+        for cid in ids.split(","):
+            results.append(((cid, model, prop), (lean, rust)))
+    require(results, "empty property inventory")
+    return unique(results, INVENTORY)
+
+
+def explanations(data):
+    notes = []
+    for cid, model, prop, tier, loss, reason, issue in records(data):
+        key = cid, model, prop, tier, loss
+        require(cid in SCOPES and model and prop and reason and re.fullmatch(r"#[1-9][0-9]*", issue),
+                f"{key}: expected a claim, property, reason and issue number")
+        require((tier == "both" and loss == "removed") or
+                (tier in TIERS and loss in ("refused", "unknown", "omitted")), f"invalid loss {key}")
+        notes.append((key, (reason, issue)))
+    return unique(notes, EXPLANATIONS)
+
+
+def check_losses(previous, current, notes):
+    losses = []
+    for key, before in previous.items():
+        if key not in current:
+            losses.append((*key, "both", "removed"))
+            continue
+        for tier, old, new in zip(TIERS, before, current[key]):
+            if old == "checked" and new != old:
+                losses.append((*key, tier, new))
+    errors = ["unexplained loss: " + " | ".join(k) for k in losses if k not in notes]
+    require(not errors, "\n".join(errors))
+
+
+def inventory_baseline(root, base):
+    import tomllib
+
+    def git(*args):
+        return checked(["git", *args], root)
+
+    require(base and base.strip(), "empty comparison base")
+    rev = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
+
+    def base_ledger():
+        path = f"{rev}:ci/props_expected.txt"
+        return parse_expectations(path, None, git("show", path).splitlines())
+
+    if git("ls-tree", rev, "--", INVENTORY):
+        snapshot = git("show", f"{rev}:{INVENTORY}")
+        # The first snapshot omitted bindings. Recover only its instance names
+        # from the same revision, retaining the historical scopes and outcomes.
+        legacy = base_ledger() if "# claims | entry model | requested property" in snapshot else None
+        return dispositions(snapshot, legacy), explanations(git("show", f"{rev}:{EXPLANATIONS}"))
+
+    # First rollout only. Protect the merged PR 178 rows too.
+    require(not git("log", "-1", "--format=%H", rev, "--", INVENTORY), "missing base inventory")
+    manifest = tomllib.loads(git("show", f"{rev}:{ITEMS}"))
+    return dispositions(headline_inventory(base_ledger(), manifest, bootstrap=True)), {}
+
+
+def check_inventory(path, ledger, base, write=False):
+    import tomllib
+
+    root = Path(path).resolve().parents[1]
+    manifest = tomllib.loads((root / ITEMS).read_text())
+    generated = headline_inventory(ledger, manifest)
+    if any(c["id"] == "C10" for c in manifest["claim"]):
+        digest = sha256((root / "spock/specs/consensus.spock").read_bytes()).hexdigest()
+        require(digest == "82713e196e139caa6bf9f61c61a8f8daccdc093873489dd4236be6eff10086d9",
+                "C10: corpus copy differs from testbed@4fe6f53")
+    if write:
+        (root / INVENTORY).write_text(generated)
+        return
+    previous, old_notes = inventory_baseline(root, base)
+    notes = explanations((root / EXPLANATIONS).read_text())
+    check_losses(previous, dispositions(generated), notes.keys() - old_notes.keys())
+    require((root / INVENTORY).read_text() == generated,
+            f"stale {INVENTORY}, run python3 ci/elabdiff.py props-inventory --write")
+    print(generated.split("# claims |")[0].rstrip())
 
 
 def compare(a, stem):
@@ -360,7 +583,8 @@ def compare(a, stem):
     print(f"Property scope: {scope}", flush=True)
     models = [m for m in inventory(a, stem).values() if not a.only or a.only in m.key]
     require(models, "empty property selection")
-    expected = expectations(a.expected, a.only)
+    ledger = expectations(a.expected, a.only)
+    expected = {k: v for k, v in ledger.items() if not k[0].startswith("testbed@")}
     exact("expected rows", [(m.key, claim) for m in models for claim in ["model", *m.claims]],
           expected)
     counts = [Counter(), Counter()]
@@ -383,6 +607,9 @@ def compare(a, stem):
         except (KeyError, TypeError, AttributeError) as e:
             raise ValueError(f"{m.key}: {e}") from e
     require(not bad, f"{bad} property regression(s)")
+    if a.inventory_base is not None:
+        require(not a.only, "a subset cannot certify headline coverage")
+        check_inventory(a.expected, ledger, a.inventory_base)
     print(f"{scope}: {len(expected)} records match expectations")
     for tier, counter in zip(("Lean CLI", "Rust engine"), counts):
         unresolved = sum(counter.values()) - counter["established"] - counter["refuted"]
