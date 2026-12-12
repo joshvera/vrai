@@ -42,6 +42,7 @@ jobs:
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
+      review: ${{ steps.filter.outputs.review }}
       spock: ${{ steps.filter.outputs.spock }}
       spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
@@ -108,6 +109,13 @@ jobs:
               - "ci/**/*.spock"
               - "formal/**/*.spock"
               - ".github/workflows/parser-roundtrip.yml"
+              - ".github/workflows/gate.yml"
+            review:
+              - "formal/**"
+              - "docs/review/**"
+              - "REVIEW.md"
+              - "tools/review/**"
+              - ".github/workflows/review.yml"
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
@@ -205,6 +213,11 @@ jobs:
     if: needs.changes.outputs.parser-roundtrip == 'true' && needs.changes.outputs.parser-roundtrip-hit != 'true'
     uses: ./.github/workflows/parser-roundtrip.yml
 
+  review:
+    needs: changes
+    if: needs.changes.outputs.review == 'true'
+    uses: ./.github/workflows/review.yml
+
   spock:
     needs: changes
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
@@ -243,7 +256,7 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, diffo, discipline, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: every suite passed or was skipped (for its paths, or because its inputs already passed)
