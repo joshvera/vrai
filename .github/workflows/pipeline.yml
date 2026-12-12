@@ -6,9 +6,9 @@ on:
     - cron: "0 6 * * *"
   workflow_dispatch:
 jobs:
-  # Skips the build when a run on the same repository files (outside docs and the paths below,
-  # which no step reads) already passed: ci/memo.py. The nightly run after a day with no
-  # relevant change, or a dispatch of a tree that main already passed, costs seconds.
+  # Pipeline builds Surface and exports tools/surface/cases. The Lean cache action
+  # hashes all formal packages, even Discipline and Interop. Exclude tlc/ because
+  # only the separate TLC jobs use its scripts and fixtures.
   memo:
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:
@@ -22,10 +22,7 @@ jobs:
       - id: memo
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          python3 ci/memo.py lookup --suite pipeline
-          --exclude tlc --exclude tools/surface
-          --exclude formal/Discipline --exclude formal/Interop --exclude formal/Surface
+        run: python3 ci/memo.py lookup --suite pipeline --exclude tlc
   build:
     needs: memo
     if: needs.memo.outputs.hit != 'true'
