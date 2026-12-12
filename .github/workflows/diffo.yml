@@ -19,13 +19,10 @@ env:
   DIFFO_REV: 3a06876e9373d8506e3dda5c1c077feba0cf0b1a
 jobs:
   ops:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: spock
       - uses: actions/cache@v4
         id: diffo
         with:
@@ -38,11 +35,7 @@ jobs:
       - uses: ./.github/actions/lean
         with:
           key: diffo
-      - name: build spock
-        working-directory: spock
-        run: |
-          rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release -p spock-cli
+      - uses: ./.github/actions/spock-bins
       - name: qualify the harness, run the campaign, gate
         run: ci/diffo/run.sh ~/diffo-bin/bin/diffo spock/target/release/spock work-diffo "${{ inputs.count || '2000' }}"
       - uses: actions/upload-artifact@v4

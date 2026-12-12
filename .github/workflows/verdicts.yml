@@ -31,23 +31,18 @@ jobs:
     env:
       FULL: ${{ github.workflow != 'Gate' || inputs.full }}
     # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
-    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'jog-4vcpu') }}
+    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest') }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: spock
+      - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
         with:
           key: verdicts
-      - name: build spock and export the source graphs
+      - name: export the source graphs
         working-directory: spock
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --locked --bin spock
           # spock_types' own `ast_dump` example writes the source graphs the typed translator reads.
-          cargo +1.97 build -q --release --locked -p spock_types --example ast_dump
           find specs examples -name '*.spock' -print0 | sort -z > ../specs.list
           mapfile -d '' -t specs < ../specs.list
           ./target/release/examples/ast_dump "${specs[@]}" > ../graphs.jsonl
