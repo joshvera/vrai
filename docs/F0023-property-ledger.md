@@ -1,13 +1,17 @@
 
-# Property status ledger
+# F0023: Property status ledger
 
-F0019, proposed against `5a7939af`. The acceptance changes described below refer to PR #127 as it is being reconciled with main (not yet pushed; citations marked "on #127" refer to that integration and should be refreshed when it lands).
+Status: Draft. Author: Josh Vera. Decisions pending (see "Decisions"); nothing here is built beyond what PR #127 landed.
+
+Builds on [F0019](F0019-surface-semantics.md), against `5a7939af`. The acceptance changes described below refer to PR #127, merged at head `2e0fa9a0`; citations marked "on #127" refer to that head.
 
 **Model-wide success requires every requested claim to have a meaning, including its applicable fairness and settings, and a completed successful check.** Acceptance establishes that Lean has a typed reading of the model. A model may establish safety while temporal claims remain open. Report that result as partial safety.
 
 Lean remains the dependent core. Construct the ledger from translation and checker evidence outside Spock's search loop. Require no extra exploration, instrumentation or allocation in the Rust engine.
 
 Paths below abbreviate `formal/Pipeline/Pipeline/` as `P/`, its `Surface/` directory as `S/`, and `spock/crates/` as `R/`.
+
+This is a vrai-only layer. It reads spock's reports but does not change spock's language, output, JSON or exit codes; spock keeps promising that its search matched the model's `expect`, and the ledger adds vrai's larger promise that every requested claim has a Lean meaning and a completed check.
 
 ## 1. Identity and requests
 
@@ -152,7 +156,7 @@ For failed machine closure, the `unclosed` fixture prints:
 {"model":"unclosed","ok":false,"properties":[{"property":"stays_off","verdict":"not shown"},{"property":"turns_on","verdict":"not shown"}],"states":1,"why":"machine closure not shown"}
 ```
 
-These are the contracts on the #127 integration (`S/Cli.lean:101–123`, `S/Verify.lean:523–539`, `formal/Pipeline/scripts/temporal.lean:30–43`). A shared blocker suppresses every translated property's `holds`. Retain individual `not modelled: …` diagnostics for translation errors. An unsupported sibling alone leaves supported results available.
+These are the contracts on #127 (`S/Cli.lean:101–123`, `S/Verify.lean:523–539`, `formal/Pipeline/scripts/temporal.lean:30–43`). A shared blocker suppresses every translated property's `holds`. Retain individual `not modelled: …` diagnostics for translation errors. An unsupported sibling alone leaves supported results available.
 
 The ledger adapter reads `why` before interpreting `not shown`. Ignored fairness and unsupported constraints become `unsupported`. Unproved closure and unsuccessful proof attempts become `unknown`. `not a checked shape` remains `unsupported`.
 
@@ -228,7 +232,11 @@ CI success means complete accounting and agreement with reviewed expectations ac
 
 **Later.** Implement the full typed ledger, model theorem, tiered CLI, Rust evidence adapter, replay validators and additional operator semantics.
 
-## 8. Open questions for Josh
+## 8. Decisions
+
+Pending. Each choice below will be recorded here with its answer when Josh decides.
+
+### Open choices
 
 1. **Legacy `ok`.** Retain temporal success or redefine it as model-wide completion? Recommend retaining temporal success and introducing the separate ledger outcome.
 2. **Exit compatibility.** Change existing exits or introduce strict exits on a new command? Recommend the new command and preserve existing suite and diagnostic contracts.
