@@ -12,13 +12,13 @@ distinct states and verdict. A row is BAD when the engine answers `ok` or a viol
 that answer differs from the plain search's verdict, or when the engine's count differs from
 the orbits of a model that is closed under its group. --expect FILE lists `model verdict`
 pairs (`bad`: a wrong verdict, `unsound`: an answer with no warning on a model that is not
-symmetric, `error`: the engine gave no verdict, `lean_error`: Lean timed out or could not load
-the IR, `good`) the run must reproduce, for every model it compares and no other; exits 1
+symmetric, `choose_tie`: the specific symmetry refusal, `capped`: plain search exceeded
+the cap, `good`) the run must reproduce, for every model it compares and no other; exits 1
 otherwise. Without --expect, any row that is not `good` exits 1. --min-models N exits 1 when
-fewer models are compared, so a run that finds nothing does not pass. --vm runs `spock check` a
+fewer verdicts are compared. Refusals and skips do not count. --vm runs `spock check` a
 second time on the VM (`SPOCK_VM=1`) and exits 1 unless its count, verdict and warning are the
 machine code's, exactly."""
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, subprocess, sys
 
 ap = argparse.ArgumentParser()
 ap.add_argument("spock"); ap.add_argument("spockir"); ap.add_argument("ir"); ap.add_argument("specs")
@@ -34,21 +34,32 @@ def engine(spec, model, vm=False):
     env = {k: v for k, v in os.environ.items() if k != "SPOCK_VM"}
     if vm:
         env["SPOCK_VM"] = "1"
-    p = subprocess.run([a.spock, "check", "--no-cache", spec, "--model", model],
-                       capture_output=True, text=True, timeout=a.timeout, env=env)
-    out = p.stdout + p.stderr
-    m = re.search(rf"^{re.escape(model)}: (ok, )?([\d,]+) distinct", out, re.M)
-    n = int(m.group(2).replace(",", "")) if m else None
-    if "is violated" in out:
-        v = "violated"
-    elif m and m.group(1):
-        v = "ok"
-    else:
-        v = "error"
-    warn = "may be unsound" in out
-    return n, v, warn
+    backend = "VM" if vm else "machine"
+    # Ask for raw outcomes even when the spec declares an expectation. See
+    # spock/crates/spock/tests/check.rs for the symmetry refusal and exit codes.
+    try:
+        p = subprocess.run([a.spock, "check", "--no-cache", "--json", "--ignore-expect",
+                            spec, "--model", model, "--workers", "1"],
+                           capture_output=True, text=True, timeout=a.timeout, env=env)
+        report = json.loads(p.stdout)
+        outcome = report["outcome"]
+        result = p.returncode, outcome["kind"]
+        n = report["distinct"]
+        if report["model"] != model or type(n) is not int or n < 0:
+            raise ValueError("wrong model or invalid distinct count")
+        warn = any(w["code"] == "symmetry-choose" for w in report["warnings"])
+        if result == (0, "ok"):
+            return n, "ok", warn
+        if result == (12, "invariant"):
+            return n, "violated", warn
+        if result == (150, "error") and "this `choose` has several matches" in outcome["message"]:
+            return n, "choose_tie", warn
+        raise ValueError(f"unexpected exit {p.returncode}, outcome {outcome}")
+    except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
+        sys.exit(f"symreach: {model} {backend}: {exc}")
 
 bad = {}
+agreed = 0
 backends = {}  # model -> (machine code, VM) answers, where they differ
 for f in sorted(os.listdir(a.ir)):
     if not f.endswith(".json"):
@@ -61,26 +72,27 @@ for f in sorted(os.listdir(a.ir)):
     try:
         p = subprocess.run([a.spockir, "symreach", os.path.join(a.ir, f), str(a.cap)], capture_output=True,
                            text=True, timeout=a.timeout)
+        p.check_returncode()
         d = json.loads(p.stdout)
-    except (subprocess.TimeoutExpired, ValueError) as e:
-        print(f"{model}: Lean gave no answer ({type(e).__name__}) -> lean_error"); bad[model] = "lean_error"; continue
+    except (subprocess.SubprocessError, ValueError) as e:
+        sys.exit(f"symreach: {model}: Lean gave no answer ({e})")
     if d.get("plain", {}).get("capped"):
         # A deliberate skip, listed in the expect file like any other outcome.
         print(f"{model}: skipped, more than {a.cap} plain states"); bad[model] = "capped"; continue
     if "load" in d:
-        print(f"{model}: Lean load error {d['load']} -> lean_error"); bad[model] = "lean_error"; continue
-    try:
-        n, v, warn = engine(spec, model)
-        if a.vm:
-            on_vm = engine(spec, model, vm=True)
-            if on_vm != (n, v, warn):
-                backends[model] = {"machine": (n, v, warn), "vm": on_vm}
-                print(f"{model}: BACKENDS DIFFER machine={(n, v, warn)} vm={on_vm}")
-    except subprocess.TimeoutExpired:
-        n, v, warn = None, "error", False
-    if v == "error":
-        # No verdict from the engine is not agreement: before, it fell through to `good`.
-        print(f"{model:24} engine gave no verdict -> error"); bad[model] = "error"; continue
+        sys.exit(f"symreach: {model}: Lean load error {d['load']}")
+    n, v, warn = engine(spec, model)
+    if a.vm:
+        on_vm = engine(spec, model, vm=True)
+        if on_vm != (n, v, warn):
+            backends[model] = {"machine": (n, v, warn), "vm": on_vm}
+            print(f"{model}: BACKENDS DIFFER machine={(n, v, warn)} vm={on_vm}")
+        else:
+            agreed += 1
+    if v == "choose_tie":
+        print(f"{model:24} refused a choose tie under symmetry")
+        bad[model] = v
+        continue
     plain_v = "violated" if d["plain"]["invariant"] else "ok"
     closed = d["closure"]["open"] == 0
     r = d["reduced"]
@@ -97,11 +109,11 @@ for f in sorted(os.listdir(a.ir)):
           f"engine={n} {v}{' (warns)' if warn else ''} -> {verdict}"
           + (f" [missed {d['reduced_plain_steps']['plain_states_missed']} reachable states]" if not closed else ""))
 problems = []
-compared = sum(1 for v in bad.values() if v not in ("capped", "lean_error"))
+compared = sum(1 for v in bad.values() if v in ("good", "bad", "unsound"))
 if compared < a.min_models:
     problems.append(f"{compared} models compared, fewer than --min-models {a.min_models}")
 if a.vm:
-    print(f"VM: {len(bad) - len(backends)} models answered the same on both backends, {len(backends)} differ")
+    print(f"VM: {agreed} models answered the same on both backends, {len(backends)} differ")
     if backends:
         problems.append(f"the backends differ: {backends}")
 if a.expect:
