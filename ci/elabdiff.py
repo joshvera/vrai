@@ -13,6 +13,7 @@ usage: elabdiff.py graphs  GRAPHS_JSONL... SRC_DIR
        elabdiff.py effects PIPELINE SRC_DIR IR_DIR SPOCK_DIR EXPECTED [--max-states N]
                            [--samples K]
        elabdiff.py props   PIPELINE SRC_DIR SPOCK_DIR EXPECTED --spock-bin BIN --exporter DUMP [--only SUBSTR]
+       elabdiff.py props-inventory (--write | --base REV)
        elabdiff.py verdicts PIPELINE SRC_DIR SPOCK_BIN WORK --min-agree N [--timeout S]
                            [--allow FILE] [--spock DIR] [--only SUBSTR] [--jobs J]
                            [--models FILE] [--refused LEDGER]
@@ -49,6 +50,9 @@ effects  M11, the effect form (`Tr.trFx`: operations kept, the handler apart) of
 props    S3b, full temporal accounting across specs and examples. Re-export with
          surface_ast_dump --inventory, reconcile the split graphs and Lean census,
          then compare both checkers with EXPECTED. --only is investigative.
+         --inventory-base REV also checks the generated headline inventory and losses.
+props-inventory  Regenerate from the reviewed ledger or check it against a git base.
+         Use --write after updating the ledger, then --base origin/main before submitting.
 verdicts the binary users run against Lean, on every model the translator accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
          `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
@@ -320,9 +324,12 @@ def refines(a):
     sys.exit(1 if bad else 0)
 
 def props(a):
-    from props import compare
+    from props import check_inventory, compare, expectations
     try:
-        compare(a, stem)
+        if a.cmd == "props-inventory":
+            check_inventory(a.expected, expectations(a.expected, None), a.inventory_base, a.write)
+        else:
+            compare(a, stem)
     except (ValueError, KeyError, TypeError, OSError) as e:
         sys.exit(f"property comparison failed: {e}")
 
@@ -1002,7 +1009,13 @@ def main():
     t.add_argument("spock"); t.add_argument("expected"); t.add_argument("--spock-bin", required=True)
     t.add_argument("--exporter", required=True)
     t.add_argument("--only", help="investigative subset by source or model substring")
+    t.add_argument("--inventory-base", help="also check headline coverage against this git revision")
     t.set_defaults(f=props)
+    inv = sub.add_parser("props-inventory")
+    mode = inv.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--base", dest="inventory_base", help="git revision before the change")
+    mode.add_argument("--write", action="store_true", help="refresh the checked-in inventory")
+    inv.set_defaults(f=props, expected="ci/props_expected.txt")
     h = sub.add_parser("discipline"); h.add_argument("pipeline"); h.add_argument("graph_dump")
     h.add_argument("spock"); h.add_argument("expected"); h.set_defaults(f=discipline)
     v = sub.add_parser("verdicts"); v.add_argument("pipeline"); v.add_argument("ast")

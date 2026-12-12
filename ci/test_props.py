@@ -213,5 +213,150 @@ sys.exit(r.returncode)
         self.compare([model], error="law Max<Q>::comm")
 
 
+class HeadlineInventory(unittest.TestCase):
+    """Exercise the same property comparison with source and ledger changed together."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "specs").mkdir()
+        (self.root / "ci").mkdir()
+        (self.root / "docs/review").mkdir(parents=True)
+        self.items = self.root / "docs/review/items.toml"
+        self.items.write_text('[[claim]]\nid="C2"\ntitle="Liveness"\nitems=["Stab"]\n'
+                              '[[claim]]\nid="C4"\ntitle="Translator"\nitems=["propsOf"]\n'
+                              '[[item]]\nid="Stab"\nrepo="vrai"\nfile="Live.lean"\n'
+                              '[[item]]\nid="propsOf"\nrepo="vrai"\nfile="Full.lean"\n')
+        self.expected = self.root / "ci/props_expected.txt"
+        self.snapshot = self.root / "ci/props_inventory.txt"
+        self.notes = self.root / "ci/props_explanations.txt"
+        self.notes.write_text("")
+        self.model = "specs/check.spock live"
+        self.key = f"{self.model} | temporal State::goal"
+        self.snapshot.write_text(f"C2,C4 | {self.key} | checked | checked | antecedent\n")
+        self.git("init", "-q")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+    def baseline(self):
+        self.git("add", ".")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+                 "commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def fixture(self, formula="always(State::off)", policy="run", verdict="ok", engine="ok",
+                result=HELD, name="goal"):
+        source = (ROOT / "formal/Pipeline/scripts/temporal.spock").read_text().split("model safety")[0]
+        source = source.replace("fn stays_off() -> Temporal { always(State::off) }",
+                                "fn goal() -> Temporal { " + formula + " }")
+        request = f"properties = [State::{name}];" if result else ""
+        (self.root / "specs/check.spock").write_text(source + """
+model live {
+    init = State::init;
+    next = State::idle;
+    """ + request + "\n}\n")
+        rows = [f"{self.model} | model | {policy} fair=0/0/0 | {verdict} | {engine}"]
+        if result:
+            rows.append(f"{self.model} | temporal State::{name} | {result}")
+        self.expected.write_text("\n".join(rows) + "\n")
+
+    def compare(self, base, message):
+        import argparse
+        import elabdiff
+        import props
+
+        data = subprocess.check_output([EXPORT, "specs/check.spock"], cwd=self.root)
+        graphs = self.root / "src"
+        graphs.mkdir()
+        (graphs / "specs_check.json").write_bytes(data)
+        args = argparse.Namespace(expected=self.expected, only=None, pipeline=str(PIPELINE),
+                                  spock=self.root, ast=graphs, exporter=EXPORT, spock_bin=SPOCK,
+                                  inventory_base=base)
+        with self.assertRaisesRegex(ValueError, message):
+            props.compare(args, elabdiff.stem)
+
+    def refusal(self):
+        self.fixture("potentially_always(State::off)", verdict="open",
+                     result="run | unsupported:translator: the temporal operator "
+                            "potentially_always | established:engine report")
+
+    def test_refusal_even_when_rust_still_checks(self):
+        base = self.baseline()
+        self.refusal()
+        self.compare(base, "unexplained.*State::goal.*lean.*refused")
+
+    def test_unknown_even_when_engine_reports_violation(self):
+        base = self.baseline()
+        self.fixture("eventually(State::on)", verdict="open", engine="property State::goal",
+                     result="run | unknown:not shown | unknown:reported violation")
+        self.compare(base, "unexplained.*State::goal.*rust.*unknown")
+
+    def test_omitted_with_incomplete_explanation(self):
+        base = self.baseline()
+        self.notes.write_text(f"C2 | {self.key} | lean | omitted | too slow | \n")
+        self.fixture(policy="slow", verdict="unchecked:slow", engine="unchecked:slow",
+                     result="slow | unchecked:slow | unchecked:slow")
+        self.compare(base, "issue")
+
+    def test_disappeared_even_if_previously_unchecked(self):
+        self.snapshot.write_text(f"C2,C4 | {self.key} | refused | omitted | antecedent\n")
+        base = self.baseline()
+        self.fixture(name="can_stay", verdict="open",
+                     result="run | unsupported:translator: the temporal operator "
+                            "potentially_always | established:engine report")
+        self.compare(base, "unexplained.*State::goal.*removed")
+
+    def test_empty_even_with_model(self):
+        base = self.baseline()
+        self.fixture(policy="no-temporal", verdict="unchecked:no-temporal",
+                     engine="unchecked:no-temporal", result=None)
+        self.compare(base, "empty property inventory")
+
+    def test_omission_even_with_updated_snapshot_and_partial_waiver(self):
+        base = self.baseline()
+        self.fixture(policy="slow", verdict="unchecked:slow", engine="unchecked:slow",
+                     result="slow | unchecked:slow | unchecked:slow")
+        self.snapshot.write_text(f"C2,C4 | {self.key} | omitted | omitted | antecedent\n")
+        self.notes.write_text(f"C2 | {self.key} | lean | omitted | exhausts memory | #175\n")
+        self.compare(base, "unexplained.*C4.*State::goal.*lean.*omitted")
+
+    def test_stale_explanation_cannot_excuse_new_loss(self):
+        self.notes.write_text(self.explain_refusal())
+        base = self.baseline()
+        self.refusal()
+        self.compare(base, "unexplained.*State::goal.*lean.*refused")
+
+    def test_stale_inventory(self):
+        base = self.baseline()
+        self.fixture()
+        self.snapshot.write_text("")
+        self.compare(base, "stale ci/props_inventory")
+
+    def explain_refusal(self):
+        return "".join(f"{cid} | {self.key} | lean | refused | unsupported operator | #175\n"
+                       for cid in ("C2", "C4"))
+
+    def refresh_and_check(self, base):
+        for mode in (["--write"], ["--base", base]):
+            subprocess.run([sys.executable, DIFF, "props-inventory", *mode],
+                           cwd=self.root, check=True)
+
+    def test_explained_refusal(self):
+        base = self.baseline()
+        self.refusal()
+        self.notes.write_text(self.explain_refusal())
+        self.refresh_and_check(base)
+        self.assertIn(f"C2,C4 | {self.key} | refused | checked", self.snapshot.read_text())
+
+    def test_gain(self):
+        self.snapshot.write_text(f"C2,C4 | {self.key} | unknown | omitted | antecedent\n")
+        base = self.baseline()
+        self.fixture()
+        self.refresh_and_check(base)
+        self.assertIn("# C2 | 1 | 1 0 0 0 | 1 0 0 0", self.snapshot.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

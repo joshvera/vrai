@@ -68,6 +68,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2  # Compare the reconciled property inventory with the first parent.
       - uses: ./.github/actions/pipeline-build
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
@@ -176,11 +178,11 @@ jobs:
         run: python3 ci/elabdiff.py effects formal/Pipeline/.lake/build/bin/pipeline src ir spock ci/effects_expected.txt --max-states 300 --samples 200
       - name: the handle discipline of the effect form against spock's effect test cases
         run: python3 ci/elabdiff.py discipline formal/Pipeline/.lake/build/bin/pipeline spock/target/release/examples/surface_ast_dump spock ci/discipline_expected.txt
-      - name: temporal properties of the corpus, and spock check's verdicts beside them
+      - name: reconcile headline coverage with the corpus and both temporal checkers
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
           python3 ci/test_props.py
-          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
+          python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump --inventory-base HEAD^1
       - name: remember that these inputs passed (ci/memo.py)
         run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - uses: actions/upload-artifact@v4

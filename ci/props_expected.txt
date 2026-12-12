@@ -827,3 +827,16 @@ specs/yo_yo_pruning.spock five_nodes | invariant State::type_ok | inventory | un
 specs/yo_yo_pruning.spock five_nodes | invariant State::neighbor_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/yo_yo_pruning.spock five_nodes | invariant State::finish_iff_terminated | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/yo_yo_pruning.spock five_nodes | temporal State::liveness | run | established | established:engine report
+
+# Named testbed models outside specs/ and examples/. The pinned files still use
+# legacy effect syntax. Record the effective requests explicitly, never as runs.
+# redb.cert inherits walk (no named requests). Both raft instances inherit small.
+testbed@4fe6f53/specs/redb/redb.spock cert | refinement specs/redb/store.spock::refines store::main via State::as_store | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::election_safety | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::committed_agree | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | invariant State::commit_in_log | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3 | refinement specs/raftrs/raftrs_commit.spock::refines raftrs_commit::main via State::as_commit | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | invariant State::election_safety | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | invariant State::committed_agree | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | invariant State::commit_in_log | external | unchecked:legacy effects | unchecked:legacy effects
+testbed@21f8d8c/specs/raftrs/raftrs.spock cert3_small | refinement specs/raftrs/raftrs_commit.spock::refines raftrs_commit::main via State::as_commit | external | unchecked:legacy effects | unchecked:legacy effects
