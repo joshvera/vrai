@@ -246,7 +246,10 @@ jobs:
           specs="$(grep -rl 'symmetry *=' bench/effects --include='*.spock' | sort)"
           ./target/release/examples/ir_dump ../sym-effects-ir $specs > ../sym-effects-census.jsonl
           echo "models: $(ls ../sym-effects-ir | wc -l)"
+      - name: check the symmetry comparison gate
+        run: python3 ci/test_symreach.py
+      # 10 verdicts, one expected choose tie and one capped search.
       - name: the engine against Lean's oracle
         run: >
           python3 ci/symreach.py spock/target/release/spock formal/SpockIR/.lake/build/bin/spockir
-          sym-effects-ir spock --expect ci/symreach_expect.txt --vm --min-models 11
+          sym-effects-ir spock --expect ci/symreach_expect.txt --vm --min-models 10
