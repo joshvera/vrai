@@ -805,8 +805,9 @@ no state or step constraints, machine closure and satisfaction of every translat
 `checkElabProps_sound` proves this about the front end's reported meaning. It gives no
 guarantee about Rust's lowering or verdicts.
 
-`pipeline props` can show a supported property alongside an unsupported one with aggregate
-`ok: false`. If fairness is ignored or machine closure is unproved, the report explains why
+`pipeline props` can show a supported property alongside an unsupported one, or prove
+termination despite an invariant violation, with aggregate `ok: false`. If fairness is
+ignored or machine closure is unproved, the report explains why
 and withholds individual successes. A failed proof attempt supplies no counterexample.
 `pipeline verdict` still checks safety independently. To reproduce from `formal/Pipeline`,
 export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
