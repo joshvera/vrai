@@ -551,6 +551,59 @@ For Josh:
 4. **`LeadsToFC`**: accept it as the meaning of `leads_to` under per-action fairness and constraints, in `formal/Pipeline`. Without it ML-L's exit is `ElabRefinesC` alone. Open since rev 5.
 5. **Rule B** as part of the syntactic rule (recommended), or send those models to VC 5 in SMT form. Open since rev 4.
 
+## 12. Replaying the generated four-process certificate
+
+The baseline and tool sources are commit `32eb6f732690a699022187942e58013575cc1a0e`.
+In a detached checkout, `git grep -nE 'InitC|nonvacuous' -- formal/Pipeline/Pipeline/Proofs/Gen/Ewd998Four`
+finds no match. The handwritten `Ewd998/Live.lean` already has `fourNonvacuous`.
+The generated `Safe`, `Leads` and `Ref` prove their closed statements. The missing step
+for their own `m` is to take the head using `init_ne`, obtain its encoding and constraint
+from `initOk`, then apply `stateIn_eq`. In `Proofs/CertFour.lean`, `admissible` gives
+`∃ s, m.InitC s` and `nonvacuous` uses machine closure and refinement to give a fair
+behaviour and its fair image. Safety alone only guarantees a raw initial state.
+
+For `Tr.Frontend.ofJson GenG.ewd998`, model `four`, the replay checks
+
+- `safe` (`ElabSafeC`), including global checks and local safety at constrained reachable states.
+  Integers are checked signed 64-bit, counters and pending counts are bounded above by 3,
+  token q by 9, and deadlock checking is off.
+- `leadsTo` (`ElabLeadsToFC`, `"liveness"`). On every constrained behaviour with weak
+  fairness of `system` using constrained enabledness, termination at k implies detection
+  at some j ≥ k. Existence of a fair behaviour does not establish that termination occurs.
+- `refines` (`ElabRefinesC`, index 0). The target is plain. Safety, machine closure and
+  fair refinement via `as_td` to `async_termination_detection::main` with weak fairness of
+  `detect_termination` hold. `SimOut` covers even excluded successors of reachable states.
+
+The two new deductions on generated terms use only standard Lean axioms. Connecting
+the three statements to the graph uses compiled `native_decide` in `model_elab`,
+`leads_elab` and `refine_elab`, respectively. The source witness check uses `refine_elab`.
+Reproduction checks agreement with the Rust parser/exporter. It assumes that reading of
+the files and the Lean translator and evaluator as semantics. It supplies no independent
+parser validation or equivalence to the production engine.
+
+A separately assigned Astra reviewer runs the following on Linux with Bash, GNU tools,
+Python 3, rustup and elan. Set `candidate` to the full integrated SHA available locally.
+
+```bash
+set -e
+review=$(mktemp -d)/four
+git worktree add --detach "$review" "${candidate:?}"
+cd "$review"
+rustup toolchain install 1.97 --profile minimal
+elan toolchain install leanprover/lean4:v4.36.0
+bash formal/Pipeline/scripts/cert-four.sh
+git status --short
+```
+
+Record the SHA, versions and exit status. Require all manifest entries, graph and five
+generated files to match, all three rejection messages, a successful Lean check and a clean
+tree. The exporter, graph printer and writer revisions are pinned by file digest in
+`formal/Pipeline/scripts/cert-four.sha256`. Review changes to their dependencies against
+the baseline. Repeat cold after integration changes including initialization changes.
+`lean-full` covers the proof imports, proof regeneration and axiom audit. It does not run
+this replay, source graph comparison or negative controls. Neither CI nor the author's
+run discharges independent replay.
+
 ## Shortcuts
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
