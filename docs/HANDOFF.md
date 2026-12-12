@@ -8,6 +8,11 @@ below) for an agent that has repository access but none of the earlier conversat
 is the one-time transfer of context behind them. Where this file and the code disagree,
 the code wins: re-check any number here before relying on it.
 
+**Recovery note (2026-12-12 UTC).** [#151](https://github.com/joshvera/vrai/pull/151)
+preserves the inference plan and a partial L0 corpus table.
+[#140](https://github.com/joshvera/vrai/pull/140) preserves two lowering diagnostics,
+`Explain.lean` and `WhyA.lean`. The inventory below describes the original snapshot.
+
 Labels used below:
 
 - **Decided (Josh, date)**: an explicit decision by Josh. Do not reopen without asking him.
@@ -297,7 +302,7 @@ Correctness and claims:
 - `effects::visit::Subst` name capture fixed in #101; the rewrite fuzzer has an
   alpha-renaming mode (R16).
 - Walk coverage credits a guard id in a weaker form (short-circuit under a unique-cause
-  id, about 50 of 6,252). Symmetry `choose` ties only warn.
+  id, about 50 of 6,252). Symmetry `choose` emits a load-time warning; an encountered tie is refused at runtime with exit 150.
 
 Process:
 
@@ -427,7 +432,8 @@ Dead ends and negative results worth knowing:
    with `--exact`. Acceptance: corpus verdicts unchanged except listed, intended
    differences; perf gate green.
 5. **Close F0019 refusals for 0.16 features and past-time properties** (#137).
-   Acceptance: `ci/tr_refused_cases.txt` shrinks; trdiff/census agree.
+   Acceptance: `ci/tr_refused_cases.txt` shrinks; `ci/elabdiff.py census`,
+   `ci/elabdiff.py trir` (check-case ledger), and `ci/elabdiff.py diff` (corpus) agree.
 6. **Widen F0020 lowering check** (`enabled`, sequence elements, `sum`). Acceptance:
    `ci/lowercheck_proved.txt` grows; no new `differ`.
 7. **Unbounded liveness L0** (§4.1). First commit the plan to `docs/` if Josh agrees.
