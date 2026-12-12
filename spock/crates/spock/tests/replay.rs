@@ -473,3 +473,35 @@ fn experimental_finalize_is_hidden() {
     assert!(help.status.success());
     assert!(!String::from_utf8(help.stdout).unwrap().contains("experimental-finalize"));
 }
+
+#[test]
+fn experimental_replay_is_hidden_and_uses_the_sealing_checker_by_default() {
+    let help = Command::new(cli()).args(["trace", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    assert!(!String::from_utf8(help.stdout).unwrap().contains("experimental-replay"));
+    let help =
+        Command::new(cli()).args(["trace", "experimental-replay", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8(help.stdout).unwrap().contains("EXPERIMENTAL"));
+    for mode in ["imports", "tally-server", "tally-system"] {
+        let (dir, receipt) = run(mode, true);
+        let id = finalize(dir.path(), &receipt, 0);
+        let moved = tempfile::tempdir().unwrap();
+        fs::rename(dir.path().join("sealed"), moved.path().join("package")).unwrap();
+        dir.close().unwrap();
+        let output = Command::new(cli())
+            .current_dir(moved.path())
+            .args(["trace", "experimental-replay", "package", "--package-id", id.trim()])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(14), "{mode}: {output:?}");
+        #[derive(serde::Deserialize)]
+        struct ResultRow {
+            line: usize,
+            package_id: String,
+        }
+        let result: ResultRow = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result.line, if mode == "imports" { 13 } else { 2 });
+        assert_eq!(result.package_id, id.trim());
+    }
+}

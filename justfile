@@ -112,3 +112,76 @@ replay-m1-package:
 
 replay-m1-tally model=(home_directory() / "github/vrai-demo/model/sync.spock"):
     cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.97 test --locked -p spock-cli --test replay tally_
+
+# F0024 EXPERIMENTAL. Supply the same private directory to both recipes.
+replay-m2 target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    [[ "$target" == /private/tmp/* && ! -L "$target" && -O "$target" && -d "$target" ]]
+    cd spock
+    rustfmt --edition 2024 --check --config skip_children=true crates/spock/src/trace.rs crates/spock/src/trace/package.rs crates/spock/src/trace/package/{replay.rs,replay/*.rs} crates/spock/tests/replay.rs crates/spock_types/src/{lib,trace}.rs
+    cargo +1.97 test --offline --locked -p spock-cli --bin spock --test replay --no-run --target-dir "$target" --message-format=json-render-diagnostics >"$target/build.jsonl"
+    for name in spock replay; do
+        exe=$(jq -ser --arg name "$name" '[.[] | select(.target.name == $name and .profile.test and .executable) | .executable] | if length == 1 then .[0] else error("expected one test executable") end' "$target/build.jsonl")
+        cp "$exe" "$target/$name-tests"
+    done
+    python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
+    export PATH="$(dirname "$python"):$PATH"
+    shasum -a 256 "$target/debug/spock" "$target/spock-tests" "$target/replay-tests" | tee "$target/pins"
+    shasum -a 256 -c "$target/pins"
+    cd crates/spock
+    export REPLAY_TEST_CLI="$target/debug/spock"
+    unset REPLAY_EVIDENCE REPLAY_TALLY_MODEL REPLAY_TEST_LOCK
+    "$target/replay-tests" | tee "$target/replay.log"
+    grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/replay.log"
+
+# The historical fixture needs the reviewed #244 checker. No Cargo invocation.
+replay-m2-controls target before="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    export M2_CLI="$target/debug/spock"
+    export M1_CHECKER=/private/tmp/vrai-replay-corruption-2526236/debug/spock
+    export M2_REHASH=/private/tmp/replay-rehash-m2-final M2_CORRUPTION=/private/tmp/replay-corruption-m2-2526236
+    export M2_BACKEND="$HOME/github/vrai/.worktrees/codex/replay-rehash/research/tally-witnesses/backend-867.jsonl"
+    export M2_TALLY_MODEL="$HOME/github/vrai-demo/model/sync.spock"
+    base="$HOME/github/vrai/.worktrees/review/replay-m1"
+    [[ ! "$base" -ef . && $(git -C "$base" rev-parse HEAD) == 25262363550c9493ae3e7e62c82b80d14e227983 ]]
+    git -C "$base" diff --no-ext-diff --quiet HEAD -- spock
+    shasum -a 256 -c "$target/pins"
+    shasum -a 256 -c - <<EOF
+    52887403af395e4d58e6e1e09af141c55d0626567e39d1a129e6e5885a3a9e25  $M1_CHECKER
+    b6ac26436b9b861e960f7ba087659d38cf20b5b02ad246c06bb7ad81a51d2c8d  $M2_REHASH/ids.json
+    c77a4798f1b3adb018cce43dc8fb81348735242d5e4aa64271dfd49ac770dd57  $M2_BACKEND
+    a80d02275b3014bfd7214e5394eed9ce05e13fb38cd2c05d8b37733c5d42d7d0  $M2_TALLY_MODEL
+    EOF
+    unset M2_BASELINE
+    tests="$target/spock-tests"
+    (cd "$base/spock/crates/spock" && M2_BASELINE=1 "$tests" --ignored --nocapture --test-threads=1 _controls) >"$target/red.log" 2>&1 && exit 1
+    grep -E 'cases,|test result:|isolated missing pending ->' "$target/red.log"
+    grep -q '0 passed; 4 failed' "$target/red.log"
+    for counts in '53 cases, 51 failures' '4 cases, 4 failures' '37 cases, 31 failures' '13 cases, 10 failures'; do
+        grep -Fxq "$counts" "$target/red.log"
+    done
+    grep -q 'isolated missing pending -> 14' "$target/red.log"
+    before={{quote(before)}}
+    if [[ -n "$before" ]]; then
+        [[ ! "$before" -ef . ]]
+        shasum -a 256 -c "$before/pin"
+        (cd "$before" && M2_CLI="$before/spock-first" "$tests" --ignored --nocapture record_and_gate_controls) >"$target/review-red.log" 2>&1 && exit 1
+        grep -Fx '4 cases, 4 failures' "$target/review-red.log"
+        [[ $(grep -c -- '-> 14' "$target/review-red.log") == 4 ]]
+    fi
+    "$tests" --ignored --nocapture --test-threads=1 trace::package::replay::tests | tee "$target/green.log"
+    grep -q 'test result: ok. 6 passed' "$target/green.log"
+    cd spock/crates/spock
+    "$tests" --skip trace::package::replay::tests | tee "$target/unit.log"
+    grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/unit.log"
+    python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
+    unset REPLAY_EVIDENCE REPLAY_TEST_LOCK
+    export PATH="$(dirname "$python"):$PATH" REPLAY_TEST_CLI="$M2_CLI"
+    PYTHONOPTIMIZE=2 REPLAY_TALLY_MODEL="$M2_TALLY_MODEL" "$target/replay-tests" tally_ experimental_replay_is_hidden | tee "$target/demo.log"
+    grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/demo.log"
