@@ -51,7 +51,8 @@ props    S3b, full temporal accounting across specs and examples. Re-export with
          then compare both checkers with EXPECTED. --only is investigative.
 verdicts the binary users run against Lean, on every model the translator accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
-         `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
+         `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound` or `initialChecksC_complete`.
+         Matching empty-init errors are counted apart from safety agreements. Verdicts must agree, and
          for complete, unreduced safe searches so must the distinct states, generated transitions
          and depth (not under a symmetry, which spock counts by representatives).
          Lean's `unknown` (search limits, timeout), spock's timeouts and `partial` (spock
@@ -826,6 +827,9 @@ def spock_class(rep):
     if k == "error":
         # An erring step or a 64-bit overflow is a failing state of `SafeC`.
         cause = o.get("cause")
+        if cause == "internal" and o.get("message") in (
+                "no initial state was generated", "no initial state satisfies the constraints"):
+            return "empty_init"
         if cause == "undefined" or (cause == "limit" and "overflow" in o.get("message", "")):
             return "unsafe"
         return f"error {cause}: {o.get('message', '')[:120]}"
@@ -881,6 +885,8 @@ def verdicts(a):
             r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model],
                     timeout=a.timeout)
             lean = last_json(r)
+            if r.returncode or lean.get("model") != model:
+                lean = {"rejected": f"no verdict for {model}: {lean}"}
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
         if lean.get("verdict") == "no_states":
@@ -899,7 +905,7 @@ def verdicts(a):
         row = {"spec": spec, "model": model, "lean": lean, "seconds": seconds}
         problems = []
         engine = None
-        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe"):
+        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe", "empty_init"):
             engine = engine_reports(spec, model)
         if engine is None:
             row["class"] = "lean_unknown"
@@ -913,9 +919,9 @@ def verdicts(a):
                     continue
                 got = spock_class(rep)
                 row[mode] = {k: rep[k] for k in ("outcome", "distinct", "generated", "depth")}
-                if got == "refines":
+                if got == "refines" and lean["verdict"] != "empty_init":
                     row["refines_stop"] = True
-                elif got not in ("safe", "unsafe"):
+                elif got not in ("safe", "unsafe", "empty_init"):
                     problems.append(f"{mode}: spock {got}")
                 elif got != lean["verdict"]:
                     problems.append(f"{mode}: spock {got} ({rep['outcome']['kind']}), Lean {lean['verdict']}")
@@ -938,6 +944,8 @@ def verdicts(a):
                 if not row["rerun_same"]:
                     problems.append("not deterministic: a fresh run of spock or Lean answered differently")
             row["class"] = "disagree" if problems else "partial" if row.get("refines_stop") else "agree"
+            if row["class"] == "agree" and lean["verdict"] == "empty_init":
+                row["class"] = "empty_init"
             row["problems"] = problems
         key = f"{spec} {model}"
         if key in allow:
@@ -955,11 +963,12 @@ def verdicts(a):
                "models": len(rows), "agree": count["agree"], "disagree": count["disagree"],
                "lean_unknown": count["lean_unknown"], "spock_timeout": count["spock_timeout"],
                "counts_compared": compared, "counts_not_compared": count["agree"] - compared,
-               "partial": count["partial"],
+               "partial": count["partial"], "empty_init": count["empty_init"],
                "unsafe_agree": sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "unsafe"),
                "seconds": round(time.time() - t_start)}
     os.makedirs(a.work, exist_ok=True)
-    json.dump({"summary": summary, "models": rows}, open(os.path.join(a.work, "verdicts.json"), "w"), indent=1)
+    with open(os.path.join(a.work, "verdicts.json"), "w") as out:
+        json.dump({"summary": summary, "models": rows}, out, indent=1)
     print(json.dumps(summary))
     for r in stale:
         print(f"listed in {a.allow} but agrees now: {r['spec']} {r['model']}")

@@ -83,6 +83,10 @@ Instances:
 
 ## Verdicts and their statements
 
+A stateful explicit safety success also requires `∃ s, M.InitC s` (`hasInitC_iff`, #170).
+This is separate from `SafeC`, whose initial witness need only satisfy raw `Init`.
+Excluding every candidate can leave `SafeC` true. Missing roots alone give no refutation.
+
 | Verdict | Theorem | Route |
 |---|---|---|
 | holds | `verify_sound : verify M = true → Safe M` (and the IR and symmetric variants) | all |

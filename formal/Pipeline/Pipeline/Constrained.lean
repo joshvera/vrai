@@ -365,6 +365,17 @@ theorem mem_initsC {M : Model} {s : Val} (h : s ∈ initsC M) : M.InitC s := by
   simp only [initsC, List.mem_filter, beq_iff_eq] at h
   exact h
 
+/-- A successful stateful explicit check also needs a root inside the constraints. -/
+theorem hasInitC_iff {M : Model} : (initsC M).isEmpty = false ↔ ∃ s, M.InitC s := by
+  rw [List.isEmpty_eq_false_iff]
+  constructor
+  · intro h
+    obtain ⟨s, hs⟩ := List.exists_mem_of_ne_nil _ h
+    exact ⟨s, mem_initsC hs⟩
+  · rintro ⟨s, hi, hc⟩
+    have h : s ∈ initsC M := List.mem_filter.mpr ⟨hi, beq_iff_eq.mpr hc⟩
+    exact List.ne_nil_of_mem h
+
 theorem mem_succsC {M : Model} {s s' : Val} (h : s' ∈ succsC M s) : M.NextC s s' := by
   simp only [succsC, List.mem_filter, beq_iff_eq] at h
   exact h
@@ -408,6 +419,27 @@ def localCB (M : Model) (s : Val) : Bool :=
 private theorem all_of_holds {M : Model} {s : Val} (h : M.Holds s) :
     M.invs.all (fun φ => isTrue (M.ev (Model.env s) φ)) = true :=
   List.all_eq_true.2 fun φ hφ => isTrue_iff.2 (h φ hφ)
+
+/-- Failures that take precedence over missing roots. Even an excluded candidate
+must have defined constraints and satisfy the invariants. -/
+def initialChecksC (M : Model) : Bool :=
+  let i := M.evA (fun _ => none) M.init
+  M.assumes.all (fun φ => isTrue (M.ev (fun _ => none) φ)) && !i.2 &&
+    i.1.all fun s => match M.stateIn s with
+      | some true => true
+      | some false => M.invs.all (fun φ => isTrue (M.ev (Model.env s) φ))
+      | none => false
+
+theorem initialChecksC_complete {M : Model} (h : SafeC M) : initialChecksC M = true := by
+  simp only [initialChecksC, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, isTrue_iff]
+  refine ⟨⟨h.1.1.1, h.1.1.2.1⟩, fun s hs => ?_⟩
+  have hok := h.1.2 s hs
+  cases hc : M.stateIn s with
+  | none => exact absurd hc hok.1
+  | some b =>
+    cases b with
+    | true => rfl
+    | false => simpa only [List.all_eq_true, isTrue_iff] using all_of_holds (hok.2 hc)
 
 theorem stepOkB_complete {M : Model} {s s' : Val} (h : M.StepOk s s') : stepOkB M s s' = true := by
   obtain ⟨hne, hex, hp⟩ := h

@@ -309,9 +309,12 @@ def fairOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (main : Nat) :
     let cx : Cx := { st, unit := main, fn := "fair", self := some "self" }
     (trFair S 1000 _ cx e).toOption.getD []
 
-/-- A model without `init` and `next`: spock checks its assumptions only (`Elab.elabParts`). -/
+/-- After `check`, only an assumption-only model lacks both a spec and explicit behavior. -/
 def stateless (st : _root_.Surface.Check.St) : Bool :=
-  (setting st "init").isNone && (setting st "next").isNone
+  !st.model.entries.any fun
+    | .spec .. => true
+    | .set k _ _ => k.text == "init" || k.text == "next"
+    | _ => false
 
 def deadlockOf (st : _root_.Surface.Check.St) : E Bool :=
   match setting st "deadlock" with

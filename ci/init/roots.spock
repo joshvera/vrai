@@ -1,0 +1,27 @@
+struct State { x: Int }
+impl State {
+    action init() -> State { any x in 0..=1 { State { x } } }
+    action empty() -> State { require false; State { x: 0 } }
+    action broken() -> State { State { x: 1 / 0 } }
+    action next(self) -> State { require self.x < 2; State { x: self.x + 1 } }
+    fn never(self) -> Bool { false }
+    fn valid(self) -> Bool { self.x >= 0 }
+    fn positive(self) -> Bool { self.x > 0 }
+    fn invalid(self) -> Bool { 1 / self.x > 0 }
+    fn live() -> Temporal { eventually(State::positive) }
+}
+fn yes() -> Bool { true }
+fn no() -> Bool { false }
+spec inherited { init = State::empty; next = State::next; }
+model via_spec { spec = inherited; assumptions = [yes]; }
+model base { init = State::init; next = State::next; deadlock = false; }
+model empty { ..base; init = State::empty; assumptions = [yes]; }
+model excluded { ..base; constraints = [State::never]; invariants = [State::valid]; }
+model temporal { ..empty; properties = [State::live]; }
+model partial_init { ..base; constraints = [State::positive]; }
+model violated { ..excluded; invariants = [State::never]; }
+model invalid { ..base; constraints = [State::invalid]; }
+model broken { ..base; init = State::broken; }
+model contradiction { ..empty; assumptions = [no]; }
+model only { assumptions = [yes]; }
+model false_only { assumptions = [no]; }

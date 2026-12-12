@@ -18,6 +18,7 @@ open TypedTLA
 /-- What the translator makes of a model (`Elab.Elabd`). -/
 structure TFull where
   model : TModel
+  assumptionsOnly : Bool := false
   state : String
   invNames : List String
   stabs : List (String × Tm .empty (Pipeline.Model.selfTy model.S) .bool)
@@ -165,7 +166,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
   let refs (k : String) : List SExpr := ((setting st k).map listOf).getD []
   let names (k : String) : E (List String) := (refs k).mapM (refName st)
   if stateless st then
-    return { model := t, state := "", invNames := [], stabs := [], props := [], propErrs := []
+    return { model := t, assumptionsOnly := true, state := "", invNames := [], stabs := [], props := [], propErrs := []
              ignored := if (setting st "expect").isSome then ["expect"] else [], leads := []
              constraintNames := [], stepConstraintNames := [], stepPropNames := []
              terminalName := none }
@@ -214,7 +215,7 @@ def trFull (st : _root_.Surface.Check.St) : E TFull := do
 
 /-- The model as the commands read it (`Meaning`), its typing dropped. -/
 def TFull.meaning (t : TFull) : Meaning :=
-  { model := t.model.M, state := t.state, invNames := t.invNames
+  { model := t.model.M, assumptionsOnly := t.assumptionsOnly, state := t.state, invNames := t.invNames
     stabs := t.stabs.map fun (n, p) => (n, p.e)
     props := t.props.map fun (n, p) => (n, p.φ), propErrs := t.propErrs, ignored := t.ignored
     leads := t.leads.map fun (n, p, q) => (n, p.e, q.e)
