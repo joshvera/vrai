@@ -154,6 +154,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Proofs.Ewd998.sys_sub, ``Pipeline.Proofs.Ewd998.fourRefines,
   ``Pipeline.Proofs.Ewd998.fourSimOut, ``Pipeline.Proofs.Ewd998.fourLeadsTo,
   ``Pipeline.Proofs.Ewd998.fourNonvacuous,
+  ``Pipeline.Proofs.Gen.Ewd998Four.admissible, ``Pipeline.Proofs.Gen.Ewd998Four.nonvacuous,
   ``Pipeline.Proofs.pruned_engine_none, ``Pipeline.Proofs.pruned_engine_vacuous,
   ``Pipeline.Proofs.pruned_fairC, ``Pipeline.Proofs.pruned_rejected,
   ``Pipeline.Proofs.pruned_safeC, ``Pipeline.Proofs.pruned_machineClosedC,

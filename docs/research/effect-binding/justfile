@@ -1,0 +1,9 @@
+check:
+    cd ../../../spock/redteam && python3 -B -m unittest engine.test_rewrite_fuzz -k test_alpha
+    python3 -OB -m unittest test_cases
+
+generate out:
+    python3 -B cases.py {{quote(out)}}
+
+replay:
+    python3 -B replay.py
