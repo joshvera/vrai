@@ -75,8 +75,8 @@ don't combine.
 `spock trace --arms` (PR 82, milestone M5) reported the arms of every candidate step of the
 trace check, not only those of a behavior matching the trace, so `taken` credited arms of
 steps the run never took. It refused every trace mode the testbed harnesses use (`--log`,
-`--strict`, `--session`) and had no consumer. The Dec 8 adversarial review graded it 2.5/5,
-and it left the trunk on Dec 8; the branch `exp/trace-arms` keeps it. It returns only with a
+`--strict`, `--session`) and had no consumer. After the Dec 8 adversarial review,
+it left the trunk that day; the branch `exp/trace-arms` keeps it. It returns only with a
 consumer and per-successor attribution (M4).
 
 ## Lint `dead-arm`

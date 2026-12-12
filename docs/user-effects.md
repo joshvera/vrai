@@ -1,21 +1,21 @@
 # User-defined effects for Spock, on Velvet's effect core
 
-- Status: Draft design note, rev 15. Rev 1 reviewed 2.5/5, the follow-up theorems 3/5, rev 4's
-  port 3/5, and adversarially against Velvet rev 4 3.5/5, rev 5 4/5, rev 6 4.5/5, rev 7 4.75/5,
-  rev 8 4.9/5; each review's fixes are applied. Rev 5 separated the workload's state from the handler's (a world `ρ × τ`)
+- Status: Draft design note, rev 15. The fixes from reviews of rev 1, the follow-up
+  theorems, the rev 4 port and adversarial reviews against Velvet (revs 4–8)
+  are applied. Rev 5 separated the workload's state from the handler's (a world `ρ × τ`)
   and proved the driver theorem by simulation. Rev 6 made errors results the model handles
   (`(Self, Result<T, E>)`; lines end well). Rev 7 carries that through: failures are not events,
   simulation is on good outcomes (so drivers that can fail qualify), an action commits at its
   first op, and the driver theorem has a positive form. Rev 8 states where a log ends and makes
   the commit rule a checker error; rev 9 makes both precise and instantiates the driver theorem
   for a driver with its own state. Rev 10 added per-key instances, hidden steps and abort
-  lines ("Extensions"), reviewed 4/5; rev 11 applied that review (hidden steps inside an
+  lines ("Extensions"). Rev 11 applied the rev 10 review (hidden steps inside an
   action, a bounded verdict, a reason on the abort line, a checker for logs with abort lines)
-  and was reviewed 4.5/5. Rev 12 applies that review: a gap before a line's observation, abort
+  and underwent review. Rev 12 applies that review: a gap before a line's observation, abort
   reasons derived from where the driver's run failed, `workload` and `not_enabled` as reports
   the validator classifies instead of accepted reasons, the attempted op on the abort line,
   fuel theorems with hidden steps inside actions, closures up to an equivalence, and the
-  Typed TLA witness-path corollary; it was reviewed 4.8/5. Rev 13 applies that review: a
+  Typed TLA witness-path corollary. Rev 13 applies the rev 12 review: a
   driver obligation for `NotEnabled` (`NESim`) under which a conforming driver is never
   rejected at an abort line, an entry for a first op that failed and may have changed the
   implementation, explicit decisions for the two events with no entry, a model that blocks at

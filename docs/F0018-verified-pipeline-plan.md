@@ -1,6 +1,6 @@
 # Verified verdicts for Spock models: plan, rev 5
 
-Dec 9, 2026. Repo `joshvera/vrai`, branch `claude/project-thread-yjr7wr` (package `formal/Pipeline`, CI `pipeline.yml`), off main 59dfb84 (rebased onto current main in M1; PR 25 has since merged), Lean 4.36. Earlier revisions and their reviews are beside this file: rev 1 3/5, rev 2 4/5, rev 3 4/5, rev 4 4/5.
+Dec 9, 2026. Repo `joshvera/vrai`, branch `claude/project-thread-yjr7wr` (package `formal/Pipeline`, CI `pipeline.yml`), off main 59dfb84 (rebased onto current main in M1; PR 25 has since merged), Lean 4.36. Reviews of revs 1 through 4 are beside this file. See the [verdict comparison finding](review/findings.md#verdict-comparison).
 
 Rev 5 makes the rev 4 review's three required edits and its polish:
 - **R1.** One evaluation mode parameter (short-circuit or exhaustive), shared by Typed TLA and the IR. The simulation is proved over the mode, so symmetric verdicts also go through the IR.
