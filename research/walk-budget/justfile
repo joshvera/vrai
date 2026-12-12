@@ -3,6 +3,7 @@ default:
 
 # Experimental budget checks. Optional runner points at a separate checkout.
 test runner=".":
+    @test -f "{{runner}}/budget.py" || { echo "missing runner: {{runner}}/budget.py" >&2; exit 1; }
     @PYTHONOPTIMIZE=1 python3 -B test_budget.py "{{runner}}"
 
 # Experimental generation only. Scratch holds the reviewed Spock release.
@@ -17,3 +18,7 @@ verify scratch flag repo="/Users/vera/github/conformance-testbed":
     trap 'rm -f "$output"' EXIT
     SPOCK_VM=invalid SPOCK_WALK_ARGS=--bogus just capture "{{scratch}}" "{{flag}}" "{{repo}}" > "$output"
     shasum -a 256 "$output" | cut -d ' ' -f 1 | diff -u capture.sha256 -
+
+# Experimental second-pass fault injection through the real capture recipe.
+control scratch flag runner="." repo="/Users/vera/github/conformance-testbed":
+    @PYTHONOPTIMIZE=1 python3 -B control.py "{{flag}}" "{{scratch}}" "{{runner}}" "{{repo}}"

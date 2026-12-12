@@ -20,7 +20,7 @@ to stderr. Verify compares the entire stream to capture.sha256 with invalid
 parent overrides. Test takes an optional runner directory. Python runs
 optimized in all recipes.
 
-Local origin/main was 45e3326b117c33f6ab32cbdf7bee3672f977ac25.
+The reviewed base is c452e1626db5891050e0080568019f2948b84aa9.
 Its walk-s60 directory matches d9c13aa58cb27b7a1b2c890fc83a3a06b3eac7f1.
 Both reviewed captures are pinned by digest. The release receipt and
 Spock SHA-256 1ffaa37dc257495182cc7e61d33aae8a6609c7c0fd82bf468d8497b1a8195cce
@@ -57,26 +57,56 @@ is open at least one positive action can move.
 
 ## Controls
 
-The base has no budget implementation. In a separate detached checkout
-of 45e3326b I added a deliberately incomplete loop as a negative control.
+Both negative controls use separate detached checkouts of
+c452e1626db5891050e0080568019f2948b84aa9. That base has no budget runner.
+The dispatch and S60 directories match the reviewed head e0f3c299.
+I added a deliberately incomplete loop to the base-control checkout
+(budget.py SHA-256 61bcb07582ecfa2ea97037911d060c447f7303778b0b6abf30c20014f0d16650).
 It reused the starting seed and full limit, subtracted requested length,
 returned partial results on exhaustion, compared totals alone and
 counted zeros without checking guards or positions. This is a seeded
 fault experiment, not evidence of a pre-existing bug in main.
 
-- `just test /private/tmp/budget.Q0MSbD/red/research/walk-budget` exited 1.
+- `just test /private/tmp/budget-review.aCmYv6/base-control/research/walk-budget` exited 1.
   All 11 assertions failed. The loop repeated 100000000, spent only 120
   actual transitions on twelve-step walks, requested 60 instead of 36
   after 12 × 47, and returned after 10 of 999 seeds on the empty prefix.
   It accepted exhaustion, wrong counts, reordering, empty comparisons,
   an available positive alternative, an impossible positive pick and
   missing zero positions.
-- `just test` passed all 11, none skipped, including 989 empty walks
-  followed by 10 full walks and rejection after 999 empties.
+- `just test /private/tmp/budget-review.aCmYv6/absent` incorrectly passed
+  all 11 on e0f3c299 because Python imported the local runner. The recipe
+  now exits 1 with "missing runner" before importing anything.
 - `just capture /private/tmp/walk.hCaaJD --exper` exited 2.
   Two early full attempts timed out on KVS --show-weights with zero
   stdout bytes. Calibration now has a separate 300 second timeout.
   The 30 second walk subprocess timeout is not a replay cell watchdog.
+
+### Capture control
+
+The experimental control recipe takes scratch, --experimental, an optional
+runner directory and an optional testbed path. It copies the selected
+budget.py and justfile unchanged and runs their capture recipe. A temporary
+dispatch adapter appends one argument to the first input of the second
+Paxos D60 walk at seed 100000001 on pass two only. Using the second walk
+avoids the frozen first-walk check. The control requires exactly one
+injection marker, capture exit 1, the comparison diagnostic and no stdout.
+
+The bypass checkout adds e0f3c299's budget.py and justfile to the base,
+changing only `repeat(rows, cell(start, generate))` to
+`cell(start, generate)`. Both passes still run. All 11 helper tests
+passed on this bypass.
+
+From the candidate recipe directory, with just 1.50.0, Python 3.14.7
+(PYTHONOPTIMIZE=1), Git 2.54.0 (Apple Git-157) and the pinned Spock
+0.15.0 (unknown), the controls gave these results.
+
+| Recipe | Exit | Evidence |
+|---|---:|---|
+| `just control /private/tmp/walk.hCaaJD --experimental /private/tmp/budget-review.aCmYv6/bypass/research/walk-budget` | 1 | One change. Bypass capture exited 0, 18 rows, 487,139 bytes, unchanged digest. |
+| `just control /private/tmp/walk.hCaaJD --experimental` | 0 | One change. Intact capture exited 1 with `unstable inputs or walk metadata` and zero stdout bytes. |
+| `just test` | 0 | 11 passed, none skipped. Includes completion on seed 999 after 989 empty walks and rejection of 999 empties. |
+| `just verify /private/tmp/walk.hCaaJD --experimental` | 0 | 18 cells twice, none skipped. Full SHA-256 a94cae14a3211b573dbc3c7c387a27f3ef17edcbf831cea0d1b2f66ef3e7c453. |
 
 ## Results
 
@@ -105,12 +135,6 @@ This is expected uniform fallback on available moves, with no evidence
 of a sampler or record error. The guard check covers action availability
 for these vectors only. It does not independently validate every argument
 or prove the distribution of the random draws.
-
-Local origin/main advanced during generation. Bundle base
-c452e1626db5891050e0080568019f2948b84aa9 has identical harnesses.
-In a fresh checkout there, `just test` passed 11 of 11 and
-`just verify /private/tmp/walk.hCaaJD --experimental` exited 0, reproducing
-the full digest with another two passes of all 18 cells.
 
 ## Shortcuts
 
