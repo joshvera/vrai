@@ -1,88 +1,829 @@
-# F0019 S3b: temporal properties of corpus models through `pipeline props` (elabdiff.py props).
-# `spec model | name: verdict, ...`; an empty verdict list means the model has no temporal property.
-# Models whose search takes over 30 s on a 4-core runner are left out (bcast_byz, coffee_can
-# thousand_beans, dijkstra_mutex, elevator liveness_large, paxos three_ballots, readers_writers,
-# yo_yo_pruning all_graphs). CI also runs spock check on each and fails on a disagreement.
-examples/effects/token_ring.spock live |
-examples/lease_deadline.spock one_change | respond_in_one: not modelled: translator: a temporal formula of another form
-examples/lease_deadline.spock two_changes | respond_in_time: not modelled: translator: a temporal formula of another form
-examples/recovery_routes.spock can_wait_forever | can_wait: not modelled: translator: the temporal operator potentially_always
-examples/recovery_routes.spock every_site_recoverable | routes_exist: not modelled: translator: the temporal operator always_branch
-examples/recovery_routes.spock recovery_not_inevitable | must_recover: not modelled: translator: the temporal operator inevitably
-examples/reset_cause.spock same_open_reader | two_ways_to_close: not modelled: translator: the temporal operator possibly
-examples/signed_release.spock reviewed_release | review_precedes_release: not modelled: translator: the temporal operator once
-examples/signed_release.spock unsigned_release | review_precedes_release: not modelled: translator: the temporal operator once
-examples/snapshot_order.spock both_orders_reachable | both_orders: not modelled: translator: a temporal formula of another form
-examples/tide_ferry.spock recurring_windows | eventually_across: holds
-examples/tide_ferry.spock windows_missed | eventually_across: not shown
-specs/acp_nb.spock all_abort | all_abort: not shown
-specs/acp_nb.spock all_commit | all_commit: not shown
-specs/acp_nb.spock decision_reached_no_fault | decision_reached_no_fault: not shown
-specs/acp_nb.spock two_participants | ac3_2: holds, ac5: holds
-specs/acp_sb.spock ac5 | ac5: not shown
-specs/acp_sb.spock decision_reached_no_fault | decision_reached_no_fault: not shown
-specs/acp_sb.spock valid | ac3_2: holds
-specs/allocator_implementation.spock three_clients |
-specs/barriers.spock six |
-specs/binary_search.spock five_values | termination: holds
-specs/cat.spock even_boxes | victory: holds
-specs/cat.spock odd_boxes | victory: holds
-specs/chang_roberts.spock three | liveness: holds
-specs/coffee_can.spock hundred_beans | eventually_terminates: holds, termination_hypothesis: not a checked shape
-specs/consensus.spock live | success: holds
-specs/dining_philosophers.spock five | no_livelock: holds, no_starvation: holds
-specs/dining_philosophers_pcal.spock five | nobody_starves: holds
-specs/elevator.spock liveness_medium | calls_are_served: holds, people_arrive: holds
-specs/ewd840.spock ring_of_3 | liveness: holds
-specs/flash_with_mutex.spock live | req_progress: holds, dir_progress: holds, uni_progress: holds, inv_progress: holds, rp_progress: holds, wb_progress: holds, sh_wb_progress: holds, nakc_progress: holds
-specs/german_control.spock two_nodes |
-specs/german_data.spock two_nodes |
-specs/history_idioms.spock clean_native | p_once: not modelled: translator: the temporal operator once, p_hist: not modelled: translator: the temporal operator historically, p_since: not modelled: translator: the temporal operator since, p_pd: not modelled: translator: the temporal operator prev_distinct
-specs/history_idioms.spock revise_ready_native | p_hist: not modelled: translator: the temporal operator historically
-specs/history_idioms.spock ship_held_native | p_pd: not modelled: translator: the temporal operator prev_distinct
-specs/history_idioms.spock skip_native | p_since: not modelled: translator: the temporal operator since
-specs/history_idioms.spock unhold_ship_native | p_pd: not modelled: translator: the temporal operator prev_distinct
-specs/hour_clock.spock live | always_tick: holds, all_times: holds
-specs/increment_locked.spock two_threads |
-specs/increment_racy.spock two_threads |
-specs/increment_seq.spock seq_threads |
-specs/internal_memory.spock live | liveness_property: holds, liveness: not modelled: translator: a temporal formula of another form
-specs/lock_hs.spock two_procs |
-specs/nbacg_guer01.spock three | abort_validity_ltl: holds, commit_validity_ltl: holds, termination_ltl: not a checked shape
-specs/par_reach.spock mc |
-specs/paxos.spock one_acceptor |
-specs/paxos.spock three_acceptors |
-specs/pcr_product.spock five | primer_depleted: holds
-specs/pcr_stages.spock five | primer_depleted: holds
-specs/peterson.spock two_procs |
-specs/prisoner.spock solo | terminating: holds
-specs/prisoner.spock solo_light_unknown | terminating: holds
-specs/prisoner.spock three | terminating: holds
-specs/prisoner.spock three_light_unknown | terminating: holds
-specs/prisoners.spock four | liveness: holds
-specs/queens_pluscal.spock four | termination: holds
-specs/quicksort.spock three_values | termination: holds
-specs/reachable.spock mc | termination: holds
-specs/real_time_hour_clock.spock mc | error_temporal: not a checked shape
-specs/recovery_choices.spock may_retry_forever | must_settle: not modelled: translator: the temporal operator inevitably
-specs/recovery_choices.spock no_rollback | both_exits: not modelled: translator: the temporal operator possibly, can_settle_in_one: not modelled: translator: a temporal formula of another form
-specs/recovery_choices.spock recoverable | both_exits: not modelled: translator: the temporal operator possibly, can_settle_in_one: not modelled: translator: a temporal formula of another form
-specs/scheduling_allocator.spock refinement |
-specs/scheduling_allocator.spock three_clients | clients_will_return: holds, inf_often_satisfied: holds, clients_will_obtain: holds
-specs/shipping_history.spock missing_signoff | signed_before_shipping: not modelled: translator: the temporal operator once
-specs/shipping_history.spock signed_orders | signed_before_shipping: not modelled: translator: the temporal operator once
-specs/simple_allocator.spock three_clients | clients_will_return: holds, clients_will_obtain: holds, inf_often_satisfied: holds
-specs/single_lane_bridge.spock two_each_way | cars_in_bridge_exit_bridge: holds, cars_enter_bridge: holds
-specs/span_tree.spock five_nodes | liveness: holds
-specs/span_tree_test.spock four_nodes | liveness: holds
-specs/sync_termination_detection.spock seven | quiescence: not a checked shape, liveness: holds
-specs/tlcmc.spock graph_7 | termination: holds, live: holds
-specs/token_ring.spock six | stab: holds
-specs/vote_proof.spock three_acceptors |
-specs/voting.spock three_acceptors |
-specs/voting.spock three_ballots |
-specs/voucher_transaction.spock issue |
-specs/write_through_cache.spock live |
-specs/write_through_cache.spock two_procs |
-specs/yo_yo.spock five_nodes | liveness: holds
-specs/yo_yo_pruning.spock five_nodes | liveness: holds
+# F0019 temporal comparison v1. One model row (including empty models), one per request.
+# entry model | kind qualified-name (or model) | policy | Lean CLI | Rust engine
+# Inline temporal requests use property N@offset (one-based effective position, byte offset).
+# Model metadata: fair=declared/Lean expansion/IR binders, bindings=SHA256 of effective
+# binding source slices in resolution order separated by NUL. Refinements name the target file.
+# run checks both executables. slow defers large searches on both tiers. blocked records
+# unsupported prerequisites without unconstrained exploration. no-temporal is inventory only.
+# inventory rows are outside this comparison. No negative witness is validated here.
+examples/effects/init_order.spock m | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/effects/keyed_log.spock mem | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/effects/keyed_log.spock tail | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/effects/token_ring.spock bag | model | no-temporal fair=0/0/0 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | unchecked:no-temporal | unchecked:no-temporal
+examples/effects/token_ring.spock bag | invariant State::at_most_one | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/effects/token_ring.spock fifo | model | no-temporal fair=0/0/0 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | unchecked:no-temporal | unchecked:no-temporal
+examples/effects/token_ring.spock fifo | invariant State::at_most_one | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/effects/token_ring.spock live | model | run fair=1/1/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | ok | ok
+examples/effects/token_ring.spock live | invariant State::at_most_one | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/effects/token_ring.spock live | refinement examples/effects/ring_spec.spock::refines ring_spec::main via State::as_spec | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/effects/token_ring.spock lossy | model | no-temporal fair=0/0/0 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | unchecked:no-temporal | unchecked:no-temporal
+examples/effects/token_ring.spock lossy | invariant State::at_most_one | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/effects/two_counters.spock m | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/lease_deadline.spock one_change | model | run fair=0/0/0 | open | property State::respond_in_one
+examples/lease_deadline.spock one_change | temporal State::respond_in_one | run | unsupported:translator: a temporal formula of another form | unknown:reported violation
+examples/lease_deadline.spock two_changes | model | run fair=0/0/0 | open | ok
+examples/lease_deadline.spock two_changes | temporal State::respond_in_time | run | unsupported:translator: a temporal formula of another form | established:engine report
+examples/museum_capacity.spock open_door | model | no-temporal fair=0/0/0 bindings=4dc97e8578647e581c272682dc315c1fba511e3eaea00fb289f33daaa76330f5 | unchecked:no-temporal | unchecked:no-temporal
+examples/museum_capacity.spock open_door | invariant State::fits | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/museum_capacity.spock ticketed_entry | model | no-temporal fair=0/0/0 bindings=7483c0e0c19417e618fd4a9c1dd273853a7b0f05e67701b953f72d0016da7884 | unchecked:no-temporal | unchecked:no-temporal
+examples/museum_capacity.spock ticketed_entry | invariant State::fits | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/natural_stock.spock lost_unit | model | no-temporal fair=0/0/0 bindings=8833bbe9812583d2d1afd2eaa7238cebd34bdd924d0944aeec8c377bb07a6f28 | unchecked:no-temporal | unchecked:no-temporal
+examples/natural_stock.spock lost_unit | invariant State::conservation | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/natural_stock.spock lost_unit | invariant State::within_stock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/natural_stock.spock two_units | model | no-temporal fair=0/0/0 bindings=8833bbe9812583d2d1afd2eaa7238cebd34bdd924d0944aeec8c377bb07a6f28 | unchecked:no-temporal | unchecked:no-temporal
+examples/natural_stock.spock two_units | invariant State::conservation | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/natural_stock.spock two_units | invariant State::within_stock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/recovery_routes.spock can_wait_forever | model | run fair=0/0/0 | open | ok
+examples/recovery_routes.spock can_wait_forever | temporal State::can_wait | run | unsupported:translator: the temporal operator potentially_always | established:engine report
+examples/recovery_routes.spock every_site_recoverable | model | run fair=0/0/0 | open | ok
+examples/recovery_routes.spock every_site_recoverable | temporal State::routes_exist | run | unsupported:translator: the temporal operator always_branch | established:engine report
+examples/recovery_routes.spock recovery_not_inevitable | model | run fair=0/0/0 | open | property State::must_recover
+examples/recovery_routes.spock recovery_not_inevitable | temporal State::must_recover | run | unsupported:translator: the temporal operator inevitably | unknown:reported violation
+examples/reset_cause.spock one_reader | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/reset_cause.spock same_open_reader | model | run fair=0/0/0 | open | ok
+examples/reset_cause.spock same_open_reader | temporal State::two_ways_to_close | run | unsupported:translator: the temporal operator possibly | established:engine report
+examples/reset_cause.spock seek_completion | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/reset_cause.spock seek_completion | invariant State::no_completion | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/reset_cause.spock seek_withdrawal | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/reset_cause.spock seek_withdrawal | invariant State::no_withdrawal | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/retry_delivery.spock fair_coin | model | run fair=0/0/0 bindings=c4e26732032d2f672443a2bfa2a9bf7062e43724946f9fea9c885f0ced0f5123 | open | ok
+examples/retry_delivery.spock fair_coin | temporal State::delivery_guaranteed | run | unsupported:translator: the temporal operator almost_surely | established:engine report
+examples/retry_delivery.spock scheduler_can_refuse | model | run fair=0/0/0 bindings=6b6179d3b051e8aaaf702fff0a412a4491dacdd2695edfc23fc964d21f489a38 | open | property State::delivery_guaranteed
+examples/retry_delivery.spock scheduler_can_refuse | temporal State::delivery_guaranteed | run | unsupported:translator: the temporal operator almost_surely | unknown:reported violation
+examples/seat_reservations.spock booking_overwritten | model | no-temporal fair=0/0/0 bindings=72bdf57020cb9bc4bd36eeebe241f09f617a3726ec6fa6e539ab6e51acc3f2ad | unchecked:no-temporal | unchecked:no-temporal
+examples/seat_reservations.spock booking_overwritten | step_property State::bookings_kept | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/seat_reservations.spock first_booking_wins | model | no-temporal fair=0/0/0 bindings=06d0ad7c5d618812889629007a966c057ee41361243425af112ef0ee2e2a69b5 | unchecked:no-temporal | unchecked:no-temporal
+examples/seat_reservations.spock first_booking_wins | step_property State::bookings_kept | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/sensor_trace.spock hidden_samples | model | no-temporal fair=0/0/0 bindings=787a5222a1dfa0b3c750554dde5800011664b67affc2a2a0f6870ba9f8caad84 | unchecked:no-temporal | unchecked:no-temporal
+examples/sensor_trace.spock stale_at_start | model | run fair=0/0/0 bindings=d7d1a700236f1aa38b9e18d58b3be55f813d3881db8425f8401f94cea1954ce9 | open | property State::starts_empty
+examples/sensor_trace.spock stale_at_start | temporal State::starts_empty | run | unsupported:shape | unknown:reported violation
+examples/sequence_window.spock clamped_sequence | model | no-temporal fair=0/0/0 bindings=585c64894900c14d284e302504337e7d65fcc005592db060b24968e306136dce | unchecked:no-temporal | unchecked:no-temporal
+examples/sequence_window.spock clamped_sequence | step_property State::sequence_advances | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/sequence_window.spock wrap_safe | model | no-temporal fair=0/0/0 bindings=47202de12e0f2bd8abd9e6e112b85a7b1d82cf8079b2ab550adaad43b2591dfb | unchecked:no-temporal | unchecked:no-temporal
+examples/sequence_window.spock wrap_safe | step_property State::sequence_advances | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/signed_release.spock reviewed_release | model | run fair=0/0/0 bindings=1baa9313cb2310e4ee376f938c7eba7fb2b395491930eafdc9d0eb7c507d7b21 | open | ok
+examples/signed_release.spock reviewed_release | temporal State::review_precedes_release | run | unsupported:translator: the temporal operator once | established:engine report
+examples/signed_release.spock unsigned_release | model | run fair=0/0/0 bindings=44ae364bd688c4d5ff7ab9a6800e4cf99254fa2f187687ddc61ac3fa8ebe9321 | open | property State::review_precedes_release
+examples/signed_release.spock unsigned_release | temporal State::review_precedes_release | run | unsupported:translator: the temporal operator once | unknown:reported violation
+examples/snapshot_order.spock both_orders_reachable | model | run fair=0/0/0 | open | ok
+examples/snapshot_order.spock both_orders_reachable | step_property State::held_stays_put | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/snapshot_order.spock both_orders_reachable | temporal State::both_orders | run | unsupported:translator: a temporal formula of another form | established:engine report
+examples/snapshot_order.spock seek_capture_first | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/snapshot_order.spock seek_capture_first | invariant State::no_capture_first | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/snapshot_order.spock seek_capture_first | step_property State::held_stays_put | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/snapshot_order.spock seek_publish_first | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/snapshot_order.spock seek_publish_first | invariant State::no_publish_first | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/snapshot_order.spock seek_publish_first | step_property State::held_stays_put | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/snapshot_order.spock two_views | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+examples/snapshot_order.spock two_views | step_property State::held_stays_put | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/stock_ledger.spock conserved | model | no-temporal fair=0/0/0 bindings=e1fd4d79663017eb94a5054c98c5061806f6ab498ebd88dea6e62ef63bb73b70 | unchecked:no-temporal | unchecked:no-temporal
+examples/stock_ledger.spock conserved | invariant State::conservation | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/stock_ledger.spock conserved | invariant State::within_stock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/stock_ledger.spock lost_unit | model | no-temporal fair=0/0/0 bindings=6f05c5ec26deb2b866895ad57060e751c85a1f3d8b943fdc49c89b7885ea87ac | unchecked:no-temporal | unchecked:no-temporal
+examples/stock_ledger.spock lost_unit | invariant State::conservation | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/stock_ledger.spock lost_unit | invariant State::within_stock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/tide_ferry.spock recurring_windows | model | run fair=1/2/2 | ok | ok
+examples/tide_ferry.spock recurring_windows | temporal State::eventually_across | run | established | established:engine report
+examples/tide_ferry.spock windows_missed | model | run fair=1/2/2 | open | property State::eventually_across
+examples/tide_ferry.spock windows_missed | temporal State::eventually_across | run | unknown:not shown | unknown:reported violation
+examples/write_options.spock seek_changed | model | no-temporal fair=0/0/0 bindings=ba4bd458203ca6e834e5ea2b86e260c6f1566d1eb8c401b4a4562e9fe5f0b9cb | unchecked:no-temporal | unchecked:no-temporal
+examples/write_options.spock seek_changed | step_property State::no_pair_after_changed | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/write_options.spock seek_equal | model | no-temporal fair=0/0/0 bindings=ba4bd458203ca6e834e5ea2b86e260c6f1566d1eb8c401b4a4562e9fe5f0b9cb | unchecked:no-temporal | unchecked:no-temporal
+examples/write_options.spock seek_equal | step_property State::no_pair_after_equal | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/write_options.spock seek_normal | model | no-temporal fair=0/0/0 bindings=ba4bd458203ca6e834e5ea2b86e260c6f1566d1eb8c401b4a4562e9fe5f0b9cb | unchecked:no-temporal | unchecked:no-temporal
+examples/write_options.spock seek_normal | invariant State::no_eviction | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/write_options.spock seek_quiet | model | no-temporal fair=0/0/0 bindings=a9d9472bfe045d3f748dffdb38b001ea42ed61b9d1ed16e35032aec1527575f4 | unchecked:no-temporal | unchecked:no-temporal
+examples/write_options.spock seek_quiet | invariant State::no_eviction | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+examples/write_options.spock two_keys | model | no-temporal fair=0/0/0 bindings=6e1885bfa731ffa3b46ba1c6a245ee782ad152ae21513294864707c890851b2c | unchecked:no-temporal | unchecked:no-temporal
+specs/ab_correctness.spock two_data | model | no-temporal fair=1/2/2 bindings=a941fed738096b2d6b311aafe8b18528bf781184f5209a943e672d3db6eaf890 | unchecked:no-temporal | unchecked:no-temporal
+specs/aba_asyn_byz.spock four | model | slow fair=1/1/1 bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | unchecked:slow | unchecked:slow
+specs/aba_asyn_byz.spock four | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/aba_asyn_byz.spock four | temporal State::unforg_ltl | slow | unchecked:slow | unchecked:slow
+specs/aba_asyn_byz.spock four | temporal State::corr_ltl | slow | unchecked:slow | unchecked:slow
+specs/aba_asyn_byz.spock four | temporal State::agreement_ltl | slow | unchecked:slow | unchecked:slow
+specs/acp_nb.spock abort_implies_no_vote | model | no-temporal fair=1/3/2 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | unchecked:no-temporal | unchecked:no-temporal
+specs/acp_nb.spock abort_implies_no_vote | invariant State::abort_implies_no_vote | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_nb.spock all_abort | model | run fair=1/3/2 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | open | property State::all_abort
+specs/acp_nb.spock all_abort | temporal State::all_abort | run | unknown:not shown | unknown:reported violation
+specs/acp_nb.spock all_commit | model | run fair=1/3/2 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | open | property State::all_commit
+specs/acp_nb.spock all_commit | temporal State::all_commit | run | unknown:not shown | unknown:reported violation
+specs/acp_nb.spock decision_reached_no_fault | model | run fair=1/3/2 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | open | property State::decision_reached_no_fault
+specs/acp_nb.spock decision_reached_no_fault | temporal State::decision_reached_no_fault | run | unknown:not shown | unknown:reported violation
+specs/acp_nb.spock stronger_ac3_1 | model | no-temporal fair=1/3/2 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | unchecked:no-temporal | unchecked:no-temporal
+specs/acp_nb.spock stronger_ac3_1 | invariant State::stronger_ac3_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_nb.spock two_participants | model | run fair=1/3/2 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | ok | ok
+specs/acp_nb.spock two_participants | invariant State::ac1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_nb.spock two_participants | invariant State::ac2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_nb.spock two_participants | invariant State::ac3_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_nb.spock two_participants | step_property State::ac4_alt | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_nb.spock two_participants | temporal State::ac3_2 | run | established | established:engine report
+specs/acp_nb.spock two_participants | temporal State::ac5 | run | established | established:engine report
+specs/acp_nb_wrong.spock two_participants | model | no-temporal fair=1/3/2 bindings=36b176e0899416f1f826dc1ae24551127f219e88bca94f4ffb285ef0d9eb3d79 | unchecked:no-temporal | unchecked:no-temporal
+specs/acp_nb_wrong.spock two_participants | invariant State::ac1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock abort_implies_no_vote | model | no-temporal fair=1/4/2 bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | unchecked:no-temporal | unchecked:no-temporal
+specs/acp_sb.spock abort_implies_no_vote | invariant State::abort_implies_no_vote | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock ac5 | model | run fair=1/4/2 bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | open | property State::ac5
+specs/acp_sb.spock ac5 | temporal State::ac5 | run | unknown:not shown | unknown:reported violation
+specs/acp_sb.spock decision_reached_no_fault | model | run fair=1/4/2 bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | open | property State::decision_reached_no_fault
+specs/acp_sb.spock decision_reached_no_fault | temporal State::decision_reached_no_fault | run | unknown:not shown | unknown:reported violation
+specs/acp_sb.spock three_participants | model | no-temporal fair=1/4/2 bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | unchecked:no-temporal | unchecked:no-temporal
+specs/acp_sb.spock valid | model | run fair=1/4/2 bindings=8fb32ce738a5c91b1aa62f4acb8b64d092c9a3e07c6897473c5680b36503450e | ok | ok
+specs/acp_sb.spock valid | invariant State::ac1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock valid | invariant State::ac2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock valid | invariant State::ac3_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock valid | invariant State::stronger_ac2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock valid | invariant State::stronger_ac3_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock valid | invariant State::no_recovery | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/acp_sb.spock valid | temporal State::ac3_2 | run | established | established:engine report
+specs/allocator_implementation.spock three_clients | model | run fair=1/43/6 bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | ok | ok
+specs/allocator_implementation.spock three_clients | invariant State::resource_mutex | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/allocator_implementation.spock three_clients | invariant State::invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/allocator_implementation.spock three_clients | refinement specs/scheduling_allocator.spock::refines scheduling_allocator::main via State::as_scheduling | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/alternating_bit.spock two_data | model | blocked fair=1/4/4 bindings=7c6ed871866f620e5ccc6c421cd8c4895858cceed88242225b088188ae3bac2c | unsupported:constraints not supported | unchecked:blocked
+specs/alternating_bit.spock two_data | temporal State::sent_leads_to_rcvd | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/alternating_bit.spock two_data | refinement specs/ab_correctness.spock::refines ab_correctness::main via State::as_correctness | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/async_termination_detection.spock four | model | blocked fair=1/1/1 bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | unsupported:constraints not supported | unchecked:blocked
+specs/async_termination_detection.spock four | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/async_termination_detection.spock four | invariant State::safe | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/async_termination_detection.spock four | temporal State::quiescence | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/async_termination_detection.spock four | temporal State::live | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/asynch_interface.spock three_data | model | no-temporal fair=0/0/0 bindings=0a3e6b438f38766d9b3d4487cd9225481d368daaca28495a746d3ac0959aa750 | unchecked:no-temporal | unchecked:no-temporal
+specs/bakery.spock two_procs | model | no-temporal fair=0/0/0 bindings=66c54b881a0e5c4d54361fe9bd76dc34e9ed4609968effdbe4cf258f126448ce | unchecked:no-temporal | unchecked:no-temporal
+specs/bakery.spock two_procs | invariant State::mutual_exclusion | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bakery.spock two_procs | invariant State::iinv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/barrier.spock six | model | no-temporal fair=0/0/0 bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | unchecked:no-temporal | unchecked:no-temporal
+specs/barrier.spock six | step_property State::barrier_property | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/barriers.spock six | model | run fair=0/0/0 bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | ok | ok
+specs/barriers.spock six | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/barriers.spock six | invariant State::lock_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/barriers.spock six | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/barriers.spock six | invariant State::flush_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/barriers.spock six | refinement specs/barrier.spock::refines barrier::main via State::as_barrier | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bcast_byz.spock four | model | slow fair=1/1/1 bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | unchecked:slow | unchecked:slow
+specs/bcast_byz.spock four | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bcast_byz.spock four | invariant State::fc_constraints | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bcast_byz.spock four | temporal State::corr_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_byz.spock four | temporal State::relay_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_byz.spock four | temporal State::unforg_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_byz.spock no_bcast | model | slow fair=0/0/0 bindings=0313964bead20a1f72952464feaeff1460d65c4845e2d59cf37461bdd2c1458d | unchecked:slow | unchecked:slow
+specs/bcast_byz.spock no_bcast | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bcast_byz.spock no_bcast | invariant State::fc_constraints | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bcast_byz.spock no_bcast | invariant State::unforg | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bcast_byz.spock no_bcast | temporal State::corr_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_byz.spock no_bcast | temporal State::relay_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_folklore.spock four | model | slow fair=1/1/1 bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | unchecked:slow | unchecked:slow
+specs/bcast_folklore.spock four | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bcast_folklore.spock four | temporal State::unforg_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_folklore.spock four | temporal State::corr_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_folklore.spock four | temporal State::relay_ltl | slow | unchecked:slow | unchecked:slow
+specs/bcast_folklore.spock four | temporal State::reliable_chan | slow | unchecked:slow | unchecked:slow
+specs/binary_search.spock five_values | model | run fair=1/1/1 bindings=44e5dd9f1b7975654056281045fce1693ed532aa3a6d32bae6ff9ccf66a355e0 | ok | ok
+specs/binary_search.spock five_values | invariant State::result_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/binary_search.spock five_values | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/binary_search.spock five_values | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/binary_search.spock five_values | temporal State::termination | run | established | established:engine report
+specs/bosco.spock four | model | no-temporal fair=0/0/0 bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | unchecked:no-temporal | unchecked:no-temporal
+specs/bosco.spock four | invariant State::lemma3_0 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bosco.spock four | invariant State::lemma3_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bosco.spock four | invariant State::lemma4_0 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/bosco.spock four | invariant State::lemma4_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/boulanger.spock three_procs | model | no-temporal fair=0/0/0 bindings=1c771ed7d6a87c8da42b0ea45b13d8827c102eb0e59455a6c9f933aeaac026e1 | unsupported:constraints not supported | unchecked:no-temporal
+specs/boulanger.spock three_procs | invariant State::mutual_exclusion | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/boulanger.spock three_procs | invariant State::iinv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | model | no-temporal fair=0/0/0 bindings=7117cb9346f441a192cc016375b5e025ea9dc8f70bcdeae4488ba0e561a6a4e2 | unchecked:no-temporal | unchecked:no-temporal
+specs/braf.spock braf | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | invariant State::inv1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | invariant State::inv3 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | invariant State::inv4 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | invariant State::inv5 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | invariant State::flush_buffer_possible_when_dirty | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | invariant State::seek_curr_possible_when_not_dirty | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::flush_buffer_makes_progress | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::seek_curr_restores_inv2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::flush_buffer_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::seek_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::seek_establishes_inv2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::write1_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::read1_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::write_at_most_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | step_property State::read_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/braf.spock braf | refinement specs/random_access_file.spock::refines raf::main via State::as_raf | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/btree.spock mc | model | no-temporal fair=0/0/0 bindings=f86c44fe7ed669eb23e184068e6f34a2f5a22ff509fadd93e410eaae1705e1dd | unchecked:no-temporal | unchecked:no-temporal
+specs/btree.spock mc | invariant State::inners_must_have_last | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/btree.spock mc | invariant State::leaves_cant_have_last | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/btree.spock mc | invariant State::key_order_preserved | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/btree.spock mc | invariant State::keys_in_leaves_are_unique | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/btree.spock mc | invariant State::free_nodes_remain | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/car_talk_puzzle.spock model_1 | model | no-temporal fair=0/0/0 bindings=a77c1b27fcb66fdcf90fd91ceda2da7e7775b9e50cd002f29ae4a2f9579bc1b0 | unchecked:no-temporal | unchecked:no-temporal
+specs/car_talk_puzzle.spock model_2 | model | no-temporal fair=0/0/0 bindings=534afb231c0da17a3d0e5af78ac5faeaf3cc1cb1778449c1b424ed2c409159ca | unchecked:no-temporal | unchecked:no-temporal
+specs/cat.spock even_boxes | model | run fair=1/1/1 bindings=5a1ca01a0c2b967fe3f89277c5c4c5e81f5099d9cdff9815ac84f4019fadbbb9 | ok | ok
+specs/cat.spock even_boxes | temporal State::victory | run | established | established:engine report
+specs/cat.spock odd_boxes | model | run fair=1/1/1 bindings=bac938bf4fe150c68c3f30984db00f6c651ae577020c7559976d06daba3badce | ok | ok
+specs/cat.spock odd_boxes | temporal State::victory | run | established | established:engine report
+specs/cf1s_folklore.spock four_procs | model | slow fair=1/1/1 bindings=061f55621617c9231a6010a212f96c7a36a9014aa005a40ee73579b50072e7e1 | unchecked:slow | unchecked:slow
+specs/cf1s_folklore.spock four_procs | temporal State::one_step0 | slow | unchecked:slow | unchecked:slow
+specs/cf1s_folklore.spock four_procs | temporal State::one_step1 | slow | unchecked:slow | unchecked:slow
+specs/chameneos.spock four | model | no-temporal fair=0/0/0 bindings=171ffcb3f709219e0ae354f64fdb939a48c76b3db5fd0936a7783a2cd314f4e0 | unchecked:no-temporal | unchecked:no-temporal
+specs/chameneos.spock four | invariant State::sum_met | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/chang_roberts.spock three | model | run fair=1/3/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | ok | ok
+specs/chang_roberts.spock three | invariant State::correctness | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/chang_roberts.spock three | temporal State::liveness | run | established | established:engine report
+specs/channel.spock three_data | model | no-temporal fair=0/0/0 bindings=0a3e6b438f38766d9b3d4487cd9225481d368daaca28495a746d3ac0959aa750 | unchecked:no-temporal | unchecked:no-temporal
+specs/checkpoint_coordination.spock failure | model | no-temporal fair=0/0/0 bindings=c76cae5d0e2de29044d49b9bcab7de8ed4539cc72e00f85fc24a313f943c1fcc | unsupported:constraints not supported | unchecked:no-temporal
+specs/checkpoint_coordination.spock failure | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/checkpoint_coordination.spock failure | invariant State::safety_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/checkpoint_coordination.spock three | model | no-temporal fair=0/0/0 bindings=30e438ecf8953c4abcb73dbcb58bb6cd669a24e09a693e887d7f45e6423606fd | unsupported:constraints not supported | unchecked:no-temporal
+specs/checkpoint_coordination.spock three | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/checkpoint_coordination.spock three | invariant State::safety_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/cigarette_smokers.spock three_ingredients | model | no-temporal fair=0/0/0 bindings=24bdff2e15106110e9581fe775306d32fa1d22b23a4548527550825713de10a4 | unchecked:no-temporal | unchecked:no-temporal
+specs/cigarette_smokers.spock three_ingredients | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/cigarette_smokers.spock three_ingredients | invariant State::at_most_one | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/coffee_can.spock hundred_beans | model | run fair=1/1/1 bindings=3f2f87b894d34e7100da12625da9978104ddf8c4ef795c12871a77969f3577fc | open | ok
+specs/coffee_can.spock hundred_beans | step_property State::monotonic_decrease | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/coffee_can.spock hundred_beans | step_property State::loop_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/coffee_can.spock hundred_beans | temporal State::eventually_terminates | run | established | established:engine report
+specs/coffee_can.spock hundred_beans | temporal State::termination_hypothesis | run | unsupported:shape | established:engine report
+specs/coffee_can.spock thousand_beans | model | slow fair=1/1/1 bindings=a85176eea2baf72a65226ebe17f53be907fa4686a9a1fec3c80467d961e45f64 | unchecked:slow | unchecked:slow
+specs/coffee_can.spock thousand_beans | step_property State::monotonic_decrease | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/coffee_can.spock thousand_beans | step_property State::loop_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/coffee_can.spock thousand_beans | temporal State::eventually_terminates | slow | unchecked:slow | unchecked:slow
+specs/coffee_can.spock thousand_beans | temporal State::termination_hypothesis | slow | unchecked:slow | unchecked:slow
+specs/coffee_can.spock three_thousand_beans | model | slow fair=1/1/1 bindings=2a785a3e24d2d7d8c10871346a18f10304462e03c92279503d33115de96fac8d | unchecked:slow | unchecked:slow
+specs/coffee_can.spock three_thousand_beans | step_property State::monotonic_decrease | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/coffee_can.spock three_thousand_beans | step_property State::loop_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/coffee_can.spock three_thousand_beans | temporal State::eventually_terminates | slow | unchecked:slow | unchecked:slow
+specs/coffee_can.spock three_thousand_beans | temporal State::termination_hypothesis | slow | unchecked:slow | unchecked:slow
+specs/consensus.spock inductive | model | no-temporal fair=0/0/0 bindings=4075f523799657c1cdb58fa49b00c00c3bed8c24217a392e359bc563b9c72d5a | unchecked:no-temporal | unchecked:no-temporal
+specs/consensus.spock inductive | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/consensus.spock live | model | run fair=1/1/1 bindings=736ca9558cc936c0363afdc234f5c3dc15ab88a074c12369084df6d66df97d54 | ok | ok
+specs/consensus.spock live | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/consensus.spock live | temporal State::success | run | established | established:engine report
+specs/consensus.spock three_values | model | no-temporal fair=0/0/0 bindings=4075f523799657c1cdb58fa49b00c00c3bed8c24217a392e359bc563b9c72d5a | unchecked:no-temporal | unchecked:no-temporal
+specs/consensus.spock three_values | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/crdt.spock mc | model | blocked fair=1/9/1 bindings=c951d96501716d8d49a9d99c36692a41779e0bdab7cf962807565bcc89dddb0b | unsupported:constraints not supported | unchecked:blocked
+specs/crdt.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/crdt.spock mc | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/crdt.spock mc | temporal State::convergence | blocked | unsupported:translator: a temporal formula of another form | unchecked:blocked
+specs/die_hard.spock die_hard | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/die_hard.spock die_hard | invariant State::not_solved | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/die_harder.spock three_and_five | model | no-temporal fair=0/0/0 bindings=c7340661be52151b405e884d31d2972d86ecb6c40a0e73bbe5aef21ecd2f9948 | unchecked:no-temporal | unchecked:no-temporal
+specs/die_harder.spock three_and_five | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/die_harder.spock three_and_five | invariant State::not_solved | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/die_hardest.spock five_three_three | model | no-temporal fair=0/0/0 bindings=4756f4b8e9866bcc3c05afd08d5b5d43e44fe27584acc156506928380d96e293 | unchecked:no-temporal | unchecked:no-temporal
+specs/die_hardest.spock five_three_three | invariant State::not_solved | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/dijkstra_mutex.spock four | model | no-temporal fair=1/4/1 bindings=379b98f943ce46fc692b3fb712b8671e60770e17851ad25c40c4ae9faa7ab378 | unchecked:no-temporal | unchecked:no-temporal
+specs/dijkstra_mutex.spock four | invariant State::mutual_exclusion | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/dijkstra_mutex.spock three | model | slow fair=1/3/1 bindings=5de6888177b050a7c3e10abdf499731b6ea135ad5217ce6bc639360742c4b7d4 | unchecked:slow | unchecked:slow
+specs/dijkstra_mutex.spock three | invariant State::mutual_exclusion | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/dijkstra_mutex.spock three | temporal State::deadlock_freedom | slow | unchecked:slow | unchecked:slow
+specs/dining_philosophers.spock anim | model | no-temporal fair=0/0/0 bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | unchecked:no-temporal | unchecked:no-temporal
+specs/dining_philosophers.spock five | model | run fair=1/5/1 bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | ok | ok
+specs/dining_philosophers.spock five | invariant State::no_deadlock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/dining_philosophers.spock five | temporal State::no_livelock | run | established | established:engine report
+specs/dining_philosophers.spock five | temporal State::no_starvation | run | established | established:engine report
+specs/dining_philosophers_pcal.spock five | model | run fair=1/5/1 bindings=649260952f7d2fcabcff3ab4130623aa486c743dc20b256c9b13f7f3682eccac | ok | ok
+specs/dining_philosophers_pcal.spock five | invariant State::exclusive_access | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/dining_philosophers_pcal.spock five | temporal State::nobody_starves | run | established | established:engine report
+specs/disruptor_mpmc.spock mpmc | model | no-temporal fair=1/6/2 bindings=95ce9649ddf9dcc31e1bba1cb58ca0a07aa144b277043e2be5eda9746b72918d | unsupported:constraints not supported | unchecked:no-temporal
+specs/disruptor_mpmc.spock mpmc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/disruptor_mpmc.spock mpmc | invariant State::no_data_races | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/disruptor_mpmc.spock mpmc_liveliness | model | blocked fair=1/4/2 bindings=8dd25c9688fbdc0c4a59e4aa52495941afbe27a4a6f9e9f92a47eb87793c88aa | unsupported:constraints not supported | unchecked:blocked
+specs/disruptor_mpmc.spock mpmc_liveliness | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/disruptor_mpmc.spock mpmc_liveliness | invariant State::no_data_races | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/disruptor_mpmc.spock mpmc_liveliness | temporal State::liveliness | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/disruptor_spmc.spock spmc | model | blocked fair=1/6/2 bindings=cf36b0d79c8e171900430c050a899351bfab0e991dcce01642f7df22c50ddb12 | unsupported:constraints not supported | unchecked:blocked
+specs/disruptor_spmc.spock spmc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/disruptor_spmc.spock spmc | invariant State::no_data_races | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/disruptor_spmc.spock spmc | temporal State::liveliness | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/echo.spock three_nodes | model | no-temporal fair=0/0/0 bindings=87e6efbfd889162d5dd153fe188df03b15ab749b85135e44877444096c6a9d3b | unchecked:no-temporal | unchecked:no-temporal
+specs/echo.spock three_nodes | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/echo.spock three_nodes | invariant State::first_message_is_m | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/echo.spock three_nodes | invariant State::parent_is_neighbor | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/echo.spock three_nodes | invariant State::ancestor_properties | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock liveness_large | model | slow fair=1/20/8 bindings=02f0af90a035d5efbc8113756cfc0ef76d0920cc30d410dfdbadce69fb2301f0 | unchecked:slow | unchecked:slow
+specs/elevator.spock liveness_large | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock liveness_large | invariant State::safety_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock liveness_large | temporal State::calls_are_served | slow | unchecked:slow | unchecked:slow
+specs/elevator.spock liveness_large | temporal State::people_arrive | slow | unchecked:slow | unchecked:slow
+specs/elevator.spock liveness_medium | model | run fair=1/18/8 bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | ok | ok
+specs/elevator.spock liveness_medium | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock liveness_medium | invariant State::safety_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock liveness_medium | temporal State::calls_are_served | run | established | established:engine report
+specs/elevator.spock liveness_medium | temporal State::people_arrive | run | established | established:engine report
+specs/elevator.spock safety_large | model | no-temporal fair=1/25/8 bindings=0d31852b140c614451241d06646eada189b7a6753b27a9eb0274e69ba15fe319 | unchecked:no-temporal | unchecked:no-temporal
+specs/elevator.spock safety_large | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock safety_large | invariant State::safety_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock safety_medium | model | no-temporal fair=1/27/8 bindings=b197751e755afdd810d2b982147bb754c4cf0ac59684b8b3f787d1b1fa8edc1f | unchecked:no-temporal | unchecked:no-temporal
+specs/elevator.spock safety_medium | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock safety_medium | invariant State::safety_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock safety_small | model | no-temporal fair=1/18/8 bindings=4d3de4c7fa194838a9bc0dd150d9027726dc466160ab74cc371edf395cc3b8f5 | unchecked:no-temporal | unchecked:no-temporal
+specs/elevator.spock safety_small | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/elevator.spock safety_small | invariant State::safety_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd687a.spock mc | model | blocked fair=1/1/1 bindings=79fffd2f95629b9ceb877bb5e9123fe7fed5eae693eafeef0347cce3fb229cbb | unsupported:constraints not supported | unchecked:blocked
+specs/ewd687a.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd687a.spock mc | invariant State::counters_consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd687a.spock mc | invariant State::tree_with_root | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd687a.spock mc | invariant State::dt1_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd687a.spock mc | temporal State::dt2 | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/ewd840.spock json | model | no-temporal fair=0/0/0 bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | unchecked:no-temporal | unchecked:no-temporal
+specs/ewd840.spock json | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd840.spock ring_of_3 | model | run fair=1/1/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | ok | ok
+specs/ewd840.spock ring_of_3 | invariant State::termination_detection | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd840.spock ring_of_3 | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd840.spock ring_of_3 | temporal State::liveness | run | established | established:engine report
+specs/ewd840.spock ring_of_3 | refinement specs/sync_termination_detection.spock::refines sync_termination_detection::main via State::as_td | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock five | model | blocked fair=1/1/1 bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock five | invariant State::termination_detection | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock five | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock five | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock five | temporal State::liveness | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock five | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock four | model | blocked fair=1/1/1 bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock four | invariant State::termination_detection | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock four | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock four | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock four | temporal State::liveness | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock four | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock six | model | blocked fair=1/1/1 bindings=bee93d52c4a9527d5717da5681c2c22b924018ac2ac8c393fcd4d11daffcb0f9 | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock six | invariant State::termination_detection | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock six | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock six | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock six | temporal State::liveness | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock six | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock small | model | no-temporal fair=1/1/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | unsupported:constraints not supported | unchecked:no-temporal
+specs/ewd998.spock small | invariant State::termination_detection | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock small | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock small | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock small_live | model | blocked fair=1/1/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock small_live | invariant State::termination_detection | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock small_live | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock small_live | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998.spock small_live | temporal State::liveness | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/ewd998.spock small_live | refinement specs/async_termination_detection.spock::refines async_termination_detection::main via State::as_td | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998_chan.spock three | model | no-temporal fair=1/1/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | unsupported:constraints not supported | unchecked:no-temporal
+specs/ewd998_chan.spock three | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998_chan.spock three | refinement specs/ewd998.spock::refines ewd998::main via State::as_ewd998 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/ewd998_chan.spock trace | model | no-temporal fair=0/0/0 bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | unchecked:no-temporal | unchecked:no-temporal
+specs/ewd998_pcal.spock three | model | no-temporal fair=1/3/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | unsupported:constraints not supported | unchecked:no-temporal
+specs/ewd998_pcal.spock three | refinement specs/ewd998.spock::refines ewd998::safety via State::as_ewd998 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/fair_recovery.spock fair | model | run fair=1/2/2 | machine closure not shown | ok
+specs/fair_recovery.spock fair | temporal State::fair_repair | run | unsupported:translator: a temporal formula of another form | established:engine report
+specs/fair_recovery.spock ordinary | model | run fair=0/0/0 | open | ok
+specs/fair_recovery.spock ordinary | temporal State::can_park | run | unsupported:translator: the temporal operator possibly | established:engine report
+specs/fair_recovery.spock plant | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/fair_recovery.spock unfair_parking | model | run fair=1/2/2 | machine closure not shown | property State::fair_park
+specs/fair_recovery.spock unfair_parking | temporal State::fair_park | run | unsupported:translator: the temporal operator possibly_fair | unknown:reported violation
+specs/fast_paxos.spock four_replicas | model | no-temporal fair=1/2/2 bindings=a4291edc4adbc4cd5616fa4c692d49e6794e89e01b2fb871891266325d8d126b | unchecked:no-temporal | unchecked:no-temporal
+specs/fast_paxos.spock four_replicas | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/fast_paxos.spock four_replicas | invariant State::nontriviality | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/fast_paxos.spock four_replicas | step_property State::consistency | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/fifo.spock three_messages | model | no-temporal fair=0/0/0 bindings=c7acc097861070fb9f93895c77bcf49e7f91385efe0533923d4f4e1cc9336ea3 | unsupported:constraints not supported | unchecked:no-temporal
+specs/find_highest.spock mc | model | no-temporal fair=0/0/0 bindings=df14b816a154c9f1362743b942438e2ba4d2a87baad3d7d5f7d7de496607bd6d | unsupported:constraints not supported | unchecked:no-temporal
+specs/find_highest.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/find_highest.spock mc | invariant State::inductive_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/find_highest.spock mc | invariant State::done_index_value | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/find_highest.spock mc | invariant State::correctness | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock live | model | run fair=1/9/6 bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | ok | ok
+specs/flash_with_mutex.spock live | temporal State::req_progress | run | established | established:engine report
+specs/flash_with_mutex.spock live | temporal State::dir_progress | run | established | established:engine report
+specs/flash_with_mutex.spock live | temporal State::uni_progress | run | established | established:engine report
+specs/flash_with_mutex.spock live | temporal State::inv_progress | run | established | established:engine report
+specs/flash_with_mutex.spock live | temporal State::rp_progress | run | established | established:engine report
+specs/flash_with_mutex.spock live | temporal State::wb_progress | run | established | established:engine report
+specs/flash_with_mutex.spock live | temporal State::sh_wb_progress | run | established | established:engine report
+specs/flash_with_mutex.spock live | temporal State::nakc_progress | run | established | established:engine report
+specs/flash_with_mutex.spock mc | model | no-temporal fair=0/0/0 bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | unchecked:no-temporal | unchecked:no-temporal
+specs/flash_with_mutex.spock mc | invariant State::cache_state_prop | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock mc | invariant State::cache_data_prop | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock mc | invariant State::mem_data_prop | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock mc | invariant State::lemma_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock mc | invariant State::lemma_2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock mc | invariant State::lemma_3 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock mc | invariant State::lemma_4 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/flash_with_mutex.spock mc | invariant State::lemma_5 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/game_of_life.spock four_by_four | model | no-temporal fair=0/0/0 bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | unchecked:no-temporal | unchecked:no-temporal
+specs/german_cmp_with_mutex.spock two_nodes | model | no-temporal fair=0/0/0 bindings=737578438ebf8a0214b99df3108d02e46915da4583d6c79b8ecc9ef847edceb8 | unchecked:no-temporal | unchecked:no-temporal
+specs/german_cmp_with_mutex.spock two_nodes | invariant State::coherence | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_cmp_with_mutex.spock two_nodes | invariant State::lemma_1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_control.spock two_nodes | model | run fair=0/0/0 bindings=737578438ebf8a0214b99df3108d02e46915da4583d6c79b8ecc9ef847edceb8 | ok | ok
+specs/german_control.spock two_nodes | invariant State::coherence | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_control.spock two_nodes | refinement specs/german_cmp_with_mutex.spock::refines german_cmp_with_mutex::main via State::as_cmp | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | model | run fair=0/0/0 bindings=0565de1570576617a62b2fc599ade4b33b1e0c0804b4500682596689574991f7 | ok | ok
+specs/german_data.spock two_nodes | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | invariant State::coherence | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | invariant State::data_prop | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | invariant State::transaction_consistency | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | invariant State::directory_accurate | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | invariant State::exclusive_isolation | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | invariant State::writeback_carries_latest | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/german_data.spock two_nodes | refinement specs/german_control.spock::refines german_control::main via State::as_control | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/hanoi.spock five_disks | model | no-temporal fair=0/0/0 bindings=891d1eaacd30dfa7e8120149a2ec5c09c72a498243e8fb90bfb3f77b5e4f03b2 | unchecked:no-temporal | unchecked:no-temporal
+specs/hanoi.spock five_disks | invariant State::not_solved | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/hanoi.spock three_disks | model | no-temporal fair=0/0/0 bindings=64dd1fcd350729218f4b82e498acb2ae4c784c4fee5f365c6cb0dcc73ab7932f | unchecked:no-temporal | unchecked:no-temporal
+specs/hanoi.spock three_disks | invariant State::not_solved | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_ghost_map.spock clean | model | no-temporal fair=0/0/0 bindings=f1ea78ed3eab401c06357d075142f645e3f608b9b3c07dbba0dbd92bcf372374 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_ghost_map.spock clean | step_property State::ship_needs_fresh_sig | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_ghost_map.spock stale | model | no-temporal fair=0/0/0 bindings=0154cfb1e7aafc7d38b32079f0323424147281eead5c38f5c8039982b35a06cc | unchecked:no-temporal | unchecked:no-temporal
+specs/history_ghost_map.spock stale | step_property State::ship_needs_fresh_sig | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | model | no-temporal fair=0/0/0 bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock clean | invariant State::i_once | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | invariant State::i_hist | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | invariant State::i_since | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | invariant State::i_pd | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | step_property State::s_ship_from_ready | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | step_property State::s_ready_from_signed | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | step_property State::s_pd | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean | step_property State::s_hist | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock clean_native | model | run fair=0/0/0 bindings=17b01acae32d9d6f2b41f3259bae3b866bbb6531203e65bcf2927b98c083a48d | open | ok
+specs/history_idioms.spock clean_native | temporal State::p_once | run | unsupported:translator: the temporal operator once | established:engine report
+specs/history_idioms.spock clean_native | temporal State::p_hist | run | unsupported:translator: the temporal operator historically | established:engine report
+specs/history_idioms.spock clean_native | temporal State::p_since | run | unsupported:translator: the temporal operator since | established:engine report
+specs/history_idioms.spock clean_native | temporal State::p_pd | run | unsupported:translator: the temporal operator prev_distinct | established:engine report
+specs/history_idioms.spock naive_prev_distinct | model | no-temporal fair=0/0/0 bindings=f519af510785a9d694ad47afe5b3ed0112772e3d0f041e1c61af60d42e379ad6 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock naive_prev_distinct | invariant State::i_pd_naive | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock revise_ready_ghost | model | no-temporal fair=0/0/0 bindings=f291c41973e2212b26daa0252aff5397a7442091cb9efa2f64ece5486f77727c | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock revise_ready_ghost | invariant State::i_hist | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock revise_ready_native | model | run fair=0/0/0 bindings=5d6d2ac2acc704b6107d63773abf98116147371d0afd08d947820dac9d06b068 | open | property State::p_hist
+specs/history_idioms.spock revise_ready_native | temporal State::p_hist | run | unsupported:translator: the temporal operator historically | unknown:reported violation
+specs/history_idioms.spock revise_ready_step | model | no-temporal fair=0/0/0 bindings=f291c41973e2212b26daa0252aff5397a7442091cb9efa2f64ece5486f77727c | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock revise_ready_step | step_property State::s_hist | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock ship_held_ghost | model | no-temporal fair=0/0/0 bindings=ccb3c9b48d14f1ce8fcb853693d3cf52664640a7e207298ee668de9a780345d1 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock ship_held_ghost | invariant State::i_pd | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock ship_held_native | model | run fair=0/0/0 bindings=e61ae95828772831b339d677438b1915fddd4064782732122562b9e8022523c1 | open | property State::p_pd
+specs/history_idioms.spock ship_held_native | temporal State::p_pd | run | unsupported:translator: the temporal operator prev_distinct | unknown:reported violation
+specs/history_idioms.spock ship_held_step | model | no-temporal fair=0/0/0 bindings=ccb3c9b48d14f1ce8fcb853693d3cf52664640a7e207298ee668de9a780345d1 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock ship_held_step | step_property State::s_pd | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock skip_ghost | model | no-temporal fair=0/0/0 bindings=365fe490514b553ed7c18d86fa21ec059ad745f9b151c9cab30ec55d26a6a350 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock skip_ghost | invariant State::i_since | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock skip_native | model | run fair=0/0/0 bindings=ba3afe7aab5624e01cda0b25eabcf5763d50192170b491afd5621026f3acd920 | open | property State::p_since
+specs/history_idioms.spock skip_native | temporal State::p_since | run | unsupported:translator: the temporal operator since | unknown:reported violation
+specs/history_idioms.spock skip_step | model | no-temporal fair=0/0/0 bindings=365fe490514b553ed7c18d86fa21ec059ad745f9b151c9cab30ec55d26a6a350 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock skip_step | step_property State::s_ready_from_signed | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock unhold_ship_ghost | model | no-temporal fair=0/0/0 bindings=2875a0942cc72a12718fa7a70e8563bcced88a7f286ccd46a2494591314e8ca2 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock unhold_ship_ghost | invariant State::i_pd | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/history_idioms.spock unhold_ship_native | model | run fair=0/0/0 bindings=e2ca03c1892bd1ec09278cb9e72590813f438a6e0117ca73809b155b50a3aab6 | open | ok
+specs/history_idioms.spock unhold_ship_native | temporal State::p_pd | run | unsupported:translator: the temporal operator prev_distinct | established:engine report
+specs/history_idioms.spock unhold_ship_step | model | no-temporal fair=0/0/0 bindings=2875a0942cc72a12718fa7a70e8563bcced88a7f286ccd46a2494591314e8ca2 | unchecked:no-temporal | unchecked:no-temporal
+specs/history_idioms.spock unhold_ship_step | step_property State::s_pd | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/hour_clock.spock hc | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/hour_clock.spock hc2 | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/hour_clock.spock hc2 | step_property State::hc_nxt2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/hour_clock.spock live | model | run fair=1/1/1 | ok | ok
+specs/hour_clock.spock live | temporal State::always_tick | run | established | established:engine report
+specs/hour_clock.spock live | temporal State::all_times | run | established | established:engine report
+specs/huang.spock five | model | blocked fair=1/10/4 bindings=ec24eea8e8ed34eefde99680de6608c55c61f7c946f71f30c61f51b762de681c | unsupported:constraints not supported | unchecked:blocked
+specs/huang.spock five | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/huang.spock five | temporal State::safe | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/huang.spock five | temporal State::live | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/increment_abstract.spock two_threads | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/increment_locked.spock two_threads | model | run fair=0/0/0 | ok | ok
+specs/increment_locked.spock two_threads | refinement specs/increment_abstract.spock::refines increment_abstract::main via State::as_abstract | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/increment_locked.spock two_threads | refinement specs/increment_racy.spock::refines increment_racy::main via State::as_racy | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/increment_racy.spock two_threads | model | run fair=0/0/0 | ok | step_property refines increment_abstract::main via State::as_abstract
+specs/increment_racy.spock two_threads | refinement specs/increment_abstract.spock::refines increment_abstract::main via State::as_abstract | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/increment_seq.spock seq_threads | model | run fair=0/0/0 | ok | ok
+specs/increment_seq.spock seq_threads | refinement specs/increment_abstract.spock::refines increment_abstract::main via State::as_abstract | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/increment_seq.spock seq_threads | refinement specs/increment_racy.spock::refines increment_racy::main via State::as_racy | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/inner_sequential.spock mc | model | blocked fair=1/4/2 bindings=0a057f5a396b4be358383f5475b7928934be5f2f436fc9c45ee4ae2a708ce114 | unsupported:constraints not supported | unchecked:blocked
+specs/inner_sequential.spock mc | invariant State::data_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/inner_sequential.spock mc | temporal State::always_responds | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/inner_serial.spock mc | model | blocked fair=1/6/2 bindings=be3f0b5281fa051de86230a2fa1f58b4b33cd1c71abaf244df27fe507a361bdb | unsupported:constraints not supported | unchecked:blocked
+specs/inner_serial.spock mc | invariant State::data_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/inner_serial.spock mc | temporal State::always_responds | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/internal_memory.spock live | model | run fair=1/2/1 bindings=edb22223fb7e9cae4e00db245c53634eadeb9aa84fa65d528f9e367029f55195 | open | ok
+specs/internal_memory.spock live | temporal State::liveness_property | run | established | established:engine report
+specs/internal_memory.spock live | temporal State::liveness | run | unsupported:translator: a temporal formula of another form | established:engine report
+specs/internal_memory.spock two_procs | model | no-temporal fair=0/0/0 bindings=edb22223fb7e9cae4e00db245c53634eadeb9aa84fa65d528f9e367029f55195 | unchecked:no-temporal | unchecked:no-temporal
+specs/key_value_store.spock medium | model | no-temporal fair=0/0/0 bindings=63ad9ef9a57ae8a063c151843b46e3f634549c5a58fcfacac1b8199620cbbd33 | unchecked:no-temporal | unchecked:no-temporal
+specs/key_value_store.spock medium | invariant State::tx_lifecycle | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/key_value_store.spock small | model | no-temporal fair=0/0/0 bindings=1151058dd408275e9a9e3d38e2921ea04fae6ff8802e03bd2c67511b6a74a07a | unchecked:no-temporal | unchecked:no-temporal
+specs/key_value_store.spock small | invariant State::tx_lifecycle | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/kvstore.spock three_keys | model | no-temporal fair=0/0/0 bindings=762b428355a64e47ee76a03a99eedb33a7473fcd150b2b6dbcc4bbf557c7ee9e | unchecked:no-temporal | unchecked:no-temporal
+specs/lamport_mutex.spock three_procs | model | no-temporal fair=0/0/0 bindings=f42fd02da3f75eba0880ff7286bfacd3029cacb5778696d1ad859d3b6cd48525 | unsupported:constraints not supported | unchecked:no-temporal
+specs/lamport_mutex.spock three_procs | invariant State::bounded_network | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lamport_mutex.spock three_procs | invariant State::mutex | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/least_circular_substring.spock medium | model | no-temporal fair=0/0/0 bindings=5afc910cbfb4f5e33550fc850dfab8cc7dc2b8fee58ff5849c43493f7652e259 | unchecked:no-temporal | unchecked:no-temporal
+specs/least_circular_substring.spock medium | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/least_circular_substring.spock medium | invariant State::correctness | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/least_circular_substring.spock small | model | no-temporal fair=0/0/0 bindings=0600c06ba00580bf1a3b0019e5b98943e8052be18966e96ccee73fece8a85481 | unchecked:no-temporal | unchecked:no-temporal
+specs/least_circular_substring.spock small | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/least_circular_substring.spock small | invariant State::correctness | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lock.spock two_procs | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/lock.spock two_procs | invariant State::lock_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lock_hs.spock two_procs | model | run fair=0/0/0 | ok | ok
+specs/lock_hs.spock two_procs | invariant State::inv_hs | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lock_hs.spock two_procs | invariant State::lock_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lock_hs.spock two_procs | refinement specs/lock.spock::refines lock::main via State::as_lock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lock_hs.spock two_procs | refinement specs/peterson.spock::refines peterson::main via State::as_peterson | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lost_update.spock one_proc | model | no-temporal fair=0/0/0 bindings=fc3dd647726cf5c24a2a017857d8eb65f51494cf661d6331280b4994d5908843 | unchecked:no-temporal | unchecked:no-temporal
+specs/lost_update.spock one_proc | invariant State::no_lost_update | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/lost_update.spock two_procs | model | no-temporal fair=0/0/0 bindings=687bfffd4c3c6410d5fc36758e5038a01cfb1b0c49bc65a76eea00c83af8a87a | unchecked:no-temporal | unchecked:no-temporal
+specs/lost_update.spock two_procs | invariant State::no_lost_update | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/majority.spock three_values | model | no-temporal fair=1/1/1 bindings=d62e4d05d9f1c260bd4bf8a03987c3784f2d612ff5f7fc781e00c014dd05ee09 | unchecked:no-temporal | unchecked:no-temporal
+specs/majority.spock three_values | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/majority.spock three_values | invariant State::correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/majority.spock three_values | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/mc_reachability.spock graph_7 | model | slow fair=1/1/1 bindings=4066dbe065ac9c53e3b7fc9e410d92bd9bbb9b97776b265763903793e4c8a546 | unchecked:slow | unchecked:slow
+specs/mc_reachability.spock graph_7 | temporal State::termination | slow | unchecked:slow | unchecked:slow
+specs/mc_reachability.spock graph_7 | temporal State::live | slow | unchecked:slow | unchecked:slow
+specs/missionaries_and_cannibals.spock three_each | model | no-temporal fair=0/0/0 bindings=b455cf46fafeb06a3a6c41ad300786c7a4eeacf25c1d4bfb70d5b286b9c186fe | unchecked:no-temporal | unchecked:no-temporal
+specs/missionaries_and_cannibals.spock three_each | invariant State::solution | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/multi_paxos.spock mc | model | no-temporal fair=0/0/0 bindings=f70a1812a23718c5711c11d1e29ae7a0c11d1b64e75b772072336bc3ebf76136 | unchecked:no-temporal | unchecked:no-temporal
+specs/multi_paxos.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/multi_paxos.spock mc | invariant State::linearizable | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/multi_paxos.spock small | model | no-temporal fair=0/0/0 bindings=c2a9af0daef1815809552fdd39cfaecc1004a39c01210e6ef59982921ddadad5 | unchecked:no-temporal | unchecked:no-temporal
+specs/multi_paxos.spock small | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/multi_paxos.spock small | invariant State::linearizable | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/nbacc_ray97.spock two | model | no-temporal fair=0/0/0 bindings=8379a89e15c1c3ba174faca468e6cdc552649217c6afd285629a54380ec40e68 | unchecked:no-temporal | unchecked:no-temporal
+specs/nbacg_guer01.spock three | model | run fair=1/1/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | open | ok
+specs/nbacg_guer01.spock three | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/nbacg_guer01.spock three | invariant State::agreement | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/nbacg_guer01.spock three | temporal State::abort_validity_ltl | run | established | established:engine report
+specs/nbacg_guer01.spock three | temporal State::commit_validity_ltl | run | established | established:engine report
+specs/nbacg_guer01.spock three | temporal State::termination_ltl | run | unsupported:shape | established:engine report
+specs/packet_sequence.spock no_reuse | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/packet_sequence.spock no_reuse | invariant State::header_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/packet_sequence.spock no_reuse | invariant State::never_zero | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/packet_sequence.spock wrapped | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/packet_sequence.spock wrapped | invariant State::header_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/par_reach.spock mc | model | run fair=1/2/1 bindings=6c79524d4ffb280d4a85f552736878740c468cce141561e9cdaa6241694b081d | ok | ok
+specs/par_reach.spock mc | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/par_reach.spock mc | refinement specs/reachable.spock::refines reachable::main via State::as_reachable | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock one_acceptor | model | run fair=0/0/0 bindings=d13711216287df38538c3eeb772a6386cc3fb03f0254165d4163215d3089b31b | ok | ok
+specs/paxos.spock one_acceptor | invariant State::inv2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock one_acceptor | invariant State::inv3 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock one_acceptor | invariant State::inv4 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock one_acceptor | refinement specs/voting.spock::refines voting::main via State::as_voting | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_acceptors | model | run fair=0/0/0 bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | ok | ok
+specs/paxos.spock three_acceptors | invariant State::inv1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_acceptors | invariant State::inv2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_acceptors | invariant State::inv3 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_acceptors | invariant State::inv5 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_acceptors | refinement specs/voting.spock::refines voting::main via State::as_voting | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_ballots | model | slow fair=0/0/0 bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | unchecked:slow | unchecked:slow
+specs/paxos.spock three_ballots | invariant State::inv1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_ballots | invariant State::inv2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_ballots | invariant State::inv3 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_ballots | invariant State::inv5 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos.spock three_ballots | refinement specs/voting.spock::refines voting::main via State::as_voting | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/paxos_commit.spock two_rms | model | no-temporal fair=0/0/0 bindings=4b5632daf0e5fc0ba7f186db1a9ec7e0502500f56f6e889c0d4013421e4f9b31 | unchecked:no-temporal | unchecked:no-temporal
+specs/paxos_commit.spock two_rms | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcon_proof.spock mc | model | no-temporal fair=0/0/0 bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | unchecked:no-temporal | unchecked:no-temporal
+specs/pcon_proof.spock mc | invariant State::p_acc_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcon_proof.spock mc | invariant State::p1b_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcon_proof.spock mc | invariant State::p1c_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcon_proof.spock mc | invariant State::p2a_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_clean.spock five | model | no-temporal fair=0/0/0 bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | unchecked:no-temporal | unchecked:no-temporal
+specs/pcr_clean.spock five | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_clean.spock five | invariant State::primer_positive | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_clean.spock five | invariant State::preservation_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_clean.spock five | step_property State::preservation_property | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_product.spock five | model | run fair=1/4/4 bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | ok | ok
+specs/pcr_product.spock five | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_product.spock five | invariant State::third_cycle_product | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_product.spock five | temporal State::primer_depleted | run | established | established:engine report
+specs/pcr_product.spock five | refinement specs/pcr_stages.spock::refines pcr_stages::main via State::as_stages | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_stages.spock five | model | run fair=1/4/4 bindings=98f681df1630f42ff9f820e49cc86cb880eb21bea990d5e936c2dc135ea60961 | ok | ok
+specs/pcr_stages.spock five | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/pcr_stages.spock five | temporal State::primer_depleted | run | established | established:engine report
+specs/pcr_stages.spock five | refinement specs/pcr_clean.spock::refines pcr_clean::main via State::as_clean | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/peterson.spock two_procs | model | run fair=0/0/0 | ok | ok
+specs/peterson.spock two_procs | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/peterson.spock two_procs | refinement specs/lock.spock::refines lock::main via State::as_lock | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/prisoner.spock solo | model | run fair=1/1/1 bindings=64d26cac9718c78056f30806b73ebe0d8632f42af82b8f399c69edc313e7b067 | ok | ok
+specs/prisoner.spock solo | invariant State::victory_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/prisoner.spock solo | temporal State::terminating | run | established | established:engine report
+specs/prisoner.spock solo_light_unknown | model | run fair=1/1/1 bindings=50e4510cc3a75398b8d7dd70a2e0f2aa1b6ef801951f2a1a76d21ed73e8649be | ok | ok
+specs/prisoner.spock solo_light_unknown | invariant State::victory_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/prisoner.spock solo_light_unknown | temporal State::terminating | run | established | established:engine report
+specs/prisoner.spock three | model | run fair=1/3/1 bindings=62324ced7ff78a4d2d5fae581cb285bc68b25d9bf44c1e49497d7ab87b7a3583 | ok | ok
+specs/prisoner.spock three | invariant State::victory_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/prisoner.spock three | temporal State::terminating | run | established | established:engine report
+specs/prisoner.spock three_light_unknown | model | run fair=1/3/1 bindings=48255804e7b5918531c83f3b9da673c3e42e33912e8b93bfcb02bfbd1f29ae65 | ok | ok
+specs/prisoner.spock three_light_unknown | invariant State::victory_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/prisoner.spock three_light_unknown | temporal State::terminating | run | established | established:engine report
+specs/prisoners.spock four | model | run fair=1/4/2 bindings=2628cc1781e7df00deaa473e9819a4b84e87ad0517b20f0ed66d21914ade9edd | ok | ok
+specs/prisoners.spock four | invariant State::count_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/prisoners.spock four | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/prisoners.spock four | temporal State::liveness | run | established | established:engine report
+specs/queens.spock four | model | no-temporal fair=0/0/0 bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | unchecked:no-temporal | unchecked:no-temporal
+specs/queens.spock four | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/queens.spock four | invariant State::invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/queens.spock four | invariant State::no_solutions | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/queens_pluscal.spock four | model | run fair=1/1/1 bindings=858aa01ad1f939d4f04fe6f4d3c5e09426045544c9002bcc3d11bfc4be12ae87 | safety not shown | invariant State::no_solutions unchecked=State::termination
+specs/queens_pluscal.spock four | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/queens_pluscal.spock four | invariant State::invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/queens_pluscal.spock four | invariant State::no_solutions | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/queens_pluscal.spock four | temporal State::termination | run | established | unchecked:engine
+specs/quicksort.spock three_values | model | run fair=1/1/1 bindings=9f8f2dad071765cc119105559a360a4af99bd524fbf89358157b1ce2f583ae91 | ok | ok
+specs/quicksort.spock three_values | invariant State::p_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/quicksort.spock three_values | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/quicksort.spock three_values | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/quicksort.spock three_values | temporal State::termination | run | established | established:engine report
+specs/random_access_file.spock small | model | no-temporal fair=0/0/0 bindings=14f403d0371f4f6b310900374b6fb067ce451d16e89413a832a08abe0814a354 | unchecked:no-temporal | unchecked:no-temporal
+specs/reachability_test.spock all_graphs | model | no-temporal fair=0/0/0 bindings=c951d96501716d8d49a9d99c36692a41779e0bdab7cf962807565bcc89dddb0b | unchecked:no-temporal | unchecked:no-temporal
+specs/reachable.spock mc | model | run fair=1/1/1 bindings=acfddfa8fe4c177f2d72961f230c9dd12e6f0b17cfa4a7b136385c3bc6e10697 | ok | ok
+specs/reachable.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/reachable.spock mc | invariant State::inv1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/reachable.spock mc | invariant State::inv2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/reachable.spock mc | invariant State::inv3 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/reachable.spock mc | invariant State::partial_correctness | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/reachable.spock mc | temporal State::termination | run | established | established:engine report
+specs/readers_writers.spock three | model | slow fair=1/8/4 bindings=9f1afa2303a3e84ecaa1635857a4f02aedc72a6d733e967445ad5f90af2fe959 | unchecked:slow | unchecked:slow
+specs/readers_writers.spock three | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/readers_writers.spock three | temporal State::liveness | slow | unchecked:slow | unchecked:slow
+specs/real_time_hour_clock.spock mc | model | run fair=0/0/0 bindings=78745120d4c6ca68675089798218221b42463cc9a7388c10d6f0687db5c35367 | open | property State::error_temporal
+specs/real_time_hour_clock.spock mc | temporal State::error_temporal | run | unsupported:shape | unknown:reported violation
+specs/recovery_choices.spock may_retry_forever | model | run fair=0/0/0 bindings=cd1d769219bde8505669eb5cbffc8d6b2baf40747e753b75d4a50020b68864ae | open | property State::must_settle
+specs/recovery_choices.spock may_retry_forever | temporal State::must_settle | run | unsupported:translator: the temporal operator inevitably | unknown:reported violation
+specs/recovery_choices.spock no_rollback | model | run fair=0/0/0 bindings=432830cbfbd9b5bf56913d1b6de65f1c30323d5aa0f807ee4157ebef59493ee5 | open | property State::both_exits unchecked=State::can_settle_in_one
+specs/recovery_choices.spock no_rollback | temporal State::both_exits | run | unsupported:translator: the temporal operator possibly | unknown:reported violation
+specs/recovery_choices.spock no_rollback | temporal State::can_settle_in_one | run | unsupported:translator: a temporal formula of another form | unchecked:engine
+specs/recovery_choices.spock recoverable | model | run fair=0/0/0 bindings=cd1d769219bde8505669eb5cbffc8d6b2baf40747e753b75d4a50020b68864ae | open | ok
+specs/recovery_choices.spock recoverable | temporal State::both_exits | run | unsupported:translator: the temporal operator possibly | established:engine report
+specs/recovery_choices.spock recoverable | temporal State::can_settle_in_one | run | unsupported:translator: a temporal formula of another form | established:engine report
+specs/replicated_log.spock effectively_false_a | model | blocked fair=1/3/1 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock effectively_false_a | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock effectively_false_a | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock effectively_false_a | temporal State::convergence_if_only_writes | blocked | unsupported:translator: a temporal formula of another form | unchecked:blocked
+specs/replicated_log.spock effectively_false_b | model | blocked fair=1/6/1 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock effectively_false_b | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock effectively_false_b | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock effectively_false_b | temporal State::convergence_if_only_executions | blocked | unsupported:translator: a temporal formula of another form | unchecked:blocked
+specs/replicated_log.spock exec_fair | model | blocked fair=1/3/1 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock exec_fair | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock exec_fair | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock exec_fair | temporal State::convergence_if_only_executions | blocked | unsupported:translator: a temporal formula of another form | unchecked:blocked
+specs/replicated_log.spock insufficiently_fair_a | model | blocked fair=1/1/1 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock insufficiently_fair_a | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock insufficiently_fair_a | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock insufficiently_fair_a | temporal State::convergence | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock insufficiently_fair_b | model | blocked fair=1/6/1 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock insufficiently_fair_b | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock insufficiently_fair_b | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock insufficiently_fair_b | temporal State::convergence | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock insufficiently_fair_c | model | blocked fair=1/3/1 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock insufficiently_fair_c | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock insufficiently_fair_c | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock insufficiently_fair_c | temporal State::convergence | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock mc | model | blocked fair=1/6/1 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock mc | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock mc | temporal State::convergence_if_only_writes | blocked | unsupported:translator: a temporal formula of another form | unchecked:blocked
+specs/replicated_log.spock stuttering | model | blocked fair=0/0/0 bindings=b07b7b3b95c4c2f036d3671694c15c207853cb79b4a0423ee40688b633bf3087 | unsupported:constraints not supported | unchecked:blocked
+specs/replicated_log.spock stuttering | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock stuttering | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/replicated_log.spock stuttering | temporal State::convergence | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/retrying_delivery.spock may_lose | model | run fair=0/0/0 bindings=d212e6c14e05321772387f8c60a8538352c4527648fe070911432470f5ecf15d | open | property State::arrives
+specs/retrying_delivery.spock may_lose | temporal State::has_a_chance | run | unsupported:translator: the temporal operator positively_all | unchecked:early stop
+specs/retrying_delivery.spock may_lose | temporal State::arrives | run | unsupported:translator: the temporal operator almost_surely | unknown:reported violation
+specs/retrying_delivery.spock may_park | model | run fair=0/0/0 bindings=43a2bff8ad56220c83369a96f35e901ec14e0e5f4bdc752d35e37de66585d2b8 | open | property State::has_a_chance
+specs/retrying_delivery.spock may_park | temporal State::can_arrive | run | unsupported:translator: the temporal operator positively_exists | unchecked:early stop
+specs/retrying_delivery.spock may_park | temporal State::has_a_chance | run | unsupported:translator: the temporal operator positively_all | unknown:reported violation
+specs/retrying_delivery.spock retry | model | run fair=0/0/0 bindings=c4f5bc0a215d77f210985d7ed1a8e87f794e7b8c68538d637ba18a827b2c34b3 | open | ok
+specs/retrying_delivery.spock retry | temporal State::arrives | run | unsupported:translator: the temporal operator almost_surely | established:engine report
+specs/retrying_delivery.spock retry | temporal State::has_a_chance | run | unsupported:translator: the temporal operator positively_all | established:engine report
+specs/sailfish.spock three_nodes | model | no-temporal fair=0/0/0 bindings=9c5d2cbb54ae700e83d04723590d1d361879bfc3710c7c99c1475e9d78592941 | unsupported:constraints not supported | unchecked:no-temporal
+specs/sailfish.spock three_nodes | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/sailfish.spock three_nodes | invariant State::agreement | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/sailfish.spock three_nodes | invariant State::liveness | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/scheduling_allocator.spock refinement | model | run fair=1/7/3 bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | ok | ok
+specs/scheduling_allocator.spock refinement | refinement specs/simple_allocator.spock::refines simple_allocator::main via State::as_simple | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/scheduling_allocator.spock three_clients | model | run fair=1/7/3 bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | ok | ok
+specs/scheduling_allocator.spock three_clients | invariant State::resource_mutex | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/scheduling_allocator.spock three_clients | invariant State::allocator_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/scheduling_allocator.spock three_clients | temporal State::clients_will_return | run | established | established:engine report
+specs/scheduling_allocator.spock three_clients | temporal State::inf_often_satisfied | run | established | established:engine report
+specs/scheduling_allocator.spock three_clients | temporal State::clients_will_obtain | run | established | established:engine report
+specs/shipping_history.spock missing_signoff | model | run fair=0/0/0 bindings=a9b37af793dfec809b4ca57afbf117876ab2a3e950ad3be12a41fd36c5501528 | open | property State::signed_before_shipping
+specs/shipping_history.spock missing_signoff | temporal State::signed_before_shipping | run | unsupported:translator: the temporal operator once | unknown:reported violation
+specs/shipping_history.spock signed_orders | model | run fair=0/0/0 bindings=3886c92029e9537bbf5149f9d55cdf14c61ab4c0b2b3e38739919ef38aaaa571 | open | ok
+specs/shipping_history.spock signed_orders | temporal State::signed_before_shipping | run | unsupported:translator: the temporal operator once | established:engine report
+specs/simple.spock five | model | no-temporal fair=0/0/0 bindings=5d02554e5ed964c10964517eca9a2043039bebef48ca242e08624ea14b1665c7 | unchecked:no-temporal | unchecked:no-temporal
+specs/simple.spock five | invariant State::p_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simple.spock five | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simple_allocator.spock three_clients | model | run fair=1/6/2 bindings=7cb77aec341190d0a8e6446df484965322ab1487438fa64dd0942dc04e81316e | ok | ok
+specs/simple_allocator.spock three_clients | invariant State::resource_mutex | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simple_allocator.spock three_clients | temporal State::clients_will_return | run | established | established:engine report
+specs/simple_allocator.spock three_clients | temporal State::clients_will_obtain | run | established | established:engine report
+specs/simple_allocator.spock three_clients | temporal State::inf_often_satisfied | run | established | established:engine report
+specs/simple_math.spock seven_values | model | no-temporal fair=0/0/0 bindings=7abc8b6e925534ff69fad39d27660280080fde4d2ab26b89f973a8c3c2507c78 | unchecked:no-temporal | unchecked:no-temporal
+specs/simple_regular.spock eight | model | no-temporal fair=0/0/0 bindings=68a6369e3b12a043f43b689dfffacf13e0279bfdc5a7bef97350033a9b55efc1 | unchecked:no-temporal | unchecked:no-temporal
+specs/simple_regular.spock eight | invariant State::p_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simple_regular.spock eight | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simple_regular.spock eight | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simplified_paxos.spock four_replicas | model | no-temporal fair=1/1/1 bindings=440a34f1e2b24b3d54010f00e526d6fa582308c02bcf2a6d628bf86ac8ffe4c4 | unchecked:no-temporal | unchecked:no-temporal
+specs/simplified_paxos.spock four_replicas | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simplified_paxos.spock four_replicas | invariant State::nontriviality | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/simplified_paxos.spock four_replicas | step_property State::consistency | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/single_lane_bridge.spock two_each_way | model | run fair=1/9/3 bindings=7870c544e6a155cfaf029ca27e300b3c76df10e15f64f2db593a205b75c043cc | ok | ok
+specs/single_lane_bridge.spock two_each_way | invariant State::invariants | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/single_lane_bridge.spock two_each_way | temporal State::cars_in_bridge_exit_bridge | run | established | established:engine report
+specs/single_lane_bridge.spock two_each_way | temporal State::cars_enter_bridge | run | established | established:engine report
+specs/sliding_puzzles.spock klotski | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/sliding_puzzles.spock klotski | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/sliding_puzzles.spock klotski | invariant State::klotski_goal | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/slush.spock medium | model | no-temporal fair=0/0/0 bindings=781803f580e59822681d8330aef6be0e2473f104f586f85b5cb7aa794563e64f | unchecked:no-temporal | unchecked:no-temporal
+specs/slush.spock medium | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/slush.spock small | model | no-temporal fair=0/0/0 bindings=3d81515cc0517632443b57cc415f5bdaebedaff4495759b9de552940d122c73c | unchecked:no-temporal | unchecked:no-temporal
+specs/slush.spock small | invariant State::type_invariant | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/span_tree.spock five_nodes | model | run fair=1/1/1 bindings=8b48841581d969ff85905289b3fb54459584941c9626f14f95f0c0c5bf2f019e | ok | ok
+specs/span_tree.spock five_nodes | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/span_tree.spock five_nodes | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/span_tree.spock five_nodes | temporal State::liveness | run | established | established:engine report
+specs/span_tree_test.spock four_nodes | model | run fair=1/1/1 bindings=5a96013d978a57e4daaac9346bac8bb031a861c9d96c70e3baaaff0ba9b487e5 | ok | ok
+specs/span_tree_test.spock four_nodes | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/span_tree_test.spock four_nodes | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/span_tree_test.spock four_nodes | temporal State::liveness | run | established | established:engine report
+specs/spanning.spock mc | model | no-temporal fair=0/0/0 bindings=08bbbe30190947fb108e7bf42febc169fcea280566a28d2fce0e977c8790cdad | unchecked:no-temporal | unchecked:no-temporal
+specs/spanning.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/spanning.spock mc | invariant State::snt_msg | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient | model | no-temporal fair=0/0/0 bindings=1dc5831a93e07bc4e7d2aaa15f7491bc2d387d7c6eab9f5b39b4da6b4aec89cf | unchecked:no-temporal | unchecked:no-temporal
+specs/stale_shrink.spock patient | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient | invariant State::progress | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient_too_short | model | no-temporal fair=0/0/0 bindings=bbc4d498fc290e424e8188a32f1b3181a3d775c2a52cac2bd7982dc004cf6f46 | unchecked:no-temporal | unchecked:no-temporal
+specs/stale_shrink.spock patient_too_short | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient_too_short | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient_too_short | invariant State::progress | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient_waits_twice | model | no-temporal fair=0/0/0 bindings=cc495c7a4f271612b1b6fd3eba4143ab3d4e8f3f2d6aa148dcbd0d00c1574129 | unchecked:no-temporal | unchecked:no-temporal
+specs/stale_shrink.spock patient_waits_twice | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient_waits_twice | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock patient_waits_twice | invariant State::progress | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock tie_break_cascade | model | no-temporal fair=0/0/0 bindings=351e63a4d66aafe29238229a6b0ba7e3a53d2824cf3975056214727d30d9bc9b | unchecked:no-temporal | unchecked:no-temporal
+specs/stale_shrink.spock tie_break_cascade | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock tie_break_cascade | invariant State::safety | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stale_shrink.spock tie_break_cascade | invariant State::progress | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/stones.spock forty_pounds | model | no-temporal fair=0/0/0 bindings=4607fe1d13619ee088d68d8de04338f5910ad94a969c23978256c417e10967e2 | unchecked:no-temporal | unchecked:no-temporal
+specs/sums_even.spock mc | model | no-temporal fair=0/0/0 bindings=baf9d5c925723d430e584d9975a0d266bc0285b62667da612ffe23230f782f0d | unchecked:no-temporal | unchecked:no-temporal
+specs/sync_termination_detection.spock seven | model | run fair=1/1/1 bindings=c048e2056f969ba77473e3eb64695ca8ac2f826b19f0f676794af108b794dc86 | open | ok
+specs/sync_termination_detection.spock seven | invariant State::td_correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/sync_termination_detection.spock seven | temporal State::quiescence | run | unsupported:shape | established:engine report
+specs/sync_termination_detection.spock seven | temporal State::liveness | run | established | established:engine report
+specs/tcommit.spock three_rms | model | no-temporal fair=0/0/0 bindings=9faabd3d3b35461d0d1f8f9f44d18fe2e5af2a5a870385dc926e4ba64795d7f1 | unchecked:no-temporal | unchecked:no-temporal
+specs/tcommit.spock three_rms | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/tcp.spock two_peers | model | blocked fair=1/2/2 bindings=b7a58f9d99eede07f75045c3a28a6502edf2a37c8c5ac9daf9bbb51b01940f9b | unsupported:constraints not supported | unchecked:blocked
+specs/tcp.spock two_peers | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/tcp.spock two_peers | temporal State::prop | blocked | unsupported:constraints not supported | unchecked:blocked
+specs/tlcmc.spock graph_7 | model | run fair=1/1/1 bindings=b76c26cccfa88996ad27acf9ab705f6fa8dfed3bdc97dc2cce6b2c1ebb548456 | ok | ok
+specs/tlcmc.spock graph_7 | invariant State::initials_explored | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/tlcmc.spock graph_7 | temporal State::termination | run | established | established:engine report
+specs/tlcmc.spock graph_7 | temporal State::live | run | established | established:engine report
+specs/tlcmc.spock graph_7 | refinement specs/mc_reachability.spock::refines mc_reachability::main via State::as_mcr | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/token_ring.spock six | model | run fair=1/1/1 bindings=c13e35e4d6a3f42ca3f513f7cc9800753b648fbf666092354e55950b07ed7b95 | ok | ok
+specs/token_ring.spock six | temporal State::stab | run | established | established:engine report
+specs/transitive_closure.spock up_to_three | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/two_phase.spock three_rms | model | no-temporal fair=0/0/0 bindings=9faabd3d3b35461d0d1f8f9f44d18fe2e5af2a5a870385dc926e4ba64795d7f1 | unchecked:no-temporal | unchecked:no-temporal
+specs/two_phase.spock three_rms | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/two_phase_btm.spock three_rms | model | no-temporal fair=1/5/3 bindings=606113a084e0a55802f1524baa9b32afc328a7a23b2fb726312020c67eae6709 | unchecked:no-temporal | unchecked:no-temporal
+specs/two_phase_btm.spock three_rms | invariant State::consistency | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/two_phase_handshake.spock mc | model | no-temporal fair=0/0/0 | unchecked:no-temporal | unchecked:no-temporal
+specs/two_phase_handshake.spock mc | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/vote_proof.spock three_acceptors | model | run fair=0/0/0 bindings=e27df8e173ecc3c95d0d33ee2ac3de55fbfa40d671e7942f7e156510d7746c16 | ok | ok
+specs/vote_proof.spock three_acceptors | invariant State::vinv1 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/vote_proof.spock three_acceptors | invariant State::vinv2 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/vote_proof.spock three_acceptors | invariant State::vinv3 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/vote_proof.spock three_acceptors | invariant State::vinv4 | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/vote_proof.spock three_acceptors | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voting.spock three_acceptors | model | run fair=0/0/0 bindings=36ba2240b71431467a61ef5ec3d03f50aee428a532a33232c5360c3cf875a00c | ok | ok
+specs/voting.spock three_acceptors | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voting.spock three_acceptors | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voting.spock three_ballots | model | run fair=0/0/0 bindings=72b12dd89f344f02611a14f9f53f54b8e58e1e0e5337601844dab8346a36998b | ok | ok
+specs/voting.spock three_ballots | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voting.spock three_ballots | refinement specs/consensus.spock::refines consensus::main via State::as_consensus | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_life_cycle.spock three_vouchers | model | no-temporal fair=0/0/0 bindings=ebb2fc2f24e0ea550c3d6dc3da852b259880a76a648ee7d11c1f184359d84639 | unchecked:no-temporal | unchecked:no-temporal
+specs/voucher_life_cycle.spock three_vouchers | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock cancel | model | no-temporal fair=0/0/0 bindings=a6862081676f50f6f41aefd15ebf454300a7dd3cb4df3cfe616d1ef280cc190e | unchecked:no-temporal | unchecked:no-temporal
+specs/voucher_transaction.spock cancel | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock cancel | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock issue | model | run fair=0/0/0 bindings=4627d67697a4c599150a3b36f7627f9eefdb5a2b818868b323d38fd2ceced41a | ok | ok
+specs/voucher_transaction.spock issue | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock issue | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock issue | refinement specs/voucher_life_cycle.spock::refines voucher_life_cycle::main via State::as_life_cycle | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock redeem | model | no-temporal fair=0/0/0 bindings=9e945c004e6e9afa86d4ff862601879252d924e1ef63ab40689aab401b02ebe1 | unchecked:no-temporal | unchecked:no-temporal
+specs/voucher_transaction.spock redeem | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock redeem | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock transfer | model | no-temporal fair=0/0/0 bindings=89d6e607ce84319f4424cbe805118e0debf9921b81b2b539bdabd107fc4fec05 | unchecked:no-temporal | unchecked:no-temporal
+specs/voucher_transaction.spock transfer | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/voucher_transaction.spock transfer | invariant State::consistent | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/write_through_cache.spock live | model | run fair=1/5/3 bindings=0cf4f53b4911c1c5fa2ae8852ba0896805a2660efcb58c49173c2c18d3adb4a1 | ok | ok
+specs/write_through_cache.spock live | refinement specs/internal_memory.spock::refines internal_memory::live via State::as_internal | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/write_through_cache.spock live | refinement specs/internal_memory.spock::refines internal_memory::live_each via State::as_internal | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/write_through_cache.spock two_procs | model | run fair=0/0/0 bindings=0cf4f53b4911c1c5fa2ae8852ba0896805a2660efcb58c49173c2c18d3adb4a1 | ok | ok
+specs/write_through_cache.spock two_procs | invariant State::coherence | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/write_through_cache.spock two_procs | refinement specs/internal_memory.spock::refines internal_memory::main via State::as_internal | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo.spock five_nodes | model | run fair=1/1/1 bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | ok | ok
+specs/yo_yo.spock five_nodes | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo.spock five_nodes | invariant State::neighbor_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo.spock five_nodes | step_property State::no_new_source | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo.spock five_nodes | temporal State::liveness | run | established | established:engine report
+specs/yo_yo_pruning.spock all_graphs | model | slow fair=1/1/1 bindings=86d4028c5a8df947008262d8db53252483049fdae3f67f2b19064725b2776709 | unchecked:slow | unchecked:slow
+specs/yo_yo_pruning.spock all_graphs | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo_pruning.spock all_graphs | invariant State::neighbor_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo_pruning.spock all_graphs | invariant State::finish_iff_terminated | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo_pruning.spock all_graphs | temporal State::liveness | slow | unchecked:slow | unchecked:slow
+specs/yo_yo_pruning.spock five_nodes | model | run fair=1/1/1 bindings=17327546128933b26d59b28f84f719ed0f2c9d5cc3db59e0c75d13e378d691f3 | ok | ok
+specs/yo_yo_pruning.spock five_nodes | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo_pruning.spock five_nodes | invariant State::neighbor_inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo_pruning.spock five_nodes | invariant State::finish_iff_terminated | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/yo_yo_pruning.spock five_nodes | temporal State::liveness | run | established | established:engine report
