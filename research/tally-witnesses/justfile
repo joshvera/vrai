@@ -1,6 +1,12 @@
+set positional-arguments
+
 default:
     @just --list
 
 # Experimental F0024 batch fixtures with the reviewed demo inputs.
 experimental demo="../../../../../../vrai-demo":
-    python3 -O witnesses.py --experimental "{{demo}}"
+    python3 -O witnesses.py --experimental "$1"
+
+# External comparison against a separate raw checkout or this guarded checkout.
+regression mode checkout demo="../../../../../../vrai-demo":
+    python3 -OB regression.py --experimental "$1" "$2" "$3"

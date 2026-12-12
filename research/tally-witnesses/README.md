@@ -30,6 +30,32 @@ both match in raw batch mode. Neither qualifies as complete evidence.
 The runner also alters the real backend report to exercise rejection of
 missing or duplicate predecessors and a shortened difference list.
 
+## Regression evidence
+
+The external driver in `regression.py` uses the same fixture bytes, checker
+and model for both checkouts. It loads each checkout's version-3 report parser
+from `spock/plugins/pypi/spock-trace`. Raw acceptance means the parser returned
+a report with the expected exit and kind. That parser makes no Tally completeness
+claim. Guarded acceptance additionally requires the fixture's observation and
+report checks. The three report changes happen after the checker exits.
+
+Run from the corrected checkout's fixture directory. The recorded run used
+just 1.50.0, Python 3.14.7 with `PYTHONOPTIMIZE=2`, and the pinned Spock above.
+The first path is a separate checkout of the base SHA above. The literal
+`$copy` path is a symlink to the demo with the shell variable `copy` unset.
+
+| Recipe | Result |
+| --- | --- |
+| `just regression raw /private/tmp/tally-round1.b0rB3ara/base '/private/tmp/vrai-demo$copy'` | Exit 1, 3 passed and 5 failed |
+| `just regression guarded ../.. '/private/tmp/vrai-demo$copy'` | Exit 0, 8 passed |
+| `just experimental '/private/tmp/vrai-demo$copy'` | Exit 0, 8 passed. Before the positional argument fix the shell failed with `copy: unbound variable`. |
+
+Both runs accepted the intact backend (14), client (14) and clean (0).
+On base, the missing final ack and 16-row prefix produced matches (0).
+The missing predecessor, duplicated predecessor and shortened differences
+each retained a divergence (14). All five failed the requirement to reject
+incomplete or altered evidence. The guarded run rejected each.
+
 ## Shortcuts
 
 Batch evidence alone leaves the [F0024 replay shortcuts](../../docs/research/agent-loop/failure-replay.md#shortcuts)
