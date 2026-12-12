@@ -1,0 +1,31 @@
+set positional-arguments
+
+compose := "cargo +1.97 run --quiet --locked --offline -p spock_engine --example compose_tally --"
+
+# Experimental Tally comparison. Pass --experimental-compose-tally explicitly.
+run *args:
+    @{{compose}} "$@"
+
+test: test-cli
+    cargo +1.97 test --locked --offline -p spock_engine --example compose_tally regressions::
+
+# Check the example's exit status and verdict on stdout, including the default fixture.
+test-cli:
+    #!/usr/bin/env bash
+    set -eu
+    check() {
+        local expected=$1 pattern=$2 actual=0 output
+        shift 2
+        output=$({{compose}} "$@") || actual=$?
+        printf 'compose_tally %s -> exit %s\n' "${*:-<no arguments>}" "$actual"
+        if [[ $actual != "$expected" || $output != $pattern ]]; then
+            printf 'expected exit %s and %s, got stdout <%s>\n' "$expected" "${pattern:-empty stdout}" "$output" >&2
+            exit 1
+        fi
+    }
+    check 2 ''
+    check 2 '' stale
+    check 2 '' --experimental-compose-tally-typo
+    check 0 '*bounded only:*' --experimental-compose-tally
+    check 0 '*bounded only:*' --experimental-compose-tally original
+    check 1 '*map failed: missing submit(A,1)*' --experimental-compose-tally stale

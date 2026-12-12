@@ -1,6 +1,7 @@
-//! F0024 §3. Offline, bounded system → server check for one pinned Tally model.
-//! From spock: cargo +1.97 run --offline --example compose_tally -- [original|stale|drop|start|successor]
-//! Tests: cargo +1.97 test --offline --example compose_tally regressions::
+//! F0024 §3. Experimental offline, bounded system → server check for one pinned Tally model.
+//! From the adjacent `compose_tally/` directory, use `just run --experimental-compose-tally`
+//! for `original` or append a fixture name (`stale`, `drop`, `start`, `successor`).
+//! `just test-cli` checks the gate and verdicts. `just test` also runs the model regressions.
 //!
 //! The only inputs are the embedded fixture and the controls in fixtures.rs.
 //! Exit 0 is bounded evidence for the fixed map. Exit 1 gives a shortest
@@ -75,13 +76,18 @@ fn evaluate(case: &fixtures::Case) -> Result<(ExitCode, String), String> {
 }
 
 fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    let name = args.next().unwrap_or_else(|| "original".into());
-    if args.next().is_some() {
-        eprintln!("unsupported arguments: expected one fixture name");
+    const FLAG: &str = "--experimental-compose-tally";
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let name = match args.as_slice() {
+        [flag] if flag == FLAG => Some("original"),
+        [flag, name] if flag == FLAG => name.to_str(),
+        _ => None,
+    };
+    let Some(name) = name else {
+        eprintln!("Experimental usage: compose_tally {FLAG} [fixture]");
         return ExitCode::from(2);
-    }
-    match run(&name) {
+    };
+    match run(name) {
         Ok((status, report)) => {
             println!("{report}");
             status
