@@ -36,7 +36,7 @@ C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read whe
 
 | Claim | Commit | Reviewer | Date | Verdict | Notes | Hash |
 |---|---|---|---|---|---|---|
-| C1 Safety verdicts | | | | | |
+| C1 Safety verdicts | b6941261 | Josh Vera | 2026-12-12 | holds | I accept the safety claim for selected models under the stated trust assumptions. Constrained safety requires an admitted initial state. The two-process lost-update example demonstrates how both processes can write the same value and violate the expected final count. A refutation establishes that safety fails without necessarily identifying the specific failed invariant in its theorem statement. General translation completeness, semantic preservation and trustworthy arbitrary binary verdicts remain outstanding objectives. | 256711610a09e3e6fc1e4af4ba996bc2967b508c7996573343f5b60caee3799e |
 | C2 Liveness under WF(next) | | | | | |
 | C3 Refinement under fairness | | | | | |
 | C4 Meaning of a `.spock` file | be7b246c19932c980e1f0872c10bbbf849a3fffb | Josh Vera | 2026-12-12 | holds | I accept the typed translator as the current formal definition of Spock semantics. Acceptance requires successful checking, translation and applicable handle discipline. An accepted model cannot contain an integer-valued invariant. Unsupported temporal properties and fairness must remain visible. Translation completeness and semantic preservation remain open under #248 and #249. Agreement with the Rust binary is empirical. | 8aac334e6a1077abf74465f967f6e94fb89e4277463e2446889ec6bf8aa3d863 |
