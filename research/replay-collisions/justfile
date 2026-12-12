@@ -1,0 +1,15 @@
+default:
+    @just --list
+
+# Build only against the spock sources and lockfile used for #208.
+build:
+    git diff --quiet dfe1078006c863c5dc94f80c212a4f7f457b7e9e -- ../../spock
+    cd ../../spock && cargo build --quiet --target-dir target --locked --bin spock --config profile.dev.debug=0
+
+# Experimental research fixtures, outside the verification gate.
+experimental: build
+    python3 collisions.py --experimental ../../spock/target/debug/spock
+
+# Raw experimental exchanges, left then right in fixture order.
+capture: build
+    python3 collisions.py --experimental --capture ../../spock/target/debug/spock

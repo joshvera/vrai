@@ -219,14 +219,18 @@ fn check_stream(lines: &[String]) -> (i32, Vec<Value>) {
     check_stream_bytes(text.as_bytes())
 }
 
-fn check_stream_bytes(input: &[u8]) -> (i32, Vec<Value>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_spock"))
+fn spawn_stream() -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_spock"))
         .current_dir(ROOT)
         .args(["trace", "check", "--stream", "--model", "hook", CACHE])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("spock runs");
+        .expect("spock runs")
+}
+
+fn check_stream_bytes(input: &[u8]) -> (i32, Vec<Value>) {
+    let mut child = spawn_stream();
     child.stdin.take().unwrap().write_all(input).unwrap();
     let output = child.wait_with_output().expect("spock runs");
     let answers = String::from_utf8(output.stdout)
@@ -235,6 +239,38 @@ fn check_stream_bytes(input: &[u8]) -> (i32, Vec<Value>) {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     (output.status.code().unwrap(), answers)
+}
+
+#[test]
+fn check_stream_fails_when_it_cannot_deliver_a_reply() {
+    let init = json!({"state": Cache::default().state()});
+    let flush =
+        |cache: Cache| json!({"action": "State::flush", "args": [], "state": cache.state()});
+    let mut lost = Cache::default();
+    lost.disk.insert("a".into(), json!("x"));
+
+    for (reply, trigger) in [
+        ("diverges", Some(flush(lost))),
+        ("took", Some(flush(Cache::default()))),
+        ("matches", None),
+    ] {
+        let mut child = spawn_stream();
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap());
+        writeln!(input, "{init}").unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        let ack: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(ack["outcome"]["kind"], "took");
+
+        // Close the only reader before releasing the next event or EOF.
+        drop(output);
+        if let Some(event) = trigger {
+            writeln!(input, "{event}").unwrap();
+        }
+        drop(input);
+        assert_eq!(child.wait().unwrap().code(), Some(150), "undelivered {reply}");
+    }
 }
 
 #[test]

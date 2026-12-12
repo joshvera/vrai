@@ -28,6 +28,8 @@ pub(crate) struct Presentation {
     pub(crate) output: Output,
     pub(crate) grading: Grading,
     pub(crate) proof: bool,
+    #[cfg(feature = "experimental-diagnostics")]
+    pub(crate) diagnostics: bool,
 }
 
 /// Completion output is serialized as whole blocks. Output errors are kept and returned by
@@ -42,6 +44,8 @@ pub(crate) struct Reporter {
 struct ReportState {
     error: Option<io::Error>,
     marks: usize,
+    #[cfg(feature = "experimental-diagnostics")]
+    digests: Vec<Option<String>>,
 }
 
 impl Reporter {
@@ -58,21 +62,33 @@ impl Reporter {
     }
 
     pub(crate) fn finish(&self, cases: &[Case], runs: &[CaseRun], elapsed: f64) -> io::Result<()> {
-        self.progress.suspend(|| self.finish_output(cases, runs, elapsed))
+        self.progress.suspend(|| self.finish_output(cases, runs, elapsed, io::stdout().lock()))
     }
 
-    fn finish_output(&self, cases: &[Case], runs: &[CaseRun], elapsed: f64) -> io::Result<()> {
+    fn finish_output(
+        &self,
+        cases: &[Case],
+        runs: &[CaseRun],
+        elapsed: f64,
+        mut out: impl Write,
+    ) -> io::Result<()> {
         let mut state =
             self.state.lock().map_err(|_| io::Error::other("reporter lock poisoned"))?;
         if let Some(error) = state.error.take() {
             return Err(error);
         }
-        let stdout = io::stdout();
-        let mut out = stdout.lock();
         match self.presentation.output {
             Output::JsonLines => {
                 for (case, run) in cases.iter().zip(runs) {
-                    writeln!(out, "{}", actual_json(case, run, self.presentation))?;
+                    let record = actual_json(case, run, self.presentation);
+                    writeln!(out, "{record}")?;
+                    #[cfg(feature = "experimental-diagnostics")]
+                    if self.presentation.diagnostics {
+                        // Keep one slot per case. Only hash records with findings.
+                        let digest =
+                            findings(&run.actual).next().and_then(|_| sha256(record.as_bytes()));
+                        state.digests.push(digest);
+                    }
                 }
             }
             Output::Quiet => {
@@ -308,3 +324,78 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
         }
     }
 }
+
+// Only hash frozen bytes. A missing platform utility loses provenance, never the verdict.
+#[cfg(feature = "experimental-diagnostics")]
+fn sha256(bytes: &[u8]) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut child =
+        Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
+    let sent = child.stdin.take()?.write_all(bytes);
+    let output = child.wait_with_output().ok()?;
+    sent.ok()?;
+    let hash = std::str::from_utf8(&output.stdout).ok()?.split_whitespace().next()?;
+    (output.status.success() && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| hash.to_owned())
+}
+
+#[cfg(feature = "experimental-diagnostics")]
+fn findings(actual: &Actual) -> impl Iterator<Item = spock_report::diagnostics::Finding<'_>> {
+    use spock_report::diagnostics::Finding;
+    let (check, proof) = match actual {
+        Actual::Answered { program, answer: Answer::Checked { report, .. }, .. } => {
+            (Finding::check(program, &report.outcome), None)
+        }
+        Actual::Answered { answer: Answer::Proved { report, .. }, .. } => {
+            (None, Some(&report.outcome))
+        }
+        _ => (None, None),
+    };
+    check.into_iter().chain(proof.into_iter().flat_map(Finding::proof))
+}
+
+#[cfg(feature = "experimental-diagnostics")]
+impl Reporter {
+    pub(crate) fn diagnostics(
+        self,
+        cases: &[Case],
+        runs: &[CaseRun],
+        root: Option<&std::path::Path>,
+        text: bool,
+        path: Option<&std::path::Path>,
+    ) -> io::Result<()> {
+        let digests = self
+            .state
+            .into_inner()
+            .map_err(|_| io::Error::other("reporter lock poisoned"))?
+            .digests;
+        let mut file = path.map(std::fs::File::create_new).transpose()?;
+        for (index, (case, run)) in cases.iter().zip(runs).enumerate() {
+            let Actual::Answered { program, .. } = &run.actual else { continue };
+            let mut findings = findings(&run.actual).peekable();
+            if findings.peek().is_none() {
+                continue;
+            }
+            let root = root
+                .map(spock_syntax::SourceRoot::new)
+                .or_else(|| spock_syntax::SourceRoot::infer_on_disk(&case.spec).ok());
+            let digest = digests.get(index).and_then(Option::as_deref);
+            let entry = sha256(case.source.as_bytes());
+            let src = sources(case, program);
+            for finding in findings {
+                let d = finding.diagnostic(&src, root.as_ref(), entry.as_deref(), digest);
+                if text {
+                    write!(io::stderr().lock(), "{d}")?;
+                }
+                if let Some(out) = &mut file {
+                    serde_json::to_writer(&mut *out, &d)?;
+                    writeln!(out)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;
