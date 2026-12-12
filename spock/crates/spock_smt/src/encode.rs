@@ -404,7 +404,7 @@ struct Encoder<'p> {
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
     tuple_tys: FxHashSet<Ty>,
-    needs_typeok: FxHashMap<Ty, bool>,
+    needs_typeok: Vec<bool>,
     fn_defined: FxHashSet<FnId>,
     const_checks: Vec<ConstCheck>,
     fresh_id: u32,
@@ -463,6 +463,43 @@ fn compute_canonical_tys(p: &Program) -> Vec<Ty> {
     out
 }
 
+pub(crate) fn typeok_flags(program: &Program) -> Vec<bool> {
+    // Fixpoint over all Ty so recursive types terminate cleanly.
+    let n = program.tys.len();
+    let mut flags = vec![false; n];
+    loop {
+        let mut changed = false;
+        for i in 0..n {
+            if flags[i] {
+                continue;
+            }
+            let need = match &program.tys[i] {
+                Type::Bool | Type::Int | Type::BitVec(_) => false,
+                // A `Nat` has no upper bound here: only `0 <= x` (RFD0018).
+                Type::Range { .. } | Type::Nat => true,
+                Type::Set(e) | Type::Seq(e) => flags[e.index()],
+                Type::Map(k, v) => flags[k.index()] || flags[v.index()],
+                Type::Tuple(es) => es.iter().any(|e| flags[e.index()]),
+                Type::Def(id) => match &program.types[id.index()].kind {
+                    TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
+                    TypeDefKind::Struct(fields) => fields.iter().any(|f| flags[f.ty.index()]),
+                    TypeDefKind::Variant(ctors) => {
+                        ctors.iter().any(|c| c.fields.iter().any(|f| flags[f.ty.index()]))
+                    }
+                },
+            };
+            if need {
+                flags[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    flags
+}
+
 impl<'p> Encoder<'p> {
     fn new(p: &'p Program, standard_smt: bool) -> Self {
         let canonical_tys = compute_canonical_tys(p);
@@ -474,7 +511,7 @@ impl<'p> Encoder<'p> {
             canonical_tys,
             opt_tys: FxHashSet::default(),
             tuple_tys: FxHashSet::default(),
-            needs_typeok: FxHashMap::default(),
+            needs_typeok: typeok_flags(p),
             fn_defined: FxHashSet::default(),
             const_checks: Vec::new(),
             fresh_id: 0,
@@ -524,7 +561,6 @@ impl<'p> Encoder<'p> {
         // Compute static constant integers and TypeOK flags before emitting constants so
         // constant comprehensions like `{ n for n: Node }` see `typeok_*`.
         self.eval_const_ints();
-        self.compute_needs_typeok();
 
         // Declare all constant symbols, emit TypeOK predicates referencing range bounds,
         // then assert each constant's defining value.
@@ -1088,47 +1124,8 @@ impl<'p> Encoder<'p> {
         Ok(())
     }
 
-    fn compute_needs_typeok(&mut self) {
-        // Fixpoint over all Ty so recursive types terminate cleanly.
-        let n = self.p.tys.len();
-        let mut flags = vec![false; n];
-        loop {
-            let mut changed = false;
-            for i in 0..n {
-                if flags[i] {
-                    continue;
-                }
-                let need = match &self.p.tys[i] {
-                    Type::Bool | Type::Int | Type::BitVec(_) => false,
-                    // A `Nat` has no upper bound here: only `0 <= x` (RFD0018).
-                    Type::Range { .. } | Type::Nat => true,
-                    Type::Set(e) | Type::Seq(e) => flags[e.index()],
-                    Type::Map(k, v) => flags[k.index()] || flags[v.index()],
-                    Type::Tuple(es) => es.iter().any(|e| flags[e.index()]),
-                    Type::Def(id) => match &self.p.types[id.index()].kind {
-                        TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
-                        TypeDefKind::Struct(fields) => fields.iter().any(|f| flags[f.ty.index()]),
-                        TypeDefKind::Variant(ctors) => {
-                            ctors.iter().any(|c| c.fields.iter().any(|f| flags[f.ty.index()]))
-                        }
-                    },
-                };
-                if need {
-                    flags[i] = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        for (i, need) in flags.into_iter().enumerate() {
-            self.needs_typeok.insert(Ty(i as u32), need);
-        }
-    }
-
     pub(crate) fn ty_needs_typeok(&self, ty: Ty) -> bool {
-        self.needs_typeok.get(&ty).copied().unwrap_or(false)
+        self.needs_typeok[ty.index()]
     }
 
     fn emit_typeok_fns(&mut self) -> Result<(), EncodeError> {

@@ -192,6 +192,9 @@ pub struct Assessment {
     /// Whether the case passed: `expectation_matched`, or with `--ignore-expect`, a successful
     /// actual outcome.
     pub passed: bool,
+    /// Present when the caller opted out of the nonvacuity checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nonvacuity_checked: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -826,6 +829,7 @@ impl Serialize for OwnedStep<'_> {
 fn obligation_kind(k: ObligationKind) -> &'static str {
     match k {
         ObligationKind::Vacuity => "vacuity",
+        ObligationKind::InitNonEmpty => "init_nonempty",
         ObligationKind::InitType => "init_type",
         ObligationKind::InitInductive => "init_inductive",
         ObligationKind::InitProperty => "init_property",

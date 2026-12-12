@@ -372,7 +372,7 @@ fn prove_phase(phase: ProvePhase) -> &'static str {
         ProvePhase::Epr => "trying in-process EPR proof",
         ProvePhase::Encoding => "encoding proof obligations",
         ProvePhase::ConstantChecks => "checking constants",
-        ProvePhase::Vacuity => "checking assumptions",
+        ProvePhase::Vacuity => "checking nonvacuity",
         ProvePhase::CacheLoad => "opening proof cache",
         ProvePhase::TotalMaps => "proving map totality",
         ProvePhase::Planning => "building proof obligations",
