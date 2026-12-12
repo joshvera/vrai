@@ -82,11 +82,12 @@ def source(item: Item, roots: dict[str, Path | None], rev: str | None) -> str:
             rev = commit_id(root, item.rev)
         if rev is None:
             return (root / item.file).read_text()
-        return git(root, "show", f"{rev}:{item.file}")
+        return git(root, "cat-file", "blob", f"{rev}:{item.file}")
     except (OSError, UnicodeError) as e:
         raise Missing(f"{item.file}: {e}") from e
     except subprocess.CalledProcessError as e:
-        raise Missing(f"{item.repo}/{item.file} at {item.rev or rev}: {e.stderr.strip()}") from e
+        raise Missing(f"cannot read blob {item.repo}/{item.file} at {item.rev or rev}: "
+                      f"{e.stderr.strip()}") from e
 
 
 def leading_comment(lines: list[str], start: int, lean: bool) -> int:
@@ -158,7 +159,9 @@ def extract(item: Item, roots: dict[str, Path | None], rev: str | None = None) -
 
 
 def read_at(path: Path, rev: str | None) -> str:
-    return path.read_text() if rev is None else git(ROOT, "show", f"{rev}:{path.relative_to(ROOT)}")
+    if rev is None:
+        return path.read_text()
+    return git(ROOT, "cat-file", "blob", f"{rev}:{path.relative_to(ROOT)}")
 
 
 def load(rev: str | None = None) -> tuple[dict[str, Item], dict[str, dict]]:
@@ -181,16 +184,22 @@ def load(rev: str | None = None) -> tuple[dict[str, Item], dict[str, dict]]:
 
 
 BLOCK = re.compile(r"(<!-- item: (\S+) -->\n)(.*?)(<!-- /item -->)", re.S)
+# Links can name earlier commits and line ranges even when the excerpt is unchanged.
+SOURCE_LINK = re.compile(r"\A\[`[^`\n]+:\d+-\d+`\]\(https://github\.com/[^)\s]+\)(?: \(testbed\))?\n\n")
+
+
+def fenced_excerpt(item: Item, ex: Excerpt) -> str:
+    lang = "lean" if item.file.endswith(".lean") else "rust"
+    return f"```{lang}\n{ex.text}\n```\n"
 
 
 def render_block(item: Item, ex: Excerpt, rev: str) -> str:
-    lang = "lean" if item.file.endswith(".lean") else "rust"
     at = item.rev or rev
     url = f"https://github.com/{REPOS[item.repo]}/blob/{at}/{item.file}#L{ex.first}-L{ex.last}"
     where = f"[`{item.file}:{ex.first}-{ex.last}`]({url})"
     if item.repo != "vrai":
         where += f" ({item.repo})"
-    return f"{where}\n\n```{lang}\n{ex.text}\n```\n"
+    return f"{where}\n\n{fenced_excerpt(item, ex)}"
 
 
 def head_rev(roots: dict[str, Path | None]) -> str:
@@ -262,8 +271,10 @@ def snapshot(rev: str | None = None) -> tuple[dict[str, Review], dict[str, str]]
 
 
 def check_packet(packet: dict[str, str], current: dict[str, Review],
-                 roots: dict[str, Path | None]) -> list[str]:
+                 roots: dict[str, Path | None], rev: str | None = None) -> tuple[list[str], dict[str, str]]:
+    """Check each supplied section and retain its source text for freshness comparisons."""
     errors = []
+    texts = {}
     for cid in sorted(packet.keys() | current.keys()):
         section = packet.get(cid, "")
         review = current.get(cid)
@@ -287,17 +298,18 @@ def check_packet(packet: dict[str, str], current: dict[str, Review],
             if iid not in blocks:
                 errors.append(f"packet {cid}: missing item {iid}")
             try:
-                ex = extract(item, roots)
+                ex = extract(item, roots, rev)
             except Missing as e:
                 errors.append(f"packet {cid} {iid}: {e}")
                 continue
-            lang = "lean" if item.file.endswith(".lean") else "rust"
-            if iid in blocks and f"```{lang}\n{ex.text}\n```" not in blocks[iid]:
-                errors.append(f"packet {iid}: the excerpt differs from {item.file}; run `review.py render`")
-    return errors
+            texts[iid] = ex.text
+            if iid in blocks and SOURCE_LINK.sub("", blocks[iid]) != fenced_excerpt(item, ex):
+                hint = "; run `review.py render`" if rev is None else ""
+                errors.append(f"packet {iid}: expected one exact excerpt from {item.file}{hint}")
+    return errors, texts
 
 
-def check_row(cid: str, fields: list[str], review: Review,
+def check_row(cid: str, fields: list[str], review: Review, texts: dict[str, str],
               roots: dict[str, Path | None]) -> list[str]:
     if not any(fields):
         return []
@@ -320,7 +332,7 @@ def check_row(cid: str, fields: list[str], review: Review,
         errors.append(f"{cid}: missing or STALE hash (review.py hash {cid})")
     try:
         sha = commit_id(ROOT, commit)
-        previous, _ = snapshot(sha)
+        previous, packet = snapshot(sha)
         old = previous.get(cid)
         if old is None:
             raise Missing(f"missing claim {cid}")
@@ -329,20 +341,18 @@ def check_row(cid: str, fields: list[str], review: Review,
         return errors
     if changed := review.changes(old):
         errors.append(f"{cid}: STALE, changed since {commit}: {', '.join(changed)}")
+    # A later packet repair cannot establish what the reviewer saw at this commit.
+    problems, then = check_packet({cid: packet.get(cid, "")}, {cid: old}, roots, sha)
+    errors.extend(f"{cid}: STALE at {commit}: {problem}" for problem in problems)
     for item in review.sources:
-        if item.rev:
-            continue  # the hash covers the pin, check_packet reads the pinned text
-        try:
-            if extract(item, roots, sha).text != extract(item, roots).text:
-                errors.append(f"{cid} {item.id}: STALE, {item.decl or item.file} changed since {commit}")
-        except Missing as e:
-            errors.append(f"{cid} {item.id}: STALE ({e})")
+        if item.id in then and item.id in texts and then[item.id] != texts[item.id]:
+            errors.append(f"{cid} {item.id}: STALE, {item.decl or item.file} changed since {commit}")
     return errors
 
 
 def cmd_check(roots: dict[str, Path | None]) -> int:
     current, packet = snapshot()
-    errors = check_packet(packet, current, roots)
+    errors, texts = check_packet(packet, current, roots)
     seen = set()
     for line in REVIEW.read_text().partition("## Sign-offs")[2].splitlines():
         if "|" not in line:
@@ -356,7 +366,7 @@ def cmd_check(roots: dict[str, Path | None]) -> int:
             errors.append(f"REVIEW.md: unknown or duplicate claim {cid!r}")
             continue
         seen.add(cid)
-        errors.extend(check_row(cid, cells[1:], current[cid], roots))
+        errors.extend(check_row(cid, cells[1:], current[cid], texts, roots))
     for cid in sorted(current.keys() - seen):
         errors.append(f"REVIEW.md: missing row for {cid}")
     for error in errors:

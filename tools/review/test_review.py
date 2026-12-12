@@ -252,6 +252,59 @@ decl = "live"
         self.items.write_text(self.items.read_text().replace(self.pin, new_pin))
         self.check("C1", "STALE", "spec", "rev")
 
+    def sign_historical_packet(self, packet: str):
+        self.packet.write_text(packet)
+        self.commit = commit(self.root)
+        self.sign()
+        self.packet.write_text(PACKET)
+
+    def test_signed_commit_missing_excerpt(self):
+        self.sign_historical_packet(PACKET.replace(PINNED, ""))
+        self.check("C1", "missing item spec", "STALE")
+
+    def test_signed_commit_duplicate_excerpt(self):
+        self.sign_historical_packet(PACKET.replace(LOCAL, LOCAL + "\n" + LOCAL))
+        self.check("C1", "duplicate item safe", "STALE")
+
+    def test_signed_commit_inaccurate_excerpts(self):
+        wrong = PACKET.replace("safe := True", "safe := False").replace("spec main", "spec wrong")
+        self.sign_historical_packet(wrong)
+        self.check("C1", "packet safe", "packet spec", "STALE")
+
+    def test_unrelated_historical_omission_does_not_invalidate_signoff(self):
+        self.sign_historical_packet(PACKET.replace(SECOND, SECOND.partition("<!--")[0]))
+        self.check()
+
+    def test_pinned_directory_is_not_a_spec(self):
+        directory = self.testbed / "specs"
+        directory.mkdir()
+        (directory / "model.spock").write_text("spec main {}\n")
+        pin = commit(self.testbed)
+        self.items.write_text(self.items.read_text().replace(self.pin, pin)
+                              .replace('file = "model.spock"', 'file = "specs"'))
+        subprocess.run([sys.executable, self.cli, "render", "--testbed", self.testbed], check=True)
+        self.check("spec", "specs", pin, "blob")
+
+    def test_conflicting_excerpts(self):
+        bad = "```lean\ndef safe := False\n```\n"
+        self.packet.write_text(PACKET.replace("```lean", bad + "```lean", 1))
+        self.check("safe")
+
+    def test_signed_commit_conflicting_excerpts(self):
+        bad = "```rust\nspec wrong {}\n```\n"
+        conflicting = PINNED.replace("<!-- /item -->", bad + "<!-- /item -->")
+        self.sign_historical_packet(PACKET.replace(PINNED, conflicting))
+        self.check("C1", "spec", "STALE")
+
+    def test_signed_rendered_packet_reads_pinned_blob(self):
+        subprocess.run([sys.executable, self.cli, "render", "--testbed", self.testbed], check=True)
+        self.assertIn(f"/blob/{self.pin}/model.spock#L1-L1", self.packet.read_text())
+        self.commit = commit(self.root)
+        self.sign()
+        (self.testbed / "model.spock").write_text("spec later {}\n")
+        commit(self.testbed)
+        self.check()
+
     def test_changed_declaration_even_if_packet_refreshed(self):
         self.sign()
         self.source.write_text(self.source.read_text().replace("safe := True", "safe := False"))
