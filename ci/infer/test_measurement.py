@@ -125,5 +125,9 @@ class PostNV0Tables(GeneratedTables):
     directory = lists.HERE / "post_nv0"
 
 
+class PostNV0FixTables(GeneratedTables):
+    directory = lists.HERE / "post_nv0_fix"
+
+
 if __name__ == "__main__":
     unittest.main()
