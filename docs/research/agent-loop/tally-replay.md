@@ -77,11 +77,12 @@ build inventories, reports and external IDs.
 | Experimental opt-in, protocol 1 | Implemented | Hidden `trace drive --capture DIR` and `trace experimental-finalize DIR` (D:46,84–87, src/trace.rs:85–88). No new wire messages. |
 | Package and model identity | Implemented | P:159–212,766–804,806–846 writes `manifest.json` with `format=vrai-replay/1`, `profile=drive-took/1`, `report_schema=trace/32eb6f7`. For Tally, `entry=model/sync.spock`, `imports=[]`. `graph` covers entry, source digest pairs and edges. `files` hashes sources plus `done.json` and `report.json`. Keep the BLAKE3 of manifest bytes externally. |
 | Resolved model and bounds | Implemented | P:361–379,707–748,789–803,817,835–838 records `model`, `bindings`, `checks`, **`devices=[0,1]`** (two IDs) and **`counts=[0,3]`** (inclusive endpoints). M1 emits these arrays for both Tally mappings after checking the alphabet, Store=Tally, Net=Lossy and the bounded store count type. System requires State::next and State::exact_tally, State::consistent_clients and State::display_never_falls. Trace agreement cannot prove the invariants exhaustively. |
-| System projection for both bugs | Implemented | P:336–357,401–418,438–474,626–665 and demo `Drive/Sources/TallyDrive/Adapter.swift:11–34,66–81`. `tally-system/1` requires exactly seven `fields` on every row. Observe last HTTP `store.total`, `store.counts`, client `local`, `sent`, `ack`, `display` and `net.pending`. Five vectors have length two in device order. Init has total zero, all vectors [0,0] and empty queue. Pending [device,count] pairs strictly increase lexicographically, count 1–3. Exclude delivered and peak. Per device, increment/send/retry/refresh plus deliver/drop for 1–3 give 20 inputs overall. |
+| System projection at sealing | Implemented | P:336–357,401–418,438–474,626–665,789–791 and demo `Drive/Sources/TallyDrive/Adapter.swift:11–34,66–81`. At sealing, `tally-system/1` requires exactly seven `fields` on every row. Observe last HTTP `store.total`, `store.counts`, client `local`, `sent`, `ack`, `display` and `net.pending`. Five vectors have length two in device order. Init has total zero, all vectors [0,0] and empty queue. Pending [device,count] pairs strictly increase lexicographically, count 1–3. Exclude delivered and peak. Per device, increment/send/retry/refresh plus deliver/drop for 1–3 give 20 inputs overall. |
 | Server control | Implemented | P:349–365,394–400,438–460. `tally-server/1` uses server, State::submissions, State::exact_tally, only the two store leaves and eight submit inputs (counts 0–3). Cannot witness an ack error. |
 | Effective campaign and prefix | Implemented | D:124–200 and P:261–332 capture the ordered handshake and check the current start seed, apply list, step and reconstructed trace against conformance done. Require complete alphabet, no unchecked properties and sequential took replies. No separate wire log. `campaign` stores seeds, steps, disabled_every, max_states, all_actions, require_actions, all_fields, require_fields, max_stutters and unsupported (0). Both require lists are arrays. |
 | Build and mapping identity in manifest | Implemented | P:541–589,814–829. `checker` has version, revision, binary, lock and rust. `driver` adds protocol and ordered alphabet to name, source and binary. `target` and `runtime` use the receipt fields below. Binary paths become hashes. Driver source, target tree, runtime dependencies and `mapping_digest` each hold [digest, sorted [path,mode,digest] rows]. Alphabet holds [digest, ordered [action,args] rows]. `mapping` and `fields` remain explicit. |
 | Finalization and batch | Implemented | P:668–705,750–764,806–862 verifies pending digest, exact inner done bytes and same checker binary. Batch uses staged model, instance and captured max_states, requires 14, diverges on the final event and unchecked=[] and saves full stdout. Manifest records seed, reset, reset_ok, applies=step, events=line, stop=first_divergence, expected=matches, actual=diverges, coverage=aborted. Output `receipt` contains done_count=1, eof=true and checker_exit, adapter_exit, batch_exit all 14. |
+| Complete observation on clean runs | Missing | Drive skips staging on a match (D:176–202), so the sealing check never runs. Demo capture must validate every encoded reply before accepting 0. Campaign coverage can see ack on earlier rows and miss its omission on the failing step. |
 | Live Swift delivery and launch evidence | Missing | Demo must produce the trusted receipt below. Historical exports cannot recover reset, binary identity or both waits. |
 | Two real captures and negative controls | Missing | Demo acceptance below. M1's Python adapter injects total 9 (tests/fixtures/replay.py:34–42). Its seven-field test checks 20 inputs (tests/replay.rs:422–430). Neither establishes the Swift witnesses. |
 | Independent offline verification, live replay and repair gates | Missing | Vrai M2–M4 (failure-replay.md:285–299). M1 checks at publication. |
@@ -96,10 +97,10 @@ legacy exports or the repair prompt are needed. Swift files below are under
 
 | File | Change | Acceptance case |
 |---|---|---|
-| `run:74–118,121–155` | Add an experimental capture branch. Pin M1, launch an exclusive local Swift server and known driver, clear seed/dump/trace overrides and allocate a fresh destination under a private parent. Pass capture through. Read driver stdout as bytes, collect private checker facts and wait for the driver. Bypass save_failure. Finalize from the demo root with the same checker and receipt on stdin. | Both mutants seal independently. Reject signals, unknown builds, absent facts or different received bytes. A clean run skips finalization. |
+| `run:74–118,121–155` | Add an experimental capture branch. Pin M1, launch an exclusive local Swift server and known driver, clear seed/dump/trace overrides and allocate a fresh destination under a private parent. Pass capture through. Read driver stdout as bytes, collect private checker facts and wait for the driver. Bypass save_failure. Finalize from the demo root with the same checker and receipt on stdin. | Both mutants seal independently. Reject signals, unknown builds, absent facts or different received bytes. Accept 0 only after successful per-reply validation and clean completion. Skip finalization on a match. |
 | `Command.swift:9–38,54–75` | Accept the option and forward it to drive. Drain checker stderr concurrently, relay its single `capture HEX` pending digest for a divergence and normal checker status privately to Python. Wait for the checker. An adapter error must override even checker 14. | A killed adapter after done or a failed checker wait cannot publish. Python supplies the actual adapter status separately. |
-| `Protocol.swift:36–59,69–100` | In capture mode track successful reset for the current start. Forward one complete raw done envelope. Close the reply writer immediately on done, then drain checker stdout to clean EOF and reject any trailing bytes. Report completion privately. Drive waits for reply EOF before saving (D:180–201). | No deadlock. Reject duplicate or truncated terminals, failed resets and trailing data. Extend `Drive/Tests/DriveTests/ProtocolTests.swift:14–54` for framing and sibling `CampaignTests.swift:89–164` for process outcomes. |
-| `ClientCore/Sources/ClientCore/TallyClient.swift:102–105` | In the isolated client fixture only, acknowledge the submitted count while keeping response total and correct server. Use the separate stage server assignment for the backend fixture. | Seed 867 must distinguish ack alone from the backend's three misses. Keep the integration harness identical across fixtures. |
+| `Protocol.swift:36–59,69–100` | In capture mode track successful reset for the current start. Validate the full system projection on every encoded start and apply reply before writing it (lines 89–99), checking all seven non-null fields and their shapes. Check reset conditions on start replies only. Fail capture with 150 on any omission. Forward one complete raw done envelope. Close the reply writer immediately on done, then drain checker stdout to clean EOF and reject any trailing bytes. Report completion privately. Drive waits for reply EOF before saving (D:180–201). | No deadlock. Reject duplicate or truncated terminals, failed resets and trailing data. Extend `Drive/Tests/DriveTests/ProtocolTests.swift:14–54` for framing and sibling `CampaignTests.swift:89–164` for process outcomes. |
+| `ClientCore/Sources/ClientCore/TallyClient.swift:102–105` | In the isolated client fixture only, acknowledge the submitted count while keeping response total and correct server. Use the separate stage server assignment for the backend fixture. | At seed 867 the client differs only at ack. The backend has one miss with three differences. Keep the integration harness identical across fixtures. |
 
 ### Receipt supplied by run
 
@@ -141,22 +142,42 @@ justfile:80–81,113–114, tests/replay.rs:71–78,94–115,394–430).
 The latter uses 12 steps and max_states 4567. Neither runs Swift.
 
 1. **Focused capture.** After the demo changes, use
-   `just drive swift system 867` with experimental `--capture DIR` and a fresh directory
-   per fixture. Expect 867..868, 20 steps, no gates. A separate 867..1067
+   `just drive swift system 867 --capture "$capture_dir"` with a fresh
+   destination per fixture. Expect 867..868, 20 steps, no gates. A separate 867..1067
    campaign requires all actions and seven fields. Both use disabled_every
    0, max_states 1,000,000, no named actions, all_fields false and no
    stutter limit (Command.swift:22–38, D:191–200,
    spock/crates/spock_engine/src/trace.rs:62–64).
-2. **Publication.** Require step 16, line 17 and all seen/spec misses
-   from the table above. Check the exact witnesses separately because
-   M1 batch checks kind, line and unchecked list. Require checker, adapter
+2. **Missing observation control.** Run the focused recipe on the ack-only
+   mutant. Omit only `state.ack` from the encoded reply to the final
+   `deliver(0,1)` (row 17), before the demo validates it. Store and display
+   still match. Require wrapper 150 and no package. Repeat with complete
+   replies on the same mutant (14, sealed package) and the corrected client
+   (0, no package).
+3. **Witnesses.** At step 16, line 17 preserve every `outcome.misses`
+   entry. Each of these fixtures expects one miss with `why.kind=differs`.
+   Compare every `why.differences` entry by path and full seen/spec values.
+   The saved backend has three differences. The client must have only the
+   ack difference below. M1 batch checks kind, line and unchecked list,
+   so the demo tests must check these witnesses separately.
+
+   | Path | Seen | Spec | Fixture |
+   |---|---|---|---|
+   | `store` | `{"total":1,"counts":[1,0]}` | `{"total":2,"counts":[2,0]}` | Backend |
+   | `ack` | `[1,0]` | `[2,0]` | Both |
+   | `display` | `[1,0]` | `[2,0]` | Backend |
+
+   M1 constructs a miss per reported predecessor and nests differences inside it
+   (under `spock/crates/`, `spock_engine/src/trace.rs:2931–2938` and
+   `spock_report/src/json.rs:1544–1559,1599–1606`).
+4. **Publication.** For each complete mutant require checker, adapter
    and batch 14, finalizer 0 printing a 64-hex manifest ID, wrapper 14.
    Clean match returns 0 without a package. Coverage failure returns 16.
    Transport or sealing errors return 150. Reject before publication on
    receipt mismatch. A pending file may remain. Rename precedes ID output,
    so quarantine a published directory if the ID is lost (D:176–202,241–259,
    src/trace.rs:25–41, P:839–862).
-3. **Offline boundary.** Relocate each package without Swift, network or
+5. **Offline boundary.** Relocate each package without Swift, network or
    original checkout. Verify the external pin and hashes, extract done.trace
    outside the package and compare batch outcomes at recorded limits.
    Require 14 with all misses. A corrected row 17 matches and a 16-row
