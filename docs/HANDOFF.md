@@ -452,9 +452,24 @@ Issues titled `[Handoff] <workstream>`, written by the threads that owned the wo
 - [#136](https://github.com/joshvera/vrai/issues/136) Generic and imported traits
 - [#137](https://github.com/joshvera/vrai/issues/137) F0019 surface semantics coverage
 - [#138](https://github.com/joshvera/vrai/issues/138) Spockular skills
+- [#139](https://github.com/joshvera/vrai/issues/139) redb case study
+- [#141](https://github.com/joshvera/vrai/issues/141) F0020 lowering check
 
-More may appear: search issues for `[Handoff]`. Issues filed with this document for
-work whose threads had finished are listed in its PR description.
+Filed with this document, for work whose threads had finished:
+
+- [#142](https://github.com/joshvera/vrai/issues/142) Replace z3: in-house LIA (§4.2)
+- [#143](https://github.com/joshvera/vrai/issues/143) Claims, guarantees, `where`, relational checks (§4.3, §4.5)
+- [#144](https://github.com/joshvera/vrai/issues/144) Errors in `.spock` terms (§4.4)
+- [#145](https://github.com/joshvera/vrai/issues/145) Proof certificates (F0017) after M2b
+- [#146](https://github.com/joshvera/vrai/issues/146) Vacuity and theater leftovers (§6)
+- [#147](https://github.com/joshvera/vrai/issues/147) Parser grammar gaps (§6)
+- [#148](https://github.com/joshvera/vrai/issues/148) Engine proof M0 / Lasso (§4.8)
+- [#149](https://github.com/joshvera/vrai/issues/149) Effects theory open gaps (§6)
+
+Older open issues still current: #34-#37 (raft-rs bugs, held until Josh triages),
+#40 (Lean front end option), #86 (sign-off), #87 (monitor, parked), #116 (FuzzTLA).
+More `[Handoff]` issues may appear (unbounded liveness's owner thread was still active):
+search issues for `[Handoff]`.
 
 ## 13. Branches and work outside GitHub
 
