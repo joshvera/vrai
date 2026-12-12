@@ -25,20 +25,20 @@ measured commit even after the scripts and results have been committed.
 set -eu
 tmp=$(mktemp -d)
 git clone --no-hardlinks --no-checkout . "$tmp/src"
-git -C "$tmp/src" checkout --detach "$(python3 ci/infer/pins.py)"
+git -C "$tmp/src" checkout --detach "$(python3 research/unbounded-liveness/pins.py)"
 (cd "$tmp/src/spock" && cargo +1.97 build --release --locked --offline -p spock-cli)
-python3 -B ci/infer/regenerate.py "$tmp/src/spock"
-python3 -B -m unittest discover -s ci/infer
+python3 -B research/unbounded-liveness/regenerate.py "$tmp/src/spock"
+python3 -B -m unittest discover -s research/unbounded-liveness
 ```
 
 The runner checks both versions and the Spock sources, starts `table` and `lift`
 together (four jobs each), then runs `lists.py` serially. Each pass has fresh scratch
-space. Only the 13 result files are copied into `ci/infer/`. To compare two clean
+space. Only the 13 result files are copied into `research/unbounded-liveness/`. To compare two clean
 passes with the same build, give each a new output directory.
 
 ```sh
-python3 -B ci/infer/regenerate.py "$tmp/src/spock" "$tmp/first"
-python3 -B ci/infer/regenerate.py "$tmp/src/spock" "$tmp/second"
+python3 -B research/unbounded-liveness/regenerate.py "$tmp/src/spock" "$tmp/first"
+python3 -B research/unbounded-liveness/regenerate.py "$tmp/src/spock" "$tmp/second"
 diff -ru "$tmp/first" "$tmp/second"
 ```
 
@@ -47,13 +47,13 @@ The following are the component commands. Here `S` is the release executable,
 `lists.py` joins the frozen learner fields to both tables and produces the other 11 files.
 
 ```sh
-python3 -B ci/infer/corpus.py table "$S" "$specs" "$out/corpus.tsv"
-python3 -B ci/infer/corpus.py lift "$S" "$specs" "$tmp/lift" "$out/U.tsv"
-python3 -B ci/infer/lists.py "$S" "$out" --baseline ci/infer/sf_baseline
+python3 -B research/unbounded-liveness/corpus.py table "$S" "$specs" "$out/corpus.tsv"
+python3 -B research/unbounded-liveness/corpus.py lift "$S" "$specs" "$tmp/lift" "$out/U.tsv"
+python3 -B research/unbounded-liveness/lists.py "$S" "$out" --baseline research/unbounded-liveness/sf_baseline
 ```
 
 Every Spock measurement uses `FILE --model MODEL --root ROOT --no-cache --workers 1`.
-ROOT is the specs directory or `ci/infer/models` for hand-written probes. Wall
+ROOT is the specs directory or `research/unbounded-liveness/models` for hand-written probes. Wall
 limits are per subprocess, in seconds.
 
 | Command | Additional flags | Wall limit |

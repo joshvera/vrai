@@ -6,8 +6,8 @@ The second was run after the first completed. Each started with an empty output
 directory and fresh temporary files. All Spock invocations bypassed the cache.
 
 ```sh
-python3 -B ci/infer/regenerate.py spock /private/tmp/l0-first
-python3 -B ci/infer/regenerate.py spock /private/tmp/l0-second
+python3 -B research/unbounded-liveness/regenerate.py spock /private/tmp/l0-first
+python3 -B research/unbounded-liveness/regenerate.py spock /private/tmp/l0-second
 diff -ru /private/tmp/l0-first /private/tmp/l0-second
 ```
 

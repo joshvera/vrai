@@ -112,9 +112,9 @@ from `10be96d1` in the same checkout.
 
 ```sh
 (cd spock && cargo +1.97 build --release --locked --offline -p spock-cli)
-python3 -B ci/infer/regenerate.py spock --pins post_nv0
-python3 -B ci/infer/regenerate.py spock /private/tmp/l0-post-second --pins post_nv0
-diff -ru ci/infer/post_nv0 /private/tmp/l0-post-second
+python3 -B research/unbounded-liveness/regenerate.py spock --pins post_nv0
+python3 -B research/unbounded-liveness/regenerate.py spock /private/tmp/l0-post-second --pins post_nv0
+diff -ru research/unbounded-liveness/post_nv0 /private/tmp/l0-post-second
 ```
 
 The diff ran before this report was added. To repeat from a later checkout
@@ -124,10 +124,10 @@ without changing any tracked results, run from the repository root.
 set -eu
 tmp=$(mktemp -d)
 git clone --no-hardlinks --no-checkout . "$tmp/src"
-git -C "$tmp/src" checkout --detach "$(python3 ci/infer/pins.py --pins post_nv0)"
+git -C "$tmp/src" checkout --detach "$(python3 research/unbounded-liveness/pins.py --pins post_nv0)"
 (cd "$tmp/src/spock" && cargo +1.97 build --release --locked --offline -p spock-cli)
-python3 -B ci/infer/regenerate.py "$tmp/src/spock" "$tmp/first" --pins post_nv0
-python3 -B ci/infer/regenerate.py "$tmp/src/spock" "$tmp/second" --pins post_nv0
+python3 -B research/unbounded-liveness/regenerate.py "$tmp/src/spock" "$tmp/first" --pins post_nv0
+python3 -B research/unbounded-liveness/regenerate.py "$tmp/src/spock" "$tmp/second" --pins post_nv0
 diff -ru "$tmp/first" "$tmp/second"
 ```
 
@@ -138,7 +138,7 @@ a 180 s wall limit. The loop continues after raw exit 10.
 
 ```sh
 for m in c2 nv_some epr_empty epr_guard; do
-  "$S" prove "ci/infer/models/$m.spock" --model live --root ci/infer/models \
+  "$S" prove "research/unbounded-liveness/models/$m.spock" --model live --root research/unbounded-liveness/models \
     --json --no-cache --workers 1 --timeout 5 --ignore-expect || test "$?" = 10
 done
 ```

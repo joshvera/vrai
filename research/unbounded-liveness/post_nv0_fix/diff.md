@@ -38,9 +38,9 @@ to both passes, with four jobs each for table and lift, serial lists and
 
 ```sh
 (cd spock && cargo +1.97 build --release --locked --offline -p spock-cli)
-python3 -B ci/infer/regenerate.py spock --pins post_nv0_fix
-python3 -B ci/infer/regenerate.py spock /private/tmp/l0-fix-second --pins post_nv0_fix
-diff -ru ci/infer/post_nv0_fix /private/tmp/l0-fix-second
+python3 -B research/unbounded-liveness/regenerate.py spock --pins post_nv0_fix
+python3 -B research/unbounded-liveness/regenerate.py spock /private/tmp/l0-fix-second --pins post_nv0_fix
+diff -ru research/unbounded-liveness/post_nv0_fix /private/tmp/l0-fix-second
 ```
 
 Both runs exited 0. The diff before adding this report exited 1. Pass one
