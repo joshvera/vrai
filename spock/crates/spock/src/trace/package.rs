@@ -251,6 +251,17 @@ struct Took<'a> {
     state: &'a RawValue,
     #[serde(default, rename = "why")]
     _why: String,
+    #[serde(default, rename = "saw", deserialize_with = "no_observations")]
+    _saw: (),
+}
+
+// Only absence gets the default. A present null must fail like any other non-array.
+fn no_observations<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<(), D::Error> {
+    if Vec::<serde::de::IgnoredAny>::deserialize(d).is_ok_and(|saw| saw.is_empty()) {
+        Ok(())
+    } else {
+        Err(serde::de::Error::custom("capture requires `saw` to be omitted or an empty array"))
+    }
 }
 
 impl Capture {
