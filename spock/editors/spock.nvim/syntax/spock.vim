@@ -9,14 +9,17 @@ syntax keyword spockDeclaration action const fn impl model spec struct trait typ
 syntax keyword spockControl all any as choose else exists for if in let match require
 syntax keyword spockSelf self
 syntax keyword spockBoolean true false
-syntax keyword spockType Bool Int Nat Set Map Seq Option Temporal Fairness Self i8 i16 i32 i64 u8 u16 u32 u64
+syntax keyword spockType Bool Int Nat Set Map Seq Option Temporal Fairness Self Char String f8 f16 f32 f64 i8 i16 i32 i64 u8 u16 u32 u64
 syntax keyword spockConstructor Some None
 syntax match spockFunction "\<[A-Za-z_][A-Za-z0-9_]*\>\ze\s*("
 syntax match spockBuiltin "\<\%(always\|eventually\|leads_to\|weakly_fair\|strongly_fair\|enabled\|steps_to\|maps\|one_of\|possibly\|possibly_fair\|inevitably\|within\|once\|historically\|previously\|weak_previously\|prev_distinct\|since\|almost_surely\)\>\ze\s*("
 syntax match spockSetting "\<\%(init\|next\|assumptions\|invariants\|inductive\|step_properties\|constraints\|step_constraints\|properties\|fairness\|rankings\|symmetry\|view\|deadlock\|terminal\|hidden\|inputs\|environment\|log\|expect\)\>\ze\s*=\%([=>]\)\@!"
 syntax match spockNumber "\<[0-9][0-9_]*\%([iu]\%(8\|16\|32\|64\)\)\?\>"
+syntax match spockFloat "\v<[0-9][0-9_]*%(%(\.[0-9][0-9_]*%([eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)%(f%(8|16|32|64))?|f%(8|16|32|64))>"
+syntax region spockString start=+"+ skip=+\\.+ end=+"+ oneline
+syntax region spockChar start=+'+ skip=+\\.+ end=+'+ oneline
 syntax match spockDelimiter "[{}()\[\],;:.]"
-syntax match spockOperator "\v(\.\.\=|\=\=\>|\:\:|\.\.|\-\>|\=\>|\=\=|\!\=|\<\=|\>\=|\&\&|\|\||\+\+|\<|\>|\=|\!|\||\&|\^|\+|\-|\*|\/|\%)"
+syntax match spockOperator "\v(\.\.\=|\=\=\>|\:\:|\.\.|\-\>|\=\>|\=\=|\!\=|\<\=|\>\=|\&\&|\|\||\+\+|\<|\>|\=|\!|\||\&|\^|\+|\-|\*|\/|\%|\?|\#)"
 syntax match spockWildcard "\<_\>"
 syntax match spockFunctionName "[A-Za-z_][A-Za-z0-9_]*" contained
 syntax match spockTypeName "[A-Za-z_][A-Za-z0-9_]*" contained
@@ -40,6 +43,9 @@ highlight default link spockType Type
 highlight default link spockConstructor Constant
 highlight default link spockFunction Function
 highlight default link spockBuiltin Function
+highlight default link spockFloat Float
+highlight default link spockString String
+highlight default link spockChar Character
 highlight default link spockSetting Identifier
 highlight default link spockNumber Number
 highlight default link spockOperator Operator

@@ -95,6 +95,21 @@ module.exports = grammar({
     [$.any_type, $.struct_pattern],
     // A model's `type Proc = {a, b};` against a set as a range bound, `{a, b}..c`.
     [$.atom_list, $._expression],
+    // In a type, fn(A, B) can start a function type or a closure in a range
+    // bound. Keep types, patterns and expressions open until the body or arrow.
+    [$._expression, $.tuple_struct_pattern],
+    [$.field_initializer, $.field_pattern],
+    [$.field_initializer_list, $.struct_pattern],
+    [$._expression, $.negative_literal],
+    [$._type_path, $._expression, $._pattern_one],
+    [$.hole, $.wildcard_pattern],
+    [$._range_bound, $._expression, $.tuple_struct_pattern],
+    [$._expression, $._pattern_one],
+    [$._type_name, $._expression, $._pattern_one],
+    [$._type_path, $._pattern_one],
+    [$.function_type, $.fn_parameters],
+    [$._range_bound, $.tuple_struct_pattern],
+    [$._type_name, $._pattern_one],
   ],
 
   rules: {
@@ -120,6 +135,12 @@ module.exports = grammar({
     integer_literal: _ => /[0-9][0-9_]*/,
 
     fixed_width_literal: _ => /[0-9][0-9_]*[iu](8|16|32|64)/,
+
+    float_literal: _ => /[0-9][0-9_]*(\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?(f8|f16|f32|f64)?|[eE][+-]?[0-9][0-9_]*(f8|f16|f32|f64)?|f8|f16|f32|f64)/,
+
+    char_literal: _ => /'([^'\\\r\n]|\\([nrt\\'"0]|x[0-7][0-9a-fA-F]|u\{[0-9a-fA-F]{1,6}\}))'/,
+
+    string_literal: _ => /"([^"\\\r\n]|\\([nrt\\'"0]|x[0-7][0-9a-fA-F]|u\{[0-9a-fA-F]{1,6}\}))*"/,
 
     boolean_literal: _ => choice('true', 'false'),
 
@@ -222,12 +243,13 @@ module.exports = grammar({
 
     struct_field_declaration_list: $ => seq(
       '{',
-      commaSep(choice($.field_declaration, $.derived_field_declaration)),
+      commaSep(choice(seq(optional('#'), $.field_declaration), $.derived_field_declaration)),
       '}',
     ),
 
     // `quorum: Int = self.nodes.len() / 2 + 1`, the method `fn quorum(self) -> Int` (F0012).
     derived_field_declaration: $ => seq(
+      optional('#'),
       field('name', $._field_name),
       ':',
       field('type', $._type),
@@ -286,6 +308,7 @@ module.exports = grammar({
 
     _signature: $ => seq(
       field('name', $.identifier),
+      optional(field('type_parameters', $.type_parameters)),
       field('parameters', $.parameters),
       '->',
       field('return_type', $._type),
@@ -376,6 +399,7 @@ module.exports = grammar({
     _type: $ => choice(
       $._type_path,
       $.generic_type,
+      $.function_type,
       $.tuple_type,
       $.range_type,
       $.any_type,
@@ -389,6 +413,10 @@ module.exports = grammar({
     ),
 
     _type_path: $ => choice($._type_name, alias($.scoped_identifier, $.scoped_type_identifier)),
+
+    function_type: $ => seq(
+      'fn', '(', commaSep($._type), ')', '->', field('return_type', $._type),
+    ),
 
     generic_type: $ => seq(
       field('type', $._type_path),
@@ -414,6 +442,9 @@ module.exports = grammar({
     _range_bound: $ => choice(
       $.integer_literal,
       $.fixed_width_literal,
+      $.float_literal,
+      $.char_literal,
+      $.string_literal,
       $.boolean_literal,
       $.self,
       $.hole,
@@ -438,6 +469,7 @@ module.exports = grammar({
       alias($.range_bound_unary, $.unary_expression),
       alias($.range_bound_binary, $.binary_expression),
       alias($.range_bound_call, $.call_expression),
+      alias($.range_bound_try, $.try_expression),
       alias($.range_bound_field, $.field_expression),
       alias($.range_bound_index, $.index_expression),
       alias($.range_bound_method, $.method_call_expression),
@@ -461,10 +493,12 @@ module.exports = grammar({
       field('arguments', $.arguments),
     )),
 
+    range_bound_try: $ => prec(PREC.postfix, seq(field('value', $._range_bound), '?')),
+
     range_bound_field: $ => prec(PREC.postfix, seq(
       field('value', $._range_bound),
       '.',
-      field('field', choice($._field_name, $.integer_literal)),
+      choice(field('field', $.integer_literal), seq(optional('#'), field('field', $._field_name))),
     )),
 
     range_bound_method: $ => prec(PREC.method, seq(
@@ -518,11 +552,15 @@ module.exports = grammar({
       $.range_expression,
       $.unary_expression,
       $.field_expression,
+      $.try_expression,
       $.method_call_expression,
       $.index_expression,
       $.call_expression,
       $.integer_literal,
       $.fixed_width_literal,
+      $.float_literal,
+      $.char_literal,
+      $.string_literal,
       $.boolean_literal,
       $.self,
       $.hole,
@@ -602,11 +640,13 @@ module.exports = grammar({
       field('operand', $._expression),
     )),
 
-    // `s.f`, `t.0`.
+    try_expression: $ => prec(PREC.postfix, seq(field('value', $._expression), '?')),
+
+    // `s.f`, `s.#history`, `t.0`.
     field_expression: $ => prec(PREC.postfix, seq(
       field('value', $._expression),
       '.',
-      field('field', choice($._field_name, $.integer_literal)),
+      choice(field('field', $.integer_literal), seq(optional('#'), field('field', $._field_name))),
     )),
 
     // `s.len()`, `self.read(p)` (parser.rs `postfix_step`).
@@ -707,15 +747,31 @@ module.exports = grammar({
     base_field_initializer: $ => seq('..', $._expression),
 
     field_initializer: $ => seq(
+      optional('#'),
       field('field', $._field_name),
       optional(seq(':', field('value', $._expression))),
     ),
 
-    // `|s: State| s.next()`
-    closure_expression: $ => prec.right(PREC.closure, seq(
-      field('parameters', $.closure_parameters),
-      field('body', $._expression),
-    )),
+    closure_expression: $ => choice(
+      seq(
+        'fn',
+        field('parameters', alias($.fn_parameters, $.closure_parameters)),
+        optional(seq('->', field('return_type', $._type))),
+        field('body', $.block),
+      ),
+      // The formatter still parses pipe closures to migrate them.
+      prec.right(PREC.closure, seq(
+        field('parameters', $.closure_parameters),
+        field('body', $._expression),
+      )),
+    ),
+
+    fn_parameters: $ => seq('(', commaSep($.closure_parameter), ')'),
+
+    closure_parameter: $ => seq(
+      field('pattern', $._pattern_one),
+      optional(seq(':', field('type', $._type))),
+    ),
 
     closure_parameters: $ => seq('|', commaSep($.parameter), '|'),
 
@@ -742,16 +798,21 @@ module.exports = grammar({
       '}',
     ),
 
-    match_arm: $ => seq(
+    _arm_head: $ => seq(
       field('pattern', $._pattern),
+      optional(seq('if', field('guard', $._expression))),
       '=>',
+    ),
+
+    match_arm: $ => seq(
+      $._arm_head,
       choice(
         seq(field('value', $.block), optional(',')),
         seq(field('value', $._expression), ','),
       ),
     ),
 
-    last_match_arm: $ => seq(field('pattern', $._pattern), '=>', field('value', $._expression)),
+    last_match_arm: $ => seq($._arm_head, field('value', $._expression)),
 
     // After `=>` and in `any`, braces start a block.
     _branch: $ => choice($.block, $._expression),
@@ -807,6 +868,9 @@ module.exports = grammar({
       $.wildcard_pattern,
       $.integer_literal,
       $.fixed_width_literal,
+      $.float_literal,
+      $.char_literal,
+      $.string_literal,
       $.negative_literal,
       $.boolean_literal,
       $.tuple_pattern,
@@ -818,7 +882,7 @@ module.exports = grammar({
 
     wildcard_pattern: _ => '_',
 
-    negative_literal: $ => seq('-', choice($.integer_literal, $.fixed_width_literal)),
+    negative_literal: $ => seq('-', choice($.integer_literal, $.fixed_width_literal, $.float_literal)),
 
     // `(a, b)`; `(a)` is `a`.
     tuple_pattern: $ => seq('(', commaSep($._pattern), ')'),
@@ -845,6 +909,7 @@ module.exports = grammar({
     ),
 
     field_pattern: $ => seq(
+      optional('#'),
       field('name', $._field_name),
       optional(seq(':', field('pattern', $._pattern))),
     ),

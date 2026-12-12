@@ -24,6 +24,10 @@
 (parameter
   name: (identifier) @local.definition.parameter)
 
+(closure_parameter
+  pattern: (identifier) @local.definition.parameter
+  (#match? @local.definition.parameter "^[a-z_]"))
+
 (random_expression
   name: (identifier) @local.definition.var)
 

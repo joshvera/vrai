@@ -81,7 +81,7 @@
     },
     {
       "name": "support.type.spock",
-      "match": "\\b(?:Bool|Int|Nat|Set|Map|Seq|Option|Temporal|Fairness|Self|i8|i16|i32|i64|u8|u16|u32|u64)\\b"
+      "match": "\\b(?:Bool|Int|Nat|Set|Map|Seq|Option|Temporal|Fairness|Self|Char|String|f8|f16|f32|f64|i8|i16|i32|i64|u8|u16|u32|u64)\\b"
     },
     {
       "name": "constant.other.constructor.spock",
@@ -100,12 +100,24 @@
       "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\()"
     },
     {
+      "name": "string.quoted.double.spock",
+      "match": "\"(?:[^\"\\\\]|\\\\.)*\""
+    },
+    {
+      "name": "string.quoted.single.spock",
+      "match": "'(?:[^'\\\\]|\\\\(?:x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]{1,6}\\}|.))'"
+    },
+    {
+      "name": "constant.numeric.float.spock",
+      "match": "\\b[0-9][0-9_]*(?:(?:\\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)(?:f(?:8|16|32|64))?|f(?:8|16|32|64))\\b"
+    },
+    {
       "name": "constant.numeric.integer.spock",
       "match": "(?<![A-Za-z0-9_])[0-9][0-9_]*(?:[iu](?:8|16|32|64))?(?![A-Za-z0-9_])"
     },
     {
       "name": "keyword.operator.spock",
-      "match": "(?:\\.\\.=|==>|::|\\.\\.|->|=>|==|!=|<=|>=|&&|\\|\\||\\+\\+|<|>|=|!|\\||&|\\^|\\+|-|\\*|/|%)"
+      "match": "(?:\\.\\.=|==>|::|\\.\\.|->|=>|==|!=|<=|>=|&&|\\|\\||\\+\\+|<|>|=|!|\\||&|\\^|\\+|-|\\*|/|%|\\?|#)"
     },
     {
       "name": "punctuation.separator.spock",

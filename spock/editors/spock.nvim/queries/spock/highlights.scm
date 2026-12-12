@@ -82,6 +82,9 @@
   (negative_literal)
 ] @number
 
+(float_literal) @number
+(char_literal) @character
+(string_literal) @string
 (boolean_literal) @boolean
 
 [
@@ -100,11 +103,13 @@
 ((type_identifier) @type.builtin
   (#any-of? @type.builtin
     "Bool" "Int" "Nat" "Set" "Map" "Seq" "Option" "Temporal" "Fairness" "Self"
+    "Char" "String" "f8" "f16" "f32" "f64"
     "i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64"))
 
 ((type_identifier) @type
   (#not-any-of? @type
     "Bool" "Int" "Nat" "Set" "Map" "Seq" "Option" "Temporal" "Fairness" "Self"
+    "Char" "String" "f8" "f16" "f32" "f64"
     "i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64"))
 
 (scoped_type_identifier
@@ -139,6 +144,10 @@
 
 (parameter
   name: (identifier) @variable.parameter)
+
+(closure_parameter
+  pattern: (identifier) @variable.parameter
+  (#match? @variable.parameter "^[a-z_]"))
 
 (named_argument
   name: (identifier) @variable.parameter)
@@ -290,6 +299,7 @@
   (binary_expression (identifier) @constant)
   (range_expression (identifier) @constant)
   (unary_expression (identifier) @constant)
+  (try_expression (identifier) @constant)
   (field_expression value: (identifier) @constant)
   (method_call_expression receiver: (identifier) @constant)
   (index_expression (identifier) @constant)
@@ -334,6 +344,7 @@
   (binary_expression (identifier) @constructor)
   (range_expression (identifier) @constructor)
   (unary_expression (identifier) @constructor)
+  (try_expression (identifier) @constructor)
   (field_expression value: (identifier) @constructor)
   (method_call_expression receiver: (identifier) @constructor)
   (index_expression (identifier) @constructor)
@@ -379,6 +390,7 @@
   (binary_expression (identifier) @variable)
   (range_expression (identifier) @variable)
   (unary_expression (identifier) @variable)
+  (try_expression (identifier) @variable)
   (field_expression value: (identifier) @variable)
   (method_call_expression receiver: (identifier) @variable)
   (index_expression (identifier) @variable)
@@ -443,6 +455,8 @@
   ".." @operator)
 
 [
+  "#"
+  "?"
   "="
   "->"
   "=>"

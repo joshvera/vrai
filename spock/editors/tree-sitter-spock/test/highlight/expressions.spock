@@ -39,9 +39,10 @@ fn f(self, o: Option<Int>) -> Bool {
 //                                   ^ number
 //                                        ^ character.special
     let g = fn(s: State) { s.next() << 1 };
-//          ^ punctuation.bracket
-//           ^ variable.parameter
-//                              ^ operator
+//          ^ keyword.function
+//            ^ punctuation.bracket
+//             ^ variable.parameter
+//                                  ^ operator
     let c = None;
 //          ^ constant.builtin
     /* nested /* comment */ still */ match o {
@@ -64,3 +65,23 @@ fn f(self, o: Option<Int>) -> Bool {
 //      ^ character.special
     }
 }
+
+fn read<T>(x: T, f: fn(T) -> String) -> String {
+//      ^ type
+//                  ^ keyword.function
+//                           ^ type.builtin
+    let value = x.#ghost?;
+//                ^ operator
+//                 ^ variable.member
+//                      ^ operator
+    match value {
+        'x' if ok => "yes",
+//      ^ character
+//          ^ keyword.conditional
+//                   ^ string
+        _ => "no",
+    }
+}
+const N: f32 = 1.25e-3f32;
+//       ^ type.builtin
+//             ^ number

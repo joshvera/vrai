@@ -62,8 +62,11 @@ for (const punct of punctuation) {
 for (const literal of ['1_000', '0u8', '12i16', '4_294_967_295u32', '18446744073709551615u64']) {
   append(literal, 'constant.numeric.integer.spock', 'spockNumber');
 }
+for (const literal of ['1.25', '2e-3', '4f8', '1_2.3e+4f64']) append(literal, 'constant.numeric.float.spock', 'spockFloat');
+append("'\\n'", 'string.quoted.single.spock', 'spockChar');
+append('"// if 42"', 'string.quoted.double.spock', 'spockString');
 for (const type of ['Bool', 'Int', 'Nat', 'Set', 'Map', 'Seq', 'Option', 'Temporal', 'Fairness', 'Self',
-  'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64']) append(type, 'support.type.spock', 'spockType');
+  'Char', 'String', 'f8', 'f16', 'f32', 'f64', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64']) append(type, 'support.type.spock', 'spockType');
 for (const constructor of ['Some', 'None']) append(constructor, 'constant.other.constructor.spock', 'spockConstructor');
 for (const call of ['eventually(x)', 'almost_surely(x)', 'possibly(x)', 'weak_previously(x)']) append(call, 'support.function.spock', 'spockBuiltin');
 for (const plain of ['trueish', 'model_name', '_require', '123garbage', '0xff', '9u128', 'init == value', 'init => value']) append(plain, '', '');

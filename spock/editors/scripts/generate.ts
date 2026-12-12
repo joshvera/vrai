@@ -31,7 +31,7 @@ export const settings = literals(
 export const declarations = ['action', 'const', 'fn', 'impl', 'model', 'spec', 'struct', 'trait', 'type', 'use'];
 const control = ['all', 'any', 'as', 'choose', 'else', 'exists', 'for', 'if', 'in', 'let', 'match', 'require'];
 export const types = ['Bool', 'Int', 'Nat', 'Set', 'Map', 'Seq', 'Option', 'Temporal', 'Fairness', 'Self',
-  'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64'];
+  'Char', 'String', 'f8', 'f16', 'f32', 'f64', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64'];
 export const builtins = ['always', 'eventually', 'leads_to', 'weakly_fair', 'strongly_fair', 'enabled',
   'steps_to', 'maps', 'one_of', 'possibly', 'possibly_fair', 'inevitably', 'within',
   'once', 'historically', 'previously', 'weak_previously', 'prev_distinct', 'since', 'almost_surely'];
@@ -77,6 +77,9 @@ export function textmate(): SourceGrammar {
       named('variable.other.property', `${words(settings)}(?=\\s*=(?!=|>))`),
       named('support.function', `${words(builtins)}(?=\\s*\\()`),
       named('entity.name.function', `\\b${identifier}\\b(?=\\s*\\()`),
+      named('string.quoted.double', String.raw`"(?:[^"\\]|\\.)*"`),
+      named('string.quoted.single', String.raw`'(?:[^'\\]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.))'`),
+      named('constant.numeric.float', String.raw`\b[0-9][0-9_]*(?:(?:\.[0-9][0-9_]*(?:[eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)(?:f(?:8|16|32|64))?|f(?:8|16|32|64))\b`),
       named('constant.numeric.integer', '(?<![A-Za-z0-9_])[0-9][0-9_]*(?:[iu](?:8|16|32|64))?(?![A-Za-z0-9_])'),
       named('keyword.operator', `(?:${operators.map(regexLiteral).join('|')})`),
       named('punctuation.separator', '[{}()\\[\\],;:.]'),
@@ -105,6 +108,9 @@ export function vimSyntax(): string {
     `syntax match spockBuiltin "\\<\\%(${builtins.join('\\|')}\\)\\>\\ze\\s*("`,
     `syntax match spockSetting "\\<\\%(${settings.join('\\|')}\\)\\>\\ze\\s*=\\%([=>]\\)\\@!"`,
     'syntax match spockNumber "\\<[0-9][0-9_]*\\%([iu]\\%(8\\|16\\|32\\|64\\)\\)\\?\\>"',
+    String.raw`syntax match spockFloat "\v<[0-9][0-9_]*%(%(\.[0-9][0-9_]*%([eE][+-]?[0-9][0-9_]*)?|[eE][+-]?[0-9][0-9_]*)%(f%(8|16|32|64))?|f%(8|16|32|64))>"`,
+    String.raw`syntax region spockString start=+"+ skip=+\\.+ end=+"+ oneline`,
+    String.raw`syntax region spockChar start=+'+ skip=+\\.+ end=+'+ oneline`,
     'syntax match spockDelimiter "[{}()\\[\\],;:.]"',
     `syntax match spockOperator "\\v(${operators.map(p => p.replace(/[^A-Za-z0-9_]/g, '\\$&')).join('|')})"`,
     'syntax match spockWildcard "\\<_\\>"',
@@ -125,6 +131,7 @@ export function vimSyntax(): string {
   const links: Record<string, string> = {
     Declaration: 'Keyword', Control: 'Conditional', Self: 'Identifier', Boolean: 'Boolean',
     Type: 'Type', Constructor: 'Constant', Function: 'Function', Builtin: 'Function',
+    Float: 'Float', String: 'String', Char: 'Character',
     Setting: 'Identifier', Number: 'Number', Operator: 'Operator', Delimiter: 'Delimiter',
     Wildcard: 'Special', FunctionName: 'Function', TypeName: 'Type', ModelName: 'Type',
     ConstantName: 'Constant', ModuleName: 'Type', LineComment: 'Comment', BlockComment: 'Comment', Todo: 'Todo',

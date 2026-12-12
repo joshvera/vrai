@@ -1,0 +1,102 @@
+================================================================================
+Generic functions, closures, guarded arms and ghost fields
+================================================================================
+
+struct Log { #last: Option<Char> }
+fn apply<T>(f: fn(T) -> String, x: T) -> String { f(x) }
+fn report(log: Log) -> String {
+    let ch = log.#last?;
+    let show = fn(c: Char) -> String { match c { 'a' if ch == c => "a", _ => "other" } };
+    apply::<Char>(show, ch)
+}
+fn sample() -> f32 { (fn(x) { x })(1.25e-2f32) }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    (type_identifier)
+    (struct_field_declaration_list
+      (field_declaration
+        (field_identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (type_identifier))))))
+  (function_declaration
+    (identifier)
+    (type_parameters
+      (type_identifier))
+    (parameters
+      (parameter
+        (identifier)
+        (function_type
+          (type_identifier)
+          (type_identifier)))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (call_expression
+        (identifier)
+        (arguments
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (block
+      (let_statement
+        (identifier)
+        (try_expression
+          (field_expression
+            (identifier)
+            (field_identifier))))
+      (let_statement
+        (identifier)
+        (closure_expression
+          (closure_parameters
+            (closure_parameter
+              (identifier)
+              (type_identifier)))
+          (type_identifier)
+          (block
+            (match_expression
+              (identifier)
+              (match_block
+                (match_arm
+                  (char_literal)
+                  (binary_expression
+                    (identifier)
+                    (identifier))
+                  (string_literal))
+                (match_arm
+                  (wildcard_pattern)
+                  (string_literal)))))))
+      (call_expression
+        (generic_path
+          (identifier)
+          (type_arguments
+            (type_identifier)))
+        (arguments
+          (identifier)
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (type_identifier)
+    (block
+      (call_expression
+        (parenthesized_expression
+          (closure_expression
+            (closure_parameters
+              (closure_parameter
+                (identifier)))
+            (block
+              (identifier))))
+        (arguments
+          (float_literal))))))
