@@ -1,0 +1,54 @@
+name: Experimental explicit search baseline
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+    defaults:
+      run:
+        working-directory: research/factored-step0
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Prepare one private target
+        run: |
+          echo "STEP0_TARGET=$(mktemp -d "$RUNNER_TEMP/step0.XXXXXXXX")" >> "$GITHUB_ENV"
+          rustup toolchain install 1.97 --profile minimal
+      - name: Build and check controls
+        run: |
+          mkdir -p "$STEP0_TARGET/evidence"
+          just factored-sanity | tee "$STEP0_TARGET/evidence/sanity.log"
+      - name: Measure interleaved searches
+        env:
+          STEP0_PANEL: hosted
+          STEP0_RUNNER: ${{ runner.environment }}
+        run: |
+          {
+            git rev-parse HEAD
+            cargo +1.97 --version
+            rustc +1.97 -Vv
+            python3 --version
+            just --version
+            sha256sum "$(rustup which --toolchain 1.97 cargo)" "$(rustup which --toolchain 1.97 rustc)" "$(command -v just)"
+            uname -a
+            nproc
+            lscpu
+            free -b
+            cat /proc/loadavg
+          } | tee "$STEP0_TARGET/evidence/machine.txt"
+          just --no-deps factored-step0
+          cat "$STEP0_TARGET/evidence/panel/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          cat /proc/loadavg >> "$STEP0_TARGET/evidence/machine.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factored-step0-${{ github.sha }}
+          path: ${{ env.STEP0_TARGET }}/evidence
+          if-no-files-found: error

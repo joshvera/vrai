@@ -1,0 +1,12 @@
+export GIT_NO_REPLACE_OBJECTS := "1"
+export PYTHONOPTIMIZE := "2"
+target := env("STEP0_TARGET")
+
+build:
+    cargo +1.97 build --manifest-path ../../spock/Cargo.toml --release --locked -p spock-cli --target-dir "{{target}}"
+
+factored-sanity: build
+    python3 -B baseline.py sanity "{{target}}/release/spock"
+
+factored-step0: build
+    python3 -B baseline.py panel "{{target}}/release/spock"
