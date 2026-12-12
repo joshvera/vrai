@@ -87,7 +87,8 @@ turmoil runner's kinds, plus the refusal check it lacks:
 - `Spec`
 
 `Coverage` and `CoverageSuite` are the crate's own. Coverage is checked over all seeds
-together. A refusal's stutter line does not count against `max_stutters`, so the strict
+together. An empty range after seed replay fails coverage even without gates.
+A refusal's stutter line does not count against `max_stutters`, so the strict
 default (`max_stutters(0)`) works with refusal probes.
 
 ### One run
@@ -109,8 +110,11 @@ default (`max_stutters(0)`) works with refusal probes.
 6. After the last step, call `finish` for the final closure under hidden steps. With
    `coverage`, check the run's trace whole and add it to the suite.
 
-A failure carries the seed (`SPOCK_DRIVE_SEED` replays it), the inputs, the JSON-lines trace
-for `spock trace`, and the same report `spock trace` prints.
+A conformance failure carries the seed, inputs, trace and diagnostic. After a session
+failure, drive attaches a rejection report only if independent replay rejects the
+trace. Replay uses default limits, so it can accept a trace that exceeded the
+session's state limit. Rerun the seed with `SPOCK_DRIVE_SEED`. A coverage failure
+concerns the whole range. An empty range has no run to replay.
 
 ### States seen during a call
 
@@ -205,16 +209,18 @@ keeps the coverage and replays `SPOCK_DRIVE_SEED`. A package only starts a syste
 the inputs spock sends and answers with the state after and the states seen during the call.
 The protocol is JSON lines with a version: spock sends `{"protocol": 1, "inputs": [..]}`,
 `{"start": {"seed": N}}`, `{"apply": {"action", "args"}}` and finally `{"done": REPORT}`;
-the package answers `{"state"}` and `{"applied", "why", "state", "saw"}`. For a conformance
-failure the package checks the failing run with its own runner (`spock trace check`), so the
-error carries the same report as the recorder's.
+the package answers `{"state"}` and `{"applied", "why", "state", "saw"}`. A `took` or
+`refused` reply needs a post-step `state` object even if nothing changed. Missing or
+non-object state fails at runtime (150). An `unsupported` reply may omit it.
+For a conformance failure the package reruns the trace with `spock trace check`
+to include the recorder's report.
 
 This follows Leo's framing of check and drive as two sides of one interface, each batch or
 streamed:
 
 | | batch | streamed |
 | --- | --- | --- |
-| `spock trace check SPEC` | a trace file or `-` | `--stream`: an answer per line, the report at the first line that fails or at EOF |
+| `spock trace check SPEC` | a trace file or `-` | `--stream` answers nonblank lines until failure or clean EOF. A read error returns an error and exits 150 even after a matching prefix. |
 | `spock trace drive SPEC` | `--plans`: a line of inputs per seed, for a deterministic system and `check` afterwards | the default: the protocol above |
 
 `spock trace --session` stays as hidden plumbing under `check --stream` and for probes

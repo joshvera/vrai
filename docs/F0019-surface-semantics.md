@@ -813,15 +813,12 @@ and withholds individual successes. A failed proof attempt supplies no counterex
 export `scripts/temporal.spock` with CI's `surface_ast_dump` to `graph.json`, then run
 `lake env lean --run scripts/temporal.lean graph.json`.
 
-**S4d on the translator (implemented).** `pipeline trcensus` runs `trFull` on every model of
-the exporter's graphs: which models the translator accepts, its refusals by reason, the models
-`elab` refuses that it accepts, and the models spock refuses that it accepts (none allowed on
-the corpus). `pipeline trirdiff` is the pointwise diff of `Surface/Diff.lean` with the
-translator's model in `elab`'s place (`Tr/IRDiff.lean`; a `Reading` carries its predicates, so
-the diff does not depend on the front end). Until the cutover, CI (`elabdiff.py trir`) ran the
-census and the diff of every model beyond `elab`; now `elabdiff.py diff` compares every model
-of the corpus, and `trir` every model of spock's check cases. Corpus (263 models spock lowers): the translator accepts
-259, `elab` 244; the 15 beyond `elab` agree with spock's IR at every compared point. Beyond
+**S4d on the translator (implemented).** `pipeline trcensus` runs `Tr.accept` on the
+exporter's model entries. It reports refusals and ignored settings and checks how often
+Lean accepts a model Rust refuses. `elabdiff.py trir` runs `pipeline trirdiff` on
+accepted check cases with IR. It counts inconclusive comparisons separately.
+Before the cutover, on 263 models spock lowered, the translator accepted
+259 and `elab` accepted 244. The 15 beyond `elab` agreed with spock's IR at every compared point. Beyond
 `elab`:
 
 - settings that do not change the transition system are listed as ignored, not refused:
@@ -869,10 +866,11 @@ reverses "Unchecked, by design or for now" above for CTL, past-time and probabil
 properties. Lean's search limits (states, time) are a separate, scale gap: a model past them gets
 `unknown`, not a refusal.
 
-**Inventory.** The typed translator over 590 `.spock` files (corpus, `tools/surface/cases`, spock's
+**Dec 11 inventory.** The typed translator over 590 `.spock` files (corpus, `tools/surface/cases`, spock's
 `tests/` and `examples/`, `ci/`, `research/`): 554 models, 341 that spock accepts. It reads 537;
 of the models spock accepts it refuses 17. `pipeline props` on the 537: 434 searched, 93 past
-30 s or 10^6 states, 10 with an erring step (an `unsafe` verdict); 52 properties have no Lean
+30 s or 10^6 states, 10 with an erring step (`unsafe` belongs to `pipeline verdict`).
+52 properties have no Lean
 meaning, 14 are read but not a shape the checker decides.
 
 | Gap | Models / properties | Close by | Owner |
