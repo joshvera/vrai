@@ -2,7 +2,8 @@
 """Fail when a README code block drifts from its source file or recorded output.
 
 A fenced block preceded by `<!-- readme: source=PATH -->` must appear verbatim, as
-contiguous lines, in PATH. A block preceded by `<!-- readme: output=ARGS -->` must
+contiguous lines, in PATH. A fence indented inside a list item has that indent
+removed from its lines first. A block preceded by `<!-- readme: output=ARGS -->` must
 appear as contiguous lines in the combined output of `SPOCK ARGS`, run from the
 repository root. Trailing whitespace is ignored; nothing else is.
 """
@@ -27,14 +28,16 @@ def blocks(text: str) -> list[tuple[str, str, list[str], int]]:
             i += 1
             continue
         start = i + 1
-        while start < len(lines) and not lines[start].startswith("```"):
+        while start < len(lines) and not lines[start].lstrip().startswith("```"):
             start += 1
         end = start + 1
-        while end < len(lines) and not lines[end].startswith("```"):
+        while end < len(lines) and not lines[end].lstrip().startswith("```"):
             end += 1
         if end >= len(lines):
             raise SystemExit(f"README:{i + 1}: marker without a closed code block")
-        found.append((m.group(1), m.group(2), lines[start + 1 : end], i + 1))
+        indent = len(lines[start]) - len(lines[start].lstrip())
+        body = [l[indent:] if l[:indent].strip() == "" else l for l in lines[start + 1 : end]]
+        found.append((m.group(1), m.group(2), body, i + 1))
         i = end + 1
     return found
 

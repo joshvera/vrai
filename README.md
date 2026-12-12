@@ -9,7 +9,10 @@ network or disk becomes a handler you can swap per model, and the checker makes
 each action handle every result a handler can return. It also gives the language a meaning in Lean
 for checking selected answers.
 
-[Install](#install) · [Your first model](#your-first-model) · [Effects](#effects) · [What Lean proves](#what-did-we-just-prove)
+Vrai is built for an agent loop: write a model, drive the real code from it,
+check the run against the model, fix, and replay the same seed.
+
+[Install](#install) · [Your first model](#your-first-model) · [Effects](#effects) · [Agent loop](#use-it-with-an-agent) · [What Lean proves](#what-did-we-just-prove)
 
 ## Install
 
@@ -234,6 +237,81 @@ error: `require let` after an operation: an action that has done an operation mu
 Matching both `Delivered` and `Lost` with `match` passes the check.
 
 [Complete ring](spock/examples/effects/token_ring.spock) · [Effects design](docs/F0014-effects-and-certificates.md#1-effects)
+
+## Use it with an agent
+
+Vrai is built for a loop a coding agent can run on its own. Each step below is
+one command; the agent decides what to do between them.
+
+1. **Teach the agent the language.** `spock skill` prints spock's instructions
+   for coding agents: how to write, check and trace specs.
+
+   ```sh
+   spock skill
+   ```
+
+2. **Check the design.** `spock check --json` prints the verdict and the
+   shortest counterexample as JSON, for the agent to read.
+
+   ```sh
+   spock check spock/specs/lost_update.spock --model two_procs --json
+   ```
+
+3. **Drive the real code from the model.** `spock trace drive --plans` prints
+   the inputs of a run the model allows, one plan per seed. The same binary,
+   spec, model and seed give the same plan. Without `--plans`, `spock trace drive`
+   drives the system itself through a test library
+   ([in-process driving](docs/F0022-in-process-driving.md)).
+
+   <!-- readme: output=trace drive spock/specs/lost_update.spock --model two_procs --plans --seeds 3 -->
+   ```text
+   {"inputs":[{"action":"State::read","args":["b"]},{"action":"State::write","args":["b"]},{"action":"State::read","args":["a"]},{"action":"State::write","args":["a"]}],"seed":3}
+   ```
+
+4. **Check what the code did.** Log one JSON line per step of the real run.
+   [`lost_update_run.jsonl`](docs/readme/lost_update_run.jsonl) is a log where
+   both workers read 0:
+
+   <!-- readme: source=docs/readme/lost_update_run.jsonl -->
+   ```jsonl
+   {"state":{"x":0}}
+   {"action":"read","args":["a"],"state":{"x":0}}
+   {"action":"read","args":["b"],"state":{"x":0}}
+   {"action":"write","args":["a"],"state":{"x":1}}
+   {"action":"write","args":["b"],"state":{"x":1}}
+   ```
+
+   `spock trace` replays it against the model and exits 12, because the run
+   itself breaks the invariant:
+
+   <!-- readme: output=trace spock/specs/lost_update.spock docs/readme/lost_update_run.jsonl --model two_procs -->
+   ```text
+   error: invariant State::no_lost_update is violated at line 5 of docs/readme/lost_update_run.jsonl
+    --> docs/readme/lost_update_run.jsonl:5:1
+     |
+   5 | {"action":"write","args":["b"],"state":{"x":1}}
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   a behavior to the violating state, 5 states:
+     1  State::init  // line 1
+          x = 0
+          pc = {a -> Read, b -> Read}
+          reg = {a -> 0, b -> 0}
+     2  State::read(a)  // line 2
+          pc[a] = Write
+     3  State::read(b)  // line 3
+          pc[b] = Write
+     4  State::write(a)  // line 4
+          x = 1
+          pc[a] = Done
+     5  State::write(b)  // line 5
+          pc[b] = Done
+   ```
+
+   A run the model doesn't allow exits 14 and names the first line that diverged.
+
+5. **Fix and replay.** Fix the code or the model, then rerun steps 3 and 4 with
+   the same seed and the same log. The saved plan becomes a regression test.
+   There is no single command for the whole loop yet: the agent runs these steps.
 
 ## What did we just prove?
 
