@@ -5,10 +5,15 @@ on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  # Pipeline builds Surface and exports tools/surface/cases. The Lean cache action
-  # hashes all formal packages, even Discipline and Interop. Exclude tlc/ because
-  # only the separate TLC jobs use its scripts and fixtures.
+  # Pipeline builds Surface and exports tools/surface/cases, so both stay in the key.
+  # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
+  # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:
@@ -22,7 +27,9 @@ jobs:
       - id: memo
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/memo.py lookup --suite pipeline --exclude tlc
+        run: >
+          python3 ci/memo.py lookup --suite pipeline
+          --exclude tlc --exclude formal/Discipline --exclude formal/Interop
   build:
     needs: memo
     if: needs.memo.outputs.hit != 'true'
@@ -55,39 +62,13 @@ jobs:
     # verdicts for the shapes the checker decides, compared with `spock check` on the corpus.
     # F0019 S3c: the handle discipline (Pipeline/Surface/Handles) inside elabFx, against spock's
     # effect test cases.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
-    timeout-minutes: 90
+    # GitHub's runner (16 GB on a public repository: Proofs.ElabWider OOMs at 8 GB), not Jog:
+    # heavy runs stay off Jog. Its Lake cache, saved on main, is the one lean-full.yml restores.
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
-      # The Lake builds of the last run: Lake rebuilds only the modules whose inputs changed and
-      # replays the messages of the others, so build.log still has every sorry and axiom line.
-      - uses: ./.github/actions/lean
-        with:
-          key: pipeline
-      - name: build
-        working-directory: formal/Pipeline
-        shell: bash
-        run: lake build 2>&1 | tee build.log
-      - name: no sorry; Lean's three axioms, plus one native_decide axiom per listed compiled verdict
-        working-directory: formal/Pipeline
-        run: |
-          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
-          lake build Pipeline.Proofs.Big
-          lake env lean scripts/axioms.lean
-      - name: the generated modules of the proof certificate (F0017 M2a) are what their scripts write
-        working-directory: formal/Pipeline
-        run: |
-          python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
-          lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
-      - name: the generated proofs of ewd998 at 3 to 6 nodes and lock_hs (F0017 M2b) are what the generator writes
-        working-directory: formal/Pipeline
-        run: |
-          for m in small:Small four:Four five:Five six:Six; do
-            lake env lean --run scripts/proofcert_shallow.lean ewd998 "${m%%:*}" "Pipeline/Proofs/Gen/Ewd998${m##*:}"
-          done
-          lake env lean --run scripts/proofcert_shallow.lean lock_hs two_procs Pipeline/Proofs/Gen/LockHsTwoProcs
-          git diff --exit-code -- Pipeline/Proofs/Gen
-          test -z "$(git status --porcelain -- Pipeline/Proofs/Gen)"
+      - uses: ./.github/actions/pipeline-build
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.
       - name: export the corpus' syntax trees and IR with the in-tree spock
         shell: bash
@@ -110,7 +91,6 @@ jobs:
           python3 ci/elabdiff.py graphs graphs.jsonl src
       - name: census of the models the typed translator accepts, none that spock refuses
         run: |
-          (cd formal/Pipeline && lake build pipeline)
           formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline src work-elab
           # Determinism: a second census gives the same models, verdicts and reasons.

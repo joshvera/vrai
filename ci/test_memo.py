@@ -24,9 +24,9 @@ class MemoTest(unittest.TestCase):
         self.check_keys("pipeline", "pipeline", [
             "formal/Surface/Surface/Syntax.lean",
             "tools/surface/cases/case0001.spock",
+        ], ["tlc/run.sh", "docs/STATUS.md",
             "formal/Discipline/Discipline.lean",
-            "formal/Interop/Veil/InteropVeil.lean",
-        ], ["tlc/run.sh", "docs/STATUS.md"])
+            "formal/Interop/Veil/InteropVeil.lean"])
 
     def test_gate(self):
         self.check_keys("gate", "tree-sitter", [
