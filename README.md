@@ -66,6 +66,10 @@ in `spock trace` logs. The full example is
   not verified. CI diffs Lean's elaboration against spock's IR state by state, and Lean's
   verdicts against spock's, on the corpus, the effect examples and source mutants. A pass
   from `spock check` is evidence that the two agree, not a theorem.
+- **Temporal properties:** Lean can accept a model while leaving some properties untranslated.
+  A safety verdict does not cover those properties. `pipeline census` lists their names and
+  reasons under `unmodelled`. The nightly census checks omissions against
+  [the property ledger](ci/props_expected.txt), including models skipped by the slower search.
 - **Not covered:** language features the translator does not accept yet, and anything about the
   real system beyond the runs you log for `spock trace`.
 

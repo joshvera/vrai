@@ -4,7 +4,7 @@ tested against spock's own IR.
 
 usage: elabdiff.py graphs  GRAPHS_JSONL... SRC_DIR
        elabdiff.py geng    PIPELINE GRAPHS_JSONL GENG_DIR [--check]
-       elabdiff.py census  PIPELINE SRC_DIR WORK [--spock DIR]
+       elabdiff.py census  PIPELINE SRC_DIR WORK [--spock DIR] [--props-expected FILE]
        elabdiff.py diff    PIPELINE SRC_DIR IR_DIR WORK [--max-states N] [--samples K]
                            [--timeout S] [--only SUBSTR] [--allow FILE] [--spock DIR]
                            [--refused LEDGER [--update-refusals]] [--jobs J] [--slow FILE]
@@ -250,6 +250,23 @@ def reason(error):
             return re.sub(pat, sub, error)
     return error
 
+def check_unmodelled(path, actual):
+    """Compare all property omissions, including models too slow for the props search."""
+    expected = collections.Counter()
+    with open(path) as ledger:
+        for line in ledger:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            sm, verdicts = line.split("|", 1)
+            spec, model = sm.split()
+            for name in re.findall(r"(?:^|, )([^,: ]+): not modelled:", verdicts.strip()):
+                expected[(f"{stem(spec)}__{model}", name)] += 1
+    if actual != expected:
+        for label, diff in [("new", actual - expected), ("stale", expected - actual)]:
+            for (key, name), n in sorted(diff.items()):
+                print(f"{label} omission: {key} {name} ({n})")
+        sys.exit(f"unmodelled properties differ from {path}")
+
 def census(a, quiet=False):
     lines = census_lines(a.pipeline, a.ast, a.spock)
     ok = [l for l in lines if l["ok"]]
@@ -260,7 +277,10 @@ def census(a, quiet=False):
     for l in lines:
         files[l["spec"]].append(l["ok"])
     untyped = [l for l in ok if not l.get("typed", {}).get("ok")]
+    omissions = collections.Counter((model_key(l), p["property"]) for l in ok for p in l["unmodelled"])
     summary = {"files": len(files), "models": len(lines), "models_accepted": len(ok),
+               "properties_unmodelled": sum(omissions.values()),
+               "models_with_unmodelled_properties": sum(bool(l["unmodelled"]) for l in ok),
                "models_accepted_untyped": len(untyped),
                "models_accepted_nothing_ignored": len(full),
                "files_all_models_accepted": sum(all(v) for v in files.values()),
@@ -268,9 +288,17 @@ def census(a, quiet=False):
                "ignored_settings": dict(ignored.most_common()),
                "rejections": dict(reasons.most_common())}
     os.makedirs(a.work, exist_ok=True)
-    json.dump({"summary": summary, "models": lines}, open(os.path.join(a.work, "census.json"), "w"), indent=1)
+    with open(os.path.join(a.work, "census.json"), "w") as output:
+        json.dump({"summary": summary, "models": lines}, output, indent=1)
     if not quiet:
         print(json.dumps({k: v for k, v in summary.items() if k != "rejections"}))
+        for l in ok:
+            for p in l["unmodelled"]:
+                print(f"WARNING: {model_key(l)} {p['property']} not modelled: {p['reason']}")
+        if a.props_expected:
+            if not ok:
+                sys.exit("no accepted models in property census")
+            check_unmodelled(a.props_expected, omissions)
         for r, n in reasons.most_common(15):
             print(f"  {n:4} {r}")
         # Every model the translator gives is well typed (`Model.typeOf`, sound by `typeOf_sound`).
@@ -1009,6 +1037,7 @@ def main():
     gg.add_argument("gen"); gg.add_argument("--check", action="store_true"); gg.set_defaults(f=geng)
     s = sub.add_parser("census"); s.add_argument("pipeline"); s.add_argument("ast"); s.add_argument("work")
     s.add_argument("--spock", default="spock")
+    s.add_argument("--props-expected", help="check all property omissions against ci/props_expected.txt")
     s.set_defaults(f=census)
     d = sub.add_parser("diff"); d.add_argument("pipeline"); d.add_argument("ast"); d.add_argument("ir")
     d.add_argument("work"); d.add_argument("--max-states", type=int, default=300)

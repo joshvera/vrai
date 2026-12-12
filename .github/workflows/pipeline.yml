@@ -115,7 +115,7 @@ jobs:
         run: |
           (cd formal/Pipeline && lake build pipeline)
           formal/Pipeline/.lake/build/bin/pipeline trcensus graphs.jsonl > /dev/null
-          python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline src work-elab
+          python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline src work-elab --props-expected ci/props_expected.txt
           # Determinism: a second census gives the same models, verdicts and reasons.
           python3 ci/elabdiff.py census formal/Pipeline/.lake/build/bin/pipeline src work-elab-again > /dev/null
           cmp work-elab/census.json work-elab-again/census.json

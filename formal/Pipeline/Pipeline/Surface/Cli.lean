@@ -33,6 +33,8 @@ def censusLines (spec : String) (fe : Frontend) : List Json :=
   fe.models.map fun m =>
     match fe.meaning m with
     | .ok r => Json.mkObj [("spec", spec), ("model", m), ("ok", true), ("ignored", toJson r.ignored),
+        ("unmodelled", Json.arr (r.propErrs.map fun (n, e) =>
+          Json.mkObj [("property", n), ("reason", e)]).toArray),
         ("stabs", toJson (r.stabs.map (·.1))), ("typed", typedJson r.model)]
     | .error e => Json.mkObj [("spec", spec), ("model", m), ("ok", false), ("error", e)]
 
