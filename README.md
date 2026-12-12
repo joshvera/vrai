@@ -4,11 +4,12 @@
 
 Write down how your system works in a language that reads like a little Rust.
 spock explores the ways your model can run and shows how it breaks. Vrai is a
-fork of [spock](https://github.com/leostera/spock) with stricter checks for
-swappable environments like networks and disks, and a meaning in Lean for
-checking selected answers.
+fork of [spock](https://github.com/leostera/spock) that adds effects: the
+network or disk becomes a handler you can swap per model, and the checker makes
+each action handle every result a handler can return. It also gives the language a meaning in Lean
+for checking selected answers.
 
-[Install](#install) · [Your first model](#your-first-model) · [Effects](#change-the-network-without-rewriting-the-model) · [What Lean proves](#what-did-we-just-prove)
+[Install](#install) · [Your first model](#your-first-model) · [Effects](#effects) · [What Lean proves](#what-did-we-just-prove)
 
 ## Install
 
@@ -27,66 +28,158 @@ Keep your upstream installation with the [checkout-local build](#build).
 
 Two workers each add one to a counter. Can it end up at one?
 
-Each worker saves the counter, then writes back its saved value plus one. From
-[`lost_update.spock`](spock/specs/lost_update.spock), abridged.
+Each worker saves the counter, then writes back its saved value plus one. This is
+all of [`lost_update.spock`](spock/specs/lost_update.spock):
 
+<!-- readme: source=spock/specs/lost_update.spock -->
 ```rust
-action read(self, p: Proc) -> State {
-    require self.pc[p] == Read;
-    Self { ..self, reg: self.reg.update(p, self.x), pc: self.pc.update(p, Write) }
+// Two processes each add one to a shared counter, by reading it into a register and then
+// writing the register plus one. Their steps interleave, so one update can be lost.
+
+type Proc;
+
+type Pc = | Read | Write | Done
+
+struct State {
+    x: Int,
+    pc: Map<Proc, Pc>,
+    reg: Map<Proc, Int>,
 }
 
-action write(self, p: Proc) -> State {
-    require self.pc[p] == Write;
-    Self { ..self, x: self.reg[p] + 1, pc: self.pc.update(p, Done) }
+impl State {
+    action init() -> State {
+        State {
+            x: 0,
+            pc: { p -> Read for p: Proc },
+            reg: { p -> 0 for p: Proc },
+        }
+    }
+
+    action read(self, p: Proc) -> State {
+        require self.pc[p] == Read;
+        Self { ..self, reg: self.reg.update(p, self.x), pc: self.pc.update(p, Write) }
+    }
+
+    action write(self, p: Proc) -> State {
+        require self.pc[p] == Write;
+        Self { ..self, x: self.reg[p] + 1, pc: self.pc.update(p, Done) }
+    }
+
+    action next(self) -> State {
+        any p: Proc {
+            any { self.read(p), self.write(p) }
+        }
+    }
+
+    fn no_lost_update(self) -> Bool {
+        all p: Proc { self.pc[p] == Done } ==> self.x == self.pc.len()
+    }
+
+    fn terminated(self) -> Bool {
+        all p: Proc { self.pc[p] == Done }
+    }
 }
 
-fn no_lost_update(self) -> Bool {
-    all p: Proc { self.pc[p] == Done } ==> self.x == self.pc.len()
+// The lost update: the invariant fails after both processes read 0.
+model two_procs {
+    type Proc = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_update];
+    deadlock = false;
+}
+
+// Only one process, so nothing is lost: 3 states.
+model one_proc {
+    type Proc = {a};
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_lost_update];
+    deadlock = false;
 }
 ```
 
-`require` guards a step. The model uses `any` to let spock explore which worker
-acts next and which action it takes. The invariant checks that once everyone
-finishes, the counter equals the number of workers.
+`require` guards a step. `any` lets spock explore which worker acts next and
+which action it takes. The invariant checks that once everyone finishes, the
+counter equals the number of workers. A `model` picks the workers and the checks.
 
 ```sh
 spock check spock/specs/lost_update.spock --model one_proc
 spock check spock/specs/lost_update.spock --model two_procs
 ```
 
-The first check passes in three states. The second fails on purpose.
-Here's an excerpt from its output.
+The first check passes in three states. The second fails on purpose:
 
+<!-- readme: output=check spock/specs/lost_update.spock --model two_procs -->
 ```text
 error: invariant State::no_lost_update is violated
+  --> spock/specs/lost_update.spock:39:8
+   |
+39 |     fn no_lost_update(self) -> Bool {
+   |        ^^^^^^^^^^^^^^
+a shortest behavior to a state that violates it, 5 states:
+  1  State::init
+       x = 0
+       pc = {a -> Read, b -> Read}
+       reg = {a -> 0, b -> 0}
   2  State::read(a)
+       pc[a] = Write
   3  State::read(b)
+       pc[b] = Write
   4  State::write(a)
        x = 1
+       pc[a] = Done
   5  State::write(b)
+       pc[b] = Done
+two_procs: 12 distinct states, depth 5 (13 generated in 0.01 s)
+🖖 "Once you have eliminated the impossible, whatever remains, however improbable, must be the truth." — Spock
 ```
 
 A reads 0, B reads 0, A writes 1, then B writes 1. Both finish, but one increment disappears.
 
 [More examples](spock/examples/README.md)
 
-## Change the network without rewriting the model
+## Effects
 
-Does the same protocol work when messages arrive out of order? What if the
-network loses one? Each token-ring model supplies a handler for the same
-network trait. The bindings below are abridged.
+Effects are Vrai's main addition to spock. A model talks to its environment, such
+as a network or a disk, only through an effect, and each `model` picks the handler
+that implements it. Effects are declared as traits, and a field of type `any Net`
+holds whichever handler the model chose.
 
+### Swap the network
+
+Does the same token ring work when messages arrive out of order? What if the
+network loses one? The trait and models below are copied from
+[`token_ring.spock`](spock/examples/effects/token_ring.spock).
+
+<!-- readme: source=spock/examples/effects/token_ring.spock -->
 ```rust
 trait Net {
     action new() -> Self;
     action send(self, to: Node, m: Msg) -> (Self, Sent);
     action recv(self) -> (Self, (Node, Msg));
 }
+```
 
-model bag   { type Net = Bag; /* other settings omitted */ }
-model fifo  { ..bag; type Net = Fifo; }
-model lossy { ..bag; type Net = Lossy; }
+<!-- readme: source=spock/examples/effects/token_ring.spock -->
+```rust
+model bag {
+    type Net = Bag;
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::at_most_one];
+}
+
+model fifo {
+    ..bag;
+    type Net = Fifo;
+}
+
+model lossy {
+    ..bag;
+    type Net = Lossy;
+}
 ```
 
 ```sh
@@ -95,10 +188,52 @@ spock check spock/examples/effects/token_ring.spock --model fifo
 spock check spock/examples/effects/token_ring.spock --model lossy
 ```
 
-The ring's actions reach the network only through the trait. Calls use the
-latest network value. After an operation commits, the action must handle its
-result and finish the step. If the lossy handler reports a lost send, the sender
-keeps the token. All three pass the invariant that at most one node holds it.
+All three pass the invariant that at most one node holds the token. If the lossy
+handler reports a lost send, the sender keeps the token.
+
+### Handle every result
+
+Once an action has run an operation, that operation has happened: the action
+must finish the step and handle every result the handler can return. It cannot
+back out with `require`. This is all of
+[`c_require_let.spock`](spock/crates/spock_types/tests/effect_cases/c_require_let.spock),
+which tries to ignore a lost send:
+
+<!-- readme: source=spock/crates/spock_types/tests/effect_cases/c_require_let.spock -->
+```rust
+// `require let` after an operation
+type Node = 0..3;
+type Sent = | Delivered | Lost;
+
+trait Net {
+    action new() -> Self;
+    action send(self, to: Node) -> (Self, Sent);
+}
+struct Bag { flight: Set<Node> }
+impl Net for Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+}
+struct State { n: Int, net: any Net }
+impl State {
+    action init() -> State { let net = Net::new(); State { n: 0, net } }
+    action other(self) -> State { let (h, r) = self.net.send(2); State { ..self, net: h } }
+    action step(self) -> State { let (a, s) = self.net.send(1); require let Sent::Delivered = s; State { ..self, net: a } }
+}
+
+model m { type Net = Bag; init = State::init; next = State::step; }
+```
+
+<!-- readme: output=check spock/crates/spock_types/tests/effect_cases/c_require_let.spock -->
+```text
+error: `require let` after an operation: an action that has done an operation must finish, so failures after the first operation are results, matched with `match`
+  --> spock/crates/spock_types/tests/effect_cases/c_require_let.spock:18:65
+   |
+18 |     action step(self) -> State { let (a, s) = self.net.send(1); require let Sent::Delivered = s; State { ..self, net: a } }
+   |                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Matching both `Delivered` and `Lost` with `match` passes the check.
 
 [Complete ring](spock/examples/effects/token_ring.spock) · [Effects design](docs/F0014-effects-and-certificates.md#1-effects)
 
