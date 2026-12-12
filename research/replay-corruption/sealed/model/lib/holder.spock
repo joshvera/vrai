@@ -1,0 +1,2 @@
+use shared::B;
+const C: Int = B;
