@@ -120,7 +120,8 @@ fn a_constant_predicate_is_still_checked_on_initial_states() {
     assert_eq!(violation(&inv), ("State::never", 1));
 
     let con = check("fn none(self) -> Bool { 1 == 2 }", "constraints = [State::none];");
-    assert_eq!((con.distinct, con.depth, &con.outcome), (0, 0, &Outcome::Ok));
+    assert_eq!((con.distinct, con.generated, con.depth), (0, 1, 0));
+    assert!(matches!(con.outcome, Outcome::Error { .. }), "{con:?}");
 
     let source = "
         struct State { a: Int }
