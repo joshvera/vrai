@@ -94,8 +94,8 @@ and NVIDIA GPUs when eligible. Linear opaque `any Trait` fields are automaticall
 (SROA) and total post-commit branches folded across CPU, GPU and SMT; for safety + deadlock
 models, Cone-of-Influence dead-field projection (COI, with concrete trace replay) and BFS
 ample-set partial-order reduction (POR, C0/C1/C2/C3-BFS)—both proved sound in
-[`formal/TypedTLA`](formal/TypedTLA/)—are enabled by default (pass `--exact`, `--no-coi`, or
-`--no-por` for unreduced 1:1 TLC state counts). See the [benchmarks](bench/README.md) for named
+[`formal/TypedTLA`](formal/TypedTLA/)—are off by default: the default search is exact and unreduced. Pass `--coi`, `--por` or
+`--reduce` (both) to turn them on. See the [benchmarks](bench/README.md) for named
 commits, workloads and measurement limits; those numbers are not a new-release speed claim.
 An unchanged check answers from the cache.
 `spock check` checks every model in CI against what it expects, including models that must
