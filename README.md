@@ -131,8 +131,6 @@ a shortest behavior to a state that violates it, 5 states:
        pc[a] = Done
   5  State::write(b)
        pc[b] = Done
-two_procs: 12 distinct states, depth 5 (13 generated in 0.01 s)
-🖖 "Once you have eliminated the impossible, whatever remains, however improbable, must be the truth." — Spock
 ```
 
 A reads 0, B reads 0, A writes 1, then B writes 1. Both finish, but one increment disappears.
