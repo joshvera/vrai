@@ -59,8 +59,12 @@ def cases() -> dict[str, Files]:
     inputs = done["inputs"]
     rows = done["trace"].split("\n")
     require(len(rows) == 13 and len(inputs) == 12, "wrong control length")
+    initial = json.loads(rows[0])
+    del initial["state"]["pending"]
+    partial = "\n".join([encode(initial).decode(), *rows[1:]])
     receipt = {**manifest["receipt"], "checker_exit": 0}
     edits = {
+        "init-no-pending": ("done.json", encode({**done, "trace": partial})),
         "seed": ("manifest.json", encode({**manifest, "seed": 4})),
         "terminal": ("manifest.json", encode({**manifest, "receipt": receipt})),
         "done-seed": ("done.json", encode({**done, "seed": 4})),
@@ -92,7 +96,7 @@ def cases() -> dict[str, Files]:
                 updated["graph"] = graph(files)
             files["manifest.json"] = encode(updated)
         packages[name] = files
-    require(len(packages) == 24, "expected 24 packages")
+    require(len(packages) == 25, "expected 25 packages")
     return packages
 
 
@@ -115,7 +119,7 @@ def verify(root: Path, packages: dict[str, Files]) -> None:
             "wrong ID inventory")
     ids = json.loads(index.read_bytes())
     require(ids["original"] == ORIGINAL and set(ids["computed"]) == set(packages)
-            and len(set(ids["computed"].values())) == 24, "wrong IDs")
+            and len(set(ids["computed"].values())) == 25, "wrong IDs")
     for name, expected in packages.items():
         package = root / name
         files = read_tree(package)
@@ -127,11 +131,17 @@ def verify(root: Path, packages: dict[str, Files]) -> None:
         require(manifest["files"] == {p: digest(b) for p, b in files.items()}, f"{name}: files")
         files["manifest.json"] = raw
         require((manifest["graph"] == graph(files)) == (name != "import-stale"), f"{name}: graph")
-    print("verified 24 packages, 24 file maps, 23 graph matches, 1 original ID match")
+    print("verified 25 packages, 25 file maps, 24 graph matches, 1 original ID match")
 
 
 def batch(root: Path, packages: dict[str, Files]) -> None:
     pin(CHECKER, "52887403af395e4d58e6e1e09af141c55d0626567e39d1a129e6e5885a3a9e25")
+    with CHECKER.open("rb") as binary:
+        identity = subprocess.check_output([HASH], stdin=binary, timeout=30).decode().strip()
+    print("checker BLAKE3", identity)
+    for name, files in packages.items():
+        require(json.loads(files["manifest.json"])["checker"]["binary"] == identity,
+                f"{name}: checker identity mismatch")
     reference = json.loads(packages["control"]["report.json"])["outcome"]
     for name in packages:
         package = root / name
@@ -146,7 +156,7 @@ def batch(root: Path, packages: dict[str, Files]) -> None:
         fresh = json.loads(run.stdout)
         outcome = fresh["outcome"]
         same = outcome == saved
-        print(name, run.returncode, outcome["kind"], outcome.get("line"), f"same={same}")
+        print(name, run.returncode, outcome["kind"], outcome.get("line"), f"same={same}", f"unchecked={fresh['unchecked']}")
         require(fresh["unchecked"] == [], f"{name}: unchecked")
         if name == "prefix-00":
             require(run.returncode == 150 and outcome["message"] == "the trace has no states", name)
@@ -158,6 +168,8 @@ def batch(root: Path, packages: dict[str, Files]) -> None:
 
 
 def regression(root: Path, packages: dict[str, Files]) -> None:
+    accepted = []
+
     def reject(reason: str) -> None:
         try:
             verify(root, packages)
@@ -165,7 +177,8 @@ def regression(root: Path, packages: dict[str, Files]) -> None:
             require(str(error) == reason, str(error))
             print("rejected", reason)
             return
-        raise ValueError(f"accepted {reason}")
+        print("accepted", reason)
+        accepted.append(reason)
 
     root.mkdir()
     reject("wrong case set")
@@ -182,6 +195,25 @@ def regression(root: Path, packages: dict[str, Files]) -> None:
         path.write_bytes(packages[other]["manifest.json"])
         reject(f"{name}: wrong bytes")
         path.write_bytes(files["manifest.json"])
+    partial = root / "init-no-pending" / "done.json"
+    partial.write_bytes(packages["control"]["done.json"])
+    reject("init-no-pending: wrong bytes")
+    partial.write_bytes(packages["init-no-pending"]["done.json"])
+
+    # Isolate batch preflight from package verification with a wrong checker claim.
+    control = packages["control"]
+    manifest = json.loads(control["manifest.json"])
+    manifest["checker"]["binary"] = "0" * 64
+    wrong = {**control, "manifest.json": encode(manifest)}
+    try:
+        batch(root, {"control": wrong})
+    except ValueError as error:
+        require(str(error) == "control: checker identity mismatch", str(error))
+        print("rejected", error)
+    else:
+        print("accepted wrong checker identity")
+        accepted.append("wrong checker identity")
+    require(not accepted, f"accepted {len(accepted)} invalid probes")
     verify(root, packages)
 
 

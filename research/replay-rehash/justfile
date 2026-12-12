@@ -26,3 +26,21 @@ experimental-verify destination: tools
 
 experimental-regression: tools
     @{{python}} -OO fixtures.py --experimental --regression
+
+# Stage only in a separate base checkout. Leave the regression driver identical.
+experimental-stage-red checkout:
+    #!/bin/sh
+    set -eu
+    base={{quote(checkout)}}
+    test "$(git -C "$base" rev-parse HEAD)" = 0ffa094d031ed87c2cc3c6c9d4ec619a3c4a773d
+    dest="$base/research/replay-rehash"
+    mkdir "$dest"
+    cp digest.rs ids.json justfile "$dest/"
+    # Reconstruct the pre-guard draft and omit the subsequent checker comparison.
+    awk '
+        /^def verify\(/ { print; print "    pass"; skip=1; next }
+        /^def batch\(/ { skip=0 }
+        /^    with CHECKER.open/ { skip=1 }
+        /^    reference =/ { skip=0 }
+        !skip { print }
+    ' fixtures.py > "$dest/fixtures.py"
