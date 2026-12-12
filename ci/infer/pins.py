@@ -5,7 +5,8 @@ import subprocess
 
 SPOCK_COMMIT = "a479346c9a67738c8d30a55178e95256cce05bb3"
 POST_NV0 = "dca66e3a806623c1d7070ffdb0be88722ae8139c"
-COMMITS = {"pre_nv0": SPOCK_COMMIT, "post_nv0": POST_NV0}
+POST_NV0_FIX = "c9e3cb0960544aa492edd1ac8f27e8fdbbb5baf4"
+COMMITS = {"pre_nv0": SPOCK_COMMIT, "post_nv0": POST_NV0, "post_nv0_fix": POST_NV0_FIX}
 SPOCK_VERSION = "0.15.0"
 Z3_VERSION = "Z3 version 5.4.2 - 64 bit"
 JOBS = 4

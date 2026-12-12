@@ -14,21 +14,31 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class PinTests(unittest.TestCase):
-    def test_post_nv0_requires_explicit_selection(self):
+    def test_later_pins_require_explicit_selection(self):
         cmd = [sys.executable, "-B", lists.HERE / "pins.py"]
         self.assertEqual(subprocess.check_output(cmd, text=True).strip(), pins.SPOCK_COMMIT)
         post = subprocess.check_output([*cmd, "--pins", "post_nv0"], text=True).strip()
         self.assertEqual(post, pins.POST_NV0)
-        self.assertNotEqual(post, pins.SPOCK_COMMIT)
+        fixed = subprocess.check_output([*cmd, "--pins", "post_nv0_fix"], text=True).strip()
+        self.assertEqual(fixed, pins.POST_NV0_FIX)
+        self.assertEqual(len({pins.SPOCK_COMMIT, post, fixed}), 3)
 
-    def test_post_nv0_refuses_baseline_directory_before_running(self):
-        result = subprocess.run(
-            [sys.executable, "-B", lists.HERE / "regenerate.py", lists.HERE / "no-build",
-             lists.HERE / "post_nv0/..", "--pins", "post_nv0"],
-            text=True, capture_output=True, timeout=10,
-        )
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("overwrite the pre-NV0 tables", result.stderr)
+    def test_regeneration_rejects_another_builds_directory_before_running(self):
+        dirs = {"pre_nv0": lists.HERE / "post_nv0/..",
+                "post_nv0": lists.HERE / "post_nv0",
+                "post_nv0_fix": lists.HERE / "post_nv0_fix"}
+        for selection in dirs:
+            for owner, output in dirs.items():
+                if selection == owner:
+                    continue
+                with self.subTest(selection=selection, owner=owner):
+                    result = subprocess.run(
+                        [sys.executable, "-B", lists.HERE / "regenerate.py", lists.HERE / "no-build",
+                         output, "--pins", selection],
+                        text=True, capture_output=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("would overwrite", result.stderr)
 
 
 class LiftTests(unittest.TestCase):

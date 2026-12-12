@@ -20,9 +20,11 @@ def main() -> None:
     args = parser.parse_args()
     root = args.spock.resolve()
     binary = root / "target/release/spock"
-    output = args.output or (HERE if args.pins == "pre_nv0" else HERE / args.pins)
-    if args.pins == "post_nv0" and output.resolve() == HERE:
-        parser.error("post_nv0 output would overwrite the pre-NV0 tables")
+    directories = {name: HERE if name == "pre_nv0" else HERE / name for name in pins.COMMITS}
+    output = (args.output or directories[args.pins]).resolve()
+    for owner, directory in directories.items():
+        if args.pins != owner and output == directory:
+            parser.error(f"{args.pins} output would overwrite the {owner} tables")
     pins.verify(str(binary), args.pins)
     selection = ["--pins", args.pins]
     subprocess.run(["git", "-C", root, "diff", "--no-ext-diff", "--exit-code",
