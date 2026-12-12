@@ -79,6 +79,31 @@ bounds independently of what the current translator happens to accept.
 typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
 source graph export or execution of the binary.
 
+### C4 review cases
+
+**Fairness.** Support weak and strong fairness with a `changes:` view
+([#255](https://github.com/joshvera/vrai/issues/255)). The view determines both which
+steps count and whether a counting step is enabled. Until the translator supports a
+requested condition, report it explicitly and withhold temporal and refinement verdicts
+that depend on it. This applies even when the property list is empty.
+
+**Vacuity.** With an initial state, machine closure ensures that every legal finite
+prefix extends to a fair run. Compare the [temporal cases](../formal/Pipeline/scripts/temporal.spock).
+In `unclosed`, only idle steps are allowed but fairness demands a toggle. No run is fair.
+The [checker reports](../formal/Pipeline/scripts/temporal.lean) "machine closure not shown".
+That message alone does not prove that fair runs are impossible.
+In `refuted`, the bit really does stay off, which also violates the invariant that it is on.
+In `mixed`, one property holds and another is unsupported. Neither individual success
+justifies aggregate success. Closure under constraints and checking whether an implication's
+trigger can ever occur remain open in [#163](https://github.com/joshvera/vrai/issues/163).
+
+**Guards and arm order.** A false `require` disables the branch. An evaluation error
+remains an error. A `match` selects the first matching pattern. If that arm executes
+`require false`, a later wildcard cannot supply a successor. The
+[IR proof](../formal/Pipeline/Pipeline/Lowering/SimMatch.lean) covers patterns where the
+constructor alone decides the arm. The [source preservation cases](https://github.com/joshvera/vrai/issues/249#issuecomment-7660617212)
+remain open. Agreement with the binary is empirical.
+
 ## Architecture
 
 ```text
