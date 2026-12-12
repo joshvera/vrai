@@ -1,0 +1,54 @@
+# Experimental research only. Supply a fresh private directory under /private/tmp.
+set export
+GIT_NO_REPLACE_OBJECTS := "1"
+PYTHONOPTIMIZE := "1"
+base := "026b3b7d83910f67043a9cea2dc61aa9182c3b4e"
+
+prepare dir cache:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(dir)}}
+    cache={{quote(cache)}}
+    [[ "$d" == /private/tmp/* && ! -e "$d/base" ]]
+    mkdir -p "$d/base"
+    git -C ../.. archive {{base}} | tar -xf - -C "$d/base"
+    cd "$d/base"
+    cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/
+    (cd spock && cargo +1.97 build --locked --offline -p spock_types --example ast_dump --example ir_dump --target-dir "$d/target")
+    for p in "$cache"/formal/*/.lake; do
+        cp -R "$p" "formal/$(basename "$(dirname "$p")")/"
+    done
+    cd formal/Pipeline && lake build pipeline
+
+pin dir:
+    cd {{quote(dir)}} && shasum -a 256 target/debug/examples/ast_dump target/debug/examples/ir_dump base/formal/Pipeline/.lake/build/bin/pipeline > pins
+
+experimental-export dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{quote(dir)}}
+    shasum -a 256 -c pins
+    d=$PWD
+    mkdir ir
+    cd base/spock
+    find examples specs -name '*.spock' -type f | LC_ALL=C sort > "$d/paths"
+    "$d/target/debug/examples/ast_dump" --inventory $(cat "$d/paths") > "$d/graphs"
+    "$d/target/debug/examples/ir_dump" "$d/ir" $(cat "$d/paths") > "$d/exports"
+
+experimental-capture dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{quote(dir)}}
+    shasum -a 256 -c pins
+    d=$PWD
+    cd base
+    pipeline=$PWD/formal/Pipeline/.lake/build/bin/pipeline
+    "$pipeline" trcensus "$d/graphs" > "$d/census"
+    python3 ci/lowercheck.py "$pipeline" "$d/graphs" "$d/ir" "$d/lower.json" --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
+
+experimental-report dir:
+    python3 gaps.py --experimental {{quote(dir)}} > {{quote(dir)}}/inventory.jsonl
+    diff -u inventory.jsonl {{quote(dir)}}/inventory.jsonl
+
+controls dir:
+    python3 controls.py --experimental {{quote(dir)}}
