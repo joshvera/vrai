@@ -1,8 +1,22 @@
 name: release evidence
-# Run manually on a candidate before tagging. Tag and publication events audit
-# the actual release commit. A publisher must require this check before publishing.
+# Dispatch from the default branch for an existing tag. Enable publishing only
+# after protecting the release environment, preventing tag updates/deletions
+# and restricting alternate publishers. The release API has no tag compare-and-set.
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+      commit:
+        description: Full candidate commit SHA
+        required: true
+        type: string
+      publish:
+        description: Publish after verification and environment approval
+        type: boolean
+        default: false
   push:
     tags: ['**']
   release:
@@ -15,11 +29,44 @@ permissions:
 jobs:
   evidence:
     runs-on: ubuntu-latest
+    outputs:
+      tag_oid: ${{ steps.verify.outputs.tag_oid }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: require full evidence for the checked-out commit
+      - id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/release_evidence.py "$(git rev-parse HEAD)"
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            python3 ci/release_evidence.py "$COMMIT" --tag "$TAG"
+          else
+            python3 ci/release_evidence.py "$(git rev-parse HEAD)"
+          fi
+
+  publish:
+    needs: evidence
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: require explicit release configuration
+        env:
+          ENABLED: ${{ vars.RELEASE_PUBLISH_ENABLED }}
+        run: test "$ENABLED" = true
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: recheck evidence and tag immediately before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ inputs.commit }}
+          TAG_OID: ${{ needs.evidence.outputs.tag_oid }}
+        run: python3 ci/release_evidence.py "$COMMIT" --publish "$TAG" "$TAG_OID"
