@@ -115,7 +115,7 @@ def main (args : List String) : IO UInt32 := do
   | ["verdict", graph, model] =>
     let line := verdictLine (← loadFrontend graph) model
     IO.println line.compress
-    return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 1 else 0
+    return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 150 else 0
   | ["refine", graph, model, k] =>
     let (line, ok) := refineLine (← loadFrontend graph) model k.toNat!
     IO.println line

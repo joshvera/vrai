@@ -11,7 +11,7 @@ import elabdiff as diff
 
 
 class Initialization(unittest.TestCase):
-    def compare(self, verdict, plain, vm, reduce, floor=0):
+    def compare(self, verdict, plain, vm, reduce, floor=0, *, lean_exit=None):
         outcomes = {"plain": plain, "vm": vm, "reduce": reduce}
 
         def report(binary, cwd, spec, model, flags, timeout, env):
@@ -22,7 +22,11 @@ class Initialization(unittest.TestCase):
         line = dict(model="m", verdict=verdict, distinct=0, generated=0, depth=0)
         if verdict == "missing":
             line = dict(verdict="empty_init")
-        lean = subprocess.CompletedProcess([], int(line["verdict"] == "empty_init"), json.dumps(line))
+        if verdict == "no_states":
+            line["assumptions"] = True
+        if lean_exit is None:
+            lean_exit = 150 if line["verdict"] == "empty_init" else 0
+        lean = subprocess.CompletedProcess([], lean_exit, json.dumps(line))
         with tempfile.TemporaryDirectory() as work, \
                 patch.object(diff, "census_lines", return_value=[dict(spec="s", model="m", ok=True)]), \
                 patch.object(diff, "run", return_value=lean), \
@@ -58,6 +62,25 @@ class Initialization(unittest.TestCase):
                 if timeouts:
                     self.assertEqual(row["timeouts"], timeouts)
                     self.assertEqual(summary["spock_timeout"], 1)
+
+    def test_wrong_lean_exit_fails_even_without_agreement_floor(self):
+        ok = dict(kind="ok")
+        for verdict, status in [("empty_init", 0), ("empty_init", 1), ("safe", 150),
+                                ("unsafe", 1), ("no_states", 1)]:
+            with self.subTest(verdict=verdict, status=status):
+                code, row, summary = self.compare(verdict, ok, ok, ok, floor=0, lean_exit=status)
+                self.assertEqual(code, 1)
+                self.assertEqual(row["class"], "protocol_error")
+                self.assertEqual(summary["protocol_error"], 1)
+                self.assertEqual(summary["lean_unknown"], 0)
+                for mode in ("plain", "vm", "reduce"):
+                    self.assertEqual(row[mode]["outcome"], ok)
+
+    def test_unknown_is_inconclusive(self):
+        code, row, summary = self.compare("unknown", None, None, None)
+        self.assertEqual(code, 0)
+        self.assertEqual(row["class"], "lean_unknown")
+        self.assertEqual(summary["lean_unknown"], 1)
 
     def test_timeout_without_disagreement_is_not_agreement(self):
         ok = dict(kind="ok")

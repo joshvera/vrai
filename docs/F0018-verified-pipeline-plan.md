@@ -89,7 +89,7 @@ Instances:
 
 A stateful safety proof requires at least one initial state that satisfies the state
 constraints (`SafeC.hasInitC`, #170). If no candidate survives, `pipeline verdict` reports
-`empty_init` and exits 1, as long as no earlier check failed. There is no counterexample
+`empty_init` and exits 150, as long as no earlier check failed. There is no counterexample
 trace in this case. Run `just init-constrained-test` for the two Lean checkers and
 `just init-constrained-diff` for the initialization fixtures after `just init-constrained-build`
 and `just init-constrained-rust`.

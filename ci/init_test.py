@@ -25,7 +25,7 @@ class Initialization(unittest.TestCase):
             diff.dump_graphs(BIN / "examples/ast_dump", Path(work), [spec], "spock")
             graph = Path(work) / (diff.stem(spec) + ".json")
             for model, verdict, rust_exit, lean_exit in [
-                ("excluded", "empty_init", 150, 1),
+                ("excluded", "empty_init", 150, 150),
                 ("partial_init", "safe", 0, 0),
             ]:
                 with self.subTest(model=model):

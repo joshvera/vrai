@@ -893,9 +893,13 @@ def verdicts(a):
             r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model],
                     timeout=a.timeout)
             lean = last_json(r)
-            expected_exit = 1 if lean.get("verdict") == "empty_init" else 0
-            if r.returncode != expected_exit or lean.get("model") != model:
+            if lean.get("model") != model:
                 lean = {"rejected": f"no verdict for {model} (exit {r.returncode}): {lean}"}
+            elif lean.get("verdict") in ("safe", "unsafe", "no_states", "empty_init"):
+                expected_exit = 150 if lean["verdict"] == "empty_init" else 0
+                if r.returncode != expected_exit:
+                    lean["protocol_error"] = (
+                        f"Lean {lean['verdict']} exited {r.returncode}, expected {expected_exit}")
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
         if lean.get("verdict") == "no_states":
@@ -919,6 +923,9 @@ def verdicts(a):
         if engine is None:
             row["class"] = "lean_unknown"
         else:
+            # Keep all three comparisons even when the verdict's exit status is wrong.
+            if "protocol_error" in lean:
+                problems.append(lean["protocol_error"])
             row["timeouts"] = [mode for mode, rep in engine.items() if rep is None]
             for mode, rep in engine.items():
                 if rep is None:
@@ -951,7 +958,7 @@ def verdicts(a):
                     for m in MODES for k in ("outcome", "distinct", "generated", "depth")))
                 if not row["rerun_same"]:
                     problems.append("not deterministic: a fresh run of spock or Lean answered differently")
-                row["class"] = "disagree"
+                row["class"] = "protocol_error" if "protocol_error" in lean else "disagree"
             elif row["timeouts"]:
                 row["class"] = "spock_timeout"
             elif row.get("refines_stop"):
@@ -960,10 +967,10 @@ def verdicts(a):
                 row["class"] = "empty_init" if lean["verdict"] == "empty_init" else "agree"
             row["problems"] = problems
         key = f"{spec} {model}"
-        if key in allow:
+        if key in allow and row["class"] != "protocol_error":
             row["allowed"] = allow[key]
         rows.append(row)
-        tag = row["class"] + (" (allowed)" if key in allow else "")
+        tag = row["class"] + (" (allowed)" if "allowed" in row else "")
         print(f"{key}: {tag}" + "".join(f"; {p}" for p in problems)
               + ("" if row["class"] != "lean_unknown" else f"; {lean.get('rejected') or lean.get('why')}")
               + f" [{seconds} s]", flush=True)
@@ -973,7 +980,7 @@ def verdicts(a):
     stale = [r for r in rows if r["class"] != "disagree" and "allowed" in r]
     summary = {"corpus_models": len(every), "elab_rejects": len(every) - len(lines),
                "models": len(rows), "agree": count["agree"], "disagree": count["disagree"],
-               "lean_unknown": count["lean_unknown"],
+               "lean_unknown": count["lean_unknown"], "protocol_error": count["protocol_error"],
                # A timed-out model can also have an observed disagreement.
                "spock_timeout": sum(1 for r in rows if r.get("timeouts")),
                "counts_compared": compared, "counts_not_compared": count["agree"] - compared,
@@ -986,7 +993,7 @@ def verdicts(a):
     print(json.dumps(summary))
     for r in stale:
         print(f"listed in {a.allow} but agrees now: {r['spec']} {r['model']}")
-    if fresh or stale or count["agree"] < a.min_agree or not ledger_ok:
+    if count["protocol_error"] or fresh or stale or count["agree"] < a.min_agree or not ledger_ok:
         sys.exit(1)
 
 def main():
