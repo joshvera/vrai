@@ -14,7 +14,8 @@ on:
     branches: [main]
     paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**", "spock/Cargo.lock",
             "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
-            "ci/elabdiff.py", "ci/counts_spock.py", "ci/verdicts_allow.txt", "ci/refusals.py", "ci/elab_refused.txt",
+            "ci/elabdiff.py", "ci/init_test.py", "ci/init/**", "ci/counts_spock.py",
+            "ci/verdicts_allow.txt", "ci/refusals.py", "ci/elab_refused.txt",
             ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
   workflow_dispatch:
   workflow_call:
@@ -50,6 +51,8 @@ jobs:
       - name: build the pipeline executable
         working-directory: formal/Pipeline
         run: lake build pipeline
+      - name: compare initialization verdicts on focused source fixtures
+        run: python3 ci/init_test.py
       - name: hand translations and translated models reach spock check's counts, also on representatives
         run: |
           python3 ci/counts_spock.py spock/target/release/spock spock spock-counts.jsonl

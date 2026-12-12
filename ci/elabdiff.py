@@ -190,7 +190,8 @@ def split_graphs(lines, out):
         j = json.loads(line)
         if "error" in j:
             continue
-        open(os.path.join(out, stem(j["entry"]) + ".json"), "w").write(line.rstrip("\n") + "\n")
+        with open(os.path.join(out, stem(j["entry"]) + ".json"), "w") as graph:
+            graph.write(line.rstrip("\n") + "\n")
         entries.append(j["entry"])
     return entries
 
@@ -909,11 +910,11 @@ def verdicts(a):
             engine = engine_reports(spec, model)
         if engine is None:
             row["class"] = "lean_unknown"
-        elif None in engine.values():
-            row["class"] = "spock_timeout"
         else:
-            for mode in MODES:
-                rep = engine[mode]
+            row["timeouts"] = [mode for mode, rep in engine.items() if rep is None]
+            for mode, rep in engine.items():
+                if rep is None:
+                    continue
                 if not rep:
                     problems.append(f"{mode}: spock gave no report")
                     continue
@@ -933,19 +934,22 @@ def verdicts(a):
                                         f"Lean {lean['distinct']}/{lean['generated']}/{lean['depth']} "
                                         "(distinct/generated/depth)")
             if problems:
-                # A mismatch is reported only if both sides give the same answer again, each
-                # in a fresh process.
-                again = {mode: spock_report(a.spock_bin, a.spock, spec, model, MODES[mode][0], a.timeout,
-                                            MODES[mode][1]) for mode in MODES}
+                # Check reproducibility without discarding the original disagreement.
+                again = engine_reports(spec, model)
                 lean_again = lean_verdict((spec, model))[2]
                 row["rerun_same"] = (lean_again == lean and all(
+                    (again[m] is None) == (engine[m] is None) and
                     (again[m] or {}).get(k) == (engine[m] or {}).get(k)
                     for m in MODES for k in ("outcome", "distinct", "generated", "depth")))
                 if not row["rerun_same"]:
                     problems.append("not deterministic: a fresh run of spock or Lean answered differently")
-            row["class"] = "disagree" if problems else "partial" if row.get("refines_stop") else "agree"
-            if row["class"] == "agree" and lean["verdict"] == "empty_init":
-                row["class"] = "empty_init"
+                row["class"] = "disagree"
+            elif row["timeouts"]:
+                row["class"] = "spock_timeout"
+            elif row.get("refines_stop"):
+                row["class"] = "partial"
+            else:
+                row["class"] = "empty_init" if lean["verdict"] == "empty_init" else "agree"
             row["problems"] = problems
         key = f"{spec} {model}"
         if key in allow:
@@ -961,7 +965,9 @@ def verdicts(a):
     stale = [r for r in rows if r["class"] != "disagree" and "allowed" in r]
     summary = {"corpus_models": len(every), "elab_rejects": len(every) - len(lines),
                "models": len(rows), "agree": count["agree"], "disagree": count["disagree"],
-               "lean_unknown": count["lean_unknown"], "spock_timeout": count["spock_timeout"],
+               "lean_unknown": count["lean_unknown"],
+               # A timed-out model can also have an observed disagreement.
+               "spock_timeout": sum(1 for r in rows if r.get("timeouts")),
                "counts_compared": compared, "counts_not_compared": count["agree"] - compared,
                "partial": count["partial"], "empty_init": count["empty_init"],
                "unsafe_agree": sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "unsafe"),

@@ -266,10 +266,16 @@ The note follows RFD0001, and the engine where RFD0001 is silent; each is a reco
 
 For `pipeline verdict`, a checked model without declared or inherited behavior checks its
 assumptions alone. The translator carries this decision into `Meaning`, as Rust lowering does
-into the IR. A stateful check reports `empty_init` if no candidate is generated or none passes
+into the IR. For a model with a spec, the translator resolves the spec through the checker's
+import aliases and uses the action keys recorded in the spec's unit. A missing resolution
+stops translation, even if the entry file defines actions with the same names.
+
+A stateful check reports `empty_init` if no candidate is generated or none passes
 the constraints. Assumption failures, initialization errors, undefined constraints and broken
 invariants on excluded candidates take precedence. The differential counts matching hard
-errors separately from safety agreements.
+errors separately from safety agreements. A backend timeout prevents agreement. Any
+disagreement observed on another backend still fails the comparison unless explicitly
+allowed, and the report records which backends timed out.
 
 ## The differential
 
