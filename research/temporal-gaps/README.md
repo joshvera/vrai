@@ -1,0 +1,126 @@
+# Temporal translation fixtures for #248
+
+The experimental fixtures replay all 41 refusals from the provisional inventory.
+They occur in 33 accepted models across 14 source files. The
+[request table](requests.tsv) records the source, effective model, qualified
+property name, line where the request was made, and line where the property was
+defined. A request inherited from a parent model keeps the parent's request
+line. The table uses the following pinned inputs:
+
+| Input | Git commit |
+|---|---|
+| Implementation and red-control base | `64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab` |
+| Read-only translation inventory | `e6ce6c7faeff014f02c2628b48d97bfe4528c58a` |
+| Independent review checklist | `a36a90a2b727ab1060b2dbfcbe4c88eb5f35b264` |
+
+## First refusal per request
+
+| Cause | Requests | Reproduction |
+|---|---:|---|
+| Past operators | 12 | `once` 5, `prev_distinct` 3, `historically` 2, `since` 2 |
+| Branching operators | 9 | `possibly` 4, `inevitably` 2, `always_branch`, `possibly_fair` and `potentially_always` 1 each |
+| Qualitative probability operators | 8 | `almost_surely` 4, `positively_all` 3, `positively_exists` 1 |
+| Bounded syntax | 6 | `within` around `leads_to` 2, around `possibly` 2, around a conjunction of two `possibly` queries 1, and around `possibly_fair` 1 |
+| Calls to named Temporal helpers | 5 | `convergence` 1, `convergence_if_only_writes` 2, `convergence_if_only_executions` 2 |
+| Fairness requested as a property | 1 | `State::liveness` in `internal_memory.spock live` |
+| Total | 41 | One row per effective request |
+
+[Lean's `trTemp`](../../formal/Pipeline/Pipeline/Surface/Tr/Props.lean) names
+the first unsupported single-segment operator in 29 cases. The remaining 12
+share its generic "a temporal formula of another form" error:
+
+- `within` stops before the body is translated. Unbounded `leads_to` translates.
+  In the other four requests, removing the bound exposes a second refusal for
+  either `possibly` or `possibly_fair`. The conjunction is supported over
+  linear-time formulas. In Rust, bounded `leads_to` itself lowers to a branching
+  formula. The unbounded control exercises a different requirement.
+- A qualified call of a zero-argument Temporal helper reaches the generic
+  fallback. Rust expands those calls. Explicitly inlining the helper bodies
+  translates all three reduced formulas with their implication, step predicates,
+  quantified domains and applicable fairness. All three inlined neighbors reach
+  `pipeline props` and report `not a checked shape`.
+- `internal_memory` asks for a `Fairness` value as a property, separately from
+  the model's fairness. The sequence-valued property body reaches the generic
+  fallback. The neighbor replaces the requested value with a Temporal formula
+  under the same declared model fairness. The original model also requests
+  `State::liveness_property`, which translated and was established in the
+  inventory ledger.
+
+Two further refusals sit behind an earlier operator. Removing `always_branch`
+from `routes_exist` exposes `possibly`. The `possibly` refusal on
+`two_ways_to_close` hides two `possibly_next` calls. An isolated `possibly_next`
+fixture preserves that request name. These probes leave the corpus count
+unchanged.
+
+The pinned inventory has a further 24 requests with **successful translation**
+and an unsupported Lean checking result. Nineteen hit constraints and five hit
+shape. Those checker-only counts come from the pinned ledger. The reduced
+helper fixtures demonstrate the shape boundary directly. Their original
+corpus models retain their constraints. The fixtures use smaller, unconstrained
+graphs to expose checker shape independently.
+
+## Earlier `once` work
+
+[Spock's past-time design](../../spock/docs/rfds/RFD0012-branching-and-bounded-properties.md#asking-about-the-past)
+and [Rust product search](../../spock/crates/spock_engine/src/past/product.rs)
+already use the full state and a path-local monitor. The product must retain
+both values of the monitor when paths merge into the same user state.
+[Spock F0009](../../spock/docs/rfds/F0009-past-properties-and-traces.md#idioms)
+records the ghost-field encoding and the fork's trace-checking decision.
+[F0019's earlier plan](../../docs/F0019-surface-semantics.md#closing-the-refusals-every-feature-spock-accepts-gets-a-lean-verdict-plan-dec-11)
+calls for history fields on the Lean side. Its older handoff tracks that work
+under [#137](https://github.com/joshvera/vrai/issues/137).
+
+[`TypedTLA/Past.lean`](../../formal/TypedTLA/TypedTLA/Past.lean) already proves
+`once_recurrence`, `pastMonitor_sound` and `pastMonitor_stutter_idempotent`.
+For a closed state predicate `p`, the initial bit is `p(s₀)` and the update
+is the old bit or `p(s′)`. These results characterize the monitor along a
+behavior. The observed translator refusal is in the F0019 connection from the
+source formula to a checked property. The 5 corpus requests share
+`always(trigger ==> once(predicate))`, with no fairness. A later slice can
+reuse the proved monitor and require the merged-path failure, a signed-path
+success, and an initially true operand as acceptance cases. Keep the Rust
+admission restrictions on fairness, constraints, view and symmetry and preserve
+the existing initial/current-state semantics.
+
+## Smallest #248 slice
+
+Add experimental translation of named, nullary Temporal calls in
+`trTemp`. Use the checked callable identity and the callee's definition
+context when translating its body. Preserve the outer request name, existing
+binder handling, the caller's model fairness, and fuel/recursion bounds.
+Use the three explicit-inline neighbors as the translation acceptance controls
+for all five requests. This uses the existing `Temp` constructors. Success for
+this slice is one typed translation result per request. Checker shapes,
+fairness-valued properties, bounded formulas and monitors each have their own
+acceptance conditions.
+
+## Reproduce
+
+Run this directory's `prepare` in a fresh private directory under
+`/private/tmp`. It exports the exact base and inventory with Git replacements
+disabled and builds Rust's `ast_dump` with Cargo 1.97 in that directory's single
+target directory. Run `experimental-fixtures` and `experimental-controls` with
+the same directory, the verified Lean pipeline executable and its expected
+SHA-256. Run `check-older-once` to execute the existing exact-base Rust
+past-product tests with the same target directory. See [evidence](evidence.md)
+for the actual commands, pins and results.
+
+Both fixture variants use the same qualified property name. The shared
+templates keep their fairness declarations and domains fixed. That includes
+the two weak fairness conditions on fair recovery, quantification over nine
+CRDT gossip choices, the replicated log's write and execution fairness, and
+internal memory's two processor choices. The experiment compares Rust's
+unexpanded binder count and Lean's expanded count. Neither a matching count
+nor a shared declaration establishes fairness preservation for arbitrary
+models. The probability neighbors use nondeterministic choice with the same
+outcomes. Rust refuses the ordinary linear-time property when the draw is
+left random. The neighbor is a translation control, with no probability
+equivalence claim. The other neighbors are also boundary probes. Only the
+helper-call pairs use explicit expansion of the same formula.
+
+The experiment observes Rust lowering and named property outcomes from
+`pipeline trcensus` and `pipeline props`. Red controls modify inputs on that
+path under `PYTHONOPTIMIZE=2`. The existing Rust test uses the VM and
+machine-code backends. The experiment adds no production semantics or public
+checks.

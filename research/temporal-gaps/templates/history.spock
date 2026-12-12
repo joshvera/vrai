@@ -1,0 +1,24 @@
+struct State { phase: Int }
+
+impl State {
+    action init() -> State { State { phase: 0 } }
+    action next(self) -> State {
+        match self.phase {
+            0 => any { State { phase: 1 }, State { phase: 2 } },
+            1 => State { phase: 2 },
+            2 => State { phase: 3 },
+            _ => self,
+        }
+    }
+    fn reviewed(self) -> Bool { self.phase == 1 }
+    fn published(self) -> Bool { self.phase == 3 }
+    fn open(self) -> Bool { self.phase == 0 }
+    fn not_open(self) -> Bool { self.phase != 0 }
+    @DEFINITION@
+}
+
+model witness {
+    init = State::init;
+    next = State::next;
+    properties = [State::@PROPERTY@];
+}

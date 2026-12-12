@@ -1,0 +1,37 @@
+# Experimental fixtures for F0019 / #248.
+set export
+GIT_NO_REPLACE_OBJECTS := "1"
+PYTHONOPTIMIZE := "2"
+base := "64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab"
+inventory := "e6ce6c7faeff014f02c2628b48d97bfe4528c58a"
+
+# Export the exact baseline without writing the shared Git index.
+prepare dir:
+    #!/bin/bash
+    set -euo pipefail
+    d={{quote(dir)}}
+    [[ "$d" == /private/tmp/* && -d "$d" && ! -e "$d/base" ]]
+    mkdir "$d/base"
+    git -C ../.. archive {{base}} | tar -xf - -C "$d/base"
+    git -C ../.. show {{inventory}}:research/translation-gaps/inventory.jsonl > "$d/inventory.jsonl"
+    printf '%s\n' {{base}} > "$d/base.sha"
+    cd "$d/base/spock"
+    cargo +1.97 build --locked --offline -p spock_types --example ast_dump --target-dir "$d/target"
+
+experimental-fixtures dir pipeline pipeline-sha:
+    python3 verify.py --experimental {{quote(dir)}} {{quote(pipeline)}} {{quote(pipeline-sha)}}
+
+experimental-controls dir pipeline pipeline-sha:
+    python3 verify.py --experimental {{quote(dir)}} {{quote(pipeline)}} {{quote(pipeline-sha)}} --controls
+
+check-older-once dir:
+    #!/bin/bash
+    set -euo pipefail
+    d={{quote(dir)}}
+    [[ "$d" == /private/tmp/* && -d "$d/base/spock" ]]
+    cd "$d/base/spock"
+    cargo +1.97 test --locked --offline -p spock_engine --test past --no-run \
+        --target-dir "$d/target" --message-format=json-render-diagnostics > "$d/past-build.jsonl"
+    test_binary=$(python3 -c 'import json, sys; [b] = [r["executable"] for r in map(json.loads, sys.stdin) if r.get("target", {}).get("kind") == ["test"] and r.get("executable")]; print(b)' < "$d/past-build.jsonl")
+    shasum -a 256 "$test_binary"
+    "$test_binary"
