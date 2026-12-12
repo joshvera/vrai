@@ -1,9 +1,10 @@
 # F0026: Contracts at a checked boundary
 
-Design proposal, 2026-12-12. Josh approved the design work. The inventory
+Design and experimental pilot, 2026-12-12. The original inventory
 uses `codex/contracts` at local `origin/main`
 `1dcdd874c4ce5518dff6aa1114983f5b109ccafe`. All line references are to
-that tree. No new syntax, check, theorem or report format ships here.
+that tree. The step 1 implementation starts from local `origin/main`
+`3345b158c0ebc3e60bb08cae7b62d90b121e4292` (includes PR #216).
 
 **Start with a pure function called twice.** Check its body once for every
 admitted input. At each call prove that the argument is admitted, then use
@@ -463,7 +464,7 @@ clause.
   Investigate any repeatable unused-path regression before promotion.
 
 Following Josh's recipe rule in PR #212, put scripts, test runners and
-repeatable invocations in Vrai's root `justfile`. Docs, PRs and CI should
+repeatable invocations in a root or subproject `justfile`. Docs, PRs and CI should
 use the same recipes. The following recipes are proposed for the
 implementation work. None exists at this base.
 
@@ -495,8 +496,7 @@ on the candidate revision.
 
 ## 7. Smallest acceptance tests, in order
 
-Each row is proposed. Start with functions and traits because both have
-ordinary value inputs and neither needs a scheduler or a projection.
+Step 1 is experimental. Steps 2 through 8 are proposals.
 
 | Step | Passing control | Breaking model and expected result |
 | --- | --- | --- |
@@ -509,20 +509,43 @@ ordinary value inputs and neither needs a scheduler or a projection.
 | 7. Component composition | Prove the bit projection and connect a sender bounded by 2 to the receiver above. | Allow a reachable send of 3. Report the receiver's unmet assumption with the prefix. Let toggle change the count by one and reject the projection. |
 | 8. Driver evidence | Reset a one-slot store, take a write, observe it and refuse a disabled probe unchanged. | Acknowledge without writing, mutate on refusal, or refuse an everywhere-enabled write without hidden steps. Reject each trace or strict refusal. All unsupported gives no coverage. A broken harness gives no system verdict. |
 
-## Decisions for Josh
+### Experimental step 1
 
-1. **Attachment.** Start with model-scoped triples as above, or bind
-   promises at declarations across every importing model? I recommend
-   model scope first so the input domain and inherited bindings are explicit.
-2. **Publication.** Should reusable function summaries have independent
-   public ledger keys and a model-free recipe? Start with named requests
-   under a model and keep standalone checking experimental.
-3. **Availability.** Should operations require a response on every admitted
-   input by default? I recommend explicit availability promises for
-   potentially blocking handlers. Always enforce the nonempty case rule.
+`--experimental-contract-feasibility` selects only admission checking for
+one concrete model. Without the flag both checkers reject the setting.
+The effective model supplies the requests after inheritance. Resolve each
+subject with one `u8` input, then check both pure predicates against its
+signature. The admission domain is all 256 bytes, independent of reachability.
+Check model assumptions first. An unsupported or false assumption blocks
+the check.
+
+Each request reports its model and resolved triple, the number checked,
+the number admitted and the first witness if any. An error-free full pass
+with no witness reports `empty` and fails. The experimental `--contract-limit`
+bounds the prefix length. An incomplete pass reports `unknown`, even with
+a witness, since definedness remains open. Undefined arithmetic reports the
+input and location. The pilot evaluates Boolean and byte literals, the
+argument, bound scalar constants, Boolean connectives, comparisons, simple
+conditionals and byte arithmetic (including wrapping and saturating
+addition, subtraction and multiplication). Unsupported expressions, including
+helper calls, stop the request without an emptiness verdict.
+
+Run `just rust`, `just breaking` and `just differential` in
+`research/contracts`. The differential uses the parser graph and the
+Surface executable. These are observed results. No theorem, provider check,
+caller check, state exploration, summary reuse or aggregate verdict follows.
+Full-corpus CI evidence is still required before promotion.
+
+## Decisions settled by Josh, 2026-12-12
+
+1. **Attachment.** Contracts start as model-scoped triples with explicit
+   input domains and effective bindings.
+2. **Publication.** Reusable function summaries are named requests under
+   a model. Standalone checking stays experimental.
+3. **Availability.** Potentially blocking handlers need explicit availability
+   promises. Always enforce the nonempty-case rule.
 
 ## Shortcuts
 
-No implementation or check is being shipped or waived by this proposal.
-Any implementation PR that deliberately skips an agreed check needs a
-linked `shortcut` issue here with the risk and exit test.
+No agreed step 1 check is waived. A deliberate deferral needs a linked
+`shortcut` issue here with the risk and exit test.

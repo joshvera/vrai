@@ -205,6 +205,28 @@ pub fn load_entry(
     lower::lower_graph(&file, &origin, model, constants == Constants::Abstract)
 }
 
+/// F0026 experimental request. IDs refer to the accompanying program, after
+/// model inheritance, handler substitution and name resolution.
+#[derive(Debug)]
+pub struct Contract {
+    pub subject: spock_ir::FnId,
+    pub admission: spock_ir::FnId,
+    pub promise: spock_ir::FnId,
+}
+
+/// Load one concrete model for the experimental feasibility pass. Ordinary
+/// loaders reject the setting so callers cannot accidentally drop the duties.
+pub fn load_contracts(
+    entry: Entry<'_>,
+    model: Option<&str>,
+) -> Result<(Loaded, Vec<Contract>), Vec<Diagnostic>> {
+    let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
+    let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
+    let mut requests = Vec::new();
+    let loaded = lower::lower_files(&file, &origin, model, false, Some(&mut requests))?;
+    Ok((loaded, requests))
+}
+
 /// As [`load_all`], and also returns what the model's `expect` setting expects of it.
 pub fn load_with_expect(
     path: &str,

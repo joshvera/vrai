@@ -1,0 +1,11 @@
+# F0026 step 1, experimental. Run from this directory.
+rust:
+    cd ../../spock && cargo +1.97 test --locked -p spock-cli --test contracts
+
+breaking:
+    cd ../../spock && cargo +1.97 test --locked -p spock-cli --test contracts breaking_
+
+differential:
+    cd ../../formal/Surface && lake build surface
+    cd ../../spock && cargo +1.97 build --locked -p spock_types --example ast_dump
+    cd ../../spock && CONTRACT_SURFACE="$PWD/../formal/Surface/.lake/build/bin/surface" CONTRACT_DUMP="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/ast_dump" cargo +1.97 test --locked -p spock-cli --test contracts

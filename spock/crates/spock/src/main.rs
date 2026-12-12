@@ -8,6 +8,7 @@ mod arms;
 mod cases;
 mod certificate;
 mod config;
+mod contracts;
 mod cover_walks;
 mod fmt_cmd;
 mod generate;
@@ -146,6 +147,13 @@ enum Cover {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
+    /// Experimental: only enumerate contract admissions for one model (no state search).
+    #[arg(long, conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
+        "certificate", "json", "quiet", "filter", "max_distinct", "coi", "por", "reduce"])]
+    experimental_contract_feasibility: bool,
+    /// Experimental: check the first N byte inputs (0..=256).
+    #[arg(long, requires = "experimental_contract_feasibility", value_parser = clap::value_parser!(u16).range(0..=256))]
+    contract_limit: Option<u16>,
     /// After a check that passes, write a certificate that the model refines one of its
     /// `refines` specs to FILE (F0014): the reachable graph, each state's image, and a ranking
     /// per fairness condition of the spec, with the model's IR, as JSON. One model of one
@@ -369,6 +377,21 @@ fn load_with(
     root: Option<&std::path::Path>,
     constants: spock_types::Constants,
 ) -> Result<(String, Program), NotLoaded> {
+    load_mode(spec, model, root, LoadMode::Ordinary(constants))
+        .map(|(source, program, _)| (source, program))
+}
+
+enum LoadMode {
+    Ordinary(spock_types::Constants),
+    ContractFeasibility,
+}
+
+fn load_mode(
+    spec: &str,
+    model: Option<&str>,
+    root: Option<&std::path::Path>,
+    mode: LoadMode,
+) -> Result<(String, Program, Vec<spock_types::Contract>), NotLoaded> {
     let source = std::fs::read_to_string(spec).map_err(|err| NotLoaded {
         text: format!("{spec}: {err}\n"),
         message: err.to_string(),
@@ -382,15 +405,18 @@ fn load_with(
             location: None,
         })?,
     };
-    let loaded = spock_types::load_entry(
-        spock_types::Entry { path: spec, source: &source, root: &root, files: &spock_report::Disk },
-        model,
-        constants,
-    );
+    let entry =
+        spock_types::Entry { path: spec, source: &source, root: &root, files: &spock_report::Disk };
+    let loaded = match mode {
+        LoadMode::Ordinary(mode) => {
+            spock_types::load_entry(entry, model, mode).map(|loaded| (loaded, Vec::new()))
+        }
+        LoadMode::ContractFeasibility => spock_types::load_contracts(entry, model),
+    };
     let diagnostics = match loaded {
-        Ok(loaded) => {
+        Ok((loaded, contracts)) => {
             print_warnings(&loaded.warnings, spec, &source);
-            return Ok((source, loaded.program));
+            return Ok((source, loaded.program, contracts));
         }
         Err(diagnostics) => diagnostics,
     };
@@ -420,6 +446,9 @@ fn check(args: CheckArgs) -> ExitCode {
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    if args.experimental_contract_feasibility {
+        return contracts::check(args.suite, args.contract_limit.unwrap_or(256));
+    }
     if !args.cover.is_empty() || args.arms || args.certificate.is_some() || args.ir_json.is_some() {
         let max_distinct = args.max_distinct.or(defaults.max_distinct);
         return check_one(args, max_distinct);
