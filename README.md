@@ -54,8 +54,10 @@ in `spock trace` logs. The full example is
 
 - **Proved in Lean,** with no `sorry`, for each model CI runs: safety, liveness under
   fairness, refinement, and violations, computed in Lean from the model's elaborated
-  meaning ([`formal/Pipeline`](formal/Pipeline/README.md)). The search, the lowering to
-  spock's IR, and symmetry reduction are proved once for all models. A verdict about a
+  meaning ([`formal/Pipeline`](formal/Pipeline/README.md)). The search and symmetry reduction are proved
+  once for all models. For exported IR accepted by
+  [the lowering check](docs/F0020-lowering-validation.md), Lean proves that safety in the IR
+  semantics implies safety of the typed model. The theorem applies to every accepted pair. A verdict about a
   `.spock` file uses `native_decide`, which also trusts Lean's compiler: the front end's
   checker keeps hash maps the kernel does not reduce.
 - **Trusted:** Lean's kernel, the Typed TLA semantics, spock's parser and syntax-tree

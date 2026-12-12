@@ -249,4 +249,4 @@ jobs:
       - name: the engine against Lean's oracle
         run: >
           python3 ci/symreach.py spock/target/release/spock formal/SpockIR/.lake/build/bin/spockir
-          sym-effects-ir spock --expect ci/symreach_expect.txt --vm
+          sym-effects-ir spock --expect ci/symreach_expect.txt --vm --min-models 11

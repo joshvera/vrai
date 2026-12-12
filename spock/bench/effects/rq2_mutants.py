@@ -151,6 +151,10 @@ def main():
                     help="the effects/ sources the mutants were made from")
     ap.add_argument("--md")
     ap.add_argument("--json")
+    ap.add_argument("--max-missed", type=int,
+                    help="exit 1 if more viable mutants survive than this (the count may only fall)")
+    ap.add_argument("--min-viable", type=int,
+                    help="exit 1 if fewer viable mutants were run than this (a run that mutated nothing passes nothing)")
     a = ap.parse_args()
     load(a.src)
     if a.alone:
@@ -208,6 +212,14 @@ def main():
         Path(a.md).write_text(md + "\n")
     if a.json:
         Path(a.json).write_text(json.dumps({"rows": rows, "missed": missed}, indent=1))
+    viable = tot["CaughtMutant"] + tot["MissedMutant"] + tot["Timeout"]
+    problems = []
+    if a.max_missed is not None and tot["MissedMutant"] > a.max_missed:
+        problems.append(f"{tot['MissedMutant']} mutants missed, more than --max-missed {a.max_missed}")
+    if a.min_viable is not None and viable < a.min_viable:
+        problems.append(f"{viable} viable mutants, fewer than --min-viable {a.min_viable}")
+    if problems:
+        raise SystemExit("; ".join(problems))
 
 
 if __name__ == "__main__":
