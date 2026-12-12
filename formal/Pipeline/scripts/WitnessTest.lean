@@ -17,7 +17,11 @@ def explain (b : Binding) (r : Report) : String := Id.run do
       if (M.evA (Model.env p) M.next).2 then return s!"generation {i}"
       if !memB s (succsC M p) then return s!"edge {i}"
     prev := some s
-  return s!"predicate {r.states.length - 1}"
+  let some s := prev | return "empty"
+  match M.ev (Model.env s) b.pred with
+  | .ok (.bool true) => return s!"predicate {r.states.length - 1}"
+  | .ok (.bool false) => return "unexpected rejection of failing predicate"
+  | _ => return s!"evaluation {r.states.length - 1}"
 
 def main (args : List String) : IO Unit := do
   let [file] := args | throw (IO.userError "expected decoded reports")
