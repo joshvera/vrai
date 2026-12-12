@@ -113,8 +113,9 @@ def main (args : List String) : IO UInt32 := do
     | .ok (d, g) => IO.println s!"{d} distinct, {g} generated"; return 0
     | .error e => IO.eprintln e; return 1
   | ["verdict", graph, model] =>
-    IO.println (verdictLine (← loadFrontend graph) model).compress
-    return 0
+    let line := verdictLine (← loadFrontend graph) model
+    IO.println line.compress
+    return if (line.getObjValAs? String "verdict").toOption == some "empty_init" then 1 else 0
   | ["refine", graph, model, k] =>
     let (line, ok) := refineLine (← loadFrontend graph) model k.toNat!
     IO.println line

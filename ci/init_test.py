@@ -17,6 +17,28 @@ SAFE = "base partial_init zero only imported_running aliased_running".split()
 
 
 class Initialization(unittest.TestCase):
+    def test_filtered_initial_states(self):
+        # Both generate 0 and 1. Only the constraint differs. Check process status
+        # as well as the verdict so a JSON error with a successful exit cannot pass.
+        with tempfile.TemporaryDirectory() as work:
+            spec = "../ci/init/roots.spock"
+            diff.dump_graphs(BIN / "examples/ast_dump", Path(work), [spec], "spock")
+            graph = Path(work) / (diff.stem(spec) + ".json")
+            for model, verdict, rust_exit, lean_exit in [
+                ("excluded", "empty_init", 150, 1),
+                ("partial_init", "safe", 0, 0),
+            ]:
+                with self.subTest(model=model):
+                    rust = diff.run([BIN / "spock", "check", "--json", "--no-cache",
+                                     "--model", model, "ci/init/roots.spock"], timeout=120)
+                    lean = diff.run([PIPELINE, "verdict", graph, model], timeout=120)
+                    report = diff.last_json(rust)
+                    self.assertEqual(report["model"], model)
+                    self.assertEqual(diff.spock_class(report), verdict)
+                    self.assertEqual(rust.returncode, rust_exit, rust.stdout)
+                    self.assertEqual(diff.last_json(lean)["verdict"], verdict)
+                    self.assertEqual(lean.returncode, lean_exit, lean.stdout)
+
     def test_sources(self):
         with tempfile.TemporaryDirectory() as work:
             ast = Path(work) / "src"

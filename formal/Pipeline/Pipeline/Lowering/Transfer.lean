@@ -99,7 +99,7 @@ theorem safeC_iff {L E : Model} (h : modelEq L E = true) : SafeC L ↔ SafeC E :
   have hNextC : L.NextC = E.NextC := funext fun s => funext fun s' => by
     simp only [Model.NextC, hNext, hIM]
   have hG : L.GlobalC ↔ E.GlobalC := by
-    simp only [Model.GlobalC, Model.Global, Model.InitOk, hI, hInit, hSI, hH]
+    simp only [Model.GlobalC, Model.Global, Model.InitOk, hI, hInitC, hInit, hSI, hH]
     simp only [Model.ev, ← hc, eqEs_holds nil ha]
   have hL : ∀ s, L.LocalC s ↔ E.LocalC s := fun s => by
     simp only [Model.LocalC, Model.Quiet, Model.StepOk, hN, hH, hd, hT, hIM, hSH, hNext]

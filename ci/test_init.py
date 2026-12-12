@@ -22,7 +22,7 @@ class Initialization(unittest.TestCase):
         line = dict(model="m", verdict=verdict, distinct=0, generated=0, depth=0)
         if verdict == "missing":
             line = dict(verdict="empty_init")
-        lean = subprocess.CompletedProcess([], 0, json.dumps(line))
+        lean = subprocess.CompletedProcess([], int(line["verdict"] == "empty_init"), json.dumps(line))
         with tempfile.TemporaryDirectory() as work, \
                 patch.object(diff, "census_lines", return_value=[dict(spec="s", model="m", ok=True)]), \
                 patch.object(diff, "run", return_value=lean), \

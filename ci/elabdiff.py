@@ -893,8 +893,9 @@ def verdicts(a):
             r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model],
                     timeout=a.timeout)
             lean = last_json(r)
-            if r.returncode or lean.get("model") != model:
-                lean = {"rejected": f"no verdict for {model}: {lean}"}
+            expected_exit = 1 if lean.get("verdict") == "empty_init" else 0
+            if r.returncode != expected_exit or lean.get("model") != model:
+                lean = {"rejected": f"no verdict for {model} (exit {r.returncode}): {lean}"}
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
         if lean.get("verdict") == "no_states":
