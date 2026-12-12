@@ -1,0 +1,13 @@
+set positional-arguments
+
+# Experimental. Supply --experimental, the testbed repository and the full pin.
+walk-panel-inventory flag repo commit:
+    @uv run --no-cache --offline --no-project python panel.py inventory "$@"
+
+# Experimental. Recheck out/inventory.json against the same repository and pin.
+walk-panel-patches flag repo commit:
+    @uv run --no-cache --offline --no-project python panel.py patches "$@"
+
+# Experimental. Exercise invalid inventories and real patch failure modes.
+walk-panel-test flag repo commit:
+    @uv run --no-cache --offline --no-project python test_panel.py "$@"
