@@ -276,7 +276,7 @@ fn external_controls() {
     }
     let ids: Ids = read(&rehash, "ids.json");
     assert_eq!(ids.original, ORIGINAL);
-    assert_eq!(ids.computed.len(), 24);
+    assert_eq!(ids.computed.len(), 25);
     for (name, id) in &ids.computed {
         let dir = rehash.join(name);
         assert_eq!(digest(&fs::read(dir.join("manifest.json")).unwrap()), *id);
@@ -289,6 +289,7 @@ fn external_controls() {
         let reason = match name.as_str() {
             "import" => continue, // No intrinsic distinction after full graph repair.
             "import-stale" => "source graph",
+            "init-no-pending" => "row 1: missing state.pending",
             "terminal" => "terminal receipt",
             "duplicate" => "duplicate",
             "order" => "input disagrees",
@@ -298,7 +299,7 @@ fn external_controls() {
         };
         matrix.reject(&format!("repin/{name}"), &dir, Some(id), &checker, reason);
     }
-    assert_eq!(matrix.cases, 53);
+    assert_eq!(matrix.cases, 55);
     matrix.finish();
 }
 
@@ -314,6 +315,10 @@ fn relocated_control_and_reported_witnesses() {
     assert_eq!(result.actual.state["pending"]["c"], "y");
     assert_eq!(result.misses.len(), 1);
     assert_eq!(result.misses[0].why["step"]["state"]["pending"][2][1], "None");
+    let exported = confirmed(&path("M2_REHASH").join("control"), ORIGINAL);
+    assert_eq!(exported.line, result.line);
+    assert_eq!(exported.actual, result.actual);
+    assert_eq!(exported.misses, result.misses);
     let control = path("M2_CORRUPTION").join("control");
     assert_eq!(confirmed(&control, ORIGINAL).actual, result.actual);
     let ids: Value = read(&path("M2_REHASH"), "ids.json");

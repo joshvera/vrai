@@ -169,7 +169,7 @@ replay-m2-controls target before="": (replay-m2-positive target)
     target={{quote(target)}}
     export M2_CLI="$target/debug/spock"
     export M1_CHECKER=/private/tmp/vrai-replay-corruption-2526236/debug/spock
-    export M2_REHASH=/private/tmp/replay-rehash-m2-final M2_CORRUPTION=/private/tmp/replay-corruption-m2-2526236
+    export M2_REHASH=/private/tmp/replay-rehash-m2-round1 M2_CORRUPTION=/private/tmp/replay-corruption-m2-2526236
     export M2_BACKEND="$HOME/github/vrai/.worktrees/codex/replay-rehash/research/tally-witnesses/backend-867.jsonl"
     export M2_TALLY_MODEL="$HOME/github/vrai-demo/model/sync.spock"
     base="$HOME/github/vrai/.worktrees/review/replay-m1"
@@ -178,7 +178,7 @@ replay-m2-controls target before="": (replay-m2-positive target)
     shasum -a 256 -c "$target/pins"
     shasum -a 256 -c - <<EOF
     52887403af395e4d58e6e1e09af141c55d0626567e39d1a129e6e5885a3a9e25  $M1_CHECKER
-    b6ac26436b9b861e960f7ba087659d38cf20b5b02ad246c06bb7ad81a51d2c8d  $M2_REHASH/ids.json
+    d78135b2561235f9133cfff01f68a27699ed6db21d71eaa9c821512848ce35e0  $M2_REHASH/ids.json
     c77a4798f1b3adb018cce43dc8fb81348735242d5e4aa64271dfd49ac770dd57  $M2_BACKEND
     a80d02275b3014bfd7214e5394eed9ce05e13fb38cd2c05d8b37733c5d42d7d0  $M2_TALLY_MODEL
     EOF
@@ -187,9 +187,10 @@ replay-m2-controls target before="": (replay-m2-positive target)
     (cd "$base/spock/crates/spock" && M2_BASELINE=1 "$tests" --ignored --nocapture --test-threads=1 _controls) >"$target/red.log" 2>&1 && exit 1
     grep -E 'cases,|test result:|isolated missing pending ->' "$target/red.log"
     grep -q '0 passed; 4 failed' "$target/red.log"
-    for counts in '53 cases, 51 failures' '4 cases, 4 failures' '37 cases, 31 failures' '13 cases, 10 failures'; do
+    for counts in '55 cases, 53 failures' '4 cases, 4 failures' '37 cases, 31 failures' '13 cases, 10 failures'; do
         grep -Fxq "$counts" "$target/red.log"
     done
+    grep -q 'repin/init-no-pending -> 14' "$target/red.log"
     grep -q 'isolated missing pending -> 14' "$target/red.log"
     before={{quote(before)}}
     if [[ -n "$before" ]]; then
