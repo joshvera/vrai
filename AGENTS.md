@@ -11,7 +11,7 @@ Start with [status](docs/STATUS.md), then refresh main and read the linked issue
 ## Verify and hand off
 
 - Keep Rust changes in spock/ and Lean changes in formal/. For semantic changes, identify the affected F-numbered design and add a regression case. Explain any disagreement between the two implementations.
-- Follow [build instructions](README.md#build). Run the affected tests. Record exact commands, counts, skips, failures and anything unrun. Distinguish Lean theorems, trusted assumptions and observed binary behavior.
+- Follow [build instructions](README.md#build). Run the affected tests. For the full `formal/Pipeline` build (`Pipeline.Proofs.Big`, axiom audit, generated modules), push the branch as `codex/*` or `claude/*` and read the `lean-full` run, or dispatch `pipeline` for the differential checks too. Neither is part of the required `Gate` check. Record exact commands, counts, skips, failures and anything unrun. Distinguish Lean theorems, trusted assumptions and observed binary behavior.
 - A PR that defers work on purpose (a skipped check, a parked feature, a cut scope) opens an issue labeled `shortcut` saying what was skipped, why, the risk and what closes it, and links it from a "Shortcuts" section of the affected F-numbered design. Close the issue and drop the line when the work lands. "Limitations" stays reserved for Vrai's documented semantic scope.
 - For changes to reviewed statements follow [REVIEW.md](REVIEW.md). Only a human reviewer signs a claim.
 - Link the PR to the issue. On pause, leave the head SHA, evidence, blockers and next action there. Update [decisions](docs/DECISIONS.md) for lasting choices and status when priorities change.

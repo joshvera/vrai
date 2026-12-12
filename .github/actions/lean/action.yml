@@ -8,6 +8,9 @@ inputs:
   key:
     description: names this job's cache; jobs that build different packages need different keys
     required: true
+  save:
+    description: "'false' restores the cache but never saves it (lane branches: their entries would evict the gate's)"
+    default: "true"
 runs:
   using: composite
   steps:
@@ -15,7 +18,16 @@ runs:
       run: |
         curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
         echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-    - uses: actions/cache@v4
+    - if: inputs.save == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          formal/*/.lake
+          formal/Interop/*/.lake
+        key: lake-${{ inputs.key }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
+        restore-keys: lake-${{ inputs.key }}-
+    - if: inputs.save != 'true'
+      uses: actions/cache/restore@v4
       with:
         path: |
           formal/*/.lake
