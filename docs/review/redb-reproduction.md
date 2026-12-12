@@ -7,7 +7,8 @@ and reconciling the property inventory. The eviction-enabled `cert` in the
 historical excerpt has an unbounded pending sequence at the tested revision
 even with three versions. Testbed [PR 48](https://github.com/joshvera/conformance-testbed/pull/48)
 proposes bounding that queue and reports a Spock search. A certificate for
-that case remains open.
+that case remains open. The narrowed C8 wording is unsigned: Josh decides
+whether to sign it.
 
 ## Corrected runs
 
