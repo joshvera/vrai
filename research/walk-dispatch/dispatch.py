@@ -138,6 +138,13 @@ def main() -> None:
     args = parser.parse_args()
     clean = args.scratch.resolve() / "clean"
     binary = clean.parent / "target/release/spock"
+    digest = sha(binary)
+    try:
+        receipt = json.loads((clean.parent / "release.json").read_bytes())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"cannot read release.json: {error}") from error
+    if receipt != {"vrai": args.vrai, "binary_sha256": digest}:
+        raise SystemExit("release receipt mismatch")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=clean, text=True)
     if head.strip() != args.testbed or subprocess.check_output(
         ["git", "status", "--porcelain", "--ignored", "--", "specs"], cwd=clean
@@ -147,7 +154,7 @@ def main() -> None:
         dict(
             vrai=args.vrai,
             testbed=args.testbed,
-            binary_sha256=sha(binary),
+            binary_sha256=digest,
             steps=60,
             repeats=2,
             D60={"scheme": "uniform"},
@@ -155,7 +162,7 @@ def main() -> None:
     ]
     for target, model in MODELS.items():
         rows.extend(capture(binary, clean, target, model))
-    if sha(binary) != rows[0]["binary_sha256"]:
+    if sha(binary) != digest:
         raise ValueError("binary changed during capture")
     for row in rows:
         print(encode(row))

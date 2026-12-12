@@ -29,10 +29,18 @@ to the recipes. The scratch directory must exist and be outside both repos.
   from Git and builds offline with the lockfile and Rust 1.97. This run
   used rustc 1.97.1 (8bab26f4f), aarch64-apple-darwin. The digest identifies
   this build, with no bit-reproducibility claim across build directories.
+  On success the recipe writes the source revision and executable SHA-256
+  to `release.json` in scratch. Keep that receipt trusted. Someone who
+  can replace both files can forge the pair.
 * `test` runs the policy and failure cases. `capture` takes scratch and
   the required flag `--experimental`. Use the untouched output of
   `release` in that scratch directory. Capture prints JSON Lines only after
-  every comparison succeeds. It never rebuilds. Discard scratch after use.
+  every comparison succeeds. It requires a matching receipt before starting
+  Spock and checks the executable hash again before output. It never rebuilds.
+* `test-capture` takes prepared, built scratch. It runs the experimental
+  capture recipe in temporary directories that share the clean checkout
+  and copy the receipt. An optional runner directory and unittest case
+  select a different checkout and a focused control. Discard scratch after use.
 
 Each walk clears SPOCK_WALK_ARGS and SPOCK_VM. D60 requests explicit
 uniform. W60 uses the CLI default and must match successful weight reporting
@@ -74,6 +82,33 @@ invalid parent overrides (SPOCK_VM=invalid and SPOCK_WALK_ARGS=--bogus).
 All 24 walks across 12 cases agreed within repeats. Three weight reports
 and four additional explicit-vector walks matched. No cases skipped.
 Capture SHA-256 is 8e044dfc23f7b4b022aa85d18f77d7d4ea3f14dd5e8a23e78e9493d815446487.
+
+## Receipt regression
+
+The source pin 2820aa09 has no walk-dispatch harness to exercise. The
+negative control therefore runs the new test against a clean, detached
+fb0efc4536bb0aceddc11040f8ce2d7da2bc11ba checkout. Only the directory
+running `just capture <temporary-scratch> --experimental` changes.
+
+The original release predates receipts. I checked its SHA-256 against
+the committed header, then ran only the final receipt-writing line from
+`just --dry-run release /private/tmp/walk.hCaaJD` on that same executable.
+Both commands exited 0. I did not repeat the Cargo build. Versions were
+just 1.50.0, Python 3.14.7, Git 2.54.0 (Apple Git-157) and Cargo 1.97.1.
+
+These commands ran from this directory with the original scratch paths.
+
+| Command | Exit | Evidence |
+|---|---:|---|
+| `just test-capture /private/tmp/walk.hCaaJD /private/tmp/walk.hCaaJD/red/research/walk-dispatch test_capture.CaptureTest.test_rejects_forwarding_wrapper_before_execution` | 1 | One intended assertion failure. Old capture exited 0 and accepted 16 JSONL rows from the forwarding wrapper. |
+| `just test-capture /private/tmp/walk.hCaaJD . test_capture.CaptureTest.test_rejects_forwarding_wrapper_before_execution` | 0 | One pass. Capture exited 1 before the wrapper created its marker, with zero stdout bytes. |
+| `just test-capture /private/tmp/walk.hCaaJD` | 0 | Five passed, none skipped. Original binary exited 0 through capture with all 16 rows (13,658 bytes). Missing receipt, wrong source, wrapper substitution and late failure each gave capture exit 1 and zero stdout bytes. |
+| `just test` | 0 | Five unit tests passed, none skipped. |
+
+For the late failure alone the test gives a forwarding script its own
+disposable receipt. It delegates to the original binary until KVS seed
+200000000, then exits 42. The test requires its diagnostic, so an earlier
+receipt failure cannot satisfy the empty-output assertion.
 
 ## Shortcuts
 

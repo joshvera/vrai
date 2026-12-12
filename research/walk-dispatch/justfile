@@ -11,7 +11,7 @@ release scratch:
     mkdir "{{scratch}}/source"
     git -C ../.. archive {{vrai}} spock | tar -x -C "{{scratch}}/source"
     cd "{{scratch}}/source/spock" && env -u SPOCK_VM -u SPOCK_WALK_ARGS cargo +1.97 build --offline --locked --release --bin spock --jobs 3 --target-dir "{{scratch}}/target"
-    shasum -a 256 "{{scratch}}/target/release/spock"
+    digest=$(shasum -a 256 < "{{scratch}}/target/release/spock"); printf '{"vrai":"%s","binary_sha256":"%s"}\n' {{vrai}} "${digest%% *}" | tee "{{scratch}}/release.json"
 
 # Register the detached worktree in private scratch, never in the testbed.
 prepare scratch repo="/Users/vera/github/conformance-testbed":
@@ -28,6 +28,10 @@ capture scratch flag:
 
 test:
     python3 -B -m unittest -v test_dispatch
+
+# Experimental capture controls. Optionally target a separate checkout's recipe.
+test-capture scratch runner="." case="test_capture":
+    WALK_SCRATCH="{{scratch}}" WALK_RUNNER="{{runner}}" python3 -B -m unittest -v "{{case}}"
 
 # Probe CLI compatibility on the clean model, without a default-mode retry.
 uniform scratch binary:
