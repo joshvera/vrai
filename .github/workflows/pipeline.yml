@@ -185,7 +185,7 @@ jobs:
       - name: reconcile headline coverage with the corpus and both temporal checkers
         run: |
           (cd spock && cargo +1.97 build -q --release -p spock-cli)
-          python3 ci/test_props.py
+          python3 ci/props_test.py
           python3 ci/elabdiff.py props formal/Pipeline/.lake/build/bin/pipeline src spock ci/props_expected.txt --spock-bin spock/target/release/spock --exporter spock/target/release/examples/surface_ast_dump
       - name: remember that these inputs passed (ci/memo.py)
         run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
