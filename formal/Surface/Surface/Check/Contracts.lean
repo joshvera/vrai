@@ -1,7 +1,7 @@
 import Surface.Check.Model
 
 /-!
-F0026 step 1, experimental. Evaluate the checked admission expression from
+F0026, experimental. Evaluate admissions and optional provider duties from
 the parser graph. No Rust types, counts or verdicts are used. This is an
 executable observation, with no summary or theorem for callers.
 -/
@@ -96,13 +96,13 @@ private inductive Scalar where
   deriving BEq
 
 private inductive Failure where
-  | undefined (span : Span)
+  | undefined (span : Span) (reason : String)
   | unsupported
 
 private abbrev Result := Except Failure Scalar
 
 private def byte (n : Int) (sp : Span) : Result :=
-  if bvFits (.bv false 8) n then .ok (.byte n.toNat) else .error (.undefined sp)
+  if bvFits (.bv false 8) n then .ok (.byte n.toNat) else .error (.undefined sp "fixed-width integer overflow")
 
 private def binary (op : BinaryOp) (l r : Scalar) (sp : Span) : Result := do
   if op == .eq then return .bool (l == r)
@@ -117,16 +117,16 @@ private def binary (op : BinaryOp) (l r : Scalar) (sp : Span) : Result := do
   | .sub => byte (Int.ofNat x - Int.ofNat y) sp
   | .mul => byte (x * y) sp
   | .div | .rem =>
-    if y == 0 then throw (.undefined sp)
+    if y == 0 then throw (.undefined sp "division by zero")
     return .byte (if op == .div then x / y else x % y)
   | _ => throw .unsupported
 
 private abbrev Constants := Std.HashMap String Scalar
 
-private def eval (st : St) (constants : Constants) (unit : Nat) (input : Option (String × Nat))
+private def eval (st : St) (constants : Constants) (unit : Nat) (locals : List (String × Scalar))
     (e : Expr) (depth : Nat) : Result := do
   let depth + 1 := depth | throw .unsupported
-  let sub := fun a => eval st constants unit input a depth
+  let sub := fun a => eval st constants unit locals a depth
   let key := (unit, e.sp.lo, e.sp.hi)
   match e.k with
   | .bool b => return .bool b
@@ -140,9 +140,8 @@ private def eval (st : St) (constants : Constants) (unit : Nat) (input : Option 
   | .path p =>
     match st.resAt.get? (unit, p.span.lo, p.span.hi) with
     | some (.local_ name) =>
-      let some (arg, n) := input | throw .unsupported
-      if name != arg then throw .unsupported
-      return .byte n
+      let some value := locals.lookup name | throw .unsupported
+      return value
     | some (.const name) =>
       let some v := constants.get? name | throw .unsupported
       return v
@@ -154,9 +153,14 @@ private def eval (st : St) (constants : Constants) (unit : Nat) (input : Option 
   | .unary .not a =>
     let .bool b ← sub a | throw .unsupported
     return .bool (!b)
-  | .if_ cond (.mk [] yes _) (some no) =>
+  | .if_ cond yes no =>
     let .bool b ← sub cond | throw .unsupported
-    sub (if b then yes else no)
+    if b then
+      let .mk [] value _ := yes | throw .unsupported
+      sub value
+    else
+      let some value := no | throw .unsupported
+      sub value
   | .block (.mk [] a _) => sub a
   | .binary op a b =>
     let left ← sub a
@@ -184,46 +188,86 @@ private def initConstants (st : St) : Except String Constants := do
     let msg := s!"cannot initialize constant {name}"
     let some c := st.consts.get? name | throw msg
     let some v := c.value | throw msg
-    match eval st constants c.valueUnit none v 128 with
+    match eval st constants c.valueUnit [] v 128 with
     | .ok value => constants := constants.insert name value
-    | .error (.undefined sp) => throw s!"{msg}: undefined operation at {sp.lo}-{sp.hi}"
+    | .error (.undefined sp _) => throw s!"{msg}: undefined operation at {sp.lo}-{sp.hi}"
     | .error .unsupported => throw s!"{msg}: unsupported expression"
   unless st.boundExprs.isEmpty do
     throw "cannot initialize constant for range bound: unsupported expression"
   return constants
 
-private def predicate (st : St) (constants : Constants) (name : String) (x : Option Nat) : Except Failure Bool := do
+private def call (st : St) (constants : Constants) (name : String) (args : List Scalar) : Result := do
   let some (f, u) := st.fnDefs.get? name | throw .unsupported
   let .mk [] e _ := f.body | throw .unsupported
-  let input ← match f.params, x with
-    | [], none => pure none
-    | [.mk n _ _], some v => pure (some (n.text, v))
-    | _, _ => throw .unsupported
-  let .bool b ← eval st constants u input e 128 | throw .unsupported
-  return b
+  unless f.params.length == args.length do throw .unsupported
+  let names := f.params.map fun (.mk n _ _) => n.text
+  eval st constants u (names.zip args) e 128
 
-private def enumerate (st : St) (constants : Constants) (c : Contract) (limit : Nat) : IO UInt32 := do
+private inductive Verdict where
+  | success | incomplete | failed | specError
+
+private def Verdict.combine : Verdict → Verdict → Verdict
+  | .specError, _ | _, .specError => .specError
+  | .failed, _ | _, .failed => .failed
+  | .incomplete, _ | _, .incomplete => .incomplete
+  | .success, .success => .success
+
+private def Verdict.exitCode : Verdict → UInt32
+  | .success => 0
+  | .incomplete => 20
+  | .failed => 1
+  | .specError => 150
+
+private def enumerate (st : St) (constants : Constants) (c : Contract) (provider : Bool)
+    (limit : Nat) : IO Verdict := do
   let name := s!"{st.model.name.text} ({c.subject}, {c.admission}, {c.promise})"
+  let report := fun (x : Nat) (clause : String) (failure : Failure) => do
+    let detail := if provider then s!" clause={clause}" else ""
+    match failure with
+    | .undefined sp reason =>
+      let cause := if provider then s!": {reason}" else ""
+      IO.println s!"{name} evaluation error input={x}{detail}{cause}"
+      IO.eprintln s!"undefined operation at {sp.lo}-{sp.hi}"
+    | .unsupported => IO.println s!"{name} unsupported input={x}{detail}"
+    return Verdict.specError
   let mut admitted := 0
+  let mut returns := 0
   let mut witness := none
   for x in [0:limit] do
-    match predicate st constants c.admission (some x) with
-    | .ok true =>
+    let input := Scalar.byte x
+    match call st constants c.admission [input] with
+    | .ok (.bool false) => continue
+    | .ok (.bool true) =>
       admitted := admitted + 1
       if witness.isNone then witness := some x
-    | .ok false => pure ()
-    | .error (.undefined sp) =>
-      IO.println s!"{name} evaluation error input={x}"
-      IO.eprintln s!"undefined operation at {sp.lo}-{sp.hi}"
-      return 150
-    | .error .unsupported =>
-      IO.println s!"{name} unsupported input={x}"
-      return 150
-  let (status, code) : String × UInt32 :=
-    if limit < 256 then ("unknown", 20) else if witness.isNone then ("empty", 1) else ("feasible", 0)
+    | .ok _ => return ← report x "admission" .unsupported
+    | .error e => return ← report x "admission" e
+    if provider then
+      let result ← match call st constants c.subject [input] with
+        | .ok value => pure value
+        | .error e => return ← report x "body" e
+      match call st constants c.promise [input, result] with
+      | .ok (.bool true) => returns := returns + 1
+      | .ok (.bool false) =>
+        let value := match result with
+          | .byte n => s!"{n}u8"
+          | .bool b => toString b
+        IO.println s!"{name} postcondition failed input={x} result={value}"
+        if let some (f, _) := st.fnDefs.get? c.promise then
+          let .mk _ e _ := f.body
+          IO.eprintln s!"postcondition at {e.sp.lo}-{e.sp.hi}"
+        return .failed
+      | .ok _ => return ← report x "postcondition" .unsupported
+      | .error e => return ← report x "postcondition" e
+  let (status, verdict) : String × Verdict :=
+    if limit < 256 then ("unknown", .incomplete)
+    else if witness.isNone then ("empty", .failed)
+    else if provider then ("enumerated", .success)
+    else ("feasible", .success)
   let first := (witness.map toString).getD "none"
-  IO.println s!"{name} {status} checked={limit} admitted={admitted} witness={first}"
-  return code
+  let evidence := if provider then s!" returns={returns}" else ""
+  IO.println s!"{name} {status} checked={limit} admitted={admitted} witness={first}{evidence}"
+  return verdict
 
 /-- As in expand_models_units, the order of bindings follows first use
 in the state, including nested structs. Inspect the original field types
@@ -292,7 +336,7 @@ private def selectedModel (g : Graph) (model : String) (enabled : Bool) :
   unless bindings == used.filter (fun name => (each.lookup name).isSome) do throw invalid
   return (info, st)
 
-def check (g : Graph) (model : String) (enabled : Bool) (limit : Nat) : IO UInt32 := do
+def check (g : Graph) (model : String) (enabled provider : Bool) (limit : Nat) : IO UInt32 := do
   if limit > 256 then return 2
   match selectedModel g model enabled with
   | .error d => IO.eprintln d.msg; return 150
@@ -303,12 +347,12 @@ def check (g : Graph) (model : String) (enabled : Bool) (limit : Nat) : IO UInt3
       | .ok values => pure values
       | .error msg => IO.eprintln msg; return 150
     for a in info.assumptions do
-      unless predicate st constants a none matches .ok true do
+      unless call st constants a [] matches .ok (.bool true) do
         IO.eprintln s!"cannot establish model assumption {a}"
         return 150
-    let mut code := 0
+    let mut verdict := Verdict.success
     for c in info.contracts do
-      code := max code (← enumerate st constants c limit)
-    return code
+      verdict := verdict.combine (← enumerate st constants c provider limit)
+    return verdict.exitCode
 
 end Surface.Check.Contracts

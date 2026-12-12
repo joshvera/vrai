@@ -1,16 +1,36 @@
-//! F0026 step 1. Separate, bounded admission evidence. No state search,
-//! instrumentation, postcondition checking or change to the program.
+//! F0026 experimental admission and provider enumeration. No state search,
+//! caller instrumentation or reusable summaries.
 use crate::{LoadMode, SPEC_ERROR, load_mode, suite::SuiteArgs};
 use spock_ir::{
     BinOp, Builtin, Expr, ExprKind as K, UnOp, Value,
-    bitvec::{BitVec, BitVecType, BvOp, IntWidth, Signedness},
+    bitvec::{BitVec, BitVecError, BitVecType, BvOp, IntWidth, Signedness},
 };
 use std::process::ExitCode;
 
 const EVAL_DEPTH: u8 = 128;
 const BYTE: BitVecType = BitVecType { signedness: Signedness::Unsigned, width: IntWidth::W8 };
 
-pub(crate) fn check(args: SuiteArgs, limit: u16) -> ExitCode {
+// Declaration order sets the priority across requests, independently of CLI codes.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Verdict {
+    Success,
+    Incomplete,
+    Failed,
+    SpecError,
+}
+
+impl Verdict {
+    fn exit_code(self) -> ExitCode {
+        match self {
+            Self::Success => ExitCode::SUCCESS,
+            Self::Incomplete => ExitCode::from(20),
+            Self::Failed => ExitCode::FAILURE,
+            Self::SpecError => ExitCode::from(SPEC_ERROR),
+        }
+    }
+}
+
+pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
     let [path] = args.paths.as_slice() else {
         eprintln!("contract feasibility checks one model of one file");
         return ExitCode::from(SPEC_ERROR);
@@ -43,13 +63,13 @@ pub(crate) fn check(args: SuiteArgs, limit: u16) -> ExitCode {
             .value
             .as_ref()
             .ok_or(Failure::Unsupported)
-            .and_then(|e| eval(&constants, e, None, EVAL_DEPTH));
+            .and_then(|e| eval(&constants, e, &[], EVAL_DEPTH));
         match value {
             Ok(v) => constants.push(v),
             Err(error) => {
                 eprint!("cannot initialize constant {}: ", c.name);
                 match error {
-                    Failure::Undefined(span) => {
+                    Failure::Undefined(span, _) => {
                         eprintln!("undefined operation at {}-{}", span.lo, span.hi)
                     }
                     Failure::Unsupported => eprintln!("unsupported expression"),
@@ -59,48 +79,71 @@ pub(crate) fn check(args: SuiteArgs, limit: u16) -> ExitCode {
         }
     }
     for id in &program.model.assumptions {
-        let f = &program.fns[id.index()];
-        if eval(&constants, &f.body, None, EVAL_DEPTH) != Ok(Value::Bool(true)) {
+        let Some(f) = program.fns.get(id.index()) else {
+            eprintln!("unresolved model assumption");
+            return ExitCode::from(SPEC_ERROR);
+        };
+        if eval(&constants, &f.body, &[], EVAL_DEPTH) != Ok(Value::Bool(true)) {
             eprintln!("cannot establish model assumption {}", f.name);
             return ExitCode::from(SPEC_ERROR);
         }
     }
-    let mut exit = 0;
+    let site = |span: spock_ir::Span| {
+        let file = program.files.get(span.file as usize).map_or(spec, String::as_str);
+        format!("{file}:{}-{}", span.lo, span.hi)
+    };
+    let mut verdict = Verdict::Success;
     for request in requests {
-        let subject = &program.fns[request.subject.index()];
-        let admission = &program.fns[request.admission.index()];
-        let promise = &program.fns[request.promise.index()];
+        let [Some(subject), Some(admission), Some(promise)] =
+            [request.subject, request.admission, request.promise]
+                .map(|id| program.fns.get(id.index()))
+        else {
+            eprintln!("unresolved contract function");
+            return ExitCode::from(SPEC_ERROR);
+        };
         let name = format!(
             "{} ({}, {}, {})",
             program.model.name, subject.name, admission.name, promise.name
         );
+        let bodies = provider.then_some((&subject.body, &promise.body));
         let mut admitted = 0;
+        let mut returns = 0;
         let mut witness = None;
         let mut checked = 0;
         for x in (u8::MIN..=u8::MAX).take(usize::from(limit)) {
             let Ok(byte) = BitVec::from_int(BYTE, i128::from(x)) else {
                 return ExitCode::from(SPEC_ERROR);
             };
-            match eval(&constants, &admission.body, Some(byte), EVAL_DEPTH) {
-                Ok(Value::Bool(true)) => {
+            match check_input(&constants, Value::BitVec(byte), &admission.body, bodies) {
+                Ok(Outcome::Excluded) => {}
+                Ok(outcome @ (Outcome::Admitted | Outcome::Returned)) => {
                     admitted += 1;
                     witness.get_or_insert(x);
+                    if matches!(outcome, Outcome::Returned) {
+                        returns += 1;
+                    }
                 }
-                Ok(Value::Bool(false)) => {}
-                Err(Failure::Undefined(span)) => {
-                    println!("{name} evaluation error input={x}");
-                    eprintln!(
-                        "undefined operation at {}:{}-{}",
-                        program.files.get(span.file as usize).map_or(spec, String::as_str),
-                        span.lo,
-                        span.hi
+                Ok(Outcome::Violation(result)) => {
+                    println!(
+                        "{name} postcondition failed input={x} result={}",
+                        result.show(&program)
                     );
-                    exit = SPEC_ERROR;
+                    eprintln!("postcondition at {}", site(promise.body.span));
+                    verdict = verdict.max(Verdict::Failed);
                     break;
                 }
-                _ => {
-                    println!("{name} unsupported input={x}");
-                    exit = SPEC_ERROR;
+                Err((clause, failure)) => {
+                    let detail = if provider { format!(" clause={clause}") } else { String::new() };
+                    match failure {
+                        Failure::Undefined(span, reason) => {
+                            let cause =
+                                if provider { format!(": {reason}") } else { String::new() };
+                            println!("{name} evaluation error input={x}{detail}{cause}");
+                            eprintln!("undefined operation at {}", site(span));
+                        }
+                        Failure::Unsupported => println!("{name} unsupported input={x}{detail}"),
+                    }
+                    verdict = Verdict::SpecError;
                     break;
                 }
             }
@@ -110,36 +153,73 @@ pub(crate) fn check(args: SuiteArgs, limit: u16) -> ExitCode {
             continue;
         }
         let status = if checked < 256 {
-            exit = exit.max(20);
+            verdict = verdict.max(Verdict::Incomplete);
             "unknown"
         } else if witness.is_none() {
-            exit = exit.max(1);
+            verdict = verdict.max(Verdict::Failed);
             "empty"
+        } else if provider {
+            "enumerated"
         } else {
             "feasible"
         };
         let witness = witness.map_or_else(|| "none".to_owned(), |x| x.to_string());
-        println!("{name} {status} checked={checked} admitted={admitted} witness={witness}");
+        let evidence = if provider { format!(" returns={returns}") } else { String::new() };
+        println!(
+            "{name} {status} checked={checked} admitted={admitted} witness={witness}{evidence}"
+        );
     }
-    ExitCode::from(exit)
+    verdict.exit_code()
+}
+
+enum Outcome {
+    Excluded,
+    Admitted,
+    Returned,
+    Violation(Value),
+}
+
+fn check_input(
+    constants: &[Value],
+    input: Value,
+    admission: &Expr,
+    provider: Option<(&Expr, &Expr)>,
+) -> Result<Outcome, (&'static str, Failure)> {
+    let args = std::slice::from_ref(&input);
+    match eval(constants, admission, args, EVAL_DEPTH).map_err(|e| ("admission", e))? {
+        Value::Bool(false) => return Ok(Outcome::Excluded),
+        Value::Bool(true) => {}
+        _ => return Err(("admission", Failure::Unsupported)),
+    }
+    let Some((body, promise)) = provider else { return Ok(Outcome::Admitted) };
+    let result = eval(constants, body, args, EVAL_DEPTH).map_err(|e| ("body", e))?;
+    let args = [input, result];
+    match eval(constants, promise, &args, EVAL_DEPTH).map_err(|e| ("postcondition", e))? {
+        Value::Bool(true) => Ok(Outcome::Returned),
+        Value::Bool(false) => {
+            let [_, result] = args;
+            Ok(Outcome::Violation(result))
+        }
+        _ => Err(("postcondition", Failure::Unsupported)),
+    }
 }
 
 #[derive(PartialEq)]
 enum Failure {
-    Undefined(spock_ir::Span),
+    Undefined(spock_ir::Span, BitVecError),
     Unsupported,
 }
 
 // The pilot evaluates only the checked scalar fragment shared with Surface.
 // Short-circuit before descending. Anything outside it fails closed.
-fn eval(constants: &[Value], e: &Expr, input: Option<BitVec>, depth: u8) -> Result<Value, Failure> {
+fn eval(constants: &[Value], e: &Expr, args: &[Value], depth: u8) -> Result<Value, Failure> {
     use Failure::{Undefined, Unsupported};
     let depth = depth.checked_sub(1).ok_or(Unsupported)?;
-    let sub = |arg| eval(constants, arg, input, depth);
+    let sub = |arg| eval(constants, arg, args, depth);
     match &e.kind {
         K::Bool(b) => Ok(Value::Bool(*b)),
         K::BitVec(v) if v.ty() == BYTE => Ok(Value::BitVec(*v)),
-        K::Local(id) if id.index() == 0 => input.map(Value::BitVec).ok_or(Unsupported),
+        K::Local(id) => args.get(id.index()).cloned().ok_or(Unsupported),
         K::Const(id) => constants.get(id.index()).cloned().ok_or(Unsupported),
         K::Unary(UnOp::Not, a) => match sub(a)? {
             Value::Bool(v) => Ok(Value::Bool(!v)),
@@ -176,7 +256,7 @@ fn eval(constants: &[Value], e: &Expr, input: Option<BitVec>, depth: u8) -> Resu
                 BvOp::DivRem(op) => l.div_rem(*op, r),
                 _ => return Err(Unsupported),
             };
-            result.map(Value::BitVec).map_err(|_| Undefined(e.span))
+            result.map(Value::BitVec).map_err(|reason| Undefined(e.span, reason))
         }
         _ => Err(Unsupported),
     }
