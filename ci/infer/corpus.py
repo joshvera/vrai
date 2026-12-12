@@ -8,7 +8,8 @@ usage: corpus.py table SPOCK SPECS OUT.tsv [--jobs N] [--only REGEX]
 `plan.md` §3.3 and those `liveness-and-lean.md` §9 needs for list V (see COLUMNS and the README).
 `lift` builds list U as rev 9 of the plan defines it: per model and per integer constant the
 model's own block binds, a variant with that one binding removed and `low <= c <= cap` assumed,
-written under WORK. Step-one symbolic checking also tests the cap for evaluation errors. Each variant is then classed by the IR test, proved, given NV0, and bound
+written under WORK. Step-one symbolic checking also tests the cap for evaluation errors.
+Each variant is then classed by the IR test, proved, given NV0, and bound
 again at small values for an explicit check (a variant false at one of them is U-R).
 
 Only the standard library and the `z3` on PATH are used. NV0 is emulated outside the binary, as
@@ -456,7 +457,7 @@ def z3(script, timeout=pins.NV0_Z3_S):
     except subprocess.TimeoutExpired:
         return "timeout"
     words = r.stdout.split()
-    return words[0] if words else "none"
+    return words[0] if words else "no solver output"
 
 
 def nv0(spock, path, model, text, unbound):
@@ -484,7 +485,11 @@ def nv0(spock, path, model, text, unbound):
         return "-", "not run: no init script"
     if not unbound:
         res = [z3("\n".join(s) + "\n(check-sat)\n") for s in scripts]
-        return "1", "holds" if "sat" in res else "fails" if all(r == "unsat" for r in res) else "unknown"
+        if "sat" in res:
+            return "1", "holds"
+        if all(r == "unsat" for r in res):
+            return "1", "fails"
+        return "1", "undecided: " + ", ".join(sorted(set(res)))
     # unbound constants: each branch is assumptions (A), then `s_next` and its definition, then the rest
     prefix, negs, skolem = None, [], False
     for s in scripts:
@@ -503,7 +508,7 @@ def nv0(spock, path, model, text, unbound):
             negs.append(f"(assert (forall ({binder}) (not (and {' '.join(asserts)}))))")
     r = z3("\n".join(prefix + negs) + "\n(check-sat)\n")
     case = "3" if skolem else "2"
-    return case, "holds" if r == "unsat" else ("fails" if not skolem else "fails (case 3)") if r == "sat" else "unknown"
+    return case, "holds" if r == "unsat" else ("fails" if not skolem else "fails (case 3)") if r == "sat" else f"undecided: {r}"
 
 
 # ---------------------------------------------------------------------------------------------- prove
@@ -516,10 +521,12 @@ def prove_columns(j, rc, err):
     fl = j.get("failures", [])
     reach = [f.get("reachability", {}).get("kind", "none") for f in fl]
     detail = f"{j.get('proved')}/{j.get('obligations')}" + (f", {j.get('unknown')} unknown" if j.get("unknown") else "")
+    encodable = "yes"
     if k == "error":
-        detail = (j["outcome"].get("message") or "no JSON report")
+        detail = j["outcome"].get("message") or "no JSON report"
+        encodable = "unknown" if detail.startswith("z3 exited") else "no"
     return dict(
-        prove=k, prove_detail=detail, encodable="no" if k == "error" else "yes",
+        prove=k, prove_detail=detail, encodable=encodable,
         unchecked=",".join(j.get("unchecked", [])) or "-",
         failing_kinds=",".join(sorted({f["kind"] for f in fl})) or "-",
         failing=" | ".join(f["label"] for f in fl) or "-",
