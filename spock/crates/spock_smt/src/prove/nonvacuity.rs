@@ -185,12 +185,49 @@ fn init_query<'a>(enc: &Encoded<'_>, branches: impl IntoIterator<Item = &'a Bran
         } else if binders.is_empty() {
             terms.push(format!("(not {witness})"));
         } else {
+            if let Some(instance) = simple_instance(enc, branch, &witness) {
+                terms.push(instance);
+            }
             terms.push(format!("(forall ({}) (not {witness}))", binders.join(" ")));
         }
     }
     let formula = if concrete { smt_or(&terms) } else { smt_and(&terms) };
     writeln!(out, "(assert {formula})");
     out.into_string()
+}
+
+/// Help Z3 instantiate the universal over arrays in case 3. If no choice
+/// works, then in particular no choice in this simpler family works. Keep
+/// the full universal alongside this consequence in the same query: a
+/// nonconstant map might be the only witness.
+fn simple_instance(enc: &Encoded<'_>, branch: &Branch, witness: &str) -> Option<String> {
+    let mut parameters = Vec::new();
+    let mut lets = String::new();
+    let mut depth = 0;
+    for sk in branch.skolems.iter().chain(enc.constraints.iter().flat_map(|c| &c.skolems)) {
+        // A function Skolem needs the separate array translation below,
+        // including in any terms referring to it.
+        if !sk.args.is_empty() {
+            return None;
+        }
+        if let Some(instance) = enc.init_instances.get(&sk.name) {
+            parameters.extend(instance.parameter.iter().cloned());
+            // A later choice can depend on earlier locals.
+            lets.push_str(&format!("(let (({} {})) ", sk.name, instance.term));
+            depth += 1;
+        } else {
+            parameters.push(format!("({} {})", sk.name, sk.ret));
+        }
+    }
+    if depth == 0 {
+        return None;
+    }
+    let body = format!("{lets}(not {witness}){}", ")".repeat(depth));
+    Some(if parameters.is_empty() {
+        body
+    } else {
+        format!("(forall ({}) {body})", parameters.join(" "))
+    })
 }
 
 /// A Skolem nested under quantifiers is a function of their variables.
