@@ -83,7 +83,7 @@ pub enum ProvePhase {
     Encoding,
     /// Checking that bound constants evaluate and fit their types.
     ConstantChecks,
-    /// Checking that the model's assumptions are satisfiable.
+    /// Checking assumptions and the existence of initial states.
     Vacuity,
     /// Opening the on-disk proof cache.
     CacheLoad,

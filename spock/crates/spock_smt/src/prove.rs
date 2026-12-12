@@ -38,6 +38,7 @@ use crate::{
 };
 
 mod liveness;
+mod nonvacuity;
 
 pub use liveness::{Agree, LivenessReport, SubAction};
 
@@ -49,7 +50,7 @@ pub struct ProveOptions {
     pub timeout: Duration,
     /// Maximum parallel solver workers (0 = rayon default).
     pub workers: usize,
-    /// Check that `assumptions` are satisfiable (catches vacuous proofs).
+    /// Check assumptions and initial-state existence for every admitted valuation.
     pub check_vacuity: bool,
     /// Record SMT-LIB2 transcripts for debugging (`--dump-smt`).
     pub dump_smt: bool,
@@ -117,13 +118,15 @@ pub enum ProveOutcome {
 }
 
 impl ProveOutcome {
-    /// Exit code matching RFD0009 (0 proved, 10 false/contradictory assumptions, 12 invariant or
+    /// Exit code matching RFD0009 (0 proved, 10 contradictory assumptions or empty init, 12 invariant or
     /// inductive step failed, 13 step property failed, 15 unknown, 150 error).
     pub fn exit_code(&self) -> i32 {
         match self {
             ProveOutcome::Proved => 0,
             ProveOutcome::Failed { failures } => {
-                if failures.iter().any(|f| f.kind == ObligationKind::Vacuity) {
+                if failures.iter().any(|f| {
+                    matches!(f.kind, ObligationKind::Vacuity | ObligationKind::InitNonEmpty)
+                }) {
                     10
                 } else if failures.iter().all(|f| {
                     matches!(f.kind, ObligationKind::StepProperty | ObligationKind::InitProperty)
@@ -231,9 +234,12 @@ pub fn prove_with_progress(
         } else {
             program
         };
+        let try_epr = !options.dump_smt
+            && !program.has_ops()
+            && (!options.check_vacuity || crate::epr::init_trivially_nonempty(program));
         let flat = spock_ir::sroa::flatten_opaque_fields(program);
         let active = flat.as_ref().map_or(program, |f| &f.program);
-        let mut report = prove_here(active, options, &ProveProgress::new(observer));
+        let mut report = prove_here(active, try_epr, options, &ProveProgress::new(observer));
         if let Some(f) = &flat
             && let ProveOutcome::Failed { failures } = &mut report.outcome
         {
@@ -251,7 +257,12 @@ pub fn prove_with_progress(
 }
 
 /// [`prove_with_progress`], on this thread's stack.
-fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgress) -> ProveReport {
+fn prove_here(
+    program: &Program,
+    try_epr: bool,
+    options: &ProveOptions,
+    progress: &ProveProgress,
+) -> ProveReport {
     let started = Instant::now();
 
     // 0. Fast path: pure-Rust in-process EPR + CDCL + RUP prover (microseconds, zero external
@@ -259,12 +270,10 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
     if !options.dump_smt {
         progress.phase(ProvePhase::Epr);
     }
-    let coi_for_epr =
-        if !options.dump_smt { spock_ir::coi::project_dead_fields(program) } else { None };
+    let coi_for_epr = if try_epr { spock_ir::coi::project_dead_fields(program) } else { None };
     let epr_program = coi_for_epr.as_ref().map_or(program, |c| &c.program);
     // A program that still has operations has commit obligations, which the encoder checks.
-    if !options.dump_smt
-        && !program.has_ops()
+    if try_epr
         && let crate::epr::EprStatus::Proved { obligations, proved_total_maps } =
             crate::epr::try_prove(epr_program, options.check_vacuity)
     {
@@ -369,69 +378,15 @@ fn prove_here(program: &Program, options: &ProveOptions, progress: &ProveProgres
         }
     }
 
-    // 1. Optional vacuity check on assumptions.
-    if options.check_vacuity && !enc.assumptions.is_empty() {
+    // 1. Nonvacuity is a prerequisite, like the constant checks above.
+    let assumptions = assumptions_smt(&enc);
+    if options.check_vacuity {
         progress.phase(ProvePhase::Vacuity);
-        match check_assumptions_sat(&enc, options) {
-            Ok(CheckSat::Sat) => {}
-            Ok(CheckSat::Unsat) => {
-                return ProveReport {
-                    obligations: 1,
-                    proved: 0,
-                    failed: 1,
-                    unknown: 0,
-                    unknowns: Vec::new(),
-                    proved_total_maps: Vec::new(),
-                    liveness: None,
-                    elapsed: started.elapsed(),
-                    outcome: ProveOutcome::Failed {
-                        failures: vec![Failure {
-                            kind: ObligationKind::Vacuity,
-                            label: "assumptions are contradictory (vacuous proof)".to_owned(),
-                            action: None,
-                            target: "assumptions".to_owned(),
-                            cti: Cti { pre: None, post: None },
-                            smt: None,
-                        }],
-                    },
-                };
-            }
-            Ok(CheckSat::Unknown(reason)) => {
-                let u = UnknownObligation {
-                    kind: ObligationKind::Vacuity,
-                    label: "assumptions satisfiability check".to_owned(),
-                    reason,
-                    smt: None,
-                };
-                return ProveReport {
-                    obligations: 1,
-                    proved: 0,
-                    failed: 0,
-                    unknown: 1,
-                    unknowns: vec![u.clone()],
-                    proved_total_maps: Vec::new(),
-                    liveness: None,
-                    elapsed: started.elapsed(),
-                    outcome: ProveOutcome::Unknown { unknowns: vec![u] },
-                };
-            }
-            Err(message) => {
-                return ProveReport {
-                    obligations: 0,
-                    proved: 0,
-                    failed: 0,
-                    unknown: 0,
-                    unknowns: Vec::new(),
-                    proved_total_maps: Vec::new(),
-                    liveness: None,
-                    elapsed: started.elapsed(),
-                    outcome: ProveOutcome::Error { message, span: None },
-                };
-            }
+        if let Some(report) = nonvacuity::check(&enc, &assumptions, options, started) {
+            return report;
         }
     }
 
-    let assumptions = assumptions_smt(&enc);
     let vc_cache = (!options.dump_smt && !options.no_cache)
         .then(|| {
             progress.phase(ProvePhase::CacheLoad);
@@ -632,15 +587,6 @@ fn assumptions_smt(enc: &Encoded<'_>) -> String {
         writeln!(out, "(assert {a})");
     }
     out.into_string()
-}
-
-fn check_assumptions_sat(enc: &Encoded<'_>, options: &ProveOptions) -> Result<CheckSat, String> {
-    let mut session = Session::start(options.solver, options.timeout, options.dump_smt)?;
-    let res = session
-        .send(&enc.preamble)
-        .and_then(|()| session.send(&assumptions_smt(enc)))
-        .and_then(|()| session.check_sat());
-    attach_transcript_on_err(res, &session)
 }
 
 /// Proves which `State` map fields are inductively total on their key type.

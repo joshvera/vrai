@@ -18,7 +18,7 @@ fn as_state(s: &DecodedState) -> State {
 /// Formats a failed obligation's positive label (`"A preserves B"`, `"A establishes B"`, ...)
 /// as a clear failure message (`"A doesn't preserve B"`, `"A doesn't establish B"`, ...).
 fn failure_headline(f: &Failure) -> String {
-    if f.kind == ObligationKind::Vacuity {
+    if matches!(f.kind, ObligationKind::Vacuity | ObligationKind::InitNonEmpty) {
         return f.label.clone();
     }
     for (pos, neg) in [
@@ -112,7 +112,7 @@ fn write_failure(out: &mut String, sources: &Sources, f: &Failure) {
     let program = sources.program;
     let target = f.target.split_once('#').map_or(f.target.as_str(), |(base, _)| base);
     let span = match f.kind {
-        ObligationKind::Vacuity => None,
+        ObligationKind::Vacuity | ObligationKind::InitNonEmpty => None,
         _ => sources.function(target),
     };
     *out += &sources.error(failure_headline(f), span);
@@ -140,7 +140,11 @@ fn write_failure(out: &mut String, sources: &Sources, f: &Failure) {
 
 fn write_unknowns(out: &mut String, unknowns: &[spock_smt::UnknownObligation]) {
     for u in unknowns {
-        let _ = writeln!(out, "warning: solver returned unknown for {}: {}", u.label, u.reason);
+        if u.kind == ObligationKind::InitNonEmpty {
+            let _ = writeln!(out, "unknown: nonvacuity ({})", u.reason);
+        } else {
+            let _ = writeln!(out, "warning: solver returned unknown for {}: {}", u.label, u.reason);
+        }
         if let Some(smt) = &u.smt {
             let _ = writeln!(out, "--- smt-lib2 ---\n{smt}");
         }

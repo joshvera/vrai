@@ -17,6 +17,7 @@ struct Cache {
     disk: BTreeMap<String, Value>,
     held: BTreeMap<String, Value>,
     flush_skips: Option<&'static str>,
+    empty_flush_answer: Option<Value>,
 }
 
 impl Cache {
@@ -35,6 +36,11 @@ impl Cache {
                 self.held.insert(args[0].as_str().unwrap().into(), args[1].clone());
             }
             "State::flush" => {
+                if self.held.is_empty()
+                    && let Some(answer) = &self.empty_flush_answer
+                {
+                    return answer.clone();
+                }
                 let kept = self.flush_skips.and_then(|k| self.held.remove_entry(k));
                 self.disk.append(&mut self.held);
                 self.held.extend(kept);
@@ -48,9 +54,14 @@ impl Cache {
 /// Run `spock trace drive` on the cache's `hook` model, answering it with fresh caches from
 /// `fresh`: the requests it sent, its `done` report, and its exit code.
 fn drive(fresh: impl Fn() -> Cache, extra: &[&str]) -> (Vec<Value>, Value, i32) {
+    drive_seeds(fresh, "0..10", extra)
+}
+
+fn drive_seeds(fresh: impl Fn() -> Cache, seeds: &str, extra: &[&str]) -> (Vec<Value>, Value, i32) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_spock"))
         .current_dir(ROOT)
-        .args(["trace", "drive", CACHE, "--model", "hook", "--seeds", "0..10", "--steps", "12"])
+        .env_remove("SPOCK_DRIVE_SEED")
+        .args(["trace", "drive", CACHE, "--model", "hook", "--seeds", seeds, "--steps", "12"])
         .args(extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -125,6 +136,37 @@ fn drive_fails_a_coverage_gate_and_exits_16() {
 }
 
 #[test]
+fn drive_rejects_missing_post_state_even_when_a_flush_changes_nothing() {
+    // Reusing the previous observation would make an empty flush look correct.
+    for answer in [
+        json!({"applied": "took"}),
+        json!({"applied": "refused"}),
+        json!({"applied": "took", "state": null}),
+        json!({"applied": "refused", "state": null}),
+    ] {
+        let (_, done, code) =
+            drive(|| Cache { empty_flush_answer: Some(answer.clone()), ..Cache::default() }, &[]);
+        assert_eq!(code, 150, "{answer}: {done}");
+        assert_eq!(done["failure"], "runtime", "{done}");
+        assert!(done["message"].as_str().unwrap().contains("state"), "{done}");
+    }
+}
+
+#[test]
+fn drive_rejects_empty_seed_ranges_before_awarding_coverage() {
+    for seeds in ["3..3", "4..3"] {
+        let (_, done, code) = drive_seeds(
+            Cache::default,
+            seeds,
+            &["--require-all-actions", "--require-all-fields", "--max-stutters", "0"],
+        );
+        assert_eq!(code, 16, "{seeds}: {done}");
+        assert_eq!(done["failure"], "coverage", "{done}");
+        assert!(done["message"].as_str().unwrap().contains("seed"), "{done}");
+    }
+}
+
+#[test]
 fn drive_reports_a_runtime_failure_when_the_library_hangs_up() {
     let output = Command::new(env!("CARGO_BIN_EXE_spock"))
         .current_dir(ROOT)
@@ -173,6 +215,11 @@ fn plans_are_a_line_of_driven_inputs_per_seed_and_check_accepts_them_run() {
 
 /// `spock trace check --stream` of `lines` on the `hook` model: its exit code and answers.
 fn check_stream(lines: &[String]) -> (i32, Vec<Value>) {
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    check_stream_bytes(text.as_bytes())
+}
+
+fn check_stream_bytes(input: &[u8]) -> (i32, Vec<Value>) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_spock"))
         .current_dir(ROOT)
         .args(["trace", "check", "--stream", "--model", "hook", CACHE])
@@ -180,8 +227,7 @@ fn check_stream(lines: &[String]) -> (i32, Vec<Value>) {
         .stdout(Stdio::piped())
         .spawn()
         .expect("spock runs");
-    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
-    child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
     let output = child.wait_with_output().expect("spock runs");
     let answers = String::from_utf8(output.stdout)
         .unwrap()
@@ -189,6 +235,20 @@ fn check_stream(lines: &[String]) -> (i32, Vec<Value>) {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     (output.status.code().unwrap(), answers)
+}
+
+#[test]
+fn check_stream_rejects_a_read_error_after_a_matching_prefix() {
+    let mut input = json!({"state": Cache::default().state()}).to_string().into_bytes();
+    // Invalid UTF-8 makes the stdin line reader fail before JSON parsing.
+    input.extend_from_slice(b"\n\xff\n");
+    let (code, answers) = check_stream_bytes(&input);
+    assert_eq!(code, 150, "{answers:?}");
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert_eq!(answers[0]["outcome"]["kind"], "took");
+    let error = &answers[1]["outcome"];
+    assert_eq!(error["kind"], "error", "{error}");
+    assert!(error["message"].as_str().unwrap().contains("read"), "{error}");
 }
 
 #[test]
