@@ -40,8 +40,69 @@ executable semantics. Then:
 
 Out of scope: a Lean parser; proving `lower.rs`; CTL, past-time, probabilistic properties and
 `random` (S2's `check` accepts them, as `lower.rs` does; `elab` rejects them); test-generation entries (`hidden`, `inputs`, `log`); engine
-options. RFD0001 stays the human-readable definition; where it and the Lean definition differ,
-one of them is wrong and is fixed (question 1).
+options. RFD0001 stays the human-readable definition. The decision below governs disagreements.
+
+### Compatibility and language changes
+
+Josh's decision of Dec 12 refines the Dec 10 rule on disagreements. Existing Spock behaviour
+is the compatibility baseline. Lean defines the meaning used by the proofs. When they differ,
+reduce the disagreement to a small model, record what the released binary does and compare
+both readings with RFD0001. Identify which behaviour users depend on. Fix a defect in the
+implementation, the formal definition or the documentation with a regression case.
+
+Try intentional changes behind an experimental flag. Show the benefit on a concrete model.
+For example, rejecting reuse of a stale handle prevents a workload from losing an update.
+Keep that rule separate from a translator's inability to represent a particular handle layout.
+If a change excludes previously legal executions, document the change in meaning. If it only
+reduces the search, prove that the reduction preserves the properties being checked.
+
+Before promotion, demonstrate failure on a model that breaks the guarantee, run the full
+corpus in CI and benchmark against existing Spock on the same workload. Preserve engine
+speed for the same semantics. Josh approves changes to language semantics and guarantees.
+Update RFD0001 and the Lean definition together when the language changes.
+
+### Translation proof commitments
+
+We will prove two general results. Both remain open. Define the input language and resource
+bounds independently of what the current translator happens to accept.
+
+1. [Translation completeness (#248)](https://github.com/joshvera/vrai/issues/248).
+   Prove that every valid model in scope translates to a well-typed model. Account for every
+   requested property and fairness condition. Today's `accept_iff` includes successful
+   translation in the definition of acceptance, so it cannot establish this result.
+2. [Semantic preservation (#249)](https://github.com/joshvera/vrai/issues/249).
+   Prove that the typed model and the IR preserve the source behaviour specified independently
+   of translation. Relate initial states, steps, constraints, errors, deadlocks and property
+   outcomes. State what transfers in each direction for safety and counterexamples.
+
+[F0020](F0020-lowering-validation.md) already transfers safety from the IR semantics to the
+typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
+source graph export or execution of the binary.
+
+### C4 review cases
+
+**Fairness.** Support weak and strong fairness with a `changes:` view
+([#255](https://github.com/joshvera/vrai/issues/255)). The view determines both which
+steps count and whether a counting step is enabled. Until the translator supports a
+requested condition, report it explicitly and withhold temporal and refinement verdicts
+that depend on it. This applies even when the property list is empty.
+
+**Vacuity.** With an initial state, machine closure ensures that every legal finite
+prefix extends to a fair run. Compare the [temporal cases](../formal/Pipeline/scripts/temporal.spock).
+In `unclosed`, only idle steps are allowed but fairness demands a toggle. No run is fair.
+The [checker reports](../formal/Pipeline/scripts/temporal.lean) "machine closure not shown".
+That message alone does not prove that fair runs are impossible.
+In `refuted`, the bit really does stay off, which also violates the invariant that it is on.
+In `mixed`, one property holds and another is unsupported. Neither individual success
+justifies aggregate success. Closure under constraints and checking whether an implication's
+trigger can ever occur remain open in [#163](https://github.com/joshvera/vrai/issues/163).
+
+**Guards and arm order.** A false `require` disables the branch. An evaluation error
+remains an error. A `match` selects the first matching pattern. If that arm executes
+`require false`, a later wildcard cannot supply a successor. The
+[IR proof](../formal/Pipeline/Pipeline/Lowering/SimMatch.lean) covers patterns where the
+constructor alone decides the arm. The [source preservation cases](https://github.com/joshvera/vrai/issues/249#issuecomment-7660617212)
+remain open. Agreement with the binary is empirical.
 
 ## Architecture
 
@@ -446,8 +507,8 @@ separate calculus is therefore dropped: S3 and S4 extend that elaborator and its
 revises the architecture above (the TT+ natives, the ranked action table and fuel in `eval`
 are not built); the semantic decisions stand.
 
-Decisions (Josh, Dec 10): Lean may accept more than Rust's effect checks; Lean is normative when
-the two disagree; integers are checked 64-bit (as M9 does); the differential compares behaviour,
+Decisions (Josh, Dec 10): Lean may accept more than Rust's effect checks. For disagreements see
+[the Dec 12 decision](#compatibility-and-language-changes). Integers are checked 64-bit (as M9 does); the differential compares behaviour,
 not IR text (as Pipeline's diff does); effects are in the meaning now; a refinement step whose
 abstract action matches and then errs is rejected, in both evaluation modes (the engine rejects
 it only under symmetry today, so spock changes too); a type named only in declarations no model
@@ -1037,8 +1098,7 @@ error.
 
 ## Questions for Josh
 
-1. When Lean and Rust disagree, which is normative by default? Recommended: the Lean definition
-   plus RFD0001, amended together; `lower.rs` fixes go to spock as separate PRs you approve.
+1. Resolved Dec 12. See [Compatibility and language changes](#compatibility-and-language-changes).
 2. `Int` as checked i64 in the meaning (recommended, RFD0001), with `math` as a labelled mode?
 3. Compare behaviour (D1 now, D1b once M3 covers the natives) rather than IR text, as recommended?
 4. Effects: designed now, built after `interface` lands on spock trunk (recommended)?
