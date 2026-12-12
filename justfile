@@ -137,8 +137,33 @@ replay-m2 target:
     "$target/replay-tests" | tee "$target/replay.log"
     grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/replay.log"
 
-# The historical fixture needs the reviewed #244 checker. No Cargo invocation.
-replay-m2-controls target before="":
+# EXPERIMENTAL. Capture, seal and confirm with the same pinned local binary.
+# Keep the seal and the independently received ID outside the fixture exports.
+replay-m2-positive target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{quote(target)}}
+    shasum -a 256 -c "$target/pins"
+    python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
+    echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
+    export PATH="$(dirname "$python"):$PATH" REPLAY_TEST_CLI="$target/debug/spock"
+    unset REPLAY_TEST_LOCK
+    evidence=$(mktemp -d "$target/positive.XXXXXXXX")
+    echo "Evidence $evidence"
+    cd spock/crates/spock
+    PYTHONOPTIMIZE=2 REPLAY_EVIDENCE="$evidence" "$target/replay-tests" --exact relocated_flush_failure_agrees_with_batch | tee "$evidence/capture.log"
+    grep -Fq 'test result: ok. 1 passed' "$evidence/capture.log"
+    cd "$evidence"
+    id=$(cat id)
+    result=0
+    "$REPLAY_TEST_CLI" trace experimental-replay sealed --package-id "$id" >confirmation.json || result=$?
+    [[ $result == 14 ]]
+    jq -e --arg id "$id" '.package_id == $id and .line == 13 and .actual.action == "State::flush" and .actual.args == [] and .actual.state.pending.c != null and (.misses | length) == 1' confirmation.json >/dev/null
+    echo "Local checker BLAKE3 $(jq -er .checker.binary sealed/manifest.json)"
+    echo "Local package $id -> $result at line 13"
+
+# Historical matrix comparisons use the reviewed #244 checker separately.
+replay-m2-controls target before="": (replay-m2-positive target)
     #!/usr/bin/env bash
     set -euo pipefail
     target={{quote(target)}}
