@@ -365,6 +365,21 @@ impl<V> Store<V> for Mem<V> {
 struct S { db: any Store<0..=2> }
 "#;
 
+    // A quantifier's domain alone can reach a declaration with an opaque result.
+    let temporal = format!("{base}
+fn seeds() -> Set<Mem<0..=2>> {{ {{Mem {{ last: Some(0) }} }} }}
+impl S {{
+    action init() -> S {{ let db = Store::<0..=2>::init(); S {{ db }} }}
+    action next(self) -> S {{ self }}
+    fn prop() -> Temporal {{ all h in seeds() {{ always(|s: S| true) }} }}
+}}
+model m {{ type Store = Mem; init = S::init; next = S::next; properties = [S::prop]; }}");
+    ok_model(&temporal.replace("properties = [S::prop];", ""), "m");
+    for q in ["all", "exists"] {
+        let e = fail_model(&temporal.replace("all h", &format!("{q} h")), "m");
+        assert!(e.contains("a result type"), "{e}");
+    }
+
     // 1. Opaque field read rejected (Vrai's typed opacity: an action reads no handler field).
     let opaque_err = fail(&format!(
         "{base}

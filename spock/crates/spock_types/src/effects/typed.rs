@@ -144,7 +144,9 @@ impl DeclReach {
             consts: HashSet::new(),
             types: HashSet::new(),
         };
-        let mut tys: Vec<Ty> = Vec::new();
+        // Property locals include the bound types even for unused quantifier variables.
+        let mut tys: Vec<Ty> =
+            m.properties.iter().flat_map(|p| p.locals.iter().map(|l| l.ty)).collect();
         let note = |e: &Expr, fns: &mut Vec<FnId>, consts: &mut HashSet<_>, tys: &mut Vec<Ty>| {
             calls(e, fns);
             e.consts(&mut |c| {
@@ -205,7 +207,11 @@ fn temporal<'p>(
             exprs.extend(args);
         }
         T::Probability(_, f) => fns.push(*f),
-        T::Not(a) | T::Always(a) | T::Eventually(a) | T::All(_, _, a) | T::Any(_, _, a) => {
+        T::Not(a) | T::Always(a) | T::Eventually(a) => {
+            temporal(a, fns, exprs, every_fn)
+        }
+        T::All(_, domain, a) | T::Any(_, domain, a) => {
+            exprs.extend(domain.expr());
             temporal(a, fns, exprs, every_fn)
         }
         T::And(ts) | T::Or(ts) => ts.iter().for_each(|t| temporal(t, fns, exprs, every_fn)),
