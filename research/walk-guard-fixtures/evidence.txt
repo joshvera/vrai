@@ -1,0 +1,11 @@
+model seed require id search_status search_form search_x walk_status walk_form walk_x raw_hit
+both 0 1 7d6861fde178 reached unique_cause 1 reached unique_cause 1 1
+both 0 2 383d45ca86df unreachable unique_cause - budget_exhausted unique_cause - 0
+both 1 1 7d6861fde178 reached unique_cause 1 reached short_circuit 2 1
+both 1 2 383d45ca86df unreachable unique_cause - budget_exhausted unique_cause - 0
+both 2 1 7d6861fde178 reached unique_cause 1 budget_exhausted unique_cause - 0
+both 2 2 383d45ca86df unreachable unique_cause - budget_exhausted unique_cause - 0
+fallback 0 1 df2c2894ef13 reached short_circuit 2 reached short_circuit 2 1
+fallback 0 2 2a1664916f13 unreachable unique_cause - budget_exhausted unique_cause - 0
+fallback 1 1 df2c2894ef13 reached short_circuit 2 budget_exhausted unique_cause - 0
+fallback 1 2 2a1664916f13 unreachable unique_cause - budget_exhausted unique_cause - 0
