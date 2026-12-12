@@ -19,8 +19,8 @@ finding. Items marked *optional* support the core excerpts and can be skipped on
 Optional: about 340 more. Theorems are shown up to `:=`; the proof is not part of the review.
 
 **Excerpts are generated.** Each block below is the exact text of the named declaration,
-filled in by `python3 tools/review/review.py render` from
-[`items.toml`](items.toml). `review.py check` fails when a block no longer matches the code,
+filled in by `just review-render` from
+[`items.toml`](items.toml). `just review-check` fails when a block no longer matches the code,
 or when a declaration under a signed-off claim has changed since the commit it was signed at.
 
 **Commits.** No TLC, Apalache, fuzztla or generic checker is involved.
@@ -1532,19 +1532,36 @@ theorem verdict_accepts_of_skips {lines : List (Line Lab W Ob)} (hR : R s‚ÇÅ s‚Ç
 
 ---
 
-## C8. redb crash safety (unresolved)
+## C8. redb model crash safety under reordering without early eviction or on a strict disk
 
-**Claim.** **Unresolved, pending Josh's decision.** The eviction-enabled
-`cert` model declares refinement of `store::main` via `State::as_store`.
-The certificate for this refinement is still outstanding. The historical store permitted
-a crash to install any durable pair, even one no write carried.
+**Claim.** The redb model is crash safe under reordering without early
+eviction and on a strict disk at the bounds below. In each case it refines
+`store::main` via `State::as_store` at testbed `890601b`. After a crash,
+recovery serves either the previous durable pair or the interrupted write
+retained in the down state.
 
-The [corrected reproduction](redb-reproduction.md) checked a store that retains
-the interrupted write while down. The compiled Lean checker passed all 16
-IR-bound chunks for each of `cert_strict`, `cert_noevict` and `cert5`.
-None covers `cert` with Reorder and eviction enabled. Repeated aborts can
-grow the pending sequence without advancing the version. Exploration stopped
-at 678,505 states with a budget error and produced no certificate for `cert`.
+The [corrected replays](redb-reproduction.md#corrected-runs) used the
+compiled Lean checker on the exported IR. VMAX bounds version IDs and NV
+counts values per key, including absence.
+
+| Model | Disk | VMAX / NV | IR-bound Lean chunks |
+|---|---|---|---|
+| `cert_noevict` | Reorder without early eviction | 3 / 3 | 16/16 passed |
+| `cert5` | Reorder without early eviction | 5 / 2 | 16/16 passed |
+| `cert_strict` | Strict (ignores evictions) | 3 / 3 | 16/16 passed |
+
+Spock found a refinement violation in both [negative controls](redb-reproduction.md#counterexamples).
+`torn.spock` persisted a torn pair. Removing the page guard with
+`check-skips-pages.patch` let `check` sync a header without its data pages,
+so recovery served an older pair. The certificates cover the model only.
+They establish no guarantee about a redb binary.
+
+**Excluded.** We do not claim refinement for `cert` with Reorder and
+eviction enabled. An [empty abort](redb-reproduction.md#why-vmax-does-not-bound-cert)
+can append `Evict(-1)` to `pending` without syncing or advancing the version.
+Repeating it grows `pending` without bound, so no finite closed graph exists.
+Exploration stopped at 678,505 distinct states with a budget error.
+No certificate was emitted.
 
 **Historical excerpts (testbed `4fe6f53`).** The following three blocks quote
 the old specification, mapping and model verbatim. Their comments describe
@@ -1642,7 +1659,7 @@ spec main {
 ```
 <!-- /item -->
 
-**Historical declaration only.** The eviction-enabled refinement below remains unresolved.
+**Historical declaration only.** The eviction-enabled model below is outside C8.
 
 <!-- item: redb.cert -->
 [`specs/redb/redb.spock:527-535`](https://github.com/joshvera/conformance-testbed/blob/4fe6f53/specs/redb/redb.spock#L527-L535) (testbed)
@@ -1665,8 +1682,8 @@ model cert {
 1. In the historical store, why can `torn.spock` lose data and still pass?
    How does retaining the interrupted pair in the corrected down state
    constrain what `open` can serve?
-2. `cert` sets `deadlock = false` ("at the bound, nothing is enabled"). Does that hide a real
-   deadlock below the bound?
+2. Why does the version bound leave `pending` unbounded in `cert`? How do the three
+   certified configurations avoid that abort path?
 3. `as_store` maps `dur` through `hist[d]`. Is reading the durable state through the history the
    right abstraction of "what an open would serve"?
 
