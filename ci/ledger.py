@@ -1,5 +1,6 @@
 """F0023 source run. All observations are made here, never loaded from a baseline."""
 import argparse
+from dataclasses import replace
 from enum import StrEnum
 import shutil
 from typing import TypedDict
@@ -100,17 +101,26 @@ def classify(m, row, settings):
     return base, deps, live
 
 
-def model(m, row, raw, fair, generated=False):
+def model(m, row, units, fair, generated=False):
     settings = {}
-    for k, (lo, hi) in row["settings"]:
+    for k, (file, (lo, hi)) in row["settings"]:
+        raw = units[file]
         require(k in APPLIED | IRRELEVANT.keys() | {"view"} and k not in settings,
                 f"unclassified or duplicate setting {k}")
         require(generated or 0 <= lo < hi <= len(raw), f"invalid setting span {k}")
         mode = "irrelevant: " + IRRELEVANT[k] if k in IRRELEVANT else "applied"
         if k == "view" or k in row.get("ignored", []) and k in ("properties", "fairness"):
             mode = "unsupported" if k != "properties" else "per claim"
-        settings[k] = {"value": "Pure.read" if generated else raw[lo:hi].decode(), "span": [lo, hi], "lean": mode}
+        if not row["ok"]:
+            mode = "unsupported"
+        settings[k] = {"file": file, "value": "Pure.read" if generated else raw[lo:hi].decode(),
+                       "span": [lo, hi], "lean": mode}
     require(("fairness" in settings) == fair, "fairness settings mismatch")
+    behavior = {"init", "next"} & settings.keys()
+    require(behavior == (set() if row["stateless"] else {"init", "next"}),
+            "source behavior mismatch")
+    if row["stateless"]:
+        require(row["assumptions"] and "assumptions" in settings, "missing stateless assumptions")
     base, deps, live = classify(m, row, settings)
     refs = indexed(row.get("refs", []), "index", m.key)
     claims = []
@@ -144,48 +154,115 @@ def model(m, row, raw, fair, generated=False):
                 safety=base["status"], mandatory={"safety": base, **deps}, claims=claims, raw=row)
 
 
+def validate_search(raw, stateless, settings):
+    require(type(raw["version"]) is int and isinstance(raw["trace"], list)
+            and all(type(raw[k]) is int and 0 <= raw[k] < 2**bits
+                    for k, bits in (("distinct", 64), ("generated", 64), ("depth", 32))),
+            "malformed version 1 search")
+    ok = raw["outcome"]["kind"] == "ok"
+    require(raw["passed"] is ok, "conflicting engine assessment")
+    if not ok:
+        return  # Early stops can precede search or interrupt a frontier.
+    require(raw["outcome"] == {"kind": "ok"} and not raw["trace"]
+            and not {"back_to", "back_step", "trace_kind", "nonvacuity_checked"} & raw.keys()
+            and (raw["seen_set"] != "keyed" or "symmetry" in settings),
+            "incompatible search evidence")
+    levels = raw["distinct_by_depth"]
+    distinct = raw["distinct"]
+    require(isinstance(levels, list) and len(levels) == raw["depth"]
+            and all(type(n) is int and n > prev for prev, n in zip([0, *levels], levels))
+            and (levels[-1] if levels else 0) == distinct
+            and (distinct == raw["generated"] == 0 if stateless else 0 < distinct <= raw["generated"]),
+            "inconsistent completed search counts")
+
+
+def engine_claims(m, out):
+    """Map each request to the lowered predicates the search must cover."""
+    coverage = {}
+    for q in out["claims"]:
+        kind, name = q["kind"], q["name"]
+        if kind == "law":
+            continue  # Checked on the generated model in finish.
+        if kind == "refinement":
+            predicates = [("step_property", name), ("temporal", name + ": initial states")]
+            # Rust may keep a quantified fairness binder that Lean expands.
+            # Check the actual generated names, and leave closure open.
+            fair = [n for n in m.ir["temporal"] if n.startswith(name + ": fairness")]
+            count = len(fair)
+            if q.get("target", {}).get("specFairness"):
+                require(count, f"missing engine fairness for {name}")
+            expected = [name + ": fairness" + (f" {i + 1}" if count > 1 else "")
+                        for i in range(count)]
+            exact(name, expected, fair)
+            predicates.extend(("temporal", n) for n in fair)
+            require(all(n in [name + ": initial states", *fair] for n in m.ir["temporal"]
+                        if n.startswith(name + ": ")), f"foreign refinement predicate for {name}")
+        else:
+            predicates = [(kind, name)]
+        for category, predicate in predicates:
+            require(predicate in m.ir[category], f"missing engine {category} {predicate}")
+            require((category, predicate) not in coverage, f"ambiguous engine predicate {predicate}")
+            coverage[category, predicate] = q
+    return coverage
+
+
 def engine(m, out, binary):
     cmd = [binary, "check", m.source, "--model", m.name, "--json", "--ignore-expect", "--no-cache"]
+    observation = out["engine"] = {"command": cmd}
     rr = report(cmd, None, m.key, "Rust")
-    out["engine"] = {"command": cmd, "raw": rr}
+    observation["raw"] = rr
     pending = result("unchecked", "earlier stop")
     base = result("unknown", "timeout")
     deps = {}
+    if "fairness" in out["settings"]:
+        deps["closure"] = result("unchecked", "no independent engine closure evidence")
     if rr is not None:
         raw = rr[1]
         o = raw["outcome"]
-        ok = o["kind"] == "ok"
-        rust_results(m, rr, None, dict.fromkeys(m.temporal))
-        require(raw.get("passed") is ok and type(raw["version"]) is int
-                and all(type(raw[k]) is int and raw[k] >= 0 for k in ("distinct", "generated", "depth"))
-                and isinstance(raw["trace"], list), "malformed version 1 search")
+        kind, name = o["kind"], o.get("name")
+        ok = kind == "ok"
+        # Spock splits temporal formulas into initial, state, step and graph
+        # checks, retaining the full property name even on a safety violation.
+        category = "temporal" if kind == "property" else kind
+        ir = dict(m.ir)
+        if kind in ("invariant", "step_property") and name in ir["temporal"]:
+            category = "temporal"
+            ir[kind] = [*ir[kind], name]
+        elif kind == "invariant" and name in out["raw"]["typeNames"]:
+            ir[kind] = [*ir[kind], name]
+        elif kind == "assumption":
+            require(name in out["raw"]["assumptions"], "foreign assumption")
+        elif kind == "deadlock":
+            require(o == {"kind": "deadlock"}, "malformed deadlock")
+        rust_results(replace(m, ir=ir), rr, None, dict.fromkeys(m.temporal))
+        validate_search(raw, out["raw"]["stateless"], out["settings"])
+        coverage = engine_claims(m, out)
         if ok:
-            require(not raw["trace"] and raw.get("nonvacuity_checked") is not False
-                    and (raw["seen_set"] != "keyed" or "symmetry" in out["settings"]),
-                    "incompatible search evidence")
-            require(out["raw"]["stateless"] or type(raw["distinct"]) is int and raw["distinct"] > 0,
-                    "missing engine states")
             base = result("proved", "complete engine search")
+            if "symmetry" in out["settings"] or "view" in out["settings"]:
+                base = result("unsupported", "setting: reduction")
+            if base["status"] == "proved" and out["safety"] == "refuted":
+                out.setdefault("disagreements", []).append("safety")
+            for q in out["claims"]:
+                if q["kind"] == "law":
+                    continue
+                q["rust"] = base
+                if q["kind"] in ("temporal", "refinement") and deps:
+                    q["rust"] = deps["closure"]
+                elif q["kind"] == "refinement" and (
+                        not q.get("target", {}).get("plain") or q["target"]["specFairness"]
+                        or any(n.startswith(q["name"] + ": fairness") for n in m.ir["temporal"])):
+                    q["rust"] = result("unchecked", "refinement prerequisites open")
+                if q["rust"]["status"] == "proved" and q["lean"]["status"] == "refuted":
+                    out.setdefault("disagreements", []).append(q["key"])
         else:
             base = result("unknown", "reported violation without replay")
-        if ok and ("symmetry" in out["settings"] or "view" in out["settings"]):
-            base = result("unsupported", "setting: reduction")
-        if base["status"] == "proved" and out["safety"] == "refuted":
-            out.setdefault("disagreements", []).append("safety")
-        for q in out["claims"]:
-            if q["kind"] == "law":
-                continue
-            match = (o["kind"], o.get("name")) == (
-                "property" if q["kind"] == "temporal" else q["kind"], q["name"])
-            if q["kind"] == "refinement":
-                match = o.get("name") == q["name"] or o.get("name", "").startswith(q["name"] + ": ")
-            q["rust"] = base if ok or match else pending
-            if (match and q["lean"]["status"] == "proved") or (
-                    ok and q["lean"]["status"] == "refuted"):
-                out.setdefault("disagreements", []).append(q["key"])
-    if "fairness" in out["settings"]:
-        deps["closure"] = result("unchecked", "no independent engine closure evidence")
-    out["engine"]["mandatory"] = dict(safety=base, **deps)
+            match = coverage.get((category, name))
+            if match:
+                match["rust"] = base
+                if match["lean"]["status"] == "proved":
+                    out.setdefault("disagreements", []).append(match["key"])
+    observation["mandatory"] = dict(safety=base, **deps)
     for q in out["claims"]:
         q.setdefault("rust", pending if rr else base)
 
@@ -198,6 +275,10 @@ def finish(models, tier):
                 child = models.get(name + "_laws")
                 if child:
                     safety = (child if tier == "lean" else child["engine"])["mandatory"]["safety"]
+                    if tier == "rust" and child["engine"].get("raw") and "error" not in child["engine"]:
+                        violation = child["engine"]["raw"][1]["outcome"]
+                        if violation == {"kind": "invariant", "name": q["alias"]}:
+                            q[tier] = result("unknown", name + "_laws: reported violation without replay")
                     if safety["status"] == "proved":
                         q[tier] = result("proved", name + "_laws: " + q["alias"])
         obligations = [v for k, v in checks.items() if k != "safety"]
@@ -224,6 +305,38 @@ def spans(node, ends):
             ends[lo] = max(ends.get(lo, lo), hi)
         for v in node.values():
             spans(v, ends)
+
+
+def run_engine(a, inputs, doc):
+    models = doc["models"]
+    errors = {}
+    try:
+        doc["engine_sha256"] = digest(a.engine)
+    except OSError as e:
+        errors["binary"] = str(e)
+    for name, out in models.items():
+        try:
+            if "engine_sha256" in doc:
+                engine(inputs[name], out, a.engine)
+                continue
+            reason = "not attempted: engine unavailable"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as e:
+            reason = f"invalid engine evidence: {e}"
+        errors[name] = reason
+        missing = result("unchecked", reason)
+        out.setdefault("engine", {}).update(error=reason, mandatory={"safety": missing})
+        for q in out["claims"]:
+            q["rust"] = missing
+    finish(models, "rust")
+    for name, out in models.items():
+        if out.get("disagreements"):
+            errors[name] = "checker disagreement"
+    if errors:
+        doc.update(engine_outcome="error", error=errors)
+    else:
+        values = [m["engine_outcome"].removeprefix("engine_") for m in models.values()]
+        value = run_outcome(values, a.model is not None)
+        doc["engine_outcome"] = "engine_complete" if value == "complete" else value
 
 
 def run(a, cmd, doc):
@@ -254,10 +367,13 @@ def run(a, cmd, doc):
     if len(cmd) > 1:
         doc["interpreted"] = {f: digest(f) for f in
             ["Main.lean", "Pipeline/Ledger.lean", "Pipeline/LedgerReport.lean"]}
-    if a.engine:
-        doc["engine_sha256"] = digest(a.engine)
     require(graph["files"][0]["path"] == source, "wrong entry unit")
-    indexed(graph["files"], "path", source)
+    files = indexed(graph["files"], "path", source)
+    units = {source: raw}
+    for unit in files.keys() - units.keys():
+        path_unit = Path(unit)
+        require(path_unit.resolve().is_relative_to(Path.cwd()), "invalid imported unit")
+        units[unit] = path_unit.read_bytes()
     exact(source, names, graph["lowered"])
     errors = {k: v for k, v in graph["lowered"].items() if v is not None}
     if errors:
@@ -291,28 +407,27 @@ def run(a, cmd, doc):
         doc.update(outcome="incomplete", reason="empty source")
         return 15
     models = doc["models"]
+    inputs = {}
     for n, row in rows.items():
         req = requests[n]
         for lo, hi in req["bindings"]:
             require(0 <= lo < hi <= len(raw), "invalid binding span")
         m = reconcile(source, file, raw, req, row, ir[n], declared, laws)
-        models[n] = model(m, row, raw, req["fairness"], n not in declared)
+        inputs[n] = m
+        models[n] = model(m, row, units, req["fairness"], n not in declared)
         models[n]["binding_spans"] = req["bindings"]
         for q in models[n]["claims"]:
             lo = q["offset"]
             hi = ends[lo]
             q.update(span=[lo, hi], spelling=raw[lo:hi].decode())
-        if a.engine:
-            engine(m, models[n], a.engine)
     finish(models, "lean")
-    if a.engine:
-        finish(models, "rust")
-        values = [m["engine_outcome"].removeprefix("engine_") for m in models.values()]
-        value = run_outcome(values, a.model is not None)
-        doc["engine_outcome"] = "engine_complete" if value == "complete" else value
-    require(not any(m.get("disagreements") for m in models.values()), "checker disagreement")
-    require(checked(export) == data and path.read_bytes() == raw, "source changed during check")
     doc["outcome"] = run_outcome([m["outcome"] for m in models.values()], a.model is not None)
+    if a.engine:
+        run_engine(a, inputs, doc)
+    require(checked(export) == data and all(Path(k).read_bytes() == v for k, v in units.items()),
+            "source changed during check")
+    if "error" in doc:
+        return 150
     return EXITS[doc["outcome"]]
 
 

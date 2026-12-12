@@ -32,13 +32,48 @@ structure Request where
 
 def Request.key (p : Request) := (p.kind, p.file, p.name)
 
+abbrev Setting := String × String × Nat × Nat
+abbrev Checked := _root_.Surface.Check.St
+
+/-- Inspect the inherited model *before* Tr.entriesOf can erase a spec. -/
+def sourceStateless (st : Checked) : Bool :=
+  !st.model.entries.any fun
+    | .spec .. => true
+    | .set k _ _ => k.text == "init" || k.text == "next"
+    | _ => false
+
+/-- Resolve specs in the checker's scope. Tr.entriesOf looks up the literal
+path and Tr.refFn reads action references in unit zero. Neither fallback may
+supply evidence for a different spec or a different pair of actions. -/
+def sourceSettings (st : Checked) : Except String (List Setting × Bool) := do
+  let mut settings := []
+  let mut aligned := true
+  for entry in st.model.entries do
+    let (entries, u, matched) ← match entry with
+      | .spec p _ => do
+        let ((sp, u), _) ← ((_root_.Surface.Check.findSpec p).run { st with cur := 0 }).mapError (·.msg)
+        let literal := "::".intercalate (p.segments.map (·.text))
+        let some unit := st.units[u]? | throw "missing spec unit"
+        pure (sp.entries, u, literal == unit.pre ++ sp.name.text)
+      | e => pure ([e], 0, true)
+    aligned := aligned && matched
+    let some unit := st.units[u]? | throw "missing setting unit"
+    for e in entries do
+      let .set k v _ := e | continue
+      settings := (k.text, unit.path, v.sp.lo, v.sp.hi) :: settings
+      if u != 0 && (k.text == "init" || k.text == "next") then
+        let .path p := v.k | throw "unresolved imported action"
+        aligned := aligned && pathKey st u p == pathKey st 0 p
+  return (settings.reverse, aligned)
+
 structure Plan where
   claims : List Request
   fairness : Bool
   stateless : Bool
-  settings : List (String × Nat × Nat)
+  settings : List Setting
+  aligned : Bool
 
-def requests (g : Graph) (m : String) : Except String Plan := do
+private def readClaims (g : Graph) (m : String) : Except String (List Request) := do
   let src ← inventory g
   let rows : List Json ← src.getObjValAs? _ "requests"
   let [row] := rows.filter fun r => (r.getObjValAs? String "model").toOption == some m
@@ -54,14 +89,33 @@ def requests (g : Graph) (m : String) : Except String Plan := do
         return Request.mk .law g.entry (← j.getObjValAs? _ "name") (← j.getObjValAs? _ "offset")
           (← j.getObjValAs? _ "alias") 0 ((← j.getObjValAs? (List String) "included").contains m)
     else pure []
-  let st ← Front.run g m
-  let keys := ((entriesOf st).filterMap fun
-    | .set k _ _ => some k.text
-    | _ => none).eraseDups
-  let settings ← keys.mapM fun k => do
-    let some v := setting st k | throw s!"missing setting {k}"
-    return (k, v.sp.lo, v.sp.hi)
-  return ⟨claims ++ laws, ← row.getObjValAs? _ "fairness", Tr.stateless st, settings⟩
+  return claims ++ laws
+
+def requests (g : Graph) (m : String) : Except String Plan :=
+  match readClaims g m, Front.run g m with
+  | .error e, _ | _, .error e => .error e
+  | .ok claims, .ok st =>
+    match sourceSettings st with
+    | .error e => .error e
+    | .ok (settings, aligned) =>
+      let stateless := sourceStateless st
+      .ok ⟨claims, settings.any (·.1 == "fairness"), stateless, settings,
+        aligned && stateless == Tr.stateless st⟩
+
+def Resolved (g : Graph) (m : String) (r : Plan) : Prop :=
+  ∃ st, Front.run g m = .ok st ∧ sourceSettings st = .ok (r.settings, true) ∧
+    r.stateless = sourceStateless st ∧ r.stateless = Tr.stateless st
+
+theorem resolved_of_requests {g : Graph} {m : String} {r : Plan}
+    (hr : requests g m = .ok r) (ha : r.aligned = true) : Resolved g m r := by
+  unfold requests at hr
+  split at hr <;> try contradiction
+  next claims st _ hst =>
+    split at hr <;> try contradiction
+    next settings aligned hs =>
+      cases hr
+      simp at ha
+      exact ⟨st, hst, ha.1 ▸ hs, rfl, ha.2⟩
 
 def admissible (M : Model) := !(initsC M).isEmpty && verifyCN M
 
@@ -127,7 +181,7 @@ instance (r : Plan) (t : TFull) : Decidable (ExactCoverage r t) := by
 def checkModel (g : Graph) (m : String) : Bool :=
   match requests g m, accept g m with
   | .ok r, .ok t =>
-    !(r.settings.any (·.1 == "view")) && safety r t && decide (ExactCoverage r t) &&
+    r.aligned && !(r.settings.any (·.1 == "view")) && safety r t && decide (ExactCoverage r t) &&
     (!needsLive r || checkElabProps (Tr.Frontend.tr g) m) &&
     r.claims.all (checkOne g m r t)
   | _, _ => false
@@ -143,7 +197,8 @@ def Satisfied (g : Graph) (m : String) (t : TFull) (p : Request) : Prop :=
   | .refinement => ElabRefines (Tr.Frontend.tr g) m p.index
 
 theorem checkModel_sound {g : Graph} {m : String} (h : checkModel g m = true) :
-    ∃ r t, requests g m = .ok r ∧ accept g m = .ok t ∧ Mandatory r t ∧
+    ∃ r t, requests g m = .ok r ∧ accept g m = .ok t ∧
+      Resolved g m r ∧ Mandatory r t ∧
       (∀ x ∈ r.settings, x.1 ≠ "view") ∧ ExactCoverage r t ∧
       (needsLive r = true → ElabProps (Tr.Frontend.tr g) m) ∧
       ∀ p ∈ r.claims, Satisfied g m t p := by
@@ -151,7 +206,7 @@ theorem checkModel_sound {g : Graph} {m : String} (h : checkModel g m = true) :
   split at h
   · next r t hr ht =>
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-    obtain ⟨⟨⟨⟨hv, hs⟩, hc⟩, hl⟩, hall⟩ := h
+    obtain ⟨⟨⟨⟨⟨ha, hv⟩, hs⟩, hc⟩, hl⟩, hall⟩ := h
     have live : needsLive r = true → ElabProps (Tr.Frontend.tr g) m := by
       intro hn
       simp [hn] at hl
@@ -159,7 +214,8 @@ theorem checkModel_sound {g : Graph} {m : String} (h : checkModel g m = true) :
     have safe (hn : r.stateless = false) : SafeC t.model.M := by
       simp [safety, hn] at hs
       exact (admissible_sound hs).2
-    refine ⟨r, t, hr, ht, safety_sound hs, by simpa using hv, hc, live, ?_⟩
+    refine ⟨r, t, hr, ht, resolved_of_requests hr ha, safety_sound hs,
+      by simpa using hv, hc, live, ?_⟩
     intro p hp
     have a := hall p hp
     unfold checkOne at a
