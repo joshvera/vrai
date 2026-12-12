@@ -21,8 +21,11 @@ models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   examples/effects/two_counters.spock examples/effects/init_order.spock
   bench/traits/dual_pipeline_traits.spock)
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
+# The fixtures: bounded.spock (a constraint), and, for traits lowering binds rather than the
+# lift (F0014 rev 2.19), a generic per-key log and a ring over another module's trait.
 (cd formal/Discipline/examples &&
-  "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock >> "$work/census.jsonl")
+  "$root/spock/target/release/examples/ir_dump" "$work/ir" bounded.spock generic_log.spock \
+    imported_ring.spock >> "$work/census.jsonl")
 if grep -q '"error"' "$work/census.jsonl"; then grep '"error"' "$work/census.jsonl"; exit 1; fi
 status=0
 "$bin" "$work"/ir/*.json > "$work/verdicts.jsonl" || status=$?
@@ -36,7 +39,8 @@ OUTSIDE = set()
 # three carrier fields of one interface (F0014 rev 2.16); init_order is two_counters with its
 # init out of field order. Leo's dual_8/20/50 read a handler before an operation
 # (`is_ready(&self)`, F0014 rev 2.17, docs/discipline.md "Reads").
-EXPECTED_MODELS = 39
+# Four fixtures for traits lowering binds (generic_log: mem, tail; imported_ring: bag, lossy).
+EXPECTED_MODELS = 43
 # The IR bridge's hypotheses for `next`, within the model's constraints (Discipline.BridgeCorpus).
 # Pinned: a model listed here is known not to pass, and every other model must. Too big: the
 # engine expands more states than the cap, so SafeC is not decided (huang: its state constraint

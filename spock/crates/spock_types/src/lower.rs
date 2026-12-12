@@ -238,6 +238,7 @@ fn lower_prepared(
         self_ty: None,
         field_opaque: HashMap::new(),
         carrier_fields: HashMap::new(),
+        keyed_fields: Vec::new(),
         action_self_mode: HashMap::new(),
         fn_self_mode: HashMap::new(),
         fn_ret_opaque: HashMap::new(),
@@ -261,22 +262,43 @@ fn lower_prepared(
         bound_misses: HashMap::new(),
     };
     lowerer.run()?;
+    // The traits lowering bound itself (generic instances, and traits of other modules) are
+    // effects as the lifted ones are: mark their operations, reads and fields alike.
+    let bound = lowerer.trait_effects().map_err(one)?;
+    let mut sites: Vec<(ActionId, ir::OpSite)> = bound.ops;
     for (name, site) in &resolved.ops {
-        let mut site = site.clone();
-        if let Some(Callable::Action { id, ret, .. }) = lowerer.callables.get(name) {
-            if let Type::Tuple(parts) = lowerer.program.ty(*ret)
-                && parts.len() == 2
-            {
-                site.res = Some(parts[1]);
-            }
-            lowerer.program.actions[id.index()].op = Some(site);
+        if let Some(Callable::Action { id, .. }) = lowerer.callables.get(name) {
+            sites.push((*id, site.clone()));
         }
     }
+    let rets: HashMap<ActionId, Ty> = lowerer
+        .callables
+        .values()
+        .filter_map(|c| match c {
+            Callable::Action { id, ret, .. } => Some((*id, *ret)),
+            _ => None,
+        })
+        .collect();
+    for (id, mut site) in sites {
+        if let Some(ret) = rets.get(&id)
+            && let Type::Tuple(parts) = lowerer.program.ty(*ret)
+            && parts.len() == 2
+        {
+            site.res = Some(parts[1]);
+        }
+        lowerer.program.actions[id.index()].op = Some(site);
+    }
+    let reads: HashSet<String> = resolved.reads.iter().cloned().chain(bound.reads).collect();
     // Opacity again, on the typed program, failing closed (F0014 rev 2.7).
     if !crate::effects::skip_typed() {
-        crate::effects::typed::check(&lowerer.program, &resolved.reads).map_err(one)?;
+        crate::effects::typed::check(&lowerer.program, &reads).map_err(one)?;
     }
     let mut tags = crate::effects::typed::Tags::new();
+    for (st, field, tr) in bound.fields {
+        let def = lowerer.program.def(st);
+        let TypeDefKind::Struct(fs) = &def.kind else { continue };
+        tags.insert((st, field), format!("{tr} ({}.{})", def.name, fs[field as usize].name));
+    }
     for (st, field, iface) in &resolved.fields {
         for (id, def) in lowerer.program.types.iter().enumerate() {
             if let TypeDefKind::Struct(fs) = &def.kind
@@ -288,11 +310,18 @@ fn lower_prepared(
         }
     }
     if !crate::effects::skip_typed() {
-        crate::effects::typed::linear(&lowerer.program, tags, &resolved.reads).map_err(one)?;
+        let mut impls = bound.impls;
+        for (i, def) in lowerer.program.types.iter().enumerate() {
+            if resolved.impls.contains(&def.name) {
+                impls.insert(TypeId(i as u32));
+            }
+        }
+        crate::effects::typed::declarations(&lowerer.program, &tags, &impls).map_err(one)?;
+        crate::effects::typed::linear(&lowerer.program, tags, &reads).map_err(one)?;
     }
     // The commit rule across actions (Leo's, F0014's on the source): after an operation, no
     // step may call an action that can fail, an operation included.
-    if !resolved.ops.is_empty() {
+    if lowerer.program.actions.iter().any(|a| a.op.is_some()) {
         let ops: HashSet<ActionId> = (0..lowerer.program.actions.len())
             .map(|i| ActionId(i as u32))
             .filter(|a| {
@@ -969,6 +998,9 @@ struct Lowerer<'a> {
     field_opaque: HashMap<(TypeId, u32), String>,
     /// Structs containing `any Trait` fields: `struct_id -> [(field_idx, field_name, trait_key)]`.
     carrier_fields: HashMap<TypeId, Vec<(u32, String, String)>>,
+    /// Struct fields of one trait instance per key, `Map<K, any Trait>`:
+    /// `(struct_id, field_idx, trait_key)`. Leo's opacity and linearity don't follow them.
+    keyed_fields: Vec<(TypeId, u32, String)>,
     /// Receiver move/borrow mode for actions.
     action_self_mode: HashMap<ActionId, ast::SelfMode>,
     /// Receiver move/borrow mode for trait functions (non-trait fns default to Borrow).
@@ -1625,23 +1657,7 @@ impl<'a> Lowerer<'a> {
                     };
                     let fields = self.fields(&s.fields)?;
                     for (idx, decl) in s.fields.iter().enumerate() {
-                        if let TypeExprKind::AnyTrait(path, targs) = &decl.ty.kind {
-                            let trait_key = if targs.is_empty() {
-                                self.qualify(path)
-                            } else {
-                                let (k, _) =
-                                    self.instantiate_generic_trait(path, targs, decl.ty.span)?;
-                                k
-                            };
-                            self.field_opaque.insert((id, idx as u32), trait_key.clone());
-                            self.carrier_fields.entry(id).or_default().push((
-                                idx as u32,
-                                decl.name.text.clone(),
-                                trait_key,
-                            ));
-                        } else {
-                            self.forbid_any_trait_nested(&decl.ty, "a composite type")?;
-                        }
+                        self.carrier_field(id, idx as u32, decl)?;
                     }
                     self.program.types[id.index()].kind = TypeDefKind::Struct(fields);
                 }
@@ -1880,7 +1896,11 @@ impl<'a> Lowerer<'a> {
                     "Map" => {
                         arity(2)?;
                         self.forbid_any_trait_nested(&args[0], "`Map`")?;
-                        self.forbid_any_trait_nested(&args[1], "`Map`")?;
+                        // `Map<K, any Net>`: one instance per key (a field's type, or a local
+                        // the typed checks of `effects::typed` follow).
+                        if !matches!(args[1].kind, TypeExprKind::AnyTrait(..)) {
+                            self.forbid_any_trait_nested(&args[1], "`Map`")?;
+                        }
                         let k = self.ty(&args[0])?;
                         let v = self.ty(&args[1])?;
                         Ok(self.intern(Type::Map(k, v)))
@@ -2918,13 +2938,10 @@ impl<'a> Lowerer<'a> {
                 self.method_expr(b, receiver, method, args, span)
             }
             ExprKind::Field { base, field } => {
+                // A field of an `any Trait` value is its implementation's: invariants and
+                // properties read it, and the typed checks (`effects::typed`) refuse it in an
+                // action.
                 let base = self.expr(b, base, None)?;
-                if let Opaque::Trait(tr) = self.expr_opaque(b, &base) {
-                    return err(
-                        field.span,
-                        format!("`any {tr}` is opaque; its fields cannot be read directly"),
-                    );
-                }
                 let Some((owner, fields)) = self.struct_fields(base.ty) else {
                     return err(field.span, format!("a {} has no fields", self.show(base.ty)));
                 };
@@ -5651,10 +5668,21 @@ impl<'a> Lowerer<'a> {
             return err(e.span, format!("{what} names a function: `State::{what}`"));
         };
         let key = self.qualify(path);
-        match self.callables.get(&key) {
-            Some(c) => Ok((key, c.clone())),
-            None => err(path.span, format!("there's no function {}", path.text())),
+        if let Some(c) = self.callables.get(&key) {
+            return Ok((key, c.clone()));
         }
+        // `State::init` of `impl Dummy for State`: a method of a trait implementation, named
+        // on its type as an expression names it.
+        if path.segments.len() >= 2 {
+            let (unit, rest) = self.resolve_path(path);
+            if rest.len() == 2 {
+                let ty_key = format!("{}{}", self.units[unit].prefix, rest[0]);
+                if let Some(c) = self.concrete_trait_callable(&ty_key, &rest[1], path.span)? {
+                    return Ok((key, c));
+                }
+            }
+        }
+        err(path.span, format!("there's no function {}", path.text()))
     }
 
     fn list<'e>(&self, e: &'e Expr) -> Vec<&'e Expr> {

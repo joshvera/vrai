@@ -84,13 +84,13 @@ fn the_handler_has_each_operation_with_its_signature() {
 #[test]
 fn an_interface_value_is_opaque() {
     let message = step_error("require self.net == self.net; self");
-    assert!(message.contains("interface"), "{message}");
+    assert!(message.contains("trait"), "{message}");
     let message = error(
         INIT,
         "require self.peek(); self",
         "fn peek(self) -> Bool { self.net.flight.len() == 0 }",
     );
-    assert!(message.contains("interface"), "{message}");
+    assert!(message.contains("trait"), "{message}");
 }
 
 #[test]
@@ -166,13 +166,13 @@ fn the_state_has_no_second_name() {
     let other = "action other(self) -> State { self }";
     for (step, fns, says) in [
         // An alias of `self` moves the state: its handler stays opaque, and `self` is used up.
-        ("let s = self; require s.net.flight.len() > 0; s", "", "interface"),
+        ("let s = self; require s.net.flight.len() > 0; s", "", "trait"),
         ("let s = self; self", "", "moved to s"),
         // `self` compared, or passed to a function.
         ("require self == self; self", "", "use it only to read a field"),
         ("require peek(self); self", "fn peek(s: State) -> Bool { true }", "parameter's type"),
         // A bound action's state, read through, then the used-up `self`.
-        ("let s2 = self.other(); require s2.net.flight == {}; s2", other, "interface"),
+        ("let s2 = self.other(); require s2.net.flight == {}; s2", other, "trait"),
         (
             "let s2 = self.other(); let (net, r) = self.net.send(1); State { ..self, net }",
             other,
@@ -265,7 +265,7 @@ fn no_second_state_by_path_and_derived_fields_close_over_their_calls() {
         "struct State { n: Int, net: any Net, cnt: Int = self.peek() }",
     );
     let message = load("effects.spock", &source, None).unwrap_err().message;
-    assert!(message.contains("interface"), "{message}");
+    assert!(message.contains("trait"), "{message}");
     let message =
         step_error("let (a, s) = self.net.send(1); any k: 5..3 { State { ..self, net: a, n: k } }");
     assert!(message.contains("range that may be empty"), "{message}");

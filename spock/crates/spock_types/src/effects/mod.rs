@@ -86,6 +86,9 @@ pub(crate) struct Resolved<'f> {
     pub reads: HashSet<String>,
     /// The interfaces (effect traits) the file declares.
     pub ifaces: HashSet<String>,
+    /// The structs that implement one of them (`impl Net for Bag`), bound or not: a handler's
+    /// declarations, which may hold another handler (`Flaky { inner: Mem }`).
+    pub impls: HashSet<String>,
     /// The impls of the file's pure traits, which [`crate::pure::desugar`] read away.
     pub pure: Vec<crate::pure::PureImpl>,
     /// `(laws model, span, message)` for each law a laws model leaves unchecked.
@@ -102,6 +105,7 @@ impl<'f> Resolved<'f> {
             fields: Vec::new(),
             reads: HashSet::new(),
             ifaces: HashSet::new(),
+            impls: HashSet::new(),
             pure: Vec::new(),
             law_skips: Vec::new(),
         }
@@ -139,7 +143,8 @@ fn resolve_unpure<'f>(
     match traits::lift(file) {
         Some(lifted) => {
             let r = resolve_lifted(&lifted, model, named)?;
-            Ok(Resolved { file: Cow::Owned(r.file.into_owned()), ..r })
+            let impls = traits::implementations(file, &r.ifaces);
+            Ok(Resolved { file: Cow::Owned(r.file.into_owned()), impls, ..r })
         }
         None => resolve_lifted(file, model, named),
     }
@@ -160,15 +165,7 @@ fn resolve_lifted<'f>(
         })
         .collect();
     if ifaces.is_empty() {
-        return Ok(Resolved {
-            file: Cow::Borrowed(file),
-            ops: Vec::new(),
-            fields: Vec::new(),
-            reads: HashSet::new(),
-            ifaces: HashSet::new(),
-            pure: Vec::new(),
-            law_skips: Vec::new(),
-        });
+        return Ok(Resolved::none(file));
     }
     let handlers = bindings(file, model, named, &ifaces);
     let effects = Effects::new(file, &ifaces)?;
@@ -240,6 +237,7 @@ fn resolve_lifted<'f>(
         fields,
         reads,
         ifaces,
+        impls: HashSet::new(),
         pure: Vec::new(),
         law_skips: Vec::new(),
     })
@@ -422,7 +420,7 @@ impl<'f> Effects<'f> {
         match found.first() {
             Some(span) => err(
                 *span,
-                "an interface type is only a struct field's type: interface values in sets, \
+                "a trait's type is only a struct field's type: trait values in sets, \
                  maps, sequences, parameters and results aren't supported (F0014 rev 1)",
             ),
             None => Ok(()),

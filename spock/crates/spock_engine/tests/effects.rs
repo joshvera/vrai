@@ -278,7 +278,7 @@ mod traces {
             Outcome::Error { message, .. } => message,
             other => panic!("{other:?}"),
         };
-        assert!(error.contains("does an interface operation"), "{error}");
+        assert!(error.contains("does a trait operation"), "{error}");
     }
 
     #[test]

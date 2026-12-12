@@ -1,0 +1,71 @@
+// One log per node over a generic trait (F0014 rev 2.19): `Log<V>` has a type parameter, so
+// lowering, not the lift, binds it; its instance `Log<Val>` is an effect all the same. Not a
+// corpus model: a fixture of ci/discipline.sh, which checks it as it checks keyed_log.spock.
+
+type Node = 0..2;
+
+type Val = 0..4;
+
+trait Log<V> {
+    action new() -> Self;
+    action append(self, x: V) -> Self;
+    action last(self) -> (Self, Option<V>);
+}
+
+// Keeps every entry.
+struct Mem<V> { entries: Seq<V> }
+
+impl<V> Log<V> for Mem<V> {
+    action new() -> Self { Mem { entries: [] } }
+    action append(self, x: V) -> Self { Mem { entries: self.entries ++ [x] } }
+    action last(self) -> (Self, Option<V>) {
+        if self.entries.len() == 0 { (self, None) } else { (self, Some(self.entries[self.entries.len() - 1])) }
+    }
+}
+
+// Keeps the last entry only.
+struct Tail<V> { last: Option<V> }
+
+impl<V> Log<V> for Tail<V> {
+    action new() -> Self { Tail { last: None } }
+    action append(self, x: V) -> Self { Tail { last: Some(x) } }
+    action last(self) -> (Self, Option<V>) { (self, self.last) }
+}
+
+struct State { round: Val, seen: Map<Node, Option<Val>>, logs: Map<Node, any Log<Val>> }
+
+impl State {
+    action init() -> State {
+        let h = Log::<Val>::new();
+        State { round: 0, seen: { k -> None for k: Node }, logs: { k -> h for k: Node } }
+    }
+
+    action write(self, k: Node) -> State {
+        require self.round < 3;
+        let h = self.logs[k].append(self.round);
+        State { ..self, round: self.round + 1, logs: self.logs.update(k, h) }
+    }
+
+    action read(self, k: Node) -> State {
+        let (h, x) = self.logs[k].last();
+        State { ..self, seen: self.seen.update(k, x), logs: self.logs.update(k, h) }
+    }
+
+    action next(self) -> State {
+        any k: Node {
+            self.write(k),
+            self.read(k)
+        }
+    }
+}
+
+model mem {
+    type Log = Mem;
+    init = State::init;
+    next = State::next;
+}
+
+model tail {
+    ..mem;
+    type Log = Tail;
+}

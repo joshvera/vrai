@@ -1,0 +1,57 @@
+// A token ring over a network trait another module declares (F0014 rev 2.19): lowering, not
+// the lift, binds `ring_net::Net`, an effect all the same. Not a corpus model: a fixture of
+// ci/discipline.sh, which checks it as it checks examples/effects/token_ring.spock.
+use ring_net;
+
+type Node = 0..3;
+
+struct State {
+    has: Map<Node, Bool>,
+    net: any ring_net::Net
+}
+
+impl State {
+    action init() -> State {
+        let net = ring_net::Net::new();
+        State { has: {n -> n == 0 for n: Node}, net }
+    }
+
+    action pass(self, n: Node) -> State {
+        require self.has[n];
+        let (net, sent) = self.net.send((n + 1) % 3, ring_net::Msg::Token);
+        match sent {
+            ring_net::Sent::Delivered => State { ..self, has: self.has.update(n, false), net },
+            ring_net::Sent::Lost => State { ..self, net },
+        }
+    }
+
+    action deliver(self) -> State {
+        let (net, (to, m)) = self.net.recv();
+        match m {
+            ring_net::Msg::Token => State { ..self, has: self.has.update(to, true), net },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any n: Node { self.pass(n) },
+            self.deliver()
+        }
+    }
+
+    fn at_most_one(self) -> Bool {
+        (sum n: Node { if self.has[n] { 1 } else { 0 } }) <= 1
+    }
+}
+
+model bag {
+    type ring_net::Net = ring_net::Bag;
+    init = State::init;
+    next = State::next;
+    invariants = [State::at_most_one];
+}
+
+model lossy {
+    ..bag;
+    type ring_net::Net = ring_net::Lossy;
+}
