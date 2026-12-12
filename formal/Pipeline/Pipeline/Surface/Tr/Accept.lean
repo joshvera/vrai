@@ -8,15 +8,13 @@ the typed translator gives it (`trFull`), and spock's handle discipline holds on
 (`disciplineOf`). `accept` is that pass, and nothing else in Lean decides acceptance: a
 translator refusal is a refusal of the model, as a type error is.
 
-Part (B) of the S4e theorem, "`check` accepts ⇒ the translation succeeds", therefore holds by
-definition (`accept_iff`), the way a dependent-type elaborator's checking produces the core term
-it checks. What is left to show is that this acceptance is not narrower than spock's: CI shows
-it on the corpus (`pipeline trcensus`, `elabdiff.py census`) and on spock's check cases
-(`elabdiff.py trir`, with the ledger `ci/tr_refused_cases.txt`), and `surface d0` shows `check`
-alone accepts what `lower.rs` accepts. Part (A) is `accept_typed`.
+Part (B) now states exactly what acceptance requires (`accept_iff`). It does not prove
+that `Front.run` alone guarantees successful translation. Part (A) is `accept_typed`.
+Comparison with Rust is empirical on the corpus (`pipeline trcensus`, `elabdiff.py census`)
+and spock's check cases (`elabdiff.py trir`, with the ledger `ci/tr_refused_cases.txt`).
 
-A property the translator does not model (a past-time or branching operator) does not refuse
-the model: it is listed in `TFull.propErrs` with the reason, and no verdict speaks about it.
+An untranslated temporal property or fairness setting leaves the safety model available.
+`TFull.propErrs` and `TFull.ignored` record the gaps for the temporal checker.
 -/
 
 namespace Pipeline.Surface.Tr

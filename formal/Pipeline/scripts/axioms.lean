@@ -188,6 +188,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.FxModel.idle_not_served, ``Pipeline.FxModel.idle_unmatched,
   ``Pipeline.starvesB_sound, ``Pipeline.Surface.elabRefinesFxFairK,
   ``Pipeline.Surface.ElabRefinesFxFair.transfers_fair,
+  ``Pipeline.Surface.propsOn_sound, ``Pipeline.Surface.checkElabProps_sound,
   ``Pipeline.Surface.checkElabPropsFx_sound, ``Pipeline.Surface.ElabPropsFx.transfers,
   -- F0020: spock's IR lifted and checked against elabModel, end to end
   ``Pipeline.Lowering.liftP_sound, ``Pipeline.Lowering.liftS_sound,

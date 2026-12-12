@@ -89,9 +89,8 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
     disciplineOf st file m
     trRefineSym st k
 
-/-- **Every verdict reads the accepted model**: the model the front end hands the verdict
-commands and theorems (`Frontend.meaning`) is the one `accept` gives, so it is well typed
-(`accept_typed`). -/
+/-- The ordinary model returned by `Frontend.meaning` is the accepted model with
+its property errors and ignored settings. Effect and refinement readings are separate. -/
 theorem tr_meaning_of_accept {g : _root_.Surface.Graph} {m : String} {t : TFull}
     (h : accept g m = .ok t) : (Frontend.tr g).meaning m = .ok t.meaning := by
   simp [Frontend.tr, h, Functor.map, Except.map]
