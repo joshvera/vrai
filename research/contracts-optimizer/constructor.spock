@@ -1,0 +1,31 @@
+trait Cell {
+    action new() -> Self;
+    action read(self) -> (Self, u8);
+}
+struct Payload { n: u8 }
+struct Handler { payload: Payload }
+fn make(x: u8) -> Payload { Payload { n: x } }
+fn room(x: u8) -> Bool { x < 255u8 }
+fn stored(x: u8, h: Payload) -> Bool { h.n == x }
+
+impl Cell for Handler {
+    action new() -> Handler { Handler { payload: make(255u8) } }
+    action read(self) -> (Handler, u8) { (self, self.payload.n) }
+}
+struct State { cell: any Cell, admitted: Bool }
+impl State {
+    action init() -> State {
+        let h = Cell::new();
+        State { cell: h, admitted: room(255u8) }
+    }
+    action next(self) -> State {
+        let (h, x) = self.cell.read();
+        Self { ..self, cell: h, admitted: room(x) }
+    }
+}
+model constructor {
+    type Cell = Handler;
+    init = State::init;
+    next = State::next;
+    contracts = [(make, room, stored)];
+}
