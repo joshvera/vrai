@@ -19,6 +19,10 @@ build scratch repo="/Users/vera/github/conformance-testbed":
 replay scratch spock adapter_sha flag:
     @PYTHONOPTIMIZE=2 python3 -B replay.py "{{flag}}" "{{scratch}}" "{{spock}}" "{{adapter_sha}}"
 
+# Recompute the experimental replay pins from the pinned generated driver inputs.
+probe-pins flag repo="/Users/vera/github/conformance-testbed":
+    @PYTHONOPTIMIZE=2 python3 -B probe_pins.py "{{flag}}" "{{repo}}"
+
 # Experimental publication controls run the replay recipe with a fault at a subprocess boundary.
 control scratch spock adapter_sha flag case="all" runner=".":
     @PYTHONOPTIMIZE=2 python3 -B controls.py "{{flag}}" "{{scratch}}" "{{spock}}" "{{adapter_sha}}" "{{case}}" "{{runner}}"

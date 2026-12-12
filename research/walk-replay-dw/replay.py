@@ -13,6 +13,12 @@ from dataclasses import dataclass
 DISPATCH = "caee4746325ec02c1baae1fee7a58490ba52fcee"
 FROZEN_SHA256 = "8e044dfc23f7b4b022aa85d18f77d7d4ea3f14dd5e8a23e78e9493d815446487"
 MODELS = (("paxos", "three_ballots", 24), ("two_phase", "three_rms", 17), ("kvs", "small", 39))
+# Expanded from the pinned testbed's generated INPUTS. See the probe-pins recipe.
+PROBE_DOMAIN_SHA256 = {
+    "three_ballots": "fe01c31a3f6e28b52548e7e858e52e0ceeb49fb6f1b7b82fab81591f863a84ae",
+    "three_rms": "8aebe9a2905e6c620af7e29fb403a614af0d548de2764587ab5dac2cd2bf1c34",
+    "small": "7d9a0249882abe91c68b0d3fc55d3d065492ff8e17adf992ec7f4bb4daba8462",
+}
 SEEDS = (100000000, 200000000)
 POLICIES = ("D60", "W60")
 LINE_FIELDS = ("action", "args", "state")
@@ -111,8 +117,6 @@ def verify_probes(
     command: Command, run: Run, trace: list[dict], frames: list[dict], domain: list[dict],
     width: int, model: str,
 ) -> dict:
-    require(len(domain) == width and len({encode(probe) for probe in domain}) == width,
-            "probe-domain", probes=len(domain))
     questions = [
         Question({"protocol": True}, {"kind": "protocol", "version": 1}, "session-protocol"),
         Question({"roles": True}, {"kind": "roles"}, "session-roles"),
@@ -175,7 +179,13 @@ def check_walk(walk: dict, command: Command, run: Run, adapter: Path, target: st
     capture = run([adapter, "--experimental", target, model], encode(walk["inputs"]))
     require(capture.returncode == 0, "adapter-exit", code=capture.returncode)
     captured = json.loads(capture.stdout)
-    domain, frames = captured["domain"], captured["frames"]
+    domain = captured.get("domain")
+    require(
+        isinstance(domain, list) and len(domain) == width
+        and sha256(encode(domain)) == PROBE_DOMAIN_SHA256[model],
+        "probe-domain", probes=len(domain) if isinstance(domain, list) else None,
+    )
+    frames = captured["frames"]
     trace = trace_lines(frames, walk)
     strict = command + ["--json", "--strict", "-"]
     clean = run(strict, jsonl(trace))

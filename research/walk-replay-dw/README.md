@@ -48,10 +48,19 @@ Rust 1.97 and cached Cargo dependencies.
 3. Run `control` with the same four arguments. It exercises the actual
    `replay` recipe, including its stdout publication gate, under
    `PYTHONOPTIMIZE=2`. An optional case and recipe directory select a
-   focused control or a separate checkout. Each fault uses a forwarding
-   adapter in private scratch with a freshly supplied SHA-256. The control
-   records the perturbation, checks the typed diagnostic and requires
-   empty stdout on failure.
+   focused control or a separate checkout. Adapter faults use a forwarding
+   adapter in private scratch with a freshly supplied SHA-256. Each
+   adapter control checks the typed diagnostic and requires empty stdout
+   on failure. The clean control compares every field of every published
+   row against the SHA-256-pinned recording. The publication control runs
+   the focused clean control against a private runner that omits the first
+   row's probe summary immediately before stdout.
+4. Run `probe-pins` with `--experimental` and optionally the testbed path.
+   It reads the generated `INPUTS` constants directly from the pinned
+   testbed Git objects with replacement refs disabled. It expands each
+   action's argument domains in declaration order, with the first argument
+   varying slowest. The replay requires these ordered domains to match by
+   SHA-256 before checking any probe result.
 
 The adapter initializes the existing drivers with the model's zero-step
 initial state, round-trips frozen inputs through each generated action type
@@ -66,7 +75,7 @@ accept. Every case must finish before the runner publishes the
 object keys and no trailing newline, except the digest of the whole JSONL
 file, which covers its literal bytes.
 
-## Evidence
+## Initial implementation evidence
 
 The exact local `origin/main` at the start of edits was Git commit
 `ab7e8422833084607b2aa91ffa6072ac29f5d946`. Red controls ran in a
@@ -105,9 +114,30 @@ controls reached the late two-phase W60 cell at seed 200000000.
 Logs, wrapper digests, replacement control and the exact red deltas are in
 `/private/tmp/walk-replay-dw.yamU4uMc`.
 
+## Round-one review evidence
+
+The fix is based on reviewed Git commit
+`5af6950b63c13ed9b226e15c477e4d7293ca459f`. The red runner and seeded
+publication variant ran in a separate detached checkout of that commit
+with the same pinned Spock and adapter digests as the green run.
+
+| Check | Reviewed runner | Corrected runner |
+|---|---|---|
+| `control`, `probe-domain` case | Replay exit 0, 6,548 bytes; control exit 1 | Replay exit 1, `probe-domain` with 24 probes, 0 stdout bytes; control passes |
+| `control`, `clean` case with `probes` omitted from row 1 | Control exit 0, 12 rows, 6,425 bytes | Control exit 1, `matches_recorded` false, `missing_probe_rows` is `[1]` |
+| `control`, clean unmodified publication | | All 12 complete recorded rows match, including 12 corruption rejections |
+
+The Paxos substitution replaced ballot 0 by ballot 2 in the ordered probe
+`State::phase2b("a1", {"bal": 0, "val": "v1"})` and kept every reply. The
+published rows on the corrected clean run were byte-identical to the
+recording. The fresh locked build, `probe-pins`, `replay` and `control`
+exited 0. The pin recipe verified 24, 17 and 39 distinct ordered probes,
+and the full control suite reported `10/10 recipe controls passed, Python
+optimize=2`. Logs and the publication mutation are in
+`/private/tmp/walk-replay-dw-round1.dea4ZMlx`.
+
 ## Shortcuts
 
-All three recipes ran and all requested clean cells completed.
-GitHub API access and the shared Git write path were unavailable in the
-sandbox. Independent review remains pending. No full-corpus CI run was
-performed for this experimental fixture.
+All four recipes ran and all requested clean cells completed.
+GitHub API access was unavailable in the sandbox. Full-corpus CI
+remains outside this experimental fixture's evidence.
