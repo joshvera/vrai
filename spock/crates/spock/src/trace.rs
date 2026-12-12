@@ -84,6 +84,7 @@ enum Verb {
     Drive(drive::DriveArgs),
     /// Experimental. Seal a captured failure after the host receives done and waits for
     /// both processes. Read the trusted host receipt as JSON from stdin.
+    #[command(hide = true)]
     ExperimentalFinalize { dir: PathBuf },
 }
 

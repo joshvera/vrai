@@ -1,6 +1,7 @@
 //! F0024 M1. The trusted host provides a private parent and a fresh destination.
-//! Drive leaves only a sibling .NAME.pending file and its BLAKE3 on stderr. After
-//! exactly one done, EOF and both waits, the host supplies Receipt on stdin (see
+//! On done, the adapter closes replies before waiting for checker EOF. Drive
+//! verifies reply EOF and leaves a sibling .NAME.pending file and its BLAKE3
+//! on stderr. After one done, EOF and both waits, the host supplies Receipt (see
 //! tests/replay.rs). Only finalization can create NAME. No commands come from JSON.
 
 use std::{
@@ -15,6 +16,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
 use spock_ir::{Program, Type, TypeDefKind};
+use spock_trace::{Coverage, CoverageSuite};
 use spock_types::{Files, SourceRoot};
 use tempfile::{NamedTempFile, TempDir};
 
@@ -354,6 +356,68 @@ impl Mapping {
         }
     }
 
+    // Compare the entire input domain, including disabled actions. The handshake's
+    // order is recorded separately and does not determine adapter compatibility.
+    fn check_model(&self, program: &Program, alphabet: &[Value]) -> Result<()> {
+        let (instance, next, invariants): (_, _, &[&str]) = match self {
+            Self::Cache => ("hook", "State::on_request", &[]),
+            Self::TallyServer => ("server", "State::submissions", &["State::exact_tally"]),
+            Self::TallySystem => (
+                "system",
+                "State::next",
+                &["State::exact_tally", "State::consistent_clients", "State::display_never_falls"],
+            ),
+        };
+        let model = &program.model;
+        if model.name != instance
+            || program.actions[model.next.index()].name != next
+            || !invariants
+                .iter()
+                .all(|name| model.invariants.iter().any(|id| program.fns[id.index()].name == *name))
+        {
+            return Err("incompatible model instance or checks for mapping".into());
+        }
+
+        let mut expected = Vec::new();
+        let mut add = |action: &str, args: Value| {
+            expected.push(json!({"action":format!("State::{action}"), "args":args}));
+        };
+        match self {
+            Self::Cache => {
+                for key in ["a", "b", "c"] {
+                    for value in ["x", "y"] {
+                        add("put", json!([key, value]));
+                    }
+                }
+                add("flush", json!([]));
+            }
+            Self::TallyServer => {
+                for device in 0..=1 {
+                    for count in 0..=3 {
+                        add("submit", json!([device, count]));
+                    }
+                }
+            }
+            Self::TallySystem => {
+                for device in 0..=1 {
+                    for action in ["increment", "send", "retry", "refresh"] {
+                        add(action, json!([device]));
+                    }
+                    for count in 1..=3 {
+                        add("deliver", json!([device, count]));
+                        add("drop", json!([device, count]));
+                    }
+                }
+            }
+        }
+        if alphabet.len() != expected.len()
+            || !expected.iter().all(|input| alphabet.contains(input))
+        {
+            return Err("incompatible input alphabet for mapping".into());
+        }
+        Ok(())
+    }
+
     fn check_state(&self, state: &Value, initial: bool) -> Result<()> {
         let width = |object: &Value, n| object.as_object().is_some_and(|m| m.len() == n);
         match self {
@@ -559,11 +623,27 @@ impl Receipt<'_> {
         Ok(())
     }
 
-    fn check_observations(&self, trace: &str, campaign: &Value) -> Result<()> {
-        let required: Vec<String> = serde_json::from_value(campaign["require_fields"].clone())?;
-        if required.iter().any(|f| !self.fields.contains(f)) {
-            return Err("mapping omits a required field".into());
+    fn check_observations(&self, trace: &str, campaign: &Value, program: &Program) -> Result<()> {
+        // These mappings observe State leaves and immediate handler leaves. Use
+        // trace's coverage rule for parent names, including unmapped siblings.
+        let mut suite = CoverageSuite::new();
+        for field in program.state_fields() {
+            if let Type::Def(id) = program.ty(field.ty)
+                && let TypeDefKind::Struct(children) = &program.def(*id).kind
+            {
+                suite
+                    .spec_fields
+                    .extend(children.iter().map(|f| format!("{}.{}", field.name, f.name)));
+            } else {
+                suite.spec_fields.push(field.name.clone());
+            }
         }
+        suite.observed_fields.extend(self.fields.iter().cloned());
+        suite.check_coverage(&Coverage {
+            fields: serde_json::from_value(campaign["require_fields"].clone())?,
+            all_fields: campaign["all_fields"] == true,
+            ..Coverage::default()
+        })?;
         let fields = self.mapping.fields();
         if fields.len() != self.fields.len()
             || !fields.iter().all(|key| self.fields.iter().any(|f| f == key))
@@ -624,11 +704,7 @@ fn batch(root: &Path, capture: &Pending, trace: &str, line: usize) -> Result<Vec
     Ok(output.stdout)
 }
 
-fn model_bindings<'a>(
-    program: &'a Program,
-    capture: &Pending,
-    tally: bool,
-) -> Result<BTreeMap<&'a str, &'a str>> {
+fn model_bindings(program: &Program, tally: bool) -> Result<BTreeMap<&str, &str>> {
     let mut bindings: BTreeMap<_, _> = program
         .traits
         .iter()
@@ -645,8 +721,12 @@ fn model_bindings<'a>(
             Ok(program.def(*id))
         };
         let store = handler("store")?;
+        let net = handler("net")?;
+        if store.name != "Tally" || net.name != "Lossy" {
+            return Err("incompatible Tally handlers".into());
+        }
         bindings.insert("Store", &store.name);
-        bindings.insert("Net", &handler("net")?.name);
+        bindings.insert("Net", &net.name);
         let TypeDefKind::Struct(fields) = &store.kind else {
             return Err("expected a store".into());
         };
@@ -658,10 +738,7 @@ fn model_bindings<'a>(
             return Err("expected bounded counts".into());
         };
         let constants = crate::inputs::constants(program).ok_or("cannot resolve count bounds")?;
-        let devices: std::collections::BTreeSet<_> =
-            capture.alphabet.iter().map(|input| input["args"][0].as_u64()).collect();
-        if devices != [Some(0), Some(1)].into()
-            || constants.get(lo.index()) != Some(&spock_ir::Value::Int(0))
+        if constants.get(lo.index()) != Some(&spock_ir::Value::Int(0))
             || constants.get(hi.index()) != Some(&spock_ir::Value::Int(3))
         {
             return Err("unexpected Tally bounds".into());
@@ -685,7 +762,6 @@ fn seal(dir: &Path, receipt: Receipt<'_>) -> Result<String> {
     let done: Value = serde_json::from_slice(received)?;
     let trace = done["trace"].as_str().ok_or("missing trace")?;
     let events = trace.lines().count();
-    receipt.check_observations(trace, &capture.campaign)?;
 
     let stage = private_dir(dir.parent().ok_or("missing parent")?)?;
     let root = stage.path();
@@ -711,13 +787,19 @@ fn seal(dir: &Path, receipt: Receipt<'_>) -> Result<String> {
         return Err("snapshot handshake changed".into());
     }
     let tally = matches!(receipt.mapping, Mapping::TallySystem | Mapping::TallyServer);
-    let bindings = model_bindings(&program, &capture, tally)?;
+    receipt.mapping.check_model(&program, &capture.alphabet)?;
+    receipt.check_observations(trace, &capture.campaign, &program)?;
+    let bindings = model_bindings(&program, tally)?;
     let checks: Vec<_> = program
         .model
         .invariants
         .iter()
         .chain(&program.model.step_properties)
         .map(|id| &program.fns[id.index()].name)
+        // Drive rejects any unchecked property, and batch independently
+        // confirms that list is empty. Keep one name per source declaration,
+        // even when lowering splits it into multiple safety predicates.
+        .chain(program.model.properties.iter().map(|property| &property.name))
         .collect();
     let alphabet: Vec<_> = capture.alphabet.iter().map(|i| (&i["action"], &i["args"])).collect();
 
@@ -734,7 +816,7 @@ fn seal(dir: &Path, receipt: Receipt<'_>) -> Result<String> {
         "entry":model.entry, "imports":model.imports, "graph":graph, "files":files,
         "model":capture.instance, "bindings":bindings, "checks":checks,
         "checker":{"version":env!("CARGO_PKG_VERSION"), "revision":receipt.checker_revision,
-                   "binary":capture.checker, "lock":digest(include_bytes!("../../../../Cargo.lock")), "rust":receipt.rust},
+                   "binary":capture.checker, "lock":digest(include_bytes!(env!("SPOCK_LOCKFILE"))), "rust":receipt.rust},
         "driver":{"name":driver.name, "protocol":PROTOCOL, "source":inventory(&driver.source)?,
                   "binary":binary(&driver.binary)?, "alphabet":[composite(&alphabet)?,alphabet]},
         "target":{"repo":target.repo, "revision":target.revision, "tree":inventory(&target.tree)?,

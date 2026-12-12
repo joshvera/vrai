@@ -83,7 +83,7 @@ pub struct DriveArgs {
     max_stutters: Option<usize>,
     /// Experimental. Capture a sequential took-only failure for DIR. After clean EOF and
     /// both exits, pass the receipt to `spock trace experimental-finalize DIR`.
-    #[arg(long, value_name = "DIR", conflicts_with = "plans")]
+    #[arg(long, hide = true, value_name = "DIR", conflicts_with = "plans")]
     capture: Option<std::path::PathBuf>,
     /// Batch: print each seed's inputs, from a walk of the model, instead of driving a system.
     #[arg(long, conflicts_with_all = ["disabled_every", "require_all_actions", "require_actions",
@@ -179,6 +179,12 @@ fn stream(mut args: DriveArgs) -> package::Result<ExitCode> {
     };
     let terminal = json!({ "done": done });
     io.borrow().send(&terminal)?;
+    // Capture adapters close their reply stream on done, before waiting for
+    // checker EOF. Check the same buffered reader used by ask, including any
+    // bytes already read ahead with the final answer.
+    if snapshot.is_some() && !std::io::stdin().lock().fill_buf()?.is_empty() {
+        return Err("trailing adapter output after the last reply".into());
+    }
     if let (Some(snapshot), Some(capture)) = (snapshot, &io.borrow().capture)
         && exit == Exit::Diverges
     {
