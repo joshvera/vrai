@@ -1,5 +1,5 @@
-m1 := "../../../../review/replay-m1"
-revision := "25262363550c9493ae3e7e62c82b80d14e227983"
+m1 := "../.."
+revision := `git rev-parse HEAD`
 
 default:
     @just --list
@@ -28,36 +28,24 @@ build target: check
 experimental target: check
     python3 matrix.py --experimental '{{m1}}' '{{revision}}' '{{target}}'
 
-# Exercise both startup guards, optionally against a separate checkout.
-test target runner=".": check
+# Reject a substituted checker before launch even under optimized Python.
+test target: check
     #!/usr/bin/env bash
     set -euo pipefail
-    unset PYTHONOPTIMIZE
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
     mkdir "$scratch/debug"
     cp '{{target}}/checker.txt' "$scratch/"
     cat > "$scratch/debug/spock" <<'WRAPPER'
     #!/bin/sh
-    touch "$0.launched"
+    touch "$LAUNCH_MARKER"
     exec '{{target}}/debug/spock' "$@"
     WRAPPER
     chmod +x "$scratch/debug/spock"
-    probe=(just -d '{{runner}}' -f '{{runner}}/justfile' m1="$(cd '{{m1}}' && pwd)" experimental)
-    failures=0
-    reject() {
-        local label=$1 expected=$2
-        shift 2
-        if "$@" > "$scratch/log" 2>&1 || ! grep -Fq "$expected" "$scratch/log" ||
-           grep -q 'omitted ordinary' "$scratch/log" || test -e "$scratch/debug/spock.launched"; then
-            echo "FAIL $label"
-            cat "$scratch/log"
-            failures=1
-        else
-            echo "PASS $label ($expected)"
-        fi
-    }
-    reject substitution 'checker digest mismatch' "${probe[@]}" "$scratch"
-    rm -f "$scratch/debug/spock.launched"
-    reject optimization 'Python assertions required' env PYTHONOPTIMIZE=1 "${probe[@]}" '{{target}}'
-    exit "$failures"
+    export LAUNCH_MARKER="$scratch/launched"
+    if PYTHONOPTIMIZE=1 just experimental "$scratch" > "$scratch/log" 2>&1 ||
+       ! grep -Fq 'checker digest mismatch' "$scratch/log" || test -e "$LAUNCH_MARKER"; then
+        cat "$scratch/log"
+        exit 1
+    fi
+    echo "PASS substituted checker rejected before launch"

@@ -172,7 +172,12 @@ def mono (path : String) : IO UInt32 := do
 
 /-- Experimental F0026 differential on one raw ast_dump graph. -/
 def contracts (path model : String) (args : List String) : IO UInt32 := do
-  let (enabled, limit) ← match args with
+  let provider := args.contains "--experimental-contract-provider"
+  let flags := args.erase "--experimental-contract-provider"
+  if provider && !flags.contains "--experimental-contract-feasibility" then
+    IO.eprintln "--experimental-contract-provider requires --experimental-contract-feasibility"
+    return 2
+  let (enabled, limit) ← match flags with
     | [] => pure (false, 256)
     | ["--experimental-contract-feasibility"] => pure (true, 256)
     | ["--experimental-contract-feasibility", "--contract-limit", n] =>
@@ -180,7 +185,7 @@ def contracts (path model : String) (args : List String) : IO UInt32 := do
     | _ => return 2
   let .ok j := Json.parse (← IO.FS.readFile path) | return 2
   let .ok g := Surface.decodeGraph j | return 2
-  Surface.Check.Contracts.check g model enabled limit
+  Surface.Check.Contracts.check g model enabled provider limit
 
 def main : List String → IO UInt32
   | "contracts" :: path :: model :: args => contracts path model args
