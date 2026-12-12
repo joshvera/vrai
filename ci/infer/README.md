@@ -134,6 +134,7 @@ in a collection denotes an empty collection.
 NV0 is an emulation using the encoder's initial-state scripts. `nv0_case` and
 `nv0` record the query or why it was unavailable. `nv0_syntactic` evaluates the
 proposed syntactic rule on the IR. No NV0 implementation is part of this build.
+The dump-based `nv0` emulation column is not evidence because it negates `(and true true)` for case-3 models (see #173).
 
 The archived `l0_rerun/`, spike certificates, round data, `engine_hot.txt`
 and `repin.tsv` are outside regeneration. The learner itself is unavailable.
