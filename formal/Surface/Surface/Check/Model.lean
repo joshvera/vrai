@@ -1275,6 +1275,46 @@ def run (experimental : Bool) : M ModelInfo := do
   markRecursion
   return info
 
+/-- F0026 needs the declaration checks from effects::check_decl and
+Effects::conforms even for operations the counter never calls. Inspect the
+lifted file, where the interface still exists and its Self names the trait. -/
+private def checkContractHandler (file : File) (decl : InterfaceItem) (handler : Ident) :
+    Except Diag Unit := do
+  let iface := decl.name.text
+  let h := handler.text
+  unless file.items.any (fun | .struct s => s.name.text == h | _ => false) do
+    throw { span := handler.span, msg := s!"the handler of {iface} must be a struct" }
+  let methods := file.items.flatMap fun
+    | .impl i => if i.ty.text == h then i.items else []
+    | _ => []
+  let want := fun t => Pure.tyText (Effects.ty { map := [(iface, h)] } t)
+  let actual := fun t => Pure.tyText (Effects.selfTo h t)
+  let isIface := fun t => Pure.tyText t == iface
+  let mut seen := []
+  for op in decl.ops do
+    let name := op.name.text
+    if seen.contains name then
+      throw { span := op.name.span, msg := s!"{iface} has two operations {name}" }
+    seen := name :: seen
+    if op.read then
+      if (Pure.walkTy checkDepth #[] op.ret).any isIface then
+        throw { span := op.span, msg := s!"a read of {iface} gives a value" }
+    else
+      let pair := match op.ret with
+        | .mk (.tuple [first, _]) _ => op.selfParam.isSome && isIface first
+        | _ => false
+      unless op.kind == .action && !op.spec && (isIface op.ret || pair) do
+        throw { span := op.span, msg := s!"an operation returns {iface}, or {iface} and a result" }
+    let some f := methods.find? (·.name.text == name)
+      | throw { span := handler.span,
+                msg := s!"{h} has no {if op.read then "function" else "action"} {name} of {iface}" }
+    let params := op.params.map (want ∘ Pure.paramTy)
+    unless f.kind == op.kind && f.isSpec == op.spec &&
+        f.selfParam.isSome == op.selfParam.isSome &&
+        (!op.read || f.selfParam.any (·.mode == .borrow)) &&
+        f.params.map (actual ∘ Pure.paramTy) == params && actual f.ret == want op.ret do
+      throw { span := f.name.span, msg := s!"{h}::{name} must be declared with the signature from {iface}" }
+
 /-- Whether `lower.rs` accepts `model` of the graph's entry, every constant bound: `ok`, or the
 first error `check` finds. -/
 def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : Except Diag (ModelInfo × St) := do
@@ -1287,14 +1327,17 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : E
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
   let (info, st) ← (run experimental).run { units, model := rm, record }
-  if !record then return (info, st)
+  if !record && !experimental then return (info, st)
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
   -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.
   let lifted := (Effects.lift ast).getD ast
   let ifaces := lifted.items.filterMap fun | .interface i => some i | _ => none
-  let effects := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
-    (ifaces.find? (·.name.text == i.text)).map fun d => (i.text, h.text,
-      (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
+  let handlers := (Effects.bindings lifted (some model)).filterMap fun (i, h) =>
+    (ifaces.find? (·.name.text == i.text)).map (·, h)
+  if experimental then
+    for (decl, h) in handlers do checkContractHandler lifted decl h
+  let effects := handlers.map fun (d, h) => (d.name.text, h.text,
+    (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
   return (info, { st with effects })
 
 /-- Ordinary consumers cannot silently accept an experimental request. -/

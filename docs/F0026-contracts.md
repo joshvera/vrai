@@ -514,11 +514,14 @@ Step 1 is experimental. Steps 2 through 8 are proposals.
 `--experimental-contract-feasibility` selects only admission checking for
 one concrete model. Without the flag both checkers reject the setting.
 Use the exact concrete model name, including any expanded bindings such as
-`counter[Net=Other]`. The pilot supports local, non-generic effect traits
-in both implementations. The effective model supplies the requests after
-inheritance. Resolve each subject with one `u8` input, then check both pure
-predicates against its signature. Validate literals even in patterns,
-skipped branches and promises.
+`counter[Net=Other]`. The pilot supports local, non-generic effect traits.
+An initializer in `impl State` selects the same instances whether it returns
+`Self` or `State`. Each selected handler must declare every required
+operation with the matching signature, including unused operations.
+
+The effective model supplies the requests after inheritance. Resolve each
+subject with one `u8` input, then check both pure predicates against its
+signature. Validate literals even in patterns, skipped branches and promises.
 
 Initialize every effective constant once in dependency order before checking
 model assumptions. Undefined or unsupported initialization blocks the check,

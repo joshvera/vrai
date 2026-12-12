@@ -214,6 +214,29 @@ pub struct Contract {
     pub promise: spock_ir::FnId,
 }
 
+/// Expansion follows the initializer's written return path to the state
+/// fields. Resolve a bare `Self` to the inherent impl's owner for this
+/// inventory only. Lowering still checks the original declaration.
+fn contract_models(file: &ast::File, entry: Entry<'_>) -> Vec<String> {
+    let mut inventory = file.clone();
+    for item in &mut inventory.items {
+        let ast::Item::Impl(owner) = item else { continue };
+        if owner.trait_path.is_some() {
+            continue;
+        }
+        for method in &mut owner.items {
+            if let ast::TypeExprKind::Path(path, args) = &mut method.ret.kind
+                && args.is_empty()
+                && let [name] = path.segments.as_mut_slice()
+                && name.text == "Self"
+            {
+                name.text.clone_from(&owner.ty.text);
+            }
+        }
+    }
+    models_in_entry(&inventory, entry)
+}
+
 /// Load one concrete model for the experimental feasibility pass. Ordinary
 /// loaders reject the setting so callers cannot accidentally drop the duties.
 pub fn load_contracts(
@@ -223,7 +246,7 @@ pub fn load_contracts(
     let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
     // parse_model_spec decomposes an already selected name. Only the suite's
     // concrete inventory can tell us whether that exact instance exists.
-    let models = models_in_entry(&file, entry);
+    let models = contract_models(&file, entry);
     let model = match (model, models.as_slice()) {
         (Some(name), _) if models.iter().any(|m| m == name) => name,
         (None, [only]) => only,

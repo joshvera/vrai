@@ -307,8 +307,111 @@ impl Net for Other {{ action new() -> Self {{ Other {{ id: 1 }} }} }}
 fn concrete_model_selects_the_requested_handler() {
     let source = expanded_counter();
     let name = "counter[Net=Other]";
-    let expected = format!("{name} {TRIPLE} feasible checked=256 admitted=255 witness=0");
-    check_model(&source, name, &[FLAG], 0, &expected);
+    let expected = format!("{name} {TRIPLE} feasible checked=256 admitted=255 witness=0\n");
+    for result in ["State", "Self"] {
+        let source =
+            source.replace("action init() -> State", &format!("action init() -> {result}"));
+        assert_eq!(check_model(&source, name, &[FLAG], 0, &expected), expected);
+    }
+}
+
+// The counter never calls these operations. Only the selected handler owes
+// the declaration, even when another implementation exists in the file.
+fn with_operation(declaration: &str, implementation: &str) -> String {
+    expanded_counter()
+        .replace("action new() -> Self;", &format!("action new() -> Self; {declaration}"))
+        .replace("impl Net for Other {", &format!("impl Net for Other {{ {implementation}"))
+}
+
+#[test]
+fn breaking_selected_handler_missing_unused_operation() {
+    let source = with_operation("action reset(self) -> Self;", "");
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "Other has no action reset");
+}
+
+#[test]
+fn breaking_pinned_handler_missing_unused_operation() {
+    let source = with_operation("action reset(self) -> Self;", "")
+        .replace("type Net = any Net;", "type Net = Other;");
+    check(&source, &[FLAG], 150, "Other has no action reset");
+}
+
+#[test]
+fn breaking_self_initializer_still_checks_the_selected_handler() {
+    let source =
+        with_operation("action reset(self) -> Self;", "action reset(self) -> Other { self }")
+            .replace("action init() -> State", "action init() -> Self");
+    check_model(&source, "counter[Net=Good]", &[FLAG], 150, "Good has no action reset");
+}
+
+#[test]
+fn self_initializer_accepts_conforming_operations_on_only_the_selected_handler() {
+    let source = with_operation(
+        "action reset(self, v: u8) -> Self; fn id_of(&self) -> u8;",
+        "action reset(self, v: u8) -> Other { self } fn id_of(&self) -> u8 { self.id }",
+    )
+    .replace("action init() -> State", "action init() -> Self");
+    check_model(&source, "counter[Net=Other]", &[FLAG], 0, "admitted=255 witness=0");
+}
+
+#[test]
+fn breaking_handler_operation_kind() {
+    let source = with_operation("action reset(self) -> Self;", "fn reset(self) -> Self { self }");
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "Other::reset must be");
+}
+
+#[test]
+fn breaking_handler_parameter_type() {
+    let source = with_operation(
+        "action reset(self, value: u8) -> Self;",
+        "action reset(self, value: Bool) -> Self { self }",
+    );
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "Other::reset must be");
+}
+
+#[test]
+fn breaking_handler_result_type() {
+    let source = with_operation(
+        "action reset(self) -> (Self, u8);",
+        "action reset(self) -> (Self, Bool) { (self, true) }",
+    );
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "Other::reset must be");
+}
+
+#[test]
+fn breaking_handler_read_receiver() {
+    let source = with_operation("fn id_of(&self) -> u8;", "fn id_of(self) -> u8 { self.id }");
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "Other::id_of must be");
+}
+
+#[test]
+fn breaking_handler_spec_marker() {
+    let source = with_operation("spec fn id_of(&self) -> u8;", "fn id_of(&self) -> u8 { self.id }");
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "Other::id_of must be");
+}
+
+#[test]
+fn breaking_duplicate_handler_operation() {
+    let source = with_operation(
+        "action reset(self) -> Self; action reset(self) -> Self;",
+        "action reset(self) -> Self { self }",
+    );
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "Net has two operations reset");
+}
+
+#[test]
+fn breaking_handler_read_returns_self() {
+    let source = with_operation("fn id_of(&self) -> Self;", "fn id_of(&self) -> Self { self }");
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "a read of Net gives a value");
+}
+
+#[test]
+fn breaking_handler_action_returns_another_struct() {
+    let source = with_operation(
+        "action reset(self) -> Good;",
+        "action reset(self) -> Good { Good { id: 0 } }",
+    );
+    check_model(&source, "counter[Net=Other]", &[FLAG], 150, "an operation returns Net");
 }
 
 #[test]
