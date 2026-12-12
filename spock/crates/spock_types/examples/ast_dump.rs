@@ -8,6 +8,8 @@
 //! traits as interfaces). With `--rewritten` first, `rewritten` is the entry's tree after
 //! Rust's rewrites (`lift_effect_traits`), or `null` when they change nothing, so that
 //! `surface rewrite` can compare Lean's rewrites with Rust's.
+//! `--inventory` adds the resolved IR names for the property differential. Keep these
+//! separate from the parser tree and the model list, including synthesized refinements.
 //! A file that doesn't parse, or whose uses can't be read, gives `{"entry", "error"}`.
 use serde_json::json;
 use spock_types::{Constants, Disk, Entry, SourceRoot};
@@ -24,10 +26,12 @@ fn graph_path<'a>(repo: Option<&Path>, file: &'a str) -> &'a str {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut inventory = false;
     let mut types = false;
     let mut rewritten = false;
     while let Some(flag) = args.first() {
         match flag.as_str() {
+            "--inventory" => inventory = true,
             "--types" => types = true,
             "--rewritten" => rewritten = true,
             _ => break,
@@ -38,7 +42,7 @@ fn main() {
     let repo =
         cwd.as_deref().and_then(|p| p.ancestors().find(|d| d.join("spock/Cargo.toml").is_file()));
     for entry in args {
-        println!("{}", dump(&entry, types, rewritten, repo));
+        println!("{}", dump(&entry, types, rewritten, inventory, repo));
     }
 }
 
@@ -69,7 +73,13 @@ fn ir_types(
     out
 }
 
-fn dump(entry: &str, types: bool, rewritten: bool, repo: Option<&Path>) -> serde_json::Value {
+fn dump(
+    entry: &str,
+    types: bool,
+    rewritten: bool,
+    inventory: bool,
+    repo: Option<&Path>,
+) -> serde_json::Value {
     let source = match std::fs::read_to_string(entry) {
         Ok(s) => s,
         Err(e) => return json!({"entry": entry, "error": e.to_string()}),
@@ -97,11 +107,29 @@ fn dump(entry: &str, types: bool, rewritten: bool, repo: Option<&Path>) -> serde
     }
     let models = spock_types::models(lifted.as_ref().unwrap_or(file));
     let mut lowered = serde_json::Map::new();
+    let mut requests = Vec::new();
     let mut typed = serde_json::Map::new();
     for model in &models {
         let at = Entry { path: entry, source: &source, root: &root, files: &Disk };
         let verdict = match spock_types::load_entry(at, Some(model), Constants::Bound) {
             Ok(loaded) => {
+                if inventory {
+                    let program = &loaded.program;
+                    let m = &program.model;
+                    let names = |ids: &[spock_ir::FnId]| {
+                        ids.iter()
+                            .map(|id| program.fns.get(id.index()).map(|f| &f.name))
+                            .collect::<Vec<_>>()
+                    };
+                    requests.push(json!({
+                        "model": m.name,
+                        "invariant": names(&m.invariants),
+                        "step_property": names(&m.step_properties),
+                        "temporal": m.properties.iter().map(|p| &p.name).collect::<Vec<_>>(),
+                        "refinement": m.refinements.iter().map(|r| &r.name).collect::<Vec<_>>(),
+                        "fairness": m.fairness.len(),
+                    }));
+                }
                 if types {
                     typed.insert(model.clone(), json!(ir_types(&loaded.program, entry, repo)));
                 }
@@ -120,6 +148,9 @@ fn dump(entry: &str, types: bool, rewritten: bool, repo: Option<&Path>) -> serde
     });
     if types {
         out["types"] = json!(typed);
+    }
+    if inventory {
+        out["inventory"] = json!(requests);
     }
     if rewritten {
         out["rewritten"] = json!(lifted);
