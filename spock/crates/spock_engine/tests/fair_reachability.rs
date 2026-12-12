@@ -137,6 +137,12 @@ impl Case {
         for (backend, workers) in [(Backend::MachineCode, 3), (Backend::Vm, 1)] {
             let r =
                 check_on(&p, &Options { workers, progress: false, max_distinct: Some(4), ..Options::default() }, backend);
+            if roots.is_empty() {
+                assert!(matches!(r.outcome, Outcome::Error { .. }), "{self:?} {r:?}");
+                assert_eq!(r.unchecked, ["State::query"]);
+                assert!(r.witnesses.is_empty());
+                continue;
+            }
             assert!(r.unchecked.is_empty(), "{self:?} {r:?}");
             if !pass {
                 let Outcome::TemporalViolated { name, trace, ending: Ending::Branch } = r.outcome
@@ -149,10 +155,7 @@ impl Case {
                 continue;
             }
             assert_eq!(r.outcome, Outcome::Ok, "{self:?}");
-            let Some(best) = roots.iter().copied().map(distance).min() else {
-                assert!(r.witnesses.is_empty());
-                continue;
-            };
+            let best = roots.iter().copied().map(distance).min().expect("nonempty roots");
             let [w] = &r.witnesses[..] else { panic!("expected one witness: {r:?}") };
             assert_eq!((&*w.name, w.kind), ("State::query", WitnessKind::FairReachability));
             assert_eq!(w.trace.len(), best + 1, "{self:?}");

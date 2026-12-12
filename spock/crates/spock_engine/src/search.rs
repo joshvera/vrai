@@ -1080,7 +1080,7 @@ fn seed_here(program: &Program, options: &Options, backend: Backend) -> Seed {
             targets: None,
         };
         let res = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            if let Some((outcome, depth)) = search.initial() {
+            if let Some((outcome, depth)) = search.initial(Mode::Check) {
                 return Seed::Done(report(search.distinct, search.generated, depth, outcome));
             }
             let init_ids = search.frontiers.first().map(|f| f.as_ref()).unwrap_or(&[]);
@@ -1344,7 +1344,7 @@ fn run(
         let mut witnesses = Vec::new();
         let mut coverage = None;
         let levels = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            let (mut outcome, depth) = match (search.initial(), mode) {
+            let (mut outcome, depth) = match (search.initial(mode), mode) {
                 (Some(stopped), _) => stopped,
                 (None, Mode::Walk(walk)) => (walk_outcome(search.walked(walk, None)), 0),
                 (None, Mode::Walks(batch)) => {
@@ -1506,6 +1506,19 @@ fn assumptions<'s>(compiled: &Compiled, heap: &mut Heap<'s>) -> Option<Outcome> 
     None
 }
 
+/// The front end's `no_states` lowering marks both synthetic actions. A model that
+/// declares behavior can also have assumptions, zero fields or an init that stops.
+fn assumptions_only(program: &Program) -> bool {
+    let model = &program.model;
+    let init = &program.actions[model.init.index()];
+    let next = &program.actions[model.next.index()];
+    !model.assumptions.is_empty()
+        && init.name == "init (no states)"
+        && next.name == "next (no states)"
+        && matches!(init.body, spock_ir::Step::Stop)
+        && matches!(next.body, spock_ir::Step::Stop)
+}
+
 struct Search<'a, 'm> {
     shared: &'a Shared<'m>,
     /// For finding the action that took each step of a trace, by running `next` again.
@@ -1558,7 +1571,7 @@ enum Took {
 impl<'a> Search<'a, '_> {
     /// Finds the initial states on every worker, in the order one worker running `init`
     /// alone would find them. Returns the outcome if the check stops there.
-    fn initial(&mut self) -> Option<(Outcome, u32)> {
+    fn initial(&mut self, mode: Mode<'_>) -> Option<(Outcome, u32)> {
         let shared = self.shared;
         shared.run_task(Task::Init, self.crew.as_mut());
         if shared.needs_growth() {
@@ -1579,6 +1592,20 @@ impl<'a> Search<'a, '_> {
             return Some(stopped);
         }
         self.generated = units.iter().map(|(_, n)| n).sum();
+        // Only a check needs a root. Walks and replays handle their own empty starts.
+        // Keep the initial problems above first, even on states the constraints excluded.
+        if new.is_empty()
+            && matches!(mode, Mode::Check | Mode::Cover | Mode::Certify(_))
+            && !assumptions_only(shared.program)
+        {
+            let message = if self.generated == 0 {
+                "no initial state was generated"
+            } else {
+                "no initial state satisfies the constraints"
+            };
+            let error = Error::new(message).at(shared.program.model.span);
+            return Some((temporal_error(error), 0));
+        }
         self.distinct = new.len();
         self.frontiers.push(new.into_iter().map(|(_, id)| id).collect());
         if let Some(max) = self.options.max_distinct
@@ -1830,7 +1857,7 @@ impl<'a> Search<'a, '_> {
     }
 
     /// The post-search checkers share the complete user-state graph. The roots
-    /// are the entire first frontier; empty Init makes the checks vacuous.
+    /// are the entire first frontier, checked for emptiness during initialization.
     fn temporal(
         &mut self,
         live: &Live,
