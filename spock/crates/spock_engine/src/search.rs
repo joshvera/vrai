@@ -1506,19 +1506,6 @@ fn assumptions<'s>(compiled: &Compiled, heap: &mut Heap<'s>) -> Option<Outcome> 
     None
 }
 
-/// The front end's `no_states` lowering marks both synthetic actions. A model that
-/// declares behavior can also have assumptions, zero fields or an init that stops.
-fn assumptions_only(program: &Program) -> bool {
-    let model = &program.model;
-    let init = &program.actions[model.init.index()];
-    let next = &program.actions[model.next.index()];
-    !model.assumptions.is_empty()
-        && init.name == "init (no states)"
-        && next.name == "next (no states)"
-        && matches!(init.body, spock_ir::Step::Stop)
-        && matches!(next.body, spock_ir::Step::Stop)
-}
-
 struct Search<'a, 'm> {
     shared: &'a Shared<'m>,
     /// For finding the action that took each step of a trace, by running `next` again.
@@ -1596,7 +1583,7 @@ impl<'a> Search<'a, '_> {
         // Keep the initial problems above first, even on states the constraints excluded.
         if new.is_empty()
             && matches!(mode, Mode::Check | Mode::Cover | Mode::Certify(_))
-            && !assumptions_only(shared.program)
+            && !shared.program.model.assumptions_only
         {
             let message = if self.generated == 0 {
                 "no initial state was generated"

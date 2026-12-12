@@ -691,8 +691,11 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<ActionId>,
     /// TLA+'s `ASSUME`: functions of the constants alone, each true, checked in this order
-    /// before the initial states. A model whose `init` yields nothing checks only these.
+    /// before the initial states. A stateful check needs an initial state in the constraints.
     pub assumptions: Vec<FnId>,
+    /// The source declared only assumptions, with no behavior of its own or from a spec.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assumptions_only: bool,
     /// Must hold in every state found, in this order.
     pub invariants: Vec<FnId>,
     /// Inductive invariant conjuncts proved by `spock prove` (RFD0009): `Init => Ind`,

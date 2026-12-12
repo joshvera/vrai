@@ -55,7 +55,8 @@ props-inventory  Regenerate from the reviewed ledger or check it against a git b
          Use --write after updating the ledger, then --base origin/main before submitting.
 verdicts the binary users run against Lean, on every model the translator accepts: `spock check
          --json` (the JIT, the VM, and the JIT with `--reduce`) and `pipeline verdict`, which is `SafeC` by
-         `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound`. The verdicts must agree, and
+         `checkTreeC_sound` or `¬ SafeC` by `refuteCB_sound` or `initialChecksC_complete`.
+         Matching empty-init errors are counted apart from safety agreements. Verdicts must agree, and
          for complete, unreduced safe searches so must the distinct states, generated transitions
          and depth (not under a symmetry, which spock counts by representatives).
          Lean's `unknown` (search limits, timeout), spock's timeouts and `partial` (spock
@@ -193,7 +194,8 @@ def split_graphs(lines, out):
         j = json.loads(line)
         if "error" in j:
             continue
-        open(os.path.join(out, stem(j["entry"]) + ".json"), "w").write(line.rstrip("\n") + "\n")
+        with open(os.path.join(out, stem(j["entry"]) + ".json"), "w") as graph:
+            graph.write(line.rstrip("\n") + "\n")
         entries.append(j["entry"])
     return entries
 
@@ -833,6 +835,9 @@ def spock_class(rep):
     if k == "error":
         # An erring step or a 64-bit overflow is a failing state of `SafeC`.
         cause = o.get("cause")
+        if cause == "internal" and o.get("message") in (
+                "no initial state was generated", "no initial state satisfies the constraints"):
+            return "empty_init"
         if cause == "undefined" or (cause == "limit" and "overflow" in o.get("message", "")):
             return "unsafe"
         return f"error {cause}: {o.get('message', '')[:120]}"
@@ -888,6 +893,8 @@ def verdicts(a):
             r = run([a.pipeline, "verdict", os.path.join(a.ast, stem(spec) + ".json"), model],
                     timeout=a.timeout)
             lean = last_json(r)
+            if r.returncode or lean.get("model") != model:
+                lean = {"rejected": f"no verdict for {model}: {lean}"}
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
         if lean.get("verdict") == "no_states":
@@ -906,23 +913,23 @@ def verdicts(a):
         row = {"spec": spec, "model": model, "lean": lean, "seconds": seconds}
         problems = []
         engine = None
-        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe"):
+        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe", "empty_init"):
             engine = engine_reports(spec, model)
         if engine is None:
             row["class"] = "lean_unknown"
-        elif None in engine.values():
-            row["class"] = "spock_timeout"
         else:
-            for mode in MODES:
-                rep = engine[mode]
+            row["timeouts"] = [mode for mode, rep in engine.items() if rep is None]
+            for mode, rep in engine.items():
+                if rep is None:
+                    continue
                 if not rep:
                     problems.append(f"{mode}: spock gave no report")
                     continue
                 got = spock_class(rep)
                 row[mode] = {k: rep[k] for k in ("outcome", "distinct", "generated", "depth")}
-                if got == "refines":
+                if got == "refines" and lean["verdict"] != "empty_init":
                     row["refines_stop"] = True
-                elif got not in ("safe", "unsafe"):
+                elif got not in ("safe", "unsafe", "empty_init"):
                     problems.append(f"{mode}: spock {got}")
                 elif got != lean["verdict"]:
                     problems.append(f"{mode}: spock {got} ({rep['outcome']['kind']}), Lean {lean['verdict']}")
@@ -934,17 +941,22 @@ def verdicts(a):
                                         f"Lean {lean['distinct']}/{lean['generated']}/{lean['depth']} "
                                         "(distinct/generated/depth)")
             if problems:
-                # A mismatch is reported only if both sides give the same answer again, each
-                # in a fresh process.
-                again = {mode: spock_report(a.spock_bin, a.spock, spec, model, MODES[mode][0], a.timeout,
-                                            MODES[mode][1]) for mode in MODES}
+                # Check reproducibility without discarding the original disagreement.
+                again = engine_reports(spec, model)
                 lean_again = lean_verdict((spec, model))[2]
                 row["rerun_same"] = (lean_again == lean and all(
+                    (again[m] is None) == (engine[m] is None) and
                     (again[m] or {}).get(k) == (engine[m] or {}).get(k)
                     for m in MODES for k in ("outcome", "distinct", "generated", "depth")))
                 if not row["rerun_same"]:
                     problems.append("not deterministic: a fresh run of spock or Lean answered differently")
-            row["class"] = "disagree" if problems else "partial" if row.get("refines_stop") else "agree"
+                row["class"] = "disagree"
+            elif row["timeouts"]:
+                row["class"] = "spock_timeout"
+            elif row.get("refines_stop"):
+                row["class"] = "partial"
+            else:
+                row["class"] = "empty_init" if lean["verdict"] == "empty_init" else "agree"
             row["problems"] = problems
         key = f"{spec} {model}"
         if key in allow:
@@ -960,13 +972,16 @@ def verdicts(a):
     stale = [r for r in rows if r["class"] != "disagree" and "allowed" in r]
     summary = {"corpus_models": len(every), "elab_rejects": len(every) - len(lines),
                "models": len(rows), "agree": count["agree"], "disagree": count["disagree"],
-               "lean_unknown": count["lean_unknown"], "spock_timeout": count["spock_timeout"],
+               "lean_unknown": count["lean_unknown"],
+               # A timed-out model can also have an observed disagreement.
+               "spock_timeout": sum(1 for r in rows if r.get("timeouts")),
                "counts_compared": compared, "counts_not_compared": count["agree"] - compared,
-               "partial": count["partial"],
+               "partial": count["partial"], "empty_init": count["empty_init"],
                "unsafe_agree": sum(1 for r in rows if r["class"] == "agree" and r["lean"]["verdict"] == "unsafe"),
                "seconds": round(time.time() - t_start)}
     os.makedirs(a.work, exist_ok=True)
-    json.dump({"summary": summary, "models": rows}, open(os.path.join(a.work, "verdicts.json"), "w"), indent=1)
+    with open(os.path.join(a.work, "verdicts.json"), "w") as out:
+        json.dump({"summary": summary, "models": rows}, out, indent=1)
     print(json.dumps(summary))
     for r in stale:
         print(f"listed in {a.allow} but agrees now: {r['spec']} {r['model']}")

@@ -170,9 +170,8 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
     throw "the effect form of a model with constraints, step properties or a terminal predicate"
   let bs ← boundOf st0
   let st := fxSt st0 bs none
-  let some initRef := setting st "init" | throw "translator: the model has no init"
-  let some nextRef := setting st "next" | throw "translator: the model has no next"
-  let (_, main, _) ← refFn st initRef
+  let behavior ← behaviorOf st
+  let (_, main, _) := behavior.init
   let some c := st.stateTy | throw "translator: the model has no state type"
   let cx : Cx := { st, unit := main, fn := "type_ok" }
   let (carrier, b, fs) ← carrierOf cx bs c
@@ -193,9 +192,9 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
     else throw "translator: two operations of one name at different types"
   let sp := Steps.fx O W
   let assumes ← (refs "assumptions").mapM (assumption st)
-  let init : Tf O .empty (fun _ => none) W ← stepIn sp st (← refFn st initRef) (fun _ => none) false
+  let init : Tf O .empty (fun _ => none) W ← stepIn sp st behavior.init (fun _ => none) false
   let next : Tf O .empty (Pipeline.Model.selfTy W) W ←
-    stepIn sp st (← refFn st nextRef) (Pipeline.Model.selfTy W) true
+    stepIn sp st behavior.next (Pipeline.Model.selfTy W) true
   -- The declared types of the workload's fields other than the carrier, and of the handler.
   let ts ← fs.mapM fun fd => cx.lay fd.ty
   let dataOk ← (fs.zipIdx.filter (·.2 != carrier)).filterMapM fun (fd, i) =>
@@ -209,12 +208,12 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
   let fair ← match setting st "fairness" with
     | none => pure []
     | some e =>
-      let fcx : Cx := { st, unit := main, fn := "fair", self := some "self" }
+      let fcx : Cx := { st, unit := behavior.unit, fn := "fair", self := some "self" }
       match trFairIn sp 1000 (Pipeline.Model.selfTy W) fcx e with
       | .ok fs => pure fs
       | .error _ => throw "the model's fairness is not modelled"
   let (props, propErrs) := propsOf st W
-  discipline file model (((refSegs st initRef).dropLast.getLast?).getD "") (fs[carrier]?.map (·.name) |>.getD "")
+  discipline file model behavior.state (fs[carrier]?.map (·.name) |>.getD "")
     b.iface bs
   let F : FxModel :=
     { ops := ops.map fun p => (p.n, p.act.a), assumes := assumes.map (·.e)
@@ -237,7 +236,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
       exact g.act.ok
     assumes := mem_map_e _ }
   return { F, W, H, O, ok
-           state := ((refSegs st initRef).dropLast.getLast?).getD ""
+           state := behavior.state
            carrier, fields := fs.length
            invNames := (typeOk.map fun _ => typesName) ++ (← (refs "invariants").mapM (refName st)) ++
              handlerOk.map fun _ => handlerTypesName
@@ -254,15 +253,16 @@ def disciplineOf (st0 : _root_.Surface.Check.St) (file : E File) (model : String
   let bs ← boundOf st0
   if bs.isEmpty then return
   let file ← file
-  let some initRef := setting st0 "init" | return
+  if stateless st0 then return
   let st := fxSt st0 bs none
-  let (_, main, _) ← refFn st initRef
+  let behavior ← behaviorOf st
+  let (_, main, _) := behavior.init
   let some c := st.stateTy | return
   let cx : Cx := { st, unit := main, fn := "type_ok" }
   match carrierOf cx bs c with
   | .error _ => return
   | .ok (carrier, b, fs) =>
-    discipline file model (((refSegs st initRef).dropLast.getLast?).getD "")
+    discipline file model behavior.state
       (fs[carrier]?.map (·.name) |>.getD "") b.iface bs
       (fun k => k == "init" || k == "next" || k == "fairness")
 

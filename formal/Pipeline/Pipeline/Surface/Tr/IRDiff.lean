@@ -25,9 +25,9 @@ def fnRef (owner : List String) (f : String) : SExpr :=
 every `fn f(self) -> Bool`, and every `fn f(self, next: State) -> Bool`. -/
 def predsOf (st : _root_.Surface.Check.St) (S : Ty) :
     List (String × Except String TExpr) × List (String × Except String TExpr) :=
-  let owner := match setting st "init" with
-    | some ref => (refSegs st ref).dropLast
-    | none => []
+  let owner := match behaviorOf st with
+    | .ok b => (b.init.2.2.splitOn "::").dropLast
+    | .error _ => []
   let stateC := st.stateTy
   -- The functions of the state's `impl`, by the shape of their signature.
   let fns (shape : List _root_.Surface.Check.Ty → Bool) : List String :=
