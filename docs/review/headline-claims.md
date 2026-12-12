@@ -697,6 +697,12 @@ with `trFull`, and checks handle discipline. `accept_iff` requires all three. Ch
 does not establish acceptance. `accept_typed` gives the accepted model's typing derivation.
 `tr_meaning_of_accept` links that model to the front end used for safety and temporal checks.
 
+**Open proof obligations.** C4 leaves two [F0019 commitments](../F0019-surface-semantics.md#translation-proof-commitments)
+open. [Translation completeness](https://github.com/joshvera/vrai/issues/248) asks whether every
+valid source model in scope translates. [Semantic preservation](https://github.com/joshvera/vrai/issues/249)
+asks whether translation preserves source behaviour through the typed model and IR. Changing
+`x < 10` to `x <= 10` would still type-check but would enable an extra step at `x = 10`.
+
 **Temporal coverage.** A safety verdict can stand even when the translator cannot read a
 property or fairness condition. `propsOf` records unsupported properties. When `fairOf` falls
 back to an empty list, `ignoredOf` marks the unmodelled fairness. `ElabProps` rules out both
