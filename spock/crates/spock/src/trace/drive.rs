@@ -49,7 +49,9 @@ pub struct DriveArgs {
     /// The model to drive, which a file with one model needn't name.
     #[arg(long, value_name = "NAME")]
     model: Option<String>,
-    /// The runs, one per seed: `A..B`, or `N` for one. `SPOCK_DRIVE_SEED` replaces it.
+    /// The runs, one per seed: `A..B`, or `N` for one.
+    /// In streamed drive, SPOCK_DRIVE_SEED selects a replay seed. An empty selection
+    /// fails coverage (16). --plans uses the supplied range and can emit zero plans.
     #[arg(long, value_name = "A..B", default_value = "0..20", value_parser = seeds)]
     seeds: Range<u64>,
     /// The most inputs a run gives.

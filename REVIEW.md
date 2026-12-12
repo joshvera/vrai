@@ -35,7 +35,7 @@ C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read whe
 | C4 Meaning of a `.spock` file | | | | | |
 | C5 Lowering agrees with the typed translator | | | | | |
 | C6 Effect verdicts transfer | | | | | |
-| C7 Trace validator, no false alarms | | | | | |
+| C7 No false rejection when the Lean validator answers | | | | | |
 | C8 redb store spec | | | | | |
 | C9 raft-rs committed-log spec | | | | | |
 | C10 Paxos consensus spec | | | | | |

@@ -81,10 +81,10 @@ enum Command {
     ///
     /// The trace is JSON lines, as `spock check --json` writes a behavior's steps, or a
     /// behavior as `spock check` prints one. What a state of the trace leaves out is unknown,
-    /// and so is `_` (`null` in JSON). The exit code is 0 when a behavior of the model matches
-    /// the trace, 12 or 13 when one does and an invariant or a property fails on it, 14 when
-    /// none does, 16 when it matches but misses a coverage gate, and 150 for an error in the
-    /// spec or the trace, or while checking it.
+    /// and so is `_` (`null` in JSON). Trace check exits 0 for a match,
+    /// 12 or 13 for an invariant or property failure, 14 for divergence, 16 for missed
+    /// coverage, 17 for a mapping error, 18 for excess inconclusive refusals and 150
+    /// for errors. Streamed drive exits 16 for no seeds and 150 for a broken reply.
     Trace(trace::TraceCommand),
     /// Emit TypeScript types for the JSON trace of a model of a `.spock` file.
     Types(types_cmd::TypesArgs),

@@ -110,8 +110,9 @@ a fair path from Init and a path to P may be two incompatible choices.
 
 After checking **every** initial, a successful top-level `possibly` or `possibly_fair`
 shows one shortest path from Init to a qualifying target, including its actions and
-arguments. Ties follow the search's stable state order. Empty Init passes vacuously
-without a witness. JSON keeps named examples in `witnesses` (kind `reachability` or
+arguments. Ties follow the search's stable state order. Stateful explicit checks
+error before property evaluation if no initial state survives constraints.
+JSON keeps named examples in `witnesses` (kind `reachability` or
 `fair_reachability`); the top-level `trace` is still for failures. A fair witness is a
 finite **extendible prefix**, not the infinite suffix or proof for the other initials.
 To replay the prefix, pass the witness's `trace` entries as JSON lines to `spock trace`

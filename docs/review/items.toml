@@ -34,7 +34,7 @@ items = ["FxSafe", "FxRefines", "FxModel.Committed", "FxModel.Behavior", "HSim",
 
 [[claim]]
 id = "C7"
-title = "The trace validator never rejects a conforming driver's log"
+title = "No false rejection when the Lean validator answers"
 items = ["Matcher", "Line", "WStep", "verdict", "verdict_exact", "GapSim", "SkipAt", "Skip", "verdict_skips", "verdict_accepts_of_skips"]
 
 [[claim]]

@@ -9,7 +9,11 @@ Rev 5 makes the rev 4 review's three required edits and its polish:
 
 ## Goal and scope
 
-Every `ok` verdict, every invariant or deadlock violation, and every evaluation-error verdict found under short-circuit evaluation becomes a Lean theorem about the model's Typed TLA semantics (`TypedTLA.eval`, `evalAction`, `Reachable`, `TypedTLA.Temporal`). Liveness `ok` verdicts become theorems too. Liveness violations (fair lassos) are M13's ("M13 status"). An error that only exhaustive (symmetric) evaluation raises is reported inconclusive, with a fallback to the run without symmetry.
+The goal is a Lean theorem for each successful check and each demonstrated violation.
+Today only selected file verdicts have proofs. A Rust success or a CI comparison alone
+gives no theorem. See F0019 for temporal coverage and the separate safety verdict.
+Liveness violations (fair lassos) are M13's ("M13 status"). An error that only exhaustive
+(symmetric) evaluation raises is reported inconclusive, with a fallback to the run without symmetry.
 
 Josh's three directions are met as follows:
 

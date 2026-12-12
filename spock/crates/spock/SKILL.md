@@ -512,11 +512,15 @@ post-state; never use model predictions as observations.
 | `fmt --check` | 0: already formatted; 1: differs; 150: selection/syntax/I/O failure |
 | Invalid command line, including the removed `spock test` | 2 |
 
-For raw check/prove exits, pass `--ignore-expect`: 0/actual success, 10/false assumptions,
+For raw check/prove exits, pass `--ignore-expect`: 0/actual success, 10/false assumptions
+or failed `init_nonempty` in proof mode (including automatic proofs),
 11/deadlock (check), 12/invariant or inductive obligation, 13/property, 15/unknown and
-150/error. A raw success exit alone is not a complete proof when scope is unchecked.
-`trace` retains 0/match, 12/invariant, 13/step property, 14/divergence, 16/matched but failed
-coverage gates, and 150/error. It never grades the model's `expect`.
+150/error. A stateful explicit check with no admitted initial state errors (150).
+A raw proof success can leave requirements unchecked. `--no-vacuity` skips both
+assumption satisfiability and initial-state existence.
+`trace check` retains 0/match, 12/invariant, 13/step property, 14/divergence,
+16/missed coverage, 17/mapping error, 18/excess inconclusive refusals and 150/error.
+Streamed drive also exits 16 for no seeds. Neither uses the model's `expect`.
 
 - `spock check --gpu` JIT-compiles bit-packed exact-state kernels to Apple Silicon Metal
   (macOS) or zero-SDK NVIDIA CUDA/PTX (Linux) with zero lossy fingerprints, replaying

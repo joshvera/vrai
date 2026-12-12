@@ -132,10 +132,9 @@ pub struct TraceArgs {
     /// `finish`.
     #[arg(long, hide = true, conflicts_with_all = ["trace", "log", "strict", "depth_first"])]
     session: bool,
-    /// Check the run as it happens: read its lines on stdin as the system writes them, and
-    /// answer each with a line of JSON on stdout, `{"outcome": {"kind": "took", ..}}` or the
-    /// report that ends the check. At the end of stdin, the run's report (with the coverage
-    /// gates) and its exit code.
+    /// Check nonblank stdin lines as they arrive. Print a JSON answer for each,
+    /// stopping on failure. Clean EOF triggers the final report and coverage checks.
+    /// A read error ends the check with an error (150), even after a matching prefix.
     #[arg(long, conflicts_with_all = ["trace", "log", "strict", "depth_first", "session"])]
     stream: bool,
     /// With --session, how many values its runs may intern before a `reset` opens a new
