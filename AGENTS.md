@@ -12,7 +12,16 @@ Start with [status](docs/STATUS.md), then refresh main and read the linked issue
 
 - Keep Rust changes in spock/ and Lean changes in formal/. For semantic changes, identify the affected F-numbered design and add a regression case. Explain any disagreement between the two implementations.
 - Follow [build instructions](README.md#build). Run the affected tests. For the full `formal/Pipeline` build (`Pipeline.Proofs.Big`, axiom audit, generated modules), push the branch as `codex/*` or `claude/*` and read the `lean-full` run, or dispatch `pipeline` for the differential checks too. Neither is part of the required `Gate` check. Record exact commands, counts, skips, failures and anything unrun. Distinguish Lean theorems, trusted assumptions and observed binary behavior.
-- A PR that defers work on purpose (a skipped check, a parked feature, a cut scope) opens an issue labeled `shortcut` saying what was skipped, why, the risk and what closes it, and links it from a "Shortcuts" section of the affected F-numbered design. Close the issue and drop the line when the work lands. "Limitations" stays reserved for Vrai's documented semantic scope.
+- A PR that defers work on purpose (a skipped check, a parked feature, a cut scope) opens an issue labeled `shortcut` in the format below: what was skipped, why, the risk and what closes it. It links it from a "Shortcuts" section of the affected F-numbered design. Close the issue and drop the line when the work lands. "Limitations" stays reserved for Vrai's documented semantic scope.
 - For changes to reviewed statements follow [REVIEW.md](REVIEW.md). Only a human reviewer signs a claim.
 - Link the PR to the issue. On pause, leave the head SHA, evidence, blockers and next action there. Update [decisions](docs/DECISIONS.md) for lasting choices and status when priorities change.
 - Reviewers identify the SHA, file, consequence and reproducer. Authors answer with a fix and test or counterevidence. Recheck changed heads. Escalate unresolved scope or guarantee changes to Josh. Leave merging and external reporting to Josh unless delegated.
+
+## Write issues
+
+Follow the issue format of upstream spock ([example](https://github.com/leostera/spock/issues/60)).
+
+- Title: `area: what goes wrong`, lowercase after the colon except for names, no trailing period. The area is a crate, command or subsystem (`trace`, `prove`, `spock_engine`, `lean`, `ci`, `raft-rs`). Say the symptom, not the fix: `trace: a log that lost its tail still matches`. A task names what is missing: `props: temporal claims are not inventoried across the corpus`. The `shortcut` label marks a shortcut, not the title.
+- Body: short paragraphs, no headings. A bug opens with `At <sha>.`, then one line of context, a minimal repro with real output, what happens and what you expected. A task or shortcut says what is missing, why it matters (for a shortcut: why it was skipped and the risk) and what closes it.
+- Keep every fact, link and number. Detail that does not fit (provenance, full SHAs, logs, how-tos) goes last, after a `Notes:` line.
+
