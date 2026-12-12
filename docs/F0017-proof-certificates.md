@@ -554,7 +554,6 @@ For Josh:
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
-- [#162](https://github.com/joshvera/vrai/issues/162): NV0 (#157) covers `spock prove` and abstract `spock check`. Fully bound explicit `spock check` still accepts an empty `init`.
 - [#163](https://github.com/joshvera/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
 - [#164](https://github.com/joshvera/vrai/issues/164): no `expect` form matches an `init_nonempty` failure.
 - [#165](https://github.com/joshvera/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.
