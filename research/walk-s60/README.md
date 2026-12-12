@@ -17,7 +17,7 @@ one-based zero-weight picks and ordered inputs. Input hashes use the
 
 ## Pins and method
 
-Local origin/main was caff28afb029ed9370a2e0c3029b7d782eb1180b. Its
+The original local origin/main was caff28afb029ed9370a2e0c3029b7d782eb1180b. Its
 walk-dispatch directory matches PR #236 at caee4746325ec02c1baae1fee7a58490ba52fcee.
 The runner pins that capture by SHA-256 and uses its model headers and
 source pins. The original release from Vrai 2820aa0996ee7efcf5306a0b59ce1c318b0d0927
@@ -61,6 +61,49 @@ flag also exited 2 as intended.
 | `PYTHONOPTIMIZE=1 just verify /private/tmp/walk.hCaaJD --experimental` | Same counts with invalid overrides, byte-identical 10 rows, 17,986 bytes |
 
 Capture SHA-256 is e67efb626340c0941fb328ddbbec21de3f62fbcd0c780bcb46e59584885f96c7.
+
+## Review controls
+
+The experimental control recipe runs one named case. A revision selects
+a separate detached checkout in temporary storage. Omit it to exercise
+the current runner. These runs used Python 3.14.7 with PYTHONOPTIMIZE=1,
+just 1.50.0, Git 2.54.0 (Apple Git-157), rustc 1.97.1 (8bab26f4f),
+and the digest-checked Spock 0.15.0 (unknown) above.
+
+| Recipe | Control exit | Inner result |
+|---|---:|---|
+| `just control /private/tmp/walk.hCaaJD --experimental inventory caff28afb029ed9370a2e0c3029b7d782eb1180b` | 1 | Legacy check exited 2, 0 stdout bytes, 0 of 4 names |
+| `just control /private/tmp/walk.hCaaJD --experimental inventory` | 0 | Capture exited 0, 4 of 4 names in order |
+| `just control /private/tmp/walk.hCaaJD --experimental replacement 3b1c2b553639601d6a0845545310564b5f83f9ba` | 1 | Capture exited 0 with replacement digest, 17,986 bytes |
+| `just control /private/tmp/walk.hCaaJD --experimental replacement` | 0 | Capture exited 0, identical to frozen output |
+| `just control /private/tmp/walk.hCaaJD --experimental digest 3b1c2b553639601d6a0845545310564b5f83f9ba` | 1 | Capture exited 1, compiler sentinel reached (42), 0 stdout bytes |
+| `just control /private/tmp/walk.hCaaJD --experimental digest` | 0 | Capture exited 1, sampler digest mismatch before compiler, 0 stdout bytes |
+| `just control /private/tmp/walk.hCaaJD --experimental omit-zero 3b1c2b553639601d6a0845545310564b5f83f9ba` | 1 | Capture exited 1, generic policy or weights mismatch, 0 stdout bytes |
+| `just control /private/tmp/walk.hCaaJD --experimental omit-zero` | 0 | Capture exited 1, missing State::phase1a=0, 0 stdout bytes |
+
+The base lacks an S60 recipe. The inventory control checks the pinned
+xtask launcher argument list and invokes that exact Spock request on
+three_ballots with the pinned Paxos root and both imports. It exercises
+the subprocess boundary without building xtask. The release reported
+`invalid value 'actions' for '--cover <WHAT>'`. The same ordered equality
+check saw an empty list there and State::phase1a, State::phase1b,
+State::phase2a, State::phase2b in the fixed capture.
+
+The replacement case appends a comment beyond line 584 in a disposable
+testbed clone and confirms ordinary Git reads see the replacement
+(804834416b39a84128249870a25e5b6ab7624feb9f929ec7898ed6f0507055f4).
+Capture disables replacement refs on all blob reads and requires full
+eval.rs SHA-256 01c3b5061e3d77c4758172f8137c574436825940a298508564b198eab6d8bbf2
+before compiling. The digest case separately alters Git output and marks
+any compiler invocation.
+
+The omission control removes one explicit zero from the first walk's
+argument list in a temporary runner copy. The verified binary receives
+the shortened vector. Both versions rejected it. The failing assertion
+on 3b1c2b5 concerns the missing diagnostic detail. Each successful full
+capture ran three searches and twelve walks for ten JSONL rows. All four
+fixed controls passed, none skipped. The optimized test and verify recipes
+above both exited 0 again, with eight tests and unchanged capture bytes.
 
 ## Shortcuts
 

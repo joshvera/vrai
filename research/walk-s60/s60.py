@@ -14,6 +14,7 @@ DISPATCH = Path(__file__).resolve().parent.parent / "walk-dispatch/walks.jsonl"
 DISPATCH_SHA = "8e044dfc23f7b4b022aa85d18f77d7d4ea3f14dd5e8a23e78e9493d815446487"
 SEEDS = (100000000, 200000000)
 SAMPLER = "crates/harness/src/eval.rs"
+SAMPLER_SHA = "01c3b5061e3d77c4758172f8137c574436825940a298508564b198eab6d8bbf2"
 
 
 def digest(data: bytes) -> str:
@@ -119,7 +120,10 @@ def declarations(source: str, coverage: dict) -> list[str]:
 def record(report: dict, weights: dict, steps: int) -> dict:
     expected = {"scheme": "given", "weights": weights}
     if encode(report["weights"]) != encode(expected) or "fallback" in report:
-        raise ValueError("unexpected S60 policy or weights")
+        reported = report["weights"].get("weights", {})
+        missing = [f"{a}={w}" for a, w in weights.items() if a not in reported]
+        detail = f": missing {', '.join(missing)}" if missing else ""
+        raise ValueError(f"unexpected S60 policy or weights{detail}")
     initial, *trace = report["trace"]
     taken = len(trace)
     if (
@@ -156,16 +160,25 @@ def capture(scratch: Path, repo: Path, work: Path) -> list[dict]:
 
     def blob(path: str) -> bytes:
         return subprocess.check_output(
-            ["git", "-C", repo, "show", f"{pins['testbed']}:{path}"]
+            [
+                "git",
+                "--no-replace-objects",
+                "-C",
+                repo,
+                "show",
+                f"{pins['testbed']}:{path}",
+            ]
         )
 
     source = blob(SAMPLER)
+    if digest(source) != SAMPLER_SHA:
+        raise ValueError("sampler digest mismatch")
     sampler = compile_sampler(source, work)
     results = [
         dict(
             policy="S60",
             dispatch_sha256=DISPATCH_SHA,
-            sampler_sha256=digest(source),
+            sampler_sha256=SAMPLER_SHA,
             seeds=SEEDS,
             repeats=2,
             **{k: pins[k] for k in ("vrai", "testbed", "binary_sha256")},
