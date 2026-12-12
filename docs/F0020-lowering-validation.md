@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 176 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
+check") passes for 188 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
 cutover, `E` is the typed translator's model (`Tr.Frontend.tr`, over the source graphs that
 `surface_ast_dump` writes); the text below names `elabModel` where the encodings are the ones
 the translator inherited from it.
@@ -133,7 +133,7 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 | step | theorem | content |
 |---|---|---|
 | L2 | `VT`, `bk`, `VT.eqv` | IR values in `elabModel`'s layout (`bk`), value typing, int and range types as one type (`tyEqv`) |
-| L3 | `liftP_sound`, `liftU_sound`, `sim_minMax`, `sim_lenCard`, `sim_rangeSetExcl`, `sim_rangeExclDiff`, `sim_matchE` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`); consecutive updates at one map key (the same local, literal or constant, or a field or component of such) are one `mapUpdate` of the entry (`updsO_index_group`); `min`/`max` of a set of integers as `elabModel`'s `choose x \in s : \A y \in s : x <= y`; `len` of a set, or of a map's keys, as `setCard`, and `len(s) == 0` as `s == {}`; `lo..<hi` as `elabModel`'s `rangeExcl`; a map literal as `mapUpdate`s from the empty map (`sim_mapLit`); a `match` expression on a variant with flat constructor arms as `elabModel`'s chain of sum matches (`Pattern.lean`); a set comprehension over two binders, the first over a type, as `elabModel`'s union over the type's values (`sim_setOf2`); `enabled(a(args))` as `enabledOf` of the action's lift (`sim_enabled`, below) |
+| L3 | `liftP_sound`, `liftU_sound`, `sim_minMax`, `sim_lenCard`, `sim_rangeSetExcl`, `sim_rangeExclDiff`, `sim_subsets`, `sim_unionAll`, `sim_setMaps`, `sim_matchE` | expressions: an IR expression that evaluates to `w` lifts to a term evaluating to `bk w` under `elabCfg` (checked i64, fuel `recDepth`); consecutive updates at one map key (the same local, literal or constant, or a field or component of such) are one `mapUpdate` of the entry (`updsO_index_group`); `min`/`max` of a set of integers as `elabModel`'s `choose x \in s : \A y \in s : x <= y`; `len` of a set, or of a map's keys, as `setCard`, and `len(s) == 0` as `s == {}`; `lo..<hi` as `elabModel`'s `rangeExcl`; `subsets`, `flatten` and `maps(D, R)` as sets as Typed TLA's `powerset`, `bigUnion` and `setMaps`; a map literal as `mapUpdate`s from the empty map (`sim_mapLit`); a `match` expression on a variant with flat constructor arms as `elabModel`'s chain of sum matches (`Pattern.lean`); a set comprehension over two binders, the first over a type, as `elabModel`'s union over the type's values (`sim_setOf2`); `enabled(a(args))` as `enabledOf` of the action's lift (`sim_enabled`, below) |
 | L4 | `liftS_sound`, `simS_match`, `simS_reqLet`, `simS_maps` | steps with a continuation: `let`, `oneOf` (from `maps(D, R)` with closed keys: one choice per key, then a `mapUpdate` chain from `mapEmpty`, as `elabModel` writes it), `any`, `if`, inlined action calls (`bind`), and `match` on a variant whose patterns are wildcards or constructors of variables and wildcards (one `isCtor` branch per constructor, as `elabModel` writes it); `require let K(..) = e` (a match of one constructor arm and a stopping wildcard) as that constructor's branch alone |
 | L4e | `liftSW_en_sound`, `sim_enabled` | `enabled`: the IR reads an action's outcomes in order up to the first successor (`firstOk`), `elabModel`'s `enabledOf` evaluates the action's lift left to right with short circuits. They agree (`EnS`) on the forms the restricted lift takes: `let`, `oneOf` over a domain in the IR's order (`SimD`'s increasing list), `any`, `if`, and calls of actions in tail position, whose rest `dropTail` drops as `elabModel` inlines them; the IR finds all of a callee's successors before continuing, so a non-tail call, `match` and a choice of a map are refused |
 | L6a | `lifted_safe` | `IRSafe c` gives `SafeC` of the lifted model, constraints, step properties and terminal predicate included; its first invariant is the state's declared types in `Surface.tyOk`'s shape (`tyOkT`, `tyOkT_sound`: ranges, sets, sequences, maps, tuples, structs, variants) |
@@ -151,11 +151,12 @@ and `ewd998_chan` trace. Of the models only the translator accepts, the rest are
 lift (`random`, bit vectors, `toNat`, nested patterns). `braf` now differs in a step property:
 the translator substitutes a tuple `let` that the lift keeps.
 
-**Coverage today.** 173 of 245 models pass. Of the rest, 4 lift and are compared and differ
-in normalisation, and 68 are refused by the lift (`next` 26, `init` 23, invariants 14,
-assumptions 5). The refused code uses, most often: `subsets`, `maps(D, R)` and `unionAll` as
-sets (native in `elabModel`, not yet in the lift), `match` with nested patterns,
-comprehensions over several binders whose outer binder is not a type, `random`.
+**Coverage today.** 188 of the 264 models the translator accepts pass. Of the rest, 8 lift and are compared and differ
+(normalisation, and two whose comprehension or tuple destructuring `aeq` does not match), and
+68 are refused by the lift (`next` 28, `init` 20, invariants 16, declared types 2, assumptions 2). The refused
+code uses, most often: `enabled` with forms the restricted lift refuses, a sequence's
+`elements`, `sum`, comprehensions over several binders whose outer binder is not a type,
+`toNat`, bit vectors, `random`.
 
 **Caveats.** `elabModel` writes `lo..<hi` as `lo..=n-1` for a literal `n` above the least
 integer and otherwise as `lo..=hi` without `hi`, which cannot overflow under checked i64; the

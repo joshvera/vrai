@@ -22,7 +22,7 @@ Verdicts:
 - **does not hold**: they do not say what the claim says; the notes link the issue.
 
 A sign-off covers statements, not proofs, and not `TypedTLA.eval` or the parts of
-the typed translator the packet leaves out. Items pinned to a commit outside vrai's `main` (C5 on PR 67,
+the typed translator the packet leaves out. Items pinned to a commit outside vrai's `main` (see
 C8 to C10 in conformance-testbed) are reviewed as pinned; re-pin and re-read when they move.
 
 ## Sign-offs
