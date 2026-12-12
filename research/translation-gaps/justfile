@@ -1,8 +1,8 @@
 # Experimental research only. Supply a fresh private directory under /private/tmp.
 set export
 GIT_NO_REPLACE_OBJECTS := "1"
-PYTHONOPTIMIZE := "1"
-base := "026b3b7d83910f67043a9cea2dc61aa9182c3b4e"
+PYTHONOPTIMIZE := "2"
+base := "8fa28feb63178f2a4ad68dd500343afe10a7ba20"
 
 prepare dir cache:
     #!/usr/bin/env bash
@@ -36,15 +36,7 @@ experimental-export dir:
     "$d/target/debug/examples/ir_dump" "$d/ir" $(cat "$d/paths") > "$d/exports"
 
 experimental-capture dir:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    cd {{quote(dir)}}
-    shasum -a 256 -c pins
-    d=$PWD
-    cd base
-    pipeline=$PWD/formal/Pipeline/.lake/build/bin/pipeline
-    "$pipeline" trcensus "$d/graphs" > "$d/census"
-    python3 ci/lowercheck.py "$pipeline" "$d/graphs" "$d/ir" "$d/lower.json" --expected ci/lowercheck_expected.txt --proved ci/lowercheck_proved.txt
+    python3 capture.py --experimental {{quote(dir)}}
 
 experimental-report dir:
     python3 gaps.py --experimental {{quote(dir)}} > {{quote(dir)}}/inventory.jsonl

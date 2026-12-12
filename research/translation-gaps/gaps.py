@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sys
 
+from capture import verify
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
 from props import decode, exact, expectations, indexed, reconcile, require, unique
 
@@ -32,7 +34,29 @@ def stem(key):
     return path.removesuffix(".spock").replace("/", "_") + "__" + name
 
 
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def validate_census(key, row):
+    label = " ".join(key)
+    require(type(row.get("ok")) is bool, f"{label}: invalid ok")
+    if not row["ok"]:
+        require(text(row.get("error")), f"{label}: invalid error")
+        return
+    for field in ("translated", "ignored"):
+        values = row.get(field)
+        require(isinstance(values, list) and all(map(text, values)), f"{label}: invalid {field}")
+    fairness = row.get("fairness")
+    require(type(fairness) is int and fairness >= 0, f"{label}: invalid fairness")
+    errors = row.get("unsupported")
+    require(isinstance(errors, list) and all(
+        isinstance(pair, list) and len(pair) == 2 and all(map(text, pair)) for pair in errors
+    ), f"{label}: invalid unsupported")
+
+
 def joined(d: Path, census, lower, ledger):
+    require(census, "empty Lean census")
     root = d / "base/spock"
     graphs = indexed(records(d / "graphs"), "entry", "Rust")
     paths = [str(p.relative_to(root)) for folder in ("examples", "specs")
@@ -52,6 +76,8 @@ def joined(d: Path, census, lower, ledger):
             rust[path, name] = ir
     require(rust, "empty Rust inventory")
     exact("Lean models", rust, lean)
+    for key, row in lean.items():
+        validate_census(key, row)
     filenames = unique(((stem(k), k) for k in rust), "IR filename")
     exact("IR exports", rust, exports)
     files = {p.stem for p in (d / "ir").glob("*.json")}
@@ -79,6 +105,7 @@ def joined(d: Path, census, lower, ledger):
         path, name = key
         src = entries[path]
         request = indexed(src["requests"], "model", path)[name]
+        require(type(request.get("fairness")) is bool, f"{path} {name}: invalid fairness request")
         model = reconcile(path, d / "graphs", (root / path).read_bytes(), request,
                           lean[key], ir, src["declared"], indexed(src["laws"], "alias", path))
         requested.add((model.key, "model"))
@@ -96,7 +123,11 @@ def joined(d: Path, census, lower, ledger):
                                requests=claims, spike=result.get("class"),
                                lift=result.get("lift"), proved=proof.get("checked"),
                                refusedPart=proof.get("refused"),
-                               differences=sorted({item["part"] for item in proof.get("diffs", [])}))
+                               ignored=lean[key].get("ignored"),
+                               spikeDifferences=[item["part"] for item in result.get("diffs", [])],
+                               differences=[dict(part=item["part"], diagnostic=(
+                                   "normalisation" if item["diff"] == "normalisation" else "structural"))
+                                   for item in proof.get("diffs", [])])
     exact("property ledger", requested, ledger)
     for key, row in rows.items():
         require(ledger[key, "model"][0].partition(" ")[2] == row["settings"],
@@ -111,7 +142,8 @@ def inputs(d):
 
 
 def summary(rows):
-    counts = Counter({"models": len(rows), "translation refused": 0, "missing IR": 0})
+    counts = Counter({"models": len(rows), "translation refused": 0, "missing IR": 0,
+                      "ignored fairness": 0})
     kinds = Counter()
     gaps = defaultdict(set)
     for key, row in rows.items():
@@ -129,8 +161,15 @@ def summary(rows):
             gaps["spike " + row["lift"]].add(key)
         if row["refusedPart"]:
             gaps["proved lift refused: " + row["refusedPart"]].add(key)
-        for part in row["differences"]:
-            gaps["proved difference: " + re.sub(r"\[\d+\]", "", part)].add(key)
+        if row["accepted"] and "fairness" in row["ignored"]:
+            counts["ignored fairness"] += 1
+        for part in row["spikeDifferences"]:
+            gaps["spike difference: " + re.sub(r"\[\d+\]", "", part)].add(key)
+        for diff in row["differences"]:
+            gaps[f"proved {diff['diagnostic']}: {diff['part']}"].add(key)
+        if row["differences"]:
+            structural = any(diff["diagnostic"] == "structural" for diff in row["differences"])
+            counts["structural differences" if structural else "spike normalizer succeeds"] += 1
         for identity, evidence in row["requests"].items():
             kind = identity.split()[0]
             kinds[kind] += 1
@@ -157,6 +196,10 @@ if __name__ == "__main__":
     directory_path = directory()
     inventory = joined(directory_path, *inputs(directory_path))
     totals = summary(inventory)
+    if totals["counts"]["ignored fairness"]:
+        ignored = [name for name, row in inventory.items() if "fairness" in (row["ignored"] or [])]
+        raise ValueError(", ".join(ignored) + ": ignored fairness")
+    verify(directory_path)
     print(totals["counts"], totals["requested"], file=sys.stderr)
     print(json.dumps(totals, sort_keys=True))
     for name, row in inventory.items():

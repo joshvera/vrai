@@ -1,12 +1,10 @@
 # Experimental translation inventory for #248 and #249
 
-Bundle base 8fa28feb63178f2a4ad68dd500343afe10a7ba20 (local origin/main).
-The run used 026b3b7d83910f67043a9cea2dc61aa9182c3b4e before the ref advanced.
-The only Spock changes were trace packaging and replay tests. Corpus, exporters,
-Lean and CI inputs are identical. The justfile pins the executed revision.
+The run and justfile use implementation base
+`8fa28feb63178f2a4ad68dd500343afe10a7ba20`. Review fixes start at
+`a59f3115a1e4d94a223de8d04908606ecbfd7f1e`.
 
-153 Rust
-entries under spock/examples and spock/specs yielded 264 models. Rust refused
+153 Rust entries under spock/examples and spock/specs yielded 264 models. Rust refused
 zero, Lean accepted all 264 and zero lacked IR. The gap appears inside accepted
 models and in validating the lowering.
 
@@ -33,9 +31,14 @@ cannot show that every condition has the intended meaning, define the valid
 input language independently or transfer counterexamples back to source.
 
 45 spike matches lack a passing proved check. Across all 76 unproved models,
-68 refused the proved lift and eight differed after normalization. The latter
-include five init and five next differences, overlapping on both keyed_log
-models. Failure to validate leaves the relationship open. A passing
+68 refused the proved lift and eight failed the proved comparison.
+For six of those eight, the spike normalizer **succeeds** where the proved
+comparison fails. [Check.lean](../../formal/Pipeline/Pipeline/Lowering/Check.lean#L77-L84)
+labels these parts `normalisation`. Five involve init and three involve next,
+overlapping on both keyed_log models. Only bosco.four and sliding_puzzles.klotski
+retain structural differences in next after spike normalization.
+
+Failure to validate leaves the relationship open. A passing
 [proved check](../../docs/F0020-lowering-validation.md) supplies one premise
 of a conditional safety theorem. It establishes neither IR safety nor any
 temporal claim. These are binary observations, with no new theorem or audit.
@@ -49,10 +52,14 @@ broad locations. The counts measure exposure, with no estimate of effort.
 
 | Specific gap | Models per gap |
 |---|---:|
+| Spike next difference | 6 |
 | Temporal once, spike random | 5 each |
 | Temporal almost_surely and possibly, spike bit vectors, nested match patterns and match step on a non-variant | 4 each |
 | Temporal positively_all and prev_distinct, spike nested match step patterns | 3 each |
 | Temporal historically, inevitably and since, spike toNat | 2 each |
+
+The other spike difference is in braf.braf. Its nine indexed stepProps
+fields count as one affected model. The model rows retain each field.
 
 The proved lift first stops at next in 28 models and init in 20. Inspect
 those parts before assigning a shared cause. Other recurring sites include
@@ -70,7 +77,11 @@ target directory and builds the pipeline once. Run pin, experimental-export,
 experimental-capture, experimental-report and controls with that same directory.
 The pin recipe records local SHA-256 hashes before execution. Compare with
 pins.sha256 for byte identity to this run. Build paths can change hashes.
-The report recipe compares the generated JSON Lines with the checked-in file.
+Capture checks SHA-256 hashes before and after lowering and records them
+alongside the census and result hashes in capture.sha256.json. The report
+checks those hashes and compares the generated JSON Lines with the checked-in
+file. Use a private directory with no concurrent writers. The manifest
+detects stale evidence and assumes a trusted capture directory.
 
 Each subsequent record identifies an entry path and model, settings (including
 binding digest where applicable), qualified requests, translation and lowering
@@ -81,9 +92,7 @@ property reconciliation for effective names, aliases and inline offsets.
 Missing observations fail the comparison. F0020 is compared against both
 committed ledgers. There is no assumption that an absent result matched.
 
-Controls run with Python optimization enabled. In a separate base checkout
-the initial join missed six of six mutations. The checked join rejects stale
-settings, a lost spike exception, removal of sensor_trace.stale_at_start,
-removal of its translated State::starts_empty request from the ledger, and
-loss of either the lowering record or proved membership for
-lease_deadline.one_change.
+Controls run with PYTHONOPTIMIZE=2. They check the clean report, then
+exercise the same report executable on isolated copies with malformed
+census fields, ignored fairness, missing records and stale evidence.
+See [round 1 evidence](evidence.md) for the observed results.
