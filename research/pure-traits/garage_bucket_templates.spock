@@ -173,5 +173,5 @@ model mc {
     invariants = [State::commutative, State::associative, State::idempotent];
     constraints = [State::bounded];
     properties = [State::convergence];
-    fairness = [all r: Replica, o: Replica { weakly_fair(|s: State| s.gossip(r, o)) }];
+    fairness = [all r: Replica, o: Replica { weakly_fair(fn(s: State) { s.gossip(r, o) }) }];
 }

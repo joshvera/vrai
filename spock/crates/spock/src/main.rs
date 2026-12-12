@@ -261,15 +261,24 @@ struct CheckArgs {
     #[arg(long, conflicts_with_all = ["cover", "symbolic", "gpu"])]
     arms: bool,
     /// Project provably dead State fields (including dead trait subfields) out of explicit-state
-    /// BFS for safety + deadlock models, replaying genuine concrete traces on violation.
-    #[arg(long, conflicts_with = "symbolic")]
+    /// BFS for safety + deadlock models (enabled by default).
+    #[arg(long, conflicts_with_all = ["symbolic", "no_coi", "exact"])]
     coi: bool,
-    /// Enable safety + deadlock BFS Ample-Set Partial-Order Reduction (C0/C1/C2/C3-BFS proviso).
-    #[arg(long, conflicts_with = "symbolic")]
+    /// Disable Cone-of-Influence dead-field projection.
+    #[arg(long, conflicts_with_all = ["symbolic", "coi", "reduce"])]
+    no_coi: bool,
+    /// Enable safety + deadlock BFS Ample-Set Partial-Order Reduction (enabled by default).
+    #[arg(long, conflicts_with_all = ["symbolic", "no_por", "exact"])]
     por: bool,
-    /// Shorthand enabling both `--coi` and `--por` state-space reductions.
-    #[arg(long, conflicts_with = "symbolic")]
+    /// Disable BFS Ample-Set Partial-Order Reduction.
+    #[arg(long, conflicts_with_all = ["symbolic", "por", "reduce"])]
+    no_por: bool,
+    /// Shorthand enabling both `--coi` and `--por` state-space reductions (enabled by default).
+    #[arg(long, conflicts_with_all = ["symbolic", "no_coi", "no_por", "exact"])]
     reduce: bool,
+    /// Disable both COI and POR reductions for exact unreduced BFS counts (1:1 with TLC).
+    #[arg(long, conflicts_with_all = ["symbolic", "coi", "por", "reduce"])]
+    exact: bool,
 }
 
 fn main() -> ExitCode {
@@ -317,7 +326,7 @@ struct NotLoaded {
 /// The spec at `spec`, and its `model` (or its only model) as a program, with the root
 /// inferred from `spec` (RFD0020).
 fn load(spec: &str, model: Option<&str>) -> Result<(String, Program), NotLoaded> {
-    load_with(spec, model, None, spock_types::Constants::Bound)
+    load_with(spec, model, None, spock_types::Constants::Bound, in_color(&std::io::stderr()))
 }
 
 /// Single-model tools use the same fixed import-root policy as suites (RFD0020).
@@ -325,8 +334,9 @@ fn load_with_root(
     spec: &str,
     model: Option<&str>,
     root: Option<&std::path::Path>,
+    color: bool,
 ) -> Result<(String, Program), NotLoaded> {
-    load_with(spec, model, root, spock_types::Constants::Bound)
+    load_with(spec, model, root, spock_types::Constants::Bound, color)
 }
 
 /// Prints a loaded model's warnings (a `symmetry` the code may break) to stderr.
@@ -368,6 +378,7 @@ fn load_with(
     model: Option<&str>,
     root: Option<&std::path::Path>,
     constants: spock_types::Constants,
+    color: bool,
 ) -> Result<(String, Program), NotLoaded> {
     let source = std::fs::read_to_string(spec).map_err(|err| NotLoaded {
         text: format!("{spec}: {err}\n"),
@@ -394,7 +405,7 @@ fn load_with(
         }
         Err(diagnostics) => diagnostics,
     };
-    let text = spock_report::diagnostics(&diagnostics, spec, &source, in_color(&std::io::stderr()));
+    let text = spock_report::diagnostics(&diagnostics, spec, &source, color);
     // A report has one outcome, the first error; the text has every one.
     let Some(first) = diagnostics.first() else {
         return Err(NotLoaded {
@@ -416,7 +427,11 @@ fn check(args: CheckArgs) -> ExitCode {
     let defaults = match config::load(&args.config) {
         Ok(defaults) => defaults,
         Err(error) => {
-            eprintln!("error: {error}");
+            if args.suite.json {
+                eprintln!("{}", json_stderr_error(&error.to_string()));
+            } else {
+                eprintln!("error: {error}");
+            }
             return ExitCode::from(SPEC_ERROR);
         }
     };
@@ -438,8 +453,8 @@ fn check(args: CheckArgs) -> ExitCode {
         suite::run::Engine::Explicit {
             gpu: defaults.gpu(args.gpu, args.no_gpu, args.symbolic),
             max_distinct: args.max_distinct.or(defaults.max_distinct),
-            coi: args.coi || args.reduce,
-            por: args.por || args.reduce,
+            coi: !args.no_coi && !args.exact,
+            por: !args.no_por && !args.exact,
             proof: suite::run::ProofSettings::default(),
         }
     };
@@ -474,6 +489,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
         suite.model.as_deref(),
         suite.root.as_deref(),
         spock_types::Constants::Bound,
+        in_color(&std::io::stderr()),
     );
     let (source, program) = match loaded {
         Ok(loaded) => loaded,
@@ -954,4 +970,43 @@ fn in_color(stream: &impl std::io::IsTerminal) -> bool {
 
 fn location(path: &str, source: &str, span: Span) -> json::Location {
     json::Location::at(path, source, span.lo)
+}
+
+/// Structured single-line JSON records emitted on stderr when `--json` is active, so callers
+/// that merge stdout and stderr (such as BEAM ports) still receive valid JSON lines.
+pub(crate) fn json_stderr_error(message: &str) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "error",
+        "message": message,
+    })
+    .to_string()
+}
+
+pub(crate) fn json_stderr_note(spec: &str, model: Option<&str>, message: &str) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "note",
+        "spec": spec,
+        "model": model,
+        "message": message,
+    })
+    .to_string()
+}
+
+pub(crate) fn json_stderr_diagnostic(
+    spec: &str,
+    model: Option<&str>,
+    message: &str,
+    detail: &str,
+) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "diagnostic",
+        "spec": spec,
+        "model": model,
+        "message": message,
+        "detail": detail,
+    })
+    .to_string()
 }

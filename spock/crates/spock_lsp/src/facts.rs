@@ -247,6 +247,9 @@ fn walk_expr(expr: &Expr, spans: &mut HashSet<(u32, u32)>) {
         ast::ExprKind::Match { scrutinee, arms } => {
             walk_expr(scrutinee, spans);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr(guard, spans);
+                }
                 walk_expr(&arm.body, spans);
             }
         }
@@ -266,18 +269,24 @@ fn walk_expr(expr: &Expr, spans: &mut HashSet<(u32, u32)>) {
             walk_expr(set, spans);
             walk_block(outcome, spans);
         }
-        ast::ExprKind::Closure { params, body } => {
+        ast::ExprKind::Closure { params, body, .. } => {
             for param in params {
-                note(spans, param.name.span);
+                if let Some(id) = param.as_ident() {
+                    note(spans, id.span);
+                }
             }
             walk_expr(body, spans);
         }
+        ast::ExprKind::Try(inner) => walk_expr(inner, spans),
         ast::ExprKind::GenericPath { type_args, .. } => {
             type_args.iter().for_each(|arg| walk_type(arg, spans));
         }
         ast::ExprKind::Bool(_)
         | ast::ExprKind::Int(_)
         | ast::ExprKind::BitVec(_)
+        | ast::ExprKind::Float(_)
+        | ast::ExprKind::Char(_)
+        | ast::ExprKind::Str(_)
         | ast::ExprKind::Path(_)
         | ast::ExprKind::SelfValue
         | ast::ExprKind::Hole => {}
@@ -306,6 +315,10 @@ fn walk_type(ty: &ast::TypeExpr, spans: &mut HashSet<(u32, u32)>) {
         ast::TypeExprKind::Range { lo, hi, .. } => {
             walk_expr(lo, spans);
             walk_expr(hi, spans);
+        }
+        ast::TypeExprKind::Fn { params, ret } => {
+            params.iter().for_each(|p| walk_type(p, spans));
+            walk_type(ret, spans);
         }
     }
 }

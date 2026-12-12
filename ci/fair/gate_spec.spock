@@ -41,7 +41,7 @@ spec main {
     init = State::init;
     next = State::next;
     fairness = [
-        all p: Proc { strongly_fair(|s: State| s.enter(p)) },
-        all p: Proc { weakly_fair(|s: State| s.leave(p)) },
+        all p: Proc { strongly_fair(fn(s: State) { s.enter(p) }) },
+        all p: Proc { weakly_fair(fn(s: State) { s.leave(p) }) },
     ];
 }

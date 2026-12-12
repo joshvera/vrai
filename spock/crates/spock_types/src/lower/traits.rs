@@ -162,8 +162,7 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
                 && matches!(
                     path.last().text.as_str(),
                     "Bool" | "Int" | "Nat" | "Set" | "Seq" | "Option" | "Map"
-                )
-            {
+                ) {
                 path.last().text.clone()
             } else {
                 qualify_in_units(units, unit, path)
@@ -187,11 +186,14 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
             }
         }
         TypeExprKind::Tuple(items) => {
-            let inner: Vec<String> =
-                items.iter().map(|a| ast_type_label(units, unit, a)).collect();
+            let inner: Vec<String> = items.iter().map(|a| ast_type_label(units, unit, a)).collect();
             format!("({})", inner.join(", "))
         }
         TypeExprKind::Range { .. } => "Range".to_owned(),
+        TypeExprKind::Fn { params, ret } => {
+            let ps: Vec<String> = params.iter().map(|p| ast_type_label(units, unit, p)).collect();
+            format!("fn({}) -> {}", ps.join(", "), ast_type_label(units, unit, ret))
+        }
     }
 }
 
@@ -290,9 +292,7 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                     .get(&base)
                     .map(|list| {
                         list.iter()
-                            .filter(|(iu, imp, _)| {
-                                impl_matches_ast(units, *iu, imp, &arg_labels)
-                            })
+                            .filter(|(iu, imp, _)| impl_matches_ast(units, *iu, imp, &arg_labels))
                             .map(|(_, _, ty_key)| ty_key.clone())
                             .collect()
                     })
@@ -473,6 +473,12 @@ fn collect_type_traits<'a>(
             }
         }
         TypeExprKind::Range { .. } => {}
+        TypeExprKind::Fn { params, ret } => {
+            for p in params {
+                collect_type_traits(units, unit, p, structs, seen, out);
+            }
+            collect_type_traits(units, unit, ret, structs, seen, out);
+        }
     }
 }
 
@@ -640,10 +646,7 @@ impl<'a> Lowerer<'a> {
                 let Some(found) = def.impls.iter().find(|i| i.ty_id == ty_id) else {
                     return err(
                         span,
-                        format!(
-                            "{} does not implement trait {key}",
-                            self.program.def(ty_id).name
-                        ),
+                        format!("{} does not implement trait {key}", self.program.def(ty_id).name),
                     );
                 };
                 def.bound = Some(ty_id);
@@ -723,8 +726,7 @@ impl<'a> Lowerer<'a> {
         if active.is_empty() {
             return err(span, format!("trait {} has no implementations in scope", path.text()));
         }
-        let choices: Vec<String> =
-            active.iter().map(|i| format!("{key}={}", i.ty_key)).collect();
+        let choices: Vec<String> = active.iter().map(|i| format!("{key}={}", i.ty_key)).collect();
         let model_name = self.model.as_ref().map(|m| m.name.text.as_str()).unwrap_or("model");
         err(
             span,
@@ -737,17 +739,12 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Computes the abstract `Opaque` shape of a `TypeExpr`, treating `Self` as `self_opaque`.
-    pub(super) fn type_expr_opaque(
-        &mut self,
-        t: &TypeExpr,
-        self_opaque: Option<&str>,
-    ) -> Opaque {
+    pub(super) fn type_expr_opaque(&mut self, t: &TypeExpr, self_opaque: Option<&str>) -> Opaque {
         match &t.kind {
             TypeExprKind::AnyTrait(path, args) => {
                 if args.is_empty() {
                     Opaque::Trait(self.qualify(path))
-                } else if let Ok((inst_key, _)) =
-                    self.instantiate_generic_trait(path, args, t.span)
+                } else if let Ok((inst_key, _)) = self.instantiate_generic_trait(path, args, t.span)
                 {
                     Opaque::Trait(inst_key)
                 } else {
@@ -755,9 +752,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             TypeExprKind::Path(path, args)
-                if path.segments.len() == 1
-                    && args.is_empty()
-                    && path.last().text == "Self" =>
+                if path.segments.len() == 1 && args.is_empty() && path.last().text == "Self" =>
             {
                 match self_opaque {
                     Some(tr) => Opaque::Trait(tr.to_owned()),
@@ -799,6 +794,10 @@ impl<'a> Lowerer<'a> {
                     stack.extend(args.iter());
                 }
                 TypeExprKind::Range { .. } => {}
+                TypeExprKind::Fn { params, ret } => {
+                    stack.extend(params.iter());
+                    stack.push(ret);
+                }
             }
         }
         Ok(())
@@ -1060,9 +1059,7 @@ impl<'a> Lowerer<'a> {
             return Opaque::None;
         }
         crate::grow_stack(|| match &e.kind {
-            ir::ExprKind::Local(id) => {
-                b.local_opaque.get(id).cloned().unwrap_or(Opaque::None)
-            }
+            ir::ExprKind::Local(id) => b.local_opaque.get(id).cloned().unwrap_or(Opaque::None),
             ir::ExprKind::Field(base, field_idx) => {
                 if let Type::Def(struct_id) = *self.program.ty(base.ty)
                     && let Some(tr) = self.field_opaque.get(&(struct_id, *field_idx))
@@ -1078,8 +1075,7 @@ impl<'a> Lowerer<'a> {
                 _ => Opaque::None,
             },
             ir::ExprKind::Tuple(items) => {
-                let parts: Vec<Opaque> =
-                    items.iter().map(|i| self.expr_opaque(b, i)).collect();
+                let parts: Vec<Opaque> = items.iter().map(|i| self.expr_opaque(b, i)).collect();
                 if parts.iter().any(Opaque::is_opaque) {
                     Opaque::Tuple(parts)
                 } else {
@@ -1312,13 +1308,7 @@ impl<'a> Lowerer<'a> {
         // 3. Walk every action body and reject any potentially-failing step after commit.
         for (i, action) in self.program.actions.iter().enumerate() {
             let caller = ActionId(i as u32);
-            self.check_commit_step(
-                caller,
-                &action.body,
-                None,
-                &performs_effect,
-                &can_stop,
-            )?;
+            self.check_commit_step(caller, &action.body, None, &performs_effect, &can_stop)?;
         }
         Ok(())
     }
@@ -1523,11 +1513,8 @@ impl<'a> Lowerer<'a> {
                 self.check_step_lin(action_id, action_name, body, then, state)
             }
             Step::Bind { local, action, args, then } => {
-                let recv_mode = self
-                    .action_self_mode
-                    .get(action)
-                    .copied()
-                    .unwrap_or(SelfMode::Move);
+                let recv_mode =
+                    self.action_self_mode.get(action).copied().unwrap_or(SelfMode::Move);
                 let commits = self.trait_actions.contains(action)
                     && recv_mode == SelfMode::Move
                     && args.first().is_some_and(|a| self.expr_opaque(body, a).is_opaque());
@@ -1607,10 +1594,7 @@ impl<'a> Lowerer<'a> {
             LinUse::Borrow => Ok(()),
             LinUse::Move => {
                 if state.borrowed.contains_key(&key) {
-                    return err(
-                        syn_span,
-                        format!("cannot move `{label}`: borrowed via `&self`"),
-                    );
+                    return err(syn_span, format!("cannot move `{label}`: borrowed via `&self`"));
                 }
                 if state.live.remove(&key).is_some() {
                     state.moved.insert(key, span);
@@ -1713,11 +1697,7 @@ impl<'a> Lowerer<'a> {
                 self.check_expr_lin(body, base, mode, state)
             }
             K::Call(fn_id, args) => {
-                let recv_mode = self
-                    .fn_self_mode
-                    .get(fn_id)
-                    .copied()
-                    .unwrap_or(SelfMode::Borrow);
+                let recv_mode = self.fn_self_mode.get(fn_id).copied().unwrap_or(SelfMode::Borrow);
                 for (i, arg) in args.iter().enumerate() {
                     let arg_mode = if i == 0 && recv_mode == SelfMode::Move {
                         LinUse::Move
@@ -1857,7 +1837,14 @@ impl<'a> Lowerer<'a> {
                 self.check_domain_lin(body, domain, state)?;
                 self.check_expr_lin(body, pred, LinUse::Borrow, state)
             }
-            K::Bool(_) | K::Int(_) | K::BitVec(_) | K::Atom(_, _) | K::Const(_) => Ok(()),
+            K::Bool(_)
+            | K::Int(_)
+            | K::BitVec(_)
+            | K::Float(_)
+            | K::Char(_)
+            | K::Str(_)
+            | K::Atom(_, _)
+            | K::Const(_) => Ok(()),
         }
     }
 

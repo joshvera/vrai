@@ -61,6 +61,7 @@ mutual
           | _ => .mk (.anyTrait p []) sp
         | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (ty m))) sp
         | .mk (.tuple ts) sp => .mk (.tuple (ts.map (ty m))) sp
+        | .mk (.fn ps r) sp => .mk (.fn (ps.map (ty m)) (ty m r)) sp
         | t@(.mk (.range ..) _) => t
 
   def blockAt (fuel : Nat) (m : Sub) : Block → Block :=
@@ -124,14 +125,15 @@ mutual
         | .binary op l r => .binary op (expr m l) (expr m r)
         | .range lo hi inc => .range (expr m lo) (expr m hi) inc
         | .if_ c t o => .if_ (expr m c) (block m t) (o.map (expr m))
-        | .match_ s arms => .match_ (expr m s) (arms.map fun (.mk p b sp) => .mk p (expr m b) sp)
+        | .match_ s arms => .match_ (expr m s) (arms.map fun (.mk p g b sp) => .mk p (g.map (expr m)) (expr m b) sp)
         | .block b => .block (block m b)
         | .within k b => .within k (block m b)
         | .quant q bs b => .quant q (bs.map (binder m)) (block m b)
         | .any bs (.arms xs) => .any (bs.map (binder m)) (.arms (xs.map (expr m)))
         | .any bs (.block b) => .any (bs.map (binder m)) (.block (block m b))
         | .random n s o => .random n (expr m s) (block m o)
-        | .closure ps b => .closure (ps.map fun (.mk n t sp) => .mk n (ty m t) sp) (expr m b)
+        | .closure st ps r b => .closure st (ps.map fun (.mk p t sp) => .mk p (t.map (ty m)) sp) (r.map (ty m)) (expr m b)
+        | .try_ x => .try_ (expr m x)
         | k => k
 end
 def ty (m : Sub) := tyAt checkDepth m

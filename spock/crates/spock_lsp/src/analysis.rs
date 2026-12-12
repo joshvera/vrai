@@ -355,6 +355,8 @@ fn builtin_name(builtin: &ir::Builtin) -> &str {
         B::BitVec(_) => "fixed-width",
         // Internal: `--cover` wraps goals in it; no source writes it.
         B::Defined => "defined",
+        B::Float(_) => "float",
+        B::Text(_) => "text",
     }
 }
 
@@ -591,6 +593,12 @@ fn consider_type(ty: &ast::TypeExpr, offset: u32, found: &mut Option<Hit>) {
             consider_expr(lo, offset, found);
             consider_expr(hi, offset, found);
         }
+        ast::TypeExprKind::Fn { params, ret } => {
+            for p in params {
+                consider_type(p, offset, found);
+            }
+            consider_type(ret, offset, found);
+        }
     }
 }
 
@@ -661,6 +669,9 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
         ast::ExprKind::Match { scrutinee, arms } => {
             consider_expr(scrutinee, offset, found);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    consider_expr(guard, offset, found);
+                }
                 consider_expr(&arm.body, offset, found);
             }
         }
@@ -702,12 +713,18 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
             consider_expr(set, offset, found);
             consider_block(outcome, offset, found);
         }
-        ast::ExprKind::Closure { params, body } => {
+        ast::ExprKind::Closure { params, ret, body, .. } => {
             for param in params {
-                consider_type(&param.ty, offset, found);
+                if let Some(ty) = &param.ty {
+                    consider_type(ty, offset, found);
+                }
+            }
+            if let Some(r) = ret {
+                consider_type(r, offset, found);
             }
             consider_expr(body, offset, found);
         }
+        ast::ExprKind::Try(inner) => consider_expr(inner, offset, found),
         _ => {}
     }
 }

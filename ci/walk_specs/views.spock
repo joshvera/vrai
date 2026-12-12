@@ -57,9 +57,9 @@ model round {
     next = State::next;
     deadlock = false;
     fairness = [
-        weakly_fair(State::tick, changes: |s: State| s.seen),
-        strongly_fair(State::flip, changes: |s: State| (s.noise, s.seen)),
-        all k: Hour { weakly_fair(|s: State| s.to(k), changes: |s: State| (s.n, s.flips)) },
+        weakly_fair(State::tick, changes: fn(s: State) { s.seen }),
+        strongly_fair(State::flip, changes: fn(s: State) { (s.noise, s.seen) }),
+        all k: Hour { weakly_fair(fn(s: State) { s.to(k) }, changes: fn(s: State) { (s.n, s.flips) }) },
     ];
     refines = [view_spec::main via State::as_spec];
 }

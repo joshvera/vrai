@@ -613,6 +613,43 @@ impl<'p> Reader<'p> {
                 }
                 whole(Value::BitVec(bits))
             }
+            (ExprKind::Char(c), Type::Char) => whole(Value::Char(*c)),
+            (ExprKind::Str(s), Type::String) => whole(Value::String(s.clone())),
+            (ExprKind::Float(raw), Type::Float(ft)) => {
+                let v = spock_ir::float::parse_literal(raw, *ft)
+                    .map_err(|err| at.error(e.span, err))?;
+                if v.ty != *ft {
+                    return Err(expected(&format!("`{raw}` of type {}", v.ty)));
+                }
+                whole(Value::Float(v))
+            }
+            (ExprKind::Path(p), Type::Float(ft)) if p.segments.len() == 1 => {
+                let name = &p.last().text;
+                match parse_text_special_float(name, *ft, false) {
+                    Some(v) => whole(Value::Float(v)),
+                    None => Err(expected(&format!("`{name}`"))),
+                }
+            }
+            (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Float(ft)) => {
+                match &operand.kind {
+                    ExprKind::Float(raw) => {
+                        let v = spock_ir::float::parse_literal(raw, *ft)
+                            .map_err(|err| at.error(operand.span, err))?;
+                        if v.ty != *ft {
+                            return Err(expected(&format!("`{raw}` of type {}", v.ty)));
+                        }
+                        whole(Value::Float(v.negate()))
+                    }
+                    ExprKind::Path(p) if p.segments.len() == 1 => {
+                        let name = &p.last().text;
+                        match parse_text_special_float(name, *ft, true) {
+                            Some(v) => whole(Value::Float(v)),
+                            None => Err(expected(&format!("`-{name}`"))),
+                        }
+                    }
+                    _ => Err(expected("an expression")),
+                }
+            }
             (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Int | Type::Range { .. }) => {
                 match operand.kind {
                     ExprKind::Int(n) => whole(Value::Int(-n)),
@@ -786,7 +823,9 @@ impl<'p> Reader<'p> {
     fn text_of(&self, e: &Expr) -> String {
         match &e.kind {
             ExprKind::Int(n) => n.to_string(),
-            ExprKind::BitVec(raw) => raw.clone(),
+            ExprKind::BitVec(raw) | ExprKind::Float(raw) => raw.clone(),
+            ExprKind::Char(c) => format!("{c:?}"),
+            ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Path(p) => p.last().text.clone(),
             ExprKind::Set(_) | ExprKind::Map(_) => "a set or a map".to_owned(),
@@ -1117,6 +1156,47 @@ impl<'p> Reader<'p> {
                 whole(Value::BitVec(bits))
             }
             (J::Bool(b), Type::Bool) => whole(Value::Bool(*b)),
+            (J::Number(n), Type::Float(ft)) => match ft {
+                spock_ir::float::FloatType::F32 => match n.to_string().parse::<f32>() {
+                    Ok(f) => whole(Value::Float(spock_ir::float::FloatVal::from_bits(
+                        *ft,
+                        f.to_bits() as u64,
+                    ))),
+                    Err(_) => Err(format!("{path}: expected {ft}, found {n}")),
+                },
+                _ => match n.as_f64() {
+                    Some(f) => whole(Value::Float(spock_ir::float::FloatVal::from_f64(*ft, f))),
+                    None => Err(format!("{path}: expected {ft}, found {n}")),
+                },
+            },
+            (J::String(s), Type::Float(ft)) => match s.as_str() {
+                "NaN" => whole(Value::Float(spock_ir::float::FloatVal::nan(*ft))),
+                "Infinity" | "Inf" => {
+                    if *ft == spock_ir::float::FloatType::F8 {
+                        return Err(format!(
+                            "{path}: f8 (OCP E4M3FN) has no infinity representation"
+                        ));
+                    }
+                    whole(Value::Float(spock_ir::float::FloatVal::inf(*ft)))
+                }
+                "-Infinity" | "-Inf" => {
+                    if *ft == spock_ir::float::FloatType::F8 {
+                        return Err(format!(
+                            "{path}: f8 (OCP E4M3FN) has no infinity representation"
+                        ));
+                    }
+                    whole(Value::Float(spock_ir::float::FloatVal::neg_inf(*ft)))
+                }
+                _ => Err(format!("{path}: expected {ft}, found {s:?}")),
+            },
+            (J::String(s), Type::String) => whole(Value::String(s.clone())),
+            (J::String(s), Type::Char) => {
+                let mut chars = s.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => whole(Value::Char(c)),
+                    _ => Err(format!("{path}: expected a single Unicode scalar Char, found {s:?}")),
+                }
+            }
             (J::Number(n), Type::Int | Type::Range { .. }) => match n.as_i64() {
                 Some(n) => whole(Value::Int(n)),
                 None => Err(expected()),
@@ -1355,6 +1435,37 @@ fn list(items: &[&str]) -> String {
 /// `a, b or c`.
 fn list_or(items: &[&str]) -> String {
     joined(items, "or")
+}
+
+fn parse_text_special_float(
+    name: &str,
+    ft: spock_ir::float::FloatType,
+    neg: bool,
+) -> Option<spock_ir::float::FloatVal> {
+    use spock_ir::float::{FloatType as FT, FloatVal};
+    let (kind, suffix) = if let Some(rest) = name.strip_prefix("NaN") {
+        ("NaN", rest)
+    } else if let Some(rest) = name.strip_prefix("Inf") {
+        ("Inf", rest)
+    } else {
+        ("Inf", name.strip_prefix("Infinity")?)
+    };
+    let parsed_ty = match suffix {
+        "" => ft,
+        "f8" => FT::F8,
+        "f16" => FT::F16,
+        "f32" => FT::F32,
+        "f64" => FT::F64,
+        _ => return None,
+    };
+    if parsed_ty != ft {
+        return None;
+    }
+    match kind {
+        "NaN" if !neg => Some(FloatVal::nan(ft)),
+        "Inf" if ft != FT::F8 => Some(if neg { FloatVal::neg_inf(ft) } else { FloatVal::inf(ft) }),
+        _ => None,
+    }
 }
 
 fn joined(items: &[&str], last: &str) -> String {

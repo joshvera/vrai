@@ -647,13 +647,13 @@ def namesIn (e : Expr) : List String :=
       | .binary _ l r => ex l ++ ex r
       | .range lo hi _ => ex lo ++ ex hi
       | .if_ c t o => ex c ++ bl t ++ (o.map ex).getD []
-      | .match_ s arms => ex s ++ arms.flatMap fun (.mk _ b _) => ex b
+      | .match_ s arms => ex s ++ arms.flatMap fun (.mk _ g b _) => (g.map ex).getD [] ++ ex b
       | .block b | .within _ b => bl b
       | .quant _ bs b => bs.flatMap bd ++ bl b
       | .any bs (.arms xs) => bs.flatMap bd ++ xs.flatMap ex
       | .any bs (.block b) => bs.flatMap bd ++ bl b
       | .random _ s o => ex s ++ bl o
-      | .closure _ b => ex b
+      | .closure _ _ _ b | .try_ b => ex b
       | _ => []
   ,  bl : Nat → Block → List String
     | 0, _ => []

@@ -38,7 +38,7 @@ fn f(self, o: Option<Int>) -> Bool {
 //                           ^ operator
 //                                   ^ number
 //                                        ^ character.special
-    let g = |s: State| s.next() << 1;
+    let g = fn(s: State) { s.next() << 1 };
 //          ^ punctuation.bracket
 //           ^ variable.parameter
 //                              ^ operator

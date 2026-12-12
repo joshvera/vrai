@@ -23,7 +23,7 @@ model small {
 //  ^ keyword
 //                             ^ keyword
 //                                        ^ function
-    fairness = [weakly_fair(|s: State| s.next())];
+    fairness = [weakly_fair(fn(s: State) { s.next() })];
 //  ^ property
 //              ^ function.builtin
     deadlock = false;

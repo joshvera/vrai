@@ -5,8 +5,8 @@ struct State { x: Int }
 impl State {
     action init() -> State { State { x: 0 } }
     action next(self) -> State { require self.x < 3; Self { ..self, x: self.x + 1 } }
-    fn always_flag() -> Temporal { always(|s: State| FLAG) }
-    fn starts_flag() -> Temporal { |s: State| FLAG }
+    fn always_flag() -> Temporal { always(fn(s: State) { FLAG }) }
+    fn starts_flag() -> Temporal { fn(s: State) { FLAG } }
 }
 model a { init = State::init; next = State::next; deadlock = false; properties = [State::always_flag]; }
 model b { init = State::init; next = State::next; deadlock = false; properties = [State::starts_flag]; }

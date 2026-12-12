@@ -68,8 +68,8 @@ describe("release boundary parsers", () => {
   for (const invalid of ["abc", "A".repeat(40), "a".repeat(39), source + "\n"]) {
     test("reject source " + JSON.stringify(invalid), () => expect(() => parseSha(invalid)).toThrow());
   }
-  test("publish12, vendor5, npm2 explicit", () => {
-    expect(CRATES).toHaveLength(12); expect(Object.keys(TARGETS)).toHaveLength(5); expect(NPM).toHaveLength(2);
+  test("publish13, vendor5, npm3 explicit", () => {
+    expect(CRATES).toHaveLength(13); expect(Object.keys(TARGETS)).toHaveLength(5); expect(NPM).toHaveLength(3);
   });
   test("check actual source without git/network or version relabel", () => {
     const root = resolve(import.meta.dir, "../..");

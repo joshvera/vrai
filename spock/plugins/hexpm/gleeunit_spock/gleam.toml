@@ -1,0 +1,13 @@
+name = "gleeunit_spock"
+version = "0.15.0"
+description = "Gleam `use <- spock.expect(...)` bridge for `spock trace` conformance (Erlang & JavaScript)"
+licences = ["MIT"]
+repository = { type = "github", user = "leostera", repo = "spock", path = "plugins/hexpm/gleeunit_spock" }
+gleam = ">= 1.19.2"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+spock = { path = "../spock" }
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

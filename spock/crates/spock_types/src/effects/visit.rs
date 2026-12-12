@@ -15,6 +15,9 @@ pub(super) fn visit_expr<'f>(e: &'f Expr, f: &mut impl FnMut(&'f Expr)) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Path(_)
         | ExprKind::GenericPath { .. }
         | ExprKind::SelfValue
@@ -63,7 +66,7 @@ pub(super) fn visit_expr<'f>(e: &'f Expr, f: &mut impl FnMut(&'f Expr)) {
             visit_expr(base, f);
             visit_expr(index, f);
         }
-        ExprKind::Unary { operand, .. } => visit_expr(operand, f),
+        ExprKind::Unary { operand, .. } | ExprKind::Try(operand) => visit_expr(operand, f),
         ExprKind::Binary { lhs, rhs, .. } => {
             visit_expr(lhs, f);
             visit_expr(rhs, f);
@@ -81,7 +84,12 @@ pub(super) fn visit_expr<'f>(e: &'f Expr, f: &mut impl FnMut(&'f Expr)) {
         }
         ExprKind::Match { scrutinee, arms } => {
             visit_expr(scrutinee, f);
-            arms.iter().for_each(|a| visit_expr(&a.body, f));
+            for a in arms {
+                if let Some(g) = &a.guard {
+                    visit_expr(g, f);
+                }
+                visit_expr(&a.body, f);
+            }
         }
         ExprKind::Block(b) | ExprKind::Within { body: b, .. } => visit_block(b, f),
         ExprKind::Quant { binders, body, .. } => {
@@ -187,6 +195,10 @@ impl Subst<'_> {
             TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
                 ts.iter_mut().for_each(|a| self.ty(a))
             }
+            TypeExprKind::Fn { params, ret } => {
+                params.iter_mut().for_each(|a| self.ty(a));
+                self.ty(ret);
+            }
             TypeExprKind::Range { .. } => {}
         }
     }
@@ -234,6 +246,9 @@ impl Subst<'_> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Path(_)
             | ExprKind::SelfValue
             | ExprKind::Hole => {}
@@ -282,7 +297,7 @@ impl Subst<'_> {
                 self.expr(base);
                 self.expr(index);
             }
-            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Unary { operand, .. } | ExprKind::Try(operand) => self.expr(operand),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
@@ -300,7 +315,12 @@ impl Subst<'_> {
             }
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);
-                arms.iter_mut().for_each(|a| self.expr(&mut a.body));
+                for a in arms {
+                    if let Some(g) = &mut a.guard {
+                        self.expr(g);
+                    }
+                    self.expr(&mut a.body);
+                }
             }
             ExprKind::Block(b) | ExprKind::Within { body: b, .. } => self.block(b),
             ExprKind::Quant { binders, body, .. } => {
@@ -318,8 +338,11 @@ impl Subst<'_> {
                 self.expr(set);
                 self.block(outcome);
             }
-            ExprKind::Closure { params, body } => {
-                params.iter_mut().for_each(|p| self.ty(&mut p.ty));
+            ExprKind::Closure { params, ret, body, .. } => {
+                params.iter_mut().filter_map(|p| p.ty.as_mut()).for_each(|t| self.ty(t));
+                if let Some(r) = ret {
+                    self.ty(r);
+                }
                 self.expr(body);
             }
         }

@@ -50,6 +50,13 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// Exact unreduced BFS (`coi: false, por: false`), for 1:1 TLC state-count parity.
+    pub fn exact() -> Self {
+        Self { coi: false, por: false, ..Self::default() }
+    }
+}
+
 /// What a check found. It serializes, so a cache can keep it (RFD0002).
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Report {
@@ -308,6 +315,9 @@ pub(crate) fn decode(program: &Program, store: &Store, w: Word, ty: Ty) -> Value
         Type::Bool => Value::Bool(w == Word::TRUE),
         Type::Int | Type::Nat | Type::Range { .. } => Value::Int(int_of(store, w)),
         Type::BitVec(_) => Value::BitVec(crate::bitvec::read(store, w)),
+        Type::Float(_) => Value::Float(crate::float::read(store, w)),
+        Type::Char => Value::Char(w.as_char()),
+        Type::String => Value::String(crate::text::read_str(store, w)),
         Type::Def(id) => match &program.def(*id).kind {
             TypeDefKind::Atoms(_) | TypeDefKind::Abstract => Value::Atom(*id, w.index()),
             TypeDefKind::Variant(ctors) => {

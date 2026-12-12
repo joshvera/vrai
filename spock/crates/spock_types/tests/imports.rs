@@ -246,10 +246,7 @@ fn module_paths_are_names_under_the_root() {
         error("use lib::a.spock;"),
         "a module path separates its names with `::` and leaves out `.spock`: write `use lib::a;`"
     );
-    assert_eq!(
-        error("use lib::model;"),
-        "expected a name after `::`, found the keyword `model`"
-    );
+    assert_eq!(error("use lib::model;"), "expected a name after `::`, found the keyword `model`");
     let Ok(file) = spock_syntax::parse("use lib::net::a as x;") else { panic!("parses") };
     let Some(spock_syntax::ast::Item::Use(u)) = file.items.first() else { panic!("a use") };
     assert_eq!(u.module.text(), "lib::net::a");

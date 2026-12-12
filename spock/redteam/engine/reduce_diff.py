@@ -13,6 +13,7 @@ time budget, asserting:
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
@@ -44,6 +45,7 @@ def main():
     ap.add_argument("--spock", default="target/release/spock")
     ap.add_argument("--pairs", default="specs/pairs.json")
     ap.add_argument("--timeout", type=float, default=10.0)
+    ap.add_argument("--jobs", type=int, default=1)
     args = ap.parse_args()
 
     spock = os.path.expanduser(args.spock)
@@ -64,55 +66,70 @@ def main():
     ]:
         cases.append((spec, model))
 
+    def check_case(case):
+        spec, model = case
+        base = run_one(spock, spec, model, ["--exact"], args.timeout)
+        if base is None:
+            return ("skip", 0, 0, [])
+        if "error" in base:
+            return ("checked", 0, 0, [(spec, model, "exact", base["error"])])
+
+        bk = outcome_key(base)
+        bd = base.get("distinct", 0)
+        btrace = base.get("trace", [])
+        local_failures = []
+        c_red = 0
+        p_red = 0
+
+        for mode, flag in [
+            ("coi", ["--coi", "--no-por"]),
+            ("por", ["--no-coi", "--por"]),
+            ("default", []),
+        ]:
+            res = run_one(spock, spec, model, flag, args.timeout)
+            if res is None:
+                continue
+            if "error" in res:
+                local_failures.append((spec, model, mode, res["error"]))
+                continue
+            rk = outcome_key(res)
+            rd = res.get("distinct", 0)
+            rtrace = res.get("trace", [])
+            if rk != bk:
+                local_failures.append((spec, model, mode, f"outcome mismatch: base={bk} vs {mode}={rk}"))
+                continue
+            if rd > bd and bk[0] == "ok":
+                local_failures.append((spec, model, mode, f"distinct grew: base={bd} vs {mode}={rd}"))
+                continue
+            if mode == "coi" and len(btrace) > 0 and len(rtrace) != len(btrace):
+                local_failures.append(
+                    (spec, model, mode, f"COI trace length changed: base={len(btrace)} vs coi={len(rtrace)}")
+                )
+                continue
+            if len(btrace) > 0 and len(rtrace) == 0:
+                local_failures.append((spec, model, mode, "empty counterexample trace"))
+                continue
+            if mode == "coi" and rd < bd:
+                c_red = 1
+            if mode == "por" and rd < bd:
+                p_red = 1
+        return ("checked", c_red, p_red, local_failures)
+
     checked = 0
     skipped = 0
     coi_reduced = 0
     por_reduced = 0
     failures = []
 
-    for spec, model in cases:
-        base = run_one(spock, spec, model, [], args.timeout)
-        if base is None:
-            skipped += 1
-            continue
-        if "error" in base:
-            failures.append((spec, model, "exact", base["error"]))
-            continue
-
-        bk = outcome_key(base)
-        bd = base.get("distinct", 0)
-        btrace = base.get("trace", [])
-
-        for mode, flag in [("coi", ["--coi"]), ("por", ["--por"]), ("reduce", ["--reduce"])]:
-            res = run_one(spock, spec, model, flag, args.timeout)
-            if res is None:
-                # POR forces 1 worker so a huge model near the 10s boundary may exceed timeout.
-                continue
-            if "error" in res:
-                failures.append((spec, model, mode, res["error"]))
-                continue
-            rk = outcome_key(res)
-            rd = res.get("distinct", 0)
-            rtrace = res.get("trace", [])
-            if rk != bk:
-                failures.append((spec, model, mode, f"outcome mismatch: base={bk} vs {mode}={rk}"))
-                continue
-            if rd > bd and bk[0] == "ok":
-                failures.append((spec, model, mode, f"distinct grew: base={bd} vs {mode}={rd}"))
-                continue
-            if mode == "coi" and len(btrace) > 0 and len(rtrace) != len(btrace):
-                failures.append(
-                    (spec, model, mode, f"COI trace length changed: base={len(btrace)} vs coi={len(rtrace)}")
-                )
-                continue
-            if len(btrace) > 0 and len(rtrace) == 0:
-                failures.append((spec, model, mode, "empty counterexample trace"))
-                continue
-            if mode == "coi" and rd < bd:
-                coi_reduced += 1
-            if mode == "por" and rd < bd:
-                por_reduced += 1
-        checked += 1
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        for status, c_red, p_red, local_failures in pool.map(check_case, cases):
+            if status == "skip":
+                skipped += 1
+            else:
+                checked += 1
+                coi_reduced += c_red
+                por_reduced += p_red
+                failures.extend(local_failures)
 
     print(
         f"Checked {checked} models ({skipped} skipped >{args.timeout}s): "

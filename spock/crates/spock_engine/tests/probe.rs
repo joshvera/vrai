@@ -25,8 +25,8 @@ spec main {
     init = State::init;
     next = State::next;
     fairness = [
-        weakly_fair(State::next, changes: |s: State| s.n),
-        all k: Hour { strongly_fair(|s: State| s.to(k)) },
+        weakly_fair(State::next, changes: fn(s: State) { s.n }),
+        all k: Hour { strongly_fair(fn(s: State) { s.to(k) }) },
     ];
 }
 model round {

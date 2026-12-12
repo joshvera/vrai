@@ -81,13 +81,7 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
 
     // Observable reads: all fields read by invariants, inductive invariants, constraints, terminal.
     let mut obs_reads = 0u64;
-    for &fid in m
-        .invariants
-        .iter()
-        .chain(&m.inductive)
-        .chain(&m.constraints)
-        .chain(&m.terminal)
-    {
+    for &fid in m.invariants.iter().chain(&m.inductive).chain(&m.constraints).chain(&m.terminal) {
         obs_reads |= analyzer.fn_reads(fid);
     }
 
@@ -335,7 +329,10 @@ impl<'p> MaskAnalyzer<'p> {
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
             | ExprKind::Local(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(op, e) => {
                 if matches!(op, UnOp::Neg) && !is_small_int(self.p, e) {
                     *can_err = true;
@@ -377,6 +374,8 @@ impl<'p> MaskAnalyzer<'p> {
                         | Builtin::Subsets
                         | Builtin::Maps
                         | Builtin::BitVec(_)
+                        | Builtin::Float(spock_ir::float::FloatOp::ToInt)
+                        | Builtin::Text(spock_ir::TextOp::StrIndex | spock_ir::TextOp::StrSlice)
                 ) {
                     *can_err = true;
                 }

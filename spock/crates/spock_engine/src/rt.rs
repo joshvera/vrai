@@ -275,6 +275,18 @@ impl<'s> Heap<'s> {
         self.writer.intern(Kind::BitVec, &crate::bitvec::entry(value))
     }
 
+    pub(crate) fn float(&mut self, value: spock_ir::float::FloatVal) -> Word {
+        self.writer.intern(Kind::Float, &crate::float::entry(value))
+    }
+
+    pub(crate) fn intern_raw(&mut self, kind: Kind, words: &[Word]) -> Word {
+        self.writer.intern(kind, words)
+    }
+
+    pub(crate) fn string(&mut self, s: &str) -> Word {
+        crate::text::intern_str(self, s)
+    }
+
     pub fn as_int(&self, w: Word) -> i64 {
         int_of(self.store, w)
     }
@@ -489,6 +501,65 @@ impl<'s> Heap<'s> {
         Ok(self.set(&mut subsets))
     }
 
+    /// How many subsets `s` has, for streaming iteration without building the powerset.
+    /// Capped at 2^54 so every subset index fits in a small integer word and binomial
+    /// coefficients `C(n, k)` never overflow `u64`.
+    pub fn subsets_count(&self, s: Word) -> Result<usize> {
+        let n = self.store.words(s).len();
+        if n > 54 || (1u64 << n) > usize::MAX as u64 {
+            return err(format!(
+                "the subsets of a set of {n} elements are more than spock builds (2^{MAX_SUBSETS_OF})"
+            ));
+        }
+        Ok(1usize << n)
+    }
+
+    /// How many elements `s.subsets()` has, without building it, enforcing the same build
+    /// limit as [`Heap::subsets`].
+    pub fn subsets_len(&mut self, s: Word) -> Result<Word> {
+        let n = self.store.words(s).len();
+        if n > MAX_SUBSETS_OF {
+            return err(format!(
+                "the subsets of a set of {n} elements are more than spock builds (2^{MAX_SUBSETS_OF})"
+            ));
+        }
+        Ok(self.int(1i64 << n))
+    }
+
+    /// The `idx`-th subset of `s` in Spock's canonical set order (shorter first, then
+    /// lexicographical), matching `self.subsets(s)[idx]` without building the powerset.
+    pub fn subset_at(&mut self, s: Word, idx: Word) -> Word {
+        let store = self.store;
+        let elements = store.words(s);
+        let n = elements.len();
+        let mut rem = self.as_int(idx) as u64;
+        let mut k = 0usize;
+        loop {
+            let count = binom(n, k);
+            if rem < count {
+                break;
+            }
+            rem -= count;
+            k += 1;
+        }
+        let mut out = self.take_scratch();
+        out.reserve(k);
+        let mut left = k;
+        for (i, &el) in elements.iter().enumerate() {
+            if left == 0 {
+                break;
+            }
+            let with_el = binom(n - 1 - i, left - 1);
+            if rem < with_el {
+                out.push(el);
+                left -= 1;
+            } else {
+                rem -= with_el;
+            }
+        }
+        self.intern_scratch(Kind::Set, out)
+    }
+
     /// How many elements the set `lo..=hi` (`inclusive`) or `lo..hi` has, if it is one the
     /// runtime builds: none when the bounds cross, and an error past [`MAX_ELEMENTS`].
     fn range_count(lo: i64, hi: i64, inclusive: bool) -> Result<usize> {
@@ -592,6 +663,77 @@ impl<'s> Heap<'s> {
                 digits[i] = 0;
             }
         }
+    }
+
+    /// How many maps `maps(keys, values)` has, for streaming iteration without building the
+    /// set. Capped at [`crate::word::SMALL_MAX`] so every index fits in a small integer word.
+    pub fn maps_count(&self, keys: Word, values: Word) -> Result<usize> {
+        let (ks, vs) = (self.store.words(keys).len(), self.store.words(values).len());
+        if ks == 0 {
+            return Ok(1);
+        }
+        if vs == 0 {
+            return Ok(0);
+        }
+        if vs == 1 {
+            return Ok(1);
+        }
+        let Ok(exp) = u32::try_from(ks) else {
+            return err("there are more such maps than spock builds");
+        };
+        match (vs as u64).checked_pow(exp) {
+            Some(n) if n <= crate::word::SMALL_MAX as u64 && n <= usize::MAX as u64 => {
+                Ok(n as usize)
+            }
+            _ => err("there are more such maps than spock builds"),
+        }
+    }
+
+    /// How many elements `maps(keys, values)` has, without building it, enforcing the same
+    /// build limit as [`Heap::maps`].
+    pub fn maps_len(&mut self, keys: Word, values: Word) -> Result<Word> {
+        let (ks, vs) = (self.store.words(keys).len(), self.store.words(values).len());
+        let count = (vs as f64).powi(ks as i32);
+        if count > MAX_ELEMENTS as f64 {
+            return err("there are more such maps than spock builds");
+        }
+        let n = if ks == 0 {
+            1i64
+        } else if vs == 0 {
+            0i64
+        } else {
+            (vs as i64).pow(ks as u32)
+        };
+        Ok(self.int(n))
+    }
+
+    /// The `idx`-th map of `maps(keys, values)` in Spock's canonical map order (last key
+    /// turns fastest), matching `self.maps(keys, values)[idx]` without building the set.
+    pub fn map_at(&mut self, keys: Word, values: Word, idx: Word) -> Word {
+        let store = self.store;
+        let (ks, vs) = (store.words(keys), store.words(values));
+        let mut out = self.take_scratch();
+        out.resize(2 * ks.len(), Word::FALSE);
+        let base = vs.len() as u64;
+        let mut rem = self.as_int(idx) as u64;
+        for i in (0..ks.len()).rev() {
+            let d = (rem % base) as usize;
+            rem /= base;
+            out[2 * i] = ks[i];
+            out[2 * i + 1] = vs[d];
+        }
+        self.intern_scratch(Kind::Map, out)
+    }
+
+    /// Whether map `m` is in `maps(keys, values)`, without building `maps(keys, values)`.
+    pub fn in_maps(&self, m: Word, keys: Word, values: Word) -> bool {
+        let store = self.store;
+        let pairs = store.words(m).as_chunks::<2>().0;
+        let ks = store.words(keys);
+        if pairs.len() != ks.len() {
+            return false;
+        }
+        pairs.iter().zip(ks).all(|(p, k)| p[0] == *k && self.contains(values, p[1]))
     }
 
     // Maps.
@@ -819,6 +961,19 @@ impl<'s> Heap<'s> {
     }
 }
 
+/// Binomial coefficient `C(n, k)`, exact without `u64` overflow for all `n <= 54`.
+fn binom(n: usize, k: usize) -> u64 {
+    if k > n {
+        return 0;
+    }
+    let k = k.min(n - k);
+    let mut c: u64 = 1;
+    for i in 0..k {
+        c = c * (n - i) as u64 / (i + 1) as u64;
+    }
+    c
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -928,6 +1083,49 @@ mod tests {
             assert_eq!(heap.get(replaced, last).unwrap(), int(-1));
             let removed = heap.remove(replaced, new);
             assert!(!heap.has_key(removed, new) && heap.has_key(removed, last));
+        }
+    }
+
+    #[test]
+    fn map_at_and_in_maps_match_maps_exactly() {
+        let store = Store::new(12, 1);
+        let mut heap = Heap::new(store.writer(0));
+        let keys = heap.range_excl(int(0), int(4)).unwrap();
+        let vals = heap.range_excl(int(10), int(13)).unwrap();
+        let all = heap.maps(keys, vals).unwrap();
+        let expected = store.words(all).to_vec();
+        assert_eq!(heap.maps_count(keys, vals).unwrap(), expected.len());
+        assert_eq!(heap.maps_len(keys, vals).unwrap(), int(expected.len() as i32));
+        for (i, &m) in expected.iter().enumerate() {
+            assert_eq!(heap.map_at(keys, vals, int(i as i32)), m);
+            assert!(heap.in_maps(m, keys, vals));
+        }
+        let bad_val = heap.put(expected[0], int(0), int(99));
+        assert!(!heap.in_maps(bad_val, keys, vals));
+        let bad_key = heap.put(expected[0], int(99), int(10));
+        assert!(!heap.in_maps(bad_key, keys, vals));
+        let empty = heap.set_sorted(&[]);
+        assert_eq!(heap.maps_count(empty, vals).unwrap(), 1);
+        assert_eq!(
+            heap.map_at(empty, vals, int(0)),
+            store.words(heap.maps(empty, vals).unwrap())[0]
+        );
+        assert_eq!(heap.maps_count(keys, empty).unwrap(), 0);
+    }
+
+    #[test]
+    fn subset_at_matches_subsets_canonical_order() {
+        let store = Store::new(12, 1);
+        let mut heap = Heap::new(store.writer(0));
+        for n in 0..=6 {
+            let s = heap.range_excl(int(0), int(n)).unwrap();
+            let all = heap.subsets(s).unwrap();
+            let expected = store.words(all).to_vec();
+            assert_eq!(heap.subsets_count(s).unwrap(), expected.len());
+            assert_eq!(heap.subsets_len(s).unwrap(), int(expected.len() as i32));
+            for (i, &sub) in expected.iter().enumerate() {
+                assert_eq!(heap.subset_at(s, int(i as i32)), sub, "n={n}, idx={i}");
+            }
         }
     }
 }

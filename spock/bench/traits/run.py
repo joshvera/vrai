@@ -145,10 +145,10 @@ def main():
     for spec, model in EXPLICIT_CASES:
         variants = [
             ("baseline", [base, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json"]),
-            ("sroa_exact", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json"]),
-            ("coi", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json", "--coi"]),
-            ("por", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json", "--por"]),
-            ("reduce", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json", "--reduce"]),
+            ("sroa_exact", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json", "--exact"]),
+            ("coi", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json", "--coi", "--no-por"]),
+            ("por", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json", "--no-coi", "--por"]),
+            ("reduce", [spock, "check", spec, "--model", model, "--workers", "1", "--no-cache", "--json"]),
         ]
         res = measure_alternating(variants, args.repeats)
         assert res["baseline"]["distinct"] == res["sroa_exact"]["distinct"], f"exact parity mismatch on {model}"
@@ -158,8 +158,8 @@ def main():
     for spec, model in GPU_CASES:
         variants = [
             ("baseline_gpu", [base, "check", spec, "--model", model, "--gpu", "--no-cache", "--json"]),
-            ("sroa_gpu", [spock, "check", spec, "--model", model, "--gpu", "--no-cache", "--json"]),
-            ("coi_gpu", [spock, "check", spec, "--model", model, "--gpu", "--coi", "--no-cache", "--json"]),
+            ("sroa_gpu", [spock, "check", spec, "--model", model, "--gpu", "--exact", "--no-cache", "--json"]),
+            ("coi_gpu", [spock, "check", spec, "--model", model, "--gpu", "--no-cache", "--json"]),
         ]
         res = measure_alternating(variants, args.repeats)
         data["metal_gpu"].append({"spec": spec, "model": model, "results": res})

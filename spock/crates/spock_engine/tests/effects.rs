@@ -109,8 +109,8 @@ impl State {
         any { self.flip(), self.look(), self.spin() }
     }
 
-    fn sees() -> Temporal { eventually(|s: State| s.seen == 1) }
-    fn never() -> Temporal { eventually(|s: State| s.seen == 7) }
+    fn sees() -> Temporal { eventually(fn(s: State) { s.seen == 1 }) }
+    fn never() -> Temporal { eventually(fn(s: State) { s.seen == 7 }) }
 }
 
 model fair { type Flag = Sc; init = State::init; next = State::next; properties = [State::sees]; fairness = [weakly_fair(State::look)]; }

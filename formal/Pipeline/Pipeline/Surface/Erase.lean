@@ -47,25 +47,26 @@ def fnKind : Surface.FnKind → Pipeline.Surface.FnKind
   | .fn => .fn | .action => .action
 
 mutual
-  def pattern : Surface.Pattern → Pipeline.Surface.Pattern
+  def pattern : Surface.Pattern → E Pipeline.Surface.Pattern
     | .mk k _ => patternKind k
-  def patternKind : Surface.PatternKind → Pipeline.Surface.Pattern
-    | .wild => .wild
-    | .path p => .path (path p)
-    | .int n => .int n
-    | .bitVec s => .bitvec s
-    | .bool b => .bool b
-    | .positional p ps => .positional (path p) (patterns ps)
-    | .named p fs rest => .named (path p) (patFields fs) rest
-    | .tuple ps => .tuple (patterns ps)
-    | .or ps => .or (patterns ps)
-  def patterns : List Surface.Pattern → List Pipeline.Surface.Pattern
-    | [] => []
-    | p :: ps => pattern p :: patterns ps
-  def patFields : List (Ident × Option Surface.Pattern) → List (String × Option Pipeline.Surface.Pattern)
-    | [] => []
-    | (n, none) :: fs => (ident n, none) :: patFields fs
-    | (n, some p) :: fs => (ident n, some (pattern p)) :: patFields fs
+  def patternKind : Surface.PatternKind → E Pipeline.Surface.Pattern
+    | .wild => return .wild
+    | .path p => return .path (path p)
+    | .int n => return .int n
+    | .bitVec s => return .bitvec s
+    | .bool b => return .bool b
+    | .float _ | .char _ | .str _ => throw "Unsupported: float, char or string pattern"
+    | .positional p ps => return .positional (path p) (← patterns ps)
+    | .named p fs rest => return .named (path p) (← patFields fs) rest
+    | .tuple ps => return .tuple (← patterns ps)
+    | .or ps => return .or (← patterns ps)
+  def patterns : List Surface.Pattern → E (List Pipeline.Surface.Pattern)
+    | [] => return []
+    | p :: ps => return (← pattern p) :: (← patterns ps)
+  def patFields : List (Ident × Option Surface.Pattern) → E (List (String × Option Pipeline.Surface.Pattern))
+    | [] => return []
+    | (n, none) :: fs => return (ident n, none) :: (← patFields fs)
+    | (n, some p) :: fs => return (ident n, some (← pattern p)) :: (← patFields fs)
 end
 
 mutual
@@ -76,6 +77,7 @@ mutual
     | .anyTrait .. => throw "Unsupported: any Trait"
     | .tuple ts => return .tuple (← typeExprs ts)
     | .range lo hi incl => return .range (← expr lo) (← expr hi) incl
+    | .fn .. => throw "Unsupported: closure type"
   def typeExprs : List Surface.TypeExpr → E (List Pipeline.Surface.TypeExpr)
     | [] => return []
     | t :: ts => return (← typeExpr t) :: (← typeExprs ts)
@@ -128,16 +130,19 @@ mutual
     | .quant q bs b => return .quant (quant q) (← binders bs) (← block b)
     | .any bs body => return .any (← binders bs) (← anyBody body)
     | .random n s o => return .random (ident n) (← expr s) (← block o)
-    | .closure ps b => return .closure (← params ps) (← expr b)
+    | .closure _ ps none b => return .closure (← closureParams ps) (← expr b)
+    | .closure _ _ (some _) _ => throw "Unsupported: closure with a return type"
+    | .float _ | .char _ | .str _ => throw "Unsupported: float, char or string literal"
+    | .try_ _ => throw "Unsupported: `?`"
   def block : Surface.Block → E Pipeline.Surface.Block
     | .mk ss t _ => return .mk (← stmts ss) (← expr t)
   def stmts : List Surface.Stmt → E (List Pipeline.Surface.Stmt)
     | [] => return []
     | s :: ss => return (← stmt s) :: (← stmts ss)
   def stmt : Surface.Stmt → E Pipeline.Surface.Stmt
-    | .let_ p t v _ => return .let_ (pattern p) (← optTypeExpr t) (← expr v)
+    | .let_ p t v _ => return .let_ (← pattern p) (← optTypeExpr t) (← expr v)
     | .require c _ => return .require (← expr c)
-    | .requireLet p v _ => return .requireLet (pattern p) (← expr v)
+    | .requireLet p v _ => return .requireLet (← pattern p) (← expr v)
   def argList : List Surface.Arg → E (List Pipeline.Surface.Arg)
     | [] => return []
     | .mk n v :: as => return .mk (n.map ident) (← expr v) :: (← argList as)
@@ -146,13 +151,19 @@ mutual
     | .block b => return .block (← block b)
   def binders : List Surface.Binder → E (List Pipeline.Surface.Binder)
     | [] => return []
-    | .mk p d _ :: bs => return .mk (pattern p) (← domain d) :: (← binders bs)
+    | .mk p d _ :: bs => return .mk (← pattern p) (← domain d) :: (← binders bs)
   def domain : Surface.Domain → E Pipeline.Surface.Domain
     | .in_ e => return .in_ (← expr e)
     | .type t => return .type (← typeExpr t)
   def armList : List Surface.Arm → E (List Pipeline.Surface.Arm)
     | [] => return []
-    | .mk p b _ :: as => return .mk (pattern p) (← expr b) :: (← armList as)
+    | .mk _ (some _) _ _ :: _ => throw "Unsupported: match guard"
+    | .mk p none b _ :: as => return .mk (← pattern p) (← expr b) :: (← armList as)
+  def closureParams : List Surface.ClosureParam → E (List Pipeline.Surface.Param)
+    | [] => return []
+    | .mk (.mk (.path ⟨[x], _⟩) _) (some t) _ :: ps =>
+      return .mk (ident x) (← typeExpr t) :: (← closureParams ps)
+    | _ => throw "Unsupported: closure parameter without a type or with a pattern"
   def params : List Surface.Param → E (List Pipeline.Surface.Param)
     | [] => return []
     | .mk n t _ :: ps => return .mk (ident n) (← typeExpr t) :: (← params ps)

@@ -46,6 +46,16 @@ def listD {α} (f : Json → D α) (j : Json) (k : String) : D (List α) :=
   match j.getObjVal? k with
   | .ok v => list f v
   | .error _ => pure []
+/-- An `Option` field that the dump leaves out when `None` (`skip_serializing_if`). -/
+def optD {α} (f : Json → D α) (j : Json) (k : String) : D (Option α) :=
+  match j.getObjVal? k with
+  | .ok v => opt f v
+  | .error _ => pure none
+/-- A `char`, which serde writes as a one-character string. -/
+def char (j : Json) : D Char := do
+  match (← str j).toList with
+  | [c] => pure c
+  | _ => throw s!"expected one character, got {j.compress.take 40}"
 def pair {α β} (f : Json → D α) (g : Json → D β) (j : Json) : D (α × β) := do
   match ← arr j with
   | [a, b] => return (← f a, ← g b)
@@ -97,6 +107,7 @@ mutual
         pure (.anyTrait (← decodePath (← at_ xs 0)) (← list decodeTypeExpr (← at_ xs 1)))
       | "Tuple" => return .tuple (← list decodeTypeExpr v)
       | "Range" => return .range (← decodeExpr (← fld v "lo")) (← decodeExpr (← fld v "hi")) (← bool (← fld v "inclusive"))
+      | "Fn" => return .fn (← list decodeTypeExpr (← fld v "params")) (← decodeTypeExpr (← fld v "ret"))
       | _ => throw s!"unknown TypeExprKind {k}"
 
   partial def decodeTypeExpr (j : Json) : D TypeExpr := do
@@ -120,7 +131,10 @@ mutual
     return .mk (← decodeIdent (← fld j "name")) (← decodeTypeExpr (← fld j "ty")) (← decodeSpan (← fld j "span"))
 
   partial def decodeArm (j : Json) : D Arm :=
-    return .mk (← decodePattern (← fld j "pattern")) (← decodeExpr (← fld j "body")) (← decodeSpan (← fld j "span"))
+    return .mk (← decodePattern (← fld j "pattern")) (← optD decodeExpr j "guard") (← decodeExpr (← fld j "body")) (← decodeSpan (← fld j "span"))
+
+  partial def decodeClosureParam (j : Json) : D ClosureParam :=
+    return .mk (← decodePattern (← fld j "pattern")) (← opt decodeTypeExpr (← fld j "ty")) (← decodeSpan (← fld j "span"))
 
   partial def decodeStmt (j : Json) : D Stmt := do
     let (k, v) ← variant j
@@ -140,6 +154,9 @@ mutual
       | "Path" => PatternKind.path <$> decodePath v
       | "Int" => PatternKind.int <$> int v
       | "BitVec" => PatternKind.bitVec <$> str v
+      | "Float" => PatternKind.float <$> str v
+      | "Char" => PatternKind.char <$> char v
+      | "Str" => PatternKind.str <$> str v
       | "Bool" => PatternKind.bool <$> bool v
       | "Positional" => do
         let xs ← arr v
@@ -162,6 +179,9 @@ mutual
       | "Bool" => ExprKind.bool <$> bool v
       | "Int" => ExprKind.int <$> int v
       | "BitVec" => ExprKind.bitVec <$> str v
+      | "Float" => ExprKind.float <$> str v
+      | "Char" => ExprKind.char <$> char v
+      | "Str" => ExprKind.str <$> str v
       | "Path" => ExprKind.path <$> decodePath v
       | "GenericPath" => return .genericPath (← decodePath (← fld v "path")) (← list decodeTypeExpr (← fld v "type_args")) (← opt decodeIdent (← fld v "member"))
       | "SelfValue" => pure .selfValue
@@ -195,7 +215,12 @@ mutual
           | _ => throw s!"unknown AnyBody {bk}"
         return .any (← binders v) body
       | "Random" => return .random (← decodeIdent (← fld v "name")) (← e (← fld v "set")) (← decodeBlock (← fld v "outcome"))
-      | "Closure" => return .closure (← list decodeParam (← fld v "params")) (← e (← fld v "body"))
+      | "Closure" => do
+        let style ← match ← str (← fld v "style") with
+          | "Fn" => pure ClosureStyle.fn | "Pipe" => pure .pipe
+          | s => throw s!"unknown ClosureStyle {s}"
+        return .closure style (← list decodeClosureParam (← fld v "params")) (← opt decodeTypeExpr (← fld v "ret")) (← e (← fld v "body"))
+      | "Try" => ExprKind.try_ <$> e v
       | _ => throw s!"unknown ExprKind {k}"
 
   partial def decodeExpr (j : Json) : D Expr := do
@@ -220,7 +245,7 @@ def decodeSelfParam (j : Json) : D SelfParam := do
   return { mode, span := ← decodeSpan (← fld j "span") }
 
 def decodeFnItem (j : Json) : D FnItem :=
-  return { isSpec := ← bool (← fld j "is_spec"), kind := ← decodeFnKind (← fld j "kind"), name := ← decodeIdent (← fld j "name"), selfParam := ← opt decodeSelfParam (← fld j "self_param"), params := ← list decodeParam (← fld j "params"), ret := ← decodeTypeExpr (← fld j "ret"), body := ← decodeBlock (← fld j "body"), span := ← decodeSpan (← fld j "span") }
+  return { isSpec := ← bool (← fld j "is_spec"), kind := ← decodeFnKind (← fld j "kind"), name := ← decodeIdent (← fld j "name"), typeParams := ← listD decodeIdent j "type_params", selfParam := ← opt decodeSelfParam (← fld j "self_param"), params := ← list decodeParam (← fld j "params"), ret := ← decodeTypeExpr (← fld j "ret"), body := ← decodeBlock (← fld j "body"), span := ← decodeSpan (← fld j "span") }
 
 def decodeModelEntry (j : Json) : D ModelEntry := do
   let (k, v) ← variant j
@@ -331,6 +356,7 @@ mutual
         | .anyTrait p args => tag "AnyTrait" (.arr #[encPath p, jlist encTypeExpr args])
         | .tuple xs => tag "Tuple" (jlist encTypeExpr xs)
         | .range lo hi inc => tag "Range" (obj [("lo", encExpr lo), ("hi", encExpr hi), ("inclusive", .bool inc)])
+        | .fn ps r => tag "Fn" (obj [("params", jlist encTypeExpr ps), ("ret", encTypeExpr r)])
       obj [("kind", kind), ("span", encSpan s)]
 
   partial def encBinder : Binder → Json
@@ -347,7 +373,11 @@ mutual
     | .mk n t s => obj [("name", encIdent n), ("ty", encTypeExpr t), ("span", encSpan s)]
 
   partial def encArm : Arm → Json
-    | .mk p b s => obj [("pattern", encPattern p), ("body", encExpr b), ("span", encSpan s)]
+    | .mk p g b s => obj ([("pattern", encPattern p)] ++ (g.map fun g => ("guard", encExpr g)).toList ++
+        [("body", encExpr b), ("span", encSpan s)])
+
+  partial def encClosureParam : ClosureParam → Json
+    | .mk p t s => obj [("pattern", encPattern p), ("ty", jopt encTypeExpr t), ("span", encSpan s)]
 
   partial def encStmt : Stmt → Json
     | .let_ p t v s => tag "Let" (obj [("pattern", encPattern p), ("ty", jopt encTypeExpr t),
@@ -366,6 +396,9 @@ mutual
         | .path p => tag "Path" (encPath p)
         | .int n => tag "Int" (jint n)
         | .bitVec l => tag "BitVec" (.str l)
+        | .float l => tag "Float" (.str l)
+        | .char c => tag "Char" (.str (String.singleton c))
+        | .str t => tag "Str" (.str t)
         | .bool b => tag "Bool" (.bool b)
         | .positional p xs => tag "Positional" (.arr #[encPath p, jlist encPattern xs])
         | .named p fs r => tag "Named" (obj [("path", encPath p),
@@ -382,6 +415,9 @@ mutual
         | .bool b => tag "Bool" (.bool b)
         | .int n => tag "Int" (jint n)
         | .bitVec l => tag "BitVec" (.str l)
+        | .float l => tag "Float" (.str l)
+        | .char c => tag "Char" (.str (String.singleton c))
+        | .str t => tag "Str" (.str t)
         | .path p => tag "Path" (encPath p)
         | .genericPath p ts m => tag "GenericPath" (obj [("path", encPath p), ("type_args", jlist encTypeExpr ts), ("member", jopt encIdent m)])
         | .selfValue => "SelfValue"
@@ -414,7 +450,9 @@ mutual
             | .block bl => tag "Block" (encBlock bl)
           tag "Any" (obj [("binders", bs b), ("body", bj)])
         | .random n x o => tag "Random" (obj [("name", encIdent n), ("set", e x), ("outcome", encBlock o)])
-        | .closure ps b => tag "Closure" (obj [("params", jlist encParam ps), ("body", e b)])
+        | .closure st ps r b => tag "Closure" (obj [("style", match st with | .fn => "Fn" | .pipe => "Pipe"),
+            ("params", jlist encClosureParam ps), ("ret", jopt encTypeExpr r), ("body", e b)])
+        | .try_ x => tag "Try" (e x)
       obj [("kind", kind), ("span", encSpan s)]
 end
 
@@ -427,9 +465,10 @@ def encSelfParam (p : SelfParam) : Json :=
   obj [("mode", match p.mode with | .move => "Move" | .borrow => "Borrow"), ("span", encSpan p.span)]
 
 def encFnItem (f : FnItem) : Json :=
-  obj [("is_spec", .bool f.isSpec), ("kind", encFnKind f.kind), ("name", encIdent f.name),
-       ("self_param", jopt encSelfParam f.selfParam), ("params", jlist encParam f.params),
-       ("ret", encTypeExpr f.ret), ("body", encBlock f.body), ("span", encSpan f.span)]
+  obj ([("is_spec", .bool f.isSpec), ("kind", encFnKind f.kind), ("name", encIdent f.name)] ++
+       (if f.typeParams.isEmpty then [] else [("type_params", jlist encIdent f.typeParams)]) ++
+       [("self_param", jopt encSelfParam f.selfParam), ("params", jlist encParam f.params),
+       ("ret", encTypeExpr f.ret), ("body", encBlock f.body), ("span", encSpan f.span)])
 
 def encModelEntry : ModelEntry → Json
   | .atoms t a s => tag "Atoms" (obj [("ty", encIdent t), ("atoms", jlist encIdent a), ("span", encSpan s)])

@@ -14,7 +14,7 @@
         }
         fn goal(self) -> Bool { self.value == 3 }
         fn as_() -> Temporal { almost_surely(eventually(State::goal)) }
-        fn all_() -> Temporal { positively_all(eventually(|s: State| s.value >= 2)) }
+        fn all_() -> Temporal { positively_all(eventually(fn(s: State) { s.value >= 2 })) }
         fn exists_() -> Temporal { positively_exists(eventually(State::goal)) }
     }
     model sample {

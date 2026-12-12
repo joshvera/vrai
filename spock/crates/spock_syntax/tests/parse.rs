@@ -27,7 +27,9 @@ fn sexp(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Int(n) => n.to_string(),
-        ExprKind::BitVec(raw) => raw.clone(),
+        ExprKind::BitVec(raw) | ExprKind::Float(raw) => raw.clone(),
+        ExprKind::Char(c) => format!("{c:?}"),
+        ExprKind::Str(s) => format!("{s:?}"),
         ExprKind::Path(p) => p.text(),
         ExprKind::GenericPath { path, member, .. } => match member {
             Some(m) => format!("{}::{}", path.text(), m.text),
@@ -117,7 +119,10 @@ fn sexp(e: &Expr) -> String {
                 format!("(any {} {body})", binders.join(" "))
             }
         }
-        ExprKind::Closure { params, body } => format!("(closure {} {})", params.len(), sexp(body)),
+        ExprKind::Closure { params, body, .. } => {
+            format!("(closure {} {})", params.len(), sexp(body))
+        }
+        ExprKind::Try(inner) => format!("(try {})", sexp(inner)),
     }
 }
 

@@ -831,6 +831,9 @@ impl Gen<'_, '_> {
             Inst::StoreField { field, src } => {
                 self.call(H::StoreField, &[field.into(), r(src)]);
             }
+            Inst::StoreMapAt { field, keys, vals, idx } => {
+                self.call(H::StoreMapAt, &[field.into(), r(keys), r(vals), r(idx)]);
+            }
             Inst::CopyField { field } => {
                 // Slot by slot. The field isn't held whole in the next state: `Fresh` let go
                 // of every field held whole, and a field is copied before anything writes
@@ -996,6 +999,12 @@ impl Gen<'_, '_> {
                 self.b.ins().jump(done, &[]);
                 self.b.switch_to_block(done);
             }
+            Inst::IterMaps { it, keys, vals } => {
+                self.fallible(H::IterMaps, &[it.into(), r(keys), r(vals), at]);
+            }
+            Inst::IterSubsets { it, src } => {
+                self.fallible(H::IterSubsets, &[it.into(), r(src), at]);
+            }
             Inst::IterNext { it, dst, done } => {
                 // The next word of a store entry, or the next small integer.
                 let flags = self.mem.iters;
@@ -1135,6 +1144,12 @@ impl Gen<'_, '_> {
             }
             Inst::BitVec { .. } => {
                 self.fallible(H::BitVec, &[at]);
+            }
+            Inst::Float { .. } => {
+                self.fallible(H::Float, &[at]);
+            }
+            Inst::Text { .. } => {
+                self.fallible(H::Text, &[at]);
             }
             Inst::Field { dst, src, index } => {
                 let t = self.reg(src);
@@ -1551,6 +1566,7 @@ enum H {
     PutSlot,
     LoadField,
     StoreField,
+    StoreMapAt,
     Push,
     Ret,
     Emit,
@@ -1558,6 +1574,8 @@ enum H {
     Unsplit,
     Fail,
     IterRange,
+    IterMaps,
+    IterSubsets,
     BuildPush,
     BuildFinish,
     Op1,
@@ -1578,6 +1596,8 @@ enum H {
     Emitted,
     OpPush,
     OpPop,
+    Text,
+    Float,
 }
 
 type Helper = (&'static str, *const u8, usize);
@@ -1589,6 +1609,7 @@ const HELPERS: &[Helper] = &[
     ("spock_put_slot", h_put_slot as *const u8, 3),
     ("spock_load_field", h_load_field as *const u8, 3),
     ("spock_store_field", h_store_field as *const u8, 2),
+    ("spock_store_map_at", h_store_map_at as *const u8, 4),
     ("spock_push", h_push as *const u8, 1),
     ("spock_ret", h_ret as *const u8, 0),
     ("spock_emit", h_emit as *const u8, 2),
@@ -1596,6 +1617,8 @@ const HELPERS: &[Helper] = &[
     ("spock_unsplit", h_unsplit as *const u8, 0),
     ("spock_fail", h_fail as *const u8, 2),
     ("spock_iter_range", h_iter_range as *const u8, 5),
+    ("spock_iter_maps", h_iter_maps as *const u8, 4),
+    ("spock_iter_subsets", h_iter_subsets as *const u8, 3),
     ("spock_build_push", h_build_push as *const u8, 3),
     ("spock_build_finish", h_build_finish as *const u8, 4),
     ("spock_op1", h_op1 as *const u8, 4),
@@ -1616,6 +1639,8 @@ const HELPERS: &[Helper] = &[
     ("spock_emitted", h_emitted as *const u8, 1),
     ("spock_op_push", h_op_push as *const u8, 1),
     ("spock_op_pop", h_op_pop as *const u8, 0),
+    ("spock_text", h_text as *const u8, 1),
+    ("spock_float", h_float as *const u8, 1),
 ];
 
 /// A run's state, as a helper sees it.
@@ -1731,6 +1756,14 @@ extern "C" fn h_store_field(ctx: *mut Ctx, field: i64, src: i64) -> i64 {
     })
 }
 
+extern "C" fn h_store_map_at(ctx: *mut Ctx, field: i64, keys: i64, vals: i64, idx: i64) -> i64 {
+    helper(ctx, |r| {
+        let (keys, vals, idx) = (r.reg(keys), r.reg(vals), r.reg(idx));
+        r.vm.store_map_at(r.heap, field as u32, keys, vals, idx);
+        0
+    })
+}
+
 extern "C" fn h_push(ctx: *mut Ctx, ret: i64) -> i64 {
     helper(ctx, |r| {
         r.vm.stack.push(ret as u32);
@@ -1811,6 +1844,26 @@ extern "C" fn h_iter_range(
     })
 }
 
+extern "C" fn h_iter_maps(ctx: *mut Ctx, it: i64, keys: i64, vals: i64, at: i64) -> i64 {
+    helper(ctx, |r| {
+        let (keys, vals) = (r.reg(keys), r.reg(vals));
+        match r.vm.iter_maps(r.heap, it as u32, keys, vals) {
+            Ok(()) => 0,
+            Err(e) => r.fail(e, at),
+        }
+    })
+}
+
+extern "C" fn h_iter_subsets(ctx: *mut Ctx, it: i64, src: i64, at: i64) -> i64 {
+    helper(ctx, |r| {
+        let src = r.reg(src);
+        match r.vm.iter_subsets(r.heap, it as u32, src) {
+            Ok(()) => 0,
+            Err(e) => r.fail(e, at),
+        }
+    })
+}
+
 /// Machine code calls this only for a builder that is full.
 extern "C" fn h_build_push(ctx: *mut Ctx, b: i64, src: i64, at: i64) -> i64 {
     helper(ctx, |r| {
@@ -1832,7 +1885,7 @@ extern "C" fn h_build_finish(ctx: *mut Ctx, b: i64, dst: i64, kind: i64, at: i64
     })
 }
 
-const OP1S: [Op1; 13] = [
+const OP1S: [Op1; 14] = [
     Op1::Not,
     Op1::Neg,
     Op1::Len,
@@ -1846,6 +1899,7 @@ const OP1S: [Op1; 13] = [
     Op1::Max,
     Op1::CtorOf,
     Op1::ToNat,
+    Op1::SubsetsLen,
 ];
 
 extern "C" fn h_op1(ctx: *mut Ctx, op: i64, dst: i64, a: i64, at: i64) -> i64 {
@@ -1855,7 +1909,7 @@ extern "C" fn h_op1(ctx: *mut Ctx, op: i64, dst: i64, a: i64, at: i64) -> i64 {
     })
 }
 
-const OP2S: [Op2; 29] = [
+const OP2S: [Op2; 31] = [
     Op2::Eq,
     Op2::Ne,
     Op2::Lt,
@@ -1885,6 +1939,8 @@ const OP2S: [Op2; 29] = [
     Op2::Without,
     Op2::RangeLen,
     Op2::RangeLenExcl,
+    Op2::SubsetAt,
+    Op2::MapsLen,
 ];
 
 extern "C" fn h_op2(ctx: *mut Ctx, op: i64, dst: i64, a: i64, b: i64, at: i64) -> i64 {
@@ -1907,7 +1963,32 @@ extern "C" fn h_bitvec(ctx: *mut Ctx, at: i64) -> i64 {
     })
 }
 
-const OP3S: [Op3; 3] = [Op3::Put, Op3::SetIndex, Op3::Slice];
+extern "C" fn h_text(ctx: *mut Ctx, at: i64) -> i64 {
+    helper(ctx, |r| {
+        let Inst::Text { op, dst, a, b, c, option_ty } = r.vm.code.insts[at as usize] else {
+            unreachable!("the text helper is called only for a text instruction");
+        };
+        let a = r.reg(a.into());
+        let b = b.map(|b| r.reg(b.into()));
+        let c = c.map(|c| r.reg(c.into()));
+        let value = crate::text::eval(r.heap, op, a, b, c, option_ty);
+        r.tri(value, dst.into(), at)
+    })
+}
+
+extern "C" fn h_float(ctx: *mut Ctx, at: i64) -> i64 {
+    helper(ctx, |r| {
+        let Inst::Float { op, dst, a, b } = r.vm.code.insts[at as usize] else {
+            unreachable!("the float helper is called only for a float instruction");
+        };
+        let a = r.reg(a.into());
+        let b = b.map(|b| r.reg(b.into()));
+        let value = crate::float::eval(r.heap, op, a, b);
+        r.tri(value, dst.into(), at)
+    })
+}
+
+const OP3S: [Op3; 5] = [Op3::Put, Op3::SetIndex, Op3::Slice, Op3::MapAt, Op3::InMaps];
 
 extern "C" fn h_op3(ctx: *mut Ctx, op: i64, dst: i64, a: i64, b: i64, c: i64, at: i64) -> i64 {
     helper(ctx, |r| {
@@ -2035,6 +2116,8 @@ mod tests {
         assert_eq!(HELPERS[H::Emitted as usize], ("spock_emitted", h_emitted as *const u8, 1));
         assert_eq!(HELPERS[H::OpPush as usize], ("spock_op_push", h_op_push as *const u8, 1));
         assert_eq!(HELPERS[H::OpPop as usize], ("spock_op_pop", h_op_pop as *const u8, 0));
-        assert_eq!(HELPERS.len(), H::OpPop as usize + 1);
+        assert_eq!(HELPERS[H::Text as usize], ("spock_text", h_text as *const u8, 1));
+        assert_eq!(HELPERS[H::Float as usize], ("spock_float", h_float as *const u8, 1));
+        assert_eq!(HELPERS.len(), H::Float as usize + 1);
     }
 }

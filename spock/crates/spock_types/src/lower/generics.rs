@@ -11,15 +11,14 @@ use spock_syntax::{
 };
 
 use super::{
-    Callable, Ctx, Lowerer, R,
+    Callable, Ctx, Lowerer, R, err,
     traits::{TraitDef, TraitImpl, TraitMethodSig, trait_impl_key},
-    err,
 };
 
-/// A monomorphized method body queued for lowering after its signature is registered.
+/// A monomorphized method or free-function body queued for lowering after its signature is registered.
 pub(super) struct MonoBody<'a> {
     pub unit: usize,
-    pub owner_ty: Ty,
+    pub owner_ty: Option<Ty>,
     pub key: String,
     pub item: &'a FnItem,
     pub subst: HashMap<String, Ty>,
@@ -225,7 +224,8 @@ impl<'a> Lowerer<'a> {
                         let trait_key = if targs.is_empty() {
                             this.qualify(path)
                         } else {
-                            let (k, _) = this.instantiate_generic_trait(path, targs, decl.ty.span)?;
+                            let (k, _) =
+                                this.instantiate_generic_trait(path, targs, decl.ty.span)?;
                             k
                         };
                         this.field_opaque.insert((id, idx as u32), trait_key.clone());
@@ -282,7 +282,7 @@ impl<'a> Lowerer<'a> {
                             this.declare_mono_callable(key.clone(), struct_ty, None, f)?;
                             this.pending_mono_bodies.push(MonoBody {
                                 unit: imp_unit,
-                                owner_ty: struct_ty,
+                                owner_ty: Some(struct_ty),
                                 key,
                                 item: f,
                                 subst: subst.clone(),
@@ -407,10 +407,16 @@ impl<'a> Lowerer<'a> {
                 })
             })?;
             let Type::Def(ty_id) = *self.program.ty(target_ty) else {
-                return err(imp.ty.span, format!("only structs can implement a trait, not {}", imp.ty.text));
+                return err(
+                    imp.ty.span,
+                    format!("only structs can implement a trait, not {}", imp.ty.text),
+                );
             };
             if !matches!(self.program.def(ty_id).kind, TypeDefKind::Struct(_)) {
-                return err(imp.ty.span, format!("only structs can implement a trait, not {}", imp.ty.text));
+                return err(
+                    imp.ty.span,
+                    format!("only structs can implement a trait, not {}", imp.ty.text),
+                );
             }
             let ty_key = self.program.def(ty_id).name.clone();
             let short_key = format!("{}{}", self.units[imp_unit].prefix, imp.ty.text);
@@ -439,9 +445,8 @@ impl<'a> Lowerer<'a> {
                 if ty_args.is_empty() {
                     pinned_target = Some((target, *span));
                 } else if ty_args.len() == arg_tys.len() {
-                    let pin_tys: Vec<Ty> = self.in_unit(0, |this| {
-                        ty_args.iter().map(|a| this.ty(a)).collect()
-                    })?;
+                    let pin_tys: Vec<Ty> =
+                        self.in_unit(0, |this| ty_args.iter().map(|a| this.ty(a)).collect())?;
                     if pin_tys == arg_tys {
                         pinned_target = Some((target, *span));
                         break;
@@ -476,7 +481,10 @@ impl<'a> Lowerer<'a> {
                 let Type::Def(tid) = *self.program.ty(target_ty) else {
                     return err(
                         pin_span,
-                        format!("{} must be a struct implementing {inst_key}", self.show(target_ty)),
+                        format!(
+                            "{} must be a struct implementing {inst_key}",
+                            self.show(target_ty)
+                        ),
                     );
                 };
                 matched.iter().find(|(imp, _, _)| imp.ty_id == tid).map(|(i, _, _)| i.clone())
@@ -566,7 +574,7 @@ impl<'a> Lowerer<'a> {
                                 )?;
                                 this.pending_mono_bodies.push(MonoBody {
                                     unit: imp.unit,
-                                    owner_ty: impl_ty,
+                                    owner_ty: Some(impl_ty),
                                     key,
                                     item: f,
                                     subst: impl_subst.clone(),
@@ -581,13 +589,7 @@ impl<'a> Lowerer<'a> {
             })?;
 
             // Conformance check against `trait_item` under `trait_subst` + `Self = impl_ty`.
-            self.check_single_trait_impl(
-                &inst_key,
-                trait_unit,
-                trait_item,
-                &trait_subst,
-                imp,
-            )?;
+            self.check_single_trait_impl(&inst_key, trait_unit, trait_item, &trait_subst, imp)?;
         }
 
         // 5. Populate `methods` dispatch table for the bound impl.
@@ -903,7 +905,7 @@ impl<'a> Lowerer<'a> {
                         Callable::Formula { .. } => return Ok(()),
                     };
                     let mut body = this.body(kind);
-                    body.owner = Some(mb.owner_ty);
+                    body.owner = mb.owner_ty;
                     let mut types = params.iter();
                     if let Some(sp) = mb.item.self_param {
                         body.has_self = true;
@@ -923,10 +925,18 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                     body.param_count = body.locals.len();
-                    let prev_self = this.self_ty.replace(mb.owner_ty);
+                    let prev_self = std::mem::replace(&mut this.self_ty, mb.owner_ty);
                     let lowered = match callable {
                         Callable::Fn { id, ret, .. } => {
-                            let value = this.block(&mut body, &mb.item.body, Some(ret))?;
+                            let value = if super::try_op::block_has_try(&mb.item.body) {
+                                let body_expr = spock_syntax::ast::Expr {
+                                    kind: spock_syntax::ast::ExprKind::Block(mb.item.body.clone()),
+                                    span: mb.item.body.span,
+                                };
+                                this.lower_try_fn_body(&mut body, &body_expr, ret)?
+                            } else {
+                                this.block(&mut body, &mb.item.body, Some(ret))?
+                            };
                             let function = &mut this.program.fns[id.index()];
                             function.body = value;
                             function.locals = body.locals;
@@ -960,5 +970,434 @@ impl<'a> Lowerer<'a> {
             }
         }
         errors
+    }
+
+    /// Instantiates a generic free function `fn foo<T..>(..) -> R` for concrete `arg_tys`,
+    /// caching by `(key, arg_tys)` and queueing its body onto `pending_mono_bodies`.
+    pub(super) fn instantiate_generic_fn(
+        &mut self,
+        key: &str,
+        arg_tys: &[Ty],
+        span: Span,
+    ) -> R<(FnId, Vec<Ty>, Ty)> {
+        let &(item, unit) = self.generic_fns.get(key).expect("generic fn exists");
+        if arg_tys.len() != item.type_params.len() {
+            return err(
+                span,
+                format!(
+                    "{} takes {} type arguments, not {}",
+                    item.name.text,
+                    item.type_params.len(),
+                    arg_tys.len()
+                ),
+            );
+        }
+        let cache_key = (key.to_owned(), arg_tys.to_vec());
+        if let Some(mangled) = self.mono_fns.get(&cache_key).cloned()
+            && let Some(Callable::Fn { id, params, ret }) = self.callables.get(&mangled).cloned()
+        {
+            return Ok((id, params, ret));
+        }
+        let mangled = self.mangle(key, arg_tys);
+        let subst: HashMap<String, Ty> = item
+            .type_params
+            .iter()
+            .zip(arg_tys.iter())
+            .map(|(p, &t)| (p.text.clone(), t))
+            .collect();
+        let (params, ret) = self.in_unit(unit, |this| {
+            this.with_subst(subst.clone(), |this| {
+                let mut params = Vec::with_capacity(item.params.len());
+                for p in &item.params {
+                    params.push(this.ty(&p.ty)?);
+                }
+                let ret = this.ty(&item.ret)?;
+                Ok((params, ret))
+            })
+        })?;
+        let id = FnId(self.program.fns.len() as u32);
+        self.program.fns.push(ir::Function {
+            name: mangled.clone(),
+            params: params.len() as u32,
+            locals: Vec::new(),
+            ret,
+            body: ir::Expr { kind: ir::ExprKind::Bool(false), ty: ret, span: self.sp(item.span) },
+            recursive: false,
+            span: self.sp(item.span),
+        });
+        if item.is_spec {
+            self.spec_fns.insert(id);
+        }
+        self.callables.insert(mangled.clone(), Callable::Fn { id, params: params.clone(), ret });
+        self.mono_fns.insert(cache_key, mangled.clone());
+        self.pending_mono_bodies.push(MonoBody { unit, owner_ty: None, key: mangled, item, subst });
+        Ok((id, params, ret))
+    }
+
+    /// Lowers a call to a generic free function `foo(args..)` or `foo::<T..>(args..)`,
+    /// performing bi-directional type inference when type arguments are omitted.
+    pub(super) fn call_generic_fn(
+        &mut self,
+        b: &mut super::Body,
+        key: &str,
+        explicit_type_args: Option<&[TypeExpr]>,
+        args: &[ast::Arg],
+        want: Option<Ty>,
+        span: Span,
+    ) -> R<ir::Expr> {
+        let &(item, unit) = self.generic_fns.get(key).expect("generic fn exists");
+        if let Some(targs) = explicit_type_args {
+            if targs.len() != item.type_params.len() {
+                return err(
+                    span,
+                    format!(
+                        "{} takes {} type arguments, not {}",
+                        item.name.text,
+                        item.type_params.len(),
+                        targs.len()
+                    ),
+                );
+            }
+            let mut arg_tys = Vec::with_capacity(targs.len());
+            for a in targs {
+                self.forbid_any_trait_nested(a, &format!("`{}`", item.name.text))?;
+                arg_tys.push(self.ty(a)?);
+            }
+            let (id, params, ret) = self.instantiate_generic_fn(key, &arg_tys, span)?;
+            if b.ctx == Ctx::Action && self.spec_fns.contains(&id) {
+                return err(
+                    span,
+                    format!("{} is a `spec fn` and cannot be called in an action", item.name.text),
+                );
+            }
+            let lowered = self.call_args(b, args, &params, &item.name.text, span)?;
+            return Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span));
+        }
+
+        // Inferred call: check positional argument count.
+        self.positional(args)?;
+        if args.len() != item.params.len() {
+            return err(
+                span,
+                format!(
+                    "{} takes {} argument(s), not {}",
+                    item.name.text,
+                    item.params.len(),
+                    args.len()
+                ),
+            );
+        }
+
+        let tparams: HashSet<String> = item.type_params.iter().map(|p| p.text.clone()).collect();
+        let mut inferred: HashMap<String, Ty> = HashMap::new();
+
+        // Seed from expected return type `want`, if any.
+        if let Some(w) = want {
+            self.in_unit(unit, |this| {
+                this.unify_type_expr(&item.ret, w, &tparams, &mut inferred, span)
+            })?;
+        }
+
+        // Two-pass argument lowering: non-closure arguments first so closures receive inferred
+        // parameter types (e.g. `map([1, 2], fn(x) { x + 1 })`).
+        let mut lowered_args: Vec<Option<ir::Expr>> = vec![None; args.len()];
+        let is_deferred = |e: &ast::Expr| matches!(e.kind, ast::ExprKind::Closure { .. });
+
+        for pass in 0..2 {
+            for (i, (arg, param)) in args.iter().zip(&item.params).enumerate() {
+                if lowered_args[i].is_some() {
+                    continue;
+                }
+                if pass == 0 && is_deferred(&arg.value) {
+                    continue;
+                }
+                // Try resolving the parameter's expected type (or fn-parameter hints) from `inferred`.
+                let expr_ir = if let TypeExprKind::Fn { params: fp, ret: fr } = &param.ty.kind
+                    && let ast::ExprKind::Closure { style, params: cp, ret: cr, body: cb } =
+                        &arg.value.kind
+                {
+                    if *style == ast::ClosureStyle::Pipe {
+                        return err(arg.value.span, super::PIPE_CLOSURE_ERR);
+                    }
+                    let param_hints: Option<Vec<Ty>> = self
+                        .in_unit(unit, |this| {
+                            this.with_subst(inferred.clone(), |this| {
+                                fp.iter()
+                                    .map(|pt| {
+                                        if type_expr_has_unbound(pt, &tparams, &inferred) {
+                                            Ok(None)
+                                        } else {
+                                            this.ty(pt).map(Some)
+                                        }
+                                    })
+                                    .collect::<R<Vec<_>>>()
+                            })
+                        })?
+                        .into_iter()
+                        .collect();
+                    let ret_hint = if type_expr_has_unbound(fr, &tparams, &inferred) {
+                        None
+                    } else {
+                        Some(self.in_unit(unit, |this| {
+                            this.with_subst(inferred.clone(), |this| this.ty(fr))
+                        })?)
+                    };
+                    self.lower_closure_expr_hints(
+                        b,
+                        cp,
+                        cr.as_ref(),
+                        cb,
+                        param_hints.as_deref(),
+                        ret_hint,
+                        arg.value.span,
+                    )?
+                } else if let TypeExprKind::Fn { params: fp, ret: fr } = &param.ty.kind {
+                    let param_hints: Option<Vec<Ty>> = self
+                        .in_unit(unit, |this| {
+                            this.with_subst(inferred.clone(), |this| {
+                                fp.iter()
+                                    .map(|pt| {
+                                        if type_expr_has_unbound(pt, &tparams, &inferred) {
+                                            Ok(None)
+                                        } else {
+                                            this.ty(pt).map(Some)
+                                        }
+                                    })
+                                    .collect::<R<Vec<_>>>()
+                            })
+                        })?
+                        .into_iter()
+                        .collect();
+                    let ret_hint = if type_expr_has_unbound(fr, &tparams, &inferred) {
+                        None
+                    } else {
+                        Some(self.in_unit(unit, |this| {
+                            this.with_subst(inferred.clone(), |this| this.ty(fr))
+                        })?)
+                    };
+                    if let Some(ph) = param_hints {
+                        self.lower_callable_arg(b, &arg.value, &ph, ret_hint)?.0
+                    } else {
+                        self.expr(b, &arg.value, None)?
+                    }
+                } else {
+                    let arg_want = if type_expr_has_unbound(&param.ty, &tparams, &inferred) {
+                        None
+                    } else {
+                        Some(self.in_unit(unit, |this| {
+                            this.with_subst(inferred.clone(), |this| this.ty(&param.ty))
+                        })?)
+                    };
+                    self.expr(b, &arg.value, arg_want)?
+                };
+                let arg_ty = expr_ir.ty;
+                self.in_unit(unit, |this| {
+                    this.unify_type_expr(&param.ty, arg_ty, &tparams, &mut inferred, arg.value.span)
+                })?;
+                lowered_args[i] = Some(expr_ir);
+            }
+        }
+
+        let mut arg_tys = Vec::with_capacity(item.type_params.len());
+        for tp in &item.type_params {
+            let Some(&concrete) = inferred.get(&tp.text) else {
+                return err(
+                    span,
+                    format!(
+                        "cannot infer type parameter `{}` for `{}`; pass it explicitly with `{}::<..>(..)`",
+                        tp.text, item.name.text, item.name.text
+                    ),
+                );
+            };
+            arg_tys.push(concrete);
+        }
+
+        let (id, params, ret) = self.instantiate_generic_fn(key, &arg_tys, span)?;
+        if b.ctx == Ctx::Action && self.spec_fns.contains(&id) {
+            return err(
+                span,
+                format!("{} is a `spec fn` and cannot be called in an action", item.name.text),
+            );
+        }
+        let mut final_args = Vec::with_capacity(args.len());
+        for (i, (opt_ir, &expected)) in lowered_args.into_iter().zip(&params).enumerate() {
+            let ir_expr = opt_ir.expect("arg lowered");
+            self.expect_ty(ir_expr.ty, expected, args[i].value.span)?;
+            final_args.push(self.coerce_expr(b, ir_expr, expected));
+        }
+        Ok(self.mk(ir::ExprKind::Call(id, final_args), ret, span))
+    }
+
+    /// Instantiates a generic free function as a first-class `fn` value by unifying against
+    /// expected parameter types and optional return type.
+    pub(super) fn instantiate_generic_fn_as_value(
+        &mut self,
+        key: &str,
+        param_tys: &[Ty],
+        ret_hint: Option<Ty>,
+        span: Span,
+    ) -> R<ir::Expr> {
+        let &(item, unit) = self.generic_fns.get(key).expect("generic fn exists");
+        if param_tys.len() != item.params.len() {
+            return err(
+                span,
+                format!(
+                    "{} takes {} parameter(s), expected {}",
+                    item.name.text,
+                    item.params.len(),
+                    param_tys.len()
+                ),
+            );
+        }
+        let tparams: HashSet<String> = item.type_params.iter().map(|p| p.text.clone()).collect();
+        let mut inferred: HashMap<String, Ty> = HashMap::new();
+        for (p, &pty) in item.params.iter().zip(param_tys.iter()) {
+            self.in_unit(unit, |this| {
+                this.unify_type_expr(&p.ty, pty, &tparams, &mut inferred, span)
+            })?;
+        }
+        if let Some(rh) = ret_hint {
+            self.in_unit(unit, |this| {
+                this.unify_type_expr(&item.ret, rh, &tparams, &mut inferred, span)
+            })?;
+        }
+        let mut arg_tys = Vec::with_capacity(item.type_params.len());
+        for tp in &item.type_params {
+            let Some(&concrete) = inferred.get(&tp.text) else {
+                return err(
+                    span,
+                    format!(
+                        "cannot infer type parameter `{}` for `{}`; write `{}::<..>`",
+                        tp.text, item.name.text, item.name.text
+                    ),
+                );
+            };
+            arg_tys.push(concrete);
+        }
+        let (id, params, ret) = self.instantiate_generic_fn(key, &arg_tys, span)?;
+        Ok(self.lower_fn_ref_expr(id, params, ret, span))
+    }
+
+    /// Unifies a syntactic type pattern (which may mention type parameters in `tparams`) against a
+    /// concrete IR `Ty`, recording inferred bindings in `inferred`.
+    fn unify_type_expr(
+        &mut self,
+        pat: &TypeExpr,
+        concrete: Ty,
+        tparams: &HashSet<String>,
+        inferred: &mut HashMap<String, Ty>,
+        span: Span,
+    ) -> R<()> {
+        match &pat.kind {
+            TypeExprKind::Path(path, args) => {
+                if args.is_empty()
+                    && path.segments.len() == 1
+                    && tparams.contains(&path.segments[0].text)
+                {
+                    let name = &path.segments[0].text;
+                    let widened = self.sibling_ty(concrete);
+                    if let Some(&prev) = inferred.get(name) {
+                        if prev != widened && !self.compatible(concrete, prev) {
+                            if self.compatible(prev, widened) {
+                                inferred.insert(name.clone(), widened);
+                            } else {
+                                return err(
+                                    span,
+                                    format!(
+                                        "type parameter `{name}` matched both {} and {}",
+                                        self.show(prev),
+                                        self.show(concrete)
+                                    ),
+                                );
+                            }
+                        }
+                    } else {
+                        inferred.insert(name.clone(), widened);
+                    }
+                    return Ok(());
+                }
+                if path.segments.len() == 1 {
+                    let cname = path.segments[0].text.as_str();
+                    match (cname, args.as_slice(), self.program.ty(concrete).clone()) {
+                        ("Set", [a], Type::Set(c)) | ("Seq", [a], Type::Seq(c)) => {
+                            return self.unify_type_expr(a, c, tparams, inferred, span);
+                        }
+                        ("Map", [ak, av], Type::Map(ck, cv)) => {
+                            self.unify_type_expr(ak, ck, tparams, inferred, span)?;
+                            return self.unify_type_expr(av, cv, tparams, inferred, span);
+                        }
+                        ("Option", [a], Type::Def(id)) => {
+                            if let Some(&c) = self.option_inner.get(&id) {
+                                return self.unify_type_expr(a, c, tparams, inferred, span);
+                            }
+                        }
+                        ("Result", [ao, ae], Type::Def(id)) => {
+                            if let Some(&(co, ce)) = self.result_types.get(&id) {
+                                self.unify_type_expr(ao, co, tparams, inferred, span)?;
+                                return self.unify_type_expr(ae, ce, tparams, inferred, span);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !args.is_empty()
+                    && let Type::Def(id) = *self.program.ty(concrete)
+                    && let Some((_, cargs)) = self.mono_origin.get(&id).cloned()
+                    && cargs.len() == args.len()
+                {
+                    for (a, c) in args.iter().zip(cargs) {
+                        self.unify_type_expr(a, c, tparams, inferred, span)?;
+                    }
+                }
+                Ok(())
+            }
+            TypeExprKind::Tuple(ps) => {
+                if let Type::Tuple(cs) = self.program.ty(concrete).clone()
+                    && ps.len() == cs.len()
+                {
+                    for (p, c) in ps.iter().zip(cs) {
+                        self.unify_type_expr(p, c, tparams, inferred, span)?;
+                    }
+                }
+                Ok(())
+            }
+            TypeExprKind::Fn { params, ret } => {
+                if let Some(idx) = self.fn_type_index(concrete) {
+                    let sig = self.fn_types[idx].sig.clone();
+                    if sig.params.len() == params.len() {
+                        for (p, c) in params.iter().zip(sig.params) {
+                            self.unify_type_expr(p, c, tparams, inferred, span)?;
+                        }
+                        self.unify_type_expr(ret, sig.ret, tparams, inferred, span)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+fn type_expr_has_unbound(
+    te: &TypeExpr,
+    tparams: &HashSet<String>,
+    inferred: &HashMap<String, Ty>,
+) -> bool {
+    match &te.kind {
+        TypeExprKind::Path(path, args) => {
+            if args.is_empty()
+                && path.segments.len() == 1
+                && tparams.contains(&path.segments[0].text)
+            {
+                return !inferred.contains_key(&path.segments[0].text);
+            }
+            args.iter().any(|a| type_expr_has_unbound(a, tparams, inferred))
+        }
+        TypeExprKind::Tuple(ps) => ps.iter().any(|p| type_expr_has_unbound(p, tparams, inferred)),
+        TypeExprKind::Fn { params, ret } => {
+            params.iter().any(|p| type_expr_has_unbound(p, tparams, inferred))
+                || type_expr_has_unbound(ret, tparams, inferred)
+        }
+        _ => false,
     }
 }

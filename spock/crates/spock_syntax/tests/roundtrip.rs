@@ -26,6 +26,17 @@ fn first_difference(a: &str, b: &str) -> String {
     format!("before: ..{a}..\nafter:  ..{b}..")
 }
 
+/// `spock fmt` rewrites `|..| e` closures to `fn(..) { e }` on purpose, so a tree with a pipe
+/// closure formats to another tree. Accept it when no pipe closure is left and the migrated
+/// source is a fixed point of the formatter.
+fn migrated_closures(before: &str, after: &str, formatted: &str) -> bool {
+    const PIPE: &str = "style: Pipe";
+    before.contains(PIPE)
+        && !after.contains(PIPE)
+        && format(formatted).ok().and_then(|again| parse(&again).ok()).map(|t| t.shape())
+            == Some(after.to_string())
+}
+
 #[derive(Default)]
 struct Tally {
     files: usize,
@@ -74,7 +85,10 @@ impl Tally {
                     .push(format!("{name}: formatted source doesn't parse: {}", e.message)),
                 Ok(again) => {
                     let after = again.shape();
-                    if after == before || flattened_choice(&before, &after) {
+                    if after == before
+                        || flattened_choice(&before, &after)
+                        || migrated_closures(&before, &after, &formatted)
+                    {
                         self.formatted += 1;
                     } else {
                         self.mismatches.push(format!(

@@ -864,6 +864,9 @@ fn mention<'n>(t: &TypeExpr, names: &HashSet<&'n str>) -> Option<(Span, &'n str)
         TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
             ts.iter().find_map(|a| mention(a, names))
         }
+        TypeExprKind::Fn { params, ret } => {
+            params.iter().chain([&**ret]).find_map(|a| mention(a, names))
+        }
         TypeExprKind::Range { .. } => None,
     }
 }
@@ -873,6 +876,9 @@ fn nested_ifaces(t: &TypeExpr, ifaces: &HashMap<&str, &InterfaceItem>, out: &mut
     let parts: Vec<&TypeExpr> = match &t.kind {
         TypeExprKind::Path(_, args) | TypeExprKind::AnyTrait(_, args) => args.iter().collect(),
         TypeExprKind::Tuple(ts) => ts.iter().collect(),
+        // An interface in a function type is nested too: a closure would hold or take the
+        // handler, out of the effect checks' sight.
+        TypeExprKind::Fn { params, ret } => params.iter().chain([&**ret]).collect(),
         TypeExprKind::Range { .. } => Vec::new(),
     };
     for p in parts {
@@ -896,6 +902,10 @@ fn shape(t: &TypeExpr) -> String {
         }
         TypeExprKind::Tuple(ts) => {
             format!("({})", ts.iter().map(shape).collect::<Vec<_>>().join(", "))
+        }
+        TypeExprKind::Fn { params, ret } => {
+            let params = params.iter().map(shape).collect::<Vec<_>>().join(", ");
+            format!("fn({params}) -> {}", shape(ret))
         }
         TypeExprKind::Range { .. } => {
             let text = format!("{:?}", t.kind);

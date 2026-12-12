@@ -156,6 +156,34 @@ fn model_selection_errors_do_not_write_types() {
 }
 
 #[test]
+fn float_types_include_non_finite_json_wire_strings() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("floats.spock");
+    std::fs::write(
+        &spec,
+        r#"
+struct State { a: f8, b: f16, c: f32, d: f64 }
+impl State {
+    action init() -> State { State { a: 1.0f8, b: 1.0f16, c: 1.0f32, d: 1.0 } }
+    action next(self) -> State { self }
+}
+model m { init = State::init; next = State::next; }
+"#,
+    )
+    .unwrap();
+    let generated = success(run(&["types"], &spec, &["--model", "m"]));
+    assert!(generated.contains("readonly \"a\": number | \"NaN\";"), "{generated}");
+    assert!(
+        generated.contains("readonly \"b\": number | \"NaN\" | \"Infinity\" | \"-Infinity\";"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("readonly \"d\": number | \"NaN\" | \"Infinity\" | \"-Infinity\";"),
+        "{generated}"
+    );
+}
+
+#[test]
 fn assumptions_only_model_has_no_trace_schema() {
     let dir = tempfile::tempdir().unwrap();
     let spec = dir.path().join("assumes.spock");

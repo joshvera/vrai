@@ -331,6 +331,18 @@ fn param(p: &Param) -> R {
     Ok(format!("{}: {}", p.name.text, type_expr(&p.ty)?))
 }
 
+fn closure_param(p: &ClosureParam) -> R {
+    Ok(match &p.ty {
+        Some(t) => format!("{}: {}", pattern_one(&p.pattern)?, type_expr(t)?),
+        None => pattern_one(&p.pattern)?,
+    })
+}
+
+/// A char or string literal with every character escaped, which the lexer reads back as is.
+fn escaped(chars: impl Iterator<Item = char>) -> String {
+    chars.map(|c| format!("\\u{{{:x}}}", u32::from(c))).collect()
+}
+
 fn fn_item(f: &FnItem) -> R {
     Ok(format!(
         "{}{} {}({}) -> {} {}",
@@ -350,6 +362,9 @@ fn type_expr(t: &TypeExpr) -> R {
         TypeExprKind::AnyTrait(p, args) => format!("any {}{}", path(p), type_args(args)?),
         TypeExprKind::Tuple(ts) if ts.len() < 2 => return no("a tuple type of fewer than two"),
         TypeExprKind::Tuple(ts) => format!("({})", join(ts, ", ", type_expr)?),
+        TypeExprKind::Fn { params, ret } => {
+            format!("fn({}) -> {}", join(params, ", ", type_expr)?, type_expr(ret)?)
+        }
         TypeExprKind::Range { lo, hi, inclusive } => {
             let bound = Ctx { min: SUM, no_struct: true };
             let mut lo = expr(lo, bound)?;
@@ -378,7 +393,12 @@ fn starts_range(s: &str) -> bool {
     }
     let word: String = s.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
     match word.chars().next() {
-        Some(c) if c.is_ascii_digit() => !word.contains(['i', 'u']),
+        // A float (`1.5`) doesn't start a range type.
+        Some(c) if c.is_ascii_digit() => {
+            let rest = &s[word.len()..];
+            !word.contains(['i', 'u'])
+                && !(rest.starts_with('.') && rest[1..].starts_with(|c: char| c.is_ascii_digit()))
+        }
         Some(c) if c.is_ascii_alphabetic() || (c == '_' && word.len() > 1) => {
             !KEYWORDS.contains(&word.as_str())
         }
@@ -459,6 +479,10 @@ fn raw(e: &Expr, no_struct: bool) -> R {
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Int(n) => n.to_string(),
         ExprKind::BitVec(raw) => raw.clone(),
+        ExprKind::Float(raw) => raw.clone(),
+        ExprKind::Char(c) => format!("'{}'", escaped(std::iter::once(*c))),
+        ExprKind::Str(s) => format!("\"{}\"", escaped(s.chars())),
+        ExprKind::Try(base) => format!("{}?", postfix_base(base)?),
         ExprKind::Path(p) => path(p),
         ExprKind::GenericPath { path: p, type_args: ts, member } => {
             let member = member.as_ref().map_or(String::new(), |m| format!("::{}", m.text));
@@ -516,7 +540,11 @@ fn raw(e: &Expr, no_struct: bool) -> R {
             format!("{}.{}({})", postfix_base(receiver)?, method.text, args(xs)?)
         }
         ExprKind::Field { base, field } => format!("{}.{}", postfix_base(base)?, field.text),
-        ExprKind::Component { base, index, .. } => format!("{}.{}", postfix_base(base)?, index),
+        // `0.1` lexes as a float: an integer literal's component needs parentheses.
+        ExprKind::Component { base, index, .. } => match base.kind {
+            ExprKind::Int(_) | ExprKind::BitVec(_) => format!("({}).{}", raw(base, false)?, index),
+            _ => format!("{}.{}", postfix_base(base)?, index),
+        },
         ExprKind::Index { base, index } => {
             format!("{}[{}]", postfix_base(base)?, expr(index, FREE)?)
         }
@@ -559,7 +587,11 @@ fn raw(e: &Expr, no_struct: bool) -> R {
         }
         ExprKind::Match { scrutinee, arms } => {
             let arms = join(arms, " ", |a| {
-                Ok(format!("{} => {},", pattern(&a.pattern)?, branch(&a.body)?))
+                let guard = match &a.guard {
+                    Some(g) => format!(" if {}", expr(g, FREE)?),
+                    None => String::new(),
+                };
+                Ok(format!("{}{} => {},", pattern(&a.pattern)?, guard, branch(&a.body)?))
             })?;
             format!("match {} {{ {} }}", expr(scrutinee, Ctx { min: 0, no_struct: true })?, arms)
         }
@@ -608,9 +640,20 @@ fn raw(e: &Expr, no_struct: bool) -> R {
             expr(set, Ctx { min: UNION, no_struct: true })?,
             block(outcome)?
         ),
-        ExprKind::Closure { params: ps, body } => {
+        ExprKind::Closure { style: ClosureStyle::Fn, params: ps, ret, body } => {
+            let ExprKind::Block(b) = &body.kind else {
+                return no("a `fn` closure whose body isn't a block");
+            };
+            let ret = match ret {
+                Some(t) => format!(" -> {}", type_expr(t)?),
+                None => String::new(),
+            };
+            format!("fn({}){} {}", join(ps, ", ", closure_param)?, ret, block(b)?)
+        }
+        ExprKind::Closure { ret: Some(_), .. } => return no("a `|..|` closure with a return type"),
+        ExprKind::Closure { style: ClosureStyle::Pipe, params: ps, ret: None, body } => {
             // `||` is the or operator.
-            let ps = if ps.is_empty() { " ".to_string() } else { join(ps, ", ", param)? };
+            let ps = if ps.is_empty() { " ".to_string() } else { join(ps, ", ", closure_param)? };
             // The body ends where the closure's context does, restriction included.
             format!("|{}| {}", ps, expr(body, Ctx { min: 0, no_struct })?)
         }
@@ -640,6 +683,9 @@ fn pattern_one(p: &Pattern) -> R {
         PatternKind::Path(q) => path(q),
         PatternKind::Int(n) => n.to_string(),
         PatternKind::BitVec(raw) => raw.clone(),
+        PatternKind::Float(raw) => raw.clone(),
+        PatternKind::Char(c) => format!("'{}'", escaped(std::iter::once(*c))),
+        PatternKind::Str(s) => format!("\"{}\"", escaped(s.chars())),
         PatternKind::Bool(b) => b.to_string(),
         PatternKind::Positional(q, ps) => format!("{}({})", path(q), join(ps, ", ", pattern)?),
         PatternKind::Named { path: q, fields, rest } => {

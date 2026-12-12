@@ -1,7 +1,7 @@
 # Test-runner plugins
 
 Upstream's (leostera/spock) per-language `spock-trace` packages, vendored from upstream
-8e2da93 at the same paths, with the fork's changes listed here so a later sync can carry them.
+fbd3b4b at the same paths, with the fork's changes listed here so a later sync can carry them.
 
 | Package | Upstream | Fork changes |
 | --- | --- | --- |
@@ -26,4 +26,4 @@ Upstream's (leostera/spock) per-language `spock-trace` packages, vendored from u
 that a seed gives the same run in all four. CI runs the packages' tests and it, in
 `spock / rust-tests`.
 
-The other folders of upstream's `plugins/` (go, hexpm, maven, nuget, swiftpm) and its README are not vendored.
+Upstream's other packages (go, hexpm, maven, nuget, swiftpm, and the npm runner adapters) are vendored unchanged; upstream's `plugins.yml` workflow is not, so vrai's CI runs only the three packages above.

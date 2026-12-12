@@ -30,6 +30,7 @@
 
 [
   "struct"
+  "trait"
   "type"
   "trait"
   "impl"

@@ -77,7 +77,9 @@ impl UnflattenPlan {
         }
         format!(
             "{}.{}: {}",
-            self.orig_state_name, self.orig_field_names[orig_idx], self.orig_field_type_names[orig_idx]
+            self.orig_state_name,
+            self.orig_field_names[orig_idx],
+            self.orig_field_type_names[orig_idx]
         )
     }
 }
@@ -282,7 +284,14 @@ fn state_used_as_domain_type(program: &Program) -> bool {
                     stack.push(*v);
                 }
                 Type::Tuple(ts) => stack.extend(ts.iter().copied()),
-                Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => {}
+                Type::Bool
+                | Type::Int
+                | Type::Nat
+                | Type::Range { .. }
+                | Type::BitVec(_)
+                | Type::Float(_)
+                | Type::Char
+                | Type::String => {}
             }
         }
         false
@@ -435,7 +444,14 @@ fn count_struct_uses(
                 count_struct_uses(program, *t, uses, open);
             }
         }
-        Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => {}
+        Type::Bool
+        | Type::Int
+        | Type::Nat
+        | Type::Range { .. }
+        | Type::BitVec(_)
+        | Type::Float(_)
+        | Type::Char
+        | Type::String => {}
     }
 }
 
@@ -671,12 +687,7 @@ impl<'a> StateRewriteCtx<'a> {
         id
     }
 
-    fn reconstruct_from_state(
-        &self,
-        fm: &FieldMap,
-        base_local: LocalId,
-        span: Span,
-    ) -> Expr {
+    fn reconstruct_from_state(&self, fm: &FieldMap, base_local: LocalId, span: Span) -> Expr {
         match fm {
             FieldMap::Leaf { flat_idx } => {
                 let fty = self.field_ty_of_struct(self.state_id, *flat_idx);
@@ -698,11 +709,7 @@ impl<'a> StateRewriteCtx<'a> {
                     .iter()
                     .map(|sf| self.reconstruct_from_state(sf, base_local, span))
                     .collect();
-                Expr {
-                    kind: ExprKind::Struct(*type_id, args),
-                    ty: self.ty_of_def(*type_id),
-                    span,
-                }
+                Expr { kind: ExprKind::Struct(*type_id, args), ty: self.ty_of_def(*type_id), span }
             }
         }
     }
@@ -1016,7 +1023,10 @@ impl<'a> StateRewriteCtx<'a> {
                 span,
             },
             ExprKind::Builtin(b, args) => Expr {
-                kind: ExprKind::Builtin(b, args.into_iter().map(|a| self.expr(a, locals)).collect()),
+                kind: ExprKind::Builtin(
+                    b,
+                    args.into_iter().map(|a| self.expr(a, locals)).collect(),
+                ),
                 ty,
                 span,
             },
@@ -1175,6 +1185,9 @@ impl<'a> StateRewriteCtx<'a> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => Expr { kind: e.kind, ty, span },
@@ -1209,9 +1222,7 @@ fn inline_and_reduce(program: &mut Program, flattened_structs: &HashSet<TypeId>)
         .filter(|(_, f)| {
             !f.recursive
                 && (ty_touches_flat(program, f.ret)
-                    || f.locals[..f.params as usize]
-                        .iter()
-                        .any(|l| ty_touches_flat(program, l.ty)))
+                    || f.locals[..f.params as usize].iter().any(|l| ty_touches_flat(program, l.ty)))
         })
         .map(|(i, _)| FnId(i as u32))
         .collect();
@@ -1224,9 +1235,7 @@ fn inline_and_reduce(program: &mut Program, flattened_structs: &HashSet<TypeId>)
             let aid = ActionId(*i as u32);
             aid != program.model.init
                 && aid != program.model.next
-                && (a.locals[..a.params as usize]
-                    .iter()
-                    .any(|l| ty_touches_flat(program, l.ty))
+                && (a.locals[..a.params as usize].iter().any(|l| ty_touches_flat(program, l.ty))
                     || step_yield_touches_flat(program, &a.body, flattened_structs))
         })
         .map(|(i, _)| ActionId(i as u32))
@@ -1282,12 +1291,7 @@ fn inline_and_reduce(program: &mut Program, flattened_structs: &HashSet<TypeId>)
     for f in &mut program.fns {
         for _ in 0..4 {
             let body = std::mem::replace(&mut f.body, dummy_expr());
-            let mut red = Reducer {
-                state_ty,
-                tys: &tys,
-                flattened_structs,
-                locals: &mut f.locals,
-            };
+            let mut red = Reducer { state_ty, tys: &tys, flattened_structs, locals: &mut f.locals };
             let mut env = RedEnv::default();
             f.body = red.expr(body, &mut env);
         }
@@ -1295,12 +1299,7 @@ fn inline_and_reduce(program: &mut Program, flattened_structs: &HashSet<TypeId>)
     for a in &mut program.actions {
         for _ in 0..4 {
             let body = std::mem::replace(&mut a.body, Step::Stop);
-            let mut red = Reducer {
-                state_ty,
-                tys: &tys,
-                flattened_structs,
-                locals: &mut a.locals,
-            };
+            let mut red = Reducer { state_ty, tys: &tys, flattened_structs, locals: &mut a.locals };
             let mut env = RedEnv::default();
             a.body = red.step(body, &mut env);
         }
@@ -1936,10 +1935,17 @@ fn collect_bound_locals_expr(e: &Expr, out: &mut Vec<LocalId>) {
 fn collect_bound_locals_pat(p: &Pattern, out: &mut Vec<LocalId>) {
     match p {
         Pattern::Bind(l) => out.push(*l),
-        Pattern::Ctor(_, _, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
+        Pattern::Ctor(_, _, ps) | Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
             ps.iter().for_each(|q| collect_bound_locals_pat(q, out));
         }
-        Pattern::Wild | Pattern::Bool(_) | Pattern::Int(_) | Pattern::Atom(..) | Pattern::BitVec(_) => {}
+        Pattern::Wild
+        | Pattern::Bool(_)
+        | Pattern::Int(_)
+        | Pattern::Atom(..)
+        | Pattern::BitVec(_)
+        | Pattern::Float(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_) => {}
     }
 }
 
@@ -1948,6 +1954,9 @@ fn remap_pat(p: Pattern, f: &impl Fn(LocalId) -> LocalId) -> Pattern {
         Pattern::Bind(l) => Pattern::Bind(f(l)),
         Pattern::Ctor(t, c, ps) => {
             Pattern::Ctor(t, c, ps.into_iter().map(|q| remap_pat(q, f)).collect())
+        }
+        Pattern::Struct(id, ps) => {
+            Pattern::Struct(id, ps.into_iter().map(|q| remap_pat(q, f)).collect())
         }
         Pattern::Tuple(ps) => Pattern::Tuple(ps.into_iter().map(|q| remap_pat(q, f)).collect()),
         Pattern::Or(ps) => Pattern::Or(ps.into_iter().map(|q| remap_pat(q, f)).collect()),
@@ -1990,10 +1999,7 @@ fn remap_expr_fn(e: Expr, f: &impl Fn(LocalId) -> LocalId) -> Expr {
         },
         ExprKind::Match { scrutinee, arms } => ExprKind::Match {
             scrutinee: Box::new(remap_expr_fn(*scrutinee, f)),
-            arms: arms
-                .into_iter()
-                .map(|(p, b)| (remap_pat(p, f), remap_expr_fn(b, f)))
-                .collect(),
+            arms: arms.into_iter().map(|(p, b)| (remap_pat(p, f), remap_expr_fn(b, f))).collect(),
         },
         ExprKind::Let { local, value, body } => ExprKind::Let {
             local: f(local),
@@ -2006,7 +2012,9 @@ fn remap_expr_fn(e: Expr, f: &impl Fn(LocalId) -> LocalId) -> Expr {
         ExprKind::Ctor(t, c, xs) => {
             ExprKind::Ctor(t, c, xs.into_iter().map(|x| remap_expr_fn(x, f)).collect())
         }
-        ExprKind::Tuple(xs) => ExprKind::Tuple(xs.into_iter().map(|x| remap_expr_fn(x, f)).collect()),
+        ExprKind::Tuple(xs) => {
+            ExprKind::Tuple(xs.into_iter().map(|x| remap_expr_fn(x, f)).collect())
+        }
         ExprKind::Set(xs) => ExprKind::Set(xs.into_iter().map(|x| remap_expr_fn(x, f)).collect()),
         ExprKind::Seq(xs) => ExprKind::Seq(xs.into_iter().map(|x| remap_expr_fn(x, f)).collect()),
         ExprKind::Map(ps) => ExprKind::Map(
@@ -2245,7 +2253,8 @@ impl<'a> Reducer<'a> {
                 true
             }
             ExprKind::Ctor(tid, cidx, args) if args.is_empty() => {
-                env.map.insert(local, KnownVal::Ctor { type_id: tid, ctor: cidx, fields: Vec::new() });
+                env.map
+                    .insert(local, KnownVal::Ctor { type_id: tid, ctor: cidx, fields: Vec::new() });
                 false
             }
             ExprKind::Update { base, updates } => {
@@ -2295,7 +2304,8 @@ impl<'a> Reducer<'a> {
                         }
                     }
                     if all_simple {
-                        env.map.insert(local, KnownVal::Struct { type_id: tid, fields: new_fields });
+                        env.map
+                            .insert(local, KnownVal::Struct { type_id: tid, fields: new_fields });
                         return true;
                     }
                 }
@@ -2346,11 +2356,7 @@ impl<'a> Reducer<'a> {
             Step::If { cond, then, otherwise } => {
                 let cond = self.expr(cond, env);
                 if let ExprKind::Bool(b) = cond.kind {
-                    return if b {
-                        self.step(*then, env)
-                    } else {
-                        self.step(*otherwise, env)
-                    };
+                    return if b { self.step(*then, env) } else { self.step(*otherwise, env) };
                 }
                 let mut e1 = env.clone();
                 let then = self.step(*then, &mut e1);
@@ -2519,10 +2525,7 @@ impl<'a> Reducer<'a> {
                 }
                 let mut base = self.expr(*base, env);
                 if let ExprKind::Struct(_, ref mut args) = base.kind
-                    && args
-                        .iter()
-                        .enumerate()
-                        .all(|(i, a)| i == fidx as usize || expr_is_pure(a))
+                    && args.iter().enumerate().all(|(i, a)| i == fidx as usize || expr_is_pure(a))
                 {
                     return args.swap_remove(fidx as usize);
                 }
@@ -2537,10 +2540,7 @@ impl<'a> Reducer<'a> {
                 }
                 let mut base = self.expr(*base, env);
                 if let ExprKind::Tuple(ref mut args) = base.kind
-                    && args
-                        .iter()
-                        .enumerate()
-                        .all(|(i, a)| i == cidx as usize || expr_is_pure(a))
+                    && args.iter().enumerate().all(|(i, a)| i == cidx as usize || expr_is_pure(a))
                 {
                     return args.swap_remove(cidx as usize);
                 }
@@ -2554,11 +2554,7 @@ impl<'a> Reducer<'a> {
                 let mut out = self.expr(*body, &mut env2);
                 if !elided {
                     out = Expr {
-                        kind: ExprKind::Let {
-                            local,
-                            value: Box::new(value),
-                            body: Box::new(out),
-                        },
+                        kind: ExprKind::Let { local, value: Box::new(value), body: Box::new(out) },
                         ty,
                         span,
                     };
@@ -2605,7 +2601,9 @@ impl<'a> Reducer<'a> {
                 }
                 let mut base_expr = base_expr;
                 if let ExprKind::Struct(tid, ref mut sfields) = base_expr.kind
-                    && new_updates.iter().all(|(p, _)| matches!(p.first(), Some(PathStep::Field(_))))
+                    && new_updates
+                        .iter()
+                        .all(|(p, _)| matches!(p.first(), Some(PathStep::Field(_))))
                 {
                     for (path, val) in new_updates {
                         let [PathStep::Field(fidx), rest @ ..] = path.as_slice() else {
@@ -2630,11 +2628,7 @@ impl<'a> Reducer<'a> {
                             };
                         }
                     }
-                    return Expr {
-                        kind: ExprKind::Struct(tid, std::mem::take(sfields)),
-                        ty,
-                        span,
-                    };
+                    return Expr { kind: ExprKind::Struct(tid, std::mem::take(sfields)), ty, span };
                 }
                 Expr {
                     kind: ExprKind::Update { base: Box::new(base_expr), updates: new_updates },
@@ -2645,11 +2639,7 @@ impl<'a> Reducer<'a> {
             ExprKind::If { cond, then, otherwise } => {
                 let cond = self.expr(*cond, env);
                 if let ExprKind::Bool(b) = cond.kind {
-                    return if b {
-                        self.expr(*then, env)
-                    } else {
-                        self.expr(*otherwise, env)
-                    };
+                    return if b { self.expr(*then, env) } else { self.expr(*otherwise, env) };
                 }
                 let mut e1 = env.clone();
                 let then = self.expr(*then, &mut e1);
@@ -2762,7 +2752,11 @@ impl<'a> Reducer<'a> {
                 env2.map.remove(&local);
                 let body = self.expr(*body, &mut env2);
                 Expr {
-                    kind: ExprKind::Choose { local, domain: Box::new(domain), body: Box::new(body) },
+                    kind: ExprKind::Choose {
+                        local,
+                        domain: Box::new(domain),
+                        body: Box::new(body),
+                    },
                     ty,
                     span,
                 }
@@ -2779,11 +2773,7 @@ impl<'a> Reducer<'a> {
                     .collect();
                 let filter = filter.map(|f| Box::new(self.expr(*f, &mut env2)));
                 let value = self.expr(*value, &mut env2);
-                Expr {
-                    kind: ExprKind::SetOf { binders, filter, value: Box::new(value) },
-                    ty,
-                    span,
-                }
+                Expr { kind: ExprKind::SetOf { binders, filter, value: Box::new(value) }, ty, span }
             }
             ExprKind::SeqOf { binders, filter, value } => {
                 let mut env2 = env.clone();
@@ -2826,7 +2816,11 @@ impl<'a> Reducer<'a> {
                 env2.map.remove(&local);
                 let value = self.expr(*value, &mut env2);
                 Expr {
-                    kind: ExprKind::MapOf { local, domain: Box::new(domain), value: Box::new(value) },
+                    kind: ExprKind::MapOf {
+                        local,
+                        domain: Box::new(domain),
+                        value: Box::new(value),
+                    },
                     ty,
                     span,
                 }
@@ -2839,12 +2833,21 @@ impl<'a> Reducer<'a> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_) => Expr { kind: e.kind, ty, span },
         }
     }
 
-    fn is_same_state_field(&self, val: &Expr, base_local: LocalId, fidx: u32, env: &RedEnv) -> bool {
+    fn is_same_state_field(
+        &self,
+        val: &Expr,
+        base_local: LocalId,
+        fidx: u32,
+        env: &RedEnv,
+    ) -> bool {
         match &val.kind {
             ExprKind::Field(inner, fi) if *fi == fidx => {
                 matches!(inner.kind, ExprKind::Local(l) if env.resolve(l).0 == base_local)
@@ -2931,6 +2934,9 @@ fn expr_is_pure(e: &Expr) -> bool {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_) => true,

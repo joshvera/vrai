@@ -10,6 +10,6 @@ impl State {
     action a4(self) -> State { require self.x == 1; Self { x: (4 + 1) % 3 } }
     action a5(self) -> State { require self.x == 2; Self { x: (5 + 1) % 3 } }
     action next(self) -> State { any { self.a0(), self.a1(), self.a2(), self.a3(), self.a4(), self.a5() } }
-    fn p() -> Temporal { (weakly_fair(State::a0) && weakly_fair(State::a1) && weakly_fair(State::a2) && weakly_fair(State::a3) && weakly_fair(State::a4) && weakly_fair(State::a5)) ==> eventually(always(|s: State| s.x == 0)) }
+    fn p() -> Temporal { (weakly_fair(State::a0) && weakly_fair(State::a1) && weakly_fair(State::a2) && weakly_fair(State::a3) && weakly_fair(State::a4) && weakly_fair(State::a5)) ==> eventually(always(fn(s: State) { s.x == 0 })) }
 }
 model m { init = State::init; next = State::next; deadlock = false; properties = [State::p]; }

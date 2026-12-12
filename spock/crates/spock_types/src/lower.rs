@@ -13,6 +13,8 @@ use spock_syntax::{
 
 type R<T> = Result<T, Diagnostic>;
 
+pub(super) const PIPE_CLOSURE_ERR: &str = "`|...|` closure syntax was replaced by `fn(...) { ... }`; run `spock fmt` to migrate automatically";
+
 fn err<T>(span: Span, message: impl Into<String>) -> R<T> {
     Err(Diagnostic::new(span, message))
 }
@@ -41,8 +43,11 @@ fn step_predicate(span: Span, around: Around) -> R<()> {
 mod bitvec;
 mod branching;
 mod derived;
+mod defunc;
 mod generics;
+mod ghost;
 mod history;
+mod hofs;
 mod make;
 mod nat;
 mod probability;
@@ -50,6 +55,7 @@ mod pure_impls;
 mod ranking;
 mod refine;
 pub(crate) mod traits;
+mod try_op;
 
 use generics::MonoBody;
 use traits::{Opaque, TraitDef, parse_model_spec, trait_impl_key};
@@ -227,6 +233,8 @@ fn lower_prepared(
         callables: HashMap::new(),
         options: HashMap::new(),
         option_inner: HashMap::new(),
+        results: HashMap::new(),
+        result_types: HashMap::new(),
         sibling_tys: HashMap::new(),
         bound_consts: Vec::new(),
         closures: 0,
@@ -251,6 +259,9 @@ fn lower_prepared(
         generic_impls: HashMap::new(),
         generic_traits: HashMap::new(),
         generic_trait_impls: HashMap::new(),
+        generic_fns: HashMap::new(),
+        mono_fns: HashMap::new(),
+        helper_fns: HashMap::new(),
         mono_types: HashMap::new(),
         mono_type_stack: HashSet::new(),
         mono_origin: HashMap::new(),
@@ -259,6 +270,9 @@ fn lower_prepared(
         builtin_impls: Vec::new(),
         pure_impls: &resolved.pure,
         bound_misses: HashMap::new(),
+        fn_types: Vec::new(),
+        fn_type_by_sig: HashMap::new(),
+        fn_type_by_ty: HashMap::new(),
     };
     lowerer.run()?;
     for (name, site) in &resolved.ops {
@@ -662,7 +676,10 @@ pub(super) fn units<'a>(
                         units[child].active_impls.activate_all();
                     }
                 }
-                (ast::UseImports::Path, crate::files::ResolvedUse::Item { module_name, item, .. }) => {
+                (
+                    ast::UseImports::Path,
+                    crate::files::ResolvedUse::Item { module_name, item, .. },
+                ) => {
                     if !exports.contains(item) {
                         return Err(Diagnostic::new(
                             u.module.file.span,
@@ -697,10 +714,7 @@ pub(super) fn units<'a>(
                         if units[parent].imported_items.contains_key(&local.text) {
                             return Err(Diagnostic::new(
                                 local.span,
-                                format!(
-                                    "`{}` is imported twice; rename one with `as`",
-                                    local.text
-                                ),
+                                format!("`{}` is imported twice; rename one with `as`", local.text),
                             )
                             .in_file(&parent_path));
                         }
@@ -945,6 +959,8 @@ struct Lowerer<'a> {
     callables: HashMap<String, Callable<'a>>,
     options: HashMap<Ty, TypeId>,
     option_inner: HashMap<TypeId, Ty>,
+    results: HashMap<(Ty, Ty), TypeId>,
+    result_types: HashMap<TypeId, (Ty, Ty)>,
     /// Memoized Nat-to-Int widening for sibling inference, including deep container types.
     sibling_tys: HashMap<Ty, Ty>,
     /// Canonical range bound constants, keyed by span-stripped `(locals, value)` so identical
@@ -995,6 +1011,12 @@ struct Lowerer<'a> {
     generic_traits: HashMap<String, (&'a ast::TraitItem, usize)>,
     /// Generic `impl<..> Trait<..> for Target<..>` templates, keyed by qualified trait name.
     generic_trait_impls: HashMap<String, Vec<(usize, &'a ast::ImplItem)>>,
+    /// Generic free functions `fn foo<T..>(..) -> R`, keyed by qualified name.
+    generic_fns: HashMap<String, (&'a ast::FnItem, usize)>,
+    /// Monomorphized free functions `(generic_key, concrete_type_args) -> mangled callables key`.
+    mono_fns: HashMap<(String, Vec<Ty>), String>,
+    /// Cached synthetic IR helpers (`__seq_map_*`, `__rel_closure_*`, etc.).
+    helper_fns: HashMap<String, FnId>,
     /// Memoized monomorphized types: `(base_qname, arg_tys) -> Ty`.
     mono_types: HashMap<(String, Vec<Ty>), Ty>,
     /// Cycle guard while instantiating generic types/structs.
@@ -1012,6 +1034,10 @@ struct Lowerer<'a> {
     pure_impls: &'a [crate::pure::PureImpl],
     /// Why a generic impl did not apply to a struct instance: a bound it doesn't meet.
     bound_misses: HashMap<TypeId, String>,
+    /// Defunctionalized first-class function types (`fn(P..) -> R`).
+    fn_types: Vec<defunc::FnTypeEntry>,
+    fn_type_by_sig: HashMap<defunc::FnSig, usize>,
+    fn_type_by_ty: HashMap<Ty, usize>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1096,6 +1122,8 @@ struct Body {
     locals: Vec<ir::Local>,
     scopes: Vec<Vec<(String, LocalId)>>,
     has_self: bool,
+    /// When `self` was captured into an inner closure, the local holding that captured `self`.
+    self_capture: Option<LocalId>,
     /// Number of parameter locals at the front of `locals`.
     param_count: usize,
     /// The type of the `impl` the body is in, which `Self` names.
@@ -1115,6 +1143,13 @@ impl Body {
         let span = ir::Span { file: self.file, lo: span.lo, hi: span.hi };
         self.locals.push(ir::Local { name: name.to_owned(), ty, span });
         self.scopes.last_mut().expect("a scope").push((name.to_owned(), id));
+        id
+    }
+
+    fn fresh(&mut self, name: &str, ty: Ty, span: Span) -> LocalId {
+        let id = LocalId(self.locals.len() as u32);
+        let span = ir::Span { file: self.file, lo: span.lo, hi: span.hi };
+        self.locals.push(ir::Local { name: name.to_owned(), ty, span });
         id
     }
 
@@ -1239,6 +1274,7 @@ impl<'a> Lowerer<'a> {
             locals: Vec::new(),
             scopes: vec![Vec::new()],
             has_self: false,
+            self_capture: None,
             param_count: 0,
             owner: None,
             ctx,
@@ -1275,6 +1311,7 @@ impl<'a> Lowerer<'a> {
         }
         self.check_spec_fn_isolation().map_err(one)?;
         self.check_commit_rules().map_err(one)?;
+        self.check_ghost_noninterference().map_err(one)?;
         if self.model.is_some() {
             self.in_unit(0, |this| this.lower_model()).map_err(one)?;
             self.observe_derived().map_err(one)?;
@@ -1285,8 +1322,10 @@ impl<'a> Lowerer<'a> {
                 }
                 self.check_spec_fn_isolation().map_err(one)?;
                 self.check_commit_rules().map_err(one)?;
+                self.check_ghost_noninterference().map_err(one)?;
             }
         }
+        self.finalize_fn_types();
         self.mark_recursion().map_err(one)?;
         self.populate_trait_metadata();
         Ok(())
@@ -1339,6 +1378,14 @@ impl<'a> Lowerer<'a> {
 
     fn int_ty(&mut self) -> Ty {
         self.intern(Type::Int)
+    }
+
+    fn char_ty(&mut self) -> Ty {
+        self.intern(Type::Char)
+    }
+
+    fn string_ty(&mut self) -> Ty {
+        self.intern(Type::String)
     }
 
     fn show(&self, ty: Ty) -> String {
@@ -1708,6 +1755,13 @@ impl<'a> Lowerer<'a> {
             if fields.iter().any(|f| f.name == decl.name.text) {
                 return err(decl.name.span, format!("field {} is declared twice", decl.name.text));
             }
+            let bare = decl.name.text.strip_prefix('#').unwrap_or(&decl.name.text);
+            if fields.iter().any(|f| f.name.strip_prefix('#').unwrap_or(&f.name) == bare) {
+                return err(
+                    decl.name.span,
+                    format!("struct cannot declare both `{bare}` and `#{bare}`"),
+                );
+            }
             let ty = self.ty(&decl.ty)?;
             fields.push(ir::Field { name: decl.name.text.clone(), ty, span: self.sp(decl.span) });
         }
@@ -1817,6 +1871,11 @@ impl<'a> Lowerer<'a> {
                 let hi = self.bound_const(hi, if *inclusive { None } else { Some(1) })?;
                 Ok(self.intern(Type::Range { lo, hi }))
             }
+            TypeExprKind::Fn { params, ret } => {
+                let params = params.iter().map(|p| self.ty(p)).collect::<R<Vec<_>>>()?;
+                let ret = self.ty(ret)?;
+                Ok(self.intern_fn_type(params, ret, t.span))
+            }
             TypeExprKind::Path(path, args) => {
                 let (unit, rest) = self.resolve_path(path);
                 if rest.len() != 1 {
@@ -1863,10 +1922,18 @@ impl<'a> Lowerer<'a> {
                     arity(0)?;
                     return Ok(self.intern(Type::BitVec(fixed)));
                 }
+                if let Ok(ft) = name.text.parse::<ir::float::FloatType>() {
+                    arity(0)?;
+                    return Ok(self.intern(Type::Float(ft)));
+                }
                 match name.text.as_str() {
                     "Bool" => arity(0).map(|_| self.bool_ty()),
                     "Int" => arity(0).map(|_| self.int_ty()),
                     "Nat" => arity(0).map(|_| self.nat_ty()),
+                    "Char" if !self.types.contains_key(&qkey) => arity(0).map(|_| self.char_ty()),
+                    "String" if !self.types.contains_key(&qkey) => {
+                        arity(0).map(|_| self.string_ty())
+                    }
                     "Set" | "Seq" | "Option" => {
                         arity(1)?;
                         self.forbid_any_trait_nested(&args[0], &format!("`{}`", name.text))?;
@@ -1884,6 +1951,14 @@ impl<'a> Lowerer<'a> {
                         let k = self.ty(&args[0])?;
                         let v = self.ty(&args[1])?;
                         Ok(self.intern(Type::Map(k, v)))
+                    }
+                    "Result" if !self.types.contains_key(&qkey) => {
+                        arity(2)?;
+                        self.forbid_any_trait_nested(&args[0], "`Result`")?;
+                        self.forbid_any_trait_nested(&args[1], "`Result`")?;
+                        let ok = self.ty(&args[0])?;
+                        let err = self.ty(&args[1])?;
+                        Ok(self.result(ok, err))
                     }
                     "Temporal" | "Fairness" => err(
                         t.span,
@@ -1922,6 +1997,60 @@ impl<'a> Lowerer<'a> {
         self.options.insert(inner, id);
         self.option_inner.insert(id, inner);
         self.intern(Type::Def(id))
+    }
+
+    /// `Result<ok, err>`, a variant made once for each `(ok, err)` pair.
+    /// Constructor 0 is `Ok(ok)`, constructor 1 is `Err(err)`.
+    pub(super) fn result(&mut self, ok: Ty, err_ty: Ty) -> Ty {
+        if let Some(id) = self.results.get(&(ok, err_ty)) {
+            return self.intern(Type::Def(*id));
+        }
+        let id = TypeId(self.program.types.len() as u32);
+        let name = format!("Result<{}, {}>", self.program.show(ok), self.program.show(err_ty));
+        let ok_ctor = ir::Ctor {
+            name: "Ok".into(),
+            fields: vec![ir::Field { name: "0".into(), ty: ok, span: ir::Span::default() }],
+            span: ir::Span::default(),
+        };
+        let err_ctor = ir::Ctor {
+            name: "Err".into(),
+            fields: vec![ir::Field { name: "0".into(), ty: err_ty, span: ir::Span::default() }],
+            span: ir::Span::default(),
+        };
+        self.program.types.push(ir::TypeDef {
+            name,
+            kind: TypeDefKind::Variant(vec![ok_ctor, err_ctor]),
+            span: ir::Span::default(),
+        });
+        self.results.insert((ok, err_ty), id);
+        self.result_types.insert(id, (ok, err_ty));
+        self.intern(Type::Def(id))
+    }
+
+    /// Resolves a struct pattern's type path (`State`, `Self`, `mod::State`, or a generic struct
+    /// name like `Pair` matching a concrete `Pair<Int, Bool>`).
+    fn resolve_struct_pattern_id(&mut self, path: &ast::Path, expected_id: TypeId) -> R<TypeId> {
+        if path.segments.len() == 1 && path.segments[0].text == "Self" {
+            if let Some(self_ty) = self.self_ty
+                && let Type::Def(id) = *self.program.ty(self_ty)
+            {
+                return Ok(id);
+            }
+            return err(path.span, "`Self` is only available inside an `impl` or `trait`");
+        }
+        let qkey = self.qualify(path);
+        if self.generic_structs.contains_key(&qkey) {
+            let expected_name = &self.program.def(expected_id).name;
+            if expected_name.starts_with(&format!("{qkey}<")) {
+                return Ok(expected_id);
+            }
+        }
+        if let Some(def) = self.types.get(&qkey).cloned()
+            && let TypeName::Def(id) = def
+        {
+            return Ok(id);
+        }
+        err(path.span, format!("there's no struct {}", path.text()))
     }
 
     /// A range's bound as a constant, minus `minus`, canonicalized by its lowered expression so
@@ -1982,7 +2111,12 @@ impl<'a> Lowerer<'a> {
                 }
                 None => ty,
             },
-            Type::Bool | Type::Int | Type::BitVec(_) => ty,
+            Type::Bool
+            | Type::Int
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Char
+            | Type::String => ty,
             Type::Set(t) => {
                 let t = self.erase(t);
                 self.intern(Type::Set(t))
@@ -2399,7 +2533,8 @@ impl<'a> Lowerer<'a> {
         let file = self.unit().file;
         for item in &file.items {
             match item {
-                Item::Fn(f) => out.push((None, None, f)),
+                Item::Fn(f) if f.type_params.is_empty() => out.push((None, None, f)),
+                Item::Fn(_) => {}
                 Item::Impl(i) => {
                     if !i.type_params.is_empty()
                         || self.builtin_head(i)
@@ -2444,6 +2579,20 @@ impl<'a> Lowerer<'a> {
             self.in_unit(unit, |this| {
                 let file = this.unit().file;
                 for item in &file.items {
+                    if let Item::Fn(f) = item
+                        && !f.type_params.is_empty()
+                    {
+                        if f.kind != FnKind::Fn {
+                            return err(
+                                f.name.span,
+                                "generic `action` items are not supported; use a generic `fn` or `impl<T>`",
+                            );
+                        }
+                        let key = this.q(&f.name.text);
+                        if this.generic_fns.insert(key.clone(), (f, unit)).is_some() {
+                            return err(f.name.span, format!("{key} is defined twice"));
+                        }
+                    }
                     if let Item::Impl(i) = item
                         && this.builtin_head(i)
                     {
@@ -2628,7 +2777,13 @@ impl<'a> Lowerer<'a> {
         self.self_ty = body.owner;
         let result = match callable {
             Callable::Fn { id, ret, .. } => {
-                let value = self.block(&mut body, &f.body, Some(ret))?;
+                let value = if try_op::block_has_try(&f.body) {
+                    let body_expr =
+                        ast::Expr { kind: ExprKind::Block(f.body.clone()), span: f.body.span };
+                    self.lower_try_fn_body(&mut body, &body_expr, ret)?
+                } else {
+                    self.block(&mut body, &f.body, Some(ret))?
+                };
                 let function = &mut self.program.fns[id.index()];
                 function.body = value;
                 function.locals = body.locals;
@@ -2639,13 +2794,7 @@ impl<'a> Lowerer<'a> {
                 if let Some(span) = body.trait_ctor_span {
                     self.trait_ctor_actions.insert(id, span);
                 }
-                self.check_action_linearity(
-                    id,
-                    &key,
-                    f.self_param.map(|s| s.mode),
-                    &body,
-                    &step,
-                )?;
+                self.check_action_linearity(id, &key, f.self_param.map(|s| s.mode), &body, &step)?;
                 let action = &mut self.program.actions[id.index()];
                 action.body = step;
                 action.locals = body.locals;
@@ -2732,10 +2881,32 @@ impl<'a> Lowerer<'a> {
                 let ty = self.intern(Type::BitVec(value.ty()));
                 Ok(self.mk(K::BitVec(value), ty, span))
             }
+            ExprKind::Float(raw) => {
+                let default_ty = match want.map(|w| self.program.ty(w)) {
+                    Some(Type::Float(ft)) => *ft,
+                    _ => ir::float::FloatType::F64,
+                };
+                let value = ir::float::parse_literal(raw, default_ty)
+                    .map_err(|m| Diagnostic::new(span, m))?;
+                let ty = self.intern(Type::Float(value.ty));
+                Ok(self.mk(K::Float(value), ty, span))
+            }
+            ExprKind::Char(c) => {
+                let ty = self.char_ty();
+                Ok(self.mk(K::Char(*c), ty, span))
+            }
+            ExprKind::Str(s) => {
+                let ty = self.string_ty();
+                Ok(self.mk(K::Str(s.clone()), ty, span))
+            }
             ExprKind::Hole => {
                 err(span, "`_` isn't a value: it stands for one a trace doesn't know, in traces")
             }
             ExprKind::SelfValue => {
+                if let Some(id) = b.self_capture {
+                    let ty = b.ty(id);
+                    return Ok(self.mk(K::Local(id), ty, span));
+                }
                 if !b.has_self {
                     return err(span, "`self` exists only in a method that takes it");
                 }
@@ -2744,13 +2915,38 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Path(path) => self.path_expr(b, path, want),
             ExprKind::GenericPath { path, type_args, member } => {
+                let key = self.qualify(path);
                 let Some(member) = member else {
+                    if self.generic_fns.contains_key(&key) {
+                        let &(item, _) = &self.generic_fns[&key];
+                        if type_args.len() != item.type_params.len() {
+                            return err(
+                                span,
+                                format!(
+                                    "{} takes {} type arguments, not {}",
+                                    item.name.text,
+                                    item.type_params.len(),
+                                    type_args.len()
+                                ),
+                            );
+                        }
+                        let mut arg_tys = Vec::with_capacity(type_args.len());
+                        for a in type_args {
+                            self.forbid_any_trait_nested(a, &format!("`{}`", item.name.text))?;
+                            arg_tys.push(self.ty(a)?);
+                        }
+                        let (id, params, ret) =
+                            self.instantiate_generic_fn(&key, &arg_tys, span)?;
+                        return Ok(self.lower_fn_ref_expr(id, params, ret, span));
+                    }
                     return err(
                         span,
-                        format!("{}::<..> must name a constructor or method", path.text()),
+                        format!(
+                            "{}::<..> must name a constructor, function, or method",
+                            path.text()
+                        ),
                     );
                 };
-                let key = self.qualify(path);
                 if self.generic_types.contains_key(&key) {
                     let ty = self.instantiate_generic_type(&key, type_args, span)?;
                     let Some((id, ctors)) = self.variant_ctors(ty) else {
@@ -2936,7 +3132,7 @@ impl<'a> Lowerer<'a> {
                     }
                     return err(
                         field.span,
-                        format!("{} has no field {}", self.show(base.ty), field.text),
+                        missing_field_msg(&self.show(base.ty), &field.text, &fields),
                     );
                 };
                 let ty = fields[index].ty;
@@ -2967,6 +3163,16 @@ impl<'a> Lowerer<'a> {
                         let index = self.expr(b, index, Some(int))?;
                         Ok(self.mk(K::Index(Box::new(base), Box::new(index)), t, span))
                     }
+                    Type::String => {
+                        let int = self.int_ty();
+                        let char_ty = self.char_ty();
+                        let index = self.expr(b, index, Some(int))?;
+                        Ok(self.mk(
+                            K::Builtin(ir::Builtin::Text(ir::TextOp::StrIndex), vec![base, index]),
+                            char_ty,
+                            span,
+                        ))
+                    }
                     _ => err(
                         base.span.into_syntax(),
                         format!("a {} can't be indexed", self.show(base.ty)),
@@ -2996,6 +3202,20 @@ impl<'a> Lowerer<'a> {
                     let ty = operand.ty;
                     return Ok(self.bv(kind, vec![operand], ty, span));
                 }
+                if matches!(self.program.ty(operand.ty), Type::Float(_)) {
+                    if op != ir::UnOp::Neg {
+                        return err(
+                            span,
+                            format!("`!` doesn't apply to {}", self.show(operand.ty)),
+                        );
+                    }
+                    let ty = operand.ty;
+                    return Ok(self.mk(
+                        K::Builtin(ir::Builtin::Float(ir::float::FloatOp::Neg), vec![operand]),
+                        ty,
+                        span,
+                    ));
+                }
                 self.expect_ty(operand.ty, ty, operand_span)?;
                 let operand = self.coerce_expr(b, operand, ty);
                 Ok(self.mk(K::Unary(op, Box::new(operand)), ty, span))
@@ -3013,9 +3233,10 @@ impl<'a> Lowerer<'a> {
             ExprKind::If { .. } => self.if_expr(b, e, want),
             ExprKind::Match { scrutinee, arms } => {
                 let scrutinee = self.expr(b, scrutinee, None)?;
-                let mut lowered = Vec::new();
+                let mut lowered: Vec<(usize, ir::Pattern, Option<ir::Expr>, ir::Expr)> = Vec::new();
                 let mut ty = want;
                 let mut first = None;
+                let bool_ty = self.bool_ty();
                 // An arm that needs its type from where it is, such as `None`, takes it from a
                 // later arm, so the first arm that has a type of its own goes first.
                 let mut order: Vec<usize> = (0..arms.len()).collect();
@@ -3031,32 +3252,118 @@ impl<'a> Lowerer<'a> {
                     b.enter();
                     let result = (|| {
                         let pattern = self.pattern(b, &arm.pattern, scrutinee.ty, &mut None)?;
+                        let guard = match &arm.guard {
+                            Some(g) => Some(self.expr(b, g, Some(bool_ty))?),
+                            None => None,
+                        };
                         let body = self.expr(b, &arm.body, ty)?;
-                        Ok((pattern, body))
+                        Ok((pattern, guard, body))
                     })();
                     b.leave();
-                    let (pattern, body) = result?;
+                    let (pattern, guard, body) = result?;
                     if ty.is_none() {
                         first = Some(body.ty);
                         ty = Some(self.sibling_ty(body.ty));
                     }
-                    lowered.push((i, pattern, body));
+                    lowered.push((i, pattern, guard, body));
                 }
                 if let Some(first) = first {
-                    let joined = self.join_siblings(first, lowered.iter().map(|(_, _, e)| e));
+                    let joined = self.join_siblings(first, lowered.iter().map(|(_, _, _, e)| e));
                     ty = Some(joined);
                     lowered = lowered
                         .into_iter()
-                        .map(|(i, pattern, arm)| (i, pattern, self.coerce_expr(b, arm, joined)))
+                        .map(|(i, pattern, guard, arm)| {
+                            (i, pattern, guard, self.coerce_expr(b, arm, joined))
+                        })
                         .collect();
                 }
-                lowered.sort_by_key(|(i, _, _)| *i);
-                let lowered: Vec<(ir::Pattern, ir::Expr)> =
-                    lowered.into_iter().map(|(_, pattern, body)| (pattern, body)).collect();
-                let patterns: Vec<&ir::Pattern> = lowered.iter().map(|(p, _)| p).collect();
-                self.exhaustive(scrutinee.ty, &patterns, span)?;
+                lowered.sort_by_key(|(i, _, _, _)| *i);
+                // Only unguarded arms count toward exhaustiveness (guarded arms may evaluate false).
+                let unguarded_patterns: Vec<&ir::Pattern> = lowered
+                    .iter()
+                    .filter(|(_, _, g, _)| g.is_none())
+                    .map(|(_, p, _, _)| p)
+                    .collect();
+                self.exhaustive(scrutinee.ty, &unguarded_patterns, span)?;
                 let Some(ty) = ty else { return err(span, "a `match` needs an arm") };
-                Ok(self.mk(K::Match { scrutinee: Box::new(scrutinee), arms: lowered }, ty, span))
+                let has_guards = lowered.iter().any(|(_, _, g, _)| g.is_some());
+                if !has_guards {
+                    let arms: Vec<(ir::Pattern, ir::Expr)> =
+                        lowered.into_iter().map(|(_, p, _, body)| (p, body)).collect();
+                    return Ok(self.mk(
+                        K::Match { scrutinee: Box::new(scrutinee), arms },
+                        ty,
+                        span,
+                    ));
+                }
+                // Linear O(N) lowering for guarded matches using `Option<ty>` so no arm body or
+                // local binding is ever duplicated.
+                let scr_ty = scrutinee.ty;
+                let scr_local = b.fresh("__match_scr", scr_ty, span);
+                let last_guarded = lowered
+                    .iter()
+                    .rposition(|(_, _, g, _)| g.is_some())
+                    .expect("at least one guarded arm");
+                let mut rest_arms = Vec::new();
+                let mut prefix_arms = Vec::new();
+                for (idx, (_, pat, guard, body)) in lowered.into_iter().enumerate() {
+                    if idx > last_guarded {
+                        rest_arms.push((pat, body));
+                    } else {
+                        prefix_arms.push((pat, guard, body));
+                    }
+                }
+                let scr_ref = self.mk(K::Local(scr_local), scr_ty, span);
+                let mut acc =
+                    self.mk(K::Match { scrutinee: Box::new(scr_ref), arms: rest_arms }, ty, span);
+                let opt_ty = self.option(ty);
+                let Type::Def(opt_id) = *self.program.ty(opt_ty) else { unreachable!() };
+                for (pat, guard, body) in prefix_arms.into_iter().rev() {
+                    let scr_ref = self.mk(K::Local(scr_local), scr_ty, span);
+                    let some_body = self.mk(K::Ctor(opt_id, 1, vec![body]), opt_ty, span);
+                    let none_val = self.mk(K::Ctor(opt_id, 0, vec![]), opt_ty, span);
+                    let arm_res = match guard {
+                        Some(g) => self.mk(
+                            K::If {
+                                cond: Box::new(g),
+                                then: Box::new(some_body),
+                                otherwise: Box::new(none_val.clone()),
+                            },
+                            opt_ty,
+                            span,
+                        ),
+                        None => some_body,
+                    };
+                    let probe = self.mk(
+                        K::Match {
+                            scrutinee: Box::new(scr_ref),
+                            arms: vec![(pat, arm_res), (ir::Pattern::Wild, none_val)],
+                        },
+                        opt_ty,
+                        span,
+                    );
+                    let hit = b.fresh("__match_hit", ty, span);
+                    let hit_ref = self.mk(K::Local(hit), ty, span);
+                    acc = self.mk(
+                        K::Match {
+                            scrutinee: Box::new(probe),
+                            arms: vec![
+                                (
+                                    ir::Pattern::Ctor(opt_id, 1, vec![ir::Pattern::Bind(hit)]),
+                                    hit_ref,
+                                ),
+                                (ir::Pattern::Ctor(opt_id, 0, vec![]), acc),
+                            ],
+                        },
+                        ty,
+                        span,
+                    );
+                }
+                Ok(self.mk(
+                    K::Let { local: scr_local, value: Box::new(scrutinee), body: Box::new(acc) },
+                    ty,
+                    span,
+                ))
             }
             ExprKind::Block(block) => self.block(b, block, want),
             ExprKind::Quant { quant: Quant::Sum, binders, body } => {
@@ -3132,8 +3439,14 @@ impl<'a> Lowerer<'a> {
             ExprKind::Within { .. } => {
                 err(span, "within(k) bounds a temporal property, not a value")
             }
-            ExprKind::Closure { .. } => {
-                err(span, "a closure is a predicate of a temporal property or a fairness")
+            ExprKind::Closure { style, params, ret, body } => {
+                if *style == ast::ClosureStyle::Pipe {
+                    return err(span, PIPE_CLOSURE_ERR);
+                }
+                self.lower_closure_expr(b, params, ret.as_ref(), body, want, span)
+            }
+            ExprKind::Try(_) => {
+                err(span, "`?` can only be used inside a function returning `Result` or `Option`")
             }
         }
     }
@@ -3228,8 +3541,35 @@ impl<'a> Lowerer<'a> {
             return Ok(self.mk(K::Ctor(ty_id, index, Vec::new()), ty, span));
         }
         let text = path.text();
-        if self.callables.contains_key(&self.qualify(path)) {
-            return err(span, format!("{text} is a function; call it: `{text}(..)`"));
+        let qkey = self.qualify(path);
+        if let Some(callable) = self.callables.get(&qkey).cloned() {
+            return match callable {
+                Callable::Fn { id, params, ret } => {
+                    Ok(self.lower_fn_ref_expr(id, params, ret, span))
+                }
+                Callable::Action { .. } | Callable::Formula { .. } => {
+                    err(span, format!("{text} is a function; call it: `{text}(..)`"))
+                }
+            };
+        }
+        if self.generic_fns.contains_key(&qkey) {
+            if let Some(w) = want
+                && let Some(idx) = self.fn_type_index(w)
+            {
+                let sig = self.fn_types[idx].sig.clone();
+                return self.instantiate_generic_fn_as_value(
+                    &qkey,
+                    &sig.params,
+                    Some(sig.ret),
+                    span,
+                );
+            }
+            return err(
+                span,
+                format!(
+                    "{text} is a generic function; provide type arguments like `{text}::<Int>` or call it"
+                ),
+            );
         }
         if path.segments.len() == 1 && self.atoms.contains_key(&text) {
             return err(span, format!("{text} is an atom of the model; a spec can't name atoms"));
@@ -3270,9 +3610,7 @@ impl<'a> Lowerer<'a> {
                 if name == "None" || name == "Some" {
                     return err(
                         span,
-                        format!(
-                            "{name} needs a type here, such as a field's or a parameter's"
-                        ),
+                        format!("{name} needs a type here, such as a field's or a parameter's"),
                     );
                 }
                 match self.ctors.get(&format!("{prefix}{name}")).map(Vec::as_slice) {
@@ -3290,7 +3628,17 @@ impl<'a> Lowerer<'a> {
                             ),
                         )
                     }
-                    _ => Ok(None),
+                    _ => {
+                        if name == "Ok" || name == "Err" {
+                            return err(
+                                span,
+                                format!(
+                                    "{name} needs a `Result<T, E>` type here, such as a return type or `let` annotation"
+                                ),
+                            );
+                        }
+                        Ok(None)
+                    }
                 }
             }
             [ty, name] => {
@@ -3303,9 +3651,7 @@ impl<'a> Lowerer<'a> {
                 {
                     return match ctors.iter().position(|c| c.name == *name) {
                         Some(i) => Ok(Some((id, i as u32))),
-                        None => {
-                            err(name_span, format!("{ty} has no constructor {name}"))
-                        }
+                        None => err(name_span, format!("{ty} has no constructor {name}")),
                     };
                 }
                 let ty_ident = ast::Ident { text: ty.clone(), span: path.span };
@@ -3345,19 +3691,22 @@ impl<'a> Lowerer<'a> {
         span: Span,
     ) -> R<ir::Expr> {
         use ir::ExprKind as K;
-        let value_of = |this: &mut Self,
-                        b: &mut Body,
-                        name: &ast::Ident,
-                        value: &Option<Expr>,
-                        ty: Ty| match value {
-            Some(v) => this.expr(b, v, Some(ty)),
-            None => {
-                let local_path = ast::Path { segments: vec![name.clone()], span: name.span };
-                let e = this.path_expr(b, &local_path, Some(ty))?;
-                this.expect_ty(e.ty, ty, name.span)?;
-                Ok(this.coerce_expr(b, e, ty))
-            }
-        };
+        let value_of =
+            |this: &mut Self, b: &mut Body, name: &ast::Ident, value: &Option<Expr>, ty: Ty| {
+                match value {
+                    Some(v) => this.expr(b, v, Some(ty)),
+                    None => {
+                        let local_name = ast::Ident {
+                            text: name.text.strip_prefix('#').unwrap_or(&name.text).to_owned(),
+                            span: name.span,
+                        };
+                        let local_path = ast::Path { segments: vec![local_name], span: name.span };
+                        let e = this.path_expr(b, &local_path, Some(ty))?;
+                        this.expect_ty(e.ty, ty, name.span)?;
+                        Ok(this.coerce_expr(b, e, ty))
+                    }
+                }
+            };
         // `Self`: the struct of the `impl` the body is in.
         let this = match path.segments.as_slice() {
             [name] if name.text == "Self" && type_args.is_empty() => {
@@ -3403,10 +3752,7 @@ impl<'a> Lowerer<'a> {
                             );
                         }
                     } else if !type_args.is_empty() {
-                        return err(
-                            path.span,
-                            format!("{} takes no type arguments", name.text),
-                        );
+                        return err(path.span, format!("{} takes no type arguments", name.text));
                     } else {
                         match self.types.get(&key).copied() {
                             Some(TypeName::Def(id)) => Some((id, name)),
@@ -3434,7 +3780,7 @@ impl<'a> Lowerer<'a> {
                         );
                         return err(field.span, message);
                     }
-                    return err(field.span, format!("{} has no field {}", name.text, field.text));
+                    return err(field.span, missing_field_msg(&name.text, &field.text, &decls));
                 };
                 if given[i].is_some() {
                     return err(field.span, format!("field {} is given twice", field.text));
@@ -3557,13 +3903,16 @@ impl<'a> Lowerer<'a> {
     ) -> R<ir::Expr> {
         use ir::ExprKind as K;
         if let ExprKind::GenericPath { path, type_args, member } = &callee.kind {
+            let base_key = self.qualify(path);
             let Some(member) = member else {
+                if self.generic_fns.contains_key(&base_key) {
+                    return self.call_generic_fn(b, &base_key, Some(type_args), args, want, span);
+                }
                 return err(
                     callee.span,
-                    format!("{}::<..> must name a constructor or method", path.text()),
+                    format!("{}::<..> must name a constructor, function, or method", path.text()),
                 );
             };
-            let base_key = self.qualify(path);
             let label = format!("{}::<..>::{}", path.text(), member.text);
             if self.generic_types.contains_key(&base_key) {
                 let ty = self.instantiate_generic_type(&base_key, type_args, callee.span)?;
@@ -3581,13 +3930,9 @@ impl<'a> Lowerer<'a> {
                 return Ok(self.mk(K::Ctor(id, index as u32, lowered), ty, span));
             }
             if self.generic_traits.contains_key(&base_key) {
-                let (inst_key, _) =
-                    self.instantiate_generic_trait(path, type_args, callee.span)?;
-                let Some(sig) = self
-                    .traits
-                    .get(&inst_key)
-                    .and_then(|tr| tr.methods.get(&member.text))
-                    .cloned()
+                let (inst_key, _) = self.instantiate_generic_trait(path, type_args, callee.span)?;
+                let Some(sig) =
+                    self.traits.get(&inst_key).and_then(|tr| tr.methods.get(&member.text)).cloned()
                 else {
                     return err(
                         member.span,
@@ -3655,8 +4000,102 @@ impl<'a> Lowerer<'a> {
             return err(callee.span, format!("there's no generic type or trait {}", path.text()));
         }
         let ExprKind::Path(path) = &callee.kind else {
-            return err(callee.span, "only a named function can be called");
+            let callee_ir = self.expr(b, callee, None)?;
+            return self.lower_fn_value_call(b, callee_ir, args, span);
         };
+        // If `path` names a local variable holding a function value (`f(x)`), call via `__apply_N`.
+        if let [ident] = path.segments.as_slice()
+            && let Some(local_id) = b.lookup(&ident.text)
+            && self.fn_type_index(b.ty(local_id)).is_some()
+        {
+            let callee_ir = self.mk(K::Local(local_id), b.ty(local_id), path.span);
+            return self.lower_fn_value_call(b, callee_ir, args, span);
+        }
+        // Built-in associated constructors for `Char`, `String`, and sized floats (`f8/f16/f32/f64`).
+        if let [ty_seg, fn_seg] = path.segments.as_slice() {
+            if let Ok(ft) = ty_seg.text.parse::<ir::float::FloatType>() {
+                let fty = self.intern(Type::Float(ft));
+                match fn_seg.text.as_str() {
+                    "nan" => {
+                        let _ = self.call_args(b, args, &[], "nan", span)?;
+                        return Ok(self.mk(K::Float(ir::float::FloatVal::nan(ft)), fty, span));
+                    }
+                    "inf" => {
+                        let _ = self.call_args(b, args, &[], "inf", span)?;
+                        return Ok(self.mk(K::Float(ir::float::FloatVal::inf(ft)), fty, span));
+                    }
+                    "neg_inf" => {
+                        let _ = self.call_args(b, args, &[], "neg_inf", span)?;
+                        return Ok(self.mk(K::Float(ir::float::FloatVal::neg_inf(ft)), fty, span));
+                    }
+                    "from_bits" => {
+                        let bits_ty = self.intern(Type::BitVec(ft.bitvec_type()));
+                        let lowered = self.call_args(b, args, &[bits_ty], "from_bits", span)?;
+                        return Ok(self.mk(
+                            K::Builtin(
+                                ir::Builtin::Float(ir::float::FloatOp::FromBits(ft)),
+                                lowered,
+                            ),
+                            fty,
+                            span,
+                        ));
+                    }
+                    "from_int" => {
+                        let int = self.int_ty();
+                        let lowered = self.call_args(b, args, &[int], "from_int", span)?;
+                        return Ok(self.mk(
+                            K::Builtin(
+                                ir::Builtin::Float(ir::float::FloatOp::FromInt(ft)),
+                                lowered,
+                            ),
+                            fty,
+                            span,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            match (ty_seg.text.as_str(), fn_seg.text.as_str()) {
+                ("Char", "from_code") => {
+                    let int = self.int_ty();
+                    let char_ty = self.char_ty();
+                    let ret = self.option(char_ty);
+                    let lowered = self.call_args(b, args, &[int], "Char::from_code", span)?;
+                    return Ok(self.mk(
+                        K::Builtin(ir::Builtin::Text(ir::TextOp::CharFromCode), lowered),
+                        ret,
+                        span,
+                    ));
+                }
+                ("String", "from_chars") => {
+                    let char_ty = self.char_ty();
+                    let seq_char = self.intern(Type::Seq(char_ty));
+                    let ret = self.string_ty();
+                    let lowered =
+                        self.call_args(b, args, &[seq_char], "String::from_chars", span)?;
+                    return Ok(self.mk(
+                        K::Builtin(ir::Builtin::Text(ir::TextOp::StrFromChars), lowered),
+                        ret,
+                        span,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        // If `path` names a constant holding a function value, call via `__apply_N`.
+        {
+            let (unit, rest) = self.resolve_path(path);
+            if rest.len() == 1 {
+                let ckey = format!("{}{}", self.units[unit].prefix, rest[0]);
+                if let Some((cid, _)) = self.consts.get(&ckey).copied() {
+                    let cty = self.const_ty(&ckey, path.last().span)?;
+                    if self.fn_type_index(cty).is_some() {
+                        let callee_ir = self.mk(K::Const(cid), cty, path.span);
+                        return self.lower_fn_value_call(b, callee_ir, args, span);
+                    }
+                }
+            }
+        }
         let text = path.text();
         match text.as_str() {
             "maps" => {
@@ -3736,11 +4175,8 @@ impl<'a> Lowerer<'a> {
             let (unit, rest) = self.resolve_path(path);
             if rest.len() == 2 {
                 let trait_key = format!("{}{}", self.units[unit].prefix, rest[0]);
-                if let Some(sig) = self
-                    .traits
-                    .get(&trait_key)
-                    .and_then(|tr| tr.methods.get(&rest[1]))
-                    .cloned()
+                if let Some(sig) =
+                    self.traits.get(&trait_key).and_then(|tr| tr.methods.get(&rest[1])).cloned()
                 {
                     if sig.self_mode.is_some() {
                         return err(
@@ -3813,7 +4249,12 @@ impl<'a> Lowerer<'a> {
             Some(Callable::Formula { .. }) => {
                 err(span, format!("{text} is a formula, for a model's properties or fairness"))
             }
-            None => err(path.span, format!("there's no function {text}")),
+            None => {
+                if self.generic_fns.contains_key(&key) {
+                    return self.call_generic_fn(b, &key, None, args, want, span);
+                }
+                err(path.span, format!("there's no function {text}"))
+            }
         }
     }
 
@@ -3833,23 +4274,20 @@ impl<'a> Lowerer<'a> {
             let Some(sig) =
                 self.traits.get(&trait_key).and_then(|tr| tr.methods.get(name)).cloned()
             else {
-                return err(
-                    method.span,
-                    format!("`any {trait_key}` has no method `{name}`"),
-                );
+                return err(method.span, format!("`any {trait_key}` has no method `{name}`"));
             };
             if sig.self_mode.is_none() {
                 return err(
                     method.span,
-                    format!("`{trait_key}::{name}` doesn't take `self`; call it as `{trait_key}::{name}(..)`"),
+                    format!(
+                        "`{trait_key}::{name}` doesn't take `self`; call it as `{trait_key}::{name}(..)`"
+                    ),
                 );
             }
             if sig.kind == FnKind::Action {
                 return err(
                     span,
-                    format!(
-                        "`{trait_key}::{name}` is an action: it takes a step, in an action"
-                    ),
+                    format!("`{trait_key}::{name}` is an action: it takes a step, in an action"),
                 );
             }
             if sig.is_spec && b.ctx == Ctx::Action {
@@ -3897,6 +4335,38 @@ impl<'a> Lowerer<'a> {
                     );
                 }
                 _ => {
+                    // Allow calling a struct field of function type directly: `self.op(x)`.
+                    if let Some((_, fields)) = self.struct_fields(recv.ty)
+                        && let Some(idx) = fields.iter().position(|f| f.name == name)
+                    {
+                        let fty = fields[idx].ty;
+                        if self.fn_type_index(fty).is_some() {
+                            let field_expr =
+                                self.mk(K::Field(Box::new(recv), idx as u32), fty, method.span);
+                            return self.lower_fn_value_call(b, field_expr, args, span);
+                        }
+                    }
+                    // Built-in Option<T> / Result<T, E> combinator methods.
+                    if let Some(&inner) = self.option_inner.get(&id)
+                        && let Some(expr) =
+                            self.option_method(b, recv.clone(), id, inner, method, args, span)?
+                    {
+                        return Ok(expr);
+                    }
+                    if let Some(&(ok_ty, err_ty)) = self.result_types.get(&id)
+                        && let Some(expr) = self.result_method(
+                            b,
+                            recv.clone(),
+                            id,
+                            ok_ty,
+                            err_ty,
+                            method,
+                            args,
+                            span,
+                        )?
+                    {
+                        return Ok(expr);
+                    }
                     let miss = self.bound_misses.get(&id).cloned();
                     return match self.pure_method(b, recv, method, args, span)? {
                         Ok(e) => Ok(e),
@@ -3924,14 +4394,101 @@ impl<'a> Lowerer<'a> {
         if let Some((op, ret, rhs)) = self.bitvec_method(recv_ty, method)? {
             return builtin(self, b, B::BitVec(op), rhs.as_slice(), ret, recv);
         }
+        if let Type::Float(ft) = *self.program.ty(recv_ty) {
+            use ir::float::{FloatOp as F, FloatType as FT};
+            return match name {
+                "abs" => builtin(self, b, B::Float(F::Abs), &[], recv_ty, recv),
+                "min" => builtin(self, b, B::Float(F::Min), &[recv_ty], recv_ty, recv),
+                "max" => builtin(self, b, B::Float(F::Max), &[recv_ty], recv_ty, recv),
+                "floor" => builtin(self, b, B::Float(F::Floor), &[], recv_ty, recv),
+                "ceil" => builtin(self, b, B::Float(F::Ceil), &[], recv_ty, recv),
+                "round" => builtin(self, b, B::Float(F::Round), &[], recv_ty, recv),
+                "trunc" => builtin(self, b, B::Float(F::Trunc), &[], recv_ty, recv),
+                "sqrt" => builtin(self, b, B::Float(F::Sqrt), &[], recv_ty, recv),
+                "is_nan" => builtin(self, b, B::Float(F::IsNan), &[], bool_ty, recv),
+                "is_infinite" => builtin(self, b, B::Float(F::IsInfinite), &[], bool_ty, recv),
+                "is_finite" => builtin(self, b, B::Float(F::IsFinite), &[], bool_ty, recv),
+                "total_eq" => builtin(self, b, B::Float(F::TotalEq), &[recv_ty], bool_ty, recv),
+                "to_bits" => {
+                    let bits_ty = self.intern(Type::BitVec(ft.bitvec_type()));
+                    builtin(self, b, B::Float(F::ToBits), &[], bits_ty, recv)
+                }
+                "to_f8" => {
+                    let f8_ty = self.intern(Type::Float(FT::F8));
+                    builtin(self, b, B::Float(F::Cast(FT::F8)), &[], f8_ty, recv)
+                }
+                "to_f16" => {
+                    let f16_ty = self.intern(Type::Float(FT::F16));
+                    builtin(self, b, B::Float(F::Cast(FT::F16)), &[], f16_ty, recv)
+                }
+                "to_f32" => {
+                    let f32_ty = self.intern(Type::Float(FT::F32));
+                    builtin(self, b, B::Float(F::Cast(FT::F32)), &[], f32_ty, recv)
+                }
+                "to_f64" => {
+                    let f64_ty = self.intern(Type::Float(FT::F64));
+                    builtin(self, b, B::Float(F::Cast(FT::F64)), &[], f64_ty, recv)
+                }
+                "to_int" => builtin(self, b, B::Float(F::ToInt), &[], int, recv),
+                _ => err(method.span, format!("{} has no method {name}", self.show(recv_ty))),
+            };
+        }
         match (self.program.ty(recv_ty).clone(), name) {
             (Type::Set(_) | Type::Map(..) | Type::Seq(_), "len") => {
                 builtin(self, b, B::Len, &[], int, recv)
             }
+            (Type::String, "len") => builtin(self, b, B::Text(ir::TextOp::StrLen), &[], int, recv),
             (Type::Set(_) | Type::Map(..) | Type::Seq(_), "is_empty") => {
                 let len = builtin(self, b, B::Len, &[], int, recv)?;
                 let zero = self.mk(K::Int(0), int, span);
                 Ok(self.mk(K::Binary(ir::BinOp::Eq, Box::new(len), Box::new(zero)), bool_ty, span))
+            }
+            (Type::String, "is_empty") => {
+                let len = builtin(self, b, B::Text(ir::TextOp::StrLen), &[], int, recv)?;
+                let zero = self.mk(K::Int(0), int, span);
+                Ok(self.mk(K::Binary(ir::BinOp::Eq, Box::new(len), Box::new(zero)), bool_ty, span))
+            }
+            (Type::Char, "code") => builtin(self, b, B::Text(ir::TextOp::CharCode), &[], int, recv),
+            (Type::Char, "len_utf8") => {
+                builtin(self, b, B::Text(ir::TextOp::CharLenUtf8), &[], int, recv)
+            }
+            (Type::Char, "is_ascii") => {
+                builtin(self, b, B::Text(ir::TextOp::CharIsAscii), &[], bool_ty, recv)
+            }
+            (Type::Char, "to_string") => {
+                let s = self.string_ty();
+                builtin(self, b, B::Text(ir::TextOp::CharToString), &[], s, recv)
+            }
+            (Type::String, "byte_len") => {
+                builtin(self, b, B::Text(ir::TextOp::StrByteLen), &[], int, recv)
+            }
+            (Type::String, "chars") => {
+                let char_ty = self.char_ty();
+                let seq_char = self.intern(Type::Seq(char_ty));
+                builtin(self, b, B::Text(ir::TextOp::StrChars), &[], seq_char, recv)
+            }
+            (Type::String, "bytes") => {
+                let u8_ty = self.intern(Type::BitVec(ir::bitvec::BitVecType {
+                    signedness: ir::bitvec::Signedness::Unsigned,
+                    width: ir::bitvec::IntWidth::W8,
+                }));
+                let seq_u8 = self.intern(Type::Seq(u8_ty));
+                builtin(self, b, B::Text(ir::TextOp::StrBytes), &[], seq_u8, recv)
+            }
+            (Type::String, "contains") => {
+                builtin(self, b, B::Text(ir::TextOp::StrContains), &[recv_ty], bool_ty, recv)
+            }
+            (Type::String, "starts_with") => {
+                builtin(self, b, B::Text(ir::TextOp::StrStartsWith), &[recv_ty], bool_ty, recv)
+            }
+            (Type::String, "ends_with") => {
+                builtin(self, b, B::Text(ir::TextOp::StrEndsWith), &[recv_ty], bool_ty, recv)
+            }
+            (Type::String, "concat") => {
+                builtin(self, b, B::Text(ir::TextOp::StrConcat), &[recv_ty], recv_ty, recv)
+            }
+            (Type::String, "slice") => {
+                builtin(self, b, B::Text(ir::TextOp::StrSlice), &[int, int], recv_ty, recv)
             }
             (Type::Set(_), "subsets") => {
                 let ty = self.intern(Type::Set(recv_ty));
@@ -3970,6 +4527,33 @@ impl<'a> Lowerer<'a> {
             (Type::Seq(t), "elements") => {
                 let ty = self.intern(Type::Set(t));
                 builtin(self, b, B::Elements, &[], ty, recv)
+            }
+            (Type::Set(elem), _) => {
+                if let Some(expr) = self.set_hof_or_rel_method(b, recv.clone(), elem, method, args, span)? {
+                    return Ok(expr);
+                }
+                match self.pure_method(b, recv, method, args, span)? {
+                    Ok(e) => Ok(e),
+                    Err((_, more)) => err(method.span, no_method(&self.show(recv_ty), name, more)),
+                }
+            }
+            (Type::Seq(elem), _) => {
+                if let Some(expr) = self.seq_hof_method(b, recv.clone(), elem, method, args, span)? {
+                    return Ok(expr);
+                }
+                match self.pure_method(b, recv, method, args, span)? {
+                    Ok(e) => Ok(e),
+                    Err((_, more)) => err(method.span, no_method(&self.show(recv_ty), name, more)),
+                }
+            }
+            (Type::Map(k, v), _) => {
+                if let Some(expr) = self.map_hof_method(b, recv.clone(), k, v, method, args, span)? {
+                    return Ok(expr);
+                }
+                match self.pure_method(b, recv, method, args, span)? {
+                    Ok(e) => Ok(e),
+                    Err((_, more)) => err(method.span, no_method(&self.show(recv_ty), name, more)),
+                }
             }
             _ => match self.pure_method(b, recv, method, args, span)? {
                 Ok(e) => Ok(e),
@@ -4371,6 +4955,82 @@ impl<'a> Lowerer<'a> {
             let ty = if comparison { self.bool_ty() } else { l.ty };
             return Ok(self.bv(op, vec![l, r], ty, span));
         }
+        if matches!(self.program.ty(l.ty), Type::Float(_)) {
+            use ir::float::FloatOp as F;
+            let bool_ty = self.bool_ty();
+            let (fop, ty) = match op {
+                BinaryOp::Add => (F::Add, l.ty),
+                BinaryOp::Sub => (F::Sub, l.ty),
+                BinaryOp::Mul => (F::Mul, l.ty),
+                BinaryOp::Div => (F::Div, l.ty),
+                BinaryOp::Rem => (F::Rem, l.ty),
+                BinaryOp::Eq => (F::Eq, bool_ty),
+                BinaryOp::Ne => (F::Ne, bool_ty),
+                BinaryOp::Lt => (F::Lt, bool_ty),
+                BinaryOp::Le => (F::Le, bool_ty),
+                BinaryOp::Gt => (F::Gt, bool_ty),
+                BinaryOp::Ge => (F::Ge, bool_ty),
+                _ => {
+                    return err(
+                        span,
+                        format!("`{}` doesn't apply to a {}", op.text(), self.show(l.ty)),
+                    );
+                }
+            };
+            return Ok(self.mk(
+                ir::ExprKind::Builtin(ir::Builtin::Float(fop), vec![l, r]),
+                ty,
+                span,
+            ));
+        }
+        if matches!(self.program.ty(l.ty), Type::Char | Type::String) {
+            match op {
+                BinaryOp::Eq => {
+                    let bty = self.bool_ty();
+                    return Ok(self.mk(
+                        ir::ExprKind::Binary(ir::BinOp::Eq, Box::new(l), Box::new(r)),
+                        bty,
+                        span,
+                    ));
+                }
+                BinaryOp::Ne => {
+                    let bty = self.bool_ty();
+                    return Ok(self.mk(
+                        ir::ExprKind::Binary(ir::BinOp::Ne, Box::new(l), Box::new(r)),
+                        bty,
+                        span,
+                    ));
+                }
+                BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                    let top = match op {
+                        BinaryOp::Lt => ir::TextOp::Lt,
+                        BinaryOp::Le => ir::TextOp::Le,
+                        BinaryOp::Gt => ir::TextOp::Gt,
+                        _ => ir::TextOp::Ge,
+                    };
+                    let bty = self.bool_ty();
+                    return Ok(self.mk(
+                        ir::ExprKind::Builtin(ir::Builtin::Text(top), vec![l, r]),
+                        bty,
+                        span,
+                    ));
+                }
+                BinaryOp::Concat if matches!(self.program.ty(l.ty), Type::String) => {
+                    let sty = l.ty;
+                    return Ok(self.mk(
+                        ir::ExprKind::Builtin(ir::Builtin::Text(ir::TextOp::StrConcat), vec![l, r]),
+                        sty,
+                        span,
+                    ));
+                }
+                _ => {
+                    return err(
+                        span,
+                        format!("`{}` doesn't apply to a {}", op.text(), self.show(l.ty)),
+                    );
+                }
+            }
+        }
         let (op, ty) = self.resolve_binary_op(op, l.ty, span)?;
         let ty = if self.is_int(ty) {
             self.arithmetic_ty(op, &l, &r, ty)
@@ -4389,11 +5049,12 @@ impl<'a> Lowerer<'a> {
         let lt = self.program.ty(lty);
         let set = matches!(lt, Type::Set(_));
         let numeric = self.is_int(lty);
+        let ordered = numeric || matches!(lt, Type::Char | Type::String);
         match op {
             BinaryOp::Eq => Ok((O::Eq, bool_ty)),
             BinaryOp::Ne => Ok((O::Ne, bool_ty)),
             BinaryOp::Le if set => Ok((O::Subset, bool_ty)),
-            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge if numeric => Ok((
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge if ordered => Ok((
                 match op {
                     BinaryOp::Lt => O::Lt,
                     BinaryOp::Le => O::Le,
@@ -4405,7 +5066,7 @@ impl<'a> Lowerer<'a> {
             BinaryOp::Sub if set => Ok((O::Diff, lty)),
             BinaryOp::Union if set => Ok((O::Union, lty)),
             BinaryOp::Intersect if set => Ok((O::Intersect, lty)),
-            BinaryOp::Concat if matches!(lt, Type::Seq(_)) => Ok((O::Concat, lty)),
+            BinaryOp::Concat if matches!(lt, Type::Seq(_) | Type::String) => Ok((O::Concat, lty)),
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem
                 if numeric =>
             {
@@ -4435,6 +5096,12 @@ impl<'a> Lowerer<'a> {
         let used_ctor = |p: &ast::Path| matches!(p.segments.as_slice(), [name] if self.used_ctor(b, &name.text));
         match &e.kind {
             ExprKind::Path(p) => p.text() == "None" || used_ctor(p),
+            ExprKind::Float(raw) => {
+                !raw.ends_with("f8")
+                    && !raw.ends_with("f16")
+                    && !raw.ends_with("f32")
+                    && !raw.ends_with("f64")
+            }
             ExprKind::Struct { path, .. } => used_ctor(path),
             ExprKind::Set(items) | ExprKind::Seq(items) => {
                 items.iter().all(|item| self.needs_context(b, item))
@@ -4442,6 +5109,11 @@ impl<'a> Lowerer<'a> {
             ExprKind::Call { callee, args } => match &callee.kind {
                 ExprKind::Path(p) if p.text() == "Some" => {
                     matches!(args.as_slice(), [arg] if self.needs_context(b, &arg.value))
+                }
+                ExprKind::Path(p)
+                    if matches!(p.text().as_str(), "Ok" | "Err" | "Result::Ok" | "Result::Err") =>
+                {
+                    true
                 }
                 ExprKind::Path(p) => used_ctor(p),
                 _ => false,
@@ -4632,9 +5304,88 @@ impl<'a> Lowerer<'a> {
                 }
                 Ok(out)
             }
+            PatternKind::Named { path, fields, rest } => {
+                let Type::Def(struct_id) = *self.program.ty(value.ty) else {
+                    return err(
+                        pattern.span,
+                        format!(
+                            "this pattern destructures a struct, and the value is a {}",
+                            self.show(value.ty)
+                        ),
+                    );
+                };
+                let struct_fields = match &self.program.def(struct_id).kind {
+                    TypeDefKind::Struct(fs) => fs.clone(),
+                    _ => {
+                        return err(
+                            pattern.span,
+                            format!(
+                                "{} isn't a struct; use `match` for variant patterns",
+                                self.show(value.ty)
+                            ),
+                        );
+                    }
+                };
+                let expected_name = self.program.def(struct_id).name.clone();
+                let resolved_id = self.resolve_struct_pattern_id(path, struct_id)?;
+                if resolved_id != struct_id {
+                    return err(pattern.span, format!("{} isn't a {}", path.text(), expected_name));
+                }
+                let struct_ty = value.ty;
+                let tmp = b.bind("(struct)", struct_ty, pattern.span);
+                let mut out = vec![(tmp, value)];
+                let mut seen = vec![false; struct_fields.len()];
+                for (field, sub) in fields {
+                    let Some(i) = struct_fields.iter().position(|f| f.name == field.text) else {
+                        return err(
+                            field.span,
+                            missing_field_msg(&expected_name, &field.text, &struct_fields),
+                        );
+                    };
+                    if seen[i] {
+                        return err(field.span, format!("field {} is matched twice", field.text));
+                    }
+                    seen[i] = true;
+                    let fty = struct_fields[i].ty;
+                    let whole = self.mk(ir::ExprKind::Local(tmp), struct_ty, span);
+                    let part =
+                        self.mk(ir::ExprKind::Field(Box::new(whole), i as u32), fty, field.span);
+                    let sub_pat = match sub {
+                        Some(sub) => sub.clone(),
+                        None => {
+                            let local_id = ast::Ident {
+                                text: field
+                                    .text
+                                    .strip_prefix('#')
+                                    .unwrap_or(&field.text)
+                                    .to_owned(),
+                                span: field.span,
+                            };
+                            ast::Pattern {
+                                kind: PatternKind::Path(ast::Path {
+                                    segments: vec![local_id],
+                                    span: field.span,
+                                }),
+                                span: field.span,
+                            }
+                        }
+                    };
+                    out.extend(self.let_pattern_opaque(b, &sub_pat, part, Opaque::None, span)?);
+                }
+                if !rest && let Some(i) = seen.iter().position(|&s| !s) {
+                    return err(
+                        pattern.span,
+                        format!(
+                            "this pattern doesn't say field {}; add it or `..`",
+                            struct_fields[i].name
+                        ),
+                    );
+                }
+                Ok(out)
+            }
             _ => err(
                 pattern.span,
-                "a `let` binds a name or a tuple of names; use `match` for the rest",
+                "a `let` binds a name, tuple, or struct; use `match` for the rest",
             ),
         }
     }
@@ -4653,6 +5404,15 @@ impl<'a> Lowerer<'a> {
             ast::Domain::In(set) => self.set_domain(b, set, elem_want),
             ast::Domain::Type(t) => {
                 let ty = self.ty(t)?;
+                if self.ty_contains_fn(ty) {
+                    return err(
+                        t.span,
+                        format!(
+                            "{} contains a function type and cannot be enumerated; bind `x in s` instead",
+                            self.show(ty)
+                        ),
+                    );
+                }
                 if matches!(self.program.ty(ty), Type::BitVec(_)) {
                     return err(
                         t.span,
@@ -4893,6 +5653,27 @@ impl<'a> Lowerer<'a> {
                 self.expect_ty(literal_ty, ty, span)?;
                 Ok(ir::Pattern::BitVec(value))
             }
+            PatternKind::Float(raw) => {
+                let default_ty = match self.program.ty(ty) {
+                    Type::Float(ft) => *ft,
+                    _ => ir::float::FloatType::F64,
+                };
+                let value = ir::float::parse_literal(raw, default_ty)
+                    .map_err(|m| Diagnostic::new(span, m))?;
+                let literal_ty = self.intern(Type::Float(value.ty));
+                self.expect_ty(literal_ty, ty, span)?;
+                Ok(ir::Pattern::Float(value))
+            }
+            PatternKind::Char(c) => {
+                let char_ty = self.char_ty();
+                self.expect_ty(char_ty, ty, span)?;
+                Ok(ir::Pattern::Char(*c))
+            }
+            PatternKind::Str(s) => {
+                let str_ty = self.string_ty();
+                self.expect_ty(str_ty, ty, span)?;
+                Ok(ir::Pattern::Str(s.clone()))
+            }
             PatternKind::Bool(v) => {
                 let bool_ty = self.bool_ty();
                 self.expect_ty(bool_ty, ty, span)?;
@@ -4951,6 +5732,67 @@ impl<'a> Lowerer<'a> {
                 Ok(ir::Pattern::Ctor(id, index, subs))
             }
             PatternKind::Named { path, fields, rest } => {
+                // First check if `ty` is a struct and `path` names it (or `Self`).
+                if let Type::Def(struct_id) = *self.program.ty(ty)
+                    && let TypeDefKind::Struct(struct_fields) =
+                        self.program.def(struct_id).kind.clone()
+                {
+                    let resolved_id = self.resolve_struct_pattern_id(path, struct_id)?;
+                    if resolved_id != struct_id {
+                        return err(span, format!("{} isn't a {}", path.text(), self.show(ty)));
+                    }
+                    let mut subs = vec![None; struct_fields.len()];
+                    for (field, sub) in fields {
+                        let Some(i) = struct_fields.iter().position(|f| f.name == field.text)
+                        else {
+                            return err(
+                                field.span,
+                                missing_field_msg(&self.show(ty), &field.text, &struct_fields),
+                            );
+                        };
+                        if subs[i].is_some() {
+                            return err(
+                                field.span,
+                                format!("field {} is matched twice", field.text),
+                            );
+                        }
+                        let fty = struct_fields[i].ty;
+                        subs[i] = Some(match sub {
+                            Some(sub) => self.pattern(b, sub, fty, bound)?,
+                            None => {
+                                let local_id = ast::Ident {
+                                    text: field
+                                        .text
+                                        .strip_prefix('#')
+                                        .unwrap_or(&field.text)
+                                        .to_owned(),
+                                    span: field.span,
+                                };
+                                let name = ast::Pattern {
+                                    kind: PatternKind::Path(ast::Path {
+                                        segments: vec![local_id],
+                                        span: field.span,
+                                    }),
+                                    span: field.span,
+                                };
+                                self.pattern(b, &name, fty, bound)?
+                            }
+                        });
+                    }
+                    if !rest && let Some(i) = subs.iter().position(Option::is_none) {
+                        return err(
+                            span,
+                            format!(
+                                "this pattern doesn't say field {}; add it or `..`",
+                                struct_fields[i].name
+                            ),
+                        );
+                    }
+                    return Ok(ir::Pattern::Struct(
+                        struct_id,
+                        subs.into_iter().map(|s| s.unwrap_or(ir::Pattern::Wild)).collect(),
+                    ));
+                }
                 let Some((id, index)) = self.resolve_ctor(path, Some(ty))? else {
                     return err(span, format!("there's no constructor {}", path.text()));
                 };
@@ -5085,6 +5927,7 @@ impl<'a> Lowerer<'a> {
                     (ir::Pattern::Ctor(_, c, subs), HeadKind::Ctor(h)) if c == h => {
                         subs.iter().collect()
                     }
+                    (ir::Pattern::Struct(_, items), HeadKind::Struct) => items.iter().collect(),
                     (ir::Pattern::Tuple(items), HeadKind::Tuple) => items.iter().collect(),
                     _ => return None,
                 };
@@ -5127,6 +5970,11 @@ impl<'a> Lowerer<'a> {
                         })
                         .collect(),
                 ),
+                TypeDefKind::Struct(fields) => Some(vec![Head {
+                    kind: HeadKind::Struct,
+                    name: self.program.def(*id).name.clone(),
+                    fields: fields.iter().map(|f| (f.name.clone(), f.ty)).collect(),
+                }]),
                 _ => None,
             },
             _ => None,
@@ -5212,7 +6060,9 @@ impl<'a> Lowerer<'a> {
                     },
                     None => None,
                 };
-                if let Some(call) = self.action_call_with_hint(b, value, want_trait_key.as_deref())? {
+                if let Some(call) =
+                    self.action_call_with_hint(b, value, want_trait_key.as_deref())?
+                {
                     if let Some(want) = want {
                         self.expect_ty(call.state, want, value.span)?;
                     }
@@ -5528,7 +6378,9 @@ impl<'a> Lowerer<'a> {
                         let key = format!("{def_name}::{}", member.text);
                         let callable = match self.callables.get(&key).cloned() {
                             Some(c) => Some(c),
-                            None => self.concrete_trait_callable(&def_name, &member.text, e.span)?,
+                            None => {
+                                self.concrete_trait_callable(&def_name, &member.text, e.span)?
+                            }
                         };
                         let Some(Callable::Action { id, params, ret }) = callable else {
                             return Ok(None);
@@ -5584,7 +6436,8 @@ impl<'a> Lowerer<'a> {
                                 if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
                                     b.trait_ctor_span = Some(self.sp(e.span));
                                 }
-                                let args = self.call_args(b, args, &params, &path.text(), e.span)?;
+                                let args =
+                                    self.call_args(b, args, &params, &path.text(), e.span)?;
                                 return Ok(Some(ActionCall {
                                     action: id,
                                     args,
@@ -5614,13 +6467,7 @@ impl<'a> Lowerer<'a> {
                     return Ok(None);
                 };
                 let args = self.call_args(b, args, &params, &key, e.span)?;
-                Ok(Some(ActionCall {
-                    action: id,
-                    args,
-                    params,
-                    state: ret,
-                    opaque: Opaque::None,
-                }))
+                Ok(Some(ActionCall { action: id, args, params, state: ret, opaque: Opaque::None }))
             }
             _ => Ok(None),
         }
@@ -6583,7 +7430,10 @@ impl<'a> Lowerer<'a> {
             ExprKind::Block(block) if block.stmts.is_empty() => {
                 self.temporal_in(b, &block.tail, state, depth, around, changes)
             }
-            ExprKind::Closure { params, body } => {
+            ExprKind::Closure { style, params, body, .. } => {
+                if *style == ast::ClosureStyle::Pipe {
+                    return err(e.span, PIPE_CLOSURE_ERR);
+                }
                 if params.len() == 2 {
                     step_predicate(e.span, around)?;
                 }
@@ -6654,7 +7504,7 @@ impl<'a> Lowerer<'a> {
     fn lift_fn(
         &mut self,
         b: &mut Body,
-        params: &[ast::Param],
+        params: &[ast::ClosureParam],
         body: &Expr,
         state: Ty,
         ret: Option<Ty>,
@@ -6665,17 +7515,30 @@ impl<'a> Lowerer<'a> {
         }
         let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Fn);
-        for p in params {
-            let ty = self.ty(&p.ty)?;
-            self.expect_ty(ty, state, p.ty.span)?;
-            inner.bind(&p.name.text, ty, p.name.span);
+        let mut param_lets = Vec::new();
+        for (i, p) in params.iter().enumerate() {
+            let ty = match &p.ty {
+                Some(ann) => {
+                    let t = self.ty(ann)?;
+                    self.expect_ty(t, state, ann.span)?;
+                    t
+                }
+                None => state,
+            };
+            if let Some(id) = p.as_ident() {
+                inner.bind(&id.text, ty, id.span);
+            } else {
+                let raw = inner.bind(&format!("__state_{i}"), ty, p.span);
+                let val = self.mk(ir::ExprKind::Local(raw), ty, p.span);
+                param_lets.extend(self.let_pattern(&mut inner, &p.pattern, val, p.span)?);
+            }
         }
         for (name, id) in &captures {
             inner.bind(name, b.ty(*id), body.span);
         }
         // The parameters are the states and the captures; the body may bind more locals.
         let params = inner.locals.len() as u32;
-        let value = self.expr(&mut inner, body, ret)?;
+        let value = with_lets(param_lets, self.expr(&mut inner, body, ret)?);
         self.closures += 1;
         let id = FnId(self.program.fns.len() as u32);
         self.program.fns.push(ir::Function {
@@ -6769,7 +7632,7 @@ impl<'a> Lowerer<'a> {
                         _ => {
                             return err(
                                 arg.value.span,
-                                "a fairness takes an action and, optionally, `changes: |s: State| ..`",
+                                "a fairness takes an action and, optionally, `changes: fn(s: State) { .. }`",
                             );
                         }
                     }
@@ -6791,24 +7654,30 @@ impl<'a> Lowerer<'a> {
                             );
                         }
                     },
-                    ExprKind::Closure { params, body } => {
+                    ExprKind::Closure { style, params, body, .. } => {
+                        if *style == ast::ClosureStyle::Pipe {
+                            return err(action_arg.span, PIPE_CLOSURE_ERR);
+                        }
                         self.lift_action(b, params, body, state)?
                     }
                     _ => {
                         return err(
                             action_arg.span,
-                            "a fairness takes an action: `State::next` or `|s: State| s.step(p)`",
+                            "a fairness takes an action: `State::next` or `fn(s: State) { s.step(p) }`",
                         );
                     }
                 };
                 let changes = match changes_arg {
                     Some(arg) => {
-                        let ExprKind::Closure { params, body } = &arg.kind else {
+                        let ExprKind::Closure { style, params, body, .. } = &arg.kind else {
                             return err(
                                 arg.span,
-                                "changes takes a closure: `|s: State| (s.x, s.y)`",
+                                "changes takes a closure: `fn(s: State) { (s.x, s.y) }`",
                             );
                         };
+                        if *style == ast::ClosureStyle::Pipe {
+                            return err(arg.span, PIPE_CLOSURE_ERR);
+                        }
                         if params.len() != 1 {
                             return err(arg.span, "changes takes one state");
                         }
@@ -6843,16 +7712,25 @@ impl<'a> Lowerer<'a> {
     fn lift_action(
         &mut self,
         b: &mut Body,
-        params: &[ast::Param],
+        params: &[ast::ClosureParam],
         body: &Expr,
         state: Ty,
     ) -> R<(ActionId, Vec<ir::Expr>)> {
         let [param] = params else { return err(body.span, "a fairness's action takes one state") };
         let captures = self.captures(b, body);
         let mut inner = self.body(Ctx::Action);
-        let ty = self.ty(&param.ty)?;
-        self.expect_ty(ty, state, param.ty.span)?;
-        inner.bind(&param.name.text, ty, param.name.span);
+        let ty = match &param.ty {
+            Some(ann) => {
+                let t = self.ty(ann)?;
+                self.expect_ty(t, state, ann.span)?;
+                t
+            }
+            None => state,
+        };
+        let Some(param_id) = param.as_ident() else {
+            return err(param.span, "a fairness action parameter must be an identifier");
+        };
+        inner.bind(&param_id.text, ty, param_id.span);
         for (name, id) in &captures {
             inner.bind(name, b.ty(*id), body.span);
         }
@@ -6930,6 +7808,24 @@ impl StepPrefix {
     }
 }
 
+fn missing_field_msg(struct_name: &str, field: &str, fields: &[ir::Field]) -> String {
+    if let Some(bare) = field.strip_prefix('#') {
+        if fields.iter().any(|f| f.name == bare) {
+            return format!(
+                "field `{bare}` of {struct_name} is not a ghost field; write `{bare}` without `#`"
+            );
+        }
+    } else {
+        let ghost = format!("#{field}");
+        if fields.iter().any(|f| f.name == ghost) {
+            return format!(
+                "{struct_name} has ghost field `#{field}`; write `#{field}` explicitly"
+            );
+        }
+    }
+    format!("{struct_name} has no field {field}")
+}
+
 fn stmt_span(stmt: &Stmt) -> Span {
     match stmt {
         Stmt::Let { span, .. } | Stmt::Require { span, .. } | Stmt::RequireLet { span, .. } => {
@@ -6995,6 +7891,7 @@ struct Head {
 enum HeadKind {
     Bool(bool),
     Ctor(u32),
+    Struct,
     Tuple,
 }
 
@@ -7004,6 +7901,17 @@ impl Head {
         match self.kind {
             HeadKind::Bool(_) => self.name.clone(),
             HeadKind::Tuple => format!("({})", fields.join(", ")),
+            HeadKind::Struct => {
+                let named: Vec<String> = (self.fields.iter().zip(fields))
+                    .filter(|(_, w)| *w != "_")
+                    .map(|((n, _), w)| format!("{n}: {w}"))
+                    .collect();
+                if named.is_empty() {
+                    format!("{} {{ .. }}", self.name)
+                } else {
+                    format!("{} {{ {}, .. }}", self.name, named.join(", "))
+                }
+            }
             HeadKind::Ctor(_) if fields.is_empty() => self.name.clone(),
             HeadKind::Ctor(_) if self.fields[0].0 == "0" => {
                 format!("{}({})", self.name, fields.join(", "))
@@ -7033,10 +7941,15 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
                 out.insert(&p.segments[0].text);
             }
         }
+        ExprKind::SelfValue => {
+            out.insert("self");
+        }
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
-        | ExprKind::SelfValue
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Hole
         | ExprKind::GenericPath { .. } => {}
         ExprKind::Tuple(items) | ExprKind::Set(items) | ExprKind::Seq(items) => {
@@ -7063,7 +7976,7 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
                 match value {
                     Some(v) => names_in(v, out),
                     None => {
-                        out.insert(&name.text);
+                        out.insert(name.text.strip_prefix('#').unwrap_or(&name.text));
                     }
                 }
             }
@@ -7098,7 +8011,12 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
         }
         ExprKind::Match { scrutinee, arms } => {
             walk(scrutinee);
-            arms.iter().for_each(|a| names_in(&a.body, out));
+            for a in arms {
+                if let Some(g) = &a.guard {
+                    names_in(g, out);
+                }
+                names_in(&a.body, out);
+            }
         }
         ExprKind::Block(block) | ExprKind::Within { body: block, .. } => block_names(block, out),
         ExprKind::Random { set, outcome, .. } => {
@@ -7116,7 +8034,7 @@ fn names_in_inner<'e>(e: &'e Expr, out: &mut HashSet<&'e str>) {
                 ast::AnyBody::Block(block) => block_names(block, out),
             }
         }
-        ExprKind::Closure { body, .. } => walk(body),
+        ExprKind::Closure { body, .. } | ExprKind::Try(body) => walk(body),
     }
 }
 
@@ -7175,6 +8093,9 @@ fn strip_expr_spans_inner(e: &mut ir::Expr) {
         ir::ExprKind::Bool(_)
         | ir::ExprKind::Int(_)
         | ir::ExprKind::BitVec(_)
+        | ir::ExprKind::Float(_)
+        | ir::ExprKind::Char(_)
+        | ir::ExprKind::Str(_)
         | ir::ExprKind::Atom(_, _)
         | ir::ExprKind::Const(_)
         | ir::ExprKind::Local(_) => {}

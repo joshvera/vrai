@@ -144,8 +144,20 @@ fn composable_actions_returning_primitives_and_tuples() {
             deadlock = false;
         }
     ";
-    let report = check_both(&load(src, "m"));
+    let prog = load(src, "m");
+    let report = spock_engine::check(
+        &prog,
+        &spock_engine::Options { workers: 1, coi: true, ..spock_engine::Options::default() },
+    );
     assert_eq!(report.outcome, Outcome::Ok);
-    // (heads in {false, true}) x (delivered == acks in 0..=2) = 6 states.
-    assert_eq!(report.distinct, 6);
+    // With COI (off by default in vrai), dead `heads: Bool` is projected out: 3 states
+    // (`delivered == acks in 0..=2`).
+    assert_eq!(report.distinct, 3);
+    // Exact unreduced BFS explores (heads in {false, true}) x (0..=2) = 6 states.
+    let exact = spock_engine::check(
+        &prog,
+        &spock_engine::Options { workers: 1, ..spock_engine::Options::exact() },
+    );
+    assert_eq!(exact.outcome, Outcome::Ok);
+    assert_eq!(exact.distinct, 6);
 }

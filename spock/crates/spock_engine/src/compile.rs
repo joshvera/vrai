@@ -75,6 +75,13 @@ enum Bind {
     /// An operation's `(handler, result)` (F0014): the handler a `Place` in the next state,
     /// the result in the register. `.3` as for `Place`.
     PlacePair(Src, u32, Reg, bool),
+    /// The `idx`-th map of `maps(keys, vals)`, kept uninterned until stored straight into a
+    /// slotted map field (`StoreMapAt`) or materialized via `Op3::MapAt`.
+    MapAt {
+        keys: Reg,
+        vals: Reg,
+        idx: Reg,
+    },
 }
 
 /// The locals of the body being compiled, by id.
@@ -132,22 +139,32 @@ const SEQ_OF: &str = "under a symmetry, a sequence comprehension can't range ove
                       order of their names. Range over a sequence, or build a set";
 
 /// The element of `e`, if it is a set literal with one.
-/// Whether a domain is a range the code loops over without building it (`Compiler::each`).
-fn is_range(domain: &Domain) -> bool {
+/// Whether a domain is streamed without first building its set (`Compiler::each`).
+fn is_streamed(domain: &Domain) -> bool {
     matches!(
         domain,
         Domain::Set(set)
-            if matches!(set.kind, ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _))
+            if matches!(
+                set.kind,
+                ExprKind::Builtin(
+                    Builtin::RangeSet
+                        | Builtin::RangeSetExcl
+                        | Builtin::Maps
+                        | Builtin::Subsets,
+                    _
+                )
+            )
     )
 }
 
 /// Whether loops over `domains` can run more times than a collection that exists has
-/// elements: there are several, or the one is over a range. What a comprehension collects in
-/// such loops is limited (`Code::limited`); `Hoist::can_fail` knows the same of it.
+/// elements: there are several, or the one is streamed without materializing a set. What a
+/// comprehension collects in such loops is limited (`Code::limited`); `Hoist::can_fail` knows
+/// the same of it.
 pub(crate) fn unbounded<'d>(mut domains: impl Iterator<Item = &'d Domain>) -> bool {
     match (domains.next(), domains.next()) {
         (None, _) => false,
-        (Some(only), None) => is_range(only),
+        (Some(only), None) => is_streamed(only),
         (Some(_), Some(_)) => true,
     }
 }
@@ -339,6 +356,8 @@ enum Write {
     Copy,
     /// Stored from a register when the state is emitted.
     Reg(Reg),
+    /// Written straight into a slotted map field from a streamed `maps(keys, vals)` loop.
+    MapAt { keys: Reg, vals: Reg, idx: Reg },
     /// Already written into the next state.
     Done,
     /// A struct laid out as its fields, each of whose parts says how it is written.
@@ -545,9 +564,7 @@ pub(crate) fn compile(
         .into_iter()
         .chain(log.iter().map(|p| p.entry))
         .chain(
-            por_candidates
-                .iter()
-                .flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
+            por_candidates.iter().flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
         )
         .chain(predicates.into_iter().flatten().map(|p| p.entry))
         .chain(terminal.iter().map(|p| p.entry))
@@ -1163,23 +1180,25 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             Step::OneOf { local, domain, then } if self.splits => {
                 let nested = self.has_choice(then);
                 let it = self.code.iters;
-                self.each(domain, scope, |c, scope, elem| {
-                    let skip = c.label();
-                    c.emit(Inst::Split { it, nested, skip });
+                let defer_map = matches!(y, Yield::Emit)
+                    && matches!(domain, Domain::Set(s) if matches!(s.kind, ExprKind::Builtin(Builtin::Maps, _)))
+                    && only_stored_in_slotted_fields(then, *local, &self.code.layout);
+                self.each_bind(domain, scope, Some((it, nested)), defer_map, |c, scope, bind| {
                     c.loops.push(it);
-                    scope.set_at(*local, Bind::Reg(elem), c.loops.len() as u32);
+                    scope.set_at(*local, bind, c.loops.len() as u32);
                     c.step(then, scope, y)?;
                     c.loops.pop();
-                    c.emit(Inst::Unsplit);
-                    c.place(skip);
                     Ok(())
                 })
             }
             Step::OneOf { local, domain, then } => {
                 let it = self.code.iters;
-                self.each(domain, scope, |c, scope, elem| {
+                let defer_map = matches!(y, Yield::Emit)
+                    && matches!(domain, Domain::Set(s) if matches!(s.kind, ExprKind::Builtin(Builtin::Maps, _)))
+                    && only_stored_in_slotted_fields(then, *local, &self.code.layout);
+                self.each_bind(domain, scope, None, defer_map, |c, scope, bind| {
                     c.loops.push(it);
-                    scope.set_at(*local, Bind::Reg(elem), c.loops.len() as u32);
+                    scope.set_at(*local, bind, c.loops.len() as u32);
                     c.region(|c| c.step(then, scope, y))?;
                     c.loops.pop();
                     Ok(())
@@ -1791,6 +1810,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         match fields[i] {
             Write::Copy => copied.extend(f.slot..f.slot + f.width),
             Write::Reg(src) => self.store_field(i as u32, src),
+            Write::MapAt { keys, vals, idx } => {
+                self.emit(Inst::StoreMapAt { field: i as u32, keys, vals, idx })
+            }
             Write::Done => {}
             Write::Split => {
                 let (first, n) = f.parts.expect("a split struct is laid out as its fields");
@@ -1827,7 +1849,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     Bind::Reg(reg) => Arg::Reg(*reg),
                     Bind::State(Src::Cur) => Arg::Cur,
                     Bind::State(Src::Next) => Arg::Next,
-                    Bind::Place(..) | Bind::PlacePair(..) => {
+                    Bind::Place(..) | Bind::PlacePair(..) | Bind::MapAt { .. } => {
                         unreachable!("a step is named by an action on a state")
                     }
                 })
@@ -1859,7 +1881,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         match &e.kind {
             ExprKind::Struct(_, values) => {
                 for (i, v) in values.iter().enumerate() {
-                    fields[i] = Write::Reg(self.expr(v, scope)?);
+                    fields[i] = self.field_write(i, v, scope)?;
                 }
                 Ok(fields)
             }
@@ -1923,6 +1945,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
         let current = match fields[i] {
             Write::Reg(r) => r,
+            Write::MapAt { keys, vals, idx } => {
+                let dst = self.reg();
+                self.emit(Inst::Op3 { op: Op3::MapAt, dst, a: keys, b: vals, c: idx });
+                dst
+            }
             Write::Copy => self.load_field(self.copy_from, i as u32),
             Write::Done => self.load_field(Src::Next, i as u32),
             Write::Split => {
@@ -1970,7 +1997,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 Ok(())
             }
             _ => {
-                fields[i] = Write::Reg(self.expr(value, scope)?);
+                fields[i] = self.field_write(i, value, scope)?;
                 Ok(())
             }
         }
@@ -1984,7 +2011,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 let (first, n) = self.code.layout.fields[i].parts.expect("a split struct");
                 (first..first + n).all(|j| self.untouched(j as usize, fields))
             }
-            Write::Reg(_) | Write::Done => false,
+            Write::Reg(_) | Write::MapAt { .. } | Write::Done => false,
         }
     }
 
@@ -2003,6 +2030,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     fields[j] = Write::Reg(dst);
                 }
             }
+            Write::MapAt { .. } => unreachable!("a map field is not laid out as its fields"),
             Write::Split => {}
         }
         fields[i] = Write::Split;
@@ -2029,6 +2057,16 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             self.emit(Inst::LoadCur { dst, var: slot });
             self.emit(Inst::StoreNext { var: slot, src: dst });
         }
+    }
+
+    fn field_write(&mut self, i: usize, e: &Expr, scope: &mut Scope) -> R<Write> {
+        if self.code.layout.fields[i].keys.is_some()
+            && let ExprKind::Local(l) = e.kind
+            && let Some(Bind::MapAt { keys, vals, idx }) = scope.locals[l.index()]
+        {
+            return Ok(Write::MapAt { keys, vals, idx });
+        }
+        Ok(Write::Reg(self.expr(e, scope)?))
     }
 
     /// Field `i` of the layout in an unbuilt state, as a value: a map with a slot per key
@@ -2269,6 +2307,15 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 let w = self.heap.bitvec(*v);
                 self.konst(w)
             }
+            ExprKind::Float(v) => {
+                let w = self.heap.float(*v);
+                self.konst(w)
+            }
+            ExprKind::Char(c) => self.konst(Word::char(*c)),
+            ExprKind::Str(s) => {
+                let w = self.heap.string(s);
+                self.konst(w)
+            }
             ExprKind::Atom(ty, i) => self.konst(Word::atom(ty.0, *i)),
             ExprKind::Const(id) => self.konst(self.consts[id.index()]),
             ExprKind::Local(l) => match self.bound(scope, *l)? {
@@ -2283,6 +2330,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     self.emit(Inst::BuildPush { b, src: r });
                     let dst = self.reg();
                     self.emit(Inst::BuildFinish { b, dst, kind: Build::Tuple });
+                    dst
+                }
+                Bind::MapAt { keys, vals, idx } => {
+                    let dst = self.reg();
+                    self.emit(Inst::Op3 { op: Op3::MapAt, dst, a: keys, b: vals, c: idx });
                     dst
                 }
             },
@@ -2338,7 +2390,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 if let Builtin::BitVec(op) = b {
                     op.check_types(p, args, e.ty).map_err(|why| self.error(why))?;
                 }
-                self.builtin(*b, args, scope)?
+                self.builtin(*b, args, e.ty, scope)?
             }
             ExprKind::Call(f, args) => self.call(*f, args, scope)?,
             ExprKind::If { .. } | ExprKind::Let { .. } => self.chain(e, scope)?,
@@ -2507,7 +2559,13 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     /// `FOLD_MAX` of them. Such a value is built once, when compiling.
     fn is_literal(&self, e: &Expr) -> bool {
         let leaf = |e: &Expr| match &e.kind {
-            ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::BitVec(_) | ExprKind::Atom(..) => true,
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
+            | ExprKind::Atom(..) => true,
             ExprKind::Const(id) => id.index() < self.consts.len(),
             ExprKind::Ctor(_, _, fields) => fields.is_empty(),
             _ => false,
@@ -2579,6 +2637,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         match &e.kind {
             ExprKind::Bool(b) => Word::bool(*b),
             ExprKind::BitVec(v) => self.heap.bitvec(*v),
+            ExprKind::Float(v) => self.heap.float(*v),
+            ExprKind::Char(c) => Word::char(*c),
+            ExprKind::Str(s) => self.heap.string(s),
             ExprKind::Atom(ty, i) => Word::atom(ty.0, *i),
             ExprKind::Const(id) => self.consts[id.index()],
             ExprKind::Int(_) | ExprKind::Unary(..) | ExprKind::Binary(..) => {
@@ -2712,6 +2773,13 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 let (x, t) = (self.expr(x, scope)?, self.expr(&args[0], scope)?);
                 Ok(self.op2(Op2::Subset, x, t))
             }
+            ExprKind::Builtin(Builtin::Maps, args) => {
+                let x = self.expr(x, scope)?;
+                let (keys, vals) = (self.expr(&args[0], scope)?, self.expr(&args[1], scope)?);
+                let dst = self.reg();
+                self.emit(Inst::Op3 { op: Op3::InMaps, dst, a: x, b: keys, c: vals });
+                Ok(dst)
+            }
             _ => {
                 let (x, s) = (self.expr(x, scope)?, self.expr(s, scope)?);
                 Ok(self.op2(Op2::In, x, s))
@@ -2719,7 +2787,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
     }
 
-    fn builtin(&mut self, b: Builtin, args: &[Expr], scope: &mut Scope) -> R<Reg> {
+    fn builtin(&mut self, b: Builtin, args: &[Expr], ret_ty: Ty, scope: &mut Scope) -> R<Reg> {
         if let (Builtin::HasKey, [map, key]) = (b, args)
             && let Some((src, field)) = self.map_field_of(map, scope)
         {
@@ -2733,16 +2801,34 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // counted, though one too large to build is the same error, where the range is. A
         // loop that counts a range each time round kept every one it built (128 MB each at
         // 2^24 elements) until the check ended.
-        if let (Builtin::Len, [set]) = (b, args)
-            && let ExprKind::Builtin(range @ (Builtin::RangeSet | Builtin::RangeSetExcl), bounds) =
-                &set.kind
-        {
-            let (lo, hi) = (self.expr(&bounds[0], scope)?, self.expr(&bounds[1], scope)?);
-            let op = if *range == Builtin::RangeSet { Op2::RangeLen } else { Op2::RangeLenExcl };
-            let outer = std::mem::replace(&mut self.span, set.span);
-            let dst = self.op2(op, lo, hi);
-            self.span = outer;
-            return Ok(dst);
+        if let (Builtin::Len, [set]) = (b, args) {
+            match &set.kind {
+                ExprKind::Builtin(range @ (Builtin::RangeSet | Builtin::RangeSetExcl), bounds) => {
+                    let (lo, hi) = (self.expr(&bounds[0], scope)?, self.expr(&bounds[1], scope)?);
+                    let op =
+                        if *range == Builtin::RangeSet { Op2::RangeLen } else { Op2::RangeLenExcl };
+                    let outer = std::mem::replace(&mut self.span, set.span);
+                    let dst = self.op2(op, lo, hi);
+                    self.span = outer;
+                    return Ok(dst);
+                }
+                ExprKind::Builtin(Builtin::Maps, map_args) => {
+                    let (keys, vals) =
+                        (self.expr(&map_args[0], scope)?, self.expr(&map_args[1], scope)?);
+                    let outer = std::mem::replace(&mut self.span, set.span);
+                    let dst = self.op2(Op2::MapsLen, keys, vals);
+                    self.span = outer;
+                    return Ok(dst);
+                }
+                ExprKind::Builtin(Builtin::Subsets, sub_args) => {
+                    let src = self.expr(&sub_args[0], scope)?;
+                    let outer = std::mem::replace(&mut self.span, set.span);
+                    let dst = self.op1(Op1::SubsetsLen, src);
+                    self.span = outer;
+                    return Ok(dst);
+                }
+                _ => {}
+            }
         }
         // A comprehension that is only counted, or whose least or greatest element is all that
         // is wanted, is a loop that keeps a count or the best so far: no set is built,
@@ -2791,6 +2877,27 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             Builtin::BitVec(op) => {
                 let dst = self.reg();
                 self.emit(Inst::BitVec { op, dst, a: arg(0), b: regs.get(1).copied() });
+                dst
+            }
+            Builtin::Float(op) => {
+                let dst = self.reg();
+                self.emit(Inst::Float { op, dst, a: arg(0), b: regs.get(1).copied() });
+                dst
+            }
+            Builtin::Text(op) => {
+                let dst = self.reg();
+                let option_ty = match self.p.ty(ret_ty) {
+                    Type::Def(id) => Some(id.0),
+                    _ => None,
+                };
+                self.emit(Inst::Text {
+                    op,
+                    dst,
+                    a: arg(0),
+                    b: regs.get(1).copied(),
+                    c: regs.get(2).copied(),
+                    option_ty,
+                });
                 dst
             }
         })
@@ -3127,39 +3234,104 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         scope: &mut Scope,
         body: impl FnOnce(&mut Self, &mut Scope, Reg) -> R<()>,
     ) -> R<()> {
+        self.each_bind(domain, scope, None, false, |c, scope, bind| match bind {
+            Bind::Reg(elem) => body(c, scope, elem),
+            _ => unreachable!("non-deferred each binds a register"),
+        })
+    }
+
+    /// Like [`Compiler::each`], placing `Split` before lazy element materialization
+    /// (`MapAt` / `SubsetAt`) when `init` is split across workers so skipped iterations never
+    /// construct maps or subsets. When `defer_map` is true, a `maps(K, V)` loop binds
+    /// `Bind::MapAt` so slotted state fields can be written directly via `StoreMapAt`.
+    fn each_bind(
+        &mut self,
+        domain: &Domain,
+        scope: &mut Scope,
+        split: Option<(u32, bool)>,
+        defer_map: bool,
+        body: impl FnOnce(&mut Self, &mut Scope, Bind) -> R<()>,
+    ) -> R<()> {
+        enum Lazy {
+            Direct,
+            Map { keys: Reg, vals: Reg },
+            Subset { src: Reg },
+        }
         let it = self.code.iters;
         self.code.iters += 1;
-        match domain {
+        let lazy = match domain {
             Domain::Set(set) => match &set.kind {
                 ExprKind::Builtin(Builtin::RangeSet, args) => {
                     let (lo, hi) = (self.expr(&args[0], scope)?, self.expr(&args[1], scope)?);
                     self.emit(Inst::IterRange { it, lo, hi, inclusive: true });
+                    Lazy::Direct
                 }
                 ExprKind::Builtin(Builtin::RangeSetExcl, args) => {
                     let (lo, hi) = (self.expr(&args[0], scope)?, self.expr(&args[1], scope)?);
                     self.emit(Inst::IterRange { it, lo, hi, inclusive: false });
+                    Lazy::Direct
+                }
+                ExprKind::Builtin(Builtin::Maps, args) => {
+                    let (keys, vals) = (self.expr(&args[0], scope)?, self.expr(&args[1], scope)?);
+                    let outer = std::mem::replace(&mut self.span, set.span);
+                    self.emit(Inst::IterMaps { it, keys, vals });
+                    self.span = outer;
+                    Lazy::Map { keys, vals }
+                }
+                ExprKind::Builtin(Builtin::Subsets, args) => {
+                    let src = self.expr(&args[0], scope)?;
+                    let outer = std::mem::replace(&mut self.span, set.span);
+                    self.emit(Inst::IterSubsets { it, src });
+                    self.span = outer;
+                    Lazy::Subset { src }
                 }
                 _ => {
                     let src = self.expr(set, scope)?;
                     self.emit(Inst::IterStart { it, src });
+                    Lazy::Direct
                 }
             },
             Domain::Type(ty) => {
                 let w = self.type_values(*ty)?;
                 let src = self.konst(w);
                 self.emit(Inst::IterStart { it, src });
+                Lazy::Direct
             }
             // A sequence's words are its elements, in order.
             Domain::Seq(seq) => {
                 let src = self.expr(seq, scope)?;
                 self.emit(Inst::IterStart { it, src });
+                Lazy::Direct
             }
-        }
+        };
         let (top, done) = (self.label(), self.label());
-        let elem = self.reg();
+        let raw = self.reg();
         self.place(top);
-        self.emit(Inst::IterNext { it, dst: elem, done });
-        body(self, scope, elem)?;
+        self.emit(Inst::IterNext { it, dst: raw, done });
+        let skip = split.map(|(split_it, nested)| {
+            let skip = self.label();
+            self.emit(Inst::Split { it: split_it, nested, skip });
+            skip
+        });
+        let bind = match lazy {
+            Lazy::Direct => Bind::Reg(raw),
+            Lazy::Map { keys, vals } if defer_map => Bind::MapAt { keys, vals, idx: raw },
+            Lazy::Map { keys, vals } => {
+                let elem = self.reg();
+                self.emit(Inst::Op3 { op: Op3::MapAt, dst: elem, a: keys, b: vals, c: raw });
+                Bind::Reg(elem)
+            }
+            Lazy::Subset { src } => {
+                let elem = self.reg();
+                self.emit(Inst::Op2 { op: Op2::SubsetAt, dst: elem, a: src, b: raw });
+                Bind::Reg(elem)
+            }
+        };
+        body(self, scope, bind)?;
+        if let Some(skip) = skip {
+            self.emit(Inst::Unsplit);
+            self.place(skip);
+        }
         self.emit(Inst::Jump { to: top });
         self.place(done);
         Ok(())
@@ -3275,6 +3447,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 let w = self.heap.bitvec(*n);
                 self.test_eq(v, w, fail);
             }
+            Pattern::Float(f) => {
+                let w = self.heap.float(*f);
+                self.test_eq(v, w, fail);
+            }
+            Pattern::Char(c) => {
+                self.test_eq(v, Word::char(*c), fail);
+            }
+            Pattern::Str(s) => {
+                let w = self.heap.string(s);
+                self.test_eq(v, w, fail);
+            }
             Pattern::Atom(t, i) => self.test_eq(v, Word::atom(t.0, *i), fail),
             Pattern::Ctor(t, i, fields) => {
                 let ctor = self.op1(Op1::CtorOf, v);
@@ -3290,6 +3473,19 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     let r = self.reg();
                     self.emit(Inst::Payload { dst: r, src: v, index: j as u32 });
                     self.pattern(sub, r, decl.fields[j].ty, scope, fail)?;
+                }
+            }
+            Pattern::Struct(id, items) => {
+                let TypeDefKind::Struct(fields) = &p.def(*id).kind else {
+                    return Err(self.error("a struct pattern on a non-struct type"));
+                };
+                for (j, sub) in items.iter().enumerate() {
+                    if matches!(sub, Pattern::Wild) {
+                        continue;
+                    }
+                    let r = self.reg();
+                    self.emit(Inst::Field { dst: r, src: v, index: j as u32 });
+                    self.pattern(sub, r, fields[j].ty, scope, fail)?;
                 }
             }
             Pattern::Tuple(items) => {
@@ -3347,7 +3543,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let p = self.p;
         let mut values = match p.ty(ty) {
             Type::Bool => vec![Word::FALSE, Word::TRUE],
-            Type::BitVec(_) => {
+            Type::BitVec(_) | Type::Float(_) | Type::Char | Type::String => {
                 return Err(
                     self.error(format!("{} can't be enumerated; use an explicit set", p.show(ty)))
                 );
@@ -3520,6 +3716,142 @@ fn chained(body: &Step) -> Option<(ActionId, ActionId)> {
         }
     }
     None
+}
+
+fn expr_mentions(e: &Expr, local: LocalId) -> bool {
+    let mut found = false;
+    e.visit(&mut |sub| {
+        if matches!(sub.kind, ExprKind::Local(l) if l == local) {
+            found = true;
+        }
+    });
+    found
+}
+
+fn domain_mentions(d: &Domain, local: LocalId) -> bool {
+    match d {
+        Domain::Set(e) => expr_mentions(e, local),
+        Domain::Seq(e) => expr_mentions(e, local),
+        Domain::Type(_) => false,
+    }
+}
+
+fn pattern_binds(p: &Pattern, local: LocalId) -> bool {
+    match p {
+        Pattern::Bind(l) => *l == local,
+        Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Ctor(_, _, ps) | Pattern::Or(ps) => {
+            ps.iter().any(|p| pattern_binds(p, local))
+        }
+        Pattern::Wild
+        | Pattern::Bool(_)
+        | Pattern::Int(_)
+        | Pattern::BitVec(_)
+        | Pattern::Float(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_)
+        | Pattern::Atom(..) => false,
+    }
+}
+
+/// Whether every reference to `local` in `step` writes it directly into a slotted map field of
+/// a yielded state, so `local` never needs to be interned into `Store` as a `Kind::Map`.
+/// Iterative so deep `let`/`if` chains stay in a small stack (RFD0011).
+fn only_stored_in_slotted_fields(step: &Step, local: LocalId, layout: &Layout) -> bool {
+    let mut todo = vec![step];
+    while let Some(step) = todo.pop() {
+        match step {
+            Step::Stop => {}
+            Step::Yield(e) => match &e.kind {
+                ExprKind::Struct(_, fields) => {
+                    for (i, f) in fields.iter().enumerate() {
+                        if matches!(f.kind, ExprKind::Local(l) if l == local) {
+                            if layout.fields[i].keys.is_none() {
+                                return false;
+                            }
+                        } else if expr_mentions(f, local) {
+                            return false;
+                        }
+                    }
+                }
+                ExprKind::Update { base, updates } => {
+                    if expr_mentions(base, local) {
+                        return false;
+                    }
+                    for (path, value) in updates {
+                        for p in path {
+                            if let PathStep::Index(k) = p
+                                && expr_mentions(k, local)
+                            {
+                                return false;
+                            }
+                        }
+                        if matches!(value.kind, ExprKind::Local(l) if l == local) {
+                            if !matches!(
+                                path.as_slice(),
+                                [PathStep::Field(i)] if layout.fields[*i as usize].keys.is_some()
+                            ) {
+                                return false;
+                            }
+                        } else if expr_mentions(value, local) {
+                            return false;
+                        }
+                    }
+                }
+                _ => {
+                    if expr_mentions(e, local) {
+                        return false;
+                    }
+                }
+            },
+            Step::Let { local: l, value, then } => {
+                if expr_mentions(value, local) {
+                    return false;
+                }
+                if *l != local {
+                    todo.push(then);
+                }
+            }
+            Step::OneOf { local: l, domain, then } => {
+                if domain_mentions(domain, local) {
+                    return false;
+                }
+                if *l != local {
+                    todo.push(then);
+                }
+            }
+            Step::Random { domain, outcome, .. } => {
+                if domain_mentions(domain, local) || expr_mentions(outcome, local) {
+                    return false;
+                }
+            }
+            Step::Any(bs) => todo.extend(bs),
+            Step::If { cond, then, otherwise } => {
+                if expr_mentions(cond, local) {
+                    return false;
+                }
+                todo.extend([&**then, &**otherwise]);
+            }
+            Step::Match { scrutinee, arms } => {
+                if expr_mentions(scrutinee, local) {
+                    return false;
+                }
+                for (p, arm) in arms {
+                    if !pattern_binds(p, local) {
+                        todo.push(arm);
+                    }
+                }
+            }
+            Step::Bind { local: l, args, then, .. } => {
+                if args.iter().any(|a| expr_mentions(a, local)) {
+                    return false;
+                }
+                if *l != local {
+                    todo.push(then);
+                }
+            }
+        }
+    }
+    true
 }
 
 #[cfg(test)]
