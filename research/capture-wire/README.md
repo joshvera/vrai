@@ -8,10 +8,25 @@ Codex, branch `codex/capture-wire`, local origin/main
 ## Reproduce
 
 In this directory run the Just recipes `build` once and `experimental`
-with the same absolute target directory under /private/tmp. The default
+with the same fresh absolute target directory under /private/tmp. The default
 `m1` is the read-only sibling checkout .worktrees/review/replay-m1.
 Tested with Rust 1.97.1 and Python 3.14.7. The recipes check the M1 revision
 and tracked Spock sources. All source references below use M1 unless noted.
+
+After Cargo succeeds, `build` records the revision, Rust version and binary
+SHA-256 in checker.txt. Keep this local build record trusted. Replacing both
+it and the binary is outside this check. `experimental` verifies a private
+copy before drive and uses that copy and the recorded metadata throughout.
+It rejects optimized Python and runs the adapter with -E so inherited Python
+settings cannot strip its EOF assertion.
+
+Run `test` with the same target to check startup rejection of a forwarding
+wrapper and PYTHONOPTIMIZE=1. Its optional second argument is another
+checkout's research/capture-wire directory. Both controls failed against
+detached b14d109 (both probes reached the last finalizer) and passed after
+the fix. Rework reused the original successful build, recording its digest
+afterward to respect the one-build limit. The new build sequence has not
+been run end to end.
 
 Use the cache failure from `spock/crates/spock/tests/replay.rs:61-151`,
 restricted to its failing seed 3, model hook, 12 steps, max states 4567,

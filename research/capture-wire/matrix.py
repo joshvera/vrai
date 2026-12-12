@@ -1,8 +1,10 @@
 """Experimental F0024 wire probe using replay M1's cache adapter and host receipt."""
 
 import argparse
+import hashlib
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import shutil
@@ -10,7 +12,27 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-RUST_VERSION = subprocess.check_output(["rustc", "+1.97", "--version"], text=True).split()[1]
+
+@dataclass(frozen=True)
+class Checker:
+    binary: Path
+    revision: str
+    rust: str
+
+
+def verified_checker(target: Path, revision: str, directory: Path) -> Checker:
+    record = target / "checker.txt"
+    if not record.is_file():
+        raise SystemExit("missing checker build record")
+    pinned, rust, digest = record.read_text().splitlines()
+    if pinned != revision or not rust:
+        raise SystemExit("checker build record does not match pinned revision")
+    # Execute only the private copy we hash, even if the target changes mid-run.
+    binary = directory / "spock"
+    shutil.copy(target / "debug/spock", binary)
+    if hashlib.sha256(binary.read_bytes()).hexdigest() != digest:
+        raise SystemExit("checker digest mismatch")
+    return Checker(binary, pinned, rust)
 
 
 def adapter(source: str, case: str) -> str:
@@ -24,9 +46,9 @@ def adapter(source: str, case: str) -> str:
                                   f'                answer["saw"] = {value}\n{marker}')
 
 
-def run(root: Path, binary: Path, revision: str, case: str, capture: bool, cache: Path) -> dict:
+def run(root: Path, build: Checker, case: str, capture: bool, cache: Path) -> dict:
     shutil.copy(cache, root / "cache.spock")
-    command = [binary, "trace", "drive", "cache.spock", "--model", "hook",
+    command = [build.binary, "trace", "drive", "cache.spock", "--model", "hook",
                "--seeds", "3", "--steps", "12", "--max-states", "4567",
                "--require-fields", "durable,pending"]
     if capture:
@@ -36,7 +58,7 @@ def run(root: Path, binary: Path, revision: str, case: str, capture: bool, cache
         command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors
     ) as checker:
         with subprocess.Popen(
-            [sys.executable, "replay.py", mode, "snapshot" if capture else "original"],
+            [sys.executable, "-E", "replay.py", mode, "snapshot" if capture else "original"],
             cwd=root, stdin=checker.stdout, stdout=checker.stdin,
         ) as host:
             # Only the adapter may keep the reply pipe open during EOF verification.
@@ -83,15 +105,15 @@ def run(root: Path, binary: Path, revision: str, case: str, capture: bool, cache
         "done_count": sum("done" in r for r in requests), "eof": True,
         "checker_exit": checker.returncode, "adapter_exit": host.returncode,
         "capture": digests[0] if digests else "", "reset": "cache-empty/1", "reset_ok": True,
-        "checker_revision": revision, "rust": RUST_VERSION,
+        "checker_revision": build.revision, "rust": build.rust,
         "driver": {"name": "cache", "source": files, "binary": "replay.py"},
-        "target": {"repo": "vrai", "revision": revision, "tree": files, "backend": "python",
+        "target": {"repo": "vrai", "revision": build.revision, "tree": files, "backend": "python",
                    "editable": "replay.py", "binary": "replay.py"},
         "runtime": {"platform": sys.platform, "dependencies": ["Cargo.lock"], "bug_flag": True},
         "mapping": "cache/1", "mapping_sources": files, "fields": ["durable", "pending"],
     }
     result = subprocess.run(
-        [binary, "trace", "experimental-finalize", "sealed"], cwd=root,
+        [build.binary, "trace", "experimental-finalize", "sealed"], cwd=root,
         input=received[:-1] + "," + json.dumps(receipt)[1:], text=True, capture_output=True, timeout=30,
     )
     print(case, "finalize", result.returncode, f"sealed={sealed.exists()}",
@@ -116,15 +138,22 @@ def run(root: Path, binary: Path, revision: str, case: str, capture: bool, cache
 
 
 def main() -> None:
+    if not __debug__ or os.environ.get("PYTHONOPTIMIZE"):
+        raise SystemExit("Python assertions required for matrix and adapter")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experimental", required=True, action="store_true")
     parser.add_argument("m1", type=Path)
     parser.add_argument("revision")
-    parser.add_argument("binary", type=Path)
+    parser.add_argument("target", type=Path)
     args = parser.parse_args()
     for key in ("SPOCK_DRIVE_SEED", "SPOCK_DRIVE_DUMP"):
         os.environ.pop(key, None)
-    spock = args.m1 / "spock"
+    with TemporaryDirectory() as directory:
+        build = verified_checker(args.target, args.revision, Path(directory))
+        matrix(build, args.m1 / "spock")
+
+
+def matrix(build: Checker, spock: Path) -> None:
     cache = spock / "crates/spock_trace/tests/drive/cache.spock"
     source = (spock / "crates/spock/tests/fixtures/replay.py").read_text()
     baseline = None
@@ -134,7 +163,7 @@ def main() -> None:
                 root = Path(directory)
                 shutil.copy(spock / "Cargo.lock", root)
                 (root / "replay.py").write_text(adapter(source, case))
-                done = run(root, args.binary.resolve(), args.revision, case, capture, cache)
+                done = run(root, build, case, capture, cache)
                 if baseline is None:
                     baseline = done
                 if case == "omitted" or (not capture and case != "nonempty"):
