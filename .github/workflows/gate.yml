@@ -1,7 +1,7 @@
 # Every pull request into main, and every push to main, runs this workflow; its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
-# copy), and `lean` always. `required` passes only when every suite passed or was skipped for
+# copy). `required` passes only when every suite passed or was skipped for
 # its paths, so a skipped suite never leaves the check pending and a failed one always blocks
 # the merge. A change to this file runs every suite.
 #
@@ -41,6 +41,7 @@ jobs:
     outputs:
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
+      lean: ${{ steps.filter.outputs.lean }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
       spock: ${{ steps.filter.outputs.spock }}
@@ -102,6 +103,13 @@ jobs:
               - ".github/workflows/discipline.yml"
               - ".github/actions/lean/**"
               - "formal/TypedTLA/**"
+              - ".github/workflows/gate.yml"
+            lean:
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
+              - "formal/Interop/**"
+              - ".github/workflows/lean.yml"
+              - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
             parser-roundtrip:
               - "spock/crates/spock_syntax/**"
@@ -208,6 +216,8 @@ jobs:
     uses: ./.github/workflows/discipline.yml
 
   lean:
+    needs: changes
+    if: needs.changes.outputs.lean == 'true'
     uses: ./.github/workflows/lean.yml
 
   parser-roundtrip:
