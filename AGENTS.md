@@ -19,6 +19,15 @@ If `AGENTS.local.md` exists at the repository root, read it too. It holds local 
 - Link the PR to the issue. On pause, leave the head SHA, evidence, blockers and next action there. Record lasting choices in the affected F-numbered design.
 - Reviewers identify the SHA, file, consequence and reproducer. Authors answer with a fix and test or counterevidence. Recheck changed heads. Escalate unresolved scope or guarantee changes to Josh. Leave merging and external reporting to Josh unless delegated.
 
+## Ship new checks behind a flag
+
+New verification features and checks ship behind an experimental flag. They become public (on by default or documented) only when:
+
+1. they have a non-vacuity check, meaning they can be shown to fail on a model that breaks them, and
+2. they run clean on the full corpus in CI.
+
+A PR that makes a feature public links both pieces of evidence. Until then, the flag's help text and any docs say it is experimental. Reviewers block a PR that exposes a new check without both.
+
 ## Write issues
 
 Follow the issue format of upstream spock ([example](https://github.com/leostera/spock/issues/60)).
