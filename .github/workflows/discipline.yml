@@ -9,7 +9,7 @@ jobs:
   # term (Discipline.Check), and the term means the IR action (Discipline.Faithful). The Rust
   # typed check is a first pass; this check is the one the paper's theorems rest on.
   check:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -32,6 +32,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: check every effect model (discipline, IR bridge hypotheses), and the IR mutants
         shell: bash
         run: |

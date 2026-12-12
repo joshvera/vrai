@@ -28,7 +28,7 @@ env:
   UPSTREAM_REF: e8cf7034b34d8b755793f15f5ba43c8313d893c9
 jobs:
   build:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       matrix:
         build: [head, upstream]
@@ -51,12 +51,13 @@ jobs:
           path: |
             spock/target/release/spock
             spock/target/release/COMMIT
-          key: spock-perf-upstream-bin-${{ env.UPSTREAM_REF }}-rust1.97-${{ vars.CI_RUNNER || 'jog' }}-${{ runner.os }}-${{ runner.arch }}
+          key: spock-perf-upstream-bin-${{ env.UPSTREAM_REF }}-rust1.97-${{ vars.CI_RUNNER || 'ubuntu-latest' }}-${{ runner.os }}-${{ runner.arch }}
       - uses: Swatinem/rust-cache@v2
         if: steps.upstream-bin.outputs.cache-hit != 'true'
         with:
           workspaces: spock
           key: spock-perf-${{ matrix.build }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - working-directory: spock
         if: steps.upstream-bin.outputs.cache-hit != 'true'
         run: |
@@ -72,7 +73,7 @@ jobs:
           retention-days: 7
   perf:
     needs: build
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
