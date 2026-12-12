@@ -4358,11 +4358,24 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                 let Type::Map(kt, vt) = self.enc.p.tys[e.ty.index()] else { unreachable!() };
                 let cv = self.enc.canon(vt).0;
                 let dom_tok = self.domain_binds_typeok(*local, domain);
-                // Fast quantifier-free store chain when the key domain is a small finite type
-                // (e.g. `{ t -> ... for t: Tower }`), avoiding nested array lambdas.
-                if let Domain::Type(dty) = domain.as_ref()
-                    && let Some(keys) = self.enc.domain_type_elements(*dty, 32)
-                {
+                // Small finite types and literal ranges admit a store chain.
+                // In particular, Z3 can check TypeOK of these maps at init
+                // where equalities on nested array lambdas return unknown.
+                let keys = match domain.as_ref() {
+                    Domain::Type(ty) => self.enc.domain_type_elements(*ty, 32),
+                    Domain::Set(set)
+                        if matches!(
+                            set.kind,
+                            ExprKind::Builtin(Builtin::RangeSet | Builtin::RangeSetExcl, _)
+                        ) =>
+                    {
+                        self.domain_int_bounds(domain)
+                            .filter(|(lo, hi)| hi.abs_diff(*lo) < 16)
+                            .map(|(lo, hi)| (lo..=hi).map(smt_int).collect())
+                    }
+                    _ => None,
+                };
+                if let Some(keys) = keys {
                     let sort = self.enc.sort(e.ty);
                     let mut acc = format!("((as const {sort}) OptNone_{cv})");
                     for k_smt in keys {
