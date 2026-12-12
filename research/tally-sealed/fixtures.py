@@ -11,10 +11,12 @@ import shutil
 import subprocess
 import sys
 
-from adapter import FAULTS, SEED, reply, same
+from adapter import FAULTS, SEED, same
 
 HERE = Path(__file__).resolve().parent
-BASE = "a873ca6dd229652c11bc341caaf39156138a637b"
+M1_REVISION = "a873ca6dd229652c11bc341caaf39156138a637b"
+M1_SHA256 = "51dfe6af02f1db23bf4b7b982057f8b7dfff11cf5b0e1fb777ef179ee0c45f0b"
+M1_RUST = "1.97.1"
 WITNESSES = "504d2b74dcc373e1129f993cf6a9485105baae51"
 DEMO = "da4931ad03b810457f62f8916c62d5cfbbe9c7b9"
 MODEL_SHA = "a80d02275b3014bfd7214e5394eed9ce05e13fb38cd2c05d8b37733c5d42d7d0"
@@ -26,6 +28,10 @@ TRACE_SHA = {
     CLEAN: "4b15c32cdbce0f0674efe7a31202e0b34d4a1cab53bfa1b53c4937e927160835",
 }
 FIELDS = ["store.total", "store.counts", "local", "sent", "ack", "display", "net.pending"]
+REQUIRED_CONTROLS = {
+    "missing-divergent", "missing-clean", "encoder-missing-display",
+    "reordered", "partial-done", "wrong-differences",
+}
 ENV = {key: value for key, value in os.environ.items() if not key.startswith("SPOCK_")}
 ENV.update(GIT_NO_REPLACE_OBJECTS="1", PYTHONOPTIMIZE="2")
 PYTHON = Path(sys.executable).resolve()
@@ -125,7 +131,7 @@ def finalize(checker: Path, root: Path, exits: tuple[int, int], terminal: bytes,
         "done_count": int(bool(terminal)), "eof": bool(terminal),
         "checker_exit": exits[0], "adapter_exit": exits[1],
         "capture": tokens[0] if len(tokens) == 1 else "", "reset": "fixture-zero/1",
-        "reset_ok": True, "checker_revision": BASE, "rust": "1.97",
+        "reset_ok": True, "checker_revision": M1_REVISION, "rust": M1_RUST,
         "driver": {"name": "tally-recorded-python", "source": ["adapter.py"], "binary": str(PYTHON)},
         "target": {"repo": "https://github.com/joshvera/vrai", "revision": WITNESSES,
                    "tree": ["trace.jsonl"], "backend": name, "editable": "trace.jsonl",
@@ -238,8 +244,12 @@ def capture(checker: Path, root: Path, model: bytes, trace: bytes, name: str, fa
     observed = [json.loads(line) for line in (root / "replies.jsonl").read_bytes().splitlines()]
     require("observations", len(observed) == len(rows), f"expected 17 replies, got {len(observed)}")
     for index, (actual, row) in enumerate(zip(observed, rows, strict=True)):
+        # The pinned row, independent of the adapter's wire encoder, defines the observation.
+        expected = {"state": row["state"]}
+        if index:
+            expected["applied"] = "took"
         try:
-            same(f"reply at row {index + 1}", actual, reply(row, index))
+            same(f"reply at row {index + 1}", actual, expected)
         except ValueError as error:
             raise Rejected("observations", str(error)) from error
     if name == CLEAN:
@@ -262,12 +272,14 @@ def rejection(error: Rejected, root: Path) -> None:
 
 
 def run_capture(mode: str, checker: Path, sha: str, demo: Path, output: Path, fault: str) -> int:
+    same("required control names", sorted(FAULTS), sorted(REQUIRED_CONTROLS))
+    same("M1 checker argument SHA-256", sha, M1_SHA256)
+    checker = pin(checker, M1_SHA256)
     repo = Path.cwd()
     if mode in ("red", "probe"):
-        same("red control checkout HEAD", git(repo, "rev-parse", "HEAD").decode().strip(), BASE)
+        same("red control checkout HEAD", git(repo, "rev-parse", "HEAD").decode().strip(), M1_REVISION)
         same("red checkout tracked status", git(repo, "status", "--porcelain", "-uno").decode(), "")
     model, traces = load_inputs(repo, demo)
-    checker = pin(checker, sha)
     if mode == "probe":
         name, _ = FAULTS[fault]
         try:

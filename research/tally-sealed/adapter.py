@@ -9,6 +9,7 @@ SEED = 867
 FAULTS = {
     "missing-divergent": ("recorded-backend", "finalization"),
     "missing-clean": ("synthetic-clean", "observations"),
+    "encoder-missing-display": ("synthetic-clean", "observations"),
     "reordered": ("recorded-backend", "failure-prefix"),
     "partial-done": ("recorded-backend", "delivery"),
     "wrong-differences": ("recorded-backend", "report"),
@@ -21,8 +22,11 @@ def same(label: str, actual: object, expected: object) -> None:
         raise ValueError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
-def reply(row: dict, index: int) -> dict:
-    return {"applied": "took", "state": row["state"]} if index else {"state": row["state"]}
+def reply(row: dict, index: int, fault: str) -> dict:
+    state = row["state"]
+    if fault == "encoder-missing-display" and index == 16 and state.get("ack") == [2, 0]:
+        state = {field: value for field, value in state.items() if field != "display"}
+    return {"applied": "took", "state": state} if index else {"state": state}
 
 
 def alphabet() -> list[dict]:
@@ -80,7 +84,7 @@ def serve(fault: str) -> int:
                 "start": {"seed": SEED}
             }
             same(f"request at row {index + 1}", request, expected)
-            wire = json.dumps(reply(row, index), separators=(",", ":")).encode() + b"\n"
+            wire = json.dumps(reply(row, index, fault), separators=(",", ":")).encode() + b"\n"
             sink.write(wire)
             sink.flush()
             replies.write(wire)
