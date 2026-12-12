@@ -1,7 +1,7 @@
 
 # F0023: Property status ledger
 
-Status: Draft. Author: Josh Vera. Decisions pending (see "Decisions"); nothing here is built beyond what PR #127 landed.
+Status: Accepted 2026-12-12 (see "Decisions"). Author: Josh Vera. Nothing here is built beyond what PR #127 landed.
 
 Builds on [F0019](F0019-surface-semantics.md), against `5a7939af`. The acceptance changes described below refer to PR #127, merged at head `2e0fa9a0`; citations marked "on #127" refer to that head.
 
@@ -234,13 +234,10 @@ CI success means complete accounting and agreement with reviewed expectations ac
 
 ## 8. Decisions
 
-Pending. Each choice below will be recorded here with its answer when Josh decides.
+Accepted by Josh on 2026-12-12.
 
-### Open choices
-
-1. **Legacy `ok`.** Retain temporal success or redefine it as model-wide completion? Recommend retaining temporal success and introducing the separate ledger outcome.
-2. **Exit compatibility.** Change existing exits or introduce strict exits on a new command? Recommend the new command and preserve existing suite and diagnostic contracts.
-3. **Partial safety.** Allow exit 0 for partial safety or require nonzero? Recommend 15. A successful safety-only result remains visible without implying model-wide success.
-4. **CI expectations.** Require every corpus model to complete or permit reviewed incomplete results? Recommend permitting reviewed results while failing missing accounting, regressions and disagreements. Keep semantic completion separately visible.
-5. **Refutation threshold.** Accept an engine's named violation directly or require validated evidence? Recommend validation, retaining the original violation prominently while replay is unavailable.
-
+1. **Legacy `ok`.** `pipeline props` keeps `ok` as the strengthened temporal aggregate. Model-wide completion is the separate ledger outcome `complete`.
+2. **Exit compatibility.** Strict exits belong to a new ledger command. Existing spock suite exits and `pipeline` diagnostic exits are unchanged.
+3. **Partial safety.** The ledger command exits 15 for partial safety, never 0.
+4. **CI expectations.** A corpus model may pass with a reviewed partial result. CI fails on missing accounting, regressions and disagreements, and shows semantic completion separately.
+5. **Refutation threshold.** An engine-reported violation becomes `refuted` only after it replays against the same model and settings. Until then it is `unknown`, with the original violation shown prominently.
