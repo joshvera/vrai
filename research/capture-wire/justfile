@@ -1,0 +1,18 @@
+m1 := "../../../../review/replay-m1"
+revision := "25262363550c9493ae3e7e62c82b80d14e227983"
+
+default:
+    @just --list
+
+[private]
+check:
+    test "$(git -C '{{m1}}' rev-parse HEAD)" = '{{revision}}'
+    git -C '{{m1}}' diff --quiet HEAD -- spock
+
+# Build once in a fresh absolute directory under /private/tmp.
+build target: check
+    cd '{{m1}}/spock' && cargo +1.97 build --locked --bin spock --target-dir '{{target}}' --config profile.dev.debug=0
+
+# Exercise experimental capture and finalization with the same binary.
+experimental target: check
+    python3 matrix.py --experimental '{{m1}}' '{{revision}}' '{{target}}/debug/spock'
