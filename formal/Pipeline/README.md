@@ -981,7 +981,9 @@ diff kills.
 `pipeline verdict AST MODEL` gives the safety verdict of an elaborated model: `safe` when
 `checkTreeC` passes on the searched states (`SafeC` by `checkTreeC_sound`), with their count,
 the transitions generated and the depth; `unsafe` when `refuteCB` replays a run to a failing
-state (`¬ SafeC` by `refuteCB_sound`); otherwise `unknown`. `ci/elabdiff.py verdicts`
+state (`¬ SafeC` by `refuteCB_sound`) or an initial check fails. A stateful model with no
+initial state inside the constraints gets `empty_init` (exit 1) after those initial checks.
+Assumptions-only models get `no_states`. An inconclusive search gives `unknown`. `ci/elabdiff.py verdicts`
 (`.github/workflows/verdicts.yml`) compares it with `spock check --json`, plain and with
 `--reduce`, on every corpus model `elabModel` accepts. The search behind the counts is
 untrusted; the verdicts are not.

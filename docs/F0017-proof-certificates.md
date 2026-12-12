@@ -71,7 +71,7 @@ def SimOut (M A : Model) (f : Expr) : Prop :=
 - It is the pipeline's `FairBehavior`, `WeakFair`, `StrongFair` and `Enabled` at three new arguments. A fairness action of the constrained system is the action's steps that the constraints let in, so **enabled means: has a state-changing step into the model**.
 - The spec `A` is unconstrained (`A.plain`, as `ElabRefines` requires today).
 - `constrainedRefines_plain`: on a `plain` model, `ConstrainedRefines M A f ↔ ClosedRefines M A f`.
-- `ConstrainedRefines.nonvacuous`: with an initial state in the constraints, a fair behaviour exists and its image is a fair behaviour of the spec.
+- `ConstrainedRefines.nonvacuous`: safety supplies an initial state inside the constraints, so a fair behaviour exists and its image is a fair behaviour of the spec.
 
 ### Against the engine's fairness [measured, same file]
 
@@ -94,7 +94,7 @@ def SimOut (M A : Model) (f : Expr) : Prop :=
 - **Nothing about a behaviour that reaches a state outside `C`.** For `four`: any run in which a node's `counter` or `pending` exceeds 3, or `q` exceeds 9. It is not a theorem about EWD998 with unbounded message counts. Under checked integers no such theorem exists for this spec (§2).
 - **It neither implies nor follows from refinement of the unconstrained model.** Pruning removes steps, so it can disable a fair action. A behaviour that fairness would force onward in the unconstrained model may stutter forever in the constrained one. Measured: at N = 5 with `q <= 9` the liveness VCs fail (§5), though the unconstrained ranking proved in rev 5.
 - **Excluded successors** are covered by `SafeC` (their invariants hold, the step to them does not err) and by `SimOut` if it is included. `RefinesC` alone says nothing of the step into them.
-- **A constraint that excludes every initial state** makes `RefinesC` and `MachineClosedC` vacuous. `nonvacuous` takes `∃ s, M.InitC s` as a hypothesis; the certificate should carry it [prop].
+- **A constraint that excludes every initial state** makes `RefinesC` and `MachineClosedC` vacuous. The `SafeC` conjunct rules this case out of `ConstrainedRefines`.
 
 ## 4. The certificates
 
@@ -560,7 +560,7 @@ The generated `Safe`, `Leads` and `Ref` prove their closed statements. The missi
 for their own `m` is to take the head using `init_ne`, obtain its encoding and constraint
 from `initOk`, then apply `stateIn_eq`. In `Proofs/CertFour.lean`, `admissible` gives
 `∃ s, m.InitC s` and `nonvacuous` uses machine closure and refinement to give a fair
-behaviour and its fair image. Safety alone only guarantees a raw initial state.
+behaviour and its fair image. The general proof now obtains its initial witness from `SafeC.hasInitC`.
 
 For `Tr.Frontend.ofJson GenG.ewd998`, model `four`, the replay checks
 

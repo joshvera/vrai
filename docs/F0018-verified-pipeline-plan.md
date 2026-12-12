@@ -87,9 +87,12 @@ Instances:
 
 ## Verdicts and their statements
 
-A stateful explicit safety success also requires `∃ s, M.InitC s` (`hasInitC_iff`, #170).
-This is separate from `SafeC`, whose initial witness need only satisfy raw `Init`.
-Excluding every candidate can leave `SafeC` true. Missing roots alone give no refutation.
+A stateful safety proof requires at least one initial state that satisfies the state
+constraints (`SafeC.hasInitC`, #170). If no candidate survives, `pipeline verdict` reports
+`empty_init` and exits 1, as long as no earlier check failed. There is no counterexample
+trace in this case. Run `just init-constrained-test` for the two Lean checkers and
+`just init-constrained-diff` for the initialization fixtures after `just init-constrained-build`
+and `just init-constrained-rust`.
 
 | Verdict | Theorem | Route |
 |---|---|---|

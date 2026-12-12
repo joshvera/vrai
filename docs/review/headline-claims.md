@@ -42,6 +42,7 @@ the translator (`Tr/Expr.lean`): trusted, too large for this pass.
 ## C1. Safety verdicts: ok, invariant violation, deadlock
 
 **Claim.** Lean proves safety or its failure for selected models (see `README.md`).
+Constrained safety requires at least one initial state that satisfies all state constraints.
 
 **Gloss.** `ElabSafe fe m` says: the front end `fe` (C4) accepts model `m`, the result has no
 constraints, step properties or terminal predicate, and it is `Safe`. `Safe` says: the
@@ -49,8 +50,9 @@ assumptions hold, `init` does not err and yields at least one state, and every r
 (from `init`, by `next` or stutter) steps without error, has every invariant evaluate to
 `true`, and has a successor when deadlock is checked. `ElabUnsafe` requires an accepted
 plain model with `¬ Safe M`.
-`ElabSafeC` covers constraints, step properties and a terminal predicate. It requires a
-raw initial state. All initial states can be excluded if they pass the invariant checks.
+`ElabSafeC` covers constraints, step properties and a terminal predicate. `GlobalC` requires
+an admitted initial state (`∃ s, M.InitC s`). Excluded initial states must still satisfy
+the invariants.
 `rep_sound` establishes safety from a representation. See `checkTreeC_sound` for
 the constrained check.
 
@@ -294,14 +296,43 @@ where
 ```
 <!-- /item -->
 
+<!-- item: InitC -->
+[`formal/Pipeline/Pipeline/Constrained.lean:87-88`](https://github.com/joshvera/vrai/blob/7d9cead/formal/Pipeline/Pipeline/Constrained.lean#L87-L88)
+
+```lean
+/-- An initial state of the model: one `init` gives that holds the state constraints. -/
+def InitC (M : Model) (s : Val) : Prop := M.Init s ∧ M.stateIn s = some true
+```
+<!-- /item -->
+
+<!-- item: InitOk -->
+[`formal/Pipeline/Pipeline/Constrained.lean:97-100`](https://github.com/joshvera/vrai/blob/7d9cead/formal/Pipeline/Pipeline/Constrained.lean#L97-L100)
+
+```lean
+/-- What is checked of a state `init` gives: its constraints do not err, and if they exclude
+it, it holds the invariants. -/
+def InitOk (M : Model) (s : Val) : Prop :=
+  M.stateIn s ≠ none ∧ (M.stateIn s = some false → M.Holds s)
+```
+<!-- /item -->
+
+<!-- item: GlobalC -->
+[`formal/Pipeline/Pipeline/Constrained.lean:115-116`](https://github.com/joshvera/vrai/blob/7d9cead/formal/Pipeline/Pipeline/Constrained.lean#L115-L116)
+
+```lean
+def GlobalC (M : Model) : Prop :=
+  M.Global ∧ (∃ s, M.InitC s) ∧ ∀ s, M.Init s → M.InitOk s
+```
+<!-- /item -->
+
 <!-- item: SafeC -->
-[`formal/Pipeline/Pipeline/Constrained.lean:123-132`](https://github.com/joshvera/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Constrained.lean#L123-L132)
+[`formal/Pipeline/Pipeline/Constrained.lean:124-133`](https://github.com/joshvera/vrai/blob/7d9cead/formal/Pipeline/Pipeline/Constrained.lean#L124-L133)
 
 ```lean
 /-- **The verdict "holds" of a model with constraints, step properties and a terminal
-predicate.** The assumptions hold; `init` does not err and gives a state; every state it gives
-is in the model or holds the invariants. At every state reachable from the initial states of
-the model by steps of the model (`InitC`, `NextC`): the step does not err, the invariants
+predicate.** The assumptions hold and `init` gives at least one state inside the constraints
+without error. Excluded initial states hold the invariants. At every state reachable
+by `InitC` and `NextC`, the step does not err, the invariants
 hold, a state without successors is terminal (when deadlock is checked), and of every
 successor `next` gives, in the model or not: the constraints do not err, the invariants hold
 of it if it is excluded (and, being reachable, if it is not), and the step properties hold of
@@ -335,10 +366,10 @@ def Quiet (M : Model) (s : Val) : Prop :=
 
 **Check.**
 
-1. Stateful explicit checks require an admitted initial state. Lean can report
-   `safe` when all are excluded. For empty raw init, `pipeline verdict` reports `no_states`
-   and the differential counts true assumptions as safe. How should it distinguish
-   assumption-only models from failed initialization ([#170](https://github.com/joshvera/vrai/issues/170))?
+1. Does `GlobalC` rule out both an empty raw `init` and one whose states all fail the
+   constraints? Does `InitOk` still require the invariants on every excluded candidate?
+   `pipeline verdict` distinguishes `empty_init` from assumption-only `no_states`
+   ([#170](https://github.com/joshvera/vrai/issues/170)).
 2. `Holds` needs every invariant to evaluate to `.ok (.bool true)`: an evaluation error is a
    failure, not a pass. Same question for `next` erring (`Local`'s first conjunct).
 3. `NotDead` applies only when `deadlock = true`. A model with `deadlock = false` that stops is
@@ -1199,17 +1230,17 @@ structure IRLocal (x : IVal) (l : List IVal) : Prop where
 <!-- /item -->
 
 <!-- item: IRSafe -->
-[`formal/Pipeline/Pipeline/Lowering/Verdict.lean:123-132`](https://github.com/joshvera/vrai/blob/a0b40c5/formal/Pipeline/Pipeline/Lowering/Verdict.lean#L123-L132)
+[`formal/Pipeline/Pipeline/Lowering/Verdict.lean:123-132`](https://github.com/joshvera/vrai/blob/7d9cead/formal/Pipeline/Pipeline/Lowering/Verdict.lean#L123-L132)
 
 ```lean
 /-- **The IR program's safety verdict**, in the IR's semantics, as spock's engine decides it
-(RFD0001): the assumptions hold; `init` gives states without error, each within the
-constraints or else checked; at every state of the model the step does not err, the state is
-within its declared types and holds the invariants, a state without successors is terminal
-(when deadlock is checked), and every successor is checked as `IRLocal` says. -/
+(RFD0001). The assumptions hold and `init` gives at least one state inside the constraints
+without error. Excluded candidates are checked. At every state of the model the step does
+not err and the state is within its declared types and holds the invariants. When deadlock
+is checked, a state without successors is terminal. Every successor is checked as `IRLocal` says. -/
 structure IRSafe : Prop where
   assumes : ∀ f ∈ c.prog.model.assumptions, closedPred c f = .ok true
-  init : ∃ l, c.initStates = .ok l ∧ l ≠ [] ∧
+  init : ∃ l, c.initStates = .ok l ∧ (∃ x ∈ l, c.stateIn x = .ok true) ∧
     ∀ x ∈ l, (∃ b, c.stateIn x = .ok b) ∧ (c.stateIn x = .ok false → IRHolds c x)
   local_ : ∀ x, IRReach c x → ∃ l, c.successors x = .ok l ∧ IRLocal c x l
 ```

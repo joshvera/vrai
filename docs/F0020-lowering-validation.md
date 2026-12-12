@@ -118,9 +118,9 @@ axioms only (`scripts/axioms.lean`).
 **Statement.** `checkLowering_sound (h : checkLowering c E = true) (hS : IRSafe c) : SafeC E`,
 which is `Safe E` when `E` is plain (`safeC_iff_safe`). `c` is spock's IR program (`ir_dump.rs`), loaded; `E` is `elabModel`'s model.
 `IRSafe c` is the IR program's verdict in `SpockIR.Eval` with the constraint semantics of
-`SpockIR/Constraint.lean`: assumptions hold; `init` has a state and does not err; state
-constraints filter the initial states and step constraints the steps (an excluded successor is
-still checked for invariants but not expanded); and every IR-reachable state is within its
+`SpockIR/Constraint.lean`. Assumptions hold, `init` succeeds and at least one initial state
+passes the state constraints. Step constraints filter the steps. Excluded initial states and
+successors must still satisfy the invariants. Every IR-reachable state is within its
 declared types (`InTy`, spock's RFD0001 check, which `SpockIR.Eval` itself does not perform),
 steps without error, satisfies every invariant, satisfies each step property on its steps
 that change the state and, when deadlock is checked and it is not terminal, has a successor.
