@@ -90,18 +90,18 @@ theorem Active.identity (a : Active h id next) (v : RecordingCase h)
     unfold FieldCopy.Base.kind at trEq
     rw [trEq]; rfl
 
-theorem Active.body (a : Active h id next) {c : CoveredBody h} (site : Site s id h c last)
-    (fields : s.fields = [("n", .int)]) (plain : NamedLt.Plain last)
-    (slot : last.types[id]? = some ⟨"S", state⟩) :
+theorem Active.body_of_reads (a : Active h id next) {c : CoveredBody h} {owner key : String}
+    (ready : LoopReady s id (h :: hs) st)
+    (read : Reads h (c.finish id st) (context next h last))
+    (fields : s.fields = [(key, .int)]) (plain : NamedLt.Plain last)
+    (slot : last.types[id]? = some ⟨owner, .struct [⟨key, .int⟩]⟩) :
     Translates (env next) (context next h last) h.2.body := by
-  obtain ⟨t, _, ready, keep⟩ := site.visit
   obtain ⟨placed, input, sig, _⟩ := ready.inputs h (.head _)
   let cx := context next h last
-  have layout : Layout id cx := by
+  have layout : FieldLayout id cx owner key := by
     constructor <;> rw [show cx.st = last from (context_frame _ _ _).1] <;> assumption
-  have label : ∀ {x ty}, s.fields = [(x, ty)] → x = "n" :=
+  have label : ∀ {x ty}, s.fields = [(x, ty)] → x = key :=
     fun {_ _} eq => (Prod.mk.inj (List.cons.inj (eq.symm.trans fields)).1).1
-  have read := a.reads c ready keep
   cases c with
   | comparison _ shape => cases shape.fn.symm.trans a.act
   | visit v => exact a.identity v ready read plain
@@ -120,7 +120,7 @@ theorem Active.body (a : Active h id next) {c : CoveredBody h} (site : Site s id
       rw [read.ty loc.span]
       simp [CoveredBody.finish, IntRecord.finish, IntRecord.written, saveType, enterBody,
         a.ordinary, leaveBody, ready.scope.plain.cur]
-    exact ⟨_, return_struct 994 _ layout name outer (literal 993 _ layout.plain value)⟩
+    exact ⟨_, return_field 994 _ layout name outer (literal 993 _ layout.plain value)⟩
   | binding r _ shape =>
     have name := label (r.inputs input shape).2
     have saved := r.recorded ready shape
@@ -133,7 +133,7 @@ theorem Active.body (a : Active h id next) {c : CoveredBody h} (site : Site s id
     have outer := (read.ty tail.span).trans saved.2.2.2
     simp only [Translates, LocalRecord.body]
     rw [trBlockA.eq_def]
-    exact let_record 990 _ r.binder r.bindPath r.pat r.stmt r.recd.inner (x := r.x)
+    exact let_field 990 _ r.binder r.bindPath r.pat r.stmt r.recd.inner (x := r.x)
       (field := r.recd.field) layout name outer res rfl (literal 996 r.recd.value layout.plain lit)
   | copy r ref _ shape =>
     obtain ⟨_, ⟨_, eq⟩, leaves⟩ := r.inputs ref placed sig input shape
@@ -147,23 +147,28 @@ theorem Active.body (a : Active h id next) {c : CoveredBody h} (site : Site s id
     have ty := (read.ty loc.span).trans saved.1
     have res := (read.res tail.field_value.pathSpan).trans saved.2.2.2.2.1
     have outer := (read.ty tail.span).trans saved.2.2.2.1
-    have base := a.leaf 993 ref sig loc (leaves id t) plain
+    have base := a.leaf 993 ref sig loc (leaves id st) plain
     obtain ⟨v, term⟩ := base (by
       cases ref with
       | receiver => trivial
       | named x p => exact (read.res loc.pathSpan).trans saved.2.2.2.2.2)
-    have src := projection 995 (field := r.field) r.proj layout name
+    have src := project_field 995 (field := r.field) r.proj layout name
       (e := .mk ref.kind r.base) ty term
     simp only [Translates, FieldCopy.body]
     rw [trBlockA.eq_def]
-    exact let_record 990 _ r.binder r.bindPath r.pat r.stmt r.inner (x := r.x)
+    exact let_field 990 _ r.binder r.bindPath r.pat r.stmt r.inner (x := r.x)
       (field := ⟨r.field.text, r.label⟩) layout name outer res rfl src
 
-theorem Active.translate (a : Active h id next) {c : CoveredBody h} (site : Site s id h c last)
+theorem Active.body (a : Active h id next) {c : CoveredBody h} (site : Site s id h c last)
     (fields : s.fields = [("n", .int)]) (plain : NamedLt.Plain last)
     (slot : last.types[id]? = some ⟨"S", state⟩) :
+    Translates (env next) (context next h last) h.2.body := by
+  obtain ⟨t, _, ready, keep⟩ := site.visit
+  exact a.body_of_reads (owner := "S") ready (a.reads c ready keep) fields plain slot
+
+theorem step_of_body (plain : NamedLt.Plain last)
+    (body : Translates (env next) (context next h last) h.2.body) :
     ∃ t, stepActOf last .int (h.2, 0, headerKey h) (env next) next = .ok t := by
-  have body := a.body site fields plain slot
   have checked : (NamedLt.context h last).checkedState h.2 = .ok (NamedLt.bound h last) := by
     simp only [Cx.checkedState, NamedLt.context, plain.effects]; rfl
   unfold stepActOf stepIn
@@ -176,5 +181,11 @@ theorem Active.translate (a : Active h id next) {c : CoveredBody h} (site : Site
     cases next <;>
       simp only [Bool.false_eq_true, ↓reduceIte, checked, shape, Steps.act,
         Bind.bind, Except.bind] <;> exact body
+
+theorem Active.translate (a : Active h id next) {c : CoveredBody h} (site : Site s id h c last)
+    (fields : s.fields = [("n", .int)]) (plain : NamedLt.Plain last)
+    (slot : last.types[id]? = some ⟨"S", state⟩) :
+    ∃ t, stepActOf last .int (h.2, 0, headerKey h) (env next) next = .ok t := by
+  exact step_of_body plain (a.body site fields plain slot)
 
 end Pipeline.Surface.Tr.Fragment.Witness.Action

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentPositionWitness
+import Pipeline.Surface.Tr.FragmentReorderedWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -205,6 +205,47 @@ theorem local_complete :
   obtain ⟨st, t, ok⟩ := covered_complete (i := localMethods) v
     (firstVisits 2 ++ ⟨localHeader, .binding localInit rfl (sp := ⟨143,168⟩) rfl⟩ ::
       afterLocal.map fun a => ⟨a.1, .visit a.2⟩) rfl
+  exact ⟨src, st, t, v, ok⟩
+
+end Witness
+
+/-- The conclusion of Complete for the reordered request family.
+The header list classifies source syntax. All resolutions and all
+successful checker and translator runs follow from the inputs below. -/
+theorem Positions.complete {g : _root_.Surface.Graph} {f : _root_.Surface.SourceFile}
+    {p : Positions} {src : Source} (v : Valid g "demo" src)
+    (hf : g.files = [f]) (form : p.Form f) (xs : Covered)
+    (order : f.ast.items.flatMap headers = xs.map Sigma.fst) :
+    ∃ st t, Front.run g "demo" = .ok st ∧ trFull st = .ok t ∧ accept g "demo" = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, t, _, _, _, _, pass, full, accepted, ty, target, first, step, permit, check⟩ :=
+    Positions.full v hf form xs order
+  refine ⟨_, Capture.withNames t src, pass.front, full, accepted, t.ok, ?_⟩
+  obtain ⟨m, s, ok⟩ := t
+  change s = .int at ty
+  subst s
+  refine ⟨_, _, _, _, first, step, permit.term, check.term, target, ?_⟩
+  repeat constructor
+
+namespace Witness
+
+theorem split_complete :
+    ∃ src st t, Valid splitGraph "demo" src ∧ Front.run splitGraph "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept splitGraph "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src, _, _, _, _, v, _⟩ := split_front
+  obtain ⟨xs, order⟩ := split_covered
+  obtain ⟨st, t, ok⟩ := Positions.complete v (f := splitFile) rfl
+    (p := splitPositions) ⟨rfl, rfl⟩ xs order
+  exact ⟨src, st, t, v, ok⟩
+
+theorem Renamed.complete :
+    ∃ src st t, Valid Renamed.graph "demo" src ∧ Front.run Renamed.graph "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept Renamed.graph "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src, v⟩, xs, order⟩ := Renamed.inputs
+  obtain ⟨st, t, ok⟩ := Positions.complete v (f := Renamed.file) rfl
+    (p := splitPositions) ⟨rfl, rfl⟩ xs order
   exact ⟨src, st, t, v, ok⟩
 
 end Witness

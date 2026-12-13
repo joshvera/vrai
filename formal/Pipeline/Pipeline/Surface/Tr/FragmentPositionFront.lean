@@ -105,10 +105,12 @@ theorem Result.site {checked last} (r : p.Result g f src id st checked last)
 /-- Only source form and the syntactic classification of the bodies are
 specialized. Declaration order, spans, method grouping and layout come
 from the actual file and its independent validity. -/
-theorem front (v : Valid g "demo" src) (hf : g.files = [f]) (form : p.Form f)
+theorem front_with_layout (v : Valid g "demo" src) (hf : g.files = [f]) (form : p.Form f)
     (xs : Covered) (order : f.ast.items.flatMap headers = xs.map Sigma.fst) :
     ∃ id st, let checked := afterCovered id st xs
-             p.Result g f src id st checked (p.paths.lowered id checked) := by
+             let last := p.paths.lowered id checked
+             p.Result g f src id st checked last ∧ NamedLt.Plain last ∧
+               last.typeUnits[id]? = some 0 := by
   have methods := form.methods v hf
   obtain ⟨file, mo, files, hm, _, defined, calls, st, id, sp, decl, tables,
     declared, specs, _, _, start⟩ := define_consts v
@@ -163,8 +165,22 @@ theorem front (v : Valid g "demo" src) (hf : g.files = [f]) (form : p.Form f)
   obtain ⟨resolved, reads⟩ := form.frame v hf id checked
   have sites := covered_sites xs ready scalar start.fresh.synthetic
   rw [← order] at sites
-  exact ⟨id, st, decl, bodies, lower, run, frontOk, effects, rfl, scalar.transfer stable,
+  have plain := stable.plain ⟨declaration_effects v hf form.models decl,
+    declaration_transparent v hf form.models decl, start.fresh.expected, start.fresh.monoExpected⟩
+  have units : last.typeUnits = st.typeUnits := by
+    simp only [last, Paths.lowered, Paths.withState, Paths.actions, Paths.write, Capture.resolve,
+      checked, covered_units]
+  obtain ⟨lt, _⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot fields)
+  refine ⟨id, st, ⟨decl, bodies, lower, run, frontOk, effects, rfl, scalar.transfer stable,
     r.lowered, resolved, step, sites, reads, entries_in r.lowered, methods.references start stable resolved,
-    methods.behavior start stable r.lowered resolved effects, acceptEq⟩
+    methods.behavior start stable r.lowered resolved effects, acceptEq⟩, plain, ?_⟩
+  rw [units, declaration_units v hf form.models decl, Array.getElem?_replicate, ite_eq_left lt]
+
+theorem front (v : Valid g "demo" src) (hf : g.files = [f]) (form : p.Form f)
+    (xs : Covered) (order : f.ast.items.flatMap headers = xs.map Sigma.fst) :
+    ∃ id st, let checked := afterCovered id st xs
+             p.Result g f src id st checked (p.paths.lowered id checked) := by
+  obtain ⟨id, st, result, _⟩ := front_with_layout v hf form xs order
+  exact ⟨id, st, result⟩
 
 end Pipeline.Surface.Tr.Fragment.Positions

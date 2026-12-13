@@ -140,7 +140,18 @@ open Surface
             ``Positions.Methods.fields, ``Positions.entries_in, ``Positions.Methods.references,
             ``Positions.Methods.behavior, ``Positions.Form.frame, ``Positions.Ready.lowered,
             ``Positions.covered_sites, ``Positions.Result.site, ``Positions.front,
-            ``Witness.split_front] do
+            ``Witness.split_front,
+            ``Witness.Action.lay_field, ``Witness.Action.return_field, ``Witness.Action.let_field,
+            ``Witness.Action.project_field, ``Witness.Action.Active.body_of_reads,
+            ``Witness.Action.step_of_body, ``Positions.front_with_layout,
+            ``Positions.Result.at_header, ``Positions.BodyAt.action, ``Positions.BodyAt.comparison,
+            ``Positions.Result.action, ``Positions.Result.actions,
+            ``Positions.Result.predicate_body, ``Positions.Result.predicate,
+            ``Positions.Result.predicates, ``Positions.Result.state_layout,
+            ``Positions.Result.settings, ``Positions.Settings.run, ``Positions.Result.model,
+            ``Positions.Result.metadata, ``Positions.Result.with_names, ``Positions.full,
+            ``Witness.split_covered, ``Witness.Renamed.inputs, ``Positions.complete,
+            ``Witness.split_complete, ``Witness.Renamed.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
