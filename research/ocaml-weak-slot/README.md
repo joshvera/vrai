@@ -68,6 +68,24 @@ The pre-registration commit, rules and departures are in that directory's
 `RULES.md` and `README.md`. `spock check --no-cache` on it at this branch:
 13 models, 13 graded as recorded, 30 s.
 
+### Timing of the blind counterexamples
+
+`spock check research/ocaml-ephemeron-blind/ephemeron.spock --model <m> --no-cache --json`,
+release build at e711ec2, 4-core cloud container, median of 10 runs:
+
+| model | trace length | distinct states | wall, cold | engine | wall, warm cache |
+|---|---:|---:|---:|---:|---:|
+| `handoff_dead_key` (sweep) | 16 | 2,609 | 77 ms | 69 ms | 7 ms |
+| `handoff_forward` (mark) | 10 | 1,563 | 68 ms | 60 ms | 7 ms |
+
+"Trace length" is the counterexample's number of states (the "16 states"
+and "10 states" above); the search visited the distinct states listed. The
+engine time is spock's own `seconds`: lowering, Cranelift compilation and
+search together; spock does not report them separately. The rest of the
+cold wall time is process start, parsing and type checking. A warm run
+replays the cached report without searching. With `SPOCK_WORKERS=1` the
+engine time is about 50 ms for both.
+
 ## Caveats
 
 The model in this directory was written after reading the issue, so it shows the
