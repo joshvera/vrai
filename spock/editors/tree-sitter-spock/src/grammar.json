@@ -1102,8 +1102,21 @@
       "type": "SEQ",
       "members": [
         {
-          "type": "STRING",
-          "value": "trait"
+          "type": "FIELD",
+          "name": "keyword",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "trait"
+              },
+              {
+                "type": "STRING",
+                "value": "effect"
+              }
+            ]
+          }
         },
         {
           "type": "FIELD",

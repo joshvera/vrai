@@ -443,3 +443,39 @@ impl<T: Crdt + Eq, K> Crdt for Lww<T> {
             (type_identifier)))
         (block
           (self))))))
+
+================================================================================
+Effects, and effect as a name
+================================================================================
+
+effect Log {
+    action new() -> Self;
+    action append(self, x: Int) -> (Self, Bool);
+}
+
+const effect: Int = 1;
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (trait_declaration
+    (type_identifier)
+    (trait_body
+      (action_signature
+        (identifier)
+        (parameters)
+        (type_identifier))
+      (action_signature
+        (identifier)
+        (parameters
+          (self_parameter)
+          (parameter
+            (identifier)
+            (type_identifier)))
+        (tuple_type
+          (type_identifier)
+          (type_identifier)))))
+  (const_declaration
+    (constant_identifier)
+    (type_identifier)
+    (integer_literal)))

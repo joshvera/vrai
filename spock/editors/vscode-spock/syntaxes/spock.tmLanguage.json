@@ -31,6 +31,17 @@
       }
     },
     {
+      "match": "^\\s*(effect)\\s+([A-Za-z_][A-Za-z0-9_]*)\\b",
+      "captures": {
+        "1": {
+          "name": "keyword.declaration.spock"
+        },
+        "2": {
+          "name": "entity.name.type.spock"
+        }
+      }
+    },
+    {
       "match": "\\b(model|spec)\\s+([A-Za-z_][A-Za-z0-9_]*)\\b",
       "captures": {
         "1": {

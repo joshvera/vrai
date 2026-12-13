@@ -2871,6 +2871,20 @@
           }
         ]
       },
+      "keyword": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "effect",
+            "named": false
+          },
+          {
+            "type": "trait",
+            "named": false
+          }
+        ]
+      },
       "name": {
         "multiple": false,
         "required": true,
@@ -3495,6 +3509,10 @@
   {
     "type": "constant_identifier",
     "named": true
+  },
+  {
+    "type": "effect",
+    "named": false
   },
   {
     "type": "else",

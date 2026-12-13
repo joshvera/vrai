@@ -25,6 +25,7 @@ syntax match spockConstantName "[A-Za-z_][A-Za-z0-9_]*" contained
 syntax match spockModuleName "[A-Za-z_][A-Za-z0-9_]*\%(::[A-Za-z_][A-Za-z0-9_]*\)*" contained
 syntax keyword spockDeclaration fn action nextgroup=spockFunctionName skipwhite
 syntax keyword spockDeclaration struct type trait impl nextgroup=spockTypeName skipwhite
+syntax match spockDeclaration "^\s*\zseffect\ze\s\+\h" nextgroup=spockTypeName skipwhite
 syntax keyword spockDeclaration model spec nextgroup=spockModelName skipwhite
 syntax keyword spockDeclaration const nextgroup=spockConstantName skipwhite
 syntax keyword spockDeclaration use nextgroup=spockModuleName skipwhite
