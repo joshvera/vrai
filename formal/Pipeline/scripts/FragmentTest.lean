@@ -127,7 +127,7 @@ private def controls (g limit : Graph) : IO Unit := do
         | e => e }
     | i => i)
 
-private def verify (label : String) (g : Graph) (size : Size) : IO Bool := do
+private def verify (label : String) (g : Graph) (size : Size) (sameType := false) : IO Bool := do
   let some src := bounded g "demo" | throw (IO.userError s!"invalid source {label}")
   ensure (src.size == size) s!"{label} size {repr src.size}"
   IO.println s!"{label} valid {repr src.size}"
@@ -152,12 +152,19 @@ private def verify (label : String) (g : Graph) (size : Size) : IO Bool := do
       t.props.isEmpty && t.propErrs.isEmpty && t.ignored.isEmpty && t.stabs.isEmpty &&
       t.leads.isEmpty && (t.inductiveInv matches some []) && (t.rankings matches .ok []))
       s!"{label} did not retain exactly the requested model"
-    if label == "same-type" then
+    if sameType then
+      ensure (src.layout.enums == [("E", ["A", "B"])]) s!"{label} changed source order"
+      let some (Check.TypeDef.mk "E" (.variant [a, b])) := st.types[0]?
+        | throw (IO.userError s!"{label} missing two-constructor E")
+      ensure (a.name == "A" && b.name == "B" && a.fields.isEmpty && b.fields.isEmpty &&
+        st.ctors.get? "A" == some [(0, 0)] && st.ctors.get? "B" == some [(0, 1)])
+        s!"{label} changed constructor order, fields or indices"
       let M := t.model.M
       let b := TypedTLA.Val.inr (.bool false)
       ensure (decide (M.evA (fun _ => none) M.init = ([b], false))) "expected initial B"
       ensure (decide (M.evA (Pipeline.Model.env b) M.next = ([b], false)))
         "same-type capture changed B under match A"
+      IO.println s!"{label} E[0] A=0 B=1, init B, next B"
     IO.println s!"{label} accept ok, all four bodies and settings retained"
     return true
 
@@ -206,10 +213,40 @@ private def effectCases (exporter : String) : IO (List String) := do
     unless ← check "trFx" (trFx st erased m) do failures := s!"{m} trFx" :: failures
   return failures
 
+-- Vary only the declaration of A. Check the exported payload before
+-- testing the schema so a parser normalization cannot mask a missing case.
+private def sameTypeCase (exporter label : String) : IO Bool := do
+  let g ← fixture exporter label
+  let [file] := g.files | throw (IO.userError s!"{label} missing entry")
+  let .type t :: .struct r :: _ := file.ast.items
+    | throw (IO.userError s!"{label} missing declarations")
+  let .variant [a, b] := t.def_ | throw (IO.userError s!"{label} missing constructors")
+  ensure (wellFormed g && a.name.text == "A" && b.name.text == "B") s!"malformed {label}"
+  let nullary ← match label, a.payload with
+    | "same-type", .none
+    | "same-type-empty-named", .named []
+    | "same-type-empty-positional", .positional [] => pure true
+    | "same-type-named-field", .named [_]
+    | "same-type-positional-field", .positional [_] => pure false
+    | _, _ => throw (IO.userError s!"{label} unexpected payload")
+  if nullary then
+    return ← verify label g ⟨57,8⟩ true
+  -- A bare use of A also fails later with a field. Isolate the declaration.
+  ensure (schema r [t]).isNone s!"{label} admitted by schema"
+  invalid label g
+  return true
+
 private def regressions (exporter : String) (control capture : Graph) : IO Unit := do
   let collision := body control "allowed" fun _ => .mk (.bool true) ⟨79,80⟩
   let empty := body control "allowed" fun _ => .mk (.bool true) ⟨265,265⟩
   let mut failures ← effectCases exporter
+  for label in ["same-type", "same-type-empty-named", "same-type-empty-positional",
+      "same-type-named-field", "same-type-positional-field"] do
+    try
+      unless ← sameTypeCase exporter label do failures := label :: failures
+    catch e =>
+      IO.println s!"{label} failed: {e}"
+      failures := label :: failures
   -- In a type expression, contextual spellings win even if the same
   -- name is present in the declaration table.
   for x in ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "Self"] do
@@ -244,7 +281,7 @@ private def regressions (exporter : String) (control capture : Graph) : IO Unit 
       ("capture", none, ⟨59,8⟩), ("u8", none, ⟨59,8⟩), ("Self", none, ⟨59,8⟩),
       ("free-next", none, ⟨44,7⟩),
       ("named", some Witness.named, ⟨60,8⟩), ("named-step", some namedStep, ⟨60,8⟩),
-      ("free", none, ⟨43,7⟩), ("same-type", none, ⟨57,8⟩),
+      ("free", none, ⟨43,7⟩),
       ("self-let", none, ⟨63,8⟩), ("context", none, ⟨71,8⟩),
       ("shorthand", none, ⟨71,8⟩)] : List (String × Option Graph × Size)) do
     let g ← if label == "capture" then pure capture else fixture exporter label expected

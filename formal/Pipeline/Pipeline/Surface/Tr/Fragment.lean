@@ -229,7 +229,9 @@ def schema (r : StructItem) (types : List TypeItem) : Option Schema := do
     let .variant cs := t.def_ | none
     let tags := cs.map (·.name.text)
     guard (t.typeParams.isEmpty && !tags.isEmpty && tags.length ≤ 8 && tags.Nodup &&
-      tags.all short && cs.all (fun c => c.payload matches .none))
+      tags.all short && cs.all (fun c => match c.payload with
+        | .none | .named [] | .positional [] => true
+        | .named (_ :: _) | .positional (_ :: _) => false))
     return (t.name.text, tags)
   let s : Schema := ⟨r.name.text, enums, []⟩
   guard (r.fields.map (·.name.text)).Nodup
