@@ -67,7 +67,9 @@ open Surface
             ``Capture.requested_invariant, ``Capture.requested_constraint,
             ``Capture.lower_model, ``Capture.ready_to_lower, ``Capture.resolved_refs,
             ``Capture.keep_bodies, ``Capture.lower_frame, ``Capture.lower_root,
-            ``Capture.run_to_recursion, ``Capture.through_lower, ``Witness.capture_lower] do
+            ``Capture.run_to_recursion, ``Capture.through_lower, ``Witness.capture_lower,
+            ``mark_recursion_empty, ``declaration_refs, ``Capture.result_refs,
+            ``Capture.lowered_refs, ``Capture.run_ok, ``Witness.capture_run] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

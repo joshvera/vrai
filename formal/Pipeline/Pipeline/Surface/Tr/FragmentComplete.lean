@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentLower
+import Pipeline.Surface.Tr.FragmentRecursion
 
 /-!
 # Experimental F0019 / #248 translation obligation
