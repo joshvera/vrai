@@ -46,37 +46,111 @@ All file and executable digests below and in the manifests use SHA-256.
 
 The remote-tracking lowering-six ref was absent. The local branch advanced
 to `57d6d81c739a47b4d8a8bdc594c0301d339a2e21` with identical Lean fixtures.
-[Replay.lean](Replay.lean) embeds the exact block from `structure Fixture`
+The original replay embedded the exact block from `structure Fixture`
 up to but excluding `def renamed` from the newer set, SHA-256
 `bf435d711032b7143a6aaab8d8c7c6c68f01c0f1cdf3c0cf1ffa3fd0fcc1f78f`.
 The earlier block, SHA-256
 `9af1cc634e886a982fb1c52f3ef679e6d78a6572eac328a441808b2557f9e7fb`,
 was also run in the same harness. Neither run reads printed actions.
 
-## Local runs
+## Reproduce
 
-Run `just experimental-replay` in this directory. The recipe builds the
-comparison, audits axioms and runs the typed comparisons in `elabCfg`.
-It requires exactly the eight expected IDs and checks each evaluator result
-against its typed candidates and flag. All semantic checks are Lean.
-`PYTHONOPTIMIZE=2` was set for the run and input preparation.
+Run these recipes in `research/alias-elim`. [Replay.lean](Replay.lean)
+constructs both fixture sets from committed typed inputs. The earlier
+snapshot uses pairs for the keyed initializers, a direct equality guard
+and a single process choice. The newer one keeps the map, quantified
+guard and nested message choice. Neither requires another branch, generated
+Lean source or files from a prior run.
 
-Logs are under `/private/tmp/alias-elim.gL1buKOs` (D). Lake commands ran
-in the corresponding checkout's `formal/Pipeline`. Both the base and lane
-started without Lake build products. Job counts include dependency jobs.
+| Recipe | Expected result |
+|---|---|
+| `just experimental-replay` | Build the comparison, audit the theorems, check model routing and run the newer reductions |
+| `just experimental-early` | Check model routing and run the earlier reductions |
+| `just baseline` | Check the original comparator on the newer reductions |
+| `just baseline-early` | Check the original comparator on the earlier reductions |
+| `just missing-flag` | Require usage exit 64 from the runner without a mode |
+| `just lowering-check` | Build the existing F0020 check |
 
-| Checkout | Executed command | Exit | Log in D |
-|---|---|---:|---|
-| D/base | `lake build Pipeline.Lowering.AEq Pipeline.Surface.Limits Pipeline.SymEval` | 0 (92 jobs) | base-build.log |
-| D/base | `lake env lean --run ../../Baseline.lean --experimental-alias-elim` | 1 | Baseline.log |
-| D/base | `lake env lean --run ../../BaselineEarly.lean --experimental-alias-elim` | 1 | BaselineEarly.log |
-| Lane | `lake build Pipeline.Lowering.Lift Pipeline.Lowering.AEq Pipeline.SymEval` | 0 (671 jobs) | head-deps.log |
-| Lane | `just experimental-replay` | 0 (685 jobs) | first.log |
-| D/seed | `just experimental-replay` | 1 | capture-seed.log |
-| Lane | `just experimental-replay` | 0 | green.log |
-| Lane | `lake env lean --run /private/tmp/alias-elim.gL1buKOs/Early.lean --experimental-alias-elim` | 0 | early-green.log |
-| Lane | `lake env lean --run ../../research/alias-elim/Replay.lean` | 1 (flag required) | no-flag.log |
-| Lane | `lake build Pipeline.Lowering.Check` | 0 (767 jobs) | check.log |
+The baselines call the unchanged `aeqA` from this checkout. They require
+eight original rejections and eight rejected controls, so observing the
+known gap now makes the baseline recipes succeed. The experimental runs
+require all eight matches and reject every changed result. Both modes
+check the exact ID list, typed candidates and error bits. A missing flag
+has a distinct status so an elaboration failure cannot satisfy the test.
+
+## Round 1 evidence
+
+Base SHA-1 `40d3c9a28e88fc53aff8fa07450413b2dd2499d6`. The new test feeds
+a one-field `SpockIR.Program` and a `Pipeline.Surface.Meaning` through
+`Spike.compareModel`. Both IR actions lift to `ret 0`. The other side reads
+an unused alias of `self` before returning zero. The test checks the typed
+part names and booleans, including deadlock, and evaluates the actions.
+Only next defines `self`. A second next action reads `missing` to catch
+a fallback to the permissive spike. The unflagged spike's acceptance of
+the undefined alias records existing behavior. It provides no safety guarantee.
+
+Logs are under `/private/tmp/alias-elim-r1.jID6EXUu`. Each seed ran in
+a separate detached checkout of the round 1 base with local Lake products.
+Lake rebuilt the changed comparison. The production files in the lane
+stayed unchanged.
+
+| Check with `just experimental-replay` | Exit | Log |
+|---|---:|---|
+| Old replay with init scope changed to `["self"]` | 0 (missed the fault) | old-mutant.log |
+| New replay with that same change | 1 | init-red.log |
+| Empty next scope | 1 | next-red.log |
+| Default `partA` switched to the experimental comparison | 1 | part-default-red.log |
+| Both defaults enabled and next scope empty | 1 | modes-red.log |
+| Correct scopes and defaults | 0 | experimental-replay.log |
+
+Selected output with the incorrect init scope (exit 1)
+
+```text
+model default=[(init, true), (next, true), (deadlock, true)] experimental=[(init, true), (next, true), (deadlock, true)] missing=[(init, true), (next, false), (deadlock, true)]
+fixtures=8 passed=false
+```
+
+Selected output with the original production code (exit 0)
+
+```text
+audited=99
+model default=[(init, true), (next, true), (deadlock, true)] experimental=[(init, false), (next, true), (deadlock, true)] missing=[(init, false), (next, false), (deadlock, true)]
+default spike undefined=true
+fixtures=8 passed=true
+```
+
+All six recipes ran locally. Each log is named after its recipe with a
+`.log` suffix. The two experimental runs each accepted five init and
+three next reductions and rejected eight controls. Both baselines saw
+zero matches and rejected all controls. The no-mode invocation exited 64.
+The targeted comparison and lowering builds reported 685 and 767 Lake
+jobs respectively, including cached dependencies.
+
+```text
+experimental-replay exit=0
+baseline exit=0
+baseline-early exit=0
+experimental-early exit=0
+missing-flag exit=0
+lowering-check exit=0
+```
+
+With only the new recipes applied to the old runner, `baseline`,
+`baseline-early` and `experimental-early` each exited 1 on unsupported
+arguments. `missing-flag` also exited 1 because the old runner used 1
+for a usage error. These are interface checks, separate from the model
+mutation results. See the corresponding `old-*.log` files.
+
+The run used Lean 4.36.0, Lake 5.0.0-src+611c117 and just 1.50.0.
+All 62 entries in [tools.sha256](tools.sha256) verified. The run directory
+contains `hash-check.log`, `source.sha256` and the seed diffs. Git reads
+disabled replacement objects and Python ran with optimization level 2.
+
+## Original implementation evidence
+
+[Historical commands, exits and logs](original-run.txt) record the original
+runs in `/private/tmp/alias-elim.gL1buKOs` (D), including the temporary
+inputs that the committed recipes now replace.
 
 D/base and D/seed were separate detached checkouts at the exact starting
 commit. The base runners import only AEq and Surface.Limits, use the base
@@ -163,5 +237,6 @@ The local build covered the affected modules and the existing lowering
 check. The full Pipeline proof build, global audit, whole-model pairs,
 corpus, differential tests and CI were unrun. GitHub DNS failed for the
 remote lookup and issue and PR reads. The shared index denied its lock,
-so the commit was prepared in a private checkout. Independent Astra High
-review against the Lean items in the review guide remains pending.
+so the commit was prepared in a private checkout. The first Astra High
+review accepted the theorem and requested the two replay fixes covered
+above. Review of the fixes remains pending.
