@@ -37,6 +37,8 @@ jobs:
         run: |
           (cd spock && cargo +1.97 build -q --bin spock)
           ci/wrong_answers.sh spock/target/debug/spock
+      - name: README code blocks match their sources and real spock output (tools/readme/check.py)
+        run: python3 tools/readme/check.py --spock spock/target/debug/spock
       - uses: actions/setup-node@v4
         with:
           node-version: 22
