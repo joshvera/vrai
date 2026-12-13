@@ -208,7 +208,7 @@ fn lower_prepared(
     let symmetry_site = model.as_ref().map(|model| SymmetrySite::of(file, model));
     let graph =
         crate::files::read_graph(file, origin.path, origin.root, origin.files).map_err(one)?;
-    let units = units(file, origin.path, &graph).map_err(one)?;
+    let units = units(file, origin.path, &graph, &resolved.ifaces).map_err(one)?;
     let mut files: Vec<String> = Vec::new();
     for unit in &units {
         if !files.contains(&unit.path) {
@@ -274,8 +274,7 @@ fn lower_prepared(
         bound_misses: HashMap::new(),
     };
     lowerer.run(contracts)?;
-    // The traits lowering bound itself (generic instances, and traits of other modules) are
-    // effects as the lifted ones are: mark their operations, reads and fields alike.
+    // Collect the opted-in generic and imported effects the lift did not handle.
     let bound = lowerer.trait_effects().map_err(one)?;
     let mut sites: Vec<(ActionId, ir::OpSite)> = bound.ops;
     for (name, site) in &resolved.ops {
@@ -622,6 +621,7 @@ pub(super) fn units<'a>(
     file: &'a ast::File,
     path: &str,
     graph: &'a crate::files::Graph<'_>,
+    lifted: &HashSet<String>,
 ) -> R<Vec<Unit<'a>>> {
     let mut paths = vec![path.to_owned()];
     let mut units = vec![Unit {
@@ -641,6 +641,17 @@ pub(super) fn units<'a>(
         let parent = next;
         next += 1;
         let (parent_file, parent_path) = (units[parent].file, units[parent].path.clone());
+        // An unqualified name cannot acquire two disciplines through a glob or alias.
+        // Lifted interfaces have already disappeared from the entry AST.
+        let mut kinds = HashMap::new();
+        if parent == 0 {
+            kinds.extend(lifted.iter().map(|name| (name.clone(), ast::TraitKeyword::Effect)));
+        }
+        for item in &parent_file.items {
+            if let Item::Trait(t) = item {
+                kinds.insert(t.name.text.clone(), t.keyword);
+            }
+        }
         for u in crate::files::uses(parent_file) {
             let Some((source, resolved)) = graph.resolve(&parent_path, u) else {
                 let module = u.module.text();
@@ -684,6 +695,27 @@ pub(super) fn units<'a>(
                 id
             };
 
+            let exported_kinds: HashMap<_, _> = source
+                .file
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Trait(t) => Some((t.name.text.as_str(), t.keyword)),
+                    _ => None,
+                })
+                .collect();
+            let mut bind_kind = |name: &str, local: &str| -> R<()> {
+                if let Some(&kind) = exported_kinds.get(name)
+                    && kinds.insert(local.to_owned(), kind).is_some_and(|prior| prior != kind)
+                {
+                    return Err(Diagnostic::new(
+                        u.module.span,
+                        format!("{local} is bound as both trait and effect"),
+                    )
+                    .in_file(&parent_path));
+                }
+                Ok(())
+            };
             let (exports, glob_names) = file_exports(&source.file);
             match (&u.imports, resolved) {
                 (ast::UseImports::Path, crate::files::ResolvedUse::Module { .. }) => {
@@ -712,6 +744,7 @@ pub(super) fn units<'a>(
                         .in_file(&parent_path));
                     }
                     let local = u.name();
+                    bind_kind(item, &local.text)?;
                     if units[parent].imported_items.contains_key(&local.text) {
                         return Err(Diagnostic::new(
                             local.span,
@@ -735,6 +768,7 @@ pub(super) fn units<'a>(
                             .in_file(&parent_path));
                         }
                         let local = sel.local_name();
+                        bind_kind(&sel.name.text, &local.text)?;
                         if units[parent].imported_items.contains_key(&local.text) {
                             return Err(Diagnostic::new(
                                 local.span,
@@ -755,6 +789,7 @@ pub(super) fn units<'a>(
                 }
                 (ast::UseImports::Glob, _) => {
                     for name in glob_names {
+                        bind_kind(&name, &name)?;
                         units[parent].imported_items.entry(name.clone()).or_insert((child, name));
                     }
                     if parent == 0 {
@@ -1910,7 +1945,9 @@ impl<'a> Lowerer<'a> {
                         self.forbid_any_trait_nested(&args[0], "`Map`")?;
                         // `Map<K, any Net>`: one instance per key (a field's type, or a local
                         // the typed checks of `effects::typed` follow).
-                        if !matches!(args[1].kind, TypeExprKind::AnyTrait(..)) {
+                        if !matches!(&args[1].kind, TypeExprKind::AnyTrait(path, _)
+                            if self.is_effect(&self.qualify(path)))
+                        {
                             self.forbid_any_trait_nested(&args[1], "`Map`")?;
                         }
                         let k = self.ty(&args[0])?;
@@ -2950,10 +2987,16 @@ impl<'a> Lowerer<'a> {
                 self.method_expr(b, receiver, method, args, span)
             }
             ExprKind::Field { base, field } => {
-                // A field of an `any Trait` value is its implementation's: invariants and
-                // properties read it, and the typed checks (`effects::typed`) refuse it in an
-                // action.
                 let base = self.expr(b, base, None)?;
+                // Effects allow property reads. Their action reads are checked on typed IR.
+                if let Opaque::Trait(tr) = self.expr_opaque(b, &base)
+                    && !self.is_effect(&tr)
+                {
+                    return err(
+                        field.span,
+                        format!("`any {tr}` is opaque; its fields cannot be read directly"),
+                    );
+                }
                 let Some((owner, fields)) = self.struct_fields(base.ty) else {
                     return err(field.span, format!("a {} has no fields", self.show(base.ty)));
                 };

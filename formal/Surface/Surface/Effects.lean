@@ -3,10 +3,9 @@ import Surface.Syntax
 /-!
 # Effect traits and interfaces resolved to handlers (F0019 S2)
 
-Effects are written as traits (`trait Net { action new() -> Self; .. }`, fields `net: any Net`,
-`impl Net for Bag`, a model's `type Net = Bag;`). `lift` first reads each trait of the file
-with no type parameters as an interface, as `effects/traits.rs` does; a generic or imported
-trait is not an effect and is outside the Lean surface checker.
+Only local, non-generic `effect` declarations are lifted here. Generic and imported
+effects reach Discipline through the Rust exporter's operation marks. Plain traits
+remain traits, including when a field holds an `any` instance.
 
 `lower.rs` first replaces each interface of the entry file by the handler the model binds it to
 (`spock_types::effects::resolve`), so that checking sees an ordinary file. This is that
@@ -233,18 +232,18 @@ def selfToAt (name : String) : Nat → TypeExpr → TypeExpr
 
 def selfTo (name : String) : TypeExpr → TypeExpr := selfToAt name checkDepth
 
-/-- `traits::lift`: each trait of the file with no type parameters read as the interface of its
+/-- `traits::lift`: each effect of the file with no type parameters read as the interface of its
 actions, `any T` as `T`, `impl T for H` as `impl H`; `none` when the file declares no such
 trait. Type parameters are first renamed apart from the items they spell (`renameBound`). -/
 def lift (f : File) : Option File :=
   let effects := f.items.filterMap fun
-    | .trait t => if t.typeParams.isEmpty then some t.name.text else none
+    | .trait t => if t.keyword == .effect && t.typeParams.isEmpty then some t.name.text else none
     | _ => none
   if effects.isEmpty then none else
   let f := renameBound f
   let items := f.items.map fun
     | .trait t =>
-      if effects.contains t.name.text then
+      if t.keyword == .effect && t.typeParams.isEmpty then
         let own := selfTo t.name.text
         .interface { name := t.name, span := t.span, ops := t.items.map fun mt =>
           { name := mt.name, kind := mt.kind, selfParam := mt.selfParam.map (·.span),

@@ -40,8 +40,8 @@ use spock_syntax::{
     ast::{
         AnyBody, Arg, Arm, Binder, Block, Bound, CtorDecl, Domain, Expr, ExprKind, FieldDecl, File,
         FnItem, FnKind, Ident, ImplItem, Item, ModelEntry, ModelItem, Path, Pattern, PatternKind,
-        Payload, SelfMode, SelfParam, Stmt, StructItem, TraitItem, TypeDef, TypeExpr, TypeExprKind,
-        TypeItem,
+        Payload, SelfMode, SelfParam, Stmt, StructItem, TraitItem, TraitKeyword, TypeDef, TypeExpr,
+        TypeExprKind, TypeItem,
     },
 };
 
@@ -72,7 +72,16 @@ pub(crate) const LAW_LIMIT: u128 = 1_000_000;
 
 /// Whether `t` is a pure trait.
 pub(crate) fn is_pure(t: &TraitItem) -> bool {
-    !t.laws.is_empty() || (t.type_params.is_empty() && pure_members(t))
+    t.keyword == TraitKeyword::Trait
+        && (!t.laws.is_empty() || (t.type_params.is_empty() && pure_members(t)))
+}
+
+/// Candidates for the advisory `trait-effect` lint. Opting in changes semantics.
+pub fn effect_candidates(file: &File) -> impl Iterator<Item = &TraitItem> {
+    file.items.iter().filter_map(|item| match item {
+        Item::Trait(t) if t.keyword == TraitKeyword::Trait && !is_pure(t) => Some(t),
+        _ => None,
+    })
 }
 
 /// Whether every member of `t` is a `fn` that takes `self` by value or no `self`.
@@ -86,6 +95,22 @@ fn pure_members(t: &TraitItem) -> bool {
 /// The prefix of the method a law becomes.
 pub(crate) const LAW_PREFIX: &str = "__law_";
 
+/// Imported declarations bypass the entry file's pure-trait rewrite.
+pub(crate) fn check_effect_laws(t: &TraitItem) -> R<()> {
+    if t.keyword == TraitKeyword::Effect
+        && let Some(law) = t.laws.first()
+    {
+        return err(
+            law.name.span,
+            format!(
+                "{0} is an effect, which has no laws: a trait of `fn`s and laws is `trait {0}`",
+                t.name.text
+            ),
+        );
+    }
+    Ok(())
+}
+
 /// `file` with its pure traits read away, or `None` when it declares none.
 pub(crate) fn desugar(file: &File) -> R<Option<Pure>> {
     let traits: HashMap<&str, &TraitItem> = file
@@ -98,6 +123,19 @@ pub(crate) fn desugar(file: &File) -> R<Option<Pure>> {
         .collect();
     for item in &file.items {
         if let Item::Trait(t) = item {
+            if t.keyword == TraitKeyword::Effect {
+                if file.items.iter().any(|i| {
+                    matches!(i, Item::Trait(other)
+                    if other.keyword == TraitKeyword::Trait && other.name.text == t.name.text)
+                }) {
+                    return err(
+                        t.name.span,
+                        format!("{} is declared as both trait and effect", t.name.text),
+                    );
+                }
+                check_effect_laws(t)?;
+                continue;
+            }
             if !t.laws.is_empty() && !t.type_params.is_empty() {
                 return err(
                     t.name.span,

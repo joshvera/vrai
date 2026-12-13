@@ -98,10 +98,9 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
     (base, bindings)
 }
 
-/// Expands a file's models across all implementations of the `any Trait` fields a model asks for
-/// with `type Trait = any Trait;`, in `file`
-/// and any modules it `use`s under `root`. Falls back to single-file expansion if a `use`d file
-/// cannot be read (so lowering reports the `use` diagnostic per model as usual).
+/// Expand unpinned plain traits and explicitly requested effects across implementations
+/// in the entry file and its imports. Fall back to single-file expansion if a module
+/// cannot be read so lowering reports the diagnostic per model.
 pub(crate) fn expand_models_graph(
     file: &ast::File,
     path: &str,
@@ -111,15 +110,13 @@ pub(crate) fn expand_models_graph(
     let Ok(graph) = crate::files::read_graph(file, path, root, files) else {
         return expand_models(file);
     };
-    let Ok(units) = super::units(file, path, &graph) else {
+    let Ok(units) = super::units(file, path, &graph, &HashSet::new()) else {
         return expand_models(file);
     };
     expand_models_units(&units)
 }
 
-/// Expands a file's models across all in-file implementations of the `any Trait` fields a model
-/// asks for with `type Trait = any Trait;`
-/// referenced by each model's state struct.
+/// As above, with only the entry file in scope.
 pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
     let single = Unit {
         file,
@@ -196,6 +193,7 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
 }
 
 fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
+    let mut plain = HashSet::new();
     // base_trait_key -> list of (imp_unit, impl_item, short_ty_key)
     let mut impls_by_trait: HashMap<String, Vec<(usize, &ast::ImplItem, String)>> = HashMap::new();
     let mut structs: HashMap<String, (usize, &ast::StructItem)> = HashMap::new();
@@ -208,6 +206,9 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
         let q = |name: &str| format!("{}{name}", unit.prefix);
         for item in &unit.file.items {
             match item {
+                Item::Trait(t) if t.keyword == ast::TraitKeyword::Trait => {
+                    plain.insert(q(&t.name.text));
+                }
                 Item::Struct(s) => {
                     structs.insert(q(&s.name.text), (u_idx, s));
                 }
@@ -278,12 +279,11 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
         }
         let unpinned: Vec<(String, Vec<String>)> = used_traits
             .into_iter()
-            // Only on request: a model checks one implementation of each trait unless it
-            // says `type T = any T;`.
+            // Only effects require an explicit `type T = any T;` to enumerate handlers.
             .filter(|(disp, base, _)| {
                 !pinned.contains(disp)
                     && !pinned.contains(base)
-                    && (each.contains(disp) || each.contains(base))
+                    && (plain.contains(base) || each.contains(disp) || each.contains(base))
             })
             .map(|(disp, base, arg_labels)| {
                 let matching: Vec<String> = impls_by_trait
@@ -516,6 +516,7 @@ impl<'a> Lowerer<'a> {
                 let file = this.unit().file;
                 for item in &file.items {
                     let Item::Trait(tr) = item else { continue };
+                    crate::pure::check_effect_laws(tr)?;
                     let key = this.q(&tr.name.text);
                     if this.traits.contains_key(&key)
                         || this.generic_traits.contains_key(&key)
@@ -928,8 +929,13 @@ impl<'a> Lowerer<'a> {
                     for f in &imp.item.items {
                         let mname = &f.name.text;
                         let Some(exp) = expected.get(mname) else {
-                            // A helper of the implementation (F0014: a handler's own actions and
-                            // functions): callable on the implementing type, not through the trait.
+                            if trait_item.keyword == ast::TraitKeyword::Trait {
+                                return err(
+                                    f.name.span,
+                                    format!("`{mname}` is not a member of trait `{trait_key}`"),
+                                );
+                            }
+                            // Effect handlers may have private helpers.
                             continue;
                         };
                         implemented.insert(mname.clone());
@@ -1275,16 +1281,17 @@ impl<'a> Lowerer<'a> {
         self.check_step_lin(action_id, action_name, body, step, &mut state)
     }
 
-    /// The effect marks of the traits lowering bound itself: generic trait instances
-    /// (`Net<Node, Msg>`) and traits another module declares, which [`crate::effects::traits`]
-    /// does not lift. Every trait some struct field holds (`any Net`, or `Map<K, any Net>` for
-    /// one instance per key) is an effect, as a lifted one is: its bound implementation's
-    /// consuming actions are operations, its `&self` methods and functions are reads, and each
-    /// field is tagged with the trait it holds. The typed checks of [`crate::effects::typed`],
-    /// the commit rule and the Lean discipline then see these traits as they see lifted ones.
-    ///
-    /// Several fields may hold one trait; the typed checks tag each by its field, and a trace
-    /// line names the field (F0014 rev 2.16, §3).
+    /// Both a generic declaration and each monomorphization keep the original keyword.
+    pub(super) fn is_effect(&self, key: &str) -> bool {
+        self.traits
+            .get(key)
+            .map(|d| d.item)
+            .or_else(|| self.generic_traits.get(key).map(|(t, _)| *t))
+            .is_some_and(|item| item.keyword == ast::TraitKeyword::Effect)
+    }
+
+    /// Only explicit effects contribute field tags, handler types, reads and operations.
+    /// Keep the original carrier tables intact for upstream opacity, linearity and commit.
     pub(super) fn trait_effects(&self) -> R<TraitEffects> {
         let mut out = TraitEffects::default();
         for (st, fields) in &self.carrier_fields {
@@ -1295,6 +1302,7 @@ impl<'a> Lowerer<'a> {
         for (st, idx, tr) in &self.keyed_fields {
             out.fields.push((*st, *idx, tr.clone()));
         }
+        out.fields.retain(|(_, _, key)| self.is_effect(key));
         out.fields.sort();
         let used: HashSet<&str> = out.fields.iter().map(|(_, _, tr)| tr.as_str()).collect();
         let mut keys: Vec<&String> =

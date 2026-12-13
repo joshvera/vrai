@@ -18,9 +18,14 @@ models=(examples/effects/token_ring.spock examples/effects/keyed_log.spock
   bench/effects/token_ring.spock bench/effects/two_phase.spock bench/effects/chang_roberts.spock
   bench/effects/echo.spock bench/effects/huang.spock bench/effects/lamport_mutex.spock
   bench/effects/voucher_transaction.spock bench/effects/replicated_log.spock
-  examples/effects/two_counters.spock examples/effects/init_order.spock
-  bench/traits/dual_pipeline_traits.spock)
+  examples/effects/two_counters.spock examples/effects/init_order.spock)
 (cd spock && ./target/release/examples/ir_dump "$work/ir" "${models[@]}" > "$work/census.jsonl")
+# Keep the upstream benchmark plain. Exercise the same three models and read mutants
+# with an explicit opt-in, preserving the IR filenames the bridge checks pin.
+mkdir -p "$work/bench/traits"
+dual=bench/traits/dual_pipeline_traits.spock
+sed 's/^trait Pipeline {/effect Pipeline {/' "spock/$dual" > "$work/$dual"
+(cd "$work" && "$root/spock/target/release/examples/ir_dump" "$work/ir" "$dual" >> "$work/census.jsonl")
 # The fixtures: bounded.spock (a constraint), and, for traits lowering binds rather than the
 # lift (F0014 rev 2.19), a generic per-key log and a ring over another module's trait.
 (cd formal/Discipline/examples &&
