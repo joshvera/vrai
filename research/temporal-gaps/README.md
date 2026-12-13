@@ -15,6 +15,7 @@ line. The table uses the following pinned inputs:
 | Round 1 red-control base | `34ed68ae7c8cea79c7e9c2fa371143325d45b8b1` |
 | Round 2 red-control base | `1efd27fecfa19eaf751472dfaaf3c482c2f868ab` |
 | Round 3 red-control base | `fbaba5679de4b820172b91a690a229d2cabcf395` |
+| Round 4 red-control base | `193b2ca174a896d7409550e8a579a747a5a32e14` |
 | Read-only translation inventory | `e6ce6c7faeff014f02c2628b48d97bfe4528c58a` |
 | Independent review checklist | `a36a90a2b727ab1060b2dbfcbe4c88eb5f35b264` |
 
@@ -123,6 +124,13 @@ the same directory, the verified Lean pipeline executable and its expected
 SHA-256. Run `check-older-once` to execute the existing exact-base Rust
 past-product tests with the same target directory. See [evidence](evidence.md)
 for the actual commands, pins and results.
+
+The replay requires an exact match to the [committed report inventory](expected)
+from the pinned tool run. It covers the Rust exporter, detailed Lean census,
+and property reports with checker exit status and optional blocker. The large
+Rust AST field is represented by the SHA-256 of its compact, key-sorted JSON.
+Run `just experimental-mutations` to exercise the replay comparator against
+every expected row and nested field.
 
 The tracked `.spock.in` templates contain placeholders. The fixture recipe
 renders them as `.spock` files in its private run directory.

@@ -91,18 +91,25 @@ def inventory_row(row, label: str):
             require(type(span) is list and len(span) == 2
                     and all(type(n) is int for n in span) and 0 <= span[0] <= span[1],
                     (*subject, "binding"), f"invalid byte span {span!r}")
+        temporal_index = 0
         for claim in model["claims"]:
             claim_subject = (*subject, "claim")
             require(type(claim) is dict, claim_subject, "expected an object")
             kind = claim.get("kind")
             require(type(kind) is str and (kind in NAMED_CLAIMS or kind == "refinement"),
                     claim_subject, f"unknown claim kind {kind!r}")
+            if kind == "temporal":
+                temporal_index += 1
             base = dict(kind=str, name=str, file=str, offset=int)
             if kind == "refinement":
                 record(claim, claim_subject, **base, index=int)
             elif kind == "temporal" and "inline" in claim:
                 record(claim, claim_subject, **base, alias=str, inline=bool)
-                require(claim["inline"], claim_subject, "inline marker must be true")
+                inline_name = f"property {temporal_index}"
+                require(claim["inline"] and claim["name"] == claim["alias"] == inline_name
+                        and claim["file"] == entry,
+                        (*claim_subject, claim["name"]),
+                        f"inline claim must use name and alias {inline_name!r} from {entry!r}")
             else:
                 record(claim, claim_subject, **base, alias=str)
     strings(model_names, (label, entry, "requested models"))
@@ -173,11 +180,11 @@ class PropertyCheck:
     ok: bool
     property: str
     verdict: str
+    blocker: str | None
 
 
-def property_check(text: str, path: str) -> PropertyCheck:
+def property_check(report, path: str) -> PropertyCheck:
     subject = (path, "checker report")
-    report = read_json(text, subject)
     require(type(report) is dict, subject, "expected an object")
     for failed in ("rejected", "search"):
         if failed in report:
@@ -202,4 +209,4 @@ def property_check(text: str, path: str) -> PropertyCheck:
     require(not report["ok"] or verdict == "holds", subject, "successful check has a non-holding verdict")
     if report.get("why") in CHECK_BLOCKERS - {"safety not shown"}:
         require(refused or verdict == "not shown", subject, "verdict contradicts the checking blocker")
-    return PropertyCheck(report["model"], report["states"], report["ok"], prop["property"], verdict)
+    return PropertyCheck(report["model"], report["states"], report["ok"], prop["property"], verdict, report.get("why"))

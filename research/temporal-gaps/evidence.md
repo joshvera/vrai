@@ -272,6 +272,64 @@ and exited 0. The second command exercised the guard on the historical
 raw `.spock` tree and exited 1. That tree is the scope control. The exact
 round 3 base already had correct suffixes and lacked the recipe.
 
+## Round 4 recheck fixes
+
+The exact review base was `193b2ca174a896d7409550e8a579a747a5a32e14`.
+It was exported with Git replacements disabled to
+`/private/tmp/vrai-temporal-r4.GbCiAuGa/red`. The committed
+[allow-list](expected) was registered from the clean run of
+`experimental-fixtures` in that export, using the original corpus,
+inventory SHA-256, AST exporter and Pipeline binary pins. See
+`red-clean.log`, `register.log`, `expected.sha256`, and `provenance.log`
+under `/private/tmp/vrai-temporal-r4.GbCiAuGa`.
+
+The allow-list preserves every JSON field and its exact type and value.
+The Rust export's `files` AST payload is pinned by SHA-256 of compact,
+key-sorted JSON. The rest of each exporter row is stored directly, including
+model declarations, lowering results, and the request inventory. The Lean
+census and property report rows are stored directly, including all claim and
+disposition fields, `ok`, checker exit status, and the exact presence and
+value of `why`. The comparison requires the exact sequence of rows and
+array entries. The fixture and corpus checks also reconcile model identities
+across the Rust exporter, Lean inventory and census.
+
+The same external seeds changed actual tool output after execution on each
+revision. Their payloads matched byte for byte (`seed-comparison.log`).
+These are the observed results from the `red-*.log` and `green-*.log` runs:
+
+| Seed | Exact base exit | Patched exit and result |
+|---|---:|---|
+| Add `phantom` to declarations and requests only | 0 | 1, unexpected `once-neighbor.spock phantom` in Lean declarations |
+| Mark `State::review_precedes_release` inline | 0 | 1, inline claim must use name and alias `property 1` |
+| Delete `possibly_fair-neighbor.spock` blocker | 0 | 1, missing key `why` |
+| Replace that blocker with `fairness not modelled` | 0 | 1, expected `machine closure not shown` |
+
+The generic test runs `just experimental-mutations` under
+`PYTHONOPTIMIZE=2`. It uses the replay's exact comparator for every row
+deletion and duplication and for nested field value changes, removals, and
+unknown keys. It flips Booleans and substitutes other enum values. The
+mutations run in memory against the 288 committed records. The clean fixture
+recipe separately exercises the actual exporter and Pipeline.
+
+```text
+corpus-export: 14 expected rows, 1757 mutants rejected
+corpus-census: 70 expected rows, 6507 mutants rejected
+fixtures-export: 50 expected rows, 2250 mutants rejected
+fixtures-census: 101 expected rows, 4376 mutants rejected
+fixtures-props: 50 expected rows, 1712 mutants rejected
+random-neighbors: 3 expected rows, 75 mutants rejected
+expected inventory: 16677 of 16677 mutants rejected
+mutations exit=0
+fixtures: 23 pairs and 4 unwrapped controls
+fixtures exit=0
+controls exit=0
+once exit=0
+```
+
+The clean run matched the pinned 55 corpus models, 5 translated requests
+and 41 refusals. The existing control recipe caught its 15 seeded changes.
+The older `once` recipe passed all five tests on the pinned Rust artifact.
+
 ## Scope of the observations
 
 This is a replay of the affected files with the observed identities and
@@ -331,5 +389,5 @@ no deferred applicable Pipeline check to link from F0019.
   open PR reviews. The reconciliation is based on the pinned design, history,
   and executable evidence. A local fetch of main was denied access to the
   worktree's `FETCH_HEAD`. See `github.log`.
-- Sol recheck #29 requested changes. Independent re-review of the round 3
+- Sol recheck #32 requested changes. Independent re-review of the round 4
   patch is pending.

@@ -25,6 +25,9 @@ experimental-fixtures dir pipeline pipeline-sha:
 experimental-controls dir pipeline pipeline-sha:
     python3 verify.py --experimental {{quote(dir)}} {{quote(pipeline)}} {{quote(pipeline-sha)}} --controls
 
+experimental-mutations:
+    python3 mutation_test.py
+
 experimental-tree-sitter-scope candidate="HEAD":
     python3 tree_sitter_scope.py {{quote(candidate)}}
 

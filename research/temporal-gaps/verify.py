@@ -12,6 +12,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import mkdtemp
 
+from replay_inventory import exporter_row, verify_rows
 from report_schema import (
     CHECK_VERDICTS, TRANSLATED, CheckError, census_model, inventory_row, property_check,
     read_json, record, refusal, require,
@@ -65,7 +66,7 @@ def sha256(path):
 
 
 def json_lines(content):
-    return [json.loads(line) for line in content.splitlines()]
+    return [read_json(line, f"JSONL row {index}") for index, line in enumerate(content.splitlines(), 1)]
 
 
 def unique(rows, key):
@@ -75,8 +76,9 @@ def unique(rows, key):
 
 
 def same_identities(observed, expected, subject):
-    missing = sorted(set(expected) - set(observed))
-    extra = sorted(set(observed) - set(expected))
+    observed, expected = set(observed), set(expected)
+    missing = sorted(expected - observed)
+    extra = sorted(observed - expected)
     if missing or extra:
         raise CheckError(subject, f"{subject}: missing {missing!r}, unexpected {extra!r}",
                          missing=missing, unexpected=extra)
@@ -215,7 +217,12 @@ def census(ast, pipeline, paths, cwd, log, label, mutant=None):
     counts = {identity: model for identity, model in unique(models, lambda pair: pair[0]).values()}
     expect(len(counts), summary["models"], f"{label} model coverage")
     expect(sorted(requests), sorted(graphs), f"{label} request entries")
-    return graphs, requests, counts
+    return graphs, requests, counts, [*rows, summary]
+
+
+def check_recorded_census(label, graphs, rows):
+    verify_rows(f"{label}-export", [exporter_row(row) for row in graphs.values()])
+    verify_rows(f"{label}-census", rows)
 
 
 def effective_claim(graph, request, model, name, fair):
@@ -291,17 +298,25 @@ def model_fairness(items, model, source):
     return source[span["lo"]:span["hi"]].decode()
 
 
-def check_corpus_models(graphs, requests, observed, expected):
-    same_identities(observed, expected, "corpus model identities")
+def check_model_identities(label, graphs, requests, observed, expected):
+    same_identities(observed, expected, f"{label} model identities")
     for selection, group in (
+        ("Rust declarations", {p: g["models"] for p, g in graphs.items()}),
         ("Rust lowering", {p: g["lowered"] for p, g in graphs.items()}),
         ("Rust inventory", {p: unique(g["inventory"], lambda row: row["model"])
                             for p, g in graphs.items()}),
+        ("Lean declarations", {p: r["declared"] for p, r in requests.items()}),
         ("Lean requests", {p: unique(r["requests"], lambda row: row["model"])
                            for p, r in requests.items()}),
     ):
+        for path, models in group.items():
+            expect(len(set(models)), len(models), (label, path, selection, "unique models"))
         same_identities(((p, model) for p, models in group.items() for model in models),
-                        expected, f"corpus {selection} model identities")
+                        expected, f"{label} {selection} model identities")
+
+
+def check_corpus_models(graphs, requests, observed, expected):
+    check_model_identities("corpus", graphs, requests, observed, expected)
     for (path, model), ((declared, lean_count, rust_count), temporal) in expected.items():
         graph, obs = graphs[path], observed[path, model]
         rust = unique(graph["inventory"], lambda row: row["model"])[model]
@@ -327,7 +342,7 @@ def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
         digest, path = line.split(maxsplit=1)
         pins[path] = digest
     expect({path: sha256(cwd / path) for path in paths}, pins, "corpus source SHA-256 before export")
-    graphs, requests, observed = census(ast, pipeline, paths, cwd, log, "corpus", mutant)
+    graphs, requests, observed, census_rows = census(ast, pipeline, paths, cwd, log, "corpus", mutant)
     for path, graph in graphs.items():
         expect([file["path"] for file in graph["files"]], [path], (path, "graph source closure"))
     expect({path: sha256(cwd / path) for path in paths}, pins, "corpus source SHA-256 after census")
@@ -368,6 +383,7 @@ def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
         expect(f"State::{case['property']}", name, (key, "fixture property"))
         expect(case["fairness"], fairness, (key, "fixture fairness counts"))
         expect(f"[{case['fairness_declaration']}]", declaration, (key, "fixture fairness declaration"))
+    check_recorded_census("corpus", graphs, census_rows)
     translated = sum(result == TRANSLATED for _, temporal in expected.values() for result in temporal.values())
     print(f"corpus: {len(paths)} source files, {len(observed)} lowered and translated models, "
           f"{translated} translated requests, {len(rows)} rejected requests across 33 models")
@@ -388,8 +404,9 @@ def fixtures(ast, pipeline, cases, log, mutant):
     same_identities(selected.values(), REQUIRED_VARIANTS, "rendered fixture variants")
     source_pins = {path: sha256(work / path) for path in selected}
     (log / "fixture-sources.sha256.json").write_text(json.dumps(source_pins, indent=2) + "\n")
-    graphs, requests, counts = census(ast, pipeline, sorted(selected), work, log, "fixtures")
-    expect(sorted(counts), sorted((path, MODEL) for path in selected), "fixture model identities")
+    graphs, requests, counts, census_rows = census(ast, pipeline, sorted(selected), work, log, "fixtures")
+    check_model_identities("fixtures", graphs, requests, counts, {(path, MODEL) for path in selected})
+    props = []
     for path, (case, variant) in selected.items():
         spec = cases[case]
         name = spec["property"]
@@ -398,6 +415,7 @@ def fixtures(ast, pipeline, cases, log, mutant):
         obs = counts[path, MODEL]
         claim = effective_claim(graphs[path], request, MODEL, f"State::{name}", (rust_count > 0, rust_count))
         expect(claim["alias"], name, path)
+        expect("inline" in claim, False, (path, name, "named claim"))
         expect(len(request["requests"][0]["claims"]), 1, path)
         expect(graphs[path]["inventory"][0]["temporal"], [f"State::{name}"], (path, "Rust identity"))
         expect(obs.fairness, lean_count, path)
@@ -415,7 +433,8 @@ def fixtures(ast, pipeline, cases, log, mutant):
         graph = log / f"{path}.json"
         graph.write_text(json.dumps(graphs[path]))
         checked = run([pipeline, "props", graph, MODEL], work, log / f"props-{path}", (0, 1))
-        report = property_check(checked.stdout, path)
+        report_row = read_json(checked.stdout, (path, "checker report"))
+        report = property_check(report_row, path)
         expect(report.model, MODEL, path)
         expect(report.property, name, path)
         expect(report.ok, checked.returncode == 0, (path, "checker exit"))
@@ -427,9 +446,12 @@ def fixtures(ast, pipeline, cases, log, mutant):
             if "checker_neighbor" in spec:
                 expect(report.verdict, spec["checker_neighbor"], path)
         expect(checked.returncode, 0 if report.verdict == "holds" else 1, path)
+        props.append({"file": path, "exit": checked.returncode, "report": report_row})
         print(f"{case}/{variant}: State::{name}, fairness {lean_count}, "
               f"{report.verdict}, states {report.states}, props exit {checked.returncode}, "
-              f"translation {disposition[0]}")
+              f"translation {disposition[0]}" + (f", blocker {report.blocker}" if report.blocker else ""))
+    check_recorded_census("fixtures", graphs, census_rows)
+    verify_rows("fixtures-props", props)
     expect({path: sha256(work / path) for path in selected}, source_pins, "fixture source SHA-256 after checks")
     print(f"fixtures: {len(REQUIRED_PAIRS)} pairs and {len(REQUIRED_UNWRAPPED)} unwrapped controls")
     # The unmodified probability graph admits no linear-time neighbor in Rust.
@@ -447,6 +469,7 @@ def fixtures(ast, pipeline, cases, log, mutant):
     for row in random_rows.values():
         expect(row["lowered"], {MODEL: "a random model supports only whole qualitative probability properties"},
                row["entry"])
+    verify_rows("random-neighbors", [exporter_row(row) for row in random_rows.values()])
     print(f"random-model boundary: {len(random_rows)} Rust refusals for the linear-time neighbors")
 
 
