@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentMathWitness
+import Pipeline.Surface.Tr.FragmentDirectWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Either operand of a direct integer comparison can enter a nested
+scope. Boolean connectives, including flattened conjunctions, compose. -/
+theorem complete_direct {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithDirect h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := direct_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- In the first initializer, addition and subtraction can combine
 state reads and nonempty blocks, including flattened left chains. -/
 theorem complete_math {g : Graph} {m : String} {src : Source}
@@ -489,6 +500,22 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+/-- On the two direct comparisons, independent validity alone suffices
+for arbitrary binder names, constants and Boolean leaves at these spans. -/
+theorem Sides.family (u : Sides.Args) {src : Source} (v : Valid (Sides.graph u) "tiny" src) :
+    ∃ st t, Front.run (Sides.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Sides.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_direct v (Sides.forms u)
+
+theorem Sides.complete :
+    ∃ src st t, Valid (Sides.graph Sides.sample) "tiny" src ∧
+      Front.run (Sides.graph Sides.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Sides.graph Sides.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Sides.valid
+  obtain ⟨st,t,ok⟩ := Sides.family Sides.sample v
   exact ⟨src,st,t,v,ok⟩
 
 theorem Chains.complete :

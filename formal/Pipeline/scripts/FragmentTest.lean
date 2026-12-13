@@ -367,7 +367,18 @@ open Surface
             ``Inventory.math_reads, ``Witness.Chains.subtraction, ``Witness.Chains.dependency,
             ``Witness.Chains.addition, ``Witness.Chains.distinct, ``Witness.Chains.outside,
             ``Witness.Chains.inputs, ``Witness.Chains.recordings, ``Inventory.complete_math,
-            ``Witness.Chains.complete] do
+            ``Witness.Chains.complete,
+            ``Mixed.enclose, ``Mixed.atom, ``Mixed.test_of_info, ``Mixed.step, ``Mixed.terminal,
+            ``Direct.Number.arith, ``Direct.Number.block, ``Direct.Predicate.compare,
+            ``Direct.Predicate.conj, ``Direct.of_grouped, ``Direct.branches, ``Direct.derive,
+            ``Direct.inputs, ``Direct.positions, ``Direct.locals, ``Direct.ranges,
+            ``Direct.context_free, ``Direct.runs, ``Direct.advance, ``Direct.comparison,
+            ``Direct.translate, ``Direct.predicate, ``Inventory.DirectFuel.advance,
+            ``Inventory.direct_loop, ``Inventory.Targets.direct_fields, ``Inventory.direct_fuel,
+            ``Inventory.direct_terms, ``Inventory.direct_reads, ``Witness.Sides.forms,
+            ``Witness.Sides.outside, ``Witness.Sides.valid, ``Witness.Sides.comparison,
+            ``Witness.Sides.equality, ``Witness.Sides.recordings, ``Inventory.complete_direct,
+            ``Witness.Sides.family, ``Witness.Sides.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

@@ -363,7 +363,7 @@ theorem int_runs (tree : IntOperand e ps xs n) :
   obtain ⟨_,a⟩ := tree.arith
   exact operand_runs a
 
-private theorem test_of_info {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
+theorem test_of_info {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
     (sp : Span) (cmp : op = .lt ∨ op = .eq)
     (left : OperandInfo l xs) (right : OperandInfo r ys)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b)

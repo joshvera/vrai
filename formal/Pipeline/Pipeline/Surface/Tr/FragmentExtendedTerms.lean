@@ -29,13 +29,12 @@ theorem Targets.formula_fields (t : Targets f src sp mo)
   obtain ⟨_,mem,_⟩ := t.init.header
   exact init_formula_fields t mem (forms _ mem) ready
 
-theorem Targets.math_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMath h)
+private theorem init_math_fields (t : Targets f src sp mo)
+    {o} (mem : (o,src.init.decl) ∈ f.ast.items.flatMap headers) (form : WithMath (o,src.init.decl))
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
-  obtain ⟨o,mem,_⟩ := t.init.header
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
-  rcases forms _ mem with ((((prev | ⟨_,_,_,_,_,_,shape,tree⟩) | ⟨r,_,_,_,_,shape,tree⟩) |
+  rcases form with ((((prev | ⟨_,_,_,_,_,_,shape,tree⟩) | ⟨r,_,_,_,_,shape,tree⟩) |
       ⟨r,_,_,_,_,_,_,shape,tree,test⟩) | ⟨r,_,_,_,_,_,shape,tree,test⟩) |
       ⟨r,_,_,_,_,_,_,shape,tree,test⟩
   · exact init_formula_fields t mem prev ready
@@ -44,6 +43,23 @@ theorem Targets.math_fields (t : Targets f src sp mo)
   · cases (r.inputs tree test shape input placed sig).1.2.2.1.symm.trans t.kinds.init
   · cases (r.inputs tree test shape input placed sig).1.2.2.1.symm.trans t.kinds.init
   · cases (BlockMath.inputs r tree test shape input placed sig).1.symm.trans t.kinds.init
+
+theorem Targets.math_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMath h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  obtain ⟨_,mem,_⟩ := t.init.header
+  exact init_math_fields t mem (forms _ mem) ready
+
+theorem Targets.direct_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithDirect h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  obtain ⟨_,mem,_⟩ := t.init.header
+  rcases forms _ mem with old | ⟨_,_,shape,_,_,_,_,tree⟩
+  · exact init_math_fields t mem old ready
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
+  cases (Direct.inputs tree shape input placed sig).1.symm.trans t.kinds.init
 
 theorem Targets.first_fields (t : Targets f src sp mo)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithFirst h)
@@ -161,16 +177,31 @@ theorem seq_fuel (v : Valid g m src) (hf : g.files = [f])
   obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
   exact (forms h mem).fuel (Sequential.budgets v hf h mem) placed input sig
 
+private theorem math_of_budget {h : Header} (form : WithMath h)
+    (budget : Sequential.Budget src.layout h) (placed : Syntax.Placed h.2)
+    (input : BodyInput src.layout h) (sig : Signature src.layout h) : MathFuel src.layout h := by
+  rcases form with prev | tree
+  · exact .inl (prev.fuel budget placed input sig)
+  · exact .inr ⟨tree,budget⟩
+
 theorem math_fuel (v : Valid g m src) (hf : g.files = [f])
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMath h) :
     ∀ h ∈ f.ast.items.flatMap headers, MathFuel src.layout h := by
   intro h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact math_of_budget (forms h mem) (Sequential.budgets v hf h mem) placed input sig
+
+theorem direct_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithDirect h) :
+    ∀ h ∈ f.ast.items.flatMap headers, DirectFuel src.layout h := by
+  intro h mem
   have budget := Sequential.budgets v hf h mem
   obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
-  rcases forms h mem with prev | tree
-  · exact .inl (prev.fuel budget placed input sig)
-  · exact .inr ⟨tree,budget⟩
+  rcases forms h mem with old | direct
+  · exact .inl (math_of_budget old budget placed input sig)
+  · exact .inr ⟨direct,budget⟩
 
 theorem first_fuel (v : Valid g m src) (hf : g.files = [f])
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
@@ -196,18 +227,18 @@ theorem nested_fuel (v : Valid g m src) (hf : g.files = [f])
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem math_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMath h) :
+theorem direct_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithDirect h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.math_fields cases ready
+  obtain ⟨label,fields⟩ := p.plan.targets.direct_fields cases ready
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    math_loop ready scalar p.start.fresh.synthetic (math_fuel v p.file ready cases) []
+    direct_loop ready scalar p.start.fresh.synthetic (direct_fuel v p.file ready cases) []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -224,6 +255,13 @@ theorem math_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem math_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMath h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact direct_terms v (fun f m k i => .inl (forms f m k i))
 
 theorem first_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFirst h) :
