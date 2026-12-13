@@ -51,10 +51,12 @@ jobs:
         working-directory: spock
         run: |
           # Both engines check this commit's programs, so the times compare the engines alone.
-          # The base skips what it refuses to load (syntax added since it) and lists it.
+          # Pre-opt-in engines apply the same checks to declarations spelled trait.
+          legacy=""
+          grep -q 'enum TraitKeyword' /tmp/base/spock/crates/spock_syntax/src/ast.rs || legacy=--legacy-traits
           for side in new base; do
             bin=target/release/spock; skip=""
-            [ $side = base ] && bin=/tmp/base/spock/target/release/spock && skip=--skip-refused
+            [ $side = base ] && bin=/tmp/base/spock/target/release/spock && skip="$legacy"
             python3 bench/effects/rq1.py --spock $bin $skip --backends ${{ matrix.backend }} \
               --repeats ${{ inputs.repeats || '5' }} --workers 1 --out rq1-${{ matrix.backend }}/$side
             echo "### RQ1 ${{ matrix.backend }}, $side" >> "$GITHUB_STEP_SUMMARY"

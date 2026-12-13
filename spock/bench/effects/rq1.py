@@ -67,9 +67,9 @@ VARIANTS = ("effect", "wrapped", "inline")
 def unwrap(text: str, binding: dict) -> str:
     """The effect file with its effect traits removed and renamed to their handlers."""
     for iface, handler in binding.items():
-        m = re.search(r"^trait\s+" + iface + r"\s*\{", text, re.M)
+        m = re.search(r"^(?:trait|effect)\s+" + re.escape(iface) + r"\s*\{", text, re.M)
         if not m:
-            raise SystemExit(f"no trait {iface}")
+            raise SystemExit(f"no effect or trait {iface}")
         depth, i = 0, m.end() - 1
         while True:
             depth += {"{": 1, "}": -1}.get(text[i], 0)
@@ -142,6 +142,8 @@ def main():
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--backends", default="jit,vm")
     ap.add_argument("--only", default="")
+    ap.add_argument("--legacy-traits", action="store_true",
+                    help="for the pre-opt-in engine only, spell effect declarations as trait")
     ap.add_argument("--skip-refused", action="store_true",
                     help="skip, and list, benchmarks the engine refuses to load")
     ap.add_argument("--out", default="rq1-out")
@@ -152,18 +154,29 @@ def main():
     only = set(filter(None, a.only.split(",")))
     benches = [b for b in BENCHES if not only or b[0] in only]
 
+    if not benches or a.repeats < 1 or only - {b[0] for b in benches}:
+        ap.error("expected known benchmarks and a positive repeat count")
     results = []
     skipped = []
     failed = False
     with tempfile.TemporaryDirectory() as tmp:
         for name, efile, emodel, ifile, imodel, binding in benches:
             efile, ifile = ROOT / efile, ROOT / ifile
+            original = efile
+            if a.legacy_traits:
+                # All current benchmarks are self-contained. Only the declaration
+                # keyword differs, so this cannot silently benchmark a different model.
+                source, count = re.subn(r"(?m)^effect(?=\s+\w+\s*\{)", "trait", efile.read_text())
+                if count != len(binding):
+                    raise SystemExit(f"{name}: expected {len(binding)} effect declarations, got {count}")
+                efile = Path(tmp) / efile.name
+                efile.write_text(source)
             if a.skip_refused:
                 refused = [(f, err) for f, m in ((efile, emodel), (ifile, imodel))
                            for _, err in [lower(spock, f, m)] if err is not None]
                 if refused:
                     f, err = refused[0]
-                    skipped.append({"bench": name, "file": str(f.relative_to(ROOT)),
+                    skipped.append({"bench": name, "file": str((original if f == efile else f).relative_to(ROOT)),
                                     "error": first_error(err)})
                     print(f"{name:32} SKIPPED: {skipped[-1]['file']}: {skipped[-1]['error']}", flush=True)
                     continue

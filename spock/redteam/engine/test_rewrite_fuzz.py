@@ -320,13 +320,13 @@ class Oracles(unittest.TestCase):
         self.assertTrue(diffs)
 
     def test_a_type_parameter_spelled_as_a_trait_keeps_the_program(self):
-        # The capture R16 was written for: `Zq<Net>` beside `trait Net` was refused as a
+        # The capture R16 was written for: `Zq<Net>` beside `effect Net` was refused as a
         # second carrier of the trait's value. Every observable R16 keeps must be equal.
         f = os.path.join(ROOT, "examples", "effects", "token_ring.spock")
         closure = R.Closure.load(f)
         model = next(m for g, m in F.corpus([os.path.dirname(f)]) if g == f)
-        traits = [n for kw, n, *_ in R.Code(closure.files[closure.main]).items() if kw == "trait"]
-        self.assertTrue(traits)
+        traits = [n for kw, n, *_ in R.Code(closure.files[closure.main]).items() if kw == "effect"]
+        self.assertEqual(traits, ["Net"])
         after = closure.files[closure.main].rstrip("\n") + "\n" + R.GENERIC_DECLS.replace("P", traits[0])
         sides = []
         for name, text in (("base", closure.files[closure.main]), ("new", after)):
