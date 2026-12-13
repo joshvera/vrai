@@ -1,0 +1,455 @@
+// The non-blocking atomic commitment protocol (Babaoglu and Toueg): the protocol of
+// acp_sb.spock, where each participant forwards the decision it receives to the others
+// before it decides, so the live participants can decide even when the coordinator crashes.
+// A port of tlaplus/Examples specifications/acp/ACP_NB.tla, which extends ACP_SB.tla, with
+// ACP_NB_TLC's model. TypeInvNB is the declared types.
+//
+// ACP_NB_TLC.cfg lists invalid properties in comments, "to check that TLC does its job",
+// each a model here: that every participant commits, or aborts; that a decision follows
+// while everyone is alive; and two that say less can cause an abort than does.
+
+type Participant;
+
+type Vote =
+    | Yes
+    | No;
+
+type Outcome =
+    | Commit
+    | Abort;
+
+struct Part {
+    vote: Vote,
+    alive: Bool,
+    // None is undecided.
+    decision: Option<Outcome>,
+    faulty: Bool,
+    vote_sent: Bool,
+    // The decision this participant has for each participant, None until it has one.
+    forward: Map<Participant, Option<Outcome>>,
+}
+
+struct Coordinator {
+    request: Map<Participant, Bool>,
+    // None is waiting.
+    vote: Map<Participant, Option<Vote>>,
+    // None is notsent.
+    broadcast: Map<Participant, Option<Outcome>>,
+    decision: Option<Outcome>,
+    alive: Bool,
+    faulty: Bool,
+}
+
+struct State {
+    participant: Map<Participant, Part>,
+    coordinator: Coordinator,
+}
+
+impl State {
+    fn inferred_inv(self) -> Bool { (all q0_Participant: Participant { !self.participant.contains_key(q0_Participant) || self.participant[q0_Participant].forward.len() >= 2 })
+        && (self.coordinator.request.len() >= 2)
+        && (self.coordinator.vote.len() >= 2)
+        && (self.coordinator.broadcast.len() >= 2) }
+    action init() -> State {
+        any votes in maps({ i for i: Participant }, {Yes, No}) {
+            State {
+                participant: {
+                    i -> Part {
+                        vote: votes[i],
+                        alive: true,
+                        decision: None,
+                        faulty: false,
+                        vote_sent: false,
+                        forward: { j -> None for j: Participant },
+                    }
+                    for i: Participant
+                },
+                coordinator: Coordinator {
+                    request: { i -> false for i: Participant },
+                    vote: { i -> None for i: Participant },
+                    broadcast: { i -> None for i: Participant },
+                    decision: None,
+                    alive: true,
+                    faulty: false,
+                },
+            }
+        }
+    }
+
+    // The coordinator.
+
+    action request(self, i: Participant) -> State {
+        require self.coordinator.alive && !self.coordinator.request[i];
+        Self {
+            ..self,
+            coordinator: Coordinator {
+                ..self.coordinator,
+                request: self.coordinator.request.update(i, true),
+            },
+        }
+    }
+
+    action get_vote(self, i: Participant) -> State {
+        let c = self.coordinator;
+        require c.alive && c.decision == None && all j: Participant { c.request[j] };
+        require c.vote[i] == None && self.participant[i].vote_sent;
+        Self {
+            ..self,
+            coordinator: Coordinator {
+                ..self.coordinator,
+                vote: self.coordinator.vote.update(i, Some(self.participant[i].vote)),
+            },
+        }
+    }
+
+    action detect_fault(self, i: Participant) -> State {
+        let c = self.coordinator;
+        require c.alive && c.decision == None && all j: Participant { c.request[j] };
+        require c.vote[i] == None;
+        require !self.participant[i].alive && !self.participant[i].vote_sent;
+        Self { ..self, coordinator: Coordinator { ..self.coordinator, decision: Some(Abort) } }
+    }
+
+    action make_decision(self) -> State {
+        let c = self.coordinator;
+        require c.alive && c.decision == None && all j: Participant { c.vote[j] != None };
+        any {
+            {
+                require all j: Participant { c.vote[j] == Some(Yes) };
+                Self {
+                    ..self,
+                    coordinator: Coordinator { ..self.coordinator, decision: Some(Commit) },
+                }
+            },
+            {
+                require exists j: Participant { c.vote[j] == Some(No) };
+                Self {
+                    ..self,
+                    coordinator: Coordinator { ..self.coordinator, decision: Some(Abort) },
+                }
+            },
+        }
+    }
+
+    action coord_broadcast(self, i: Participant) -> State {
+        let c = self.coordinator;
+        require c.alive && c.decision != None && c.broadcast[i] == None;
+        Self {
+            ..self,
+            coordinator: Coordinator {
+                ..self.coordinator,
+                broadcast: self.coordinator.broadcast.update(i, c.decision),
+            },
+        }
+    }
+
+    action coord_die(self) -> State {
+        require self.coordinator.alive;
+        Self { ..self, coordinator: Coordinator { ..self.coordinator, alive: false, faulty: true } }
+    }
+
+    // The participants.
+
+    action send_vote(self, i: Participant) -> State {
+        require self.participant[i].alive && self.coordinator.request[i];
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                vote_sent: true,
+            }),
+        }
+    }
+
+    action abort_on_vote(self, i: Participant) -> State {
+        let p = self.participant[i];
+        require p.alive && p.decision == None && p.vote_sent && p.vote == No;
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                decision: Some(Abort),
+            }),
+        }
+    }
+
+    action abort_on_timeout_request(self, i: Participant) -> State {
+        let p = self.participant[i];
+        require p.alive && p.decision == None;
+        require !self.coordinator.alive && !self.coordinator.request[i];
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                decision: Some(Abort),
+            }),
+        }
+    }
+
+    action par_die(self, i: Participant) -> State {
+        require self.participant[i].alive;
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                alive: false,
+                faulty: true,
+            }),
+        }
+    }
+
+    action forward(self, i: Participant, j: Participant) -> State {
+        let p = self.participant[i];
+        require i != j && p.alive && p.forward[i] != None && p.forward[j] == None;
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                forward: self.participant[i].forward.update(j, p.forward[i]),
+            }),
+        }
+    }
+
+    action pre_decide_on_forward(self, i: Participant, j: Participant) -> State {
+        let p = self.participant[i];
+        require i != j && p.alive && p.forward[i] == None;
+        require self.participant[j].forward[i] != None;
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                forward: self.participant[i].forward.update(i, self.participant[j].forward[i]),
+            }),
+        }
+    }
+
+    action pre_decide(self, i: Participant) -> State {
+        let p = self.participant[i];
+        require p.alive && p.forward[i] == None && self.coordinator.broadcast[i] != None;
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                forward: self.participant[i].forward.update(i, self.coordinator.broadcast[i]),
+            }),
+        }
+    }
+
+    action decide_nb(self, i: Participant) -> State {
+        let p = self.participant[i];
+        require p.alive && all j: Participant { p.forward[j] != None };
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                decision: p.forward[i],
+            }),
+        }
+    }
+
+    action abort_on_timeout(self, i: Participant) -> State {
+        let p = self.participant[i];
+        require p.alive && p.decision == None && !self.coordinator.alive;
+        require all j: Participant {
+            self.participant[j].alive ==> self.coordinator.broadcast[j] == None
+        };
+        require all j: Participant, k: Participant {
+            !self.participant[j].alive && self.participant[k].alive
+                ==> self.participant[j].forward[k] == None
+        };
+        Self {
+            ..self,
+            participant: self.participant.update(i, Part {
+                ..self.participant[i],
+                decision: Some(Abort),
+            }),
+        }
+    }
+
+    // All of it.
+
+    action par_prog_nb(self, i: Participant, j: Participant) -> State {
+        any {
+            self.send_vote(i),
+            self.abort_on_vote(i),
+            self.abort_on_timeout_request(i),
+            self.forward(i, j),
+            self.pre_decide_on_forward(i, j),
+            self.abort_on_timeout(i),
+            self.pre_decide(i),
+            self.decide_nb(i),
+        }
+    }
+
+    action coord_prog_b(self) -> State {
+        any {
+            self.make_decision(),
+            any i: Participant {
+                any {
+                    self.request(i),
+                    self.get_vote(i),
+                    self.detect_fault(i),
+                    self.coord_broadcast(i),
+                }
+            },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any i: Participant, j: Participant {
+                any { self.par_die(i), self.par_prog_nb(i, j) }
+            },
+            self.coord_die(),
+            self.coord_prog_b(),
+        }
+    }
+
+    // All participants that decide reach the same decision.
+    fn ac1(self) -> Bool {
+        all i: Participant, j: Participant {
+            self.participant[i].decision != Some(Commit)
+                || self.participant[j].decision != Some(Abort)
+        }
+    }
+
+    // A participant decides commit only if every participant voted yes.
+    fn ac2(self) -> Bool {
+        exists i: Participant { self.participant[i].decision == Some(Commit) }
+            ==> all j: Participant { self.participant[j].vote == Yes }
+    }
+
+    // A participant decides abort only if a participant voted no, or someone crashed.
+    fn ac3_1(self) -> Bool {
+        exists i: Participant { self.participant[i].decision == Some(Abort) }
+            ==> exists j: Participant { self.participant[j].vote == No }
+                || exists j: Participant { self.participant[j].faulty }
+                || self.coordinator.faulty
+    }
+
+    // AC4_alt: a participant decides at most once.
+    fn ac4_alt(self, next: State) -> Bool {
+        all i: Participant {
+            (self.participant[i].decision == Some(Commit)
+                ==> next.participant[i].decision == Some(Commit))
+                && (self.participant[i].decision == Some(Abort)
+                    ==> next.participant[i].decision == Some(Abort))
+        }
+    }
+
+    // Eventually every participant decides, or someone crashes.
+    fn ac3_2() -> Temporal {
+        eventually(|s: State| (
+            all i: Participant { s.participant[i].decision != None }
+                || exists j: Participant { s.participant[j].faulty }
+                || s.coordinator.faulty
+        ))
+    }
+
+    // Every participant eventually decides or crashes: the protocol doesn't block.
+    fn ac5() -> Temporal {
+        eventually(|s: State| all i: Participant {
+            s.participant[i].decision != None || s.participant[i].faulty
+        })
+    }
+
+    // AllCommit, invalid: every participant eventually commits or crashes.
+    fn all_commit() -> Temporal {
+        all i: Participant {
+            eventually(|s: State| (
+                s.participant[i].decision == Some(Commit) || s.participant[i].faulty
+            ))
+        }
+    }
+
+    // AllAbort, invalid: every participant eventually aborts or crashes.
+    fn all_abort() -> Temporal {
+        all i: Participant {
+            eventually(|s: State| (
+                s.participant[i].decision == Some(Abort) || s.participant[i].faulty
+            ))
+        }
+    }
+
+    // DecisionReachedNoFault, invalid: while every participant is alive, every participant
+    // eventually decides.
+    fn decision_reached_no_fault() -> Temporal {
+        leads_to(
+            |s: State| all i: Participant { s.participant[i].alive },
+            |s: State| all k: Participant { s.participant[k].decision != None },
+        )
+    }
+
+    // AbortImpliesNoVote, invalid: a participant decides abort only if a participant voted no.
+    fn abort_implies_no_vote(self) -> Bool {
+        exists i: Participant { self.participant[i].decision == Some(Abort) }
+            ==> exists j: Participant { self.participant[j].vote == No }
+    }
+
+    // StrongerAC3_1, invalid here: a participant decides abort only if a participant voted
+    // no, or a participant crashed and the coordinator decided abort, or the coordinator
+    // crashed undecided.
+    fn stronger_ac3_1(self) -> Bool {
+        exists i: Participant { self.participant[i].decision == Some(Abort) }
+            ==> exists j: Participant { self.participant[j].vote == No }
+                || exists j: Participant { self.participant[j].faulty }
+                    && self.coordinator.decision == Some(Abort)
+                || self.coordinator.faulty && self.coordinator.decision == None
+    }
+}
+
+// SpecNB: each participant's steps and the coordinator's are weakly fair.
+spec main {
+    init = State::init;
+    next = State::next;
+    fairness = [
+        all i: Participant {
+            weakly_fair(|s: State| any j: Participant { s.par_prog_nb(i, j) })
+        },
+        weakly_fair(State::coord_prog_b),
+    ];
+}
+
+model two_participants {
+    type Participant = {p0, p1};
+    spec = main;
+    invariants = [State::ac1, State::ac2, State::ac3_1];
+    step_properties = [State::ac4_alt];
+    properties = [State::ac3_2, State::ac5];
+    deadlock = false;
+}
+
+model all_commit { inductive = [State::inferred_inv];
+    type Participant = {p0, p1};
+    spec = main;
+    properties = [State::all_commit];
+    deadlock = false;
+}
+
+model all_abort {
+    type Participant = {p0, p1};
+    spec = main;
+    properties = [State::all_abort];
+    deadlock = false;
+}
+
+model decision_reached_no_fault {
+    type Participant = {p0, p1};
+    spec = main;
+    properties = [State::decision_reached_no_fault];
+    deadlock = false;
+}
+
+model abort_implies_no_vote {
+    type Participant = {p0, p1};
+    spec = main;
+    invariants = [State::abort_implies_no_vote];
+    deadlock = false;
+}
+
+model stronger_ac3_1 {
+    type Participant = {p0, p1};
+    spec = main;
+    invariants = [State::stronger_ac3_1];
+    deadlock = false;
+}

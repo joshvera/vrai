@@ -1,0 +1,36 @@
+// rev 4 probe: EPR fragment, `init` guarded by a Bool constant the model leaves unbound.
+// For FLAG = false there is no initial state; `ok` (on is never set) is then proved about nothing for that value.
+type Node;
+const FLAG: Bool;
+
+struct State {
+    marked: Set<Node>,
+    on: Bool,
+}
+
+impl State {
+    action init() -> State {
+        require FLAG && !FLAG;
+        State { marked: {}, on: false }
+    }
+
+    action mark(self, n: Node) -> State {
+        Self { ..self, marked: self.marked | {n}, on: true }
+    }
+
+    action next(self) -> State {
+        any n: Node { self.mark(n) }
+    }
+
+    fn ok(self) -> Bool {
+        !self.on && self.on
+    }
+}
+
+model live {
+    init = State::init;
+    next = State::next;
+    inductive = [State::ok];
+    invariants = [State::ok];
+    deadlock = false;
+}

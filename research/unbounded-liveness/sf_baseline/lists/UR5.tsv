@@ -1,0 +1,11 @@
+lift5/checkpoint_coordination__failure__MAJORITY.spock	failure
+lift5/checkpoint_coordination__failure__MAX_LOG.spock	failure
+lift5/die_harder__three_and_five__GOAL.spock	three_and_five
+lift5/die_hardest__five_three_three__GOAL.spock	five_three_three
+lift5/hanoi__five_disks__N.spock	five_disks
+lift5/hanoi__three_disks__N.spock	three_disks
+lift5/history_idioms__clean__MAXREV.spock	clean
+lift5/stale_shrink__patient__R.spock	patient
+lift5/stale_shrink__patient_too_short__R.spock	patient_too_short
+lift5/stale_shrink__patient_waits_twice__R.spock	patient_waits_twice
+lift5/stale_shrink__tie_break_cascade__R.spock	tie_break_cascade
