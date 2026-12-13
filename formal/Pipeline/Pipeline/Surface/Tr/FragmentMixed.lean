@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.FragmentReceiverTr
 import Pipeline.Surface.Tr.FragmentAndTr
 
-/-! # Experimental F0019 / #248, receiver comparisons inside Boolean formulas -/
+/-! # Experimental F0019 / #248, state comparisons inside Boolean formulas -/
 
 namespace Pipeline.Surface.Tr.Fragment
 open _root_.Surface _root_.Surface.Check
@@ -35,6 +35,35 @@ inductive Mixed : _root_.Surface.Expr → TypeWrites → TypeWrites → Nat → 
   | conj {l r ls rs lf rf a b} (sp : Span)
       (left : Mixed l ls lf a) (right : Mixed r rs rf b) :
       Mixed (.mk (.binary .and l r) sp) ((sp,.flag) :: (rs ++ lf)) (rs ++ lf) (max a b + 1)
+
+abbrev LocalWrites := List (Span × String)
+
+/-- The path of a named state use has its own coordinates. Flattening
+can omit intermediate Boolean types but never a path resolution. -/
+inductive ParamFormula : _root_.Surface.Expr → TypeWrites → TypeWrites → LocalWrites → Nat → Prop where
+  | lit (b : Bool) (sp : Span) : ParamFormula (.mk (.bool b) sp) [(sp,.flag)] [(sp,.flag)] [] 1
+  | lt (r : FieldLt) : ParamFormula (r.term .selfValue) r.marks r.marks [] 3
+  | named (r : NamedLt) : ParamFormula (r.term r.kind) r.marks r.marks [(r.path,r.use.text)] 3
+  | neg {e ps qs xs n} (sp : Span) (child : ParamFormula e ps qs xs n) :
+      ParamFormula (.mk (.unary .not e) sp) ((sp,.flag) :: ps) ((sp,.flag) :: ps) xs (n+1)
+  | group {e ps qs xs n} (sp outer : Span) (child : ParamFormula e ps qs xs n) :
+      ParamFormula (.mk (.block (.mk [] e outer)) sp) ((sp,.flag) :: ps) ((sp,.flag) :: ps) xs (n+1)
+  | equal {l r ls rs lf rf xs ys a b} (sp : Span)
+      (left : ParamFormula l ls lf xs a) (right : ParamFormula r rs rf ys b) :
+      ParamFormula (.mk (.binary .eq l r) sp) ((sp,.flag) :: (rs ++ ls))
+        ((sp,.flag) :: (rs ++ ls)) (ys ++ xs) (max a b + 1)
+  | conj {l r ls rs lf rf xs ys a b} (sp : Span)
+      (left : ParamFormula l ls lf xs a) (right : ParamFormula r rs rf ys b) :
+      ParamFormula (.mk (.binary .and l r) sp) ((sp,.flag) :: (rs ++ lf)) (rs ++ lf) (ys ++ xs) (max a b + 1)
+
+theorem Mixed.params {e ps qs n} (tree : Mixed e ps qs n) : ParamFormula e ps qs [] n := by
+  induction tree with
+  | lit => exact .lit _ _
+  | lt r => exact .lt r
+  | neg _ _ ih => exact .neg _ ih
+  | group _ _ _ ih => exact .group _ _ ih
+  | equal _ _ _ il ir => exact .equal _ il ir
+  | conj _ _ _ il ir => exact .conj _ il ir
 
 namespace Mixed
 variable {e : _root_.Surface.Expr} {ps qs : TypeWrites} {n : Nat}
@@ -86,13 +115,13 @@ private theorem join {sp l r ls rs} (left : Range l ls) (right : Range r rs)
 private theorem atom {sp} (len : sp.lo < sp.hi) (k : TypeMark) : Range sp [(sp,k)] :=
   ⟨List.forall_mem_singleton.mpr ⟨Nat.le_refl _,len,Nat.le_refl _⟩,List.pairwise_singleton _ _⟩
 
-theorem positions {outer} (tree : Mixed e ps qs n) (loc : Syntax.Located outer e) :
-    Range e.sp ps ∧ Range e.sp qs := by
+theorem param_positions {outer xs} (tree : ParamFormula e ps qs xs n)
+    (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by
   induction tree with
   | lit =>
     have a := atom loc.span.2.1 .flag
     exact ⟨a,a⟩
-  | lt r =>
+  | lt r | named r =>
     unfold FieldLt.term at loc
     obtain ⟨l,v,_,sep,_⟩ := loc.tight.binary
     obtain ⟨b,ends⟩ := l.tight.projection
@@ -103,23 +132,27 @@ theorem positions {outer} (tree : Mixed e ps qs n) (loc : Syntax.Located outer e
           (atom b.span.2.1 .state).unique⟩⟩
     have a := (join field (atom v.span.2.1 .number) l.span v.span sep).1
     exact ⟨a,a⟩
-  | @neg e _ _ _ _ _ ih =>
+  | @neg e _ _ _ _ _ _ ih =>
     cases e
     have a := enclose (ih loc.unary).1 loc.tight.unary.span (.inl loc.unary_start)
     exact ⟨a,a⟩
-  | @group e _ _ _ _ _ _ ih =>
+  | @group e _ _ _ _ _ _ _ ih =>
     cases e
     have a := enclose (ih loc.group).1 loc.tight.group.span (.inr loc.group_end)
     exact ⟨a,a⟩
-  | @equal l r _ _ _ _ _ _ _ _ _ il ir =>
+  | @equal l r _ _ _ _ _ _ _ _ _ _ _ il ir =>
     cases l; cases r
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
     have u := (join (il loc.binary.1).1 (ir loc.binary.2.1).1 a.span b.span sep).1
     exact ⟨u,u⟩
-  | @conj l r _ _ _ _ _ _ _ _ _ il ir =>
+  | @conj l r _ _ _ _ _ _ _ _ _ _ _ il ir =>
     cases l; cases r
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
     exact join (il loc.binary.1).2 (ir loc.binary.2.1).1 a.span b.span sep
+
+theorem positions {outer} (tree : Mixed e ps qs n) (loc : Syntax.Located outer e) :
+    Range e.sp ps ∧ Range e.sp qs := by
+  exact param_positions tree.params loc
 
 end Mixed
 end Pipeline.Surface.Tr.Fragment

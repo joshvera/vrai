@@ -77,26 +77,122 @@ private theorem scope (id : Nat) (key : String) (st : St) (ps : TypeWrites) :
     generalize save id key st ps = t
     cases syn : t.synthetic <;> simp [push,saveType,syn]
 
-theorem Ready.group {d e want} (a : Ready s h id st ps) (outer : Span)
-    (run : ∀ u, Ready s h id u ps →
-      (exprAt d e want).run u = .ok ({ty := .bool}, save id (headerKey h) u ps)) :
+variable {xs ys : LocalWrites}
+
+def locals (key : String) (st : St) (xs : LocalWrites) : St :=
+  xs.foldr (fun w t => saveLocal t key w.1 w.2) st
+
+/-- Resolutions and types touch disjoint tables. Normalize their interleaving
+without reordering writes to either table, including insertIfNew. -/
+def write (id : Nat) (key : String) (st : St) (ps : TypeWrites) (xs : LocalWrites) : St :=
+  save id key (locals key st xs) ps
+
+theorem local_frame (key : String) (st : St) (xs : LocalWrites) :
+    let t := locals key st xs
+    t.cur = st.cur ∧ t.synthetic = st.synthetic ∧ t.body = st.body ∧
+      t.tyAt = st.tyAt ∧ t.monoTy = st.monoTy := by
+  induction xs with
+  | nil => exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+  | cons w xs ih =>
+    change let t := saveLocal (locals key st xs) key w.1 w.2
+           t.cur = _ ∧ t.synthetic = _ ∧ t.body = _ ∧ t.tyAt = _ ∧ t.monoTy = _
+    unfold saveLocal
+    split <;> exact ih
+
+private theorem commute_one (key : String) (st : St) (xs : LocalWrites) (p ty) :
+    locals key (saveType st key p ty) xs = saveType (locals key st xs) key p ty := by
+  induction xs with
+  | nil => rfl
+  | cons w xs ih =>
+    change saveLocal (locals key (saveType st key p ty) xs) key w.1 w.2 =
+      saveType (saveLocal (locals key st xs) key w.1 w.2) key p ty
+    rw [ih]
+    generalize locals key st xs = t
+    cases syn : t.synthetic <;> simp [saveType,saveLocal,syn]
+
+theorem commute (id : Nat) (key : String) (st : St) (ps : TypeWrites) (xs : LocalWrites) :
+    locals key (save id key st ps) xs = write id key st ps xs := by
+  induction ps with
+  | nil => rfl
+  | cons w ps ih =>
+    change locals key (saveType (save id key st ps) key w.1 _) xs =
+      saveType (write id key st ps xs) key w.1 _
+    rw [commute_one,ih]
+
+theorem write_append :
+    write id key st (qs ++ ps) (ys ++ xs) = write id key (write id key st ps xs) qs ys := by
+  unfold write
+  rw [commute]
+  simp only [write,save,locals,List.foldr_append]
+
+def Scoped (s : Schema) (h : Header) (id : Nat) (st : St) (ps : TypeWrites)
+    (xs : LocalWrites) : Prop :=
+  Ready s h id st ps ∧ ∀ w ∈ xs, h.2.selfParam = none →
+    ∀ x ty pos, h.2.params = [.mk x ty pos] → w.2 = x.text →
+      (st.body.scopes.findSome? fun sc => sc.lookup w.2) = some (.def_ id)
+
+private theorem Ready.locals (a : Ready s h id st ps) (xs : LocalWrites) :
+    Ready s h id (Mixed.locals (headerKey h) st xs) ps := by
+  induction xs with
+  | nil => exact a
+  | cons w xs ih =>
+    change Ready s h id (saveLocal (Mixed.locals _ st xs) _ w.1 w.2) ps
+    unfold saveLocal
+    split <;> refine ⟨⟨ih.scalar.layout⟩,?_,ih.distinct,?_⟩
+    all_goals first
+      | intro has; cases ih.self has with | self present ty => exact .self present ty
+      | intro v m; obtain ⟨b,c,d,f,g⟩ := ih.fresh v m; exact ⟨b,c,d,f,g⟩
+
+theorem Scoped.cons {w} (a : Scoped s h id st (w :: ps) xs) :
+    FreshType (write id (headerKey h) st ps xs) (headerKey h) w.1 ∧ Scoped s h id st ps xs :=
+  ⟨(a.1.locals xs).cons.1,a.1.cons.2,a.2⟩
+
+theorem Scoped.append (a : Scoped s h id st (qs ++ ps) (ys ++ xs)) :
+    Scoped s h id st ps xs ∧ Scoped s h id (write id (headerKey h) st ps xs) qs ys := by
+  obtain ⟨right,left⟩ := List.forall_mem_append.mp a.2
+  refine ⟨⟨a.1.append.1,left⟩,(a.1.locals xs).append.2,?_⟩
+  unfold write
+  rw [(frame _ _ _ _).2.2.2.2,(local_frame _ _ _).2.2.1]
+  exact right
+
+private theorem local_scope (key : String) (st : St) (xs : LocalWrites) :
+    locals key (push st) xs = push (locals key st xs) := by
+  induction xs with
+  | nil => rfl
+  | cons w xs ih =>
+    change saveLocal (locals key (push st) xs) key w.1 w.2 =
+      push (saveLocal (locals key st xs) key w.1 w.2)
+    rw [ih]
+    generalize locals key st xs = t
+    cases syn : t.synthetic <;> simp [push,saveLocal,syn]
+
+theorem Scoped.group {d e want} (a : Scoped s h id st ps xs) (outer : Span)
+    (run : ∀ u, Scoped s h id u ps xs →
+      (exprAt d e want).run u = .ok ({ty := .bool}, write id (headerKey h) u ps xs)) :
     (blockAt (d+1) (.mk [] e outer) want).run st =
-      .ok ({ty := .bool}, save id (headerKey h) st ps) := by
-  have ready : Ready s h id (push st) ps := by
-    refine ⟨⟨a.scalar.layout⟩,?_,a.distinct,?_⟩
+      .ok ({ty := .bool}, write id (headerKey h) st ps xs) := by
+  have ready : Scoped s h id (push st) ps xs := by
+    refine ⟨⟨⟨a.1.scalar.layout⟩,?_,a.1.distinct,?_⟩,a.2⟩
     · intro has
-      cases a.self has with | self present ty => exact .self present ty
+      cases a.1.self has with | self present ty => exact .self present ty
     · intro w m
-      obtain ⟨b,c,d,f,g⟩ := a.fresh w m
+      obtain ⟨b,c,d,f,g⟩ := a.1.fresh w m
       exact ⟨b,c,d,f,g⟩
   have sub := run _ ready
   have catch_run {act : Check.M V} {k : Check.Diag → Check.M V} {t : St} :
       (tryCatch act k).run t = tryCatch (act.run t) (fun diag => (k diag).run t) := rfl
-  rw [scope] at sub
+  rw [write,local_scope,scope] at sub
   unfold push at sub
   rw [blockAt]
   simp only [Check.scope, enter, leave, StateT.run_bind, StateT.run_modify,
     pure_bind, catch_run, List.forIn_nil, StateT.run_pure, sub]
   rfl
+
+theorem Ready.group {d e want} (a : Ready s h id st ps) (outer : Span)
+    (run : ∀ u, Ready s h id u ps →
+      (exprAt d e want).run u = .ok ({ty := .bool}, save id (headerKey h) u ps)) :
+    (blockAt (d+1) (.mk [] e outer) want).run st =
+      .ok ({ty := .bool}, save id (headerKey h) st ps) := by
+  exact Scoped.group (xs := []) ⟨a, by simp⟩ outer (fun u r => run u r.1)
 
 end Pipeline.Surface.Tr.Fragment.Mixed

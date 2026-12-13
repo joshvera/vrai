@@ -52,25 +52,21 @@ theorem recorded (ready : LoopReady s id (h :: hs) st) (pos : Positions r h.2.sp
 def target (r : FieldLt) : Tm .empty (Pipeline.Model.selfTy .int) .bool :=
   Tm.lt selfTerm (Tm.intLit r.value)
 
-theorem tr_lt (n : Nat) (a : Inputs s r h) (plain : Plain last)
+theorem tr_comparison (n : Nat) (kind : _root_.Surface.ExprKind) (plain : Plain last)
     (saved : Recorded r id (bound h last))
-    (slot : last.types[id]? = some ⟨s.state, .struct [⟨r.field.text,.int⟩]⟩) :
-    tr (n+7) .empty (Pipeline.Model.selfTy .int) (bound h last) (r.term .selfValue) =
+    (slot : last.types[id]? = some ⟨s.state, .struct [⟨r.field.text,.int⟩]⟩)
+    (base : tr (n+2) .empty (Pipeline.Model.selfTy .int) (bound h last) (.mk kind r.base) =
+      .ok ⟨.int,selfTerm⟩) :
+    tr (n+7) .empty (Pipeline.Model.selfTy .int) (bound h last) (r.term kind) =
       .ok ⟨.bool, target r⟩ := by
   let cx := bound h last
-  let lhs : SExpr := .mk (.field (.mk .selfValue r.base) r.field) r.proj
+  let lhs : SExpr := .mk (.field (.mk kind r.base) r.field) r.proj
   let rhs : SExpr := .mk (.int r.value) r.rhs
   have state : cx.st = last := (Witness.Action.context_frame true h last).1
   have no : Plain cx.st := state.symm ▸ plain
   have layout : FieldLayout id cx s.state r.field.text := ⟨no, by rw [state]; exact slot⟩
-  have self : tr (n+2) .empty (Pipeline.Model.selfTy .int) cx (.mk .selfValue r.base) =
-      .ok ⟨.int,selfTerm⟩ := by
-    obtain ⟨_, present⟩ := Option.isSome_iff_exists.mp a.self
-    rw [tr, no.want]
-    simp only [cx, bound, Cx.bindState, present]
-    rfl
   have left : trAt (n+5) .empty (Pipeline.Model.selfTy .int) cx .int lhs =
-      .ok selfTerm := at_int (n+4) (project_field (n+2) r.proj layout rfl saved.base self)
+      .ok selfTerm := at_int (n+4) (project_field (n+2) r.proj layout rfl saved.base base)
   have right : trAt (n+5) .empty (Pipeline.Model.selfTy .int) cx .int rhs =
       .ok (Tm.intLit r.value) := at_int (n+4) (literal (n+3) r.value no saved.rhs)
   have l : bvAt cx lhs.sp = none := by rw [bvAt, show cx.tyAtRec cx.unit lhs.sp = _ from saved.proj]; rfl
@@ -79,6 +75,20 @@ theorem tr_lt (n : Nat) (a : Inputs s r h) (plain : Plain last)
   change trBinary (n+6) .empty (Pipeline.Model.selfTy .int) cx .lt lhs rhs = _
   rw [trBinary]
   simp only [l, v, left, right]
+  rfl
+
+theorem tr_lt (n : Nat) (a : Inputs s r h) (plain : Plain last)
+    (saved : Recorded r id (bound h last))
+    (slot : last.types[id]? = some ⟨s.state, .struct [⟨r.field.text,.int⟩]⟩) :
+    tr (n+7) .empty (Pipeline.Model.selfTy .int) (bound h last) (r.term .selfValue) =
+      .ok ⟨.bool, target r⟩ := by
+  apply tr_comparison n _ plain saved slot
+  obtain ⟨_, present⟩ := Option.isSome_iff_exists.mp a.self
+  have no : Plain (bound h last).st := by
+    rw [show (bound h last).st = last from (Witness.Action.context_frame true h last).1]
+    exact plain
+  rw [tr, no.want]
+  simp only [bound, Cx.bindState, present]
   rfl
 
 theorem translate (form : Form r h) (ready : LoopReady s id (h :: hs) st)

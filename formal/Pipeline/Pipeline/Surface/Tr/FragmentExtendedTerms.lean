@@ -29,15 +29,21 @@ theorem Targets.formula_fields (t : Targets f src sp mo)
   obtain ⟨_,mem,_⟩ := t.init.header
   exact init_formula_fields t mem (forms _ mem) ready
 
-theorem Targets.mixed_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMixed h)
+theorem Targets.param_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithParams h)
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨o,mem,_⟩ := t.init.header
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
-  rcases forms _ mem with prev | ⟨_,_,_,_,_,shape,tree⟩
+  rcases forms _ mem with prev | ⟨_,_,_,_,_,_,shape,tree⟩
   · exact init_formula_fields t mem prev ready
-  · cases (tree.inputs shape input placed sig).1.2.2.1.symm.trans t.kinds.init
+  · cases (Mixed.param_inputs tree shape input placed sig).1.2.2.1.symm.trans t.kinds.init
+
+theorem Targets.mixed_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMixed h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.param_fields (fun k mem => (forms k mem).params) ready
 
 theorem Targets.branching_fields (t : Targets f src sp mo)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, Branching h)
@@ -89,18 +95,18 @@ theorem Checked.selected_terms (r : Checked g m f src mo sp xs ys ps id st check
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem mixed_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMixed h) :
+theorem param_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithParams h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.mixed_fields cases ready
+  obtain ⟨label,fields⟩ := p.plan.targets.param_fields cases ready
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    mixed_loop ready scalar p.start.fresh.synthetic cases []
+    param_loop ready scalar p.start.fresh.synthetic cases []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -117,6 +123,13 @@ theorem mixed_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem mixed_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMixed h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact param_terms v (fun f hf k mem => (forms f hf k mem).params)
 
 theorem formula_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFormulas h) :

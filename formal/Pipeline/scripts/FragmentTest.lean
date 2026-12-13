@@ -226,7 +226,22 @@ open Surface
             ``Inventory.Targets.mixed_fields, ``Inventory.mixed_terms, ``Inventory.mixed_reads,
             ``Witness.Blend.conjunction, ``Witness.Blend.equality, ``Witness.Blend.outside,
             ``Witness.Blend.inputs, ``Witness.Blend.recordings, ``Inventory.complete_mixed,
-            ``Witness.Blend.complete] do
+            ``Witness.Blend.complete,
+            ``ReceiverLt.tr_comparison, ``Mixed.params, ``Mixed.param_positions,
+            ``Mixed.param_closed, ``Mixed.Input.named, ``Mixed.Input.param_pair,
+            ``Mixed.param_bound, ``Mixed.param_inputs, ``Mixed.local_frame, ``Mixed.commute,
+            ``Mixed.write_append, ``Mixed.Scoped.cons, ``Mixed.Scoped.append,
+            ``Mixed.Scoped.group, ``Mixed.param_context_free, ``Mixed.param_scan_conj,
+            ``Mixed.param_conjunction, ``Mixed.scalar_fields, ``Mixed.param_runs,
+            ``Mixed.local_positions, ``Mixed.param_inside, ``Mixed.param_advance,
+            ``Mixed.param_keeps, ``Mixed.param_types, ``Mixed.param_names, ``Mixed.param_no_bv,
+            ``Mixed.param_translate, ``Mixed.param_predicate, ``Inventory.WithMixed.params,
+            ``Inventory.WithParams.advance, ``Inventory.param_loop,
+            ``Inventory.Targets.param_fields, ``Inventory.param_terms, ``Inventory.param_reads,
+            ``Witness.Arguments.conjunction, ``Witness.Arguments.equality,
+            ``Witness.Arguments.outside, ``Witness.Arguments.inputs,
+            ``Witness.Arguments.recordings, ``Inventory.complete_params,
+            ``Witness.Arguments.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

@@ -15,7 +15,7 @@ private theorem visit {post : St → St}
       (bodyLoop (h :: tail) []).run u = (bodyLoop tail []).run (post u) ∧
       LoopReady s id tail (post u) ∧ Earlier 0 u (post u) ∧ (post u).synthetic = false)
     (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (forms : ∀ k ∈ hs, WithMixed k) (mem : h ∈ hs) :
+    (forms : ∀ k ∈ hs, WithParams k) (mem : h ∈ hs) :
     ∃ checked mid tail, (bodyLoop hs []).run st = .ok ([], checked) ∧
       LoopReady s id (h :: tail) mid ∧ Earlier h.2.span.hi (post mid) checked := by
   induction hs generalizing st with
@@ -25,7 +25,7 @@ private theorem visit {post : St → St}
     rcases List.mem_cons.mp mem with rfl | later
     · obtain ⟨step,tail,keep,mode⟩ := runHead ready scalar
       obtain ⟨checked,loop,_,_,_,frame,_⟩ :=
-        mixed_loop tail (scalar.transfer keep.toStable) mode rest []
+        param_loop tail (scalar.transfer keep.toStable) mode rest []
       exact ⟨checked,st,hs,step.trans loop,ready,frame _ (List.pairwise_cons.mp ready.ordered).1⟩
     · obtain ⟨_,step,tail,_,_,keep,_⟩ := form.advance ready scalar []
       obtain ⟨checked,mid,more,run,visit,frame⟩ :=
@@ -72,6 +72,39 @@ theorem formula_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
 
 /-- Recover all three kinds of recorded types and the negative answers
 in the same final state, with the actual singleton layout at that ID. -/
+theorem param_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs ys : TypeWrites}
+    {paths : LocalWrites}
+    (v : Valid g m src) (hf : f ∈ g.files)
+    (forms : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers, WithParams k)
+    (mem : h ∈ f.ast.items.flatMap headers)
+    (shape : h.2.body = .mk [] e outer) (tree : ParamFormula e xs ys paths n) :
+    ∃ last id, Front.run g m = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Scalar src.layout id last ∧
+      let cx := NamedLt.bound h last
+      (Mixed.Reads id cx xs ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ xs, p ≠ w.1) →
+        cx.tyAtRec cx.unit p = none) ∧
+      Mixed.Names cx paths ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ paths, p ≠ w.1) →
+        cx.resAtRec cx.unit p = none := by
+  obtain ⟨file,_,_,_,_,_,id,_,checked,last,r,_⟩ := param_terms v forms
+  have plan := r.prepared
+  rw [plan.file] at hf
+  obtain rfl : f = file := List.mem_singleton.mp hf
+  have cases := forms f (by rw [plan.file]; exact .head _)
+  have ready := recording_start v plan.file plan.start
+  obtain ⟨label,fields⟩ := plan.plan.targets.param_fields cases ready
+  have scalar := plan.scalar label fields
+  obtain ⟨_,_,_,loop,atSite,frame⟩ :=
+    visit (post := Mixed.finishParams xs paths id h) (fun {u _} start layout => by
+      obtain ⟨step,rest⟩ := Mixed.param_advance tree shape start layout []
+      exact ⟨step,rest,Mixed.param_keeps tree shape (start.inputs _ (.head _)).1 id u (Nat.zero_le _),rfl⟩)
+      ready scalar cases mem
+  have bodies := r.bodies
+  rw [plan.start.traversal, loop] at bodies
+  cases bodies
+  exact ⟨last,id,r.front,r.lower.result.state,scalar.transfer r.stable,
+    Mixed.param_types tree shape atSite (body_at mem frame r.lower.stable r.lower.reads),
+    Mixed.param_names tree shape atSite (body_at mem frame r.lower.stable r.lower.reads)⟩
+
 theorem mixed_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs ys : TypeWrites}
     (v : Valid g m src) (hf : f ∈ g.files)
     (forms : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers, WithMixed k)
@@ -82,23 +115,8 @@ theorem mixed_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs
       let cx := NamedLt.bound h last
       Mixed.Reads id cx xs ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ xs, p ≠ w.1) →
         cx.tyAtRec cx.unit p = none := by
-  obtain ⟨file,_,_,_,_,_,id,_,checked,last,r,_⟩ := mixed_terms v forms
-  have plan := r.prepared
-  rw [plan.file] at hf
-  obtain rfl : f = file := List.mem_singleton.mp hf
-  have cases := forms f (by rw [plan.file]; exact .head _)
-  have ready := recording_start v plan.file plan.start
-  obtain ⟨label,fields⟩ := plan.plan.targets.mixed_fields cases ready
-  have scalar := plan.scalar label fields
-  obtain ⟨_,_,_,loop,atSite,frame⟩ :=
-    visit (post := Mixed.finish xs id h) (fun {u _} start layout => by
-      obtain ⟨step,rest⟩ := tree.advance shape start layout []
-      exact ⟨step,rest,tree.keeps shape (start.inputs _ (.head _)).1 id u (Nat.zero_le _),rfl⟩)
-      ready scalar cases mem
-  have bodies := r.bodies
-  rw [plan.start.traversal, loop] at bodies
-  cases bodies
-  exact ⟨last,id,r.front,r.lower.result.state,scalar.transfer r.stable,
-    tree.reads shape atSite (body_at mem frame r.lower.stable r.lower.reads)⟩
+  obtain ⟨last,id,run,state,scalar,types,_⟩ :=
+    param_reads v hf (fun file i k j => (forms file i k j).params) mem shape tree.params
+  exact ⟨last,id,run,state,scalar,types⟩
 
 end Pipeline.Surface.Tr.Fragment.Inventory

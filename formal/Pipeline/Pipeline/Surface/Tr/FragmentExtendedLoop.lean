@@ -97,27 +97,52 @@ can read the state receiver at arbitrary Boolean depth. -/
 def WithMixed (h : Header) : Prop :=
   WithFormulas h ∨ ∃ e ps qs n outer, h.2.body = .mk [] e outer ∧ Mixed e ps qs n
 
+def WithParams (h : Header) : Prop :=
+  WithFormulas h ∨ ∃ e ps qs xs n outer, h.2.body = .mk [] e outer ∧ ParamFormula e ps qs xs n
+
+theorem WithMixed.params (form : WithMixed h) : WithParams h := by
+  rcases form with old | ⟨e,ps,qs,n,outer,shape,tree⟩
+  · exact .inl old
+  · exact .inr ⟨e,ps,qs,[],n,outer,shape,tree.params⟩
+
+private theorem units_local (key : String) (st : St) (xs : LocalWrites) :
+    (Mixed.locals key st xs).typeUnits = st.typeUnits := by
+  induction xs with
+  | nil => rfl
+  | cons w xs ih =>
+    change (saveLocal (Mixed.locals key st xs) key w.1 w.2).typeUnits = _
+    unfold saveLocal
+    split <;> exact ih
+
+theorem WithParams.advance (form : WithParams h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨e,ps,qs,xs,n,outer,shape,tree⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := Mixed.param_advance tree shape ready scalar ds
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) xs) ps).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.param_keeps tree shape placed id st,?_⟩
+  intro last atBody plain layout
+  refine ⟨?_, fun _ arity => Mixed.param_predicate tree ready shape atBody plain layout arity⟩
+  intro next a
+  cases a.act.symm.trans (Mixed.param_inputs tree shape input placed sig).1.2.2.1
+
 theorem WithMixed.advance (form : WithMixed h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
       LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
       (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
-  rcases form with prev | ⟨e,ps,qs,n,outer,shape,tree⟩
-  · exact prev.advance ready scalar ds
-  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
-  obtain ⟨step,tail⟩ := tree.advance shape ready scalar ds
-  have units := (Mixed.frame id (headerKey h) (enterBody id h st) ps).2.2.2.1
-  refine ⟨_,step,tail,rfl,units,fun _ => tree.keeps shape placed id st,?_⟩
-  intro last atBody plain layout
-  refine ⟨?_, fun _ arity => tree.predicate ready shape atBody plain layout arity⟩
-  intro next a
-  cases a.act.symm.trans (tree.inputs shape input placed sig).1.2.2.1
+  exact form.params.advance ready scalar ds
 
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem mixed_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithMixed h) (ds : List Check.Diag) :
+theorem param_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithParams h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -137,6 +162,14 @@ theorem mixed_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem mixed_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithMixed h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact param_loop ready scalar ordinary (fun k mem => (forms k mem).params) ds
 
 theorem formula_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithFormulas h) (ds : List Check.Diag) :
