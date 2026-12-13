@@ -420,7 +420,16 @@ open Surface
             ``Inventory.many_reads, ``Witness.Series.prepend, ``Witness.Series.forms,
             ``Witness.Series.valid, ``Witness.Series.outside, ``Witness.Series.comparison,
             ``Witness.Series.recordings, ``Inventory.complete_many, ``Witness.Series.family,
-            ``Witness.Series.complete] do
+            ``Witness.Series.complete,
+            ``Many.Tree.entry, ``Many.Value.traces, ``Many.integer_path, ``Many.copy_lt,
+            ``Many.Body.scan, ``Many.Body.traces, ``Many.Tree.bounds, ``Many.Checked.block,
+            ``Many.Tree.advance, ``Many.Tree.predicate, ``Inventory.EntryFuel.advance,
+            ``Inventory.entry_loop, ``Inventory.Targets.entry_fields, ``Inventory.entry_fuel,
+            ``Inventory.entry_terms, ``Inventory.entry_reads, ``Inventory.complete_entry,
+            ``Witness.Entry.value, ``Witness.Entry.valid, ``Witness.Entry.forms,
+            ``Witness.Entry.outside_first, ``Witness.Entry.outside_direct, ``Witness.Entry.refused,
+            ``Witness.Entry.shared, ``Witness.Entry.initial_tree, ``Witness.Entry.direct_tree,
+            ``Witness.Entry.recordings, ``Witness.Entry.family, ``Witness.Entry.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
