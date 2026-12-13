@@ -8,3 +8,6 @@ prepare dir:
 
 experimental-replay dir cache seed="none":
     python3 replay.py --experimental replay {{quote(dir)}} {{quote(cache)}} --seed {{quote(seed)}}
+
+experimental-mutations:
+    python3 -B mutations.py --experimental

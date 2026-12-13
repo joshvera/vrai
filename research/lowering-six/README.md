@@ -125,18 +125,16 @@ verifies and reads the cached Lean artifacts, then runs the real
 `prepare` and replay both require the pinned inventory commit in the
 repository's Git object store.
 `LOWERING_LEAN` may point to the pinned executable in another copy of the
-same Lean toolchain. Both recipes set `GIT_NO_REPLACE_OBJECTS=1` and
-`PYTHONOPTIMIZE=2`. The replay checks typed verdict and fixture fields,
-unique IDs, and coverage of all eight extracted parts. It also checks the
-spike's exact whole-model part count for each model. Compared responses
-must have exactly `parts`, `ok`, `proved`, `diffs`, `load_ms`, `elab_ms`
-and `check_ms`. Counts and timings are nonnegative integers, and `ok`
-is boolean. The proved comparison contains only boolean `checked` and
-`diffs`. Both difference lists are JSON arrays of objects with exactly
-the nonempty UTF-8 string fields `part` and `diff`. The decoder rejects
-duplicate keys at any level. The replay matches the actual CLI arguments
-to the requested entry, model, graph file and IR file before accepting a
-result. When replay succeeds,
+same Lean toolchain. The recipes set `GIT_NO_REPLACE_OBJECTS=1` and
+`PYTHONOPTIMIZE=2`. The replay matches every comparison and fixture row
+against [expected.json](expected.json) and every extracted action against
+[pairs.jsonl](pairs.jsonl). It checks the full row sequence, exact keys and
+typed values at every depth, including both routes' exact diagnostic text.
+The three `@elapsed-ms` entries in each comparison require nonnegative
+integers and preserve the measured durations in the report. The shared
+JSON decoder rejects duplicate keys before it constructs any object.
+The replay matches the actual CLI arguments to the requested entry, model,
+graph file and IR file before accepting a result. When replay succeeds,
 `D/whole-models.jsonl` binds each verdict to that argument list and the
 SHA-256 digests of the graph file, selected graph row and IR file.
 
@@ -236,6 +234,29 @@ checkout with the seed patch, and
 The clean command at the fix is `just experimental-replay D/clean CACHE`.
 These runs reuse the pinned exports and Lean artifacts.
 
+### Review #33
+
+The round 5 base is `81ef3c7f70d29db9dba7aac0e3069656fc9f1198`. The
+`fixture-duplicate-key` seed replaces the first `"spike":true` in the
+real Lean fixture output with `"spike":false,"spike":true`.
+The seeded base published nine fixtures and eight whole-model rows.
+The fixed replay rejects the duplicate during decoding, before report
+staging.
+
+Logs and the exact-base seed patch are under
+`D=/private/tmp/lowering-six-r5.LBbQ5Djx`. The detached base runs
+`just experimental-replay D/red CACHE fixture-duplicate-key`. The fix
+runs `just experimental-replay D/head-duplicate CACHE fixture-duplicate-key`
+and `just experimental-replay D/clean CACHE`. These use pinned exports and
+Lean artifacts.
+
+`just experimental-mutations` exercises the shared decoder and inventory
+matcher. It first accepts a clean stream for each group. It then rejects
+1,523 mutants of 25 expected rows, including missing or repeated rows,
+missing, unknown or repeated keys, wrong types, changed values, flipped flags, and swapped
+`init` and `next` enum values. The duration mutations use negative integers
+and wrong types because valid durations vary across runs.
+
 ## Shortcuts
 
 - A fresh Lean build, full proof target, axiom audit and new 264-model
@@ -243,5 +264,5 @@ These runs reuse the pinned exports and Lean artifacts.
   the serialized build schedule. See the
   [F0020 closure criteria](../../docs/F0020-lowering-validation.md#shortcuts)
   and [issue #285](https://github.com/joshvera/vrai/issues/285).
-- Reviews #24, #26, #28 and #31 required changes. Independent Sol
+- Reviews #24, #26, #28, #31 and #33 required changes. Independent Sol
   acceptance of this revision is pending.

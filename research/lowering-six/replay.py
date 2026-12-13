@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -23,15 +24,15 @@ SEEDS = ("none", "parts-zero", "swap-model", "probe-alpha-only", "probe-drop-exp
          "diffs-object", "diffs-string", "diff-item", "proved-refused",
          "reply-lift", "reply-rejected", "reply-unknown", "proved-unknown", "diff-unknown",
          "timing-missing", "timing-bool", "timing-negative", "duplicate-proved",
-         "diagnostic-surrogate", "publish-first-row")
-PINS = json.loads((HERE / "inputs.json").read_text())
+         "diagnostic-surrogate", "publish-first-row", "fixture-duplicate-key")
 JsonObject = dict[str, object]
+ELAPSED_MS = object()
 
-# The compared branches of lowercheck in formal/Pipeline/Main.lean.
-COMPARED_RESPONSE = {"parts": int, "ok": bool, "proved": dict, "diffs": list,
-                     "load_ms": int, "elab_ms": int, "check_ms": int}
-PROVED_COMPARISON = {"checked": bool, "diffs": list}
-DIFFERENCE = {"part": str, "diff": str}
+
+class Expected(NamedTuple):
+    comparisons: list[JsonObject]
+    extracts: dict[tuple[str, str], list[JsonObject]]
+    fixtures: list[JsonObject]
 
 
 def digest(path: Path) -> str:
@@ -69,18 +70,93 @@ def expect(actual: object, wanted: object, label: str) -> None:
         raise ValueError(f"{label}: observed {actual!r}, expected {wanted!r}")
 
 
-def decode(data: bytes) -> list[JsonObject]:
-    rows = [json.loads(line) for line in data.splitlines()]
-    if any(not isinstance(row, dict) for row in rows):
-        raise ValueError("expected JSON objects")
+def unique_object(pairs: list[tuple[str, object]]) -> JsonObject:
+    obj: JsonObject = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def invalid_json_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant {value!r}")
+
+
+def load_json(data: bytes, label: str) -> object:
+    try:
+        return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object,
+                          parse_constant=invalid_json_constant)
+    except ValueError as error:
+        raise ValueError(f"{label}: {error}") from error
+
+
+def decode(data: bytes, label: str) -> list[JsonObject]:
+    rows = []
+    for index, line in enumerate(data.splitlines(), 1):
+        row = load_json(line, f"{label} line {index}")
+        if type(row) is not dict:
+            raise ValueError(f"{label} line {index}: expected JSON object")
+        rows.append(row)
     return rows
+
+
+def match_observation(actual: object, wanted: object, label: str) -> None:
+    # Millisecond durations are chosen by the real CLI at run time.
+    if wanted is ELAPSED_MS:
+        if type(actual) is not int or actual < 0:
+            raise ValueError(f"{label}: expected nonnegative integer, observed {actual!r}")
+        return
+    if type(actual) is not type(wanted):
+        raise ValueError(f"{label}: expected {type(wanted).__name__}, observed {type(actual).__name__}")
+    if isinstance(wanted, dict):
+        if actual.keys() != wanted.keys():
+            missing = sorted(wanted.keys() - actual.keys())
+            unknown = sorted(actual.keys() - wanted.keys())
+            raise ValueError(f"{label}: missing keys {missing}, unknown keys {unknown}")
+        for key, value in wanted.items():
+            match_observation(actual[key], value, f"{label}.{key}")
+    elif isinstance(wanted, list):
+        expect(len(actual), len(wanted), f"{label} count")
+        for index, (value, expected) in enumerate(zip(actual, wanted, strict=True)):
+            match_observation(value, expected, f"{label}[{index}]")
+    else:
+        if isinstance(actual, str):
+            try:
+                actual.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(f"{label}: expected UTF-8 encodable string") from error
+        expect(actual, wanted, label)
+
+
+def validate_rows(rows: list[JsonObject], wanted: list[JsonObject], label: str) -> None:
+    if not wanted:
+        raise ValueError(f"{label}: empty expected inventory")
+    match_observation(rows, wanted, label)
+
+
+def load_expected() -> Expected:
+    inventory = load_json((HERE / "expected.json").read_bytes(), "expected.json")
+    comparisons = inventory["comparisons"]
+    for row in comparisons:
+        for field in ("load_ms", "elab_ms", "check_ms"):
+            expect(row["verdict"][field], "@elapsed-ms", f"expected.json timing rule {field}")
+            row["verdict"][field] = ELAPSED_MS
+    extracts: dict[tuple[str, str], list[JsonObject]] = {}
+    for row in decode((HERE / "pairs.jsonl").read_bytes(), "pairs.jsonl"):
+        extracts.setdefault((row["spec"], row["model"]), []).append(
+            {key: value for key, value in row.items() if key not in ("id", "spec", "model")})
+    return Expected(comparisons, extracts, inventory["fixtures"])
+
+
+PINS = load_json((HERE / "inputs.json").read_bytes(), "inputs.json")
 
 
 def cases() -> dict[tuple[str, str], dict[str, str]]:
     data = checked(run(["git", "--no-replace-objects", "show",
                         f"{INVENTORY}:research/translation-gaps/inventory.jsonl"], REPO))
     expect(hashlib.sha256(data).hexdigest(), PINS["inventory"], "inventory SHA-256")
-    summary, *rows = decode(data)
+    summary, *rows = decode(data, "pinned translation inventory")
     expect(len(rows), 264, "corrected inventory population")
     expect(len({r["model"] for r in rows}), len(rows), "distinct inventory models")
     for row in rows:
@@ -131,7 +207,9 @@ def ir_name(spec: str, model: str) -> str:
 def verify_exports(directory: Path, models: dict[tuple[str, str], dict[str, str]]) -> str:
     graph_bytes = (directory / "graphs.jsonl").read_bytes()
     graph_lines = graph_bytes.splitlines(keepends=True)
-    hashes = {json.loads(line)["entry"]: hashlib.sha256(line).hexdigest() for line in graph_lines}
+    graph_rows = decode(graph_bytes, "pinned graph input")
+    hashes = {row["entry"]: hashlib.sha256(line).hexdigest()
+              for row, line in zip(graph_rows, graph_lines, strict=True)}
     expect(len(hashes), len(graph_lines), "distinct graph entries")
     expect(set(hashes), {spec for spec, _ in models}, "graph entries")
     expect(hashes, PINS["graphs"], "graph SHA-256")
@@ -227,39 +305,8 @@ def publish(path: Path, payload: bytes, *, fail_after_first_row: bool = False) -
         Path(temporary.name).unlink(missing_ok=True)
 
 
-def unique_object(pairs: list[tuple[str, object]]) -> JsonObject:
-    obj: JsonObject = {}
-    for key, value in pairs:
-        if key in obj:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        obj[key] = value
-    return obj
-
-
-def exact_object(value: object, schema: dict[str, type], label: str) -> JsonObject:
-    if not isinstance(value, dict):
-        raise ValueError(f"{label}: expected JSON object")
-    if value.keys() != schema.keys():
-        missing = sorted(schema.keys() - value.keys())
-        unexpected = sorted(value.keys() - schema.keys())
-        raise ValueError(f"{label}: missing keys {missing}, unknown keys {unexpected}")
-    for key, kind in schema.items():
-        field = value[key]
-        if type(field) is not kind:
-            raise ValueError(f"{label}.{key}: expected {kind.__name__}, observed {type(field).__name__}")
-        # All integer fields in these schemas are Lean Nat values.
-        if type(field) is int and field < 0:
-            raise ValueError(f"{label}.{key}: expected nonnegative integer, observed {field}")
-        if type(field) is str:
-            try:
-                field.encode("utf-8")
-            except UnicodeEncodeError as error:
-                raise ValueError(f"{label}.{key}: expected UTF-8 encodable string") from error
-    return value
-
-
 def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path, spec: str,
-                      model: str, differences: dict[str, str], seed: str) -> JsonObject:
+                      model: str, seed: str) -> JsonObject:
     label = f"{spec} {model}"
     wanted = (pipeline, "lowercheck", graphs, spec, model, ir)
     argv = list(wanted)
@@ -276,15 +323,10 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
     expect(actual_graph_digest, graph_digest, f"{label} pipeline graph file SHA-256")
     expect(actual_ir_digest, PINS["ir"][ir.name], f"{label} pipeline IR SHA-256")
 
-    positive = all(d == "normalisation" for d in differences.values())
-    expect(whole.returncode, 0 if positive else 1, f"{label} pipeline exit")
     response = whole.stdout
     if at_seed_model and seed == "duplicate-proved":
         response = b'{"proved":{"refused":"init"},' + response.lstrip()[1:]
-    try:
-        verdict = json.loads(response, object_pairs_hook=unique_object)
-    except ValueError as error:
-        raise ValueError(f"{label} compared response: {error}") from error
+    verdict = load_json(response, f"{label} compared response")
     if at_seed_model:
         if seed == "parts-zero":
             verdict["parts"] = 0
@@ -314,59 +356,9 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
             verdict["load_ms"] = -1
     if seed == "diagnostic-surrogate" and (spec, model) == ("specs/bosco.spock", "four"):
         verdict["diffs"][0]["diff"] = "\ud800"
-    verdict = exact_object(verdict, COMPARED_RESPONSE, f"{label} compared response")
-    proved = exact_object(verdict["proved"], PROVED_COMPARISON, f"{label} proved comparison")
-    expect(verdict["parts"], PINS["wholeModelParts"][ir.name], f"{label} pipeline coverage")
-    expect(verdict["ok"], positive, f"{label} spike match")
-    expect(proved["checked"], False, f"{label} proved check")
-    for route, diffs in (("spike", verdict["diffs"]), ("proved", proved["diffs"])):
-        expected_parts = set() if route == "spike" and positive else set(differences)
-        expect(len(diffs), len(expected_parts), f"{label} {route} difference count")
-        part_names = set()
-        for index, diff in enumerate(diffs):
-            item = f"{label} {route} diffs[{index}]"
-            fields = exact_object(diff, DIFFERENCE, item)
-            part, message = fields["part"], fields["diff"]
-            if not part:
-                raise ValueError(f"{item}.part: expected nonempty string")
-            if not message:
-                raise ValueError(f"{item}.diff: expected nonempty string")
-            if (message == "normalisation") != positive:
-                raise ValueError(f"{item}.diff: unexpected diagnostic {message!r}")
-            part_names.add(part)
-        expect(part_names, expected_parts, f"{label} {route} parts")
-    print(f"pipeline {label} exit={whole.returncode} parts={verdict['parts']} "
-          f"spike={str(positive).lower()} proved=false differing={','.join(sorted(differences))}",
-          flush=True)
     return dict(argv=actual, entry=entry_arg, model=model_arg, exit=whole.returncode,
                 graphFileSha256=actual_graph_digest, graphEntrySha256=PINS["graphs"][entry_arg],
                 irSha256=actual_ir_digest, verdict=verdict)
-
-
-def check_fixture_rows(rows: list[JsonObject], expected: set[str]) -> None:
-    ids = [row["id"] for row in rows]
-    expect(len(set(ids)), len(ids), "distinct fixture IDs")
-    expect(set(ids), expected | {"undefined_alias"}, "fixture coverage")
-    failures = []
-    for row in rows:
-        identity = row["id"]
-        fields: JsonObject = dict(spike=True, proved=False, witness=True, rightAlphaEquivalent=True)
-        if identity != "undefined_alias":
-            guards = 1 if identity == FOLKLORE_NEXT else 0
-            fields.update(rightRenamed=True, rightAlphaOnly=False, rightActionAliasesOnly=True,
-                          subsetAliasGuards=guards, probedSubsetAliasGuards=guards,
-                          controlSpike=False, controlProved=False)
-        else:
-            fields.update(rightActionAliasesOnly=False)
-        invalid = {key: row.get(key) for key, value in fields.items()
-                   if type(row.get(key)) is not type(value) or row.get(key) != value}
-        print("fixture " + json.dumps(row, sort_keys=True), flush=True)
-        if invalid:
-            failures.append((identity, invalid))
-    if failures:
-        raise ValueError(f"fixture contract failed {len(failures)}/{len(rows)} rows: {failures}")
-    print(f"fixtures={len(expected)} inequivalent_controls={len(expected)} "
-          f"undefined_alias_controls=1 optimize={sys.flags.optimize}", flush=True)
 
 
 def replay(directory: Path, formal: Path, seed: str) -> None:
@@ -393,42 +385,50 @@ def replay(directory: Path, formal: Path, seed: str) -> None:
 
     driver = [lean, "--run", HERE / "Fixtures.lean"]
     graphs = directory / "graphs.jsonl"
-    whole_rows = []
+    expected = load_expected()
+    normalisation = {key: sorted(diffs) for key, diffs in sorted(models.items())
+                     if all(diagnostic == "normalisation" for diagnostic in diffs.values())}
+    expect([(r["entry"], r["model"], r["exit"], r["verdict"]["parts"])
+            for r in expected.comparisons],
+           [(spec, model, 0 if (spec, model) in normalisation else 1,
+             PINS["wholeModelParts"][ir_name(spec, model)]) for spec, model in sorted(models)],
+           "comparison inventory routes")
+    expect({key: [r["part"] for r in rows] for key, rows in expected.extracts.items()},
+           normalisation, "extraction inventory routes")
+
+    whole_rows = [check_whole_model(pipeline, graphs, graph_digest,
+                                    directory / "ir" / ir_name(spec, model), spec, model, seed)
+                  for spec, model in sorted(models)]
+    compared = [{key: row[key] for key in ("entry", "model", "exit", "verdict")}
+                for row in whole_rows]
+    validate_rows(compared, expected.comparisons, "whole-model comparisons")
+    for row in compared:
+        verdict = row["verdict"]
+        differing = ",".join(d["part"] for d in verdict["proved"]["diffs"])
+        print(f"pipeline {row['entry']} {row['model']} exit={row['exit']} parts={verdict['parts']} "
+              f"spike={str(verdict['ok']).lower()} proved={str(verdict['proved']['checked']).lower()} "
+              f"differing={differing}", flush=True)
+
     originals = []
     expected_ids = set()
-    for (spec, model), differences in sorted(models.items()):
+    for (spec, model), parts in normalisation.items():
         ir = directory / "ir" / ir_name(spec, model)
-        positive = all(d == "normalisation" for d in differences.values())
-        whole_rows.append(check_whole_model(pipeline, graphs, graph_digest, ir, spec, model,
-                                            differences, seed))
-        if positive:
-            probe_seed = ("probe-alpha-only" if seed == "probe-alpha-only" and
-                          (spec, model) == INIT_ORDER else "none")
-            if seed == "probe-drop-expression" and fixture_id(spec, model, "next") == FOLKLORE_NEXT:
-                probe_seed = seed
-            raw = checked(run([*driver, "--experimental-extract", probe_seed, graphs, spec, model, ir,
-                               *sorted(differences)], env=env))
-            rows = decode(raw)
-            expect(len(rows), len(differences), f"{spec} {model} extraction count")
-            expect({r["part"] for r in rows}, set(differences), f"{spec} {model} extracted parts")
-            for row in rows:
-                identity = fixture_id(spec, model, row["part"])
-                guards = 1 if identity == FOLKLORE_NEXT else 0
-                fields = dict(spike=True, proved=False, spikeOnProvedPair=True,
-                              leftRenamed=False, rightRenamed=True, bothRenamed=True,
-                              rightAlphaEquivalent=True, rightAlphaOnly=False,
-                              rightActionAliasesOnly=True, subsetAliasGuards=guards,
-                              probedSubsetAliasGuards=guards)
-                for key, value in fields.items():
-                    expect(row[key], value, f"{identity} {key}")
-                for key in ("left", "right", "spikeLifted"):
-                    if not isinstance(row[key], str) or not row[key]:
-                        raise ValueError(f"{identity} {key}: empty extracted action")
-                expected_ids.add(identity)
-                originals.append(dict(id=identity, spec=spec, model=model, **row))
-                print(f"extract {identity} alpha_only=false right_action_aliases_only=true "
-                      f"subset_alias_guards={row['subsetAliasGuards']}->{row['probedSubsetAliasGuards']}",
-                      flush=True)
+        probe_seed = ("probe-alpha-only" if seed == "probe-alpha-only" and
+                      (spec, model) == INIT_ORDER else "none")
+        if seed == "probe-drop-expression" and fixture_id(spec, model, "next") == FOLKLORE_NEXT:
+            probe_seed = seed
+        raw = checked(run([*driver, "--experimental-extract", probe_seed, graphs, spec, model, ir,
+                           *parts], env=env))
+        label = f"{spec} {model} extracted pairs"
+        rows = decode(raw, label)
+        validate_rows(rows, expected.extracts[spec, model], label)
+        for row in rows:
+            identity = fixture_id(spec, model, row["part"])
+            expected_ids.add(identity)
+            originals.append(dict(id=identity, spec=spec, model=model, **row))
+            print(f"extract {identity} alpha_only=false right_action_aliases_only=true "
+                  f"subset_alias_guards={row['subsetAliasGuards']}->{row['probedSubsetAliasGuards']}",
+                  flush=True)
     expect(len(expected_ids), 8, "nonempty extracted comparison gaps")
     pair_bytes = serialize_rows(originals)
     pair_digest = hashlib.sha256(pair_bytes).hexdigest()
@@ -436,8 +436,19 @@ def replay(directory: Path, formal: Path, seed: str) -> None:
 
     fixture_seed = ["fixture"] if seed == "fixture" else []
     raw = checked(run([*driver, "--experimental-fixtures", *fixture_seed], env=env))
-    fixture_rows = decode(raw)
-    check_fixture_rows(fixture_rows, expected_ids)
+    if seed == "fixture-duplicate-key":
+        original = b'"spike":true'
+        if original not in raw:
+            raise ValueError("duplicate fixture seed did not find spike:true")
+        raw = raw.replace(original, b'"spike":false,"spike":true', 1)
+    fixture_rows = decode(raw, "Lean fixtures")
+    validate_rows(fixture_rows, expected.fixtures, "Lean fixtures")
+    expect({r["id"] for r in fixture_rows}, expected_ids | {"undefined_alias"}, "fixture coverage")
+    expect(len(fixture_rows), len(expected_ids) + 1, "distinct fixture count")
+    for row in fixture_rows:
+        print("fixture " + json.dumps(row, sort_keys=True), flush=True)
+    print(f"fixtures={len(expected_ids)} inequivalent_controls={len(expected_ids)} "
+          f"undefined_alias_controls=1 optimize={sys.flags.optimize}", flush=True)
     fixture_bytes = serialize_rows(fixture_rows, compact=True)
     whole_bytes = serialize_rows(whole_rows)
 
@@ -445,6 +456,13 @@ def replay(directory: Path, formal: Path, seed: str) -> None:
     print(f"extracted pairs={len(originals)} SHA-256={pair_digest} {dump}", flush=True)
     publish(fixture_log, fixture_bytes)
     publish(whole_log, whole_bytes, fail_after_first_row=seed == "publish-first-row")
+
+
+def record_environment() -> None:
+    expect(sys.flags.optimize, 2, "PYTHONOPTIMIZE")
+    for path, version in ((Path(sys.executable), "--version"), (tool("just"), "--version"),
+                          (tool("git"), "--version")):
+        record_tool(path, version)
 
 
 def main() -> None:
@@ -460,10 +478,7 @@ def main() -> None:
     directory = args.directory.resolve()
     if not directory.is_relative_to("/private/tmp") or directory == Path("/private/tmp"):
         parser.error("use a private subdirectory of /private/tmp")
-    expect(sys.flags.optimize, 2, "PYTHONOPTIMIZE")
-    for path, version in ((Path(sys.executable), "--version"), (tool("just"), "--version"),
-                          (tool("git"), "--version")):
-        record_tool(path, version)
+    record_environment()
     if args.command == "prepare":
         prepare(directory)
     else:
