@@ -63,13 +63,17 @@ Require an acyclic call graph. Count each call edge as a descent within
 predicate and domain expressions within their own bounds. Reject cycles,
 exhaustion, ambiguous references, arguments and Fairness results explicitly.
 
-Extend [trTemp](../../formal/Pipeline/Pipeline/Surface/Tr/Props.lean) using
-the lookup in `trCall`. Require `cx.resAtRec cx.unit p.span` to yield
-`some (.fn key)` and find that key in `st.fnDefs`. Reject missing entries.
-Avoid `refFn` here because it assumes unit zero and permits textual fallback.
-Equal spans in different units must select their respective definitions,
-including predicate references inside a helper. Translate the body in
-the callee's unit, key and lexical scope. Retain the caller's
+In [temporalAt](../../formal/Surface/Surface/Check/Model.lean), extend
+`Front.run`'s recording to temporal references. After checking the
+unit-qualified key from `qualify p` against `callables`, run
+`noteRes p.span (.fn key)` in the referencing unit before entering a callee.
+Cover every helper call and state or step predicate path, including nested
+bodies. Equal spans in different units must select their own definitions.
+
+For both calls and predicates, require [trTemp](../../formal/Pipeline/Pipeline/Surface/Tr/Props.lean)
+to read `some (.fn key)` from `cx.resAtRec cx.unit p.span` and find that key
+in `st.fnDefs`. Reject missing entries without textual fallback. Translate
+the body in the callee's unit, key and lexical scope. Retain the caller's
 typed environment without capturing its names. Return one typed formula
 per outer request under its original identity with unchanged model fairness.
 Require equality up to binder renaming with hygienic definition expansion
@@ -141,7 +145,7 @@ invariant n < 2 and a self-loop unless changed.
 | Change | Required observation |
 |---|---|
 | Add a false-guarded alternative returning 2 | Only the self-loop remains |
-| Guard that alternative by MAX + 1 < 0, with MAX the largest Int | Error despite the self-loop |
+| From 0, return 1 alongside a guard MAX + 1 < 0 (MAX is the largest Int) | Typed `([1], true)` and `NextC 0 1`, no source step, IR error |
 | Constrain n < 0 | Invalid initialization, no admitted start |
 | Add enum field initially A, match A with disabled arm then wildcard self-loop | Deadlock, no fallback |
 | Return 1 and constrain n < 1 | Excluded successor, no deadlock |
@@ -155,15 +159,21 @@ identified invariant, with no dropped or unsupported requests. Prove the
 actual translator returns it. [F0019](../F0019-surface-semantics.md)'s
 `accept_iff` already assumes translation success.
 
-Relate source records fieldwise to typed values and separately to decoded IR
-records. Prove expression value or error agreement and action list and error
-agreement under related environments, then initial and step correspondence
-in both directions, including exclusions, empty expansions and predicate
-results. Derive source safety iff typed `SafeC`. Require the analogous IR
-result for the bound export before using both directions there. Forward
-simulation with obligation reflection lets target safety imply source safety.
-Lifting a target violation needs reverse path reconstruction and matching
-failure reasons. Comparing two translator outputs cannot supply either proof.
+Relate records fieldwise to typed values and decoded IR. Prove expression
+value or error agreement. For init and next, prove source and `evalActionM`
+agree on the ordered raw list and error bit even on mixed results. For the
+bound export, prove `SpockIR.collect` signals an evaluation error iff that
+bit is set, with no list on error. Prove limits absent under sufficient
+resources and compare decoded lists only on success.
+
+Transfer paths both ways only through error-free init and steps. Require
+this alongside `InitC` and `NextC`, which ignore the bit. Preserve exclusions,
+deadlock and predicate outcomes. Derive source safety iff typed `SafeC`
+by path induction. Use `GlobalC` at init and `LocalC` at reachable states
+to rule out expansion errors in the typed safety direction.
+Prove IR safety equivalence separately. Lift violations by reconstructing
+the error-free prefix and matching the final failure, including an expansion
+error at its origin. Comparing translator outputs cannot supply these proofs.
 
 ## #273, evidence for one released invocation
 
