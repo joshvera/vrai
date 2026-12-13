@@ -47,6 +47,7 @@ theorem field_add_flat {r ps xs n} (base proj root : Span) (field : Ident)
   have fr := left.1.fresh
   have lhs := projection_ok d field (left.1.self self) (left.1.scalar.slot fields)
     (ty := .int) (by simp) (fr _ (.tail _ (.head _))) (fr _ (.head _)) sep
+  rw [left.1.scalar.concrete,Std.HashMap.getD_empty] at lhs
   obtain ⟨_,_,run,_⟩ := rhs (d := d+4) right (by omega) (.inr rfl)
   rw [Mixed.push_operand (.inl rfl), Mixed.chain_start (by rfl), Mixed.write_append]
   exact Mixed.sum_start tail lhs run

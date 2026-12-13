@@ -95,7 +95,7 @@ theorem Trace.advance {xs} (t : Trace ss e ps xs) {s : Schema} {hs : List Header
   have hit := ready.scope.hit
   rw [state] at hit
   have slots : Recording.Slots s h id (enterBody id h st) ps :=
-    ⟨⟨⟨scalar.layout⟩, fun _ => .self rfl rfl, t.positions.unique,
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩, fun _ => .self rfl rfl, t.positions.unique,
       fun w mem => ready.fresh (.head _) (t.positions.inside w mem)⟩,
       ⟨p.cur,p.root,p.subs,p.structs,p.types⟩, hit, fields⟩
   refine ⟨?_, Mixed.written_suffix (xs := xs) ready t.positions.inside t.paths.1, rfl,

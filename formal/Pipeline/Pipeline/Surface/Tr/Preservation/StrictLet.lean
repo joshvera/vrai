@@ -40,9 +40,9 @@ theorem bind_value {e : SExpr} {st t : St} {i j} (x : Ident) (p pat stmt : Span)
     (value : (exprAt (d+3) e none).run (inScope sc st) =
       .ok ({ty := .int,lit := i,negLit := j},inScope sc t)) :
     (stepStmtAt (d+4) (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt)).run (inScope sc st) =
-      .ok ((),inScope ((x.text,.int)::sc) t) := by
-  have bind : (letPatternAt (d+3) (.mk (.path ⟨[x],p⟩) pat) .int).run (inScope sc t) =
-      .ok ((),inScope ((x.text,.int)::sc) t) := by
+      .ok ((),inScope ((x.text,.int,.none)::sc) t) := by
+  have bind : (letPatternAt (d+3) (.mk (.path ⟨[x],p⟩) pat) .int .none).run (inScope sc t) =
+      .ok ((),inScope ((x.text,.int,.none)::sc) t) := by
     rw [letPatternAt]
     simp [pathText,Check.bind,inScope,StateT.run_modify]
     rfl
@@ -60,7 +60,7 @@ theorem bind_int {e lf n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
     (shape : ArithOperand e ps lf [] n) (init : Mixed.IntegerRun s h e ps [] n)
     (a : Slots s h id st ps) (fuel : 6 * n ≤ d) :
     (stepStmtAt (d+4) (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt)).run (inScope sc st) =
-      .ok ((),inScope ((x.text,.int)::sc) (save id (headerKey h) st ps)) := by
+      .ok ((),inScope ((x.text,.int,.none)::sc) (save id (headerKey h) st ps)) := by
   obtain ⟨i,j,value,_⟩ := init (d := d) (id := id) (st := inScope sc st)
     ⟨IntLet.under a.ready sc, by simp⟩ fuel (.inl rfl)
   change (exprAt (d+3) e none).run (inScope sc st) =
@@ -73,8 +73,8 @@ theorem bind_int {e lf n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
   · rw [actionCallAt]
     cases shape <;> rfl
 
-private theorem return_x (d : Nat) (sc : List (String × Check.Ty))
-    (x : sc.lookup "x" = some .int) (a : Slots s h id st (returned 168)) :
+private theorem return_x (d : Nat) (sc : List (String × Check.Ty × Check.Opaque))
+    (x : sc.lookup "x" = some (.int,.none)) (a : Slots s h id st (returned 168)) :
     (stepAt (d+9) useX (.def_ id)).run (inScope sc st) =
       .ok ((),inScope sc (write id (headerKey h) st (returned 168) letNames)) := by
   let r : IntRecord := ⟨Witness.ident "S" 168, ⟨168,169⟩, Witness.ident "n" 172,
@@ -82,7 +82,8 @@ private theorem return_x (d : Nat) (sc : List (String × Check.Ty))
   let t := inScope sc st
   have plain : PlainScope t := ⟨a.plain.cur,a.plain.root,a.plain.subs,a.plain.structs,a.plain.types⟩
   have f := (IntLet.under a.ready sc).fresh
-  have run := r.local_expr_ok d (Witness.ident "x" 175) ⟨175,176⟩ (id := id) plain a.owner
+  have run := r.local_expr_ok (shape := .none) d (Witness.ident "x" 175) ⟨175,176⟩
+    (id := id) plain a.owner
     (a.ready.scalar.slot a.fields) (by simp [t,inScope,Witness.ident,x])
     (f _ (.tail _ (.head _))) (f _ (.head _)) (by decide)
   change (stepAt (d+9) (r.localTerm (Witness.ident "x" 175) ⟨175,176⟩) (.def_ id)).run t = _
@@ -97,7 +98,7 @@ private theorem return_x (d : Nat) (sc : List (String × Check.Ty))
 private theorem start_let (d : Nat) (a : Slots s h id st sumWrites)
     (self : h.2.selfParam.isSome = true) :
     (stepStmtAt (d+28) firstLet).run (inScope [] st) =
-      .ok ((),inScope [("x",.int)] (save id (headerKey h) st sumWrites)) := by
+      .ok ((),inScope [("x",.int,.none)] (save id (headerKey h) st sumWrites)) := by
   exact bind_int (Witness.ident "x" 122) ⟨122,123⟩ ⟨122,123⟩ ⟨118,143⟩ [] (d+24)
     sum_shape (sum_run self a.fields) a (by omega)
 
@@ -133,7 +134,7 @@ theorem bind_local {e w flat n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
     (tree : LocalTail.Operand e w flat n) (a : Slots s h id st w.types)
     (present : LocalTail.Present (inScope sc st) w) (fuel : 6 * n ≤ d) :
     (stepStmtAt (d+4) (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt)).run (inScope sc st) =
-      .ok ((),inScope ((x.text,.int)::sc) (write id (headerKey h) st w.types w.names)) := by
+      .ok ((),inScope ((x.text,.int,.none)::sc) (write id (headerKey h) st w.types w.names)) := by
   obtain ⟨i,j,value,_⟩ := (tree.runs (s := s) (h := h)).1 (d := d) (id := id)
     ⟨IntLet.under a.ready sc,present⟩ fuel (.inl rfl)
   rw [write_scope] at value
@@ -149,18 +150,34 @@ def visit (d id : Nat) (ss : List SStmt) : Check.M Unit := do
   for stmt in ss do stepStmtAt (d+28) stmt
   stepAt (d+28) useX (.def_ id)
 
+/-- Each integer initializer here proves a concrete result. Mirror each
+binding in the checker with that metadata, in the same lexical order. -/
+def concreteScope (sc : List (String × Check.Ty)) :=
+  sc.map fun (x,ty) => (x,ty,Check.Opaque.none)
+
+private theorem concrete_lookup {sc : List (String × Check.Ty)} {x : String}
+    (hit : sc.lookup x = some .int) : (concreteScope sc).lookup x = some (.int,.none) := by
+  induction sc with
+  | nil => contradiction
+  | cons p sc ih =>
+    obtain ⟨y,t⟩ := p
+    simp only [concreteScope,List.map_cons,List.lookup_cons] at hit ⊢
+    split at hit
+    · cases hit; rfl
+    · exact ih hit
+
 def Visits (d : Nat) (sc : List (String × Check.Ty)) (ss : List SStmt)
     (ps : TypeWrites) (xs : LocalWrites) : Prop :=
   ∀ {s h id st}, Slots s h id st ps → ∃ finalScope,
-    (visit d id ss).run (inScope sc st) =
-      .ok ((),inScope finalScope (write id (headerKey h) st ps xs))
+    (visit d id ss).run (inScope (concreteScope sc) st) =
+      .ok ((),inScope (concreteScope finalScope) (write id (headerKey h) st ps xs))
 
 theorem Visits.finish (d : Nat) (sc : List (String × Check.Ty)) (x : sc.lookup "x" = some .int) :
     Visits d sc [] (returned 168) letNames := by
   intro s h id st a
   refine ⟨sc,?_⟩
   simpa only [visit,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind]
-    using return_x (d+19) sc x a
+    using return_x (d+19) (concreteScope sc) (concrete_lookup x) a
 
 theorem Visits.done (d : Nat) (sc) :
     Visits d (("x",.int)::sc) [] (returned 168) letNames :=
@@ -176,9 +193,9 @@ theorem Visits.cons {d sc ss qs xs e w flat n} (x : Ident) (p pat stmt : Span)
       (qs ++ w.types) (xs ++ w.names) := by
   intro s h id st a
   obtain ⟨before,after⟩ := a.split
-  have first := bind_local x p pat stmt sc (d+24) tree before (by
+  have first := bind_local x p pat stmt (concreteScope sc) (d+24) tree before (by
     intro u mem
-    simp [inScope,visible u mem]) fuel
+    simp [inScope,concrete_lookup (visible u mem)]) fuel
   have next := after.afterNames w.names
   rw [Mixed.commute] at next
   obtain ⟨finalScope,last⟩ := rest next
@@ -201,7 +218,7 @@ theorem Visits.block {d ss qs xs} (outer : Span)
   unfold inScope at first
   simp only [List.forIn_cons,StateT.run_bind,StateT.run_pure,first,ok_bind,pure_bind]
   rw [show xs = xs ++ [] by simp,Mixed.write_append]
-  unfold inScope at last
+  simp only [inScope,concreteScope,List.map_cons,List.map_nil] at last
   simp only [StateT.run_bind] at last
   rw [last]
   rfl
