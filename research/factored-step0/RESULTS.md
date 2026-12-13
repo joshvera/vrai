@@ -41,7 +41,7 @@ In this directory use `just factored-sanity` and `just factored-step0`.
 STEP0_TARGET names one private Cargo target directory. Local mode exercises
 small cases only. A hosted artifact supplies the full results and decision.
 
-## Local observations, 2026-12-12
+## Original local observations, 2026-12-12
 
 The registered section above had SHA-256
 `cf23db62fc54d94ce5569d897c4c53ed5f45980d3d5733c9758ab08fa12acde2`
@@ -139,12 +139,77 @@ a tagged TM variant and two set IDs. The native ID uses 36 offset/chunk bits
 plus writer bits. Default worker width uses Linux CPU affinity as an estimate
 of Rust available_parallelism, which can differ under quotas.
 
-## Shortcuts
+## PR #283, round 1
 
-The full 48-point hosted panel, artifact upload and S decision await Claude.
-The local maximum RSS ratio of 1.24× gives no basis for continuing to S.
-The workflow is dispatch-only. GitHub needs it registered on the default
-branch for dispatch. A branch push alone may leave it unavailable.
-No hosted execution, separate JIT build timing, isolated Life image,
-cross-arm differential, unsupported-mode suite or proof is claimed.
-FIFO and Life exercise A only. No public check or default path changed.
+The review base is `3f4241da3370b77b866421cffd7e00d332cbe6cc`. A push to
+`codex/factored-step0` triggers the single GitHub-hosted `ubuntu-24.04`
+job. The workflow also declares `workflow_dispatch`. A failed step may
+still upload diagnostics. Only a successful upload after a successful
+panel permits publication of the decision in the job summary.
+
+The workflow runs these recipes in this directory with one private
+STEP0_TARGET. The CLI always receives `--no-config` and `--no-gpu`.
+The Python checks run with PYTHONOPTIMIZE=2.
+
+| Recipe | Evidence |
+|---|---|
+| `just factored-sanity` | Locked release build, ring, negative controls and exact error prefixes |
+| `just --no-deps factored-seeds` | Same binary, 15 original seeds plus wrong prefix and substituted size, hostile config, 14 synthetic decision cases |
+| `just factored-provenance` | Revision, versions, executable SHA-256 hashes, kernel, CPU, RAM, cache and load |
+| `just --no-deps factored-step0` | Same binary, raw samples and summary |
+| `just factored-load` | Load after measurement |
+
+Each hosted size below has exactly two worker settings (1 and default).
+Each setting has sample 0 for warm-up and samples 1 through 7 for timing.
+The identity check precedes search. It rejects substitutions, missing points,
+duplicate artifact labels and unregistered model names. Only dual 8/20 and
+phase 3/4 at one worker belong to the local panel.
+
+| Family | CLI model | Registered sizes | Floor / reference / largest for S |
+|---|---|---|---|
+| dual | dual_8 | 8, 20, 50, 200, 400, 800, 1200 | 8 / 200 / 1200 |
+| phase | three_rms | 3, 4, 5, 6, 7, 8, 9 | 3 / 7 / 9 |
+| bag | bag_big | 3, 4, 5, 6, 7, 8, 9, 10 | excluded |
+| fifo | fifo_big | 7 | excluded |
+| life | four_by_four | 4 | excluded |
+
+### Local red and green evidence
+
+The separate base checkout and logs are in
+`/private/tmp/factored-step0.ebU7UUrz/round1/`. This round reused the
+prior locked release build with `--no-deps` for local runs. The Spock
+tree is unchanged from the launch base. Binary SHA-256
+`5168b18a50b794d13a1708bfb49a9256f66c6052fb621f5d69aa4f98e7062ffe`.
+The round 1 harness SHA-256 is
+`e39630c168d3d6940ddd5c12125c1cf64053ad282334b18cf80aa47e2104d7a1`.
+All five local recipes exited 0. The panel made 12 successful searches.
+The Mac sandbox denied sysctl for CPU model and RAM. Linux collection
+still requires lscpu and free.
+
+| Check | Review base | Corrected path |
+|---|---|---|
+| Size substitution | 21 replaced 20 and passed, exit 0 | Exit 1, unregistered point |
+| Ordering | 20 became the RSS floor, size 8 read 0.93× | Reordering preserves floor, reference and largest |
+| Hosted decision fixtures | Swapping 800/1200 stopped S, replacement and duplicate passed coverage | Swap continues S, replacement and duplicate rejected |
+| Exact 25% rise at 4× RSS | Rounded normalized times stopped S | Exact comparison continues S |
+| First delivery instead of repeat | Passed with 6 distinct, 6 generated, depth 3 | Exit 1, expected 42 / 75 / 5 plus post, deliver, repost |
+| Ambient max_distinct = 1 | Sanity exit 1, checker exit 20 after 2 distinct | Sanity exit 0 |
+| Provenance, load and seed recipes | All three absent, just exit 1 | All present and executed, exit 0 |
+| Workflow order (static check) | Summary before upload, exit 1 | Summary after upload with success guard, exit 0 |
+
+The synthetic checks supply controlled samples and L3 values to the hosted
+measurement loop. They exercise 384 labels per complete fixture and include
+missing L3, boundary values and default-worker isolation. They provide no
+performance evidence. The real seed runner also rejected an invalid gap
+mutant (checker exit 150 instead of the intended successful exit 0).
+See red-base.log, hosted-base2.log, workflow.log, invalid-green.log,
+factored-*.log and green/ for the commands' output and raw records.
+
+## Hosted evidence pending
+
+Claude owns the push. The next report requires the corrected head SHA,
+successful job and matching uploaded artifact, machine metadata, binary
+SHA-256, passing controls and all 48 points with eight samples each.
+The local 1.24× maximum RSS ratio cannot decide S. The prior run
+49045338094 was inaccessible from this sandbox and predates the fixes.
+No hosted decision, cross-arm differential or proof is claimed.
