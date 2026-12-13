@@ -147,13 +147,16 @@ pub(crate) fn lower_declarations(
     file: &ast::File,
     origin: &Origin<'_>,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
+    let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
+        .map_err(|d| vec![d])?;
+    let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
     let pure = crate::pure::desugar(file).map_err(|d| vec![d])?;
     let mut effects = crate::effects::Resolved::none(file);
     if let Some(p) = pure {
         effects.file = std::borrow::Cow::Owned(p.file);
         effects.pure = p.impls;
     }
-    lower_prepared(&effects, origin, None, HashMap::new(), None, true, None)
+    lower_prepared(&effects, scope, None, HashMap::new(), None, true, None)
         .map(|loaded| loaded.program)
 }
 
@@ -175,6 +178,9 @@ pub(crate) fn lower_files(
         }
         None => (None, HashMap::new(), None),
     };
+    let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
+        .map_err(|d| vec![d])?;
+    let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
     let resolved = crate::effects::resolve(file, base_model, &bindings).map_err(one)?;
     // The effect traits are gone from the resolved file: their bindings are spent.
     let bindings = bindings.into_iter().filter(|(t, _)| !resolved.ifaces.contains(t)).collect();
@@ -182,7 +188,7 @@ pub(crate) fn lower_files(
     let model = resolve_model(file, base_model).map_err(one)?;
     lower_prepared(
         &resolved,
-        origin,
+        scope,
         Some(model),
         bindings,
         display_name,
@@ -193,9 +199,9 @@ pub(crate) fn lower_files(
 
 /// Lowers `resolved`'s file, whose effect handlers are already bound (F0014), for `model`, or
 /// its declarations only when there is none.
-fn lower_prepared(
-    resolved: &crate::effects::Resolved<'_>,
-    origin: &Origin<'_>,
+fn lower_prepared<'a>(
+    resolved: &'a crate::effects::Resolved<'_>,
+    mut units: Vec<Unit<'a>>,
     model: Option<ResolvedModel<'_>>,
     trait_bindings: HashMap<String, String>,
     display_model_name: Option<String>,
@@ -206,9 +212,11 @@ fn lower_prepared(
     let file: &ast::File = &resolved.file;
     let checking_model = model.is_some();
     let symmetry_site = model.as_ref().map(|model| SymmetrySite::of(file, model));
-    let graph =
-        crate::files::read_graph(file, origin.path, origin.root, origin.files).map_err(one)?;
-    let units = units(file, origin.path, &graph, &resolved.ifaces).map_err(one)?;
+    // The entry rewrites preserve imports. Keep the original, validated scope and
+    // replace only its entry tree, without reading modules a second time.
+    if let Some(entry) = units.first_mut() {
+        entry.file = file;
+    }
     let mut files: Vec<String> = Vec::new();
     for unit in &units {
         if !files.contains(&unit.path) {
@@ -621,7 +629,6 @@ pub(super) fn units<'a>(
     file: &'a ast::File,
     path: &str,
     graph: &'a crate::files::Graph<'_>,
-    lifted: &HashSet<String>,
 ) -> R<Vec<Unit<'a>>> {
     let mut paths = vec![path.to_owned()];
     let mut units = vec![Unit {
@@ -642,14 +649,17 @@ pub(super) fn units<'a>(
         next += 1;
         let (parent_file, parent_path) = (units[parent].file, units[parent].path.clone());
         // An unqualified name cannot acquire two disciplines through a glob or alias.
-        // Lifted interfaces have already disappeared from the entry AST.
+        // Check the original graph before pure declarations or lifted effects disappear.
         let mut kinds = HashMap::new();
-        if parent == 0 {
-            kinds.extend(lifted.iter().map(|name| (name.clone(), ast::TraitKeyword::Effect)));
-        }
         for item in &parent_file.items {
-            if let Item::Trait(t) = item {
-                kinds.insert(t.name.text.clone(), t.keyword);
+            if let Item::Trait(t) = item
+                && kinds.insert(t.name.text.clone(), t.keyword).is_some_and(|k| k != t.keyword)
+            {
+                return Err(Diagnostic::new(
+                    t.name.span,
+                    format!("{} is declared as both trait and effect", t.name.text),
+                )
+                .in_file(&parent_path));
             }
         }
         for u in crate::files::uses(parent_file) {
@@ -799,6 +809,7 @@ pub(super) fn units<'a>(
             }
         }
     }
+    traits::validate_enumerations(&units)?;
     Ok(units)
 }
 

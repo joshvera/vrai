@@ -214,3 +214,46 @@ fn unpinned_plain_models_expand_across_implementations() {
     let effect = plain.replacen("trait", "effect", 1);
     assert_eq!(models(&effect), ["m"]);
 }
+
+#[test]
+fn a_pure_local_cannot_hide_an_imported_effect() {
+    for import in ["use opted::*;", "use opted::Cell;", "use opted::{Cell as C};"] {
+        let name = if import.ends_with("as C};") { "C" } else { "Cell" };
+        let source = format!(
+            "{import}
+trait {name} {{ fn value(self) -> Bool; }}
+struct S {{ x: Bool }}
+impl S {{ action init() -> S {{ S {{ x: false }} }} action next(self) -> S {{ self }} }}
+model m {{ init = S::init; next = S::next; }}"
+        );
+        assert_eq!(load(&source).unwrap_err(), format!("{name} is bound as both trait and effect"));
+    }
+}
+
+#[test]
+fn an_enumeration_names_the_same_resolved_interface_on_both_sides() {
+    let local = format!("{CELL}{SWAP}").replace("a: self.b, b: x", "a: x, b: self.b");
+    for source in [
+        format!("use opted;{local}").replace("= Bit;", "= any opted::Cell;"),
+        format!("use opted::Cell as E;{local}").replace("= Bit;", "= any E;"),
+        format!("use plain;{local}").replace("= Bit;", "= any plain::Cell;"),
+        format!("use opted;{GENERIC}").replace("= Bit;", "= any opted::Cell;"),
+        format!("use plain;{local}")
+            .replacen("trait", "effect", 1)
+            .replace("= Bit;", "= any plain::Cell;"),
+        GENERIC.replace("= Bit;", "= any Cell<Bool>;"),
+    ] {
+        assert_eq!(
+            load(&source).unwrap_err(),
+            "enumeration of Cell must name the same interface on both sides"
+        );
+    }
+    let alias = format!("use plain; use plain::Cell as C;{}", SWAP.replace("Cell", "C"))
+        .replace("= Bit;", "= any plain::Cell;");
+    load(&alias).unwrap();
+    let missing = alias.replace("use plain;", "use plain as other;");
+    assert_eq!(
+        load(&missing).unwrap_err(),
+        "enumeration of C must name the same interface on both sides"
+    );
+}

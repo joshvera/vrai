@@ -110,7 +110,7 @@ pub(crate) fn expand_models_graph(
     let Ok(graph) = crate::files::read_graph(file, path, root, files) else {
         return expand_models(file);
     };
-    let Ok(units) = super::units(file, path, &graph, &HashSet::new()) else {
+    let Ok(units) = super::units(file, path, &graph) else {
         return expand_models(file);
     };
     expand_models_units(&units)
@@ -128,7 +128,19 @@ pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
         imported_items: HashMap::new(),
         active_impls: ActiveImpls::All,
     };
-    expand_models_units(&[single])
+    let units = [single];
+    if validate_enumerations(&units).is_err() {
+        // Keep invalid models visible by their original names for lowering diagnostics.
+        return file
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Model(m) => Some(m.name.text.clone()),
+                _ => None,
+            })
+            .collect();
+    }
+    expand_models_units(&units)
 }
 
 fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> String {
@@ -190,6 +202,59 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
         }
         TypeExprKind::Range { .. } => "Range".to_owned(),
     }
+}
+
+/// Unlike a display label, a binding identity cannot contain unresolved path components.
+/// Module instances with different givens are different units even for the same source.
+fn interface_id<'a>(
+    units: &[Unit<'a>],
+    mut index: usize,
+    path: &ast::Path,
+) -> Option<(usize, &'a str)> {
+    let (last, modules) = path.segments.split_last()?;
+    for module in modules {
+        index = *units[index].uses.get(&module.text)?;
+    }
+    let mut name = &last.text;
+    if let Some((unit, original)) = units[index].imported_items.get(name) {
+        index = *unit;
+        name = original;
+    }
+    units[index].file.items.iter().find_map(|item| match item {
+        Item::Trait(t) if t.name.text == *name => Some((index, t.name.text.as_str())),
+        _ => None,
+    })
+}
+
+/// Resolve both sides while the original declarations and aliases are still present.
+/// A later model-name binding must never turn a mismatched RHS into a valid pin.
+pub(super) fn validate_enumerations(units: &[Unit<'_>]) -> R<()> {
+    for (index, unit) in units.iter().enumerate() {
+        for item in &unit.file.items {
+            let Item::Model(model) = item else { continue };
+            for entry in &model.entries {
+                let ast::ModelEntry::Type { ty, ty_args, target, .. } = entry else { continue };
+                let TypeExprKind::AnyTrait(rhs, args) = &target.kind else { continue };
+                let left = interface_id(units, index, ty);
+                if left.is_none() || left != interface_id(units, index, rhs)
+                    || !ty_args
+                        .iter()
+                        .map(|a| ast_type_label(units, index, a))
+                        .eq(args.iter().map(|a| ast_type_label(units, index, a)))
+                {
+                    return Err(Diagnostic::new(
+                        target.span,
+                        format!(
+                            "enumeration of {} must name the same interface on both sides",
+                            ty.text()
+                        ),
+                    )
+                    .in_file(&unit.path));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
