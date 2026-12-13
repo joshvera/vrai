@@ -353,3 +353,15 @@ upstream-inventory mode="summary":
 
 upstream-inventory-test:
     python3 -B research/upstream-inventory/test_releases.py
+
+lower70-test:
+    GIT_NO_REPLACE_OBJECTS=1 python3 -B -m unittest discover -s research/lower70
+
+lower70-perf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "${LOWER70_RUNNER:-}" == github-hosted && "$RUNNER_OS" == Linux ]]
+    mkdir lower70-results
+    # Limit all descendants together, including parallel rustc processes.
+    sudo systemd-run --scope --quiet -p MemoryMax=14G -p MemorySwapMax=0 \
+        sudo -u "$(id -un)" env PATH="$PATH" GIT_NO_REPLACE_OBJECTS=1 python3 -B research/lower70/measure.py
