@@ -68,7 +68,7 @@ private def holders : TypedTLA.Expr := .fst (.var "self")
 
 private def pass : FAct :=
   let n := Expr.var "State::pass.n"
-  let sent := Expr.var "State::pass.__s"
+  let sent := Expr.var "State::pass.$s"
   let result := Expr.var "State::pass.__l986"
   let state := fun has => FAct.ret (.pair has (.var "State::pass.net"))
   let branch := fun b => Expr.matchSum sent "_" (.boolLit b) "State::pass.__m"
@@ -80,7 +80,7 @@ private def pass : FAct :=
   .letAct "State::pass.__l986" (.pair preE (.var "State::pass.__r986")) <|
   .letAct "State::pass.net" (.fst result) <|
   .letAct "State::pass.sent" (.snd result) <|
-  .letAct "State::pass.__s" (.var "State::pass.sent") <|
+  .letAct "State::pass.$s" (.var "State::pass.sent") <|
   .any [.req (branch true) (state (.mapUpdate holders n preE)), .req (branch false) (state holders)]
 
 private def receive : FAct :=
@@ -90,8 +90,8 @@ private def receive : FAct :=
   .letAct "State::deliver.net" (.fst result) <|
   .letAct "State::deliver.to" (.fst (.snd result)) <|
   .letAct "State::deliver.m" (.snd (.snd result)) <|
-  .letAct "State::deliver.__s" (.var "State::deliver.m") <|
-  .any [.req (.letIn "_" (.var "State::deliver.__s") (.boolLit true))
+  .letAct "State::deliver.$s" (.var "State::deliver.m") <|
+  .any [.req (.letIn "_" (.var "State::deliver.$s") (.boolLit true))
     (.ret (.pair (.mapUpdate holders (.var "State::deliver.to") (.boolLit true))
       (.var "State::deliver.net")))]
 
