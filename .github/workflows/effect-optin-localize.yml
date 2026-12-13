@@ -1,0 +1,299 @@
+name: Localize the Neovim import failure
+
+'on':
+  push:
+    branches: [codex/effect-optin-localize]
+
+# The pushed commit supplies only this driver. Run both probes against its original parent.
+env:
+  CANDIDATE: 3f43d668993327fd53ad1b76bfb614c49a70b8df
+  BASE: f1b270cfed6e13128662cba4662e0021a3de6836
+  REVISION: 08285c65f21b4bffb8909dbe4597adf041c829f364e598b1e75e256995176de1
+  GIT_NO_REPLACE_OBJECTS: "1"
+  PYTHONOPTIMIZE: "2"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  LEAN_NUM_THREADS: "2"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  localize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    container:
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - name: Prepare a fresh hosted runner
+        timeout-minutes: 10
+        run: |
+          export OUT="$RUNNER_TEMP/evidence"
+          mkdir "$OUT"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/start-log" <<'BASH'
+          set -euo pipefail
+          phase=$1
+          exec > >(tee "$OUT/$phase.log") 2>&1
+          trap 'printf "%s exit=%s\n" "$phase" "$?" | tee -a "$OUT/status.txt"' EXIT
+          if [[ $phase != bootstrap ]]; then cd "$GITHUB_WORKSPACE/reviewed"; fi
+          BASH
+          source "$RUNNER_TEMP/start-log" bootstrap
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+            pkg-config libssl-dev python3 xz-utils unzip zstd z3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v5
+        with:
+          path: reviewed
+          clean: false
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the driver, both input commits and the pre-migration parent
+        run: |
+          source "$RUNNER_TEMP/start-log" pins
+          driver=.github/workflows/effect-optin-localize.yml
+          test "$GITHUB_REF" = refs/heads/codex/effect-optin-localize
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git show -s --format=%P "$GITHUB_SHA")" = "$CANDIDATE"
+          test "$(git diff --no-ext-diff --name-only "$CANDIDATE" "$GITHUB_SHA")" = "$driver"
+          git show "$GITHUB_SHA:$driver" > "$OUT/driver.yml"
+          git merge-base --is-ancestor "$BASE" "$CANDIDATE"
+          printf 'driver %s\ncandidate %s\nbase %s\n' "$GITHUB_SHA" "$CANDIDATE" "$BASE"
+          git show -s --format='%H %T %P' "$GITHUB_SHA" HEAD "$BASE" "$BASE^"
+          git diff --exit-code --no-ext-diff HEAD
+          python3 -c 'from tools.effect_optin.build import BASE; import os, sys; sys.exit(BASE != os.environ["BASE"] or sys.flags.optimize != 2)'
+          git --version
+          rustc +1.97 -Vv
+          cargo +1.97 --version
+          python3 --version
+          z3 --version
+          sha256sum "$(command -v rustup)" "$(rustup which --toolchain 1.97 rustc)" "$(rustup which --toolchain 1.97 cargo)" \
+            "$(command -v git)" "$(command -v python3)" "$(command -v z3)" > "$OUT/tools.sha256"
+
+      - name: Build the original CLI for the real Neovim harness
+        timeout-minutes: 55
+        run: |
+          source "$RUNNER_TEMP/start-log" cli
+          cd spock
+          cargo +1.97 build --locked --profile gate -p spock-cli --bin spock
+          test -x target/gate/spock
+          echo "SPOCK=$PWD/target/gate/spock" >> "$GITHUB_ENV"
+          sha256sum "$PWD/target/gate/spock" >> "$OUT/tools.sha256"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.5"
+
+      - name: Install editor tools and record the exact plugin revisions
+        timeout-minutes: 12
+        run: |
+          source "$RUNNER_TEMP/start-log" editors
+          version=$(node -p "require('./spock/editors/tree-sitter-spock/package.json').devDependencies['tree-sitter-cli']")
+          test "$version" = 0.27.1
+          mkdir "$RUNNER_TEMP/editor"
+          npm install --prefix "$RUNNER_TEMP/editor" --no-audit --no-fund "tree-sitter-cli@$version" bun@1.4.4
+          cd "$RUNNER_TEMP/editor"
+          curl -fsSL https://github.com/neovim/neovim/releases/download/v0.12.0/nvim-linux-x86_64.tar.gz | tar -xz
+          for dir in "$PWD/node_modules/.bin" "$PWD/nvim-linux-x86_64/bin"; do
+            export PATH="$dir:$PATH"
+            echo "$dir" >> "$GITHUB_PATH"
+          done
+          for tool in node bun nvim tree-sitter; do
+            "$tool" --version
+            sha256sum "$(command -v "$tool")" >> "$OUT/tools.sha256"
+          done
+          # Linux x64 executable hashes from run 49103028797.
+          test "$(node --version)" = v22.23.5
+          test "$(bun --version)" = 1.4.4
+          test "$(nvim --version | sed -n '1p')" = 'NVIM v0.12.0'
+          test "$(tree-sitter --version)" = 'tree-sitter 0.27.1'
+          cat > "$OUT/editor-tools.sha256" <<EOF
+          2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd  $(command -v node)
+          ed15e3aecb4e40c83dcced0a9d3404327fdf64ceeec04d577e27a218a772589d  $(command -v nvim)
+          10702245766b225e70bbf6235fd6b47214fd94b4760d00ffaed8ab0df57ac235  node_modules/bun/bin/bun.exe
+          10702245766b225e70bbf6235fd6b47214fd94b4760d00ffaed8ab0df57ac235  node_modules/bun/bin/bunx.exe
+          7fc01626d5d44e0a6cc480e4a9379088f7a5bd42904ed5db760e97cae8fe797e  node_modules/tree-sitter-cli/cli.js
+          6de5f5c0f6d2e281ad2643d3874b66cf240fa77140c5346b670889483982b0c7  node_modules/tree-sitter-cli/tree-sitter
+          EOF
+          sha256sum -c "$OUT/editor-tools.sha256"
+          plugin() {
+            local dir=$1 repo=$2 commit=$3 tree=$4
+            git init -q "$dir"
+            git -C "$dir" fetch -q --depth=1 "https://github.com/$repo.git" "$commit"
+            git -C "$dir" checkout -q --detach "$commit"
+            test -d "$dir/lua"
+            test "$(git -C "$dir" log -1 --format='%H %T')" = "$commit $tree"
+            git -C "$dir" log -1 --format="$dir %H %T" | tee -a "$OUT/plugins.txt"
+          }
+          plugin lazy.nvim folke/lazy.nvim 306a05526ada86a7b30af95c5cc81ffba93fef97 e34493b6c87511edffefa6418d5f4270a2c606f5
+          plugin nvim-treesitter nvim-treesitter/nvim-treesitter 194492ac65136f5ad94e1815624cc8c2c59851c1 fb3322a54f9f3270767b08d5193579ab298ba6d6
+          plugin nvim-lspconfig neovim/nvim-lspconfig 679e0746bcc04d523235fe5c3af5a11bd5edf75d 8ddcdcd3fc5085ba0570d55d8e15686aeccf551d
+
+      - name: Observe the actual tree before the harness checks has_error
+        timeout-minutes: 5
+        run: |
+          source "$RUNNER_TEMP/start-log" prepare
+          src=spock/editors/tree-sitter-spock/src
+          sha256sum "$src/parser.c" "$src/scanner.c" > "$OUT/grammar.sha256"
+          cat "$src/parser.c" "$src/scanner.c" | sha256sum | grep -Fx "$REVISION  -"
+          cat > "$OUT/observe.lua" <<'LUA'
+          local tree, buf = ...
+          local root = tree:root()
+          local issues = {}
+          local function visit(node)
+            if node:type() == 'ERROR' or node:missing() then
+              issues[#issues + 1] = {
+                kind = node:missing() and 'MISSING' or 'ERROR',
+                token = node:type(), range = {node:range()},
+                text = vim.treesitter.get_node_text(node, buf),
+              }
+            end
+            for i = 0, node:child_count() - 1 do visit(node:child(i)) end
+          end
+          visit(root)
+          local status = require('spock.treesitter').status()
+          local so = require('nvim-treesitter.config').get_install_dir('parser') .. '/spock.so'
+          local path = assert(vim.uv.fs_realpath(so))
+          local mapped = false
+          for line in io.lines('/proc/self/maps') do
+            if line:sub(-#path) == path then mapped = true end
+          end
+          local digest = vim.fn.system({'sha256sum', path})
+          assert(vim.v.shell_error == 0)
+          local data = {
+            source = vim.api.nvim_buf_get_lines(buf, 0, -1, false),
+            tree = root:sexpr(), has_error = root:has_error(), issues = issues,
+            coordinates = 'zero-based rows and byte columns, end exclusive',
+            grammar = status.grammar, revision = status.revision,
+            installed_revision = status.installed_revision,
+            parser = path, mapped = mapped, sha256 = digest:match('^%x+'),
+          }
+          assert(vim.fn.writefile({vim.json.encode(data)}, vim.env.TRACE) == 0)
+          LUA
+          # The two temporary copies share only an observation at the original return.
+          for side in red green; do
+            mkdir "$RUNNER_TEMP/$side"
+            git archive "$CANDIDATE" spock/editors spock/plugin | tar -x -C "$RUNNER_TEMP/$side"
+          done
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          tmp, out = Path(os.environ['RUNNER_TEMP']), Path(os.environ['OUT'])
+          lua = Path('spock/editors/test/lazy.lua')
+          js = Path('spock/editors/scripts/test-neovim.mjs')
+          hook = "  return tree:root():has_error()"
+          line = "  assert(loadfile(vim.env.OUT .. '/observe.lua'))(tree, buf)"
+          source = lua.read_text()
+          fixture = js.read_text()
+          if source.count(hook) != 1 or fixture.count('lib/stock') != 1:
+              raise SystemExit('unexpected harness')
+          for side in ('red', 'green'):
+              work = tmp / side
+              if (work / lua).read_text() != source or (work / js).read_text() != fixture:
+                  raise SystemExit('unexpected archive')
+              (work / lua).write_text(source.replace(hook, line + '\n' + hook))
+              if side == 'green':
+                  (work / js).write_text(fixture.replace('lib/stock', 'lib::stock'))
+              (out / (side + '.mjs')).write_bytes((work / js).read_bytes())
+          (out / 'observed-lazy.lua').write_bytes((tmp / 'red' / lua).read_bytes())
+          PY
+          cd "$OUT"
+          sha256sum -c - <<'EOF'
+          3e0c086e47bc4e1602c9c3b6687e23f2ba9308d9daf816c5013795924251d35b  red.mjs
+          2fbbe57bb1b58e45685b7453266f2a28a35040f81fd281ee29bcc6498edd5578  green.mjs
+          EOF
+
+      - name: Require the original import failure before testing the one-line correction
+        timeout-minutes: 20
+        run: |
+          source "$RUNNER_TEMP/start-log" probe
+          plugins="$RUNNER_TEMP/editor"
+          cat > "$OUT/check.py" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+
+          out = Path(os.environ["OUT"])
+          side = sys.argv[1]
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          trace = json.loads((out / f"{side}-tree.json").read_bytes())
+          print(side, trace["parser"], trace["sha256"], trace["installed_revision"], trace["issues"])
+          require(trace["revision"] == trace["installed_revision"] == os.environ["REVISION"],
+                  "parser revision mismatch")
+          require(trace["mapped"] is True and re.fullmatch("[0-9a-f]{64}", trace["sha256"]),
+                  "installed parser not mapped")
+          require(trace["tree"] and isinstance(trace["issues"], list), "missing tree or issues")
+          fixture = (out / f"{side}.mjs").read_text().split("  const source = " + chr(96), 1)[1].split(chr(96), 1)[0]
+          require(trace["source"] == fixture.splitlines(), "wrong buffer")
+          if side == "red":
+              line = trace["source"][1]
+              require(line == "use lib/stock as stock;", "original import missing")
+              require(trace["has_error"] is True and trace["issues"], "no parse failure")
+              slash = line.index("/")
+              localized = False
+              for issue in trace["issues"]:
+                  row, start, end_row, end = issue["range"]
+                  require(issue["kind"] in ("ERROR", "MISSING") and row == end_row == 1
+                          and 0 <= start <= end <= len(line) and issue["text"] == line[start:end],
+                          "error outside the import or invalid range")
+                  localized |= start <= slash < end or start == end and start in (slash, slash + 1)
+              require(localized, "no error at the slash")
+          else:
+              red = json.loads((out / "red-tree.json").read_bytes())
+              require(trace["source"] == [s.replace("lib/stock", "lib::stock") for s in red["source"]],
+                      "unexpected fixture changes")
+              require(trace["has_error"] is False and not trace["issues"], "remaining parse error")
+              report = json.loads((out / "green.json").read_bytes())
+              results = report["results"]
+              require(report["ok"] is True and len(results) == len({r["mode"] for r in results}) == 14,
+                      "incomplete Neovim report")
+          PY
+          run_probe() {
+            local side=$1
+            shift
+            TRACE="$OUT/$side-tree.json" node "$RUNNER_TEMP/$side/spock/editors/scripts/test-neovim.mjs" \
+              --spock "$SPOCK" --lazy "$plugins/lazy.nvim" --treesitter "$plugins/nvim-treesitter" \
+              --lspconfig "$plugins/nvim-lspconfig" "$@" > "$OUT/$side.json" 2> "$OUT/$side.stderr"
+          }
+          rc=0
+          run_probe red --only treesitter || rc=$?
+          cat "$OUT/red.stderr"
+          echo "original exit=$rc"
+          test "$rc" = 1
+          grep -Fx 'true !== false' "$OUT/red.stderr"
+          grep -F '/test-neovim.mjs:201:14' "$OUT/red.stderr"
+          python3 "$OUT/check.py" red
+          run_probe green
+          echo "corrected exit=$?"
+          python3 "$OUT/check.py" green
+          git diff --exit-code --no-ext-diff HEAD
+
+      - name: Preserve and verify the diagnostic evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$OUT"
+          find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > "$RUNNER_TEMP/checksums"
+          mv "$RUNNER_TEMP/checksums" SHA256SUMS
+          sha256sum --quiet -c SHA256SUMS
+          sha256sum -c tools.sha256
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: effect-optin-diagnostic-${{ github.job }}-${{ env.CANDIDATE }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 30
