@@ -47,9 +47,11 @@ impl<T: Crdt> Crdt for Lww<T> {
   block over its parameters; its first parameter must have type `Self`.
 - Bounds are written on impl type parameters, `impl<K, V: Crdt + Eq> ..`, and may only
   name pure traits.
-- A trait is pure when it has a law, or when it has no type parameters and every member is
-  a `fn` taking `self` by value or no `self`. A trait with laws and an `action` or a `&self`
-  read is an error.
+- A trait is pure when it is written `trait` and has a law, or has no type parameters and
+  every member is a `fn` taking `self` by value or no `self`. A trait with laws and an
+  `action` or a `&self` read is an error. A declaration written `effect` is never pure
+  (F0014 rev 2.19); `trait` for an effect is Leo's spelling, which `spock lint` reports
+  (`trait-effect`) and `spock fmt --effects` rewrites.
 
 ## Semantics
 

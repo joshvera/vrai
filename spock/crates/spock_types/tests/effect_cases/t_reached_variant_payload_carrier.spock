@@ -2,7 +2,7 @@
 type Node = 0..3;
 type Sent = | Delivered | Lost;
 type Box = | Full(State) | Empty;
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> (Self, Sent);
 }

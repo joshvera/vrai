@@ -150,12 +150,12 @@ holds whichever handler the model chose.
 ### Swap the network
 
 Does the same token ring work when messages arrive out of order? What if the
-network loses one? The trait and models below are copied from
+network loses one? The effect and models below are copied from
 [`token_ring.spock`](spock/examples/effects/token_ring.spock).
 
 <!-- readme: source=spock/examples/effects/token_ring.spock -->
 ```rust
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node, m: Msg) -> (Self, Sent);
     action recv(self) -> (Self, (Node, Msg));
@@ -206,7 +206,7 @@ which tries to ignore a lost send:
 type Node = 0..3;
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> (Self, Sent);
 }

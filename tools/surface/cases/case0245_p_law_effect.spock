@@ -1,4 +1,4 @@
-trait Net { action send(self) -> Self; law l(a: Self) { true } }
+effect Net { action send(self) -> Self; law l(a: Self) { true } }
 struct State { x: Bool }
 impl State { action init() -> State { State { x: false } } action next(self) -> State { self } }
 model mc { init = State::init; next = State::next; }

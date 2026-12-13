@@ -274,8 +274,14 @@ structure TraitMethod where
   ret : TypeExpr
   span : Span
 
-/-- `trait Net<Node, Msg> { action init() -> Self; ... }`. -/
+/-- The word a trait declaration starts with: `trait` (a pure trait, or an effect in Leo's
+spelling) or `effect`. -/
+inductive TraitKeyword | trait | effect
+  deriving Repr, BEq, Inhabited
+
+/-- `effect Net<Node, Msg> { action init() -> Self; ... }`, or a pure `trait`. -/
 structure TraitItem where
+  keyword : TraitKeyword := .trait
   name : Ident
   typeParams : List Ident
   items : List TraitMethod

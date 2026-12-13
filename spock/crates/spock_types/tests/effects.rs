@@ -270,3 +270,52 @@ fn no_second_state_by_path_and_derived_fields_close_over_their_calls() {
         step_error("let (a, s) = self.net.send(1); any k: 5..3 { State { ..self, net: a, n: k } }");
     assert!(message.contains("range that may be empty"), "{message}");
 }
+
+/// `trait` and `effect` (F0014 rev 2.19): an effect written either way lowers to the same
+/// program. The rename keeps every byte offset (one newline fewer before the longer word), so
+/// the programs compare whole, spans included.
+#[test]
+fn an_effect_lowers_the_same_written_trait_or_effect() {
+    let written_trait = spec(INIT, STEP, "", "type Net = Bag;");
+    let written_effect = written_trait.replacen("\n\ntrait Net {", "\neffect Net {", 1);
+    assert_ne!(written_trait, written_effect);
+    assert_eq!(written_trait.len(), written_effect.len());
+    let a = load("effects.spock", &written_trait, None).unwrap_or_else(|d| panic!("{}", d.message));
+    let b =
+        load("effects.spock", &written_effect, None).unwrap_or_else(|d| panic!("{}", d.message));
+    assert_eq!(format!("{a:?}"), format!("{b:?}"));
+}
+
+#[test]
+fn an_effect_has_no_laws_and_is_never_pure() {
+    let lawful = spec(INIT, STEP, "", "type Net = Bag;").replacen(
+        "trait Net {",
+        "effect Net {\n    law always(a: Self) { true }",
+        1,
+    );
+    let message = load("effects.spock", &lawful, None).unwrap_err().message;
+    assert_eq!(message, "Net is an effect, which has no laws: a trait of `fn`s and laws is `trait Net`");
+    // Members a pure trait would have are an effect's operations, and refused as such.
+    let pure_shape = "effect Clock { fn tick(self) -> Self; }\nconst N: Int = 1;";
+    let message = load("effects.spock", pure_shape, None).unwrap_err().message;
+    assert!(message.contains("is an operation of Clock"), "{message}");
+}
+
+#[test]
+fn spell_effects_rewrites_effects_and_keeps_pure_traits() {
+    let source = "trait Crdt { fn merge(self, o: Self) -> Self; }\n\
+                  trait Net { action new() -> Self; }\n\
+                  effect Log { action new() -> Self; }\n\
+                  const trait_count: Int = 2;\n";
+    assert_eq!(
+        spock_types::spell_effects(source).unwrap(),
+        "trait Crdt { fn merge(self, o: Self) -> Self; }\n\
+         effect Net { action new() -> Self; }\n\
+         effect Log { action new() -> Self; }\n\
+         const trait_count: Int = 2;\n"
+    );
+    let file = spock_syntax::parse(source).unwrap();
+    let named: Vec<&str> =
+        spock_types::effects_written_trait(&file).map(|t| t.name.text.as_str()).collect();
+    assert_eq!(named, ["Net"]);
+}

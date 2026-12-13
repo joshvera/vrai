@@ -31,6 +31,7 @@
   "struct"
   "type"
   "trait"
+  "effect"
   "impl"
 ] @keyword.type
 

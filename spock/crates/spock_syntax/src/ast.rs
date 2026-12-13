@@ -277,9 +277,14 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
-/// `trait Net<Node, Msg> { action init() -> Self; action send(self, m: Msg) -> (Self, Sent); }`.
+/// `effect Net<Node, Msg> { action init() -> Self; action send(self, m: Msg) -> (Self, Sent); }`,
+/// or a pure trait `trait Crdt { fn merge(self, o: Self) -> Self; law .. }`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct TraitItem {
+    /// The word the declaration starts with. An effect may still be written `trait`, Leo's
+    /// spelling; `spock lint` suggests `effect` and `spock fmt --effects` rewrites it.
+    #[serde(skip_serializing_if = "TraitKeyword::is_trait")]
+    pub keyword: TraitKeyword,
     pub name: Ident,
     pub type_params: Vec<Ident>,
     pub items: Vec<TraitMethod>,
@@ -296,6 +301,33 @@ pub struct Bound {
     pub param: Ident,
     pub traits: Vec<Path>,
 }
+
+/// The word a trait declaration starts with: `trait` (a pure trait, or an effect in Leo's
+/// spelling) or `effect`, a contextual keyword at the start of an item.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TraitKeyword {
+    #[default]
+    Trait,
+    Effect,
+}
+
+impl TraitKeyword {
+    /// The word as written.
+    pub fn text(self) -> &'static str {
+        match self {
+            TraitKeyword::Trait => "trait",
+            TraitKeyword::Effect => EFFECT_WORD,
+        }
+    }
+
+    pub fn is_trait(&self) -> bool {
+        *self == TraitKeyword::Trait
+    }
+}
+
+/// `effect`: a keyword only at the start of an item, so it stays a name everywhere else.
+pub const EFFECT_WORD: &str = "effect";
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct TraitMethod {
