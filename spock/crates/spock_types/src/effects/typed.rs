@@ -95,6 +95,128 @@ fn reached(p: &Program) -> HashSet<usize> {
     out
 }
 
+/// The declarations a behaviour of the model reaches, for [`declarations`]: the functions the
+/// model and the reached actions call, the constants they read, and the types of what they
+/// hold, with the types inside those (F0014 rev 2.12: an unreached declaration is not refused).
+/// A branching-time or past property, which this does not walk, reaches every function.
+struct DeclReach {
+    actions: HashSet<usize>,
+    fns: HashSet<FnId>,
+    consts: HashSet<spock_ir::ConstId>,
+    types: HashSet<TypeId>,
+}
+
+impl DeclReach {
+    fn of(p: &Program) -> Self {
+        let m = &p.model;
+        let mut fns: Vec<FnId> = [
+            &m.assumptions,
+            &m.invariants,
+            &m.inductive,
+            &m.step_properties,
+            &m.constraints,
+            &m.step_constraints,
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain(m.view)
+        .chain(m.terminal)
+        .chain(m.refinements.iter().flat_map(|r| [Some(r.map), r.images]).flatten())
+        .chain(
+            m.fairness
+                .iter()
+                .chain(m.refinements.iter().flat_map(|r| &r.fairness))
+                .filter_map(|f| f.changes),
+        )
+        .collect();
+        let mut exprs: Vec<&Expr> = m.fairness.iter().flat_map(|f| &f.args).collect();
+        let mut every_fn = false;
+        for prop in &m.properties {
+            temporal(&prop.formula, &mut fns, &mut exprs, &mut every_fn);
+        }
+        if every_fn {
+            fns.extend((0..p.fns.len()).map(|i| FnId(i as u32)));
+        }
+        let mut r = DeclReach {
+            actions: reached(p),
+            fns: HashSet::new(),
+            consts: HashSet::new(),
+            types: HashSet::new(),
+        };
+        let mut tys: Vec<Ty> = Vec::new();
+        let note = |e: &Expr, fns: &mut Vec<FnId>, consts: &mut HashSet<_>, tys: &mut Vec<Ty>| {
+            calls(e, fns);
+            e.consts(&mut |c| {
+                consts.insert(c);
+            });
+            tys.push(e.ty);
+        };
+        for e in exprs {
+            e.visit(&mut |e| note(e, &mut fns, &mut r.consts, &mut tys));
+        }
+        for &i in &r.actions {
+            let a = &p.actions[i];
+            tys.extend(a.locals.iter().map(|l| l.ty));
+            a.body.visit(&mut |e| note(e, &mut fns, &mut r.consts, &mut tys), &mut |_| {});
+        }
+        while let Some(f) = fns.pop() {
+            if f.index() < p.fns.len() && r.fns.insert(f) {
+                let def = &p.fns[f.index()];
+                tys.extend(def.locals.iter().map(|l| l.ty).chain([def.ret]));
+                def.body.visit(&mut |e| note(e, &mut fns, &mut r.consts, &mut tys));
+            }
+        }
+        r.types.insert(p.state);
+        if let TypeDefKind::Struct(fs) = &p.types[p.state.index()].kind {
+            tys.extend(fs.iter().map(|f| f.ty));
+        }
+        while let Some(t) = tys.pop() {
+            match p.ty(t) {
+                Type::Def(id) if r.types.insert(*id) => match &p.types[id.index()].kind {
+                    TypeDefKind::Struct(fs) => tys.extend(fs.iter().map(|f| f.ty)),
+                    TypeDefKind::Variant(cs) => {
+                        tys.extend(cs.iter().flat_map(|c| &c.fields).map(|f| f.ty))
+                    }
+                    _ => {}
+                },
+                Type::Set(t) | Type::Seq(t) => tys.push(*t),
+                Type::Map(k, v) => tys.extend([*k, *v]),
+                Type::Tuple(ts) => tys.extend(ts.iter().copied()),
+                _ => {}
+            }
+        }
+        r
+    }
+}
+
+/// The functions and expressions of a linear-time property; `every_fn` for one this does not
+/// walk.
+fn temporal<'p>(
+    t: &'p spock_ir::Temporal,
+    fns: &mut Vec<FnId>,
+    exprs: &mut Vec<&'p Expr>,
+    every_fn: &mut bool,
+) {
+    use spock_ir::Temporal as T;
+    match t {
+        T::State(f, args) | T::Step(f, args) => {
+            fns.push(*f);
+            exprs.extend(args);
+        }
+        T::Probability(_, f) => fns.push(*f),
+        T::Not(a) | T::Always(a) | T::Eventually(a) | T::All(_, _, a) | T::Any(_, _, a) => {
+            temporal(a, fns, exprs, every_fn)
+        }
+        T::And(ts) | T::Or(ts) => ts.iter().for_each(|t| temporal(t, fns, exprs, every_fn)),
+        T::Implies(a, b) | T::LeadsTo(a, b) => {
+            temporal(a, fns, exprs, every_fn);
+            temporal(b, fns, exprs, every_fn);
+        }
+        T::Branch(_) | T::Past(_) => *every_fn = true,
+    }
+}
+
 fn calls(e: &Expr, out: &mut Vec<FnId>) {
     if let ExprKind::Call(f, _) = &e.kind {
         out.push(*f);
@@ -193,7 +315,7 @@ impl Check<'_> {
         let mut d = Diagnostic::new(
             Span { lo: span.lo, hi: span.hi },
             format!(
-                "{what}: an interface's handler is only an operation's receiver, a state's \
+                "{what}: a trait's handler is only an operation's receiver, a state's \
                  field, or the state an action yields, once on each path (F0014)"
             ),
         );
@@ -812,6 +934,206 @@ impl Check<'_> {
             }
         }
     }
+}
+
+/// The declarations half of opacity, on the typed program (F0014 rev 1, as the source check of
+/// `Effects::check_types` and `Effects::check_carriers`): a handler, or a carrier (a struct
+/// with a field `tags` names), is the type of no field but a carrier's own, no payload, no
+/// constant, no parameter but `self`, and no result but the state an action of the carrier
+/// yields. The handlers' own actions and functions, and the bodies lowering lifts, are not
+/// declarations; `impls`, every struct that implements an effect trait whether this model
+/// binds it or not, count as handlers. This is what keeps a trait the source check doesn't see (a generic trait's
+/// instance, or another module's trait) from being copied out, compared or read through a
+/// second name, whether or not an action reaches the declaration.
+pub(crate) fn declarations(
+    program: &Program,
+    tags: &Tags,
+    impls: &HashSet<TypeId>,
+) -> Result<(), Diagnostic> {
+    let mut handlers = handler_types(program);
+    if handlers.is_empty() {
+        return Ok(());
+    }
+    handlers.extend(impls);
+    let d = Decls { p: program, handlers, tags };
+    let reach = DeclReach::of(program);
+    for (i, def) in program.types.iter().enumerate() {
+        let id = TypeId(i as u32);
+        if !reach.types.contains(&id) {
+            continue;
+        }
+        match &def.kind {
+            TypeDefKind::Struct(fields) if !d.handlers.contains(&id) => {
+                for (j, f) in fields.iter().enumerate() {
+                    if !tags.contains_key(&(id, j as u32)) {
+                        d.refuse(f.ty, f.span, "a field's type")?;
+                    }
+                }
+            }
+            TypeDefKind::Variant(ctors) if !def.name.starts_with("Option<") => {
+                for f in ctors.iter().flat_map(|c| &c.fields) {
+                    d.refuse(f.ty, f.span, "a payload's type")?;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (i, c) in program.consts.iter().enumerate() {
+        if reach.consts.contains(&spock_ir::ConstId(i as u32)) {
+            d.refuse(c.ty, c.span, "a constant's type")?;
+        }
+    }
+    for (i, f) in program.fns.iter().enumerate() {
+        if !reach.fns.contains(&FnId(i as u32)) {
+            continue;
+        }
+        let Some(own) = d.owner(&f.name, &f.locals, f.params) else { continue };
+        for l in &f.locals[own.params..f.params as usize] {
+            d.refuse(l.ty, l.span, "a parameter's type")?;
+        }
+        d.refuse(f.ret, f.span, "a result type")?;
+    }
+    for (i, a) in program.actions.iter().enumerate() {
+        if a.op.is_some() || !reach.actions.contains(&i) {
+            continue;
+        }
+        let Some(own) = d.owner(&a.name, &a.locals, a.params) else { continue };
+        for l in &a.locals[own.params..a.params as usize] {
+            d.refuse(l.ty, l.span, "a parameter's type")?;
+        }
+        for s in a.body.nodes() {
+            if let Step::Yield(e) = s {
+                let yields_own =
+                    |t: Ty| matches!(program.ty(t), Type::Def(id) if Some(*id) == own.ty);
+                let rest = match program.ty(e.ty) {
+                    _ if yields_own(e.ty) => None,
+                    Type::Tuple(ts) if ts.len() == 2 && yields_own(ts[0]) => Some(ts[1]),
+                    _ => Some(e.ty),
+                };
+                if let Some(t) = rest {
+                    d.refuse(t, e.span, "a result type")?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What [`declarations`] knows.
+struct Decls<'p> {
+    p: &'p Program,
+    handlers: HashSet<TypeId>,
+    tags: &'p Tags,
+}
+
+/// The type a method belongs to, and how many of its parameters are `self`.
+struct Own {
+    ty: Option<TypeId>,
+    params: usize,
+}
+
+impl Decls<'_> {
+    /// The owner of a function or action named `name`, or `None` when its declaration is not
+    /// checked: a handler's own, or a body lowering lifted (`fn 3`, `action 4`).
+    fn owner(&self, name: &str, locals: &[spock_ir::Local], params: u32) -> Option<Own> {
+        if name.contains(' ') {
+            return None;
+        }
+        let by_self =
+            (params > 0 && locals[0].name == "self").then(|| match self.p.ty(locals[0].ty) {
+                Type::Def(id) => Some(*id),
+                _ => None,
+            });
+        let ty = match by_self {
+            Some(ty) => ty,
+            None => owner_name(name).and_then(|owner| {
+                self.p.types.iter().position(|d| d.name == owner).map(|i| TypeId(i as u32))
+            }),
+        };
+        if ty.is_some_and(|t| self.handlers.contains(&t)) {
+            return None;
+        }
+        Some(Own { ty, params: by_self.is_some() as usize })
+    }
+
+    /// The handler or carrier `ty` names, outside the structs and variants it names.
+    fn mention(&self, ty: Ty) -> Option<TypeId> {
+        match self.p.ty(ty) {
+            Type::Def(id) if self.handlers.contains(id) || self.carrier(*id).is_some() => Some(*id),
+            Type::Def(id) => match &self.p.types[id.index()].kind {
+                // `Option<Bag>`: lowering makes an instance of the variant per payload type.
+                TypeDefKind::Variant(ctors)
+                    if self.p.types[id.index()].name.starts_with("Option<") =>
+                {
+                    ctors.iter().flat_map(|c| &c.fields).find_map(|f| self.mention(f.ty))
+                }
+                _ => None,
+            },
+            Type::Set(t) | Type::Seq(t) => self.mention(*t),
+            Type::Map(k, v) => self.mention(*k).or_else(|| self.mention(*v)),
+            Type::Tuple(ts) => ts.iter().find_map(|t| self.mention(*t)),
+            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => None,
+        }
+    }
+
+    /// The first carrier field of `id`, with the trait it holds.
+    fn carrier(&self, id: TypeId) -> Option<(u32, &str)> {
+        self.tags.iter().filter(|((s, _), _)| *s == id).map(|((_, f), t)| (*f, t.as_str())).min()
+    }
+
+    fn refuse(&self, ty: Ty, span: spock_ir::Span, what: &str) -> Result<(), Diagnostic> {
+        let Some(id) = self.mention(ty) else { return Ok(()) };
+        let name = &self.p.types[id.index()].name;
+        let message = match self.carrier(id) {
+            Some((field, tr)) => {
+                let TypeDefKind::Struct(fields) = &self.p.types[id.index()].kind else {
+                    unreachable!("a carrier is a struct")
+                };
+                let field = &fields[field as usize].name;
+                format!(
+                    "{name} holds a {tr} in {field}, so it can't be {what}: a {name} is only the \
+                     state its own actions take as `self` and yield"
+                )
+            }
+            None => format!(
+                "{name} is a handler, so it can't be {what}: only the model's `type T = {name};` \
+                 and {name}'s own actions and functions name it, so that the model means the \
+                 same whichever implementation it binds"
+            ),
+        };
+        let mut d = Diagnostic::new(Span { lo: span.lo, hi: span.hi }, message);
+        if let Some(path) = self.p.files.get(span.file as usize) {
+            d = d.in_file(path);
+        }
+        Err(d)
+    }
+}
+
+/// `Bag` of `<Bag as Net>::send`, `State` of `State::init`, `None` for a free function.
+fn owner_name(name: &str) -> Option<&str> {
+    if let Some(rest) = name.strip_prefix('<') {
+        let mut depth = 0usize;
+        for (i, c) in rest.char_indices() {
+            match c {
+                '<' => depth += 1,
+                '>' => depth = depth.saturating_sub(1),
+                ' ' if depth == 0 && rest[i..].starts_with(" as ") => return Some(&rest[..i]),
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut cut = None;
+    for (i, c) in name.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 && name[i..].starts_with("::") => cut = Some(i),
+            _ => {}
+        }
+    }
+    cut.map(|i| &name[..i])
 }
 
 fn handler_types(program: &Program) -> HashSet<TypeId> {

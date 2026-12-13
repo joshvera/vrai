@@ -1,0 +1,38 @@
+// The network of imported_ring.spock, in a module of its own (F0014 rev 2.19): a trait another
+// file declares, with its implementations. Not a corpus model; it has no model of its own.
+
+type Msg = | Token;
+
+type Sent = | Delivered | Lost;
+
+trait Net {
+    action new() -> Self;
+    action send(self, to: 0..3, m: Msg) -> (Self, Sent);
+    action recv(self) -> (Self, (0..3, Msg));
+}
+
+// Messages in flight, unordered.
+struct Bag { flight: Set<(0..3, Msg)> }
+
+impl Net for Bag {
+    action new() -> Self { Bag { flight: {} } }
+    action send(self, to: 0..3, m: Msg) -> (Self, Sent) {
+        (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+    action recv(self) -> (Self, (0..3, Msg)) {
+        any p in self.flight { (Bag { flight: self.flight - {p} }, p) }
+    }
+}
+
+// An unordered network that may lose a message, and says so.
+struct Lossy { flight: Set<(0..3, Msg)> }
+
+impl Net for Lossy {
+    action new() -> Self { Lossy { flight: {} } }
+    action send(self, to: 0..3, m: Msg) -> (Self, Sent) {
+        any { (Lossy { flight: self.flight | {(to, m)} }, Sent::Delivered), (self, Sent::Lost), }
+    }
+    action recv(self) -> (Self, (0..3, Msg)) {
+        any p in self.flight { (Lossy { flight: self.flight - {p} }, p) }
+    }
+}

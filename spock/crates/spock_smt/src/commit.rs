@@ -2,6 +2,8 @@
 //! finish. The explicit-state engine checks it at run time on the states it reaches; the SMT
 //! backends check it once for the model (see [`spock_ir::commit`]).
 
+use std::borrow::Cow;
+
 use spock_ir::commit::{CommitHazard, HazardKind, Inhabited, commit_hazards};
 use spock_ir::{Program, Span};
 
@@ -15,6 +17,18 @@ pub(crate) struct CommitObligation {
     pub message: String,
     pub smt: String,
     pub span: Span,
+}
+
+/// `program` with its operations erased once the commit rule holds with no obligation left:
+/// operations are then ordinary actions, and the reductions that leave them alone (SROA)
+/// apply. Otherwise `program` itself, and the encoder reports the step or checks the
+/// obligations.
+pub(crate) fn erase_committed_ops(program: &Program) -> Cow<'_, Program> {
+    if program.has_ops() && commit_obligations(program).is_ok_and(|o| o.is_empty()) {
+        Cow::Owned(program.without_ops())
+    } else {
+        Cow::Borrowed(program)
+    }
 }
 
 /// The obligations that make `program`'s operations safe to treat as ordinary actions, or the
