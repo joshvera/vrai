@@ -1,0 +1,15 @@
+trait Cell { action new() -> Self; action put(self, x: Bool) -> Self; }
+struct Bit { v: Bool }
+impl Cell for Bit {
+    action new() -> Self { Bit { v: false } }
+    action put(self, x: Bool) -> Self { Bit { v: x } }
+}
+impl Bit {
+    action new() -> Self { Bit { v: true } }
+}
+struct S { a: any Cell, b: any Cell }
+impl S {
+    action init() -> S { let a = Cell::new(); let b = Cell::new(); S { a, b } }
+    action next(self) -> S { let x = self.a.put(true); S { a: x, b: self.b } }
+}
+model m { type Cell = Bit; init = S::init; next = S::next; }

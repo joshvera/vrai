@@ -1,0 +1,23 @@
+trait First { action new() -> Self; action put(self, x: Bool) -> Self; }
+trait Second { action new() -> Self; action put(self, x: Int) -> Self; }
+struct Bit { v: Bool }
+impl First for Bit {
+    action new() -> Self { Bit { v: false } }
+    action put(self, x: Bool) -> Self { Bit { v: x } }
+}
+impl Second for Bit {
+    action new() -> Self { Bit { v: true } }
+    action put(self, x: Int) -> Self { Bit { v: x == 0 } }
+}
+struct S { a: any First, b: any Second }
+impl S {
+    action init() -> S { let a = First::new(); let b = Second::new(); S { a, b } }
+    action next(self) -> S {
+        let a = self.a.put(true);
+        let b = self.b.put(0);
+        let a1 = a.put(false);
+        let b1 = b.put(1);
+        S { a: a1, b: b1 }
+    }
+}
+model m { type First = Bit; type Second = Bit; init = S::init; next = S::next; }

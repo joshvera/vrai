@@ -1,0 +1,30 @@
+import Surface
+
+open Surface
+
+/-- Check the identities the typed translator actually receives, in source order. -/
+def main (args : List String) : IO Unit := do
+  let [path] := args | throw (IO.userError "expected raw AST dump")
+  let mut seen := []
+  for line in ← IO.FS.lines path do
+    let g ← IO.ofExcept (decodeGraph (← IO.ofExcept (Lean.Json.parse line)))
+    let expected := match g.entry with
+      | "tools/surface/opt_in/inherent.spock" =>
+        ["<Bit as Cell>::new", "<Bit as Cell>::new", "<Bit as Cell>::put"]
+      | "tools/surface/opt_in/shared.spock" =>
+        ["<Bit as First>::new", "<Bit as Second>::new", "<Bit as First>::put",
+         "<Bit as Second>::put", "<Bit as First>::put", "<Bit as Second>::put"]
+      | _ => []
+    if expected.isEmpty then continue
+    let .ok st := Check.checkModel g "m" true | throw (IO.userError s!"{g.entry}: refused")
+    let calls := st.resAt.toList.filterMap fun
+      | ((0, lo, _), .fn key) => some (lo, key)
+      | _ => none
+    let keys := (calls.mergeSort (fun a b => a.1 ≤ b.1)).map Prod.snd
+    unless keys == expected ++ ["S::init", "S::next"] && keys.all st.fnDefs.contains && st.effects.isEmpty &&
+        st.fnDefs.contains "Bit::new" == g.entry.endsWith "/inherent.spock" do
+      throw (IO.userError s!"{g.entry}: incorrect callable identities {keys}")
+    if seen.contains g.entry then throw (IO.userError "duplicate callable control")
+    seen := g.entry :: seen
+    IO.println s!"{g.entry}: {keys}"
+  unless seen.length == 2 do throw (IO.userError "missing callable control")

@@ -142,8 +142,9 @@ inductive Ctx where
   deriving BEq, Inhabited
 
 structure Body where
-  /-- Innermost scope first; within a scope, latest binding first. -/
-  scopes : List (List (String × Ty)) := [[]]
+  /-- Innermost scope first, latest binding first. Each local retains its concrete
+  type and, for an opaque receiver, the plain trait used for method lookup. -/
+  scopes : List (List (String × Ty × Option String)) := [[]]
   hasSelf : Bool := false
   selfTy : Ty := .bool
   owner : Option Ty := none
@@ -213,6 +214,10 @@ structure St where
   constTys : Std.HashMap String Ty := {}
   constStack : List String := []
   atoms : Std.HashMap String (List (Nat × Nat)) := {}
+  /-- Local plain trait selections. A shared concrete type need not imply shared methods. -/
+  plain : Effects.Subst := []
+  plainFields : Std.HashMap (Nat × String) String := {}
+  plainReturns : Std.HashMap String String := {}
   callables : Std.HashMap String Callable := {}
   callableOrder : List String := []
   specs : Std.HashMap String (SpecItem × Nat) := {}
@@ -339,8 +344,14 @@ def scopedPath (p : Path) : M (Nat × List Ident) := do
     | r => (u, r)
   return go s.cur p.segments
 
+def implOwner (ty iface : String) : String := s!"<{ty} as {iface}>"
+
 def qualify (p : Path) : M String := do
   let (u, rest) ← scopedPath p
+  if u == 0 then
+    if let [i, m] := rest then
+      if let some t := (← get).plain.lookup i.text then
+        return s!"{implOwner t i.text}::{m.text}"
   return (← get).units[u]!.pre ++ "::".intercalate (rest.map (·.text))
 
 def defOf (id : Nat) : M TypeDef := return (← get).types[id]!
@@ -501,6 +512,8 @@ it built: whether it is an integer literal (`ExprKind::Int`), and whether it is 
 positive literal (`Unary(Neg, Int(n > 0))`). -/
 structure V where
   ty : Ty
+  /-- Trait of an opaque field or local, independent of its concrete IR type. -/
+  plain : Option String := none
   lit : Option Int := none
   /-- `-n` for a negated positive literal `Unary(Neg, Int(n))`. -/
   negLit : Option Int := none
@@ -545,12 +558,12 @@ def finite (t : Ty) : M Bool := do
 
 /-! ## Bodies -/
 
-def bind (name : String) (t : Ty) : M Unit :=
+def bind (name : String) (t : Ty) (plain : Option String := none) : M Unit :=
   modify fun s => { s with body := { s.body with scopes := match s.body.scopes with
-    | sc :: rest => ((name, t) :: sc) :: rest
-    | [] => [[(name, t)]] } }
+    | sc :: rest => ((name, t, plain) :: sc) :: rest
+    | [] => [[(name, t, plain)]] } }
 
-def lookup (name : String) : M (Option Ty) := do
+def lookup (name : String) : M (Option (Ty × Option String)) := do
   let b := (← get).body
   return b.scopes.findSome? fun sc => sc.lookup name
 

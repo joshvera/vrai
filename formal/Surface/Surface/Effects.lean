@@ -291,13 +291,13 @@ def bindings (f : File) (model : Option String) : List (Ident × Ident) :=
       go fuel (m.base.bind fun b => ms.find? (·.name.text == b.text)) (m.name.text :: seen) out
   go (ms.length + 1) target [] []
 
-/-- Specialize local plain traits for ordinary type checking. Use the chosen impl's
-type and methods directly. No interface or operation metadata is created. -/
-def resolvePlain (f0 : File) (model : String) (named : Subst) : Except Diag File := do
+/-- Resolve local plain trait pins without erasing the trait from its impl or calls.
+The checker uses the selected concrete type for values and the trait for dispatch. -/
+def resolvePlain (f0 : File) (model : String) (named : Subst) : Except Diag (File × Subst) := do
   let names := f0.items.filterMap fun
     | .trait t => if t.keyword == .trait && t.typeParams.isEmpty then some t.name.text else none
     | _ => none
-  if names.isEmpty then return f0
+  if names.isEmpty then return (f0, [])
   let f := renameBound f0
   let pins := (bindings f (some model)).map fun (i, h) => (i.text, h.text)
   let mut chosen : Subst := []
@@ -315,17 +315,11 @@ def resolvePlain (f0 : File) (model : String) (named : Subst) : Except Diag File
     | none, [h] => chosen := (name, h.text) :: chosen
     | _, _ => pure ()
   let items := f.items.map fun
-    | .impl i =>
-      match i.traitPath with
-      | some ⟨[n], _⟩ =>
-        if chosen.lookup n.text == some i.ty.text then .impl { i with traitPath := none }
-        else .impl i
-      | _ => .impl i
     | .model mo => .model { mo with entries := mo.entries.filter fun
         | .type ⟨[n], _⟩ _ _ _ => !(names.contains n.text)
         | _ => true }
     | it => it
-  return subst { map := chosen, unwrapAny := true } { items }
+  return ({ items }, chosen)
 
 /-- `I` or `Map<K, I>` for an interface `I`. -/
 def fieldIface (ifaces : List String) : TypeExpr → Option String
