@@ -128,8 +128,12 @@ jobs:
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
+              - "README.md"
+              - "docs/readme/**"
               - "tools/readme/**"
+              - "tools/spock/**"
               - "ci/proof_certs.sh"
+              - "ci/rank/**"
               - "ci/wrong_answers.sh"
               - "ci/range/**"
               - "ci/vacuous/**"

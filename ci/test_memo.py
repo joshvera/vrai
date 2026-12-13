@@ -40,7 +40,18 @@ class MemoTest(unittest.TestCase):
         # that touches Lean leaves its key, and so its memo, as it was.
         self.check_keys("gate", "spock", [
             "spock/crates/spock_engine/src/lib.rs", "ci/determinism.py", ".github/workflows/spock.yml",
-        ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "README.md"])
+            "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs",
+        ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "docs/STATUS.md"])
+
+    def test_proof_cert_inputs(self):
+        # proof_certs.sh runs from spock/. Include sibling modules imported by
+        # the dynamically selected ranking specs, not just literal filenames.
+        script = Path("ci/proof_certs.sh")
+        inputs = {str(script)}
+        for directory in re.findall(r"\.\./(ci/[\w/-]+)/[^\s]*\.spock", script.read_text()):
+            inputs.update(str(path) for path in Path(directory).glob("*.spock"))
+        self.assertIn("ci/rank/sfr.spock", inputs)
+        self.check_keys("gate", "spock", sorted(inputs), [])
 
     def check_keys(self, workflow, suite, inputs, excluded):
         with tempfile.TemporaryDirectory() as tmp:

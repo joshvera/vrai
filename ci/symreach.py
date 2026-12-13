@@ -10,9 +10,10 @@ ROOT) and Lean's `symreach`, and prints one row: Lean's plain states, orbits, st
 all reachable (`open`), evalS's answer, Lean's reduction with plain steps, and the engine's
 distinct states and verdict. A row is BAD when the engine answers `ok` or a violation and
 that answer differs from the plain search's verdict, or when the engine's count differs from
-the orbits of a model that is closed under its group. --expect FILE lists `model verdict`
-pairs (`bad`: a wrong verdict, `unsound`: an answer with no warning on a model that is not
-symmetric, `choose_tie`: the specific symmetry refusal, `capped`: plain search exceeded
+the orbits of a model that is closed under its group. --expect FILE lists `spec:model verdict`
+pairs using the IR entry path relative to ROOT (`bad`: a wrong verdict, `unsound`: an answer
+with no warning on a model that is not symmetric,
+`choose_tie`: the specific symmetry refusal, `capped`: plain search exceeded
 the cap, `good`) the run must reproduce, for every listed model and no other; exits 1
 otherwise. The expect file is the floor: a listed model that is not run fails, and the file
 must list at least one compared verdict. Without --expect, any row that is not `good` exits
@@ -58,9 +59,10 @@ def engine(spec, model, vm=False):
     except (subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as exc:
         sys.exit(f"symreach: {model} {backend}: {exc}")
 
-bad = {}
+sources = {}  # spec:model -> IR filename, including skips and refusals
+results = {}
 agreed = 0
-backends = {}  # model -> (machine code, VM) answers, where they differ
+backends = {}  # spec:model -> (machine code, VM) answers, where they differ
 for f in sorted(os.listdir(a.ir)):
     if not f.endswith(".json"):
         continue
@@ -68,30 +70,35 @@ for f in sorted(os.listdir(a.ir)):
     if not ir.get("model", {}).get("symmetry"):
         continue
     model = f[:-5].rsplit("__", 1)[1]
-    spec = os.path.join(a.specs, ir["files"][0])
+    entry = os.path.normpath(ir["files"][0])
+    key = f"{entry}:{model}"
+    if key in sources:
+        sys.exit(f"symreach: duplicate comparison {key} in {sources[key]} and {f}")
+    sources[key] = f
+    spec = os.path.join(a.specs, entry)
     try:
         p = subprocess.run([a.spockir, "symreach", os.path.join(a.ir, f), str(a.cap)], capture_output=True,
                            text=True, timeout=a.timeout)
         p.check_returncode()
         d = json.loads(p.stdout)
     except (subprocess.SubprocessError, ValueError) as e:
-        sys.exit(f"symreach: {model}: Lean gave no answer ({e})")
+        sys.exit(f"symreach: {key}: Lean gave no answer ({e})")
     if d.get("plain", {}).get("capped"):
         # A deliberate skip, listed in the expect file like any other outcome.
-        print(f"{model}: skipped, more than {a.cap} plain states"); bad[model] = "capped"; continue
+        print(f"{key}: skipped, more than {a.cap} plain states"); results[key] = "capped"; continue
     if "load" in d:
-        sys.exit(f"symreach: {model}: Lean load error {d['load']}")
+        sys.exit(f"symreach: {key}: Lean load error {d['load']}")
     n, v, warn = engine(spec, model)
     if a.vm:
         on_vm = engine(spec, model, vm=True)
         if on_vm != (n, v, warn):
-            backends[model] = {"machine": (n, v, warn), "vm": on_vm}
-            print(f"{model}: BACKENDS DIFFER machine={(n, v, warn)} vm={on_vm}")
+            backends[key] = {"machine": (n, v, warn), "vm": on_vm}
+            print(f"{key}: BACKENDS DIFFER machine={(n, v, warn)} vm={on_vm}")
         else:
             agreed += 1
     if v == "choose_tie":
-        print(f"{model:24} refused a choose tie under symmetry")
-        bad[model] = v
+        print(f"{key:24} refused a choose tie under symmetry")
+        results[key] = v
         continue
     plain_v = "violated" if d["plain"]["invariant"] else "ok"
     closed = d["closure"]["open"] == 0
@@ -103,14 +110,14 @@ for f in sorted(os.listdir(a.ir)):
     # warning: the count is not the orbits, and the verdict is right only by luck.
     silent = v in ("ok", "violated") and not closed and not warn
     verdict = "bad" if wrong_verdict else ("unsound" if (wrong_count or silent) else "good")
-    bad[model] = verdict
-    print(f"{model:24} G={d['group']:<4} plain={d['plain']['states']:<6} {plain_v:9} orbits={d['orbits']:<5} "
+    results[key] = verdict
+    print(f"{key:24} G={d['group']:<4} plain={d['plain']['states']:<6} {plain_v:9} orbits={d['orbits']:<5} "
           f"open={d['closure']['open']:<4} evalS={evals:8} lean_reduction={d['reduced_plain_steps']['states']:<5} "
           f"engine={n} {v}{' (warns)' if warn else ''} -> {verdict}"
           + (f" [missed {d['reduced_plain_steps']['plain_states_missed']} reachable states]" if not closed else ""))
 problems = []
 VERDICTS = ("good", "bad", "unsound")
-compared = sum(1 for v in bad.values() if v in VERDICTS)
+compared = sum(1 for v in results.values() if v in VERDICTS)
 if compared == 0:
     problems.append("no model compared: a run that compares nothing does not pass")
 if a.vm:
@@ -118,17 +125,25 @@ if a.vm:
     if backends:
         problems.append(f"the backends differ: {backends}")
 if a.expect:
-    want = dict(l.split() for l in open(a.expect) if l.strip() and not l.startswith("#"))
+    want = {}
+    with open(a.expect) as expectations:
+        for line in expectations:
+            if not line.strip() or line.startswith("#"):
+                continue
+            key, verdict = line.split()
+            if key in want:
+                sys.exit(f"symreach: duplicate expectation {key} in {a.expect}")
+            want[key] = verdict
     # The expect file is the floor: every model it lists must be run and give its outcome,
     # so a model that stops loading or is skipped fails here, and the file must list at
     # least one compared verdict.
     if not any(v in VERDICTS for v in want.values()):
         problems.append(f"{a.expect} lists no compared verdict")
-    diff = {m: (want.get(m), bad.get(m)) for m in set(want) | set(bad) if bad.get(m) != want.get(m)}
+    diff = {m: (want.get(m), results.get(m)) for m in set(want) | set(results) if results.get(m) != want.get(m)}
     if diff:
         problems.append(f"expectation differs (expected, got): {diff}")
 else:
-    others = {m: v for m, v in bad.items() if v != "good"}
+    others = {m: v for m, v in results.items() if v != "good"}
     if others:
         problems.append(f"not good: {others}")
 if problems:
