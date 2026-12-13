@@ -34,14 +34,14 @@ def specNext : Action :=
       "peterson::State::step.p"
       (TypedTLA.Expr.var "next.p")
       (TypedTLA.Action.letAct
-        "peterson::State::step.__s"
+        "peterson::State::step.$s"
         (TypedTLA.Expr.mapIdx
           (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
           (TypedTLA.Expr.var "peterson::State::step.p"))
         (TypedTLA.Action.any
           [TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "peterson::State::step.__s")
+               (TypedTLA.Expr.var "peterson::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit true)
                "peterson::State::step.__m"
@@ -80,7 +80,7 @@ def specNext : Action :=
                    (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "peterson::State::step.__s")
+               (TypedTLA.Expr.var "peterson::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "peterson::State::step.__m"
@@ -122,7 +122,7 @@ def specNext : Action :=
                    (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "peterson::State::step.__s")
+               (TypedTLA.Expr.var "peterson::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "peterson::State::step.__m"
@@ -169,7 +169,7 @@ def specNext : Action :=
                        (TypedTLA.Expr.intLit 1)))))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "peterson::State::step.__s")
+               (TypedTLA.Expr.var "peterson::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "peterson::State::step.__m"
@@ -226,7 +226,7 @@ def specNext : Action :=
                      (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "peterson::State::step.__s")
+               (TypedTLA.Expr.var "peterson::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "peterson::State::step.__m"
@@ -268,7 +268,7 @@ def specNext : Action :=
                    (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "peterson::State::step.__s")
+               (TypedTLA.Expr.var "peterson::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "peterson::State::step.__m"
