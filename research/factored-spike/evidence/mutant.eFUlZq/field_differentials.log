@@ -1,0 +1,93 @@
+warning: unnecessary parentheses around function argument
+  --> crates/spock_engine/src/factored/search.rs:43:56
+   |
+43 |         for edge in self.edges.iter().skip(usize::from((std::env::var("FAULT").as_deref() == Ok("edge")))) {
+   |                                                        ^                                               ^
+   |
+   = note: `#[warn(unused_parens)]` (part of `#[warn(unused)]`) on by default
+help: remove these parentheses
+   |
+43 -         for edge in self.edges.iter().skip(usize::from((std::env::var("FAULT").as_deref() == Ok("edge")))) {
+43 +         for edge in self.edges.iter().skip(usize::from(std::env::var("FAULT").as_deref() == Ok("edge") )) {
+   |
+
+warning: unnecessary parentheses around `if` condition
+  --> crates/spock_engine/src/factored/search.rs:98:12
+   |
+98 |         if (std::env::var("FAULT").as_deref() == Ok("prefix")) {self.errors.clear()} for (failed, mut err) in self.errors.drain(..) {
+   |            ^                                                 ^
+   |
+help: remove these parentheses
+   |
+98 -         if (std::env::var("FAULT").as_deref() == Ok("prefix")) {self.errors.clear()} for (failed, mut err) in self.errors.drain(..) {
+98 +         if std::env::var("FAULT").as_deref() == Ok("prefix")  {self.errors.clear()} for (failed, mut err) in self.errors.drain(..) {
+   |
+
+warning: unnecessary parentheses around `if` condition
+   --> crates/spock_engine/src/factored/search.rs:120:30
+    |
+120 |                 let bad = if (std::env::var("FAULT").as_deref() == Ok("field")) {Zero} else {d.minus(&g, &valid)};
+    |                              ^                                                ^
+    |
+help: remove these parentheses
+    |
+120 -                 let bad = if (std::env::var("FAULT").as_deref() == Ok("field")) {Zero} else {d.minus(&g, &valid)};
+120 +                 let bad = if std::env::var("FAULT").as_deref() == Ok("field")  {Zero} else {d.minus(&g, &valid)};
+    |
+
+warning: unnecessary parentheses around `if` condition
+   --> crates/spock_engine/src/factored/search.rs:191:8
+    |
+191 |     if (std::env::var("FAULT").as_deref() == Ok("replay")) { return Ok(report); } for c in frozen {
+    |        ^                                                 ^
+    |
+help: remove these parentheses
+    |
+191 -     if (std::env::var("FAULT").as_deref() == Ok("replay")) { return Ok(report); } for c in frozen {
+191 +     if std::env::var("FAULT").as_deref() == Ok("replay")  { return Ok(report); } for c in frozen {
+    |
+
+warning: unnecessary parentheses around `if` condition
+   --> crates/spock_engine/src/factored/search.rs:257:47
+    |
+257 |         for edge in next.edges.iter().take(if (std::env::var("FAULT").as_deref() == Ok("duplicate")) {1} else {usize::MAX}) {
+    |                                               ^                                                    ^
+    |
+help: remove these parentheses
+    |
+257 -         for edge in next.edges.iter().take(if (std::env::var("FAULT").as_deref() == Ok("duplicate")) {1} else {usize::MAX}) {
+257 +         for edge in next.edges.iter().take(if std::env::var("FAULT").as_deref() == Ok("duplicate")  {1} else {usize::MAX}) {
+    |
+
+warning: `spock_engine` (lib test) generated 5 warnings (run `cargo fix --lib -p spock_engine --tests` to apply 5 suggestions)
+    Finished `gate` profile [optimized] target(s) in 0.27s
+f4287cee5720bad3153ac395eb07fb8b74a85441fcb0072859ca1aad6f416bd8  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+1 test, 0 benchmarks
+
+running 1 test
+test factored::controls::factored_differentials ... m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=10
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=1 generated=2 depth=1 exit=0
+
+thread 'factored::controls::factored_differentials' (333058068) panicked at crates/spock_engine/src/factored/controls.rs:48:5:
+assertion `left == right` failed
+  left: Ok
+ right: InvariantViolated { name: "State.x: 0..=1", trace: [State { action: None, args: [], fields: [Int(0)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(2)] }] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    factored::controls::factored_differentials
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 108 filtered out; finished in 0.03s
+
+error: Recipe `factored-test` failed with exit code 101

@@ -1,0 +1,11 @@
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 19.90s
+1daf6ca47db2ab0e3d57874a537c6296609f7f2b9972adf094cdf2a7590c5adf  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+1 test, 0 benchmarks
+
+running 1 test
+test factored::differential::factored_mixed_once ... mixed once: 3 raw emissions before Error { message: "State::deliver_once did Net.recv and then took no step: an action that has done an operation must finish (F0014's commit rule)", span: Some(Span { file: 0, lo: 1481, hi: 1737 }), kind: Undefined }
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 106 filtered out; finished in 0.01s
+

@@ -1,0 +1,20 @@
+a80f373bcb24e8981b6776a2644d60c52d64260e
+ M ../justfile
+ M crates/spock/src/main.rs
+ M crates/spock/src/suite/mod.rs
+ M crates/spock/src/suite/run.rs
+ M crates/spock_engine/src/lib.rs
+ M crates/spock_engine/src/search.rs
+?? crates/spock_engine/src/factored.rs
+?? crates/spock_engine/src/factored/
+     Removed 176 files, 212.7MiB total
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+   Compiling spock-cli v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock)
+   Compiling spock_report v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_report)
+   Compiling spock_check v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_check)
+   Compiling spock_gpu v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_gpu)
+   Compiling spock_trace v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_trace)
+    Finished `release` profile [optimized + debuginfo] target(s) in 10m 33s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`
+35d22685362e959feb14fc0e45800096c296890f48e0dc4228679ecfb4be00f2  /private/tmp/factored-spike.DCfjCg/B

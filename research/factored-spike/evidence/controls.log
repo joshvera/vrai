@@ -1,0 +1,26 @@
+     Removed 43 files, 120.8MiB total
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 14.44s
+0f46e089f70bef63029be41cdc496b3fcab325518dd712a315d3b31a4d670cbc  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+5 tests, 0 benchmarks
+
+running 5 tests
+test factored::controls::factored_commit ... ok: distinct=90 generated=319 depth=9 exit=0
+gap: distinct=6 generated=6 depth=3 exit=150
+once: distinct=42 generated=75 depth=5 exit=150
+ok
+test factored::controls::factored_jit_parent_order ... false: Report { distinct: 3, generated: 3, depth: 2, elapsed: 906.375µs, outcome: InvariantViolated { name: "State::avoid_two", trace: [State { action: None, args: [], fields: [Int(0)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(2)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+true: Report { distinct: 3, generated: 3, depth: 2, elapsed: 912.708µs, outcome: InvariantViolated { name: "State::avoid_three", trace: [State { action: None, args: [], fields: [Int(1)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(3)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+ok
+test factored::controls::factored_order_and_removed_candidate ... m: distinct=3 generated=3 depth=2 exit=12
+m: distinct=3 generated=3 depth=2 exit=12
+ok
+test factored::controls::factored_ring_every_subset ... 64/64 exact ring subsets, early and delayed
+bag: distinct=6 generated=7 depth=6 exit=0
+bag: distinct=3 generated=4 depth=3 exit=12
+ok
+test factored::ring::factored_pair_projection ... bag N=3: pairs {0, 1, 2, 4}, conserved {Ring(0, Some(0)), Ring(0, Some(1)), Ring(0, Some(2)), Ring(1, None), Ring(2, None), Ring(4, None)}
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.05s
+

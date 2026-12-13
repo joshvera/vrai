@@ -1,0 +1,4 @@
+cd spock && cargo +1.97 fmt -p spock_engine -p spock-cli
+error: 'cargo-fmt' is not installed for the toolchain '1.97-aarch64-apple-darwin'.
+help: run `rustup component add --toolchain 1.97-aarch64-apple-darwin rustfmt` to install it
+error: Recipe `factored-fmt` failed on line 186 with exit code 1
