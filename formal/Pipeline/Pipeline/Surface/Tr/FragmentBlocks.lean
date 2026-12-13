@@ -779,4 +779,123 @@ theorem bare_tag (d : Nat) {st : St} {key sp id i name cs} (x : Ident) (p : Span
     fr.record, fr.mono, ordinary, Bool.false_or]
   rfl
 
+/-- The right-hand literal in an integer comparison is checked by
+pairRhs, which uses the sibling type and keeps the literal metadata. -/
+theorem int_pair_rhs (d : Nat) {st key sp} (n : Int) (fr : FreshType st key sp) :
+    (pairRhsAt (d + 3) {ty := .int} (.mk (.int n) sp)).run st =
+      .ok (({ty := .int}, {ty := .int, lit := some n}), saveType st key sp .int) := by
+  have inner : (exprInnerAt (d + 2) (.mk (.int n) sp) (some .int)).run st =
+      .ok ({ty := .int, lit := some n}, saveType st key sp .int) := by
+    apply record_inner fr
+    rw [exprBodyAt] <;> try simp
+    rfl
+  have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
+  have no : needsCoerce .int .int = false := by
+    rw [needsCoerce.eq_def, ite_eq_left (beq_self_eq_true _)]
+  rw [pairRhsAt]
+  simp only [sib, StateT.run_bind, inner, ok_bind, pairCheckedV, expectTy,
+    compatible_self, no, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+  rfl
+
+/-- A state field on the left and an integer literal on the right.
+The root can start with the base and end with the literal. -/
+structure FieldLt where
+  base : Span
+  field : Ident
+  proj : Span
+  value : Int
+  rhs : Span
+  root : Span
+
+namespace FieldLt
+
+def term (r : FieldLt) (k : _root_.Surface.ExprKind) : _root_.Surface.Expr :=
+  .mk (.binary .lt (.mk (.field (.mk k r.base) r.field) r.proj)
+    (.mk (.int r.value) r.rhs)) r.root
+
+def written (r : FieldLt) (id : Nat) (st : St) (key : String) : St :=
+  let lhs := saveType (saveType st key r.base (.def_ id)) key r.proj .int
+  saveType (saveType lhs key r.rhs .int) key r.root .bool
+
+structure Slots (r : FieldLt) (st : St) (key : String) : Prop where
+  base : FreshType st key r.base
+  proj : FreshType st key r.proj
+  rhs : FreshType st key r.rhs
+  root : FreshType st key r.root
+  baseEnd : r.base.hi < r.proj.hi
+  rightEnd : r.proj.hi < r.rhs.hi
+  rootEnd : r.proj.hi < r.root.hi
+  starts : r.root.lo < r.rhs.lo
+
+private theorem fresh_leaf {st t id key k sp} (leaf : StateLeaf st id key k t)
+    (fr : FreshType st key sp) : FreshType t key sp := by
+  cases leaf with
+  | self => exact fr
+  | param =>
+    unfold saveLocal
+    split <;> exact ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
+
+private theorem pair (r : FieldLt) (d : Nat) {st t id key k name fs}
+    (leaf : StateLeaf st id key k t)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct fs)))
+    (found : fs.find? (·.name == r.field.text) = some ⟨r.field.text, .int⟩)
+    (slots : r.Slots st key) :
+    let lhs := saveType (saveType t key r.base (.def_ id)) key r.proj .int
+    (pairAt (d + 8) (.mk (.field (.mk k r.base) r.field) r.proj)
+      (.mk (.int r.value) r.rhs)).run st =
+      .ok (({ty := .int}, {ty := .int, lit := some r.value}), saveType lhs key r.rhs .int) := by
+  have fresh := fresh_leaf leaf slots.rhs
+  have left := projection_ok d r.field leaf layout found slots.base slots.proj slots.baseEnd
+  have right := int_pair_rhs (d + 4) (st := saveType (saveType t key r.base (.def_ id))
+    key r.proj .int) r.value (fresh_end
+      (fresh_end fresh (Nat.lt_trans slots.baseEnd slots.rightEnd)) slots.rightEnd)
+  rw [pairAt]
+  simp only [untypedLiteral, Check.needsContext, show checkDepth = 99999 + 1 from rfl,
+    needsContextAt, Expr.k, StateT.run_bind, pure_bind, Bool.false_and,
+    Bool.false_eq_true, ↓reduceIte, left, ok_bind, right]
+
+theorem expr_ok (r : FieldLt) (d : Nat) {st t id key k name fs}
+    (leaf : StateLeaf st id key k t)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct fs)))
+    (found : fs.find? (·.name == r.field.text) = some ⟨r.field.text, .int⟩)
+    (slots : r.Slots st key) :
+    (exprAt (d + 13) (r.term k) (some .bool)).run st =
+      .ok ({ty := .bool}, r.written id t key) := by
+  have fresh := fresh_leaf leaf slots.root
+  let lhs := saveType (saveType t key r.base (.def_ id)) key r.proj .int
+  have last : FreshType (saveType lhs key r.rhs .int) key r.root :=
+    FieldCopy.fresh_other (fresh_end
+      (fresh_end fresh (Nat.lt_trans slots.baseEnd slots.rootEnd)) slots.rootEnd)
+      (Nat.ne_of_gt slots.starts)
+  have body : (exprBodyAt (d + 11) (r.term k) (some .bool)).run st =
+      .ok ({ty := .bool}, saveType lhs key r.rhs .int) := by
+    unfold term
+    rw [exprBodyAt.eq_def]
+    simp only [Expr.k]
+    rw [binaryAt, defaultBinaryAt] <;> try solve | simp
+    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.run_bind,
+      r.pair d leaf layout found slots, ok_bind]
+    rw [binaryValuesAt]
+    rfl
+  rw [exprAt, StateT.run_bind, record_inner last body, ok_bind]
+  exact expected_result _ _ _ (by simp [term, Expr.k])
+
+theorem block_ok (r : FieldLt) (d : Nat) (outer : Span) {st t id key k name fs}
+    (leaf : StateLeaf st id key k t)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct fs)))
+    (found : fs.find? (·.name == r.field.text) = some ⟨r.field.text, .int⟩)
+    (slots : r.Slots st key) :
+    (blockAt (d + 14) (.mk [] (r.term k) outer) (some .bool)).run st =
+      .ok ({ty := .bool}, r.written id t key) := by
+  have run := r.expr_ok d (name := name) (fs := fs) (push_leaf leaf) layout found
+    ⟨fresh_push slots.base, fresh_push slots.proj, fresh_push slots.rhs,
+      fresh_push slots.root, slots.baseEnd, slots.rightEnd, slots.rootEnd, slots.starts⟩
+  rw [blockAt, scope_run, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind,
+    StateT.run_bind, run, ok_bind, StateT.run_pure]
+  have pop : popScope (r.written id (pushScope t) key) = r.written id t key := by
+    cases syn : t.synthetic <;> simp [written, saveType, pushScope, popScope, syn]
+  exact congrArg (fun u => Except.ok (V.mk .bool none none, u)) pop
+
+end FieldLt
+
 end Pipeline.Surface.Tr.Fragment
