@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentStep
+import Pipeline.Surface.Tr.FragmentCaptureFull
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -135,5 +135,19 @@ theorem named_state (cx : Cx) (Γ : TyEnv) (fuel : Nat) (sp : SSpan) (S : Ty)
   simp only [trPath, res, bind, Except.bind]
   simp only [Cx.bindState, hr, hp, Cx.bindVar, List.lookup, beq_self_eq_true]
   exact lookup_var _ _ _ (by simp [TyEnv.extend])
+
+/-- The conclusion of Complete for the independently valid capture family.
+The source binder varies, while the other declarations and settings are fixed. -/
+theorem Capture.complete {x : String} {src : Source} (v : Valid (Witness.graph x) "demo" src) :
+    ∃ st t, Front.run (Witness.graph x) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (Witness.graph x) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨st, t, next, front, tr, accepted, ty, target, first, step, permit, check⟩ :=
+    Capture.full_ok v
+  refine ⟨st, Capture.withNames t src, front, tr, accepted, t.ok, ?_⟩
+  obtain ⟨m, s, ok⟩ := t
+  change s = .int at ty
+  subst s
+  refine ⟨_, _, _, _, first, step, permit, check, target, ?_⟩
+  repeat constructor
 
 end Pipeline.Surface.Tr.Fragment

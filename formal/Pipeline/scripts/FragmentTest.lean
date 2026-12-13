@@ -86,7 +86,17 @@ open Surface
             ``Capture.arm_lookup, ``Capture.tr_local, ``Capture.tr_fallback,
             ``Capture.tr_copy, ``Capture.tag_payloads, ``Capture.tr_tag,
             ``Capture.match_action, ``Capture.tr_projection, ``Capture.step_body,
-            ``Capture.step_act, ``Capture.steps_ok, ``Witness.capture_steps] do
+            ``Capture.step_act, ``Capture.steps_ok, ``Witness.capture_steps,
+            ``allocation_units, ``declaration_units, ``Capture.unit_frame,
+            ``Capture.type_ok_of, ``Capture.predicate_defs, ``Capture.type_ok,
+            ``Witness.capture_type_ok, ``Capture.at_int, ``Capture.pred_field,
+            ``Capture.tr_safe, ``Capture.pred_block, ``Capture.pred_fn,
+            ``Capture.allowed_fn, ``Capture.safe_fn, ``Capture.source_predicates,
+            ``Capture.predicate_refs, ``Capture.predicate_entries, ``Capture.predicate_lists,
+            ``Capture.predicates_ok, ``Witness.capture_predicates, ``Capture.settings_of,
+            ``Capture.settings_run, ``Capture.model_of, ``Capture.model_ok,
+            ``Witness.capture_model, ``Capture.predicate_names, ``Capture.metadata,
+            ``Capture.full_of, ``Capture.full_ok, ``Capture.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
