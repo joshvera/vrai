@@ -10,64 +10,101 @@ variable {s : Schema} {h : Header} {hs : List Header} {id : Nat} {st last : St}
 
 variable {xs : LocalWrites}
 
-theorem local_positions (tree : ParamFormula e ps qs xs n) (loc : Syntax.Located outer e) :
-    (∀ w ∈ xs, Syntax.Inside outer w.1) ∧ xs.Pairwise (fun a b => a.1 ≠ b.1) := by
+def LocalRange (outer : Span) (xs : LocalWrites) : Prop :=
+  (∀ w ∈ xs, Syntax.Inside outer w.1) ∧ xs.Pairwise (fun a b => a.1 ≠ b.1)
+
+private theorem local_join {x y : Span} {xs ys}
+    (left : Syntax.Inside outer x) (right : Syntax.Inside outer y) (sep : x.hi ≤ y.lo)
+    (a : LocalRange x xs) (b : LocalRange y ys) :
+    LocalRange outer (ys ++ xs) ∧ LocalRange outer (xs ++ ys) := by
+  have ne : ∀ w ∈ ys, ∀ v ∈ xs, w.1 ≠ v.1 := by
+    intro w i v j eq
+    obtain ⟨u,m,z⟩ := b.1 w i
+    obtain ⟨p,q,t⟩ := a.1 v j
+    rw [eq] at u m z
+    omega
+  have l : ∀ w ∈ xs, Syntax.Inside outer w.1 := fun w i => left.trans (a.1 w i)
+  have r : ∀ w ∈ ys, Syntax.Inside outer w.1 := fun w i => right.trans (b.1 w i)
+  exact ⟨⟨List.forall_mem_append.mpr ⟨r,l⟩,List.pairwise_append.mpr ⟨b.2,a.2,ne⟩⟩,
+    List.forall_mem_append.mpr ⟨l,r⟩,List.pairwise_append.mpr
+      ⟨a.2,b.2,fun v i w j => Ne.symm (ne w j v i)⟩⟩
+
+theorem int_locals (tree : IntOperand e ps xs n) (loc : Syntax.Located outer e) :
+    LocalRange outer xs := by
   induction tree generalizing outer with
-  | lit | lt => simp
-  | named r =>
-    unfold FieldLt.term NamedLt.kind at loc
-    exact ⟨List.forall_mem_singleton.mpr loc.binary.1.projection.1.pathSpan,
-      List.pairwise_singleton _ _⟩
+  | lit | negative => simp [LocalRange]
+  | field ref =>
+    cases ref with
+    | receiver => simp [LocalRange,FieldCopy.Base.paths]
+    | named use path =>
+      exact ⟨List.forall_mem_singleton.mpr loc.projection.1.pathSpan,List.pairwise_singleton _ _⟩
+  | @arithPair l r _ _ _ _ _ _ _ _ _ _ _ _ il ir =>
+    cases l; cases r
+    obtain ⟨left,right,_,sep,_⟩ := loc.binary
+    have both := local_join left.span right.span sep (il left.tight) (ir right.tight)
+    unfold orderedPair
+    split <;> first | exact both.2 | exact both.1
+
+theorem numeric_locals (tree : NumericFormula e ps qs xs n) (loc : Syntax.Located outer e) :
+    LocalRange outer xs := by
+  induction tree generalizing outer with
+  | lit => simp [LocalRange]
+  | @test l r _ _ _ _ _ _ _ _ _ il ir =>
+    cases l; cases r
+    obtain ⟨left,right,_,sep,_⟩ := loc.binary
+    have both := local_join left.span right.span sep (int_locals il left.tight) (int_locals ir right.tight)
+    unfold orderedPair
+    split <;> first | exact both.2 | exact both.1
   | @neg e _ _ _ _ _ _ ih => cases e; exact ih loc.unary
   | @group e _ _ _ _ _ _ _ ih => cases e; exact ih loc.group
   | @equal l r _ _ _ _ _ _ _ _ _ _ _ il ir
   | @conj l r _ _ _ _ _ _ _ _ _ _ _ il ir =>
     cases l; cases r
     obtain ⟨left,right,_,sep,_⟩ := loc.binary
-    obtain ⟨a,da⟩ := il left.tight
-    obtain ⟨b,db⟩ := ir right.tight
-    refine ⟨List.forall_mem_append.mpr ⟨fun w m => right.span.trans (b w m),
-      fun w m => left.span.trans (a w m)⟩,List.pairwise_append.mpr ⟨db,da,?_⟩⟩
-    intro w i v j eq
-    obtain ⟨x,y,z⟩ := b w i
-    obtain ⟨p,q,t⟩ := a v j
-    rw [eq] at x y z
-    omega
+    exact (local_join left.span right.span sep (il left.tight) (ir right.tight)).1
+
+theorem local_positions (tree : ParamFormula e ps qs xs n) (loc : Syntax.Located outer e) :
+    (∀ w ∈ xs, Syntax.Inside outer w.1) ∧ xs.Pairwise (fun a b => a.1 ≠ b.1) := by
+  exact numeric_locals tree.numeric loc
 
 def finishParams (ps : TypeWrites) (xs : LocalWrites) (id : Nat) (h : Header) (st : St) : St :=
   {leaveBody st (write id (headerKey h) (enterBody id h st) ps xs) with cur := 0}
 
-theorem param_inside (tree : ParamFormula e ps qs xs n) (loc : Syntax.Located outer e) :
+theorem numeric_inside (tree : NumericFormula e ps qs xs n) (loc : Syntax.Located outer e) :
     ∀ w ∈ ps, Syntax.Inside outer w.1 := by
-  have sub := (param_positions tree loc).1
+  have sub := (numeric_positions tree loc).1
   cases e
   exact fun w m => loc.span.trans (sub.inside w m)
 
-theorem param_advance (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+theorem param_inside (tree : ParamFormula e ps qs xs n) (loc : Syntax.Located outer e) :
+    ∀ w ∈ ps, Syntax.Inside outer w.1 := by
+  exact numeric_inside tree.numeric loc
+
+theorem numeric_advance (tree : NumericFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id st) (ds : List Check.Diag) :
     (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run (finishParams ps xs id h st) ∧
     LoopReady s id hs (finishParams ps xs id h st) := by
   obtain ⟨placed,input,sig,hit,_⟩ := ready.inputs h (.head _)
-  obtain ⟨a,small⟩ := param_inputs tree shape input placed sig
+  obtain ⟨a,small⟩ := numeric_inputs tree shape input placed sig
   have loc := placed.tail shape
-  have ins := param_inside tree loc
+  have ins := numeric_inside tree loc
   let t := enterBody id h st
   have slots : Scoped s h id t ps xs :=
     ⟨⟨⟨scalar.layout⟩, fun has => .self has (by simp [t,enterBody,bodyContext,has]),
-      (param_positions tree loc).1.unique,fun w m => ready.fresh (.head _) (ins w m)⟩,by
+      (numeric_positions tree loc).1.unique,fun w m => ready.fresh (.head _) (ins w m)⟩,by
         intro w _ absent x ty pos one same
         simp [t,enterBody,bodyContext,formalNames,absent,one,same]⟩
   constructor
   · have run : (checkBody id h.2).run t = .ok ((), write id (headerKey h) t ps xs) := by
       simp only [checkBody, a.2.2.1, Check.block, shape, StateT.run_bind]
       rw [show checkDepth = 99996 + 3 + 1 from rfl, slots.group outer
-        (fun u r => ((param_runs tree small loc a).1 (d := 99996) r (by omega) (.inr rfl)).1)]
+        (fun u r => ((numeric_runs tree small loc a).1 (d := 99996) r (by omega) (.inr rfl)).1)]
       rfl
     rw [bodyLoop_cons ready.scope sig hit, run]
     rfl
   · apply ready.written_tail
     intro start
-    have paths := (local_positions tree loc).1
+    have paths := (numeric_locals tree loc).1
     clear slots tree
     induction ps with
     | nil =>
@@ -84,11 +121,17 @@ theorem param_advance (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk
         (fun k m => Nat.le_trans p.2.2 ((List.pairwise_cons.mp ready.ordered).1 k m))
         (headerKey h) (w.2.ty id)
 
-theorem param_keeps (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+theorem param_advance (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id st) (ds : List Check.Diag) :
+    (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run (finishParams ps xs id h st) ∧
+    LoopReady s id hs (finishParams ps xs id h st) := by
+  exact numeric_advance tree.numeric shape ready scalar ds
+
+theorem numeric_keeps (tree : NumericFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (placed : Syntax.Placed h.2) (id : Nat) (st : St) {cut : Nat} (late : cut ≤ h.2.span.lo) :
     Earlier cut st (finishParams ps xs id h st) := by
-  have ins := param_inside tree (placed.tail shape)
-  have paths := (local_positions tree (placed.tail shape)).1
+  have ins := numeric_inside tree (placed.tail shape)
+  have paths := (numeric_locals tree (placed.tail shape)).1
   apply Earlier.leave
   clear tree
   induction ps with
@@ -101,6 +144,11 @@ theorem param_keeps (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [
   | cons w ps ih =>
     obtain ⟨p,rest⟩ := List.forall_mem_cons.mp ins
     exact (ih rest).save_type (Nat.le_trans late p.1) (headerKey h) (w.2.ty id)
+
+theorem param_keeps (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (placed : Syntax.Placed h.2) (id : Nat) (st : St) {cut : Nat} (late : cut ≤ h.2.span.lo) :
+    Earlier cut st (finishParams ps xs id h st) := by
+  exact numeric_keeps tree.numeric shape placed id st late
 
 def finish (ps : TypeWrites) (id : Nat) (h : Header) (st : St) : St :=
   finishParams ps [] id h st
@@ -156,7 +204,7 @@ private theorem tables {key w} (fresh : FreshType st key w.1) (distinct : Distin
 def Reads (id : Nat) (cx : Cx) (ps : TypeWrites) : Prop :=
   ∀ w ∈ ps, cx.tyAtRec cx.unit w.1 = some (w.2.ty id)
 
-theorem param_types (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+theorem numeric_types (tree : NumericFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last) :
     let cx := NamedLt.bound h last
     Reads id cx ps ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ ps, p ≠ w.1) →
@@ -174,8 +222,8 @@ theorem param_types (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [
   constructor
   · intro w m
     have loc := (ready.inputs h (.head _)).1.tail shape
-    have ins := param_inside tree loc w m
-    obtain ⟨a,b⟩ := tables (ready.fresh (.head _) ins) (param_positions tree loc).1.unique m id
+    have ins := numeric_inside tree loc w m
+    obtain ⟨a,b⟩ := tables (ready.fresh (.head _) ins) (numeric_positions tree loc).1.unique m id
     rw [cur] at a b
     rw [read ins]
     obtain ⟨_,_,_,ty,mono⟩ := local_frame (headerKey h) (save id (headerKey h) (enterBody id h st) ps) xs
@@ -189,6 +237,13 @@ theorem param_types (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [
     rw [read ins]
     obtain ⟨_,_,_,ty,mono⟩ := local_frame (headerKey h) (save id (headerKey h) (enterBody id h st) ps) xs
     simp only [Cx.tyAtRec,key,finishParams,leaveBody,← commute,ty,mono,a,b,Option.orElse_none]
+
+theorem param_types (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last) :
+    let cx := NamedLt.bound h last
+    Reads id cx ps ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ ps, p ≠ w.1) →
+      cx.tyAtRec cx.unit p = none := by
+  exact numeric_types tree.numeric shape ready body
 
 theorem reads (tree : Mixed e ps qs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finish ps id h st) last) :

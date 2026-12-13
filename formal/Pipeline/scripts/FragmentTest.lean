@@ -241,7 +241,23 @@ open Surface
             ``Witness.Arguments.conjunction, ``Witness.Arguments.equality,
             ``Witness.Arguments.outside, ``Witness.Arguments.inputs,
             ``Witness.Arguments.recordings, ``Inventory.complete_params,
-            ``Witness.Arguments.complete] do
+            ``Witness.Arguments.complete,
+            ``fresh_int_step, ``ParamFormula.numeric, ``Mixed.int_positions,
+            ``Mixed.numeric_positions, ``Mixed.numeric_closed, ``Mixed.Input.field,
+            ``Mixed.int_closed, ``Mixed.Input.split_pair, ``Mixed.int_bound,
+            ``Mixed.numeric_bound, ``Mixed.numeric_inputs, ``Mixed.int_pair, ``Mixed.int_runs,
+            ``Mixed.test_body, ``Mixed.numeric_context_free, ``Mixed.numeric_runs,
+            ``Mixed.int_locals, ``Mixed.numeric_locals, ``Mixed.numeric_inside,
+            ``Mixed.numeric_advance, ``Mixed.numeric_keeps, ``Mixed.numeric_types,
+            ``Mixed.numeric_names, ``Mixed.within, ``Mixed.operands, ``Mixed.int_translate,
+            ``Mixed.test_translate, ``Mixed.numeric_no_bv, ``Mixed.numeric_translate,
+            ``Mixed.numeric_predicate, ``Inventory.WithParams.integers,
+            ``Inventory.WithIntegers.advance, ``Inventory.numeric_loop,
+            ``Inventory.Targets.numeric_fields, ``Inventory.numeric_terms,
+            ``Inventory.numeric_reads, ``Witness.Numbers.conjunction,
+            ``Witness.Numbers.equality, ``Witness.Numbers.outside, ``Witness.Numbers.inputs,
+            ``Witness.Numbers.recordings, ``Inventory.complete_integers,
+            ``Witness.Numbers.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

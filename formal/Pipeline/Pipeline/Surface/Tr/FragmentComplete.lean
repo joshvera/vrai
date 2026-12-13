@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentParamWitness
+import Pipeline.Surface.Tr.FragmentIntWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,16 +341,23 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
-/-- Nested comparisons on a named parameter or receiver may occur
-inside Boolean formulas. The extra hypothesis only describes body syntax. -/
+/-- Integer comparisons can infer either side first and occur under
+Boolean connectives. The extra hypothesis only describes body syntax. -/
+theorem complete_integers {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithIntegers h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := numeric_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 theorem complete_params {g : Graph} {m : String} {src : Source}
     (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithParams h) :
     ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src st t := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := param_terms v forms
-  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
-  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+  exact complete_integers v (fun f i h j => (forms f i h j).integers)
 
 /-- Nested receiver comparisons and closed Boolean leaves can share
 a formula. The extra hypothesis only describes body syntax. -/
@@ -389,6 +396,14 @@ theorem complete_extended {g : Graph} {m : String} {src : Source}
 end Inventory
 
 namespace Witness
+
+theorem Numbers.complete :
+    ∃ src st t, Valid Numbers.graph "tiny" src ∧ Front.run Numbers.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Numbers.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Numbers.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_integers v forms
+  exact ⟨src,st,t,v,ok⟩
 
 theorem Arguments.complete :
     ∃ src st t, Valid Arguments.graph "tiny" src ∧ Front.run Arguments.graph "tiny" = .ok st ∧

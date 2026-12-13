@@ -66,7 +66,7 @@ private theorem skip_types (id : Nat) (key : String) (p : Span) (ps : TypeWrites
 def Names (cx : Cx) (xs : LocalWrites) : Prop :=
   ∀ w ∈ xs, cx.resAtRec cx.unit w.1 = some (.local_ w.2)
 
-theorem param_names {s h hs id last e ps qs n outer} (tree : ParamFormula e ps qs xs n)
+theorem numeric_names {s h hs id last e ps qs n outer} (tree : NumericFormula e ps qs xs n)
     (shape : h.2.body = .mk [] e outer) (ready : LoopReady s id (h :: hs) st)
     (body : Positions.BodyAt h (finishParams ps xs id h st) last) :
     let cx := NamedLt.bound h last
@@ -83,7 +83,7 @@ theorem param_names {s h hs id last e ps qs n outer} (tree : ParamFormula e ps q
     rw [show {cx with st := last} = cx by rw [← state]] at eq
     rw [unit,eq,← skip_types id _ _ ps]
     simp only [Cx.resAtRec,key,finishParams,leaveBody,write,resolution,t]
-  obtain ⟨ins,uniq⟩ := local_positions tree ((ready.inputs h (.head _)).1.tail shape)
+  obtain ⟨ins,uniq⟩ := numeric_locals tree ((ready.inputs h (.head _)).1.tail shape)
   have clear {p} (inside : Syntax.Inside h.2.span p) : Vacant t p := by
     obtain ⟨a,b,c,d⟩ := ready.clear h (.head _) p inside
     exact ⟨a,b,c,d⟩
@@ -94,5 +94,13 @@ theorem param_names {s h hs id last e ps qs n outer} (tree : ParamFormula e ps q
   · intro p inside sep
     obtain ⟨a,b⟩ := missing (headerKey h) cur (clear inside) sep
     exact (read inside).trans (by rw [resolution,a,b]; rfl)
+
+theorem param_names {s h hs id last e ps qs n outer} (tree : ParamFormula e ps qs xs n)
+    (shape : h.2.body = .mk [] e outer) (ready : LoopReady s id (h :: hs) st)
+    (body : Positions.BodyAt h (finishParams ps xs id h st) last) :
+    let cx := NamedLt.bound h last
+    Names cx xs ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ xs, p ≠ w.1) →
+      cx.resAtRec cx.unit p = none := by
+  exact numeric_names tree.numeric shape ready body
 
 end Pipeline.Surface.Tr.Fragment.Mixed

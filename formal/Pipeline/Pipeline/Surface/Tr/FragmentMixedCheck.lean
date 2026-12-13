@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentMixedWrites
+import Pipeline.Surface.Tr.FragmentIntCheck
 
 /-! # Experimental F0019 / #248, mixed predicates at both checker entry points -/
 
@@ -10,7 +10,7 @@ variable {s : Schema} {h : Header} {e : _root_.Surface.Expr} {ps qs : TypeWrites
 
 variable {xs ys : LocalWrites}
 
-theorem param_context_free (tree : ParamFormula e ps qs xs n) {d : Nat} (depth : n ≤ d) (st : St) :
+theorem numeric_context_free (tree : NumericFormula e ps qs xs n) {d : Nat} (depth : n ≤ d) (st : St) :
     (needsContextAt d e).run st = .ok (false, st) := by
   induction tree generalizing d with
   | group _ _ _ ih =>
@@ -18,6 +18,10 @@ theorem param_context_free (tree : ParamFormula e ps qs xs n) {d : Nat} (depth :
     | zero => contradiction
     | succ d => exact ih (Nat.le_of_succ_le_succ depth)
   | _ => cases d <;> first | contradiction | rfl
+
+theorem param_context_free (tree : ParamFormula e ps qs xs n) {d : Nat} (depth : n ≤ d) (st : St) :
+    (needsContextAt d e).run st = .ok (false, st) := by
+  exact numeric_context_free tree.numeric depth st
 
 theorem context_free (tree : Mixed e ps qs n) {d : Nat} (depth : n ≤ d) (st : St) :
     (needsContextAt d e).run st = .ok (false, st) :=
@@ -124,29 +128,6 @@ theorem conjunction {l r lf rs a b} (left : Flat s h l lf a) (right : Direct s h
   have both := param_conjunction (flat_iff.mpr left) (direct_iff.mpr right) sp
   exact ⟨direct_iff.mp both.1,flat_iff.mp both.2⟩
 
-private theorem comparison_slots {st id outer k} {r : FieldLt}
-    (slots : Ready s h id st r.marks) (loc : Syntax.Located outer (r.term k)) :
-    r.Slots st (headerKey h) := by
-  unfold FieldLt.term at loc
-  obtain ⟨l,right,lo,sep,hi⟩ := loc.binary
-  have lt := Nat.lt_of_le_of_lt sep right.span.2.1
-  exact
-    ⟨slots.fresh _ (.tail _ (.tail _ (.tail _ (.head _)))),
-      slots.fresh _ (.tail _ (.tail _ (.head _))), slots.fresh _ (.tail _ (.head _)),
-      slots.fresh _ (.head _), l.projection.2, lt, Nat.lt_of_lt_of_le lt hi,
-      Nat.lt_of_le_of_lt lo (Nat.lt_of_lt_of_le l.span.2.1 sep)⟩
-
-private theorem receiver {r : FieldLt} {outer} (input : Input s h (r.term .selfValue))
-    (loc : Syntax.Located outer (r.term .selfValue)) : Direct s h (r.term .selfValue) r.marks 3 := by
-  intro st id d want slots fuel context
-  obtain ⟨d,rfl⟩ : ∃ j, d = j+10 := ⟨d-10, by omega⟩
-  have a := input.receiver
-  obtain ⟨_,fields,_⟩ := slots.scalar.layout
-  have slot := slots.scalar.slot (a.fields (by rw [fields]; rfl))
-  have pos := comparison_slots slots loc
-  have body := r.comparison_body d (want := want) (slots.self a.self) slot (by simp) pos
-  exact fresh_bool_step (slots.cons.1) (by simp [FieldLt.term,Expr.k]) context body
-
 theorem scalar_fields {r : FieldLt} (lookup : s.fields.lookup r.field.text = some .int)
     (size : s.fields.length = 1) : s.fields = [(r.field.text,.int)] := by
   obtain ⟨⟨label, ty⟩, eq⟩ := List.length_eq_one_iff.mp size
@@ -157,23 +138,9 @@ theorem scalar_fields {r : FieldLt} (lookup : s.fields.lookup r.field.text = som
     rw [eq, beq_iff_eq.mp key]
   · contradiction
 
-private theorem named {r : NamedLt} {outer} (input : Input s h (r.term r.kind))
-    (loc : Syntax.Located outer (r.term r.kind)) :
-    ParamDirect s h (r.term r.kind) r.marks [(r.path,r.use.text)] 3 := by
-  intro st id d want slots fuel context
-  obtain ⟨d,rfl⟩ : ∃ j, d = j+10 := ⟨d-10, by omega⟩
-  obtain ⟨absent,⟨x,ty,pos,one,same⟩,lookup⟩ := input.named loc
-  have leaf : StateLeaf st id (headerKey h) r.kind (saveLocal st (headerKey h) r.path r.use.text) :=
-    .param r.use r.path (slots.2 _ (.head _) absent x ty pos one same)
-  obtain ⟨_,fields,_⟩ := slots.1.scalar.layout
-  have slot := slots.1.scalar.slot (scalar_fields (r := r.toFieldLt) lookup (by rw [fields]; rfl))
-  have pos := comparison_slots slots.1 loc
-  have body := r.comparison_body d (want := want) leaf slot (by simp) pos
-  exact fresh_bool_step (slots.cons.1) (by simp [FieldLt.term,Expr.k]) context body
-
-/-- Both entry points produce the same trace. Six extra layers per
-level suffice even when the checker descends through pairRhsAt. -/
-theorem param_runs (tree : ParamFormula e ps qs xs n) (small : n ≤ 16) :
+/-- exprAt and exprInnerAt agree. Flattened conjunctions omit inner
+Boolean writes. Six layers per level suffice through pairRhsAt. -/
+theorem numeric_runs (tree : NumericFormula e ps qs xs n) (small : n ≤ 16) :
     ∀ {outer}, Syntax.Located outer e → Input s h e → ParamDirect s h e ps xs n ∧ ParamFlat s h e qs xs n := by
   induction tree with
   | lit b sp =>
@@ -183,14 +150,16 @@ theorem param_runs (tree : ParamFormula e ps qs xs n) (small : n ≤ 16) :
     apply step slots.cons.1 (by simp) context
     rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
     rfl
-  | lt r =>
+  | @test l r _ _ _ _ _ _ _ sp cmp left right =>
     intro outer loc input
-    exact terminal (by intro tail; unfold FieldLt.term; rw [chain.go.eq_def] <;> rfl)
-      (direct_iff.mpr (receiver input loc))
-  | named r =>
-    intro outer loc input
-    exact terminal (by intro tail; unfold FieldLt.term; rw [chain.go.eq_def] <;> rfl)
-      (named input loc)
+    cases l; cases r
+    obtain ⟨a,b⟩ := input.split_pair (int_closed left)
+    apply terminal (by intro tail; rcases cmp with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl)
+    intro st id d want slots fuel context
+    obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
+    obtain ⟨here,rest⟩ := slots.cons
+    exact step here (by simp) context (test_body sp cmp left right
+      (int_runs left loc.binary.1 a) (int_runs right loc.binary.2.1 b) rest (by omega))
   | neg sp _ ih =>
     intro outer loc input
     apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
@@ -217,7 +186,7 @@ theorem param_runs (tree : ParamFormula e ps qs xs n) (small : n ≤ 16) :
   | @equal l r ls rs lf rf xs ys a b sp left right il ir =>
     intro outer loc input
     cases l; cases r
-    obtain ⟨a,b⟩ := input.param_pair left
+    obtain ⟨a,b⟩ := input.split_pair (numeric_closed left)
     apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
     intro st id d want slots fuel context
     obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6, by omega⟩
@@ -228,14 +197,18 @@ theorem param_runs (tree : ParamFormula e ps qs xs n) (small : n ≤ 16) :
       (by omega) (.inr rfl)).2
     apply step here (by simp) context
     have run := equality_of_checks sp context (by cases left <;> rfl)
-      (param_context_free left (by unfold checkDepth; omega) st)
-      (param_context_free right (by unfold checkDepth; omega) st) first second
+      (numeric_context_free left (by unfold checkDepth; omega) st)
+      (numeric_context_free right (by unfold checkDepth; omega) st) first second
     simpa only [write_append] using run
   | @conj l r _ _ _ _ _ _ _ _ sp left right il ir =>
     intro outer loc input
     cases l; cases r
-    obtain ⟨a,b⟩ := input.param_pair left
+    obtain ⟨a,b⟩ := input.split_pair (numeric_closed left)
     exact param_conjunction (il (by omega) loc.binary.1 a).2 (ir (by omega) loc.binary.2.1 b).1 sp
+
+theorem param_runs (tree : ParamFormula e ps qs xs n) (small : n ≤ 16) :
+    ∀ {outer}, Syntax.Located outer e → Input s h e → ParamDirect s h e ps xs n ∧ ParamFlat s h e qs xs n := by
+  exact numeric_runs tree.numeric small
 
 theorem runs (tree : Mixed e ps qs n) (small : n ≤ 16) :
     ∀ {outer}, Syntax.Located outer e → Input s h e → Direct s h e ps n ∧ Flat s h e qs n := by

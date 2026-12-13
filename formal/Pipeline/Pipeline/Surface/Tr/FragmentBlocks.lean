@@ -215,26 +215,43 @@ theorem step_block_state (d : Nat) {st t id key k sp} (outer : Span)
       else .error (mismatch sp t.types[id]!.name) := by
   rw [ite_eq_left (record_refl id).1, step_block_state_ok d outer leaf fr]
 
+/-- Preserve the literal metadata of an Int, including a negated literal.
+Neither inference nor an expected Int records a coercion. -/
+theorem fresh_int_step {d : Nat} {e : _root_.Surface.Expr} {want st t key lit negLit}
+    (slot : FreshType t key e.sp) (plain : ∀ x, e.k ≠ .set [x])
+    (context : want = none ∨ want = some Check.Ty.int)
+    (run : (exprBodyAt (d + 1) e want).run st = .ok ({ty := .int, lit, negLit}, t)) :
+    (exprAt (d + 3) e want).run st =
+      .ok ({ty := .int, lit, negLit}, saveType t key e.sp .int) ∧
+    (exprInnerAt (d + 2) e want).run st =
+      .ok ({ty := .int, lit, negLit}, saveType t key e.sp .int) := by
+  have inner := record_inner slot run
+  refine ⟨?_,inner⟩
+  rw [exprAt, StateT.run_bind, inner, ok_bind]
+  rcases context with rfl | rfl
+  · rfl
+  have no : needsCoerce .int .int = false := by
+    rw [needsCoerce.eq_def, ite_eq_left (beq_self_eq_true _)]
+  have ne : (Check.Ty.int == .nat) = false := by decide
+  unfold expectedV
+  dsimp only
+  split
+  · rename_i x bad
+    exact (plain _ bad).elim
+  simp only [expectTy, compatible_self, no, coerce, narrowsToNat, ne,
+    Bool.not_false, Bool.false_eq_true, ↓reduceIte, StateT.run_bind, StateT.run_get,
+    pure_bind, Bool.and_false, Bool.false_and]
+  split <;> first | rfl | split <;> first | rfl | split <;> rfl
+
 /-- The integer field keeps its literal metadata. An expected Int cannot
 trigger fixed-width checking, narrowing to Nat or a coercion recording. -/
 theorem int_value_ok (d : Nat) {st : St} {key : String} {sp : Span} (n : Int)
     (fr : FreshType st key sp) :
     (exprAt (d + 3) (.mk (.int n) sp) (some .int)).run st =
       .ok ({ty := .int, lit := some n}, saveType st key sp .int) := by
-  have inner : (exprInnerAt (d + 2) (.mk (.int n) sp) (some .int)).run st =
-      .ok ({ty := .int, lit := some n}, saveType st key sp .int) := by
-    apply record_inner fr
-    rw [exprBodyAt] <;> try simp
-    rfl
-  rw [exprAt, StateT.run_bind, inner, ok_bind]
-  generalize saveType st key sp .int = t
-  have no : needsCoerce .int .int = false := by
-    rw [needsCoerce.eq_def, ite_eq_left (beq_self_eq_true _)]
-  have ne : (Check.Ty.int == .nat) = false := by decide
-  simp only [expectedV, Expr.k, expectTy, compatible_self, no, coerce, narrowsToNat, ne,
-    Bool.not_false, Bool.false_eq_true, ↓reduceIte, StateT.run_bind, StateT.run_get,
-    pure_bind, Bool.and_false, Bool.false_and]
-  split <;> first | rfl | split <;> first | rfl | split <;> rfl
+  refine (fresh_int_step fr (by simp [Expr.k]) (.inr rfl) ?_).1
+  rw [exprBodyAt] <;> try simp
+  rfl
 
 /-- A singleton explicit field in a record literal. These are just source
 labels and spans, independent of resolution and the checker state. -/

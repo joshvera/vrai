@@ -1,0 +1,194 @@
+import Pipeline.Surface.Tr.FragmentMixedWrites
+
+/-! # Experimental F0019 / #248, integer pairs in either inference order -/
+
+namespace Pipeline.Surface.Tr.Fragment.Mixed
+open _root_.Surface _root_.Surface.Check
+
+variable {s : Schema} {h : Header} {id : Nat} {st : St}
+  {e l r : _root_.Surface.Expr} {ps ls rs : TypeWrites} {xs ys : LocalWrites}
+  {a b n d : Nat}
+
+private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
+    (Except.ok x >>= k) = k x := rfl
+
+/-- The same metadata and whole state at both checker entry points. -/
+def IntegerRun (s : Schema) (h : Header) (e : _root_.Surface.Expr)
+    (ps : TypeWrites) (xs : LocalWrites) (n : Nat) : Prop :=
+  ∀ {st id d want}, Scoped s h id st ps xs → 6 * n ≤ d →
+    (want = none ∨ want = some Check.Ty.int) → ∃ lit negLit,
+      (exprAt (d+3) e want).run st =
+        .ok ({ty := .int, lit, negLit},write id (headerKey h) st ps xs) ∧
+      (exprInnerAt (d+2) e want).run st =
+        .ok ({ty := .int, lit, negLit},write id (headerKey h) st ps xs)
+
+private theorem checked {a b c d : Option Int} {sp : Span} :
+    (pairCheckedV {ty := .int,lit := a,negLit := b} {ty := .int,lit := c,negLit := d} sp).run st =
+      .ok (({ty := .int,lit := a,negLit := b},{ty := .int,lit := c,negLit := d}),st) := by
+  have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
+  have no : needsCoerce .int .int = false := by rw [needsCoerce.eq_def,ite_eq_left (beq_self_eq_true _)]
+  simp only [pairCheckedV, sib, expectTy, compatible_self, no, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
+  rfl
+
+private theorem free (tree : IntOperand e ps xs n) (st : St) :
+    (needsContextAt checkDepth e).run st = .ok (false,st) := by
+  cases tree <;> rfl
+
+private theorem literal (tree : IntOperand e ps xs n) : untypedLiteral e = literalForm e := by
+  cases tree <;> rfl
+
+/-- In the deferred-literal case both visits infer. Otherwise pairRhsAt
+checks the second operand with the first operand’s sibling type. The
+result pair is always in source order. -/
+theorem int_pair (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)
+    (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b)
+    (slots : Scoped s h id st (orderedPair l r ls rs) (orderedPair l r xs ys))
+    (fuel : 6 * max a b ≤ d) :
+    ∃ u v w z, (pairAt (d+4) l r).run st =
+      .ok (({ty := .int,lit := u,negLit := v},{ty := .int,lit := w,negLit := z}),
+        write id (headerKey h) st (orderedPair l r ls rs) (orderedPair l r xs ys)) := by
+  rw [pairAt]
+  simp only [Check.needsContext,free right,StateT.run_bind,ok_bind,literal left,
+    literal right,Bool.not_false,Bool.and_true]
+  unfold orderedPair at slots ⊢
+  by_cases flip : (literalForm l && !literalForm r) = true
+  · simp only [flip,↓reduceIte] at slots ⊢
+    obtain ⟨sr,sl⟩ := slots.append
+    obtain ⟨w,z,first,_⟩ := ir (d := d) sr (by omega) (.inl rfl)
+    obtain ⟨u,v,second,_⟩ := il (d := d) sl (by omega) (.inl rfl)
+    refine ⟨u,v,w,z,?_⟩
+    simp only [StateT.run_bind,first,ok_bind,isBv,Bool.false_eq_true,↓reduceIte,
+      second,checked,write_append]
+  · simp only [flip,Bool.false_eq_true,↓reduceIte,StateT.run_bind,
+      free left,free right,ok_bind,Bool.false_and] at slots ⊢
+    obtain ⟨sl,sr⟩ := slots.append
+    obtain ⟨u,v,first,_⟩ := il (d := d) sl (by omega) (.inl rfl)
+    obtain ⟨w,z,_,second⟩ := ir (d := d) sr (by omega) (.inr rfl)
+    refine ⟨u,v,w,z,?_⟩
+    rw [first,ok_bind,pairRhsAt]
+    have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
+    simp only [sib,StateT.run_bind,second,ok_bind,checked,write_append]
+
+private theorem int_step {k sp want lit negLit}
+    (fr : FreshType (write id (headerKey h) st ps xs) (headerKey h) sp)
+    (plain : ∀ x, k ≠ .set [x]) (context : want = none ∨ want = some Check.Ty.int)
+    (body : (exprBodyAt (d+1) (.mk k sp) want).run st =
+      .ok ({ty := .int,lit,negLit},write id (headerKey h) st ps xs)) :
+    (exprAt (d+3) (.mk k sp) want).run st =
+      .ok ({ty := .int,lit,negLit},write id (headerKey h) st ((sp,.number)::ps) xs) ∧
+    (exprInnerAt (d+2) (.mk k sp) want).run st =
+      .ok ({ty := .int,lit,negLit},write id (headerKey h) st ((sp,.number)::ps) xs) :=
+  fresh_int_step fr plain context body
+
+private theorem number (v : Int) (sp : Span) :
+    IntegerRun s h (.mk (.int v) sp) [(sp,.number)] [] 1 := by
+  intro st id d want slots fuel context
+  refine ⟨some v,none,int_step slots.cons.1 (by simp) context ?_⟩
+  rcases context with rfl | rfl <;> rw [exprBodyAt] <;> try simp
+  all_goals rfl
+
+private theorem negative (v : Int) (p sp : Span) :
+    IntegerRun s h (.mk (.unary .neg (.mk (.int v) p)) sp) [(sp,.number),(p,.number)] [] 1 := by
+  intro st id d want slots fuel context
+  obtain ⟨d,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
+  refine ⟨none,if v > 0 then some (-v) else none,int_step slots.cons.1 (by simp) context ?_⟩
+  have sub : (exprAt (d+3) (.mk (.int v) p) none).run st =
+      .ok ({ty := .int,lit := some v},saveType st (headerKey h) p .int) := by
+    refine (fresh_int_step slots.cons.2.cons.1 (by simp [Expr.k]) (.inl rfl) ?_).1
+    rw [exprBodyAt] <;> try simp
+    rfl
+  rcases context with rfl | rfl <;> rw [exprBodyAt] <;> try solve | simp
+  all_goals
+    simp only [Expr.k,show (_root_.Surface.UnaryOp.neg == .neg) = true from rfl,
+      ↓reduceIte,bvWant,StateT.run_bind,
+      pure_bind,sub,ok_bind,isBv,Bool.false_eq_true,expectTy,compatible_self]
+    rfl
+private theorem field {outer base field sp} {ref : FieldCopy.Base}
+    (input : Input s h (.mk (.field (.mk ref.kind base) field) sp))
+    (loc : Syntax.Located outer (.mk (.field (.mk ref.kind base) field) sp)) :
+    IntegerRun s h (.mk (.field (.mk ref.kind base) field) sp)
+      [(sp,.number),(base,.state)] ref.paths 2 := by
+  intro st id d want slots fuel context
+  obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
+  obtain ⟨valid,table⟩ := input.field loc slots.1.scalar
+  let t := locals (headerKey h) st ref.paths
+  have leaf : StateLeaf st id (headerKey h) ref.kind t := by
+    cases ref with
+    | receiver => exact slots.1.self valid
+    | named use path =>
+      obtain ⟨absent,x,ty,pos,one,same⟩ := valid
+      exact .param use path (slots.2 _ (.head _) absent x ty pos one same)
+  have sub := state_value_ok d leaf (slots.1.fresh _ (.tail _ (.head _)))
+  have data : t.types = st.types := by
+    cases ref with
+    | receiver => rfl
+    | named =>
+      change (saveLocal st _ _ _).types = _
+      unfold saveLocal
+      split <;> rfl
+  have slot : (saveType t (headerKey h) base (.def_ id)).types[id]? =
+      some ⟨s.state,.struct [⟨field.text,.int⟩]⟩ := by
+    unfold saveType
+    split <;> exact data.symm ▸ table
+  obtain ⟨lt,atId⟩ := Array.getElem?_eq_some_iff.mp slot
+  refine ⟨none,none,int_step slots.cons.1 (by simp) context ?_⟩
+  rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
+  simp only [Expr.k,StateT.run_bind,sub,ok_bind,structFields,defOf,StateT.run_get,
+    StateT.run_pure,pure_bind,getElem!_pos (saveType t (headerKey h) base (.def_ id)).types id lt,
+    atId,List.find?_cons,beq_self_eq_true]
+  rfl
+
+private theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
+    (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)
+    (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b) :
+    IntegerRun s h (.mk (.binary op l r) sp) ((sp,.number) :: orderedPair l r ls rs)
+      (orderedPair l r xs ys) (max a b + 1) := by
+  intro st id d want slots fuel context
+  obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
+  obtain ⟨_,_,_,_,pair⟩ := int_pair (d := d) left right il ir slots.cons.2 (by omega)
+  refine ⟨none,none,int_step slots.cons.1 (by simp) context ?_⟩
+  rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
+  simp only [Expr.k]
+  have different : (match l.k with | .binary k _ _ => k == op | _ => false) = false := by
+    cases l with | mk k _ => cases k <;> exact single
+  rcases arith with rfl | rfl <;> rw [binaryAt.eq_def] <;> dsimp only
+  all_goals
+    rw [ite_eq_right]
+    case hnc => exact fun eq => Bool.noConfusion (different.symm.trans eq)
+    rw [defaultBinaryAt.eq_def]
+    rcases context with rfl | rfl <;>
+      simp only [Option.map_none,Option.getD_none,Option.map_some,Option.getD_some,isSetOrSeq,
+        Bool.and_false,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind] <;>
+      rw [binaryValuesAt] <;> rfl
+
+theorem int_runs (tree : IntOperand e ps xs n) :
+    ∀ {outer}, Syntax.Located outer e → Input s h e → IntegerRun s h e ps xs n := by
+  induction tree with
+  | lit v sp => exact fun _ _ => number v sp
+  | negative v p sp => exact fun _ _ => negative v p sp
+  | field => exact fun loc input => field input loc
+  | @arithPair l r _ _ _ _ _ _ _ sp op single left right il ir =>
+    intro outer loc input
+    cases l; cases r
+    obtain ⟨u,v⟩ := input.split_pair (int_closed left)
+    exact arithmetic sp op single left right (il loc.binary.1 u) (ir loc.binary.2.1 v)
+
+theorem test_body {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
+    (sp : Span) (cmp : op = .lt ∨ op = .eq)
+    (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)
+    (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b)
+    (slots : Scoped s h id st (orderedPair l r ls rs) (orderedPair l r xs ys))
+    (fuel : 6 * max a b ≤ d) :
+    (exprBodyAt (d+7) (.mk (.binary op l r) sp) want).run st =
+      .ok ({ty := .bool},write id (headerKey h) st (orderedPair l r ls rs) (orderedPair l r xs ys)) := by
+  obtain ⟨_,_,_,_,pair⟩ := int_pair left right il ir slots fuel
+  rw [exprBodyAt.eq_def]
+  simp only [Expr.k]
+  rcases cmp with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  all_goals
+    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
+    rw [binaryValuesAt]
+    rfl
+
+end Pipeline.Surface.Tr.Fragment.Mixed
