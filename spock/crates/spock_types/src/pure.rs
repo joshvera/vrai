@@ -11,7 +11,7 @@
 //! ```
 //!
 //! A trait is pure when it has a law, or when every member is a `fn` that takes `self` by
-//! value or no `self`; an `action` or a `&self` read makes it an effect (`effects::traits`).
+//! value or no `self`; stateful traits stay plain unless declared with `effect`.
 //!
 //! [`desugar`] reads a file's pure traits away before anything else sees it, so lowering, the
 //! effect checks and the Lean mirror (which reads the dump) only meet ordinary items:
@@ -40,8 +40,8 @@ use spock_syntax::{
     ast::{
         AnyBody, Arg, Arm, Binder, Block, Bound, CtorDecl, Domain, Expr, ExprKind, FieldDecl, File,
         FnItem, FnKind, Ident, ImplItem, Item, ModelEntry, ModelItem, Path, Pattern, PatternKind,
-        Payload, SelfMode, SelfParam, Stmt, StructItem, TraitItem, TraitKeyword, TypeDef, TypeExpr, TypeExprKind,
-        TypeItem,
+        Payload, SelfMode, SelfParam, Stmt, StructItem, TraitItem, TraitKeyword, TypeDef, TypeExpr,
+        TypeExprKind, TypeItem,
     },
 };
 
@@ -76,9 +76,8 @@ pub(crate) fn is_pure(t: &TraitItem) -> bool {
         && (!t.laws.is_empty() || (t.type_params.is_empty() && pure_members(t)))
 }
 
-/// `source` with each effect it declares as `trait` declared as `effect` instead, the
-/// mechanical rename `spock fmt --effects` makes. Nothing else changes, so the file means the
-/// same: only the declaration's first word is rewritten.
+/// Explicitly opt all non-pure plain declarations in to F0014. This may change
+/// acceptance, handler checks and operation traces.
 pub fn spell_effects(source: &str) -> Result<String, Diagnostic> {
     let file = spock_syntax::parse(source)?;
     let mut out = source.to_owned();
@@ -92,8 +91,7 @@ pub fn spell_effects(source: &str) -> Result<String, Diagnostic> {
     Ok(out)
 }
 
-/// The effects `file` declares with the word `trait`, Leo's spelling: what `spock lint`'s
-/// `trait-effect` reports and `spock fmt --effects` rewrites to `effect`.
+/// Non-pure plain traits eligible for the optional lint and explicit formatter conversion.
 pub fn effects_written_trait(file: &File) -> impl Iterator<Item = &TraitItem> {
     file.items.iter().filter_map(|item| match item {
         Item::Trait(t) if t.keyword == TraitKeyword::Trait && !is_pure(t) => Some(t),
@@ -112,6 +110,22 @@ fn pure_members(t: &TraitItem) -> bool {
 /// The prefix of the method a law becomes.
 pub(crate) const LAW_PREFIX: &str = "__law_";
 
+/// Imported declarations bypass the entry file's pure-trait rewrite.
+pub(crate) fn check_effect_laws(t: &TraitItem) -> R<()> {
+    if t.keyword == TraitKeyword::Effect
+        && let Some(law) = t.laws.first()
+    {
+        return err(
+            law.name.span,
+            format!(
+                "{0} is an effect, which has no laws: a trait of `fn`s and laws is `trait {0}`",
+                t.name.text
+            ),
+        );
+    }
+    Ok(())
+}
+
 /// `file` with its pure traits read away, or `None` when it declares none.
 pub(crate) fn desugar(file: &File) -> R<Option<Pure>> {
     let traits: HashMap<&str, &TraitItem> = file
@@ -125,16 +139,16 @@ pub(crate) fn desugar(file: &File) -> R<Option<Pure>> {
     for item in &file.items {
         if let Item::Trait(t) = item {
             if t.keyword == TraitKeyword::Effect {
-                if let Some(law) = t.laws.first() {
+                if file.items.iter().any(|i| {
+                    matches!(i, Item::Trait(other)
+                    if other.keyword == TraitKeyword::Trait && other.name.text == t.name.text)
+                }) {
                     return err(
-                        law.name.span,
-                        format!(
-                            "{0} is an effect, which has no laws: a trait of `fn`s and laws is \
-                             `trait {0}`",
-                            t.name.text
-                        ),
+                        t.name.span,
+                        format!("{} is declared as both trait and effect", t.name.text),
                     );
                 }
+                check_effect_laws(t)?;
                 continue;
             }
             if !t.laws.is_empty() && !t.type_params.is_empty() {

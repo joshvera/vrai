@@ -101,7 +101,7 @@ pub struct Warning {
     pub verify: String,
 }
 
-/// `file` with its effect traits read as the interfaces the effect checks know (`trait Net`
+/// `file` with its effect traits read as the interfaces the effect checks know (`effect Net`
 /// as `interface Net`, `any Net` as `Net`, `impl Net for Bag` as `impl Bag`), or `None` when
 /// it declares none. For tools that read the syntax tree in that form (the Lean mirrors).
 pub fn lift_effect_traits(file: &ast::File) -> Option<ast::File> {
@@ -113,8 +113,8 @@ pub fn lift_effect_traits(file: &ast::File) -> Option<ast::File> {
     }
 }
 
-/// The names of the file's models, in order. A model that says `type Net = any Net;` expands
-/// across all implementations of `Net` in the file (e.g. `ring[Net=GoodNet]`).
+/// The names of the file's models, in order. Unpinned plain traits expand across their
+/// implementations. For effects, `type Net = any Net;` requests this expansion.
 pub fn models(file: &ast::File) -> Vec<String> {
     match pure::desugar(file) {
         Ok(Some(p)) => lower::traits::expand_models(&p.file),

@@ -7,7 +7,7 @@ const BASE: &str = "
 type Node = 0..3;
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> (Self, Sent);
 }
@@ -506,25 +506,29 @@ fn no_second_state_by_path_and_derived_fields_close_over_their_calls() {
     assert!(message.contains("range that may be empty"), "{message}");
 }
 
-/// `trait` and `effect` (F0014 rev 2.19): an effect written either way lowers to the same
-/// program. The rename keeps every byte offset (one newline fewer before the longer word), so
-/// the programs compare whole, spans included.
 #[test]
-fn an_effect_lowers_the_same_written_trait_or_effect() {
-    let written_trait = spec(INIT, STEP, "", "type Net = Bag;");
-    let written_effect = written_trait.replacen("\n\ntrait Net {", "\neffect Net {", 1);
-    assert_ne!(written_trait, written_effect);
-    assert_eq!(written_trait.len(), written_effect.len());
-    let a = load("effects.spock", &written_trait, None).unwrap_or_else(|d| panic!("{}", d.message));
-    let b =
-        load("effects.spock", &written_effect, None).unwrap_or_else(|d| panic!("{}", d.message));
-    assert_eq!(format!("{a:?}"), format!("{b:?}"));
+fn only_explicit_conversion_opts_plain_traits_into_operation_tracing() {
+    let effect = spec(INIT, STEP, "", "type Net = Bag;");
+    let plain = effect.replacen("effect Net {", "trait Net {", 1);
+    let converted = spock_types::spell_effects(&plain).unwrap();
+    assert_ne!(plain, converted);
+    assert_eq!(effect, converted);
+    let before = load("effects.spock", &plain, None).unwrap();
+    let after = load("effects.spock", &converted, None).unwrap();
+    assert!(!before.has_ops());
+    let marks: Vec<_> = after
+        .actions
+        .iter()
+        .filter_map(|action| action.op.as_ref())
+        .map(|op| (op.interface.as_str(), op.op.as_str(), op.ctor))
+        .collect();
+    assert_eq!(marks, [("Net", "new", true), ("Net", "send", false)]);
 }
 
 #[test]
 fn an_effect_has_no_laws_and_is_never_pure() {
     let lawful = spec(INIT, STEP, "", "type Net = Bag;").replacen(
-        "trait Net {",
+        "effect Net {",
         "effect Net {\n    law always(a: Self) { true }",
         1,
     );

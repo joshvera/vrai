@@ -682,6 +682,10 @@ def desugar (file : File) (fresh : Bool := false) : R (Option File) := do
   for item in file.items do
     if let .trait t := item then
       if t.keyword == .effect then
+        if file.items.any (fun
+            | .trait other => other.keyword == .trait && other.name.text == t.name.text
+            | _ => false) then
+          err t.name.span s!"{t.name.text} is declared as both trait and effect"
         if let some l := t.laws.head? then
           err l.name.span s!"{t.name.text} is an effect, which has no laws: a trait of `fn`s and laws is `trait {t.name.text}`"
         continue
