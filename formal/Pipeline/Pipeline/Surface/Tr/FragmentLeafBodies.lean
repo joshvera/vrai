@@ -153,4 +153,15 @@ theorem capture_bool_ok :
   obtain ⟨src, f, id, st, h, v, files, start, mem, input, fn, shape, run⟩ := capture_bool
   exact ⟨src, f, id, st, h, v, files, start, mem, input, fn, shape, run.2 bool_refl.1⟩
 
+/-- Parameter lookup also holds after earlier bodies have recorded their
+types and names. Entry constructs the local scope from the header alone. -/
+theorem param_leaf {s : Schema} {h : Header} (input : BodyInput s h)
+    (act : h.2.kind = .action) {x : Ident} {p sp outer : Span}
+    (shape : h.2.body = .mk [] (.mk (.path ⟨[x], p⟩) sp) outer) (id : Nat) (st : St) :
+    StateLeaf (enterBody id h st) id (headerKey h) (.path ⟨[x], p⟩)
+      (saveLocal (enterBody id h st) (headerKey h) p x.text) := by
+  have hit := local_type _ _ id (param_lookup input act shape)
+  apply StateLeaf.param
+  simp [enterBody, bodyContext, hit]
+
 end Pipeline.Surface.Tr.Fragment

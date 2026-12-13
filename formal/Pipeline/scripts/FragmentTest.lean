@@ -29,7 +29,14 @@ open Surface
             ``compatible_self, ``bool_refl, ``record_refl, ``block_bool_ok, ``step_block_state_ok,
             ``bool_callable_ok, ``self_callable_ok, ``param_callable_ok, ``capture_bool_ok,
             ``BoolNest.bound, ``BoolNest.expr_ok, ``BoolNest.block_ok, ``BoolNest.loop_cons,
-            ``BoolNest.callable_ok, ``saveBools_frame, ``Witness.nested_ok] do
+            ``BoolNest.callable_ok, ``saveBools_frame, ``Witness.nested_ok,
+            ``Syntax.Inside.trans, ``Syntax.function_ranges, ``Syntax.Placed.tail,
+            ``Syntax.Located.span, ``Syntax.Located.unary, ``Syntax.Located.group,
+            ``Syntax.Located.pathSpan, ``param_leaf, ``header_ranges,
+            ``BoolNest.inside, ``recording_start, ``LoopReady.fresh,
+            ``LoopReady.slots, ``LoopReady.save_type, ``LoopReady.save_local,
+            ``LoopReady.advance, ``LoopReady.prefix, ``LoopReady.run_prefix,
+            ``recording_prefix, ``Witness.ordered_recordings] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

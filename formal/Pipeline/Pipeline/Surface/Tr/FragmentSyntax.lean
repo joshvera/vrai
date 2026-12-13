@@ -179,3 +179,198 @@ theorem free_identifier {g : Graph} (h : wellFormed g) {f : SourceFile} (hf : g.
   simp [no, guard, Syntax.ordered, failure] at ok
 
 end Pipeline.Surface.Tr.Fragment
+
+namespace Pipeline.Surface.Tr.Fragment.Syntax
+open _root_.Surface
+
+/-! Consequences of the private span walk for the recording proofs. -/
+
+def Inside (outer p : Span) : Prop :=
+  outer.lo ≤ p.lo ∧ p.lo < p.hi ∧ p.hi ≤ outer.hi
+
+theorem Inside.trans {a b c : Span} (ab : Inside a b) (bc : Inside b c) : Inside a c :=
+  ⟨Nat.le_trans ab.1 bc.1, bc.2.1, Nat.le_trans bc.2.2 ab.2.2⟩
+
+private theorem ordered_cons {lo hi : Nat} {p : Option Span} {ps : List (Option Span)}
+    (ok : ordered lo (p :: ps) = some hi) :
+    ∃ sp, p = some sp ∧ lo ≤ sp.lo ∧ sp.lo < sp.hi ∧ ordered sp.hi ps = some hi := by
+  cases p with
+  | none => contradiction
+  | some sp =>
+    simp only [ordered, guard] at ok
+    split at ok <;> try contradiction
+    rename_i h
+    have hs : lo ≤ sp.lo ∧ sp.lo < sp.hi := by simpa using h
+    exact ⟨sp, rfl, hs.1, hs.2, ok⟩
+
+private theorem ordered_le {lo hi : Nat} {ps : List (Option Span)}
+    (ok : ordered lo ps = some hi) : lo ≤ hi := by
+  induction ps generalizing lo with
+  | nil => exact Nat.le_of_eq (Option.some.inj ok)
+  | cons _ _ ih =>
+    obtain ⟨sp, _, a, b, tail⟩ := ordered_cons ok
+    have := ih tail
+    omega
+
+private theorem within_ok {p sp : Span} {ps : List (Option Span)}
+    (ok : withinSpan p ps = some sp) :
+    p = sp ∧ ∃ hi, ordered p.lo ps = some hi ∧ hi ≤ p.hi := by
+  simp only [withinSpan, guard, Option.bind_eq_bind, Option.bind_eq_some_iff] at ok
+  obtain ⟨_, _, hi, run, _, last, eq⟩ := ok
+  split at last <;> try contradiction
+  rename_i bound
+  exact ⟨Option.some.inj eq, hi, run, by simpa using bound⟩
+
+private theorem child {sp p : Span} {ps : List (Option Span)}
+    (ok : withinSpan sp ps = some p) {x : Option Span} (mem : x ∈ ps) :
+    ∃ q, x = some q ∧ Inside p q := by
+  obtain ⟨rfl, hi, run, bound⟩ := within_ok ok
+  suffices aux : ∀ {lo ps}, ordered lo ps = some hi → x ∈ ps →
+      ∃ q, x = some q ∧ lo ≤ q.lo ∧ q.lo < q.hi ∧ q.hi ≤ hi by
+    obtain ⟨q, hit, a, b, c⟩ := aux run mem
+    exact ⟨q, hit, a, b, Nat.le_trans c bound⟩
+  intro lo xs h hx
+  induction xs generalizing lo with
+  | nil => contradiction
+  | cons y ys ih =>
+    obtain ⟨q, hit, a, b, rest⟩ := ordered_cons h
+    rcases List.mem_cons.mp hx with rfl | tail
+    · exact ⟨q, hit, a, b, ordered_le rest⟩
+    obtain ⟨r, eq, lo', more⟩ := ih rest tail
+    exact ⟨r, eq, by omega, more⟩
+
+def Placed (f : FnItem) : Prop := function f = some f.span
+
+private def Ranges (lo hi : Nat) (fs : List FnItem) : Prop :=
+  (∀ f ∈ fs, Placed f ∧ lo ≤ f.span.lo ∧ f.span.hi ≤ hi) ∧
+    fs.Pairwise fun f g => f.span.hi ≤ g.span.lo
+
+private theorem collect_ranges {α : Type} (visit : α → Option Span) (take : α → List FnItem)
+    (one : ∀ a sp, visit a = some sp → Ranges sp.lo sp.hi (take a))
+    {lo hi : Nat} {xs : List α} (ok : ordered lo (xs.map visit) = some hi) :
+    Ranges lo hi (xs.flatMap take) := by
+  induction xs generalizing lo with
+  | nil => simp [Ranges]
+  | cons x xs ih =>
+    rw [List.map_cons] at ok
+    obtain ⟨sp, eq, a, bnd, rest⟩ := ordered_cons ok
+    obtain ⟨front, pairs⟩ := one x sp eq
+    obtain ⟨back, later⟩ := ih rest
+    rw [List.flatMap_cons]
+    refine ⟨List.forall_mem_append.mpr ⟨?_, ?_⟩, List.pairwise_append.mpr ⟨pairs, later, ?_⟩⟩
+    · intro f hf
+      obtain ⟨placed, l, r⟩ := front f hf
+      exact ⟨placed, Nat.le_trans a l, Nat.le_trans r (ordered_le rest)⟩
+    · intro f hf
+      obtain ⟨placed, l, r⟩ := back f hf
+      exact ⟨placed, by omega, r⟩
+    · intro f hf g hg
+      exact Nat.le_trans (front f hf).2.2 (back g hg).2.1
+
+private theorem one_function (f : FnItem) (sp : Span) (ok : function f = some sp) :
+    Ranges sp.lo sp.hi [f] := by
+  have eq : f.span = sp := (within_ok ok).1
+  subst sp
+  simpa [Ranges, Placed] using ok
+
+def functions : Item → List FnItem
+  | .fn f => [f]
+  | .impl i => i.items
+  | _ => []
+
+private theorem item_ranges (x : Item) (sp : Span) (ok : item x = some sp) :
+    Ranges sp.lo sp.hi (functions x) := by
+  cases x <;> simp only [functions] <;> try solve | simp [Ranges]
+  · rename_i i
+    simp only [item, Option.bind_eq_bind, Option.bind_eq_some_iff] at ok
+    obtain ⟨_, _, run⟩ := ok
+    obtain ⟨rfl, hi, ord, upper⟩ := within_ok run
+    obtain ⟨p, _, l, r, tail⟩ := ordered_cons ord
+    have bounds := collect_ranges function (fun f => [f]) one_function tail
+    simp only [List.flatMap_singleton'] at bounds
+    refine ⟨?_, bounds.2⟩
+    intro f hf
+    obtain ⟨placed, a, b⟩ := bounds.1 f hf
+    exact ⟨placed, by omega, Nat.le_trans b upper⟩
+  · exact one_function _ _ ok
+
+theorem function_ranges {g : Graph} (ok : wellFormed g)
+    {f : SourceFile} (hf : g.files = [f]) :
+    (∀ fn ∈ f.ast.items.flatMap functions, Placed fn) ∧
+      (f.ast.items.flatMap functions).Pairwise fun a b => a.span.hi ≤ b.span.lo := by
+  simp only [wellFormed, hf, Bool.and_eq_true] at ok
+  obtain ⟨_, ord⟩ := Option.isSome_iff_exists.mp ok.2
+  obtain ⟨bounds, pairs⟩ := collect_ranges item functions item_ranges ord
+  exact ⟨fun fn mem => (bounds fn mem).1, pairs⟩
+
+/-- A completed expression visit with a nonempty range inside its function. -/
+def Located (outer : Span) (e : Expr) : Prop :=
+  ∃ d sp, expression d e = some sp ∧ Inside outer sp
+
+private theorem tail_inside {outer p : Span} {stmts e b d}
+    (ok : block (expression d) (.mk stmts e b) = some p)
+    (inside : Inside outer p) : Located outer e := by
+  simp only [block, Option.bind_eq_bind, Option.bind_eq_some_iff] at ok
+  obtain ⟨q, eq, _, _, run⟩ := ok
+  obtain ⟨_, hit, sub⟩ := child run (x := some q) (by simp)
+  cases hit
+  exact ⟨d, q, eq, inside.trans sub⟩
+
+theorem Placed.tail {f : FnItem} (ok : Placed f) {stmts e b}
+    (shape : f.body = .mk stmts e b) : Located f.span e := by
+  unfold Placed function at ok
+  rw [shape] at ok
+  obtain ⟨_, run, inside⟩ := child ok (x := block (expression 16) (.mk stmts e b)) (by simp)
+  exact tail_inside run inside
+
+theorem Located.span {outer k p} (ok : Located outer (.mk k p)) : Inside outer p := by
+  obtain ⟨d, sp, eq, inside⟩ := ok
+  suffices p = sp by rw [this]; exact inside
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression.eq_def] at eq
+    dsimp only at eq
+    split at eq <;> try first | contradiction | exact Option.some.inj eq | exact (within_ok eq).1
+    all_goals
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at eq
+      obtain ⟨_, _, _, _, final⟩ := eq
+      first | exact (within_ok final).1 | exact Option.some.inj final
+
+theorem Located.unary {outer op e sp} (ok : Located outer (.mk (.unary op e) sp)) :
+    Located outer e := by
+  obtain ⟨d, p, eq, inside⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at eq
+    obtain ⟨q, sub, _, _, rest⟩ := eq
+    obtain ⟨_, hit, within⟩ := child rest (x := some q) (.head _)
+    cases hit
+    exact ⟨d, q, sub, inside.trans within⟩
+
+theorem Located.group {outer stmts e b sp}
+    (ok : Located outer (.mk (.block (.mk stmts e b)) sp)) : Located outer e := by
+  obtain ⟨d, p, eq, inside⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨_, run, sub⟩ := child eq (.head _)
+    exact tail_inside run (inside.trans sub)
+
+theorem Located.pathSpan {outer p sp} (ok : Located outer (.mk (.path p) sp)) :
+    Inside outer p.span := by
+  obtain ⟨d, q, eq, inside⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨r, run, sub⟩ := child eq (.head _)
+    simp only [path, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+    obtain ⟨_, _, valid⟩ := run
+    rw [(within_ok valid).1]
+    exact inside.trans sub
+
+end Pipeline.Surface.Tr.Fragment.Syntax
