@@ -1,0 +1,7 @@
+# Run with a release spock on a hosted runner. Keep the raw reports in a fresh directory.
+regression spock out source="../../spock/specs/multi_paxos.spock":
+    SPOCK_VM=0 SPOCK_PACK=1 python3 regression.py {{quote(spock)}} {{quote(out)}} {{quote(source)}}
+
+# Parse and lower the exact same inputs without running any search.
+inputs spock out source="../../spock/specs/multi_paxos.spock":
+    python3 regression.py --lower-only {{quote(spock)}} {{quote(out)}} {{quote(source)}}

@@ -5,7 +5,9 @@
 // MultiPaxos_MC's two configs: MultiPaxos_MC_small's one write, and MultiPaxos_MC's two.
 //
 // TLA+ keeps one set of records with a `type` field; here each kind of message has its own
-// set, which determines the same state graph. TypeOK is the declared types and type_ok.
+// set. Unlike the slot-only notice in the original, a commit notice carries the chosen
+// command. A follower may still hold a different proposal from an earlier ballot.
+// TypeOK is the declared types and type_ok.
 // "nil" and "none" are None. The configs' symmetry, ConditionalPerm of each set, is
 // `symmetry = [Replica, Write, Read]`: a type of one atom adds only the identity.
 
@@ -84,6 +86,11 @@ struct AcceptReply {
     slot: Slot,
 }
 
+struct CommitNotice {
+    slot: Slot,
+    cmd: Option<Command>,
+}
+
 // What the client saw: a request, and an acknowledgement with the value it returned.
 type Event =
     | Req { cmd: Command }
@@ -109,12 +116,12 @@ fn max_ballot_assumption() -> Bool {
 }
 
 struct State {
-    // The messages ever sent; a commit notice is the slot it commits.
+    // The messages ever sent.
     prepares: Set<Prepare>,
     prepare_replies: Set<PrepareReply>,
     accepts: Set<Accept>,
     accept_replies: Set<AcceptReply>,
-    commit_notices: Set<Slot>,
+    commit_notices: Set<CommitNotice>,
     node: Map<Replica, Node>,
     // The requests not yet committed, in the order the client makes them.
     pending: Seq<Command>,
@@ -403,7 +410,7 @@ impl State {
             }),
             observed: observe(self.observed, Ack { cmd: c, val: n.kvalue }),
             pending: unseen(self.pending, {c}),
-            commit_notices: self.commit_notices | {s},
+            commit_notices: self.commit_notices | {CommitNotice { slot: s, cmd: c }},
         }
     }
 
@@ -413,15 +420,20 @@ impl State {
             && n.commit_up_to < NUM_COMMANDS
             && n.insts[n.commit_up_to + 1].status == Accepting;
         let s = n.commit_up_to + 1;
-        require s in self.commit_notices;
-        Self {
-            ..self,
-            node: self.node.update(r, Node {
-                ..n,
-                insts: n.insts.update(s, Inst { ..n.insts[s], status: Committed }),
-                commit_up_to: s,
-                kvalue: written(n.insts[s].cmd, n.kvalue),
-            }),
+        any m in self.commit_notices {
+            require m.slot == s;
+            // Learn and apply the same decision. Keep the vote this replica actually cast
+            // so later prepare replies still report its original ballot and command.
+            let inst = Inst { ..n.insts[s], status: Committed, cmd: m.cmd };
+            Self {
+                ..self,
+                node: self.node.update(r, Node {
+                    ..n,
+                    insts: n.insts.update(s, inst),
+                    commit_up_to: s,
+                    kvalue: written(m.cmd, n.kvalue),
+                }),
+            }
         }
     }
 
