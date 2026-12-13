@@ -480,7 +480,22 @@ open Surface
             ``Witness.Folds.timing, ``Witness.Folds.refused, ``Witness.Folds.outside,
             ``Witness.Folds.nested, ``Witness.Folds.arithmetic, ``Witness.Folds.demand,
             ``Witness.Folds.invariant, ``Witness.Folds.forms, ``Witness.Folds.family,
-            ``Witness.Folds.complete] do
+            ``Witness.Folds.complete,
+            ``Operands.sizes_of, ``Operands.charge, ``Witness.Folds.layer, ``Witness.Folds.old_tree,
+            ``Witness.Folds.old_body, ``Witness.Folds.old_stack, ``Joint.Form.derive,
+            ``Joint.Body.result, ``Joint.Body.derive, ``Joint.Body.entry, ``Joint.Trace.ranges,
+            ``Joint.Test.ranges, ``Joint.Checked.ranges, ``Joint.Checked.bounds, ``Joint.Trace.probe,
+            ``Joint.Trace.runs, ``Joint.Trace.lookups, ``Joint.Test.run, ``Joint.Checked.visit,
+            ``Joint.Checked.block, ``Joint.Trace.translate, ``Joint.Test.translate,
+            ``Joint.Checked.translate, ``Joint.Checked.advance, ``Joint.Checked.predicate,
+            ``Inventory.OperandsForm.joint, ``Inventory.WithOperands.joint,
+            ``Inventory.OperandsFuel.joint, ``Inventory.JointFuel.advance, ``Inventory.joint_loop,
+            ``Inventory.Targets.joint_fields, ``Inventory.joint_fuel, ``Inventory.joint_terms,
+            ``Inventory.joint_reads, ``Inventory.complete_joint, ``Witness.Weave.valid,
+            ``Witness.Weave.tail_valid, ``Witness.Weave.boundary, ``Witness.Weave.refused,
+            ``Witness.Weave.outside, ``Witness.Weave.nested, ``Witness.Weave.arithmetic,
+            ``Witness.Weave.enclosing, ``Witness.Weave.invariant, ``Witness.Weave.forms,
+            ``Witness.Weave.family, ``Witness.Weave.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

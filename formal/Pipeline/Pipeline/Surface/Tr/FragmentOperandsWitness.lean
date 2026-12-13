@@ -93,7 +93,7 @@ private def nestedGroup : SExpr → Bool
   | .mk (.block (.mk (.let_ _ _ e _ :: rest) _ _)) _ => grouped e && !rest.isEmpty
   | _ => false
 
-private def marked : Nat → SExpr → Bool
+def marked : Nat → SExpr → Bool
   | n+1, .mk (.binary _ l r) _ => marked n l || marked n r
   | _, e => nestedGroup e
 
@@ -114,7 +114,7 @@ private theorem single {rule ns e w flat n} (v : Inner.Number rule ns e w flat n
     intro d
     cases d <;> simp [marked,nestedGroup,il,ir]
 
-private theorem layer {rule k ns e w flat n} (v : Many.Layer rule k ns e w flat n) :
+theorem layer {rule k ns e w flat n} (v : Many.Layer rule k ns e w flat n) :
     Many.Cases k (∀ d, marked d e = false) (fun _ => True) := by
   induction v with
   | base old => exact single old
@@ -137,14 +137,14 @@ private theorem layer {rule k ns e w flat n} (v : Many.Layer rule k ns e w flat 
     cases d <;> simp [marked,nestedGroup,il,ir]
   | _ => trivial
 
-private theorem old_tree {ns ss e w} (v : Many.Tree ns ss e w) : marked 3 e = false := by
+theorem old_tree {ns ss e w} (v : Many.Tree ns ss e w) : marked 3 e = false := by
   induction v with
   | done test =>
     cases test with
     | compare _ _ l r => simp only [marked,layer l 2,layer r 2,Bool.or_self]
   | step _ _ _ _ ih => exact ih
 
-private theorem old_body {ns ss e} (v : Many.Body ns ss e) : marked 3 e = false := by
+theorem old_body {ns ss e} (v : Many.Body ns ss e) : marked 3 e = false := by
   induction v with
   | compare _ _ l r =>
     obtain ⟨_,_,_,a⟩ := l.traces
@@ -161,7 +161,7 @@ private theorem old_copy {s h ns ss e} (v : Copy.Body s h ns ss e) : marked 3 e 
   | done test => exact old_body test
   | step _ _ _ _ ih | copy _ _ _ _ _ ih => exact ih
 
-private theorem old_stack {s h ns ss e} (v : Stack.Body s h ns ss e) : marked 3 e = false := by
+theorem old_stack {s h ns ss e} (v : Stack.Body s h ns ss e) : marked 3 e = false := by
   induction v with
   | old prior =>
     induction prior with

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentOperandsWitness
+import Pipeline.Surface.Tr.FragmentJointWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- The statement and operand cases may alternate at any depth
+within the existing independent bounds. -/
+theorem complete_joint {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithJoint src.layout h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := joint_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- The nested-block case now applies at either operand and
 through flattened arithmetic, including within an initializer. -/
 theorem complete_operands {g : Graph} {m : String} {src : Source}
@@ -589,6 +600,20 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Weave.family (u : Weave.Args) {src : Source} (v : Valid (Weave.graph u) "tiny" src) :
+    ∃ st t, Front.run (Weave.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Weave.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_joint v (Weave.forms u src.layout)
+
+theorem Weave.complete :
+    ∃ src st t, Valid (Weave.graph Weave.sample) "tiny" src ∧
+      Front.run (Weave.graph Weave.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Weave.graph Weave.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Weave.valid
+  obtain ⟨st,t,ok⟩ := Weave.family Weave.sample v
   exact ⟨src,st,t,v,ok⟩
 
 theorem Folds.family (u : Folds.Args) {src : Source} (v : Valid (Folds.graph u) "tiny" src) :

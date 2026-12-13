@@ -98,7 +98,7 @@ inductive Checked (s : Schema) (h : Header) :
 variable {s : Schema} {h : Header} {ns : List String} {ss : List SStmt}
   {l r e : SExpr} {outer : Span} {w flat : Writes} {n : Nat}
 
-private theorem sizes_of {op sp env m d action want t}
+theorem sizes_of {op sp env m d action want t}
     (run : expr s m (d+1) env action want (.mk (.binary op l r) sp) = some t) :
     ∃ i j wl wr, expr s m d env false wl l = some i ∧ expr s m d env false wr r = some j ∧
       binary op i.ty j.ty = some t.ty ∧ t.size = node [i.size,j.size] ∧
@@ -159,7 +159,7 @@ theorem Value.derive (value : Value s h ns e) {label d t}
       | false => exact ⟨_,_,_,.pair sp arith chain a b,by simp [size,node]; omega⟩
       | true => exact ⟨_,_,_,.more sp arith chain a b,by simp [size,node]; omega⟩
 
-private theorem charge {a b total : Nat} {sz : Size} {sizes : List Size}
+theorem charge {a b total : Nat} {sz : Size} {sizes : List Size}
     (init : a ≤ sz.nodes + 16)
     (rest : max 16 b + ((node [leaf,sz] :: sizes).map (·.nodes)).sum ≤ total + 16) :
     max 16 (max a b + 1) + (sizes.map (·.nodes)).sum ≤ total + 16 := by

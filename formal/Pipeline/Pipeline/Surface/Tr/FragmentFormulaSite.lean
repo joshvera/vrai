@@ -10,12 +10,12 @@ variable {s : Schema} {h : Header} {hs : List Header} {id : Nat} {st : St}
 
 /-- Follow one syntactically selected occurrence. The suffix frame from
 the general traversal preserves this particular list of writes. -/
-private theorem operands_visit {post : St → St}
+private theorem joint_visit {post : St → St}
     (runHead : ∀ {u tail}, LoopReady s id (h :: tail) u → Scalar s id u →
       (bodyLoop (h :: tail) []).run u = (bodyLoop tail []).run (post u) ∧
       LoopReady s id tail (post u) ∧ Earlier 0 u (post u) ∧ (post u).synthetic = false)
     (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (forms : ∀ k ∈ hs, OperandsFuel s k) (mem : h ∈ hs) :
+    (forms : ∀ k ∈ hs, JointFuel s k) (mem : h ∈ hs) :
     ∃ checked mid tail, (bodyLoop hs []).run st = .ok ([], checked) ∧
       LoopReady s id (h :: tail) mid ∧ Earlier h.2.span.hi (post mid) checked := by
   induction hs generalizing st with
@@ -25,12 +25,22 @@ private theorem operands_visit {post : St → St}
     rcases List.mem_cons.mp mem with rfl | later
     · obtain ⟨step,tail,keep,mode⟩ := runHead ready scalar
       obtain ⟨checked,loop,_,_,_,frame,_⟩ :=
-        operands_loop tail (scalar.transfer keep.toStable) mode rest []
+        joint_loop tail (scalar.transfer keep.toStable) mode rest []
       exact ⟨checked,st,hs,step.trans loop,ready,frame _ (List.pairwise_cons.mp ready.ordered).1⟩
     · obtain ⟨_,step,tail,_,_,keep,_⟩ := form.advance ready scalar []
       obtain ⟨checked,mid,more,run,visit,frame⟩ :=
         ih tail (scalar.transfer (keep 0 (Nat.zero_le _)).toStable) rest later
       exact ⟨checked,mid,more,step.trans run,visit,frame⟩
+
+private theorem operands_visit {post : St → St}
+    (runHead : ∀ {u tail}, LoopReady s id (h :: tail) u → Scalar s id u →
+      (bodyLoop (h :: tail) []).run u = (bodyLoop tail []).run (post u) ∧
+      LoopReady s id tail (post u) ∧ Earlier 0 u (post u) ∧ (post u).synthetic = false)
+    (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (forms : ∀ k ∈ hs, OperandsFuel s k) (mem : h ∈ hs) :
+    ∃ checked mid tail, (bodyLoop hs []).run st = .ok ([], checked) ∧
+      LoopReady s id (h :: tail) mid ∧ Earlier h.2.span.hi (post mid) checked := by
+  exact joint_visit runHead ready scalar (fun k i => (forms k i).joint) mem
 
 private theorem stack_visit {post : St → St}
     (runHead : ∀ {u tail}, LoopReady s id (h :: tail) u → Scalar s id u →
@@ -343,15 +353,15 @@ theorem direct_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
 
 /-- Derive the write trace from source typing, then follow it through
 all later bodies and lowering, including the omitted positions. -/
-private theorem reads_of_operands {g : Graph} {m : String} {src : Source} {f : SourceFile}
+private theorem reads_of_joint {g : Graph} {m : String} {src : Source} {f : SourceFile}
     (v : Valid g m src) (hf : f ∈ g.files)
-    (forms : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers, WithOperands src.layout k)
+    (forms : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers, WithJoint src.layout k)
     (mem : h ∈ f.ast.items.flatMap headers) {ss}
     (shape : h.2.body = .mk ss e outer) {ok : LocalTail.Writes → Nat → Prop}
     (provide : BodyInput src.layout h → Syntax.Placed h.2 → Signature src.layout h →
       h.2.kind = .fn ∧ ∀ label, src.layout.fields = [(label,.int)] →
         ∃ w n, ok w n ∧ (Sequential.Budget src.layout h → n ≤ 272))
-    (embed : ∀ {w n}, ok w n → Operands.Checked src.layout h [] ss e w n) :
+    (embed : ∀ {w n}, ok w n → Joint.Checked src.layout h [] ss e w n) :
     ∃ last id w n, ok w n ∧ n ≤ 272 ∧
       Front.run g m = .ok last ∧ last.stateTy = some (.def_ id) ∧
       Scalar src.layout id last ∧
@@ -360,13 +370,13 @@ private theorem reads_of_operands {g : Graph} {m : String} {src : Source} {f : S
         (∀ z ∈ w.types, p ≠ z.1) → cx.tyAtRec cx.unit p = none) ∧
       Mixed.Names cx w.names ∧ ∀ p, Syntax.Inside h.2.span p →
         (∀ z ∈ w.names, p ≠ z.1) → cx.resAtRec cx.unit p = none := by
-  obtain ⟨file,_,_,_,_,_,id,_,checked,last,r,_⟩ := operands_terms v forms
+  obtain ⟨file,_,_,_,_,_,id,_,checked,last,r,_⟩ := joint_terms v forms
   have plan := r.prepared
   rw [plan.file] at hf
   obtain rfl : f = file := List.mem_singleton.mp hf
   have cases := forms f (by rw [plan.file]; exact .head _)
   have ready := recording_start v plan.file plan.start
-  obtain ⟨label,fields⟩ := plan.plan.targets.operands_fields cases ready
+  obtain ⟨label,fields⟩ := plan.plan.targets.joint_fields cases ready
   have scalar := plan.scalar label fields
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
   obtain ⟨kind,provide⟩ := provide input placed sig
@@ -374,12 +384,12 @@ private theorem reads_of_operands {g : Graph} {m : String} {src : Source} {f : S
   have tree := embed original
   specialize lim (Sequential.budgets v plan.file h mem)
   obtain ⟨_,_,_,loop,atSite,frame⟩ :=
-    operands_visit (post := Mixed.finishParams w.types w.names id h)
+    joint_visit (post := Mixed.finishParams w.types w.names id h)
       (fun {before _} start layout => by
         obtain ⟨step,rest⟩ := tree.advance shape kind lim start layout []
         obtain ⟨bounds,uses⟩ := tree.bounds shape (start.inputs _ (.head _)).1
         exact ⟨step,rest,Mixed.written_keeps bounds.inside uses.1 id before (Nat.zero_le _),rfl⟩)
-      ready scalar (operands_fuel v plan.file ready cases) mem
+      ready scalar (joint_fuel v plan.file ready cases) mem
   have bodies := r.bodies
   rw [plan.start.traversal, loop] at bodies
   cases bodies
@@ -387,6 +397,21 @@ private theorem reads_of_operands {g : Graph} {m : String} {src : Source} {f : S
   have kept := body_at mem frame r.lower.stable r.lower.reads
   exact ⟨last,id,w,n,original,lim,r.front,r.lower.result.state,scalar.transfer r.stable,
     Mixed.written_types bounds atSite kept,Mixed.written_names uses atSite kept⟩
+
+theorem joint_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
+    (v : Valid g m src) (hf : f ∈ g.files)
+    (forms : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers, WithJoint src.layout k)
+    (mem : h ∈ f.ast.items.flatMap headers) {ss}
+    (shape : h.2.body = .mk ss e outer) (syntaxOnly : Joint.Body src.layout h [] ss e) :
+    ∃ last id w n, Joint.Checked src.layout h [] ss e w n ∧ n ≤ 272 ∧
+      Front.run g m = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Scalar src.layout id last ∧
+      let cx := NamedLt.bound h last
+      (Mixed.Reads id cx w.types ∧ ∀ p, Syntax.Inside h.2.span p →
+        (∀ z ∈ w.types, p ≠ z.1) → cx.tyAtRec cx.unit p = none) ∧
+      Mixed.Names cx w.names ∧ ∀ p, Syntax.Inside h.2.span p →
+        (∀ z ∈ w.names, p ≠ z.1) → cx.resAtRec cx.unit p = none := by
+  exact reads_of_joint v hf forms mem shape (syntaxOnly.entry shape) (fun tree => tree)
 
 theorem operands_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
     (v : Valid g m src) (hf : f ∈ g.files)
@@ -401,7 +426,8 @@ theorem operands_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
         (∀ z ∈ w.types, p ≠ z.1) → cx.tyAtRec cx.unit p = none) ∧
       Mixed.Names cx w.names ∧ ∀ p, Syntax.Inside h.2.span p →
         (∀ z ∈ w.names, p ≠ z.1) → cx.resAtRec cx.unit p = none := by
-  exact reads_of_operands v hf forms mem shape (syntaxOnly.entry shape) (fun tree => tree)
+  exact reads_of_joint v hf (fun file i k j => (forms file i k j).joint) mem shape
+    (syntaxOnly.entry shape) Joint.Checked.old
 
 theorem stack_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
     (v : Valid g m src) (hf : f ∈ g.files)
@@ -416,8 +442,8 @@ theorem stack_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
         (∀ z ∈ w.types, p ≠ z.1) → cx.tyAtRec cx.unit p = none) ∧
       Mixed.Names cx w.names ∧ ∀ p, Syntax.Inside h.2.span p →
         (∀ z ∈ w.names, p ≠ z.1) → cx.resAtRec cx.unit p = none := by
-  exact reads_of_operands v hf (fun file i k j => (forms file i k j).operands) mem shape
-    (syntaxOnly.entry shape) Operands.Checked.old
+  exact reads_of_joint v hf (fun file i k j => (forms file i k j).operands.joint) mem shape
+    (syntaxOnly.entry shape) (fun tree => .old (.old tree))
 
 theorem demand_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
     (v : Valid g m src) (hf : f ∈ g.files)
@@ -432,8 +458,8 @@ theorem demand_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
         (∀ z ∈ w.types, p ≠ z.1) → cx.tyAtRec cx.unit p = none) ∧
       Mixed.Names cx w.names ∧ ∀ p, Syntax.Inside h.2.span p →
         (∀ z ∈ w.names, p ≠ z.1) → cx.resAtRec cx.unit p = none := by
-  exact reads_of_operands v hf (fun file i k j => (forms file i k j).stack.operands) mem shape
-    (syntaxOnly.entry shape) (fun tree => .old (.old tree))
+  exact reads_of_joint v hf (fun file i k j => (forms file i k j).stack.operands.joint) mem shape
+    (syntaxOnly.entry shape) (fun tree => .old (.old (.old tree)))
 
 theorem copy_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
     (v : Valid g m src) (hf : f ∈ g.files)
