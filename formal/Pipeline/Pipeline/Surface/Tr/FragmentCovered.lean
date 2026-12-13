@@ -95,6 +95,9 @@ structure Scalar (s : Schema) (id : Nat) (st : St) : Prop where
   layout : ∃ label, s.fields = [(label, .int)] ∧
     st.types[id]? = some ⟨s.state, .struct [⟨label, .int⟩]⟩
 
+  /-- The scalar declaration cannot install an opaque field shape. -/
+  concrete : st.plainFields = {}
+
 theorem Scalar.slot (scalar : Scalar s id st) {label sort} (fields : s.fields = [(label, sort)]) :
     st.types[id]? = some ⟨s.state, .struct [⟨label, .int⟩]⟩ := by
   obtain ⟨_, eq, hit⟩ := scalar.layout
@@ -104,7 +107,7 @@ theorem Scalar.slot (scalar : Scalar s id st) {label sort} (fields : s.fields = 
 theorem Scalar.transfer (scalar : Scalar s id st) {t} (keep : Stable st t) :
     Scalar s id t := by
   obtain ⟨name, eq, hit⟩ := scalar.layout
-  exact ⟨name, eq, by rw [keep.types, hit]⟩
+  exact ⟨⟨name, eq, by rw [keep.types, hit]⟩, keep.fields.trans scalar.concrete⟩
 
 theorem advance (c : CoveredBody h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :

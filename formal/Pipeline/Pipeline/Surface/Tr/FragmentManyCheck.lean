@@ -8,7 +8,7 @@ open IntLet (inScope under write_under)
 
 variable {s : Schema} {h : Header} {hs : List Header} {id d n i : Nat} {st : St}
   {ps qs : TypeWrites} {xs : LocalWrites} {w v flat : Writes} {ns : List String}
-  {sc : List (String × Check.Ty)} {ss : List SStmt} {e : SExpr} {p : Span}
+  {sc : List (String × Check.Ty × Check.Opaque)} {ss : List SStmt} {e : SExpr} {p : Span}
 
 open Scope (access resolved Live start)
 
@@ -17,7 +17,7 @@ variable {k : Option (List SStmt)}
 /-- Bind into the top frame only. An initializer still uses the
 unextended frame, including any older binding of this spelling. -/
 theorem push {x y : String} (old : access h ns id (inScope sc st).body y) :
-    access h (x :: ns) id (inScope ((x,.int) :: sc) st).body y := by
+    access h (x :: ns) id (inScope ((x,.int,.none) :: sc) st).body y := by
   by_cases same : y = x
   · simp [access,inScope,same]
   · simpa only [access,inScope,List.findSome?_cons,List.lookup_cons,beq_eq_false_iff_ne.mpr same,
@@ -67,7 +67,7 @@ theorem Layer.runs (tree : Layer (resolved s h) k ns e w flat n) :
     obtain ⟨_,_,init,_⟩ := (il l).1 before (d := d) (by omega) (.inl rfl)
     rw [write_under] at init after
     have fresh : Ready s h id st (v.types ++ u.types) := ready
-    obtain ⟨out,rest⟩ := ir r (sc := (b.binder.text,.int) :: sc)
+    obtain ⟨out,rest⟩ := ir r (sc := (b.binder.text,.int,.none) :: sc)
       ((fresh.locals u.names).append.2) (fun a mem => push (after.2 a mem)) (d := d) (by omega) ctx
     refine ⟨out,?_⟩
     simp only [Writes.thenWrite,write_append]
@@ -152,7 +152,7 @@ theorem advance (tree : BlockMath.Tree f.first.value ps qs xs i)
   obtain ⟨loc,_,_,_,tail⟩ := f.locations shape placed
   let t := enterBody id h st
   have fresh : Ready s h id t (v.types ++ ps) :=
-    ⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       bounds.unique,fun w m => ready.fresh (.head _) (bounds.inside w m)⟩
   have live := start h id st
   have slots : Scoped s h id (inScope [] t) ps xs :=

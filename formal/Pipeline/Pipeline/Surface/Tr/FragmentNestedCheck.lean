@@ -51,15 +51,15 @@ theorem ranges (init : GroupedOperand f.first.value ps qs xs a)
   have start : Fits f.first.value.sp ⟨ps,xs⟩ := ⟨(grouped_positions init loc).1,uses⟩
   exact start.concat (tree.ranges tail) (within loc) sub sep
 
-variable {sc : List (String × Check.Ty)}
+variable {sc : List (String × Check.Ty × Check.Opaque)}
 
 /-- A live integer may be in any enclosing scope. The scope at the head
 is the only scope that can be extended by the current sequence. -/
-def Available (ns : List String) (sc : List (String × Check.Ty)) (st : St) :=
-  ∀ x ∈ ns, ((sc :: st.body.scopes).findSome? fun names => names.lookup x) = some .int
+def Available (ns : List String) (sc : List (String × Check.Ty × Check.Opaque)) (st : St) :=
+  ∀ x ∈ ns, ((sc :: st.body.scopes).findSome? fun names => names.lookup x) = some (.int,.none)
 
 theorem Available.push (live : Available ns sc st) (x : String) (id key ps xs) :
-    Available (x :: ns) ((x,.int) :: sc) (write id key st ps xs) := by
+    Available (x :: ns) ((x,.int,.none) :: sc) (write id key st ps xs) := by
   intro y m
   unfold write
   rw [(frame _ _ _ _).2.2.2.2,(local_frame _ _ _).2.2.1]
@@ -226,7 +226,7 @@ theorem advance (tree : GroupedOperand f.first.value ps qs xs a)
   obtain ⟨ranges,paths⟩ := ranges f tree more shape placed
   let t := enterBody id h st
   have slots : Scoped s h id t (w.types ++ ps) xs :=
-    ⟨⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       ranges.unique,fun w m => ready.fresh (.head _) (ranges.inside w m)⟩,by
         intro w _ absent x ty pos one eq
         simp [t,enterBody,bodyContext,formalNames,absent,one,eq]⟩

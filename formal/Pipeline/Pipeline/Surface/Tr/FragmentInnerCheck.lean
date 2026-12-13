@@ -8,14 +8,14 @@ open IntLet (inScope under write_under)
 
 variable {s : Schema} {h : Header} {hs : List Header} {id d n i : Nat} {st : St}
   {ps qs : TypeWrites} {xs : LocalWrites} {w v flat : Writes} {ns : List String}
-  {sc : List (String × Check.Ty)} {ss : List SStmt} {e : SExpr} {p : Span}
+  {sc : List (String × Check.Ty × Check.Opaque)} {ss : List SStmt} {e : SExpr} {p : Span}
 
 open Scope (access resolved Live start)
 
 /-- Requirements for reads of the newly bound name are discharged
 locally, even if the same spelling previously denoted the parameter. -/
 theorem push {x y : String} {b : Check.Body} (old : access h ns id b y) :
-    access h (x :: ns) id { b with scopes := [(x,.int)] :: b.scopes } y := by
+    access h (x :: ns) id { b with scopes := [(x,.int,.none)] :: b.scopes } y := by
   by_cases same : y = x
   · simp [access,same]
   · simpa only [access,List.findSome?_cons,List.lookup_nil,List.lookup_cons,beq_eq_false_iff_ne.mpr same,
@@ -42,14 +42,14 @@ theorem restore (b : Sequential.Binding) {u v : Writes} {a j : Nat} {body sp : S
   have inner : Lookup.Slots (access h ns) s h id (inScope [] st) u :=
     ⟨under before.1 _,before.2⟩
   have next : Lookup.Slots (access h (b.binder.text :: ns)) s h id
-      (inScope [(b.binder.text,.int)] (write id (headerKey h) st u.types u.names)) v :=
+      (inScope [(b.binder.text,.int,.none)] (write id (headerKey h) st u.types u.names)) v :=
     ⟨under later.1 _,fun p m => push (later.2 p m)⟩
   obtain ⟨_,_,first,_⟩ := init inner (d := d) (by omega) (.inl rfl)
   obtain ⟨_,_,last,_⟩ := tail next (d := d) (by omega) ctx
   rw [write_under] at first last
   have done : (visitAt (d+3) want [] e).run
-      (inScope [(b.binder.text,.int)] (write id (headerKey h) st u.types u.names)) =
-      .ok ({ty := .int},inScope [(b.binder.text,.int)]
+      (inScope [(b.binder.text,.int,.none)] (write id (headerKey h) st u.types u.names)) =
+      .ok ({ty := .int},inScope [(b.binder.text,.int,.none)]
         (write id (headerKey h) (write id (headerKey h) st u.types u.names) v.types v.names)) := by
     simp only [visitAt,List.forIn_nil,pure_bind,StateT.run_bind,last]
     rfl
@@ -153,7 +153,7 @@ theorem advance (tree : BlockMath.Tree f.first.value ps qs xs i)
   obtain ⟨loc,_,_,_,tail⟩ := f.locations shape placed
   let t := enterBody id h st
   have fresh : Ready s h id t (v.types ++ ps) :=
-    ⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       bounds.unique,fun w m => ready.fresh (.head _) (bounds.inside w m)⟩
   have live := start h id st
   have slots : Scoped s h id (inScope [] t) ps xs :=

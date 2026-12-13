@@ -33,7 +33,7 @@ theorem advance (tree : GroupedOperand f.value ps qs xs a) (test : Test f.binder
   obtain ⟨ranges,paths⟩ := f.ranges tree test shape placed
   let t := enterBody id h st
   have slots : Scoped s h id t (w.types ++ ps) xs :=
-    ⟨⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       ranges.unique,fun w m => ready.fresh (.head _) (ranges.inside w m)⟩,by
         intro w _ absent x ty pos one eq
         simp [t,enterBody,bodyContext,formalNames,absent,one,eq]⟩

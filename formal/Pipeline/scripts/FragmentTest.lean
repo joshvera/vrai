@@ -14,7 +14,7 @@ open Surface
             ``front_plain, ``run_root, ``declare_types, ``declaration_passes, ``schema_fields,
             ``named_type, ``bool_type, ``int_type, ``check_fields, ``allocated_fields,
             ``definition_inputs, ``define_types, ``constructor_index, ``constructor_at,
-            ``free_identifier, ``each_success, ``no_bv, ``owner_type,
+            ``free_identifier, ``model_identifier, ``each_success, ``no_bv, ``owner_type,
             ``signature_inputs, ``signature_ty, ``declare_callables,
             ``declare_derived, ``declare_specs,
             ``fn_items, ``key_owner, ``no_constants, ``body_inputs, ``callable_body,
@@ -425,6 +425,36 @@ open Surface
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
     IO.println s!"{n}: {axs.toList}"
+
+-- The other root conditions alone admit this interface redirection.
+-- The fragment starts with an empty dispatch table and preserves it.
+namespace DispatchControl
+
+private def selected : Check.St :=
+  { units := #[default], model := default, record := true, plain := [("S", "T")] }
+
+private def step : Path := ⟨[⟨"S", default⟩, ⟨"step", default⟩], default⟩
+
+example : selected.cur = 0 ∧ selected.units[0]!.pre = "" ∧ selected.units[0]!.uses = [] ∧
+    selected.record = true ∧ selected.inMono = false ∧ selected.synthetic = false :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+example : (Check.qualify step).run selected = .ok ("<T as S>::step", selected) := by
+  simp [Check.qualify, Check.scopedPath, Check.scopedPath.go, selected, step,
+    Check.implOwner, StateT.run_bind]
+  rfl
+
+example : ¬ Capture.Root selected := by
+  intro r
+  have := r.dispatch
+  contradiction
+
+private def ordinaryState : Check.St := {selected with plain := []}
+
+example : (Check.qualify step).run ordinaryState = .ok ("S::step", ordinaryState) :=
+  Inventory.qualify_root (st := ordinaryState) (by constructor <;> rfl) step
+
+end DispatchControl
 
 -- Keep these reductions in the kernel. Executable tests alone also passed
 -- when nested type equality was opaque.

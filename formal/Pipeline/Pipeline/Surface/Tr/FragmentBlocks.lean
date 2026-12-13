@@ -64,9 +64,9 @@ theorem record_refl (id : Nat) :
     (Check.Ty.def_ id == .def_ id) = true ∧ compatible (.def_ id) (.def_ id) = true :=
   ⟨beq_self_eq_true _, compatible_self _⟩
 
-private theorem expected_result (st : St) (e : _root_.Surface.Expr) (t : Check.Ty)
+private theorem expected_shape (shape : Opaque) (st : St) (e : _root_.Surface.Expr) (t : Check.Ty)
     (plain : ∀ x, e.k ≠ .set [x]) :
-    (expectedV e {ty := t} (some t)).run st = .ok ({ty := t}, st) := by
+    (expectedV e {ty := t, plain := shape} (some t)).run st = .ok ({ty := t, plain := shape}, st) := by
   have no : needsCoerce t t = false := by rw [needsCoerce.eq_def, ite_eq_left (beq_self_eq_true t)]
   unfold expectedV
   dsimp only
@@ -78,6 +78,11 @@ private theorem expected_result (st : St) (e : _root_.Surface.Expr) (t : Check.T
     StateT.run_get, pure_bind, Option.map_none, Option.getD_none,
     Bool.and_false, ite_self]
   split <;> first | rfl | split <;> first | rfl | split <;> rfl
+
+private theorem expected_result (st : St) (e : _root_.Surface.Expr) (t : Check.Ty)
+    (plain : ∀ x, e.k ≠ .set [x]) :
+    (expectedV e {ty := t} (some t)).run st = .ok ({ty := t}, st) :=
+  expected_shape .none st e t plain
 
 theorem fresh_bool_step {d : Nat} {e : _root_.Surface.Expr} {want st t key}
     (slot : FreshType t key e.sp) (plain : ∀ x, e.k ≠ .set [x])
@@ -132,7 +137,7 @@ theorem block_bool_ok (d : Nat) (st : St) (key : String) (sp outer : Span) (b : 
   rw [blockAt, scope_run, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind]
   rw [exprAt, StateT.run_bind, StateT.run_bind, inner_bool d _ key sp b (fresh_push fr), ok_bind,
     expected_result _ _ _ (by intro x; simp [Expr.k]), ok_bind, StateT.run_pure]
-  exact congrArg (fun t => Except.ok (V.mk .bool none none, t)) (pop_type st key sp .bool)
+  exact congrArg (fun t => Except.ok (V.mk .bool .none none none, t)) (pop_type st key sp .bool)
 
 theorem block_bool (d : Nat) (st : St) (key : String) (sp outer : Span) (b : Bool)
     (fr : FreshType st key sp) :
@@ -148,7 +153,7 @@ inductive StateLeaf (st : St) (id : Nat) (key : String) :
   | self (has : st.body.hasSelf = true) (ty : st.body.selfTy = .def_ id) :
       StateLeaf st id key .selfValue st
   | param (x : Ident) (p : Span)
-      (localTy : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some (.def_ id)) :
+      (localTy : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some (.def_ id, .none)) :
       StateLeaf st id key (.path ⟨[x], p⟩) (saveLocal st key p x.text)
 
 theorem state_inner (d : Nat) {st t : St} {key : String} {id : Nat}
@@ -353,15 +358,15 @@ theorem step_block_ok (r : IntRecord) (d : Nat) (outer : Span) {st id key name}
 resolution precedes type recording, including on the synthetic path. -/
 theorem scalar_local_value (d : Nat) {ty : Check.Ty} {st : St} {key : String} {sp : Span}
     (x : Ident) (p : Span)
-    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some ty)
+    {shape : Opaque} (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some (ty, shape))
     (fr : FreshType st key sp) :
     (exprAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) (some ty)).run st =
-      .ok ({ty := ty}, saveType (saveLocal st key p x.text) key sp ty) := by
+      .ok ({ty := ty, plain := shape}, saveType (saveLocal st key p x.text) key sp ty) := by
   have fresh : FreshType (saveLocal st key p x.text) key sp := by
     unfold saveLocal
     split <;> exact ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
   have inner : (exprInnerAt (d + 3) (.mk (.path ⟨[x], p⟩) sp) (some ty)).run st =
-      .ok ({ty := ty}, saveType (saveLocal st key p x.text) key sp ty) := by
+      .ok ({ty := ty, plain := shape}, saveType (saveLocal st key p x.text) key sp ty) := by
     apply record_inner fresh
     rw [exprBodyAt.eq_def]
     simp only [Expr.k]
@@ -371,13 +376,13 @@ theorem scalar_local_value (d : Nat) {ty : Check.Ty} {st : St} {key : String} {s
       simp only [noteRes, StateT.run_bind, StateT.run_get, pure_bind, fr.record, fr.mono, syn,
         fr.within, saveLocal] <;> rfl
   rw [exprAt, StateT.run_bind, inner, ok_bind]
-  exact expected_result _ _ _ (by simp [Expr.k])
+  exact expected_shape shape _ _ _ (by simp [Expr.k])
 
 theorem local_value_ok (d : Nat) {st : St} {key : String} {sp : Span} (x : Ident) (p : Span)
-    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some .int)
+    {shape : Opaque} (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some (.int, shape))
     (fr : FreshType st key sp) :
     (exprAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) (some .int)).run st =
-      .ok ({ty := .int}, saveType (saveLocal st key p x.text) key sp .int) :=
+      .ok ({ty := .int, plain := shape}, saveType (saveLocal st key p x.text) key sp .int) :=
   scalar_local_value d x p found fr
 
 def localTerm (r : IntRecord) (x : Ident) (p : Span) : _root_.Surface.Expr :=
@@ -387,7 +392,7 @@ def localTerm (r : IntRecord) (x : Ident) (p : Span) : _root_.Surface.Expr :=
 theorem local_expr_ok (r : IntRecord) (d : Nat) (x : Ident) (p : Span) {st id key name}
     (plain : PlainScope st) (owner : r.Resolves id st)
     (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, .int⟩])))
-    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some .int)
+    {shape : Opaque} (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some (.int, shape))
     (child : FreshType st key r.inner) (root : FreshType st key r.outer)
     (sep : r.outer.lo < r.inner.lo) :
     (exprAt (d + 8) (r.localTerm x p) (some (.def_ id))).run st =
@@ -446,7 +451,7 @@ def written (r : LocalRecord) (id : Nat) (st : St) (key : String) : St :=
 
 private def bound (r : LocalRecord) (st : St) (key : String) : St :=
   {saveType st key r.lit .int with
-    body := {st.body with scopes := [(r.x.text, .int)] :: st.body.scopes}}
+    body := {st.body with scopes := [(r.x.text, .int, .none)] :: st.body.scopes}}
 
 private theorem bind_run (r : LocalRecord) (d : Nat) {st key} (fr : FreshType st key r.lit) :
     (stepStmtAt (d + 4) r.binding).run (pushScope st) = .ok ((), r.bound st key) := by
@@ -491,7 +496,7 @@ theorem step_block_ok (r : LocalRecord) (d : Nat) (outer : Span) {st id key name
     unfold bound saveType
     split <;> exact ⟨⟨plain.cur, plain.root, plain.subs, plain.structs, plain.types⟩, owner, layout⟩
   have lookup : ((r.bound st key).body.scopes.findSome? fun sc => sc.lookup r.x.text) =
-      some .int := by simp [bound]
+      some (.int, .none) := by simp [bound]
   have run := r.recd.local_expr_ok d r.x r.path ready.1 ready.2.1 ready.2.2 lookup
     (r.fresh_bound child (Nat.lt_trans early sep)) (r.fresh_bound root early) sep
   have step : (stepAt (d + 9) (r.recd.localTerm r.x r.path) (.def_ id)).run (r.bound st key) =
@@ -559,7 +564,8 @@ theorem projection_ok (d : Nat) {st t id key k base sp name fs ty} (field : Iden
     (found : fs.find? (·.name == field.text) = some ⟨field.text, ty⟩)
     (child : FreshType st key base) (root : FreshType st key sp) (sep : base.hi < sp.hi) :
     (exprAt (d + 7) (.mk (.field (.mk k base) field) sp) none).run st =
-      .ok ({ty}, saveType (saveType t key base (.def_ id)) key sp ty) := by
+      .ok ({ty, plain := t.plainFields.getD (id, field.text) .none},
+        saveType (saveType t key base (.def_ id)) key sp ty) := by
   have fresh : FreshType t key sp ∧ t.types = st.types := by
     cases leaf with
     | self => exact ⟨root, rfl⟩
@@ -574,13 +580,14 @@ theorem projection_ok (d : Nat) {st t id key k base sp name fs ty} (field : Iden
   obtain ⟨lt, atId⟩ := Array.getElem?_eq_some_iff.mp slot
   unfold u at lt atId
   have inner : (exprInnerAt (d + 6) (.mk (.field (.mk k base) field) sp) none).run st =
-      .ok ({ty}, saveType u key sp ty) := by
+      .ok ({ty, plain := t.plainFields.getD (id, field.text) .none}, saveType u key sp ty) := by
     apply record_inner (fresh_end fresh.1 sep)
     rw [exprBodyAt] <;> try simp
     simp only [Expr.k, StateT.run_bind, state_value_ok d leaf child, ok_bind, structFields,
       defOf, StateT.run_get, StateT.run_pure, pure_bind,
       getElem!_pos (saveType t key base (.def_ id)).types id lt, atId, found]
-    rfl
+    unfold saveType
+    split <;> rfl
   rw [exprAt, StateT.run_bind, inner, ok_bind]
   rfl
 
@@ -631,7 +638,7 @@ def written (r : FieldCopy) (id : Nat) (ty : Check.Ty) (t : St) (key : String) :
 
 private def bound (r : FieldCopy) (id : Nat) (ty : Check.Ty) (t : St) (key : String) : St :=
   {r.projected id ty t key with
-    body := {t.body with scopes := [(r.x.text, ty)] :: t.body.scopes}}
+    body := {t.body with scopes := [(r.x.text, ty, t.plainFields.getD (id, r.field.text) .none)] :: t.body.scopes}}
 
 private theorem bind_run (r : FieldCopy) (d : Nat) {st t id key k name ty}
     (leaf : StateLeaf st id key k t)
@@ -661,7 +668,7 @@ private theorem fresh_other {st key sp p ty} (fr : FreshType st key sp) (ne : p.
 private theorem result_run (r : FieldCopy) (d : Nat) {st id key name ty}
     (plain : PlainScope st) (owner : r.Resolves id st)
     (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, ty⟩])))
-    (found : (st.body.scopes.findSome? fun sc => sc.lookup r.x.text) = some ty)
+    {shape : Opaque} (found : (st.body.scopes.findSome? fun sc => sc.lookup r.x.text) = some (ty, shape))
     (child : FreshType st key r.inner) (root : FreshType st key r.outer)
     (sep : r.outer.lo < r.inner.lo) :
     (exprAt (d + 8) r.term (some (.def_ id))).run st =
@@ -727,7 +734,8 @@ theorem step_block_ok (r : FieldCopy) (d : Nat) (sp : Span) {st t id key k name 
     have after : FreshType (r.projected id ty t key) key q :=
       fresh_other (fresh_other fr' (by omega)) (by omega)
     exact ⟨after.record, after.mono, after.within, after.span, after.instanceKey⟩
-  have run := r.result_run d ready.1 ready.2.1 ready.2.2 (by simp [bound])
+  have run := r.result_run d (shape := t.plainFields.getD (id, r.field.text) .none)
+    ready.1 ready.2.1 ready.2.2 (by simp [bound])
     (fresh child (Nat.le_of_lt sep)) (fresh root (Nat.le_refl _)) sep
   have step : (stepAt (d + 9) r.term (.def_ id)).run (r.bound id ty t key) =
       .ok ((), r.returned id ty (r.bound id ty t key) key) := by
@@ -763,7 +771,7 @@ theorem FieldCopy.let_step (r : FieldCopy) (d : Nat) (sp : Span) (e : _root_.Sur
     (ends : r.base.hi < r.proj.hi) :
     (stepBlockAt (d + 9) (.mk [r.binding k] e sp) (.def_ id)).run st =
       let after := r.projected id ty t key
-      let localState := {after with body := {t.body with scopes := [(r.x.text, ty)] :: t.body.scopes}}
+      let localState := {after with body := {t.body with scopes := [(r.x.text, ty, t.plainFields.getD (id, r.field.text) .none)] :: t.body.scopes}}
       ((stepAt (d + 8) e (.def_ id)).run localState).map fun u =>
         ((), {u.2 with body := {u.2.body with scopes := u.2.body.scopes.tail}}) := by
   rw [stepBlockAt, scope_run]
@@ -811,9 +819,10 @@ theorem bare_tag (d : Nat) {st : St} {key sp id i name cs} (x : Ident) (p : Span
 
 /-- The right-hand literal in an integer comparison is checked by
 pairRhs, which uses the sibling type and keeps the literal metadata. -/
-theorem int_pair_rhs (d : Nat) {st key sp} (n : Int) (fr : FreshType st key sp) :
-    (pairRhsAt (d + 3) {ty := .int} (.mk (.int n) sp)).run st =
-      .ok (({ty := .int}, {ty := .int, lit := some n}), saveType st key sp .int) := by
+theorem int_pair_rhs (d : Nat) {st key sp} (n : Int) (fr : FreshType st key sp)
+    (shape : Opaque := .none) :
+    (pairRhsAt (d + 3) {ty := .int, plain := shape} (.mk (.int n) sp)).run st =
+      .ok (({ty := .int, plain := shape}, {ty := .int, lit := some n}), saveType st key sp .int) := by
   have inner : (exprInnerAt (d + 2) (.mk (.int n) sp) (some .int)).run st =
       .ok ({ty := .int, lit := some n}, saveType st key sp .int) := by
     apply record_inner fr
@@ -873,12 +882,14 @@ private theorem pair (r : FieldLt) (d : Nat) {st t id key k name fs}
     let lhs := saveType (saveType t key r.base (.def_ id)) key r.proj .int
     (pairAt (d + 8) (.mk (.field (.mk k r.base) r.field) r.proj)
       (.mk (.int r.value) r.rhs)).run st =
-      .ok (({ty := .int}, {ty := .int, lit := some r.value}), saveType lhs key r.rhs .int) := by
+      .ok (({ty := .int, plain := t.plainFields.getD (id, r.field.text) .none},
+        {ty := .int, lit := some r.value}), saveType lhs key r.rhs .int) := by
   have fresh := fresh_leaf leaf slots.rhs
   have left := projection_ok d r.field leaf layout found slots.base slots.proj slots.baseEnd
   have right := int_pair_rhs (d + 4) (st := saveType (saveType t key r.base (.def_ id))
     key r.proj .int) r.value (fresh_end
       (fresh_end fresh (Nat.lt_trans slots.baseEnd slots.rightEnd)) slots.rightEnd)
+    (t.plainFields.getD (id, r.field.text) .none)
   rw [pairAt]
   simp only [untypedLiteral, Check.needsContext, show checkDepth = 99999 + 1 from rfl,
     needsContextAt, Expr.k, StateT.run_bind, pure_bind, Bool.false_and,
@@ -934,7 +945,7 @@ theorem block_ok (r : FieldLt) (d : Nat) (outer : Span) {st t id key k name fs}
     StateT.run_bind, run, ok_bind, StateT.run_pure]
   have pop : popScope (r.written id (pushScope t) key) = r.written id t key := by
     cases syn : t.synthetic <;> simp [written, saveType, pushScope, popScope, syn]
-  exact congrArg (fun u => Except.ok (V.mk .bool none none, u)) pop
+  exact congrArg (fun u => Except.ok (V.mk .bool .none none none, u)) pop
 
 end FieldLt
 

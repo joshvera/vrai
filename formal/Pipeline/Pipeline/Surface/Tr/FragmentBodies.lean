@@ -34,6 +34,8 @@ structure RecordingStart (st : St) : Prop where
   monoPatterns : st.monoPat = {}
   monoExpected : st.monoWant = {}
   clashes : st.monoClash = {}
+  dispatch : st.plain = []
+  fields : st.plainFields = {}
 
 private theorem allocated_empty (xs : List _root_.Surface.Item) (st : St)
     (order : st.constOrder = []) (pending : st.pending = []) (fresh : RecordingStart st) :
@@ -110,7 +112,7 @@ theorem body_inputs {g : Graph} {m : String} {src : Source} (v : Valid g m src)
 receiver. Only a moved receiver binds the term self. -/
 def bodyContext (id : Nat) (h : Header) : Check.Body :=
   { ctx := match h.2.kind with | .fn => .fn | .action => .action
-    scopes := [(formalNames h.2).map (·, Check.Ty.def_ id)]
+    scopes := [(formalNames h.2).map (·, Check.Ty.def_ id, Check.Opaque.none)]
     owner := receiver id h.1.isSome
     hasSelf := h.2.selfParam.isSome
     selfTy := if h.2.selfParam.isSome then .def_ id else .bool }
@@ -148,11 +150,23 @@ private theorem wrapped (st : St) (id : Nat) (h : Header) (act : Check.M Unit) :
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
+private theorem param_plain {s : Schema} {m te} (h : s.resolve m te = some .state) :
+    Check.Opaque.ofType te = .none := by
+  unfold Schema.resolve at h
+  obtain ⟨_, hx, _⟩ := Option.bind_eq_some_iff.mp h
+  unfold typeName at hx
+  split at hx <;> try contradiction
+  rename_i p _
+  cases p
+  simp only [one, Option.bind_eq_bind] at hx
+  split at hx <;> try contradiction
+  simp [Check.Opaque.ofType, Check.Opaque.ofType.go, checkDepth]
+
 /-- The checker looks up the declared signature and enters exactly the
 source body. This equality includes the error case. -/
 theorem callable_body {s id st} (scope : RecordScope s id st) {h : Header}
     (sig : Signature s h) (hit : st.callables.get? (headerKey h) = some (callable id h.2)) :
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       ((checkBody id h.2).run (enterBody id h st)).map (fun r => ((), leaveBody st r.2)) := by
   rcases h with ⟨o, f⟩
   obtain ⟨key, owner⟩ := key_owner scope sig
@@ -166,16 +180,18 @@ theorem callable_body {s id st} (scope : RecordScope s id st) {h : Header}
   split at ps <;> try contradiction
   all_goals
     rename_i self args
+    try have plain := param_plain ps
     cases k : f.kind <;>
       simp only [callable, parameterTypes, k, self, args, StateT.run_bind,
-        pure_bind, owner, ok_bind, checkBody, bodyContext, formalNames] <;> rfl
+        pure_bind, owner, ok_bind, checkBody, bodyContext, formalNames] <;> try rfl
+  all_goals simp [plain] <;> rfl
 
 /-- The single-unit traversal, with the actual checker's error collection
 and final drain. The accumulator lets us expose one body at a time. -/
 def bodyLoop (hs : List Header) (ds : List Check.Diag) : Check.M (List Check.Diag) := do
   let mut errors := ds
-  for (owner, f) in hs do
-    if let some e ← Check.collect (inUnit 0 (Check.defineCallable owner f)) then
+  for (owner, iface, f) in hs.map checkedHeader do
+    if let some e ← Check.collect (inUnit 0 (Check.defineCallable owner iface f)) then
       modify fun s => { s with within := none, inMono := false, synthetic := false }
       errors := errors ++ [e]
   return errors ++ (← drainPending)
@@ -205,7 +221,7 @@ private theorem drain_empty (st : St) (empty : st.pending = []) :
 
 theorem bodyLoop_nil (st : St) (ds : List Check.Diag) (empty : st.pending = []) :
     (bodyLoop [] ds).run st = .ok (ds, st) := by
-  simp only [bodyLoop, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind,
+  simp only [bodyLoop, List.map_nil, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind,
     drain_empty st empty, ok_bind, List.append_nil]
   rfl
 
@@ -235,7 +251,7 @@ theorem bodyLoop_cons {s id st} (scope : RecordScope s id st) {h : Header}
         let e := if d.file.isNone then {d with file := some st.units[0]!.path} else d
         (bodyLoop hs (ds ++ [e])).run {st with within := none, inMono := false, synthetic := false} := by
   unfold bodyLoop
-  dsimp only
+  simp only [List.map_cons, checkedHeader]
   rw [List.forIn_cons, StateT.run_bind, StateT.run_bind]
   rw [StateT.run_bind, collect_root st scope.plain.cur, callable_body scope sig hit]
   cases (checkBody id h.2).run (enterBody id h st) with
@@ -250,7 +266,7 @@ structure BodyStart (s : Schema) (xs : List _root_.Surface.Item) (id : Nat) (st 
   pending : st.pending = []
   fresh : RecordingStart st
   owner : RecordScope s id st
-  items : Check.fnItems.run st = .ok (xs.flatMap headers, st)
+  items : Check.fnItems.run st = .ok ((xs.flatMap headers).map checkedHeader, st)
   traversal : Check.defineCallables.run st = (bodyLoop (xs.flatMap headers) []).run st
   inputs : ∀ h ∈ xs.flatMap headers, BodyInput s h ∧ Signature s h ∧
     st.callables.get? (headerKey h) = some (callable id h.2) ∧

@@ -178,6 +178,29 @@ theorem free_identifier {g : Graph} (h : wellFormed g) {f : SourceFile} (hf : g.
   · exact no
   simp [no, guard, Syntax.ordered, failure] at ok
 
+/-- Model selection cannot include a bracketed interface assignment. -/
+theorem model_identifier {g : Graph} (h : wellFormed g) {f : SourceFile} (hf : g.files = [f])
+    {mo : ModelItem} (mem : .model mo ∈ f.ast.items) : identifier mo.name.text := by
+  simp only [wellFormed, hf, Bool.and_eq_true] at h
+  have present {xs : List Item} {lo} (ok : (Syntax.ordered lo (xs.map Syntax.item)).isSome)
+      (inList : .model mo ∈ xs) : (Syntax.item (.model mo)).isSome := by
+    induction xs generalizing lo with
+    | nil => contradiction
+    | cons x xs ih =>
+      cases hx : Syntax.item x with
+      | none => simp [hx, Syntax.ordered] at ok
+      | some s =>
+        rcases List.mem_cons.mp inList with rfl | rest
+        · simp [hx]
+        simp [Syntax.ordered, hx, guard] at ok
+        split at ok <;> simp [failure] at ok
+        exact ih ok rest
+  have ok := present h.2 mem
+  simp only [Syntax.item, Syntax.withinSpan, Syntax.name] at ok
+  by_cases no : identifier mo.name.text = true
+  · exact no
+  simp [no, guard, Syntax.ordered, failure] at ok
+
 end Pipeline.Surface.Tr.Fragment
 
 namespace Pipeline.Surface.Tr.Fragment.Syntax

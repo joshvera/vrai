@@ -8,17 +8,17 @@ open IntLet (inScope under write_under)
 
 variable {s : Schema} {h : Header} {hs : List Header} {id d n i : Nat} {st : St}
   {ps qs : TypeWrites} {xs : LocalWrites} {w v flat : Writes} {ns : List String}
-  {sc : List (String × Check.Ty)} {ss : List SStmt} {e : SExpr} {p : Span}
+  {sc : List (String × Check.Ty × Check.Opaque)} {ss : List SStmt} {e : SExpr} {p : Span}
 
 /-- A name may shadow the formal. Only a still visible formal must
 resolve to the state. There is no disjointness premise on binders. -/
 def access (h : Header) (ns : List String) : Lookup.Requirement := fun id body x =>
   let found := body.scopes.findSome? fun sc => sc.lookup x
-  (x ∈ ns → found = some .int) ∧
+  (x ∈ ns → found = some (.int,.none)) ∧
     (x ∉ ns → h.2.selfParam = none → ∀ y ty pos, h.2.params = [.mk y ty pos] →
-      x = y.text → found = some (.def_ id))
+      x = y.text → found = some (.def_ id,.none))
 
-def Live (h : Header) (id : Nat) (ns : List String) (sc : List (String × Check.Ty)) (st : St) :=
+def Live (h : Header) (id : Nat) (ns : List String) (sc : List (String × Check.Ty × Check.Opaque)) (st : St) :=
   ∀ x, access h ns id (inScope sc st).body x
 
 theorem start (h : Header) (id : Nat) (st : St) : Live h id [] [] (enterBody id h st) := by
@@ -29,7 +29,7 @@ theorem start (h : Header) (id : Nat) (st : St) : Live h id [] [] (enterBody id 
   simp [List.findSome?_cons]
 
 theorem Live.push (live : Live h id ns sc st) (x : String) (key ps xs) :
-    Live h id (x :: ns) ((x,.int) :: sc) (write id key st ps xs) := by
+    Live h id (x :: ns) ((x,.int,.none) :: sc) (write id key st ps xs) := by
   intro y
   unfold access inScope write
   rw [(frame _ _ _ _).2.2.2.2,(local_frame _ _ _).2.2.1]
@@ -129,7 +129,7 @@ theorem advance (tree : BlockMath.Tree f.first.value ps qs xs i)
   obtain ⟨loc,_,_,_,tail⟩ := f.locations shape placed
   let t := enterBody id h st
   have fresh : Ready s h id t (v.types ++ ps) :=
-    ⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       bounds.unique,fun w m => ready.fresh (.head _) (bounds.inside w m)⟩
   have live := start h id st
   have slots : Scoped s h id (inScope [] t) ps xs :=

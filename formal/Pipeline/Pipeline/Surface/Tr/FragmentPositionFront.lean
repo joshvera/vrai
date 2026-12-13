@@ -27,7 +27,7 @@ theorem Form.frame (form : p.Form f) (v : Valid g "demo" src) (hf : g.files = [f
 
 theorem Ready.lowered (r : Ready p id st) : Ready p id (p.paths.lowered id st) := by
   unfold Paths.lowered Paths.withState Paths.actions Paths.write Capture.resolve
-  exact ⟨⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic⟩,
+  exact ⟨⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic, r.dispatch⟩,
     r.entries, r.selected, r.init, r.next, r.invariant, r.constraint⟩
 
 /-- The suffix of subsequent bodies preserves each site's earlier trace.
@@ -123,7 +123,7 @@ theorem front_with_layout (v : Valid g "demo" src) (hf : g.files = [f]) (form : 
   rw [declared.names] at hit
   have slot := IntRecord.int_layout v hf tables hit fields
   have scalar : Scalar src.layout id st :=
-    ⟨label, fields, by rw [specs.types, declared.types, slot]⟩
+    ⟨⟨label, fields, by rw [specs.types, declared.types, slot]⟩, start.fresh.fields⟩
   rw [order] at ready
   have pass := covered_prefix (s := src.layout) (id := id) (st := st) xs [] (cut := 0)
     (by rw [List.append_nil]; exact ready) scalar start.fresh.synthetic (fun _ _ => Nat.zero_le _) []
@@ -136,7 +136,7 @@ theorem front_with_layout (v : Valid g "demo" src) (hf : g.files = [f]) (form : 
   have saved : Stable st checked := keep.toStable
   have r : Ready p id checked := by
     refine ⟨⟨done.scope.plain.cur, done.scope.plain.root, ?_, done.record, done.mono,
-      ordinary⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      ordinary, saved.dispatch.trans start.fresh.dispatch⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · have units : checked.units = (initial g file p.model).units := by
         rw [saved.units, specs.written, declared.unchanged,
           tables.unchanged]

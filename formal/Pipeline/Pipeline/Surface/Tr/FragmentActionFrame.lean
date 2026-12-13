@@ -52,6 +52,7 @@ structure Traversal (i : ImplItem) (src : Source) (xs : Covered) (id : Nat) (st 
   bodies : Check.defineCallables.run st = .ok ([], afterCovered id st xs)
   front : Front.run (withMethods i) "demo" = .ok (finalState id st xs)
   plain : NamedLt.Plain (finalState id st xs)
+  finalScalar : Scalar src.layout id (finalState id st xs)
   slot : (finalState id st xs).types[id]? = some ⟨"S", state⟩
   full : stateless (finalState id st xs) = false
   stateTy : (finalState id st xs).stateTy = some (.def_ id)
@@ -74,7 +75,7 @@ theorem traverse (v : Valid (withMethods i) "demo" src) (xs : Covered)
   rw [declared.names] at hit
   have slot := IntRecord.int_layout v files tables hit sel.fields
   have scalar : Scalar src.layout id st :=
-    ⟨"n", sel.fields, by rw [specs.types, declared.types, slot]⟩
+    ⟨⟨"n", sel.fields, by rw [specs.types, declared.types, slot]⟩, start.fresh.fields⟩
   have pass := covered_prefix (s := src.layout) (id := id) (st := st) xs [] (cut := 0)
     (by rw [List.append_nil]; exact ready) scalar start.fresh.synthetic (fun _ _ => Nat.zero_le _) []
   simp only [List.append_nil] at pass
@@ -89,7 +90,8 @@ theorem traverse (v : Valid (withMethods i) "demo" src) (xs : Covered)
     declaration_transparent v files hm decl, start.fresh.expected, start.fresh.monoExpected⟩
   have finalSlot := (scalar.transfer stable).slot sel.fields
   rw [sel.state] at finalSlot
-  refine ⟨id, st, ready, scalar, start.fresh.synthetic, bodies, front, plain, finalSlot,
+  refine ⟨id, st, ready, scalar, start.fresh.synthetic, bodies, front, plain,
+    scalar.transfer stable, finalSlot,
     by rw [stateless, finalState, finalReady.entries]; rfl, stateTy,
     type_ok_of (st := finalState id st xs) (id := id) plain.clear finalSlot ?_,
     refs, es, acceptEq⟩

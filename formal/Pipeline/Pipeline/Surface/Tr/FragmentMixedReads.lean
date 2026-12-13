@@ -152,7 +152,7 @@ theorem group_advance (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .
   have ins := group_inside tree loc
   let t := enterBody id h st
   have slots : Scoped s h id t ps xs :=
-    ⟨⟨⟨scalar.layout⟩, fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩, fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       (group_positions tree loc).1.unique,fun w m => ready.fresh (.head _) (ins w m)⟩,by
         intro w _ absent x ty pos one same
         simp [t,enterBody,bodyContext,formalNames,absent,one,same]⟩

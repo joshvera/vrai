@@ -30,36 +30,42 @@ private theorem ordinary_impl {s id st} (scope : RecordScope s id st)
     scope.plain.cur, scope.plain.root, scope.plain.structs]
   rfl
 
+/-- Fragment declarations have no interface component. -/
+abbrev CheckedHeader := Option Ident × Option _root_.Surface.Path × _root_.Surface.FnItem
+
+def checkedHeader (h : Header) : CheckedHeader := (h.1, none, h.2)
+
 private theorem collect {s : Schema} {st : St} (xs : List _root_.Surface.Item)
     (simple : ∀ i ∈ xs, SimpleItem s i)
-    (step : _root_.Surface.Item → List Header → Check.M (ForInStep (List Header)))
+    (step : _root_.Surface.Item → List CheckedHeader → Check.M (ForInStep (List CheckedHeader)))
     (act : ∀ i out, SimpleItem s i →
-      (step i out).run st = .ok (.yield (out ++ headers i), st)) (out : List Header) :
-    (forIn xs out step).run st = .ok (out ++ xs.flatMap headers, st) := by
+      (step i out).run st = .ok (.yield (out ++ (headers i).map checkedHeader), st)) (out : List CheckedHeader) :
+    (forIn xs out step).run st = .ok (out ++ (xs.flatMap headers).map checkedHeader, st) := by
   induction xs generalizing out with
   | nil => simp; rfl
   | cons i xs ih =>
     obtain ⟨one, rest⟩ := List.forall_mem_cons.mp simple
-    rw [List.forIn_cons, StateT.run_bind, act _ _ one, List.flatMap_cons, ← List.append_assoc]
+    rw [List.forIn_cons, StateT.run_bind, act _ _ one, List.flatMap_cons, List.map_append, ← List.append_assoc]
     exact ih rest _
 
 theorem fn_items {s id st} (scope : RecordScope s id st)
     (simple : ∀ i ∈ st.units[0]!.file.items, SimpleItem s i) :
-    Check.fnItems.run st = .ok (st.units[0]!.file.items.flatMap headers, st) := by
+    Check.fnItems.run st = .ok ((st.units[0]!.file.items.flatMap headers).map checkedHeader, st) := by
   unfold Check.fnItems
   rw [StateT.run_bind, Check.unit, StateT.run_bind, StateT.run_get, pure_bind,
     StateT.run_pure, pure_bind, scope.plain.cur, StateT.run_bind]
-  generalize stepEq : (fun (item : _root_.Surface.Item) (out : List Header) => _) = step
+  generalize stepEq : (fun (item : _root_.Surface.Item) (out : List CheckedHeader) => _) = step
   have act : ∀ i out, SimpleItem s i →
-      (step i out).run st = .ok (.yield (out ++ headers i), st) := by
+      (step i out).run st = .ok (.yield (out ++ (headers i).map checkedHeader), st) := by
     intro i out h
     rw [← stepEq]
-    cases i <;> simp only [headers, List.append_nil] <;> try rfl
+    cases i <;> simp only [headers, List.map_nil, List.append_nil] <;> try rfl
     · rename_i r
       change r.derived = [] at h
       rw [h, List.map_nil, List.append_nil]
       split <;> rfl
     · rw [StateT.run_bind, (ordinary_impl scope h).2]
+      simp only [h.2.2.1, List.map_map, Function.comp_def, checkedHeader]
       rfl
   rw [collect _ simple step act []]
   rfl
@@ -78,13 +84,13 @@ def install (id : Nat) (st : St) (h : Header) : St :=
     callables := st.callables.insert (headerKey h) (callable id h.2) }
 
 private theorem walk {s id} (hs : List Header)
-    (step : Header → PUnit → Check.M (ForInStep PUnit))
+    (step : CheckedHeader → PUnit → Check.M (ForInStep PUnit))
     (act : ∀ h st, RecordScope s id st → Signature s h → st.callables.contains (headerKey h) = false →
-      (step h .unit).run st = .ok (.yield .unit, install id st h))
+      (step (checkedHeader h) .unit).run st = .ok (.yield .unit, install id st h))
     (nd : (hs.map headerKey).Nodup) (typed : ∀ h ∈ hs, Signature s h)
     (st : St) (scope : RecordScope s id st)
     (fresh : ∀ h ∈ hs, st.callables.contains (headerKey h) = false) :
-    (forIn hs PUnit.unit step).run st = .ok (.unit, hs.foldl (install id) st) := by
+    (forIn (hs.map checkedHeader) PUnit.unit step).run st = .ok (.unit, hs.foldl (install id) st) := by
   induction hs generalizing st with
   | nil => rfl
   | cons h hs ih =>
@@ -100,14 +106,16 @@ private theorem walk {s id} (hs : List Header)
         fun e => nd.1 (List.mem_map.mpr ⟨a, ha, e.symm⟩)
       simp only [install, Std.HashMap.contains_insert, tail a ha, beq_eq_false_iff_ne.mpr ne]
       rfl
-    rw [List.forIn_cons, StateT.run_bind, act h st scope ty one]
+    rw [List.map_cons, List.forIn_cons, StateT.run_bind, act h st scope ty one]
     exact ih nd.2 rest _ next remain
 
+private abbrev Returns := Std.HashMap (String × String) _root_.Surface.TypeExpr
+
 private theorem idle {s : Schema} (st : St) (xs : List _root_.Surface.Item)
-    (simple : ∀ i ∈ xs, SimpleItem s i)
-    (step : _root_.Surface.Item → PUnit → Check.M (ForInStep PUnit))
-    (act : ∀ i, SimpleItem s i → (step i .unit).run st = .ok (.yield .unit, st)) :
-    (forIn xs PUnit.unit step).run st = .ok (.unit, st) := by
+    (simple : ∀ i ∈ xs, SimpleItem s i ∧ ordinary i)
+    (step : _root_.Surface.Item → Returns → Check.M (ForInStep Returns))
+    (act : ∀ i, SimpleItem s i ∧ ordinary i → (step i {}).run st = .ok (.yield {}, st)) :
+    (forIn xs ({} : Returns) step).run st = .ok ({}, st) := by
   induction xs with
   | nil => rfl
   | cons i xs ih =>
@@ -150,26 +158,35 @@ private theorem frame (id : Nat) (hs : List Header) (st : St) :
 
 private theorem declare {s id st} (scope : RecordScope s id st)
     (size : st.units.size = 1) (empty : st.callables = {})
+    (ord : ∀ i ∈ st.units[0]!.file.items, ordinary i)
     (inputs : Signatures s st.units[0]!.file.items) :
     declareCallables.run st = .ok ((), (st.units[0]!.file.items.flatMap headers).foldl (install id) st) := by
   unfold declareCallables
   rw [StateT.run_bind, StateT.run_get, pure_bind]
   dsimp only
   rw [size, show List.range 1 = [0] by rfl, List.forIn_cons]
-  generalize preEq : (fun (item : _root_.Surface.Item) (_ : PUnit) => _) = pre
-  have skip : ∀ i, SimpleItem s i → (pre i .unit).run st = .ok (.yield .unit, st) := by
-    intro i h
+  generalize preEq : (fun (item : _root_.Surface.Item) (_ : Returns) => _) = pre
+  have skip : ∀ i, SimpleItem s i ∧ ordinary i → (pre i {}).run st = .ok (.yield {}, st) := by
+    rintro i ⟨h, ok⟩
     rw [← preEq]
     cases i <;> try rfl
+    all_goals try contradiction
     obtain ⟨first, second⟩ := ordinary_impl scope h
     rw [StateT.run_bind, first, ok_bind]
     dsimp only
     rw [ite_eq_right (by decide : ¬ false = true), StateT.run_bind, second, ok_bind]
     simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
     rfl
-  generalize stepEq : (fun (_ : Header) (_ : PUnit) => _) = step
+  have cur : ((st.units[0]!.file.items.flatMap headers).foldl (install id) st).cur = 0 := by
+    exact (congrArg St.cur (frame id _ st)).trans scope.plain.cur
+  rw [StateT.run_bind, StateT.run_bind, StateT.run_bind, run_root () _ st _ scope.plain.cur cur]
+  · rfl
+  rw [StateT.run_bind, Check.unit, StateT.run_bind, StateT.run_get, pure_bind,
+        StateT.run_pure, pure_bind, scope.plain.cur, StateT.run_bind, idle (s := s) _ _ (fun i hi => ⟨inputs.simple i hi, ord i hi⟩) pre skip,
+        ok_bind, StateT.run_bind, fn_items scope inputs.simple, ok_bind, StateT.run_bind]
+  generalize stepEq : (fun (_ : CheckedHeader) (_ : PUnit) => _) = step
   have act : ∀ h cur, RecordScope s id cur → Signature s h → cur.callables.contains (headerKey h) = false →
-      (step h .unit).run cur = .ok (.yield .unit, install id cur h) := by
+      (step (checkedHeader h) .unit).run cur = .ok (.yield .unit, install id cur h) := by
     rintro ⟨o, f⟩ cur sc sig fresh
     let mid := {cur with fnDefs := cur.fnDefs.insert (headerKey (o, f)) (f, 0)}
     have sc' : RecordScope s id mid :=
@@ -178,7 +195,7 @@ private theorem declare {s id st} (scope : RecordScope s id st)
     have owner := (key_owner sc' sig).2
     obtain ⟨no, ret⟩ := signature_ty sc' (f.kind == .action) sig.2.1
     rw [← stepEq]
-    dsimp only
+    dsimp only [checkedHeader]
     rw [StateT.run_bind, (key_owner sc sig).1, ok_bind, StateT.run_bind, StateT.run_get, pure_bind]
     dsimp only
     rw [fresh]
@@ -208,17 +225,12 @@ private theorem declare {s id st} (scope : RecordScope s id st)
     all_goals
       simp only [List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind, ret, ok_bind]
       cases k : f.kind <;> simp only [install, callable, parameterTypes, k, self, ps] <;> try rfl
-      erw [StateT.run_bind, record, ok_bind]
+      erw [StateT.run_bind, StateT.run_get, pure_bind, StateT.run_bind, record, ok_bind]
+      simp only [Option.isNone_some, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
       rfl
   have loop := walk _ step act inputs.unique inputs.typed st scope (by simp [empty])
-  have cur : ((st.units[0]!.file.items.flatMap headers).foldl (install id) st).cur = 0 := by
-    exact (congrArg St.cur (frame id _ st)).trans scope.plain.cur
-  rw [StateT.run_bind, StateT.run_bind, StateT.run_bind, run_root () _ st _ scope.plain.cur cur]
-  · rfl
-  · rw [StateT.run_bind, Check.unit, StateT.run_bind, StateT.run_get, pure_bind,
-        StateT.run_pure, pure_bind, scope.plain.cur, StateT.run_bind, idle _ _ inputs.simple pre skip,
-        ok_bind, StateT.run_bind, fn_items scope inputs.simple, ok_bind, StateT.run_bind, loop]
-    rfl
+  rw [loop]
+  rfl
 
 private theorem outside (id : Nat) (hs : List Header) (st : St) (x : String)
     (fresh : x ∉ hs.map headerKey) :
@@ -307,7 +319,10 @@ theorem declare_callables {g : Graph} {m : String} {src : Source} (v : Valid g m
   have us : before.units = units :=
     (congrArg St.units tables.unchanged).trans (definition_inputs v hf initial).1
   have items : before.units[0]!.file.items = f.ast.items := by rw [us]; rfl
-  have run := declare scope (by rw [us]; rfl) empty (by rw [items]; exact inputs)
+  obtain ⟨_, hf', ord⟩ := wellFormed_file v.2.1
+  rw [hf] at hf'
+  cases hf'
+  have run := declare scope (by rw [us]; rfl) empty (by rw [items]; exact ord) (by rw [items]; exact inputs)
   rw [items] at run
   let hs := f.ast.items.flatMap headers
   let last := hs.foldl (install id) before

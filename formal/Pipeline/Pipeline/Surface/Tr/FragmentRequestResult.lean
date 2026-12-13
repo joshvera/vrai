@@ -66,7 +66,7 @@ theorem requests_of_valid (v : Valid g m src) :
   obtain ⟨xs, ys, ps, h⟩ := plan v hf hm specs.single
   have root : Capture.Root st := by
     refine ⟨start.owner.plain.cur, start.owner.plain.root, ?_, start.fresh.record,
-      start.fresh.inMono, start.fresh.synthetic⟩
+      start.fresh.inMono, start.fresh.synthetic, start.fresh.dispatch⟩
     have units : st.units = (Capture.initial g f mo).units := by
       rw [specs.written, declared.unchanged, tables.unchanged]
       exact (definition_inputs v hf _).1

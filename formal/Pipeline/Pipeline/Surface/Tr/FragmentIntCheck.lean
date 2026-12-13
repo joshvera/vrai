@@ -173,12 +173,22 @@ theorem field {outer base field sp} {ref : FieldCopy.Base}
       some ⟨s.state,.struct [⟨field.text,.int⟩]⟩ := by
     unfold saveType
     split <;> exact data.symm ▸ table
+  have concrete : (saveType t (headerKey h) base (.def_ id)).plainFields = {} := by
+    have before : t.plainFields = {} := by
+      cases ref with
+      | receiver => exact slots.1.scalar.concrete
+      | named =>
+        change (saveLocal st _ _ _).plainFields = _
+        unfold saveLocal
+        split <;> exact slots.1.scalar.concrete
+    unfold saveType
+    split <;> exact before
   obtain ⟨lt,atId⟩ := Array.getElem?_eq_some_iff.mp slot
   refine ⟨none,none,int_step slots.cons.1 (by simp) context ?_⟩
   rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
   simp only [Expr.k,StateT.run_bind,sub,ok_bind,structFields,defOf,StateT.run_get,
     StateT.run_pure,pure_bind,getElem!_pos (saveType t (headerKey h) base (.def_ id)).types id lt,
-    atId,List.find?_cons,beq_self_eq_true]
+    atId,List.find?_cons,beq_self_eq_true,concrete,Std.HashMap.getD_empty]
   rfl
 
 theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)

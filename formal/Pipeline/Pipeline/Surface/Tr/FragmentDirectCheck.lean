@@ -98,7 +98,7 @@ theorem advance (tree : Tree e ps qs xs n) (budget : Sequential.Budget s h)
   obtain ⟨bounds,paths⟩ := ranges tree loc
   let t := enterBody id h st
   have slots : Scoped s h id t ps xs :=
-    ⟨⟨⟨scalar.layout⟩, fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩, fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       bounds.unique,fun w m => ready.fresh (.head _) (bounds.inside w m)⟩,by
         intro w _ absent x ty pos one same
         simp [t,enterBody,bodyContext,formalNames,absent,one,same]⟩

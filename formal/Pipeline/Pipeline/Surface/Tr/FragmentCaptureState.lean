@@ -44,10 +44,10 @@ theorem layout_frame (x : String) (id eid : Nat) (st : St) :
     Bool.false_eq_true, ↓reduceIte, and_self]
 
 theorem lowered_ready {id st} (r : Ready id st) : Ready id (lowered id st) := by
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals
     simp only [lowered, stateSet, actionRefs, resolve, r.cur, r.root, r.uses, r.record,
-      r.mono, r.synthetic, r.entries, r.selected, r.init, r.next, r.invariant, r.constraint]
+      r.mono, r.synthetic, r.dispatch, r.entries, r.selected, r.init, r.next, r.invariant, r.constraint]
 
 theorem stateful {st : St} (entries : st.model.entries = model.entries) :
     stateless st = false := by

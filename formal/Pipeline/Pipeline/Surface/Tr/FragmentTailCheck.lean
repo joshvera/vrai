@@ -9,7 +9,7 @@ variable {l r e : SExpr} {w u v lf rf : Writes} {n a b d id : Nat}
   {s : Schema} {h : Header} {st : St}
 
 def Present (st : St) (w : Writes) :=
-  ∀ p ∈ w.names, (st.body.scopes.findSome? fun sc => sc.lookup p.2) = some Check.Ty.int
+  ∀ p ∈ w.names, (st.body.scopes.findSome? fun sc => sc.lookup p.2) = some (.int,.none)
 
 def Slots (s : Schema) (h : Header) (id : Nat) (st : St) (w : Writes) :=
   Ready s h id st w.types ∧ Present st w
@@ -241,7 +241,7 @@ theorem compare {op : _root_.Surface.BinaryOp} (sp : Span) (cmp : op = .lt ∨ o
 end Lookup
 
 private def integer : Lookup.Requirement :=
-  fun _ body x => (body.scopes.findSome? fun sc => sc.lookup x) = some .int
+  fun _ body x => (body.scopes.findSome? fun sc => sc.lookup x) = some (.int,.none)
 
 private theorem intProbe {e w flat n} (tree : Operand e w flat n) : Lookup.Probe integer e w :=
   fun present => tree.probe present

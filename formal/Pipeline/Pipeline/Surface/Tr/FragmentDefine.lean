@@ -125,6 +125,15 @@ private theorem field_members {s : St} {ds fs} (ok : Fields s ds fs) :
   | nil => simp
   | cons ht _ ih => exact List.forall_mem_cons.mpr ⟨⟨_, ht⟩, ih⟩
 
+/-- The new interface-field pass sees only scalar or named paths. -/
+private theorem no_opaque_fields {ds fs} {base : St} (fields : Fields base ds fs)
+    (step : _root_.Surface.FieldDecl → PUnit → Check.M (ForInStep PUnit))
+    (idle : ∀ d t, FieldType base d.ty t → step d .unit = pure (.yield .unit)) :
+    forIn ds PUnit.unit step = pure PUnit.unit := by
+  induction fields with
+  | nil => rfl
+  | cons ty _ ih => rw [List.forIn_cons, idle _ _ ty, pure_bind]; exact ih
+
 private def Slots (base st : St) (xs : List Item) : Prop :=
   ∀ x ∈ xs.filterMap typeNameOf, ∃ id k,
     base.names.get? x = some (.def_ id) ∧ st.types[id]? = some ⟨x, k⟩
@@ -271,8 +280,12 @@ private theorem define (base : St) (size : base.units.size = 1) (scope : PlainSc
       refine ⟨finish st id (.struct out) st.ctors, ?_, install frame rfl hit atId
         ⟨out, rfl, fields_names frame.names ok⟩ (fun _ => rfl)⟩
       simp only [Check.q, Check.unit, StateT.run_bind, StateT.run_get, pure_bind, StateT.run_pure,
-        plain.cur, plain.root, String.empty_append, frame.names, hit, run]
-      rfl
+        plain.cur, plain.root, String.empty_append, frame.names, hit, run, beq_self_eq_true, ↓reduceIte]
+      rw [no_opaque_fields fields]
+      · rfl
+      · intro d t ty
+        cases d
+        cases ty <;> rfl
   obtain ⟨last, loop, result⟩ := traverse base step act _ nd inputs base rfl slots
   refine ⟨last, ?_, result⟩
   rw [StateT.run_bind, StateT.run_bind, StateT.run_bind, run_root () _ base last scope.cur

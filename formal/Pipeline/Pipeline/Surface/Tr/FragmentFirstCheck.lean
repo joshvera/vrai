@@ -90,7 +90,7 @@ theorem advance (tree : Tree f.first.value u i)
   obtain ⟨bounds,paths⟩ := ranges f tree more shape placed
   let t := enterBody id h st
   have slots : Scoped s h id t (v.types ++ u.types) (v.names ++ u.names) :=
-    ⟨⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       bounds.unique,fun w m => ready.fresh (.head _) (bounds.inside w m)⟩,by
         intro w _ absent x ty pos one eq
         simp [t,enterBody,bodyContext,formalNames,absent,one,eq]⟩

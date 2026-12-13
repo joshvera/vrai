@@ -21,7 +21,7 @@ the outer body and preservation of every declaration and pending entry. -/
 theorem bool_callable {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (fn : h.2.kind = .fn)
     {b : Bool} {sp outer : Span} (shape : h.2.body = .mk [] (.mk (.bool b) sp) outer) :
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) sp .bool)) ↔
     (Check.Ty.bool == .bool) = true := by
   obtain ⟨_, sig, hit, _⟩ := start.inputs h mem
@@ -33,7 +33,7 @@ theorem bool_callable {s xs id st} (start : BodyStart s xs id st)
 theorem bool_callable_ok {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (fn : h.2.kind = .fn)
     {b : Bool} {sp outer : Span} (shape : h.2.body = .mk [] (.mk (.bool b) sp) outer) :
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) sp .bool)) :=
   (bool_callable start mem fn shape).2 bool_refl.1
 
@@ -41,7 +41,7 @@ private theorem state_callable {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
     {k : _root_.Surface.ExprKind} {sp outer : Span} (shape : h.2.body = .mk [] (.mk k sp) outer)
     {t : St} (leaf : StateLeaf (enterBody id h st) id (headerKey h) k t) :
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveType t (headerKey h) sp (.def_ id))) ↔
     (Check.Ty.def_ id == .def_ id) = true := by
   obtain ⟨_, sig, hit, _⟩ := start.inputs h mem
@@ -55,7 +55,7 @@ theorem self_callable {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
     (receiver : h.2.selfParam.isSome = true)
     {sp outer : Span} (shape : h.2.body = .mk [] (.mk .selfValue sp) outer) :
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) sp (.def_ id))) ↔
     (Check.Ty.def_ id == .def_ id) = true := by
   apply state_callable start mem act shape
@@ -65,7 +65,7 @@ theorem self_callable_ok {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
     (receiver : h.2.selfParam.isSome = true)
     {sp outer : Span} (shape : h.2.body = .mk [] (.mk .selfValue sp) outer) :
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) sp (.def_ id))) :=
   (self_callable start mem act receiver shape).2 (record_refl id).1
 
@@ -93,7 +93,7 @@ private theorem param_lookup {s : Schema} {h : Header} (input : BodyInput s h)
 
 private theorem local_type (names : List String) (x : String) (id : Nat)
     (hit : (names.map (·, SortTy.state)).lookup x = some .state) :
-    (names.map (·, Check.Ty.def_ id)).lookup x = some (.def_ id) := by
+    (names.map (·, Check.Ty.def_ id, Check.Opaque.none)).lookup x = some (.def_ id, .none) := by
   induction names with
   | nil => contradiction
   | cons a as ih =>
@@ -106,7 +106,7 @@ theorem param_callable {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
     {x : Ident} {p sp outer : Span} (shape : h.2.body = .mk [] (.mk (.path ⟨[x], p⟩) sp) outer) :
     let t := saveLocal (enterBody id h st) (headerKey h) p x.text
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveType t (headerKey h) sp (.def_ id))) ↔
     (Check.Ty.def_ id == .def_ id) = true := by
   have hit := local_type _ _ id (param_lookup (start.inputs h mem).1 act shape)
@@ -118,7 +118,7 @@ theorem param_callable_ok {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
     {x : Ident} {p sp outer : Span} (shape : h.2.body = .mk [] (.mk (.path ⟨[x], p⟩) sp) outer) :
     let t := saveLocal (enterBody id h st) (headerKey h) p x.text
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveType t (headerKey h) sp (.def_ id))) :=
   (param_callable start mem act shape).2 (record_refl id).1
 
@@ -129,7 +129,7 @@ theorem capture_bool :
       (Witness.graph "__s").files = [f] ∧ BodyStart src.layout f.ast.items id st ∧
       h ∈ f.ast.items.flatMap headers ∧ BodyInput src.layout h ∧
       h.2.kind = .fn ∧ h.2.body = .mk [] (.mk (.bool true) ⟨265, 269⟩) ⟨263, 271⟩ ∧
-      ((Check.defineCallable h.1 h.2).run st =
+      ((Check.defineCallable h.1 none h.2).run st =
         .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) ⟨265, 269⟩ .bool)) ↔
        (Check.Ty.bool == .bool) = true) := by
   obtain ⟨src, v⟩ := Witness.capture_valid
@@ -148,7 +148,7 @@ theorem capture_bool_ok :
       (Witness.graph "__s").files = [f] ∧ BodyStart src.layout f.ast.items id st ∧
       h ∈ f.ast.items.flatMap headers ∧ BodyInput src.layout h ∧
       h.2.kind = .fn ∧ h.2.body = .mk [] (.mk (.bool true) ⟨265, 269⟩) ⟨263, 271⟩ ∧
-      (Check.defineCallable h.1 h.2).run st =
+      (Check.defineCallable h.1 none h.2).run st =
         .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) ⟨265, 269⟩ .bool)) := by
   obtain ⟨src, f, id, st, h, v, files, start, mem, input, fn, shape, run⟩ := capture_bool
   exact ⟨src, f, id, st, h, v, files, start, mem, input, fn, shape, run.2 bool_refl.1⟩

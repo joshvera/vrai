@@ -131,7 +131,7 @@ theorem define_covered {g : Graph} {m : String} {src : Source} (v : Valid g m sr
   rw [declared.names] at hit
   have slot := IntRecord.int_layout v hf tables hit fields
   have scalar : Scalar src.layout id st :=
-    ⟨r.field.text, fields, by rw [specs.types, declared.types, slot]⟩
+    ⟨⟨r.field.text, fields, by rw [specs.types, declared.types, slot]⟩, start.fresh.fields⟩
   have plain : NamedLt.Plain st :=
     ⟨declaration_effects v hf hm passes, declaration_transparent v hf hm passes,
      start.fresh.expected, start.fresh.monoExpected⟩

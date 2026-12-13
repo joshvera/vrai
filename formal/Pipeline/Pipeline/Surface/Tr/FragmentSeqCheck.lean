@@ -54,13 +54,13 @@ theorem Form.ranges (tree : GroupedOperand f.first.value ps qs xs a)
   have start : Fits f.first.value.sp ⟨ps,xs⟩ := ⟨(grouped_positions tree loc).1,uses⟩
   exact start.concat (more.ranges tail) (within loc) sub sep
 
-private def localScope (ns : List String) := ns.map (·,Check.Ty.int)
+private def localScope (ns : List String) := ns.map (·,Check.Ty.int,Check.Opaque.none)
 
 private theorem slots (ready : Ready s h id st w.types) (hit : Known ns w) :
     Slots s h id (inScope (localScope ns) st) w := by
   refine ⟨under ready _,?_⟩
   intro p mem
-  have found : (localScope ns).lookup p.2 = some .int := by
+  have found : (localScope ns).lookup p.2 = some (.int,.none) := by
     have m := hit p mem
     clear hit
     induction ns with
@@ -83,14 +83,14 @@ def visitAt (d : Nat) (want : Option Check.Ty) (ss : List SStmt) (e : SExpr) : C
     | .let_ pat t v _ =>
       let w ← t.mapM (tyAt d)
       let vv ← exprAt d v w
-      letPatternAt d pat vv.ty
+      letPatternAt d pat vv.ty vv.plain
   let v ← exprAt d e want
-  return { ty := v.ty }
+  return { ty := v.ty, plain := v.plain }
 
 theorem visitAt_cons {want result localNames} (b : Binding) {t : St} {sc lit negLit}
     (init : (exprAt (d+3) b.value none).run (inScope localNames st) =
       .ok ({ty := .int,lit,negLit},inScope localNames t))
-    (rest : (visitAt (d+3) want ss e).run (inScope ((b.binder.text,.int) :: localNames) t) =
+    (rest : (visitAt (d+3) want ss e).run (inScope ((b.binder.text,.int,.none) :: localNames) t) =
       .ok ({ty := result},sc)) :
     (visitAt (d+3) want (b.stmt :: ss) e).run (inScope localNames st) = .ok ({ty := result},sc) := by
   have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
@@ -169,7 +169,7 @@ theorem Form.advance (tree : GroupedOperand f.first.value ps qs xs a)
   obtain ⟨ranges,paths⟩ := f.ranges tree more shape placed
   let t := enterBody id h st
   have slots : Scoped s h id t (w.types ++ ps) xs :=
-    ⟨⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       ranges.unique,fun w m => ready.fresh (.head _) (ranges.inside w m)⟩,by
         intro w _ absent x ty pos one eq
         simp [t,enterBody,bodyContext,formalNames,absent,one,eq]⟩
