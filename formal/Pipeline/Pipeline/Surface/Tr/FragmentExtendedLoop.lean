@@ -1,0 +1,78 @@
+import Pipeline.Surface.Tr.FragmentReceiverTr
+
+/-! # Experimental F0019 / #248, composing body cases in source order -/
+
+namespace Pipeline.Surface.Tr.Fragment.Inventory
+open _root_.Surface _root_.Surface.Check CoveredBody Witness.Action
+
+/-- Source syntax only. Existing cases and receiver comparisons
+can be interleaved in any admitted declaration order. -/
+def Extended (h : Header) : Prop :=
+  Nonempty (CoveredBody h) ∨ ∃ r, ReceiverLt.Form r h
+
+variable {s : Schema} {id : Nat} {st : St} {h : Header} {hs : List Header}
+
+/-- Each body supplies the translations appropriate to its kind and
+arity, at the state after all remaining checks and model writes. -/
+structure Translated (h : Header) (id : Nat) (last : St) : Prop where
+  action : ∀ next, Shape h id next →
+    ∃ t, stepActOf last .int (h.2,0,headerKey h) (env next) next = .ok t
+  predicate : h.2.kind = .fn → parameterTypes id h.2 = [.def_ id] →
+    ∃ t, statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t
+
+def Saved (s : Schema) (id : Nat) (h : Header) (mid : St) : Prop :=
+  ∀ last, Positions.BodyAt h mid last → NamedLt.Plain last →
+    Scalar s id last → Translated h id last
+
+/-- One step needs no assumption on later syntax or incoming diagnostics. -/
+theorem Extended.advance (form : Extended h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  rcases form with old | ⟨r,cmp⟩
+  · obtain ⟨c⟩ := old
+    obtain ⟨loop, tail⟩ := c.advance ready scalar ds
+    refine ⟨_, loop, tail, c.restored id st, c.type_units id st, fun _ => c.keeps id st placed, ?_⟩
+    intro last atBody plain layout
+    refine ⟨?_, covered_predicate ready atBody plain layout⟩
+    intro next a
+    obtain ⟨_,fields,slot⟩ := layout.layout
+    exact step_of_body (h := h) plain
+      (a.body_of_reads ready (action_hits a ready atBody) fields plain slot)
+  · obtain ⟨loop, tail⟩ := ReceiverLt.advance cmp ready scalar ds
+    refine ⟨_, loop, tail, rfl, ?_, fun _ => ReceiverLt.keeps cmp id st placed, ?_⟩
+    · cases syn : lawCopy h.1 h.2 <;>
+        simp [ReceiverLt.finish, leaveBody, FieldLt.written, saveType, enterBody, syn]
+    · intro last atBody plain layout
+      refine ⟨?_, fun _ _ => ⟨_, ReceiverLt.translate cmp ready atBody plain layout⟩⟩
+      intro next a
+      cases a.act.symm.trans (ReceiverLt.inputs cmp placed input sig).fn
+
+/-- Each exit state is preserved up to that declaration's end. Returning
+the frame for every earlier cutoff lets the induction reuse the very
+same suffix run for both the whole prefix and this declaration. -/
+theorem extended_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, Extended h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  induction hs generalizing st with
+  | nil =>
+    exact ⟨st, bodyLoop_nil _ _ ready.pending, ready.scope.plain.cur, ordinary, rfl,
+      fun cut _ => Earlier.refl cut st, by simp⟩
+  | cons h hs ih =>
+    obtain ⟨head, rest⟩ := List.forall_mem_cons.mp forms
+    obtain ⟨mid,step,tail,mode,units,keep,saved⟩ := head.advance ready scalar ds
+    obtain ⟨checked,loop,cur,done,table,frame,sites⟩ :=
+      ih tail (scalar.transfer (keep 0 (Nat.zero_le _)).toStable) mode rest
+    refine ⟨checked, step.trans loop, cur, done, table.trans units, ?_, ?_⟩
+    · intro cut late
+      obtain ⟨first, later⟩ := List.forall_mem_cons.mp late
+      exact (keep cut first).trans (frame cut later)
+    · exact List.forall_mem_cons.mpr
+        ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+end Pipeline.Surface.Tr.Fragment.Inventory

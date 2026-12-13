@@ -1,0 +1,92 @@
+import Pipeline.Surface.Tr.FragmentExtendedLoop
+
+/-! # Experimental F0019 / #248, all four selections after a mixed traversal -/
+
+namespace Pipeline.Surface.Tr.Fragment.Inventory
+open _root_.Surface _root_.Surface.Check CoveredBody
+
+variable {g : Graph} {m : String} {f : SourceFile} {src : Source} {mo : ModelItem}
+  {sp : SpecItem} {xs ys : Entries} {ps : Paths} {id : Nat} {st checked last : St}
+  {b : Binding}
+
+theorem Targets.extended_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, Extended h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  obtain ⟨o,mem,_⟩ := t.init.header
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
+  rcases forms _ mem with old | ⟨_,form⟩
+  · obtain ⟨c⟩ := old
+    have arity := t.init.arity id
+    rw [ite_eq_left (beq_self_eq_true _)] at arity
+    exact Positions.init_fields c placed input sig t.kinds.init arity st
+  · cases (ReceiverLt.inputs form placed input sig).fn.symm.trans t.kinds.init
+
+def Translations (f : SourceFile) (id : Nat) (last : St) : Prop :=
+  ∀ h ∈ f.ast.items.flatMap headers, Translated h id last
+
+theorem Chosen.translated (pick : Chosen f src b) (all : Translations f id last) :
+    ∃ o, headerKey (o,b.decl) = "::".intercalate b.path ∧ Translated (o,b.decl) id last := by
+  obtain ⟨o,mem,path⟩ := pick.header
+  refine ⟨o, ?_, all _ mem⟩
+  rw [← path]
+  cases o <;> rfl
+
+theorem Checked.selected_terms (r : Checked g m f src mo sp xs ys ps id st checked last)
+    (scalar : Scalar src.layout id last) (unit : last.typeUnits[id]? = some 0)
+    (all : Translations f id last) : Terms src id last := by
+  have h := r.prepared.plan
+  have t := h.targets
+  obtain ⟨_,iKey,first⟩ := t.init.translated all
+  obtain ⟨_,nKey,step⟩ := t.next.translated all
+  have initArity := t.init.arity id
+  have nextArity := t.next.arity id
+  have ne : src.next.path ≠ src.init.path := t.kinds.distinct
+  rw [ite_eq_left (beq_self_eq_true _)] at initArity
+  rw [ite_eq_right (mt beq_iff_eq.mp ne)] at nextArity
+  obtain ⟨i,init⟩ := first.action false ⟨t.kinds.init, initArity⟩
+  obtain ⟨n,next⟩ := step.action true ⟨t.kinds.next, nextArity⟩
+  rw [iKey] at init
+  rw [nKey] at next
+  have pred {b : Binding} {p : _root_.Surface.Path} (pick : Chosen f src b)
+      (kind : b.decl.kind = .fn) (name : p.segments.map (·.text) = b.path) :
+      ∃ a, statePredFn last .int (fun _ => none) (b.decl,0,"::".intercalate b.path) = .ok a := by
+    obtain ⟨_,key,term⟩ := pick.translated all
+    rw [← key]
+    exact term.predicate kind (r.predicate_arity pick kind name)
+  obtain ⟨c,allow⟩ := pred t.allow t.kinds.allow h.selected.allowName
+  obtain ⟨v,safe⟩ := pred t.safe t.kinds.safe h.selected.safeName
+  exact ⟨.int,i,n,c,v,r.state_of scalar,r.type_ok scalar unit,init,next,allow,safe⟩
+
+/-- The recorded visits supply translations on the same final state.
+A shared predicate can be selected twice without checking it twice. -/
+theorem extended_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Extended h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
+  have ready := recording_start v p.file p.start
+  have cases := forms file (by rw [p.file]; exact .head _)
+  obtain ⟨label,fields⟩ := p.plan.targets.extended_fields cases ready
+  have scalar := p.scalar label fields
+  obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
+    extended_loop ready scalar p.start.fresh.synthetic cases []
+  have bodies : Check.defineCallables.run st = .ok ([], checked) := by
+    rw [p.start.traversal, loop]
+  let last := ps.lowered id checked
+  have r := p.finish v bodies (frame 0 (fun _ _ => Nat.zero_le _)).toStable cur mode
+  have layout := scalar.transfer r.stable
+  have unit : last.typeUnits[id]? = some 0 := by
+    have units : last.typeUnits = st.typeUnits := by
+      simp only [last, Paths.lowered, Paths.withState, Paths.actions, Paths.write, Capture.resolve,
+        table]
+    obtain ⟨lt, _⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot fields)
+    rw [units, declaration_units v p.file p.models p.decl, Array.getElem?_replicate, ite_eq_left lt]
+  have all : Translations file id last := by
+    intro h mem
+    obtain ⟨mid,earlier,saved⟩ := sites h mem
+    exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
+  exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+end Pipeline.Surface.Tr.Fragment.Inventory

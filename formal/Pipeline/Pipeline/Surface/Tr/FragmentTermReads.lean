@@ -48,6 +48,30 @@ theorem action_hits {next : Bool} {hs : List Header} {st : St}
       simp only [key, hit]
       rfl
 
+/-- Reads of any declaration at its exit state survive both the
+remaining bodies and all request writes. -/
+theorem body_at {mid : St} (mem : h ∈ f.ast.items.flatMap headers)
+    (earlier : Earlier h.2.span.hi mid checked) (keep : Stable checked last)
+    (reads : Positions.BodyReads f checked last) : BodyAt h mid last := by
+  have fn : h.2 ∈ f.ast.items.flatMap Syntax.functions := by
+    obtain ⟨item, present, found⟩ := List.mem_flatMap.mp mem
+    refine List.mem_flatMap.mpr ⟨item, present, ?_⟩
+    cases item <;> simp only [headers, Syntax.functions] at * <;> try contradiction
+    · obtain ⟨a, ha, pair⟩ := List.mem_map.mp found
+      cases pair
+      exact ha
+    · rw [List.mem_singleton.mp found]
+      exact .head _
+  refine ⟨earlier.toStable.trans keep,?_,?_⟩
+  · intro p pos cx
+    have lt := Nat.lt_of_lt_of_le pos.2.1 pos.2.2
+    refine (reads _ fn p pos cx).1.trans ?_
+    simp only [Cx.resAtRec, earlier.monoRes p lt, earlier.res p lt]
+  · intro p pos cx
+    have lt := Nat.lt_of_lt_of_le pos.2.1 pos.2.2
+    refine (reads _ fn p pos cx).2.1.trans ?_
+    simp only [Cx.tyAtRec, earlier.monoTy p lt, earlier.ty p lt]
+
 /-- The visit selected by the same path as the independent request.
 This works for both free declarations and methods. -/
 theorem Chosen.visit (pick : Chosen f src b)
@@ -57,26 +81,9 @@ theorem Chosen.visit (pick : Chosen f src b)
       headerKey (o,b.decl) = "::".intercalate b.path ∧
       LoopReady src.layout id ((o,b.decl) :: hs) t ∧ BodyAt (o,b.decl) (d.finish id t) last := by
   obtain ⟨o, mem, path⟩ := pick.header
-  have fn : b.decl ∈ f.ast.items.flatMap Syntax.functions := by
-    obtain ⟨item, present, found⟩ := List.mem_flatMap.mp mem
-    refine List.mem_flatMap.mpr ⟨item, present, ?_⟩
-    cases item <;> simp only [headers, Syntax.functions] at * <;> try contradiction
-    · obtain ⟨a, ha, pair⟩ := List.mem_map.mp found
-      rw [← (Prod.mk.inj pair).2]
-      exact ha
-    · rw [← (Prod.mk.inj (List.mem_singleton.mp found)).2]
-      exact .head _
   obtain ⟨d, ⟨t, hs, ready, earlier⟩⟩ := sites _ mem
-  refine ⟨o,d,t,hs,?_,ready,earlier.toStable.trans keep,?_,?_⟩
-  · rw [← path]
-    cases o <;> rfl
-  · intro p pos cx
-    have lt := Nat.lt_of_lt_of_le pos.2.1 pos.2.2
-    refine (reads _ fn p pos cx).1.trans ?_
-    simp only [Cx.resAtRec, earlier.monoRes p lt, earlier.res p lt]
-  · intro p pos cx
-    have lt := Nat.lt_of_lt_of_le pos.2.1 pos.2.2
-    refine (reads _ fn p pos cx).2.1.trans ?_
-    simp only [Cx.tyAtRec, earlier.monoTy p lt, earlier.ty p lt]
+  refine ⟨o,d,t,hs,?_,ready,body_at mem earlier keep reads⟩
+  rw [← path]
+  cases o <;> rfl
 
 end Pipeline.Surface.Tr.Fragment.Inventory

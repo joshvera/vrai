@@ -230,6 +230,18 @@ theorem copy_tail (ready : LoopReady s id (h :: hs) st) (r : FieldCopy)
   have typed := actual.save_type child.2.1 (ready.before child) (headerKey h) ty
   exact (typed.save_type root.2.1 (ready.before root) (headerKey h) (.def_ id)).leave st
 
+/-- A receiver uses no path resolution. Only its four expression types
+are written, leaving every later declaration available. -/
+theorem receiver_tail (ready : LoopReady s id (h :: hs) st) (r : FieldLt)
+    (base : Syntax.Inside h.2.span r.base) (proj : Syntax.Inside h.2.span r.proj)
+    (rhs : Syntax.Inside h.2.span r.rhs) (root : Syntax.Inside h.2.span r.root) :
+    let t := r.written id (enterBody id h st) (headerKey h)
+    LoopReady s id hs {leaveBody st t with cur := 0} := by
+  have b := (ready.tail.enter h).save_type base.2.1 (ready.before base) (headerKey h) (.def_ id)
+  have field := b.save_type proj.2.1 (ready.before proj) (headerKey h) .int
+  have lit := field.save_type rhs.2.1 (ready.before rhs) (headerKey h) .int
+  exact (lit.save_type root.2.1 (ready.before root) (headerKey h) .bool).leave st
+
 /-- A comparison writes its base, projection, literal and Boolean result.
 A named base also writes a resolution, possibly at a different span. -/
 theorem comparison_tail (ready : LoopReady s id (h :: hs) st) (r : FieldLt)

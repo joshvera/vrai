@@ -38,6 +38,33 @@ theorem Checked.actions (r : Checked g m f src mo sp xs ys ps id st checked last
     rw [t.next.arity, ite_eq_right (mt beq_iff_eq.mp ne)]
     rfl
 
+theorem covered_predicate {s : Schema} {h : Header} {c : CoveredBody h} {hs : List Header}
+    (ready : LoopReady s id (h :: hs) st)
+    (atBody : Positions.BodyAt h (c.finish id st) last)
+    (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (kind : h.2.kind = .fn) (arity : parameterTypes id h.2 = [.def_ id]) :
+    ∃ t, statePredFn last .int (fun _ => none) (h.2, 0, headerKey h) = .ok t := by
+  obtain ⟨placed, input, sig, _⟩ := ready.inputs _ (.head _)
+  cases c with
+  | visit v =>
+    cases v with
+    | predicate _ shape nest => exact Witness.nested_predicate nest shape input sig arity plain
+    | receiver act | parameter act => cases act.symm.trans kind
+  | literal _ act | binding _ act | copy _ _ act => cases act.symm.trans kind
+  | comparison a shape =>
+    have pos := a.positions placed shape
+    have saved := atBody.comparison (a.recorded ready pos) pos
+    obtain ⟨_, fields, _⟩ := scalar.layout
+    exact ⟨_, a.translate shape input plain saved (scalar.slot (a.fields input shape
+      (by rw [fields]; rfl)))⟩
+
+theorem Checked.predicate_arity (r : Checked g m f src mo sp xs ys ps id st checked last)
+    (pick : Chosen f src b) (kind : b.decl.kind = .fn) (name : p.segments.map (·.text) = b.path) :
+    parameterTypes id b.decl = [.def_ id] := by
+  have call := r.prepared.plan.targets.predicate_call pick kind r.prepared.start r.stable name
+  rw [pick.call r.prepared.start r.stable name, Fragment.callable, kind] at call
+  exact (Check.Callable.fn.inj (Option.some.inj call)).1
+
 /-- The callable table that resolved this predicate also fixes its
 arity. Two sites may select the same declaration. -/
 theorem Checked.predicate (r : Checked g m f src mo sp xs ys ps id st checked last)
@@ -45,24 +72,9 @@ theorem Checked.predicate (r : Checked g m f src mo sp xs ys ps id st checked la
     (sites : ∀ h ∈ f.ast.items.flatMap headers, ∃ c, Witness.Site src.layout id h c checked)
     (pick : Chosen f src b) (kind : b.decl.kind = .fn) (name : p.segments.map (·.text) = b.path) :
     ∃ t, statePredFn last .int (fun _ => none) (b.decl, 0, "::".intercalate b.path) = .ok t := by
-  have call := r.prepared.plan.targets.predicate_call pick kind r.prepared.start r.stable name
-  rw [pick.call r.prepared.start r.stable name, Fragment.callable, kind] at call
-  have arity := (Check.Callable.fn.inj (Option.some.inj call)).1
   obtain ⟨o, c, _, _, key, ready, atBody⟩ := pick.visit sites r.lower.stable r.lower.reads
-  obtain ⟨placed, input, sig, _⟩ := ready.inputs _ (.head _)
   rw [← key]
-  cases c with
-  | visit v =>
-    cases v with
-    | predicate _ shape nest => exact Witness.nested_predicate nest shape input sig arity r.plain
-    | receiver act | parameter act => cases act.symm.trans kind
-  | literal _ act | binding _ act | copy _ _ act => cases act.symm.trans kind
-  | comparison a shape =>
-    have pos := a.positions placed shape
-    have saved := atBody.comparison (a.recorded ready pos) pos
-    obtain ⟨_, fields, _⟩ := scalar.layout
-    exact ⟨_, a.translate shape input r.plain saved (scalar.slot (a.fields input shape
-      (by rw [fields]; rfl)))⟩
+  exact covered_predicate ready atBody r.plain scalar kind (r.predicate_arity pick kind name)
 
 theorem Checked.terms (r : Checked g m f src mo sp xs ys ps id st checked last)
     (scalar : Scalar src.layout id last) (unit : last.typeUnits[id]? = some 0)

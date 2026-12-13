@@ -185,7 +185,15 @@ open Surface
             ``Inventory.action_hits, ``Inventory.Chosen.visit, ``Inventory.Checked.action,
             ``Inventory.Checked.actions, ``Inventory.Checked.predicate, ``Inventory.Checked.terms,
             ``Inventory.terms, ``Witness.Mono.inputs, ``Inventory.complete,
-            ``Inventory.complete_of_covered, ``Witness.Shared.complete, ``Witness.Mono.complete] do
+            ``Inventory.complete_of_covered, ``Witness.Shared.complete, ``Witness.Mono.complete,
+            ``LoopReady.receiver_tail, ``Inventory.body_at, ``Inventory.covered_predicate,
+            ``Inventory.Checked.predicate_arity, ``ReceiverLt.inputs, ``ReceiverLt.Inputs.fields,
+            ``ReceiverLt.positions, ``ReceiverLt.advance, ``ReceiverLt.keeps, ``ReceiverLt.recorded,
+            ``ReceiverLt.tr_lt, ``ReceiverLt.translate, ``Inventory.Extended.advance,
+            ``Inventory.extended_loop, ``Inventory.Targets.extended_fields,
+            ``Inventory.Chosen.translated, ``Inventory.Checked.selected_terms,
+            ``Inventory.extended_terms, ``ReceiverLt.outside, ``Witness.Receiver.inputs,
+            ``Inventory.complete_extended, ``Witness.Receiver.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
