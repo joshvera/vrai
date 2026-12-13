@@ -1,0 +1,28 @@
+export GIT_NO_REPLACE_OBJECTS := "1"
+export PYTHONOPTIMIZE := "2"
+
+# Experimental model routing, typed comparisons and theorem audit.
+experimental-replay: _build
+    cd ../../formal/Pipeline && lake env lean ../../research/alias-elim/Audit.lean
+    cd ../../formal/Pipeline && lake env lean --run ../../research/alias-elim/Replay.lean --experimental-alias-elim
+
+# Experimental replay of the earlier reductions at ca95ba6.
+experimental-early: _build
+    cd ../../formal/Pipeline && lake env lean --run ../../research/alias-elim/Replay.lean --experimental-alias-elim --early
+
+# Assert the original aeqA rejections for each snapshot.
+baseline: _build
+    cd ../../formal/Pipeline && lake env lean --run ../../research/alias-elim/Replay.lean --baseline
+
+baseline-early: _build
+    cd ../../formal/Pipeline && lake env lean --run ../../research/alias-elim/Replay.lean --baseline --early
+
+# A load error or a failing comparison must not count as a usage error.
+missing-flag: _build
+    cd ../../formal/Pipeline && { rc=0; lake env lean --run ../../research/alias-elim/Replay.lean || rc=$?; echo "no flag exit=$rc"; test "$rc" -eq 64; }
+
+lowering-check:
+    cd ../../formal/Pipeline && lake build Pipeline.Lowering.Check
+
+_build:
+    cd ../../formal/Pipeline && lake build Pipeline.Lowering.Compare:dynlib

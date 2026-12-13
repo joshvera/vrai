@@ -1,0 +1,19 @@
+Historical command record from 40d3c9a28e88fc53aff8fa07450413b2dd2499d6.
+The current recipes and results are in README.md.
+
+Logs are under `/private/tmp/alias-elim.gL1buKOs` (D). Lake commands ran
+in the corresponding checkout's `formal/Pipeline`. Both the base and lane
+started without Lake build products. Job counts include dependency jobs.
+
+| Checkout | Executed command | Exit | Log in D |
+|---|---|---:|---|
+| D/base | `lake build Pipeline.Lowering.AEq Pipeline.Surface.Limits Pipeline.SymEval` | 0 (92 jobs) | base-build.log |
+| D/base | `lake env lean --run ../../Baseline.lean --experimental-alias-elim` | 1 | Baseline.log |
+| D/base | `lake env lean --run ../../BaselineEarly.lean --experimental-alias-elim` | 1 | BaselineEarly.log |
+| Lane | `lake build Pipeline.Lowering.Lift Pipeline.Lowering.AEq Pipeline.SymEval` | 0 (671 jobs) | head-deps.log |
+| Lane | `just experimental-replay` | 0 (685 jobs) | first.log |
+| D/seed | `just experimental-replay` | 1 | capture-seed.log |
+| Lane | `just experimental-replay` | 0 | green.log |
+| Lane | `lake env lean --run /private/tmp/alias-elim.gL1buKOs/Early.lean --experimental-alias-elim` | 0 | early-green.log |
+| Lane | `lake env lean --run ../../research/alias-elim/Replay.lean` | 1 (flag required) | no-flag.log |
+| Lane | `lake build Pipeline.Lowering.Check` | 0 (767 jobs) | check.log |
