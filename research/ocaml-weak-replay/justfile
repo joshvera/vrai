@@ -1,5 +1,5 @@
 target := justfile_directory() / ".target"
-runs := env("RUNS", "200")
+runs := env("RUNS", "20")
 
 default:
     @just --list

@@ -9,7 +9,7 @@ on:
     inputs:
       runs:
         description: runs per mode and build
-        default: "200"
+        default: "20"
   pull_request:
     paths:
       - research/ocaml-weak-replay/**
@@ -33,4 +33,4 @@ jobs:
           ./build.sh "$patch" "$RUNNER_TEMP/ocaml"
       - name: replay
         working-directory: research/ocaml-weak-replay
-        run: ./run.sh "$RUNNER_TEMP/ocaml/bin" "${{ matrix.build }}" "${{ inputs.runs || 200 }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: ./run.sh "$RUNNER_TEMP/ocaml/bin" "${{ matrix.build }}" "${{ inputs.runs || 20 }}" | tee -a "$GITHUB_STEP_SUMMARY"

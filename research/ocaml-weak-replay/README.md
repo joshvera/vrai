@@ -57,5 +57,5 @@ values.
 - `hook-cas.patch` is the fix the model checked, not a reviewed runtime
   patch. Nothing here has been sent upstream.
 
-Run: `just build` then `just replay` (`RUNS=200` by default), or the
+Run: `just build` then `just replay` (`RUNS=20` by default; the hook fixes the schedule, so runs check the setup, not a rate), or the
 `ocaml weak replay` workflow on GitHub-hosted runners.
