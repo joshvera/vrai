@@ -1,5 +1,6 @@
 import Lean
 import Pipeline.Surface.Tr.Preservation.Match
+import Pipeline.Surface.Tr.Preservation.Front
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -12,7 +13,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``IntegerResult.casesOf, ``Number.evaluate, ``Guard.evaluate, ``Same.append,
       ``alternatives, ``Body.preserves, ``selected_block, ``selected_step, ``retained_next,
       ``observed_iff, ``strict_boundary, ``mixed_error, ``first_arm, ``mixed_body,
-      ``next_decl, ``mixed_step, ``strict_body, ``strict_step, ``match_steps] do
+      ``next_decl, ``mixed_step, ``strict_body, ``strict_step, ``match_steps,
+      ``Recording.Slots.split, ``Recording.strict_block, ``Recording.mixed_block,
+      ``strict_trace, ``mixed_trace, ``Trace.advance, ``Trace.front, ``Trace.accepted,
+      ``strict_accepted, ``mixed_accepted, ``Corresponds.outcome, ``strict_control, ``mixed_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"

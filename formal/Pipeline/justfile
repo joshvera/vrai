@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -27,6 +27,10 @@ experimental-preservation:
     selected_step retained_next Cases.observed_iff Cases.strict_boundary Cases.mixed_error
     Cases.first_arm Cases.mixed_body Cases.next_decl Cases.mixed_step Cases.strict_body
     Cases.strict_step Cases.match_steps
+    Cases.Recording.Slots.split Cases.Recording.strict_block Cases.Recording.mixed_block
+    Cases.strict_trace Cases.mixed_trace Cases.Trace.advance Cases.Trace.front Cases.Trace.accepted
+    Cases.strict_accepted Cases.mixed_accepted Cases.Corresponds.outcome
+    Cases.strict_control Cases.mixed_control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -48,7 +52,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 23 or len(set(observations)) != 18:
+    if len(set(audits)) != 36 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -69,4 +73,4 @@ experimental-preservation:
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
-    echo "Verified 23 preservation audits, 18 observations and the guard mutation"
+    echo "Verified 36 preservation audits, 18 observations and the guard mutation"
