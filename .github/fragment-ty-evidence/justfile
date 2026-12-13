@@ -1,0 +1,9 @@
+# The verified workflow unpacks this driver outside the source checkout.
+export exporter:
+    cd "$GITHUB_WORKSPACE" && python3 -BO "$PROBE/evidence.py" export {{quote(exporter)}}
+
+native exporter:
+    cd "$GITHUB_WORKSPACE" && python3 -BO "$PROBE/evidence.py" native {{quote(exporter)}}
+
+validate stage side directory:
+    cd "$GITHUB_WORKSPACE" && python3 -BO "$PROBE/validate.py" {{quote(stage)}} {{quote(side)}} {{quote(directory)}}

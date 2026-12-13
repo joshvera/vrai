@@ -1,0 +1,12 @@
+type Flag = | Off | On()
+struct Laws { f: Flag }
+impl Laws {
+    fn safe(self) -> Bool { true }
+}
+action start() -> Laws { Laws { f: Off } }
+impl Laws {
+    action start(self) -> Self { self }
+}
+fn safe(s: Laws) -> Bool { false }
+spec behavior { init = start; next = Laws::start; }
+model demo { spec = behavior; constraints = [safe]; invariants = [Laws::safe]; }

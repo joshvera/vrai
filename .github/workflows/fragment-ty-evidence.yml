@@ -1,0 +1,334 @@
+name: Ty native compatibility evidence
+
+'on':
+  push:
+    branches: [codex/fragment-ty-evidence-r2]
+
+permissions:
+  contents: read
+
+env:
+  BASE: 019f409a70e70bdcd9b87388047924f7f457323f
+  CANDIDATE: 9a6d1a49e530557fa7589c21628fa9fc4c189069
+  GIT_NO_REPLACE_OBJECTS: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  LEAN_NUM_THREADS: "2"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  LC_ALL: C.UTF-8
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container: &limited
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    strategy: &pins
+      matrix:
+        side: [parent, head]
+    env: &revision
+      SIDE: ${{ matrix.side }}
+    steps:
+      - &prepare
+        name: Start a fresh runner and log each phase
+        run: |
+          export OUT="$RUNNER_TEMP/evidence"
+          mkdir "$OUT"
+          pin=$CANDIDATE
+          if [[ "$SIDE" = parent ]]; then pin=$BASE; fi
+          { echo "SOURCE=$pin"
+            echo "OUT=$OUT"
+            echo "PROBE=$RUNNER_TEMP/.github/fragment-ty-evidence"
+          } >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/phase" <<'BASH'
+          set -euo pipefail
+          phase=$1
+          body=$(cat)
+          log="$OUT/$phase.log"
+          set +e
+          bash -euxo pipefail -c "$body" 2>&1 | tee "$log"
+          codes=("${PIPESTATUS[@]}")
+          set -e
+          digest=$(sha256sum "$log")
+          printf '%s exit=%d capture=%d sha256=%s\n' "$phase" "${codes[0]}" "${codes[1]}" \
+            "${digest%% *}" >> "$OUT/status.txt"
+          test "${codes[0]}" = 0
+          test "${codes[1]}" = 0
+          test -s "$log"
+          BASH
+          bash "$RUNNER_TEMP/phase" bootstrap <<'PHASE'
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+            pkg-config libssl-dev python3 xz-utils unzip zstd z3
+          curl -fsSL https://github.com/casey/just/releases/download/1.50.0/just-1.50.0-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz -C /usr/local/bin just
+          just --version
+          PHASE
+
+      - &checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - &verify
+        name: Verify both pins and the evidence-only child
+        env:
+          DRIVER_REF: ${{ github.workflow_ref }}
+          DRIVER_SHA: ${{ github.workflow_sha }}
+        run: |
+          bash "$RUNNER_TEMP/phase" provenance <<'PHASE'
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          wf=.github/workflows/fragment-ty-evidence.yml
+          dir=.github/fragment-ty-evidence
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REPOSITORY" = joshvera/vrai
+          test "$GITHUB_REF" = refs/heads/codex/fragment-ty-evidence-r2
+          test "$DRIVER_REF" = "$GITHUB_REPOSITORY/$wf@$GITHUB_REF"
+          test "$DRIVER_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse refs/remotes/origin/codex/fragment-ty-evidence-r2)" = "$DRIVER_SHA"
+          test "$GIT_NO_REPLACE_OBJECTS" = 1
+          test -z "$(git for-each-ref refs/replace)"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git show -s --format=%P "$DRIVER_SHA")" = "$CANDIDATE"
+          test "$(git show -s --format=%P "$CANDIDATE")" = "$BASE"
+          test "$(git rev-parse "$BASE^{tree}")" = 27778de896a6696640e4bf693246e7437c5044e2
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = b423d3113ef592983a67d5702a44245f19f3da35
+          test "$(git rev-parse "$BASE:formal/Surface")" = 3f5eed944d20bf9cb37334fc4eb100f618fce19b
+          test "$(git rev-parse "$CANDIDATE:formal/Surface")" = 2d2464450976f708fc0e4c2b31e2f6b0c96e76a2
+          for pin in "$BASE" "$CANDIDATE"; do
+            test "$(git rev-parse "$pin:spock")" = 8cf825b4fe04031f3fe880938435c07f4dcfc335
+          done
+          printf 'M\t%s\n' formal/Pipeline/Pipeline/Surface/Tr/Fragment{Blocks,LeafBodies}.lean \
+            formal/Pipeline/scripts/FragmentTest.lean formal/Surface/Surface/Check/Base.lean \
+            > "$OUT/expected.diff"
+          git diff --no-ext-diff --no-renames --name-status "$BASE" "$CANDIDATE" | cmp - "$OUT/expected.diff"
+          files=("$wf" "$dir"/{SHA256SUMS,evidence.py,validate.py,expected.jsonl,justfile,pair.lean,observe.lean,blocker.lean}
+                 "$dir"/leaf-fixtures/{badact,badfn,collision,copied,laws,lawself,moved,named}.spock)
+          printf 'A\t%s\n' "${files[@]}" | LC_ALL=C sort > "$OUT/driver.diff"
+          git diff --no-ext-diff --no-renames --name-status "$CANDIDATE" "$DRIVER_SHA" | cmp - "$OUT/driver.diff"
+          for f in "${files[@]}"; do
+            test "$(git ls-tree "$DRIVER_SHA" "$f" | cut -d' ' -f1)" = 100644
+          done
+          git archive "$DRIVER_SHA" "${files[@]}" | tar -x -C "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP"; sha256sum "${files[@]}") > "$OUT/driver.sha256"
+          (cd "$PROBE"
+           echo '9c7d19192a76fd5042df1f809d0bf7b8f6668da948b856245b7a774d888c9739  SHA256SUMS' | sha256sum -c -
+           sha256sum -c SHA256SUMS
+           echo '475acb5d79a61ac16768252d794f36728df2604cca92507fc75eb0cc43f52f47  expected.jsonl' | sha256sum -c -)
+          git show -s --format='%H %T %P' "$DRIVER_SHA" "$CANDIDATE" "$BASE"
+          git diff --no-ext-diff --exit-code HEAD
+          test -z "$(git status --porcelain -uall)"
+          test ! -e spock/target
+          test -z "$(find formal -name .lake -print -quit)"
+          printf '%s %s %s %s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "$GITHUB_JOB" "$SIDE" "$SOURCE" > "$OUT/identity"
+          sha256sum .github/workflows/{pipeline,surface}.yml .github/actions/pipeline-build/action.yml \
+            spock/Cargo.lock spock/crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs \
+            formal/{Surface,Pipeline}/{lean-toolchain,lakefile.toml,lake-manifest.json} \
+            formal/Surface/Surface/Check/Base.lean formal/Pipeline/Pipeline/Surface/Tr/Fragment*.lean \
+            formal/Pipeline/{justfile,scripts/FragmentTest.lean,scripts/fragment-*.spock} > "$OUT/source.sha256"
+          PHASE
+
+      - &export
+        name: Rebuild the release exporter and inventory every shard
+        run: |
+          bash "$RUNNER_TEMP/phase" export <<'PHASE'
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          git --version
+          python3 --version
+          rustc +1.97 -Vv
+          cargo +1.97 --version
+          (
+            cd spock
+            git show HEAD:spock/crates/spock_types/examples/ast_dump.rs > crates/spock_types/examples/surface_ast_dump.rs
+            cargo +1.97 build -q --release -p spock_types --example surface_ast_dump
+          )
+          exporter="$GITHUB_WORKSPACE/spock/target/release/examples/surface_ast_dump"
+          echo "EXPORTER=$exporter" >> "$GITHUB_ENV"
+          sha256sum "$exporter" > "$OUT/exporter.sha256"
+          sha256sum "$(rustup which --toolchain 1.97 rustc)" "$(rustup which --toolchain 1.97 cargo)" \
+            "$(command -v python3)" "$(command -v just)" > "$OUT/tools.sha256"
+          just --justfile "$PROBE/justfile" export "$exporter"
+          sha256sum -c "$OUT/source.sha256"
+          test -z "$(git status --porcelain -uall)"
+          PHASE
+
+      - &validate
+        name: Require all phase logs, provenance, command results and transcripts
+        run: |
+          just --justfile "$PROBE/justfile" validate "$GITHUB_JOB" "$SIDE" "$OUT"
+          echo "$GITHUB_JOB" > "$OUT/$GITHUB_JOB.ok"
+      - &seal
+        name: Hash all evidence including partial logs
+        if: always()
+        run: |
+          cd "$OUT"
+          find . -type f ! -name MANIFEST -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/MANIFEST"
+          mv "$RUNNER_TEMP/MANIFEST" .
+      - &archive
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ty-${{ job.status }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ env.SIDE }}
+          path: ${{ env.OUT }}
+          if-no-files-found: error
+
+  native:
+    needs: export
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    container: *limited
+    strategy: *pins
+    env: *revision
+    steps:
+      - *prepare
+      - *checkout
+      - *verify
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ty-success-${{ github.run_id }}-${{ github.run_attempt }}-export-*
+          path: ${{ runner.temp }}/incoming
+      - &compare
+        name: Verify both artifacts and compare all bytes
+        run: |
+          bash "$RUNNER_TEMP/phase" compare <<'PHASE'
+          stage="export"
+          if [[ "$GITHUB_JOB" = compare ]]; then stage=native; fi
+          for side in parent head; do
+            dir="$RUNNER_TEMP/incoming/ty-success-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$stage-$side"
+            pin=$BASE
+            if [[ "$side" = head ]]; then pin=$CANDIDATE; fi
+            (
+              cd "$dir"
+              test "$(cat identity)" = "$GITHUB_SHA $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $stage $side $pin"
+              cmp driver.sha256 "$OUT/driver.sha256"
+              sha256sum --strict -c MANIFEST
+              find . -type f ! -name MANIFEST -print0 | sort -z | xargs -0 sha256sum | cmp - MANIFEST
+              test "$(cat "$stage.ok")" = "$stage"
+              just --justfile "$PROBE/justfile" validate "$stage" "$side" "$dir"
+              cp MANIFEST "$OUT/$side.manifest"
+            )
+            ln -s "$dir" "$RUNNER_TEMP/$side"
+          done
+          cd "$RUNNER_TEMP"
+          diff -r parent/inputs head/inputs
+          cmp parent/tools.sha256 head/tools.sha256
+          if [[ "$stage" = native ]]; then
+            diff -r parent/results head/results
+            cat parent/results/coverage.json
+            cat head/results/coverage.json
+          fi
+          PHASE
+      - *export
+      - name: Require identical fresh inputs before any Lean comparison
+        run: |
+          bash "$RUNNER_TEMP/phase" inputs <<'PHASE'
+          diff -r "$RUNNER_TEMP/$SIDE/inputs" "$OUT/inputs"
+          cmp "$RUNNER_TEMP/$SIDE/tools.sha256" "$OUT/tools.sha256"
+          sha256sum -c "$OUT/exporter.sha256"
+          PHASE
+
+      - name: Build Surface and Pipeline from scratch with the ordinary audits
+        run: |
+          bash "$RUNNER_TEMP/phase" build <<'PHASE'
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          just --version
+          cd formal/Surface
+          test "$(cat lean-toolchain)" = leanprover/lean4:v4.36.0
+          cmp lean-toolchain ../Pipeline/lean-toolchain
+          elan toolchain install "$(cat lean-toolchain)"
+          lean --version
+          lake --version
+          sha256sum "$(elan which lean)" "$(elan which lake)" >> "$OUT/tools.sha256"
+          lake build 2>&1 | tee "$OUT/surface-build.log"
+          if grep -nE "declaration uses .sorry.|sorryAx" "$OUT/surface-build.log"; then exit 1; fi
+          cd ../Pipeline
+          # The run steps of pipeline-build, without its cache action.
+          lake build 2>&1 | tee build.log
+          if grep -nE "declaration uses .sorry.|sorryAx" build.log; then exit 1; fi
+          lake build Pipeline.Proofs.Big
+          lake env lean scripts/axioms.lean
+          python3 scripts/proofcert_ewd998.py 4 | cmp - Pipeline/Proofs/Ewd998/Shallow.lean
+          lake env lean --run scripts/proofcert_model.lean | cmp - Pipeline/Proofs/Ewd998/Model.lean
+          for m in small:Small four:Four five:Five six:Six; do
+            lake env lean --run scripts/proofcert_shallow.lean ewd998 "${m%%:*}" "Pipeline/Proofs/Gen/Ewd998${m##*:}"
+          done
+          lake env lean --run scripts/proofcert_shallow.lean lock_hs two_procs Pipeline/Proofs/Gen/LockHsTwoProcs
+          git diff --exit-code -- Pipeline/Proofs/Gen
+          test -z "$(git status --porcelain -- Pipeline/Proofs/Gen)"
+          lake build pipeline
+          lake build Pipeline.Surface.Tr.FragmentBodies
+          PHASE
+
+      - name: Link the two native probes to this checkout's Surface package
+        run: |
+          bash "$RUNNER_TEMP/phase" probes <<'PHASE'
+          mkdir "$RUNNER_TEMP/native"
+          cd "$RUNNER_TEMP/native"
+          cp "$PROBE/pair.lean" Pair.lean
+          cp "$PROBE/observe.lean" Observe.lean
+          cp "$GITHUB_WORKSPACE/formal/Surface/lean-toolchain" .
+          cat > lakefile.toml <<EOF
+          name = "TyEvidence"
+          [[require]]
+          name = "Surface"
+          path = "$GITHUB_WORKSPACE/formal/Surface"
+          [[lean_exe]]
+          name = "pair"
+          root = "Pair"
+          [[lean_exe]]
+          name = "observe"
+          root = "Observe"
+          EOF
+          lake build pair observe
+          cp lakefile.toml lake-manifest.json "$OUT/"
+          sha256sum .lake/build/bin/{pair,observe} "$GITHUB_WORKSPACE"/formal/{Surface/.lake/build/bin/surface,Pipeline/.lake/build/bin/pipeline} > "$OUT/native.sha256"
+          PHASE
+
+      - name: Check native behavior, kernel probes and complete fragment coverage
+        run: |
+          bash "$RUNNER_TEMP/phase" checks <<'PHASE'
+          sha256sum -c "$OUT/exporter.sha256"
+          # The Surface mutant scripts use this basename for the same Rust source.
+          ln "$EXPORTER" spock/target/release/examples/ast_dump
+          just --justfile "$PROBE/justfile" native "$EXPORTER"
+          sha256sum -c "$OUT/source.sha256"
+          git diff --no-ext-diff --exit-code HEAD
+          test -z "$(git status --porcelain -uall)"
+          PHASE
+      - *validate
+      - *seal
+      - *archive
+
+  compare:
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: *limited
+    env:
+      SIDE: comparison
+    steps:
+      - *prepare
+      - *checkout
+      - *verify
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ty-success-${{ github.run_id }}-${{ github.run_attempt }}-native-*
+          path: ${{ runner.temp }}/incoming
+      - *compare
+      - *validate
+      - *seal
+      - *archive
