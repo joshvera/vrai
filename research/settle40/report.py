@@ -55,8 +55,8 @@ def validate_panel(data: dict) -> None:
                 or warm["plain"]["answer"] != answer or warm["guarded"]["answer"] != answer):
             raise ValueError(f"invalid warm-up: {name} {workers}w")
         reference = warm["native_reference"]
-        # These pinned sources (including their scaled entries) use elements().
-        if reference is None and model.path.stem in ("multi_paxos", "sailfish"):
+        # These pinned sources have recovered elements() or closed map choices.
+        if reference is None and model.path.stem in ("multi_paxos", "sailfish", "cf1s_folklore"):
             raise ValueError(f"missing native reference: {name} {workers}w")
         if reference is not None and reference["answer"] != answer:
             raise ValueError(f"native disagreement: {name} {workers}w")
@@ -85,7 +85,7 @@ def render(data: dict, output: Path) -> None:
     header = ["# Experimental guard proxy for #40", "",
               f"Base `{data['base']}`, source `{data['head']}`. Binary SHA-256 `{data['binary_sha256']}`.",
               f"{data['runner']}, {data['cpu']}, {data['machine']}.",
-              "Both arms expand sequence elements and map length and agree with the native program.",
+              "Both arms share elements, map length and closed map choice expansions and agree with native search.",
               "The guard cost includes exposing fused map writes. Whole-graph Lean lowering remains untested.",
               "Release JIT, no cache. The clock covers engine check including compilation. RSS covers the process.",
               "Each arm had one warm-up and seven timed searches. The starting arm switched each pair.", ""]
@@ -142,7 +142,7 @@ def render(data: dict, output: Path) -> None:
         draft = (f"At `{data['head']}` on {data['runner']} ({data['cpu']}), {verdict[0].lower()}{verdict[1:]} "
                  "Both IRs agreed on verdict, distinct, generated and depth for all 14 perf models, "
                  "two larger configurations and a zero-site control at 1 and 4 workers. "
-                 "Both arms use the same elements and map length expansions and match the native reference. "
+                 "Both arms share elements, map length and closed map choice expansions and match native search. "
                  "This guard proxy includes exposing fused updates. "
                  "F0019 D1b whole-graph agreement and Lean packaging remain open.\n")
         output.with_name("issue-40.md").write_text(draft)

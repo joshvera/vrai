@@ -62,9 +62,14 @@ struct Pass {
 }
 type Frame = Vec<Local>;
 
-fn fresh(frame: &mut Frame, value: &Expr) -> Result<Expr> {
+fn allocate(frame: &mut Frame, ty: Ty, span: Span) -> Result<LocalId> {
     let id = LocalId(frame.len().try_into()?);
-    frame.push(Local { name: format!("$guard{}", id.0), ty: value.ty, span: value.span });
+    frame.push(Local { name: format!("$guard{}", id.0), ty, span });
+    Ok(id)
+}
+
+fn fresh(frame: &mut Frame, value: &Expr) -> Result<Expr> {
+    let id = allocate(frame, value.ty, value.span)?;
     Ok(Expr { kind: E::Local(id), ty: value.ty, span: value.span })
 }
 
@@ -401,6 +406,77 @@ impl Pass {
         }
         Ok(())
     }
+
+    // Tr/Cx.closedElems evaluates in an empty environment. Resolve model
+    // constants but never substitute an action-local let, even a literal one.
+    fn resolve<'a>(&'a self, mut e: &'a Expr) -> Option<&'a Expr> {
+        while let E::Const(id) = e.kind {
+            e = self.types.consts.get(id.index())?.value.as_ref()?;
+        }
+        Some(e)
+    }
+
+    fn closed_int(&self, e: &Expr) -> Option<i64> {
+        match &self.resolve(e)?.kind {
+            E::Int(n) => Some(*n),
+            E::Unary(spock_ir::UnOp::Neg, a) => self.closed_int(a)?.checked_neg(),
+            E::Binary(op, a, b) => {
+                let (x, y) = (self.closed_int(a)?, self.closed_int(b)?);
+                match op {
+                    BinOp::Add => x.checked_add(y),
+                    BinOp::Sub => x.checked_sub(y),
+                    BinOp::Mul => x.checked_mul(y),
+                    BinOp::Div => x.checked_div(y),
+                    BinOp::Rem => x.checked_rem(y),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // Quote the panel's closed domains as literal keys in canonical set order.
+    fn closed_keys(&self, domain: &Expr) -> Option<Vec<Expr>> {
+        let Type::Set(ty) = *self.types.ty(domain.ty) else { return None };
+        let literal = |kind| Expr { kind, ty, span: domain.span };
+        match &self.resolve(domain)?.kind {
+            E::Builtin(op @ (Builtin::RangeSet | Builtin::RangeSetExcl), args) => {
+                let [lo, hi] = args.as_slice() else { return None };
+                let (lo, hi) = (self.closed_int(lo)?, self.closed_int(hi)?);
+                let last = if *op == Builtin::RangeSetExcl {
+                    let Some(last) = hi.checked_sub(1) else { return Some(vec![]) };
+                    last
+                } else {
+                    hi
+                };
+                let keys = lo..=last;
+                if keys.size_hint().0 > spock_engine::MAX_ELEMENTS {
+                    return None;
+                }
+                Some(keys.map(|n| literal(E::Int(n))).collect())
+            }
+            E::Set(items) => {
+                // The set is homogeneous. Ignore source spans when deduplicating.
+                let mut keys = std::collections::BTreeMap::new();
+                for item in items {
+                    let item = self.resolve(item)?;
+                    let (ordinal, kind) = match &item.kind {
+                        E::Bool(b) => (i64::from(*b), item.kind.clone()),
+                        E::Atom(_, i) => (i64::from(*i), item.kind.clone()),
+                        E::Ctor(_, i, args) if args.is_empty() => (i64::from(*i), item.kind.clone()),
+                        _ => {
+                            let n = self.closed_int(item)?;
+                            (n, E::Int(n))
+                        }
+                    };
+                    keys.insert(ordinal, literal(kind));
+                }
+                Some(keys.into_values().collect())
+            }
+            _ => None,
+        }
+    }
+
     fn step(&mut self, s: &mut Step, f: &mut Frame) -> Result<()> {
         match s {
             Step::Stop => {}
@@ -414,9 +490,39 @@ impl Pass {
                 self.expr(value, f)?;
                 self.step(then, f)?;
             }
-            Step::OneOf { domain, then, .. } => {
-                self.domain(domain, f)?;
-                self.step(then, f)?;
+            Step::OneOf { local, domain, then } => {
+                // Tr/Expr.trOneOfMaps and trPicks. Only a direct action choice
+                // expands. The guarded walk later visits each generated write.
+                if self.phase == Phase::Recover
+                    && let Domain::Set(Expr { kind: E::Builtin(Builtin::Maps, args), ty, span }) = domain
+                    && let [d, r] = args.as_slice()
+                    && let Some(keys) = self.closed_keys(d)
+                {
+                    let Type::Set(map) = *self.types.ty(*ty) else { return Err("maps domain".into()) };
+                    let Type::Map(_, item) = *self.types.ty(map) else { return Err("maps element".into()) };
+                    let mut value = Expr { kind: E::Map(vec![]), ty: map, span: *span };
+                    let mut picks = Vec::new();
+                    for key in keys {
+                        let mut range = r.clone();
+                        self.expr(&mut range, f)?;
+                        let id = allocate(f, item, range.span)?;
+                        let pick = Expr { kind: E::Local(id), ty: item, span: range.span };
+                        picks.push((id, Domain::Set(range)));
+                        let updates = vec![(vec![PathStep::Index(key)], pick)];
+                        let kind = E::Update { base: Box::new(value), updates };
+                        value = Expr { kind, ty: map, span: *span };
+                    }
+                    self.step(then, f)?;
+                    let then = std::mem::replace(then.as_mut(), Step::Stop);
+                    let mut body = Step::Let { local: *local, value, then: Box::new(then) };
+                    for (local, domain) in picks.into_iter().rev() {
+                        body = Step::OneOf { local, domain, then: Box::new(body) };
+                    }
+                    *s = body;
+                } else {
+                    self.domain(domain, f)?;
+                    self.step(then, f)?;
+                }
             }
             Step::If { cond, then, otherwise } => {
                 self.expr(cond, f)?;

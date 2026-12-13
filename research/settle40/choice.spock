@@ -1,0 +1,14 @@
+// Two possible maps, one generated update, no explicit reads or writes.
+struct State { m: Map<Int, Bool> }
+impl State {
+    action init() -> State {
+        let m = one_of(maps({7}, {true, false}));
+        State { m }
+    }
+    action next(self) -> State { self }
+}
+model choice {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

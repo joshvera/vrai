@@ -57,6 +57,25 @@ model probe {
     def test_elements_receiver_is_visited_once(self):
         self.assertEqual(self.sites("self.x in [m[1]].elements()"), (1, 0, 1, 1, 0))
 
+    def test_map_choice_domains(self):
+        path = Path("choice.spock")
+        for keys, writes in [("{7}", 1), ("{7, 7}", 1), ("1..=4", 4), ("2..4", 2),
+                             ("2..=1", 0), ("1..=(1 + 2)", 3), ("keys", 0), ("1..=keys.len()", 0)]:
+            with self.subTest(keys=keys):
+                source = path.read_text().replace("{7}", keys)
+                if "keys" in keys:
+                    source = source.replace("let m =", "let keys = {7}; let m =")
+                self.assertEqual(counts(Model("choice", path, "choice", source.encode())),
+                                 (0, writes, 0, 0, int("len" in keys)))
+
+    def test_maps_outside_action_choice_stays_a_set(self):
+        self.assertEqual(self.sites("all a in maps({7}, {true, false}) { true }"), (0, 0, 0, 0, 0))
+
+    def test_map_value_domain_is_guarded_once_per_pick(self):
+        path = Path("choice.spock")
+        source = path.read_text().replace("{7}, {true, false}", "1..=3, {[7].len() == 1}")
+        self.assertEqual(counts(Model("choice", path, "choice", source.encode())), (0, 3, 3, 0, 0))
+
     def test_panel_sites(self):
         for model in corpus():
             expected = CENSUS[model.name]
@@ -87,7 +106,7 @@ CENSUS = {
     "multi_paxos": (36, 12, 15, 10, 13),
     "sailfish": (9, 3, 5, 4, 0),
     "paxos_commit": (11, 8, 0, 0, 0),
-    "cf1s_folklore": (24, 9, 0, 0, 0),
+    "cf1s_folklore": (24, 13, 0, 0, 0),
     "slush": (20, 17, 0, 0, 8),
     "boulanger": (49, 27, 0, 0, 0),
     "control": (0, 0, 0, 0, 0),
@@ -111,7 +130,7 @@ def synthetic() -> dict:
                     for i in range(7) for arm in (("plain", "guarded") if i % 2 == 0 else ("guarded", "plain"))]
             warmup = dict(sites=sites.copy(), plain=dict(answer=answer.copy()),
                           guarded=dict(answer=answer.copy()), native_reference=None)
-            if m.name.startswith("multi_paxos") or m.name == "sailfish":
+            if m.name.startswith("multi_paxos") or m.name in ("sailfish", "cf1s_folklore"):
                 warmup["native_reference"] = dict(answer=answer.copy())
             points.append(dict(**identity(m), workers=w, answer=answer, sites=sites, warmup=warmup, runs=runs))
     return dict(points=points, smoke=False, calibration=calibration, unscaled=[], base="fixture",
@@ -210,6 +229,11 @@ class Publication(unittest.TestCase):
 
     def test_missing_native_reference(self):
         row = next(r for r in self.rows if r["name"] == "sailfish")
+        row["warmup"]["native_reference"] = None
+        self.reject()
+
+    def test_missing_cf1s_native_reference(self):
+        row = next(r for r in self.rows if r["name"] == "cf1s_folklore")
         row["warmup"]["native_reference"] = None
         self.reject()
 
