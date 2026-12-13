@@ -1191,6 +1191,150 @@ model m { type Net = Bag; init = State::init; next = State::step; }
         r
     }
 
+    const FLAG: &str = "
+        struct Flag { sent: Bool }
+        impl Net for Flag {
+            action new() -> Flag { Flag { sent: false } }
+            action send(self, to: Node) -> (Flag, Sent) { (Flag { sent: true }, Sent::Delivered) }
+        }
+    ";
+
+    fn lower(source: &str) -> Result<spock_ir::Program, spock_syntax::Diagnostic> {
+        let previous = SKIP_SYNTACTIC.with(|s| s.replace(true));
+        let result = crate::load("effects.spock", source, Some("m"));
+        SKIP_SYNTACTIC.with(|s| s.set(previous));
+        result
+    }
+
+    #[track_caller]
+    fn refuses_flag(source: &str, site: &str, position: &str) {
+        use spock_syntax::{Diagnostic, Span};
+
+        let lo = source.find(site).unwrap();
+        let expected = Diagnostic::new(
+            Span::new(lo, lo + site.len()),
+            format!(
+                "Flag is a handler, so it can't be {position}: only the model's `type T = Flag;` \
+                 and Flag's own actions and functions name it, so that the model means the \
+                 same whichever implementation it binds"
+            ),
+        );
+        assert_eq!(lower(source).unwrap_err(), expected);
+    }
+
+    #[test]
+    fn only_an_effect_implementation_is_opaque_when_unselected() {
+        use spock_ir::{Type, TypeDefKind, TypeId};
+
+        let field = "spares: Set<Flag>";
+        // Store has no impl. Even if every impl is mistaken for a handler, its fields
+        // must still be checked (State itself has an inherent impl).
+        let source = SPEC
+            .replace("STEP", "let (net, s) = self.net.send(1); State { ..self, net }")
+            .replace("PEEK", "0")
+            .replace("n: Int", "store: Store")
+            .replace("n: 0", "store: Store { spares: {} }")
+            + FLAG
+            + &format!("struct Store {{ {field} }}");
+        // The same methods in an inherent impl leave Flag an ordinary data type.
+        let ordinary = source.replace("impl Net for Flag", "impl Flag");
+        let p = lower(&ordinary).unwrap();
+        assert_eq!(p.validate(), Ok(()));
+        let field_type = |owner: TypeId, name: &str| {
+            let def = p.def(owner);
+            let TypeDefKind::Struct(fields) = &def.kind else {
+                panic!("expected struct {}", def.name)
+            };
+            p.ty(fields.iter().find(|f| f.name == name).unwrap().ty)
+        };
+        let Type::Def(store) = field_type(p.state, "store") else { panic!("expected Store") };
+        assert_eq!(p.def(*store).name, "Store");
+        let Type::Set(elem) = field_type(*store, "spares") else { panic!("expected set") };
+        let Type::Def(id) = p.ty(*elem) else { panic!("expected Flag") };
+        assert_eq!(p.def(*id).name, "Flag");
+
+        refuses_flag(&source, field, "a field's type");
+    }
+
+    // Only the temporal property calls ready. Flag implements Net but is never bound,
+    // so the source carrier check cannot reject its name before typed declarations run.
+    fn property_source(items: &str) -> String {
+        SPEC.replace("STEP", "self.other()")
+            .replace("PEEK", "0")
+            .replace("model m {", "model m { properties = [State::progress];")
+            + FLAG
+            + items
+            + " impl State { fn progress() -> Temporal { eventually(|s: State| ready()) } }"
+    }
+
+    #[track_caller]
+    fn property_refuses(items: &str, site: &str, position: &str) {
+        let source = property_source(items);
+        let unused = source.replace("properties = [State::progress];", "");
+        let ordinary = source.replace("impl Net for Flag", "impl Flag");
+        for valid in [unused, ordinary] {
+            assert_eq!(lower(&valid).unwrap().validate(), Ok(()));
+        }
+        refuses_flag(&source, site, position);
+    }
+
+    #[test]
+    fn temporal_property_reaches_a_function_result() {
+        property_refuses(
+            "fn spares() -> Set<Flag> { {} } fn ready() -> Bool { spares().len() == 0 }",
+            "fn spares() -> Set<Flag> { {} }",
+            "a result type",
+        );
+    }
+
+    #[test]
+    fn nested_types_reach_the_inner_struct_field() {
+        // No constructor or local names Cache directly. Each edge is necessary.
+        property_refuses(
+            "struct Envelope { choice: Choice }
+             type Choice = | Empty | Full(Cache);
+             struct Cache { spare: Flag }
+             fn entries() -> Set<Map<Node, (Bool, Envelope)>> { {} }
+             fn ready() -> Bool { entries().len() == 0 }",
+            "spare: Flag",
+            "a field's type",
+        );
+    }
+
+    #[test]
+    fn a_user_variant_reports_its_payload() {
+        // Declare Envelope first so a check that expands every variant at its use
+        // would blame choice before reaching the actual payload.
+        property_refuses(
+            "struct Envelope { choice: Choice }
+             type Choice = | Empty | Full { item: Flag };
+             fn entries() -> Set<Envelope> { {} }
+             fn ready() -> Bool { entries().len() == 0 }",
+            "item: Flag",
+            "a payload's type",
+        );
+    }
+
+    #[test]
+    fn an_option_reports_the_written_field() {
+        property_refuses(
+            "struct Cache { spare: Option<Flag> }
+             fn entries() -> Set<Cache> { {} }
+             fn ready() -> Bool { entries().len() == 0 }",
+            "spare: Option<Flag>",
+            "a field's type",
+        );
+        // A local creates the same synthetic Some payload without a field to refuse.
+        let local =
+            property_source("fn ready() -> Bool { let spare: Option<Flag> = None; spare == None }");
+        let p = lower(&local).unwrap();
+        assert_eq!(p.validate(), Ok(()));
+        let ready = p.fns.iter().find(|f| f.name == "ready").unwrap();
+        let spare = ready.locals.iter().find(|l| l.name == "spare").unwrap();
+        let spock_ir::Type::Def(id) = p.ty(spare.ty) else { panic!("expected Option<Flag>") };
+        assert_eq!(p.def(*id).name, "Option<Flag>");
+    }
+
     #[test]
     fn the_typed_checks_alone_refuse_each_counterexample() {
         for (step, peek) in [
