@@ -62,6 +62,9 @@ pub struct LintArgs {
     /// Skip the coverage search: report only what reading the spec finds.
     #[arg(long)]
     no_search: bool,
+    /// Experimental advisory suggesting F0014 opt-in for plain stateful traits.
+    #[arg(long)]
+    experimental_trait_effect: bool,
     /// Print the lints as JSON.
     #[arg(long)]
     json: bool,
@@ -99,7 +102,9 @@ pub fn run(args: LintArgs) -> ExitCode {
             }
         };
     let mut lints: Vec<Lint> = warnings.iter().map(|w| choose_lint(spec, &source, w)).collect();
-    lints.extend(trait_effects(spec, &source));
+    if args.experimental_trait_effect {
+        lints.extend(trait_effects(spec, &source));
+    }
     for candidate in spock_types::symmetry::candidates(&program) {
         lints.push(undeclared(&program, &candidate, args.measure));
     }
