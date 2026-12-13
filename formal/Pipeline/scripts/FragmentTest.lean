@@ -19,6 +19,8 @@ open Surface
             ``declare_derived, ``declare_specs,
             ``fn_items, ``key_owner, ``no_constants, ``body_inputs, ``callable_body,
             ``bodyLoop_nil, ``bodyLoop_cons, ``define_consts,
+            ``inner_bool, ``block_bool, ``state_inner, ``step_block_state,
+            ``bool_callable, ``self_callable, ``param_callable, ``capture_bool,
             ``discipline_plain, ``accept_plain, ``bounded_iff,
             ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
             ``match_bytes, ``match_fresh, ``match_local, ``named_state,
