@@ -174,7 +174,7 @@ inductive BlockTerm : (Γ : TyEnv) → Cx → List SStmt → SExpr → Tm .empty
       (rest : BlockTerm (Γ.extend (cx.name b.binder.text) .int) (cx.bind b.binder.text) ss e t) :
       BlockTerm Γ cx (b.stmt :: ss) e (.letIn (cx.name b.binder.text) i t)
 
-private theorem raiseLoc (inside : Syntax.Inside outer p) (loc : Syntax.Located p e) :
+theorem raiseLoc (inside : Syntax.Inside outer p) (loc : Syntax.Located p e) :
     Syntax.Located outer e := by
   obtain ⟨d,q,hit,sub⟩ := loc
   exact ⟨d,q,hit,inside.trans sub⟩

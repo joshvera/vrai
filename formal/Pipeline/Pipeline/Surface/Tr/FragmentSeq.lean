@@ -145,9 +145,9 @@ theorem test_input (tree : Test x e w n) {m action want t} (mem : x ∈ ns)
 
 /-- Inverting the independent block loop requires retaining its running
 size accumulator. At the empty accumulator this is definitionally block. -/
-private def scan (s : Schema) (method : Bool) (env : Env) (action : Bool) (want : Option SortTy)
+def scanAt (d : Nat) (s : Schema) (method : Bool) (env : Env) (action : Bool) (want : Option SortTy)
     (sizes : List Size) (stmts : List SStmt) (tail : SExpr) : Option Typed := do
-  let infer := expr s method 16
+  let infer := expr s method d
   let mut locals := env
   let mut sizes := sizes
   for stmt in stmts do
@@ -168,19 +168,28 @@ private def scan (s : Schema) (method : Bool) (env : Env) (action : Bool) (want 
   let result ← infer locals action want tail
   return ⟨result.ty, node (result.size :: sizes)⟩
 
-private theorem scan_step (b : Binding) {m env action want sizes t}
-    (run : scan s m env action want sizes (b.stmt :: ss) e = some t) :
-    ∃ i, expr s m 16 env false none b.value = some i ∧
-      scan s m ((b.binder.text,i.ty) :: env) action want
+theorem scanAt_step {d} (b : Binding) {m env action want sizes t}
+    (run : scanAt d s m env action want sizes (b.stmt :: ss) e = some t) :
+    ∃ i, expr s m d env false none b.value = some i ∧
+      scanAt d s m ((b.binder.text,i.ty) :: env) action want
         (node [leaf,i.size] :: sizes) ss e = some t := by
-  simp only [scan,Binding.stmt,List.forIn_cons,Option.mapM_none,pure,
+  simp only [scanAt,Binding.stmt,List.forIn_cons,Option.mapM_none,pure,
     Option.bind_eq_bind,Option.bind_some,Option.bind_eq_some_iff,Option.some.injEq] at run
   obtain ⟨_,⟨_,⟨_,name,i,init,_,_,rfl⟩,after⟩,_,last,rfl⟩ := run
   simp only [one,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at name
   obtain ⟨_,_,rfl⟩ := name
   refine ⟨i,init,?_⟩
-  simp only [scan,pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq]
+  simp only [scanAt,pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq]
   exact ⟨_,after,_,last,rfl⟩
+
+private abbrev scan := scanAt 16
+
+private theorem scan_step (b : Binding) {m env action want sizes t}
+    (run : scan s m env action want sizes (b.stmt :: ss) e = some t) :
+    ∃ i, expr s m 16 env false none b.value = some i ∧
+      scan s m ((b.binder.text,i.ty) :: env) action want
+        (node [leaf,i.size] :: sizes) ss e = some t :=
+  scanAt_step b run
 
 /-- These are consequences of the source judgment in the evolving
 environment. The checker and translation proofs consume the same facts. -/
@@ -196,7 +205,7 @@ private theorem result (more : More ns ss e w) {m env action want sizes t}
     t.ty = .bool ∧ ss.length + (sizes.map (·.nodes)).sum ≤ t.size.nodes := by
   induction more generalizing env sizes with
   | done _ test =>
-    simp only [scan,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+    simp only [scan,scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
       Option.bind_eq_some_iff,Option.some.injEq] at run
     obtain ⟨i,last,rfl⟩ := run
     refine ⟨?_,by simp [node]; omega⟩
@@ -217,7 +226,7 @@ private theorem resolve (more : More ns ss e w) {m action want sizes t}
     (run : scan s m (locals h ns) action want sizes ss e = some t) : Resolved ns ss e w := by
   induction more generalizing sizes with
   | done mem test =>
-    simp only [scan,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+    simp only [scan,scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
       Option.bind_eq_some_iff,Option.some.injEq] at run
     obtain ⟨_,last,rfl⟩ := run
     obtain ⟨d,_,hit⟩ := test_input test mem last

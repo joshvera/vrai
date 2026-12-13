@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentSeqWitness
+import Pipeline.Surface.Tr.FragmentNestedWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Nested integer initializers return to the enclosing bindings before
+the next statement or comparison. -/
+theorem complete_nested {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithNested h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := nested_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- Sequential unannotated integer lets, with local copies, arithmetic
 dependencies and shadowing in the same scope. -/
 theorem complete_seq {g : Graph} {m : String} {src : Source}
@@ -456,6 +467,14 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Scopes.complete :
+    ∃ src st t, Valid Scopes.graph "tiny" src ∧ Front.run Scopes.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Scopes.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Scopes.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_nested v forms
   exact ⟨src,st,t,v,ok⟩
 
 theorem Lets.complete :

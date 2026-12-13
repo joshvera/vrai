@@ -10,14 +10,18 @@ variable {s : Schema} {h : Header} {hs : List Header} {id : Nat} {st : St}
   {ps qs : TypeWrites} {xs : LocalWrites} {n a d : Nat} {w u v : Writes}
   {ss : List SStmt} {e : SExpr} {ns : List String} {p outer : Span}
 
-theorem binding_location {b : Binding} (ok : Syntax.Suffix p (b.stmt :: ss) e) :
-    Syntax.Located p b.value ∧ ∃ r, Syntax.Inside p r ∧ b.value.sp.hi ≤ r.lo ∧ Syntax.Suffix r ss e := by
+theorem binding_at {b : Binding} (ok : Syntax.SuffixAt d p (b.stmt :: ss) e) :
+    Syntax.Located p b.value ∧ ∃ r, Syntax.Inside p r ∧ b.value.sp.hi ≤ r.lo ∧ Syntax.SuffixAt d r ss e := by
   unfold Binding.stmt at ok
   cases q : b.value
   rw [q] at ok
   exact ok.cons
 
-private theorem widen (fit : Fits p w) (inside : Syntax.Inside outer p) : Fits outer w :=
+theorem binding_location {b : Binding} (ok : Syntax.Suffix p (b.stmt :: ss) e) :
+    Syntax.Located p b.value ∧ ∃ r, Syntax.Inside p r ∧ b.value.sp.hi ≤ r.lo ∧ Syntax.Suffix r ss e :=
+  binding_at ok
+
+theorem widen (fit : Fits p w) (inside : Syntax.Inside outer p) : Fits outer w :=
   ⟨⟨fun a m => inside.trans (fit.1.inside a m),fit.1.unique⟩,
     fun a m => inside.trans (fit.2.1 a m),fit.2.2⟩
 
@@ -71,7 +75,7 @@ private theorem slots (ready : Ready s h id st w.types) (hit : Known ns w) :
 
 /-- The loop inside blockAt for a nonempty original block. Its result
 discards literal flags even when the remaining suffix is empty. -/
-private def visit (d : Nat) (ss : List SStmt) (e : SExpr) : Check.M V := do
+def visitAt (d : Nat) (want : Option Check.Ty) (ss : List SStmt) (e : SExpr) : Check.M V := do
   for s in ss do
     match s with
     | .require _ sp | .requireLet _ _ sp =>
@@ -80,23 +84,33 @@ private def visit (d : Nat) (ss : List SStmt) (e : SExpr) : Check.M V := do
       let w ← t.mapM (tyAt d)
       let vv ← exprAt d v w
       letPatternAt d pat vv.ty
-  let v ← exprAt d e (some .bool)
+  let v ← exprAt d e want
   return { ty := v.ty }
+
+theorem visitAt_cons {want result localNames} (b : Binding) {t : St} {sc lit negLit}
+    (init : (exprAt (d+3) b.value none).run (inScope localNames st) =
+      .ok ({ty := .int,lit,negLit},inScope localNames t))
+    (rest : (visitAt (d+3) want ss e).run (inScope ((b.binder.text,.int) :: localNames) t) =
+      .ok ({ty := result},sc)) :
+    (visitAt (d+3) want (b.stmt :: ss) e).run (inScope localNames st) = .ok ({ty := result},sc) := by
+  have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
+      (Except.ok x >>= k) = k x := rfl
+  simp only [visitAt,Binding.stmt,List.forIn_cons,StateT.run_bind,Option.mapM_none,StateT.run_pure,
+    pure_bind,ok_bind,init]
+  rw [letPatternAt]
+  simp only [List.length_singleton,beq_self_eq_true,↓reduceIte,pathText,List.map_cons,
+    List.map_nil,String.intercalate_singleton,Check.bind,StateT.run_modify,pure_bind]
+  exact rest
+
+private abbrev visit (d : Nat) := visitAt d (some .bool)
 
 private theorem step (b : Binding) {t : St} {sc lit negLit}
     (init : (exprAt (d+3) b.value none).run (inScope (localScope ns) st) =
       .ok ({ty := .int,lit,negLit},inScope (localScope ns) t))
     (rest : (visit (d+3) ss e).run (inScope (localScope (b.binder.text :: ns)) t) =
       .ok ({ty := .bool},sc)) :
-    (visit (d+3) (b.stmt :: ss) e).run (inScope (localScope ns) st) = .ok ({ty := .bool},sc) := by
-  have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
-      (Except.ok x >>= k) = k x := rfl
-  simp only [visit,Binding.stmt,List.forIn_cons,StateT.run_bind,Option.mapM_none,StateT.run_pure,
-    pure_bind,ok_bind,init]
-  rw [letPatternAt]
-  simp only [List.length_singleton,beq_self_eq_true,↓reduceIte,pathText,List.map_cons,
-    List.map_nil,String.intercalate_singleton,Check.bind,StateT.run_modify,pure_bind]
-  exact rest
+    (visit (d+3) (b.stmt :: ss) e).run (inScope (localScope ns) st) = .ok ({ty := .bool},sc) :=
+  visitAt_cons b init rest
 
 private theorem visit_ok (ok : Resolved ns ss e w) (ready : Ready s h id st w.types)
     (fuel : 6 * 16 ≤ d) :
@@ -107,7 +121,7 @@ private theorem visit_ok (ok : Resolved ns ss e w) (ready : Ready s h id st w.ty
     have run := test.run (slots ready hit) (d := d) (by omega)
     rw [write_under] at run
     refine ⟨localScope ns,?_⟩
-    simp only [visit,List.forIn_nil,pure_bind,StateT.run_bind,run]
+    simp only [visit,visitAt,List.forIn_nil,pure_bind,StateT.run_bind,run]
     rfl
   | @step b ns ss e u v flat n tree depth hit _ ih =>
     have fresh : Ready s h id st (v.types ++ u.types) := ready

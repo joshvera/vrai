@@ -331,7 +331,19 @@ open Surface
             ``Inventory.Targets.seq_fields, ``Inventory.seq_fuel, ``Inventory.seq_terms,
             ``Inventory.seq_reads, ``Witness.Seq.dependency, ``Witness.Seq.one,
             ``Witness.Seq.rebinding, ``Witness.Seq.outside, ``Witness.Seq.inputs,
-            ``Witness.Seq.recordings, ``Inventory.complete_seq, ``Witness.Seq.complete] do
+            ``Witness.Seq.recordings, ``Inventory.complete_seq, ``Witness.Seq.complete,
+            ``Syntax.SuffixAt.cons, ``Syntax.SuffixAt.nil, ``Syntax.Located.suffix,
+            ``Sequential.scanAt_step, ``Sequential.binding_at, ``Sequential.widen,
+            ``Sequential.visitAt_cons, ``Sequential.raiseLoc, ``Nested.Tree.derive,
+            ``Nested.inputs, ``Nested.Tree.ranges, ``Nested.ranges, ``Nested.Available.push,
+            ``Nested.Available.enter, ``Nested.pop, ``Nested.Checked.visit,
+            ``Nested.Checked.initializer, ``Nested.block_ok, ``Nested.advance,
+            ``Nested.Checked.translate, ``Nested.predicate, ``Inventory.NestedFuel.advance,
+            ``Inventory.nested_loop, ``Inventory.Targets.nested_fields, ``Inventory.nested_fuel,
+            ``Inventory.nested_terms, ``Inventory.nested_reads, ``Witness.Scopes.projection,
+            ``Witness.Scopes.dependency, ``Witness.Scopes.distinct, ``Witness.Scopes.outside,
+            ``Witness.Scopes.inputs, ``Witness.Scopes.recordings, ``Inventory.complete_nested,
+            ``Witness.Scopes.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
