@@ -46,7 +46,14 @@ open Surface
             ``IntRecord.local_value_ok, ``IntRecord.local_expr_ok,
             ``LocalRecord.step_block_ok, ``LoopReady.local_record_tail,
             ``LocalRecord.inputs, ``LocalRecord.recorded, ``LocalRecord.advance,
-            ``recording_local, ``define_local_callables, ``Witness.local_callables] do
+            ``recording_local, ``define_local_callables, ``Witness.local_callables,
+            ``Syntax.Located.projection, ``Syntax.Placed.let_projection,
+            ``Syntax.Placed.param_name, ``Syntax.Located.path_inside,
+            ``IntRecord.scalar_local_value, ``state_value_ok, ``projection_ok,
+            ``FieldCopy.step_block_ok, ``LoopReady.copy_tail, ``IntRecord.singleton_layout,
+            ``FieldCopy.inputs, ``FieldCopy.recorded, ``FieldCopy.types, ``FieldCopy.advance,
+            ``recording_projection, ``define_projection_callables,
+            ``Witness.projection_callables] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

@@ -209,6 +209,27 @@ theorem local_record_tail (ready : LoopReady s id (h :: hs) st) (r : LocalRecord
   have typed := named.save_type child.2.1 (ready.before child) (headerKey h) .int
   exact (typed.save_type root.2.1 (ready.before root) (headerKey h) (.def_ id)).leave st
 
+/-- A projection and the record built from it leave the entire
+unvisited suffix clear, including all instance resolution keys. -/
+theorem copy_tail (ready : LoopReady s id (h :: hs) st) (r : FieldCopy)
+    {k t} (leaf : StateLeaf (enterBody id h st) id (headerKey h) k t)
+    (base : Syntax.Located h.2.span (.mk k r.base)) (proj : Syntax.Inside h.2.span r.proj)
+    (path : Syntax.Inside h.2.span r.path) (child : Syntax.Inside h.2.span r.inner)
+    (root : Syntax.Inside h.2.span r.outer) (ty : Check.Ty) :
+    LoopReady s id hs {leaveBody st (r.written id ty t (headerKey h)) with cur := 0} := by
+  have entered := ready.tail.enter h
+  have named : LoopReady s id hs t := by
+    cases leaf with
+    | self => exact entered
+    | param x p =>
+      have inside := base.pathSpan
+      exact entered.save_local inside.2.1 (ready.before inside) (headerKey h) x.text
+  have b := named.save_type base.span.2.1 (ready.before base.span) (headerKey h) (.def_ id)
+  have value := b.save_type proj.2.1 (ready.before proj) (headerKey h) ty
+  have actual := value.save_local path.2.1 (ready.before path) (headerKey h) r.x.text
+  have typed := actual.save_type child.2.1 (ready.before child) (headerKey h) ty
+  exact (typed.save_type root.2.1 (ready.before root) (headerKey h) (.def_ id)).leave st
+
 end LoopReady
 
 /-- Syntax cases with constructive body proofs so far. No output of a

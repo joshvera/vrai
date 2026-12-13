@@ -321,18 +321,19 @@ theorem step_block_ok (r : IntRecord) (d : Nat) (outer : Span) {st id key name}
 
 /-- The path and its expression need not have identical spans. Local
 resolution precedes type recording, including on the synthetic path. -/
-theorem local_value_ok (d : Nat) {st : St} {key : String} {sp : Span} (x : Ident) (p : Span)
-    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some .int)
+theorem scalar_local_value (d : Nat) {ty : Check.Ty} {st : St} {key : String} {sp : Span}
+    (x : Ident) (p : Span)
+    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some ty)
     (fr : FreshType st key sp) :
-    (exprAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) (some .int)).run st =
-      .ok ({ty := .int}, saveType (saveLocal st key p x.text) key sp .int) := by
+    (exprAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) (some ty)).run st =
+      .ok ({ty := ty}, saveType (saveLocal st key p x.text) key sp ty) := by
   have fresh : FreshType (saveLocal st key p x.text) key sp := by
     unfold saveLocal
     split <;> exact ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
-  have inner : (exprInnerAt (d + 3) (.mk (.path ⟨[x], p⟩) sp) (some .int)).run st =
-      .ok ({ty := .int}, saveType (saveLocal st key p x.text) key sp .int) := by
+  have inner : (exprInnerAt (d + 3) (.mk (.path ⟨[x], p⟩) sp) (some ty)).run st =
+      .ok ({ty := ty}, saveType (saveLocal st key p x.text) key sp ty) := by
     apply record_inner fresh
-    rw [exprBodyAt] <;> try simp
+    rw [exprBodyAt.eq_def]
     simp only [Expr.k]
     rw [pathExprAt]
     simp only [Check.lookup, StateT.run_bind, StateT.run_get, StateT.run_pure, pure_bind, found]
@@ -341,6 +342,13 @@ theorem local_value_ok (d : Nat) {st : St} {key : String} {sp : Span} (x : Ident
         fr.within, saveLocal] <;> rfl
   rw [exprAt, StateT.run_bind, inner, ok_bind]
   exact expected_result _ _ _ (by simp [Expr.k])
+
+theorem local_value_ok (d : Nat) {st : St} {key : String} {sp : Span} (x : Ident) (p : Span)
+    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some .int)
+    (fr : FreshType st key sp) :
+    (exprAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) (some .int)).run st =
+      .ok ({ty := .int}, saveType (saveLocal st key p x.text) key sp .int) :=
+  scalar_local_value d x p found fr
 
 def localTerm (r : IntRecord) (x : Ident) (p : Span) : _root_.Surface.Expr :=
   .mk (.struct ⟨[r.owner], r.path⟩ []
@@ -474,5 +482,239 @@ theorem step_block_ok (r : LocalRecord) (d : Nat) (outer : Span) {st id key name
   exact congrArg (fun t => Except.ok ((), t)) pop
 
 end LocalRecord
+
+
+/-- A receiver or named state used without an expected type, as in
+the base of a projection. A named state's resolution is part of t. -/
+theorem state_value_ok (d : Nat) {st t id key k sp}
+    (leaf : StateLeaf st id key k t) (fr : FreshType st key sp) :
+    (exprAt (d + 4) (.mk k sp) none).run st =
+      .ok ({ty := .def_ id}, saveType t key sp (.def_ id)) := by
+  have inner : (exprInnerAt (d + 3) (.mk k sp) none).run st =
+      .ok ({ty := .def_ id}, saveType t key sp (.def_ id)) := by
+    cases leaf with
+    | self has ty =>
+      apply record_inner fr
+      rw [exprBodyAt] <;> try simp
+      simp only [Expr.k, StateT.run_bind, StateT.run_get, pure_bind, has, ty]
+      rfl
+    | param x p hit =>
+      have fresh : FreshType (saveLocal st key p x.text) key sp := by
+        unfold saveLocal
+        split <;> exact ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
+      apply record_inner fresh
+      rw [exprBodyAt] <;> try simp
+      simp only [Expr.k]
+      rw [pathExprAt]
+      simp only [Check.lookup, StateT.run_bind, StateT.run_get, StateT.run_pure, pure_bind, hit]
+      cases syn : st.synthetic <;>
+        simp only [noteRes, StateT.run_bind, StateT.run_get, pure_bind, fr.record, fr.mono,
+          syn, fr.within, saveLocal] <;> rfl
+  rw [exprAt, StateT.run_bind, inner, ok_bind]
+  rfl
+
+private theorem fresh_end {st key sp base ty} (fr : FreshType st key sp)
+    (sep : base.hi < sp.hi) : FreshType (saveType st key base ty) key sp := by
+  have ne := Nat.ne_of_lt sep
+  unfold saveType
+  split <;> refine ⟨fr.record, fr.mono, fr.within, ?_, ?_⟩ <;>
+    simp only [Std.HashMap.get?_insert, beq_iff_eq, Prod.mk.injEq, ne, and_false,
+      ↓reduceIte, fr.span, fr.instanceKey]
+
+/-- Read any declared field. No derived-field lookup or resolution
+record is made for the field name itself. -/
+theorem projection_ok (d : Nat) {st t id key k base sp name fs ty} (field : Ident)
+    (leaf : StateLeaf st id key k t)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct fs)))
+    (found : fs.find? (·.name == field.text) = some ⟨field.text, ty⟩)
+    (child : FreshType st key base) (root : FreshType st key sp) (sep : base.hi < sp.hi) :
+    (exprAt (d + 7) (.mk (.field (.mk k base) field) sp) none).run st =
+      .ok ({ty}, saveType (saveType t key base (.def_ id)) key sp ty) := by
+  have fresh : FreshType t key sp ∧ t.types = st.types := by
+    cases leaf with
+    | self => exact ⟨root, rfl⟩
+    | param =>
+      unfold saveLocal
+      split <;> exact ⟨⟨root.record, root.mono, root.within, root.span, root.instanceKey⟩, rfl⟩
+  let u := saveType t key base (.def_ id)
+  have table : u.types = st.types := by
+    unfold u saveType
+    split <;> exact fresh.2
+  have slot : u.types[id]? = some (TypeDef.mk name (.struct fs)) := by rw [table, layout]
+  obtain ⟨lt, atId⟩ := Array.getElem?_eq_some_iff.mp slot
+  unfold u at lt atId
+  have inner : (exprInnerAt (d + 6) (.mk (.field (.mk k base) field) sp) none).run st =
+      .ok ({ty}, saveType u key sp ty) := by
+    apply record_inner (fresh_end fresh.1 sep)
+    rw [exprBodyAt] <;> try simp
+    simp only [Expr.k, StateT.run_bind, state_value_ok d leaf child, ok_bind, structFields,
+      defOf, StateT.run_get, StateT.run_pure, pure_bind,
+      getElem!_pos (saveType t key base (.def_ id)).types id lt, atId, found]
+    rfl
+  rw [exprAt, StateT.run_bind, inner, ok_bind]
+  rfl
+
+
+/-- One projection bound by an unannotated let and returned in the
+same field. The read and write labels have distinct source positions. -/
+structure FieldCopy where
+  base : Span
+  field : Ident
+  proj : Span
+  binder : Span
+  bindPath : Span
+  pat : Span
+  stmt : Span
+  owner : Ident
+  ownerPath : Span
+  label : Span
+  x : Ident
+  path : Span
+  inner : Span
+  outer : Span
+
+namespace FieldCopy
+
+def binding (r : FieldCopy) (k : _root_.Surface.ExprKind) : _root_.Surface.Stmt :=
+  .let_ (.mk (.path ⟨[⟨r.x.text, r.binder⟩], r.bindPath⟩) r.pat) none
+    (.mk (.field (.mk k r.base) r.field) r.proj) r.stmt
+
+def term (r : FieldCopy) : _root_.Surface.Expr :=
+  .mk (.struct ⟨[r.owner], r.ownerPath⟩ []
+    [(⟨r.field.text, r.label⟩, some (.mk (.path ⟨[r.x], r.path⟩) r.inner))] none) r.outer
+
+def body (r : FieldCopy) (k : _root_.Surface.ExprKind) (sp : Span) : _root_.Surface.Block :=
+  .mk [r.binding k] r.term sp
+
+def Resolves (r : FieldCopy) (id : Nat) (st : St) : Prop :=
+  if r.owner.text = "Self" then st.body.owner = some (.def_ id)
+  else st.names.get? r.owner.text = some (.def_ id)
+
+def projected (r : FieldCopy) (id : Nat) (ty : Check.Ty) (t : St) (key : String) : St :=
+  saveType (saveType t key r.base (.def_ id)) key r.proj ty
+
+def returned (r : FieldCopy) (id : Nat) (ty : Check.Ty) (t : St) (key : String) : St :=
+  saveType (saveType (saveLocal t key r.path r.x.text) key r.inner ty) key r.outer (.def_ id)
+
+def written (r : FieldCopy) (id : Nat) (ty : Check.Ty) (t : St) (key : String) : St :=
+  r.returned id ty (r.projected id ty t key) key
+
+private def bound (r : FieldCopy) (id : Nat) (ty : Check.Ty) (t : St) (key : String) : St :=
+  {r.projected id ty t key with
+    body := {t.body with scopes := [(r.x.text, ty)] :: t.body.scopes}}
+
+private theorem bind_run (r : FieldCopy) (d : Nat) {st t id key k name ty}
+    (leaf : StateLeaf st id key k t)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, ty⟩])))
+    (base : FreshType st key r.base) (proj : FreshType st key r.proj)
+    (sep : r.base.hi < r.proj.hi) :
+    (stepStmtAt (d + 8) (r.binding k)).run (pushScope st) =
+      .ok ((), r.bound id ty t key) := by
+  have value := projection_ok d r.field (name := name) (ty := ty) (push_leaf leaf) layout
+    (by simp) (fresh_push base) (fresh_push proj) sep
+  unfold binding
+  rw [stepStmtAt]
+  simp only [Expr.k, Option.mapM_none, StateT.run_bind, pure_bind]
+  rw [actionCallAt]
+  simp only [Expr.k, StateT.run_pure, pure_bind, StateT.run_bind, value, ok_bind]
+  rw [letPatternAt]
+  cases syn : t.synthetic <;>
+    simp [pathText, Check.bind, bound, projected, saveType, pushScope, syn, StateT.run_modify] <;> rfl
+
+private theorem fresh_other {st key sp p ty} (fr : FreshType st key sp) (ne : p.lo ≠ sp.lo) :
+    FreshType (saveType st key p ty) key sp := by
+  unfold saveType
+  split <;> refine ⟨fr.record, fr.mono, fr.within, ?_, ?_⟩ <;>
+    simp only [Std.HashMap.get?_insert, beq_iff_eq, Prod.mk.injEq, ne, false_and, and_false,
+      ↓reduceIte, fr.span, fr.instanceKey]
+
+private theorem result_run (r : FieldCopy) (d : Nat) {st id key name ty}
+    (plain : PlainScope st) (owner : r.Resolves id st)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, ty⟩])))
+    (found : (st.body.scopes.findSome? fun sc => sc.lookup r.x.text) = some ty)
+    (child : FreshType st key r.inner) (root : FreshType st key r.outer)
+    (sep : r.outer.lo < r.inner.lo) :
+    (exprAt (d + 8) r.term (some (.def_ id))).run st =
+      .ok ({ty := .def_ id}, r.returned id ty st key) := by
+  have fresh : FreshType (saveLocal st key r.path r.x.text) key r.outer := by
+    unfold saveLocal
+    split <;> exact ⟨root.record, root.mono, root.within, root.span, root.instanceKey⟩
+  have result : (exprBodyAt (d + 6) r.term (some (.def_ id))).run st =
+      .ok ({ty := .def_ id}, saveType (saveLocal st key r.path r.x.text) key r.inner ty) := by
+    unfold term
+    rw [exprBodyAt] <;> try solve | simp
+    simp only [Expr.k]
+    obtain ⟨lt, atId⟩ := Array.getElem?_eq_some_iff.mp layout
+    rw [structExprAt]
+    dsimp only
+    unfold Resolves at owner
+    split at owner
+    all_goals
+      rename_i isSelf
+      simp only [beq_iff_eq, isSelf, ↓reduceIte, scopedPath, scopedPath.go, defOf,
+        StateT.run_bind, StateT.run_get, StateT.run_pure, pure_bind, owner,
+        plain.cur, plain.root, plain.structs, String.empty_append, getElem!_pos st.types id lt,
+        atId, List.forIn_cons, List.forIn_nil, List.find?_cons, List.find?_nil,
+        beq_self_eq_true, List.contains_nil, List.contains_cons, Std.HashMap.contains_empty,
+        Bool.false_eq_true, List.isEmpty_nil, Bool.not_true,
+        IntRecord.scalar_local_value d r.x r.path found child, ok_bind]
+      rfl
+  have last := fresh_other (p := r.inner) (ty := ty) fresh (Nat.ne_of_gt sep)
+  rw [exprAt, StateT.run_bind, record_inner last result, ok_bind]
+  exact expected_result _ _ _ (by simp [term, Expr.k])
+
+/-- Both state references check before binding, even if the binder
+shadows the parameter. No restriction on the installed field type. -/
+theorem step_block_ok (r : FieldCopy) (d : Nat) (sp : Span) {st t id key k name ty}
+    (leaf : StateLeaf st id key k t) (plain : PlainScope st) (owner : r.Resolves id st)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, ty⟩])))
+    (base : FreshType st key r.base) (proj : FreshType st key r.proj)
+    (child : FreshType st key r.inner) (root : FreshType st key r.outer)
+    (ends : r.base.hi < r.proj.hi) (early : r.proj.hi ≤ r.outer.lo)
+    (sep : r.outer.lo < r.inner.lo) (b : r.base.lo < r.base.hi) (p : r.proj.lo < r.proj.hi) :
+    (stepBlockAt (d + 10) (r.body k sp) (.def_ id)).run st =
+      .ok ((), r.written id ty t key) := by
+  have ready : PlainScope (r.bound id ty t key) ∧ r.Resolves id (r.bound id ty t key) ∧
+      (r.bound id ty t key).types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, ty⟩])) := by
+    obtain ⟨scope, own, slot⟩ : PlainScope t ∧ r.Resolves id t ∧ t.types = st.types := by
+      cases leaf with
+      | self => exact ⟨plain, owner, rfl⟩
+      | param =>
+        unfold saveLocal
+        split <;> exact ⟨⟨plain.cur, plain.root, plain.subs, plain.structs, plain.types⟩, owner, rfl⟩
+    rw [← slot] at layout
+    cases syn : t.synthetic <;>
+      simp only [bound, projected, saveType, syn, Bool.false_eq_true, ↓reduceIte] <;>
+      exact ⟨⟨scope.cur, scope.root, scope.subs, scope.structs, scope.types⟩, own, layout⟩
+  have fresh {q : Span} (fr : FreshType st key q) (le : r.outer.lo ≤ q.lo) :
+      FreshType (r.bound id ty t key) key q := by
+    have fr' : FreshType t key q := by
+      cases leaf with
+      | self => exact fr
+      | param =>
+        unfold saveLocal
+        split <;> exact ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
+    have after : FreshType (r.projected id ty t key) key q :=
+      fresh_other (fresh_other fr' (by omega)) (by omega)
+    exact ⟨after.record, after.mono, after.within, after.span, after.instanceKey⟩
+  have run := r.result_run d ready.1 ready.2.1 ready.2.2 (by simp [bound])
+    (fresh child (Nat.le_of_lt sep)) (fresh root (Nat.le_refl _)) sep
+  have step : (stepAt (d + 9) r.term (.def_ id)).run (r.bound id ty t key) =
+      .ok ((), r.returned id ty (r.bound id ty t key) key) := by
+    rw [stepAt]
+    simp only [term, Expr.k] at run ⊢
+    rw [actionCallAt]
+    simp only [Expr.k, StateT.run_bind, StateT.run_pure, pure_bind, run]
+    rfl
+  have pop : popScope (r.returned id ty (r.bound id ty t key) key) = r.written id ty t key := by
+    cases syn : t.synthetic <;>
+      simp [popScope, written, bound, returned, projected, saveLocal, saveType, syn]
+  unfold body
+  rw [stepBlockAt, scope_run]
+  simp only [List.forIn_cons, List.forIn_nil, StateT.run_bind, StateT.run_pure,
+    r.bind_run (d + 1) leaf layout base proj ends, ok_bind, pure_bind, step]
+  exact congrArg (fun u => Except.ok ((), u)) pop
+
+end FieldCopy
 
 end Pipeline.Surface.Tr.Fragment

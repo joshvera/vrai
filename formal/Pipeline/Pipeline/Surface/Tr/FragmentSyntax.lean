@@ -430,4 +430,77 @@ theorem Located.field_value {outer p f e sp}
     obtain ⟨_, run, sub⟩ := child eq (.tail _ (.tail _ (.head _)))
     exact ⟨d, _, run, inside.trans sub⟩
 
+
+/-- For a field selection the base may start at the very same byte.
+The following nonempty field label separates their end positions. -/
+theorem Located.projection {outer k base field sp}
+    (ok : Located outer (.mk (.field (.mk k base) field) sp)) :
+    Located outer (.mk k base) ∧ base.hi < sp.hi := by
+  obtain ⟨d, q, eq, inside⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨rfl, hi, ord, bound⟩ := within_ok eq
+    obtain ⟨u, hit, a, b, rest⟩ := ordered_cons ord
+    obtain ⟨v, _, c, l, tail⟩ := ordered_cons rest
+    have := ordered_le tail
+    have sub : Inside sp u := ⟨a, b, by omega⟩
+    have pos : Located u (.mk k base) := ⟨d, u, hit, Nat.le_refl _, b, Nat.le_refl _⟩
+    have := pos.span.2.2
+    exact ⟨⟨d, u, hit, inside.trans sub⟩, by omega⟩
+
+theorem Placed.let_projection {f : FnItem} (ok : Placed f) {patn e field proj stmt p fs sp b}
+    (shape : f.body = .mk [.let_ patn none (.mk (.field e field) proj) stmt]
+      (.mk (.struct p [] fs none) sp) b) :
+    Located f.span (.mk (.field e field) proj) ∧ proj.hi ≤ sp.lo := by
+  unfold Placed function at ok
+  obtain ⟨_, run, inside⟩ := child ok (x := block (expression 16) f.body) (by simp)
+  rw [shape] at run
+  simp only [block, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+  obtain ⟨q, tail, _, _, ord⟩ := run
+  rw [expression] at tail
+  obtain rfl := (within_ok tail).1
+  change withinSpan b [withinSpan stmt [pat patn, expression 16 (.mk (.field e field) proj)],
+    some sp] = _ at ord
+  obtain ⟨_, eq, sub⟩ := child ord (.head _)
+  obtain ⟨_, hit, value⟩ := child eq (.tail _ (.head _))
+  obtain ⟨_, _, order, _⟩ := within_ok ord
+  obtain ⟨_, same, _, _, rest⟩ := ordered_cons order
+  rw [eq] at same
+  cases same
+  obtain ⟨_, last, sep, _⟩ := ordered_cons rest
+  cases last
+  refine ⟨⟨16, _, hit, (inside.trans sub).trans value⟩, ?_⟩
+  rw [expression] at hit
+  rw [(within_ok hit).1]
+  exact Nat.le_trans value.2.2 sep
+
+/-- A syntactic receiver use cannot refer to an ordinary parameter
+spelled self, even on a graph supplied directly to the reader. -/
+theorem Placed.param_name {f : FnItem} (ok : Placed f) {x t sp}
+    (mem : .mk x t sp ∈ f.params) : x.text ≠ "self" := by
+  unfold Placed function at ok
+  obtain ⟨_, eq, _⟩ := child ok (x := withinSpan sp [name x, ty t]) (by
+    apply List.mem_append_left
+    apply List.mem_append_right
+    exact List.mem_map.mpr ⟨_, mem, rfl⟩)
+  obtain ⟨_, hit, _⟩ := child eq (.head _)
+  intro bad
+  simp [name, bad, show identifier "self" = false by decide, guard, failure] at hit
+
+
+theorem Located.path_inside {outer p sp} (ok : Located outer (.mk (.path p) sp)) :
+    Inside sp p.span := by
+  obtain ⟨d, q, eq, _⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨r, run, sub⟩ := child eq (.head _)
+    simp only [path, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+    obtain ⟨_, _, valid⟩ := run
+    rw [(within_ok valid).1, (within_ok eq).1]
+    exact sub
+
 end Pipeline.Surface.Tr.Fragment.Syntax

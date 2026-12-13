@@ -79,14 +79,15 @@ private theorem singleton {α β : Type} {f : α → Option β} {xs : List α} {
     | nil => exact ⟨x, rfl, hit⟩
     | cons => simp [List.mapM_cons, Option.bind_eq_some_iff] at tail
 
-/-- The singleton layout is forced by independent typing of the value
-and the original schema traversal, even when the type ID is nonzero. -/
-theorem layout (r : IntRecord) {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+/-- Recover the single installed field without prescribing its sort. -/
+theorem singleton_layout {label : String} {sort : SortTy} {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
     {f : SourceFile} (hf : g.files = [f]) {base defined id}
     (tables : DefinedTypes f.ast.items base defined)
     (hit : defined.names.get? src.layout.state = some (.def_ id))
-    (fields : src.layout.fields = [(r.field.text, .int)]) :
-    defined.types[id]? = some ⟨src.layout.state, .struct [⟨r.field.text, .int⟩]⟩ := by
+    (fields : src.layout.fields = [(label, sort)]) :
+    ∃ ty, defined.types[id]? = some ⟨src.layout.state, .struct [⟨label, ty⟩]⟩ ∧
+      ∃ s : Schema, ∃ te, s.resolve false te = some sort ∧ FieldType defined te ty := by
   have readOk := v.1
   unfold read at readOk
   rw [hf] at readOk
@@ -111,7 +112,7 @@ theorem layout (r : IntRecord) {g : Graph} {m : String} {src : Source} (v : Vali
   rw [fields] at run
   obtain ⟨d, shape, result⟩ := singleton run
   simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at result
-  obtain ⟨_, resolved, _, _, label, rfl⟩ := result
+  obtain ⟨_, resolved, _, _, eq, rfl⟩ := result
   obtain ⟨j, k, found, slot, declOk⟩ := tables.installed _ mem decl.name.text rfl
   change defined.names.get? decl.name.text = _ at hit
   rw [hit] at found
@@ -122,8 +123,20 @@ theorem layout (r : IntRecord) {g : Graph} {m : String} {src : Source} (v : Vali
   cases typed with
   | cons ty rest =>
     cases rest
-    rw [int_field ty resolved, label] at slot
-    exact slot
+    rw [eq] at slot
+    exact ⟨_, slot, _, _, resolved, ty⟩
+
+/-- The singleton layout is forced by independent typing of the value
+and the original schema traversal, even when the type ID is nonzero. -/
+theorem layout (r : IntRecord) {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+    {f : SourceFile} (hf : g.files = [f]) {base defined id}
+    (tables : DefinedTypes f.ast.items base defined)
+    (hit : defined.names.get? src.layout.state = some (.def_ id))
+    (fields : src.layout.fields = [(r.field.text, .int)]) :
+    defined.types[id]? = some ⟨src.layout.state, .struct [⟨r.field.text, .int⟩]⟩ := by
+  obtain ⟨ty, slot, _, _, resolved, typed⟩ := singleton_layout v hf tables hit fields
+  rw [int_field typed resolved] at slot
+  exact slot
 
 def finish (r : IntRecord) (id : Nat) (h : Header) (st : St) : St :=
   {leaveBody st (r.written id (enterBody id h st) (headerKey h)) with cur := 0}
