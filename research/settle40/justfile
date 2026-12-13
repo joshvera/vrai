@@ -33,3 +33,13 @@ _placement:
 # No timing or corpus searches. Also exercises the publication gate.
 settle40-check: _build _placement
     python3 -m unittest -v test_panel
+
+# Experimental diagnostic only. The original panel and its gate stay separate.
+settle40-diagnose-check:
+    python3 -m unittest -v test_diagnose
+
+settle40-diagnose: settle40-diagnose-check
+    test "$(git rev-parse HEAD^)" = 5344958983d17d040156f004f1d7fa94d14b0269
+    git diff --no-ext-diff --exit-code HEAD^ -- ../../spock Cargo.toml Cargo.lock src panel.py report.py
+    cargo +1.97.1 build --locked --release --jobs 1 --example diagnose --target-dir {{quote(target)}}
+    python3 diagnose.py --experimental {{quote(out)}}
