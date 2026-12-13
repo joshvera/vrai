@@ -10,7 +10,7 @@ variable {s : Schema} {h : Header} {hs : List Header} {id : Nat} {st : St}
   {ps qs : TypeWrites} {xs : LocalWrites} {c a d : Nat} {w u v : Writes}
   {ss : List SStmt} {e : SExpr} {ns : List String} {p sp : Span} {pred : Bool}
 
-private theorem enclose (fit : Fits p w) (sub : Syntax.Inside sp p) (lt : p.hi < sp.hi) :
+theorem enclose (fit : Fits p w) (sub : Syntax.Inside sp p) (lt : p.hi < sp.hi) :
     Fits sp (w.mark sp .number) := by
   obtain ⟨types,names⟩ := widen fit sub
   refine ⟨⟨List.forall_mem_cons.mpr ⟨?_,types.inside⟩,
@@ -93,7 +93,7 @@ theorem pop {stmt tail b t} {expected : Option Check.Ty} {ty}
   rw [run]
   rfl
 
-private theorem nested_value {stmt tail b out}
+theorem nested_value {stmt tail b out}
     (ready : Ready s h id st ((sp,.number) :: u.types))
     (run : (visitAt (d+3) none (stmt :: ss) tail).run (inScope [] st) =
       .ok ({ty := .int},inScope out (write id (headerKey h) st u.types u.names))) :

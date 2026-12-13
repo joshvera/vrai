@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentNestedWitness
+import Pipeline.Surface.Tr.FragmentFirstWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- A first initializer may enter further blocks before binding a
+state projection or integer and returning to the outer comparison. -/
+theorem complete_first {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFirst h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := first_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- Nested integer initializers return to the enclosing bindings before
 the next statement or comparison. -/
 theorem complete_nested {g : Graph} {m : String} {src : Source}
@@ -467,6 +478,14 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Initial.complete :
+    ∃ src st t, Valid Initial.graph "tiny" src ∧ Front.run Initial.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Initial.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Initial.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_first v forms
   exact ⟨src,st,t,v,ok⟩
 
 theorem Scopes.complete :

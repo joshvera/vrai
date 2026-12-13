@@ -343,7 +343,18 @@ open Surface
             ``Inventory.nested_terms, ``Inventory.nested_reads, ``Witness.Scopes.projection,
             ``Witness.Scopes.dependency, ``Witness.Scopes.distinct, ``Witness.Scopes.outside,
             ``Witness.Scopes.inputs, ``Witness.Scopes.recordings, ``Inventory.complete_nested,
-            ``Witness.Scopes.complete] do
+            ``Witness.Scopes.complete,
+            ``Nested.result, ``Nested.inner_input, ``Nested.enclose, ``Nested.nested_value,
+            ``First.Tree.derive, ``First.Tree.ranges, ``First.inputs, ``First.ranges,
+            ``First.visit, ``First.Typed.runs, ``First.Typed.initializer, ``First.block_ok,
+            ``First.advance, ``First.Typed.translate, ``First.predicate,
+            ``Inventory.NestedForm.first, ``Inventory.WithNested.first,
+            ``Inventory.NestedFuel.first, ``Inventory.FirstFuel.advance, ``Inventory.first_loop,
+            ``Inventory.Targets.first_fields, ``Inventory.first_fuel, ``Inventory.first_terms,
+            ``Inventory.first_reads, ``Witness.Initial.projection, ``Witness.Initial.dependency,
+            ``Witness.Initial.constant, ``Witness.Initial.distinct, ``Witness.Initial.outside,
+            ``Witness.Initial.inputs, ``Witness.Initial.recordings, ``Inventory.complete_first,
+            ``Witness.Initial.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

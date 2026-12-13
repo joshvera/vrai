@@ -42,7 +42,7 @@ inductive Checked : Bool → List String → List SStmt → SExpr → Writes →
       (rest : Checked pred (b.binder.text :: ns) ss e v c) :
       Checked pred ns (b.stmt :: ss) e ((u.mark sp .number).thenWrite v) (i+c+3)
 
-private theorem result (tree : Tree pred ns ss e w c) {m action env sizes want t}
+theorem result (tree : Tree pred ns ss e w c) {m action env sizes want t}
     (run : scanAt 16 s m env action want sizes ss e = some t) (flag : pred = true) :
     t.ty = .bool := by
   induction tree generalizing env sizes with
@@ -61,7 +61,7 @@ private theorem result (tree : Tree pred ns ss e w c) {m action env sizes want t
     obtain ⟨_,_,rest⟩ := scanAt_step b run
     exact ih rest flag
 
-private theorem inner_input {m d env st more tail block sp i}
+theorem inner_input {m d env st more tail block sp i}
     (run : expr s m d env false none (.mk (.block (.mk (st :: more) tail block)) sp) = some i) :
     ∃ j t, d = j+1 ∧ scanAt j s m env false none [] (st :: more) tail = some t ∧
       i.ty = t.ty ∧ i.size.nodes = 1 + t.size.nodes := by

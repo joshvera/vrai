@@ -29,21 +29,27 @@ theorem Targets.formula_fields (t : Targets f src sp mo)
   obtain ⟨_,mem,_⟩ := t.init.header
   exact init_formula_fields t mem (forms _ mem) ready
 
-theorem Targets.nested_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithNested h)
+theorem Targets.first_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithFirst h)
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨o,mem,_⟩ := t.init.header
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
   rcases forms _ mem with ((((prev | ⟨_,_,_,_,_,_,shape,tree⟩) | ⟨r,_,_,_,_,shape,tree⟩) |
       ⟨r,_,_,_,_,_,_,shape,tree,test⟩) | ⟨r,_,_,_,_,_,shape,tree,test⟩) |
-      ⟨r,_,_,_,_,_,_,shape,tree,test⟩
+      ⟨r,_,_,_,_,shape,tree,test⟩
   · exact init_formula_fields t mem prev ready
   · cases (Mixed.group_inputs tree shape input placed sig).1.2.2.1.symm.trans t.kinds.init
   · cases (r.inputs tree shape input placed sig).1.2.2.1.symm.trans t.kinds.init
   · cases (r.inputs tree test shape input placed sig).1.2.2.1.symm.trans t.kinds.init
   · cases (r.inputs tree test shape input placed sig).1.2.2.1.symm.trans t.kinds.init
-  · cases (Nested.inputs r tree test shape input placed sig).1.2.2.1.symm.trans t.kinds.init
+  · cases (First.inputs r tree test shape input placed sig).1.symm.trans t.kinds.init
+
+theorem Targets.nested_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithNested h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.first_fields (fun k mem => (forms k mem).first) ready
 
 theorem Targets.seq_fields (t : Targets f src sp mo)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithSeq h)
@@ -149,6 +155,17 @@ theorem seq_fuel (v : Valid g m src) (hf : g.files = [f])
   obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
   exact (forms h mem).fuel (Sequential.budgets v hf h mem) placed input sig
 
+theorem first_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithFirst h) :
+    ∀ h ∈ f.ast.items.flatMap headers, FirstFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  rcases forms h mem with prev | tree
+  · exact .inl (prev.fuel budget placed input sig)
+  · exact .inr ⟨tree,budget⟩
+
 theorem nested_fuel (v : Valid g m src) (hf : g.files = [f])
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithNested h) :
@@ -162,18 +179,18 @@ theorem nested_fuel (v : Valid g m src) (hf : g.files = [f])
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem nested_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithNested h) :
+theorem first_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFirst h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.nested_fields cases ready
+  obtain ⟨label,fields⟩ := p.plan.targets.first_fields cases ready
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    nested_loop ready scalar p.start.fresh.synthetic (nested_fuel v p.file ready cases) []
+    first_loop ready scalar p.start.fresh.synthetic (first_fuel v p.file ready cases) []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -190,6 +207,13 @@ theorem nested_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem nested_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithNested h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact first_terms v (fun f m k i => (forms f m k i).first)
 
 theorem seq_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithSeq h) :

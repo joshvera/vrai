@@ -10,12 +10,12 @@ variable {s : Schema} {h : Header} {hs : List Header} {id : Nat} {st : St}
 
 /-- Follow one syntactically selected occurrence. The suffix frame from
 the general traversal preserves this particular list of writes. -/
-private theorem visit {post : St → St}
+private theorem first_visit {post : St → St}
     (runHead : ∀ {u tail}, LoopReady s id (h :: tail) u → Scalar s id u →
       (bodyLoop (h :: tail) []).run u = (bodyLoop tail []).run (post u) ∧
       LoopReady s id tail (post u) ∧ Earlier 0 u (post u) ∧ (post u).synthetic = false)
     (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (forms : ∀ k ∈ hs, NestedFuel s k) (mem : h ∈ hs) :
+    (forms : ∀ k ∈ hs, FirstFuel s k) (mem : h ∈ hs) :
     ∃ checked mid tail, (bodyLoop hs []).run st = .ok ([], checked) ∧
       LoopReady s id (h :: tail) mid ∧ Earlier h.2.span.hi (post mid) checked := by
   induction hs generalizing st with
@@ -25,12 +25,22 @@ private theorem visit {post : St → St}
     rcases List.mem_cons.mp mem with rfl | later
     · obtain ⟨step,tail,keep,mode⟩ := runHead ready scalar
       obtain ⟨checked,loop,_,_,_,frame,_⟩ :=
-        nested_loop tail (scalar.transfer keep.toStable) mode rest []
+        first_loop tail (scalar.transfer keep.toStable) mode rest []
       exact ⟨checked,st,hs,step.trans loop,ready,frame _ (List.pairwise_cons.mp ready.ordered).1⟩
     · obtain ⟨_,step,tail,_,_,keep,_⟩ := form.advance ready scalar []
       obtain ⟨checked,mid,more,run,visit,frame⟩ :=
         ih tail (scalar.transfer (keep 0 (Nat.zero_le _)).toStable) rest later
       exact ⟨checked,mid,more,step.trans run,visit,frame⟩
+
+private theorem visit {post : St → St}
+    (runHead : ∀ {u tail}, LoopReady s id (h :: tail) u → Scalar s id u →
+      (bodyLoop (h :: tail) []).run u = (bodyLoop tail []).run (post u) ∧
+      LoopReady s id tail (post u) ∧ Earlier 0 u (post u) ∧ (post u).synthetic = false)
+    (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (forms : ∀ k ∈ hs, NestedFuel s k) (mem : h ∈ hs) :
+    ∃ checked mid tail, (bodyLoop hs []).run st = .ok ([], checked) ∧
+      LoopReady s id (h :: tail) mid ∧ Earlier h.2.span.hi (post mid) checked := by
+  exact first_visit runHead ready scalar (fun k i => (forms k i).first) mem
 
 theorem formula_visit (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (forms : ∀ k ∈ hs, WithFormulas k) (mem : h ∈ hs)
@@ -214,6 +224,44 @@ theorem seq_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs y
   exact ⟨last,id,r.front,r.lower.result.state,scalar.transfer r.stable,
     Mixed.written_types bounds atSite kept,Mixed.written_names uses atSite kept⟩
 
+theorem first_reads {g : Graph} {m : String} {src : Source} {f : SourceFile}
+    {u : LocalTail.Writes} (a : Sequential.Form)
+    (v : Valid g m src) (hf : f ∈ g.files)
+    (forms : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers, WithFirst k)
+    (mem : h ∈ f.ast.items.flatMap headers)
+    (shape : h.2.body = a.body) (tree : First.Tree a.first.value u n)
+    {w c} (test : Nested.Tree true [a.first.binder.text] a.rest a.test w c) :
+    ∃ last id, Front.run g m = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Scalar src.layout id last ∧
+      let cx := NamedLt.bound h last
+      (Mixed.Reads id cx (w.types ++ u.types) ∧ ∀ p, Syntax.Inside h.2.span p →
+        (∀ z ∈ w.types ++ u.types, p ≠ z.1) → cx.tyAtRec cx.unit p = none) ∧
+      Mixed.Names cx (w.names ++ u.names) ∧ ∀ p, Syntax.Inside h.2.span p →
+        (∀ z ∈ w.names ++ u.names, p ≠ z.1) → cx.resAtRec cx.unit p = none := by
+  obtain ⟨file,_,_,_,_,_,id,_,checked,last,r,_⟩ := first_terms v forms
+  have plan := r.prepared
+  rw [plan.file] at hf
+  obtain rfl : f = file := List.mem_singleton.mp hf
+  have cases := forms f (by rw [plan.file]; exact .head _)
+  have ready := recording_start v plan.file plan.start
+  obtain ⟨label,fields⟩ := plan.plan.targets.first_fields cases ready
+  have scalar := plan.scalar label fields
+  obtain ⟨_,_,_,loop,atSite,frame⟩ :=
+    first_visit (post := Mixed.finishParams (w.types ++ u.types) (w.names ++ u.names) id h)
+      (fun {before _} start layout => by
+        obtain ⟨step,rest⟩ := First.advance a tree test
+          (Sequential.budgets v plan.file h mem) shape start layout []
+        obtain ⟨bounds,uses⟩ := First.ranges a tree test shape (start.inputs _ (.head _)).1
+        exact ⟨step,rest,Mixed.written_keeps bounds.inside uses.1 id before (Nat.zero_le _),rfl⟩)
+      ready scalar (first_fuel v plan.file ready cases) mem
+  have bodies := r.bodies
+  rw [plan.start.traversal, loop] at bodies
+  cases bodies
+  obtain ⟨bounds,uses⟩ := First.ranges a tree test shape (atSite.inputs _ (.head _)).1
+  have kept := body_at mem frame r.lower.stable r.lower.reads
+  exact ⟨last,id,r.front,r.lower.result.state,scalar.transfer r.stable,
+    Mixed.written_types bounds atSite kept,Mixed.written_names uses atSite kept⟩
+
 theorem nested_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs ys : TypeWrites}
     {paths : LocalWrites} (a : Sequential.Form)
     (v : Valid g m src) (hf : f ∈ g.files)
@@ -228,28 +276,7 @@ theorem nested_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {x
         (∀ z ∈ w.types ++ xs, p ≠ z.1) → cx.tyAtRec cx.unit p = none) ∧
       Mixed.Names cx (w.names ++ paths) ∧ ∀ p, Syntax.Inside h.2.span p →
         (∀ z ∈ w.names ++ paths, p ≠ z.1) → cx.resAtRec cx.unit p = none := by
-  obtain ⟨file,_,_,_,_,_,id,_,checked,last,r,_⟩ := nested_terms v forms
-  have plan := r.prepared
-  rw [plan.file] at hf
-  obtain rfl : f = file := List.mem_singleton.mp hf
-  have cases := forms f (by rw [plan.file]; exact .head _)
-  have ready := recording_start v plan.file plan.start
-  obtain ⟨label,fields⟩ := plan.plan.targets.nested_fields cases ready
-  have scalar := plan.scalar label fields
-  obtain ⟨_,_,_,loop,atSite,frame⟩ :=
-    visit (post := Mixed.finishParams (w.types ++ xs) (w.names ++ paths) id h) (fun {u _} start layout => by
-      obtain ⟨step,rest⟩ := Nested.advance a tree test
-        (Sequential.budgets v plan.file h mem) shape start layout []
-      obtain ⟨bounds,uses⟩ := Nested.ranges a tree test shape (start.inputs _ (.head _)).1
-      exact ⟨step,rest,Mixed.written_keeps bounds.inside uses.1 id u (Nat.zero_le _),rfl⟩)
-      ready scalar (nested_fuel v plan.file ready cases) mem
-  have bodies := r.bodies
-  rw [plan.start.traversal, loop] at bodies
-  cases bodies
-  obtain ⟨bounds,uses⟩ := Nested.ranges a tree test shape (atSite.inputs _ (.head _)).1
-  have kept := body_at mem frame r.lower.stable r.lower.reads
-  exact ⟨last,id,r.front,r.lower.result.state,scalar.transfer r.stable,
-    Mixed.written_types bounds atSite kept,Mixed.written_names uses atSite kept⟩
+  exact first_reads a v hf (fun f m k i => (forms f m k i).first) mem shape (.base tree) test
 
 theorem arith_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs ys : TypeWrites}
     {paths : LocalWrites}
