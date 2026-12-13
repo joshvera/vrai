@@ -141,6 +141,65 @@ theorem bind_local {e w flat n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
   · rw [actionCallAt]
     cases tree <;> rfl
 
+/-- The checker loop in an open action scope. The returned scope is
+discarded by stepBlockAt, but all type and resolution writes survive. -/
+def visit (d id : Nat) (ss : List SStmt) : Check.M Unit := do
+  for stmt in ss do stepStmtAt (d+28) stmt
+  stepAt (d+28) useX (.def_ id)
+
+def Visits (d : Nat) (sc : List (String × Check.Ty)) (ss : List SStmt)
+    (ps : TypeWrites) (xs : LocalWrites) : Prop :=
+  ∀ {s h id st}, Slots s h id st ps → ∃ finalScope,
+    (visit d id ss).run (inScope sc st) =
+      .ok ((),inScope finalScope (write id (headerKey h) st ps xs))
+
+theorem Visits.done (d : Nat) (sc) :
+    Visits d (("x",.int)::sc) [] (returned 168) letNames := by
+  intro s h id st a
+  refine ⟨("x",.int)::sc,?_⟩
+  simpa only [visit,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind]
+    using return_x (d+19) sc a
+
+/-- Prepend an initializer. Each occurrence can read any visible integer
+name in the incoming scope, including an older binding of x itself. -/
+theorem Visits.cons {d sc ss qs xs e w flat n} (x : Ident) (p pat stmt : Span)
+    (tree : LocalTail.Operand e w flat n) (fuel : 6 * n ≤ d+24)
+    (visible : ∀ u ∈ w.names, List.lookup u.2 sc = some Check.Ty.int)
+    (rest : Visits d ((x.text,.int)::sc) ss qs xs) :
+    Visits d sc (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss)
+      (qs ++ w.types) (xs ++ w.names) := by
+  intro s h id st a
+  obtain ⟨before,after⟩ := a.split
+  have first := bind_local x p pat stmt sc (d+24) tree before (by
+    intro u mem
+    simp [inScope,visible u mem]) fuel
+  have next := after.afterNames w.names
+  rw [Mixed.commute] at next
+  obtain ⟨finalScope,last⟩ := rest next
+  refine ⟨finalScope,?_⟩
+  rw [Mixed.write_append]
+  unfold visit at last ⊢
+  simp only [List.forIn_cons,StateT.run_bind,first,ok_bind]
+  exact last
+
+theorem Visits.block {d ss qs xs} (outer : Span)
+    (rest : Visits d [("x",.int)] ss qs xs)
+    (a : Slots s h id st (qs ++ sumWrites)) (self : h.2.selfParam.isSome = true) :
+    (stepBlockAt (d+29) (.mk (firstLet :: ss) useX outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (qs ++ sumWrites) xs) := by
+  obtain ⟨before,after⟩ := a.split
+  have first := start_let d before self
+  obtain ⟨finalScope,last⟩ := rest after
+  rw [stepBlockAt,arm_scope]
+  unfold visit at last
+  unfold inScope at first
+  simp only [List.forIn_cons,StateT.run_bind,StateT.run_pure,first,ok_bind,pure_bind]
+  rw [show xs = xs ++ [] by simp,Mixed.write_append]
+  unfold inScope at last
+  simp only [StateT.run_bind] at last
+  rw [last]
+  rfl
+
 /-- The second initializer may read the first x, including when the
 same spelling will be rebound. The return reads the second x. -/
 theorem rebind_block {e w flat n} (stmt outer : Span) (d : Nat)
@@ -152,40 +211,16 @@ theorem rebind_block {e w flat n} (stmt outer : Span) (d : Nat)
         ⟨149,150⟩) none e stmt] useX outer) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st ((returned 168 ++ w.types) ++ sumWrites)
         (letNames ++ w.names)) := by
-  obtain ⟨before,after⟩ := a.split
-  obtain ⟨mid,last⟩ := after.split
-  have first := start_let d before self
-  have second : (stepStmtAt (d+28) (.let_ (.mk (.path (Witness.path "x" 149))
-      ⟨149,150⟩) none e stmt)).run (inScope [("x",.int)] (save id (headerKey h) st sumWrites)) =
-      .ok ((),inScope [("x",.int),("x",.int)]
-        (write id (headerKey h) (save id (headerKey h) st sumWrites) w.types w.names)) :=
-    bind_local (Witness.ident "x" 149) ⟨149,150⟩ ⟨149,150⟩ stmt [("x",.int)] (d+24)
-      tree mid (by intro u mem; rw [bound u mem]; rfl) fuel
-  have rest := last.afterNames w.names
-  rw [Mixed.commute] at rest
-  have tail := return_x (d+19) [("x",.int)] rest
-  rw [stepBlockAt,arm_scope]
-  unfold inScope at first second tail
-  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,
-    first,ok_bind,second,tail]
-  rw [show letNames ++ w.names = (letNames ++ w.names) ++ [] by simp,
-    Mixed.write_append,Mixed.write_append]
-  rfl
+  exact Visits.block outer
+    (Visits.cons (Witness.ident "x" 149) ⟨149,150⟩ ⟨149,150⟩ stmt tree fuel
+      (by intro u mem; rw [bound u mem]; rfl) (Visits.done d [("x",.int)])) a self
 
 theorem let_block (shadow : Bool) (outer : Span) (d : Nat) (a : Slots s h id st (letWrites shadow))
     (self : h.2.selfParam.isSome = true) :
     (stepBlockAt (d+29) (.mk (bindings shadow) useX outer) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st (letWrites shadow) letNames) := by
   cases shadow
-  · obtain ⟨before,after⟩ := a.split
-    have first := start_let d before self
-    have tail := return_x (d+19) [] after
-    rw [stepBlockAt,arm_scope]
-    unfold inScope at first tail
-    simp only [bindings,letWrites,Bool.false_eq_true,↓reduceIte,List.append_nil,
-      List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,first,ok_bind,tail]
-    rw [show letNames = letNames ++ [] by rfl,Mixed.write_append]
-    rfl
+  · exact Visits.block outer (Visits.done d []) a self
   · exact rebind_block ⟨145,155⟩ outer d (.lit 2 ⟨153,154⟩)
       (by intro u mem; cases mem) (by omega) a self
 

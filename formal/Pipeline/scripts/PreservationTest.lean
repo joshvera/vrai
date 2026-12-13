@@ -1,6 +1,6 @@
 import Lean
 import Pipeline.Surface.Tr.Preservation.Match
-import Pipeline.Surface.Tr.Preservation.Rebind
+import Pipeline.Surface.Tr.Preservation.MultiLet
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -32,7 +32,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``increment_form, ``rebind_trace, ``rebind_choice_trace, ``rebind_recordings,
       ``rebind_choice_recordings, ``increment_value, ``rebind_execute, ``rebind_source,
       ``rebind_outcomes, ``sibling_execute, ``rebind_choice_source, ``rebind_choice_outcomes,
-      ``rebind_requires_old, ``rebind_control, ``rebind_choice_control] do
+      ``rebind_requires_old, ``rebind_control, ``rebind_choice_control,
+      ``Recording.Visits.done, ``Recording.Visits.cons, ``Recording.Visits.block,
+      ``Visible.push, ``Visible.read, ``Suffix.done, ``Suffix.cons, ``Suffix.pair,
+      ``Suffix.start, ``Suffix.trace, ``Suffix.choice, ``Suffix.increment,
+      ``local_suffix, ``local_trace, ``local_choice_trace, ``Trace.local_readings,
+      ``local_recordings, ``local_choice_recordings, ``local_pair_value, ``local_execute,
+      ``local_source, ``local_outcomes, ``local_choice_source, ``local_choice_outcomes,
+      ``local_control, ``local_choice_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -155,7 +162,54 @@ private def rebindMutations : IO Unit := do
       decide (m.evA (targetEnv 7) unbound = ([],true)) do
     throw (IO.userError "failed to distinguish the two scopes of x")
 
+/-- Change a resolution to another visible name. Translation still
+succeeds except at the initializer of y, where y is not yet in scope. -/
+private def localMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let edge := max / 2 - 2
+  let low := (-max-1) / 2 - 2
+  for add in [true,false] do
+    let ss := localBlock add 1
+    let single := graph ss useX
+    for (g,tail) in [(single,[]),(graph [] (withSiblings ss),[1,2,1])] do
+      for n in [7,edge,edge+1,max-3,max-2,max-1,max,low,low-1,-max-1] do
+        let err := if add then decide (n > edge ∨ n < low) else decide (n > max-3)
+        let ns := if err then [] else [if add then 2*n+5 else -1]
+        let _ ← check "visible locals" g n (ns ++ tail) err (report := false)
+      let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "locals refused")
+      let mutations := [(163,"x","y",if add then 20 else 0),
+        (165,"y","x",if add then 18 else 0),(175,"x","y",10)]
+      for (lo,expected,other,wrong) in (153,"x","y",0) :: mutations do
+        let site := Span.mk lo (lo+1)
+        let some (.local_ x) := (Fragment.Capture.stepCx st).resAtRec 0 site
+          | throw (IO.userError s!"missing local at {lo}")
+        unless x == expected do throw (IO.userError s!"wrong local at {lo}")
+        let erased := {st with resAt := st.resAt.erase (0,lo,lo+1)}
+        let none := (Fragment.Capture.stepCx erased).resAtRec 0 site
+          | throw (IO.userError s!"erasure masked at {lo}")
+        let .error _ := trFull erased | throw (IO.userError s!"missing resolution accepted at {lo}")
+        let bad := {st with resAt := st.resAt.insert (0,lo,lo+1) (.local_ other)}
+        let some (.local_ y) := (Fragment.Capture.stepCx bad).resAtRec 0 site
+          | throw (IO.userError s!"mutation lost at {lo}")
+        unless y == other do throw (IO.userError s!"mutation masked at {lo}")
+        if lo == 153 then
+          let .error _ := trFull bad | throw (IO.userError "initializer saw its own y")
+        else
+          let .ok u := trFull bad | throw (IO.userError s!"visible {other} refused at {lo}")
+          let m := u.model.M
+          unless decide (m.evA (targetEnv 7) m.next = ((wrong :: tail).map TypedTLA.Val.int,false)) do
+            throw (IO.userError s!"wrong-binding control failed at {lo}")
+    let .ok t := accept single "demo" | throw (IO.userError "locals translation refused")
+    let m := t.model.M
+    let .letAct x first (.letAct y second (.letAct _ _ body)) := m.next
+      | throw (IO.userError "missing third binding")
+    let stale := TypedTLA.Action.letAct x first (.letAct y second body)
+    unless decide (m.evA (targetEnv 7) stale = ([.int 9],false)) &&
+        decide (m.evA (targetEnv (edge+1)) stale = ([.int (edge+3)],false)) do
+      throw (IO.userError "failed to expose the previous x")
+
 #eval show IO Unit from do
+  localMutations
   rebindMutations
   letMutations
   chainMutations

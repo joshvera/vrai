@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.LetChoice
+import Pipeline.Surface.Tr.Preservation.LocalScope
 
 /-!
 # Experimental #249, a strict initializer reading the previous x
@@ -39,24 +39,33 @@ theorem increment_block {s h id st} (q : Int) (outer : Span) (d : Nat)
 
 end Recording
 
+/-- The increment can rebind x or introduce a different local.
+Both cases read x in the incoming scope. -/
+theorem Suffix.increment {m sc ss ps xs} (d k : Nat) (q : Int) (y : String)
+    (name : one (Witness.path y 149) = some y) (src : y ≠ "self")
+    (prior : List.lookup "x" sc = some Check.Ty.int)
+    (rest : Suffix m (d+2) (k+6) ((y,.int)::sc) ss ps xs) :
+    Suffix m (d+2) (k+8) sc (.let_ (.mk (.path (Witness.path y 149)) ⟨149,150⟩) none
+      (Cases.increment q) ⟨145,159⟩ :: ss) (ps ++ incrementWrites.types)
+        (xs ++ incrementWrites.names) := by
+  obtain ⟨_,tree⟩ := Recording.increment_tree q
+  refine Suffix.cons (Witness.ident y 149) (Witness.ident y 149).span ⟨149,150⟩ ⟨145,159⟩ name src tree
+    (by omega) (List.forall_mem_singleton.mpr prior) ?_ rest
+  intro id cx Δ env dispatch names
+  let old : LocalRef := ⟨Witness.ident "x" 153,⟨153,154⟩,⟨153,154⟩⟩
+  obtain ⟨_,read⟩ := env.read (id := id) (d := d) (k := k) old (names _ (.head _)) prior
+  refine ⟨_,.op _ true read (.lit q ?_) ?_ ?_⟩
+  · exact dispatch ⟨157,158⟩ (by unfold Syntax.Inside; decide)
+  · exact dispatch ⟨153,154⟩ (by unfold Syntax.Inside; decide)
+  · exact dispatch ⟨157,158⟩ (by unfold Syntax.Inside; decide)
+
 theorem increment_form {id st} (q : Int) (d k : Nat)
     (hits : Mixed.Reads id (Capture.stepCx st) rebindWrites)
     (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) rebindNames) :
     Preservation.Body id "n" (Capture.stepCx st) Γ (d+4) (k+16) (rebind q) useX := by
-  have record := hits (⟨168,178⟩,.state) (by simp [rebindWrites,returned])
-  have base := hits (⟨128,132⟩,.state) (by simp [rebindWrites,sumWrites,flatWrites])
-  obtain ⟨_,sum⟩ := sum_form d (k+4) (id := id) base dispatch
-  refine .bind (Witness.ident "x" 122) _ _ _ rfl (by decide)
-    (by change "step.x" ≠ "self"; decide) sum
-    (.bind (Witness.ident "x" 149) _ _ _ rfl (by decide)
-      (by change "step.x" ≠ "self"; decide)
-      (.op _ true (.read (Witness.ident "x" 153) ?_ rfl rfl) (.lit q ?_) ?_ ?_)
-      (.ret _ _ rfl record (.read (Witness.ident "x" 175) ?_ rfl rfl)))
-  · exact names _ (.tail _ (.head _))
-  · exact dispatch ⟨157,158⟩ (by unfold Syntax.Inside; decide)
-  · exact dispatch ⟨153,154⟩ (by unfold Syntax.Inside; decide)
-  · exact dispatch ⟨157,158⟩ (by unfold Syntax.Inside; decide)
-  · exact names _ (.head _)
+  have tail := Suffix.increment (d+2) (k+6) q "x" rfl (by decide) (sc := [("x",.int)]) rfl
+    (Suffix.done 0 (d+2) (k+4) [("x",.int)])
+  exact Suffix.start (d := d) (k := k+4) tail hits dispatch names
 
 theorem rebind_trace (q : Int) : Trace (rebind q) useX rebindWrites rebindNames := by
   constructor

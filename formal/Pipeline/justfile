@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -48,6 +48,13 @@ experimental-preservation:
     Cases.rebind_choice_recordings Cases.increment_value Cases.rebind_execute Cases.rebind_source
     Cases.rebind_outcomes Cases.sibling_execute Cases.rebind_choice_source Cases.rebind_choice_outcomes
     Cases.rebind_requires_old Cases.rebind_control Cases.rebind_choice_control
+    Cases.Recording.Visits.done Cases.Recording.Visits.cons Cases.Recording.Visits.block
+    Cases.Visible.push Cases.Visible.read Cases.Suffix.done Cases.Suffix.cons Cases.Suffix.pair
+    Cases.Suffix.start Cases.Suffix.trace Cases.Suffix.choice Cases.Suffix.increment
+    Cases.local_suffix Cases.local_trace Cases.local_choice_trace Cases.Trace.local_readings
+    Cases.local_recordings Cases.local_choice_recordings Cases.local_pair_value Cases.local_execute
+    Cases.local_source Cases.local_outcomes Cases.local_choice_source Cases.local_choice_outcomes
+    Cases.local_control Cases.local_choice_control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -69,7 +76,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 98 or len(set(observations)) != 18:
+    if len(set(audits)) != 124 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -90,4 +97,4 @@ experimental-preservation:
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
-    echo "Verified 98 preservation audits, 18 observations and the guard mutation"
+    echo "Verified 124 preservation audits, 18 observations and the guard mutation"
