@@ -1,0 +1,354 @@
+name: Fragment GenG evidence
+
+'on':
+  push:
+    branches: [codex/fragment-geng-evidence]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: d3471ae39873e592fdec7dd3a97c0d62a68cf077
+  GENG: formal/Pipeline/Pipeline/Surface/GenG
+  GIT_NO_REPLACE_OBJECTS: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+  LEAN_NUM_THREADS: "2"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container:
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - name: Prepare the disposable runner
+        run: |
+          export OUT="$RUNNER_TEMP/evidence"
+          mkdir "$OUT"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/log-phase" <<'BASH'
+          set -euo pipefail
+          phase=$1
+          exec > >(tee "$OUT/$phase.log") 2>&1
+          trap 'printf "%s exit=%s\n" "$phase" "$?" >> "$OUT/status.txt"' EXIT
+          set -x
+          BASH
+          source "$RUNNER_TEMP/log-phase" bootstrap
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+            pkg-config libssl-dev python3 xz-utils unzip zstd z3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v5
+        id: checkout
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the evidence driver and its sole parent
+        env:
+          DRIVER_REF: ${{ github.workflow_ref }}
+          DRIVER_SHA: ${{ github.workflow_sha }}
+        run: |
+          source "$RUNNER_TEMP/log-phase" provenance
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          driver=.github/workflows/fragment-geng-evidence.yml
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REPOSITORY" = joshvera/vrai
+          test "$GITHUB_REF" = refs/heads/codex/fragment-geng-evidence
+          test "$DRIVER_REF" = "$GITHUB_REPOSITORY/$driver@$GITHUB_REF"
+          test "$DRIVER_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse refs/remotes/origin/codex/fragment-geng-evidence)" = "$DRIVER_SHA"
+          test "$GIT_NO_REPLACE_OBJECTS" = 1
+          test -z "$(git for-each-ref refs/replace)"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse "HEAD^{tree}")" = a7f3b7f76d854b8b1497f64456c2ffebb251f8c5
+          test "$(git rev-parse "HEAD:$GENG")" = f9a9b54e994d30f6cfb0cad55541df6d26d13be0
+          test "$(git show -s --format=%P "$DRIVER_SHA")" = "$SOURCE"
+          test "$(git diff --no-ext-diff --no-renames --name-status "$SOURCE" "$DRIVER_SHA")" = $'A\t'"$driver"
+          test "$(git ls-tree "$DRIVER_SHA" "$driver" | cut -d' ' -f1)" = 100644
+          git show "$DRIVER_SHA:$driver" > "$OUT/driver.yml"
+          git diff --no-ext-diff --exit-code HEAD
+          test -z "$(git status --porcelain -uall)"
+          git show -s --format='%H %T %P' "$DRIVER_SHA" HEAD
+          cp .github/actions/pipeline-build/action.yml "$OUT/pipeline-build.yml"
+          cp .github/actions/lean/action.yml "$OUT/lean.yml"
+          sha256sum .github/actions/{pipeline-build,lean}/action.yml .github/workflows/pipeline.yml \
+            ci/elabdiff.py spock/crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs \
+            formal/Pipeline/{lean-toolchain,Main.lean,Pipeline/Surface/Cli.lean} \
+            formal/Pipeline/Pipeline/Proofs/{NonvacuityLossy,ElabFx}.lean > "$OUT/source.sha256"
+
+      - name: Build and audit the pinned Pipeline
+        id: pipeline
+        uses: ./.github/actions/pipeline-build
+        with:
+          save-cache: "false"
+
+      - name: Build the production release exporter and identify both executables
+        run: |
+          source "$RUNNER_TEMP/log-phase" build
+          (
+            cd spock
+            git show HEAD:spock/crates/spock_types/examples/ast_dump.rs > crates/spock_types/examples/surface_ast_dump.rs
+            cargo +1.97 build -q --release -p spock_types --example surface_ast_dump
+          )
+          git --version
+          python3 --version
+          rustc +1.97 -Vv
+          cargo +1.97 --version
+          (cd formal/Pipeline && cat lean-toolchain && lean --version && lake --version)
+          sha256sum spock/target/release/examples/surface_ast_dump formal/Pipeline/.lake/build/bin/pipeline \
+            > "$OUT/binaries.sha256"
+          sha256sum -c "$OUT/source.sha256"
+          git diff --no-ext-diff --exit-code HEAD
+          test -z "$(git status --porcelain -uall)"
+
+      - name: Reproduce the exact failure, regenerate in scratch and check all graphs again
+        run: |
+          source "$RUNNER_TEMP/log-phase" generation
+          cat > "$OUT/generate.py" <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import shlex
+          import shutil
+          import subprocess
+          import sys
+
+          sys.path.insert(0, "ci")
+          from elabdiff import GEN
+
+          out = Path(os.environ["OUT"])
+          scratch = Path(os.environ["RUNNER_TEMP"]) / "generated"
+          tracked = Path(os.environ["GENG"])
+          graphs = out / "gen-graphs.jsonl"
+          expected = {
+              "EffectsTokenRing": "86690c48fe375730d35c9b149cb880fb21a798fdc55cba386b79a536c5779933",
+              "RingMutants": "a95ba081b4e329192c54ddc6ac94aefd15ae61344d5048dd2937f08d4f2b7def",
+              "RingStrict": "004a09483913ba24c5dc5990a2612103578d58258642c6778d8fb1805436a9c3",
+          }
+
+          def require(ok, detail):
+              if not ok:
+                  raise SystemExit(detail)
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def run(label, args, *, cwd=".", stdout=None, status=0):
+              print(f"{label} cwd={cwd} $ {shlex.join(map(str, args))}")
+              stdout = stdout or out / f"{label}.stdout"
+              stderr = out / f"{label}.stderr"
+              with stdout.open("xb") as log, stderr.open("xb") as err:
+                  result = subprocess.run(args, cwd=cwd, stdout=log, stderr=err)
+              with (out / "status.txt").open("a") as log:
+                  print(f"{label} exit={result.returncode}", file=log)
+              print(label, result.returncode, stderr.read_text())
+              require(result.returncode == status, f"{label}: expected exit {status}")
+              return stdout.read_bytes(), stderr.read_bytes()
+
+          def decode(module):
+              return json.loads(json.loads(module.splitlines()[5]))
+
+          def without_metadata(obj, field=None):
+              if isinstance(obj, list):
+                  return [without_metadata(x) for x in obj]
+              if isinstance(obj, dict):
+                  return {k: without_metadata(v, k) for k, v in obj.items()
+                          if not (field == "span" and k in ("lo", "hi"))
+                          and not (field == "Trait" and k == "keyword" and v == "effect")}
+              return obj
+
+          def check_module(module, old, new, line):
+              before, after = decode(old), decode(new)
+              # leanGraphModule clears only the machine-specific root.
+              require(after == dict(json.loads(line), root=""), f"{module}: export mismatch")
+              require(before["lowered"] == after["lowered"], f"{module}: lowering changed")
+              if old != new:
+                  require(digest(new) == expected.get(module), f"{module}: unapproved bytes")
+                  require(without_metadata(before) == without_metadata(after), f"{module}: semantic drift")
+              return after["lowered"]
+
+          def main():
+              specs = [spec for spec, _, _ in GEN]
+              names = {module + ".lean" for _, _, module in GEN}
+              require(len(GEN) == len(set(specs)) == len(names) == 56, "unexpected GEN inventory")
+              require({p.name for p in tracked.iterdir()} == names, "unexpected source modules")
+              raw, _ = run("export", ["./target/release/examples/surface_ast_dump", *specs],
+                           cwd="spock", stdout=graphs)
+              lines = raw.splitlines()
+              require(len(lines) == 56, "wrong graph count")
+              for line, spec in zip(lines, specs, strict=True):
+                  graph = json.loads(line)
+                  require(graph["entry"] == spec and "error" not in graph, f"bad export: {spec}")
+
+              geng = ["python3", "ci/elabdiff.py", "geng", "formal/Pipeline/.lake/build/bin/pipeline", graphs]
+              paths = [tracked / (m + ".lean") for m in expected]
+              stale = "not what the exporter gives now (run `elabdiff.py geng`): " + ", ".join(map(str, paths))
+              stdout, stderr = run("red", [*geng, tracked, "--check"], status=1)
+              require((stdout, stderr) == (b"", (stale + "\n").encode()), "unexpected stale set or diagnostic")
+
+              scratch.mkdir()
+              require(run("generate", [*geng, scratch]) == (b"56 source graphs written\n", b""), "generation")
+              require({p.name for p in scratch.iterdir()} == names, "unexpected generated files")
+              manifest = []
+              changed = []
+              for (spec, name, module), line in zip(GEN, lines, strict=True):
+                  filename = module + ".lean"
+                  old = (tracked / filename).read_bytes()
+                  new = (scratch / filename).read_bytes()
+                  lowered = check_module(module, old, new, line)
+                  if old != new:
+                      changed.append(module)
+                  manifest.append(dict(spec=spec, name=name, module=module, lowered=lowered,
+                                       source=digest((Path("spock") / spec).read_bytes()), export=digest(line),
+                                       original=digest(old), generated=digest(new)))
+              require(changed == list(expected), f"unexpected changes: {changed}")
+              print("53 unchanged, 3 verified", changed)
+              (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+              (out / "GenG").mkdir()
+              for path in paths:
+                  shutil.copyfile(scratch / path.name, out / "GenG" / path.name)
+                  shutil.copyfile(scratch / path.name, path)
+              run("stage", ["git", "add", "--", *paths])
+              require(run("green", [*geng, tracked, "--check"]) == (b"56 source graphs are current\n", b""),
+                      "full production check failed")
+
+          if __name__ == "__main__":
+              main()
+          PY
+          python3 "$OUT/generate.py"
+          git diff --cached --no-ext-diff --full-index --binary > "$OUT/GenG.patch"
+          git diff --cached --check
+          tree=$(git write-tree)
+          git rev-parse "$tree:$GENG" | tee "$OUT/GenG.tree"
+          test "$(cat "$OUT/GenG.tree")" = f934a7220265cb21e0615561bf9d98fb1c4df4bb
+          printf '%s\n' "$GENG"/{EffectsTokenRing,RingMutants,RingStrict}.lean \
+            | diff -u - <(git diff --cached --name-only)
+          git diff --no-ext-diff --exit-code
+
+      - name: Rebuild unchanged proofs against the staged graphs and check the actual readings
+        run: |
+          source "$RUNNER_TEMP/log-phase" controls
+          cat > "$OUT/Readings.lean" <<'LEAN'
+          import Pipeline.Proofs.NonvacuityLossy
+          import Pipeline.Proofs.ElabFx
+
+          open Pipeline Pipeline.Surface Pipeline.Proofs.Nonvacuity.Lossy
+
+          private def readOk {α : Type} (label : String) (result : Except String α) : IO α :=
+            match result with
+            | .ok value => pure value
+            | .error err => throw (IO.userError s!"{label} refused: {err}")
+
+          private def checkLink (label : String) (F : FxModel) : IO Unit := do
+            let ops := F.ops.map (·.1)
+            unless F.wfB && ops == ["Net.new", "Net.send", "Net.recv"] do
+              throw (IO.userError s!"{label} wf={F.wfB} ops={ops}")
+            IO.println s!"{label} ok wf={F.wfB} ops={ops}"
+
+          private def audit (source graph : String) (models : List String)
+              (refinements : List (String × Bool)) : IO Unit := do
+            let fe := Tr.Frontend.ofJson graph
+            unless fe.models == models do
+              throw (IO.userError s!"{source} unexpected models {fe.models}")
+            for name in models do
+              let label := s!"fxMeaning {source} {name}"
+              let r ← readOk label (fe.fxMeaning name)
+              let F := r.model
+              checkLink label F
+              let states ← readOk label (searchSorted F.subst)
+              let safe := checkTree F.subst (Tree.ofList states)
+              let commitsBroken := (states.filter F.strandsAt).length
+              let verified := verifyFxK F 100
+              IO.println s!"{name} states={states.length} safe={safe} commitFailures={commitsBroken} fx={verified}"
+              if name == "dup" then
+                unless states.length == 15 && !safe && !verified && refuteB F.subst 100 do
+                  throw (IO.userError "unsafe duplicate witness changed")
+              else if name == "strict_lossy" then
+                unless states.length == 6 && safe && !verified && commitsBroken == 3 && strandedB F 100 do
+                  throw (IO.userError "strict loss must break commit in three of six states")
+              else
+                unless verified && safe && commitsBroken == 0 do
+                  throw (IO.userError s!"{label} expected safe")
+            for (name, expected) in refinements do
+              let label := s!"fxRefined {source} {name} 0"
+              let r ← readOk label (fe.fxRefined name 0)
+              checkLink label r.model
+              unless verifyFxK r.model 100 do
+                throw (IO.userError s!"{label} refinement needs a safe implementation")
+              let verified := verifyFxRefineK r.model r.spec r.map 100
+              IO.println s!"{name} refines={verified}"
+              unless verified == expected do
+                throw (IO.userError s!"{label} unexpected refinement verdict")
+              if name == "sink" then
+                unless verifyFxRefineK r.model { r.spec with fairness := [] } r.map 100 do
+                  throw (IO.userError "sink must refine without fairness")
+
+          def main : IO Unit := do
+            audit "EffectsTokenRing" GenG.effectsTokenRing ["bag", "fifo", "lossy", "live"] [("live", true)]
+            audit "RingMutants" GenG.ringMutants ["bag", "dup", "dup_refines", "sink"]
+              [("dup_refines", false), ("sink", false)]
+            audit "RingStrict" GenG.ringStrict ["bag", "strict_bag", "strict_lossy"] []
+            let b ← readOk "bag" (fx "bag")
+            let l ← readOk "lossy" (fx "lossy")
+            let states ← readOk "lossy states" (searchSorted l.subst)
+            let stutter := sameUpToStutter b.subst l.subst
+            let extra := states.filter fun s =>
+              (l.subst.evA (Model.env s) l.subst.next).1.contains s &&
+              !(b.subst.evA (Model.env s) b.subst.next).1.contains s
+            IO.println s!"states={states.length} sameUpToStutter={stutter} extraSelfLoopStates={extra.length}"
+            unless states.length == 6 && stutter && extra.length == 3 do
+              throw (IO.userError "stutter control changed")
+          LEAN
+          (
+            cd formal/Pipeline
+            lake build Pipeline.Proofs.NonvacuityLossy Pipeline.Proofs.ElabFx
+            printf 'proofs exit=0\n' >> "$OUT/status.txt"
+            lake env lean --run "$OUT/Readings.lean" | tee "$OUT/readings.txt"
+          )
+          printf 'readings exit=0\n' >> "$OUT/status.txt"
+          test "$(grep -c '^fxMeaning ' "$OUT/readings.txt")" = 11
+          test "$(grep -c '^fxRefined ' "$OUT/readings.txt")" = 3
+          sha256sum -c "$OUT/source.sha256"
+          sha256sum -c "$OUT/binaries.sha256"
+          git diff --no-ext-diff --exit-code
+          git diff --cached --no-ext-diff --full-index --binary | cmp - "$OUT/GenG.patch"
+          test -z "$(git ls-files --others --exclude-standard)"
+          for file in "$OUT"/GenG/*.lean; do cmp "$file" "$GENG/${file##*/}"; done
+
+      - name: Inventory the run and checksum the evidence, including partial logs on failure
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          PIPELINE: ${{ steps.pipeline.outcome }}
+          RESULT: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          if test -f formal/Pipeline/build.log; then cp formal/Pipeline/build.log "$OUT/pipeline-build.log"; fi
+          cd "$OUT"
+          printf 'checkout=%s pipeline-build=%s job-before-upload=%s\n' "$CHECKOUT" "$PIPELINE" "$RESULT" >> status.txt
+          printf 'repository=%s ref=%s driver=%s source=%s run=%s attempt=%s\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$SOURCE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > run.txt
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          sha256sum -c SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fragment-geng-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
