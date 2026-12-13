@@ -233,10 +233,10 @@ an IR result. It cannot certify every invocation of a binary.
 * Decided 2026-12-13: adopt this bounded first fragment. Widen it one construct
   at a time, with proof cases for each. Resolve any incompatible source
   semantics before claiming agreement.
-* Decided 2026-12-13: for #273, record explicit residual trust per invocation
-  and discharge parsing, export and execution links one by one.
+* Decided 2026-12-13: for #273, record the residual trust explicitly for each
+  invocation and discharge the trusted links one by one.
 * Decided 2026-12-13: fold the 0.16 release scope into the 0.17 integration
-  ([plan](upstream-017.md), #282), using freeze-and-exclude.
+  ([#282](https://github.com/joshvera/vrai/pull/282)), using freeze-and-exclude.
 * Decided 2026-12-13: keep redb step 5 deferred.
 
 No wording changes proposed now. Separately, Josh could later consider a

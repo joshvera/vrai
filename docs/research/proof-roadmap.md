@@ -178,8 +178,8 @@ deferrals as linked shortcuts in the affected design.
 
 Josh decided on 2026-12-13 to adopt the bounded first fragment in
 [proof-fragment.md](proof-fragment.md), widening it one construct at a time
-with proof cases for each. For #273, record residual trust per invocation and
-discharge parsing, export and execution links one by one. Fold the 0.16
+with proof cases for each. For #273, record the residual trust explicitly
+for each invocation and discharge the trusted links one by one. Fold the 0.16
 release scope into the 0.17 integration using freeze-and-exclude. Redb step 5
 remains deferred. Any incompatible semantic correction still needs a decision.
 
