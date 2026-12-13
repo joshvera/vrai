@@ -167,11 +167,12 @@ reaches.
 
 ## Shortcuts
 
-- ISSUE-NEEDED. The experimental lowering-six replay uses pinned Lean artifacts and covers
-  the eight compared models. A fresh full Pipeline build of the reviewed revision, including
-  `Pipeline.Proofs.Big`, generated proof modules and the axiom audit, and a fresh lowering
-  sweep of all 264 accepted models are deferred. The cached replay cannot detect build,
-  audit or corpus regressions beyond the inputs it exercises. Close this after recording
+- [#285](https://github.com/joshvera/vrai/issues/285). The experimental lowering-six replay
+  uses pinned Lean artifacts and covers the eight compared models. A fresh full Pipeline
+  build of the reviewed revision, including `Pipeline.Proofs.Big`, generated proof modules
+  and the axiom audit, and a fresh lowering sweep of all 264 accepted models are deferred.
+  The cached replay cannot detect build, audit or corpus regressions beyond the inputs it
+  exercises. Close this after recording
   the fresh build and audit and checking a sweep from pinned exports against the corrected
   inventory's proved and exploratory dispositions. Record the exact revision, SHA-256 tool
   pins, model counts and exit statuses, and resolve any differences.

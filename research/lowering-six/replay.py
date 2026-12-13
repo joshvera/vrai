@@ -19,9 +19,17 @@ INIT_ORDER = ("examples/effects/init_order.spock", "m")
 TWO_COUNTERS = ("examples/effects/two_counters.spock", "m")
 FOLKLORE_NEXT = "bcast_folklore/four:next"
 SEEDS = ("none", "parts-zero", "swap-model", "probe-alpha-only", "probe-drop-expression", "fixture",
-         "diffs-object", "diffs-string", "diff-item", "proved-refused")
+         "diffs-object", "diffs-string", "diff-item", "proved-refused",
+         "reply-lift", "reply-rejected", "reply-unknown", "proved-unknown", "diff-unknown",
+         "timing-missing", "timing-bool", "timing-negative", "duplicate-proved")
 PINS = json.loads((HERE / "inputs.json").read_text())
 JsonObject = dict[str, object]
+
+# The compared branches of lowercheck in formal/Pipeline/Main.lean.
+COMPARED_RESPONSE = {"parts": int, "ok": bool, "proved": dict, "diffs": list,
+                     "load_ms": int, "elab_ms": int, "check_ms": int}
+PROVED_COMPARISON = {"checked": bool, "diffs": list}
+DIFFERENCE = {"part": str, "diff": str}
 
 
 def digest(path: Path) -> str:
@@ -198,6 +206,32 @@ def write_rows(path: Path, rows: list[JsonObject]) -> None:
                             for row in rows))
 
 
+def unique_object(pairs: list[tuple[str, object]]) -> JsonObject:
+    obj: JsonObject = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def exact_object(value: object, schema: dict[str, type], label: str) -> JsonObject:
+    if not isinstance(value, dict):
+        raise ValueError(f"{label}: expected JSON object")
+    if value.keys() != schema.keys():
+        missing = sorted(schema.keys() - value.keys())
+        unexpected = sorted(value.keys() - schema.keys())
+        raise ValueError(f"{label}: missing keys {missing}, unknown keys {unexpected}")
+    for key, kind in schema.items():
+        field = value[key]
+        if type(field) is not kind:
+            raise ValueError(f"{label}.{key}: expected {kind.__name__}, observed {type(field).__name__}")
+        # All integer fields in these schemas are Lean Nat values.
+        if type(field) is int and field < 0:
+            raise ValueError(f"{label}.{key}: expected nonnegative integer, observed {field}")
+    return value
+
+
 def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path, spec: str,
                       model: str, differences: dict[str, str], seed: str) -> JsonObject:
     label = f"{spec} {model}"
@@ -218,12 +252,13 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
 
     positive = all(d == "normalisation" for d in differences.values())
     expect(whole.returncode, 0 if positive else 1, f"{label} pipeline exit")
-    verdict = json.loads(whole.stdout)
-    if not isinstance(verdict, dict):
-        raise ValueError(f"{label} pipeline verdict: expected JSON object")
-    proved = verdict.get("proved")
-    if not isinstance(proved, dict):
-        raise ValueError(f"{label} proved verdict: expected JSON object")
+    response = whole.stdout
+    if at_seed_model and seed == "duplicate-proved":
+        response = b'{"proved":{"refused":"init"},' + response.lstrip()[1:]
+    try:
+        verdict = json.loads(response, object_pairs_hook=unique_object)
+    except ValueError as error:
+        raise ValueError(f"{label} compared response: {error}") from error
     if at_seed_model:
         if seed == "parts-zero":
             verdict["parts"] = 0
@@ -232,28 +267,41 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
         elif seed == "diffs-string":
             verdict["diffs"] = ""
         elif seed == "diff-item":
-            proved["diffs"][0] = []
+            verdict["proved"]["diffs"][0] = []
         elif seed == "proved-refused":
-            proved["refused"] = "init"
-    expect(verdict.get("parts"), PINS["wholeModelParts"][ir.name], f"{label} pipeline coverage")
-    expect(verdict.get("ok"), positive, f"{label} spike match")
-    expect(proved.get("checked"), False, f"{label} proved check")
-    if "refused" in proved:
-        raise ValueError(f"{label} proved.refused is invalid on the compared route")
-    for route, diffs in (("spike", verdict.get("diffs")), ("proved", proved.get("diffs"))):
-        if not isinstance(diffs, list):
-            raise ValueError(f"{label} {route} diffs: expected JSON array, observed {type(diffs).__name__}")
+            verdict["proved"]["refused"] = "init"
+        elif seed == "reply-lift":
+            verdict["lift"] = "init"
+        elif seed == "reply-rejected":
+            verdict["rejected"] = "init"
+        elif seed == "reply-unknown":
+            verdict["note"] = "init"
+        elif seed == "proved-unknown":
+            verdict["proved"]["note"] = "init"
+        elif seed == "diff-unknown":
+            verdict["proved"]["diffs"][0]["note"] = "init"
+        elif seed == "timing-missing":
+            del verdict["load_ms"]
+        elif seed == "timing-bool":
+            verdict["load_ms"] = False
+        elif seed == "timing-negative":
+            verdict["load_ms"] = -1
+    verdict = exact_object(verdict, COMPARED_RESPONSE, f"{label} compared response")
+    proved = exact_object(verdict["proved"], PROVED_COMPARISON, f"{label} proved comparison")
+    expect(verdict["parts"], PINS["wholeModelParts"][ir.name], f"{label} pipeline coverage")
+    expect(verdict["ok"], positive, f"{label} spike match")
+    expect(proved["checked"], False, f"{label} proved check")
+    for route, diffs in (("spike", verdict["diffs"]), ("proved", proved["diffs"])):
         expected_parts = set() if route == "spike" and positive else set(differences)
         expect(len(diffs), len(expected_parts), f"{label} {route} difference count")
         part_names = set()
         for index, diff in enumerate(diffs):
             item = f"{label} {route} diffs[{index}]"
-            if not isinstance(diff, dict):
-                raise ValueError(f"{item}: expected JSON object")
-            part, message = diff.get("part"), diff.get("diff")
-            if not isinstance(part, str) or not part:
+            fields = exact_object(diff, DIFFERENCE, item)
+            part, message = fields["part"], fields["diff"]
+            if not part:
                 raise ValueError(f"{item}.part: expected nonempty string")
-            if not isinstance(message, str) or not message:
+            if not message:
                 raise ValueError(f"{item}.diff: expected nonempty string")
             if (message == "normalisation") != positive:
                 raise ValueError(f"{item}.diff: unexpected diagnostic {message!r}")

@@ -128,11 +128,15 @@ repository's Git object store.
 same Lean toolchain. Both recipes set `GIT_NO_REPLACE_OBJECTS=1` and
 `PYTHONOPTIMIZE=2`. The replay checks typed verdict and fixture fields,
 unique IDs, and coverage of all eight extracted parts. It also checks the
-spike's exact whole-model part count for each model. Both difference lists
-must be JSON arrays of objects with nonempty string `part` and `diff`
-fields. A `proved.refused` field invalidates a compared result. The replay
-matches the actual CLI arguments to the requested entry, model, graph
-file and IR file before accepting a result. When replay succeeds,
+spike's exact whole-model part count for each model. Compared responses
+must have exactly `parts`, `ok`, `proved`, `diffs`, `load_ms`, `elab_ms`
+and `check_ms`. Counts and timings are nonnegative integers, and `ok`
+is boolean. The proved comparison contains only boolean `checked` and
+`diffs`. Both difference lists are JSON arrays of objects with exactly
+the nonempty string fields `part` and `diff`. The decoder rejects
+duplicate keys at any level. The replay matches the actual CLI arguments
+to the requested entry, model, graph file and IR file before accepting a
+result. When replay succeeds,
 `D/whole-models.jsonl` binds each verdict to that argument list and the
 SHA-256 digests of the graph file, selected graph row and IR file.
 
@@ -195,13 +199,27 @@ The clean command at the committed head is
 `just experimental-replay D/clean CACHE`. These runs reuse the pinned
 exports from round 1.
 
+### Review #28
+
+The round 3 base is `5de0e6a924d33470bcd66af20df6f4419b17df06`. The base
+checkout overlays only seed injections. The `reply-lift`,
+`reply-rejected` and `reply-unknown` seeds add a single top-level field
+to the real `init_order/m` response. Other seeds exercise the proved
+object, a difference object, the timing fields and a duplicate
+`proved` key that would hide a refusal.
+
+For these runs `D` is `/private/tmp/lowering-six-r3.XdUk0YQp`. Run
+`just experimental-replay D/base-SEED CACHE SEED` on the seeded base and
+`just experimental-replay D/head-SEED CACHE SEED` on the fix.
+The clean run at the committed head uses
+`just experimental-replay D/clean CACHE`. All three use pinned exports.
+
 ## Shortcuts
 
 - A fresh Lean build, full proof target, axiom audit and new 264-model
   sweep are deferred. The research lane uses pinned Lean artifacts under
-  the serialized build schedule. The
-  [F0020 Shortcuts entry](../../docs/F0020-lowering-validation.md#shortcuts)
-  carries `ISSUE-NEEDED` and closure criteria. The
-  [issue handoff](shortcut.md) contains the text for the coordinator.
-- Reviews #24 and #26 required changes. Independent Sol acceptance of
+  the serialized build schedule. See the
+  [F0020 closure criteria](../../docs/F0020-lowering-validation.md#shortcuts)
+  and [issue #285](https://github.com/joshvera/vrai/issues/285).
+- Reviews #24, #26 and #28 required changes. Independent Sol acceptance of
   this revision is pending.
