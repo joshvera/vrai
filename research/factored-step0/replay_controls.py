@@ -18,6 +18,16 @@ MEASURED = "dual-1200-1-3"
 def corrupt(root: Path, fault: str) -> None:
     panel = root / "panel"
     path = panel / f"{MEASURED}.json"
+    if fault == "coordinated-l3":
+        machine = root / "machine.txt"
+        summary = panel / "summary.md"
+        machine.write_text(machine.read_text().replace("32 MiB (1 instance)", "512 MiB (1 instance)"))
+        summary.write_text(
+            summary.read_text()
+            .replace("L3 bytes 33554432", "L3 bytes 536870912")
+            .replace("continue to S experiment", "stop S")
+        )
+        return
     if fault == "missing":
         path.unlink()
         return
@@ -70,6 +80,7 @@ def check(artifact: Path) -> None:
         "exit": MEASURED,
         "wrong-case": "input digest",
         "seed": "seed result",
+        "coordinated-l3": "published manifest mismatch",
     }
     failures = []
     for fault, expected in cases.items():

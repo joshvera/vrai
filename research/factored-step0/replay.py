@@ -15,6 +15,10 @@ import baseline as b
 from baseline import require, sha
 from seeds import SEEDS
 
+# Run 49047515451, extracted file manifest recorded in RESULTS.md.
+PUBLISHED_HEAD = "79a044ad5587372aece2cd863c34480da06d7087"
+PUBLISHED_MANIFEST = "4daeb426a8f50477fe8b13bb523a8d1fbe08c7912b5c7059ee8bbf62ac5033d9"
+
 
 def replay(artifact: Path, mode: str, scratch: Path) -> None:
     folder = artifact / mode
@@ -55,7 +59,6 @@ def replay(artifact: Path, mode: str, scratch: Path) -> None:
     if mode == "panel":
         summary = out / "summary.md"
         require(summary.read_bytes() == (folder / "summary.md").read_bytes(), "summary mismatch")
-        print(summary.read_text())
 
 
 def main(artifact: Path) -> None:
@@ -67,7 +70,7 @@ def main(artifact: Path) -> None:
         "revision",
     )
     source = Path(b.__file__).read_text()
-    if meta["head"] == "79a044ad5587372aece2cd863c34480da06d7087":
+    if meta["head"] == PUBLISHED_HEAD:
         # Run 49047515451 predates the strict completion guard. Reconstruct
         # only those two lines for hashing, never for execution. The entire
         # measured source and each mutant must still match the recorded hashes.
@@ -101,10 +104,15 @@ def main(artifact: Path) -> None:
     ):
         for mode in ("sanity", "panel"):
             replay(artifact, mode, Path(tmp))
+        summary = (Path(tmp) / "panel/summary.md").read_text()
 
     files = sorted(p for p in artifact.rglob("*") if p.is_file())
     manifest = "".join(f"{sha(p)}  {p.relative_to(artifact)}\n" for p in files)
-    print(len(files), "files, manifest SHA-256", hashlib.sha256(manifest.encode()).hexdigest())
+    manifest_sha256 = hashlib.sha256(manifest.encode()).hexdigest()
+    if meta["head"] == PUBLISHED_HEAD:
+        require(manifest_sha256 == PUBLISHED_MANIFEST, ("published manifest mismatch", manifest_sha256))
+    print(summary)
+    print(len(files), "files, manifest SHA-256", manifest_sha256)
     for name in ("machine.txt", "panel/metadata.json", "panel/summary.md", "sanity.log", "seeds.log"):
         print(name, "SHA-256", sha(artifact / name))
 
