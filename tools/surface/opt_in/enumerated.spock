@@ -1,0 +1,16 @@
+trait First { action new() -> Self; }
+trait Second { action new() -> Self; }
+
+struct A { x: Bool }
+struct B { x: Bool }
+struct C { x: Bool }
+impl First for A { action new() -> Self { A { x: false } } }
+impl Second for B { action new() -> Self { B { x: false } } }
+impl Second for C { action new() -> Self { C { x: true } } }
+
+struct S { a: any First, b: any Second }
+impl S {
+    action init() -> S { let a = First::new(); let b = Second::new(); S { a, b } }
+    action next(self) -> S { self }
+}
+model m { init = S::init; next = S::next; }

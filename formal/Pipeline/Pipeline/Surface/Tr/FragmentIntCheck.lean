@@ -43,7 +43,7 @@ theorem grouped_context_free (tree : GroupedOperand e ps lf xs n) {fuel : Nat}
     | succ d => exact ih (Nat.le_of_succ_le_succ depth)
   | _ => cases fuel <;> first | contradiction | rfl
 
-private structure OperandInfo (e : _root_.Surface.Expr) (xs : LocalWrites) : Prop where
+structure OperandInfo (e : _root_.Surface.Expr) (xs : LocalWrites) : Prop where
   free : ∀ st, (needsContextAt checkDepth e).run st = .ok (false,st)
   literal : untypedLiteral e = literalForm e
   paths : literalForm e = true → xs = []
@@ -51,7 +51,7 @@ private structure OperandInfo (e : _root_.Surface.Expr) (xs : LocalWrites) : Pro
 private theorem plain_info (tree : ArithOperand e ps lf xs n) : OperandInfo e xs := by
   cases tree <;> exact ⟨fun _ => rfl,rfl,fun h => by first | contradiction | rfl⟩
 
-private theorem group_info (tree : GroupedOperand e ps lf xs n) (small : n ≤ 16) :
+theorem group_info (tree : GroupedOperand e ps lf xs n) (small : n ≤ 16) :
     OperandInfo e xs := by
   cases tree with
   | plain a => exact plain_info a
@@ -146,7 +146,7 @@ theorem negative (v : Int) (p sp : Span) :
       pure_bind,sub,ok_bind,isBv,Bool.false_eq_true,expectTy,compatible_self]
     rfl
 
-private theorem field {outer base field sp} {ref : FieldCopy.Base}
+theorem field {outer base field sp} {ref : FieldCopy.Base}
     (input : Input s h (.mk (.field (.mk ref.kind base) field) sp))
     (loc : Syntax.Located outer (.mk (.field (.mk ref.kind base) field) sp)) :
     IntegerRun s h (.mk (.field (.mk ref.kind base) field) sp)
@@ -173,15 +173,25 @@ private theorem field {outer base field sp} {ref : FieldCopy.Base}
       some ⟨s.state,.struct [⟨field.text,.int⟩]⟩ := by
     unfold saveType
     split <;> exact data.symm ▸ table
+  have concrete : (saveType t (headerKey h) base (.def_ id)).plainFields = {} := by
+    have before : t.plainFields = {} := by
+      cases ref with
+      | receiver => exact slots.1.scalar.concrete
+      | named =>
+        change (saveLocal st _ _ _).plainFields = _
+        unfold saveLocal
+        split <;> exact slots.1.scalar.concrete
+    unfold saveType
+    split <;> exact before
   obtain ⟨lt,atId⟩ := Array.getElem?_eq_some_iff.mp slot
   refine ⟨none,none,int_step slots.cons.1 (by simp) context ?_⟩
   rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
   simp only [Expr.k,StateT.run_bind,sub,ok_bind,structFields,defOf,StateT.run_get,
     StateT.run_pure,pure_bind,getElem!_pos (saveType t (headerKey h) base (.def_ id)).types id lt,
-    atId,List.find?_cons,beq_self_eq_true]
+    atId,List.find?_cons,beq_self_eq_true,concrete,Std.HashMap.getD_empty]
   rfl
 
-private theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
     (left : OperandInfo l xs) (right : OperandInfo r ys)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b) :
@@ -233,7 +243,7 @@ theorem push_operand {op : _root_.Surface.BinaryOp} (arith : op = .add ∨ op = 
     chain.go op (.mk (.binary op l r) sp) tail = chain.go op l ((r,sp)::tail) := by
   rcases arith with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl
 
-private theorem flat_of_info {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem flat_of_info {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
     (left : OperandInfo l xs) (right : OperandInfo r ys)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b) :
@@ -279,7 +289,7 @@ theorem more_flat {op : _root_.Surface.BinaryOp} (sp : Span)
     have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
     simp only [sib,StateT.run_bind,rhs,ok_bind,checked]
 
-private theorem longer {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem longer {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
     (flat : ArithFlat s h (.mk (.binary op l r) sp) ps xs (n+1)) :
     IntegerRun s h (.mk (.binary op l r) sp) ((sp,.number)::ps) xs (n+1) := by
@@ -363,7 +373,7 @@ theorem int_runs (tree : IntOperand e ps xs n) :
   obtain ⟨_,a⟩ := tree.arith
   exact operand_runs a
 
-private theorem test_of_info {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
+theorem test_of_info {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
     (sp : Span) (cmp : op = .lt ∨ op = .eq)
     (left : OperandInfo l xs) (right : OperandInfo r ys)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b)

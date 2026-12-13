@@ -31,14 +31,14 @@ theorem prepare (v : Valid g m src) : ∃ f mo sp xs ys ps id st, Prepared g f s
     rw [specs.written, declared.unchanged, tables.unchanged]
     exact (definition_inputs v hf _).1
   have root : Root st := ⟨start.owner.plain.cur, start.owner.plain.root, by rw [units]; rfl,
-    start.fresh.record, start.fresh.inMono, start.fresh.synthetic⟩
+    start.fresh.record, start.fresh.inMono, start.fresh.synthetic, start.fresh.dispatch⟩
   refine ⟨f, mo, sp, xs, ys, ps, id, st, hf, hm, specs.single, h, decl, start, root,
     by rw [specs.model], specs.hit, declaration_effects v hf hm decl, ?_⟩
   intro label fields
   have hit := declared.owner.hit
   rw [declared.names] at hit
   have slot := IntRecord.int_layout v hf tables hit fields
-  exact ⟨label, fields, by rw [specs.types, declared.types, slot]⟩
+  exact ⟨⟨label, fields, by rw [specs.types, declared.types, slot]⟩, start.fresh.fields⟩
 
 structure Lowering (f : SourceFile) (src : Source) (sp : SpecItem) (xs ys : Entries)
     (ps : Paths) (id : Nat) (checked last : St) : Prop where
@@ -56,7 +56,8 @@ theorem Prepared.lower (p : Prepared g f src mo sp xs ys ps id st)
     (keep : Stable st checked) (cur : checked.cur = 0) (ordinary : checked.synthetic = false) :
     Lowering f src sp xs ys ps id checked (ps.lowered id checked) := by
   have root : Root checked := ⟨cur, by rw [keep.units, p.root.root], by rw [keep.units, p.root.uses],
-    keep.record.trans p.root.record, keep.inMono.trans p.root.mono, ordinary⟩
+    keep.record.trans p.root.record, keep.inMono.trans p.root.mono, ordinary,
+    keep.dispatch.trans p.root.dispatch⟩
   have writes := (p.plan.calls p.start keep).writes root
   have run := p.plan.lower_model root (by rw [keep.model, p.entries])
     (by rw [keep.specs, p.spec]) writes

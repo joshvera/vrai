@@ -25,6 +25,8 @@ structure Stable (st t : St) : Prop where
   pending : t.pending = st.pending
   record : t.record = st.record
   inMono : t.inMono = st.inMono
+  dispatch : t.plain = st.plain
+  fields : t.plainFields = st.plainFields
 
 structure Earlier (cut : Nat) (st t : St) : Prop extends Stable st t where
   ty : ∀ p : Span, p.lo < cut → t.tyAt.get? (0,p.lo,p.hi) = st.tyAt.get? (0,p.lo,p.hi)
@@ -41,7 +43,8 @@ theorem Stable.trans (a : Stable st t) (b : Stable t u) : Stable st u :=
     b.calls.trans a.calls, b.defs.trans a.defs, b.types.trans a.types,
     b.effects.trans a.effects, b.opaqueTys.trans a.opaqueTys, b.wants.trans a.wants,
     b.mono.trans a.mono, b.refs.trans a.refs, b.pending.trans a.pending,
-    b.record.trans a.record, b.inMono.trans a.inMono⟩
+    b.record.trans a.record, b.inMono.trans a.inMono, b.dispatch.trans a.dispatch,
+    b.fields.trans a.fields⟩
 
 theorem Stable.plain (keep : Stable st t) (p : NamedLt.Plain st) : NamedLt.Plain t :=
   ⟨keep.effects.trans p.effects, keep.opaqueTys.trans p.clear,

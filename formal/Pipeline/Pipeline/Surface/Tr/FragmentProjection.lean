@@ -77,7 +77,7 @@ private theorem base_leaf (ref : Base) {h : Header} {s sp v}
         simp only [List.map_cons, List.map_nil] at resolved
         obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp resolved
         split at rest <;> simp [pure] at rest
-    have same : ((formalNames h.2).map (·, Check.Ty.def_ id)).lookup x.text = some (.def_ id) := by
+    have same : ((formalNames h.2).map (·, Check.Ty.def_ id, Check.Opaque.none)).lookup x.text = some (.def_ id, .none) := by
       generalize formalNames h.2 = names at hit ⊢
       induction names with
       | nil => contradiction

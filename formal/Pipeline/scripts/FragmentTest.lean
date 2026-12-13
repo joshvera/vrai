@@ -14,7 +14,7 @@ open Surface
             ``front_plain, ``run_root, ``declare_types, ``declaration_passes, ``schema_fields,
             ``named_type, ``bool_type, ``int_type, ``check_fields, ``allocated_fields,
             ``definition_inputs, ``define_types, ``constructor_index, ``constructor_at,
-            ``free_identifier, ``each_success, ``no_bv, ``owner_type,
+            ``free_identifier, ``model_identifier, ``each_success, ``no_bv, ``owner_type,
             ``signature_inputs, ``signature_ty, ``declare_callables,
             ``declare_derived, ``declare_specs,
             ``fn_items, ``key_owner, ``no_constants, ``body_inputs, ``callable_body,
@@ -318,11 +318,143 @@ open Surface
             ``Witness.Tails.projection, ``Witness.Tails.zero, ``Witness.Tails.bare,
             ``Witness.Tails.difference, ``Witness.Tails.sum, ``Witness.Tails.outside,
             ``Witness.Tails.inputs, ``Witness.Tails.recordings, ``Inventory.complete_tails,
-            ``Witness.Tails.complete] do
+            ``Witness.Tails.complete,
+            ``Syntax.Placed.suffix, ``Syntax.Suffix.cons, ``Syntax.Suffix.nil,
+            ``IntLet.write_under, ``LocalTail.split, ``LocalTail.agree, ``LocalTail.ints,
+            ``LocalTail.Fits.concat, ``Sequential.operand_input, ``Sequential.test_input,
+            ``Sequential.Form.inputs, ``Sequential.budgets, ``Sequential.binding_location,
+            ``Sequential.More.ranges, ``Sequential.Form.locations, ``Sequential.Form.ranges,
+            ``Sequential.Form.block_ok, ``Sequential.Form.advance, ``Sequential.Visible.push,
+            ``Sequential.direct, ``Sequential.translate, ``Sequential.comparison,
+            ``Sequential.Resolved.translate, ``Sequential.Form.predicate,
+            ``Inventory.WithSeq.fuel, ``Inventory.WithFuel.advance, ``Inventory.seq_loop,
+            ``Inventory.Targets.seq_fields, ``Inventory.seq_fuel, ``Inventory.seq_terms,
+            ``Inventory.seq_reads, ``Witness.Seq.dependency, ``Witness.Seq.one,
+            ``Witness.Seq.rebinding, ``Witness.Seq.outside, ``Witness.Seq.inputs,
+            ``Witness.Seq.recordings, ``Inventory.complete_seq, ``Witness.Seq.complete,
+            ``Syntax.SuffixAt.cons, ``Syntax.SuffixAt.nil, ``Syntax.Located.suffix,
+            ``Sequential.scanAt_step, ``Sequential.binding_at, ``Sequential.widen,
+            ``Sequential.visitAt_cons, ``Sequential.raiseLoc, ``Nested.Tree.derive,
+            ``Nested.inputs, ``Nested.Tree.ranges, ``Nested.ranges, ``Nested.Available.push,
+            ``Nested.Available.enter, ``Nested.pop, ``Nested.Checked.visit,
+            ``Nested.Checked.initializer, ``Nested.block_ok, ``Nested.advance,
+            ``Nested.Checked.translate, ``Nested.predicate, ``Inventory.NestedFuel.advance,
+            ``Inventory.nested_loop, ``Inventory.Targets.nested_fields, ``Inventory.nested_fuel,
+            ``Inventory.nested_terms, ``Inventory.nested_reads, ``Witness.Scopes.projection,
+            ``Witness.Scopes.dependency, ``Witness.Scopes.distinct, ``Witness.Scopes.outside,
+            ``Witness.Scopes.inputs, ``Witness.Scopes.recordings, ``Inventory.complete_nested,
+            ``Witness.Scopes.complete,
+            ``Nested.result, ``Nested.inner_input, ``Nested.enclose, ``Nested.nested_value,
+            ``First.Tree.derive, ``First.Tree.ranges, ``First.inputs, ``First.ranges,
+            ``First.visit, ``First.Typed.runs, ``First.Typed.initializer, ``First.block_ok,
+            ``First.advance, ``First.Typed.translate, ``First.predicate,
+            ``Inventory.NestedForm.first, ``Inventory.WithNested.first,
+            ``Inventory.NestedFuel.first, ``Inventory.FirstFuel.advance, ``Inventory.first_loop,
+            ``Inventory.Targets.first_fields, ``Inventory.first_fuel, ``Inventory.first_terms,
+            ``Inventory.first_reads, ``Witness.Initial.projection, ``Witness.Initial.dependency,
+            ``Witness.Initial.constant, ``Witness.Initial.distinct, ``Witness.Initial.outside,
+            ``Witness.Initial.inputs, ``Witness.Initial.recordings, ``Inventory.complete_first,
+            ``Witness.Initial.complete,
+            ``Mixed.paired, ``Mixed.group_info, ``Mixed.arithmetic, ``Mixed.flat_of_info,
+            ``Mixed.longer, ``Mixed.separate, ``Mixed.pair_reads, ``Nested.inner_input_at,
+            ``Nested.block_runs, ``Nested.Checked.visitAtType, ``BlockMath.of_first,
+            ``BlockMath.Tree.derive, ``BlockMath.Tree.ranges, ``BlockMath.inputs,
+            ``BlockMath.ranges, ``BlockMath.Typed.info, ``BlockMath.Typed.runs_both,
+            ``BlockMath.Typed.runs, ``BlockMath.advance, ``BlockMath.Typed.translate,
+            ``BlockMath.predicate, ``Inventory.FirstForm.math, ``Inventory.WithFirst.math,
+            ``Inventory.FirstFuel.math, ``Inventory.MathFuel.advance, ``Inventory.math_loop,
+            ``Inventory.Targets.math_fields, ``Inventory.math_fuel, ``Inventory.math_terms,
+            ``Inventory.math_reads, ``Witness.Chains.subtraction, ``Witness.Chains.dependency,
+            ``Witness.Chains.addition, ``Witness.Chains.distinct, ``Witness.Chains.outside,
+            ``Witness.Chains.inputs, ``Witness.Chains.recordings, ``Inventory.complete_math,
+            ``Witness.Chains.complete,
+            ``Mixed.enclose, ``Mixed.atom, ``Mixed.test_of_info, ``Mixed.step, ``Mixed.terminal,
+            ``Direct.Number.arith, ``Direct.Number.block, ``Direct.Predicate.compare,
+            ``Direct.Predicate.conj, ``Direct.of_grouped, ``Direct.branches, ``Direct.derive,
+            ``Direct.inputs, ``Direct.positions, ``Direct.locals, ``Direct.ranges,
+            ``Direct.context_free, ``Direct.runs, ``Direct.advance, ``Direct.comparison,
+            ``Direct.translate, ``Direct.predicate, ``Inventory.DirectFuel.advance,
+            ``Inventory.direct_loop, ``Inventory.Targets.direct_fields, ``Inventory.direct_fuel,
+            ``Inventory.direct_terms, ``Inventory.direct_reads, ``Witness.Sides.forms,
+            ``Witness.Sides.outside, ``Witness.Sides.valid, ``Witness.Sides.comparison,
+            ``Witness.Sides.equality, ``Witness.Sides.recordings, ``Inventory.complete_direct,
+            ``Witness.Sides.family, ``Witness.Sides.complete,
+            ``Mixed.field, ``LocalTail.drop, ``LocalTail.pair_fit,
+            ``LocalTail.Lookup.Slots.mark, ``LocalTail.Lookup.Slots.seq,
+            ``LocalTail.Lookup.check_pair, ``LocalTail.Lookup.arithmetic,
+            ``LocalTail.Lookup.first_flat, ``LocalTail.Lookup.more_flat,
+            ``LocalTail.Lookup.longer, ``LocalTail.Lookup.compare, ``Sequential.path_iff,
+            ``Sequential.read, ``Scope.state_base, ``Scope.Number.derive, ``Scope.Tree.derive,
+            ``Scope.inputs, ``Scope.Number.ranges, ``Scope.Test.ranges, ``Scope.Tree.ranges,
+            ``Scope.ranges, ``Scope.start, ``Scope.Live.push, ``Scope.Live.slots,
+            ``Scope.Number.probe, ``Scope.Number.runs, ``Scope.Test.run, ``Scope.Checked.visit,
+            ``Scope.advance, ``Scope.origin, ``Scope.VisibleAt.push, ``Scope.Seen.seq,
+            ``Scope.Seen.pair, ``Scope.Seen.tail, ``Scope.VisibleAt.base,
+            ``Scope.Number.translate, ``Scope.Test.translate, ``Scope.Checked.translate,
+            ``Scope.predicate, ``Inventory.ScopeFuel.advance, ``Inventory.scope_loop,
+            ``Inventory.Targets.scope_fields, ``Inventory.scope_fuel, ``Inventory.scope_terms,
+            ``Inventory.scope_reads, ``Witness.Links.prepend, ``Witness.Links.forms,
+            ``Witness.Links.valid, ``Witness.Links.outside, ``Witness.Links.comparison,
+            ``Witness.Links.equality, ``Witness.Links.recordings, ``Inventory.complete_scope,
+            ``Witness.Links.family, ``Witness.Links.complete,
+            ``Inner.of_scope, ``Inner.Number.derive, ``Inner.Tree.derive, ``Inner.inputs,
+            ``Inner.Number.ranges, ``Inner.Test.ranges, ``Inner.Tree.ranges, ``Inner.ranges,
+            ``Inner.push, ``Inner.restore, ``Inner.Number.probe, ``Inner.Number.runs,
+            ``Inner.Number.lookups, ``Inner.Test.run, ``Inner.Checked.visit, ``Inner.advance,
+            ``Inner.Number.translate, ``Inner.Test.translate, ``Inner.Checked.translate,
+            ``Inner.predicate, ``Inventory.ScopeForm.inner, ``Inventory.WithScope.inner,
+            ``Inventory.ScopeFuel.inner, ``Inventory.InnerFuel.advance, ``Inventory.inner_loop,
+            ``Inventory.Targets.inner_fields, ``Inventory.inner_fuel, ``Inventory.inner_terms,
+            ``Inventory.inner_reads, ``Witness.Links.excludes_direct, ``Witness.Shadow.wraps,
+            ``Witness.Shadow.forms, ``Witness.Shadow.valid, ``Witness.Shadow.outside,
+            ``Witness.Shadow.comparison, ``Witness.Shadow.recordings,
+            ``Inventory.complete_inner, ``Witness.Shadow.family, ``Witness.Shadow.complete,
+            ``Many.of_inner, ``Many.Layer.derive, ``Many.Tree.derive, ``Many.inputs,
+            ``Many.Layer.ranges, ``Many.Test.ranges, ``Many.Tree.ranges, ``Many.ranges,
+            ``Many.push, ``Many.Layer.probe, ``Many.Layer.runs, ``Many.Layer.lookups,
+            ``Many.Test.run, ``Many.Checked.visit, ``Many.advance, ``Many.Layer.translate,
+            ``Many.Test.translate, ``Many.Checked.translate, ``Many.predicate,
+            ``Inventory.InnerForm.many, ``Inventory.WithInner.many, ``Inventory.InnerFuel.many,
+            ``Inventory.ManyFuel.advance, ``Inventory.many_loop,
+            ``Inventory.Targets.many_fields, ``Inventory.many_fuel, ``Inventory.many_terms,
+            ``Inventory.many_reads, ``Witness.Series.prepend, ``Witness.Series.forms,
+            ``Witness.Series.valid, ``Witness.Series.outside, ``Witness.Series.comparison,
+            ``Witness.Series.recordings, ``Inventory.complete_many, ``Witness.Series.family,
+            ``Witness.Series.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
     IO.println s!"{n}: {axs.toList}"
+
+-- The other root conditions alone admit this interface redirection.
+-- The fragment starts with an empty dispatch table and preserves it.
+namespace DispatchControl
+
+private def selected : Check.St :=
+  { units := #[default], model := default, record := true, plain := [("S", "T")] }
+
+private def step : Path := ⟨[⟨"S", default⟩, ⟨"step", default⟩], default⟩
+
+example : selected.cur = 0 ∧ selected.units[0]!.pre = "" ∧ selected.units[0]!.uses = [] ∧
+    selected.record = true ∧ selected.inMono = false ∧ selected.synthetic = false :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+example : (Check.qualify step).run selected = .ok ("<T as S>::step", selected) := by
+  simp [Check.qualify, Check.scopedPath, Check.scopedPath.go, selected, step,
+    Check.implOwner, StateT.run_bind]
+  rfl
+
+example : ¬ Capture.Root selected := by
+  intro r
+  have := r.dispatch
+  contradiction
+
+private def ordinaryState : Check.St := {selected with plain := []}
+
+example : (Check.qualify step).run ordinaryState = .ok ("S::step", ordinaryState) :=
+  Inventory.qualify_root (st := ordinaryState) (by constructor <;> rfl) step
+
+end DispatchControl
 
 -- Keep these reductions in the kernel. Executable tests alone also passed
 -- when nested type equality was opaque.

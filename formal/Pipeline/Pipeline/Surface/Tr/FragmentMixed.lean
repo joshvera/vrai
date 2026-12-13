@@ -271,7 +271,7 @@ structure Range (sp : Span) (ps : TypeWrites) : Prop where
   inside : ∀ w ∈ ps, Syntax.Inside sp w.1
   unique : Distinct ps
 
-private theorem enclose {sp sub ps} {mark : TypeMark} (child : Range sub ps)
+theorem enclose {sp sub ps} {mark : TypeMark} (child : Range sub ps)
     (ok : Syntax.Inside sp sub) (strict : sp.lo < sub.lo ∨ sub.hi < sp.hi) :
     Range sp ((sp,mark) :: ps) := by
   constructor
@@ -309,10 +309,10 @@ theorem join {sp l r ls rs} (mark : TypeMark) (left : Range l ls) (right : Range
   · have := (left.inside w i).2.2
     omega
 
-private theorem atom {sp} (len : sp.lo < sp.hi) (k : TypeMark) : Range sp [(sp,k)] :=
+theorem atom {sp} (len : sp.lo < sp.hi) (k : TypeMark) : Range sp [(sp,k)] :=
   ⟨List.forall_mem_singleton.mpr ⟨Nat.le_refl _,len,Nat.le_refl _⟩,List.pairwise_singleton _ _⟩
 
-private theorem paired {l r : _root_.Surface.Expr} {ls rs sp} (mark : TypeMark)
+theorem paired {l r : _root_.Surface.Expr} {ls rs sp} (mark : TypeMark)
     (left : Range l.sp ls) (right : Range r.sp rs)
     (a : Syntax.Inside sp l.sp) (b : Syntax.Inside sp r.sp) (sep : l.sp.hi ≤ r.sp.lo) :
     Range sp ((sp,mark) :: orderedPair l r ls rs) := by

@@ -24,7 +24,7 @@ theorem method_ref (r : Root st) (a : MethodSpans) (x what : String) {c}
     (Check.callable (a.ref x) what).run st =
       .ok (("S::" ++ x, c), Paths.write (a.name x) st) := by
   have qualified : (Check.qualify (a.name x)).run st = .ok ("S::" ++ x, st) := by
-    simp [qualify, scopedPath, scopedPath.go, StateT.run_bind, r.cur, r.uses, r.root,
+    simp [qualify, scopedPath, scopedPath.go, StateT.run_bind, r.cur, r.uses, r.dispatch, r.root,
       MethodSpans.name]
     rfl
   have note : (noteRes (a.name x).span (.fn ("S::" ++ x))).run st =
@@ -71,7 +71,7 @@ def modelSettings (p : Positions) : List (String × SExpr) :=
 
 private theorem root_set (r : Ready p id st) : Root (p.paths.withState id st) := by
   unfold Paths.withState Paths.actions Paths.write Capture.resolve
-  exact ⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic⟩
+  exact ⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic, r.dispatch⟩
 
 private theorem one_predicate {f : _root_.Surface.Expr → List String → Check.M (ForInStep (List String))}
     {e names t} (run : (f e []).run st = .ok (.yield names, t)) (p : Span) :

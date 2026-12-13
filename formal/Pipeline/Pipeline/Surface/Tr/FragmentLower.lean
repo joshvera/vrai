@@ -38,6 +38,8 @@ structure Root (st : St) : Prop where
   record : st.record = true
   mono : st.inMono = false
   synthetic : st.synthetic = false
+  /-- No trait selection can redirect a two-segment method reference. -/
+  dispatch : st.plain = []
 
 def resolve (st : St) (lo hi : Nat) (fn : String) : St :=
   {st with resAt := st.resAt.insert (0,lo,hi) (.fn fn)}
@@ -46,7 +48,7 @@ variable {st : St} {id : Nat}
 
 theorem Root.resolve (r : Root st) (lo hi : Nat) (fn : String) :
     Root (Capture.resolve st lo hi fn) :=
-  ⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic⟩
+  ⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic, r.dispatch⟩
 
 theorem method_ref (r : Root st) (x : String) (lo hi : Nat) (what : String) {c}
     (hit : st.callables.get? ("S::" ++ x) = some c) :
@@ -54,7 +56,7 @@ theorem method_ref (r : Root st) (x : String) (lo hi : Nat) (what : String) {c}
       .ok (("S::" ++ x, c), resolve st lo hi ("S::" ++ x)) := by
   have key : (Check.qualify ⟨[ident "S" lo, ident x (lo+3)], lo, hi⟩).run st =
       .ok ("S::" ++ x, st) := by
-    simp [qualify, scopedPath, scopedPath.go, StateT.run_bind, r.cur, r.uses, r.root, ident]
+    simp [qualify, scopedPath, scopedPath.go, StateT.run_bind, r.cur, r.uses, r.dispatch, r.root, ident]
     rfl
   have note : (noteRes ⟨lo,hi⟩ (.fn ("S::" ++ x))).run st =
       .ok ((), resolve st lo hi ("S::" ++ x)) := by
@@ -117,7 +119,7 @@ private def modelSettings : List (String × _root_.Surface.Expr) :=
 
 private theorem root_set (r : Ready id st) : Root (stateSet id st) := by
   unfold stateSet actionRefs resolve
-  exact ⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic⟩
+  exact ⟨r.cur, r.root, r.uses, r.record, r.mono, r.synthetic, r.dispatch⟩
 
 private theorem one_predicate {f : _root_.Surface.Expr → List String → Check.M (ForInStep (List String))}
     {e names t} (run : (f e []).run st = .ok (.yield names, t)) (p : Span) :
@@ -241,7 +243,7 @@ theorem ready_to_lower {src f mo} (v : Valid (graph x) "demo" src)
   have law : lawCopy (start x).1 (start x).2 = false := by
     change lawCopy (start "").1 (start "").2 = false
     decide
-  refine ⟨⟨rfl, ?_, ?_, ?_, ?_, rfl⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨rfl, ?_, ?_, ?_, ?_, rfl, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals
     simp only [result, compared, permitted, after, finish, leaveBody, written,
       defaulted, used, tagged, bound, IntRecord.finish, IntRecord.written,
@@ -250,6 +252,7 @@ theorem ready_to_lower {src f mo} (v : Valid (graph x) "demo" src)
   · exact uses
   · exact entry.fresh.record
   · exact entry.fresh.inMono
+  · exact entry.fresh.dispatch
   · exact entries
   · exact selected
   · exact initHit
@@ -289,7 +292,7 @@ theorem lower_root (r : Ready id st) :
 
 private theorem drain (empty : st.pending = []) : drainPending.run st = .ok ([], st) := by
   have h := bodyLoop_nil st [] empty
-  simp only [bodyLoop, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind] at h
+  simp only [bodyLoop, List.map_nil, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind] at h
   cases run : drainPending.run st with
   | error e => rw [run] at h; contradiction
   | ok p =>

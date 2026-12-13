@@ -52,7 +52,7 @@ theorem ready_after_bodies (v : Valid (withMethods i) "demo" src)
   have specEq : sp = spec := List.singleton_inj.mp specs.single.symm
   subst sp
   refine ⟨⟨cur, ?_, ?_, keep.record.trans entry.fresh.record, keep.inMono.trans entry.fresh.inMono,
-    ordinary⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ordinary, keep.dispatch.trans entry.fresh.dispatch⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [keep.units]; exact entry.owner.plain.root
   · rw [keep.units, specs.written, declared.unchanged, tables.unchanged]; rfl
   · rw [keep.model, specs.model, modelEq]

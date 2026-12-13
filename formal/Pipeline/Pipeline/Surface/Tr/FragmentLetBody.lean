@@ -8,18 +8,18 @@ open _root_.Surface _root_.Surface.Check Mixed CoveredBody
 variable (r : IntLet) {s : Schema} {h : Header} {hs : List Header} {id : Nat} {st : St}
   {ps qs : TypeWrites} {xs : LocalWrites} {n : Nat}
 
-def inScope (sc : List (String × Check.Ty)) (st : St) : St :=
+def inScope (sc : List (String × Check.Ty × Check.Opaque)) (st : St) : St :=
   {st with body := {st.body with scopes := sc :: st.body.scopes}}
 
 theorem under (a : Ready s h id st ps) (sc) : Ready s h id (inScope sc st) ps := by
-  refine ⟨⟨a.scalar.layout⟩,?_,a.distinct,?_⟩
+  refine ⟨⟨a.scalar.layout,a.scalar.concrete⟩,?_,a.distinct,?_⟩
   · intro has
     cases a.self has with | self present ty => exact .self present ty
   · intro w m
     obtain ⟨b,c,d,f,g⟩ := a.fresh w m
     exact ⟨b,c,d,f,g⟩
 
-private theorem write_under (id key sc st ps xs) :
+theorem write_under (id key sc st ps xs) :
     write id key (inScope sc st) ps xs = inScope sc (write id key st ps xs) := by
   induction ps with
   | nil =>
@@ -45,7 +45,7 @@ theorem check_binding {binder : Ident} {lhs pat stmt outer : Span} {value test :
     (init : IntegerRun s h value ps xs n)
     (slots : Scoped s h id st (marks ++ ps) xs)
     (check : ∀ t, Ready s h id t marks →
-      let u := inScope [(binder.text,.int)] t
+      let u := inScope [(binder.text,.int,.none)] t
       (exprAt (d+3) test (some .bool)).run u =
         .ok ({ty := .bool},write id (headerKey h) u marks names)) :
     (blockAt (d+4) (.mk [.let_ (.mk (.path ⟨[binder],lhs⟩) pat) none value stmt] test outer)
@@ -85,7 +85,7 @@ theorem block_ok (d : Nat) (fuel : 6 * n ≤ d + 7)
       .ok ({ty := .bool},write id (headerKey h) st (r.marks ++ ps) (r.names ++ xs)) := by
   apply check_binding (binder := r.binder) (d+7) fuel init slots
   intro t fresh
-  have found : r.Found (inScope [(r.binder.text,.int)] t) := by
+  have found : r.Found (inScope [(r.binder.text,.int,.none)] t) := by
     simp [Found,inScope,same]
   exact r.check_tail d found (under fresh _)
 
@@ -101,7 +101,7 @@ theorem advance (tree : GroupedOperand r.value ps qs xs n) (shape : h.2.body = r
   obtain ⟨ranges,paths⟩ := r.ranges tree shape placed
   let t := enterBody id h st
   have slots : Scoped s h id t (r.marks ++ ps) xs :=
-    ⟨⟨⟨scalar.layout⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
+    ⟨⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       ranges.unique,fun w m => ready.fresh (.head _) (ranges.inside w m)⟩,by
         intro w _ absent x ty pos one eq
         simp [t,enterBody,bodyContext,formalNames,absent,one,eq]⟩

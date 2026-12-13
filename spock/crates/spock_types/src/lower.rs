@@ -147,13 +147,16 @@ pub(crate) fn lower_declarations(
     file: &ast::File,
     origin: &Origin<'_>,
 ) -> Result<ir::Program, Vec<Diagnostic>> {
+    let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
+        .map_err(|d| vec![d])?;
+    let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
     let pure = crate::pure::desugar(file).map_err(|d| vec![d])?;
     let mut effects = crate::effects::Resolved::none(file);
     if let Some(p) = pure {
         effects.file = std::borrow::Cow::Owned(p.file);
         effects.pure = p.impls;
     }
-    lower_prepared(&effects, origin, None, HashMap::new(), None, true, None)
+    lower_prepared(&effects, scope, None, HashMap::new(), None, true, None)
         .map(|loaded| loaded.program)
 }
 
@@ -175,27 +178,22 @@ pub(crate) fn lower_files(
         }
         None => (None, HashMap::new(), None),
     };
+    let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
+        .map_err(|d| vec![d])?;
+    let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
     let resolved = crate::effects::resolve(file, base_model, &bindings).map_err(one)?;
     // The effect traits are gone from the resolved file: their bindings are spent.
     let bindings = bindings.into_iter().filter(|(t, _)| !resolved.ifaces.contains(t)).collect();
     let file: &ast::File = &resolved.file;
     let model = resolve_model(file, base_model).map_err(one)?;
-    lower_prepared(
-        &resolved,
-        origin,
-        Some(model),
-        bindings,
-        display_name,
-        allow_abstract,
-        contracts,
-    )
+    lower_prepared(&resolved, scope, Some(model), bindings, display_name, allow_abstract, contracts)
 }
 
 /// Lowers `resolved`'s file, whose effect handlers are already bound (F0014), for `model`, or
 /// its declarations only when there is none.
-fn lower_prepared(
-    resolved: &crate::effects::Resolved<'_>,
-    origin: &Origin<'_>,
+fn lower_prepared<'a>(
+    resolved: &'a crate::effects::Resolved<'_>,
+    mut units: Vec<Unit<'a>>,
     model: Option<ResolvedModel<'_>>,
     trait_bindings: HashMap<String, String>,
     display_model_name: Option<String>,
@@ -206,9 +204,11 @@ fn lower_prepared(
     let file: &ast::File = &resolved.file;
     let checking_model = model.is_some();
     let symmetry_site = model.as_ref().map(|model| SymmetrySite::of(file, model));
-    let graph =
-        crate::files::read_graph(file, origin.path, origin.root, origin.files).map_err(one)?;
-    let units = units(file, origin.path, &graph).map_err(one)?;
+    // The entry rewrites preserve imports. Keep the original, validated scope and
+    // replace only its entry tree, without reading modules a second time.
+    if let Some(entry) = units.first_mut() {
+        entry.file = file;
+    }
     let mut files: Vec<String> = Vec::new();
     for unit in &units {
         if !files.contains(&unit.path) {
@@ -274,8 +274,7 @@ fn lower_prepared(
         bound_misses: HashMap::new(),
     };
     lowerer.run(contracts)?;
-    // The traits lowering bound itself (generic instances, and traits of other modules) are
-    // effects as the lifted ones are: mark their operations, reads and fields alike.
+    // Collect the opted-in generic and imported effects the lift did not handle.
     let bound = lowerer.trait_effects().map_err(one)?;
     let mut sites: Vec<(ActionId, ir::OpSite)> = bound.ops;
     for (name, site) in &resolved.ops {
@@ -641,6 +640,20 @@ pub(super) fn units<'a>(
         let parent = next;
         next += 1;
         let (parent_file, parent_path) = (units[parent].file, units[parent].path.clone());
+        // An unqualified name cannot acquire two disciplines through a glob or alias.
+        // Check the original graph before pure declarations or lifted effects disappear.
+        let mut kinds = HashMap::new();
+        for item in &parent_file.items {
+            if let Item::Trait(t) = item
+                && kinds.insert(t.name.text.clone(), t.keyword).is_some_and(|k| k != t.keyword)
+            {
+                return Err(Diagnostic::new(
+                    t.name.span,
+                    format!("{} is declared as both trait and effect", t.name.text),
+                )
+                .in_file(&parent_path));
+            }
+        }
         for u in crate::files::uses(parent_file) {
             let Some((source, resolved)) = graph.resolve(&parent_path, u) else {
                 let module = u.module.text();
@@ -684,6 +697,27 @@ pub(super) fn units<'a>(
                 id
             };
 
+            let exported_kinds: HashMap<_, _> = source
+                .file
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Trait(t) => Some((t.name.text.as_str(), t.keyword)),
+                    _ => None,
+                })
+                .collect();
+            let mut bind_kind = |name: &str, local: &str| -> R<()> {
+                if let Some(&kind) = exported_kinds.get(name)
+                    && kinds.insert(local.to_owned(), kind).is_some_and(|prior| prior != kind)
+                {
+                    return Err(Diagnostic::new(
+                        u.module.span,
+                        format!("{local} is bound as both trait and effect"),
+                    )
+                    .in_file(&parent_path));
+                }
+                Ok(())
+            };
             let (exports, glob_names) = file_exports(&source.file);
             match (&u.imports, resolved) {
                 (ast::UseImports::Path, crate::files::ResolvedUse::Module { .. }) => {
@@ -712,6 +746,7 @@ pub(super) fn units<'a>(
                         .in_file(&parent_path));
                     }
                     let local = u.name();
+                    bind_kind(item, &local.text)?;
                     if units[parent].imported_items.contains_key(&local.text) {
                         return Err(Diagnostic::new(
                             local.span,
@@ -735,6 +770,7 @@ pub(super) fn units<'a>(
                             .in_file(&parent_path));
                         }
                         let local = sel.local_name();
+                        bind_kind(&sel.name.text, &local.text)?;
                         if units[parent].imported_items.contains_key(&local.text) {
                             return Err(Diagnostic::new(
                                 local.span,
@@ -755,6 +791,7 @@ pub(super) fn units<'a>(
                 }
                 (ast::UseImports::Glob, _) => {
                     for name in glob_names {
+                        bind_kind(&name, &name)?;
                         units[parent].imported_items.entry(name.clone()).or_insert((child, name));
                     }
                     if parent == 0 {
@@ -764,6 +801,7 @@ pub(super) fn units<'a>(
             }
         }
     }
+    traits::validate_enumerations(&units)?;
     Ok(units)
 }
 
@@ -1910,7 +1948,9 @@ impl<'a> Lowerer<'a> {
                         self.forbid_any_trait_nested(&args[0], "`Map`")?;
                         // `Map<K, any Net>`: one instance per key (a field's type, or a local
                         // the typed checks of `effects::typed` follow).
-                        if !matches!(args[1].kind, TypeExprKind::AnyTrait(..)) {
+                        if !matches!(&args[1].kind, TypeExprKind::AnyTrait(path, _)
+                            if self.is_effect(&self.qualify(path)))
+                        {
                             self.forbid_any_trait_nested(&args[1], "`Map`")?;
                         }
                         let k = self.ty(&args[0])?;
@@ -1962,7 +2002,7 @@ impl<'a> Lowerer<'a> {
         let int = self.int_ty();
         let mut body = self.body(Ctx::Const { model: false });
         let mut value = self.expr(&mut body, e, Some(int))?;
-        let mut name = bound_text(e, minus);
+        let mut name = bound_text(e, minus, &|p| self.qualify(p));
         if let Some(minus) = minus {
             if let ir::ExprKind::Int(n) = value.kind
                 && let Some(folded) = n.checked_sub(minus)
@@ -2950,10 +2990,16 @@ impl<'a> Lowerer<'a> {
                 self.method_expr(b, receiver, method, args, span)
             }
             ExprKind::Field { base, field } => {
-                // A field of an `any Trait` value is its implementation's: invariants and
-                // properties read it, and the typed checks (`effects::typed`) refuse it in an
-                // action.
                 let base = self.expr(b, base, None)?;
+                // Effects allow property reads. Their action reads are checked on typed IR.
+                if let Opaque::Trait(tr) = self.expr_opaque(b, &base)
+                    && !self.is_effect(&tr)
+                {
+                    return err(
+                        field.span,
+                        format!("`any {tr}` is opaque; its fields cannot be read directly"),
+                    );
+                }
                 let Some((owner, fields)) = self.struct_fields(base.ty) else {
                     return err(field.span, format!("a {} has no fields", self.show(base.ty)));
                 };
@@ -7189,30 +7235,51 @@ fn block_names<'e>(b: &'e ast::Block, out: &mut HashSet<&'e str>) {
 }
 
 /// A range's bound as spock writes it, for its constant's name: `N - 1` for the end of `0..N`.
-fn bound_text(e: &Expr, minus: Option<i64>) -> String {
-    fn text(e: &Expr) -> String {
-        match &e.kind {
-            ExprKind::Int(n) => n.to_string(),
-            ExprKind::Path(p) => p.text(),
-            ExprKind::Unary { op: ast::UnaryOp::Neg, operand } => format!("-{}", text(operand)),
-            ExprKind::Binary { op, lhs, rhs } => {
-                let side = |e: &Expr| match e.kind {
-                    ExprKind::Binary { .. } => format!("({})", text(e)),
-                    _ => text(e),
-                };
-                format!("{} {} {}", side(lhs), op.text(), side(rhs))
-            }
-            _ => "..".to_owned(),
+fn bound_text(e: &Expr, minus: Option<i64>, qualify: &impl Fn(&ast::Path) -> String) -> String {
+    let text = |e: &Expr| bound_text(e, None, qualify);
+    let side = |e: &Expr| match e.kind {
+        ExprKind::Binary { .. } => format!("({})", text(e)),
+        _ => text(e),
+    };
+    if let Some(m) = minus {
+        if let ExprKind::Int(n) = e.kind
+            && let Some(v) = n.checked_sub(m)
+        {
+            return v.to_string();
         }
+        return format!("{} - {m}", side(e));
     }
-    match (&e.kind, minus) {
-        (ExprKind::Int(n), Some(m)) => match n.checked_sub(m) {
-            Some(v) => v.to_string(),
-            None => format!("{n} - {m}"),
-        },
-        (ExprKind::Binary { .. }, Some(m)) => format!("({}) - {m}", text(e)),
-        (_, Some(m)) => format!("{} - {m}", text(e)),
-        (_, None) => text(e),
+    match &e.kind {
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Path(p) => qualify(p),
+        ExprKind::Unary { op: ast::UnaryOp::Neg, operand } => format!("-{}", side(operand)),
+        ExprKind::Binary { op, lhs, rhs } => format!("{} {} {}", side(lhs), op.text(), side(rhs)),
+        ExprKind::Bool(b) => b.to_string(),
+        ExprKind::If { cond, then, otherwise: Some(other) } if then.stmts.is_empty() => {
+            format!("(if {} {{ {} }} else {})", text(cond), text(&then.tail), text(other))
+        }
+        ExprKind::Block(block) if block.stmts.is_empty() => format!("{{ {} }}", text(&block.tail)),
+        // More complex bounds (for example a match) must also be distinct across
+        // instances. Keep the syntax, not its position in the field, pin or impl.
+        _ => {
+            fn strip_positions(value: &mut serde_json::Value) {
+                match value {
+                    serde_json::Value::Object(fields) => {
+                        fields.retain(|key, _| key != "span" && !key.ends_with("_span"));
+                        fields.values_mut().for_each(strip_positions);
+                    }
+                    serde_json::Value::Array(items) => items.iter_mut().for_each(strip_positions),
+                    _ => {}
+                }
+            }
+            match serde_json::to_value(&e.kind) {
+                Ok(mut value) => {
+                    strip_positions(&mut value);
+                    format!("({value})")
+                }
+                Err(_) => format!("({:?})", e.kind),
+            }
+        }
     }
 }
 

@@ -41,7 +41,7 @@ theorem pure_read {f : _root_.Surface.File} (h : ∀ x ∈ f.items, ordinary x) 
 
 theorem no_lift {f : _root_.Surface.File} (h : ∀ x ∈ f.items, ordinary x) : Effects.lift f = none := by
   have ht : (f.items.filterMap fun
-      | .trait t => if t.typeParams.isEmpty then some t.name.text else none
+      | .trait t => if t.keyword == .effect && t.typeParams.isEmpty then some t.name.text else none
       | _ => none) = [] := by
     apply List.filterMap_eq_nil_iff.mpr
     intro x hx
@@ -72,6 +72,90 @@ theorem resolve_plain {f : _root_.Surface.File} (h : ∀ x ∈ f.items, ordinary
   simp only [Option.getD_none]
   erw [hi]
   rfl
+
+private theorem no_plain {f : _root_.Surface.File} (h : ∀ x ∈ f.items, ordinary x) (m : String) :
+    Effects.resolvePlain f m [] = .ok (f, []) := by
+  have ht : (f.items.filterMap fun
+      | .trait t => if t.keyword == .trait && t.typeParams.isEmpty then some t.name.text else none
+      | _ => none) = [] := by
+    apply List.filterMap_eq_nil_iff.mpr
+    intro x hx
+    specialize h x hx
+    cases x <;> first | rfl | contradiction
+  unfold Effects.resolvePlain
+  erw [ht]
+  rfl
+
+open String.Pos.Raw in
+private theorem extract_all (s : String) :
+    String.Pos.Raw.extract s 0 s.rawEndPos = s := by
+  have loop (cs : List Char) (i : String.Pos.Raw)
+      (size : i.byteIdx + (String.ofList cs).utf8ByteSize = s.utf8ByteSize) :
+      extract.go₂ cs i s.rawEndPos = cs := by
+    induction cs generalizing i with
+    | nil => rfl
+    | cons c cs ih =>
+      simp only [String.ofList_cons,String.utf8ByteSize_append,String.utf8ByteSize_singleton] at size
+      have ne : i ≠ s.rawEndPos := by
+        rintro rfl
+        have := c.utf8Size_pos
+        change s.utf8ByteSize + _ = _ at size
+        omega
+      rw [extract.go₂, ite_eq_right ne, ih]
+      simp only [byteIdx_add_char, Nat.add_assoc, size]
+  have all := loop s.toList 0 (by simp)
+  conv => rhs; rw [← String.ofList_toList (s := s)]
+  rw [extract]
+  split
+  · rename_i le
+    change 0 ≥ s.utf8ByteSize at le
+    simp_all
+  · cases h : s.toList with
+    | nil => rfl
+    | cons c cs => rw [h] at all; rw [extract.go₁, ite_eq_left rfl, all]
+
+/- Traverse splitOn's byte cursor with the remaining characters. An
+identifier contains no opening bracket, so the initial cut stays at zero. -/
+open String.Pos.Raw in
+private theorem unselected {s : String} (valid : identifier s) : s.splitOn "[" = [s] := by
+  have free : '[' ∉ s.toList := by
+    unfold identifier at valid
+    split at valid
+    · contradiction
+    · rename_i c cs h
+      simp only [Bool.and_eq_true,List.all_eq_true] at valid
+      rw [h,List.mem_cons]
+      rintro (eq | mem)
+      · subst c; have := valid.1.1; contradiction
+      · have := valid.1.2 '[' mem
+        contradiction
+  have loop (cs : List Char) (i : String.Pos.Raw)
+      (size : i.byteIdx + (String.ofList cs).utf8ByteSize = s.utf8ByteSize)
+      (read : ∀ j : String.Pos.Raw, i.byteIdx ≤ j.byteIdx →
+        j.get s = utf8GetAux cs i j) (clean : '[' ∉ cs) :
+      String.splitOnAux s "[" 0 i 0 [] = [s] := by
+    induction cs generalizing i with
+    | nil =>
+      simp at size
+      have eq : i = s.rawEndPos := String.Pos.Raw.ext size
+      subst i
+      rw [String.splitOnAux, ite_eq_left (by simp [atEnd,String.rawEndPos]), extract_all]
+      rfl
+    | cons c cs ih =>
+      have pos := c.utf8Size_pos
+      simp only [String.ofList_cons,String.utf8ByteSize_append,String.utf8ByteSize_singleton] at size
+      have here : i.get s = c := by rw [read _ (by omega), utf8GetAux, ite_eq_left rfl]
+      have ne : c ≠ '[' := fun eq => clean (eq ▸ List.Mem.head _)
+      rw [String.splitOnAux, ite_eq_right (by simp [atEnd]; omega), ite_eq_right, unoffsetBy_zero, next, here]
+      · apply ih
+        · simp only [byteIdx_add_char,Nat.add_assoc,size]
+        · intro j le
+          rw [byteIdx_add_char] at le
+          rw [read _ (by omega), utf8GetAux, ite_eq_right (by rintro rfl; omega)]
+        · exact fun m => clean (.tail _ m)
+      · rw [here,beq_iff_eq]
+        exact ne
+  exact loop s.toList 0 (by simp) (fun _ _ => rfl) free
 
 /-- No handler can be selected, even before examining the requested model. -/
 private theorem handlers_empty {f : _root_.Surface.File}
@@ -119,9 +203,16 @@ theorem front_plain {g : Graph} {m : String} {src : Source} (v : Valid g m src) 
   obtain ⟨f, hf, h⟩ := wellFormed_file v.2.1
   obtain ⟨mo, hm, name, ks, resolved⟩ := resolve_model v hf
   refine ⟨f, mo, hf, hm, name, ks, ?_⟩
+  have mem : _root_.Surface.Item.model mo ∈ f.ast.items := by
+    obtain ⟨x,hx,eq⟩ := List.mem_filterMap.mp (show mo ∈ Effects.models f.ast by simp [hm])
+    cases x <;> try contradiction
+    cases eq
+    exact hx
+  have valid := model_identifier v.2.1 hf mem
+  rw [name] at valid
   unfold Front.run Check.checkModel Check.checkModelInfo
   simp only [hf, List.head?_cons, pure_read h, Except.mapError, bind, Except.bind,
-    resolve_plain h m, no_lift h, Option.getD_none, Bool.not_true, Bool.false_and,
+    unselected valid, resolve_plain h m, no_plain h m, no_lift h, Option.getD_none, Bool.not_true, Bool.false_and,
     Bool.false_eq_true, ↓reduceIte, pure, Except.pure, resolved, single_unit h g]
   erw [handlers_empty h m]
   let units : Array Check.SrcUnit := #[⟨f.ast, g.entry, "", none, []⟩]

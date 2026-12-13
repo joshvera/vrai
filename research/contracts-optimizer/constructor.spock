@@ -1,4 +1,4 @@
-trait Cell {
+effect Cell {
     action new() -> Self;
     action read(self) -> (Self, u8);
 }

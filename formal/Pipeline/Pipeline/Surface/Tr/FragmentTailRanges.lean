@@ -22,10 +22,10 @@ private theorem joined {x y : Span} (left : Syntax.Inside outer x) (right : Synt
       using result.inside
   · simpa only [Writes.thenWrite,List.forall_mem_append,and_comm] using root
 
-private theorem drop {k p} (fit : Fits p (w.mark p k)) : Fits p w :=
+theorem drop {k p} (fit : Fits p (w.mark p k)) : Fits p w :=
   ⟨⟨(List.forall_mem_cons.mp fit.1.inside).2,(List.pairwise_cons.mp fit.1.unique).2⟩,fit.2⟩
 
-private theorem pair_fit {op sp}
+theorem pair_fit {op sp}
     (loc : Syntax.Located outer (.mk (.binary op l r) sp))
     (left : Fits l.sp u) (right : Fits r.sp v) (k : TypeMark) :
     Fits sp ((visits l r u v).mark sp k) ∧ Fits sp ((u.thenWrite v).mark sp k) := by
@@ -87,5 +87,10 @@ theorem Form.ranges {ps qs xs} (tree : GroupedOperand f.value ps qs xs a)
       exact grouped_locals tree loc.tight
   have start : Fits f.value.sp ⟨ps,xs⟩ := ⟨(grouped_positions tree loc).1,uses⟩
   exact drop (joined (within loc) (within tail) sep start (test.ranges tail) .number).1
+
+theorem Fits.concat {x y : Span} (hu : Fits x u) (hv : Fits y v)
+    (left : Syntax.Inside outer x) (right : Syntax.Inside outer y) (sep : x.hi ≤ y.lo) :
+    Fits outer (u.thenWrite v) :=
+  drop (joined left right sep hu hv .number).1
 
 end Pipeline.Surface.Tr.Fragment.LocalTail

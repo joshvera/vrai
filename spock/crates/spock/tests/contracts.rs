@@ -300,7 +300,7 @@ fn expanded_counter() -> String {
         .replace("State { n: 0", "let net = Net::new(); State { net, n: 0")
         .replace("model counter {", "model counter { type Net = any Net;");
     format!(
-        "trait Net {{ action new() -> Self; }}
+        "effect Net {{ action new() -> Self; }}
 struct Good {{ id: u8 }}
 struct Other {{ id: u8 }}
 impl Net for Good {{ action new() -> Self {{ Good {{ id: 0 }} }} }}
@@ -468,7 +468,7 @@ fn dependencies_follow_import_aliases() {
 #[test]
 fn breaking_generic_binding_outside_surface() {
     let source = expanded_counter()
-        .replace("trait Net {", "trait Net<N> {")
+        .replace("effect Net {", "effect Net<N> {")
         .replace("impl Net for", "impl Net<u8> for")
         .replace("net: any Net,", "net: any Net<u8>,")
         .replace("let net = Net::new()", "let net: any Net<u8> = Net::new()");

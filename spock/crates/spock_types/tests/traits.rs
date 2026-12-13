@@ -1,7 +1,6 @@
 //! Tests for traits, opaque `any Trait` fields, multi-impl model expansion, and linearity
-//! (`&self` borrow vs `self` move). A trait of the model's file with no type parameters is an
-//! effect: Vrai's effect checks and handler substitution decide it (`effects::traits`), so the
-//! messages are theirs.
+//! (`&self` borrow vs `self` move). Local non-generic effects use the lift. These tests
+//! pin the diagnostics from Vrai's effect checks and handler substitution.
 
 use std::collections::HashMap;
 
@@ -10,7 +9,7 @@ const N: Int;
 type Node = 0..N;
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action init() -> Self;
     fn pending(&self) -> Int;
     spec fn in_flight(&self) -> Set<Node>;
@@ -148,8 +147,8 @@ fn models_expand_across_all_trait_implementations() {
 #[test]
 fn multiple_traits_expand_as_cartesian_product() {
     let source = "
-        trait Net { action init() -> Self; }
-        trait Disk { action init() -> Self; }
+        effect Net { action init() -> Self; }
+        effect Disk { action init() -> Self; }
         struct NetA { x: 0..=1 }
         struct NetB { x: 0..=1 }
         struct DiskA { y: 0..=1 }
@@ -224,7 +223,7 @@ fn opacity_forbids_field_access_inherent_methods_concrete_literals_eq_and_spec_f
 
     // 7. `any Net` inside `Set<any Net>`
     let bad_container = "
-        trait Net { action init() -> Self; }
+        effect Net { action init() -> Self; }
         struct G { x: 0..=1 }
         impl Net for G { action init() -> Self { G { x: 0 } } }
         struct State { nets: Set<any Net> }
@@ -293,7 +292,7 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
     // `next` when `State` wasn't a carrier in `next`? Actually let's test direct `Net::init()`
     // replacing a field in an action that takes no carrier param!
     let ctor_in_next_clean = "
-        trait Net { action init() -> Self; action drop_it(self) -> Bool; }
+        effect Net { action init() -> Self; action drop_it(self) -> Bool; }
         struct G { x: 0..=1 }
         impl Net for G {
             action init() -> Self { G { x: 0 } }
@@ -316,7 +315,7 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
 
     // 7. Moving out of `&self` borrowed receiver is rejected
     let move_from_borrow = "
-        trait Net {
+        effect Net {
             action init() -> Self;
             action send(self) -> (Self, Bool);
         }
@@ -342,7 +341,7 @@ fn linearity_enforces_move_must_use_borrow_and_init_only() {
 #[test]
 fn trait_conformance_errors_are_clear() {
     let missing = "
-        trait Net {
+        effect Net {
             action init() -> Self;
             fn pending(&self) -> Int;
         }
@@ -358,7 +357,7 @@ fn trait_conformance_errors_are_clear() {
     assert!(err(missing, Some("m")).contains("G has no function pending, a read of Net"));
 
     let wrong_self = "
-        trait Net {
+        effect Net {
             action init() -> Self;
             fn pending(&self) -> Int;
         }
@@ -377,7 +376,7 @@ fn trait_conformance_errors_are_clear() {
     assert!(err(wrong_self, Some("m")).contains("G::pending must be the read pending of Net"));
 
     let no_impls = "
-        trait Net { action init() -> Self; }
+        effect Net { action init() -> Self; }
         struct State { net: any Net }
         impl State {
             action init() -> State { let net = Net::init(); State { net } }
@@ -414,7 +413,7 @@ impl spock_types::Files for MemFiles {
 const DB_MOD: &str = "
         type Key = 0..2;
         type Ack = | Ok | Failed;
-        trait Db {
+        effect Db {
             action init() -> Self;
             action put(self, k: Key) -> (Self, Ack);
             fn has(&self, k: Key) -> Bool;
@@ -468,7 +467,7 @@ fn cross_module_traits_expand_and_pin_cleanly() {
         let loaded = spock_types::load_entry(entry, Some(m), spock_types::Constants::Bound)
             .unwrap_or_else(|e| panic!("failed to lower {m}: {e:?}"));
         assert_eq!(loaded.program.validate(), Ok(()));
-        // Another module's trait is an effect as a lifted one is (F0014): the bound
+        // An imported effect keeps its operation marks (F0014): the bound
         // implementation's consuming actions are its operations; `&self` `has` is a read.
         let mut ops: Vec<(String, bool)> = loaded
             .program
@@ -510,7 +509,7 @@ fn commit_rule_closes_interprocedural_one_of_and_partial_trait_loopholes() {
 type Task = 0..=1;
 type Ack = | Ok | Failed
 
-trait Db {
+effect Db {
     action init() -> Self;
     action put(self, t: Task) -> (Self, Ack);
     action take_any(self) -> (Self, Task);

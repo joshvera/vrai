@@ -269,7 +269,7 @@ theorem BoolNest.callable_ok {e spans} (nest : BoolNest e spans)
     {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (fn : h.2.kind = .fn)
     {outer} (shape : h.2.body = .mk [] e outer) :
-    (Check.defineCallable h.1 h.2).run st =
+    (Check.defineCallable h.1 none h.2).run st =
       .ok ((), leaveBody st (saveBools (enterBody id h st) (headerKey h) spans)) := by
   obtain ⟨input, sig, hit, _⟩ := start.inputs h mem
   have slots : ∀ sp ∈ spans, BoolSlot (enterBody id h st) (headerKey h) sp := by
@@ -322,7 +322,7 @@ theorem nested_ok :
       h ∈ f.ast.items.flatMap headers ∧ BodyInput src.layout h ∧
       h.2.kind = .fn ∧ h.2.body = .mk [] (negated 11) ⟨295, 312⟩ ∧
       BoolNest (negated 11) nestedSpans ∧
-      (Check.defineCallable h.1 h.2).run st =
+      (Check.defineCallable h.1 none h.2).run st =
         .ok ((), leaveBody st (saveBools (enterBody id h st) (headerKey h) nestedSpans)) := by
   have boundedSize : (bounded nested "demo").map (·.size) = some ⟨67, 16⟩ := by decide +kernel
   obtain ⟨src, readOk, size⟩ := Option.map_eq_some_iff.mp boundedSize

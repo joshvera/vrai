@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentTailTr
+import Pipeline.Surface.Tr.FragmentManyTr
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -209,6 +209,138 @@ theorem WithTails.advance (form : WithTails h) (ready : LoopReady s id (h :: hs)
     obtain ⟨_,_,_,_,ok⟩ := r.predicate tree test shape ready atBody plain layout arity
     exact ⟨_,ok⟩
 
+/-- No length or name-resolution premise. The sequence case admits
+arbitrarily many subsequent lets, including copies and rebinding. -/
+def WithSeq (h : Header) : Prop :=
+  WithTails h ∨ ∃ f : Sequential.Form, ∃ ps qs xs n w,
+    h.2.body = f.body ∧ GroupedOperand f.first.value ps qs xs n ∧
+    Sequential.More [f.first.binder.text] f.rest f.test w
+
+def WithFuel (h : Header) : Prop :=
+  WithTails h ∨ ∃ f : Sequential.Form, ∃ ps qs xs n w,
+    h.2.body = f.body ∧ GroupedOperand f.first.value ps qs xs n ∧
+    Sequential.More [f.first.binder.text] f.rest f.test w ∧ f.rest.length ≤ 256
+
+theorem WithSeq.fuel (form : WithSeq h) (budget : Sequential.Budget s h)
+    (placed : Syntax.Placed h.2) (input : BodyInput s h) (sig : Signature s h) : WithFuel h := by
+  rcases form with prev | ⟨f,ps,qs,xs,n,w,eq,tree,more⟩
+  · exact .inl prev
+  exact .inr ⟨f,ps,qs,xs,n,w,eq,tree,more,(f.inputs tree more eq input placed sig).2.2.1 budget⟩
+
+theorem WithFuel.advance (form : WithFuel h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨r,ps,qs,xs,n,w,shape,tree,test,len⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := r.advance tree test shape ready scalar ds
+  obtain ⟨ranges,paths⟩ := r.ranges tree test shape placed
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) (w.names ++ xs))
+    (w.types ++ ps)).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
+  intro last atBody plain layout
+  constructor
+  · intro next act
+    cases act.act.symm.trans (r.inputs tree test shape input placed sig).1.2.2.1
+  · intro _ arity
+    obtain ⟨_,_,_,_,ok⟩ := r.predicate tree test len shape ready atBody plain layout arity
+    exact ⟨_,ok⟩
+
+def NestedForm (h : Header) : Prop :=
+  ∃ f : Sequential.Form, ∃ ps qs xs n w c,
+    h.2.body = f.body ∧ GroupedOperand f.first.value ps qs xs n ∧
+    Nested.Tree true [f.first.binder.text] f.rest f.test w c
+
+/-- Syntax only. Nested initializer blocks may read outer integer
+bindings, introduce local dependencies and shadow names. -/
+def WithNested (h : Header) := WithSeq h ∨ NestedForm h
+
+def NestedFuel (s : Schema) (h : Header) :=
+  WithFuel h ∨ NestedForm h ∧ Sequential.Budget s h
+
+/-- First bindings may themselves begin with a block. The original
+predicate and action cases remain available in any declaration order. -/
+def FirstForm (h : Header) : Prop :=
+  ∃ f : Sequential.Form, ∃ u i v c,
+    h.2.body = f.body ∧ First.Tree f.first.value u i ∧
+    Nested.Tree true [f.first.binder.text] f.rest f.test v c
+
+def WithFirst (h : Header) := WithSeq h ∨ FirstForm h
+
+def FirstFuel (s : Schema) (h : Header) :=
+  WithFuel h ∨ FirstForm h ∧ Sequential.Budget s h
+
+theorem NestedForm.first (a : NestedForm h) : FirstForm h := by
+  obtain ⟨f,_,_,_,_,_,_,shape,tree,test⟩ := a
+  exact ⟨f,_,_,_,_,shape,.base tree,test⟩
+
+theorem WithNested.first (a : WithNested h) : WithFirst h :=
+  a.imp_right NestedForm.first
+
+theorem NestedFuel.first (a : NestedFuel s h) : FirstFuel s h :=
+  a.imp_right fun ⟨tree,budget⟩ => ⟨tree.first,budget⟩
+
+/-- State-based arithmetic may enter local scopes at any operand. -/
+def MathForm (h : Header) : Prop :=
+  ∃ f : Sequential.Form, ∃ ps qs xs i v c,
+    h.2.body = f.body ∧ BlockMath.Tree f.first.value ps qs xs i ∧
+    Nested.Tree true [f.first.binder.text] f.rest f.test v c
+
+def WithMath (h : Header) := WithSeq h ∨ MathForm h
+
+def MathFuel (s : Schema) (h : Header) :=
+  WithFuel h ∨ MathForm h ∧ Sequential.Budget s h
+
+theorem FirstForm.math (a : FirstForm h) : MathForm h := by
+  obtain ⟨f,_,_,_,_,shape,tree,test⟩ := a
+  obtain ⟨_,_,ok⟩ := BlockMath.of_first tree
+  exact ⟨f,_,_,_,_,_,_,shape,ok,test⟩
+
+theorem WithFirst.math (a : WithFirst h) : WithMath h :=
+  a.imp_right FirstForm.math
+
+theorem FirstFuel.math (a : FirstFuel s h) : MathFuel s h :=
+  a.imp_right fun ⟨tree,budget⟩ => ⟨tree.math,budget⟩
+
+theorem MathFuel.advance (form : MathFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨⟨r,ps,qs,xs,i,w,c,shape,tree,test⟩,budget⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := BlockMath.advance r tree test budget shape ready scalar ds
+  obtain ⟨ranges,paths⟩ := BlockMath.ranges r tree test shape placed
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) (w.names ++ xs))
+    (w.types ++ ps)).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
+  intro last atBody plain layout
+  constructor
+  · intro next act
+    cases act.act.symm.trans (BlockMath.inputs r tree test shape input placed sig).1
+  · intro _ arity
+    obtain ⟨_,_,_,_,ok⟩ := BlockMath.predicate r tree test budget shape ready atBody plain layout arity
+    exact ⟨_,ok⟩
+
+theorem FirstFuel.advance (form : FirstFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.math.advance ready scalar ds
+
+theorem NestedFuel.advance (form : NestedFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.first.advance ready scalar ds
+
 theorem WithArithmetic.advance (form : WithArithmetic h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
@@ -237,11 +369,124 @@ theorem WithMixed.advance (form : WithMixed h) (ready : LoopReady s id (h :: hs)
       (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
   exact form.params.advance ready scalar ds
 
+/-- A comparison can contain scoped values on either side without
+binding the comparison operands in the enclosing predicate. -/
+def DirectForm (h : Header) : Prop :=
+  ∃ e outer, h.2.body = .mk [] e outer ∧ Direct.Predicate e
+
+def WithDirect (h : Header) := WithMath h ∨ DirectForm h
+
+def DirectFuel (s : Schema) (h : Header) :=
+  MathFuel s h ∨ DirectForm h ∧ Sequential.Budget s h
+
+theorem DirectFuel.advance (form : DirectFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨⟨e,outer,shape,ps,qs,xs,n,tree⟩,budget⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := Direct.advance tree budget shape ready scalar ds
+  obtain ⟨ranges,paths⟩ := Direct.ranges tree (placed.tail shape)
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) xs) ps).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
+  intro last atBody plain layout
+  refine ⟨?_,fun _ arity => Direct.predicate tree budget ready shape atBody plain layout arity⟩
+  intro next act
+  cases act.act.symm.trans (Direct.inputs tree shape input placed sig).1
+
+/-- A scoped first initializer followed by mixed local and state operands.
+The traces and the fuel index are inferred from the syntax. -/
+def ScopeForm (h : Header) : Prop :=
+  ∃ f : Sequential.Form, h.2.body = f.body ∧ Direct.Number f.first.value ∧
+    ∃ w, Scope.Tree [f.first.binder.text] f.rest f.test w
+
+def WithScope (h : Header) := WithDirect h ∨ ScopeForm h
+
+def ScopeFuel (s : Schema) (h : Header) :=
+  DirectFuel s h ∨ ScopeForm h ∧ Sequential.Budget s h
+
+/-- Mixed operands can recursively enter blocks under earlier bindings. -/
+def InnerForm (h : Header) : Prop :=
+  ∃ f : Sequential.Form, h.2.body = f.body ∧ Direct.Number f.first.value ∧
+    ∃ w, Inner.Tree [f.first.binder.text] f.rest f.test w
+
+def WithInner (h : Header) := WithDirect h ∨ InnerForm h
+
+def InnerFuel (s : Schema) (h : Header) :=
+  DirectFuel s h ∨ InnerForm h ∧ Sequential.Budget s h
+
+theorem ScopeForm.inner (form : ScopeForm h) : InnerForm h := by
+  obtain ⟨f,shape,first,w,tree⟩ := form
+  exact ⟨f,shape,first,w,Inner.of_scope tree⟩
+
+theorem WithScope.inner (form : WithScope h) : WithInner h :=
+  form.imp_right ScopeForm.inner
+
+theorem ScopeFuel.inner (form : ScopeFuel s h) : InnerFuel s h :=
+  form.imp_right fun ⟨tree,budget⟩ => ⟨tree.inner,budget⟩
+
+/-- Inner blocks can contain any number of sequential integer bindings. -/
+def ManyForm (h : Header) : Prop :=
+  ∃ f : Sequential.Form, h.2.body = f.body ∧ Direct.Number f.first.value ∧
+    ∃ w, Many.Tree [f.first.binder.text] f.rest f.test w
+
+def WithMany (h : Header) := WithDirect h ∨ ManyForm h
+
+def ManyFuel (s : Schema) (h : Header) :=
+  DirectFuel s h ∨ ManyForm h ∧ Sequential.Budget s h
+
+theorem InnerForm.many (form : InnerForm h) : ManyForm h := by
+  obtain ⟨f,shape,first,w,tree⟩ := form
+  exact ⟨f,shape,first,w,Many.of_inner tree⟩
+
+theorem WithInner.many (form : WithInner h) : WithMany h :=
+  form.imp_right InnerForm.many
+
+theorem InnerFuel.many (form : InnerFuel s h) : ManyFuel s h :=
+  form.imp_right fun ⟨tree,budget⟩ => ⟨tree.many,budget⟩
+
+theorem ManyFuel.advance (form : ManyFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨⟨r,shape,⟨ps,qs,xs,i,tree⟩,w,test⟩,budget⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := Many.advance r tree test budget shape ready scalar ds
+  obtain ⟨ranges,paths⟩ := Many.ranges r tree test shape placed
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) (w.names ++ xs))
+    (w.types ++ ps)).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
+  intro last atBody plain layout
+  constructor
+  · intro next act
+    cases act.act.symm.trans (Many.inputs r tree test shape input placed sig).1
+  · exact fun _ arity => Many.predicate r tree test budget shape ready atBody plain layout arity
+
+theorem InnerFuel.advance (form : InnerFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.many.advance ready scalar ds
+
+theorem ScopeFuel.advance (form : ScopeFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.inner.advance ready scalar ds
+
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem tail_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithTails h) (ds : List Check.Diag) :
+theorem many_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, ManyFuel s h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -261,6 +506,70 @@ theorem tail_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem inner_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, InnerFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact many_loop ready scalar ordinary (fun k mem => (forms k mem).many) ds
+
+theorem scope_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, ScopeFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact inner_loop ready scalar ordinary (fun k mem => (forms k mem).inner) ds
+
+theorem direct_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, DirectFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact scope_loop ready scalar ordinary (fun k mem => .inl (forms k mem)) ds
+
+theorem math_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, MathFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact direct_loop ready scalar ordinary (fun k mem => .inl (forms k mem)) ds
+
+theorem first_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, FirstFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact math_loop ready scalar ordinary (fun k mem => (forms k mem).math) ds
+
+theorem nested_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, NestedFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact first_loop ready scalar ordinary (fun k mem => (forms k mem).first) ds
+
+theorem seq_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithFuel h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact nested_loop ready scalar ordinary (fun k mem => .inl (forms k mem)) ds
+
+theorem tail_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithTails h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact seq_loop ready scalar ordinary (fun k mem => .inl (forms k mem)) ds
 
 theorem let_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithLets h) (ds : List Check.Diag) :

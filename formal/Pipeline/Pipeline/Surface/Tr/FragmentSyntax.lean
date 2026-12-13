@@ -178,6 +178,29 @@ theorem free_identifier {g : Graph} (h : wellFormed g) {f : SourceFile} (hf : g.
   · exact no
   simp [no, guard, Syntax.ordered, failure] at ok
 
+/-- Model selection cannot include a bracketed interface assignment. -/
+theorem model_identifier {g : Graph} (h : wellFormed g) {f : SourceFile} (hf : g.files = [f])
+    {mo : ModelItem} (mem : .model mo ∈ f.ast.items) : identifier mo.name.text := by
+  simp only [wellFormed, hf, Bool.and_eq_true] at h
+  have present {xs : List Item} {lo} (ok : (Syntax.ordered lo (xs.map Syntax.item)).isSome)
+      (inList : .model mo ∈ xs) : (Syntax.item (.model mo)).isSome := by
+    induction xs generalizing lo with
+    | nil => contradiction
+    | cons x xs ih =>
+      cases hx : Syntax.item x with
+      | none => simp [hx, Syntax.ordered] at ok
+      | some s =>
+        rcases List.mem_cons.mp inList with rfl | rest
+        · simp [hx]
+        simp [Syntax.ordered, hx, guard] at ok
+        split at ok <;> simp [failure] at ok
+        exact ih ok rest
+  have ok := present h.2 mem
+  simp only [Syntax.item, Syntax.withinSpan, Syntax.name] at ok
+  by_cases no : identifier mo.name.text = true
+  · exact no
+  simp [no, guard, Syntax.ordered, failure] at ok
+
 end Pipeline.Surface.Tr.Fragment
 
 namespace Pipeline.Surface.Tr.Fragment.Syntax
@@ -793,5 +816,96 @@ theorem request_ranges {g : Graph} (ok : wellFormed g) {f : SourceFile} (hf : g.
   have noM : x ≠ .model mo := by intro h; subst x; contradiction
   exact ⟨(sibling_ranges run hx spec noS hp ha).inside sub ⟨Nat.le_refl _, sa, Nat.le_refl _⟩,
     (sibling_ranges run hx model noM hp hb).inside sub ⟨Nat.le_refl _, mb, Nat.le_refl _⟩⟩
+
+end Pipeline.Surface.Tr.Fragment.Syntax
+
+namespace Pipeline.Surface.Tr.Fragment.Syntax
+open _root_.Surface
+
+/-- The remaining statements and tail occupy the part of the function
+after the preceding statement. The last child is always present. -/
+def SuffixAt (d : Nat) (p : Span) (ss : List Stmt) (e : Expr) : Prop :=
+  let children := ss.map fun
+    | .let_ a t v sp => withinSpan sp ([pat a] ++ t.toList.map ty ++ [expression d v])
+    | .require v sp => withinSpan sp [expression d v]
+    | _ => none
+  ∃ q hi, expression d e = some q ∧
+    ordered p.lo (children ++ [some q]) = some hi ∧ hi ≤ p.hi
+
+def Suffix (p : Span) (ss : List Stmt) (e : Expr) : Prop := SuffixAt 16 p ss e
+
+theorem Placed.suffix {f : FnItem} (ok : Placed f) {ss e b} (shape : f.body = .mk ss e b) :
+    ∃ p, Inside f.span p ∧ Suffix p ss e := by
+  unfold Placed function at ok
+  obtain ⟨_, run, inside⟩ := child ok (x := block (expression 16) f.body) (by simp)
+  rw [shape] at run
+  simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
+  obtain ⟨q,tail,_,_,ord⟩ := run
+  obtain ⟨rfl,hi,visit,last⟩ := within_ok ord
+  exact ⟨_,inside,q,hi,tail,visit,last⟩
+
+theorem SuffixAt.cons {d p a k v sp ss e}
+    (ok : SuffixAt d p (.let_ a none (.mk k v) sp :: ss) e) :
+    Located p (.mk k v) ∧ ∃ r, Inside p r ∧ v.hi ≤ r.lo ∧ SuffixAt d r ss e := by
+  obtain ⟨q,hi,tail,ord,last⟩ := ok
+  obtain ⟨t,hit,start,len,rest⟩ := ordered_cons ord
+  change withinSpan sp [pat a, expression d (.mk k v)] = some t at hit
+  obtain ⟨u,got,sub⟩ := child hit (.tail _ (.head _))
+  have stop := ordered_le rest
+  have strict : t.hi < hi := by
+    cases ss <;> obtain ⟨_,_,le,lt,more⟩ := ordered_cons rest <;>
+      exact Nat.lt_of_le_of_lt le (Nat.lt_of_lt_of_le lt (ordered_le more))
+  have inside : Inside p t := ⟨start,len,Nat.le_trans stop last⟩
+  refine ⟨⟨d,u,got,inside.trans sub⟩,⟨t.hi,hi⟩,⟨by dsimp; omega,strict,last⟩,?_,q,hi,tail,rest,Nat.le_refl _⟩
+  rw [← child_span got] at sub
+  exact sub.2.2
+
+theorem SuffixAt.nil {d p e} (ok : SuffixAt d p [] e) : Located p e := by
+  obtain ⟨q,hi,tail,ord,last⟩ := ok
+  obtain ⟨_,eq,start,len,rest⟩ := ordered_cons ord
+  cases eq
+  exact ⟨d,q,tail,start,len,Nat.le_trans (ordered_le rest) last⟩
+
+theorem Suffix.cons {p a k v sp ss e}
+    (ok : Suffix p (.let_ a none (.mk k v) sp :: ss) e) :
+    Located p (.mk k v) ∧ ∃ r, Inside p r ∧ v.hi ≤ r.lo ∧ Suffix r ss e :=
+  SuffixAt.cons ok
+
+theorem Suffix.nil {p e} (ok : Suffix p [] e) : Located p e := SuffixAt.nil ok
+
+private theorem ordered_last {xs : List (Option Span)} {lo q hi}
+    (run : ordered lo (xs ++ [some q]) = some hi) : lo < hi ∧ hi = q.hi := by
+  induction xs generalizing lo with
+  | nil =>
+    obtain ⟨_,hit,start,len,rest⟩ := ordered_cons run
+    cases hit
+    cases Option.some.inj rest
+    exact ⟨Nat.lt_of_le_of_lt start len,rfl⟩
+  | cons _ _ ih =>
+    obtain ⟨_,_,start,len,rest⟩ := ordered_cons run
+    obtain ⟨lt,eq⟩ := ih rest
+    exact ⟨by omega,eq⟩
+
+/-- The final child ends before the block closes. This separates the
+block's own type write from every write made inside it. -/
+theorem Located.suffix {outer ss e b sp}
+    (ok : Located outer (.mk (.block (.mk ss e b)) sp)) :
+    ∃ d r, Inside sp r ∧ r.hi < sp.hi ∧ SuffixAt d r ss e := by
+  obtain ⟨d,p,eq,_⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨rfl,_⟩ := within_ok eq
+    obtain ⟨_,run,inside⟩ := child eq (.head _)
+    simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
+    obtain ⟨q,tail,_,guardOk,ord⟩ := run
+    obtain ⟨rfl,hi,visit,_⟩ := within_ok ord
+    obtain ⟨len,rfl⟩ := ordered_last visit
+    have stop : q.hi < b.hi := by
+      unfold guard at guardOk
+      split at guardOk <;> first | assumption | contradiction
+    have lt := Nat.lt_of_lt_of_le stop inside.2.2
+    exact ⟨d,⟨b.lo,q.hi⟩,⟨inside.1,len,Nat.le_of_lt lt⟩,lt,q,_,tail,visit,Nat.le_refl _⟩
 
 end Pipeline.Surface.Tr.Fragment.Syntax

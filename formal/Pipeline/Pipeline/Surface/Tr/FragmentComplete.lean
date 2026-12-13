@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentTailWitness
+import Pipeline.Surface.Tr.FragmentManyWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,94 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Sequential lets in nested operands share a lexical frame. The
+independent size limit pays for both outer and inner statement lists. -/
+theorem complete_many {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMany h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := many_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- Nested integer blocks can shadow earlier names inside the operands
+of later bindings or the terminal comparison. -/
+theorem complete_inner {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithInner h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := inner_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- After the first binding, sequential integer initializers and
+the final comparison may mix state projections and local reads. -/
+theorem complete_scope {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithScope h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := scope_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- Either operand of a direct integer comparison can enter a nested
+scope. Boolean connectives, including flattened conjunctions, compose. -/
+theorem complete_direct {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithDirect h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := direct_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- In the first initializer, addition and subtraction can combine
+state reads and nonempty blocks, including flattened left chains. -/
+theorem complete_math {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMath h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := math_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- A first initializer may enter further blocks before binding a
+state projection or integer and returning to the outer comparison. -/
+theorem complete_first {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFirst h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := first_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- Nested integer initializers return to the enclosing bindings before
+the next statement or comparison. -/
+theorem complete_nested {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithNested h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := nested_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- Sequential unannotated integer lets, with local copies, arithmetic
+dependencies and shadowing in the same scope. -/
+theorem complete_seq {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithSeq h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := seq_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- A single integer binder can be read repeatedly in arithmetic
 on either side of a predicate comparison. -/
 theorem complete_tails {g : Graph} {m : String} {src : Source}
@@ -437,6 +525,100 @@ theorem Tails.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Tails.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_tails v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Seq.complete :
+    ∃ src st t, Valid Seq.graph "tiny" src ∧ Front.run Seq.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Seq.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Series.family (u : Series.Args) {src : Source} (v : Valid (Series.graph u) "tiny" src) :
+    ∃ st t, Front.run (Series.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Series.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_many v (Series.forms u)
+
+theorem Series.complete :
+    ∃ src st t, Valid (Series.graph Series.sample) "tiny" src ∧
+      Front.run (Series.graph Series.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Series.graph Series.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Series.valid
+  obtain ⟨st,t,ok⟩ := Series.family Series.sample v
+  exact ⟨src,st,t,v,ok⟩
+
+/-- The syntax proof works for every list of inner binders. The
+independent source judgment alone enforces shadowing and the bounds. -/
+theorem Shadow.family (u : Shadow.Args) {src : Source} (v : Valid (Shadow.graph u) "tiny" src) :
+    ∃ st t, Front.run (Shadow.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Shadow.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_inner v (Shadow.forms u)
+
+theorem Shadow.complete :
+    ∃ src st t, Valid (Shadow.graph Shadow.sample) "tiny" src ∧
+      Front.run (Shadow.graph Shadow.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Shadow.graph Shadow.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Shadow.valid
+  obtain ⟨st,t,ok⟩ := Shadow.family Shadow.sample v
+  exact ⟨src,st,t,v,ok⟩
+
+/-- The list of bindings, their names and their uses are parameters.
+Validity alone supplies the length bound and every successful lookup. -/
+theorem Links.family (u : Links.Args) {src : Source} (v : Valid (Links.graph u) "tiny" src) :
+    ∃ st t, Front.run (Links.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Links.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_scope v (Links.forms u)
+
+theorem Links.complete :
+    ∃ src st t, Valid (Links.graph Links.sample) "tiny" src ∧
+      Front.run (Links.graph Links.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Links.graph Links.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Links.valid
+  obtain ⟨st,t,ok⟩ := Links.family Links.sample v
+  exact ⟨src,st,t,v,ok⟩
+
+/-- On the two direct comparisons, independent validity alone suffices
+for arbitrary binder names, constants and Boolean leaves at these spans. -/
+theorem Sides.family (u : Sides.Args) {src : Source} (v : Valid (Sides.graph u) "tiny" src) :
+    ∃ st t, Front.run (Sides.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Sides.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_direct v (Sides.forms u)
+
+theorem Sides.complete :
+    ∃ src st t, Valid (Sides.graph Sides.sample) "tiny" src ∧
+      Front.run (Sides.graph Sides.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Sides.graph Sides.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Sides.valid
+  obtain ⟨st,t,ok⟩ := Sides.family Sides.sample v
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Chains.complete :
+    ∃ src st t, Valid Chains.graph "tiny" src ∧ Front.run Chains.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Chains.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Chains.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_math v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Initial.complete :
+    ∃ src st t, Valid Initial.graph "tiny" src ∧ Front.run Initial.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Initial.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Initial.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_first v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Scopes.complete :
+    ∃ src st t, Valid Scopes.graph "tiny" src ∧ Front.run Scopes.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Scopes.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Scopes.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_nested v forms
   exact ⟨src,st,t,v,ok⟩
 
 theorem Lets.complete :

@@ -98,7 +98,7 @@ def bound (x : String) (id : Nat) (st : St) : St :=
     typed := (st.typed.push (file, ⟨132,136⟩, .def_ id)).push (file, ⟨132,138⟩, .int)
     tyAt := (st.tyAt.insert (st.cur,132,136) (.def_ id)).insert (st.cur,132,138) .int
     synthetic := false, within := some "S::step", selfTy? := some (.def_ id)
-    body := {ctx with scopes := [(x, .int)] :: ctx.scopes}}
+    body := {ctx with scopes := [(x, .int, st.plainFields.getD (id, "n") .none)] :: ctx.scopes}}
 
 def tagged (eid : Nat) (st : St) : St :=
   {st with
@@ -133,14 +133,14 @@ private theorem first_arm (d : Nat) (x : String) {st : St} {id : Nat}
     (ordinary : st.synthetic = false) (plain : PlainScope st)
     (hit : st.names.get? "S" = some (.def_ id))
     (slot : st.types[id]? = some ⟨"S", state⟩)
-    (found : (st.body.scopes.findSome? fun sc => sc.lookup x) = some .int)
+    {shape : Opaque} (found : (st.body.scopes.findSome? fun sc => sc.lookup x) = some (.int, shape))
     (child : FreshType st "S::step" (ident x 182).span)
     (root : FreshType st "S::step" ⟨175,187⟩) :
     (stepBranchAt (d + 10) (copy x).term (.def_ id)).run (push st) =
       .ok ((), push (used x id st)) := by
   let r : IntRecord := ⟨ident "S" 175, ⟨175,176⟩, ident "n" 179, 0,
     (ident x 182).span, ⟨175,187⟩⟩
-  have run := r.local_expr_ok d (ident x 182) (ident x 182).span
+  have run := r.local_expr_ok (shape := shape) d (ident x 182) (ident x 182).span
     (id := id) (st := push st) (name := "S") (key := "S::step")
     ⟨plain.cur, plain.root, plain.subs, plain.structs, plain.types⟩
     (by exact hit) slot (by exact found)
@@ -275,7 +275,8 @@ private theorem scrutinee (ready : LoopReady s id (header x :: hs) st)
     (cs := [⟨"A", []⟩, ⟨"B", []⟩]) (ident "A" 154) ⟨154,155⟩
     ⟨plain.cur, plain.root, plain.subs, plain.structs, plain.types⟩ rfl rfl ?_ empty
     (by decide) ctor enum rfl ⟨ready.record, ready.mono, rfl, ?_, ?_⟩
-  · change ([[(x, Check.Ty.int)], [("self", .def_ id)]].findSome? fun sc =>
+  · change ([[(x, Check.Ty.int, st.plainFields.getD (id, "n") .none)],
+        [("self", .def_ id, .none)]].findSome? fun sc =>
       sc.lookup "A") = none
     simp [Ne.symm apart]
   · have fresh := ready.clear _ (.head _) ⟨154,155⟩ (by
@@ -307,9 +308,10 @@ private theorem match_step (ready : LoopReady s id (header x :: hs) st)
     simp only [Syntax.Inside, ident]; omega
   let a := tagged eid (bound x id st)
   let b := used x id a
-  have first := first_arm d x (st := a) (id := id) rfl
+  have first := first_arm d x (shape := st.plainFields.getD (id, "n") .none) (st := a) (id := id) rfl
     ⟨p.cur, p.root, p.subs, p.structs, p.types⟩ hit slot (by
-      change ([[(x, Check.Ty.int)], [("self", .def_ id)]].findSome? fun sc => sc.lookup x) = _
+      change ([[(x, Check.Ty.int, st.plainFields.getD (id, "n") .none)],
+        [("self", .def_ id, .none)]].findSome? fun sc => sc.lookup x) = _
       simp)
     (later ready eid useSpan (by change 154 < 182; decide))
     (later ready eid (by unfold Syntax.Inside; decide) (by decide))

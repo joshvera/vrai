@@ -54,6 +54,19 @@ structure ActionCall where
   params : List Ty
   state : Ty
 
+/-- An opaque receiver selects its own trait even if the concrete type also
+has an inherent method with this name, or implements several such traits. -/
+def methodKey (ty name : String) (v : V) : M String := do
+  if let .iface i := v.plain then return s!"{implOwner ty i}::{name}"
+  let key := s!"{ty}::{name}"
+  let st ← get
+  if st.callables.contains key then return key
+  let candidates := st.plain.filterMap fun (i, t) =>
+    let k := s!"{implOwner t i}::{name}"
+    if t == ty && st.callables.contains k then some k else none
+  if let [k] := candidates then return k
+  return key
+
 def ctxIsModelConst : Ctx → Bool
   | .const true => true
   | _ => false
@@ -280,8 +293,11 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
     do
       match t with
       | .mk (.tuple items) _ => return .tuple (← items.mapM ty)
-      | .mk (.anyTrait p _) sp =>
-        err sp s!"`any {pathText p}` names a trait with type parameters or from another file; the Lean surface checker reads only effect traits"
+      | .mk (.anyTrait p args) sp =>
+        if (← get).cur == 0 && args.isEmpty then
+          if let some t := (← get).plain.lookup (pathText p) then
+            return ← namedType ⟨t, p.span⟩
+        err sp s!"`any {pathText p}` has no local non-generic implementation selected for this model"
       | .mk (.range lo hi inclusive) _ =>
         return .range (← boundConst lo false) (← boundConst hi (!inclusive))
       | .mk (.path p args) sp =>
@@ -531,8 +547,8 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
           | some n => toString (n - 1)
           | none => s!"({text} - 1)"
         else text
-      let name := match v.lit, minusOne with
-        | some n, true => toString (n - 1)
+      let name ← match v.lit, minusOne with
+        | some n, true => pure (toString (n - 1))
         | _, _ => boundText e minusOne
       modify fun s => { s with boundNames := if s.boundNames.contains key then s.boundNames
                                               else s.boundNames.insert key name,
@@ -773,7 +789,7 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
           | some (.tuple ts) => if ts.length == items.length then ts.map some else items.map fun _ => none
           | _ => items.map fun _ => none
         let vs ← (items.zip wants).mapM fun (i, w) => expr i w
-        return { ty := .tuple (vs.map (·.ty)) }
+        return { ty := .tuple (vs.map (·.ty)), plain := .pack (vs.map (·.plain)) }
       | .set items =>
         let elem := match want with | some (.set t) => some t | _ => none
         if items.isEmpty then
@@ -828,7 +844,7 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let bv ← expr base none
         let some (owner, fs) ← structFields bv.ty | err f.span s!"a {← showQ bv.ty} has no fields"
         match fs.find? (·.name == f.text) with
-        | some fd => return { ty := fd.ty }
+        | some fd => return { ty := fd.ty, plain := (← get).plainFields.getD (owner, f.text) .none }
         | none =>
           if let some (k, t) ← derivedField owner f.text then
             noteRes f.span (.fn k)
@@ -838,7 +854,7 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let bv ← expr base none
         let some items := tupleTys? bv.ty | err isp s!"a {← showQ bv.ty} has no components"
         match items[i]? with
-        | some t => return { ty := t }
+        | some t => return { ty := t, plain := bv.plain.component i }
         | none => err isp s!"a {← showQ bv.ty} has {items.length} components"
       | .index base idx =>
         let bv ← expr base none
@@ -890,7 +906,8 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let sorted := (List.range arms.length).filterMap fun i => out.find? (·.1 == i)
         exhaustive sv.ty (sorted.map (·.2.1)) span
         let some rt := t | err span "a `match` needs an arm"
-        return { ty := rt }
+        -- Rust uses the first source arm even if type inference visited another first.
+        return { ty := rt, plain := (sorted.head?.map (·.2.2.plain)).getD .none }
       | .block b => block b want
       | .quant .sum bs body => scope do
         let _ ← binders bs true
@@ -1020,9 +1037,9 @@ def pathExprAt (depth : Nat) (p : Path) (want : Option Ty) : M V :=
     do
       let span := p.span
       if let [n] := p.segments then
-        if let some t ← lookup n.text then
+        if let some (t, plain) ← lookup n.text then
           noteRes span (.local_ n.text)
-          return { ty := t }
+          return { ty := t, plain }
       let (u, rest) ← scopedPath p
       if let [n] := rest then
         let key := (← get).units[u]!.pre ++ n.text
@@ -1403,7 +1420,7 @@ def callExprAt (depth : Nat) (callee : Expr) (args : List Arg) (want : Option Ty
         let _ ← callArgs args params text span
         addRef key
         noteRes p.span (.fn key)
-        return { ty := ret }
+        return { ty := ret, plain := (← get).plainReturns.getD key .none }
       | some (.action ..) => err span s!"{text} is an action: it takes a step, in an action"
       | some (.formula ..) => err span s!"{text} is a formula, for a model's properties or fairness"
       | none => err p.span s!"there's no function {text}"
@@ -1503,14 +1520,14 @@ def methodExprAt (depth : Nat) (recv : Expr) (m : Ident) (args : List Arg) (span
       let name := m.text
       if let some dn ← defKey? r.ty then
         if let .def_ id := r.ty then ensureMonoAt depth id
-        let key := s!"{dn}::{name}"
+        let key ← methodKey dn name r
         match (← get).callables.get? key with
         | some (.fn params ret) =>
           if params.head? == some r.ty then
             let _ ← callArgs args params.tail key span
             addRef key
             noteRes m.span (.fn key)
-            return { ty := ret }
+            return { ty := ret, plain := (← get).plainReturns.getD key .none }
           err m.span s!"{← showQ r.ty} has no method {name}"
         | some (.action ..) =>
           err span s!"{key} is an action: it takes a step, in an action, `enabled(..)` or `steps_to(..)`"
@@ -2013,7 +2030,7 @@ def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
       if (← get).record then
         for sp in nested do
           modify fun s => { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy }
-      return { ty := outTy }
+      return { ty := outTy, plain := vs.head!.plain }
 
 /-- `block`: a block as an expression, in its own scope. -/
 def blockAt (depth : Nat) (b : Block) (want : Option Ty) : M V :=
@@ -2066,13 +2083,13 @@ def blockAt (depth : Nat) (b : Block) (want : Option Ty) : M V :=
         | .let_ p t v _ =>
           let w ← t.mapM ty
           let vv ← expr v w
-          letPattern p vv.ty
+          letPattern p vv.ty vv.plain
       let v ← expr tail want
       -- `with_lets` wraps the value in `Let`s, so it is no longer a literal.
-      return if stmts.isEmpty then v else { ty := v.ty }
+      return if stmts.isEmpty then v else { ty := v.ty, plain := v.plain }
 
 /-- `let_pattern`: a name, or a tuple of names. -/
-def letPatternAt (depth : Nat) (p : Pattern) (t : Ty) : M Unit :=
+def letPatternAt (depth : Nat) (p : Pattern) (t : Ty) (plain : Opaque) : M Unit :=
   match depth with
   | 0 => throw { span := default, msg := "check: recursion deeper than checkDepth" }
   | depth + 1 =>
@@ -2116,14 +2133,15 @@ def letPatternAt (depth : Nat) (p : Pattern) (t : Ty) : M Unit :=
     do
       match p with
       | .mk (.path q) _ =>
-        if q.segments.length == 1 then bind (pathText q) t
+        if q.segments.length == 1 then bind (pathText q) t plain
         else bad p.sp "a `let` binds a name or a tuple of names; use `match` for the rest"
       | .mk .wild _ => bind "_" t
       | .mk (.tuple items) sp =>
         let some ts := tupleTys? t | err sp s!"this pattern is a tuple, and the value is a {← showQ t}"
         if ts.length != items.length then err sp s!"the tuple has {ts.length} components"
         bind "(tuple)" t
-        for (i, it) in items.zip ts do letPattern i it
+        for (i, it) in items.zip ts, idx in [:items.length] do
+          letPattern i it (plain.component idx)
       | _ => bad p.sp "a `let` binds a name or a tuple of names; use `match` for the rest"
 
 /-- `domain_want`: a binder's domain, as its elements' type. -/
@@ -2288,7 +2306,7 @@ def bindersAt (depth : Nat) (bs : List Binder) (seq : Bool) : M (List Ty × List
           else err pat.sp "a binder is a name or a tuple of names"
         | .mk (.tuple _) _ =>
           bind "(tuple)" t
-          letPattern pat t
+          letPattern pat t .none
           parts := parts ++ patternNames pat
         | _ => err pat.sp "a binder is a name or a tuple of names"
         tys := tys ++ [t]
@@ -2526,7 +2544,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         let before := ((← get).body.scopes.head?.map (·.length)).getD 0
         let first ← pattern alts.head! t bound
         let sc := ((← get).body.scopes.head?).getD []
-        let new := sc.take (sc.length - before)
+        let new := (sc.take (sc.length - before)).map fun (n, t, _) => (n, t)
         let mut out := [first]
         for alt in alts.tail do
           out := out ++ [← pattern alt t (some new)]
@@ -2582,7 +2600,7 @@ def actionCallAt (depth : Nat) (e : Expr) : M (Option ActionCall) :=
         let r ← expr recv none
         let some dn ← defKey? r.ty | return none
         if let .def_ id := r.ty then ensureMonoAt depth id
-        let key := s!"{dn}::{m.text}"
+        let key ← methodKey dn m.text r
         let some (.action params ret) := (← get).callables.get? key | return none
         if params.head? != some r.ty then
           err m.span s!"{key} doesn't take `self`; call it as `{key}(..)`"
@@ -2716,14 +2734,14 @@ def stepStmtAt (depth : Nat) (s : Stmt) : M Unit :=
         if let some call ← actionCall v then
           addStep call.key
           if let .mk (.path name) _ := p then
-            bind (pathText name) call.state
+            bind (pathText name) call.state ((← get).plainReturns.getD call.key .none)
             return
           if (tupleTys? call.state).isNone then err p.sp "a step binds a name"
           bind "(step)" call.state
-          letPattern p call.state
+          letPattern p call.state ((← get).plainReturns.getD call.key .none)
           return
         let vv ← expr v want
-        letPattern p vv.ty
+        letPattern p vv.ty vv.plain
 
 def stepBranchAt (depth : Nat) (e : Expr) (state : Ty) : M Unit :=
   match depth with
@@ -3083,7 +3101,7 @@ def pair := pairAt checkDepth
 def pairRhs := pairRhsAt checkDepth
 def ifExpr := ifExprAt checkDepth
 def block := blockAt checkDepth
-def letPattern := letPatternAt checkDepth
+def letPattern (p : Pattern) (t : Ty) := letPatternAt checkDepth p t .none
 def domainWant := domainWantAt checkDepth
 def valueDomain := valueDomainAt checkDepth
 def binders := bindersAt checkDepth

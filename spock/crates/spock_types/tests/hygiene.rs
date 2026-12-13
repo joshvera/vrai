@@ -11,7 +11,7 @@ use spock_types::load;
 /// trait and its impl.
 const SPEC: &str = "
 type Node = 0..3;
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> Self;
 }

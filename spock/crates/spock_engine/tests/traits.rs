@@ -1,7 +1,7 @@
 //! End-to-end model-checking tests for traits, opaque `any Trait` fields, multi-impl model
 //! expansion, and linearity (`&self` vs `self`) across both CPU and VM backends.
 //!
-//! A trait of the model's file with no type parameters is an effect: the front end substitutes
+//! For local non-generic effects, the front end substitutes
 //! the model's handler before lowering (`spock_types::effects`), so the program has no opaque
 //! field and its handler operations carry op marks. SROA, COI and POR therefore leave such a
 //! program as it is; the engine lays the handler struct out as its fields instead.
@@ -17,7 +17,7 @@ const N: Int;
 type Node = 0..N;
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action init() -> Self;
     fn pending(&self) -> Int;
     spec fn in_flight(&self) -> Set<Node>;
@@ -159,7 +159,7 @@ fn wrapper_impl_composes_over_inner_concrete_impl() {
         type Status = | Missing | Open | Done;
         type Ack = | Ok | Failed;
 
-        trait Db {
+        effect Db {
             action init() -> Self;
             action put(self, t: Task, s: Status) -> (Self, Ack);
             action get(&self, t: Task) -> Status;
@@ -412,7 +412,7 @@ model m { init = State::init; next = State::next; invariants = [State::ok]; dead
         base_dead.distinct
     );
 
-    // 3. Two fields of one effect trait (`left` and `right: any Pipeline`, F0014 rev 2.15)
+    // 3. Two fields of one plain trait (`left` and `right: any Pipeline`)
     //    check, with Leo's state counts.
     let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
     for (model, states) in [("dual_8", 972), ("dual_20", 5_292), ("dual_50", 31_212)] {

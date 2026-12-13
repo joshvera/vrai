@@ -38,7 +38,7 @@ theorem context_free (tree : Mixed e ps qs n) {d : Nat} (depth : n ≤ d) (st : 
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
-private theorem step {d k sp want st key id} {ps : TypeWrites}
+theorem step {d k sp want st key id} {ps : TypeWrites}
     (fr : FreshType (write id key st ps xs) key sp) (plain : ∀ x, k ≠ .set [x])
     (context : want = none ∨ want = some Check.Ty.bool)
     (run : (exprBodyAt (d+1) (.mk k sp) want).run st =
@@ -81,7 +81,7 @@ private theorem direct_iff : ParamDirect s h e ps [] n ↔ Direct s h e ps n :=
 private theorem flat_iff : ParamFlat s h e qs [] n ↔ Flat s h e qs n :=
   ⟨fun run _ _ _ a => run ⟨a, by simp⟩, fun run _ _ _ a => run a.1⟩
 
-private theorem terminal {e ps n} (stop : ∀ tail, chain.go .and e tail = (e,tail))
+theorem terminal {e ps n} (stop : ∀ tail, chain.go .and e tail = (e,tail))
     (direct : ParamDirect s h e ps xs n) : ParamDirect s h e ps xs n ∧ ParamFlat s h e ps xs n := by
   refine ⟨direct, ?_⟩
   intro st id d slots fuel tail

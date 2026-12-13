@@ -51,6 +51,15 @@ theorem Ready.cons {w} (a : Ready s h id st (w :: ps)) :
   obtain ⟨fr,rest⟩ := List.forall_mem_cons.mp a.fresh
   exact ⟨untouched fr ne id, a.scalar,a.self,more,rest⟩
 
+private theorem save_fields (id : Nat) (key : String) (st : St) (ps : TypeWrites) :
+    (save id key st ps).plainFields = st.plainFields := by
+  induction ps with
+  | nil => rfl
+  | cons w ps ih =>
+    change (saveType (save id key st ps) key w.1 _).plainFields = _
+    unfold saveType
+    split <;> exact ih
+
 theorem Ready.append (a : Ready s h id st (qs ++ ps)) :
     Ready s h id st ps ∧ Ready s h id (save id (headerKey h) st ps) qs := by
   obtain ⟨right,left,sep⟩ := List.pairwise_append.mp a.distinct
@@ -58,7 +67,8 @@ theorem Ready.append (a : Ready s h id st (qs ++ ps)) :
   obtain ⟨_,_,types,_,body⟩ := frame id (headerKey h) st ps
   refine ⟨⟨a.scalar,a.self,left,fl⟩,⟨?_,?_,right,fun w m => untouched (fr w m) (sep w m) id⟩⟩
   · obtain ⟨label,fields,slot⟩ := a.scalar.layout
-    exact ⟨label,fields,by rw [types,slot]⟩
+    refine ⟨⟨label,fields,by rw [types,slot]⟩,?_⟩
+    exact (save_fields id (headerKey h) st ps).trans a.scalar.concrete
   · intro has
     cases a.self has with
     | self present ty => exact .self (by rw [body,present]) (by rw [body,ty])
@@ -129,7 +139,7 @@ def Scoped (s : Schema) (h : Header) (id : Nat) (st : St) (ps : TypeWrites)
     (xs : LocalWrites) : Prop :=
   Ready s h id st ps ∧ ∀ w ∈ xs, h.2.selfParam = none →
     ∀ x ty pos, h.2.params = [.mk x ty pos] → w.2 = x.text →
-      (st.body.scopes.findSome? fun sc => sc.lookup w.2) = some (.def_ id)
+      (st.body.scopes.findSome? fun sc => sc.lookup w.2) = some (.def_ id,.none)
 
 theorem Ready.locals (a : Ready s h id st ps) (xs : LocalWrites) :
     Ready s h id (Mixed.locals (headerKey h) st xs) ps := by
@@ -138,7 +148,7 @@ theorem Ready.locals (a : Ready s h id st ps) (xs : LocalWrites) :
   | cons w xs ih =>
     change Ready s h id (saveLocal (Mixed.locals _ st xs) _ w.1 w.2) ps
     unfold saveLocal
-    split <;> refine ⟨⟨ih.scalar.layout⟩,?_,ih.distinct,?_⟩
+    split <;> refine ⟨⟨ih.scalar.layout,ih.scalar.concrete⟩,?_,ih.distinct,?_⟩
     all_goals first
       | intro has; cases ih.self has with | self present ty => exact .self present ty
       | intro v m; obtain ⟨b,c,d,f,g⟩ := ih.fresh v m; exact ⟨b,c,d,f,g⟩
@@ -173,7 +183,7 @@ theorem Scoped.block_tail {d e want} (a : Scoped s h id st ps xs) (outer : Span)
       (exprAt d e want).run u = .ok (v, write id (headerKey h) u ps xs) →
       (blockAt (d+1) (.mk [] e outer) want).run st = .ok (v, write id (headerKey h) st ps xs) := by
   have ready : Scoped s h id (push st) ps xs := by
-    refine ⟨⟨⟨a.1.scalar.layout⟩,?_,a.1.distinct,?_⟩,a.2⟩
+    refine ⟨⟨⟨a.1.scalar.layout,a.1.scalar.concrete⟩,?_,a.1.distinct,?_⟩,a.2⟩
     · intro has
       cases a.1.self has with | self present ty => exact .self present ty
     · intro w m

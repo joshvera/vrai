@@ -1,0 +1,6 @@
+effect Cell { action new() -> Self; action put(self, x: Bool) -> Self; }
+struct Bit { v: Bool }
+impl Cell for Bit {
+    action new() -> Self { Bit { v: false } }
+    action put(self, x: Bool) -> Self { Bit { v: x } }
+}

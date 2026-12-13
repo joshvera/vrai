@@ -12,9 +12,9 @@ variable {f : SourceFile} {src : Source} {mo : ModelItem} {sp : SpecItem}
 
 theorem qualify_root (r : Root st) (p : _root_.Surface.Path) :
     (Check.qualify p).run st = .ok (Paths.key p, st) := by
-  rcases eq : p.segments with _ | ⟨_, _ | _⟩ <;>
+  rcases eq : p.segments with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;>
     simp [qualify, scopedPath, scopedPath.go, StateT.run_bind, r.cur, r.root,
-      Paths.key, eq, r.uses] <;> rfl
+      Paths.key, eq, r.uses, r.dispatch] <;> rfl
 
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
@@ -95,7 +95,7 @@ theorem Calls.writes (h : Calls ps id checked) (root : Root checked) : Writes ps
   have mid : Root (Paths.write ps.init checked) := root.resolve ps.init.span.lo ps.init.span.hi (Paths.key ps.init)
   have state : Root (ps.withState id checked) := by
     unfold Paths.withState Paths.actions Paths.write Capture.resolve
-    exact ⟨root.cur, root.root, root.uses, root.record, root.mono, root.synthetic⟩
+    exact ⟨root.cur, root.root, root.uses, root.record, root.mono, root.synthetic, root.dispatch⟩
   have last : Root (Paths.write ps.safe (ps.withState id checked)) := state.resolve ps.safe.span.lo ps.safe.span.hi (Paths.key ps.safe)
   constructor
   · intro loc

@@ -107,9 +107,7 @@ theorem Traversal.predicate (pass : Traversal i src xs id st) (sel : Selection i
   obtain ⟨_, site⟩ := pass.site sel role order
   have arity := sel.arity _ role.mem id
   rw [sel.state, role.label, sel.roles.init.path, diff] at arity
-  have slot : CoveredBody.Scalar src.layout id (finalState id st xs) :=
-    ⟨"n", sel.fields, by rw [sel.state]; exact pass.slot⟩
-  obtain ⟨t, term⟩ := site.predicate role.fn arity pass.plain slot
+  obtain ⟨t, term⟩ := site.predicate role.fn arity pass.plain pass.finalScalar
   have key : headerKey (q.header i src) = "::".intercalate (q.binding src).path := by
     simp only [PredicateRequest.header, headerKey, role.owner, role.label, role.path]; rfl
   have fn := site.definition

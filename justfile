@@ -346,3 +346,38 @@ replay-m2-eof target transcript adapter:
 # Check that README code blocks match their source files and real spock output.
 readme-check spock="spock/target/release/spock":
     python3 tools/readme/check.py --spock {{spock}}
+
+# Read pinned trees only. Pass "detail" for per-path and per-commit evidence.
+upstream-inventory mode="summary":
+    python3 research/upstream-inventory/inventory.py {{quote(mode)}}
+
+upstream-inventory-test:
+    python3 -B research/upstream-inventory/test_releases.py
+
+lower70-test:
+    GIT_NO_REPLACE_OBJECTS=1 python3 -B -m unittest discover -s research/lower70
+
+lower70-perf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "${LOWER70_RUNNER:-}" == github-hosted && "$RUNNER_OS" == Linux ]]
+    mkdir lower70-results
+    # Limit all descendants together, including parallel rustc processes.
+    sudo systemd-run --scope --quiet -p MemoryMax=14G -p MemorySwapMax=0 \
+        sudo -u "$(id -un)" env PATH="$PATH" GIT_NO_REPLACE_OBJECTS=1 python3 -B research/lower70/measure.py
+
+# Fresh isolated checkouts and binaries for the F0014 migration audit.
+effect-optin-build work candidate="HEAD":
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B tools/effect_optin/build.py {{quote(work)}} {{quote(candidate)}}
+
+# Use the two isolated checkouts created by effect-optin-build.
+effect-optin-reduce work:
+    cd {{quote(absolute_path(work))}}/head/spock && GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B {{quote(justfile_directory())}}/spock/redteam/engine/effects_reduce_diff.py --base-root ../../base/spock --base ../../base/spock/target/gate/spock --spock target/gate/spock --timeout 180
+
+# Compare all migration exports and exercise real negative controls.
+effect-optin-compare work:
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -Bu tools/effect_optin/compare.py {{quote(work)}} {{quote(work / "audit")}}
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -Bu tools/effect_optin/controls.py {{quote(work)}} {{quote(work / "audit")}}
+
+# Run the complete pinned F0014 opt-in comparison in a new directory.
+effect-optin work candidate="HEAD": (effect-optin-build work candidate) (effect-optin-compare work) (effect-optin-reduce work)

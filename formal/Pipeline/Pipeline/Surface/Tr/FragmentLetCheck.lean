@@ -8,7 +8,7 @@ open _root_.Surface _root_.Surface.Check Mixed
 variable (r : LocalRef) {st : St} {key : String}
 
 def Found (st : St) : Prop :=
-  (st.body.scopes.findSome? fun sc => sc.lookup r.use.text) = some .int
+  (st.body.scopes.findSome? fun sc => sc.lookup r.use.text) = some (.int,.none)
 
 theorem context (found : r.Found st) :
     (Check.needsContext r.name).run st = .ok (r.use.text == "None",st) := by
@@ -47,7 +47,7 @@ open _root_.Surface _root_.Surface.Check Mixed
 variable (r : IntLet) {s : Schema} {h : Header} {id : Nat} {st : St} {key : String}
 
 def Found (st : St) : Prop :=
-  (st.body.scopes.findSome? fun sc => sc.lookup r.use.text) = some .int
+  (st.body.scopes.findSome? fun sc => sc.lookup r.use.text) = some (.int,.none)
 
 theorem context (found : r.Found st) :
     (Check.needsContext r.name).run st = .ok (r.use.text == "None",st) :=
