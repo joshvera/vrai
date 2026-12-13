@@ -27,7 +27,7 @@ pins model diagnostic:
 hosted model diagnostic out: (pins model diagnostic) controls
     #!/usr/bin/env bash
     set -euo pipefail
-    test "${SETTLE40_RUNNER:-}" = github-hosted
+    test "${SETTLE40_RUNNER:-}" = self-hosted
     test "${RUNNER_OS:-}" = Linux
     model="$1"; diag="$2/research/settle40"; out="$3"
     reports="$out/reports"
@@ -40,3 +40,17 @@ hosted model diagnostic out: (pins model diagnostic) controls
         "$diag/Cargo.lock" "$model/spock/Cargo.lock" > "$reports/build.sha256"
     git -C "$model" show HEAD^:spock/specs/multi_paxos.spock > "$reports/parent.spock"
     python3 verify.py "$model" "$diag" "$out"
+
+# Linux reports the largest individual RSS among waited-for descendants, in KiB.
+measured model diagnostic out:
+    #!/usr/bin/env python3
+    from pathlib import Path
+    import resource
+    import subprocess
+    import sys
+
+    status = subprocess.run(["just", "hosted", *sys.argv[1:]]).returncode
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    report = Path(sys.argv[3]) / "reports" / "resources.txt"
+    report.write_text(f"hosted_status={status}\npeak_rss_kib={peak}\n")
+    sys.exit(status if status >= 0 else 128 - status)

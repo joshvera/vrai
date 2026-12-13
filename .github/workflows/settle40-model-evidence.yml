@@ -7,9 +7,32 @@ permissions:
   contents: read
 jobs:
   evidence:
-    runs-on: ubuntu-latest
+    if: >-
+      github.repository == 'joshvera/vrai' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/settle40-model-evidence' &&
+      !github.event.deleted && github.run_attempt == '1'
+    runs-on: jog-8vcpu
     timeout-minutes: 170
     steps:
+      # Runner context is available only after assignment. Fail before checkout.
+      - name: Require self-hosted Linux and record machine limits
+        shell: bash
+        env:
+          SETTLE40_RUNNER: ${{ runner.environment }}
+        run: |
+          umask 077
+          out="$RUNNER_TEMP/settle40-evidence-$GITHUB_RUN_ID"
+          mkdir "$out" "$out/reports"
+          printf 'environment=%s os=%s arch=%s\n' "$SETTLE40_RUNNER" "$RUNNER_OS" "$RUNNER_ARCH" > "$out/reports/machine.txt"
+          test "$SETTLE40_RUNNER" = self-hosted
+          test "$RUNNER_OS" = Linux
+          test "$(uname -s)" = Linux
+          {
+            uname -srm
+            nproc
+            grep -E '^(MemTotal|MemAvailable|SwapTotal):' /proc/meminfo
+            cat /proc/self/limits
+          } >> "$out/reports/machine.txt"
       - uses: actions/checkout@v5
         with:
           path: verifier
@@ -34,20 +57,25 @@ jobs:
         working-directory: verifier/research/settle40-model-evidence
         run: |
           umask 077
-          ulimit -v 13631488
-          out="$RUNNER_TEMP/settle40-evidence"
-          mkdir "$out" "$out/reports"
-          just hosted "$GITHUB_WORKSPACE/model" "$GITHUB_WORKSPACE/diagnostic" "$out" \
+          out="$RUNNER_TEMP/settle40-evidence-$GITHUB_RUN_ID"
+          just measured "$GITHUB_WORKSPACE/model" "$GITHUB_WORKSPACE/diagnostic" "$out" \
             2>&1 | tee "$out/reports/run.log"
       - name: Hash all available evidence
         if: always()
         shell: bash
         run: |
-          cd "$RUNNER_TEMP/settle40-evidence/reports"
+          cd "$RUNNER_TEMP/settle40-evidence-$GITHUB_RUN_ID/reports"
+          # Keep kernel evidence even if a kill prevented the RSS report.
+          if [[ -r /proc/self/cgroup ]] && group=$(awk -F: '$1 == "0" {print $3}' /proc/self/cgroup) && [[ -n "$group" ]]; then
+            for file in memory.max memory.peak memory.events memory.swap.max; do
+              src="/sys/fs/cgroup$group/$file"
+              if [[ -r "$src" ]]; then cat "$src" > "runner-$file"; fi
+            done
+          fi
           find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: settle40-model-evidence-${{ github.sha }}
-          path: ${{ runner.temp }}/settle40-evidence/reports/
+          path: ${{ runner.temp }}/settle40-evidence-${{ github.run_id }}/reports/
           if-no-files-found: error
