@@ -57,6 +57,16 @@ def prepare(root: Path) -> None:
             subprocess.run(["git", "--no-replace-objects", "archive", sha, "spock"], stdout=archive, check=True)
             archive.seek(0)
             subprocess.run(["tar", "-xf", "-", "-C", tree], stdin=archive, check=True)
+        if arm == "B":
+            # Only this disposable copy of perf.py drives all three arms. The
+            # diagnostic tail can drop some or all timers before CLI warnings.
+            harness = tree / "spock/bench/perf/perf.py"
+            text = harness.read_text()
+            stderr = 'err.read().decode(errors="replace")'
+            tail = stderr + "[-2000:]"
+            if text.count(tail) != 1:
+                raise ValueError("unexpected pinned perf.py stderr capture")
+            harness.write_text(text.replace(tail, stderr))
         source = tree / LOWER
         source.write_text(instrument(source.read_text()))
         subprocess.run(["cargo", "+1.97", "build", "--release", "--locked", "-j2",

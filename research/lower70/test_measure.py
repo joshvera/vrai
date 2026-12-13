@@ -72,6 +72,91 @@ class CheckLoop(unittest.TestCase):
         self.assertEqual((record["pair"], record["arm"]), (0, "B"))
 
 
+class StderrCapture(unittest.TestCase):
+    """Use the pinned archives, perf.run, wait4 and real child stderr."""
+
+    warning = "warning: symmetry over Read and Write\n" * 100
+
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.root = Path(directory.name)
+        # Skip only compilation. Stand-in checkers below emit controlled byte streams.
+        run = subprocess.run
+
+        def prepare_command(cmd, **kwargs):
+            if cmd[0] != "cargo":
+                return run(cmd, **kwargs)
+
+        with patch.object(subprocess, "run", prepare_command):
+            measure.prepare(cls.root)
+
+    def checker(self, arm, stderr, answer=CheckLoop.valid):
+        path = measure.binary(self.root, arm)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n"
+                        f"printf '%s' '{stderr}' >&2\n"
+                        f"printf '%s' '{json.dumps(answer)}'\n")
+        path.chmod(0o755)
+
+    def collect(self):
+        self.raw = io.StringIO()
+        # Another test may have imported the checkout's uninstrumented perf.py.
+        with patch.dict(sys.modules), patch.object(sys, "path", sys.path.copy()), redirect_stdout(io.StringIO()):
+            sys.modules.pop("perf", None)
+            return measure.measure(self.root, self.raw)
+
+    def test_verbose_warmups_and_timed_pairs_preserve_every_marker(self):
+        first = "lower70_ns=100\n"
+        both = first + self.warning + "lower70_ns=250\n"
+        self.checker("A", first + self.warning)
+        self.checker("B", both)
+        self.checker("M", self.warning + first)
+        cells = self.collect()
+        self.assertEqual(len(cells), 56)
+        for (candidate, model, workers), pairs in cells.items():
+            self.assertEqual(len(pairs), 10)
+            for a, x in pairs:
+                self.assertEqual(a[0], 100e-9)
+                self.assertEqual(x[0], 350e-9 if candidate == "B" else 100e-9)
+        records = [json.loads(line) for line in self.raw.getvalue().splitlines()]
+        self.assertEqual(len(records), 1232)
+        self.assertEqual(records[1]["run"]["err"], both)
+        hosted = records[704]
+        self.assertEqual((hosted["model"], hosted["workers"], hosted["arm"], hosted["pair"]),
+                         ("multi_paxos", 1, "A", -1))
+        self.assertEqual(hosted["run"]["err"], first + self.warning)
+
+    def test_separated_markers_survive_even_when_next_answer_fails(self):
+        both = "lower70_ns=100\n" + self.warning + "lower70_ns=250\n"
+        self.checker("A", both)
+        self.checker("B", both, dict(CheckLoop.valid, outcome={"kind": "error"}))
+        with self.assertRaisesRegex(ValueError, "failed check"):
+            self.collect()
+        a, b = [json.loads(line) for line in self.raw.getvalue().splitlines()]
+        self.assertEqual(measure.lowering(a["run"]["err"]), 350e-9)
+        self.assertIs(b["run"]["common"]["passed"], False)
+
+    def test_later_marker_cannot_mask_invalid_first_marker(self):
+        # Stop at B if a truncated A is mistakenly accepted.
+        self.checker("B", "lower70_ns=50\n", dict(CheckLoop.valid, outcome={"kind": "error"}))
+        for value in ("0", "bad", "-1"):
+            with self.subTest(value=value):
+                self.checker("A", f"lower70_ns={value}\n" + self.warning + "lower70_ns=50\n")
+                with self.assertRaises(ValueError):
+                    self.collect()
+                self.assertEqual(len(self.raw.getvalue().splitlines()), 1)
+
+    def test_verbose_missing_or_invalid_secondary_timer_fails_closed(self):
+        for stderr in (self.warning, "lower70_ns=50\n" + self.warning + "lower70_ns=bad\n"):
+            with self.subTest(tail=stderr[-20:]):
+                self.checker("A", stderr)
+                with self.assertRaises(ValueError):
+                    self.collect()
+                self.assertEqual(len(self.raw.getvalue().splitlines()), 1)
+
+
 class Measurement(unittest.TestCase):
     def test_timer_in_all_pinned_sources(self):
         for sha in measure.REVS.values():

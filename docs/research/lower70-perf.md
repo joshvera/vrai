@@ -78,3 +78,17 @@ nanoseconds are in run.err as `lower70_ns=`), and report.md on success.
 Expect 1,232 records including 112 warmups. Link the run and record both
 comparisons here after checking completeness. A failed or partial run
 cannot support an effect-optin decision.
+
+### Incomplete hosted run 49054522389
+
+[Run 49054522389](https://github.com/joshvera/vrai/actions/runs/49054522389)
+at `5505fe4d` stopped on record 705 of 1,232. A's first one-worker
+`multi_paxos` warmup passed the check, but the 2,000-character stderr
+suffix began partway through a symmetry warning and contained no timer.
+The preceding 704 records each contained one marker. No performance
+verdict follows from this run. Exclude the entire attempt from analysis.
+
+For a fresh run, the disposable copy of B's perf.py retains full stderr
+after stopping the wall clock. This preserves early and later markers
+for every arm. The pins, timer, schedule, validation and analysis are
+unchanged.
