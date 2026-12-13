@@ -77,6 +77,22 @@ def lowering(stderr: str) -> float:
     return sum(ns) / 1e9
 
 
+def successful_check(run: dict) -> bool:
+    # perf.one projects absent fields to None. Validate before comparing answers,
+    # since JSON booleans and floats can compare equal to integer counts.
+    answer = run.get("answer")
+    common = run.get("common")
+    if (run.get("code") != 0 or not isinstance(common, dict) or common.get("passed") is not True
+            or not isinstance(answer, dict) or answer.get("outcome") != {"kind": "ok"}
+            or answer.get("trace") != []):
+        return False
+    for field, bits in (("distinct", 64), ("generated", 64), ("depth", 32)):
+        value = answer.get(field)
+        if type(value) is not int or not 0 <= value < 2**bits:
+            return False
+    return True
+
+
 def measure(root: Path, raw):
     corpus = root / "B/spock"
     sys.path.insert(0, str(corpus / "bench/perf"))
@@ -104,9 +120,9 @@ def measure(root: Path, raw):
                                               command=command, env=engines[arm]["env"],
                                               workers=workers, pair=pair, arm=arm, run=run)),
                               file=raw, flush=True)
-                        answer = run.get("answer")
-                        if run.get("code") != 0 or not answer or not answer.get("outcome"):
-                            raise ValueError(f"failed check {key}: {run}")
+                        if not successful_check(run):
+                            raise ValueError(f"failed check {key} pair {pair} arm {arm}: {run}")
+                        answer = run["answer"]
                         if expected is None:
                             expected = answer
                         if answer != expected:

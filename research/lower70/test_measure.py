@@ -1,11 +1,75 @@
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import random
 import tempfile
 import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
 import analysis
 import measure
+
+
+class CheckLoop(unittest.TestCase):
+    valid = {"outcome": {"kind": "ok"}, "distinct": 1, "generated": 2, "depth": 1, "trace": []}
+
+    def run_loop(self, response):
+        # Keep perf.one's real JSON decoding and common-answer projection.
+        def run(command, env, timeout):
+            return {"code": 0, "out": json.dumps(response(command)), "err": "lower70_ns=100",
+                    "wall": 1.0, "rss_mb": 32}
+
+        self.raw = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, patch.object(sys, "path", sys.path.copy()):
+            root = Path(directory)
+            (root / "B").mkdir()
+            (root / "B/spock").symlink_to(Path("spock").resolve())
+            sys.path.insert(0, str(root / "B/spock/bench/perf"))
+            import perf
+            with patch.object(perf, "run", run), redirect_stdout(io.StringIO()):
+                return measure.measure(root, self.raw)
+
+    def test_complete_success(self):
+        cells = self.run_loop(lambda cmd: self.valid)
+        self.assertEqual(len(cells), 56)
+        self.assertTrue(all(len(pairs) == 10 for pairs in cells.values()))
+        records = [json.loads(line) for line in self.raw.getvalue().splitlines()]
+        self.assertEqual(len(records), 1232)
+        self.assertEqual(sum(r["pair"] == -1 for r in records), 112)
+
+    def test_consistent_zero_exit_error_rejected_at_first_warmup(self):
+        def response(cmd):
+            if cmd[-1].endswith("/tcommit.spock") and cmd[cmd.index("--workers") + 1] == "1":
+                return dict(self.valid, outcome={"kind": "error"})
+            return self.valid
+
+        with self.assertRaisesRegex(ValueError, "failed check"):
+            self.run_loop(response)
+        record = json.loads(self.raw.getvalue())
+        self.assertEqual(record["pair"], -1)
+        self.assertIs(record["run"]["common"]["passed"], False)
+
+    def test_missing_or_malformed_fields_never_establish_a_baseline(self):
+        invalid = [{k: v for k, v in self.valid.items() if k != missing} for missing in self.valid]
+        invalid.extend(dict(self.valid, outcome=value) for value in ("ok", {}, {"kind": 1}))
+        invalid.extend(dict(self.valid, trace=value) for value in (None, {}, [1]))
+        for field, bits in (("distinct", 64), ("generated", 64), ("depth", 32)):
+            for value in (True, 1.0, "1", None, -1, 2**bits):
+                invalid.append(dict(self.valid, **{field: value}))
+        for answer in invalid:
+            with self.subTest(answer=answer), self.assertRaisesRegex(ValueError, "failed check"):
+                self.run_loop(lambda cmd: answer)
+
+    def test_timed_candidate_rejects_boolean_equal_to_valid_count(self):
+        # True == 1 in Python, so agreement alone cannot validate a timed answer.
+        answers = iter([self.valid] * 3 + [dict(self.valid, distinct=True)])
+        with self.assertRaisesRegex(ValueError, "failed check"):
+            self.run_loop(lambda cmd: next(answers, self.valid))
+        record = json.loads(self.raw.getvalue().splitlines()[-1])
+        self.assertEqual((record["pair"], record["arm"]), (0, "B"))
 
 
 class Measurement(unittest.TestCase):
@@ -53,6 +117,12 @@ class Measurement(unittest.TestCase):
         self.assertEqual(analysis.interval(ratios), (2, 2))
         self.assertEqual(shifts[0], 5.5)
         self.assertEqual(analysis.interval(list(range(10001))), (250, 9750))
+
+    def test_median_of_paired_ratios_discriminates_against_ratio_of_medians(self):
+        # Both arms have median 2, but six of ten paired ratios are 2.
+        pairs = [((a,), (x,)) for a, x in [(1, 2)] * 3 + [(2, 4)] * 3 + [(4, 1)] * 4]
+        _, ratios, _ = next(analysis.bootstrap(pairs, random.Random(70)))
+        self.assertEqual(ratios[0], 2)
 
     def test_joint_thresholds(self):
         self.assertEqual(analysis.gate((1.2, 1.3, 1.15), (.1, .25, .25)), analysis.CLEAR)
