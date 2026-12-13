@@ -24,6 +24,7 @@ def check(document: dict) -> None:
         policy, fair, *options = settings.split()
         declared, expanded, binders = map(int, fair.removeprefix("fair=").split("/"))
         binding = next((v.split("=")[1] for v in options if v.startswith("bindings=")), None)
+        require(type(row["request_count"]) is int, f"{name}: request_count must be an integer")
         require(row["bindings_sha256"] == binding and row["request_count"] == sizes[name],
                 f"{name}: instance or request count")
         require(row["fairness_declared"] is bool(declared)
@@ -53,6 +54,8 @@ def check(document: dict) -> None:
     require(Counter(r["closure"] for r in fair_only) == {"unchecked": 18, "prerequisite_passed": 5},
             "fairness without temporal requests")
     counts = document["counts"]
+    for field, value in counts.items():
+        require(type(value) is int, f"{field} must be an integer")
     require(counts == dict(models=264, requests=557, fair=100, fair_without_temporal=23, fair_without_requests=2,
                            constrained=33, unchecked=172, unestablished=2, demonstrated_failures=0,
                            prerequisite_passed=90, translated=110, unsupported=41,
