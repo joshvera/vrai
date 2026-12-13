@@ -1,0 +1,15 @@
+target := justfile_directory() / ".target"
+runs := env("RUNS", "20")
+
+default:
+    @just --list
+
+# Build OCaml 5.4.0 with the pause hook (as shipped) and with hook + CAS stores.
+build:
+    ./build.sh hook.patch "{{target}}/hook"
+    ./build.sh hook-cas.patch "{{target}}/cas"
+
+# Run every mode RUNS times against both builds.
+replay:
+    ./run.sh "{{target}}/hook/bin" hook {{runs}}
+    ./run.sh "{{target}}/cas/bin" cas {{runs}}

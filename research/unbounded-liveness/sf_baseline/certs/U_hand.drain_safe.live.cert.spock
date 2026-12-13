@@ -1,0 +1,23 @@
+// rev 4, hand-written unbounded SAFETY family (list U, must-pass member). N is unbound: one proof for every N <= 2^62.
+// `moved_ok` is not inductive by itself: `work` keeps y <= N only because x + y == N and x > 0.
+const N: Nat;
+fn n_ok() -> Bool { N <= 4611686018427387904 }
+
+struct State { x: Nat, y: Nat }
+
+impl State {
+    fn inferred_inv(self) -> Bool { ((self.x <= N + 0 && self.y <= N + 0 - self.x)) }
+    action init() -> State { State { x: N, y: 0 } }
+    action work(self) -> State { require self.x > 0; Self { x: self.x - 1, y: self.y + 1 } }
+    action next(self) -> State { self.work() }
+    fn moved_ok(self) -> Bool { self.y <= N }
+}
+
+model live { inductive = [State::inferred_inv];
+    assumptions = [n_ok];
+    init = State::init;
+    next = State::next;
+    invariants = [State::moved_ok];
+    deadlock = false;
+}
+model small { ..live; const N = 3; }

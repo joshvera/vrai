@@ -1,0 +1,8 @@
+export GIT_NO_REPLACE_OBJECTS := "1"
+export LEAN_NUM_THREADS := "1"
+
+# Experimental F0026 provider aggregation, limited to the Surface import closure.
+experimental:
+    cd ../../formal/Surface && lake build +Surface.Check.Contracts:olean
+    cd ../../formal/Surface && lake env lean --run ../../research/contracts-all-proof/Controls.lean
+    cd ../../formal/Surface && lake build +Surface.Check.ContractAggregation:olean

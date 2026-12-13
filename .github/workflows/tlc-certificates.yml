@@ -20,7 +20,7 @@ jobs:
   # certificates; the Lean checker (formal/Cert, tlccert) checks them, rejects seeded wrong
   # ones, and no certificate is made for a refinement whose liveness fails (F0016).
   end-to-end:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       # Pinned inputs. TLC's v1.8.0 release is rolling (rebuilt from tlaplus master), so CI
@@ -41,17 +41,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: spock
-      - name: build spock (for the Spock/TLC differential)
-        working-directory: spock
-        run: |
-          rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --bin spock
+      - uses: ./.github/actions/spock-bins
       - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
       # At most two modules at once: LEAN_NUM_THREADS bounds how many modules Lake elaborates
-      # (Lake 5.0 of Lean 4.36 has no --jobs), and two is this runner's vCPU count.
+      # (Lake 5.0 of Lean 4.36 has no --jobs), and two was the Jog runner's vCPU count (GitHub's has four).
       - name: build the Lean checker
         working-directory: formal/Cert
         shell: bash

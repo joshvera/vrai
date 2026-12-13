@@ -222,18 +222,7 @@ pub fn prove_with_progress(
     observer: &dyn ProveObserver,
 ) -> ProveReport {
     crate::stack::on_big_stack(|| {
-        // Once the commit rule holds with no obligation left (`crate::commit`), operations are
-        // ordinary actions, and the reductions that leave them alone apply. Otherwise the
-        // encoder reports the step or checks the obligations before any proof.
-        let erased;
-        let program = if program.has_ops()
-            && crate::commit::commit_obligations(program).is_ok_and(|o| o.is_empty())
-        {
-            erased = program.without_ops();
-            &erased
-        } else {
-            program
-        };
+        let program = &*crate::commit::erase_committed_ops(program);
         let try_epr = !options.dump_smt
             && !program.has_ops()
             && (!options.check_vacuity || crate::epr::init_trivially_nonempty(program));

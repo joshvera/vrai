@@ -342,3 +342,7 @@ replay-m2-eof target transcript adapter:
     echo "optimized adapter: single -> 14, trailing -> $result, receipt=$([[ -e received.json ]] && echo yes || echo no)"
     [[ $result == 1 && ! -e received.json ]]
     grep -Fx 'RuntimeError: output after done' error
+
+# Check that README code blocks match their source files and real spock output.
+readme-check spock="spock/target/release/spock":
+    python3 tools/readme/check.py --spock {{spock}}

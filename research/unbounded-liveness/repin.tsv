@@ -1,0 +1,119 @@
+doc	file	from	old	new	status	text
+l1-build.md	spock_smt/src/prove.rs	named	222	222	same	// Once the commit rule holds with no obligation left (`crate::commit`), operati
+l1-build.md	spock_smt/src/symbolic.rs	named	83	83	same	let flat = spock_ir::sroa::flatten_opaque_fields(program);
+l1-build.md	spock_engine/src/report.rs	named	225-227	225-227	same	/// The exit code of a search that stopped at its budget (`--max-distinct`) befo
+l1-build.md	spock_engine/src/search.rs	named	1521-1527	1584-1590	moved	if let Some(max) = self.options.max_distinct
+l1-build.md	spock_engine/src/search.rs	carried	1711-1718	1774-1781	moved	if let Some(max) = self.options.max_distinct
+l1-build.md	spock_engine/src/search.rs	carried	2262-2265	2402-2405	moved	let k = pos & SUCC_MASK;
+l1-build.md	spock_smt/src/symbolic.rs	named	5	5	same	//! depth `0..=depth` so any violation found is guaranteed to be a shortest coun
+l1-build.md	spock_smt/src/symbolic.rs	carried	356	356	same	for d in 1..=options.depth {
+l1-build.md	spock_smt/src/solver.rs	named	538-557	538-557	same	pub fn check_sat(&mut self) -> Result<CheckSat, String> {
+l1-build.md	spock_smt/src/symbolic.rs	named	469-504	469-504	same	let sat = session.check_sat()?;
+l1-build.md	spock_smt/src/symbolic.rs	named	152	152	same	match crate::prove::check_const_checks(&enc, options.solver, &mut session) {
+l1-build.md	spock_smt/src/symbolic.rs	named	127	127	same	let mut session = match Session::start(options.solver, options.timeout, options.
+l1-build.md	spock_smt/src/prove.rs	named	2196-2198	2196-2198	same	.reset()
+l1-build.md	spock_smt/src/decode.rs	named	10-14	10-14	same	pub struct DecodedState {
+l1-build.md	spock/src/suite/budget.rs	named	46-60	46-60	same	/// shares add up to the budget, the first lanes taking one more worker each whi
+l1-build.md	spock/src/suite/run.rs	named	223-238	223-238	same	workers: NonZeroUsize,
+l1-build.md	spock/src/suite/run.rs	carried	360-368	360-368	same	workers: NonZeroUsize,
+l1-build.md	spock/src/suite/assess.rs	named	46	46	same	pub(crate) enum Answer {
+l1-build.md	spock/src/suite/assess.rs	named	238	238	same	fn checked_verdict(expect: &Expect, report: &Report) -> Verdict {
+l1-build.md	spock/src/suite/assess.rs	named	358	358	same	fn proof_verdict(
+l1-build.md	spock/src/suite/assess.rs	named	282	282	same	fn symbolic_verdict(expect: &Expect, report: &SymbolicReport, unchecked: &[Strin
+l1-build.md	spock/src/suite/mod.rs	named	123	123	same	fn exit_code(runs: &[CaseRun], grading: Grading) -> u8 {
+l1-build.md	spock_report/src/smt.rs	named	39-55	39-55	same	pub fn smt_unchecked(program: &Program) -> Vec<String> {
+l1-build.md	spock_smt/src/prove/liveness.rs	named	68	68	same	let certified = match proved {
+l1-build.md	spock/src/suite/assess.rs	named	238-254	238-254	same	fn checked_verdict(expect: &Expect, report: &Report) -> Verdict {
+l1-build.md	spock_smt/src/symbolic.rs	named	59-60	59-60	same	/// Solver returned `unknown` or timed out at step `depth`.
+l1-build.md	spock_smt/src/symbolic.rs	carried	396	396	same	Ok(Some(outcome)) => return finish(d, outcome, &session),
+l1-build.md	spock_smt/src/prove.rs	default	271	271	same	progress.epr_proved(obligations);
+l1-build.md	spock_smt/src/prove.rs	named	271-286	271-286	same	progress.epr_proved(obligations);
+l1-build.md	spock_smt/src/encode.rs	named	5402-5412	5403-5413	moved	}
+l1-build.md	spock_smt/src/encode.rs	carried	5606-5614	5607-5615	moved	}
+l1-build.md	spock_smt/src/encode.rs	named	5167-5200	5168-5201	moved	_ => unreachable!("index update on non-map/seq"),
+l1-build.md	spock/src/suite/run.rs	named	375	375	same	let report = spock_smt::prove_with_progress(&loaded.program, &options, &progress
+l1-build.md	spock_types/src/lib.rs	named	160-192	174-206	moved	pub struct Entry<'a> {
+l1-build.md	spock_smt/src/prove.rs	default	538	538	same	} else if !unknowns.is_empty() {
+l1-build.md	spock_smt/src/prove.rs	default	356	356	same	Err(message) => {
+l1-build.md	spock_smt/src/prove.rs	default	623	623	same	if let Some(cache) = vc_cache {
+l1-build.md	spock_smt/src/prove.rs	default	245-270	245-270	same	post.fields = f.unflatten.unflatten_fields(&post.fields);
+l1-build.md	spock_smt/src/prove.rs	default	122	122	same	pub fn exit_code(&self) -> i32 {
+l1-build.md	spock_report/src/json.rs	named	826	826	same	fn obligation_kind(k: ObligationKind) -> &'static str {
+l1-build.md	spock_engine/src/search.rs	named	1455	1518	moved	frontiers: Vec<Arc<[StateId]>>,
+l1-build.md	spock_engine/src/search.rs	carried	1691	1754	moved	self.frontiers.push(new.into_iter().map(|(_, id)| id).collect());
+l1-build.md	spock_engine/src/search.rs	named	601	624	moved	Certify(&'r crate::cert::Request),
+l1-build.md	spock_engine/src/search.rs	carried	1377	1440	moved	Mode::Certify(request) => lowered.cert.as_ref().map(|plan| (plan, request)),
+l1-build.md	spock_engine/src/search.rs	carried	1857-1866	1949-1958	moved	let words: Vec<Vec<Word>> = ids
+l1-build.md	spock_engine/src/search.rs	named	675-676	702	edited	let flattens = matches!(mode, Mode::Check | Mode::Cover);
+l1-build.md	spock_engine/src/search.rs	carried	1370-1381	1433-1444	moved	if outcome == Outcome::Ok {
+l1-build.md	spock_engine/src/search.rs	carried	1341	1404	moved	if cover && (outcome == Outcome::Ok || search.budget_spent) {
+l1-build.md	spock_engine/src/search.rs	carried	2262-2269	2402-2409	moved	let k = pos & SUCC_MASK;
+l1-build.md	spock_smt/src/prove.rs	named	45	45	same	#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+l1-build.md	spock_smt/src/symbolic.rs	named	26	26	same	#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+l1-build.md	spock_smt/src/prove.rs	named	435	435	same	let vc_cache = (!options.dump_smt && !options.no_cache)
+l1-build.md	spock_smt/src/solver.rs	named	486-500	486-500	same	/// hasn't within a second is stopped (`None`), so this never waits on it.
+l1-build.md	spock_smt/src/solver.rs	named	487	487	same	fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
+l1-build.md	spock_smt/src/solver.rs	named	562-568	562-568	same	let detail = if err == "solver exited unexpectedly" {
+l1-build.md	spock_smt/src/cache.rs	named	114-129	114-129	same	let prefix = Digest::of(&(
+l1-build.md	spock_smt/src/prove.rs	named	622	622	same	fn commit_cache(vc_cache: Option<&VcCache>, progress: &ProveProgress) {
+l1-build.md	spock_smt/src/prove.rs	carried	458	458	same	commit_cache(vc_cache.as_ref(), progress);
+l1-build.md	spock_smt/src/prove.rs	carried	498	498	same	commit_cache(vc_cache.as_ref(), progress);
+l1-build.md	spock_smt/src/prove.rs	named	2335	2335	same	let sat = session.check_sat()?;
+l1-build.md	spock_smt/src/prove.rs	carried	2350	2350	same	match session.check_sat()? {
+l1-build.md	spock_smt/src/symbolic.rs	carried	342	342	same	&step_branch_args,
+l1-build.md	spock_smt/src/symbolic.rs	carried	323	323	same	Err(message) => {
+l1-build.md	spock_smt/src/prove.rs	default	642	642	same	.and_then(|()| session.check_sat());
+l1-build.md	spock_smt/src/prove.rs	default	418	418	same	Err(message) => {
+l1-build.md	spock_smt/src/prove.rs	default	399	399	same	Ok(CheckSat::Unknown(reason)) => {
+l1-build.md	spock_smt/src/prove.rs	default	637	637	same	fn check_assumptions_sat(enc: &Encoded<'_>, options: &ProveOptions) -> Result<Ch
+l1-build.md	spock_smt/src/prove.rs	default	698	698	same	.and_then(|()| s.check_sat());
+l1-build.md	spock_smt/src/prove.rs	default	457	457	same	Err(message) => {
+l1-build.md	spock_smt/src/prove.rs	default	703-709	703-709	same	if sat == CheckSat::Unsat {
+l1-build.md	spock_smt/src/prove.rs	default	2084	2084	same	.and_then(|()| session.check_sat());
+l1-build.md	spock_smt/src/prove.rs	default	2142	2142	same	.and_then(|()| session.check_sat());
+l1-build.md	spock_smt/src/prove.rs	default	2143	2143	same	if let Ok((CheckSat::Unsat, _)) =
+l1-build.md	spock_smt/src/solver.rs	named	466-468	466-468	same	if self.send("(reset)\n").is_err() {
+l1-build.md	spock_smt/src/prove.rs	default	2201	2201	same	.and_then(|()| session.check_sat())
+l1-build.md	spock_smt/src/prove.rs	default	2214	2214	same	&& let Ok(CheckSat::Unsat) = put(session, &slice(0, first), relaxed)
+l1-build.md	spock_smt/src/prove.rs	default	2221	2221	same	answer => return (answer, &task.body),
+l1-build.md	spock_smt/src/prove.rs	default	2224	2224	same	(put(session, "", &task.body), &task.body)
+l1-build.md	spock_smt/src/prove.rs	default	518	518	same	VcResult::Error(message) => {
+l1-build.md	spock_smt/src/prove.rs	default	2220	2220	same	Ok(CheckSat::Unknown(_)) => {}
+l1-build.md	spock_smt/src/prove.rs	default	2255	2255	same	.and_then(|()| session.check_sat());
+l1-build.md	spock_smt/src/prove.rs	default	2266	2266	same	.and_then(|()| session.check_sat());
+l1-build.md	spock_smt/src/prove.rs	default	2256	2256	same	if matches!(check, Ok(CheckSat::Sat)) {
+l1-build.md	spock_smt/src/prove.rs	default	2261	2261	same	let _ = session
+l1-build.md	spock_smt/src/prove.rs	default	2285	2285	same	.and_then(|()| session.check_sat());
+l1-build.md	spock_smt/src/prove.rs	default	2294	2294	same	Err(e) => return Err(e),
+l1-build.md	spock_smt/src/prove.rs	default	2291	2291	same	saw_unknown = Some(format!("abstract cross-check (size {card}): {r}"));
+l1-build.md	spock_smt/src/decode.rs	named	756	756	same	match helper.check_sat() {
+l1-build.md	spock_smt/src/decode.rs	carried	828	828	same	match helper.check_sat() {
+l1-build.md	spock_smt/src/prove.rs	named	2442	2442	same	decode_state_with_card(enc, session, "s_cur", None, &[], abstract_card).ok()
+l1-build.md	spock_smt/src/prove.rs	carried	2455	2455	same	.ok()
+l1-build.md	spock_smt/src/symbolic.rs	named	1632	1632	same	.and_then(|()| session.check_sat());
+l1-build.md	spock_smt/src/symbolic.rs	carried	1640	1640	same	Ok(CheckSat::Unknown(_)) | Err(_) => {
+l1-build.md	spock_smt/src/prove.rs	named	242	242	same	pre.fields = f.unflatten.unflatten_fields(&pre.fields);
+l1-build.md	spock_smt/src/epr.rs	named	50-54	50-54	same	// So does a model with constraints, which this prover would prove as the uncons
+l1-build.md	spock_smt/src/epr.rs	carried	358	358	same	expr_ok(program, v, proved, state_params, depth)
+l1-build.md	spock/src/suite/run.rs	named	240-242	240-242	same	Engine::Explicit { proof, .. } if is_abstract(&loaded.program) => {
+l1-build.md	spock_types/src/lower.rs	named	6001	6110	moved	m.inductive = predicates(self, "inductive", 1)?;
+l1-build.md	spock_smt/src/prove.rs	default	30	30	same	encode::{Branch, Encoded, EvalCheck, NamedPred, Skolem, encode_for},
+plan.md	spock_smt/src/solver.rs	named	65-70	65-70	same	/// (theory array)", "incomplete quantifiers") or time out on some array and qua
+plan.md	spock_smt/src/solver.rs	named	36	36	same	"install Z3 (e.g. `pip install z3-solver==5.3.3.0`, `brew install z3` or \
+liveness-and-lean.md	spock_smt/src/prove.rs	default	503	503	same	let mut results = results;
+liveness-and-lean.md	spock_types/src/lower/ranking.rs	named	276	276	same	Temporal::LeadsTo(from, to) => {
+liveness-and-lean.md	spock_types/src/lower/ranking.rs	named	279	279	same	Temporal::Eventually(to) => Goal::LeadsTo { from: None, to: state(to)? },
+liveness-and-lean.md	spock_types/src/lower/ranking.rs	named	254-283	254-283	same	fn goal(formula: &Temporal) -> Option<(Goal, Vec<(LocalId, ir::Domain)>)> {
+liveness-and-lean.md	spock_types/src/lower/ranking.rs	named	285-335	285-335	same	/// Machine closure of each fairness condition of the model, and the helpers a l
+liveness-and-lean.md	spock_engine/src/compile.rs	named	504	505	moved	for &fid in &model.inductive {
+liveness-and-lean.md	spock_engine/src/por.rs	named	82-87	82-87	same	// Observable reads: all fields read by invariants, inductive invariants, constr
+liveness-and-lean.md	spock_smt/src/prove.rs	default	893	893	same	let mut task = self.task(ObligationKind::WellDefined, label, name, (fast_bodies,
+liveness-and-lean.md	spock_smt/src/prove.rs	default	123-124	123-124	same	match self {
+liveness-and-lean.md	spock_smt/src/prove.rs	default	134-136	134-136	same	}
+liveness-and-lean.md	spock_smt/src/prove.rs	default	198	198	same	/// Whether `s_cur` is declared (pre-state) and `s_next` is declared (post-state
+liveness-and-lean.md	spock_smt/src/prove.rs	default	208	208	same	/// by induction using an external SMT solver.
+liveness-and-lean.md	spock_smt/src/prove.rs	default	217	217	same	program: &Program,
+liveness-and-lean.md	spock_smt/src/prove.rs	default	293	293	same	unknown: 0,
+liveness-and-lean.md	spock_report/src/smt.rs	named	50	50	same	}
+liveness-and-lean.md	spock_types/src/lower/ranking.rs	named	266-269	266-269	same	Temporal::State(f, args) => Some((*f, args.clone())),
+liveness-and-lean.md	spock_smt/src/epr.rs	named	39-58	39-58	same	#[derive(Debug, Clone, PartialEq, Eq)]

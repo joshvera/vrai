@@ -80,6 +80,7 @@ pub struct SymbolicReport {
 /// Runs bounded symbolic model checking on `program` up to `options.depth` steps.
 pub fn check_symbolic(program: &Program, options: &SymbolicOptions) -> SymbolicReport {
     crate::stack::on_big_stack(|| {
+        let program = &*crate::commit::erase_committed_ops(program);
         let flat = spock_ir::sroa::flatten_opaque_fields(program);
         let active = flat.as_ref().map_or(program, |f| &f.program);
         let mut report = check_symbolic_here(active, options);
