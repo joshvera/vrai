@@ -69,7 +69,7 @@ for f in sorted(os.listdir(a.ir)):
     ir = json.load(open(os.path.join(a.ir, f)))
     if not ir.get("model", {}).get("symmetry"):
         continue
-    model = f[:-5].rsplit("__", 1)[1]
+    model = ir["model"]["name"]
     entry = os.path.normpath(ir["files"][0])
     key = f"{entry}:{model}"
     if key in sources:

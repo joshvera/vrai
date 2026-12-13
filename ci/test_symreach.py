@@ -50,7 +50,7 @@ print(json.dumps(dict(model=model, distinct=1, warnings=[], outcome=dict(kind="o
             options = ["--expect", "expect"]
         for model in models:
             (self.root / f"spec__{model}.json").write_text(json.dumps(
-                dict(model=dict(symmetry=True), files=[mode])))
+                dict(model=dict(name=model, symmetry=True), files=[mode])))
         return subprocess.run(
             [sys.executable, Path(__file__).with_name("symreach.py").resolve(),
              "./spock", "./lean", ".", ".", *options, "--vm",
@@ -69,7 +69,7 @@ print(json.dumps(dict(model=model, distinct=1, warnings=[], outcome=dict(kind="o
                     continue
                 prefix = "bad" if variant == bad and model == "three_sym" else variant
                 (self.root / f"{prefix}__{model}.json").write_text(json.dumps(
-                    dict(model=dict(symmetry=True), files=[spec])))
+                    dict(model=dict(name=model, symmetry=True), files=[spec])))
         return self.check_gate("tie", expect="".join(rows), models=())
 
     def test_both_two_phase_specs_compare_independently(self):
@@ -90,16 +90,29 @@ print(json.dumps(dict(model=model, distinct=1, warnings=[], outcome=dict(kind="o
         self.assertIn("two_phase_inline.spock:three_sym': ('good', None)", result.stderr)
         self.assertNotIn("two_phase.spock:three_sym", result.stderr)
 
+    def test_capped_model_cannot_stand_in_for_its_suffix(self):
+        result = self.check_gate("two_phase.spock", models=("three_sym", "legacy__eight_sym"),
+                                 expect="{spec}:three_sym good\n{spec}:eight_sym capped\n")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("two_phase.spock:eight_sym': ('capped', None)", result.stderr)
+        self.assertIn("two_phase.spock:legacy__eight_sym': (None, 'capped')", result.stderr)
+
+    def test_engine_uses_ir_name_even_when_filename_disagrees(self):
+        (self.root / "spec__other.json").write_text(json.dumps(
+            dict(model=dict(name="lowest_sym", symmetry=True), files=["tie"])))
+        result = self.check_gate("tie", expect="tie:a good\ntie:lowest_sym choose_tie\n", models=("a",))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_unsound_spec_cannot_be_hidden_without_expectations(self):
         for prefix, spec in (("a", "two_phase.spock"), ("b", "two_phase_inline.spock")):
             (self.root / f"{prefix}__m.json").write_text(json.dumps(
-                dict(model=dict(symmetry=True), files=[spec])))
+                dict(model=dict(name="m", symmetry=True), files=[spec])))
         result = self.check_gate("tie", expect=None, models=())
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("two_phase.spock:m': 'unsound'", result.stderr)
 
     def test_good_result_cannot_hide_an_unsound_result(self):
-        ir = json.dumps(dict(model=dict(symmetry=True), files=["tie"]))
+        ir = json.dumps(dict(model=dict(name="m", symmetry=True), files=["tie"]))
         (self.root / "a__m.json").write_text(ir)
         alone = self.check_gate("tie", expect=None, models=())
         self.assertEqual(alone.returncode, 1)
@@ -110,7 +123,7 @@ print(json.dumps(dict(model=model, distinct=1, warnings=[], outcome=dict(kind="o
         self.assertIn("duplicate", both.stderr)
 
     def test_duplicate_good_results_fail_even_with_matching_expectation(self):
-        (self.root / "b__m.json").write_text(json.dumps(dict(model=dict(symmetry=True), files=["tie"])))
+        (self.root / "b__m.json").write_text(json.dumps(dict(model=dict(name="m", symmetry=True), files=["tie"])))
         result = self.check_gate("tie", expect="tie:m good\n", models=("m",))
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("duplicate", result.stderr)

@@ -1,10 +1,12 @@
 """Exercise the workflows' actual memo arguments against small, real Git trees."""
+import os
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 
@@ -21,7 +23,53 @@ def keys(repo, workflow):
     return dict(zip(suites, output.splitlines()))
 
 
+def git(repo, *args):
+    subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=ci@example.org",
+                    "-c", "commit.gpgsign=false", *args], cwd=repo, check=True)
+
+
+def binary_key(repo):
+    # Run the composite action's key step with local equivalents of Actions inputs.
+    action = Path(".github/actions/spock-bins/action.yml").read_text()
+    block, = re.findall(r"    - id: key\n      shell: bash\n      run: \|\n((?:        .*\n)+)", action)
+    script = textwrap.dedent(block).replace("${{ runner.arch }}", "X64")
+    output = repo / "output"
+    output.write_text("")
+    subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=repo, check=True,
+                   env={**os.environ, "GITHUB_OUTPUT": str(output)})
+    return output.read_text().strip()
+
+
 class MemoTest(unittest.TestCase):
+    def test_root_configuration_invalidates_spock_caches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            git(repo, "init", "-q")
+            for path in ("spock/Cargo.toml", "tools/spock/ir_dump.rs", ".github/actions/spock-bins/action.yml"):
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).touch()
+            git(repo, "add", "-f", ".")
+            git(repo, "commit", "-qm", "no root config")
+            before = keys(repo, "gate")
+            before_bins = binary_key(repo)
+            self.assertTrue(before_bins.startswith("key=spock-bins-"), before_bins)
+            configs = ("spock.toml", ".cargo/config.toml", ".cargo/config")
+            for path in configs + configs:
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                change = "edit" if (repo / path).exists() else "add"
+                (repo / path).write_text(f"# {change} configuration")
+                git(repo, "add", "-f", path)
+                git(repo, "commit", "-qm", path)
+                after = keys(repo, "gate")
+                after_bins = binary_key(repo)
+                for suite in ("diffo", "spock", "spockir", "surface", "tlc-certificates", "verdicts"):
+                    with self.subTest(change=change, path=path, cache=suite):
+                        self.assertNotEqual(before[suite], after[suite])
+                with self.subTest(change=change, path=path, cache="spock-bins"):
+                    self.assertNotEqual(before_bins, after_bins)
+                before, before_bins = after, after_bins
+
     def test_pipeline(self):
         self.check_keys("pipeline", "pipeline", [
             "formal/Surface/Surface/Syntax.lean",
@@ -57,16 +105,12 @@ class MemoTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
 
-            def git(*args):
-                subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=ci@example.org",
-                                "-c", "commit.gpgsign=false", *args], cwd=repo, check=True)
-
             def commit():
-                git("add", "-f", ".")
-                git("commit", "-qm", "fixture")
+                git(repo, "add", "-f", ".")
+                git(repo, "commit", "-qm", "fixture")
 
             paths = inputs + excluded
-            git("init", "-q")
+            git(repo, "init", "-q")
             for path in paths:
                 (repo / path).parent.mkdir(parents=True, exist_ok=True)
                 (repo / path).write_text("before")
