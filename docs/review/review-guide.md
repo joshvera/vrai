@@ -66,6 +66,14 @@ Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issu
 - [ ] Check public wording against the evidence and explain any Rust and Lean disagreement in the affected design. Follow [REVIEW.md](../../REVIEW.md) for changes to reviewed statements.\
   Why it matters. Public claims must stay within the established guarantee, and only a human reviewer signs a claim.
 
+## Fix rounds
+
+- State whether each finding can change the lane's conclusion against the original brief. If it cannot, log it as non-blocking hardening. It does not trigger a fix round.
+- When two or more findings share a shape, fix the shared cause, such as a strict decoder or an allow-list, rather than fixing fields one by one.
+- After two fix rounds, the advisor runs a scope check before any third round.
+
+The lowering-six and temporal-gaps lanes illustrate these rules.
+
 ## Verdict
 
 - **READY** when you inspected the proposed head and found no material issue or evidence gap.

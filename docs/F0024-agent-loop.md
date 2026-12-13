@@ -94,6 +94,56 @@ The [replay profile](research/agent-loop/failure-replay.md) accepts took
 replies with `saw` omitted or set to `[]`. Both represent zero hook
 observations. Any other value prevents publication.
 
+### Experimental M2 offline confirmation
+
+**Decided (Josh, 2026-12-12).** Accept only sequential took-only evidence.
+The hidden `experimental-replay` verb requires the original manifest BLAKE3
+from an independent source (`--package-id`). The trusted host selects the
+reviewed checker (`--checker`, defaulting to the reader executable). Its bytes
+must match the seal. No cross-build fallback is allowed. A replacement ID
+can describe a different self-consistent package.
+
+Exit 14 confirms the first divergence at the final event under the sealed
+model, instance and state limit. The actual action, arguments and complete
+mapped state come from that trace row. Compare all reported misses, including
+duplicates, up to the checker's three-predecessor cap. A differing model step
+is the expected successor. Unsupported evidence, a missing or mismatched ID,
+or disagreement exits 150. Omitted `saw` and `[]` both mean zero hooks.
+
+Validate both reports as plain traces, including every matched step, its
+complete model values and the producer's coverage record. The first step
+matches line 1 with no action or arguments. A null line requires an action
+the model declares hidden. Every later numbered event names an action, so
+a stutter is impossible in this profile. Timing and file paths can differ.
+Compare reported misses with their multiplicities in any order.
+
+Use `just replay-m2-base`, `just replay-m2` and `just replay-m2-controls`
+with one private target directory under `/private/tmp`. The base recipe also
+takes a clean checkout of `5ab15990`. It verifies the revision before and
+after building and checks the pinned executable's own version. The controls
+distinguish three questions.
+
+- What did ordinary batch already reject? The base executable classifies
+  73 traces. The clean `5ab15990` run returned 150 for 10, matched 15
+  and diverged on 48. All 73 packages must exit 150 under M2. A batch
+  result says nothing about package identity.
+- Does the reader enforce identity? M1 lacks the replay command. On a fresh
+  M1 seal the reader must confirm 14, then return 150 when only the supplied
+  ID or checker changes or the ID is missing. The historical #244 checker
+  remains pinned separately for the corruption and rehash exports and #247
+  Tally batch fixtures.
+- Which readers accepted malformed evidence? On the original host, passing
+  the first build's checkout as the optional second controls argument also
+  checks four first-build regressions, 14 repinned report mutations against
+  `d7c9b2f` and seven impossible behavior cases against `23be33b`. Each must
+  confirm 14 before its fix and exit 150 afterward. A separate batch report
+  from the cache's `background` model exercises a real hidden write-back.
+  `just replay-m2-eof` checks a real terminal record with and without
+  trailing output under optimized Python.
+
+These experimental checks cannot attest reset, process waits or the identity
+of the system that emitted the observations.
+
 ## 5. Specify what would qualify a backend replacement
 
 **Decided (Josh, 2026-12-12)**
@@ -118,7 +168,9 @@ The demo establishes neither application equivalence nor general implementation 
 Deliberate deferrals pending tracking links from the respective workstreams.
 
 - **Composition.** Enforce observation projections and preservation obligations when scope changes.
-- **Replay.** Package failure evidence and reproducible commands for use across coding agents.
+- **Replay.** Exact live reproduction and repair verification remain open.
+  [#208](https://github.com/joshvera/vrai/issues/208) tracks refusals and
+  mid-call observations outside the experimental took-only profile.
 - **Rewrite.** Write acceptance criteria and map each replacement claim to its required evidence.
 
 [F0022's #159](https://github.com/joshvera/vrai/issues/159) separately tracks the missing
