@@ -11,7 +11,7 @@
 //! ```
 //!
 //! A trait is pure when it has a law, or when every member is a `fn` that takes `self` by
-//! value or no `self`; an `action` or a `&self` read makes it an effect (`effects::traits`).
+//! value or no `self`; stateful traits stay plain unless declared with `effect`.
 //!
 //! [`desugar`] reads a file's pure traits away before anything else sees it, so lowering, the
 //! effect checks and the Lean mirror (which reads the dump) only meet ordinary items:
@@ -76,8 +76,23 @@ pub(crate) fn is_pure(t: &TraitItem) -> bool {
         && (!t.laws.is_empty() || (t.type_params.is_empty() && pure_members(t)))
 }
 
-/// Candidates for the advisory `trait-effect` lint. Opting in changes semantics.
-pub fn effect_candidates(file: &File) -> impl Iterator<Item = &TraitItem> {
+/// Explicitly opt all non-pure plain declarations in to F0014. This may change
+/// acceptance, handler checks and operation traces.
+pub fn spell_effects(source: &str) -> Result<String, Diagnostic> {
+    let file = spock_syntax::parse(source)?;
+    let mut out = source.to_owned();
+    let mut starts: Vec<usize> = effects_written_trait(&file).map(|t| t.span.lo as usize).collect();
+    starts.sort_unstable();
+    for lo in starts.into_iter().rev() {
+        let word = TraitKeyword::Trait.text();
+        debug_assert_eq!(&out[lo..lo + word.len()], word);
+        out.replace_range(lo..lo + word.len(), TraitKeyword::Effect.text());
+    }
+    Ok(out)
+}
+
+/// Non-pure plain traits eligible for the optional lint and explicit formatter conversion.
+pub fn effects_written_trait(file: &File) -> impl Iterator<Item = &TraitItem> {
     file.items.iter().filter_map(|item| match item {
         Item::Trait(t) if t.keyword == TraitKeyword::Trait && !is_pure(t) => Some(t),
         _ => None,

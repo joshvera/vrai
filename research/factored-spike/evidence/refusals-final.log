@@ -1,0 +1,10 @@
+    Finished `gate` profile [optimized] target(s) in 0.15s
+2528312154f3f8691e8e90f358fb1c32f36a36abae9f9bdee296e338ca334d91  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+2 tests, 0 benchmarks
+
+running 2 tests
+test factored::refusals::factored_image_alone_blocks_dispatch ... ok
+test factored::refusals::factored_settings_are_independently_refused ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 108 filtered out; finished in 0.01s
+

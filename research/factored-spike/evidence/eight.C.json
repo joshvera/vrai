@@ -1,0 +1,1 @@
+{"version":1,"spec":"specs/simple_regular.spock","model":"eight","outcome":{"kind":"ok"},"distinct":277726,"generated":1454776,"depth":25,"seconds":1.855925667,"unchecked":[],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}

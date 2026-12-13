@@ -237,7 +237,7 @@ module.exports = grammar({
 
     // `effect Net<M> { action send(self, m: M) -> Self; spec fn sent(&self, m: M) -> Bool; }`,
     // held by a field `net: any Net` (F0014), or a pure `trait Crdt { fn merge(..); law .. }`.
-    // Only `effect` opts into the F0014 checks. `effect` is a keyword only here.
+    // An effect may still be written `trait`, Leo's spelling. `effect` is a keyword only here.
     trait_declaration: $ => seq(
       field('keyword', choice('trait', 'effect')),
       field('name', $._type_name),

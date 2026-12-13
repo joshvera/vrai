@@ -1,0 +1,321 @@
+   Compiling spock_oracle v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_oracle)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 26s
+c5ebf251565e60514ecdbcbcd1c300f3176c311225e3aaa7e9caf8c233d2c32f  /private/tmp/factored-spike.DCfjCg/target/release/spock_oracle
+edc55f47569043af55e18e79721ae68e20ea724f2b54b6277561e41873005b4d  /private/tmp/factored-spike.DCfjCg/A
+35d22685362e959feb14fc0e45800096c296890f48e0dc4228679ecfb4be00f2  /private/tmp/factored-spike.DCfjCg/B
+21a59be1c472ee927c18a12f20e5ede4478760377b81f27febee55ddfe596128  specs/pairs.json
+72a5dc18b84b37c51bdfb1a2eb7e20fc9b998965948140108013442434c05a5b  specs/ab_correctness.spock
+6fca54fb4e3345637855c3b489c9d6b1eeeda357114559abf1c690041d987009  specs/aba_asyn_byz.spock
+903bc14267e184a488757e622d5090f186d9db15c7f8ac899de2997f7812c1e2  specs/acp_nb.spock
+05c4dfccf3b6fe0c0f2c27e3d1cc28d5cf7637fd0ff73e0be1b654bc62146865  specs/acp_nb_wrong.spock
+04228d02d14f5bfc25dc915e7fc6c4b1266dbb01b305ff425fde33bf46c90a1d  specs/acp_sb.spock
+7feb22129733d48ae96120252cc0232f0f773535cc7c58d2f66845e4641da2d9  specs/allocator_implementation.spock
+8adda4f566bafacf2c12c6f6f111f35b3739725f5a4e7153b3e13cad1f3535a9  specs/alternating_bit.spock
+19415a854db09e724ca362652b797eeb2ba7cc32d8c4b3b0cd8bebf7e6ed490a  specs/async_termination_detection.spock
+464d80de1239b9df85e46ca18f52f36ca2107fb7aaca7c630f75e27ffa317793  specs/asynch_interface.spock
+2ea0ad1b02e3d2f780818493a15c1d2230f08cf3f12353352ad45fe29fff67e9  specs/bakery.spock
+9db528bf7282fb93b6dfb564e29db62634df51c156d7921a6a4b2e56526f09f5  specs/barrier.spock
+5a385106d8ba21c38264161fcaea222b6baad3fd6bf328cf0d2275f842e2008b  specs/barriers.spock
+5b4dc0c5ee292fcefa93379b26a96c8bc6cf3706055c3e84beb3a18ce905d82b  specs/bcast_byz.spock
+e038500443647d8e74634579a64b55bcf7c2b711087a6ba9f20dbc3589ed8590  specs/bcast_folklore.spock
+500d4a753eab7b66363d3a61799fdd376e678f3dd24da3c8dc3d45bef5ce902b  specs/binary_search.spock
+d08adc135c41b04ec67bb92e4e12fb2f9963187ac1187e8341106c2b656830b3  specs/bosco.spock
+e2d08de41b3d52cd4277268b794dc5d612eed41d79892e3fdc759da2c96ad41f  specs/boulanger.spock
+bfc07da1b2e80289855271b61741d5ceabe97771fbc405bb31024306d1094f2a  specs/braf.spock
+2aefdd9d636929f0f033aa9458a15553a6693a47b303649b5e7d1c2fa8b7f012  specs/btree.spock
+003f128ac1e1a7618a5ed9be9dcc624c62fc5bfae79726944c1019792a3fa099  specs/car_talk_puzzle.spock
+fb9dcf67fd7167a308fdfbe7e7e57a64d266ebc47cd3c4a4493b19417f101af0  specs/cat.spock
+2d57bfac6055f25970395f2d50bf71a0144dacd9c79c0aa33bc73f30b617b97c  specs/cf1s_folklore.spock
+15000e2de1e1b5bfa0295edf7b06da8646c846f37de3d39e5fc9bc0ce0a5d0cc  specs/chameneos.spock
+3592b0ad960c857a61c5b6841d09a41b53e7b5306423e873576fa20ac74fee43  specs/chang_roberts.spock
+a0b5df782dcfd57159f7372097fbdb924206d11bc7089f0a079dcb5130da48ee  specs/channel.spock
+5b1679bfe829e97dbc35aab9461a9dd2adaae45adbcca0257261b7cb8b1bbd06  specs/checkpoint_coordination.spock
+7f07474b9838e9f355ed874071e6a5dd550947844ef3533c96d91eee4d010193  specs/cigarette_smokers.spock
+3a52f3faf1cf22e1f6d02b6d36efe63542f1d7c820677ebac1fa926348d53a39  specs/coffee_can.spock
+82713e196e139caa6bf9f61c61a8f8daccdc093873489dd4236be6eff10086d9  specs/consensus.spock
+06ca477216b3d028b7b7dd4a5e347bbeb1470ef986eabc13079e99de0301f538  specs/crdt.spock
+6538cac8140ca5a99eb225a1aac9dc9526860570fcf912db02e4b9f5b4cbb8d7  specs/die_hard.spock
+2cd9b86719568356820a76c8305c94f379dd2155ac34563adde35a3cc662a5e9  specs/die_harder.spock
+574333ccadebe9b19d035e08ad3bd90070f84dd86a34140a8ce6401a30ec1ed8  specs/die_hardest.spock
+8600a9bd7c1f7bfdd7cfaf87f3a9b7157101b9a6228452b3255b8a219ae03566  specs/dijkstra_mutex.spock
+aaea786ee1ee1084a69083e86c745f916eb1c8fc0b9d2a6b52769b36b4f425e8  specs/dining_philosophers.spock
+56c423710db94d7048e9dd9daadde083bc176edd664774a10c3a535e8fe55340  specs/dining_philosophers_pcal.spock
+5d3998ed7faf288ee6d03134a5b1e3579958bd7965f6a43e7028498b4538bf85  specs/disruptor_mpmc.spock
+2668ffa08be592be76b92a2e464841ada7ced4f580b8418f75a8643cdcd83b4e  specs/disruptor_spmc.spock
+fbf1264eb94f14537fd3952da5c070895692bcd950b98aa513a54740ca20afa7  specs/echo.spock
+9cfd3ac6b790bb4057030c6ec5d40bdf0aaca996d7ce765633141841c25361c4  specs/elevator.spock
+11b1b57ec3d74a7e303f82f73f3a5b85d9b22597059c5428d8b9367d22889545  specs/ewd687a.spock
+d523db527b1eaac48c3c1d0752c070772a971bb0cb3bb4877ded3aa9895baa74  specs/ewd840.spock
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb  specs/ewd998.spock
+78719cdffb6ad239423134bd5019da165a7dc06a128b68fa395bfca1101c3432  specs/ewd998_chan.spock
+6f6e5a59cc6f3585840d92265bb7821b232b1417281b749a36c9f2a85ee7242d  specs/ewd998_pcal.spock
+fd5ee9e53554998a1357e71b878c8f3136f71f95cdb51c6a2c88a68cd30d7bca  specs/fair_recovery.spock
+e3a922680f1f55fe773ee4221a7d70134ada7c30d535551454bfd53c1eb36019  specs/fast_paxos.spock
+0b7e17733dc564c0c6f2ce53e92c62e03015d5428bd25ef0c50f6ebfd405d480  specs/fifo.spock
+507c485eb2acc0765fb18a2fe5bd5b31e88837d9e127786804d10089d8e6ce35  specs/find_highest.spock
+64ff9c0c961ca1cc89d24d7e8b73261c6fdfe32166578ff05d38d8171f6080f4  specs/flash_with_mutex.spock
+562d717fcc20d6a5b8227d307493d727d9e9ddb0c98e13d557f06cc2eb7ca391  specs/game_of_life.spock
+e063764d7ac077ba1385646e89eef212ae092565a434511f305123db323d3180  specs/german_cmp_with_mutex.spock
+3d62de08e7191026e442423e8aae539c5b9204d0d24388d7feeaa54bfaaf6e63  specs/german_control.spock
+32c187b1c2f18b14952a4575209db4cd4edb1c7aedd6ae136e0729325c627670  specs/german_data.spock
+ef1808e27a4d084103dec28540358dc8727039c51268006d2ab9be69097e71d5  specs/hanoi.spock
+856b98b3527db2152daeb96e2df915f2004111b98f0bc1ba6d3d4d3d9c850b0f  specs/history_ghost_map.spock
+893e61f5878a7466a26aeb0c10abb766bc439404b38c96930c3e3e93b008167b  specs/history_idioms.spock
+2a889054541f88a9a0433ac5ac527ba7c18dc150c2845576d0e54b9d8003079a  specs/hour_clock.spock
+6e21f8469b37f108bb01b84e56564c9875618e635ac66a533aea1071d3610dfa  specs/huang.spock
+cd7d13e6fd33dd3427dfdc4f7a6e0e450b974989843c84d62f8e0a9d5d0681fe  specs/increment_abstract.spock
+82129f378c4c7ea20cde3414c648ba94a07cae5590bcc636d51a380142494ead  specs/increment_locked.spock
+2b522ab84f3c07f866ec7c08ef8a5a8f4cfbfa5a8cb8d9b6c99c0a024b258a68  specs/increment_racy.spock
+adf315f5fd914c8bfc0c356b683bd8f318092b425ffd2f24ffec450c5933ed10  specs/increment_seq.spock
+71d591dba66a1ad2cf74bb7525618104a5899e5485937da3a551b505c84ae4e8  specs/inner_sequential.spock
+1c510cd1de02fbd5414b4e7cc9f8c942494b08ebedf316184b2a38ae31baa3f9  specs/inner_serial.spock
+67ed555f0ea2d3b58b5e1a940357cbe0d75f23e5c9cac8bbd482819e98501eba  specs/internal_memory.spock
+1788f65c1b2e2f9867262056bfe628bb445a73d234246a2822a076763ec0ae8a  specs/key_value_store.spock
+44a5cdb9de211ab9e751e3cfd90c70921b8cae99f869b1a4a7af4d844d12bc2b  specs/kvstore.spock
+cdba08b4fc0a55a6dbc729a7cd25a47813a2bc11827ade253c0b5f725085c968  specs/lamport_mutex.spock
+867ae3787173aaeb20f94b38d792dd36501e516ee342ac744cdc77491be9329b  specs/least_circular_substring.spock
+2ce2453f87e50b14d14bdd0ac90b2edd8cb52694405dd3ed61c2f23abb67ec90  specs/lock.spock
+05f1d58cc1c31742a808a1881ce5454102e13d629176a7571dbc2fd4fcfc9785  specs/lock_hs.spock
+a892674f3b74ffe0dfe0b5bc73d1745417abc4b67586dc22f075eda87155fd6b  specs/lost_update.spock
+d6694bda40ad729f665cef0901ff4cb3500d60d43fd8773da617368c331bc77d  specs/majority.spock
+976dc1583a05396e2766707854d947cd2a36fc5f2b755bfaa3a75d5aec92b3b1  specs/mc_reachability.spock
+a3843a62ba29ae8d6c322abc828aedec79cd8c8aa695fb3c8648452a45c09197  specs/missionaries_and_cannibals.spock
+217262e74510fe4184ef9fd31ded0f6030d012468121412e5ea6483a98eab188  specs/multi_paxos.spock
+1c0bd2670f911afd72f25ca70a0f05b87f0394c9ad11986bdb91e2811fdfcadf  specs/nbacc_ray97.spock
+a2c18f90c04f23d58b3464c506013227f418d03575e91d54a5cc51c0be542012  specs/nbacg_guer01.spock
+cb2b9cad5fb6a50fbf655a2d02cdc3a5b2ea881c4300c6777491715dff30d909  specs/packet_sequence.spock
+f582a4911f89eefdb5979034b0eac34ed6b005d2a9b1943d60b88744ffa5c5d2  specs/par_reach.spock
+cae21c11cf655d24b18686aacee63aeaff440d71a3ef6e6c39dab9a3a0440345  specs/paxos.spock
+9628ce636904f468e6942007c2f125e8485ff609044a49f6245ea74597bc60a3  specs/paxos_commit.spock
+734f9314f20e0be63b736ae208ade2b82517309f1d7e667c05dc183df03609bd  specs/pcon_proof.spock
+484c052480fb77c9cf68f661054386745858ff7e28d8d922717414c9c683f213  specs/pcr_clean.spock
+9d3b0202cc6f6e21e6a2468be3767df4c01e0bdc19e121632bb09f24ce646648  specs/pcr_product.spock
+15defd3cad17ebca6a184ae233b4d596d8a0afea54019980bb260382c6397e6f  specs/pcr_stages.spock
+b9aeedd6d3116c4f2a7f22be9374e18c7f33d5128309bd6bbb211c1d0290f2b0  specs/peterson.spock
+6d08a89f029d9619bc6c6265a291645ca8e9444b96500adf3b2d3fd2e6b96f8c  specs/prisoner.spock
+56b0aace4bd56b8a7fb302a71b0a42c4ec49c57de12eab70ec530048e9ef2b60  specs/prisoners.spock
+78fdd6774cb06fc8b5b66350066b873cf1e0f4ac7f41dd283020486afd1fcb5e  specs/queens.spock
+49994309434d4d90c576bd4eab595215078a19f74e7cd34e997759123fcb86c8  specs/queens_pluscal.spock
+3d67eda055a6f7aa1c4fdbdcee77d7fdd362b50447100e645e82fd54f1ddfd5d  specs/quicksort.spock
+99637f9e52260c93bf27ac36a260899515e02001149a14aeb3838966a392467a  specs/random_access_file.spock
+aec0425b9baff05188e23c0535995d855ea1525939ea30ca098890b15348c973  specs/reachability_test.spock
+b205d4efacdbacf4f448fcf9a427df23ec7ccec9887443b1365295fd43e86dc0  specs/reachable.spock
+cfc8f407c4a0102220caff432d2484cec7811a28972f78e07bbea5e2c6a1ac7c  specs/readers_writers.spock
+2f11e4225bdd3f02bafd34dd57225aaaeb83380e0fa2f6cbcb98a6bc6d5a2b58  specs/real_time_hour_clock.spock
+180c2db70c319ec9c0b31f7fcb0b545a660c003f7e5198f5072cedffb92a9cc6  specs/recovery_choices.spock
+3fa6314718eb42c89eb8e79ce8ccda5e7311dca47a44eab1a0ac1243e5a69c12  specs/replicated_log.spock
+55c770830648b3cb8bf04a414b9064e2bb6cc1ec674f7d9f0b12037923b84a7e  specs/retrying_delivery.spock
+72dd4f290d1b06b3540de8a85abc9831eeee4fc60da9143590e242979bfbdfa7  specs/sailfish.spock
+f30bf4190c8857d98cdb64c55672280befa477a612899396b8df02991d838a99  specs/scheduling_allocator.spock
+00f05f0e583d304f6607826babe743338515f795887ac6844b8feaebd47569f2  specs/shipping_history.spock
+5d78bf4c747c01210b143c8b5bd0b99feabf9039729809417bb303fd6308ada9  specs/simple.spock
+368f5abf51bc869822047c10632d43aacfdeeb1820262578bdb8e3cc80452ea0  specs/simple_allocator.spock
+a38cfc821eca971c09bf2eb3043a6b72950d3bf0800e026dda3926ba5d028535  specs/simple_math.spock
+5e0a034c764e374a95800fc766e47dadc183b017c3c5afae6d45cee16390e0d1  specs/simple_regular.spock
+a25e3989a7984075e67deab28d12996b8f0c58401360b93d6fcf2134a7b2847e  specs/simplified_paxos.spock
+f5be7a4d8041483945df130f8f7e34a93b651cfb51ec38c60ded784df8cd6f44  specs/single_lane_bridge.spock
+38932bd19f1e419cf293103506c1993f09968540245e54c13cc958f859e4aa94  specs/sliding_puzzles.spock
+77c17b1f0c788594552821f3ef77826d5a8e761a7494b8e739a19a16a216ea8c  specs/slush.spock
+4478f0efad4680a6dff03f7ccd10e8ea7cc8d2b28626b4372677e3d5a7d6f424  specs/span_tree.spock
+ad0d75fe14ae9c78c9a86bad7d8632b29441bcb846554e3f4d02bdc2e82bbe61  specs/span_tree_test.spock
+2198f3cd38357ace83767a29397f9ba07dd88ffaa6ca97ce442d470ad4326787  specs/spanning.spock
+ede135bb6aa8108d7e4b66653987ce8d6ac85816f0c568f262dbda2ed3d978c7  specs/stale_shrink.spock
+2e80be8f37693e60dbcba3caffcaf76c7679bedb6a93a6c9268e6b55703f0444  specs/stones.spock
+96750f760cc1637f9cf693480ec1701c8b4ec7ddf07ab6fc4f1ce3915594d036  specs/sums_even.spock
+66f74d754a6f46e7dbf1eea0ed172aeae2283e4d040c878247048549790b9672  specs/sync_termination_detection.spock
+24f339d4ea4cc69cc73d68e69d51a799c8ef520e22af381c583bfae10e08f831  specs/tcommit.spock
+b68cf668f3219d624fe0c49ae5bb0b3b3faac51350d4a6f70f0a55250f7072d2  specs/tcp.spock
+4ba7f832b7e0d4b80412ad7bb743f61472851e06bbb0bca52fd6c9bcf12244a9  specs/tlcmc.spock
+0955e7ecaa6d9261d8ca6c40b1bf0a24ab222203b537933d2508017764f98dad  specs/token_ring.spock
+32754e6ea20f4d99c09562161877cd4f4eb357cc2d73ac36ef03dd77e2e8e630  specs/transitive_closure.spock
+ba541f14935f2430661d9c09cc8be1475d8415dd436763c1a2d053eff3195858  specs/two_phase.spock
+59ac092a75eaea75cf87ed926bcdab1befc8a0a9d17214d06bcc52306ff05194  specs/two_phase_btm.spock
+d5bc8e8bb4c208e727e7c842fc221a67c79dbc59e85bf112aa00014d87770fce  specs/two_phase_handshake.spock
+248a91c6d1cc30d7d9dc4abe0cdbee2c295514d51f75735e3b3cbb6aa8a6776e  specs/vote_proof.spock
+2efffc36eb83784ca400d42201601ccc6a2d56098f13a958af34123e443fd654  specs/voting.spock
+f72555f72303c4226884804223d949ffc9ed9674f6b85284eb2e85e768a182b2  specs/voucher_life_cycle.spock
+5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f  specs/voucher_transaction.spock
+a7223b04213e384cecb9ca7937ffd9d31d84c324ff3724ebceed55fae134d0c4  specs/write_through_cache.spock
+9841ccd78b6a149f86e15fa18c9dcd3824694deeff8a984175cec41b3fc300fa  specs/yo_yo.spock
+ee31e187ce120858a8a04f98e5e50d20b87ae4c3e4e009d54a1db1a72e894dad  specs/yo_yo_pruning.spock
+SAME specs/die_hard.spock die_hard: invariant State::not_solved violated, after 7 states, 14 distinct, 73 generated, depth 7
+SAME specs/tcommit.spock three_rms: no error, 34 distinct, 94 generated, depth 7
+SAME specs/two_phase.spock three_rms: no error, 288 distinct, 1146 generated, depth 11
+SAME specs/ewd840.spock ring_of_3: no error, 302 distinct, 1817 generated, depth 9
+SAME specs/ewd840.spock json: no error, 1566 distinct, 14962 generated, depth 12
+SAME specs/peterson.spock two_procs: no error, 42 distinct, 77 generated, depth 11
+SAME specs/simple_allocator.spock three_clients: no error, 400 distinct, 1633 generated, depth 6
+SAME specs/paxos_commit.spock two_rms: no error, 1321761 distinct, 15242979 generated, depth 28
+SAME specs/lamport_mutex.spock three_procs: no error, 724274 distinct, 2729079 generated, depth 61
+SAME specs/bakery.spock two_procs: no error, 655200 distinct, 3403584 generated, depth 1
+SAME specs/dining_philosophers.spock five: no error, 58 distinct, 174 generated, depth 6
+SAME specs/chang_roberts.spock three: no error, 137 distinct, 227 generated, depth 10
+SAME specs/missionaries_and_cannibals.spock three_each: invariant State::solution violated, after 12 states, 61 distinct, 210 generated, depth 12
+SAME specs/hanoi.spock five_disks: invariant State::not_solved violated, after 32 states, 233 distinct, 617 generated, depth 32
+SAME specs/queens.spock four: invariant State::no_solutions violated, after 5 states, 40 distinct, 62 generated, depth 5
+SAME specs/game_of_life.spock four_by_four: no error, 65536 distinct, 131072 generated, depth 1
+SAME specs/paxos.spock one_acceptor: no error, 25 distinct, 82 generated, depth 9
+SAME specs/multi_paxos.spock small: no error, 343796 distinct, 735918 generated, depth 28
+SAME specs/multi_paxos.spock mc: no error, 37078209 distinct, 101402513 generated, depth 37
+SAME specs/vote_proof.spock three_acceptors: no error, 6962 distinct, 27727 generated, depth 14
+SAME specs/sailfish.spock three_nodes: no error, 109604 distinct, 300492 generated, depth 16
+SAME specs/cf1s_folklore.spock four_procs: no error, 2057174 distinct, 22438432 generated, depth 25
+SAME specs/slush.spock medium: no error, 9886336 distinct, 65138523 generated, depth 90
+SAME specs/slush.spock small: no error, 274678 distinct, 1621541 generated, depth 43
+SAME specs/boulanger.spock three_procs: no error, 7866982 distinct, 63482135 generated, depth 84
+SAME specs/token_ring.spock six: no error, 46656 distinct, 248832 generated, depth 1
+SAME specs/readers_writers.spock three: no error, 21527 distinct, 59674 generated, depth 13
+SAME specs/chameneos.spock four: no error, 34534 distinct, 104697 generated, depth 13
+SAME specs/coffee_can.spock hundred_beans: no error, 5150 distinct, 20002 generated, depth 1
+SAME specs/coffee_can.spock thousand_beans: no error, 501500 distinct, 2000002 generated, depth 1
+SAME specs/voting.spock three_acceptors: no error, 77 distinct, 280 generated, depth 11
+SAME specs/hour_clock.spock hc: no error, 12 distinct, 24 generated, depth 1
+SAME specs/hour_clock.spock hc2: no error, 12 distinct, 24 generated, depth 1
+SAME specs/hour_clock.spock live: no error, 12 distinct, 24 generated, depth 1
+SAME specs/asynch_interface.spock three_data: no error, 12 distinct, 30 generated, depth 2
+SAME specs/channel.spock three_data: no error, 12 distinct, 30 generated, depth 2
+SAME specs/fifo.spock three_messages: no error, 3864 distinct, 9660 generated, depth 11
+SAME specs/alternating_bit.spock two_data: no error, 240 distinct, 1392 generated, depth 10
+SAME specs/ab_correctness.spock two_data: no error, 20 distinct, 36 generated, depth 3
+SAME specs/internal_memory.spock two_procs: no error, 4408 distinct, 21400 generated, depth 10
+SAME specs/write_through_cache.spock two_procs: no error, 5196 distinct, 28170 generated, depth 18
+SAME specs/echo.spock three_nodes: no error, 75 distinct, 116 generated, depth 16
+SAME specs/german_control.spock two_nodes: no error, 735 distinct, 1946 generated, depth 19
+SAME specs/acp_nb.spock two_participants: no error, 4284 distinct, 23972 generated, depth 19
+SAME specs/acp_nb.spock all_commit: temporal property State::all_commit violated, after 4 states, 4284 distinct, 23972 generated, depth 19
+SAME specs/acp_nb.spock all_abort: temporal property State::all_abort violated, after 14 states, 4284 distinct, 23972 generated, depth 19
+SAME specs/acp_nb.spock decision_reached_no_fault: temporal property State::decision_reached_no_fault violated, after 4 states, 4284 distinct, 23972 generated, depth 19
+SAME specs/acp_nb.spock abort_implies_no_vote: invariant State::abort_implies_no_vote violated, after 3 states, 32 distinct, 44 generated, depth 3
+SAME specs/acp_nb.spock stronger_ac3_1: invariant State::stronger_ac3_1 violated, after 10 states, 1808 distinct, 7922 generated, depth 10
+SAME specs/acp_sb.spock three_participants: no error, 54944 distinct, 218128 generated, depth 21
+SAME specs/acp_sb.spock valid: no error, 54944 distinct, 218128 generated, depth 21
+SAME specs/acp_sb.spock decision_reached_no_fault: temporal property State::decision_reached_no_fault violated, after 5 states, 54944 distinct, 218128 generated, depth 21
+SAME specs/acp_sb.spock abort_implies_no_vote: invariant State::abort_implies_no_vote violated, after 3 states, 80 distinct, 84 generated, depth 3
+SAME specs/acp_sb.spock ac5: temporal property State::ac5 violated, after 6 states, 54944 distinct, 218128 generated, depth 21
+SAME specs/acp_nb_wrong.spock two_participants: invariant State::ac1 violated, after 13 states, 11852 distinct, 59206 generated, depth 13
+SAME specs/tcp.spock two_peers: no error, 1182 distinct, 6322 generated, depth 14
+SAME specs/span_tree.spock five_nodes: no error, 1236 distinct, 10278 generated, depth 5
+SAME specs/two_phase_btm.spock three_rms: no error, 1245 distinct, 4851 generated, depth 15
+SAME specs/cigarette_smokers.spock three_ingredients: no error, 6 distinct, 15 generated, depth 2
+SAME specs/lock.spock two_procs: no error, 12 distinct, 21 generated, depth 5
+SAME specs/majority.spock three_values: no error, 2733 distinct, 3459 generated, depth 6
+SAME specs/single_lane_bridge.spock two_each_way: no error, 3605 distinct, 20181 generated, depth 29
+SAME specs/binary_search.spock five_values: no error, 27953 distinct, 34383 generated, depth 6
+SAME specs/quicksort.spock three_values: no error, 4548 distinct, 11223 generated, depth 9
+SAME specs/simple.spock five: no error, 723 distinct, 1842 generated, depth 11
+SAME specs/simple_regular.spock eight: no error, 277726 distinct, 1454776 generated, depth 25
+SAME specs/prisoners.spock four: no error, 214 distinct, 860 generated, depth 14
+SAME specs/prisoner.spock three: no error, 16 distinct, 49 generated, depth 5
+SAME specs/prisoner.spock three_light_unknown: no error, 62 distinct, 188 generated, depth 10
+SAME specs/prisoner.spock solo: no error, 2 distinct, 3 generated, depth 2
+SAME specs/prisoner.spock solo_light_unknown: no error, 4 distinct, 6 generated, depth 2
+SAME specs/die_harder.spock three_and_five: invariant State::not_solved violated, after 7 states, 14 distinct, 73 generated, depth 7
+SAME specs/die_hardest.spock five_three_three: invariant State::not_solved violated, after 12 states, 12432 distinct, 97704 generated, depth 12
+SAME specs/cat.spock odd_boxes: no error, 30 distinct, 78 generated, depth 1
+SAME specs/cat.spock even_boxes: no error, 48 distinct, 128 generated, depth 1
+SAME specs/barrier.spock six: no error, 64 distinct, 194 generated, depth 7
+SAME specs/barriers.spock six: no error, 29279 distinct, 104515 generated, depth 93
+SAME specs/pcr_clean.spock five: no error, 63 distinct, 99 generated, depth 10
+SAME specs/pcr_stages.spock five: no error, 83 distinct, 93 generated, depth 23
+SAME specs/pcr_product.spock five: no error, 305 distinct, 376 generated, depth 23
+SAME specs/yo_yo.spock five_nodes: no error, 60 distinct, 110 generated, depth 19
+SAME specs/sync_termination_detection.spock seven: no error, 129 distinct, 3722 generated, depth 1
+SAME specs/yo_yo_pruning.spock five_nodes: no error, 102 distinct, 157 generated, depth 31
+SAME specs/yo_yo_pruning.spock all_graphs: no error, 26731 distinct, 48535 generated, depth 39
+SAME specs/german_data.spock two_nodes: no error, 852 distinct, 2493 generated, depth 19
+SAME specs/german_cmp_with_mutex.spock two_nodes: no error, 1107 distinct, 3281 generated, depth 19
+SAME specs/simplified_paxos.spock four_replicas: no error, 1207 distinct, 13290 generated, depth 22
+SAME specs/fast_paxos.spock four_replicas: no error, 25617 distinct, 320053 generated, depth 22
+SAME specs/consensus.spock inductive: no error, 4 distinct, 7 generated, depth 1
+SAME specs/consensus.spock three_values: no error, 4 distinct, 4 generated, depth 2
+SAME specs/consensus.spock live: no error, 4 distinct, 4 generated, depth 2
+SAME specs/two_phase_handshake.spock mc: no error, 4 distinct, 5 generated, depth 4
+SAME specs/increment_abstract.spock two_threads: no error, 4 distinct, 5 generated, depth 3
+SAME specs/increment_locked.spock two_threads: no error, 9 distinct, 9 generated, depth 5
+SAME specs/increment_racy.spock two_threads: step property refines increment_abstract::main via State::as_abstract violated, after 5 states, 12 distinct, 13 generated, depth 5
+SAME specs/scheduling_allocator.spock three_clients: no error, 1690 distinct, 5854 generated, depth 7
+SAME specs/allocator_implementation.spock three_clients: no error, 17701 distinct, 64414 generated, depth 16
+SAME specs/inner_sequential.spock mc: no error, 3528 distinct, 24368 generated, depth 9
+SAME specs/internal_memory.spock live: no error, 4408 distinct, 21400 generated, depth 10
+SAME specs/async_termination_detection.spock four: no error, 4097 distinct, 53271 generated, depth 14
+SAME specs/voting.spock three_ballots: no error, 6752 distinct, 26905 generated, depth 16
+SAME specs/paxos.spock three_acceptors: no error, 3921 distinct, 23467 generated, depth 17
+SAME specs/paxos.spock three_ballots: no error, 185369 distinct, 1350916 generated, depth 25
+SAME specs/voucher_life_cycle.spock three_vouchers: no error, 64 distinct, 193 generated, depth 7
+SAME specs/voucher_transaction.spock issue: no error, 4199 distinct, 26848 generated, depth 11
+SAME specs/voucher_transaction.spock transfer: no error, 4197 distinct, 26848 generated, depth 11
+SAME specs/voucher_transaction.spock redeem: no error, 4199 distinct, 26848 generated, depth 11
+SAME specs/voucher_transaction.spock cancel: no error, 4199 distinct, 26848 generated, depth 11
+SAME specs/write_through_cache.spock live: no error, 5196 distinct, 28170 generated, depth 18
+SAME specs/scheduling_allocator.spock refinement: no error, 1690 distinct, 5854 generated, depth 7
+SAME specs/find_highest.spock mc: no error, 742 distinct, 1523 generated, depth 5
+SAME specs/bcast_byz.spock four: no error, 14424 distinct, 227344 generated, depth 7
+SAME specs/bcast_byz.spock no_bcast: no error, 45 distinct, 90 generated, depth 1
+SAME specs/nbacc_ray97.spock two: no error, 3016 distinct, 48296 generated, depth 7
+SAME specs/nbacg_guer01.spock three: no error, 24922 distinct, 159538 generated, depth 16
+SAME specs/elevator.spock safety_small: no error, 4122 distinct, 14296 generated, depth 36
+SAME specs/elevator.spock liveness_medium: no error, 4122 distinct, 14296 generated, depth 36
+SAME specs/elevator.spock liveness_large: no error, 50653 distinct, 230803 generated, depth 39
+SAME specs/disruptor_spmc.spock spmc: no error, 8496 distinct, 28049 generated, depth 82
+SAME specs/disruptor_mpmc.spock mpmc: no error, 112929 distinct, 422781 generated, depth 81
+SAME specs/disruptor_mpmc.spock mpmc_liveliness: no error, 14365 distinct, 44581 generated, depth 61
+SAME specs/least_circular_substring.spock small: no error, 8554 distinct, 8681 generated, depth 95
+SAME specs/least_circular_substring.spock medium: no error, 1007232 distinct, 1017073 generated, depth 131
+SAME specs/stale_shrink.spock patient: no error, 16848 distinct, 33477 generated, depth 52
+SAME specs/stale_shrink.spock tie_break_cascade: invariant State::safety violated, after 16 states, 32551 distinct, 57417 generated, depth 16
+SAME specs/stale_shrink.spock patient_too_short: invariant State::safety violated, after 10 states, 2132 distinct, 4451 generated, depth 10
+SAME specs/stale_shrink.spock patient_waits_twice: no error, 43348 distinct, 79074 generated, depth 64
+SAME specs/span_tree_test.spock four_nodes: no error, 3984 distinct, 21784 generated, depth 4
+SAME specs/dining_philosophers_pcal.spock five: no error, 67 distinct, 336 generated, depth 29
+SAME specs/ewd998_pcal.spock three: no error, 321370 distinct, 2609134 generated, depth 47
+SAME specs/sliding_puzzles.spock klotski: invariant State::klotski_goal violated, after 117 states, 23981 distinct, 81476 generated, depth 117
+SAME specs/queens_pluscal.spock four: invariant State::no_solutions violated, after 5 states, 40 distinct, 62 generated, depth 5
+SAME specs/spanning.spock mc: invariant State::type_ok violated, after 3 states, 5 distinct, 23 generated, depth 3
+SAME specs/kvstore.spock three_keys: no error, 2641 distinct, 28585 generated, depth 9
+SAME specs/huang.spock five: no error, 81256 distinct, 1165101 generated, depth 21
+SAME specs/dijkstra_mutex.spock three: no error, 90882 distinct, 282810 generated, depth 54
+SAME specs/dijkstra_mutex.spock four: no error, 33288512 distinct, 146157716 generated, depth 89
+SAME specs/ewd687a.spock mc: no error, 18028 distinct, 135863 generated, depth 27
+SAME specs/key_value_store.spock small: no error, 3409605 distinct, 56349379 generated, depth 23
+SAME specs/key_value_store.spock medium: no error, 17220672 distinct, 365609473 generated, depth 22
+SAME specs/checkpoint_coordination.spock three: no error, 901692 distinct, 22354783 generated, depth 29
+SAME specs/checkpoint_coordination.spock failure: invariant State::safety_invariant violated, after 12 states, 88152 distinct, 1253774 generated, depth 12
+SAME specs/ewd998.spock small: no error, 1520618 distinct, 10507635 generated, depth 59
+SAME specs/btree.spock mc: no error, 374727 distinct, 2820091 generated, depth 38
+SAME specs/par_reach.spock mc: no error, 393 distinct, 747 generated, depth 18
+SAME specs/ewd998_chan.spock three: no error, 1524022 distinct, 11906499 generated, depth 58
+SAME specs/crdt.spock mc: no error, 25000 distinct, 900001 generated, depth 16
+SAME specs/replicated_log.spock mc: no error, 1363 distinct, 11617 generated, depth 13
+SAME specs/replicated_log.spock exec_fair: no error, 1363 distinct, 11617 generated, depth 13
+SAME specs/replicated_log.spock stuttering: temporal property State::convergence violated, after 2 states, 1363 distinct, 11617 generated, depth 13
+SAME specs/replicated_log.spock insufficiently_fair_a: temporal property State::convergence violated, after 4 states, 1363 distinct, 11617 generated, depth 13
+SAME specs/replicated_log.spock insufficiently_fair_b: temporal property State::convergence violated, after 28 states, 1363 distinct, 11617 generated, depth 13
+SAME specs/replicated_log.spock insufficiently_fair_c: temporal property State::convergence violated, after 22 states, 1363 distinct, 11617 generated, depth 13
+SAME specs/replicated_log.spock effectively_false_a: no error, 1363 distinct, 11617 generated, depth 13
+SAME specs/replicated_log.spock effectively_false_b: no error, 1363 distinct, 11617 generated, depth 13
+SAME specs/bosco.spock four: no error, 1072452 distinct, 29223200 generated, depth 10
+SAME specs/aba_asyn_byz.spock four: no error, 5843977 distinct, 85121584 generated, depth 45
+SAME specs/coffee_can.spock three_thousand_beans: no error, 4504500 distinct, 18000002 generated, depth 1
+SAME specs/dining_philosophers.spock anim: no error, 58 distinct, 174 generated, depth 6
+SAME specs/reachable.spock mc: no error, 8 distinct, 11 generated, depth 6
+SAME specs/inner_serial.spock mc: no error, 195 distinct, 6181 generated, depth 5
+SAME specs/flash_with_mutex.spock mc: no error, 2024 distinct, 7432 generated, depth 21
+SAME specs/flash_with_mutex.spock live: no error, 8096 distinct, 29716 generated, depth 21
+SAME specs/hanoi.spock three_disks: invariant State::not_solved violated, after 8 states, 25 distinct, 53 generated, depth 8
+SAME specs/pcon_proof.spock mc: no error, 1009133 distinct, 17459828 generated, depth 28
+SAME specs/elevator.spock safety_medium: no error, 17997111 distinct, 120668970 generated, depth 54
+SAME specs/elevator.spock safety_large: no error, 59007145 distinct, 545380491 generated, depth 44
+SAME specs/real_time_hour_clock.spock mc: temporal property State::error_temporal violated, after 2 states, 216 distinct, 696 generated, depth 2
+SAME specs/braf.spock braf: no error, 3316 distinct, 128581 generated, depth 10
+SAME specs/tlcmc.spock graph_7: no error, 2590 distinct, 2790 generated, depth 51
+SAME specs/bcast_folklore.spock four: no error, 501552 distinct, 9718336 generated, depth 9
+SAME specs/lock_hs.spock two_procs: no error, 28 distinct, 41 generated, depth 10
+SAME specs/sums_even.spock mc: no error, 0 distinct, 0 generated, depth 0
+SAME specs/simple_math.spock seven_values: no error, 0 distinct, 0 generated, depth 0
+SAME specs/transitive_closure.spock up_to_three: no error, 0 distinct, 0 generated, depth 0
+SAME specs/stones.spock forty_pounds: no error, 0 distinct, 0 generated, depth 0
+SAME specs/reachability_test.spock all_graphs: no error, 0 distinct, 0 generated, depth 0
+SAME specs/car_talk_puzzle.spock model_1: no error, 0 distinct, 0 generated, depth 0
+SAME specs/car_talk_puzzle.spock model_2: no error, 0 distinct, 0 generated, depth 0
+179 models: 179 the same, 0 different
+179 models: 179 the same, 0 different

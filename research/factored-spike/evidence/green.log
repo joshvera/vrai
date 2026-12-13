@@ -1,0 +1,21 @@
+    Finished `gate` profile [optimized] target(s) in 0.48s
+a932775db38a7947cabdef99376bdc092861aa9f1139497ef0858e936f3b6a26  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+1 test, 0 benchmarks
+
+running 1 test
+test ring::factored_pair_projection ... 
+thread 'ring::factored_pair_projection' (332853666) panicked at crates/spock_engine/src/factored/ring.rs:73:5:
+assertion `left == right` failed
+  left: {Ring(0, None), Ring(0, Some(0)), Ring(0, Some(1)), Ring(0, Some(2)), Ring(1, None), Ring(2, None), Ring(4, None)}
+ right: {Ring(0, Some(0)), Ring(0, Some(1)), Ring(0, Some(2)), Ring(1, None), Ring(2, None), Ring(4, None)}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    ring::factored_pair_projection
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.01s
+
+error: Recipe `factored-test` failed with exit code 101

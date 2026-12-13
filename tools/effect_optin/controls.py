@@ -40,8 +40,6 @@ def consumers(work, out):
         folder = out / side
         command = [sys.executable, "-B", "bench/effects/rq1.py", "--spock",
                    work / side / "spock/target/gate/spock"]
-        if side == "base":
-            command.append("--legacy-traits")
         subprocess.run([*command, "--ir-only", "--out", folder / "ir"], cwd=spock, check=True)
         results = json.loads((folder / "ir/rq1.json").read_text())["results"]
         inventory[side] = {(r["bench"], r["model"]) for r in results if r["same_ir"] is True}

@@ -15,7 +15,7 @@ mod logs;
 mod lower;
 mod order;
 mod pure;
-pub use pure::effect_candidates;
+pub use pure::{effects_written_trait, spell_effects};
 pub mod symmetry;
 mod trace;
 
@@ -30,7 +30,7 @@ pub use lower::{
     lower, lower_abstract, lower_with_expect, lower_with_expect_abstract, lower_with_expect_files,
 };
 pub use spock_syntax::{Disk, FileIdentity, FileIdentityError, Files, SourceRoot, SourceRootError};
-pub use trace::{Probe, strict_trace, trace, trace_line};
+pub use trace::{Probe, check_no_duplicate_json_keys, strict_trace, trace, trace_line};
 
 #[inline(always)]
 pub(crate) fn grow_stack<R>(f: impl FnOnce() -> R) -> R {

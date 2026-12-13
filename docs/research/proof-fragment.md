@@ -230,13 +230,14 @@ an IR result. It cannot certify every invocation of a binary.
 
 ## Decisions reserved for Josh
 
-* Adopt this bounded boundary or widen it and add proof cases. Resolve any
-  incompatible source semantics before claiming agreement.
-* Accept explicit residual trust for one invocation or require verified
-  parsing, export and execution links before a released source guarantee.
-* Freeze a pinned 0.16 subset with explicit exclusions or expand coverage
-  and rerun differentials before release.
-* Keep redb step 5 deferred or reopen certificate work and review under #259.
+* Decided 2026-12-13: adopt this bounded first fragment. Widen it one construct
+  at a time, with proof cases for each. Resolve any incompatible source
+  semantics before claiming agreement.
+* Decided 2026-12-13: for #273, record the residual trust explicitly for each
+  invocation and discharge the trusted links one by one.
+* Decided 2026-12-13: fold the 0.16 release scope into the 0.17 integration
+  ([#282](https://github.com/joshvera/vrai/pull/282)), using freeze-and-exclude.
+* Decided 2026-12-13: keep redb step 5 deferred.
 
 No wording changes proposed now. Separately, Josh could later consider a
 bounded C4 addition after both proofs, a C5 extension after reverse transfer,

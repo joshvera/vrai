@@ -1,0 +1,1 @@
+{"version":1,"spec":"specs/key_value_store.spock","model":"small","outcome":{"kind":"ok"},"distinct":3409605,"generated":56349379,"depth":23,"seconds":224.889056417,"unchecked":[],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}

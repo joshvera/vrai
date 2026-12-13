@@ -129,7 +129,7 @@ pub fn run(args: LintArgs) -> ExitCode {
 
 fn trait_effects(spec: &str, source: &str) -> Vec<Lint> {
     let Ok(file) = spock_syntax::parse(source) else { return Vec::new() };
-    spock_types::effect_candidates(&file)
+    spock_types::effects_written_trait(&file)
         .map(|t| Lint {
             code: "trait-effect",
             severity: "note",

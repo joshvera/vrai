@@ -1,0 +1,28 @@
+a80f373bcb24e8981b6776a2644d60c52d64260e
+     Removed 203 files, 344.7MiB total
+   Compiling spock_ir v0.15.0 (/private/tmp/factored-spike.DCfjCg/ring-red.O09HQj/spock/crates/spock_ir)
+   Compiling spock_syntax v0.15.0 (/private/tmp/factored-spike.DCfjCg/ring-red.O09HQj/spock/crates/spock_syntax)
+   Compiling spock_types v0.15.0 (/private/tmp/factored-spike.DCfjCg/ring-red.O09HQj/spock/crates/spock_types)
+   Compiling spock_engine v0.15.0 (/private/tmp/factored-spike.DCfjCg/ring-red.O09HQj/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 4m 30s
+7515543bab57cd59e763b4f0d2c2952a534cb413e348348e9caf19047ba51368  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+1 test, 0 benchmarks
+
+running 1 test
+test ring::factored_pair_projection ... 
+thread 'ring::factored_pair_projection' (333044199) panicked at crates/spock_engine/src/factored/ring.rs:99:5:
+assertion `left == right` failed
+  left: {Ring(0, None), Ring(0, Some(0)), Ring(0, Some(1)), Ring(0, Some(2)), Ring(1, None), Ring(2, None), Ring(4, None)}
+ right: {Ring(0, Some(0)), Ring(0, Some(1)), Ring(0, Some(2)), Ring(1, None), Ring(2, None), Ring(4, None)}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    ring::factored_pair_projection
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.02s
+
+error: Recipe `factored-test` failed with exit code 101
+error: Recipe `factored-ring-red` failed with exit code 101

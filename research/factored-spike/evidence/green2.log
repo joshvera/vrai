@@ -1,0 +1,200 @@
+     Removed 43 files, 113.8MiB total
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+warning: enum `D` is never used
+ --> crates/spock_engine/src/factored/diagram.rs:9:10
+  |
+9 | pub enum D { Zero, One, Test(Rc<Node>) }
+  |          ^
+  |
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: struct `Node` is never constructed
+  --> crates/spock_engine/src/factored/diagram.rs:12:12
+   |
+12 | pub struct Node { var:usize, children:Box<[D]>, support:u128 }
+   |            ^^^^
+
+warning: methods `id`, `var`, `support`, and `holds` are never used
+  --> crates/spock_engine/src/factored/diagram.rs:14:8
+   |
+13 | impl D {
+   | ------ methods in this implementation
+14 |     fn id(&self)->usize { match self {Zero=>0,One=>1,Self::Test(n)=>Rc::as_ptr(n) as usize} }
+   |        ^^
+15 |     fn var(&self)->usize {match self {Self::Test(n)=>n.var,_=>usize::MAX}}
+   |        ^^^
+16 |     pub fn support(&self)->u128 {match self {Self::Test(n)=>n.support,_=>0}}
+   |            ^^^^^^^
+17 |     pub fn holds(&self,row:&[usize])->Result<bool> {
+   |            ^^^^^
+
+warning: enum `Op` is never used
+  --> crates/spock_engine/src/factored/diagram.rs:30:6
+   |
+30 | enum Op { And, Or, Minus }
+   |      ^^
+
+warning: type alias `Key` is never used
+  --> crates/spock_engine/src/factored/diagram.rs:31:6
+   |
+31 | type Key=(usize,Box<[usize]>);
+   |      ^^^
+
+warning: struct `Arena` is never constructed
+  --> crates/spock_engine/src/factored/diagram.rs:33:8
+   |
+33 | struct Arena {
+   |        ^^^^^
+
+warning: struct `Diagrams` is never constructed
+  --> crates/spock_engine/src/factored/diagram.rs:40:12
+   |
+40 | pub struct Diagrams(RefCell<Arena>);
+   |            ^^^^^^^^
+
+warning: multiple methods are never used
+   --> crates/spock_engine/src/factored/diagram.rs:42:8
+    |
+ 41 | impl Diagrams {
+    | ------------- methods in this implementation
+ 42 |     fn node(&self,var:usize,cs:Vec<D>)->D {
+    |        ^^^^
+...
+ 52 |     pub fn cell(&self,var:usize,n:usize,target:usize)->D {
+    |            ^^^^
+...
+ 55 |     pub fn and(&self,a:&D,b:&D)->D {self.apply(Op::And,a,b)}
+    |            ^^^
+ 56 |     pub fn or(&self,a:&D,b:&D)->D {self.apply(Op::Or,a,b)}
+    |            ^^
+ 57 |     pub fn minus(&self,a:&D,b:&D)->D {self.apply(Op::Minus,a,b)}
+    |            ^^^^^
+ 58 |     fn apply(&self,op:Op,a:&D,b:&D)->D {
+    |        ^^^^^
+...
+ 81 |     fn exists(&self,x:&D,remove:u128)->D {
+    |        ^^^^^^
+...
+ 93 |     pub fn rename(&self,x:&D)->D {
+    |            ^^^^^^
+...
+100 |     pub fn image(&self,enabled:&D,factors:&[D],delayed:bool)->D {
+    |            ^^^^^
+...
+115 |     pub fn count(&self,x:&D,widths:&[usize])->Result<u64>{
+    |            ^^^^^
+...
+134 |     pub fn collect(&self){
+    |            ^^^^^^^
+
+warning: type alias `Env` is never used
+ --> crates/spock_engine/src/factored/eval.rs:6:10
+  |
+6 | pub type Env=BTreeMap<LocalId,V>;
+  |          ^^^
+
+warning: function `args` is never used
+ --> crates/spock_engine/src/factored/eval.rs:7:8
+  |
+7 | pub fn args(values:Vec<V>)->Env {values.into_iter().enumerate().map(|(i,v)|(LocalId(i as u32),v)).collect()}
+  |        ^^^^
+
+warning: struct `Eval` is never constructed
+ --> crates/spock_engine/src/factored/eval.rs:9:12
+  |
+9 | pub struct Eval<'p>{
+  |            ^^^^
+
+warning: multiple methods are never used
+   --> crates/spock_engine/src/factored/eval.rs:16:12
+    |
+ 15 | impl Eval<'_>{
+    | ------------- methods in this implementation
+ 16 |     pub fn domain(&self,t:Ty)->Result<Vec<Value>>{
+    |            ^^^^^^
+...
+ 40 |     fn product(&self,ts:impl Iterator<Item=Ty>)->Result<Vec<Vec<Value>>>{
+    |        ^^^^^^^
+...
+ 51 |     pub fn members(&mut self,domain:&Domain,env:&Env,g:&mut D)->Result<Vec<(Value,D)>>{
+    |            ^^^^^^^
+...
+ 58 |     fn fault(&mut self,g:&mut D,bad:&D,message:&str,span:Span){
+    |        ^^^^^
+...
+ 63 |     fn binary(&mut self,op:BinOp,a:V,b:V,g:&mut D,span:Span)->Result<V>{
+    |        ^^^^^^
+...
+101 |     pub fn exprs(&mut self,xs:&[Expr],env:&Env,g:&mut D)->Result<Vec<V>>{
+    |            ^^^^^
+...
+104 |     pub fn expr(&mut self,e:&Expr,env:&Env,g:&mut D)->Result<V>{
+    |            ^^^^
+
+warning: enum `V` is never used
+ --> crates/spock_engine/src/factored/value.rs:7:10
+  |
+7 | pub enum V {
+  |          ^
+
+warning: multiple associated items are never used
+  --> crates/spock_engine/src/factored/value.rs:15:12
+   |
+14 | impl V {
+   | ------ associated items in this implementation
+15 |     pub fn lit(v:Value)->Self { Self::Scalar(vec![(v,One)]) }
+   |            ^^^
+16 |     pub fn cases(&self)->Result<&[(Value,D)]>{
+   |            ^^^^^
+...
+19 |     pub fn fixed(&self)->Result<Value>{
+   |            ^^^^^
+...
+26 |     pub fn yes(&self)->Result<D>{Ok(lookup(self.cases()?,&Value::Bool(true)))}
+   |            ^^^
+27 |     pub fn set(&self)->Result<&[(Value,D)]>{
+   |            ^^^
+...
+30 |     pub fn field(&self,i:u32)->Result<&V>{
+   |            ^^^^^
+...
+33 |     pub fn read(&self,row:&[usize])->Result<Value>{
+   |            ^^^^
+
+warning: function `lookup` is never used
+  --> crates/spock_engine/src/factored/value.rs:44:8
+   |
+44 | pub fn lookup(xs:&[(Value,D)],v:&Value)->D{
+   |        ^^^^^^
+
+warning: methods `add`, `boolean`, `equal`, and `select` are never used
+  --> crates/spock_engine/src/factored/value.rs:48:12
+   |
+47 | impl Diagrams {
+   | ------------- methods in this implementation
+48 |     pub fn add(&self,xs:&mut Vec<(Value,D)>,v:Value,g:D){
+   |            ^^^
+...
+53 |     pub fn boolean(&self,g:D)->V{
+   |            ^^^^^^^
+...
+59 |     pub fn equal(&self,a:&V,b:&V)->Result<D>{
+   |            ^^^^^
+...
+81 |     pub fn select(&self,g:&D,a:V,b:V)->Result<V>{
+   |            ^^^^^^
+
+warning: `spock_engine` (lib test) generated 16 warnings
+    Finished `gate` profile [optimized] target(s) in 2m 48s
+5d0ee9b907e0f9429f20cf0fb3cd90a0fb41db798b613adee1cf156f1f694d21  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+2 tests, 0 benchmarks
+
+running 2 tests
+test factored::controls::factored_jit_parent_order ... false: Report { distinct: 3, generated: 3, depth: 2, elapsed: 13.436958ms, outcome: InvariantViolated { name: "State::avoid_two", trace: [State { action: None, args: [], fields: [Int(0)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(2)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+true: Report { distinct: 3, generated: 3, depth: 2, elapsed: 4.538166ms, outcome: InvariantViolated { name: "State::avoid_three", trace: [State { action: None, args: [], fields: [Int(1)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(3)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+ok
+test factored::ring::factored_pair_projection ... bag N=3: pairs {0, 1, 2, 4}, conserved {Ring(0, Some(0)), Ring(0, Some(1)), Ring(0, Some(2)), Ring(1, None), Ring(2, None), Ring(4, None)}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.06s
+

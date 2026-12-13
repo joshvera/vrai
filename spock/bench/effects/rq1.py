@@ -32,7 +32,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import statistics
 import subprocess
 import sys
@@ -145,8 +144,6 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--ir-only", action="store_true",
                     help="check effect and wrapped IR on every selected model without timing searches")
-    ap.add_argument("--legacy-traits", action="store_true",
-                    help="for the pre-opt-in engine only, spell effect declarations as trait")
     ap.add_argument("--skip-refused", action="store_true",
                     help="skip, and list, benchmarks the engine refuses to load")
     ap.add_argument("--out", default="rq1-out")
@@ -163,25 +160,14 @@ def main():
     skipped = []
     failed = False
     with tempfile.TemporaryDirectory() as tmp:
-        if a.legacy_traits:
-            # Keep sibling imports (voucher_life_cycle) beside the legacy and wrapped specs.
-            for sibling in HERE.glob("*.spock"):
-                shutil.copyfile(sibling, Path(tmp) / sibling.name)
         for name, efile, emodel, ifile, imodel, binding in benches:
             efile, ifile = ROOT / efile, ROOT / ifile
-            original = efile
-            if a.legacy_traits:
-                source, count = re.subn(r"(?m)^effect(?=\s+\w+\s*\{)", "trait", efile.read_text())
-                if count != len(binding):
-                    raise SystemExit(f"{name}: expected {len(binding)} effect declarations, got {count}")
-                efile = Path(tmp) / efile.name
-                efile.write_text(source)
             if a.skip_refused:
                 refused = [(f, err) for f, m in ((efile, emodel), (ifile, imodel))
                            for _, err in [lower(spock, f, m)] if err is not None]
                 if refused:
                     f, err = refused[0]
-                    skipped.append({"bench": name, "file": str((original if f == efile else f).relative_to(ROOT)),
+                    skipped.append({"bench": name, "file": str(f.relative_to(ROOT)),
                                     "error": first_error(err)})
                     print(f"{name:32} SKIPPED: {skipped[-1]['file']}: {skipped[-1]['error']}", flush=True)
                     continue

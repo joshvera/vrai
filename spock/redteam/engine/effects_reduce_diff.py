@@ -105,7 +105,7 @@ def main():
     ap.add_argument("--spock", default="target/release/spock")
     ap.add_argument("--base", required=True, help="baseline binary matching --base-root")
     ap.add_argument("--base-root", type=pathlib.Path,
-                    help="baseline spock checkout using the original declaration syntax")
+                    help="baseline spock checkout with matching benchmark sources")
     ap.add_argument("--timeout", type=float, default=20.0)
     ap.add_argument("roots", nargs="*", default=ROOTS)
     args = ap.parse_args()
@@ -126,10 +126,8 @@ def main():
                 raise SystemExit(f"{root}: inventory mismatch {sorted(old ^ names)}")
             for name in names:
                 path = pathlib.Path(root) / name
-                before = (args.base_root / path).read_text()
-                after = path.read_text()
-                if before != after and before != re.sub(r"(?m)^([ \t]*)effect\b", r"\1trait", after):
-                    raise SystemExit(f"{path}: baseline input differs beyond effect spelling")
+                if (args.base_root / path).read_bytes() != path.read_bytes():
+                    raise SystemExit(f"{path}: baseline input differs")
         print(f"{root}: {len(names)} files", flush=True)
         files.update(str(pathlib.Path(root) / name) for name in names)
     env = dict(os.environ)

@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.20 (explicit effect opt-in, §1), rev 2.19 (generic and imported traits under the effect checks, §1); rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.21 (explicit effect opt-in, §1), rev 2.20 (contextual keyword, §1), rev 2.19 (generic and imported traits under the effect checks, §1); rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -53,7 +53,10 @@ how Spock implements them.
 
 ### Syntax
 
-Rev 2.20. The experimental contextual keyword `effect` opts a declaration into F0014.
+Rev 2.21. The contextual keyword `effect` introduced in rev 2.20 now opts a declaration
+into F0014. It remains an ordinary name outside item position. The syntax tree records
+the keyword and `spock fmt` preserves it. Explicitly using `spock fmt --effects` can
+change acceptance and operation traces by converting non-pure traits to effects.
 The keyword belongs to the declaration and survives imports and generic instantiation.
 A plain `trait` keeps Spock's opacity, move and commit rules for `any I`. It can exchange
 two fields of the same interface if both values move exactly once. Unpinned plain traits
@@ -122,12 +125,14 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
 
 Run `just effect-optin WORK [CANDIDATE]` at the repository root with a new directory
 outside the checkout. The candidate defaults to HEAD. The recipe builds fresh isolated
-checkouts of `ee94f371f70268a3602b3efdc0ec319ab429ec07` and the resolved commit,
+checkouts of `f1b270cfed6e13128662cba4662e0021a3de6836` and the resolved commit,
 ignores Git replacement refs and runs the Python checks with optimization level 2.
-The baseline engine reads its original sources. For the RQ1 VM smoke test the candidate
-harness spells declarations as `trait` for that engine only.
+Both engines read the same RQ1 sources. The reduction comparison requires byte-identical
+sources at both commits.
 
-The measured migration changes 328 declarations in 282 files (238 with one, 42 with
+The base already includes 322 declarations in 277 files migrated by #128. The narrowing
+opts in six further declarations in five files. Together they cover 328 declarations
+in 282 files (238 with one, 42 with
 two, two with three). The import-only library is exercised through `imported_ring`.
 `WORK/audit/migration.tsv` records counts and SHA-256 per file. The other TSVs give
 each model's disposition and mark counts. The comparison checks action names and
@@ -148,7 +153,7 @@ full operation records, including constructors. These are static counts. Rows ov
 | Plain benchmark exports, models / marks | 12 / 49 | 12 / 0 |
 
 No refused fixture became accepted. Three syntax refusals are included in the 200.
-Only the diagnostic for the effect with laws changed. Two additional plain benchmark
+Two additional plain benchmark
 reports refuse unbound abstract inputs. Discipline retains the three dual-pipeline
 models through a separate explicit-effect copy. All 12 plain exports now have zero
 marks and no Discipline layout. The targeted Lean runs evaluate the deciders on
@@ -992,12 +997,3 @@ version the testbed's driver pins.
 3. Scale beyond 10^5 states (above); version 3 and chunks are done.
 4. (per-key instances and `on` done in rev 2.9) `state` compared without interface fields, `ops` in `log`-action
    and multi-log modes.
-
-
-## Shortcuts
-
-- ISSUE-NEEDED. Verify the editor update with the pinned Tree-sitter CLI and the
-  locked Bun dependencies. The local Bun rejects lockfile version 2 and the sandbox
-  lacks `vscode-textmate`. Local grammar tests alone could miss stale generated files
-  or incorrect highlighting. Close when the tree-sitter CI job passes typechecking,
-  editor tests, regeneration and the repository acceptance check on this change.

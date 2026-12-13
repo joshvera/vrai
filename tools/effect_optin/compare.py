@@ -25,20 +25,33 @@ def digest(path):
 
 
 def sources(base, head, out):
-    files = git("-C", head, "diff", "--no-ext-diff", "--diff-filter=M", "--name-only",
-                BASE, "HEAD", "--", "*.spock").splitlines()
+    # The base already includes #128. Count its declarations without rewriting
+    # them, then check the remaining fixtures against the actual merge base.
+    def modified(start, end):
+        return set(git("-C", head, "diff", "--no-ext-diff", "--diff-filter=M", "--name-only",
+                       start, end, "--", "*.spock").splitlines())
+
+    inherited = modified(BASE + "^", BASE)
+    added = modified(BASE, "HEAD")
+    require(len(inherited) == 277 and len(added) == 5 and inherited.isdisjoint(added),
+            f"unexpected migration scope: {len(inherited)} inherited, {sorted(added)} changed")
+    files = sorted(inherited | added)
     inventory = sha256(("\n".join(files) + "\n").encode()).hexdigest()
     require(inventory == "bd30b6714f89ddbf4e91bafd1e2887049177daeee1a9d1854a1b9d88dbba48ac",
             f"changed migration inventory ({len(files)} files, SHA-256 {inventory})")
-    counts = Counter()
+    counts, changes = Counter(), Counter()
     with (out / "migration.tsv").open("w") as log:
-        print("file", "declarations", "base-SHA256", "head-SHA256", sep="\t", file=log)
+        print("file", "declarations", "from", "base-SHA256", "head-SHA256", sep="\t", file=log)
         for path in files:
             old, new = base / path, head / path
             restored, n = re.subn(rb"\beffect(?=\s+\w+\s*(?:<[^>]*>)?\s*\{)", b"trait", new.read_bytes())
-            require(n and restored == old.read_bytes(), f"{path}: changed beyond declaration spelling")
+            expected = restored if path in added else new.read_bytes()
+            require(n and expected == old.read_bytes(), f"{path}: unexpected source change")
+            changes["opt-in" if path in added else "#128"] += n
             counts[n] += 1
-            print(path, n, digest(old), digest(new), sep="\t", file=log)
+            print(path, n, "opt-in" if path in added else "#128", digest(old), digest(new), sep="\t", file=log)
+    require(changes == {"#128": 322, "opt-in": 6}, changes)
+    print("declarations by change", dict(changes))
     print("migration", len(files), "files", sum(counts.elements()), "declarations", dict(counts))
     plain = sorted(str(p.relative_to(base)) for p in (base / "spock/bench/traits").glob("*.spock"))
     require(len(plain) == 5 and all(digest(base / p) == digest(head / p) for p in plain), "plain controls")
@@ -127,8 +140,7 @@ def compare(out, group, before, after, expected):
         print("spec", "model", "base", "head", "base_marks", "head_marks", sep="\t", file=log)
         for k in sorted(before):
             (x, a), (y, b) = before[k], after[k]
-            require(x == y or (x and y and k == ("tools/surface/cases/case0245_p_law_effect.spock", "mc")),
-                    f"{k}: {x} -> {y}")
+            require(x == y, f"{k}: {x} -> {y}")
             require(not b if group == "plain" else a == b, f"{k}: marks {a} -> {b}")
             print(*k, x or "ok", y or "ok", len(a), len(b), sep="\t", file=log)
     for side, rows in [("base", before), ("head", after)]:

@@ -241,9 +241,7 @@ fn generic_verdict(source: &str) -> String {
         out.push_str(word);
         if traits.contains(&word) {
             let next = rest.trim_start();
-            if matches!(prev.as_str(), "trait" | "effect" | "impl" | "any")
-                && !next.starts_with('<')
-            {
+            if matches!(prev.as_str(), "trait" | "effect" | "impl" | "any") && !next.starts_with('<') {
                 out.push_str("<Ph>");
             } else if prev != ":" && rest.starts_with("::") && !rest.starts_with("::<") {
                 out.push_str("::<Ph>");
