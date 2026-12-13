@@ -1,0 +1,8 @@
+export GIT_NO_REPLACE_OBJECTS := "1"
+export PYTHONOPTIMIZE := "2"
+
+# Experimental action comparison only. No change to the default lowering check.
+experimental-replay:
+    cd ../../formal/Pipeline && lake build Pipeline.Lowering.Compare:dynlib
+    cd ../../formal/Pipeline && lake env lean ../../research/alias-elim/Audit.lean
+    cd ../../formal/Pipeline && lake env lean --run ../../research/alias-elim/Replay.lean --experimental-alias-elim
