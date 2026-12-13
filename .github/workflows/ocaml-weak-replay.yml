@@ -33,4 +33,5 @@ jobs:
           ./build.sh "$patch" "$RUNNER_TEMP/ocaml"
       - name: replay
         working-directory: research/ocaml-weak-replay
+        shell: bash -eo pipefail {0}
         run: ./run.sh "$RUNNER_TEMP/ocaml/bin" "${{ matrix.build }}" "${{ inputs.runs || 20 }}" | tee -a "$GITHUB_STEP_SUMMARY"

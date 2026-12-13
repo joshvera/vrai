@@ -35,6 +35,9 @@ the release. D0 then checks `Weak.get`.
 
 Each run prints `RESULT <mode> <verdict> site=<n>`: `OK`, `LOST_SET`,
 `UNSET_RETURNED`, or `NOWINDOW` if the GC never reached an armed store.
+`run.sh` (and so the workflow) fails unless every run gives the expected
+verdict: `LOST_SET` and `UNSET_RETURNED` for the two race modes on the hook-only
+build, `OK` everywhere else.
 
 ## Results
 
