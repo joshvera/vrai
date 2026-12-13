@@ -1325,7 +1325,7 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : E
   let ast ← (Pure.read entry.ast).mapError diag
   -- Model enumeration supplies a concrete selection as m[I=H,...].
   let (model, named) : String × Effects.Subst := match model.splitOn "[" with
-    | [base, tail] => (base, ((tail.dropEnd 1).toString.splitOn ",").filterMap fun (pair : String) =>
+    | [base, tail] => (base, ((tail.dropEnd 1).toString.splitOn ", ").filterMap fun (pair : String) =>
         match pair.splitOn "=" with
         | [i, h] => some (i, h)
         | _ => none)
