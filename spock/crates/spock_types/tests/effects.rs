@@ -170,6 +170,25 @@ fn an_operation_takes_the_handler_the_last_one_returned() {
     load("effects.spock", &ok, None).unwrap_or_else(|d| panic!("{}", d.message));
 }
 
+// Pin the walk's refusal at the pattern. A later tuple or name error would also
+// reject these steps, but would not establish that the state still has one owner.
+#[track_caller]
+fn check_binding(step: &str, methods: &str, valid: &str, invalid: &str, message: &str) {
+    use spock_syntax::{Diagnostic, Span};
+
+    let source =
+        spec(INIT, step, methods, "type Net = Bag;") + "type Reply = | Data { status: Sent };";
+    let lo = source.find("PATTERN").unwrap();
+    let good = source.replace("PATTERN", valid);
+    let program =
+        load("effects.spock", &good, Some("m")).unwrap_or_else(|d| panic!("{}\n{good}", d.message));
+    assert_eq!(program.validate(), Ok(()));
+
+    let bad = source.replace("PATTERN", invalid);
+    let expected = Diagnostic::new(Span::new(lo, lo + invalid.len()), message);
+    assert_eq!(load("effects.spock", &bad, Some("m")).unwrap_err(), expected);
+}
+
 #[test]
 fn a_handler_is_not_dropped() {
     let message = step_error("let (a, s) = self.net.send(1); self");
@@ -178,6 +197,14 @@ fn a_handler_is_not_dropped() {
     assert!(message.contains("dropped"), "{message}");
     let message = step_error("let (a, s) = self.net.send(1); State { ..self, net: self.net }");
     assert!(message.contains("must get"), "{message}");
+
+    check_binding(
+        "let PATTERN = self.net.send(1); State { ..self, net: h }",
+        "",
+        "(h, result)",
+        "(h, result, extra)",
+        "bind send's result as `let (h, r) = ..`, naming the Net it returns",
+    );
 }
 
 #[test]
@@ -251,6 +278,42 @@ fn the_state_has_no_second_name() {
     }
     let message = error("let net = Net::new(); let t = State { n: 0, net }; t", STEP, "");
     assert!(message.contains("built only as the state"), "{message}");
+
+    let pair = "action pair(self) -> (State, Sent) {
+        let (h, result) = self.net.send(1);
+        (State { ..self, net: h }, result)
+    }";
+    check_binding(
+        "let PATTERN = self.pair(); current",
+        pair,
+        "(current, result)",
+        "(current, result, extra)",
+        "bind an action's state to a name: `let s = ..;` or `let (s, r) = ..;`",
+    );
+    let rebinding = "current holds the state: rebinding it drops its handler";
+    check_binding(
+        "let current = self; let (fresh, PATTERN) = current.pair(); fresh",
+        pair,
+        "result",
+        "current",
+        rebinding,
+    );
+    check_binding(
+        "let (current, result) = self.pair(); match (result, true) { PATTERN => current }",
+        pair,
+        "(status, flag)",
+        "(current, flag)",
+        rebinding,
+    );
+    check_binding(
+        "let (current, result) = self.pair();
+         let reply = Reply::Data { status: result };
+         match reply { PATTERN => current }",
+        pair,
+        "Reply::Data { status: value }",
+        "Reply::Data { status: current }",
+        rebinding,
+    );
 }
 
 #[test]
