@@ -66,6 +66,8 @@ inductive Number (id : Nat) (cx : Cx) (key : String) (Δ : TyEnv) :
     Nat → Nat → SExpr → Tm .empty Δ .int → Prop
   | lit {d k sp} (n : Int) (plain : bvAt cx sp = none) :
       Number id cx key Δ (d+1) (k+1) (.mk (.int n) sp) (Tm.intLit n)
+  | negative {d k p sp} (n : Int) (fits : i64 n = true) (plain : bvAt cx sp = none) :
+      Number id cx key Δ (d+2) (k+1) (.mk (.unary .neg (.mk (.int n) p)) sp) (Tm.intLit (-n))
   | read {d k p sp} (x : Ident)
       (hit : cx.resAtRec cx.unit p = some (.local_ x.text))
       (bound : cx.locals.lookup x.text = some (cx.name x.text))
@@ -104,7 +106,7 @@ theorem Number.translate {t} (h : Number id cx key Δ d k e t) (layout : Layout 
     tr (extra+k) .empty Δ cx e = .ok ⟨.int,t⟩ := by
   have no := layout.target.plain
   induction h generalizing extra with
-  | lit n plain =>
+  | lit n plain | negative n _ plain =>
     rw [← Nat.add_assoc, tr, no.want]
     simp only [plain]
     rfl
@@ -172,6 +174,12 @@ theorem Number.evaluate {t} (h : Number id cx key Δ d k e t) (s : Schema) (env 
       (evalM elabCfg .empty η t.e) := by
   induction h generalizing want with
   | lit v => exact checked_result v
+  | negative v fits =>
+    -- The source checks the operand before negating. Translation folds
+    -- the literal, so the independent operand bound is essential.
+    have ok : checked v = some (.scalar (.int v)) := by simp [checked,fits]
+    simp only [value,ok,Option.bind_eq_bind,Option.bind_some]
+    exact checked_result (-v)
   | read x _ bound =>
     obtain ⟨i,a,b⟩ := env.names x.text bound
     simp [value,lookup,a,varTerm,evalM,b]

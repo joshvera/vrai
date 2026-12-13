@@ -1,6 +1,7 @@
 import Lean
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
+import Pipeline.Surface.Tr.Preservation.NestedExample
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -39,7 +40,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``local_suffix, ``local_trace, ``local_choice_trace, ``Trace.local_readings,
       ``local_recordings, ``local_choice_recordings, ``local_pair_value, ``local_execute,
       ``local_source, ``local_outcomes, ``local_choice_source, ``local_choice_outcomes,
-      ``local_control, ``local_choice_control] do
+      ``local_control, ``local_choice_control,
+      ``visit_names, ``flat_names, ``integer_path, ``arithmetic_children, ``operand_number,
+      ``Suffix.operand, ``step_input, ``first_branch_input, ``return_int, ``initializer_input,
+      ``operand_width, ``nested_suffix, ``nested_ranges, ``nested_trace, ``nested_choice_trace,
+      ``Trace.resolved, ``nested_accepted, ``nested_choice_accepted, ``nested_location,
+      ``nested_tree, ``nested_recordings, ``nested_value, ``nested_execute, ``nested_source,
+      ``nested_outcomes, ``nested_choice_source, ``nested_choice_outcomes, ``nested_control,
+      ``nested_choice_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -208,7 +216,59 @@ private def localMutations : IO Unit := do
         decide (m.evA (targetEnv (edge+1)) stale = ([.int (edge+3)],false)) do
       throw (IO.userError "failed to expose the previous x")
 
+/-- Reuse the earlier x - y tree in the variable initializer slot. -/
+example {src : Fragment.Source}
+    (v : Fragment.Valid (graph (nestedBlock 1 (localPair false)) useX) "demo" src) :
+    Resolved (graph (nestedBlock 1 (localPair false)) useX) src localWrites localNames := by
+  let x : Fragment.LocalRef := ⟨Fragment.Witness.ident "x" 163,⟨163,164⟩,⟨163,164⟩⟩
+  let y : Fragment.LocalRef := ⟨Fragment.Witness.ident "y" 165,⟨165,166⟩,⟨165,166⟩⟩
+  have loc : Fragment.Syntax.Located ⟨162,168⟩ (localPair false) :=
+    ⟨2,⟨163,166⟩,rfl,by unfold Fragment.Syntax.Inside; decide⟩
+  exact nested_accepted (.pair _ (.inr rfl) rfl (.use x) (.use y)) loc v
+
+private def nestedMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let min := -max-1
+  let edge := max / 2 - 2
+  let low := min / 2 - 2
+  let single := graph (nestedBlock 1 nested) useX
+  for (g,tail) in [(single,[]),(graph [] (withSiblings (nestedBlock 1 nested)),[1,2,1])] do
+    for n in [7,edge,edge+1,max-2,max-1,max,low,low-1,min] do
+      let err := decide (n > edge ∨ n < low)
+      let ns := if err then [] else [n+3]
+      let _ ← check "nested" g n (ns ++ tail) err (report := false)
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "nested refused")
+    let cx := Fragment.Capture.stepCx st
+    let none := cx.tyAtRec 0 ⟨163,166⟩ | throw (IO.userError "unexpected flattened sum")
+    let some .int := cx.tyAtRec 0 ⟨166,168⟩ | throw (IO.userError "missing subtraction")
+    let some (.local_ "y") := cx.resAtRec 0 ⟨167,168⟩ | throw (IO.userError "missing second y")
+    let erased := {st with resAt := st.resAt.erase (0,167,168)}
+    let .error _ := trFull erased | throw (IO.userError "missing second y accepted")
+    let bad := {st with resAt := st.resAt.insert (0,167,168) (.local_ "x")}
+    let .ok u := trFull bad | throw (IO.userError "old x refused")
+    let m := u.model.M
+    unless decide (m.evA (targetEnv 7) m.next = ((11 :: tail).map TypedTLA.Val.int,false)) do
+      throw (IO.userError "second y mutation did not change result")
+  -- x = 0, so x + y fits even when 1 - y fails.
+  for (q,err) in [(min,true),(min+1,true),(min+2,false)] do
+    let g := graph [] (withSiblings (nestedBlock q nested))
+    let _ ← check "right overflow" g (-2) (if err then [1,2,1] else [1,1,2,1]) err (report := false)
+  let minus := Expr.mk (.binary .sub (Fragment.Witness.ref "x" 163)
+    (.mk (.unary .neg (.mk (.int 1) ⟨167,168⟩)) ⟨166,168⟩)) ⟨163,168⟩
+  let _ ← check "negative literal" (graph (nestedBlock 2 minus) useX) 7 [10] false (report := false)
+  let _ ← check "reuse pair" (graph (nestedBlock 1 (localPair false)) useX) 7 [-1] false (report := false)
+  let .ok t := accept single "demo" | throw (IO.userError "nested translation refused")
+  let m := t.model.M
+  let .letAct x first (.letAct y second (.letAct z _ body)) := m.next
+    | throw (IO.userError "missing shadowing initializer")
+  let reduced := TypedTLA.Action.letAct x first
+    (.letAct y second (.letAct z (.add (.var x) (.intLit 1)) body))
+  unless decide (m.evA (targetEnv edge) reduced = ([.int (edge+3)],false)) &&
+      decide (m.evA (targetEnv (edge+1)) reduced = ([.int (edge+4)],false)) do
+    throw (IO.userError "cancellation failed to expose intermediate overflow")
+
 #eval show IO Unit from do
+  nestedMutations
   localMutations
   rebindMutations
   letMutations
