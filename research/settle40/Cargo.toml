@@ -1,0 +1,17 @@
+[package]
+name = "settle40"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+spock_engine = { path = "../../spock/crates/spock_engine" }
+spock_ir = { path = "../../spock/crates/spock_ir" }
+spock_types = { path = "../../spock/crates/spock_types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+debug = "line-tables-only"
+codegen-units = 1
+lto = "thin"

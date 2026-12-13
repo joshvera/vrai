@@ -1,0 +1,14 @@
+// An unchanged IR for the noise floor.
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State {
+        require self.x < 100000;
+        State { x: self.x + 1 }
+    }
+}
+model control {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

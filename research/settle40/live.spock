@@ -1,0 +1,12 @@
+// The live recipe replaces the [1] literal in size with a one-entry map.
+struct State { x: Int }
+fn size() -> Int { [1].len() }
+impl State {
+    action init() -> State { State { x: [10, 20][size()] } }
+    action next(self) -> State { self }
+}
+model live {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}

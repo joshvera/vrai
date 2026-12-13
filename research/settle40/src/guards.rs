@@ -1,0 +1,385 @@
+//! Postorder on the original program. Newly emitted guards are never revisited.
+use crate::Result;
+use serde::Serialize;
+use spock_ir::{
+    BinOp, Builtin, Domain, Expr, ExprKind as E, Local, LocalId, PathStep, Program, Span, Step, Temporal, Ty,
+    Type, TypeDefKind,
+};
+
+#[derive(Default, Serialize, Debug, PartialEq, Eq)]
+pub struct Sites {
+    pub map_index: usize,
+    pub map_update: usize,
+    pub seq_len: usize,
+    pub seq_index: usize,
+    pub set_card: usize,
+}
+
+pub fn rewrite(original: &Program) -> Result<(Program, Sites)> {
+    let mut p = original.clone();
+    let mut pass = Pass { types: original.clone(), sites: Sites::default() };
+    for c in &mut p.consts {
+        if let Some(e) = &mut c.value {
+            pass.expr(e, &mut c.locals)?;
+        }
+    }
+    for f in &mut p.fns {
+        pass.expr(&mut f.body, &mut f.locals)?;
+    }
+    for a in &mut p.actions {
+        pass.step(&mut a.body, &mut a.locals)?;
+    }
+    for prop in &mut p.model.properties {
+        pass.temporal(&mut prop.formula, &mut prop.locals)?;
+    }
+    for fair in
+        p.model.fairness.iter_mut().chain(p.model.refinements.iter_mut().flat_map(|r| &mut r.fairness))
+    {
+        pass.binders(&mut fair.binders, &mut fair.locals)?;
+        pass.args(&mut fair.args, &mut fair.locals)?;
+    }
+    p.tys = std::mem::take(&mut pass.types.tys);
+    p.validate()?;
+    Ok((p, pass.sites))
+}
+
+struct Pass {
+    types: Program,
+    sites: Sites,
+}
+type Frame = Vec<Local>;
+
+fn fresh(frame: &mut Frame, value: &Expr) -> Result<Expr> {
+    let id = LocalId(frame.len().try_into()?);
+    frame.push(Local { name: format!("$guard{}", id.0), ty: value.ty, span: value.span });
+    Ok(Expr { kind: E::Local(id), ty: value.ty, span: value.span })
+}
+
+fn bind(temp: Expr, value: Expr, body: Expr) -> Result<Expr> {
+    let E::Local(local) = temp.kind else { return Err("expected temporary".into()) };
+    Ok(Expr {
+        ty: body.ty,
+        span: body.span,
+        kind: E::Let { local, value: Box::new(value), body: Box::new(body) },
+    })
+}
+
+fn binary_guard(x: &mut Expr, op: BinOp, empty: E) {
+    let right = Expr { kind: empty, ty: x.ty, span: x.span };
+    x.kind = E::Binary(op, Box::new(x.clone()), Box::new(right));
+}
+
+impl Pass {
+    // Lower.lean guardMap: the tuple is strict and its first component is the result.
+    fn map(
+        &mut self,
+        frame: &mut Frame,
+        m: Expr,
+        span: Span,
+        op: impl FnOnce(&mut Self, &mut Frame, Expr) -> Result<Expr>,
+    ) -> Result<Expr> {
+        let Type::Map(key, _) = *self.types.ty(m.ty) else { return Err("expected map".into()) };
+        let d = fresh(frame, &m)?;
+        let result = op(self, frame, d.clone())?;
+        let ty = result.ty;
+        let keys = Expr {
+            ty: self.types.intern(Type::Set(key)),
+            span,
+            kind: E::Builtin(Builtin::Keys, vec![d.clone()]),
+        };
+        let tuple = Expr {
+            ty: self.types.intern(Type::Tuple(vec![ty, keys.ty])),
+            span,
+            kind: E::Tuple(vec![result, keys]),
+        };
+        bind(d, m, Expr { ty, span, kind: E::Component(Box::new(tuple), 0) })
+    }
+
+    fn index(&mut self, frame: &mut Frame, mut base: Expr, key: Expr, ty: Ty, span: Span) -> Result<Expr> {
+        let read = |b| Expr { kind: E::Index(Box::new(b), Box::new(key)), ty, span };
+        match self.types.ty(base.ty) {
+            Type::Map(..) => {
+                self.sites.map_index += 1;
+                self.map(frame, base, span, |_, _, d| Ok(read(d)))
+            }
+            Type::Seq(_) => {
+                self.sites.seq_index += 1;
+                binary_guard(&mut base, BinOp::Concat, E::Seq(vec![]));
+                Ok(read(base))
+            }
+            _ => Err("unexpected index type".into()),
+        }
+    }
+
+    // lower.rs::update fuses field/index paths and successive writes. Recover
+    // the map operand at each level, reading the result of all previous writes.
+    fn write(
+        &mut self,
+        frame: &mut Frame,
+        base: Expr,
+        path: &[PathStep],
+        value: Expr,
+        span: Span,
+    ) -> Result<Expr> {
+        let Some((step, rest)) = path.split_first() else { return Err("empty update".into()) };
+        let ty = base.ty;
+        let update = |b, v| Expr {
+            ty,
+            span,
+            kind: E::Update { base: Box::new(b), updates: vec![(vec![step.clone()], v)] },
+        };
+        let body = |pass: &mut Self, frame: &mut Frame, d: Expr| -> Result<Expr> {
+            if rest.is_empty() {
+                return Ok(update(d, value));
+            }
+            let child = match (step, pass.types.ty(ty)) {
+                (PathStep::Field(i), Type::Def(id)) => {
+                    let TypeDefKind::Struct(fields) = &pass.types.def(*id).kind else {
+                        return Err("expected struct".into());
+                    };
+                    Expr {
+                        kind: E::Field(Box::new(d.clone()), *i),
+                        ty: fields.get(*i as usize).ok_or("field")?.ty,
+                        span,
+                    }
+                }
+                (PathStep::Component(i), Type::Tuple(ts)) => Expr {
+                    kind: E::Component(Box::new(d.clone()), *i),
+                    ty: *ts.get(*i as usize).ok_or("component")?,
+                    span,
+                },
+                (PathStep::Index(k), Type::Map(_, t) | Type::Seq(t)) => {
+                    // Both the recovered read and the write use this key.
+                    let key = fresh(frame, k)?;
+                    let child = pass.index(frame, d.clone(), key.clone(), *t, span)?;
+                    let inner = pass.write(frame, child, rest, value, span)?;
+                    let outer = Expr {
+                        ty,
+                        span,
+                        kind: E::Update {
+                            base: Box::new(d),
+                            updates: vec![(vec![PathStep::Index(key.clone())], inner)],
+                        },
+                    };
+                    return bind(key, k.clone(), outer);
+                }
+                _ => return Err("invalid update path".into()),
+            };
+            Ok(update(d, pass.write(frame, child, rest, value, span)?))
+        };
+        if matches!(self.types.ty(ty), Type::Map(..)) {
+            self.sites.map_update += 1;
+            self.map(frame, base, span, body)
+        } else if rest.is_empty() || matches!(base.kind, E::Local(_)) {
+            body(self, frame, base)
+        } else {
+            let d = fresh(frame, &base)?;
+            bind(d.clone(), base, body(self, frame, d)?)
+        }
+    }
+
+    fn expr(&mut self, e: &mut Expr, f: &mut Frame) -> Result<()> {
+        match &mut e.kind {
+            E::Bool(_) | E::Int(_) | E::Atom(..) | E::Const(_) | E::Local(_) | E::BitVec(_) => {}
+            E::Field(a, _) | E::Component(a, _) | E::Unary(_, a) => self.expr(a, f)?,
+            E::Binary(_, a, b) | E::Let { value: a, body: b, .. } => {
+                self.expr(a, f)?;
+                self.expr(b, f)?;
+            }
+            E::Index(a, b) => {
+                self.expr(a, f)?;
+                self.expr(b, f)?;
+                *e = self.index(f, *a.clone(), *b.clone(), e.ty, e.span)?;
+            }
+            E::Builtin(Builtin::Len, args) => {
+                let [x] = args.as_mut_slice() else { return Err("len arity".into()) };
+                self.expr(x, f)?;
+                match self.types.ty(x.ty) {
+                    Type::Seq(_) => {
+                        self.sites.seq_len += 1;
+                        binary_guard(x, BinOp::Concat, E::Seq(vec![]));
+                    }
+                    Type::Set(_) => {
+                        self.sites.set_card += 1;
+                        binary_guard(x, BinOp::Diff, E::Set(vec![]));
+                    }
+                    Type::Map(..) => {}
+                    _ => return Err("unexpected len type".into()),
+                }
+            }
+            E::Builtin(_, a)
+            | E::Call(_, a)
+            | E::Struct(_, a)
+            | E::Ctor(_, _, a)
+            | E::Tuple(a)
+            | E::Set(a)
+            | E::Seq(a)
+            | E::Enabled(_, a) => self.args(a, f)?,
+            E::If { cond, then, otherwise } => {
+                self.expr(cond, f)?;
+                self.expr(then, f)?;
+                self.expr(otherwise, f)?;
+            }
+            E::Match { scrutinee, arms } => {
+                self.expr(scrutinee, f)?;
+                for (_, a) in arms {
+                    self.expr(a, f)?;
+                }
+            }
+            E::Map(pairs) => {
+                for (k, v) in pairs {
+                    self.expr(k, f)?;
+                    self.expr(v, f)?;
+                }
+            }
+            E::Update { base, updates } => {
+                self.expr(base, f)?;
+                let mut indexed = false;
+                for (path, v) in &mut *updates {
+                    for step in path {
+                        if let PathStep::Index(k) = step {
+                            self.expr(k, f)?;
+                            indexed = true;
+                        }
+                    }
+                    self.expr(v, f)?;
+                }
+                // Preserve the engine's single record update for disjoint fields.
+                // Consecutive writes to one field form a chain on that field.
+                if indexed
+                    && matches!(base.kind, E::Local(_))
+                    && let Type::Def(id) = *self.types.ty(base.ty)
+                    && updates.iter().all(|(path, _)| matches!(path.first(), Some(PathStep::Field(_))))
+                {
+                    let mut grouped: Vec<(Vec<PathStep>, Expr)> = vec![];
+                    for (path, v) in std::mem::take(updates) {
+                        let Some((PathStep::Field(i), tail)) = path.split_first() else {
+                            return Err("field".into());
+                        };
+                        let field = vec![PathStep::Field(*i)];
+                        let old = if grouped.last().is_some_and(|(p, _)| *p == field) {
+                            grouped.pop().ok_or("missing field")?.1
+                        } else {
+                            if grouped.iter().any(|(p, _)| *p == field) {
+                                return Err("interleaved field writes".into());
+                            }
+                            let TypeDefKind::Struct(fields) = &self.types.def(id).kind else {
+                                return Err("expected struct".into());
+                            };
+                            Expr {
+                                kind: E::Field(base.clone(), *i),
+                                ty: fields.get(*i as usize).ok_or("field")?.ty,
+                                span: e.span,
+                            }
+                        };
+                        let new = if tail.is_empty() { v } else { self.write(f, old, tail, v, e.span)? };
+                        grouped.push((field, new));
+                    }
+                    *updates = grouped;
+                } else if indexed {
+                    let mut result = *base.clone();
+                    for (path, v) in std::mem::take(updates) {
+                        result = self.write(f, result, &path, v, e.span)?;
+                    }
+                    *e = result;
+                }
+            }
+            E::Quant { binders, body: value, .. } | E::SumOf { binders, value } => {
+                self.binders(binders, f)?;
+                self.expr(value, f)?;
+            }
+            E::SeqOf { binders, filter, value } | E::SetOf { binders, filter, value } => {
+                self.binders(binders, f)?;
+                if let Some(x) = filter {
+                    self.expr(x, f)?;
+                }
+                self.expr(value, f)?;
+            }
+            E::Choose { domain, body: value, .. } | E::MapOf { domain, value, .. } => {
+                self.domain(domain, f)?;
+                self.expr(value, f)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn args(&mut self, args: &mut [Expr], f: &mut Frame) -> Result<()> {
+        for a in args {
+            self.expr(a, f)?;
+        }
+        Ok(())
+    }
+    fn domain(&mut self, d: &mut Domain, f: &mut Frame) -> Result<()> {
+        if let Some(x) = d.expr_mut() {
+            self.expr(x, f)?;
+        }
+        Ok(())
+    }
+    fn binders(&mut self, bs: &mut [(LocalId, Domain)], f: &mut Frame) -> Result<()> {
+        for (_, d) in bs {
+            self.domain(d, f)?;
+        }
+        Ok(())
+    }
+    fn step(&mut self, s: &mut Step, f: &mut Frame) -> Result<()> {
+        match s {
+            Step::Stop => {}
+            Step::Yield(e) => self.expr(e, f)?,
+            Step::Any(xs) => {
+                for x in xs {
+                    self.step(x, f)?;
+                }
+            }
+            Step::Let { value, then, .. } => {
+                self.expr(value, f)?;
+                self.step(then, f)?;
+            }
+            Step::OneOf { domain, then, .. } => {
+                self.domain(domain, f)?;
+                self.step(then, f)?;
+            }
+            Step::If { cond, then, otherwise } => {
+                self.expr(cond, f)?;
+                self.step(then, f)?;
+                self.step(otherwise, f)?;
+            }
+            Step::Match { scrutinee, arms } => {
+                self.expr(scrutinee, f)?;
+                for (_, a) in arms {
+                    self.step(a, f)?;
+                }
+            }
+            Step::Bind { args, then, .. } => {
+                self.args(args, f)?;
+                self.step(then, f)?;
+            }
+            Step::Random { domain, outcome, .. } => {
+                self.domain(domain, f)?;
+                self.expr(outcome, f)?;
+            }
+        }
+        Ok(())
+    }
+    fn temporal(&mut self, t: &mut Temporal, f: &mut Frame) -> Result<()> {
+        use Temporal::*;
+        match t {
+            State(_, a) | Step(_, a) => self.args(a, f)?,
+            Not(x) | Always(x) | Eventually(x) => self.temporal(x, f)?,
+            And(xs) | Or(xs) => {
+                for x in xs {
+                    self.temporal(x, f)?;
+                }
+            }
+            Implies(a, b) | LeadsTo(a, b) => {
+                self.temporal(a, f)?;
+                self.temporal(b, f)?;
+            }
+            All(_, d, x) | Any(_, d, x) => {
+                self.domain(d, f)?;
+                self.temporal(x, f)?;
+            }
+            Branch(_) | Past(_) | Probability(..) => {}
+        }
+        Ok(())
+    }
+}

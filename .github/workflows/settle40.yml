@@ -1,0 +1,65 @@
+# One reviewed lane push only. Remove before opening a PR.
+name: Experimental guard timing for issue 40
+on:
+  push:
+    branches: [codex/settle40]
+    paths:
+      - 'research/settle40/**'
+      - '.github/workflows/settle40.yml'
+permissions:
+  contents: read
+jobs:
+  panel:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: research/settle40
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+      RUNNER_LABEL: ${{ vars.CI_RUNNER || 'jog' }}
+      SETTLE40_SMOKE: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: extractions/setup-just@v3
+      - name: Prepare one private target
+        run: |
+          echo "SETTLE40_DIR=$(mktemp -d "$RUNNER_TEMP/settle40.XXXXXXXX")" >> "$GITHUB_ENV"
+          rustup toolchain install 1.97 --profile minimal
+          cargo +1.97 --version
+          rustc +1.97 --version
+          just --version
+          python3 --version
+      - name: Machine before
+        run: |
+          echo "Runner selection $RUNNER_LABEL"
+          if [[ "$RUNNER_LABEL" == ubuntu-latest ]]; then
+            echo "Using ubuntu-latest fallback" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          just _machine | tee "$SETTLE40_DIR/before.txt"
+      - name: Build release, check live guard and exactness, measure
+        run: just settle40-time
+      - name: Machine after
+        if: always() && env.SETTLE40_DIR != ''
+        run: just _machine | tee "$SETTLE40_DIR/after.txt"
+      - name: Show table
+        if: always() && env.SETTLE40_DIR != ''
+        run: |
+          if [[ -s "$SETTLE40_DIR/time.md" ]]; then
+            cat "$SETTLE40_DIR/time.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Incomplete panel. No verdict." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && env.SETTLE40_DIR != ''
+        with:
+          name: settle40-${{ github.sha }}
+          path: |
+            ${{ env.SETTLE40_DIR }}/*.txt
+            ${{ env.SETTLE40_DIR }}/*.json
+            ${{ env.SETTLE40_DIR }}/*.md
+          if-no-files-found: error

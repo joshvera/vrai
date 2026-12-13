@@ -1,0 +1,28 @@
+# Experimental only. Keep build output and measurements out of the checkout.
+set export
+GIT_NO_REPLACE_OBJECTS := "1"
+PYTHONOPTIMIZE := "2"
+SPOCK_VM := "0"
+SPOCK_PACK := "1"
+out := env("SETTLE40_DIR", "/private/tmp/settle40")
+target := out / "target"
+bin := target / "release/settle40"
+
+_build:
+    cargo +1.97 build --locked --release --target-dir {{quote(target)}}
+
+settle40-live: _build
+    {{quote(bin)}} --experimental live
+
+settle40-diff: _build
+    python3 panel.py --experimental diff {{quote(out)}}
+
+settle40-time: settle40-live
+    python3 panel.py --experimental time {{quote(out)}}
+
+_machine:
+    nproc
+    lscpu
+    lscpu --caches
+    free -g
+    cat /proc/loadavg
