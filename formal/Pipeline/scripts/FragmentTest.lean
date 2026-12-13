@@ -495,7 +495,23 @@ open Surface
             ``Witness.Weave.tail_valid, ``Witness.Weave.boundary, ``Witness.Weave.refused,
             ``Witness.Weave.outside, ``Witness.Weave.nested, ``Witness.Weave.arithmetic,
             ``Witness.Weave.enclosing, ``Witness.Weave.invariant, ``Witness.Weave.forms,
-            ``Witness.Weave.family, ``Witness.Weave.complete] do
+            ``Witness.Weave.family, ``Witness.Weave.complete,
+            ``Wrapped.Fixed.integer, ``Wrapped.Form.derive, ``Wrapped.Body.result,
+            ``Wrapped.Body.derive, ``Wrapped.Body.entry, ``Wrapped.Trace.probeAt,
+            ``Wrapped.Trace.probe, ``Wrapped.check_pair, ``Wrapped.arithmetic, ``Wrapped.first_flat,
+            ``Wrapped.compare, ``Wrapped.Trace.ranges, ``Wrapped.Test.ranges,
+            ``Wrapped.Checked.ranges, ``Wrapped.Checked.bounds, ``Wrapped.Trace.runs,
+            ``Wrapped.Trace.lookups, ``Wrapped.Test.run, ``Wrapped.Checked.visit,
+            ``Wrapped.Checked.block, ``Wrapped.Trace.translate, ``Wrapped.Test.translate,
+            ``Wrapped.Checked.translate, ``Wrapped.Checked.advance, ``Wrapped.Checked.predicate,
+            ``Inventory.JointForm.wrapped, ``Inventory.WithJoint.wrapped,
+            ``Inventory.JointFuel.wrapped, ``Inventory.WrappedFuel.advance, ``Inventory.wrapped_loop,
+            ``Inventory.Targets.wrapped_fields, ``Inventory.wrapped_fuel, ``Inventory.wrapped_terms,
+            ``Inventory.wrapped_reads, ``Inventory.complete_wrapped, ``Witness.Parens.valid,
+            ``Witness.Parens.positions, ``Witness.Parens.boundary, ``Witness.Parens.refused,
+            ``Witness.Parens.directions, ``Witness.Parens.outside, ``Witness.Parens.grouped,
+            ``Witness.Parens.anchored, ``Witness.Parens.invariant, ``Witness.Parens.forms,
+            ``Witness.Parens.family, ``Witness.Parens.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
