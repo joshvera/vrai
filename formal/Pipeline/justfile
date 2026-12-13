@@ -1,6 +1,6 @@
 # Experimental #248. The complete run reports each in-bounds refusal and fails.
 # Pass the path to surface_ast_dump. The controls run checks the source boundary,
-# axiom audit and successful translations separately from the open counterexamples.
+# axiom audit and successful translations separately from the regression fixtures.
 experimental-fragment exporter mode="complete": fragment-build
     just fragment-check {{quote(exporter)}} {{quote(mode)}}
 

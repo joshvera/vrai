@@ -1,11 +1,12 @@
-import Surface.Syntax
+import Pipeline.Surface.Tr.FragmentSyntax
 
 /-!
 # Experimental F0019 / #248 source judgment
 
-Only the parsed syntax is imported. Spans, file discovery and the parser's lexical
-rules are trusted. In particular no Rust lowering verdict or span-indexed table is
-consulted. The one unit has no uses, effects or handles. An explicit spec names
+The input is parsed syntax. Check byte ranges and identifier shapes separately
+from typing. File discovery and fidelity to the original bytes remain trusted.
+No Rust lowering verdict or span-indexed table is consulted. The one unit
+has no uses, effects or handles. An explicit spec names
 init and next. The model selects that spec and one constraint and invariant.
 There is no default case accepting an unexamined request.
 
@@ -72,6 +73,8 @@ def constructor (s : Schema) (p : Path) (want : Option SortTy) : Option SortTy :
     let owners := (s.enums.filter (fun e => e.2.contains x)).map Prod.fst
     if let some (.tag t) := want then
       if owners.contains t then return .tag t
+    -- These two names need an expected variant or an explicit owner.
+    guard (x != "None" && x != "Some")
     let [t] := owners | none
     return .tag t
   | _ => none
@@ -132,7 +135,7 @@ def record (s : Schema) (method : Bool) (infer : Infer) (env : Env) (path : Path
       guard (v.ty == t)
       return v.size
     | none =>
-      guard (env.lookup id.text == some t)
+      guard (resolveValue s env ⟨[id], id.span⟩ (some t) == some t)
       return leaf
   return ⟨.state, node sizes⟩
 
@@ -150,6 +153,14 @@ def casesOf (s : Schema) (infer : Infer) (env : Env) (scrut : Expr)
     guard (out.ty == .state)
     return node [leaf, out.size]
   return ⟨.state, node (v.size :: sizes)⟩
+
+/-- In a single file only bare None (also inside an empty block) asks
+the other operand for its type. Some as a nullary name does not. -/
+def needsContext : Nat → Expr → Bool
+  | 0, _ => false
+  | _+1, .mk (.path ⟨[x], _⟩) _ => x.text == "None"
+  | n+1, .mk (.block (.mk [] e _)) _ => needsContext n e
+  | _, _ => false
 
 def i64 (n : Int) : Bool := -9223372036854775808 ≤ n && n ≤ 9223372036854775807
 
@@ -176,8 +187,12 @@ def expr (s : Schema) (method : Bool) : Nat → Infer
       guard (v.ty == .bool)
       return ⟨.bool, node [v.size]⟩
     | .binary op lhs rhs =>
-      let l ← child env false none lhs
-      let r ← child env false (some l.ty) rhs
+      let (l, r) ← if op == .eq && needsContext d lhs && !needsContext d rhs then do
+        let r ← child env false none rhs
+        pure (← child env false (some r.ty) lhs, r)
+      else do
+        let l ← child env false none lhs
+        pure (l, ← child env false (some l.ty) rhs)
       return ⟨← binary op l.ty r.ty, node [l.size, r.size]⟩
     | .block b =>
       let v ← block s method child env action want b
@@ -244,6 +259,11 @@ def reference (fs : List Binding) (es : List ModelEntry) (key : String)
   let some f := fs.find? (·.path == path.segments.map (·.text)) | none
   return (f, node [size])
 
+def deadlocks (es : List ModelEntry) : List Size :=
+  es.filterMap fun
+    | .set k (.mk (.bool true) _) _ => if k.text == "deadlock" then some (node [leaf]) else none
+    | _ => none
+
 def requests (fs : List Binding) (spec : SpecItem) (model : ModelItem) :
     Option (Requests × Size × Size) := do
   guard (short spec.name.text && short model.name.text && model.base.isNone)
@@ -255,9 +275,7 @@ def requests (fs : List Binding) (spec : SpecItem) (model : ModelItem) :
   let (n, sn) ← reference fs spec.entries "next" false
   let (c, sc) ← reference fs es "constraints" true
   let (v, sv) ← reference fs es "invariants" true
-  let deadlock := es.filterMap fun
-    | .set k (.mk (.bool true) _) _ => if k.text == "deadlock" then some (node [leaf]) else none
-    | _ => none
+  let deadlock := deadlocks es
   -- All slots have distinct keys. These equalities rule out any leftover entry,
   -- including unsupported requests, even empty fairness or properties lists.
   guard (spec.entries.length == 2 && deadlock.length ≤ 1 && es.length == 3 + deadlock.length)
@@ -311,7 +329,7 @@ def read (g : Graph) (model : String) : Option Source := do
       return node (cs.map fun _ => leaf)
     | .struct _ => some (node (r.fields.map fun _ => node [leaf]))
     | .impl i => do
-      guard (i.ty.text == s.state && i.typeParams.isEmpty && i.bounds.isEmpty &&
+      guard (i.ty.text == s.state && i.typeParams.isEmpty &&
         i.traitPath.isNone && i.traitArgs.isEmpty && i.tyArgs.isEmpty)
       return node (← i.items.mapM (functionSize s q true))
     | .fn f => functionSize s q false f
@@ -321,13 +339,13 @@ def read (g : Graph) (model : String) : Option Source := do
   return ⟨q, s, node sizes⟩
 
 def Valid (g : Graph) (m : String) (src : Source) : Prop :=
-  read g m = some src ∧ src.size.nodes ≤ 256 ∧ src.size.depth ≤ 16
+  read g m = some src ∧ wellFormed g ∧ src.size.nodes ≤ 256 ∧ src.size.depth ≤ 16
 
 def bounded (g : Graph) (m : String) : Option Source :=
-  (read g m).filter fun src => src.size.nodes ≤ 256 && src.size.depth ≤ 16
+  (read g m).filter fun src => wellFormed g && src.size.nodes ≤ 256 && src.size.depth ≤ 16
 
 theorem bounded_iff {g : Graph} {m : String} {src : Source} :
     bounded g m = some src ↔ Valid g m src := by
-  simp [bounded, Option.filter_eq_some_iff, Valid]
+  simp [bounded, Option.filter_eq_some_iff, Valid, and_assoc]
 
 end Pipeline.Surface.Tr.Fragment

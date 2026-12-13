@@ -9,8 +9,13 @@ open Surface
 
 #eval show Lean.CoreM Unit from do
   let std := [``propext, ``Classical.choice, ``Quot.sound]
-  for n in [``bounded_iff, ``Witness.capture_valid, ``Witness.named_valid, ``capture_required,
-            ``local_bytes, ``capture_path, ``named_refused, ``incomplete] do
+  for n in [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
+            ``pure_read, ``no_lift, ``no_interfaces, ``resolve_plain, ``single_unit,
+            ``front_plain, ``declare_types, ``declaration_passes,
+            ``named_type, ``bool_type, ``int_type, ``check_fields,
+            ``discipline_plain, ``accept_plain, ``bounded_iff,
+            ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
+            ``match_bytes, ``match_fresh, ``match_local, ``named_state] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -45,6 +50,10 @@ private def request (g : Graph) (key : String) (inSpec : Bool := false)
     | i => i
 
 private def invalid (name : String) (g : Graph) : IO Unit := do
+  -- Synthetic neighbors may also lack faithful spans. Check the original
+  -- rejection independently so a malformed range cannot hide a typing bug.
+  if let some src := read g "demo" then
+    ensure (src.size.nodes > 256 || src.size.depth > 16) s!"admitted {name} before span check"
   ensure (bounded g "demo").isNone s!"accepted {name}"
   IO.println s!"rejected {name}"
 
@@ -136,11 +145,18 @@ private def verify (label : String) (g : Graph) (size : Size) : IO Bool := do
       { init := i.a, next := n.a, constraints := [c.e], invs := [v.e]
         deadlock := true, cfg := Pipeline.Surface.elabCfg }
     ensure (decide (t.model.M = expected) && !t.assumptionsOnly && t.state == "S" &&
+      t.state == src.layout.state &&
       t.invNames == ["safe"] && t.constraintNames == ["allowed"] &&
       t.stepConstraintNames.isEmpty && t.stepPropNames.isEmpty && t.terminalName.isNone &&
       t.props.isEmpty && t.propErrs.isEmpty && t.ignored.isEmpty && t.stabs.isEmpty &&
       t.leads.isEmpty && (t.inductiveInv matches some []) && (t.rankings matches .ok []))
       s!"{label} did not retain exactly the requested model"
+    if label == "same-type" then
+      let M := t.model.M
+      let b := TypedTLA.Val.inr (.bool false)
+      ensure (decide (M.evA (fun _ => none) M.init = ([b], false))) "expected initial B"
+      ensure (decide (M.evA (Pipeline.Model.env b) M.next = ([b], false)))
+        "same-type capture changed B under match A"
     IO.println s!"{label} accept ok, all four bodies and settings retained"
     return true
 
@@ -156,21 +172,51 @@ private def namedStep : Graph :=
       { f with selfParam := none, params := [.mk (Witness.ident "s" 101)
           (Witness.ty "S" 104) ⟨101,105⟩], body } }
 
+private def fixture (exporter label : String) (expected : Option Graph := none) : IO Graph := do
+  let g ← parsed exporter s!"scripts/fragment-{label}.spock"
+  if let some witness := expected then
+    let [f] := g.files | throw (IO.userError "missing entry")
+    let [w] := witness.files | throw (IO.userError "missing witness")
+    ensure (encFile f.ast == encFile w.ast) s!"{label} differs from kernel fixture"
+  return g
+
+private def regressions (exporter : String) (control capture : Graph) : IO Unit := do
+  let collision := body control "allowed" fun _ => .mk (.bool true) ⟨79,80⟩
+  let empty := body control "allowed" fun _ => .mk (.bool true) ⟨265,265⟩
+  let mut failures := []
+  for (label, g) in [("conflicting span", collision), ("empty span", empty),
+      ("invalid identifier", Witness.graph "a.b"), ("keyword", Witness.graph "let"),
+      ("bare None", ← fixture exporter "bare-None"), ("bare Some", ← fixture exporter "bare-Some")] do
+    if label == "conflicting span" || label.startsWith "bare " then
+      let .error msg := Pipeline.Surface.Front.run g "demo"
+        | throw (IO.userError s!"checker unexpectedly accepted {label}")
+      IO.println s!"{label} Front.run refused: {msg}"
+    if (bounded g "demo").isSome then
+      IO.println s!"source unexpectedly accepted {label}"
+      failures := label :: failures
+    else IO.println s!"rejected {label}"
+  for (label, expected, size) in ([
+      ("capture", none, ⟨59,8⟩),
+      ("named", some Witness.named, ⟨60,8⟩), ("named-step", some namedStep, ⟨60,8⟩),
+      ("free", none, ⟨43,7⟩), ("same-type", none, ⟨57,8⟩),
+      ("self-let", none, ⟨63,8⟩), ("context", none, ⟨71,8⟩),
+      ("shorthand", none, ⟨71,8⟩)] : List (String × Option Graph × Size)) do
+    let g ← if label == "capture" then pure capture else fixture exporter label expected
+    try
+      unless ← verify label g size do failures := label :: failures
+    catch e =>
+      IO.println s!"{label} failed: {e}"
+      failures := label :: failures
+  ensure failures.isEmpty s!"failed regressions: {failures.reverse}"
+
 def main (args : List String) : IO Unit := do
   let ["--experimental-fragment", exporter, mode] := args
     | throw (IO.userError "expected --experimental-fragment EXPORTER complete|controls")
   ensure (["controls", "complete"].contains mode) "expected controls or complete"
-  let capture ← parsed exporter "scripts/fragment-capture.spock"
-  let limit ← parsed exporter "scripts/fragment-bounds.spock"
-  let [f] := capture.files | throw (IO.userError "missing entry")
-  let [w] := (Witness.graph "__s").files | throw (IO.userError "missing witness")
-  ensure (encFile f.ast == encFile w.ast) "exported tree differs from kernel witness"
+  let capture ← fixture exporter "capture" (some (Witness.graph "__s"))
+  let limit ← fixture exporter "bounds"
   let control := Witness.graph "val"
   controls control limit
   ensure (← verify "renamed" control ⟨59,8⟩) "renamed control refused"
   ensure (← verify "bounds" limit ⟨256,16⟩) "boundary control refused"
-  if mode == "complete" then
-    let a ← verify "capture" capture ⟨59,8⟩
-    let b ← verify "named" Witness.named ⟨60,8⟩
-    let c ← verify "named step" namedStep ⟨60,8⟩
-    ensure (a && b && c) "translation completeness counterexample"
+  if mode == "complete" then regressions exporter control capture

@@ -1,14 +1,11 @@
 import Pipeline.Surface.Tr.FragmentWitness
-import Pipeline.Surface.Tr.Accept
+import Pipeline.Surface.Tr.FragmentFields
 
 /-!
-# Experimental F0019 / #248 translation obligation (blocked)
+# Experimental F0019 / #248 translation obligation
 
-`incomplete` refutes the exact four-body obligation for a named state parameter.
-Even for receiver-only methods, `capture_path` shows how the match temporary
-in `trMatchA` shadows a legal source variable. Both its constructor fast path and its sequential fallback use this extended context.
-Neither a restriction on identifiers nor a translation-success premise would
-resolve the obligation.
+`Complete` is the open goal. The source judgment does not reference the
+translator. The lemmas below concern the actual translator's binders.
 -/
 
 namespace Pipeline.Surface.Tr.Fragment
@@ -43,8 +40,7 @@ def Complete : Prop :=
     t.model.M.Typed t.model.S ∧ Retains src st t
 
 /-- The variable spelling used by the translator for source lets is
-bounded by the two source identifiers and a separator. Length does
-not give freshness against generated names such as `__s`. -/
+bounded by the two source identifiers and a separator. -/
 theorem local_bytes (cx : Cx) (x : String) (hf : short cx.fn) (hx : short x) :
     (cx.name x).utf8ByteSize ≤ 65 := by
   have dot : ".".utf8ByteSize = 1 := by decide
@@ -52,58 +48,71 @@ theorem local_bytes (cx : Cx) (x : String) (hf : short cx.fn) (hx : short x) :
   simp only [Cx.name, String.utf8ByteSize_append, dot]
   omega
 
-/-- The first concrete obligation any proof of completeness must discharge. -/
-theorem capture_required (h : Complete) :
-    ∃ t, accept (Witness.graph "__s") "demo" = .ok t := by
-  obtain ⟨src, valid⟩ := Witness.capture_valid
-  obtain ⟨_, t, _, _, ok, _⟩ := h _ _ src valid
-  exact ⟨t, ok⟩
+theorem match_bytes (cx : Cx) (hf : short cx.fn) :
+    cx.matchVar.utf8ByteSize ≤ 35 := by
+  simp only [short, Bool.and_eq_true, decide_eq_true_eq] at hf
+  have dot : ".".utf8ByteSize = 1 := by decide
+  have tmp : "$s".utf8ByteSize = 2 := by decide
+  simp only [Cx.matchVar, Cx.name, String.utf8ByteSize_append, dot, tmp]
+  omega
 
-/-- Independent of all of the checker tables. A single named state
-parameter passes source typing but the actual predicate entry point
-requires a receiver. -/
-theorem named_refused (st : _root_.Surface.Check.St) (S : Ty) (f : Binding)
-    (h : f.decl.selfParam.isNone = true) :
-    statePredFn st S (fun _ => none) f.resolved =
-      .error s!"translator: {f.decl.name.text} is not a predicate" := by
-  simp [statePredFn, Binding.resolved, h, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
-
-/-- Counterexample to the exact four-body obligation, specifically its
-invariant clause. This does not claim a kernel computation of `accept`. -/
-theorem incomplete : ¬ Complete := by
+theorem match_fresh (cx : Cx) (x : String) (hx : identifier x) :
+    cx.name x ≠ cx.matchVar := by
   intro h
-  obtain ⟨src, valid, hn⟩ := Witness.named_valid
-  obtain ⟨st, t, _, _, _, _, retained⟩ := h _ _ src valid
-  obtain ⟨_, _, _, v, _, _, _, hv, _⟩ := retained
-  rw [named_refused st t.model.S src.invariant hn] at hv
-  contradiction
+  have e := (String.append_right_inj (cx.fn ++ ".")).mp h
+  subst x
+  revert hx
+  decide
 
-private theorem lookup_extended (Γ : TyEnv) (x : Var) (t : Ty) :
-    Tm.var (Φ := .empty) (Γ := Γ.extend x t) x =
-      .ok ⟨t, .mk (.var x) (.var (by simp [TyEnv.extend]))⟩ := by
+private theorem lookup_var (Γ : TyEnv) (x : Var) (t : Ty) (h : Γ x = some t) :
+    Tm.var (Φ := .empty) (Γ := Γ) x = .ok ⟨t, .mk (.var x) (.var h)⟩ := by
   unfold Tm.var
-  split <;> rename_i h <;> simp [TyEnv.extend] at h
-  subst_vars
-  rfl
+  split <;> rename_i he <;> rw [h] at he
+  · cases he
+    rfl
+  · contradiction
 
-/-- Even with correct source resolution, the variable lookup under the
-match binder returns the two-tag sum, so the Int field check fails.
-This local theorem does not compute the graph's checker hash maps. -/
-theorem capture_path (cx : Cx) (Γ : TyEnv) (fuel : Nat) (sp : SSpan)
-    (localName : cx.resAtRec cx.unit sp = some (.local_ "__s")) :
-    let x := cx.name "__s"
-    let arm := (Γ.extend x .int).extend x (Front.sumTy [.bool, .bool])
-    (do
-      let v ← trPath (fuel + 1) .empty arm (cx.bind "__s") sp
-      v.at .int "an expression") = .error "translator: an expression has the wrong type" := by
-  have res : (cx.bind "__s").res sp = .ok (.local_ "__s") := by
+/-- An expression resolving to the nearest local reads that local even
+inside a match, including when it has the same type as the scrutinee. -/
+theorem match_local (cx : Cx) (Γ : TyEnv) (fuel : Nat) (sp : SSpan)
+    (x : String) (hx : identifier x) (t scrut : Ty)
+    (resolution : cx.resAtRec cx.unit sp = some (.local_ x)) :
+    let arm := (Γ.extend (cx.name x) t).extend cx.matchVar scrut
+    ∃ v, trPath (fuel + 1) .empty arm (cx.bind x) sp = .ok v ∧
+      v.ty = t ∧ v.tm.e = .var (cx.name x) := by
+  have res : (cx.bind x).res sp = .ok (.local_ x) := by
     change (match cx.resAtRec cx.unit sp with
       | some r => pure r
       | none => throw s!"translator: no resolution at {sp.lo}-{sp.hi}") = _
-    rw [localName]
+    rw [resolution]
     rfl
+  let arm := (Γ.extend (cx.name x) t).extend cx.matchVar scrut
+  have localTy : arm (cx.name x) = some t := by
+    simp [arm, TyEnv.extend, match_fresh cx x hx]
+  refine ⟨⟨t, ⟨.var (cx.name x), .var localTy⟩⟩, ?_, rfl, rfl⟩
   simp only [trPath, res, bind, Except.bind]
-  simp only [Cx.bind, Cx.bindVar, List.lookup, beq_self_eq_true, lookup_extended]
-  rfl
+  simp only [Cx.bind, Cx.bindVar, List.lookup, beq_self_eq_true]
+  exact lookup_var arm _ _ localTy
+
+/-- For both state predicates and next actions, a named state input
+resolves to the target's current record, even if another local shadows
+the same name in the surrounding translation context. -/
+theorem named_state (cx : Cx) (Γ : TyEnv) (fuel : Nat) (sp : SSpan) (S : Ty)
+    (f : SFn) (x : _root_.Surface.Ident) (ty : _root_.Surface.TypeExpr) (loc : SSpan)
+    (hr : f.selfParam = none) (hp : f.params = [.mk x ty loc])
+    (resolution : cx.resAtRec cx.unit sp = some (.local_ x.text)) :
+    ∃ v, trPath (fuel + 1) .empty (Γ.extend "self" S) (cx.bindState f) sp = .ok v ∧
+      v.ty = S ∧ v.tm.e = .var "self" := by
+  have res : (cx.bindState f).res sp = .ok (.local_ x.text) := by
+    simp only [Cx.bindState, hr, hp]
+    change (match cx.resAtRec cx.unit sp with
+      | some r => pure r
+      | none => throw s!"translator: no resolution at {sp.lo}-{sp.hi}") = _
+    rw [resolution]
+    rfl
+  refine ⟨⟨S, ⟨.var "self", .var (by simp [TyEnv.extend])⟩⟩, ?_, rfl, rfl⟩
+  simp only [trPath, res, bind, Except.bind]
+  simp only [Cx.bindState, hr, hp, Cx.bindVar, List.lookup, beq_self_eq_true]
+  exact lookup_var _ _ _ (by simp [TyEnv.extend])
 
 end Pipeline.Surface.Tr.Fragment
