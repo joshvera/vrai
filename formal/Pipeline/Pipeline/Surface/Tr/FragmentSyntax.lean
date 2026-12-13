@@ -587,4 +587,146 @@ theorem impl_before_spec {g : Graph} (ok : wellFormed g)
   rw [eq]
   exact Nat.le_trans ((item_ranges (.impl i) a implOk).1 fn mem).2.2 sep
 
+/-- Two nonoverlapping byte ranges. The declarations can occur in either order. -/
+def Apart (a b : Span) : Prop := a.hi ≤ b.lo ∨ b.hi ≤ a.lo
+
+theorem Apart.inside {a b p q} (sep : Apart a b) (x : Inside a p) (y : Inside b q) :
+    Apart p q := by
+  unfold Inside at x y
+  unfold Apart at sep ⊢
+  omega
+
+private theorem member_range {α : Type} {visit : α → Option Span}
+    {xs : List α} {lo hi : Nat} (ok : ordered lo (xs.map visit) = some hi)
+    {x : α} (mem : x ∈ xs) :
+    ∃ p, visit x = some p ∧ lo ≤ p.lo ∧ p.lo < p.hi ∧ p.hi ≤ hi := by
+  induction xs generalizing lo with
+  | nil => contradiction
+  | cons a xs ih =>
+    obtain ⟨p, eq, l, ne, rest⟩ := ordered_cons ok
+    rcases List.mem_cons.mp mem with rfl | later
+    · exact ⟨p, eq, l, ne, ordered_le rest⟩
+    obtain ⟨q, hit, start, len, stop⟩ := ih rest later
+    exact ⟨q, hit, by omega, len, stop⟩
+
+private theorem sibling_ranges {α : Type} {visit : α → Option Span}
+    {xs : List α} {lo hi : Nat} (ok : ordered lo (xs.map visit) = some hi)
+    {x y : α} (a : x ∈ xs) (b : y ∈ xs) (ne : x ≠ y)
+    {p q} (xp : visit x = some p) (yq : visit y = some q) : Apart p q := by
+  induction xs generalizing lo with
+  | nil => contradiction
+  | cons z xs ih =>
+    obtain ⟨r, hit, _, _, tail⟩ := ordered_cons ok
+    rcases List.mem_cons.mp a with rfl | later
+    · obtain rfl := Option.some.inj (hit.symm.trans xp)
+      have mem := (List.mem_cons.mp b).resolve_left (Ne.symm ne)
+      obtain ⟨_, eq, lower, _⟩ := member_range tail mem
+      obtain rfl := Option.some.inj (eq.symm.trans yq)
+      exact Or.inl lower
+    rcases List.mem_cons.mp b with rfl | later'
+    · obtain rfl := Option.some.inj (hit.symm.trans yq)
+      obtain ⟨_, eq, lower, _⟩ := member_range tail later
+      obtain rfl := Option.some.inj (eq.symm.trans xp)
+      exact Or.inr lower
+    exact ih tail later later'
+
+/-- Path positions, independent of the spelling of the setting or the
+path. A singleton sequence contributes its element's path, not its brackets. -/
+inductive PathValue (p : Path) : Expr → Prop where
+  | direct (sp) : PathValue p (.mk (.path p) sp)
+  | singleton (sp seq) : PathValue p (.mk (.seq [.mk (.path p) sp]) seq)
+
+def SettingPath (es : List ModelEntry) (key : String) (p : Path) : Prop :=
+  ∃ x e loc, ModelEntry.set x e loc ∈ es ∧ x.text = key ∧ PathValue p e
+
+private theorem PathValue.inside {p e outer} (v : PathValue p e) (loc : Located outer e) :
+    Inside outer p.span := by
+  cases v with
+  | direct => exact loc.pathSpan
+  | singleton sp seq =>
+    obtain ⟨d, q, eq, sub⟩ := loc
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      rw [expression] at eq
+      simp only [List.map_cons, List.map_nil, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        pure, Option.some.injEq] at eq
+      obtain ⟨hi, run, _, bound, rfl⟩ := eq
+      unfold guard at bound
+      split at bound <;> try contradiction
+      rename_i lt
+      obtain ⟨r, ok, start, len, stop⟩ := ordered_cons run
+      have := ordered_le stop
+      have inner : Located seq (.mk (.path p) sp) := ⟨d, r, ok, by omega, len, by omega⟩
+      exact sub.trans inner.pathSpan
+
+def EntriesPlaced (outer : Span) (es : List ModelEntry) : Prop :=
+  ∃ lo hi, outer.lo ≤ lo ∧ ordered lo (es.map entry) = some hi ∧ hi ≤ outer.hi
+
+private theorem set_inside {x e loc a p} (ok : entry (.set x e loc) = some a)
+    (val : PathValue p e) : Inside a p.span := by
+  unfold entry at ok
+  obtain ⟨u, hit, sub⟩ := child ok (.tail _ (.head _))
+  exact val.inside ⟨16, u, hit, sub⟩
+
+theorem EntriesPlaced.inside {outer es key p} (ok : EntriesPlaced outer es)
+    (path : SettingPath es key p) : Inside outer p.span := by
+  obtain ⟨lo, hi, l, run, r⟩ := ok
+  obtain ⟨_, _, _, mem, _, val⟩ := path
+  obtain ⟨a, hit, lb, ne, ub⟩ := member_range run mem
+  exact Inside.trans ⟨Nat.le_trans l lb, ne, Nat.le_trans ub r⟩ (set_inside hit val)
+
+theorem EntriesPlaced.apart {outer es k l p q} (ok : EntriesPlaced outer es)
+    (x : SettingPath es k p) (y : SettingPath es l q) (diff : k ≠ l) : Apart p.span q.span := by
+  obtain ⟨_, _, _, run, _⟩ := ok
+  obtain ⟨_, _, _, a, rfl, v⟩ := x
+  obtain ⟨_, _, _, b, rfl, w⟩ := y
+  obtain ⟨_, ha, _⟩ := member_range run a
+  obtain ⟨_, hb, _⟩ := member_range run b
+  have sep := sibling_ranges run a b (by intro eq; cases eq; contradiction) ha hb
+  exact sep.inside (set_inside ha v) (set_inside hb w)
+
+private theorem entries_placed {name : Ident} {outer es}
+    (ok : withinSpan outer (Syntax.name name :: es.map entry) = some outer) :
+    EntriesPlaced outer es := by
+  obtain ⟨_, hi, ord, bound⟩ := within_ok ok
+  obtain ⟨_, _, lo, len, tail⟩ := ordered_cons ord
+  exact ⟨_, _, by omega, tail, bound⟩
+
+structure RequestRanges (xs : List Item) (sp : SpecItem) (mo : ModelItem) : Prop where
+  spec : EntriesPlaced sp.span sp.entries
+  model : EntriesPlaced mo.span mo.entries
+  apart : Apart sp.span mo.span
+  bodies : ∀ fn ∈ xs.flatMap functions, Apart fn.span sp.span ∧ Apart fn.span mo.span
+
+/-- An item cannot overwrite a path from another item, regardless of
+declaration order or intervening items. -/
+theorem request_ranges {g : Graph} (ok : wellFormed g) {f : SourceFile} (hf : g.files = [f])
+    {sp : SpecItem} {mo : ModelItem} (spec : Item.spec sp ∈ f.ast.items)
+    (model : Item.model mo ∈ f.ast.items) : RequestRanges f.ast.items sp mo := by
+  simp only [wellFormed, hf, Bool.and_eq_true] at ok
+  obtain ⟨_, run⟩ := Option.isSome_iff_exists.mp ok.2
+  obtain ⟨a, ha, _, sa, _⟩ := member_range run spec
+  obtain ⟨b, hb, _, mb, _⟩ := member_range run model
+  have eqS : sp.span = a := (within_ok (by exact ha :
+    withinSpan sp.span (name sp.name :: sp.entries.map entry) = some a)).1
+  have eqM : mo.span = b := (within_ok (by exact hb :
+    withinSpan mo.span (name mo.name :: mo.entries.map entry) = some b)).1
+  subst a b
+  refine ⟨entries_placed (name := sp.name) ha, entries_placed (name := mo.name) hb,
+    sibling_ranges run spec model (by simp) ha hb, ?_⟩
+  intro fn mem
+  obtain ⟨x, hx, fnMem⟩ := List.mem_flatMap.mp mem
+  obtain ⟨p, hp, _⟩ := member_range run hx
+  obtain ⟨inside, l, r⟩ := (item_ranges x p hp).1 fn fnMem
+  have len : fn.span.lo < fn.span.hi := by
+    unfold Placed function withinSpan at inside
+    unfold guard at inside
+    split at inside <;> first | assumption | contradiction
+  have sub : Inside p fn.span := ⟨l, len, r⟩
+  have noS : x ≠ .spec sp := by intro h; subst x; contradiction
+  have noM : x ≠ .model mo := by intro h; subst x; contradiction
+  exact ⟨(sibling_ranges run hx spec noS hp ha).inside sub ⟨Nat.le_refl _, sa, Nat.le_refl _⟩,
+    (sibling_ranges run hx model noM hp hb).inside sub ⟨Nat.le_refl _, mb, Nat.le_refl _⟩⟩
+
 end Pipeline.Surface.Tr.Fragment.Syntax

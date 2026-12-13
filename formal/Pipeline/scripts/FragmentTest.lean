@@ -128,7 +128,19 @@ open Surface
             ``Witness.Traversal.actions, ``Witness.actions_front, ``BoolNest.translate,
             ``Witness.nested_predicate, ``Witness.Site.predicate, ``Witness.Traversal.predicate,
             ``Witness.Traversal.model, ``Witness.covered_full, ``Witness.covered_complete,
-            ``Witness.paired_complete, ``Witness.copy_complete, ``Witness.local_complete] do
+            ``Witness.paired_complete, ``Witness.copy_complete, ``Witness.local_complete,
+            ``Syntax.Apart.inside, ``Syntax.EntriesPlaced.inside, ``Syntax.EntriesPlaced.apart,
+            ``Syntax.request_ranges, ``setting_path, ``Paths.Selected.separate,
+            ``Paths.Selected.avoids, ``request_sites, ``Paths.Separate.resolved,
+            ``Paths.Avoids.resolution, ``Paths.Avoids.reads, ``Paths.Recorded.ref,
+            ``Paths.After.earlier, ``Positions.Form.ranges, ``Positions.Form.methods,
+            ``Positions.Methods.selected, ``Positions.method_ref, ``Positions.spec_settings,
+            ``Positions.find_spec, ``Positions.behavior_ok, ``Positions.invariant_run,
+            ``Positions.constraint_run, ``Positions.lower_model, ``Positions.Method.installed,
+            ``Positions.Methods.fields, ``Positions.entries_in, ``Positions.Methods.references,
+            ``Positions.Methods.behavior, ``Positions.Form.frame, ``Positions.Ready.lowered,
+            ``Positions.covered_sites, ``Positions.Result.site, ``Positions.front,
+            ``Witness.split_front] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
