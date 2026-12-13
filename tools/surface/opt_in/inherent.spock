@@ -1,15 +1,33 @@
-trait Cell { action new() -> Self; action put(self, x: Bool) -> Self; }
+trait Cell {
+    action new() -> Self;
+    action put(self, x: Bool) -> Self;
+    action read(self) -> (Self, Bool);
+    fn pair(self) -> (Bool, Self);
+}
 struct Bit { v: Bool }
 impl Cell for Bit {
+    fn pair(self) -> (Bool, Self) { (self.v, self) }
+    action read(self) -> (Self, Bool) { (self, self.v) }
     action new() -> Self { Bit { v: false } }
     action put(self, x: Bool) -> Self { Bit { v: x } }
 }
 impl Bit {
+    action put(self, x: Bool) -> Self { Bit { v: !x } }
     action new() -> Self { Bit { v: true } }
 }
 struct S { a: any Cell, b: any Cell }
 impl S {
     action init() -> S { let a = Cell::new(); let b = Cell::new(); S { a, b } }
-    action next(self) -> S { let x = self.a.put(true); S { a: x, b: self.b } }
+    action next(self) -> S {
+        let x = (if true { self.a } else { self.a }).put(true);
+        let y = self.b.put(false);
+        let z = (match true { true => x, false => x }).put(true);
+        let (y1, flag) = y.read();
+        let pair = y1.pair();
+        let b = pair.1.put(flag);
+        let (_, a) = (true, z);
+        let a1 = a.put(false);
+        S { a: a1, b }
+    }
 }
 model m { type Cell = Bit; init = S::init; next = S::next; }

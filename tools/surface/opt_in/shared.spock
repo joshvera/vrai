@@ -1,23 +1,43 @@
 trait First { action new() -> Self; action put(self, x: Bool) -> Self; }
-trait Second { action new() -> Self; action put(self, x: Int) -> Self; }
+trait Second {
+    action new() -> Self;
+    action put(self, x: Int) -> Self;
+    action pair(self) -> (Bool, Self);
+}
 struct Bit { v: Bool }
 impl First for Bit {
     action new() -> Self { Bit { v: false } }
     action put(self, x: Bool) -> Self { Bit { v: x } }
 }
 impl Second for Bit {
+    action pair(self) -> (Bool, Self) { (self.v, self) }
     action new() -> Self { Bit { v: true } }
     action put(self, x: Int) -> Self { Bit { v: x == 0 } }
+}
+struct Other { v: Bool }
+impl Second for Other {
+    action pair(self) -> (Bool, Self) { (self.v, self) }
+    action new() -> Self { Other { v: false } }
+    action put(self, x: Int) -> Self { Other { v: x != 0 } }
 }
 struct S { a: any First, b: any Second }
 impl S {
     action init() -> S { let a = First::new(); let b = Second::new(); S { a, b } }
     action next(self) -> S {
-        let a = self.a.put(true);
+        let a = (if true { self.a } else { self.a }).put(true);
         let b = self.b.put(0);
         let a1 = a.put(false);
         let b1 = b.put(1);
-        S { a: a1, b: b1 }
+        let x = a1.put(false);
+        let y = (match true { true => b1, false => b1 }).put(2);
+        let pair = (x, y);
+        let a2 = pair.0.put(true);
+        let b2 = pair.1.put(3);
+        let (_, second) = b2.pair();
+        let (b3, a3) = (second, a2);
+        let a4 = a3.put(false);
+        let b4 = b3.put(4);
+        S { a: a4, b: b4 }
     }
 }
 model m { type First = Bit; type Second = Bit; init = S::init; next = S::next; }

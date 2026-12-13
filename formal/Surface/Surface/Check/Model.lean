@@ -279,7 +279,7 @@ def defineTypes : M Unit := do
           if u == 0 then
             for field in s.fields do
               if let .mk (.anyTrait ⟨[i], _⟩ []) _ := field.ty then
-                modify fun st => { st with plainFields := st.plainFields.insert (id, field.name.text) i.text }
+                modify fun st => { st with plainFields := st.plainFields.insert (id, field.name.text) (.iface i.text) }
         | .type t => if !t.typeParams.isEmpty then continue else match t.def_ with
           | .variant decls =>
             let some (.def_ id) := (← get).names.get? (← q t.name.text) | continue
@@ -437,25 +437,19 @@ def callableKey (owner : Option Ident) (f : FnItem) (iface : Option Path := none
   | some o => q s!"{o.text}::{f.name.text}"
   | none => q f.name.text
 
-/-- The declaration decides which results stay opaque, even when the impl spells
-`Self` as its concrete struct. A consuming action may also return a result. -/
-def declarePlainReturns (t : TraitItem) : M Unit := do
-  let some ty := (← get).plain.lookup t.name.text | return
-  for method in t.items do
-    let state := match method.ret with
-      | .mk (.tuple [v, _]) _ => v
-      | v => v
-    let .mk (.path ⟨[n], _⟩ []) _ := state | continue
-    if n.text == "Self" then
-      let key := s!"{implOwner ty t.name.text}::{method.name.text}"
-      modify fun s => { s with plainReturns := s.plainReturns.insert key t.name.text }
-
 def declareCallables : M Unit := do
   for u in List.range (← get).units.size do
     inUnit u do
+      -- The trait signature determines the opaque shape for every impl, even
+      -- when an impl spells Self as its concrete type or the model pins another.
+      let mut returns : Std.HashMap (String × String) Opaque := {}
       for item in (← unit).file.items do
         if let .trait t := item then
-          if u == 0 then declarePlainReturns t
+          if u == 0 && t.keyword == .trait && t.typeParams.isEmpty then
+            for method in t.items do
+              let shape := Opaque.ofType method.ret (.iface t.name.text)
+              if let .none := shape then continue
+              returns := returns.insert (t.name.text, method.name.text) shape
         let .impl i := item | continue
         if ← builtinHead i then
           modify fun s => { s with builtinImpls := s.builtinImpls ++ [(u, i)] }
@@ -465,6 +459,9 @@ def declareCallables : M Unit := do
       for (owner, iface, f) in ← fnItems do
         let key ← callableKey owner f iface
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
+        if let some ⟨[i], _⟩ := iface then
+          if let some shape := returns.get? (i.text, f.name.text) then
+            modify fun s => { s with plainReturns := s.plainReturns.insert key shape }
         modify fun s => { s with fnDefs := s.fnDefs.insert key (f, u) }
         let formula : Option Bool := match f.ret with
           | .mk (.path p []) _ => match p.segments with
@@ -493,7 +490,9 @@ def declareCallables : M Unit := do
           -- `action m(&self) -> T`: a nondeterministic read of the handler, which leaves it as
           -- it is, so its result is any value (spock's `read` operations).
           let read := f.selfParam.any (·.mode == .borrow)
-          if !read && (← structFields state).isNone then
+          -- A plain trait can return its opaque receiver in any component.
+          -- Its declared result shape determines dispatch after destructuring.
+          if !read && !(← get).plainReturns.contains key && (← structFields state).isNone then
             err f.ret.sp s!"action {f.name.text} must return a state, a struct, or a state and a result: `-> (S, T)`"
           modify fun s => { s with callables := s.callables.insert key (.action params ret) }
 
@@ -523,11 +522,11 @@ def defineCallable (owner : Option Ident) (iface : Option Path) (f : FnItem) : M
   let mut b : Body := { ctx, owner := ownerTy }
   let mut types := params
   if f.selfParam.isSome then
-    b := { b with hasSelf := true, selfTy := types.head!, scopes := [[("self", types.head!, none)]] }
+    b := { b with hasSelf := true, selfTy := types.head!, scopes := [[("self", types.head!, .none)]] }
     types := types.tail
-  for (.mk n _ _, t) in f.params.zip types do
+  for (.mk n pt _, t) in f.params.zip types do
     if (b.scopes.head!.lookup n.text).isSome then err n.span s!"parameter {n.text} is declared twice"
-    b := { b with scopes := [(n.text, t, none) :: b.scopes.head!] }
+    b := { b with scopes := [(n.text, t, Opaque.ofType pt) :: b.scopes.head!] }
   modify fun s => { s with within := some key, synthetic := lawCopy owner f }
   withSelfTy ownerTy <| withBody b do
     if isFn then let _ ← block f.body (some ret)
@@ -544,11 +543,11 @@ def defineMono (mb : Pending) : M Unit := do
   let mut b : Body := { ctx, owner := some mb.owner }
   let mut types := params
   if f.selfParam.isSome then
-    b := { b with hasSelf := true, selfTy := types.head!, scopes := [[("self", types.head!, none)]] }
+    b := { b with hasSelf := true, selfTy := types.head!, scopes := [[("self", types.head!, .none)]] }
     types := types.tail
-  for (.mk n _ _, t) in f.params.zip types do
+  for (.mk n pt _, t) in f.params.zip types do
     if (b.scopes.head!.lookup n.text).isSome then err n.span s!"parameter {n.text} is declared twice"
-    b := { b with scopes := [(n.text, t, none) :: b.scopes.head!] }
+    b := { b with scopes := [(n.text, t, Opaque.ofType pt) :: b.scopes.head!] }
   modify fun s => { s with within := some mb.key, inMono := true, synthetic := lawCopy none f }
   withSelfTy (some mb.owner) <| withBody b do
     if isFn then let _ ← block f.body (some ret)
@@ -675,9 +674,9 @@ def historyOp (name : String) : Option Bool :=
   | _ => none
 
 /-- `captures`: the enclosing locals `body` may use, outermost first. -/
-def captures (body : Expr) : M (List (String × Ty × Option String)) := do
+def captures (body : Expr) : M (List (String × Ty × Opaque)) := do
   let names := namesIn body
-  let mut out : List (String × Ty × Option String) := []
+  let mut out : List (String × Ty × Opaque) := []
   for sc in (← get).body.scopes.reverse do
     for (n, t) in sc.reverse do
       if names.contains n then out := (out.filter (·.1 != n)) ++ [(n, t)]
@@ -692,7 +691,7 @@ def liftFn (params : List Param) (body : Expr) (state : Ty) (ret : Option Ty) (w
   for .mk n pt _ in params do
     let t ← ty pt
     expectTy t state pt.sp
-    inner := { inner with scopes := [(n.text, t, none) :: inner.scopes.head!] }
+    inner := { inner with scopes := [(n.text, t, .none) :: inner.scopes.head!] }
   for (n, t) in caps do inner := { inner with scopes := [(n, t) :: inner.scopes.head!] }
   withBody inner do let _ ← expr body ret
 
@@ -702,7 +701,7 @@ def liftAction (params : List Param) (body : Expr) (state : Ty) : M Unit := do
   let caps ← captures body
   let t ← ty pt
   expectTy t state pt.sp
-  let mut inner : Body := { ctx := .action, scopes := [[(n.text, t, none)]] }
+  let mut inner : Body := { ctx := .action, scopes := [[(n.text, t, .none)]] }
   for (cn, ct) in caps do inner := { inner with scopes := [(cn, ct) :: inner.scopes.head!] }
   withBody inner (stepBranch body state)
 

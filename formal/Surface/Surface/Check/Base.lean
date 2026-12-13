@@ -141,10 +141,36 @@ inductive Ctx where
   | formula
   deriving BEq, Inhabited
 
+/-- Like Rust's `Opaque`, this tracks the trait used for dispatch separately
+from the concrete type. Tuple components can carry different traits. -/
+inductive Opaque where
+  | none
+  | iface (name : String)
+  | tuple (items : List Opaque)
+  deriving Inhabited
+
+def Opaque.pack (items : List Opaque) : Opaque :=
+  if items.all (fun | .none => true | _ => false) then .none else .tuple items
+
+def Opaque.component (value : Opaque) (i : Nat) : Opaque :=
+  match value with
+  | .tuple items => items[i]?.getD .none
+  | _ => .none
+
+/-- `type_expr_opaque` on the supported local, non-generic trait fragment. -/
+def Opaque.ofType (t : TypeExpr) (self : Opaque := .none) : Opaque := go checkDepth t
+where
+  go : Nat → TypeExpr → Opaque
+    | 0, _ => .none
+    | _ + 1, .mk (.path ⟨[i], _⟩ []) _ => if i.text == "Self" then self else .none
+    | _ + 1, .mk (.anyTrait ⟨[i], _⟩ []) _ => .iface i.text
+    | n + 1, .mk (.tuple ts) _ => .pack (ts.map (go n))
+    | _ + 1, _ => .none
+
 structure Body where
   /-- Innermost scope first, latest binding first. Each local retains its concrete
   type and, for an opaque receiver, the plain trait used for method lookup. -/
-  scopes : List (List (String × Ty × Option String)) := [[]]
+  scopes : List (List (String × Ty × Opaque)) := [[]]
   hasSelf : Bool := false
   selfTy : Ty := .bool
   owner : Option Ty := none
@@ -216,8 +242,8 @@ structure St where
   atoms : Std.HashMap String (List (Nat × Nat)) := {}
   /-- Local plain trait selections. A shared concrete type need not imply shared methods. -/
   plain : Effects.Subst := []
-  plainFields : Std.HashMap (Nat × String) String := {}
-  plainReturns : Std.HashMap String String := {}
+  plainFields : Std.HashMap (Nat × String) Opaque := {}
+  plainReturns : Std.HashMap String Opaque := {}
   callables : Std.HashMap String Callable := {}
   callableOrder : List String := []
   specs : Std.HashMap String (SpecItem × Nat) := {}
@@ -513,7 +539,7 @@ positive literal (`Unary(Neg, Int(n > 0))`). -/
 structure V where
   ty : Ty
   /-- Trait of an opaque field or local, independent of its concrete IR type. -/
-  plain : Option String := none
+  plain : Opaque := .none
   lit : Option Int := none
   /-- `-n` for a negated positive literal `Unary(Neg, Int(n))`. -/
   negLit : Option Int := none
@@ -558,12 +584,12 @@ def finite (t : Ty) : M Bool := do
 
 /-! ## Bodies -/
 
-def bind (name : String) (t : Ty) (plain : Option String := none) : M Unit :=
+def bind (name : String) (t : Ty) (plain : Opaque := .none) : M Unit :=
   modify fun s => { s with body := { s.body with scopes := match s.body.scopes with
     | sc :: rest => ((name, t, plain) :: sc) :: rest
     | [] => [[(name, t, plain)]] } }
 
-def lookup (name : String) : M (Option (Ty × Option String)) := do
+def lookup (name : String) : M (Option (Ty × Opaque)) := do
   let b := (← get).body
   return b.scopes.findSome? fun sc => sc.lookup name
 
