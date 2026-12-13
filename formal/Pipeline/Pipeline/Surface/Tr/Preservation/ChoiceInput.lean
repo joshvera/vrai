@@ -1,0 +1,103 @@
+import Pipeline.Surface.Tr.Preservation.Descent
+
+/-!
+# Experimental #249, source syntax for heterogeneous action alternatives
+
+The outer let introduces x once. Every arm starts in that same environment.
+The syntax indices describe source positions and the operand traversal.
+They impose no lookup, execution or checker hypotheses.
+-/
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
+open _root_.Surface LocalTail
+
+def choiceOf (es : List SExpr) : SExpr := .mk (.any [] (.arms es)) ⟨142,230⟩
+def model (es : List SExpr) := graph [lexicalLet] (choiceOf es)
+def blockAt (p : Span) (b : List SStmt × SExpr) : SExpr :=
+  .mk (.block (.mk b.1 b.2 p)) p
+
+def compute (lo pos : Nat) (e : SExpr) : SExpr :=
+  blockAt ⟨lo,pos+11⟩
+    ([.let_ (.mk (.path (Witness.path "x" lo)) ⟨lo,lo+1⟩) none e ⟨lo,pos⟩], readX pos)
+
+def localResult (pos : Nat) : Writes := ⟨returned pos,xNames pos⟩
+
+inductive Arm : SExpr → Writes → Prop where
+  | read (pos : Nat) : Arm (readX pos) (localResult pos)
+  | literal (pos : Nat) (n : Int) : Arm (result pos n) ⟨returned pos,[]⟩
+  | bind {lo pos e w flat n} (tree : Operand e w flat n) (bare : Unambiguous e)
+      (loc : Syntax.Located ⟨lo,pos⟩ e) :
+      Arm (compute lo pos e) (w.thenWrite (localResult pos))
+  | nested (qs : List Int) {ss w} (shape : Series ss (143+4*qs.length) w) :
+      Arm (blockAt ⟨143,Levels.stop qs.length⟩ (Levels.body 143 ss qs)) (Levels.marks 143 w qs)
+
+/-- The syntax order is also the order of visits. Later recordings are
+prepended, while action outcomes remain in source order. -/
+inductive Arms : Nat → List SExpr → Writes → Prop where
+  | nil (lo) : Arms lo [] ⟨[],[]⟩
+  | cons {lo e u es w} (arm : Arm e u) (placed : Syntax.Inside ⟨lo,230⟩ e.sp)
+      (rest : Arms e.sp.hi es w) : Arms lo (e::es) (u.thenWrite w)
+
+def Input (s : Schema) (e : SExpr) :=
+  ∃ t, expr s true 15 [("x",.int),("self",.state)] true (some .state) e = some t ∧
+    t.size.depth ≤ 11
+
+theorem inputs {es src} (v : Valid (model es) "demo" src) :
+    src.layout.enums = [("E",["A","B"])] ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
+    ∀ e ∈ es, Input src.layout e := by
+  obtain ⟨enums,_,run,depth⟩ := step_depth v
+  simp only [block,lexicalLet,List.forIn_cons,List.forIn_nil,Option.mapM_none,Option.bind_eq_bind,
+    Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+  obtain ⟨_,⟨_,⟨_,name,_,rfl,a,init,_,_,rfl⟩,rest⟩,_,arms,rfl⟩ := run
+  rw [show one (Witness.path "x" 122) = some "x" by rfl] at name
+  cases name
+  cases rest
+  rw [(sum_input (Or.inl rfl) (l := firstSum) init).1] at arms
+  unfold choiceOf at arms
+  rw [expr] at arms
+  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at arms
+  obtain ⟨_,guarded,sizes,branches,rfl⟩ := arms
+  unfold guard at guarded
+  split at guarded <;> try contradiction
+  rename_i ok
+  simp at ok
+  refine ⟨enums,?_,ok.2,?_⟩
+  · exact List.length_pos_iff.mpr ok.1
+  intro e mem
+  obtain ⟨_,hit,small⟩ := sized_member branches e mem
+  simp only [Option.bind_eq_some_iff,Option.some.injEq] at hit
+  obtain ⟨t,check,_,_,rfl⟩ := hit
+  have lower := child_depth (x := node sizes) (.head [node [leaf,a.size]])
+  refine ⟨t,check,?_⟩
+  change (node [node sizes,node [leaf,a.size]]).depth + 3 ≤ 16 at depth
+  omega
+
+theorem Input.block {s p b} (a : Input s (blockAt p b)) :
+    ∃ t, Fragment.block s true (expr s true 14) [("x",.int),("self",.state)] true (some .state)
+      (.mk b.1 b.2 p) = some t ∧ t.size.depth ≤ 10 := by
+  obtain ⟨_,hit,size⟩ := a
+  unfold blockAt at hit
+  rw [expr] at hit
+  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
+  obtain ⟨v,ok,rfl⟩ := hit
+  have smaller := child_depth (x := v.size) (.head [])
+  refine ⟨v,ok,?_⟩
+  change (node [v.size]).depth ≤ 11 at size
+  omega
+
+theorem Input.initializer {s lo pos e} (a : Input s (compute lo pos e)) :
+    ∃ t, expr s true 14 [("x",.int),("self",.state)] false none e = some t ∧
+      t.size.depth ≤ 8 := by
+  unfold compute at a
+  obtain ⟨_,run,size⟩ := a.block
+  simp only [Fragment.block,List.forIn_cons,List.forIn_nil,Option.mapM_none,Option.bind_eq_bind,
+    Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+  obtain ⟨_,⟨_,⟨_,_,_,rfl,t,init,_,_,rfl⟩,rest⟩,r,_,rfl⟩ := run
+  cases rest
+  have inner := child_depth (x := t.size) (.tail leaf (.head []))
+  have outer := child_depth (x := node [leaf,t.size]) (.tail r.size (.head []))
+  refine ⟨t,init,?_⟩
+  change (node [r.size,node [leaf,t.size]]).depth ≤ 10 at size
+  omega
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

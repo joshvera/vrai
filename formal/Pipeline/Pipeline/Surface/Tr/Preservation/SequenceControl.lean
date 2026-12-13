@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Descent
+import Pipeline.Surface.Tr.Preservation.ChoiceList
 
 /-!
 # Experimental #249, one more strict binding changes the error
@@ -170,4 +170,64 @@ theorem control :
   simp [← eq] at vals
 
 end Levels
+
+theorem Series.earlier {ss lo w start} (shape : Series ss lo w) (before : start ≤ lo) :
+    Series ss start w := by
+  cases ss with
+  | nil => exact shape
+  | cons a ss =>
+    obtain ⟨x,p,pat,stmt,e,u,flat,n,v,eq,ne,tree,bare,⟨d,sp,hit,l,h,r⟩,tail,out⟩ := shape
+    exact ⟨x,p,pat,stmt,e,u,flat,n,v,eq,ne,tree,bare,
+      ⟨d,sp,hit,Nat.le_trans before l,h,r⟩,tail,out⟩
+
+namespace ChoiceList
+
+def decrement : SExpr := .mk (.binary .sub (Witness.ref "x" 195)
+  (.mk (.int 4) ⟨199,200⟩)) ⟨195,200⟩
+
+def sample := [blockAt ⟨143,181⟩ (Levels.body 143 Levels.bottom []),readX 182,
+  compute 193 201 decrement,result 212 9]
+
+theorem sample_arms : ∃ w, Arms 143 sample w := by
+  obtain ⟨_,shape⟩ := Levels.bottom_series
+  have tree := Operand.pair ⟨195,200⟩ (.inr rfl) rfl (.use (readAt "x" 195)) (.lit 4 ⟨199,200⟩)
+  have third := Arm.bind (lo := 193) (pos := 201) tree (by intro r h; cases h)
+    ⟨2,⟨195,200⟩,rfl,by unfold Syntax.Inside; decide⟩
+  exact ⟨_,.cons (.nested [] (shape.earlier (by decide))) (by unfold Syntax.Inside; decide)
+    (.cons (.read 182) (by unfold Syntax.Inside; decide)
+      (.cons third (by unfold Syntax.Inside; decide)
+        (.cons (.literal 212 9) (by unfold Syntax.Inside; decide) (.nil _))))⟩
+
+/-- The direct read and literal coincide at 7. A set comparison could
+lose the second 9. When the first arm overflows the other three still run. -/
+theorem control :
+    ∃ src w t, Valid (model sample) "demo" src ∧ Arms 143 sample w ∧
+      Corresponds (model sample) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 13,.int 9,.int 5,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 9223372036854775807,.int 9223372036854775803,.int 9],true) ∧
+      ¬ Same "n" (successors src (row "n" 7)) ([.int 13,.int 9,.int 5],false) ∧
+      ¬ Same "n" (successors src (row "n" 7)) ([.int 13,.int 5,.int 9,.int 9],false) ∧
+      ¬ Same "n" (successors src (row "n" 9223372036854775805))
+        ([.int 9223372036854775807,.int 9223372036854775803,.int 9],false) := by
+  have normal : observed (model sample) 7 ([13,9,5,9].map (row "n"),false) := by
+    rw [observed_iff]
+    decide +kernel
+  have failure : observed (model sample) 9223372036854775805
+      ([9223372036854775807,9223372036854775803,9].map (row "n"),true) := by
+    rw [observed_iff]
+    decide +kernel
+  obtain ⟨src,v,good⟩ := normal
+  obtain ⟨_,u,bad⟩ := failure
+  obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
+  obtain ⟨w,shape⟩ := sample_arms
+  obtain ⟨t,c⟩ := (accepted shape v).2.2.2
+  refine ⟨src,w,t,v,shape,c,c.outcome good,c.outcome bad,?_,?_,by rw [bad]; simp [Same]⟩
+  all_goals
+    rw [good]
+    rintro ⟨ns,rows,vals,_⟩
+    have eq : [13,9,5,9] = ns := (List.map_inj_right (f := row "n") (by simp [row])).mp rows
+    simp [← eq] at vals
+
+end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

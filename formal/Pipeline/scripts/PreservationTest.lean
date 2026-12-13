@@ -60,7 +60,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``step_depth, ``branch_input, ``Recording.branch_run, ``branch_form,
       ``series_loop, ``Recording.outer_run, ``Levels.base, ``Levels.shift_tree,
       ``Levels.Layer.push, ``Levels.arms_fit, ``Levels.push_fit, ``Levels.descend,
-      ``Levels.trace, ``Levels.accepted, ``Levels.bottom_series, ``Levels.control] do
+      ``Levels.trace, ``Levels.accepted, ``Levels.bottom_series, ``Levels.control,
+      ``ChoiceList.inputs, ``ChoiceList.Input.block, ``ChoiceList.Input.initializer,
+      ``ChoiceList.Checked.block, ``ChoiceList.bind_checked, ``ChoiceList.Arm.checked,
+      ``ChoiceList.CheckedList.cons, ``ChoiceList.Arms.checked, ``ChoiceList.CheckedList.choice,
+      ``ChoiceList.CheckedList.trace, ``ChoiceList.accepted, ``Series.earlier,
+      ``ChoiceList.sample_arms, ``ChoiceList.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -365,7 +370,42 @@ private def levelMutations : IO Unit := do
       decide (m.evA (targetEnv (max-3)) leaked = ([.int (max-1)],true)) do
     throw (IO.userError "middle sibling leak was not detected")
 
+/-- Compare mixed shapes at both arithmetic boundaries, with an overflow
+before and after a successful sibling. The second x must start afresh. -/
+private def choiceListMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let min := -max-1
+  let g := ChoiceList.model ChoiceList.sample
+  for (n,ns,err) in [(7,[13,9,5,9],false),(min,[min+6,min+2,9],true),
+      (min+2,[min+8,min+4,min,9],false),(max-6,[max,max-4,max-8,9],false),
+      (max-2,[max,max-4,9],true),(max,[],true)] do
+    let _ ← check "mixed arms" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "mixed arms refused")
+  localReads st ([158,175,189,195,208].map fun lo => (lo,"x"))
+  let .ok t := trFull st | throw (IO.userError "mixed arms translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [.letAct y b first,outer,third,last]) := m.next
+    | throw (IO.userError "expected four mixed alternatives")
+  let leaked := TypedTLA.Action.letAct x a (.letAct y b (.any [first,outer,third,last]))
+  unless decide (m.evA (targetEnv 7) leaked = ([.int 13,.int 13,.int 9,.int 9],false)) &&
+      decide (m.evA (targetEnv (max-2)) leaked = ([],true)) do
+    throw (IO.userError "first binding leak did not change siblings")
+  -- A nested choice, a checked (x+1)-1, and an independent read.
+  let plus := Expr.mk (.binary .add (Fragment.Witness.ref "x" 199)
+    (.mk (.int 1) ⟨201,202⟩)) ⟨199,202⟩
+  let cancel := Expr.mk (.binary .sub plus (.mk (.int 1) ⟨203,204⟩)) ⟨199,204⟩
+  let nested := ChoiceList.model [ChoiceList.blockAt ⟨143,197⟩ (Levels.body 143 Levels.bottom [1]),
+    ChoiceList.compute 198 205 cancel,readX 218]
+  for (n,ns,err) in [(7,[14,10,9,9],false),(max-3,[max,max-1,max-1],true),
+      (max-2,[max],true)] do
+    let _ ← check "nested siblings" nested n ns err (report := false)
+  let _ ← check "one arm" (ChoiceList.model [readX 143]) 7 [9] false (report := false)
+  let eight := ChoiceList.model [readX 143,result 153 1,readX 163,result 173 2,
+    readX 183,result 193 3,readX 203,result 213 1]
+  let _ ← check "eight arms" eight 7 [9,1,9,2,9,3,9,1] false (report := false)
+
 #eval show IO Unit from do
+  choiceListMutations
   levelMutations
   lexicalMutations
   seriesMutations
