@@ -1,0 +1,53 @@
+# Disposable #40 evidence branch only. Keep model and diagnostic sources separate.
+name: MultiPaxos model evidence
+on:
+  push:
+    branches: [codex/settle40-model-evidence]
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: verifier
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: model
+          ref: ab966faa435a18caf5c812c8c0dcd310745495b8
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: diagnostic
+          ref: 53b49c228bb19646899e4b1e1fa316f939f9cb87
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Check pins and controls, then collect parent and head evidence serially
+        timeout-minutes: 150
+        shell: bash
+        env:
+          SETTLE40_RUNNER: ${{ runner.environment }}
+        working-directory: verifier/research/settle40-model-evidence
+        run: |
+          umask 077
+          ulimit -v 13631488
+          out="$RUNNER_TEMP/settle40-evidence"
+          mkdir "$out" "$out/reports"
+          just hosted "$GITHUB_WORKSPACE/model" "$GITHUB_WORKSPACE/diagnostic" "$out" \
+            2>&1 | tee "$out/reports/run.log"
+      - name: Hash all available evidence
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/settle40-evidence/reports"
+          find . -type f ! -path './SHA256SUMS' -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settle40-model-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/settle40-evidence/reports/
+          if-no-files-found: error

@@ -1,0 +1,42 @@
+# Temporary hosted verification only.
+set positional-arguments
+export GIT_NO_REPLACE_OBJECTS := "1"
+export SPOCK_VM := "0"
+export SPOCK_PACK := "1"
+export PYTHONDONTWRITEBYTECODE := "1"
+export PYTHONOPTIMIZE := "2"
+
+controls:
+    python3 -m unittest -v test_verify
+
+pins model diagnostic:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test ! "$1" -ef "$2"
+    test "$(git -C "$1" rev-parse HEAD)" = ab966faa435a18caf5c812c8c0dcd310745495b8
+    test "$(git -C "$1" rev-parse HEAD^)" = 76deb1e460643fa94ab79dd5513bee548948a361
+    test "$(git -C "$2" rev-parse HEAD)" = 53b49c228bb19646899e4b1e1fa316f939f9cb87
+    test "$(git -C "$1" rev-parse HEAD^:spock)" = "$(git -C "$2" rev-parse HEAD:spock)"
+    git -C "$1" diff --no-ext-diff --exit-code HEAD^ HEAD -- spock ':!spock/specs/multi_paxos.spock'
+    for repo in "$1" "$2"; do
+        status=$(git -C "$repo" status --porcelain --untracked-files=all)
+        test -z "$status"
+        git -C "$repo" rev-parse HEAD HEAD:spock
+    done
+
+hosted model diagnostic out: (pins model diagnostic) controls
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test "${SETTLE40_RUNNER:-}" = github-hosted
+    test "${RUNNER_OS:-}" = Linux
+    model="$1"; diag="$2/research/settle40"; out="$3"
+    reports="$out/reports"
+    rustup toolchain install 1.97.1 --profile minimal
+    rustc +1.97.1 -Vv > "$reports/compiler.txt"
+    cargo +1.97.1 -V >> "$reports/compiler.txt"
+    (cd "$diag" && cargo +1.97.1 build --locked --release --jobs 1 --example diagnose --target-dir "$out/proxy")
+    (cd "$model/spock" && cargo +1.97.1 build --locked --release --jobs 1 -p spock-cli --target-dir "$out/cli")
+    sha256sum "$out/cli/release/spock" "$out/proxy/release/examples/diagnose" \
+        "$diag/Cargo.lock" "$model/spock/Cargo.lock" > "$reports/build.sha256"
+    git -C "$model" show HEAD^:spock/specs/multi_paxos.spock > "$reports/parent.spock"
+    python3 verify.py "$model" "$diag" "$out"
