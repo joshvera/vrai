@@ -346,3 +346,15 @@ replay-m2-eof target transcript adapter:
 # Check that README code blocks match their source files and real spock output.
 readme-check spock="spock/target/release/spock":
     python3 tools/readme/check.py --spock {{spock}}
+
+lower70-test:
+    GIT_NO_REPLACE_OBJECTS=1 python3 -B -m unittest discover -s research/lower70
+
+lower70-perf:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "${LOWER70_RUNNER:-}" == github-hosted && "$RUNNER_OS" == Linux ]]
+    mkdir lower70-results
+    # Limit all descendants together, including parallel rustc processes.
+    sudo systemd-run --scope --quiet -p MemoryMax=14G -p MemorySwapMax=0 \
+        sudo -u "$(id -un)" env PATH="$PATH" GIT_NO_REPLACE_OBJECTS=1 python3 -B research/lower70/measure.py

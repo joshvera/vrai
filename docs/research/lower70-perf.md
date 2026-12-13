@@ -11,7 +11,11 @@ Only M/A isolates the merge. B/A includes all subsequent changes.
 | --- | --- |
 | A, first parent | 69105d4cccb50cc1aef8f5cc6bc5f3d71b16564e |
 | M, #70 | 7d3b410b9cd6c810dd559f58ace3dce9365797a0 |
-| B, local origin/main and branch base | 7f17c91f358f2198b52ba019e65cebfb0593e520 |
+| B, refreshed origin/main | 6f3a1b098f9bf2b88311992d28d00aeac6756d9c |
+
+The branch and initial registration used 7f17c91f358f2198b52ba019e65cebfb0593e520.
+Before dispatch, #298 advanced main with two research documents only.
+The spock tree is identical. The analysis and thresholds are unchanged.
 
 Use spock-perf's locked Rust 1.97 release builds and B's 14 models at
 1 and 4 workers. Use ordinary packing, no cache, one process per JSON
@@ -55,3 +59,22 @@ It clears if any required upper bound is at or below its cutoff. Otherwise
 it is inconclusive. Per comparison and overall, any regression wins, then
 any inconclusive gate, otherwise **no detectable regression** at these
 thresholds. Distinguish later changes from #70 in the verdict.
+
+## Hosted run and evidence
+
+After Astra High review, Claude can select the lower70 input of the existing
+engine-perf dispatch on the published codex/lower70-perf branch. This skips
+the regular engine jobs. The base and repeats inputs do not apply. The job runs
+`just lower70-test` and `just lower70-perf`. It caps builds and checks
+together at 14 GiB with swap disabled. The corpus estimate of 90 seconds
+per engine pass gives about 66 minutes for 44 passes before build time.
+The measurement step stops at 325 minutes and the job at 345 minutes.
+
+Git reads disable replacement refs. Before warmup, machine.json records the
+harness revision, toolchain, pinned sources and SHA-256 of each executable.
+The artifact includes this file and pairs.jsonl
+in execution order (pair −1 is warmup, 0 through 9 are timed, lowering
+nanoseconds are in run.err as `lower70_ns=`), and report.md on success.
+Expect 1,232 records including 112 warmups. Link the run and record both
+comparisons here after checking completeness. A failed or partial run
+cannot support an effect-optin decision.
