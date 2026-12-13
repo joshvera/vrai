@@ -166,7 +166,18 @@ open Surface
             ``Inventory.qualify_root, ``Inventory.write, ``Inventory.Chosen.call,
             ``Inventory.Targets.predicate_call, ``Inventory.Plan.calls, ``Inventory.Calls.writes,
             ``Inventory.Writes.behavior, ``Inventory.predicate_form,
-            ``Inventory.Result.retention_iff, ``Inventory.retention] do
+            ``Inventory.Result.retention_iff, ``Inventory.retention,
+            ``Capture.run_to_recursion_of_info, ``Positions.init_fields, ``Inventory.set_entry,
+            ``Inventory.settings_lookup, ``Inventory.Expansion.spec_sets,
+            ``Inventory.Expansion.model_sets, ``Inventory.Expansion.unique, ``Inventory.scan_sets,
+            ``Inventory.Expansion.spec_settings, ``Inventory.Expansion.spec_lookup,
+            ``Inventory.Expansion.no_fairness, ``Inventory.Plan.actions,
+            ``Inventory.Expansion.model_scan, ``Inventory.Expansion.model_lookup,
+            ``Inventory.Expansion.missing, ``Inventory.Plan.predicates,
+            ``Inventory.Plan.lower_model, ``Inventory.prepare, ``Inventory.Prepared.lower,
+            ``Inventory.lowering, ``Inventory.Prepared.finish, ``Inventory.Targets.fields,
+            ``Inventory.front, ``Witness.Shared.inputs, ``Witness.Shared.front,
+            ``Inventory.front_retention] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

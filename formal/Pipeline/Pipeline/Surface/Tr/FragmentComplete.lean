@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentRequestCalls
+import Pipeline.Surface.Tr.FragmentScanWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -290,6 +290,26 @@ theorem retention {g : Graph} {m : String} {src : Source} (v : Valid g m src) :
   intro checked keep
   obtain ⟨reads, r⟩ := result checked keep
   exact ⟨h.calls start keep, reads, r, r.retention_iff⟩
+
+/-- For covered bodies the request reduction applies to the actual
+front state. The remaining translation obligations are exactly Terms. -/
+theorem front_retention {g : Graph} {m : String} {src : Source} {f : SourceFile}
+    (v : Valid g m src) (hf : g.files = [f]) (cs : Covered)
+    (order : f.ast.items.flatMap headers = cs.map Sigma.fst) :
+    ∃ mo sp xs ys ps id st,
+      let checked := afterCovered id st cs
+      let last := ps.lowered id checked
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      ((∃ t, trFull last = .ok t ∧ accept g m = .ok t ∧ t.model.M.Typed t.model.S ∧
+        Retains src last t) ↔ Terms src id last) := by
+  obtain ⟨mo,sp,xs,ys,ps,id,st,r,_⟩ := front v hf cs order
+  refine ⟨mo,sp,xs,ys,ps,id,st,r,?_⟩
+  rw [← r.lower.result.retention_iff, r.acceptEq]
+  constructor
+  · rintro ⟨t,tr,_,typed,retained⟩
+    exact ⟨t,tr,typed,retained⟩
+  · rintro ⟨t,tr,typed,retained⟩
+    exact ⟨t,tr,tr,typed,retained⟩
 
 end Inventory
 end Pipeline.Surface.Tr.Fragment

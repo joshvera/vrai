@@ -23,7 +23,7 @@ theorem Method.installed (m : Method f src b x kind) (ms : Methods f src)
   simp only [headerKey, callable, role.owner, role.fn, m.arity, role.label, init.path] at hit
   cases kind <;> exact hit
 
-private theorem init_fields {s : Schema} {h : Header} (c : CoveredBody h)
+theorem init_fields {s : Schema} {h : Header} (c : CoveredBody h)
     (placed : Syntax.Placed h.2) (input : BodyInput s h) (sig : Signature s h)
     (act : h.2.kind = .action) (empty : parameterTypes id h.2 = []) (st : St) :
     ∃ label, s.fields = [(label,.int)] := by

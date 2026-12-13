@@ -304,7 +304,7 @@ def initial (g : Graph) (f : SourceFile) (mo : ModelItem) : St :=
 
 /-- Factor the production run at its remaining recursion check. In
 particular, any diagnostic from that check is still returned. -/
-theorem run_to_recursion {g f mo t u}
+theorem run_to_recursion_of_info {g f mo t u} {info : ModelInfo}
     (decl : declarationRun g f mo = .ok ([], st))
     (bodies : Check.defineCallables.run st = .ok ([], t))
     (modelRun : (inUnit 0 (lowerModel false)).run t = .ok (info, u))
@@ -320,6 +320,15 @@ theorem run_to_recursion {g f mo t u}
     StateT.run_bind, bodies, ok_bind, StateT.run_bind, List.nil_append, first_error_nil,
     ok_bind, StateT.run_bind, modelRun, ok_bind, StateT.run_bind, drain empty, ok_bind,
     StateT.run_bind, first_error_nil, ok_bind]
+
+theorem run_to_recursion {g f mo t u}
+    (decl : declarationRun g f mo = .ok ([], st))
+    (bodies : Check.defineCallables.run st = .ok ([], t))
+    (modelRun : (inUnit 0 (lowerModel false)).run t = .ok (info, u))
+    (empty : u.pending = []) :
+    (Check.run false).run (initial g f mo) =
+      (do markRecursion; pure info : Check.M ModelInfo).run u :=
+  run_to_recursion_of_info decl bodies modelRun empty
 
 /-- Both diagnostic checks, the lowerer's complete result and the exact
 remaining checker computation for the capture graph. -/
