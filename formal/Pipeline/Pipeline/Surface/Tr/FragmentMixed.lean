@@ -82,8 +82,8 @@ def leftChain (op : _root_.Surface.BinaryOp) : _root_.Surface.Expr → Bool
   | .mk (.binary k _ _) _ => k == op
   | _ => false
 
-/-- Arithmetic below a comparison. Consecutive left occurrences of the
-same arithmetic operator use a separate checker traversal still to prove.
+/-- The earlier pair-only family. ArithOperand below also covers
+consecutive left occurrences of the same operator.
 A negated literal consumes one level in the independent expression check. -/
 inductive IntOperand : _root_.Surface.Expr → TypeWrites → LocalWrites → Nat → Prop where
   | lit (v : Int) (sp : Span) : IntOperand (.mk (.int v) sp) [(sp,.number)] [] 1
@@ -115,6 +115,84 @@ inductive NumericFormula : _root_.Surface.Expr → TypeWrites → TypeWrites →
   | conj {l r ls rs lf rf xs ys a b} (sp : Span)
       (left : NumericFormula l ls lf xs a) (right : NumericFormula r rs rf ys b) :
       NumericFormula (.mk (.binary .and l r) sp) ((sp,.flag) :: (rs ++ lf)) (rs ++ lf) (ys ++ xs) (max a b + 1)
+
+/-- The first pair of a flattened sum is visited left to right. A difference
+starts with the ordinary pair inference order. -/
+def firstMarks (op : _root_.Surface.BinaryOp) (l r : _root_.Surface.Expr) (ls rs : TypeWrites) :=
+  if op == .add then rs ++ ls else orderedPair l r ls rs
+
+/-- Direct and flattened type traces. A flattened prefix loses its root
+write, including every intermediate left occurrence. Literal deferral
+cannot swap two local writes, so both modes share the local trace. -/
+inductive ArithOperand : _root_.Surface.Expr → TypeWrites → TypeWrites → LocalWrites → Nat → Prop where
+  | lit (v : Int) (sp : Span) : ArithOperand (.mk (.int v) sp) [(sp,.number)] [] [] 1
+  | negative (v : Int) (p sp : Span) :
+      ArithOperand (.mk (.unary .neg (.mk (.int v) p)) sp) [(sp,.number),(p,.number)] [] [] 1
+  | field (ref : FieldCopy.Base) (p : Span) (f : Ident) (sp : Span) :
+      ArithOperand (.mk (.field (.mk ref.kind p) f) sp) [(sp,.number),(p,.state)] [] ref.paths 2
+  | pair {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp} (sp : Span)
+      (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
+      (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b) :
+      ArithOperand (.mk (.binary op l r) sp) ((sp,.number) :: orderedPair l r ls rs)
+        (firstMarks op l r ls rs) (orderedPair l r xs ys) (max a b + 1)
+  | more {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp} (sp : Span)
+      (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
+      (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b) :
+      ArithOperand (.mk (.binary op l r) sp) ((sp,.number) :: (rs ++ lf))
+        (rs ++ lf) (ys ++ xs) (max a b + 1)
+
+/-- No side condition on the shape of the left child is needed to build
+a larger operand. The syntax selects the traces. -/
+theorem ArithOperand.binary {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp}
+    (sp : Span) (arith : op = .add ∨ op = .sub)
+    (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b) :
+    ∃ ps qs zs, ArithOperand (.mk (.binary op l r) sp) ps qs zs (max a b + 1) := by
+  cases same : leftChain op l with
+  | false => exact ⟨_,_,_,.pair sp arith same left right⟩
+  | true => exact ⟨_,_,_,.more sp arith same left right⟩
+
+theorem IntOperand.arith {e ps xs n} (tree : IntOperand e ps xs n) :
+    ∃ qs, ArithOperand e ps qs xs n := by
+  induction tree with
+  | lit => exact ⟨_,.lit _ _⟩
+  | negative => exact ⟨_,.negative _ _ _⟩
+  | field => exact ⟨_,.field _ _ _ _⟩
+  | arithPair sp op single _ _ il ir =>
+    obtain ⟨_,left⟩ := il
+    obtain ⟨_,right⟩ := ir
+    exact ⟨_,.pair sp op single left right⟩
+
+inductive ArithFormula : _root_.Surface.Expr → TypeWrites → TypeWrites → LocalWrites → Nat → Prop where
+  | lit (b : Bool) (sp : Span) : ArithFormula (.mk (.bool b) sp) [(sp,.flag)] [(sp,.flag)] [] 1
+  | test {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp} (sp : Span) (cmp : op = .lt ∨ op = .eq)
+      (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b) :
+      ArithFormula (.mk (.binary op l r) sp)
+        ((sp,.flag) :: orderedPair l r ls rs) ((sp,.flag) :: orderedPair l r ls rs)
+        (orderedPair l r xs ys) (max a b + 1)
+  | neg {e ps qs xs n} (sp : Span) (child : ArithFormula e ps qs xs n) :
+      ArithFormula (.mk (.unary .not e) sp) ((sp,.flag) :: ps) ((sp,.flag) :: ps) xs (n+1)
+  | group {e ps qs xs n} (sp outer : Span) (child : ArithFormula e ps qs xs n) :
+      ArithFormula (.mk (.block (.mk [] e outer)) sp) ((sp,.flag) :: ps) ((sp,.flag) :: ps) xs (n+1)
+  | equal {l r ls rs lf rf xs ys a b} (sp : Span)
+      (left : ArithFormula l ls lf xs a) (right : ArithFormula r rs rf ys b) :
+      ArithFormula (.mk (.binary .eq l r) sp) ((sp,.flag) :: (rs ++ ls))
+        ((sp,.flag) :: (rs ++ ls)) (ys ++ xs) (max a b + 1)
+  | conj {l r ls rs lf rf xs ys a b} (sp : Span)
+      (left : ArithFormula l ls lf xs a) (right : ArithFormula r rs rf ys b) :
+      ArithFormula (.mk (.binary .and l r) sp) ((sp,.flag) :: (rs ++ lf)) (rs ++ lf) (ys ++ xs) (max a b + 1)
+
+theorem NumericFormula.arith {e ps qs xs n} (tree : NumericFormula e ps qs xs n) :
+    ArithFormula e ps qs xs n := by
+  induction tree with
+  | lit => exact .lit _ _
+  | test sp op l r =>
+    obtain ⟨_,left⟩ := l.arith
+    obtain ⟨_,right⟩ := r.arith
+    exact .test sp op left right
+  | neg _ _ ih => exact .neg _ ih
+  | group _ _ _ ih => exact .group _ _ ih
+  | equal _ _ _ il ir => exact .equal _ il ir
+  | conj _ _ _ il ir => exact .conj _ il ir
 
 theorem ParamFormula.numeric {e ps qs xs n} (tree : ParamFormula e ps qs xs n) :
     NumericFormula e ps qs xs n := by
@@ -194,31 +272,48 @@ private theorem paired {l r : _root_.Surface.Expr} {ls rs sp} (mark : TypeMark)
     · simpa only [List.forall_mem_append,and_comm] using root
   · exact result
 
-theorem int_positions {outer xs} (tree : IntOperand e ps xs n)
-    (loc : Syntax.Located outer e) : Range e.sp ps := by
+theorem operand_positions {outer xs} (tree : ArithOperand e ps qs xs n)
+    (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by
+  have empty : ∀ p, Range p [] := fun _ => ⟨by simp,by simp [Distinct]⟩
   induction tree with
-  | lit => exact atom loc.span.2.1 .number
+  | lit => exact ⟨atom loc.span.2.1 .number,empty _⟩
   | negative =>
-    exact enclose (atom loc.unary.span.2.1 .number) loc.tight.unary.span (.inl loc.unary_start)
+    exact ⟨enclose (atom loc.unary.span.2.1 .number) loc.tight.unary.span (.inl loc.unary_start),empty _⟩
   | field =>
-    exact enclose (atom loc.projection.1.span.2.1 .state) loc.tight.projection.1.span
-      (.inr loc.projection.2)
-  | @arithPair l r _ _ _ _ _ _ _ _ _ _ _ _ il ir =>
+    exact ⟨enclose (atom loc.projection.1.span.2.1 .state) loc.tight.projection.1.span
+      (.inr loc.projection.2),empty _⟩
+  | @pair l r _ _ _ _ _ _ _ _ _ _ _ _ _ _ il ir =>
     cases l; cases r
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
-    exact paired .number (il loc.binary.1) (ir loc.binary.2.1) a.span b.span sep
+    have u := (il loc.binary.1).1
+    have v := (ir loc.binary.2.1).1
+    have result := paired .number u v a.span b.span sep
+    refine ⟨result,?_⟩
+    unfold firstMarks
+    split
+    · exact (join .number u v a.span b.span sep).2
+    · exact ⟨(List.forall_mem_cons.mp result.inside).2,(List.pairwise_cons.mp result.unique).2⟩
+  | @more l r _ _ _ _ _ _ _ _ _ _ _ _ _ _ il ir =>
+    cases l; cases r
+    obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
+    exact join .number (il loc.binary.1).2 (ir loc.binary.2.1).1 a.span b.span sep
 
-theorem numeric_positions {outer xs} (tree : NumericFormula e ps qs xs n)
+theorem int_positions {outer xs} (tree : IntOperand e ps xs n)
+    (loc : Syntax.Located outer e) : Range e.sp ps := by
+  obtain ⟨_,a⟩ := tree.arith
+  exact (operand_positions a loc).1
+
+theorem arith_positions {outer xs} (tree : ArithFormula e ps qs xs n)
     (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by
   induction tree with
   | lit =>
     have a := atom loc.span.2.1 .flag
     exact ⟨a,a⟩
-  | @test l r _ _ _ _ _ _ _ _ _ left right =>
+  | @test l r _ _ _ _ _ _ _ _ _ _ _ left right =>
     cases l; cases r
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
-    have u := paired .flag (int_positions left loc.binary.1)
-      (int_positions right loc.binary.2.1) a.span b.span sep
+    have u := paired .flag (operand_positions left loc.binary.1).1
+      (operand_positions right loc.binary.2.1).1 a.span b.span sep
     exact ⟨u,u⟩
   | @neg e _ _ _ _ _ _ ih =>
     cases e
@@ -237,6 +332,10 @@ theorem numeric_positions {outer xs} (tree : NumericFormula e ps qs xs n)
     cases l; cases r
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
     exact join .flag (il loc.binary.1).2 (ir loc.binary.2.1).1 a.span b.span sep
+
+theorem numeric_positions {outer xs} (tree : NumericFormula e ps qs xs n)
+    (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by
+  exact arith_positions tree.arith loc
 
 theorem param_positions {outer xs} (tree : ParamFormula e ps qs xs n)
     (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by

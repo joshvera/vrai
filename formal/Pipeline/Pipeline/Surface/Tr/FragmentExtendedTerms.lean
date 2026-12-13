@@ -29,15 +29,21 @@ theorem Targets.formula_fields (t : Targets f src sp mo)
   obtain ⟨_,mem,_⟩ := t.init.header
   exact init_formula_fields t mem (forms _ mem) ready
 
-theorem Targets.numeric_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithIntegers h)
+theorem Targets.arith_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithArithmetic h)
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨o,mem,_⟩ := t.init.header
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
   rcases forms _ mem with prev | ⟨_,_,_,_,_,_,shape,tree⟩
   · exact init_formula_fields t mem prev ready
-  · cases (Mixed.numeric_inputs tree shape input placed sig).1.2.2.1.symm.trans t.kinds.init
+  · cases (Mixed.arith_inputs tree shape input placed sig).1.2.2.1.symm.trans t.kinds.init
+
+theorem Targets.numeric_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithIntegers h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.arith_fields (fun k mem => (forms k mem).arithmetic) ready
 
 theorem Targets.param_fields (t : Targets f src sp mo)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithParams h)
@@ -101,18 +107,18 @@ theorem Checked.selected_terms (r : Checked g m f src mo sp xs ys ps id st check
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem numeric_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithIntegers h) :
+theorem arith_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithArithmetic h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.numeric_fields cases ready
+  obtain ⟨label,fields⟩ := p.plan.targets.arith_fields cases ready
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    numeric_loop ready scalar p.start.fresh.synthetic cases []
+    arith_loop ready scalar p.start.fresh.synthetic cases []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -129,6 +135,13 @@ theorem numeric_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem numeric_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithIntegers h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact arith_terms v (fun f i k j => (forms f i k j).arithmetic)
 
 theorem param_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithParams h) :

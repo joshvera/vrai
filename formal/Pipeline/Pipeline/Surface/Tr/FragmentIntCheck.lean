@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentMixedWrites
+import Pipeline.Surface.Tr.FragmentArithScan
 
 /-! # Experimental F0019 / #248, integer pairs in either inference order -/
 
@@ -6,7 +6,7 @@ namespace Pipeline.Surface.Tr.Fragment.Mixed
 open _root_.Surface _root_.Surface.Check
 
 variable {s : Schema} {h : Header} {id : Nat} {st : St}
-  {e l r : _root_.Surface.Expr} {ps ls rs : TypeWrites} {xs ys : LocalWrites}
+  {e l r : _root_.Surface.Expr} {ps ls rs lf rf : TypeWrites} {xs ys : LocalWrites}
   {a b n d : Nat}
 
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
@@ -30,17 +30,17 @@ private theorem checked {a b c d : Option Int} {sp : Span} :
   simp only [pairCheckedV, sib, expectTy, compatible_self, no, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   rfl
 
-private theorem free (tree : IntOperand e ps xs n) (st : St) :
+private theorem free (tree : ArithOperand e ps lf xs n) (st : St) :
     (needsContextAt checkDepth e).run st = .ok (false,st) := by
   cases tree <;> rfl
 
-private theorem literal (tree : IntOperand e ps xs n) : untypedLiteral e = literalForm e := by
+private theorem literal (tree : ArithOperand e ps lf xs n) : untypedLiteral e = literalForm e := by
   cases tree <;> rfl
 
 /-- In the deferred-literal case both visits infer. Otherwise pairRhsAt
 checks the second operand with the first operand’s sibling type. The
 result pair is always in source order. -/
-theorem int_pair (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)
+theorem operand_pair (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b)
     (slots : Scoped s h id st (orderedPair l r ls rs) (orderedPair l r xs ys))
     (fuel : 6 * max a b ≤ d) :
@@ -68,6 +68,17 @@ theorem int_pair (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)
     rw [first,ok_bind,pairRhsAt]
     have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
     simp only [sib,StateT.run_bind,second,ok_bind,checked,write_append]
+
+theorem int_pair (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)
+    (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b)
+    (slots : Scoped s h id st (orderedPair l r ls rs) (orderedPair l r xs ys))
+    (fuel : 6 * max a b ≤ d) :
+    ∃ u v w z, (pairAt (d+4) l r).run st =
+      .ok (({ty := .int,lit := u,negLit := v},{ty := .int,lit := w,negLit := z}),
+        write id (headerKey h) st (orderedPair l r ls rs) (orderedPair l r xs ys)) := by
+  obtain ⟨_,u⟩ := left.arith
+  obtain ⟨_,v⟩ := right.arith
+  exact operand_pair u v il ir slots fuel
 
 private theorem int_step {k sp want lit negLit}
     (fr : FreshType (write id (headerKey h) st ps xs) (headerKey h) sp)
@@ -103,6 +114,7 @@ private theorem negative (v : Int) (p sp : Span) :
       ↓reduceIte,bvWant,StateT.run_bind,
       pure_bind,sub,ok_bind,isBv,Bool.false_eq_true,expectTy,compatible_self]
     rfl
+
 private theorem field {outer base field sp} {ref : FieldCopy.Base}
     (input : Input s h (.mk (.field (.mk ref.kind base) field) sp))
     (loc : Syntax.Located outer (.mk (.field (.mk ref.kind base) field) sp)) :
@@ -140,13 +152,13 @@ private theorem field {outer base field sp} {ref : FieldCopy.Base}
 
 private theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
-    (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)
+    (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b) :
     IntegerRun s h (.mk (.binary op l r) sp) ((sp,.number) :: orderedPair l r ls rs)
       (orderedPair l r xs ys) (max a b + 1) := by
   intro st id d want slots fuel context
   obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
-  obtain ⟨_,_,_,_,pair⟩ := int_pair (d := d) left right il ir slots.cons.2 (by omega)
+  obtain ⟨_,_,_,_,pair⟩ := operand_pair (d := d) left right il ir slots.cons.2 (by omega)
   refine ⟨none,none,int_step slots.cons.1 (by simp) context ?_⟩
   rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
   simp only [Expr.k]
@@ -162,17 +174,129 @@ private theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
         Bool.and_false,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind] <;>
       rw [binaryValuesAt] <;> rfl
 
-theorem int_runs (tree : IntOperand e ps xs n) :
-    ∀ {outer}, Syntax.Located outer e → Input s h e → IntegerRun s h e ps xs n := by
+/-- A prefix consumes just its own leaves and returns the Int accumulator
+to the same continuation. No intermediate binary span is recorded. -/
+def ArithFlat (s : Schema) (h : Header) (e : _root_.Surface.Expr)
+    (ps : TypeWrites) (xs : LocalWrites) (n : Nat) : Prop :=
+  ∀ {op : _root_.Surface.BinaryOp}, (op = .add ∨ op = .sub) → leftChain op e = true →
+    ∀ {st id d}, Scoped s h id st ps xs → 6 * n ≤ d+6 → ∀ tail,
+      (arithScan op d (chain.go op e tail)).run st =
+        (arithRest op d tail).run (write id (headerKey h) st ps xs)
+
+private theorem locals_order (left : ArithOperand l ls lf xs a) (r : _root_.Surface.Expr)
+    (ys : LocalWrites) : orderedPair l r xs ys = ys ++ xs := by
+  unfold orderedPair
+  split
+  · rename_i flip
+    have lit := (Bool.and_eq_true_iff.mp flip).1
+    cases left <;> first | contradiction | simp
+  · rfl
+
+private theorem same_op {op k : _root_.Surface.BinaryOp}
+    (one : op = .add ∨ op = .sub) (two : k = .add ∨ k = .sub) (same : (k == op) = true) :
+    op = k := by
+  rcases one with rfl | rfl <;> rcases two with rfl | rfl <;> first | rfl | contradiction
+
+private theorem push_operand {op : _root_.Surface.BinaryOp} (arith : op = .add ∨ op = .sub)
+    (sp : Span) (tail : BoolFormula.Operands) :
+    chain.go op (.mk (.binary op l r) sp) tail = chain.go op l ((r,sp)::tail) := by
+  rcases arith with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl
+
+theorem first_flat {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
+    (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b)
+    (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b) :
+    ArithFlat s h (.mk (.binary op l r) sp) (firstMarks op l r ls rs)
+      (orderedPair l r xs ys) (max a b + 1) := by
+  intro k choice matchOp st id d slots depth tail
+  obtain rfl := same_op choice arith matchOp
+  rw [push_operand arith,chain_start single]
+  rcases arith with rfl | rfl
+  · rw [locals_order left] at slots ⊢
+    change Scoped s h id st (rs ++ ls) (ys ++ xs) at slots
+    obtain ⟨sl,sr⟩ := slots.append
+    obtain ⟨_,_,lhs,_⟩ := il (d := d+2) sl (by omega) (.inl rfl)
+    obtain ⟨_,_,rhs,_⟩ := ir (d := d+2) sr (by omega) (.inr rfl)
+    change _ = (arithRest .add d tail).run (write id (headerKey h) st (rs ++ ls) (ys ++ xs))
+    rw [write_append]
+    exact sum_start tail lhs rhs
+  · obtain ⟨_,_,_,_,pair⟩ := operand_pair (d := d) left right il ir slots (by omega)
+    exact diff_start tail pair
+
+theorem more_flat {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
+    (il : ArithFlat s h l lf xs a) (ir : IntegerRun s h r rs ys b) :
+    ArithFlat s h (.mk (.binary op l r) sp) (rs ++ lf) (ys ++ xs) (max a b + 1) := by
+  intro k choice matchOp st id d slots depth tail
+  obtain rfl := same_op choice arith matchOp
+  obtain ⟨sl,sr⟩ := slots.append
+  rw [push_operand arith,il arith same sl (by omega),write_append]
+  rcases arith with rfl | rfl
+  · obtain ⟨_,_,rhs,_⟩ := ir (d := d+2) sr (by omega) (.inr rfl)
+    exact sum_next tail rhs
+  · obtain ⟨c,f,_,rhs⟩ := ir (d := d+1) sr (by omega) (.inr rfl)
+    apply diff_next (c := c) (f := f)
+    rw [pairRhsAt]
+    have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
+    simp only [sib,StateT.run_bind,rhs,ok_bind,checked]
+
+private theorem longer {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
+    (flat : ArithFlat s h (.mk (.binary op l r) sp) ps xs (n+1)) :
+    IntegerRun s h (.mk (.binary op l r) sp) ((sp,.number)::ps) xs (n+1) := by
+  intro st id d want slots fuel context
+  obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
+  have hit : (op == op) = true := by rcases arith with rfl | rfl <;> rfl
+  have run := flat (d := d) arith hit slots.cons.2 fuel []
+  rw [push_operand arith] at run
+  exact ⟨none,none,int_step slots.cons.1 (by simp) context (arith_body arith same context run)⟩
+
+theorem arith_runs_both (tree : ArithOperand e ps lf xs n) :
+    ∀ {outer}, Syntax.Located outer e → Input s h e →
+      IntegerRun s h e ps xs n ∧ ArithFlat s h e lf xs n := by
   induction tree with
-  | lit v sp => exact fun _ _ => number v sp
-  | negative v p sp => exact fun _ _ => negative v p sp
-  | field => exact fun loc input => field input loc
-  | @arithPair l r _ _ _ _ _ _ _ sp op single left right il ir =>
+  | lit v sp => exact fun _ _ => ⟨number v sp,fun _ same => by contradiction⟩
+  | negative v p sp => exact fun _ _ => ⟨negative v p sp,fun _ same => by contradiction⟩
+  | field => exact fun loc input => ⟨field input loc,fun _ same => by contradiction⟩
+  | @pair l r _ _ _ _ _ _ _ _ _ sp op single left right il ir =>
     intro outer loc input
     cases l; cases r
-    obtain ⟨u,v⟩ := input.split_pair (int_closed left)
-    exact arithmetic sp op single left right (il loc.binary.1 u) (ir loc.binary.2.1 v)
+    obtain ⟨u,v⟩ := input.split_pair (operand_closed left)
+    have a : IntegerRun s h _ _ _ _ := (il loc.binary.1 u).1
+    have b : IntegerRun s h _ _ _ _ := (ir loc.binary.2.1 v).1
+    exact ⟨arithmetic sp op single left right a b,first_flat sp op single left right a b⟩
+  | @more l r _ _ _ _ _ _ _ _ _ sp op same left right il ir =>
+    intro outer loc input
+    cases l; cases r
+    obtain ⟨u,v⟩ := input.split_pair (operand_closed left)
+    have flat : ArithFlat s h _ _ _ _ := more_flat sp op same (il loc.binary.1 u).2 (ir loc.binary.2.1 v).1
+    exact ⟨longer sp op same flat,flat⟩
+
+theorem operand_runs (tree : ArithOperand e ps lf xs n) :
+    ∀ {outer}, Syntax.Located outer e → Input s h e → IntegerRun s h e ps xs n :=
+  fun loc input => (arith_runs_both tree loc input).1
+
+theorem int_runs (tree : IntOperand e ps xs n) :
+    ∀ {outer}, Syntax.Located outer e → Input s h e → IntegerRun s h e ps xs n := by
+  obtain ⟨_,a⟩ := tree.arith
+  exact operand_runs a
+
+theorem arith_test_body {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
+    (sp : Span) (cmp : op = .lt ∨ op = .eq)
+    (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b)
+    (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b)
+    (slots : Scoped s h id st (orderedPair l r ls rs) (orderedPair l r xs ys))
+    (fuel : 6 * max a b ≤ d) :
+    (exprBodyAt (d+7) (.mk (.binary op l r) sp) want).run st =
+      .ok ({ty := .bool},write id (headerKey h) st (orderedPair l r ls rs) (orderedPair l r xs ys)) := by
+  obtain ⟨_,_,_,_,pair⟩ := operand_pair left right il ir slots fuel
+  rw [exprBodyAt.eq_def]
+  simp only [Expr.k]
+  rcases cmp with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  all_goals
+    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
+    rw [binaryValuesAt]
+    rfl
 
 theorem test_body {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
     (sp : Span) (cmp : op = .lt ∨ op = .eq)
@@ -182,13 +306,8 @@ theorem test_body {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
     (fuel : 6 * max a b ≤ d) :
     (exprBodyAt (d+7) (.mk (.binary op l r) sp) want).run st =
       .ok ({ty := .bool},write id (headerKey h) st (orderedPair l r ls rs) (orderedPair l r xs ys)) := by
-  obtain ⟨_,_,_,_,pair⟩ := int_pair left right il ir slots fuel
-  rw [exprBodyAt.eq_def]
-  simp only [Expr.k]
-  rcases cmp with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
-  all_goals
-    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
-    rw [binaryValuesAt]
-    rfl
+  obtain ⟨_,u⟩ := left.arith
+  obtain ⟨_,v⟩ := right.arith
+  exact arith_test_body sp cmp u v il ir slots fuel
 
 end Pipeline.Surface.Tr.Fragment.Mixed

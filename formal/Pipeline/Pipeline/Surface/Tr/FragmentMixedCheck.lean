@@ -10,7 +10,7 @@ variable {s : Schema} {h : Header} {e : _root_.Surface.Expr} {ps qs : TypeWrites
 
 variable {xs ys : LocalWrites}
 
-theorem numeric_context_free (tree : NumericFormula e ps qs xs n) {d : Nat} (depth : n ≤ d) (st : St) :
+theorem arith_context_free (tree : ArithFormula e ps qs xs n) {d : Nat} (depth : n ≤ d) (st : St) :
     (needsContextAt d e).run st = .ok (false, st) := by
   induction tree generalizing d with
   | group _ _ _ ih =>
@@ -18,6 +18,10 @@ theorem numeric_context_free (tree : NumericFormula e ps qs xs n) {d : Nat} (dep
     | zero => contradiction
     | succ d => exact ih (Nat.le_of_succ_le_succ depth)
   | _ => cases d <;> first | contradiction | rfl
+
+theorem numeric_context_free (tree : NumericFormula e ps qs xs n) {d : Nat} (depth : n ≤ d) (st : St) :
+    (needsContextAt d e).run st = .ok (false, st) := by
+  exact arith_context_free tree.arith depth st
 
 theorem param_context_free (tree : ParamFormula e ps qs xs n) {d : Nat} (depth : n ≤ d) (st : St) :
     (needsContextAt d e).run st = .ok (false, st) := by
@@ -140,7 +144,7 @@ theorem scalar_fields {r : FieldLt} (lookup : s.fields.lookup r.field.text = som
 
 /-- exprAt and exprInnerAt agree. Flattened conjunctions omit inner
 Boolean writes. Six layers per level suffice through pairRhsAt. -/
-theorem numeric_runs (tree : NumericFormula e ps qs xs n) (small : n ≤ 16) :
+theorem arith_runs (tree : ArithFormula e ps qs xs n) (small : n ≤ 16) :
     ∀ {outer}, Syntax.Located outer e → Input s h e → ParamDirect s h e ps xs n ∧ ParamFlat s h e qs xs n := by
   induction tree with
   | lit b sp =>
@@ -150,16 +154,16 @@ theorem numeric_runs (tree : NumericFormula e ps qs xs n) (small : n ≤ 16) :
     apply step slots.cons.1 (by simp) context
     rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
     rfl
-  | @test l r _ _ _ _ _ _ _ sp cmp left right =>
+  | @test l r _ _ _ _ _ _ _ _ _ sp cmp left right =>
     intro outer loc input
     cases l; cases r
-    obtain ⟨a,b⟩ := input.split_pair (int_closed left)
+    obtain ⟨a,b⟩ := input.split_pair (operand_closed left)
     apply terminal (by intro tail; rcases cmp with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl)
     intro st id d want slots fuel context
     obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
     obtain ⟨here,rest⟩ := slots.cons
-    exact step here (by simp) context (test_body sp cmp left right
-      (int_runs left loc.binary.1 a) (int_runs right loc.binary.2.1 b) rest (by omega))
+    exact step here (by simp) context (arith_test_body sp cmp left right
+      (operand_runs left loc.binary.1 a) (operand_runs right loc.binary.2.1 b) rest (by omega))
   | neg sp _ ih =>
     intro outer loc input
     apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
@@ -186,7 +190,7 @@ theorem numeric_runs (tree : NumericFormula e ps qs xs n) (small : n ≤ 16) :
   | @equal l r ls rs lf rf xs ys a b sp left right il ir =>
     intro outer loc input
     cases l; cases r
-    obtain ⟨a,b⟩ := input.split_pair (numeric_closed left)
+    obtain ⟨a,b⟩ := input.split_pair (arith_closed left)
     apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
     intro st id d want slots fuel context
     obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6, by omega⟩
@@ -197,14 +201,18 @@ theorem numeric_runs (tree : NumericFormula e ps qs xs n) (small : n ≤ 16) :
       (by omega) (.inr rfl)).2
     apply step here (by simp) context
     have run := equality_of_checks sp context (by cases left <;> rfl)
-      (numeric_context_free left (by unfold checkDepth; omega) st)
-      (numeric_context_free right (by unfold checkDepth; omega) st) first second
+      (arith_context_free left (by unfold checkDepth; omega) st)
+      (arith_context_free right (by unfold checkDepth; omega) st) first second
     simpa only [write_append] using run
   | @conj l r _ _ _ _ _ _ _ _ sp left right il ir =>
     intro outer loc input
     cases l; cases r
-    obtain ⟨a,b⟩ := input.split_pair (numeric_closed left)
+    obtain ⟨a,b⟩ := input.split_pair (arith_closed left)
     exact param_conjunction (il (by omega) loc.binary.1 a).2 (ir (by omega) loc.binary.2.1 b).1 sp
+
+theorem numeric_runs (tree : NumericFormula e ps qs xs n) (small : n ≤ 16) :
+    ∀ {outer}, Syntax.Located outer e → Input s h e → ParamDirect s h e ps xs n ∧ ParamFlat s h e qs xs n := by
+  exact arith_runs tree.arith small
 
 theorem param_runs (tree : ParamFormula e ps qs xs n) (small : n ≤ 16) :
     ∀ {outer}, Syntax.Located outer e → Input s h e → ParamDirect s h e ps xs n ∧ ParamFlat s h e qs xs n := by

@@ -11,11 +11,11 @@ variable {e : _root_.Surface.Expr} {ps qs : TypeWrites} {n : Nat}
 
 variable {xs : LocalWrites}
 
-theorem numeric_no_bv {outer} (tree : NumericFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+theorem arith_no_bv {outer} (tree : ArithFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last)
     (plain : NamedLt.Plain last) (scalar : Scalar s id last)
     {p} (inside : Syntax.Inside h.2.span p) : bvAt (NamedLt.bound h last) p = none := by
-  obtain ⟨hit,miss⟩ := numeric_types tree shape ready body
+  obtain ⟨hit,miss⟩ := arith_types tree shape ready body
   by_cases mem : ∃ k, (p,k) ∈ ps
   · obtain ⟨k,m⟩ := mem
     have eq := hit _ m
@@ -35,6 +35,12 @@ theorem numeric_no_bv {outer} (tree : NumericFormula e ps qs xs n) (shape : h.2.
     rw [bvAt,miss p inside sep]
     rfl
 
+theorem numeric_no_bv {outer} (tree : NumericFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last)
+    (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    {p} (inside : Syntax.Inside h.2.span p) : bvAt (NamedLt.bound h last) p = none := by
+  exact arith_no_bv tree.arith shape ready body plain scalar inside
+
 theorem param_no_bv {outer} (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last)
     (plain : NamedLt.Plain last) (scalar : Scalar s id last)
@@ -47,9 +53,9 @@ theorem no_bv {outer} (tree : Mixed e ps qs n) (shape : h.2.body = .mk [] e oute
     {p} (inside : Syntax.Inside h.2.span p) : bvAt (NamedLt.bound h last) p = none :=
   param_no_bv tree.params shape ready body plain scalar inside
 
-/-- Flattening omits Boolean chain nodes. A comparison remains a
-terminal, so both operands still have their complete traces. -/
-theorem numeric_translate (tree : NumericFormula e ps qs xs n) (plain : NamedLt.Plain last)
+/-- A comparison terminates the Boolean scan. Its operand traces
+may themselves omit intermediate arithmetic spans. -/
+theorem arith_translate (tree : ArithFormula e ps qs xs n) (plain : NamedLt.Plain last)
     (scalar : Scalar s id last) (input : Input s h e)
     {outer} (ok : Syntax.Located outer e)
     (safe : ∀ p, Syntax.Inside outer p → bvAt (NamedLt.bound h last) p = none)
@@ -69,7 +75,7 @@ theorem numeric_translate (tree : NumericFormula e ps qs xs n) (plain : NamedLt.
       refine ⟨Tm.boolLit b, ?_⟩
       rw [tr, no.want]; rfl
   | test _ cmp left right =>
-    exact test_translate cmp left right plain scalar input ok safe
+    exact arith_test_translate cmp left right plain scalar input ok safe
       (List.forall_mem_cons.mp (or_self_iff.mp saved)).2 names fuel depth
   | neg _ _ ih =>
     obtain ⟨d,rfl⟩ : ∃ d, fuel = d+2 := ⟨fuel-2, by omega⟩
@@ -87,7 +93,7 @@ theorem numeric_translate (tree : NumericFormula e ps qs xs n) (plain : NamedLt.
   | @equal l r _ _ _ _ _ _ _ _ _ ltree _ il ir =>
     obtain ⟨d,rfl⟩ : ∃ d, fuel = d+3 := ⟨fuel-3, by omega⟩
     obtain ⟨left,right⟩ := operands ok
-    obtain ⟨a,b⟩ := input.split_pair (numeric_closed ltree)
+    obtain ⟨a,b⟩ := input.split_pair (arith_closed ltree)
     obtain ⟨nr,nl⟩ := List.forall_mem_append.mp names
     obtain ⟨sr,sl⟩ := List.forall_mem_append.mp (List.forall_mem_cons.mp (or_self_iff.mp saved)).2
     obtain ⟨x,lhs⟩ := il a left (.inl sl) nl (d+1) (by omega)
@@ -101,7 +107,7 @@ theorem numeric_translate (tree : NumericFormula e ps qs xs n) (plain : NamedLt.
   | @conj l r _ _ _ _ _ _ _ _ _ ltree _ il ir =>
     obtain ⟨d,rfl⟩ : ∃ d, fuel = d+3 := ⟨fuel-3, by omega⟩
     obtain ⟨left,right⟩ := operands ok
-    obtain ⟨a,b⟩ := input.split_pair (numeric_closed ltree)
+    obtain ⟨a,b⟩ := input.split_pair (arith_closed ltree)
     obtain ⟨nr,nl⟩ := List.forall_mem_append.mp names
     have both := saved.elim (fun r => (List.forall_mem_cons.mp r).2) (fun r => r)
     obtain ⟨sr,sl⟩ := List.forall_mem_append.mp both
@@ -113,6 +119,17 @@ theorem numeric_translate (tree : NumericFormula e ps qs xs n) (plain : NamedLt.
     rw [trBinary]
     simp only [safe _ (within left), safe _ (within right), atBool lhs, atBool rhs]
     rfl
+
+theorem numeric_translate (tree : NumericFormula e ps qs xs n) (plain : NamedLt.Plain last)
+    (scalar : Scalar s id last) (input : Input s h e)
+    {outer} (ok : Syntax.Located outer e)
+    (safe : ∀ p, Syntax.Inside outer p → bvAt (NamedLt.bound h last) p = none)
+    (saved : Reads id (NamedLt.bound h last) ps ∨ Reads id (NamedLt.bound h last) qs)
+    (names : Names (NamedLt.bound h last) xs)
+    (fuel : Nat) (depth : 3 * n ≤ fuel) :
+    ∃ t : Tm .empty (Pipeline.Model.selfTy .int) .bool,
+      tr fuel .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) e = .ok ⟨.bool,t⟩ := by
+  exact arith_translate tree.arith plain scalar input ok safe saved names fuel depth
 
 theorem param_translate (tree : ParamFormula e ps qs xs n) (plain : NamedLt.Plain last)
     (scalar : Scalar s id last) (input : Input s h e)
@@ -135,18 +152,26 @@ theorem translate (tree : Mixed e ps qs n) (plain : NamedLt.Plain last)
       tr fuel .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) e = .ok ⟨.bool,t⟩ :=
   param_translate tree.params plain scalar input ok safe saved (by simp [Names]) fuel depth
 
-theorem numeric_predicate {outer} (tree : NumericFormula e ps qs xs n) (ready : LoopReady s id (h :: hs) st)
+theorem arith_predicate {outer} (tree : ArithFormula e ps qs xs n) (ready : LoopReady s id (h :: hs) st)
     (shape : h.2.body = .mk [] e outer)
     (body : Positions.BodyAt h (finishParams ps xs id h st) last)
     (plain : NamedLt.Plain last) (scalar : Scalar s id last)
     (arity : parameterTypes id h.2 = [.def_ id]) :
     ∃ t, statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t := by
   obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
-  obtain ⟨a,depth⟩ := numeric_inputs tree shape input placed sig
-  obtain ⟨t,term⟩ := numeric_translate tree plain scalar a (placed.tail shape)
-    (fun _ => numeric_no_bv tree shape ready body plain scalar)
-    (.inl (numeric_types tree shape ready body).1) (numeric_names tree shape ready body).1 998 (by omega)
+  obtain ⟨a,depth⟩ := arith_inputs tree shape input placed sig
+  obtain ⟨t,term⟩ := arith_translate tree plain scalar a (placed.tail shape)
+    (fun _ => arith_no_bv tree shape ready body plain scalar)
+    (.inl (arith_types tree shape ready body).1) (arith_names tree shape ready body).1 998 (by omega)
   exact ⟨t, predicate_of_term sig shape plain arity term⟩
+
+theorem numeric_predicate {outer} (tree : NumericFormula e ps qs xs n) (ready : LoopReady s id (h :: hs) st)
+    (shape : h.2.body = .mk [] e outer)
+    (body : Positions.BodyAt h (finishParams ps xs id h st) last)
+    (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (arity : parameterTypes id h.2 = [.def_ id]) :
+    ∃ t, statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t := by
+  exact arith_predicate tree.arith ready shape body plain scalar arity
 
 theorem param_predicate {outer} (tree : ParamFormula e ps qs xs n) (ready : LoopReady s id (h :: hs) st)
     (shape : h.2.body = .mk [] e outer)

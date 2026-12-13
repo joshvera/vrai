@@ -257,7 +257,25 @@ open Surface
             ``Inventory.numeric_reads, ``Witness.Numbers.conjunction,
             ``Witness.Numbers.equality, ``Witness.Numbers.outside, ``Witness.Numbers.inputs,
             ``Witness.Numbers.recordings, ``Inventory.complete_integers,
-            ``Witness.Numbers.complete] do
+            ``Witness.Numbers.complete,
+            ``ArithOperand.binary, ``IntOperand.arith, ``NumericFormula.arith,
+            ``Mixed.operand_positions, ``Mixed.arith_positions, ``Mixed.arith_closed,
+            ``Mixed.operand_closed, ``Mixed.operand_bound, ``Mixed.arith_bound,
+            ``Mixed.arith_inputs, ``Mixed.sum_start, ``Mixed.diff_start, ``Mixed.sum_next,
+            ``Mixed.diff_next, ``Mixed.chain_start, ``Mixed.arith_body, ``Mixed.operand_pair,
+            ``Mixed.first_flat, ``Mixed.more_flat, ``Mixed.arith_runs_both,
+            ``Mixed.operand_runs, ``Mixed.arith_test_body, ``Mixed.arith_context_free,
+            ``Mixed.arith_runs, ``Mixed.operand_locals, ``Mixed.arith_locals,
+            ``Mixed.arith_inside, ``Mixed.arith_advance, ``Mixed.arith_keeps,
+            ``Mixed.arith_types, ``Mixed.arith_names, ``Mixed.operand_translate,
+            ``Mixed.arith_test_translate, ``Mixed.arith_no_bv, ``Mixed.arith_translate,
+            ``Mixed.arith_predicate, ``Inventory.WithIntegers.arithmetic,
+            ``Inventory.WithArithmetic.advance, ``Inventory.arith_loop,
+            ``Inventory.Targets.arith_fields, ``Inventory.arith_terms, ``Inventory.arith_reads,
+            ``Witness.Arithmetic.comparison, ``Witness.Arithmetic.equality,
+            ``Witness.Arithmetic.outside, ``Witness.Arithmetic.inputs,
+            ``Witness.Arithmetic.recordings, ``Inventory.complete_arithmetic,
+            ``Witness.Arithmetic.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
