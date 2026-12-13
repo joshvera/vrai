@@ -155,4 +155,27 @@ theorem wellFormed_file {g : Graph} (h : wellFormed g) :
     exact ⟨f, hf, ordered_items (Bool.and_eq_true_iff.mp h).2⟩
   · contradiction
 
+/-- A free function key cannot contain the method separator. -/
+theorem free_identifier {g : Graph} (h : wellFormed g) {f : SourceFile} (hf : g.files = [f])
+    {fn : FnItem} (mem : .fn fn ∈ f.ast.items) : identifier fn.name.text := by
+  simp only [wellFormed, hf, Bool.and_eq_true] at h
+  have present {xs : List Item} {lo} (ok : (Syntax.ordered lo (xs.map Syntax.item)).isSome)
+      (inList : .fn fn ∈ xs) : (Syntax.item (.fn fn)).isSome := by
+    induction xs generalizing lo with
+    | nil => contradiction
+    | cons x xs ih =>
+      cases hx : Syntax.item x with
+      | none => simp [hx, Syntax.ordered] at ok
+      | some s =>
+        rcases List.mem_cons.mp inList with rfl | rest
+        · simp [hx]
+        simp [Syntax.ordered, hx, guard] at ok
+        split at ok <;> simp [failure] at ok
+        exact ih ok rest
+  have ok := present h.2 mem
+  simp only [Syntax.item, Syntax.function, Syntax.withinSpan, Syntax.name, List.cons_append] at ok
+  by_cases no : identifier fn.name.text = true
+  · exact no
+  simp [no, guard, Syntax.ordered, failure] at ok
+
 end Pipeline.Surface.Tr.Fragment

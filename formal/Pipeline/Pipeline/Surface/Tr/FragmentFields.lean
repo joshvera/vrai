@@ -133,7 +133,7 @@ theorem check_fields {st : St} (scope : PlainScope st) {ds : List _root_.Surface
   rw [run]
   rfl
 
-private theorem no_bv (x : String) (h : fixedWidth x = false) :
+theorem no_bv (x : String) (h : fixedWidth x = false) :
     bvType? x = none := by
   unfold fixedWidth at h
   unfold bvType?
@@ -212,5 +212,15 @@ theorem allocated_fields {g : Graph} {m : String} {src : Source} (v : Valid g m 
   intro d hd
   obtain ⟨t, ht, scalar⟩ := fields d hd
   exact scalar_field ht scalar names
+
+/-- An impl head is a declaration lookup, including when its spelling
+would have a contextual meaning in a type expression. -/
+theorem owner_type (st : St) (scope : PlainScope st) (x : Ident) (id : Nat)
+    (hit : st.names.get? x.text = some (.def_ id)) :
+    (Check.namedType x).run st = .ok (.def_ id, st) := by
+  unfold Check.namedType
+  rw [show checkDepth = 99999 + 1 from rfl, namedTypeAt]
+  simp [q, Check.unit, StateT.run_bind, scope.cur, scope.root]
+  exact defined st x id _ hit
 
 end Pipeline.Surface.Tr.Fragment

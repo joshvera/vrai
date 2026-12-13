@@ -14,6 +14,8 @@ open Surface
             ``front_plain, ``run_root, ``declare_types, ``declaration_passes, ``schema_fields,
             ``named_type, ``bool_type, ``int_type, ``check_fields, ``allocated_fields,
             ``definition_inputs, ``define_types, ``constructor_index, ``constructor_at,
+            ``free_identifier, ``each_success, ``no_bv, ``owner_type,
+            ``signature_inputs, ``signature_ty, ``declare_callables,
             ``discipline_plain, ``accept_plain, ``bounded_iff,
             ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
             ``match_bytes, ``match_fresh, ``match_local, ``named_state,

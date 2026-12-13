@@ -43,7 +43,7 @@ private def FreshTypes (xs : List Item) : Prop :=
   (∀ x ∈ xs.filterMap typeNameOf, Check.builtinTypes.contains x = false) ∧
   ∀ i ∈ xs, plainType i
 
-private theorem each_success {α β : Type} {xs : List α} {ys : List β} {f : α → Option β}
+theorem each_success {α β : Type} {xs : List α} {ys : List β} {f : α → Option β}
     (h : xs.mapM f = some ys) : ∀ x ∈ xs, ∃ y, f x = some y := by
   induction xs generalizing ys with
   | nil => simp
