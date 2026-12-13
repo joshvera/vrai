@@ -318,5 +318,161 @@ theorem step_block_ok (r : IntRecord) (d : Nat) (outer : Span) {st id key name}
     cases syn : st.synthetic <;> simp [written, saveType, popScope, pushScope, syn]
   exact congrArg (fun t => Except.ok ((), t)) pop
 
+
+/-- The path and its expression need not have identical spans. Local
+resolution precedes type recording, including on the synthetic path. -/
+theorem local_value_ok (d : Nat) {st : St} {key : String} {sp : Span} (x : Ident) (p : Span)
+    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some .int)
+    (fr : FreshType st key sp) :
+    (exprAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) (some .int)).run st =
+      .ok ({ty := .int}, saveType (saveLocal st key p x.text) key sp .int) := by
+  have fresh : FreshType (saveLocal st key p x.text) key sp := by
+    unfold saveLocal
+    split <;> exact ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
+  have inner : (exprInnerAt (d + 3) (.mk (.path ⟨[x], p⟩) sp) (some .int)).run st =
+      .ok ({ty := .int}, saveType (saveLocal st key p x.text) key sp .int) := by
+    apply record_inner fresh
+    rw [exprBodyAt] <;> try simp
+    simp only [Expr.k]
+    rw [pathExprAt]
+    simp only [Check.lookup, StateT.run_bind, StateT.run_get, StateT.run_pure, pure_bind, found]
+    cases syn : st.synthetic <;>
+      simp only [noteRes, StateT.run_bind, StateT.run_get, pure_bind, fr.record, fr.mono, syn,
+        fr.within, saveLocal] <;> rfl
+  rw [exprAt, StateT.run_bind, inner, ok_bind]
+  exact expected_result _ _ _ (by simp [Expr.k])
+
+def localTerm (r : IntRecord) (x : Ident) (p : Span) : _root_.Surface.Expr :=
+  .mk (.struct ⟨[r.owner], r.path⟩ []
+    [(r.field, some (.mk (.path ⟨[x], p⟩) r.inner))] none) r.outer
+
+theorem local_expr_ok (r : IntRecord) (d : Nat) (x : Ident) (p : Span) {st id key name}
+    (plain : PlainScope st) (owner : r.Resolves id st)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, .int⟩])))
+    (found : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = some .int)
+    (child : FreshType st key r.inner) (root : FreshType st key r.outer)
+    (sep : r.outer.lo < r.inner.lo) :
+    (exprAt (d + 8) (r.localTerm x p) (some (.def_ id))).run st =
+      .ok ({ty := .def_ id}, r.written id (saveLocal st key p x.text) key) := by
+  have fresh : FreshType (saveLocal st key p x.text) key r.outer := by
+    unfold saveLocal
+    split <;> exact ⟨root.record, root.mono, root.within, root.span, root.instanceKey⟩
+  have body : (exprBodyAt (d + 6) (r.localTerm x p) (some (.def_ id))).run st =
+      .ok ({ty := .def_ id}, saveType (saveLocal st key p x.text) key r.inner .int) := by
+    unfold localTerm
+    rw [exprBodyAt] <;> try solve | simp
+    simp only [Expr.k]
+    obtain ⟨lt, atId⟩ := Array.getElem?_eq_some_iff.mp layout
+    rw [structExprAt]
+    dsimp only
+    unfold Resolves at owner
+    split at owner
+    all_goals
+      rename_i isSelf
+      simp only [beq_iff_eq, isSelf, ↓reduceIte, scopedPath, scopedPath.go, defOf,
+        StateT.run_bind, StateT.run_get, StateT.run_pure, pure_bind, owner,
+        plain.cur, plain.root, plain.structs, String.empty_append, getElem!_pos st.types id lt,
+        atId, List.forIn_cons, List.forIn_nil, List.find?_cons, List.find?_nil,
+        beq_self_eq_true, List.contains_nil, List.contains_cons, Std.HashMap.contains_empty,
+        Bool.false_eq_true, List.isEmpty_nil, Bool.not_true, local_value_ok d x p found child, ok_bind]
+      rfl
+  rw [exprAt, StateT.run_bind, record_inner (outer_slot fresh sep) body, ok_bind]
+  exact expected_result _ _ _ (by simp [localTerm, Expr.k])
+
 end IntRecord
+
+/-- An unannotated integer let followed by a singleton record using
+that name. The declaration and use have independent byte positions. -/
+structure LocalRecord where
+  recd : IntRecord
+  x : Ident
+  path : Span
+  binder : Span
+  bindPath : Span
+  pat : Span
+  lit : Span
+  stmt : Span
+
+namespace LocalRecord
+
+def binding (r : LocalRecord) : _root_.Surface.Stmt :=
+  .let_ (.mk (.path ⟨[⟨r.x.text, r.binder⟩], r.bindPath⟩) r.pat) none
+    (.mk (.int r.recd.value) r.lit) r.stmt
+
+def body (r : LocalRecord) (outer : Span) : _root_.Surface.Block :=
+  .mk [r.binding] (r.recd.localTerm r.x r.path) outer
+
+def written (r : LocalRecord) (id : Nat) (st : St) (key : String) : St :=
+  let value := saveType st key r.lit .int
+  r.recd.written id (saveLocal value key r.path r.x.text) key
+
+private def bound (r : LocalRecord) (st : St) (key : String) : St :=
+  {saveType st key r.lit .int with
+    body := {st.body with scopes := [(r.x.text, .int)] :: st.body.scopes}}
+
+private theorem bind_run (r : LocalRecord) (d : Nat) {st key} (fr : FreshType st key r.lit) :
+    (stepStmtAt (d + 4) r.binding).run (pushScope st) = .ok ((), r.bound st key) := by
+  have inner : (exprInnerAt (d + 2) (.mk (.int r.recd.value) r.lit) none).run (pushScope st) =
+      .ok ({ty := .int, lit := some r.recd.value}, saveType (pushScope st) key r.lit .int) := by
+    apply record_inner (fresh_push fr)
+    rw [exprBodyAt] <;> try simp
+    rfl
+  have value : (exprAt (d + 3) (.mk (.int r.recd.value) r.lit) none).run (pushScope st) =
+      .ok ({ty := .int, lit := some r.recd.value}, saveType (pushScope st) key r.lit .int) := by
+    rw [exprAt, StateT.run_bind, inner, ok_bind]
+    rfl
+  unfold binding
+  rw [stepStmtAt]
+  simp only [Expr.k, Option.mapM_none, StateT.run_bind, pure_bind]
+  rw [actionCallAt]
+  simp only [Expr.k, StateT.run_pure, pure_bind, StateT.run_bind, value, ok_bind]
+  rw [letPatternAt]
+  cases syn : st.synthetic <;>
+    simp [pathText, Check.bind, bound, saveType, pushScope, syn, StateT.run_modify] <;> rfl
+
+private theorem fresh_bound (r : LocalRecord) {st key sp}
+    (fr : FreshType st key sp) (sep : r.lit.lo < sp.lo) : FreshType (r.bound st key) key sp := by
+  have ne := Nat.ne_of_lt sep
+  unfold bound saveType
+  split <;> refine ⟨fr.record, fr.mono, fr.within, ?_, ?_⟩ <;>
+    simp only [Std.HashMap.get?_insert, beq_iff_eq, Prod.mk.injEq, ne, false_and, and_false,
+      ↓reduceIte, fr.span, fr.instanceKey]
+
+/-- Bind in the fresh block scope, resolve the field there, and remove
+the scope. All earlier scopes (including a shadowed name) survive. -/
+theorem step_block_ok (r : LocalRecord) (d : Nat) (outer : Span) {st id key name}
+    (plain : PlainScope st) (owner : r.recd.Resolves id st)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.recd.field.text, .int⟩])))
+    (lit : FreshType st key r.lit) (child : FreshType st key r.recd.inner)
+    (root : FreshType st key r.recd.outer)
+    (early : r.lit.lo < r.recd.outer.lo) (sep : r.recd.outer.lo < r.recd.inner.lo) :
+    (stepBlockAt (d + 10) (r.body outer) (.def_ id)).run st =
+      .ok ((), r.written id st key) := by
+  have ready : PlainScope (r.bound st key) ∧ r.recd.Resolves id (r.bound st key) ∧
+      (r.bound st key).types[id]? = some (TypeDef.mk name (.struct [⟨r.recd.field.text, .int⟩])) := by
+    unfold bound saveType
+    split <;> exact ⟨⟨plain.cur, plain.root, plain.subs, plain.structs, plain.types⟩, owner, layout⟩
+  have lookup : ((r.bound st key).body.scopes.findSome? fun sc => sc.lookup r.x.text) =
+      some .int := by simp [bound]
+  have run := r.recd.local_expr_ok d r.x r.path ready.1 ready.2.1 ready.2.2 lookup
+    (r.fresh_bound child (Nat.lt_trans early sep)) (r.fresh_bound root early) sep
+  have step : (stepAt (d + 9) (r.recd.localTerm r.x r.path) (.def_ id)).run (r.bound st key) =
+      .ok ((), r.recd.written id (saveLocal (r.bound st key) key r.path r.x.text) key) := by
+    rw [stepAt]
+    simp only [IntRecord.localTerm, Expr.k] at run ⊢
+    rw [actionCallAt]
+    simp only [Expr.k, StateT.run_bind, StateT.run_pure, pure_bind, run]
+    rfl
+  have pop : popScope (r.recd.written id (saveLocal (r.bound st key) key r.path r.x.text) key) =
+      r.written id st key := by
+    cases syn : st.synthetic <;>
+      simp [popScope, written, bound, IntRecord.written, saveLocal, saveType, syn]
+  unfold body
+  rw [stepBlockAt, scope_run]
+  simp only [List.forIn_cons, List.forIn_nil, StateT.run_bind, StateT.run_pure,
+    r.bind_run (d + 5) lit, ok_bind, pure_bind, step]
+  exact congrArg (fun t => Except.ok ((), t)) pop
+
+end LocalRecord
+
 end Pipeline.Surface.Tr.Fragment

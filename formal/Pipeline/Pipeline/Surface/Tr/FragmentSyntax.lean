@@ -394,4 +394,40 @@ theorem Located.one_field {outer p f k inner sp}
     have := pos.span.1
     exact ⟨(inside.trans sub).trans pos.span, by omega⟩
 
+/-- The value of a single let precedes the tail record, even when
+the statement and record ranges are adjacent. -/
+theorem Placed.let_record {f : FnItem} (ok : Placed f) {patn n lit stmt p fs sp b}
+    (shape : f.body = .mk [.let_ patn none (.mk (.int n) lit) stmt]
+      (.mk (.struct p [] fs none) sp) b) :
+    Inside f.span lit ∧ lit.hi ≤ sp.lo := by
+  unfold Placed function at ok
+  obtain ⟨_, run, inside⟩ := child ok (x := block (expression 16) f.body) (by simp)
+  rw [shape] at run
+  simp only [block, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+  obtain ⟨q, tail, _, _, ord⟩ := run
+  rw [expression] at tail
+  obtain rfl := (within_ok tail).1
+  change withinSpan b [withinSpan stmt [pat patn, some lit], some sp] = _ at ord
+  obtain ⟨_, eq, sub⟩ := child ord (.head _)
+  obtain ⟨_, hit, value⟩ := child eq (.tail _ (.head _))
+  cases hit
+  obtain ⟨_, _, order, _⟩ := within_ok ord
+  obtain ⟨_, same, _, _, rest⟩ := ordered_cons order
+  rw [eq] at same
+  cases same
+  obtain ⟨_, last, sep, _⟩ := ordered_cons rest
+  cases last
+  exact ⟨(inside.trans sub).trans value, Nat.le_trans value.2.2 sep⟩
+
+theorem Located.field_value {outer p f e sp}
+    (ok : Located outer (.mk (.struct p [] [(f, some e)] none) sp)) : Located outer e := by
+  obtain ⟨d, q, eq, inside⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    change withinSpan sp [path p, name f, expression d e] = some q at eq
+    obtain ⟨_, run, sub⟩ := child eq (.tail _ (.tail _ (.head _)))
+    exact ⟨d, _, run, inside.trans sub⟩
+
 end Pipeline.Surface.Tr.Fragment.Syntax

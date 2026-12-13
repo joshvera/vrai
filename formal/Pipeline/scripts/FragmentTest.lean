@@ -41,7 +41,12 @@ open Surface
             ``IntRecord.expr_ok, ``IntRecord.step_block_ok, ``LoopReady.record_tail,
             ``IntRecord.inputs, ``IntRecord.layout, ``IntRecord.advance,
             ``afterVisits_types, ``recording_record, ``define_record_callables,
-            ``Witness.ordered_callables] do
+            ``Witness.ordered_callables,
+            ``Syntax.Placed.let_record, ``Syntax.Located.field_value,
+            ``IntRecord.local_value_ok, ``IntRecord.local_expr_ok,
+            ``LocalRecord.step_block_ok, ``LoopReady.local_record_tail,
+            ``LocalRecord.inputs, ``LocalRecord.recorded, ``LocalRecord.advance,
+            ``recording_local, ``define_local_callables, ``Witness.local_callables] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

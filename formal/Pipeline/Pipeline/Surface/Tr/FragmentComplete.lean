@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentRecord
+import Pipeline.Surface.Tr.FragmentLocal
 
 /-!
 # Experimental F0019 / #248 translation obligation

@@ -196,6 +196,19 @@ theorem record_tail (ready : LoopReady s id (h :: hs) st) {inner outer : Span}
   have value := (ready.tail.enter h).save_type child.2.1 (ready.before child) (headerKey h) .int
   exact (value.save_type root.2.1 (ready.before root) (headerKey h) (.def_ id)).leave st
 
+/-- The let literal, path resolution, field value and record result
+write only within the current declaration. The path can share the
+value's range because resolution and typing use different tables. -/
+theorem local_record_tail (ready : LoopReady s id (h :: hs) st) (r : LocalRecord)
+    (lit : Syntax.Inside h.2.span r.lit) (path : Syntax.Inside h.2.span r.path)
+    (child : Syntax.Inside h.2.span r.recd.inner) (root : Syntax.Inside h.2.span r.recd.outer) :
+    LoopReady s id hs
+      {leaveBody st (r.written id (enterBody id h st) (headerKey h)) with cur := 0} := by
+  have value := (ready.tail.enter h).save_type lit.2.1 (ready.before lit) (headerKey h) .int
+  have named := value.save_local path.2.1 (ready.before path) (headerKey h) r.x.text
+  have typed := named.save_type child.2.1 (ready.before child) (headerKey h) .int
+  exact (typed.save_type root.2.1 (ready.before root) (headerKey h) (.def_ id)).leave st
+
 end LoopReady
 
 /-- Syntax cases with constructive body proofs so far. No output of a
