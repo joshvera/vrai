@@ -65,6 +65,63 @@ fn a_bound_interface_loads_as_its_handler() {
     assert!(!shown.contains("\"Net\""), "{shown}");
 }
 
+mod handler_selection {
+    use super::{INIT, STEP, load, spec};
+    use spock_ir::{Program, Type, TypeDefKind, TypeId};
+
+    const FLAG: &str = "
+        struct Flag { sent: Bool }
+        impl Net for Flag {
+            action new() -> Flag { Flag { sent: false } }
+            action send(self, to: Node) -> (Flag, Sent) { (Flag { sent: true }, Sent::Delivered) }
+        }
+    ";
+
+    fn field_type<'a>(p: &'a Program, owner: TypeId, name: &str) -> &'a Type {
+        let def = p.def(owner);
+        let TypeDefKind::Struct(fields) = &def.kind else { panic!("expected struct {}", def.name) };
+        p.ty(fields.iter().find(|f| f.name == name).unwrap().ty)
+    }
+
+    #[test]
+    fn expanded_names_select_the_concrete_state_and_operations() {
+        // Put both implementations before State so either choice lowers successfully.
+        let source = spec(INIT, STEP, "", "type Net = any Net;")
+            .replace("struct State", &format!("{FLAG}struct State"));
+        let models = spock_types::models(&spock_syntax::parse(&source).unwrap());
+        assert_eq!(models, ["m[Net=Bag]", "m[Net=Flag]"]);
+        for (model, handler) in models.iter().zip(["Bag", "Flag"]) {
+            let p = load("effects.spock", &source, Some(model)).unwrap();
+            assert_eq!(p.validate(), Ok(()));
+            assert_eq!(&p.model.name, model);
+            let Type::Def(id) = field_type(&p, p.state, "net") else { panic!("{model}") };
+            assert_eq!(p.def(*id).name, handler, "{model}");
+            if handler == "Bag" {
+                assert!(matches!(field_type(&p, *id, "flight"), Type::Set(_)));
+            } else {
+                assert_eq!(field_type(&p, *id, "sent"), &Type::Bool);
+            }
+            let mut ops: Vec<_> = p
+                .actions
+                .iter()
+                .filter_map(|a| {
+                    let op = a.op.as_ref()?;
+                    Some((a.name.clone(), op.interface.as_str(), op.op.as_str(), op.constructs()))
+                })
+                .collect();
+            ops.sort_unstable();
+            assert_eq!(
+                ops,
+                [
+                    (format!("{handler}::new"), "Net", "new", true),
+                    (format!("{handler}::send"), "Net", "send", false),
+                ],
+                "{model}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_model_must_bind_the_interface() {
     let message = load("effects.spock", &spec(INIT, STEP, "", ""), None).unwrap_err().message;
@@ -113,6 +170,25 @@ fn an_operation_takes_the_handler_the_last_one_returned() {
     load("effects.spock", &ok, None).unwrap_or_else(|d| panic!("{}", d.message));
 }
 
+// Pin the walk's refusal at the pattern. A later tuple or name error would also
+// reject these steps, but would not establish that the state still has one owner.
+#[track_caller]
+fn check_binding(step: &str, methods: &str, valid: &str, invalid: &str, message: &str) {
+    use spock_syntax::{Diagnostic, Span};
+
+    let source =
+        spec(INIT, step, methods, "type Net = Bag;") + "type Reply = | Data { status: Sent };";
+    let lo = source.find("PATTERN").unwrap();
+    let good = source.replace("PATTERN", valid);
+    let program =
+        load("effects.spock", &good, Some("m")).unwrap_or_else(|d| panic!("{}\n{good}", d.message));
+    assert_eq!(program.validate(), Ok(()));
+
+    let bad = source.replace("PATTERN", invalid);
+    let expected = Diagnostic::new(Span::new(lo, lo + invalid.len()), message);
+    assert_eq!(load("effects.spock", &bad, Some("m")).unwrap_err(), expected);
+}
+
 #[test]
 fn a_handler_is_not_dropped() {
     let message = step_error("let (a, s) = self.net.send(1); self");
@@ -121,6 +197,14 @@ fn a_handler_is_not_dropped() {
     assert!(message.contains("dropped"), "{message}");
     let message = step_error("let (a, s) = self.net.send(1); State { ..self, net: self.net }");
     assert!(message.contains("must get"), "{message}");
+
+    check_binding(
+        "let PATTERN = self.net.send(1); State { ..self, net: h }",
+        "",
+        "(h, result)",
+        "(h, result, extra)",
+        "bind send's result as `let (h, r) = ..`, naming the Net it returns",
+    );
 }
 
 #[test]
@@ -194,6 +278,42 @@ fn the_state_has_no_second_name() {
     }
     let message = error("let net = Net::new(); let t = State { n: 0, net }; t", STEP, "");
     assert!(message.contains("built only as the state"), "{message}");
+
+    let pair = "action pair(self) -> (State, Sent) {
+        let (h, result) = self.net.send(1);
+        (State { ..self, net: h }, result)
+    }";
+    check_binding(
+        "let PATTERN = self.pair(); current",
+        pair,
+        "(current, result)",
+        "(current, result, extra)",
+        "bind an action's state to a name: `let s = ..;` or `let (s, r) = ..;`",
+    );
+    let rebinding = "current holds the state: rebinding it drops its handler";
+    check_binding(
+        "let current = self; let (fresh, PATTERN) = current.pair(); fresh",
+        pair,
+        "result",
+        "current",
+        rebinding,
+    );
+    check_binding(
+        "let (current, result) = self.pair(); match (result, true) { PATTERN => current }",
+        pair,
+        "(status, flag)",
+        "(current, flag)",
+        rebinding,
+    );
+    check_binding(
+        "let (current, result) = self.pair();
+         let reply = Reply::Data { status: result };
+         match reply { PATTERN => current }",
+        pair,
+        "Reply::Data { status: value }",
+        "Reply::Data { status: current }",
+        rebinding,
+    );
 }
 
 #[test]
@@ -229,6 +349,121 @@ fn no_type_holds_the_state() {
         .replace("type Node", "type Old = State;\ntype Node");
     let message = load("effects.spock", &reach(unused, "Old"), None).unwrap_err().message;
     assert!(message.contains("an alias"), "{message}");
+}
+
+mod reachability {
+    use super::{INIT, STEP, load, spec};
+    use spock_syntax::{Diagnostic, Span};
+
+    const INTERFACE_ERROR: &str = "a trait's type is only a struct field's type: trait values in sets, \
+        maps, sequences, parameters and results aren't supported (F0014 rev 1)";
+
+    fn carrier(position: &str) -> String {
+        format!(
+            "State holds a Net in net, so it can't be {position}: a State is only the state its \
+             own actions take as `self` and yield"
+        )
+    }
+
+    // Only the combination of a forbidden type and a model that reaches it is an error.
+    #[track_caller]
+    fn check(decls: &str, use_site: &str, ty: &str, message: &str) {
+        let source = |items: &str, step: &str| {
+            let model =
+                spec(INIT, step, "", "type Net = Bag;").replace("trait Net {", "effect Net {");
+            format!("{items}\n{model}")
+        };
+        let step = format!("{use_site} {STEP}");
+        for valid in [source(decls, STEP), source(&decls.replacen(ty, "Int", 1), &step)] {
+            let program = load("effects.spock", &valid, Some("m"))
+                .unwrap_or_else(|d| panic!("{}\n{valid}", d.message));
+            assert_eq!(program.validate(), Ok(()));
+            let mut ops: Vec<_> = program
+                .actions
+                .iter()
+                .filter_map(|a| a.op.as_ref())
+                .map(|op| (op.interface.as_str(), op.op.as_str(), op.constructs()))
+                .collect();
+            ops.sort_unstable();
+            assert_eq!(ops, [("Net", "new", true), ("Net", "send", false)]);
+        }
+        // A later check may also reject the program. Pin the offending type itself.
+        let lo = decls.find(ty).unwrap();
+        let expected = Diagnostic::new(Span::new(lo, lo + ty.len()), message);
+        let err = load("effects.spock", &source(decls, &step), Some("m")).unwrap_err();
+        assert_eq!(err, expected);
+    }
+
+    #[test]
+    fn struct_field_containing_an_interface() {
+        check(
+            "struct Cache { entries: Set<any Net> }",
+            "let c = Cache { entries: {} }; require c.entries.len() == 0;",
+            "any Net",
+            INTERFACE_ERROR,
+        );
+    }
+
+    #[test]
+    fn free_function_returning_interfaces() {
+        check(
+            "fn nets() -> Set<any Net> { {} }",
+            "require nets().len() == 0;",
+            "any Net",
+            INTERFACE_ERROR,
+        );
+    }
+
+    #[test]
+    fn free_function_returning_carriers() {
+        check(
+            "fn states() -> Set<State> { {} }",
+            "require states().len() == 0;",
+            "State",
+            &carrier("a result type"),
+        );
+    }
+
+    #[test]
+    fn constant_containing_carriers() {
+        check(
+            "const STATES: Set<State> = {};",
+            "require STATES.len() == 0;",
+            "State",
+            &carrier("a constant's type"),
+        );
+    }
+
+    // Dependencies precede their users so a single pass from the model cannot reach them.
+    #[test]
+    fn carrier_alias_reached_through_a_variant_payload() {
+        check(
+            "type Hidden = State; type Wrapper = | Empty | Full(Hidden);",
+            "require Wrapper::Empty == Wrapper::Empty;",
+            "State",
+            &carrier("an alias"),
+        );
+    }
+
+    #[test]
+    fn carrier_reached_through_a_constant_initializer() {
+        check(
+            "const STATES: Set<State> = {}; const COUNT: Int = STATES.len();",
+            "require COUNT == 0;",
+            "State",
+            &carrier("a constant's type"),
+        );
+    }
+
+    #[test]
+    fn carrier_reached_through_a_free_function_body() {
+        check(
+            "const STATES: Set<State> = {}; fn ready() -> Bool { STATES.len() == 0 }",
+            "require ready();",
+            "State",
+            &carrier("a constant's type"),
+        );
+    }
 }
 
 /// Two fields of one interface load (F0014 rev 2.16), and each instance goes back only into
