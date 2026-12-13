@@ -187,6 +187,12 @@ Do not relax the correctness or performance gates to meet the estimate.
 | CLI compatibility | Preserve existing scripts and machine-readable results where possible. Approve incompatible changes explicitly. |
 | Scope and timing | Approve the limited integration ahead of arm S and AST-dependent proofs. Keep floating point separate. |
 
+**Decisions: defaults taken per Josh 2026-12-13 01:12Z.** Josh asked to run
+this plan. Each decision above takes its recommendation. Stage 1 starts now
+as a read-only inventory and diff against `53d7304` (procedure steps 1 and
+2). Engine integration waits for factored-spike, step 0 and the contracts
+follow-up, as section 2 says.
+
 Vrai currently rejects `spock test` and directs users to `spock check`.
 Any change to that behavior needs explicit CLI and exit-status tests.
 Reconcile it with the existing
