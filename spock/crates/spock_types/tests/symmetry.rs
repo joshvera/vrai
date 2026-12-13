@@ -135,7 +135,7 @@ fn code_the_search_doesnt_run_doesnt_warn() {
 const WIRE: &str = "
 type RM;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action decide(self) -> Self;
     action hear(self, rm: RM) -> Self;

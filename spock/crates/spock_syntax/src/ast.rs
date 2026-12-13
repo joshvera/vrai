@@ -281,8 +281,7 @@ pub struct FieldDecl {
 /// or a pure trait `trait Crdt { fn merge(self, o: Self) -> Self; law .. }`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct TraitItem {
-    /// The word the declaration starts with. An effect may still be written `trait`, Leo's
-    /// spelling; `spock lint` suggests `effect` and `spock fmt --effects` rewrites it.
+    /// Only `effect` opts into the F0014 checks and operation marks.
     #[serde(skip_serializing_if = "TraitKeyword::is_trait")]
     pub keyword: TraitKeyword,
     pub name: Ident,
@@ -302,8 +301,7 @@ pub struct Bound {
     pub traits: Vec<Path>,
 }
 
-/// The word a trait declaration starts with: `trait` (a pure trait, or an effect in Leo's
-/// spelling) or `effect`, a contextual keyword at the start of an item.
+/// `effect` is contextual at the start of an item. Plain traits retain their spelling.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TraitKeyword {

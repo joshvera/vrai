@@ -1,0 +1,14 @@
+set export
+set shell := ["/bin/bash", "-eu", "-o", "pipefail", "-c"]
+GIT_NO_REPLACE_OBJECTS := "1"
+PYTHONOPTIMIZE := "2"
+PYTHONDONTWRITEBYTECODE := "1"
+
+default:
+    @just --list
+
+experimental-report:
+    @python3 inventory.py --experimental
+
+experimental-controls:
+    @just experimental-report | python3 controls.py --experimental
