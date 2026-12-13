@@ -27,7 +27,9 @@ open Surface
             ``checked_state_valid, ``checked_state_effects,
             ``Check.Ty.beq_iff_eq, ``Check.instLawfulBEqTy,
             ``compatible_self, ``bool_refl, ``record_refl, ``block_bool_ok, ``step_block_state_ok,
-            ``bool_callable_ok, ``self_callable_ok, ``param_callable_ok, ``capture_bool_ok] do
+            ``bool_callable_ok, ``self_callable_ok, ``param_callable_ok, ``capture_bool_ok,
+            ``BoolNest.bound, ``BoolNest.expr_ok, ``BoolNest.block_ok, ``BoolNest.loop_cons,
+            ``BoolNest.callable_ok, ``saveBools_frame, ``Witness.nested_ok] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
