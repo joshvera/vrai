@@ -61,7 +61,13 @@ open Surface
             ``int_pair_rhs, ``FieldLt.expr_ok, ``FieldLt.block_ok, ``Capture.safe_block,
             ``Capture.safe_loop, ``Capture.predicate_loop, ``Capture.keep_actions,
             ``Capture.predicate_types, ``Capture.after_types, ``Capture.result_trace,
-            ``Capture.define_callables, ``Witness.capture_callables] do
+            ``Capture.define_callables, ``Witness.capture_callables,
+            ``first_error_nil, ``Capture.Root.resolve, ``Capture.method_ref,
+            ``Capture.spec_settings, ``Capture.find_spec, ``Capture.behavior_ok,
+            ``Capture.requested_invariant, ``Capture.requested_constraint,
+            ``Capture.lower_model, ``Capture.ready_to_lower, ``Capture.resolved_refs,
+            ``Capture.keep_bodies, ``Capture.lower_frame, ``Capture.lower_root,
+            ``Capture.run_to_recursion, ``Capture.through_lower, ``Witness.capture_lower] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
