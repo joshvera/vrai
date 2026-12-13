@@ -5,16 +5,16 @@
 For every model of every `.spock` file under the given roots that declares an effect or trait, runs
 `spock check --json --ignore-expect` (one worker) as:
 
-  base     the baseline binary (`--base`), which leaves effect models unreduced;
+  base     the baseline binary (`--base`), on its matching source tree;
   exact    this binary with `SPOCK_SROA=0`: no flattening;
   check    this binary as it is (handlers flattened only for a reduction that pays);
   sroa     this binary with `SPOCK_SROA=handlers`: handlers flattened in every check;
   coi, por, reduce   this binary with each reduction flag.
 
 and asserts:
-  1. base, exact, check and sroa agree exactly: outcome (kind, name, message), distinct,
+  1. base, exact, check and sroa agree exactly: outcome (kind, name, message, cause), distinct,
      trace.
-  2. coi, por and reduce give the outcome of exact (kind, name, message), no more distinct
+  2. coi, por and reduce give the outcome of exact (kind, name, message, cause), no more distinct
      states, and a trace whenever exact has one; under --coi the trace is as long.
 
 A commit-rule error (an action that did an operation and then took no step) is an outcome
@@ -25,6 +25,8 @@ Usage:
       [--spock target/release/spock] [--timeout 20] [ROOTS...]
 """
 
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import json
 import os
@@ -57,9 +59,17 @@ def discover(root):
 MODES = {"coi": ["--coi"], "por": ["--por"], "reduce": ["--reduce"]}
 
 
+# These four front-end fixtures increment an unconstrained Int forever. Compare
+# the same finite prefix (and the budget disposition) in every engine mode.
+UNBOUNDED = {f"crates/spock_types/tests/typed_cases/ok_{name}.spock"
+             for name in ("bind_then_op", "block", "full_literal", "full_literal_noop")}
+
+
 def run(spock, spec, extra, env, timeout, cwd=None):
     """Return one report per model. A parse refusal has the single null model."""
     cmd = [spock, "check", spec, "--no-cache", "--json", "--ignore-expect", "--workers", "1", *extra]
+    if spec in UNBOUNDED:
+        cmd.extend(["--max-distinct", "10000"])
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
     except subprocess.TimeoutExpired as error:
@@ -73,6 +83,8 @@ def run(spock, spec, extra, env, timeout, cwd=None):
                 or not (isinstance(model, str) and model or model is None and kind == "error")
                 or (kind != "proved" and type(j.get("distinct")) is not int)):
             raise SystemExit(f"{spec}: duplicate or malformed report {j}")
+        if (j["outcome"].get("cause") == "budget") != (spec in UNBOUNDED):
+            raise SystemExit(f"{spec}: unexpected budget disposition {j['outcome']}")
         out[model] = j
     if not out or r.returncode < 0 or (None in out and len(out) != 1):
         raise SystemExit(f"{spec}: invalid reports, exit {r.returncode}: {r.stderr[:300]}")
@@ -81,7 +93,7 @@ def run(spock, spec, extra, env, timeout, cwd=None):
 
 def key(j):
     o = j.get("outcome", {})
-    return (o.get("kind"), o.get("name"), o.get("message"))
+    return (o.get("kind"), o.get("name"), o.get("message"), o.get("cause"))
 
 
 def trace(j):
@@ -91,7 +103,7 @@ def trace(j):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--spock", default="target/release/spock")
-    ap.add_argument("--base", required=True, help="baseline binary that reduces no effect model")
+    ap.add_argument("--base", required=True, help="baseline binary matching --base-root")
     ap.add_argument("--base-root", type=pathlib.Path,
                     help="baseline spock checkout using the original declaration syntax")
     ap.add_argument("--timeout", type=float, default=20.0)
@@ -126,14 +138,16 @@ def main():
     all_sroa = dict(env, SPOCK_SROA="handlers")
     failures, models, checked = [], 0, 0
     reduced = {m: 0 for m in MODES}
+    dispositions = Counter()
     for spec in sorted(files):
-        baseline, b = run(base, spec, [], env, args.timeout, args.base_root)
-        runs = {
-            "exact": run(spock, spec, [], no_sroa, args.timeout),
-            "check": run(spock, spec, [], env, args.timeout),
-            "sroa": run(spock, spec, [], all_sroa, args.timeout),
-            **{m: run(spock, spec, flags, env, args.timeout) for m, flags in MODES.items()},
-        }
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            baseline_run = pool.submit(run, base, spec, [], env, args.timeout, args.base_root)
+            modes = {"exact": ([], no_sroa), "check": ([], env), "sroa": ([], all_sroa),
+                     **{m: (flags, env) for m, flags in MODES.items()}}
+            jobs = {m: pool.submit(run, spock, spec, flags, config, args.timeout)
+                    for m, (flags, config) in modes.items()}
+            baseline, b = baseline_run.result()
+            runs = {m: job.result() for m, job in jobs.items()}
         for name, (status, reports) in runs.items():
             if reports.keys() != b.keys():
                 raise SystemExit(f"{spec}: {name} model mismatch, missing={b.keys() - reports.keys()} "
@@ -143,6 +157,7 @@ def main():
         e, c, s = (runs[m][1] for m in ("exact", "check", "sroa"))
         for model, ej in e.items():
             models += 1
+            dispositions["budget" if spec in UNBOUNDED else key(ej)[0]] += 1
             checked += model is not None and key(ej)[0] != "error"
             where = f"{spec} {model}"
             for name, other in [("base", b), ("check", c), ("sroa", s)]:
@@ -163,6 +178,11 @@ def main():
                     failures.append(f"{where}: coi trace {len(trace(rj))} != {len(trace(ej))}")
                 if (rj.get("distinct") or 0) < (ej.get("distinct") or 0):
                     reduced[mode] += 1
+    if args.roots == ROOTS and dispositions != {
+        "ok": 91, "invariant": 6, "error": 106, "proved": 2, "deadlock": 4, "budget": 4,
+    }:
+        failures.append(f"default corpus disposition inventory changed: {dispositions}")
+    print("dispositions", dict(dispositions))
     print(
         f"{len(files)} files, {models} reports, {checked} non-error models: "
         f"{len(failures)} failures; models reduced: "
