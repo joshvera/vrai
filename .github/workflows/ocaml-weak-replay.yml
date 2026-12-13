@@ -1,0 +1,37 @@
+# Replays the OCaml weak-slot schedules (research/ocaml-weak-slot) on real OCaml 5.4.0
+# built with a test-only pause hook, with and without compare-and-swap stores. See
+# research/ocaml-weak-replay/README.md. Runs on GitHub-hosted runners, by hand or on a PR
+# that touches those files; not part of gate.yml.
+name: ocaml weak replay
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: runs per mode and build
+        default: "20"
+  pull_request:
+    paths:
+      - research/ocaml-weak-replay/**
+      - .github/workflows/ocaml-weak-replay.yml
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [hook, cas]
+    steps:
+      - uses: actions/checkout@v5
+      - name: build OCaml 5.4.0 (${{ matrix.build }})
+        working-directory: research/ocaml-weak-replay
+        run: |
+          patch=hook.patch
+          if [ "${{ matrix.build }}" = cas ]; then patch=hook-cas.patch; fi
+          ./build.sh "$patch" "$RUNNER_TEMP/ocaml"
+      - name: replay
+        working-directory: research/ocaml-weak-replay
+        shell: bash -eo pipefail {0}
+        run: ./run.sh "$RUNNER_TEMP/ocaml/bin" "${{ matrix.build }}" "${{ inputs.runs || 20 }}" | tee -a "$GITHUB_STEP_SUMMARY"

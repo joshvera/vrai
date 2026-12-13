@@ -1,0 +1,40 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+export GIT_NO_REPLACE_OBJECTS := "1"
+export PYTHONOPTIMIZE := "2"
+
+# Experimental clean drivers. Use a fresh private scratch directory under /private/tmp.
+build scratch flag repo="/Users/vera/github/conformance-testbed":
+    #!/bin/bash
+    set -euo pipefail
+    umask 077
+    [[ "{{flag}}" == --experimental ]]
+    root=$(cd "{{scratch}}" && pwd -P)
+    [[ "$root" == /private/tmp/* && ! -e "$root/target" ]]
+    mkdir "$root/source"
+    git --no-replace-objects -C ../.. archive ad637c42b3a990aaa49e5b56bcd29e2418ebe2b5:research/walk-replay-dw | tar -xf - -C "$root/source"
+    just --justfile "$root/source/justfile" build "$root" "{{repo}}"
+
+# Regenerate the experimental panel twice with the original dispatch release.
+capture release flag repo="/Users/vera/github/conformance-testbed":
+    #!/bin/bash
+    set -euo pipefail
+    umask 077
+    dir=$(mktemp -d /private/tmp/budget-capture.XXXXXXXX)
+    trap 'rm -rf "$dir"' EXIT
+    git --no-replace-objects -C ../.. archive 004520c9690ed3dc6058f33028cdbeebfff25d11:research walk-budget walk-dispatch walk-s60 | tar -xf - -C "$dir"
+    python3 -B "$dir/walk-budget/budget.py" "{{flag}}" "{{release}}" "{{repo}}" > "$dir/panel"
+    shasum -a 256 "$dir/panel" | cut -d ' ' -f 1 | diff -u "$dir/walk-budget/capture.sha256" - >&2
+    cat "$dir/panel"
+
+# Experimental strict replay, stdout is all 18 cells or nothing.
+replay scratch spock adapter_sha panel flag:
+    #!/bin/bash
+    set -euo pipefail
+    dir=$(mktemp -d /private/tmp/budget-check.XXXXXXXX)
+    trap 'rm -rf "$dir"' EXIT
+    git --no-replace-objects show ad637c42b3a990aaa49e5b56bcd29e2418ebe2b5:research/walk-replay-dw/replay.py > "$dir/dw.py"
+    PYTHONPATH="$dir" python3 -B replay.py "{{flag}}" "{{scratch}}" "{{spock}}" "{{adapter_sha}}" "{{panel}}"
+
+# Experimental faults through the replay recipe and its stdout gate.
+control scratch spock adapter_sha panel flag:
+    @python3 -B controls.py "{{flag}}" "{{scratch}}" "{{spock}}" "{{adapter_sha}}" "{{panel}}"

@@ -136,3 +136,7 @@ replay-m1-package:
 
 replay-m1-tally model=(home_directory() / "github/vrai-demo/model/sync.spock"):
     cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.97 test --locked -p spock-cli --test replay tally_
+
+# Check that README code blocks match their source files and real spock output.
+readme-check spock="spock/target/release/spock":
+    python3 tools/readme/check.py --spock {{spock}}
