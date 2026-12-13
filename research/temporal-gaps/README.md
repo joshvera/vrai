@@ -13,6 +13,7 @@ line. The table uses the following pinned inputs:
 |---|---|
 | Production corpus and initial red-control base | `64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab` |
 | Round 1 red-control base | `34ed68ae7c8cea79c7e9c2fa371143325d45b8b1` |
+| Round 2 red-control base | `1efd27fecfa19eaf751472dfaaf3c482c2f868ab` |
 | Read-only translation inventory | `e6ce6c7faeff014f02c2628b48d97bfe4528c58a` |
 | Independent review checklist | `a36a90a2b727ab1060b2dbfcbe4c88eb5f35b264` |
 
@@ -121,6 +122,9 @@ the same directory, the verified Lean pipeline executable and its expected
 SHA-256. Run `check-older-once` to execute the existing exact-base Rust
 past-product tests with the same target directory. See [evidence](evidence.md)
 for the actual commands, pins and results.
+
+The tracked `.spock.in` templates contain placeholders. The fixture recipe
+renders them as `.spock` files in its private run directory.
 
 Both fixture variants use the same qualified property name. The shared
 templates keep their fairness declarations and domains fixed. That includes

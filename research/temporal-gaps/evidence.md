@@ -182,6 +182,39 @@ fixtures exit=0
 (`once.log`). It reported `5 passed; 0 failed; 0 ignored; 0 measured;
 0 filtered out` with the same SHA-256 test-binary pin.
 
+## Round 2 recheck fixes
+
+The exact recheck base `1efd27fecfa19eaf751472dfaaf3c482c2f868ab` was
+exported with Git replacements disabled to
+`/private/tmp/vrai-temporal-r2.mSA0vvju/red`. The recipes retained the
+original production source and binary pins, private Cargo target, and
+`PYTHONOPTIMIZE=2`. Round 2 logs and the utility SHA-256 manifest
+`provenance.log` are under `/private/tmp/vrai-temporal-r2.mSA0vvju`.
+
+On the separate base checkout, the external seed moved
+`["liveness_property", null]` into `unsupported` and removed the alias from
+`translated` in the real `trcensus` response for `specs/internal_memory.spock
+live`. The recipe included the request in its five translations and
+reported `null-refusal base recipe exit=0` (`red-null-refusal.log`).
+The patched replay keeps successful translations and refusals as distinct
+dispositions. It requires a string diagnostic for a refusal before comparing
+the outcome with the inventory.
+
+```text
+null-refusal: exit 1, ('specs/internal_memory.spock', 'live', 'State::liveness_property', 'refusal diagnostic'): expected a string refusal diagnostic, got None
+controls exit=0
+corpus: 14 source files, 55 lowered and translated models, 5 translated requests, 41 rejected requests across 33 models
+fixtures: 23 pairs and 4 unwrapped controls
+fixtures exit=0
+```
+
+All ten seeds returned exit 1 with their expected structured subjects
+(`controls.log`). The clean run passed (`fixtures.log`). It rendered the
+same 50 fixture source SHA-256 hashes as the base
+(`rendered-sources.log`). The unchanged `check-older-once` recipe exited
+0 and reported five tests passed (`older-once.log`). The unchanged fresh
+build in `prepare` has the initial-run evidence above.
+
 ## Scope of the observations
 
 This is a replay of the affected files with the observed identities and
@@ -194,10 +227,35 @@ equivalence.
 
 ## Applicable gates
 
-Round 1 changes the opt-in research replay and its fixtures. Local acceptance
+This branch changes the opt-in research replay and its fixtures. Local acceptance
 uses the experimental recipes and seeded controls above, plus independent
 review. The [required Gate](../../.github/workflows/gate.yml#L210) still
 invokes its Lean suite for a PR. No PR CI ran for this handoff.
+
+The [Tree-sitter path filter](../../.github/workflows/gate.yml#L169) includes
+`**/*.spock`. The [acceptance scan](../../spock/editors/tree-sitter-spock/scripts/acceptance.mjs)
+selects files ending in `.spock`, and the
+[memo key](../../ci/memo.py#L48) includes those paths even under `research/`.
+The round 2 base had eight matching raw templates in both the scan candidates
+and the actual memo inputs. The template-scope probe exited 1 on that base and
+0 after the eight templates moved to `.spock.in`. Only the private rendered
+fixtures use the `.spock` suffix now. This verifies input scope. The
+Tree-sitter grammar job was not executed.
+
+For the full research branch diff from merge base
+`4fa98e78bc2a4c14d9b78d8ad7ccc82bb107d9fa`, the Gate path comparison reported:
+
+```text
+{"revision": "base", "changed_paths": 15, "filter_matches": {"tree-sitter": 8}}
+{"revision": "candidate", "changed_paths": 15, "filter_matches": {}}
+branch filter comparison exit=0
+```
+
+The fixed branch and the pre-research merge base produced the same Tree-sitter
+memo key. `branch-tree-sitter.log` records that SHA-256 key, and
+`red-tree-sitter-scope.log` and `green-tree-sitter-scope.log` record the
+candidate input lists. A comparison against the immediately preceding research
+head still sees the old `.spock` paths being removed.
 
 The earlier evidence grouped three production verification jobs under
 Shortcuts. The fresh full Pipeline proof build and its axiom audit belong to
@@ -214,5 +272,5 @@ no deferred applicable Pipeline check to link from F0019.
   open PR reviews. The reconciliation is based on the pinned design, history,
   and executable evidence. A local fetch of main was denied access to the
   worktree's `FETCH_HEAD`. See `github.log`.
-- Sol review #23 requested changes. Independent re-review of the round 1
+- Sol recheck #27 requested changes. Independent re-review of the round 2
   patch is pending.

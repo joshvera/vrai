@@ -11,6 +11,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 from tempfile import mkdtemp
+from typing import Literal
 
 HERE = Path(__file__).resolve().parent
 BASE = "64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab"
@@ -18,11 +19,13 @@ INVENTORY_SHA256 = "5038de39a0da475d965033de74da5ca01caec639a8e0cfd0467351030ee4
 TABLE = "requests.tsv"
 MODEL = "witness"
 GENERIC = "translator: a temporal formula of another form"
+TRANSLATED = ("translated",)
 MODEL_TO_DROP = ("specs/internal_memory.spock", "two_procs")
 TRANSLATION_TO_DROP = ("specs/internal_memory.spock", "live")
+CENSUS_ALIAS = "liveness_property"
 CROSSED_CASES = ("temporal_call_writes_under_execution_fairness",
                  "temporal_call_executions_under_write_fairness")
-CORPUS_MUTANTS = ("drop-model", "drop-translation", "misclassify", "drop-crossed-pairs")
+CORPUS_MUTANTS = ("drop-model", "drop-translation", "null-refusal", "misclassify", "drop-crossed-pairs")
 FAMILY_TOTALS = {
     "almost_surely": 4, "always_branch": 1, "bounded_branch_and": 1, "bounded_leads_to": 2,
     "bounded_possibly": 2, "bounded_possibly_fair": 1, "fairness_value": 1, "historically": 2,
@@ -82,6 +85,12 @@ def line_of(source, offset):
     return source.count(b"\n", 0, offset) + 1
 
 
+def refusal(diagnostic: object, subject: tuple[str, ...]) -> tuple[Literal["refused"], str]:
+    if not isinstance(diagnostic, str):
+        raise CheckError(subject, f"{subject}: expected a string refusal diagnostic, got {diagnostic!r}")
+    return ("refused", diagnostic)
+
+
 def documents(scratch, mutant):
     inventory = scratch / "inventory.jsonl"
     expect(sha256(inventory), INVENTORY_SHA256, "pinned inventory SHA-256")
@@ -96,8 +105,9 @@ def documents(scratch, mutant):
             kind, name = request.split(maxsplit=1)
             if kind != "temporal":
                 continue
-            temporal[name] = info["error"]
-            if info["error"] is not None:
+            error = info["error"]
+            temporal[name] = TRANSLATED if error is None else refusal(error, (path, model, name, "inventory"))
+            if error is not None:
                 rejected.add((path, model, name))
             elif info["cli"] in ("unsupported:shape", "unsupported:constraints not supported"):
                 checking[info["cli"]] += 1
@@ -121,7 +131,7 @@ def documents(scratch, mutant):
 def source_files(work, cases, mutant):
     selected = {}
     for case, spec in cases.items():
-        template = (HERE / "templates" / f"{spec['template']}.spock").read_text()
+        template = (HERE / "templates" / f"{spec['template']}.spock.in").read_text()
         variants = {"rejected": spec["rejected"], "neighbor": spec["neighbor"]}
         if "unwrapped" in spec:
             variants["unwrapped"] = spec["unwrapped"]
@@ -168,8 +178,11 @@ def census(ast, pipeline, paths, cwd, log, label, mutant=None):
                      "spock_refuses": 0, "accepted_spock_refuses": 0}, f"{label} census totals")
     requests = unique([r for r in rows if "requests" in r], lambda r: r["entry"])
     counts = unique([r for r in rows if "spec" in r], lambda r: (r["spec"], r["model"]))
-    if mutant == "drop-translation":
-        counts[TRANSLATION_TO_DROP]["translated"].remove("liveness_property")
+    if mutant in ("drop-translation", "null-refusal"):
+        model = counts[TRANSLATION_TO_DROP]
+        model["translated"].remove(CENSUS_ALIAS)
+        if mutant == "null-refusal":
+            model["unsupported"].append([CENSUS_ALIAS, None])
         (log / "seeded-census.jsonl").write_text("".join(json.dumps(row) + "\n" for row in [*rows, summary]))
     expect(len(counts), summary["models"], f"{label} model coverage")
     expect(sorted(requests), sorted(graphs), f"{label} request entries")
@@ -275,12 +288,15 @@ def check_corpus_models(graphs, requests, observed, expected):
         expect("fairness" in obs["ignored"], False, (*subject, "ignored fairness"))
         expect(sorted(rust["temporal"]), sorted(temporal), (*subject, "Rust temporal requests"))
         expect(sorted(p["name"] for p in claims), sorted(temporal), (*subject, "Lean temporal requests"))
-        outcomes = [(alias, None) for alias in obs["translated"]] + obs["unsupported"]
-        for alias, _ in outcomes:
+        outcomes = [(alias, TRANSLATED) for alias in obs["translated"]]
+        outcomes.extend((alias, ("refused", diagnostic)) for alias, diagnostic in obs["unsupported"])
+        dispositions = {}
+        for alias, outcome in unique(outcomes, lambda row: row[0]).values():
             if alias not in aliases:
                 raise CheckError((*subject, "translation dispositions"), f"unknown translation alias {alias!r}")
-        by_alias = unique(outcomes, lambda p: p[0])
-        dispositions = {aliases[alias]["name"]: error for alias, error in by_alias.values()}
+            name = aliases[alias]["name"]
+            dispositions[name] = (refusal(outcome[1], (*subject, name, "refusal diagnostic"))
+                                  if outcome[0] == "refused" else TRANSLATED)
         same_identities(dispositions, temporal, (*subject, "translation dispositions"))
         expect(dispositions, temporal, (*subject, "translation dispositions"))
 
@@ -305,7 +321,7 @@ def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
         (declared, lean_count, rust_count), temporal = expected[path, model]
         claim = effective_claim(graphs[path], requests[path], model, name, (bool(declared), rust_count))
         family = row["family"]
-        error = temporal[name]
+        _, error = temporal[name]
         expect(cases[family]["diagnostic"], error, key)
         expect(claim["file"], path, (key, "claim source"))
         source = (cwd / path).read_bytes()
@@ -334,7 +350,7 @@ def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
         expect(f"State::{case['property']}", name, (key, "fixture property"))
         expect(case["fairness"], fairness, (key, "fixture fairness counts"))
         expect(f"[{case['fairness_declaration']}]", declaration, (key, "fixture fairness declaration"))
-    translated = sum(disposition is None for _, temporal in expected.values() for disposition in temporal.values())
+    translated = sum(result == TRANSLATED for _, temporal in expected.values() for result in temporal.values())
     print(f"corpus: {len(paths)} source files, {len(observed)} lowered and translated models, "
           f"{translated} translated requests, {len(rows)} rejected requests across 33 models")
     print(f"corpus family totals: {json.dumps(families, sort_keys=True)}")
@@ -446,7 +462,8 @@ def main():
             ("fairness", [MODEL, "Rust fairness binders"], None),
             ("checker", "temporal_call-neighbor.spock", None),
             ("drop-model", "corpus model identities", [MODEL_TO_DROP]),
-            ("drop-translation", [*TRANSLATION_TO_DROP, "translation dispositions"], ["State::liveness_property"]),
+            ("drop-translation", [*TRANSLATION_TO_DROP, "translation dispositions"], [f"State::{CENSUS_ALIAS}"]),
+            ("null-refusal", [*TRANSLATION_TO_DROP, f"State::{CENSUS_ALIAS}", "refusal diagnostic"], None),
             ("misclassify", ["examples/lease_deadline.spock", "one_change",
                              "State::respond_in_one", "source family"], None),
             ("drop-crossed-pairs", "Temporal call fixture model identities",
