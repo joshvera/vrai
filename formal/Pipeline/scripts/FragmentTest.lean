@@ -74,7 +74,10 @@ open Surface
             ``Capture.front_ok, ``Witness.capture_front,
             ``declaration_transparent, ``Capture.layout_frame, ``Capture.lowered_ready,
             ``Capture.stateful, ``Capture.lay_state, ``Capture.state_of,
-            ``Capture.state_ok, ``Witness.capture_state] do
+            ``Capture.state_ok, ``Witness.capture_state,
+            ``Capture.entries_in, ``Capture.action_frame, ``Capture.action_defs,
+            ``Capture.behavior_of, ``Capture.source_actions, ``Capture.recorded_behavior,
+            ``Witness.capture_behavior] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
