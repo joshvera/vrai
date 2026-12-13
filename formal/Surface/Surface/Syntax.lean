@@ -274,8 +274,13 @@ structure TraitMethod where
   ret : TypeExpr
   span : Span
 
-/-- `trait Net<Node, Msg> { action init() -> Self; ... }`. -/
+/-- Only `effect` opts into F0014. An absent JSON keyword denotes a plain trait. -/
+inductive TraitKeyword | trait | effect
+  deriving Repr, BEq, Inhabited
+
+/-- `effect Net<Node, Msg> { action init() -> Self; ... }`, or a pure `trait`. -/
 structure TraitItem where
+  keyword : TraitKeyword := .trait
   name : Ident
   typeParams : List Ident
   items : List TraitMethod

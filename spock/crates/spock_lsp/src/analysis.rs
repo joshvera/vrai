@@ -955,7 +955,7 @@ fn symbol_of(item: &Item) -> Option<Symbol> {
         },
         Item::Trait(trait_) => Symbol {
             name: trait_.name.text.clone(),
-            detail: Some("trait".to_owned()),
+            detail: Some(trait_.keyword.text().to_owned()),
             kind: SymbolKind::Type,
             span: trait_.span,
             selection: trait_.name.span,

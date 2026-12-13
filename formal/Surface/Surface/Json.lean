@@ -278,7 +278,11 @@ def decodeItem (j : Json) : D Item := do
   | "Struct" => return .struct { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), fields := ← list decodeFieldDecl (← fld v "fields"), derived := ← list decodeFnItem (← fld v "derived"), span }
   | "Trait" =>
     let m := fun x => return ({ isSpec := ← bool (← fld x "is_spec"), kind := ← decodeFnKind (← fld x "kind"), name := ← decodeIdent (← fld x "name"), selfParam := ← opt decodeSelfParam (← fld x "self_param"), params := ← list decodeParam (← fld x "params"), ret := ← decodeTypeExpr (← fld x "ret"), span := ← decodeSpan (← fld x "span") } : TraitMethod)
-    return .trait { name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), items := ← list m (← fld v "items"), laws := ← listD decodeFnItem v "laws", span }
+    let keyword ← match v.getObjVal? "keyword" with
+      | .ok (.str "effect") => pure TraitKeyword.effect
+      | .ok j => throw s!"unknown TraitKeyword {j}"
+      | .error _ => pure .trait
+    return .trait { keyword, name := ← decodeIdent (← fld v "name"), typeParams := ← list decodeIdent (← fld v "type_params"), items := ← list m (← fld v "items"), laws := ← listD decodeFnItem v "laws", span }
   | "Impl" =>
     let b := fun x => return ({ param := ← decodeIdent (← fld x "param"), traits := ← list decodePath (← fld x "traits") } : Bound)
     return .impl { typeParams := ← list decodeIdent (← fld v "type_params"), bounds := ← listD b v "bounds", traitPath := ← opt decodePath (← fld v "trait_path"), traitArgs := ← list decodeTypeExpr (← fld v "trait_args"), ty := ← decodeIdent (← fld v "ty"), tyArgs := ← list decodeTypeExpr (← fld v "ty_args"), items := ← list decodeFnItem (← fld v "items"), span }
@@ -469,7 +473,7 @@ def encItem : Item → Json
     tag "Type" (obj [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams), ("def", def_), ("span", encSpan t.span)])
   | .struct s => tag "Struct" (obj [("name", encIdent s.name), ("type_params", jlist encIdent s.typeParams), ("fields", jlist encFieldDecl s.fields),
       ("derived", jlist encFnItem s.derived), ("span", encSpan s.span)])
-  | .trait t => tag "Trait" (obj <| [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams),
+  | .trait t => tag "Trait" (obj <| (if t.keyword == .effect then [("keyword", Json.str "effect")] else []) ++ [("name", encIdent t.name), ("type_params", jlist encIdent t.typeParams),
       ("items", jlist (fun m => obj [("is_spec", .bool m.isSpec), ("kind", encFnKind m.kind), ("name", encIdent m.name),
         ("self_param", jopt encSelfParam m.selfParam), ("params", jlist encParam m.params), ("ret", encTypeExpr m.ret),
         ("span", encSpan m.span)]) t.items)] ++ nonEmpty "laws" (jlist encFnItem t.laws) t.laws ++ [("span", encSpan t.span)])
