@@ -292,10 +292,27 @@ fn no_capture_without_opt_in_or_on_success() {
 
 #[test]
 fn empty_saw_seals_the_same_failure_as_omission() {
+    // Each drive measures its own runtime. Keep the original receipt intact for sealing.
+    fn without_elapsed(done: &Value) -> Value {
+        let message = done["message"].as_str().unwrap();
+        let (prefix, rest) = message.rsplit_once(" generated in ").unwrap();
+        let (seconds, suffix) = rest.split_once(" s)\n").unwrap();
+        let (whole, fraction) = seconds.split_once('.').unwrap();
+        assert!(
+            !whole.is_empty()
+                && fraction.len() == 2
+                && whole.bytes().chain(fraction.bytes()).all(|b| b.is_ascii_digit()),
+            "unexpected elapsed time {seconds:?}"
+        );
+        let mut copy = done.clone();
+        copy["message"] = format!("{prefix} generated in <elapsed> s)\n{suffix}").into();
+        copy
+    }
+
     let (_baseline, omitted) = run("broken", true);
     let (dir, empty) = run("empty-saw", true);
     assert_eq!(empty["checker_exit"], 14, "{}", empty["done"]["message"]);
-    assert_eq!(empty["done"], omitted["done"]);
+    assert_eq!(without_elapsed(&empty["done"]), without_elapsed(&omitted["done"]));
     finalize(dir.path(), &empty, 0);
     assert!(dir.path().join("sealed/manifest.json").is_file());
 }
@@ -482,4 +499,36 @@ fn experimental_finalize_is_hidden() {
     let help = Command::new(cli()).args(["trace", "--help"]).output().unwrap();
     assert!(help.status.success());
     assert!(!String::from_utf8(help.stdout).unwrap().contains("experimental-finalize"));
+}
+
+#[test]
+fn experimental_replay_is_hidden_and_uses_the_sealing_checker_by_default() {
+    let help = Command::new(cli()).args(["trace", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    assert!(!String::from_utf8(help.stdout).unwrap().contains("experimental-replay"));
+    let help =
+        Command::new(cli()).args(["trace", "experimental-replay", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8(help.stdout).unwrap().contains("EXPERIMENTAL"));
+    for mode in ["imports", "tally-server", "tally-system"] {
+        let (dir, receipt) = run(mode, true);
+        let id = finalize(dir.path(), &receipt, 0);
+        let moved = tempfile::tempdir().unwrap();
+        fs::rename(dir.path().join("sealed"), moved.path().join("package")).unwrap();
+        dir.close().unwrap();
+        let output = Command::new(cli())
+            .current_dir(moved.path())
+            .args(["trace", "experimental-replay", "package", "--package-id", id.trim()])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(14), "{mode}: {output:?}");
+        #[derive(serde::Deserialize)]
+        struct ResultRow {
+            line: usize,
+            package_id: String,
+        }
+        let result: ResultRow = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result.line, if mode == "imports" { 13 } else { 2 });
+        assert_eq!(result.package_id, id.trim());
+    }
 }

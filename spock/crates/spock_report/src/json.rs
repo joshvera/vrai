@@ -17,7 +17,8 @@ use spock_smt::{
 };
 
 /// Action, field, and stutter coverage observed on a conforming trace.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TraceCoverage {
     pub actions: Vec<String>,
     pub leaf_actions: Vec<String>,

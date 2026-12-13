@@ -4,6 +4,8 @@
 //! on stderr. After one done, EOF and both waits, the host supplies Receipt (see
 //! tests/replay.rs). Only finalization can create NAME. No commands come from JSON.
 
+pub(super) mod replay;
+
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -429,6 +431,38 @@ impl Mapping {
         Ok(())
     }
 
+    fn check_fields(
+        &self,
+        program: &Program,
+        observed: &[String],
+        required: Vec<String>,
+        all_fields: bool,
+    ) -> Result<()> {
+        // These mappings observe State leaves and immediate handler leaves. Use
+        // trace's coverage rule for parent names, including unmapped siblings.
+        let mut suite = CoverageSuite::new();
+        for field in program.state_fields() {
+            if let Type::Def(id) = program.ty(field.ty)
+                && let TypeDefKind::Struct(children) = &program.def(*id).kind
+            {
+                suite
+                    .spec_fields
+                    .extend(children.iter().map(|f| format!("{}.{}", field.name, f.name)));
+            } else {
+                suite.spec_fields.push(field.name.clone());
+            }
+        }
+        suite.observed_fields.extend(observed.iter().cloned());
+        suite.check_coverage(&Coverage { fields: required, all_fields, ..Coverage::default() })?;
+        let fields = self.fields();
+        if fields.len() != observed.len()
+            || !fields.iter().all(|key| observed.iter().any(|f| f == key))
+        {
+            return Err("mapping fields differ from the selected version".into());
+        }
+        Ok(())
+    }
+
     fn check_state(&self, state: &Value, initial: bool) -> Result<()> {
         let width = |object: &Value, n| object.as_object().is_some_and(|m| m.len() == n);
         match self {
@@ -635,32 +669,12 @@ impl Receipt<'_> {
     }
 
     fn check_observations(&self, trace: &str, campaign: &Value, program: &Program) -> Result<()> {
-        // These mappings observe State leaves and immediate handler leaves. Use
-        // trace's coverage rule for parent names, including unmapped siblings.
-        let mut suite = CoverageSuite::new();
-        for field in program.state_fields() {
-            if let Type::Def(id) = program.ty(field.ty)
-                && let TypeDefKind::Struct(children) = &program.def(*id).kind
-            {
-                suite
-                    .spec_fields
-                    .extend(children.iter().map(|f| format!("{}.{}", field.name, f.name)));
-            } else {
-                suite.spec_fields.push(field.name.clone());
-            }
-        }
-        suite.observed_fields.extend(self.fields.iter().cloned());
-        suite.check_coverage(&Coverage {
-            fields: serde_json::from_value(campaign["require_fields"].clone())?,
-            all_fields: campaign["all_fields"] == true,
-            ..Coverage::default()
-        })?;
-        let fields = self.mapping.fields();
-        if fields.len() != self.fields.len()
-            || !fields.iter().all(|key| self.fields.iter().any(|f| f == key))
-        {
-            return Err("mapping fields differ from the selected version".into());
-        }
+        self.mapping.check_fields(
+            program,
+            &self.fields,
+            serde_json::from_value(campaign["require_fields"].clone())?,
+            campaign["all_fields"] == true,
+        )?;
         for (index, line) in trace.split('\n').enumerate() {
             let event: Value = serde_json::from_str(line)?;
             let state = &event["state"];
@@ -758,6 +772,20 @@ fn model_bindings(program: &Program, tally: bool) -> Result<BTreeMap<&str, &str>
     Ok(bindings)
 }
 
+fn model_checks(program: &Program) -> Vec<&String> {
+    program
+        .model
+        .invariants
+        .iter()
+        .chain(&program.model.step_properties)
+        .map(|id| &program.fns[id.index()].name)
+        // Drive rejects any unchecked property, and batch independently
+        // confirms that list is empty. Keep one name per source declaration,
+        // even when lowering splits it into multiple safety predicates.
+        .chain(program.model.properties.iter().map(|property| &property.name))
+        .collect()
+}
+
 fn seal(dir: &Path, receipt: Receipt<'_>) -> Result<String> {
     receipt.validate()?;
     let path = pending(dir)?;
@@ -801,17 +829,7 @@ fn seal(dir: &Path, receipt: Receipt<'_>) -> Result<String> {
     receipt.mapping.check_model(&program, &capture.alphabet)?;
     receipt.check_observations(trace, &capture.campaign, &program)?;
     let bindings = model_bindings(&program, tally)?;
-    let checks: Vec<_> = program
-        .model
-        .invariants
-        .iter()
-        .chain(&program.model.step_properties)
-        .map(|id| &program.fns[id.index()].name)
-        // Drive rejects any unchecked property, and batch independently
-        // confirms that list is empty. Keep one name per source declaration,
-        // even when lowering splits it into multiple safety predicates.
-        .chain(program.model.properties.iter().map(|property| &property.name))
-        .collect();
+    let checks = model_checks(&program);
     let alphabet: Vec<_> = capture.alphabet.iter().map(|i| (&i["action"], &i["args"])).collect();
 
     let report = batch(root, &capture, trace, events)?;

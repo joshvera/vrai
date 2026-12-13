@@ -1372,7 +1372,7 @@ fn joined(items: &[&str], last: &str) -> String {
 
 /// Rejects duplicate keys anywhere in a valid JSON text, since `serde_json::Map` silently
 /// keeps only the last value.
-fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
+pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
     use std::collections::HashSet;
 
     enum Frame {
@@ -1426,8 +1426,9 @@ fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
                 if let Some(Frame::Object { expect_key, keys }) = stack.last_mut()
                     && *expect_key
                 {
-                    let key: String = serde_json::from_str(&text[start..i])
-                        .map_err(|e| format!("invalid JSON key: {e}"))?;
+                    let key: String =
+                        serde_json::from_str(text.get(start..i).ok_or("invalid JSON key")?)
+                            .map_err(|e| format!("invalid JSON key: {e}"))?;
                     if !keys.insert(key.clone()) {
                         return Err(format!("duplicate JSON key `{key}`"));
                     }

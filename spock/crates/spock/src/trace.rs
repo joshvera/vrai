@@ -86,6 +86,17 @@ enum Verb {
     /// both processes. Read the trusted host receipt as JSON from stdin.
     #[command(hide = true)]
     ExperimentalFinalize { dir: PathBuf },
+    /// EXPERIMENTAL. Confirm a sealed sequential took-only divergence offline.
+    #[command(hide = true)]
+    ExperimentalReplay {
+        dir: PathBuf,
+        /// Original manifest BLAKE3 supplied independently. Missing evidence exits 150.
+        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        package_id: Option<String>,
+        /// Trusted local batch checker. Defaults to this executable. Must match the seal.
+        #[arg(long)]
+        checker: Option<PathBuf>,
+    },
 }
 
 /// Runs `spock trace`'s verb.
@@ -94,6 +105,9 @@ pub fn command(command: TraceCommand) -> ExitCode {
         (Some(Verb::Check(args)), _) | (None, Some(args)) => run(args),
         (Some(Verb::Drive(args)), _) => drive::run(args),
         (Some(Verb::ExperimentalFinalize { dir }), _) => package::finalize(&dir),
+        (Some(Verb::ExperimentalReplay { dir, package_id, checker }), _) => {
+            package::replay::run(&dir, package_id.as_deref(), checker.as_deref())
+        }
         (None, None) => {
             eprintln!("error: spock trace needs a spec: spock trace check SPEC TRACE");
             ExitCode::from(SPEC_ERROR)
