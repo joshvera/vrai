@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentScanWitness
+import Pipeline.Surface.Tr.FragmentTermWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -311,5 +311,55 @@ theorem front_retention {g : Graph} {m : String} {src : Source} {f : SourceFile}
   · rintro ⟨t,tr,typed,retained⟩
     exact ⟨t,tr,tr,typed,retained⟩
 
+/-- The conclusion of Complete for the existing covered syntax, with
+arbitrary admitted requests. The checker and translator run on g itself. -/
+theorem complete {g : Graph} {m : String} {src : Source} {f : SourceFile}
+    (v : Valid g m src) (hf : g.files = [f]) (cs : Covered)
+    (order : f.ast.items.flatMap headers = cs.map Sigma.fst) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, r, bodies⟩ := terms v hf cs order
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- Only a syntactic case per declaration is needed. The single file
+and the ordered traversal are recovered from the source. -/
+theorem complete_of_covered {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (covered : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Nonempty (CoveredBody h)) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨f, hf, _⟩ := wellFormed_file v.2.1
+  have collect (hs : List Header) (all : ∀ h ∈ hs, Nonempty (CoveredBody h)) :
+      ∃ cs : Covered, hs = cs.map Sigma.fst := by
+    induction hs with
+    | nil => exact ⟨[], rfl⟩
+    | cons h hs ih =>
+      obtain ⟨c⟩ := all h (.head _)
+      obtain ⟨tail, eq⟩ := ih (fun k mem => all k (.tail _ mem))
+      exact ⟨⟨h,c⟩ :: tail, congrArg (h :: ·) eq⟩
+  obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
+  exact complete v hf cs order
+
 end Inventory
+
+namespace Witness
+
+theorem Shared.complete :
+    ∃ src st t, Valid Shared.graph "tiny" src ∧ Front.run Shared.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Shared.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v,_⟩ := Shared.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete v (f := Shared.file) rfl Shared.bodies rfl
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Mono.complete :
+    ∃ src st t, Valid Mono.graph "tiny" src ∧ Front.run Mono.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Mono.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,order,_⟩ := Mono.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete v (f := Mono.file) rfl Mono.bodies order
+  exact ⟨src,st,t,v,ok⟩
+
+end Witness
 end Pipeline.Surface.Tr.Fragment

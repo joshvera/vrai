@@ -70,14 +70,21 @@ theorem Active.reads (a : Active h id next) (c : CoveredBody h)
     rw [Cx.resAtRec, state, unit, keep.res p lt, keep.monoRes p lt, res, (clear p pos).monoRes]
     rfl
 
-theorem Active.receiver (a : Active h id next) (has : h.2.selfParam.isSome = true) :
+/-- Action arity is independent of which table the checker writes. -/
+structure Shape (h : Header) (id : Nat) (next : Bool) : Prop where
+  act : h.2.kind = .action
+  arity : parameterTypes id h.2 = if next then [.def_ id] else []
+
+theorem Active.shape (a : Active h id next) : Shape h id next := ⟨a.act, a.arity⟩
+
+theorem Shape.receiver (a : Shape h id next) (has : h.2.selfParam.isSome = true) :
     next = true := by
   cases next
   · have ar := a.arity
     simp [parameterTypes, has] at ar
   · rfl
 
-theorem Active.named (a : Active h id next) (sig : Signature s h) {x : Ident} {p sp t}
+theorem Shape.named (a : Shape h id next) (sig : Signature s h) {x : Ident} {p sp t}
     (loc : Syntax.Located h.2.span (.mk (.path ⟨[x], p⟩) sp))
     (leaf : StateLeaf (enterBody id h st) id (headerKey h) (.path ⟨[x], p⟩) t) :
     next = true ∧ h.2.selfParam = none ∧
@@ -102,5 +109,39 @@ theorem Active.named (a : Active h id next) (sig : Signature s h) {x : Ident} {p
         · exact eq
         · simp [absent, one, List.lookup_cons, beq_eq_false_iff_ne.mpr eq] at hit
     · contradiction
+
+theorem Active.receiver (a : Active h id next) (has : h.2.selfParam.isSome = true) :
+    next = true :=
+  a.shape.receiver has
+
+theorem Active.named (a : Active h id next) (sig : Signature s h) {x : Ident} {p sp t}
+    (loc : Syntax.Located h.2.span (.mk (.path ⟨[x], p⟩) sp))
+    (leaf : StateLeaf (enterBody id h st) id (headerKey h) (.path ⟨[x], p⟩) t) :
+    next = true ∧ h.2.selfParam = none ∧
+    ∃ y ty pos, h.2.params = [.mk y ty pos] ∧ x.text = y.text :=
+  a.shape.named sig loc leaf
+
+/-- A successful lookup in the table selected by the checker supplies
+the translator's read. A miss in the synthetic table can fall back to
+an ordinary entry, so only positive lookups are transferred. -/
+structure Hits (h : Header) (mid : St) (cx : Cx) : Prop where
+  ty : ∀ {p v}, Syntax.Inside h.2.span p →
+    (if lawCopy h.1 h.2 then mid.monoTy.get? (headerKey h, 0, p.lo, p.hi)
+      else mid.tyAt.get? (0, p.lo, p.hi)) = some v →
+    cx.tyAtRec cx.unit p = some v
+  res : ∀ {p v}, Syntax.Inside h.2.span p →
+    (if lawCopy h.1 h.2 then mid.monoRes.get? (headerKey h, 0, p.lo, p.hi)
+      else mid.resAt.get? (0, p.lo, p.hi)) = some v →
+    cx.resAtRec cx.unit p = some v
+
+theorem Reads.hits {cx : Cx} (r : Reads h st cx) (ordinary : lawCopy h.1 h.2 = false) :
+    Hits h st cx := by
+  constructor
+  · intro p v pos hit
+    rw [r.ty pos]
+    simpa only [ordinary, Bool.false_eq_true, ↓reduceIte] using hit
+  · intro p v pos hit
+    rw [r.res pos]
+    simpa only [ordinary, Bool.false_eq_true, ↓reduceIte] using hit
 
 end Pipeline.Surface.Tr.Fragment.Witness.Action

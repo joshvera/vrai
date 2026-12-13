@@ -8,7 +8,7 @@ open _root_.Surface _root_.Surface.Check TypedTLA Capture
 variable {s : Schema} {h : Header} {st last : St} {id : Nat} {next : Bool}
   {hs : List Header}
 
-theorem Active.leaf (a : Active h id next) (n : Nat) (ref : FieldCopy.Base) {sp t}
+theorem Shape.leaf (a : Shape h id next) (n : Nat) (ref : FieldCopy.Base) {sp t}
     (sig : Signature s h) (loc : Syntax.Located h.2.span (.mk ref.kind sp))
     (leaf : StateLeaf (enterBody id h st) id (headerKey h) ref.kind t)
     (plain : NamedLt.Plain last)
@@ -50,9 +50,9 @@ def Translates (Γ : TyEnv) (cx : Cx) (body : _root_.Surface.Block) : Prop :=
   let .mk stmts tail _ := body
   ∃ a, trBlockA 1000 .empty Γ cx _ (Alg.act .empty .int) (Out.top .int) stmts tail = .ok a
 
-theorem Active.identity (a : Active h id next) (v : RecordingCase h)
+theorem Shape.identity (a : Shape h id next) (v : RecordingCase h)
     (ready : LoopReady s id (h :: hs) st)
-    (read : Reads h (v.finish id st) (context next h last))
+    (read : Hits h (v.finish id st) (context next h last))
     (plain : NamedLt.Plain last) :
     Translates (env next) (context next h last) h.2.body := by
   obtain ⟨placed, input, sig, _⟩ := ready.inputs h (.head _)
@@ -74,9 +74,17 @@ theorem Active.identity (a : Active h id next) (v : RecordingCase h)
     rw [trEq]; rfl
   | @parameter _ x p sp _ shape =>
     have name : cx.resAtRec cx.unit p = some (.local_ x.text) := by
-      rw [read.res (placed.tail shape).pathSpan]
-      simp [RecordingCase.finish, leaveBody, saveType, saveLocal, enterBody,
-        a.ordinary, ready.scope.plain.cur]
+      have pos := (placed.tail shape).pathSpan
+      have fresh := (ready.clear h (.head _) p pos).monoRes (headerKey h)
+      rw [Std.HashMap.get?_eq_getElem?] at fresh
+      have empty : (headerKey h, 0, p.lo, p.hi) ∉ st.monoRes := by
+        simp [Std.HashMap.mem_iff_isSome_getElem?, fresh]
+      apply read.res pos
+      cases syn : lawCopy h.1 h.2 <;>
+        simp only [RecordingCase.finish, leaveBody, saveType, saveLocal, enterBody, syn,
+          ready.scope.plain.cur, Bool.false_eq_true, ↓reduceIte, Std.HashMap.get?_eq_getElem?,
+          Std.HashMap.getElem?_insertIfNew, Std.HashMap.getElem?_insert, empty,
+          beq_self_eq_true, not_false_eq_true, and_self]
     obtain ⟨v, trEq⟩ := a.leaf 996 (.named x p) sig (placed.tail shape)
       (param_leaf input a.act shape id st) plain name
     rw [shape]
@@ -90,9 +98,9 @@ theorem Active.identity (a : Active h id next) (v : RecordingCase h)
     unfold FieldCopy.Base.kind at trEq
     rw [trEq]; rfl
 
-theorem Active.body_of_reads (a : Active h id next) {c : CoveredBody h} {owner key : String}
+theorem Shape.body_of_reads (a : Shape h id next) {c : CoveredBody h} {owner key : String}
     (ready : LoopReady s id (h :: hs) st)
-    (read : Reads h (c.finish id st) (context next h last))
+    (read : Hits h (c.finish id st) (context next h last))
     (fields : s.fields = [(key, .int)]) (plain : NamedLt.Plain last)
     (slot : last.types[id]? = some ⟨owner, .struct [⟨key, .int⟩]⟩) :
     Translates (env next) (context next h last) h.2.body := by
@@ -111,26 +119,27 @@ theorem Active.body_of_reads (a : Active h id next) {c : CoveredBody h} {owner k
     unfold IntRecord.term at shape
     have loc := placed.tail shape
     have value : cx.tyAtRec cx.unit r.inner = some .int := by
-      rw [read.ty loc.one_field.1]
-      simp only [CoveredBody.finish, IntRecord.finish, IntRecord.written, saveType, enterBody,
-        a.ordinary, leaveBody, ready.scope.plain.cur, Bool.false_eq_true, ↓reduceIte,
-        Std.HashMap.get?_insert, beq_iff_eq, Prod.mk.injEq, Nat.ne_of_lt loc.one_field.2]
-      simp
+      apply read.ty loc.one_field.1
+      cases syn : lawCopy h.1 h.2 <;>
+        simp only [CoveredBody.finish, IntRecord.finish, IntRecord.written, saveType, enterBody,
+          syn, leaveBody, ready.scope.plain.cur, Bool.false_eq_true, ↓reduceIte,
+          Std.HashMap.get?_insert, beq_iff_eq, Prod.mk.injEq, Nat.ne_of_lt loc.one_field.2] <;>
+        simp
     have outer : cx.tyAtRec cx.unit r.outer = some (.def_ id) := by
-      rw [read.ty loc.span]
-      simp [CoveredBody.finish, IntRecord.finish, IntRecord.written, saveType, enterBody,
-        a.ordinary, leaveBody, ready.scope.plain.cur]
+      apply read.ty loc.span
+      cases syn : lawCopy h.1 h.2 <;>
+        simp [CoveredBody.finish, IntRecord.finish, IntRecord.written, saveType, enterBody,
+          syn, leaveBody, ready.scope.plain.cur]
     exact ⟨_, return_field 994 _ layout name outer (literal 993 _ layout.plain value)⟩
   | binding r _ shape =>
     have name := label (r.inputs input shape).2
     have saved := r.recorded ready shape
-    simp only [LocalRecord.Recorded, a.ordinary, Bool.false_eq_true, ↓reduceIte] at saved
     rw [shape]
     unfold LocalRecord.body LocalRecord.binding IntRecord.localTerm at shape
     have tail := placed.tail shape
-    have lit := (read.ty (placed.let_record shape).1).trans saved.1
-    have res := (read.res tail.field_value.pathSpan).trans saved.2.1
-    have outer := (read.ty tail.span).trans saved.2.2.2
+    have lit := read.ty (placed.let_record shape).1 saved.1
+    have res := read.res tail.field_value.pathSpan saved.2.1
+    have outer := read.ty tail.span saved.2.2.2
     simp only [Translates, LocalRecord.body]
     rw [trBlockA.eq_def]
     exact let_field 990 _ r.binder r.bindPath r.pat r.stmt r.recd.inner (x := r.x)
@@ -139,25 +148,51 @@ theorem Active.body_of_reads (a : Active h id next) {c : CoveredBody h} {owner k
     obtain ⟨_, ⟨_, eq⟩, leaves⟩ := r.inputs ref placed sig input shape
     have name := label eq
     have saved := r.recorded ref ready shape .int
-    simp only [FieldCopy.Recorded, a.ordinary, Bool.false_eq_true, ↓reduceIte] at saved
     rw [shape]
     unfold FieldCopy.body FieldCopy.binding FieldCopy.term at shape
     have tail := placed.tail shape
     have loc := (placed.let_projection shape).1.projection.1
-    have ty := (read.ty loc.span).trans saved.1
-    have res := (read.res tail.field_value.pathSpan).trans saved.2.2.2.2.1
-    have outer := (read.ty tail.span).trans saved.2.2.2.1
+    have ty := read.ty loc.span saved.1
+    have res := read.res tail.field_value.pathSpan saved.2.2.2.2.1
+    have outer := read.ty tail.span saved.2.2.2.1
     have base := a.leaf 993 ref sig loc (leaves id st) plain
     obtain ⟨v, term⟩ := base (by
       cases ref with
       | receiver => trivial
-      | named x p => exact (read.res loc.pathSpan).trans saved.2.2.2.2.2)
+      | named x p => exact read.res loc.pathSpan saved.2.2.2.2.2)
     have src := project_field 995 (field := r.field) r.proj layout name
       (e := .mk ref.kind r.base) ty term
     simp only [Translates, FieldCopy.body]
     rw [trBlockA.eq_def]
     exact let_field 990 _ r.binder r.bindPath r.pat r.stmt r.inner (x := r.x)
       (field := ⟨r.field.text, r.label⟩) layout name outer res rfl src
+
+theorem Active.leaf (a : Active h id next) (n : Nat) (ref : FieldCopy.Base) {sp t}
+    (sig : Signature s h) (loc : Syntax.Located h.2.span (.mk ref.kind sp))
+    (leaf : StateLeaf (enterBody id h st) id (headerKey h) ref.kind t)
+    (plain : NamedLt.Plain last)
+    (name : let cx := context next h last
+      match ref with
+      | .receiver => True
+      | .named x p => cx.resAtRec cx.unit p = some (.local_ x.text)) :
+    ∃ v : Tm .empty (env next) .int,
+      tr (n+2) .empty (env next) (context next h last) (.mk ref.kind sp) = .ok ⟨.int,v⟩ :=
+  a.shape.leaf n ref sig loc leaf plain name
+
+theorem Active.identity (a : Active h id next) (v : RecordingCase h)
+    (ready : LoopReady s id (h :: hs) st)
+    (read : Reads h (v.finish id st) (context next h last))
+    (plain : NamedLt.Plain last) :
+    Translates (env next) (context next h last) h.2.body :=
+  a.shape.identity v ready (read.hits a.ordinary) plain
+
+theorem Active.body_of_reads (a : Active h id next) {c : CoveredBody h} {owner key : String}
+    (ready : LoopReady s id (h :: hs) st)
+    (read : Reads h (c.finish id st) (context next h last))
+    (fields : s.fields = [(key, .int)]) (plain : NamedLt.Plain last)
+    (slot : last.types[id]? = some ⟨owner, .struct [⟨key, .int⟩]⟩) :
+    Translates (env next) (context next h last) h.2.body :=
+  a.shape.body_of_reads ready (read.hits a.ordinary) fields plain slot
 
 theorem Active.body (a : Active h id next) {c : CoveredBody h} (site : Site s id h c last)
     (fields : s.fields = [("n", .int)]) (plain : NamedLt.Plain last)
