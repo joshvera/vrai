@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentReorderedWitness
+import Pipeline.Surface.Tr.FragmentRequestCalls
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -249,4 +249,47 @@ theorem Renamed.complete :
   exact ⟨src, st, t, v, ok⟩
 
 end Witness
+
+namespace Inventory
+open _root_.Surface _root_.Surface.Check
+
+/-- At the state with all four request writes, no additional translation
+obligation comes from request spelling, ordering, names or metadata.
+The right side still requires the layout and all four actual bodies. -/
+theorem Result.retention_iff {src : Source} {ps : Paths} {id : Nat} {es : Entries} {last : St}
+    (r : Result src ps id es last) :
+    (∃ t, trFull last = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t) ↔
+      Terms src id last := by
+  constructor
+  · rintro ⟨t, full, _, i, n, c, v, first, step, allow, safe, _, _, _, names, _⟩
+    obtain ⟨layout, range⟩ := r.full_layout full names
+    exact ⟨t.model.S, i, n, c, v, layout, range, first, step, allow, safe⟩
+  · rintro ⟨S, i, n, c, v, layout, range, first, step, allow, safe⟩
+    obtain ⟨⟨m, ty, ok⟩, model, eq, target⟩ := r.model layout range first step allow safe
+    change ty = S at eq
+    subst ty
+    refine ⟨_, r.with_names model layout range, ok, i, n, c, v, first, step, allow, safe, target, ?_⟩
+    repeat constructor
+
+/-- Every independently valid source has this reduction, without a
+fixed request pattern, a syntax classifier or a successful translation
+premise. Identifying the state with Front.run remains a separate step. -/
+theorem retention {g : Graph} {m : String} {src : Source} (v : Valid g m src) :
+    ∃ f mo sp xs ys ps id st, g.files = [f] ∧ Effects.models f.ast = [mo] ∧
+      (f.ast.items.filterMap fun | .spec s => some s | _ => none) = [sp] ∧
+      declarationRun g f mo = .ok ([], st) ∧ BodyStart src.layout f.ast.items id st ∧
+      Plan f src mo sp xs ys ps ∧ Writes ps id st ∧
+      ∀ checked, Stable st checked →
+        let last := ps.lowered id checked
+        Calls ps id checked ∧ Positions.BodyReads f checked last ∧ Result src ps id (xs ++ sp.entries ++ ys) last ∧
+          ((∃ t, trFull last = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t) ↔
+            Terms src id last) := by
+  obtain ⟨f,mo,sp,xs,ys,ps,id,st,hf,hm,hs,decl,start,root,h,result⟩ := requests_of_valid v
+  refine ⟨f,mo,sp,xs,ys,ps,id,st,hf,hm,hs,decl,start,h,
+    (h.calls start (Earlier.refl 0 st).toStable).writes root,?_⟩
+  intro checked keep
+  obtain ⟨reads, r⟩ := result checked keep
+  exact ⟨h.calls start keep, reads, r, r.retention_iff⟩
+
+end Inventory
 end Pipeline.Surface.Tr.Fragment

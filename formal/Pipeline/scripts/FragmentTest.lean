@@ -151,7 +151,22 @@ open Surface
             ``Positions.Result.settings, ``Positions.Settings.run, ``Positions.Result.model,
             ``Positions.Result.metadata, ``Positions.Result.with_names, ``Positions.full,
             ``Witness.split_covered, ``Witness.Renamed.inputs, ``Positions.complete,
-            ``Witness.split_complete, ``Witness.Renamed.complete] do
+            ``Witness.split_complete, ``Witness.Renamed.complete,
+            ``Inventory.Chosen.hit, ``Inventory.targets, ``Inventory.expansion,
+            ``Inventory.Expansion.local_only, ``Inventory.find_spec, ``Inventory.Expansion.entries,
+            ``Inventory.absent, ``Inventory.lookup_append, ``Inventory.Expansion.action,
+            ``Inventory.Expansion.local_setting, ``Inventory.Expansion.only,
+            ``Inventory.Expansion.no_other, ``Inventory.Expansion.ignored, ``Inventory.plan,
+            ``Inventory.Plan.frame, ``Inventory.Plan.stateful, ``Inventory.Plan.deadlock_on,
+            ``Inventory.Chosen.lookup, ``Inventory.Chosen.reference, ``Inventory.Predicate.names,
+            ``Inventory.Predicate.terms, ``Inventory.Plan.predicate, ``Inventory.Plan.behavior,
+            ``Inventory.Plan.result, ``Inventory.requests_of_valid, ``Inventory.Result.defaults,
+            ``Inventory.Result.model, ``Inventory.Result.metadata, ``Inventory.Result.with_names,
+            ``Inventory.Result.model_layout, ``Inventory.Result.full_layout,
+            ``Inventory.qualify_root, ``Inventory.write, ``Inventory.Chosen.call,
+            ``Inventory.Targets.predicate_call, ``Inventory.Plan.calls, ``Inventory.Calls.writes,
+            ``Inventory.Writes.behavior, ``Inventory.predicate_form,
+            ``Inventory.Result.retention_iff, ``Inventory.retention] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
