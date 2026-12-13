@@ -140,3 +140,7 @@ replay-m1-tally model=(home_directory() / "github/vrai-demo/model/sync.spock"):
 # Check that README code blocks match their source files and real spock output.
 readme-check spock="spock/target/release/spock":
     python3 tools/readme/check.py --spock {{spock}}
+
+# Fresh isolated checkouts and binaries for the F0014 migration audit.
+effect-optin-build work candidate="HEAD":
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B tools/effect_optin/build.py {{quote(work)}} {{quote(candidate)}}
