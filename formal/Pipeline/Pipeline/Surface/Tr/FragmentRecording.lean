@@ -186,6 +186,13 @@ private theorem save_bools (ready : LoopReady s id hs st) {spans : List Span}
     · exact ih tail
     · exact (ih tail).save_type nonempty sep key .bool
 
+theorem bool_tail (ready : LoopReady s id (h :: hs) st) {spans : List Span}
+    (inside : ∀ p ∈ spans, Syntax.Inside h.2.span p) :
+    LoopReady s id hs {leaveBody st
+      (saveBools (enterBody id h st) (headerKey h) spans) with cur := 0} :=
+  ((ready.tail.enter h).save_bools (fun p hp =>
+    ⟨(inside p hp).2.1, ready.before (inside p hp)⟩) (headerKey h)).leave st
+
 /-- A field and its enclosing record are both before the next body.
 Separation within this body is needed for the run, not for the suffix. -/
 theorem record_tail (ready : LoopReady s id (h :: hs) st) {inner outer : Span}
@@ -310,8 +317,7 @@ theorem advance (ready : LoopReady s id (h :: hs) st) (c : RecordingCase h)
     refine ⟨nest.loop_cons ready.scope sig hit input fn shape
       (ready.slots (.head _) shape nest) hs ds, ?_⟩
     have inside := nest.inside (placed.tail shape)
-    exact (entered.save_bools (fun p hp =>
-      ⟨(inside p hp).2.1, ready.before (inside p hp)⟩) (headerKey h)).leave st
+    exact ready.bool_tail inside
   | receiver act has shape =>
     have inside := (placed.tail shape).span
     exact ⟨ready.state_cons act shape (.self has (by simp [enterBody, bodyContext, has])) ds,

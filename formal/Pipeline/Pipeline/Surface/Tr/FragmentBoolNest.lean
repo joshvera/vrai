@@ -155,6 +155,34 @@ private theorem bool_expr_step {d : Nat} {k : _root_.Surface.ExprKind} {sp : Spa
     Bool.and_false]
   split <;> first | rfl | split <;> first | rfl | split <;> rfl
 
+/-- Reuse the Boolean recording discipline across siblings as well as ancestors. -/
+theorem BoolSlot.after {st key sp} (slot : BoolSlot st key sp) (spans : List Span) :
+    BoolSlot (saveBools st key spans) key sp :=
+  slot_after slot spans
+
+/-- The right operand of equality uses the inner checker directly. -/
+theorem BoolSlot.step {d : Nat} {k : _root_.Surface.ExprKind} {sp : Span}
+    {st key spans want} (slot : BoolSlot st key sp)
+    (plain : ∀ x, k ≠ .set [x]) (context : want = none ∨ want = some Check.Ty.bool)
+    (run : (exprBodyAt (d + 1) (.mk k sp) want).run st =
+      .ok ({ty := .bool}, saveBools st key spans)) :
+    (exprAt (d + 3) (.mk k sp) want).run st =
+      .ok ({ty := .bool}, saveBools st key (sp :: spans)) ∧
+    (exprInnerAt (d + 2) (.mk k sp) want).run st =
+      .ok ({ty := .bool}, saveBools st key (sp :: spans)) :=
+  ⟨bool_expr_step slot plain context run, bool_inner (slot.after spans) run⟩
+
+theorem bool_group {e : _root_.Surface.Expr} {d st key spans want} (outer : Span)
+    (run : ∀ t, (∀ p ∈ spans, BoolSlot t key p) →
+      (exprAt d e want).run t = .ok ({ty := .bool}, saveBools t key spans))
+    (slots : ∀ p ∈ spans, BoolSlot st key p) :
+    (blockAt (d + 1) (.mk [] e outer) want).run st =
+      .ok ({ty := .bool}, saveBools st key spans) := by
+  apply empty_block
+  exact run _ fun p hp => by
+    obtain ⟨a, b, c, f⟩ := slots p hp
+    exact ⟨a, b, c, f⟩
+
 /-- Four checker layers per expression suffice, including the block
 descent. Neither expected Boolean types nor inference insert coercions. -/
 theorem BoolNest.expr_ok {e spans} (nest : BoolNest e spans)

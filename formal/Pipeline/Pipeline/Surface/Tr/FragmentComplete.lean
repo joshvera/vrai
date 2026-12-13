@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentExtendedWitness
+import Pipeline.Surface.Tr.FragmentBoolTreeWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- The same conclusion for mixed declarations including Boolean equality
+trees. The body premise classifies source syntax alone. -/
+theorem complete_branching {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Branching h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := branching_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- Allow receiver comparisons alongside every previously covered body.
 The extra premise is purely syntactic and is still needed for this family. -/
 theorem complete_extended {g : Graph} {m : String} {src : Source}
@@ -348,13 +359,19 @@ theorem complete_extended {g : Graph} {m : String} {src : Source}
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Extended h) :
     ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src st t := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := extended_terms v forms
-  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
-  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+  exact complete_branching v (fun f hf h mem => .inl (forms f hf h mem))
 
 end Inventory
 
 namespace Witness
+
+theorem Tree.complete :
+    ∃ src st t, Valid Tree.graph "tiny" src ∧ Front.run Tree.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Tree.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Tree.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_branching v forms
+  exact ⟨src,st,t,v,ok⟩
 
 theorem Receiver.complete :
     ∃ src st t, Valid Receiver.graph "tiny" src ∧ Front.run Receiver.graph "tiny" = .ok st ∧

@@ -9,18 +9,25 @@ variable {g : Graph} {m : String} {f : SourceFile} {src : Source} {mo : ModelIte
   {sp : SpecItem} {xs ys : Entries} {ps : Paths} {id : Nat} {st checked last : St}
   {b : Binding}
 
-theorem Targets.extended_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, Extended h)
+theorem Targets.branching_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, Branching h)
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨o,mem,_⟩ := t.init.header
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
-  rcases forms _ mem with old | ⟨_,form⟩
+  rcases forms _ mem with (old | ⟨_,form⟩) | ⟨_,_,_,_,shape,tree⟩
   · obtain ⟨c⟩ := old
     have arity := t.init.arity id
     rw [ite_eq_left (beq_self_eq_true _)] at arity
     exact Positions.init_fields c placed input sig t.kinds.init arity st
   · cases (ReceiverLt.inputs form placed input sig).fn.symm.trans t.kinds.init
+  · cases (tree.inputs shape input).1.symm.trans t.kinds.init
+
+theorem Targets.extended_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, Extended h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.branching_fields (fun h mem => .inl (forms h mem)) ready
 
 def Translations (f : SourceFile) (id : Nat) (last : St) : Prop :=
   ∀ h ∈ f.ast.items.flatMap headers, Translated h id last
@@ -60,18 +67,18 @@ theorem Checked.selected_terms (r : Checked g m f src mo sp xs ys ps id st check
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem extended_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Extended h) :
+theorem branching_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Branching h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.extended_fields cases ready
+  obtain ⟨label,fields⟩ := p.plan.targets.branching_fields cases ready
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    extended_loop ready scalar p.start.fresh.synthetic cases []
+    branching_loop ready scalar p.start.fresh.synthetic cases []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -88,5 +95,12 @@ theorem extended_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem extended_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Extended h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact branching_terms v (fun f hf h mem => .inl (forms f hf h mem))
 
 end Pipeline.Surface.Tr.Fragment.Inventory
