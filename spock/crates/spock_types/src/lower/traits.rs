@@ -76,13 +76,20 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
     };
     // The last '=' separates the binding. Earlier ones may belong to inclusive ranges.
     let mut bindings = Vec::new();
-    let mut depth = 0usize;
+    // bound_text groups conditionals and complex expressions in parentheses.
+    // Comparisons inside them cannot open or close a type argument list. Tuples
+    // also shield their contents, including nested generic types and commas.
+    let mut angles = 0usize;
+    let mut parens = 0usize;
     let mut start = 0usize;
     for (i, ch) in inner.char_indices() {
         match ch {
-            '<' | '(' => depth += 1,
-            '>' | ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
+            '(' => parens += 1,
+            ')' => parens = parens.saturating_sub(1),
+            _ if parens != 0 => continue,
+            '<' => angles += 1,
+            '>' => angles = angles.saturating_sub(1),
+            ',' if angles == 0 => {
                 let part = inner[start..i].trim();
                 if let Some((tr, imp)) = part.rsplit_once('=') {
                     bindings.push((tr.trim(), imp.trim()));

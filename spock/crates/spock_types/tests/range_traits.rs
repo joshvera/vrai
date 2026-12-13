@@ -89,3 +89,53 @@ fn expression_bounds_are_not_placeholders() {
         );
     }
 }
+
+/// A comma after a comparison must still separate two bindings. Both choices
+/// for a are legal, so accepting the name without applying its pin is insufficient.
+fn check_bound_bindings(bound: &str) {
+    let src = SOURCE
+        .replace("struct S {", "struct S { b: any Cell<0..4>,")
+        .replace("S { a }", "let b = Cell::<0..4>::new(); S { a, b }")
+        .replace("0..4", bound)
+        .replace(
+            "struct S {",
+            "impl Cell<0..3> for Other { action new() -> Self { Other { v: true } } }
+             struct S {",
+        );
+    let names = models(&spock_syntax::parse(&src).unwrap());
+    assert_eq!(names.len(), 2);
+    let (first, _) = names[0].rsplit_once(", Cell<0..=2>=").unwrap();
+    for (name, expected) in names.iter().zip(["Bit", "Other"]) {
+        assert_eq!(name, &format!("{first}, Cell<0..=2>={expected}]"));
+        let program = load("ranges.spock", &src, Some(name)).unwrap();
+        assert_eq!(&program.model.name, name);
+        let spock_ir::TypeDefKind::Struct(fields) = &program.def(program.state).kind else {
+            panic!("expected struct S")
+        };
+        let types: Vec<_> = fields
+            .iter()
+            .map(|field| {
+                let spock_ir::Type::Def(id) = program.ty(field.ty) else {
+                    panic!("expected a concrete struct for {}", field.name)
+                };
+                (field.name.as_str(), program.def(*id).name.as_str())
+            })
+            .collect();
+        assert_eq!(types, [("b", "Other"), ("a", expected)]);
+    }
+}
+
+#[test]
+fn less_than_in_bound_preserves_following_binding() {
+    check_bound_bindings("0..(if 1 < 2 { 4 } else { 1 })");
+}
+
+#[test]
+fn greater_than_in_bound_preserves_following_binding() {
+    check_bound_bindings("0..(if 2 > 1 { 4 } else { 1 })");
+}
+
+#[test]
+fn nested_match_separators_in_bound_preserve_following_binding() {
+    check_bound_bindings("0..(if 1 < 2 { match true { true => 4, false => 1 } } else { 1 })");
+}
