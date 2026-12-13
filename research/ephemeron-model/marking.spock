@@ -1,0 +1,105 @@
+// Two rooted ephemerons E(x,y -> C), F(B -> A), optional strong C -> B.
+// All subsets of roots, including none. A slot may alias the data.
+type Slot = | Empty | A | B | C
+struct Marks { a: Bool, b: Bool, c: Bool }
+struct Pair { first: Slot, second: Slot, data: Slot }
+type Phase = | Mark | SweepE | SweepF | Done
+const ANY_KEY: Bool;
+
+fn permits(k: Slot, m: Marks) -> Bool {
+    match k { Empty => true, A => m.a, B => m.b, C => m.c }
+}
+
+fn includes(m: Marks, r: Marks) -> Bool {
+    (!r.a || m.a) && (!r.b || m.b) && (!r.c || m.c)
+}
+
+// One caml_ephe_clean visit (weak.c:145-196), no concurrent access.
+fn clean(e: Pair, m: Marks) -> Pair {
+    let drop1 = !permits(e.first, m);
+    let drop2 = !permits(e.second, m);
+    Pair {
+        first: if drop1 { Empty } else { e.first },
+        second: if drop2 { Empty } else { e.second },
+        data: if drop1 || drop2 { Empty } else { e.data },
+    }
+}
+
+struct State {
+    x: Slot, y: Slot, edge: Bool, roots: Marks, marked: Marks,
+    e: Pair, f: Pair, phase: Phase,
+}
+
+impl State {
+    action init() -> State {
+        any x: Slot, y: Slot, edge: Bool, a: Bool, b: Bool, c: Bool {
+            let roots = Marks { a, b, c };
+            State { x, y, edge, roots, marked: roots, phase: Mark,
+                    e: Pair { first: x, second: y, data: C },
+                    f: Pair { first: B, second: Empty, data: A } }
+        }
+    }
+
+    // major_gc.c:331-395. Ignore visits that make no progress.
+    // Once marked, data stays marked, so revisits then stutter too.
+    action next(self) -> State {
+        let m = self.marked;
+        let left = permits(self.e.first, m);
+        let right = permits(self.e.second, m);
+        let visit_e = !m.c && (if ANY_KEY { left || right } else { left && right });
+        let visit_f = !m.a && permits(self.f.first, m);
+        let scan = !m.b && self.edge && m.c;
+        require self.phase != Done;
+        match self.phase {
+            Mark => any {
+                { require visit_e; Self { ..self, marked: Marks { ..m, c: true } } },
+                { require visit_f; Self { ..self, marked: Marks { ..m, a: true } } },
+                { require scan; Self { ..self, marked: Marks { ..m, b: true } } },
+                { require !visit_e && !visit_f && !scan; Self { ..self, phase: SweepE } },
+            },
+            SweepE => Self { ..self, e: clean(self.e, m), phase: SweepF },
+            SweepF => Self { ..self, f: clean(self.f, m), phase: Done },
+            Done => self,
+        }
+    }
+    fn done(self) -> Bool { self.phase == Done }
+
+    // Declarative oracle over the original graph (ephemeron.mli:41-55).
+    // A candidate contains the roots and is closed under all three edges.
+    fn closed(self, s: Marks) -> Bool {
+        let keys = {self.x, self.y};
+        includes(s, self.roots) && (!self.edge || !s.c || s.b) && (!s.b || s.a) &&
+        (s.c || (A in keys && !s.a) || (B in keys && !s.b) || (C in keys && !s.c))
+    }
+    fn least(self) -> Bool {
+        self.phase == Mark || (self.closed(self.marked) &&
+            all a: Bool, b: Bool, c: Bool {
+                let s = Marks { a, b, c };
+                !self.closed(s) || includes(s, self.marked)
+            })
+    }
+    fn slots(self) -> Bool {
+        let m = self.marked;
+        let x = permits(self.x, m);
+        let y = permits(self.y, m);
+        !self.done() ||
+            (self.e.first == (if x { self.x } else { Empty }) &&
+             self.e.second == (if y { self.y } else { Empty }) &&
+             self.e.data == (if x && y { C } else { Empty }) &&
+             self.f.first == (if m.b { B } else { Empty }) &&
+             self.f.data == (if m.b { A } else { Empty }))
+    }
+}
+
+model closure {
+    const ANY_KEY = false;
+    init = State::init;
+    next = State::next;
+    terminal = State::done;
+    invariants = [State::least, State::slots];
+}
+model one_key_suffices {
+    ..closure;
+    const ANY_KEY = true;
+    expect = invariant(State::least);
+}

@@ -1,0 +1,167 @@
+// Rooted one-key ephemeron in Phase_sweep_ephe or just after the
+// minor promotion barrier (outside major sweep). One client on another domain.
+type Cycle = | Major | Minor
+type Value = | Empty | Locked | Dead | Live | White | Rooted | Fresh
+type Call = | GetKey | SetKey | GetData | SetData | CheckData
+type GC = | LookKey | DropKey | LookData | DropData | Unlock | Swept
+type Client = | Await | TestKey | ClearKey | TestData | ClearData | Access | Verify | Returned
+
+struct State {
+    cycle: Cycle, survives: Bool, call: Call,
+    key: Value, data: Value, gc: GC, client: Client, result: Value,
+}
+
+fn key_call(op: Call) -> Bool { op == GetKey || op == SetKey }
+
+impl State {
+    action start(cycle: Cycle, survives: Bool, data: Value, call: Call) -> State {
+        State {
+            cycle, survives, call, data,
+            key: if cycle == Minor { Locked } else if survives { Live } else { Dead },
+            gc: if cycle == Major { LookKey } else if survives { Unlock } else { DropData },
+            client: if key_call(call) { Await } else if cycle == Major { TestKey } else { Access },
+            result: Empty,
+        }
+    }
+    action major() -> State {
+        any op: Call, survives: Bool { State::start(Major, survives, Rooted, op) }
+    }
+    action weak() -> State { State::start(Major, false, Empty, SetKey) }
+    action white() -> State { State::start(Major, false, White, GetData) }
+    action minor() -> State {
+        any op: Call, promoted: Bool { State::start(Minor, promoted, Rooted, op) }
+    }
+
+    // weak.c:145-196. Reaching LookData encodes release_data.
+    // Elide the unused load when no release is pending.
+    // minor_gc.c:733-760 clears data before publishing the key.
+    action collect(self) -> State {
+        require self.gc != Swept;
+        match self.gc {
+            LookKey => Self { ..self, gc: if self.key == Dead { DropKey } else { Swept } },
+            DropKey => Self { ..self, key: Empty, gc: LookData },
+            LookData => Self { ..self, gc: if self.data == Empty { Swept } else { DropData } },
+            DropData => Self { ..self, data: Empty, gc: if self.cycle == Minor { Unlock } else { Swept } },
+            Unlock => Self { ..self, key: if self.survives { Live } else { Empty }, gc: Swept },
+            Swept => self,
+        }
+    }
+
+    // weak.c:127-143 checks just the targeted key. Data calls run
+    // the full cleaner (198-204), a no-op outside major sweep.
+    action invoke(self) -> State {
+        require self.client != Returned;
+        match self.client {
+            Await => {
+                require self.key != Locked;
+                Self { ..self, client: if self.cycle == Major { TestKey } else { Access } }
+            },
+            TestKey => Self { ..self, client: if self.key == Dead { ClearKey } else { Access } },
+            ClearKey => Self { ..self, key: Empty, client: if key_call(self.call) { ClearData } else { TestData } },
+            TestData => Self { ..self, client: if self.data == Empty { Access } else { ClearData } },
+            ClearData => Self { ..self, data: Empty, client: Access },
+            Access => match self.call {
+                SetKey => Self { ..self, key: Fresh, client: Verify },
+                SetData => Self { ..self, data: Fresh, client: Verify },
+                GetKey => Self { ..self, result: self.key, client: Returned },
+                GetData => Self { ..self, result: self.data, client: Returned },
+                CheckData => Self { ..self, result: if self.data == Empty { Empty } else { Rooted }, client: Returned },
+            },
+            // A new get after the setter returned and cleanup finished.
+            // No locks, dead keys or other writers remain.
+            Verify => {
+                require self.gc == Swept;
+                Self { ..self, result: if self.call == SetKey { self.key } else { self.data },
+                       client: Returned }
+            },
+            Returned => self,
+        }
+    }
+
+    action next(self) -> State { any { self.collect(), self.invoke() } }
+    action serialized(self) -> State {
+        if self.gc == Swept { self.invoke() } else { self.collect() }
+    }
+    fn done(self) -> Bool { self.gc == Swept && self.client == Returned }
+    fn key_read(self) -> Bool {
+        self.client != Returned || self.call != GetKey ||
+        self.result == (if self.survives { Live } else { Empty })
+    }
+    fn key_write(self) -> Bool { !self.done() || self.call != SetKey || self.result == Fresh }
+    fn data_read(self) -> Bool {
+        self.client != Returned || self.call != GetData ||
+        self.result == (if self.survives { Rooted } else { Empty })
+    }
+    fn data_check(self) -> Bool {
+        self.client != Returned || self.call != CheckData || (self.result != Empty) == self.survives
+    }
+    fn data_write(self) -> Bool { !self.done() || self.call != SetData || self.result == Fresh }
+    // Color at the load, before caml_darken.
+    fn no_white_load(self) -> Bool { self.result != White }
+    fn retained(self) -> Bool {
+        !self.survives || !self.done() ||
+        (self.key == (if self.call == SetKey { Fresh } else { Live }) &&
+         self.data == (if self.call == SetData { Fresh } else { Rooted }))
+    }
+}
+
+model major_keys {
+    init = State::major;
+    next = State::next;
+    terminal = State::done;
+    invariants = [State::key_read, State::retained];
+}
+model after_sweep {
+    ..major_keys;
+    next = State::serialized;
+    invariants = [State::key_read, State::key_write, State::data_read, State::data_check,
+                  State::data_write, State::retained];
+}
+model after_unlock { ..after_sweep; init = State::minor; }
+model major_key_store {
+    ..major_keys;
+    invariants = [State::key_write];
+    expect = invariant(State::key_write);
+}
+model weak_key_store { ..major_key_store; init = State::weak; }
+model major_data_load {
+    ..major_keys;
+    invariants = [State::data_read];
+    expect = invariant(State::data_read);
+}
+model major_data_check {
+    ..major_keys;
+    invariants = [State::data_check];
+    expect = invariant(State::data_check);
+}
+model major_data_store {
+    ..major_keys;
+    invariants = [State::data_write];
+    expect = invariant(State::data_write);
+}
+model major_white {
+    ..major_keys;
+    init = State::white;
+    invariants = [State::no_white_load];
+    expect = invariant(State::no_white_load);
+}
+model minor_keys {
+    ..major_keys;
+    init = State::minor;
+    invariants = [State::key_read, State::key_write, State::retained];
+}
+model minor_data_load {
+    ..minor_keys;
+    invariants = [State::data_read];
+    expect = invariant(State::data_read);
+}
+model minor_data_check {
+    ..minor_keys;
+    invariants = [State::data_check];
+    expect = invariant(State::data_check);
+}
+model minor_data_store {
+    ..minor_keys;
+    invariants = [State::data_write];
+    expect = invariant(State::data_write);
+}

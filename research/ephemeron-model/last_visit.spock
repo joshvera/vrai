@@ -1,0 +1,68 @@
+// Conditional schedule in Phase_mark_final. The owner has one remaining
+// visit. Nothing else darkens a block or forces another ephemeron round.
+// The client's argument is already marked. Phase change waits for both.
+type Key = | OldWhite | NewLive | Absent
+type Write = | Replace | Unset
+type Owner = | ReadData | ReadKey | Recorded | Sweeping | Finished
+type Caller = | WaitKey | Publish | Complete
+const REVISIT: Bool;
+
+struct State {
+    key: Key, data_full: Bool, marked: Bool,
+    owner: Owner, caller: Caller, op: Write,
+}
+
+impl State {
+    action init() -> State {
+        any op: Write {
+            State { key: OldWhite, data_full: true, marked: false,
+                    owner: ReadData, caller: WaitKey, op }
+        }
+    }
+    action visit(self) -> State {
+        require self.owner != Finished;
+        match self.owner {
+            // major_gc.c:336,347,378-385. Only key can change here.
+            ReadData => Self { ..self, owner: ReadKey },
+            ReadKey => Self { ..self, owner: Recorded, marked: self.key != OldWhite },
+            Recorded => {
+                require self.caller == Complete;
+                Self { ..self, owner: Sweeping,
+                       marked: self.marked || (REVISIT && self.key != OldWhite) }
+            },
+            // No further client steps. Check the release-build result
+            // against the DEBUG condition in weak.c:187-192.
+            Sweeping => Self { ..self, owner: Finished,
+                               data_full: self.data_full && self.key != OldWhite,
+                               key: if self.key == OldWhite { Absent } else { self.key } },
+            Finished => self,
+        }
+    }
+
+    // weak.c:131-133,206-215,237,244-245. No young value, no new mark.
+    action change(self) -> State {
+        require self.caller != Complete;
+        if self.caller == WaitKey { Self { ..self, caller: Publish } }
+        else {
+            Self { ..self, key: if self.op == Replace { NewLive } else { Absent },
+                   caller: Complete }
+        }
+    }
+    action next(self) -> State { any { self.visit(), self.change() } }
+    fn done(self) -> Bool { self.owner == Finished }
+    fn backed(self) -> Bool { !self.done() || !self.data_full || self.marked }
+}
+
+// Sensitivity test only. Supply a fresh pass before the phase change.
+model extra_round {
+    const REVISIT = true;
+    init = State::init;
+    next = State::next;
+    terminal = State::done;
+    invariants = [State::backed];
+}
+model last_visit {
+    ..extra_round;
+    const REVISIT = false;
+    expect = invariant(State::backed);
+}
