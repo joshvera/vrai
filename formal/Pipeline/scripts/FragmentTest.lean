@@ -53,7 +53,11 @@ open Surface
             ``FieldCopy.step_block_ok, ``LoopReady.copy_tail, ``IntRecord.singleton_layout,
             ``FieldCopy.inputs, ``FieldCopy.recorded, ``FieldCopy.types, ``FieldCopy.advance,
             ``recording_projection, ``define_projection_callables,
-            ``Witness.projection_callables] do
+            ``Witness.projection_callables,
+            ``Syntax.Placed.let_path, ``arm_scope, ``FieldCopy.let_step, ``bare_tag,
+            ``tag_pattern, ``tag_default_exhaustive, ``Capture.step_block,
+            ``Capture.recorded, ``Capture.suffix, ``Capture.advance, ``Capture.apart,
+            ``Capture.through_match, ``Witness.capture_match] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

@@ -717,4 +717,66 @@ theorem step_block_ok (r : FieldCopy) (d : Nat) (sp : Span) {st t id key k name 
 
 end FieldCopy
 
+/-- The arm scope in an action match is also lexical on the error path. -/
+theorem arm_scope {α : Type} (st : St) (act : Check.M α) :
+    (Check.scope act).run st =
+      (act.run {st with body := {st.body with scopes := [] :: st.body.scopes}}).map fun r =>
+        (r.1, {r.2 with body := {r.2.body with scopes := r.2.body.scopes.tail}}) :=
+  scope_run st act
+
+/-- Reduce an action with an arbitrary tail to the step under the
+projection binding. Preserve the outcome, including a diagnostic. -/
+theorem FieldCopy.let_step (r : FieldCopy) (d : Nat) (sp : Span) (e : _root_.Surface.Expr)
+    {st t id key k name ty} (leaf : StateLeaf st id key k t)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, ty⟩])))
+    (base : FreshType st key r.base) (proj : FreshType st key r.proj)
+    (ends : r.base.hi < r.proj.hi) :
+    (stepBlockAt (d + 9) (.mk [r.binding k] e sp) (.def_ id)).run st =
+      let after := r.projected id ty t key
+      let localState := {after with body := {t.body with scopes := [(r.x.text, ty)] :: t.body.scopes}}
+      ((stepAt (d + 8) e (.def_ id)).run localState).map fun u =>
+        ((), {u.2 with body := {u.2.body with scopes := u.2.body.scopes.tail}}) := by
+  rw [stepBlockAt, scope_run]
+  simp only [List.forIn_cons, List.forIn_nil, StateT.run_bind, StateT.run_pure,
+    r.bind_run d leaf layout base proj ends, ok_bind, pure_bind]
+  rfl
+
+/-- In an ordinary action a bare constructor has no expected type.
+Local and constant lookup precede its unique unqualified owner. -/
+theorem bare_tag (d : Nat) {st : St} {key sp id i name cs} (x : Ident) (p : Span)
+    (plain : PlainScope st) (ordinary : st.synthetic = false)
+    (action : st.body.ctx = .action)
+    (free : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = none)
+    (empty : st.consts.contains x.text = false)
+    (other : x.text ≠ "None" ∧ x.text ≠ "Some")
+    (hit : st.ctors.get? x.text = some [(id, i)])
+    (layout : st.types[id]? = some (TypeDef.mk name (.variant cs)))
+    (tag : cs[i]? = some (Check.Ctor.mk x.text [])) (fr : FreshType st key sp) :
+    (exprAt (d + 5) (.mk (.path ⟨[x], p⟩) sp) none).run st =
+      .ok ({ty := .def_ id}, saveType
+        {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i)}
+        key sp (.def_ id)) := by
+  obtain ⟨lt, slot⟩ := Array.getElem?_eq_some_iff.mp layout
+  obtain ⟨bound, atI⟩ := List.getElem?_eq_some_iff.mp tag
+  rw [exprAt, StateT.run_bind]
+  suffices run : (exprInnerAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) none).run st =
+      .ok ({ty := .def_ id}, saveType
+        {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i)}
+        key sp (.def_ id)) by rw [run, ok_bind]; rfl
+  have fresh : FreshType
+      {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i)} key sp :=
+    ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
+  apply record_inner fresh
+  rw [exprBodyAt.eq_def]
+  simp only [Expr.k]
+  rw [pathExprAt, resolveCtorAt]
+  simp only [Check.lookup, scopedPath, scopedPath.go, StateT.run_bind, StateT.run_get,
+    StateT.run_pure, pure_bind, free, plain.cur, plain.root, String.empty_append, empty,
+    action, ctxIsModelConst, Bool.false_eq_true, ↓reduceIte, beq_eq_false_iff_ne.mpr other.1,
+    beq_eq_false_iff_ne.mpr other.2,
+    hit, variantCtors, defOf, getElem!_pos st.types id lt, slot, Option.getD_some,
+    getElem!_pos cs i bound, atI, List.isEmpty_nil, Bool.not_true, noteRes,
+    fr.record, fr.mono, ordinary, Bool.false_or]
+  rfl
+
 end Pipeline.Surface.Tr.Fragment

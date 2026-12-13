@@ -503,4 +503,25 @@ theorem Located.path_inside {outer p sp} (ok : Located outer (.mk (.path p) sp))
     rw [(within_ok valid).1, (within_ok eq).1]
     exact sub
 
+/-- The singleton binder path lies in its pattern, including any
+padding between the identifier and the end of that pattern. -/
+theorem Placed.let_path {f : FnItem} (ok : Placed f) {p patSp e stmt tail b}
+    (shape : f.body = .mk [.let_ (.mk (.path p) patSp) none e stmt] tail b) :
+    Inside patSp p.span := by
+  unfold Placed function at ok
+  obtain ⟨_, run, _⟩ := child ok (x := block (expression 16) f.body) (by simp)
+  rw [shape] at run
+  simp only [block, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+  obtain ⟨q, _, _, _, ord⟩ := run
+  change withinSpan b [withinSpan stmt [pat (.mk (.path p) patSp), expression 16 e],
+    some q] = _ at ord
+  obtain ⟨_, eq, _⟩ := child ord (.head _)
+  obtain ⟨_, hp, _⟩ := child eq (.head _)
+  simp only [pat] at hp
+  obtain ⟨_, hit, sub⟩ := child hp (.head _)
+  simp only [path, Option.bind_eq_bind, Option.bind_eq_some_iff] at hit
+  obtain ⟨_, _, valid⟩ := hit
+  rw [(within_ok valid).1, (within_ok hp).1]
+  exact sub
+
 end Pipeline.Surface.Tr.Fragment.Syntax

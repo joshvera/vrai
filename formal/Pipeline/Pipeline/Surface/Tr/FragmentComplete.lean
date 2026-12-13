@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentProjection
+import Pipeline.Surface.Tr.FragmentCapture
 
 /-!
 # Experimental F0019 / #248 translation obligation
