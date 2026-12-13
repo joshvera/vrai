@@ -1,6 +1,6 @@
 import Lean
 import Pipeline.Surface.Tr.Preservation.Match
-import Pipeline.Surface.Tr.Preservation.LetChoice
+import Pipeline.Surface.Tr.Preservation.Rebind
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -25,7 +25,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Recording.result_step, ``Recording.sum_run, ``Recording.sum_shape, ``sum_form,
       ``Recording.bind_int, ``Recording.let_block, ``let_form, ``let_trace, ``let_recordings,
       ``let_accepted, ``outer_value, ``let_source, ``let_outcomes, ``let_control,
-      ``Recording.choice_block, ``let_choice_trace, ``let_choice_accepted, ``let_choice_control] do
+      ``Recording.choice_block, ``let_choice_trace, ``let_choice_accepted, ``let_choice_control,
+      ``Recording.bind_value, ``Recording.write_scope, ``Recording.Slots.afterNames,
+      ``Recording.bind_local, ``Recording.rebind_block, ``return_value, ``selected_execute,
+      ``Recording.sibling_block, ``sibling_form, ``Recording.increment_tree, ``Recording.increment_block,
+      ``increment_form, ``rebind_trace, ``rebind_choice_trace, ``rebind_recordings,
+      ``rebind_choice_recordings, ``increment_value, ``rebind_execute, ``rebind_source,
+      ``rebind_outcomes, ``sibling_execute, ``rebind_choice_source, ``rebind_choice_outcomes,
+      ``rebind_requires_old, ``rebind_control, ``rebind_choice_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -100,12 +107,6 @@ private def letMutations : IO Unit := do
       let _ ← check "strict binding" (letGraph shadow) n ns err (report := false)
     let ns := if err then [1,2,1] else [2,1,2,1]
     let _ ← check "let siblings" (graph [] letChoice) n ns err (report := false)
-  -- The second initializer still sees the first x.
-  let rhs := Expr.mk (.binary .add (Fragment.Witness.ref "x" 153) (.mk (.int 1) ⟨157,158⟩)) ⟨153,158⟩
-  let rebind := Stmt.let_ (.mk (.path (Fragment.Witness.path "x" 149)) ⟨149,150⟩) none rhs ⟨145,159⟩
-  let g := graph [firstLet,rebind] useX
-  let _ ← check "old x" g 7 [10] false (report := false)
-  let _ ← check "rebind overflow" g (max-2) [] true (report := false)
   let .ok st := Pipeline.Surface.Front.run (letGraph true) "demo"
     | throw (IO.userError "let checker refused")
   let some (.local_ "x") := (Fragment.Capture.stepCx st).resAtRec 0 ⟨175,176⟩
@@ -122,7 +123,40 @@ private def letMutations : IO Unit := do
       decide (m.evA (targetEnv max) (.letAct y inner body) = ([.int 2],false)) do
     throw (IO.userError "failed to distinguish shadowing or strict evaluation")
 
+/-- Read x before shadowing, return its replacement, and keep later
+siblings even on the first input where only the replacement overflows. -/
+private def rebindMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := graph (rebind 1) useX
+  let alts := graph [] (withSiblings (rebind 1))
+  for n in [7,max-3,max-2,max-1,max] do
+    let err := decide (max-3 < n)
+    let ns := if err then [] else [n+3]
+    let _ ← check "rebind" g n ns err (report := false)
+    let _ ← check "rebind siblings" alts n (ns ++ [1,2,1]) err (report := false)
+  let _ ← check "add zero" (graph (rebind 0) useX) (max-2) [max] false (report := false)
+  for input in [g,alts] do
+    let .ok st := Pipeline.Surface.Front.run input "demo" | throw (IO.userError "rebind refused")
+    for lo in [153,175] do
+      let some (.local_ "x") := (Fragment.Capture.stepCx st).resAtRec 0 ⟨lo,lo+1⟩
+        | throw (IO.userError s!"missing local x at {lo}")
+      let bad := { st with resAt := st.resAt.erase (0,lo,lo+1) }
+      let none := (Fragment.Capture.stepCx bad).resAtRec 0 ⟨lo,lo+1⟩
+        | throw (IO.userError s!"erasure masked at {lo}")
+      let .error _ := trFull bad | throw (IO.userError s!"translated without resolution at {lo}")
+  let .ok t := accept g "demo" | throw (IO.userError "rebind translation refused")
+  let m := t.model.M
+  let .letAct x outer (.letAct y inner tail) := m.next
+    | throw (IO.userError "missing rebind")
+  let stale := TypedTLA.Action.letAct x outer tail
+  let unbound := TypedTLA.Action.letAct y inner tail
+  unless decide (m.evA (targetEnv 7) stale = ([.int 9],false)) &&
+      decide (m.evA (targetEnv (max-2)) stale = ([.int max],false)) &&
+      decide (m.evA (targetEnv 7) unbound = ([],true)) do
+    throw (IO.userError "failed to distinguish the two scopes of x")
+
 #eval show IO Unit from do
+  rebindMutations
   letMutations
   chainMutations
   mutation

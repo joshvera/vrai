@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Preservation.Chain
+import Pipeline.Surface.Tr.FragmentTailCheck
 
 /-!
 # Experimental #249, strict action lets
@@ -31,6 +32,27 @@ namespace Recording
 
 variable {s : Schema} {h : Header} {id : Nat} {st : St} {ps : TypeWrites}
 
+/-- Ordinary value lets evaluate under the previous scope and bind in
+the resulting state. Exclude the separate call and one_of paths. -/
+theorem bind_value {e : SExpr} {st t : St} {i j} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
+    (plain : ∀ f args, e.k ≠ .call f args)
+    (ordinary : (actionCallAt (d+3) e).run (inScope sc st) = .ok (none,inScope sc st))
+    (value : (exprAt (d+3) e none).run (inScope sc st) =
+      .ok ({ty := .int,lit := i,negLit := j},inScope sc t)) :
+    (stepStmtAt (d+4) (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt)).run (inScope sc st) =
+      .ok ((),inScope ((x.text,.int)::sc) t) := by
+  have bind : (letPatternAt (d+3) (.mk (.path ⟨[x],p⟩) pat) .int).run (inScope sc t) =
+      .ok ((),inScope ((x.text,.int)::sc) t) := by
+    rw [letPatternAt]
+    simp [pathText,Check.bind,inScope,StateT.run_modify]
+    rfl
+  rw [stepStmtAt]
+  simp only [Option.mapM_none,pure_bind]
+  split
+  · rename_i eq
+    exact (plain _ _ eq).elim
+  · simp only [StateT.run_bind,ordinary,ok_bind,value,bind]
+
 /-- One statement in a possibly nonempty action scope. Delegate the
 initializer to the ordinary integer checker before pushing the name.
 Here the initializer itself makes only type writes. -/
@@ -45,20 +67,11 @@ theorem bind_int {e lf n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
     .ok (_,save id (headerKey h) (inScope sc st) ps) at value
   rw [save_scope] at value
   generalize ([] : LocalWrites) = xs at shape
-  have ordinary : (actionCallAt (d+3) e).run (inScope sc st) =
-      .ok (none,inScope sc st) := by
-    rw [actionCallAt]
+  refine bind_value x p pat stmt sc d ?_ ?_ value
+  · intro f args
+    cases shape <;> intro eq <;> cases eq
+  · rw [actionCallAt]
     cases shape <;> rfl
-  rw [stepStmtAt]
-  have bind : (letPatternAt (d+3) (.mk (.path ⟨[x],p⟩) pat) .int).run
-      (inScope sc (save id (headerKey h) st ps)) =
-      .ok ((),inScope ((x.text,.int)::sc) (save id (headerKey h) st ps)) := by
-    rw [letPatternAt]
-    simp [pathText,Check.bind,inScope,StateT.run_modify]
-    rfl
-  cases shape <;>
-    simp only [Expr.k, Option.mapM_none, StateT.run_bind, pure_bind, ordinary, ok_bind, value, bind]
-    <;> rfl
 
 private theorem return_x (d : Nat) (sc) (a : Slots s h id st (returned 168)) :
     (stepAt (d+9) useX (.def_ id)).run (inScope (("x",.int)::sc) st) =
@@ -86,37 +99,95 @@ private theorem start_let (d : Nat) (a : Slots s h id st sumWrites)
   exact bind_int (Witness.ident "x" 122) ⟨122,123⟩ ⟨122,123⟩ ⟨118,143⟩ [] (d+24)
     sum_shape (sum_run self a.fields) a (by omega)
 
-private theorem repeat_let (d : Nat) (a : Slots s h id st secondWrites) :
-    (stepStmtAt (d+28) again).run (inScope [("x",.int)] st) =
-      .ok ((),inScope [("x",.int),("x",.int)] (save id (headerKey h) st secondWrites)) :=
-  bind_int (Witness.ident "x" 149) ⟨149,150⟩ ⟨149,150⟩ ⟨145,155⟩ [("x",.int)] (d+24)
-    (.lit 2 ⟨153,154⟩) (Mixed.number 2 _) a (by omega)
+theorem write_scope (id key st sc ps xs) :
+    write id key (inScope sc st) ps xs = inScope sc (write id key st ps xs) := by
+  have frame : Mixed.locals key (inScope sc st) xs = inScope sc (Mixed.locals key st xs) := by
+    induction xs with
+    | nil => rfl
+    | cons w xs ih =>
+      change saveLocal (Mixed.locals key (inScope sc st) xs) key w.1 w.2 =
+        inScope sc (saveLocal (Mixed.locals key st xs) key w.1 w.2)
+      rw [ih]
+      generalize Mixed.locals key st xs = t
+      cases syn : t.synthetic <;> simp [saveLocal,inScope,syn]
+  simp only [write,frame,save_scope]
+
+theorem Slots.afterNames (a : Slots s h id st ps) (xs : LocalWrites) :
+    Slots s h id (Mixed.locals (headerKey h) st xs) ps := by
+  induction xs with
+  | nil => exact a
+  | cons w xs ih =>
+    refine ⟨a.ready.locals _,?_,?_,ih.fields⟩
+    · change PlainScope (saveLocal _ _ _ _)
+      unfold saveLocal
+      split <;> exact ⟨ih.plain.cur,ih.plain.root,ih.plain.subs,ih.plain.structs,ih.plain.types⟩
+    · change (saveLocal _ _ _ _).names.get? "S" = _
+      unfold saveLocal
+      split <;> exact ih.owner
+
+/-- Check local arithmetic in the incoming scope. Only after both kinds
+of writes have been made does the new name enter that scope. -/
+theorem bind_local {e w flat n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
+    (tree : LocalTail.Operand e w flat n) (a : Slots s h id st w.types)
+    (present : LocalTail.Present (inScope sc st) w) (fuel : 6 * n ≤ d) :
+    (stepStmtAt (d+4) (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt)).run (inScope sc st) =
+      .ok ((),inScope ((x.text,.int)::sc) (write id (headerKey h) st w.types w.names)) := by
+  obtain ⟨i,j,value,_⟩ := (tree.runs (s := s) (h := h)).1 (d := d) (id := id)
+    ⟨IntLet.under a.ready sc,present⟩ fuel (.inl rfl)
+  rw [write_scope] at value
+  refine bind_value x p pat stmt sc d ?_ ?_ value
+  · intro f args
+    cases tree <;> intro eq <;> cases eq
+  · rw [actionCallAt]
+    cases tree <;> rfl
+
+/-- The second initializer may read the first x, including when the
+same spelling will be rebound. The return reads the second x. -/
+theorem rebind_block {e w flat n} (stmt outer : Span) (d : Nat)
+    (tree : LocalTail.Operand e w flat n) (bound : LocalTail.Bound "x" w)
+    (fuel : 6 * n ≤ d+24)
+    (a : Slots s h id st ((returned 168 ++ w.types) ++ sumWrites))
+    (self : h.2.selfParam.isSome = true) :
+    (stepBlockAt (d+29) (.mk [firstLet,.let_ (.mk (.path (Witness.path "x" 149))
+        ⟨149,150⟩) none e stmt] useX outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st ((returned 168 ++ w.types) ++ sumWrites)
+        (letNames ++ w.names)) := by
+  obtain ⟨before,after⟩ := a.split
+  obtain ⟨mid,last⟩ := after.split
+  have first := start_let d before self
+  have second : (stepStmtAt (d+28) (.let_ (.mk (.path (Witness.path "x" 149))
+      ⟨149,150⟩) none e stmt)).run (inScope [("x",.int)] (save id (headerKey h) st sumWrites)) =
+      .ok ((),inScope [("x",.int),("x",.int)]
+        (write id (headerKey h) (save id (headerKey h) st sumWrites) w.types w.names)) :=
+    bind_local (Witness.ident "x" 149) ⟨149,150⟩ ⟨149,150⟩ stmt [("x",.int)] (d+24)
+      tree mid (by intro u mem; rw [bound u mem]; rfl) fuel
+  have rest := last.afterNames w.names
+  rw [Mixed.commute] at rest
+  have tail := return_x (d+19) [("x",.int)] rest
+  rw [stepBlockAt,arm_scope]
+  unfold inScope at first second tail
+  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,
+    first,ok_bind,second,tail]
+  rw [show letNames ++ w.names = (letNames ++ w.names) ++ [] by simp,
+    Mixed.write_append,Mixed.write_append]
+  rfl
 
 theorem let_block (shadow : Bool) (outer : Span) (d : Nat) (a : Slots s h id st (letWrites shadow))
     (self : h.2.selfParam.isSome = true) :
     (stepBlockAt (d+29) (.mk (bindings shadow) useX outer) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st (letWrites shadow) letNames) := by
-  obtain ⟨before,after⟩ := a.split
-  have first := start_let d before self
-  rw [stepBlockAt,arm_scope]
-  unfold inScope at first
-  unfold letWrites bindings
   cases shadow
-  · have tail := return_x (d+19) [] after
-    unfold inScope at tail
-    simp only [Bool.false_eq_true, ↓reduceIte,List.append_nil,List.forIn_cons,List.forIn_nil,
-      StateT.run_bind, StateT.run_pure,pure_bind,first,ok_bind,tail]
+  · obtain ⟨before,after⟩ := a.split
+    have first := start_let d before self
+    have tail := return_x (d+19) [] after
+    rw [stepBlockAt,arm_scope]
+    unfold inScope at first tail
+    simp only [bindings,letWrites,Bool.false_eq_true,↓reduceIte,List.append_nil,
+      List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,first,ok_bind,tail]
     rw [show letNames = letNames ++ [] by rfl,Mixed.write_append]
     rfl
-  · obtain ⟨mid,last⟩ := after.split
-    have second := repeat_let d mid
-    have tail := return_x (d+19) [("x",.int)] last
-    simp only [↓reduceIte] at tail
-    unfold inScope at second tail
-    simp only [↓reduceIte,List.forIn_cons,List.forIn_nil,StateT.run_bind,
-      StateT.run_pure,pure_bind,first,ok_bind,second,tail]
-    rw [show letNames = (letNames ++ []) ++ [] by rfl,Mixed.write_append,Mixed.write_append]
-    rfl
+  · exact rebind_block ⟨145,155⟩ outer d (.lit 2 ⟨153,154⟩)
+      (by intro u mem; cases mem) (by omega) a self
 
 end Recording
 
@@ -188,11 +259,11 @@ theorem outer_value (s : Schema) (n : Int) (d : Nat) :
     show checked 1 = some (.scalar (.int 1)) by rfl]
   cases a : i64 (n+1) <;> simp [checked,a]
 
-private theorem return_value {s : Schema} (fields : s.fields = [("n",.int)]) (ρ : Locals) (i : Int) :
-    action s true 16 (("x",.scalar (.int i))::ρ) useX = ([row "n" i],false) := by
+theorem return_value {s : Schema} (d : Nat) (fields : s.fields = [("n",.int)]) (ρ : Locals) (i : Int) :
+    action s true (d+2) (("x",.scalar (.int i))::ρ) useX = ([row "n" i],false) := by
   unfold useX Witness.ret
   rw [action] <;> try solve | simp
-  change (match buildRecord s (value s true 15) (("x",.scalar (.int i))::ρ)
+  change (match buildRecord s (value s true (d+1)) (("x",.scalar (.int i))::ρ)
       [(Witness.ident "n" (168+4),some (Witness.ref "x" 175))] with
     | some (.state r) => ([r],false)
     | _ => ([],true)) = _
@@ -200,15 +271,20 @@ private theorem return_value {s : Schema} (fields : s.fields = [("n",.int)]) (ρ
   rw [fields]
   rfl
 
+theorem selected_execute {ss e} (v : Valid (graph ss e) "demo" src) (n : Int) :
+    successors src (row "n" n) = execute src.layout 16 (receiver "n" n) ss e := by
+  have sel := Witness.select_methods (i := implementation ss e) v
+  have decl := next_decl v
+  have params : src.next.decl.params = [] := by rw [decl]; rfl
+  have body : src.next.decl.body = .mk ss e ⟨112,233⟩ := by rw [decl]
+  simp only [successors, run, sel.roles.next.path, entry, params, body]
+  rfl
+
 theorem let_source (v : Valid (letGraph shadow) "demo" src) (n : Int) :
     successors src (row "n" n) =
       ((letOutcome shadow n).1.map (row "n"), (letOutcome shadow n).2) := by
   have sel := Witness.select_methods (i := implementation (bindings shadow) useX) v
-  have decl := next_decl (ss := bindings shadow) (e := useX) v
-  have params : src.next.decl.params = [] := by rw [decl]; rfl
-  have body : src.next.decl.body = .mk (bindings shadow) useX ⟨112,233⟩ := by rw [decl]
-  simp only [successors, run, sel.roles.next.path, entry, params, body]
-  change execute src.layout 16 (receiver "n" n) (bindings shadow) useX = _
+  rw [selected_execute v]
   have first := outer_value src.layout n 12
   have name : one (Witness.path "x" 122) = some "x" := rfl
   have next : one (Witness.path "x" 149) = some "x" := rfl
@@ -216,7 +292,7 @@ theorem let_source (v : Valid (letGraph shadow) "demo" src) (n : Int) :
     simp only [execute,bindings,firstLet,again,statements,bindLocal,name,next,Option.mapM_none,
       Bool.false_eq_true,↓reduceIte,Option.bind_eq_bind,Option.bind_some,pure,first,letOutcome]
   all_goals cases (i64 (n+1) && i64 (n+1+1)) <;>
-    simp [value,show checked 2 = some (.scalar (.int 2)) by rfl,return_value sel.fields]
+    simp [value,show checked 2 = some (.scalar (.int 2)) by rfl,return_value 14 sel.fields]
 
 theorem let_outcomes (v : Valid (letGraph shadow) "demo" src) :
     ∃ t, Corresponds (letGraph shadow) src (letWrites shadow) t ∧ ∀ n,
