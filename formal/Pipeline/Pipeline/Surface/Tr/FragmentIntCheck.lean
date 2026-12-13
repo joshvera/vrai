@@ -146,7 +146,7 @@ theorem negative (v : Int) (p sp : Span) :
       pure_bind,sub,ok_bind,isBv,Bool.false_eq_true,expectTy,compatible_self]
     rfl
 
-private theorem field {outer base field sp} {ref : FieldCopy.Base}
+theorem field {outer base field sp} {ref : FieldCopy.Base}
     (input : Input s h (.mk (.field (.mk ref.kind base) field) sp))
     (loc : Syntax.Located outer (.mk (.field (.mk ref.kind base) field) sp)) :
     IntegerRun s h (.mk (.field (.mk ref.kind base) field) sp)

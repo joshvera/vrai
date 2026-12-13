@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentDirectTr
+import Pipeline.Surface.Tr.FragmentScopeTr
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -397,11 +397,42 @@ theorem DirectFuel.advance (form : DirectFuel s h) (ready : LoopReady s id (h ::
   intro next act
   cases act.act.symm.trans (Direct.inputs tree shape input placed sig).1
 
+/-- A scoped first initializer followed by mixed local and state operands.
+The traces and the fuel index are inferred from the syntax. -/
+def ScopeForm (h : Header) : Prop :=
+  ∃ f : Sequential.Form, h.2.body = f.body ∧ Direct.Number f.first.value ∧
+    ∃ w, Scope.Tree [f.first.binder.text] f.rest f.test w
+
+def WithScope (h : Header) := WithDirect h ∨ ScopeForm h
+
+def ScopeFuel (s : Schema) (h : Header) :=
+  DirectFuel s h ∨ ScopeForm h ∧ Sequential.Budget s h
+
+theorem ScopeFuel.advance (form : ScopeFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨⟨r,shape,⟨ps,qs,xs,i,tree⟩,w,test⟩,budget⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := Scope.advance r tree test budget shape ready scalar ds
+  obtain ⟨ranges,paths⟩ := Scope.ranges r tree test shape placed
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) (w.names ++ xs))
+    (w.types ++ ps)).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
+  intro last atBody plain layout
+  constructor
+  · intro next act
+    cases act.act.symm.trans (Scope.inputs r tree test shape input placed sig).1
+  · exact fun _ arity => Scope.predicate r tree test budget shape ready atBody plain layout arity
+
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem direct_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, DirectFuel s h) (ds : List Check.Diag) :
+theorem scope_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, ScopeFuel s h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -421,6 +452,14 @@ theorem direct_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem direct_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, DirectFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact scope_loop ready scalar ordinary (fun k mem => .inl (forms k mem)) ds
 
 theorem math_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, MathFuel s h) (ds : List Check.Diag) :

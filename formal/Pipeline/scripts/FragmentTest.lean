@@ -378,7 +378,25 @@ open Surface
             ``Inventory.direct_terms, ``Inventory.direct_reads, ``Witness.Sides.forms,
             ``Witness.Sides.outside, ``Witness.Sides.valid, ``Witness.Sides.comparison,
             ``Witness.Sides.equality, ``Witness.Sides.recordings, ``Inventory.complete_direct,
-            ``Witness.Sides.family, ``Witness.Sides.complete] do
+            ``Witness.Sides.family, ``Witness.Sides.complete,
+            ``Mixed.field, ``LocalTail.drop, ``LocalTail.pair_fit,
+            ``LocalTail.Lookup.Slots.mark, ``LocalTail.Lookup.Slots.seq,
+            ``LocalTail.Lookup.check_pair, ``LocalTail.Lookup.arithmetic,
+            ``LocalTail.Lookup.first_flat, ``LocalTail.Lookup.more_flat,
+            ``LocalTail.Lookup.longer, ``LocalTail.Lookup.compare, ``Sequential.path_iff,
+            ``Sequential.read, ``Scope.state_base, ``Scope.Number.derive, ``Scope.Tree.derive,
+            ``Scope.inputs, ``Scope.Number.ranges, ``Scope.Test.ranges, ``Scope.Tree.ranges,
+            ``Scope.ranges, ``Scope.start, ``Scope.Live.push, ``Scope.Live.slots,
+            ``Scope.Number.probe, ``Scope.Number.runs, ``Scope.Test.run, ``Scope.Checked.visit,
+            ``Scope.advance, ``Scope.origin, ``Scope.VisibleAt.push, ``Scope.Seen.seq,
+            ``Scope.Seen.pair, ``Scope.Seen.tail, ``Scope.VisibleAt.base,
+            ``Scope.Number.translate, ``Scope.Test.translate, ``Scope.Checked.translate,
+            ``Scope.predicate, ``Inventory.ScopeFuel.advance, ``Inventory.scope_loop,
+            ``Inventory.Targets.scope_fields, ``Inventory.scope_fuel, ``Inventory.scope_terms,
+            ``Inventory.scope_reads, ``Witness.Links.prepend, ``Witness.Links.forms,
+            ``Witness.Links.valid, ``Witness.Links.outside, ``Witness.Links.comparison,
+            ``Witness.Links.equality, ``Witness.Links.recordings, ``Inventory.complete_scope,
+            ``Witness.Links.family, ``Witness.Links.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

@@ -26,7 +26,7 @@ theorem Visible.push (a : Visible ns Γ cx) (z : String) :
   · obtain ⟨found,ty⟩ := a y ((List.mem_cons.mp mem).resolve_left eq)
     simp [List.lookup_cons,beq_eq_false_iff_ne.mpr eq,found,TyEnv.extend,ty]
 
-private theorem read (r : LocalRef) (d : Nat) (plain : NamedLt.Plain cx.st)
+theorem read (r : LocalRef) (d : Nat) (plain : NamedLt.Plain cx.st)
     (hit : Names cx r.names) (found : cx.locals.lookup r.use.text = some (cx.name r.use.text))
     (ty : Γ (cx.name r.use.text) = some .int) :
     tr (d+2) .empty Γ cx r.name = .ok ⟨.int,⟨.var (cx.name r.use.text),.var ty⟩⟩ := by

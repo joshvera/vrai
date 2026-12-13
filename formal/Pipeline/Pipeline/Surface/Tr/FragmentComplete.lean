@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentDirectWitness
+import Pipeline.Surface.Tr.FragmentScopeWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- After the first binding, sequential integer initializers and
+the final comparison may mix state projections and local reads. -/
+theorem complete_scope {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithScope h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := scope_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- Either operand of a direct integer comparison can enter a nested
 scope. Boolean connectives, including flattened conjunctions, compose. -/
 theorem complete_direct {g : Graph} {m : String} {src : Source}
@@ -500,6 +511,22 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+/-- The list of bindings, their names and their uses are parameters.
+Validity alone supplies the length bound and every successful lookup. -/
+theorem Links.family (u : Links.Args) {src : Source} (v : Valid (Links.graph u) "tiny" src) :
+    ∃ st t, Front.run (Links.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Links.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_scope v (Links.forms u)
+
+theorem Links.complete :
+    ∃ src st t, Valid (Links.graph Links.sample) "tiny" src ∧
+      Front.run (Links.graph Links.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Links.graph Links.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Links.valid
+  obtain ⟨st,t,ok⟩ := Links.family Links.sample v
   exact ⟨src,st,t,v,ok⟩
 
 /-- On the two direct comparisons, independent validity alone suffices

@@ -40,7 +40,7 @@ def locals (h : Header) (ns : List String) : Env :=
 
 def Known (ns : List String) (w : Writes) := ∀ p ∈ w.names, p.2 ∈ ns
 
-private theorem path_iff (r : LocalRef) {want t}
+theorem path_iff (r : LocalRef) {want t}
     (hit : resolveValue s (locals h ns) ⟨[r.use],r.path⟩ want = some t) :
     t = .int ↔ r.use.text ∈ ns := by
   induction ns with
