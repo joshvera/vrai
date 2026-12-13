@@ -1,7 +1,8 @@
 # spock's release binary and the corpus dumpers its checks run, built once per spock/ tree.
 # The outputs are cached under the tree hashes of spock/, tools/spock (ir_dump.rs is copied in;
-# walk_dump.rs is an example of spock_engine from there) and this action, the toolchain and the
-# runner image. The gate's `spock-bins` job builds and saves them before the suites that need
+# walk_dump.rs is an example of spock_engine from there) and this action, plus root Spock and Cargo
+# configuration, the toolchain and the runner image.
+# The gate's `spock-bins` job builds and saves them before the suites that need
 # them start, so a gate run builds spock once, and a run whose spock/ already built on main
 # builds nothing. A suite started on its own (nightly, by hand) builds here on a miss.
 #
@@ -16,8 +17,10 @@ runs:
       run: |
         mkdir -p spock/crates/spock_types/examples
         cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
-        trees="$(git rev-parse HEAD:spock HEAD:tools/spock HEAD:.github/actions/spock-bins | tr '\n' ' ')"
-        echo "key=spock-bins-v1-rust1.97-${ImageOS:-unknown}-${{ runner.arch }}-$(echo "$trees" | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+        # ls-tree includes names and blob hashes for optional config files when present.
+        digest="$(git ls-tree -z HEAD -- spock tools/spock .github/actions/spock-bins \
+          spock.toml .cargo/config.toml .cargo/config | sha256sum | cut -c1-40)"
+        echo "key=spock-bins-v1-rust1.97-${ImageOS:-unknown}-${{ runner.arch }}-$digest" >> "$GITHUB_OUTPUT"
     - id: restore
       uses: actions/cache/restore@v4
       with:

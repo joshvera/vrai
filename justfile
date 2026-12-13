@@ -347,6 +347,13 @@ replay-m2-eof target transcript adapter:
 readme-check spock="spock/target/release/spock":
     python3 tools/readme/check.py --spock {{spock}}
 
+# Read pinned trees only. Pass "detail" for per-path and per-commit evidence.
+upstream-inventory mode="summary":
+    python3 research/upstream-inventory/inventory.py {{quote(mode)}}
+
+upstream-inventory-test:
+    python3 -B research/upstream-inventory/test_releases.py
+
 # Fresh isolated checkouts and binaries for the F0014 migration audit.
 effect-optin-build work candidate="HEAD":
     GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B tools/effect_optin/build.py {{quote(work)}} {{quote(candidate)}}
