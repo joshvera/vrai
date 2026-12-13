@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.SequenceInput
+import Pipeline.Surface.Tr.Preservation.Frames
 
 /-!
 # Experimental #249, sequential integer bindings
@@ -90,13 +90,14 @@ theorem series_int {flat n t} (enums : s.enums = [("E",["A","B"])])
 /-- Each step keeps earlier size entries in the accumulator. Read their
 bounds back from the final block size. The disjoint nonempty initializer
 ranges bound the number of bindings. Each uses two translator steps. -/
-theorem Series.suffix {f : BlockStep} {sizes final}
+theorem Series.framed {f : BlockStep} {sizes final}
     (syntaxOK : Series ss lo w) (enums : s.enums = [("E",["A","B"])])
     (step : LetStep s d f) (scope : Aligned env sc)
     (run : forIn ss (env,sizes) f = some final) (depth : ∀ z ∈ final.2, z.depth < d)
     (lower : 143 ≤ lo) (upper : lo ≤ 168) (small : 2 ≤ d ∧ d ≤ 16)
     (check : 72 ≤ m) (fuel : 2*(168-lo) + 48 ≤ k) :
-    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,181⟩ w ∧ Suffix m d k sc ss w.types w.names := by
+    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,181⟩ w ∧
+      Suffix m d k sc ss w.types w.names ∧ Recording.Framed m sc ss w.types w.names := by
   induction ss generalizing env sc sizes lo w k with
   | nil =>
     simp only [Series] at syntaxOK
@@ -105,7 +106,8 @@ theorem Series.suffix {f : BlockStep} {sizes final}
     subst final
     obtain ⟨a,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
     obtain ⟨b,rfl⟩ : ∃ b, k = b+8 := ⟨k-8,by omega⟩
-    refine ⟨depth,⟨?_,?_⟩,Suffix.finish m a b sc scope.returnX⟩
+    refine ⟨depth,⟨?_,?_⟩,Suffix.finish m a b sc scope.returnX,
+      Recording.Framed.finish m scope.returnX⟩
     · constructor <;> simp [returned,Mixed.Distinct,Syntax.Inside,Span.mk.injEq] <;> omega
     · constructor <;> simp [letNames,Syntax.Inside] <;> omega
   | cons stmt ss ih =>
@@ -120,7 +122,7 @@ theorem Series.suffix {f : BlockStep} {sizes final}
     change lo ≤ e.sp.lo at l
     change e.sp.hi ≤ 168 at r
     obtain ⟨b,rfl⟩ : ∃ b, k = b+3 := ⟨k-3,by omega⟩
-    obtain ⟨before,fits,seq⟩ := ih tail (scope.push x.text) rest (by omega) r
+    obtain ⟨before,fits,seq,frames⟩ := ih tail (scope.push x.text) rest (by omega) r
       (k := b+1) (by omega)
     have size := before _ (.head _)
     have val := child_depth (x := t.size) (.tail leaf (.head []))
@@ -132,11 +134,24 @@ theorem Series.suffix {f : BlockStep} {sizes final}
     have left : Syntax.Inside ⟨lo,181⟩ e.sp := ⟨l,h,by change e.sp.hi ≤ 181; omega⟩
     have right : Syntax.Inside ⟨lo,181⟩ ⟨e.sp.hi,181⟩ := by unfold Syntax.Inside; dsimp; omega
     obtain ⟨types,names⟩ := (tree.ranges loc).1
+    obtain ⟨bound,num⟩ := operand_number (d := d) (k := b) tree wide init ty scope.integers
+      (by omega) (by omega)
     exact ⟨fun z mem => before z (.tail _ mem),
       ⟨(Mixed.join .number types fits.1 left right (Nat.le_refl _)).2,
         (Mixed.local_join left right (Nat.le_refl _) names fits.2).1⟩,
-      Suffix.operand x p pat sp name src tree wide init ty scope.integers
-        (by omega) (by omega) (by omega) seq⟩
+      Suffix.cons x p pat sp name src tree (by omega) bound num seq,
+      Recording.Framed.cons x p pat sp tree (by omega) bound frames⟩
+
+theorem Series.suffix {f : BlockStep} {sizes final}
+    (syntaxOK : Series ss lo w) (enums : s.enums = [("E",["A","B"])])
+    (step : LetStep s d f) (scope : Aligned env sc)
+    (run : forIn ss (env,sizes) f = some final) (depth : ∀ z ∈ final.2, z.depth < d)
+    (lower : 143 ≤ lo) (upper : lo ≤ 168) (small : 2 ≤ d ∧ d ≤ 16)
+    (check : 72 ≤ m) (fuel : 2*(168-lo) + 48 ≤ k) :
+    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,181⟩ w ∧ Suffix m d k sc ss w.types w.names := by
+  obtain ⟨before,fits,seq,_⟩ :=
+    syntaxOK.framed enums step scope run depth lower upper small check fuel
+  exact ⟨before,fits,seq⟩
 
 theorem Series.block {outer} (syntaxOK : Series ss 143 w)
     (enums : s.enums = [("E",["A","B"])]) (input : SmallBlock s d (firstLet :: ss) useX outer)

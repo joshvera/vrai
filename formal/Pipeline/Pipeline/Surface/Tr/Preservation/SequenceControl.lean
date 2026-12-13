@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Sequence
+import Pipeline.Surface.Tr.Preservation.Lexical
 
 /-!
 # Experimental #249, one more strict binding changes the error
@@ -97,5 +97,36 @@ theorem series_control :
   obtain ⟨_,_,_,error⟩ := agree 4611686018427387901
   rw [out] at error
   exact fun ⟨_,_,_,lost⟩ => Bool.noConfusion (show true = false from error.symm.trans lost)
+
+/-- An inner x must neither leak to its sibling nor be ignored by the
+inner return. Overflow in the final unused y leaves the sibling enabled. -/
+theorem lexical_control :
+    ∃ src w t, Valid (lexicalGraph updates) "demo" src ∧ Series updates 143 w ∧
+      Corresponds (lexicalGraph updates) src ((returned 185 ++ w.types) ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 19,.int 9],false) ∧
+      t.model.M.evA (targetEnv 4611686018427387901) t.model.M.next =
+        ([.int 4611686018427387903],true) ∧
+      ¬ Same "n" (successors src (row "n" 7)) ([.int 19,.int 19],false) ∧
+      ¬ Same "n" (successors src (row "n" 7)) ([.int 9,.int 9],false) ∧
+      ¬ Same "n" (successors src (row "n" 4611686018427387901))
+        ([.int 4611686018427387903],false) := by
+  have normal : observed (lexicalGraph updates) 7 ([19,9].map (row "n"),false) := by
+    rw [observed_iff]
+    decide +kernel
+  have failure : observed (lexicalGraph updates) 4611686018427387901
+      ([4611686018427387903].map (row "n"),true) := by
+    rw [observed_iff]
+    decide +kernel
+  obtain ⟨src,v,good⟩ := normal
+  obtain ⟨_,u,bad⟩ := failure
+  obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
+  obtain ⟨w,shape,_⟩ := updates_series
+  obtain ⟨t,c⟩ := (lexical_accepted shape v).2
+  refine ⟨src,w,t,v,shape,c,c.outcome good,c.outcome bad,?_,?_,by rw [bad]; simp [Same]⟩
+  all_goals
+    rw [good]
+    rintro ⟨ns,rows,vals,_⟩
+    have eq : [19,9] = ns := (List.map_inj_right (f := row "n") (by simp [row])).mp rows
+    simp [← eq] at vals
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

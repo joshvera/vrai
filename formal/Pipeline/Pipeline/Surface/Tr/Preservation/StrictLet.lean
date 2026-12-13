@@ -73,27 +73,31 @@ theorem bind_int {e lf n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
   · rw [actionCallAt]
     cases shape <;> rfl
 
-private theorem return_x (d : Nat) (sc : List (String × Check.Ty × Check.Opaque))
-    (x : sc.lookup "x" = some (.int,.none)) (a : Slots s h id st (returned 168)) :
-    (stepAt (d+9) useX (.def_ id)).run (inScope sc st) =
-      .ok ((),inScope sc (write id (headerKey h) st (returned 168) letNames)) := by
-  let r : IntRecord := ⟨Witness.ident "S" 168, ⟨168,169⟩, Witness.ident "n" 172,
-    0, ⟨175,176⟩, ⟨168,178⟩⟩
-  let t := inScope sc st
-  have plain : PlainScope t := ⟨a.plain.cur,a.plain.root,a.plain.subs,a.plain.structs,a.plain.types⟩
-  have f := (IntLet.under a.ready sc).fresh
-  have run := r.local_expr_ok (shape := .none) d (Witness.ident "x" 175) ⟨175,176⟩
-    (id := id) plain a.owner
-    (a.ready.scalar.slot a.fields) (by simp [t,inScope,Witness.ident,x])
-    (f _ (.tail _ (.head _))) (f _ (.head _)) (by decide)
-  change (stepAt (d+9) (r.localTerm (Witness.ident "x" 175) ⟨175,176⟩) (.def_ id)).run t = _
+theorem Slots.withFrame (a : Slots s h id st ps) (frame) :
+    Slots s h id (inScope frame st) ps :=
+  ⟨IntLet.under a.ready _,⟨a.plain.cur,a.plain.root,a.plain.subs,a.plain.structs,a.plain.types⟩,
+    a.owner,a.fields⟩
+
+/-- Read x from the whole checker stack, including an enclosing frame.
+Parameterize the return site so each alternative records its own path. -/
+theorem return_local (d lo : Nat)
+    (x : (st.body.scopes.findSome? fun sc => sc.lookup "x") = some (.int,.none))
+    (a : Slots s h id st (returned lo)) :
+    (stepAt (d+9) (Witness.ret lo (lo+10) (Witness.ref "x" (lo+7))) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (returned lo) [(⟨lo+7,lo+8⟩,"x")]) := by
+  let r : IntRecord := ⟨Witness.ident "S" lo, ⟨lo,lo+1⟩, Witness.ident "n" (lo+4),
+    0, ⟨lo+7,lo+8⟩, ⟨lo,lo+10⟩⟩
+  have f := a.ready.fresh
+  have run := r.local_expr_ok d (Witness.ident "x" (lo+7)) ⟨lo+7,lo+8⟩
+    (id := id) a.plain a.owner (a.ready.scalar.slot a.fields) x
+    (f _ (.tail _ (.head _))) (f _ (.head _)) (by change lo < lo+7; omega)
+  change (stepAt (d+9) (r.localTerm (Witness.ident "x" (lo+7)) ⟨lo+7,lo+8⟩) (.def_ id)).run st = _
   rw [stepAt]
   simp only [IntRecord.localTerm,Expr.k] at run ⊢
   rw [actionCallAt]
   simp only [Expr.k,StateT.run_bind,StateT.run_pure,pure_bind,run,ok_bind]
   cases syn : st.synthetic <;>
-    simp [t,r,IntRecord.written,write,save,Mixed.locals,returned,letNames,saveType,saveLocal,
-      inScope,syn] <;> rfl
+    simp [r,IntRecord.written,write,save,Mixed.locals,returned,saveType,saveLocal,syn] <;> rfl
 
 private theorem start_let (d : Nat) (a : Slots s h id st sumWrites)
     (self : h.2.selfParam.isSome = true) :
@@ -176,8 +180,11 @@ theorem Visits.finish (d : Nat) (sc : List (String × Check.Ty)) (x : sc.lookup 
     Visits d sc [] (returned 168) letNames := by
   intro s h id st a
   refine ⟨sc,?_⟩
-  simpa only [visit,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind]
-    using return_x (d+19) (concreteScope sc) (concrete_lookup x) a
+  have run := return_local (d+19) 168 (by simp [inScope,concrete_lookup x])
+    (a.withFrame (concreteScope sc))
+  rw [write_scope] at run
+  simp only [visit,List.forIn_nil,pure_bind]
+  exact run
 
 theorem Visits.done (d : Nat) (sc) :
     Visits d (("x",.int)::sc) [] (returned 168) letNames :=

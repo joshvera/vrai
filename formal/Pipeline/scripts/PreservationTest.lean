@@ -52,7 +52,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Recording.Visits.finish, ``Suffix.finish, ``child_depth, ``sized_member, ``step_size,
       ``choice_size, ``sum_input, ``operand_depth, ``loop_input, ``Aligned.start, ``Aligned.push,
       ``series_int, ``Series.suffix, ``Series.block, ``series_accepted, ``series_choice_accepted,
-      ``Series.take, ``updates_series, ``prefix_outcome, ``prefix_control, ``series_control] do
+      ``Series.take, ``updates_series, ``prefix_outcome, ``prefix_control, ``series_control,
+      ``Recording.Slots.withFrame, ``Recording.return_local, ``Recording.Framed.finish,
+      ``Recording.Framed.cons, ``Recording.Framed.block, ``Series.framed, ``lexical_input,
+      ``Recording.Framed.choice, ``Recording.Framed.outer, ``Suffix.lexical,
+      ``lexical_trace, ``lexical_accepted, ``lexical_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -272,26 +276,35 @@ private def nestedMutations : IO Unit := do
       decide (m.evA (targetEnv (edge+1)) reduced = ([.int (edge+4)],false)) do
     throw (IO.userError "cancellation failed to expose intermediate overflow")
 
+private def seriesReads (st : Check.St) (extra : List (Nat × String)) : IO Unit := do
+  for (lo,name) in [(145,"x"),(152,"y"),(155,"x"),(159,"z"),(163,"x"),(175,"x")] ++ extra do
+    let some (.local_ actual) := (Fragment.Capture.stepCx st).resAtRec 0 ⟨lo,lo+1⟩
+      | throw (IO.userError s!"missing series resolution at {lo}")
+    unless actual == name do throw (IO.userError s!"wrong series resolution at {lo}")
+    let erased := {st with resAt := st.resAt.erase (0,lo,lo+1)}
+    let .error _ := trFull erased | throw (IO.userError s!"erased read accepted at {lo}")
+
 /-- Compare every prefix, then corrupt one final recording at a time.
 The alias z captures y before either x or y is replaced. -/
 private def seriesMutations : IO Unit := do
   let edge : Int := 4611686018427387901
   let max : Int := 9223372036854775807
+  let low : Int := -4611686018427387906  -- smallest n with 2*n+5 in range
   for (i,limit) in [(0,max-2),(1,max-3),(2,max-3),(3,edge),(4,edge-1)] do
     let single := graph (firstLet :: updates.take i) useX
-    for (g,tail) in [(single,[]),(prefixChoice i,[1,2,1])] do
-      for n in [7,edge-1,edge,edge+1,max-3,max-2,max-1,max] do
-        let err := decide (n > limit)
-        let values := if err then [] else [if i < 3 then n+2 else 2*n+5]
+    let prior := [(single,([] : List Int)),(prefixChoice i,[1,2,1])]
+    for n in [-max-1,low-1,low,7,edge-1,edge,edge+1,max-3,max-2,max-1,max] do
+      let err := decide (n > limit ∨ (3 ≤ i ∧ n < low))
+      let values := if err then [] else [if i < 3 then n+2 else 2*n+5]
+      let outer := if n > max-2 then [] else [n+2]
+      let _ ← check "nested lexical scope" (lexicalGraph (updates.take i)) n
+        (values ++ outer) err (report := false)
+      for (g,tail) in prior do
         let _ ← check "sequential lets" g n (values ++ tail) err (report := false)
-      if i != 4 then continue
+    if i != 4 then continue
+    for (g,tail) in prior do
       let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "series refused")
-      for (lo,name) in [(145,"x"),(152,"y"),(155,"x"),(159,"z"),(163,"x"),(175,"x")] do
-        let some (.local_ actual) := (Fragment.Capture.stepCx st).resAtRec 0 ⟨lo,lo+1⟩
-          | throw (IO.userError s!"missing series resolution at {lo}")
-        unless actual == name do throw (IO.userError s!"wrong series resolution at {lo}")
-        let erased := {st with resAt := st.resAt.erase (0,lo,lo+1)}
-        let .error _ := trFull erased | throw (IO.userError s!"erased read accepted at {lo}")
+      seriesReads st []
       for (lo,name,n,expected) in [(152,"x",7,18),(159,"x",7,18),(175,"y",7,20),
           (163,"z",edge,max)] do
         let changed := {st with resAt := st.resAt.insert (0,lo,lo+1) (.local_ name)}
@@ -300,7 +313,30 @@ private def seriesMutations : IO Unit := do
         unless decide (m.evA (targetEnv n) m.next = ((expected :: tail).map TypedTLA.Val.int,false)) do
           throw (IO.userError s!"failed to discriminate wrong read at {lo}")
 
+/-- The sibling reads x outside the nested block even when the block fails.
+Moving that sibling inside the nested lets leaks the replacement and makes
+the sibling depend on the success of the unused final initializer. -/
+private def lexicalMutations : IO Unit := do
+  let edge : Int := 4611686018427387901
+  let .ok st := Pipeline.Surface.Front.run (lexicalGraph updates) "demo"
+    | throw (IO.userError "lexical checker refused")
+  seriesReads st [(192,"x")]
+  let bad := {st with resAt := st.resAt.insert (0,192,193) (.local_ "y")}
+  let some (.local_ "y") := (Fragment.Capture.stepCx bad).resAtRec 0 ⟨192,193⟩
+    | throw (IO.userError "sibling mutation masked")
+  let .error _ := trFull bad | throw (IO.userError "inner y visible in sibling")
+  let .ok t := trFull st | throw (IO.userError "lexical translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [.letAct y b (.letAct z c (.letAct u d (.letAct v e body))),sibling]) :=
+    m.next | throw (IO.userError "expected two lexical alternatives")
+  let leaked := TypedTLA.Action.letAct x a
+    (.letAct y b (.letAct z c (.letAct u d (.letAct v e (.any [body,sibling])))))
+  unless decide (m.evA (targetEnv 7) leaked = ([.int 19,.int 19],false)) &&
+      decide (m.evA (targetEnv edge) leaked = ([],true)) do
+    throw (IO.userError "scope leak mutation failed to change the sibling")
+
 #eval show IO Unit from do
+  lexicalMutations
   seriesMutations
   nestedMutations
   localMutations
