@@ -450,7 +450,20 @@ open Surface
             ``Inventory.demand_reads, ``Inventory.complete_demand, ``Witness.Sums.valid,
             ``Witness.Sums.outside, ``Witness.Sums.refused, ``Witness.Sums.passive,
             ``Witness.Sums.beyond_lt, ``Witness.Sums.constraint, ``Witness.Sums.invariant,
-            ``Witness.Sums.forms, ``Witness.Sums.family, ``Witness.Sums.complete] do
+            ``Witness.Sums.forms, ``Witness.Sums.family, ``Witness.Sums.complete,
+            ``Stack.PathTo.integer, ``Stack.Need.integer, ``Stack.Form.derive, ``Stack.Body.result,
+            ``Stack.Body.derive, ``Stack.Body.entry, ``Stack.Trace.ranges, ``Stack.Checked.ranges,
+            ``Stack.Checked.bounds, ``Stack.Trace.runs, ``Stack.Trace.lookups, ``Stack.Checked.visit,
+            ``Stack.Checked.block, ``Stack.Trace.translate, ``Stack.Checked.translate,
+            ``Stack.Checked.advance, ``Stack.Checked.predicate, ``Inventory.DemandForm.stack,
+            ``Inventory.WithDemand.stack, ``Inventory.DemandFuel.stack,
+            ``Inventory.StackFuel.advance, ``Inventory.stack_loop, ``Inventory.Targets.stack_fields,
+            ``Inventory.stack_fuel, ``Inventory.stack_terms, ``Inventory.stack_reads,
+            ``Inventory.complete_stack, ``Witness.Frames.valid, ``Witness.Frames.refused,
+            ``Witness.Frames.outside, ``Witness.Frames.alternate_valid, ``Witness.Frames.returned,
+            ``Witness.Frames.protected_parameter, ``Witness.Frames.inward, ``Witness.Frames.nested,
+            ``Witness.Frames.invariant, ``Witness.Frames.forms, ``Witness.Frames.family,
+            ``Witness.Frames.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
