@@ -721,26 +721,24 @@ def V.negative (v : V) : Option Int :=
   | none, some n => if n < 0 then some n else none
   | none, none => none
 
-/-- `bound_text`: a range bound's name, as `lower.rs` writes it in types it shows. -/
-def boundText (e : Expr) (minusOne : Bool) : String :=
-  let rec text : Nat → Expr → String
-    | 0, _ => ".."
-    | _ + 1, .mk (.int n) _ => toString n
-    | _ + 1, .mk (.path p) _ => pathText p
-    | d + 1, .mk (.unary .neg x) _ => s!"-{text d x}"
-    | d + 1, .mk (.binary op l r) _ =>
-      let side (e : Expr) : String := match e with
-        | .mk (.binary ..) _ => s!"({text d e})"
-        | _ => text d e
-      s!"{side l} {opSym op} {side r}"
-    | _ + 1, _ => ".."
-  let text := text checkDepth
-  match e, minusOne with
-  | .mk (.int n) _, true => toString (n - 1)
-  | .mk (.binary ..) _, true => s!"({text e}) - 1"
-  | _, true => s!"{text e} - 1"
-  | _, false => text e
+/-- `bound_text`: render paths in the declaring unit, while it is still current.
+The display name is separate from the key computed by `canon`. -/
+def boundText (e : Expr) (minusOne : Bool) : M String := do
+  if !minusOne then return ← text checkDepth e
+  if let .mk (.int n) _ := e then return toString (n - 1)
+  return s!"{side e (← text checkDepth e)} - 1"
 where
+  side (e : Expr) (name : String) : String := match e with
+    | .mk (.binary ..) _ => s!"({name})"
+    | _ => name
+  text : Nat → Expr → M String
+    | 0, _ => return ".."
+    | _ + 1, .mk (.int n) _ => return toString n
+    | _ + 1, .mk (.path p) _ => qualify p
+    | d + 1, .mk (.unary .neg x) _ => return s!"-{side x (← text d x)}"
+    | d + 1, .mk (.binary op l r) _ =>
+      return s!"{side l (← text d l)} {opSym op} {side r (← text d r)}"
+    | _ + 1, _ => return ".."
   opSym : BinaryOp → String
     | .implies => "==>" | .or => "||" | .and => "&&" | .eq => "==" | .ne => "!="
     | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .in_ => "in" | .union => "|"

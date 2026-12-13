@@ -547,8 +547,8 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
           | some n => toString (n - 1)
           | none => s!"({text} - 1)"
         else text
-      let name := match v.lit, minusOne with
-        | some n, true => toString (n - 1)
+      let name ← match v.lit, minusOne with
+        | some n, true => pure (toString (n - 1))
         | _, _ => boundText e minusOne
       modify fun s => { s with boundNames := if s.boundNames.contains key then s.boundNames
                                               else s.boundNames.insert key name,
