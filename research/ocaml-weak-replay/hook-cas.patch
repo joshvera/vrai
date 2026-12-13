@@ -1,0 +1,159 @@
+diff --git a/runtime/caml/weak.h b/runtime/caml/weak.h
+index 8e4bd45..41a2f0a 100644
+--- a/runtime/caml/weak.h
++++ b/runtime/caml/weak.h
+@@ -32,6 +32,13 @@ extern value caml_ephe_none, caml_ephe_locked;
+ 
+ #ifdef CAML_INTERNALS
+ 
++/* TEST ONLY (vrai research/ocaml-weak-replay): pause a GC store to a
++   weak key so a test can replay a schedule. Sites are bit flags. */
++#define CAML_WEAK_TEST_SWEEP_DEAD 1
++#define CAML_WEAK_TEST_MARK_FORWARD 2
++#define CAML_WEAK_TEST_SWEEP_FORWARD 4
++void caml_weak_test_pause(value ephe, int site);
++
+ struct caml_ephe_info {
+   value todo;
+   /* These are ephemerons which need to be marked and swept in the current
+diff --git a/runtime/major_gc.c b/runtime/major_gc.c
+index 1f0e4cd..00d991a 100644
+--- a/runtime/major_gc.c
++++ b/runtime/major_gc.c
+@@ -354,7 +354,14 @@ static intnat ephe_mark (intnat budget, uintnat for_cycle,
+                 Tag_val(f) == Forcing_tag || Tag_val(f) == Double_tag) {
+               /* Do not short-circuit the pointer */
+             } else {
+-              Field(v, i) = key = f;
++              caml_weak_test_pause(v, CAML_WEAK_TEST_MARK_FORWARD);
++              value seen = key;
++              if (!atomic_compare_exchange_strong(Op_atomic_val(v) + i,
++                                                  &seen, f)) {
++                key = seen;
++                goto ephemeron_again;
++              }
++              key = f;
+               goto ephemeron_again;
+             }
+           }
+diff --git a/runtime/weak.c b/runtime/weak.c
+index 68a3277..33e1c93 100644
+--- a/runtime/weak.c
++++ b/runtime/weak.c
+@@ -124,6 +124,71 @@ CAMLprim value caml_weak_create (value len)
+ /* If we are in Phase_sweep_ephe we need to check if the key
+    that is going to disappear is dead and so should trigger a cleaning
+  */
++
++/* TEST ONLY (vrai research/ocaml-weak-replay). A test arms one ephemeron
++   and a set of sites; the first GC store to that ephemeron at an armed site
++   pauses between its read and its write until the test releases it (or a
++   5 s timeout). States: 0 idle, 1 armed, 2 paused, 3 released, 4 finished
++   without pausing. */
++#include <time.h>
++static _Atomic(value) weak_test_target = 0;
++static atomic_int weak_test_sites = 0;
++static atomic_int weak_test_state = 0;
++static atomic_int weak_test_hit = 0;
++
++static int64_t weak_test_now_ns(void)
++{
++  struct timespec ts;
++  clock_gettime(CLOCK_MONOTONIC, &ts);
++  return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
++}
++
++void caml_weak_test_pause(value ephe, int site)
++{
++  if (atomic_load(&weak_test_state) != 1) return;
++  if (atomic_load(&weak_test_target) != ephe) return;
++  if ((atomic_load(&weak_test_sites) & site) == 0) return;
++  int armed = 1;
++  if (!atomic_compare_exchange_strong(&weak_test_state, &armed, 2)) return;
++  atomic_store(&weak_test_hit, site);
++  int64_t deadline = weak_test_now_ns() + 5000000000LL;
++  while (atomic_load(&weak_test_state) == 2 && weak_test_now_ns() < deadline)
++    cpu_relax();
++}
++
++CAMLprim value caml_weak_test_arm(value ephe, value sites)
++{
++  atomic_store(&weak_test_hit, 0);
++  atomic_store(&weak_test_target, ephe);
++  atomic_store(&weak_test_sites, Int_val(sites));
++  atomic_store(&weak_test_state, 1);
++  return Val_unit;
++}
++
++CAMLprim value caml_weak_test_state(value unit)
++{
++  return Val_int(atomic_load(&weak_test_state));
++}
++
++CAMLprim value caml_weak_test_hit(value unit)
++{
++  return Val_int(atomic_load(&weak_test_hit));
++}
++
++CAMLprim value caml_weak_test_release(value unit)
++{
++  atomic_store(&weak_test_state, 3);
++  return Val_unit;
++}
++
++CAMLprim value caml_weak_test_finish(value unit)
++{
++  int armed = 1;
++  atomic_compare_exchange_strong(&weak_test_state, &armed, 4);
++  atomic_store(&weak_test_target, 0);
++  return Val_unit;
++}
++
+ static void do_check_key_clean(value e, mlsize_t offset)
+ {
+   value elt;
+@@ -134,9 +199,11 @@ static void do_check_key_clean(value e, mlsize_t offset)
+ 
+   elt = Field(e, offset);
+   if (elt != caml_ephe_none && Is_block (elt) && !Is_young (elt)) {
++    value seen = elt;
+     if (Tag_val(elt) == Infix_tag) elt -= Infix_offset_val(elt);
+-    if (is_unmarked(elt)) {
+-      Field(e, offset) = caml_ephe_none;
++    if (is_unmarked(elt)
++        && atomic_compare_exchange_strong(Op_atomic_val(e) + offset,
++                                          &seen, caml_ephe_none)) {
+       Field(e,CAML_EPHE_DATA_OFFSET) = caml_ephe_none;
+     }
+   }
+@@ -163,17 +230,27 @@ void caml_ephe_clean (value v) {
+               Tag_val(f) == Forcing_tag || Tag_val(f) == Double_tag) {
+             /* Do not short-circuit the pointer */
+           } else {
+-            Field(v, i) = child = f;
++            caml_weak_test_pause(v, CAML_WEAK_TEST_SWEEP_FORWARD);
++            value seen = child;
++            if (!atomic_compare_exchange_strong(Op_atomic_val(v) + i,
++                                                &seen, f)) {
++              child = seen;
++              goto ephemeron_again;
++            }
++            child = f;
+             if (Is_block (f) && Is_young (f))
+               add_to_ephe_ref_table(&Caml_state->minor_tables->ephe_ref, v, i);
+             goto ephemeron_again;
+           }
+         }
+       }
++      value seen = child;
+       if (Tag_val (child) == Infix_tag) child -= Infix_offset_val (child);
+       if (!Is_young (child) && is_unmarked(child)) {
+-        release_data = 1;
+-        Field(v, i) = caml_ephe_none;
++        caml_weak_test_pause(v, CAML_WEAK_TEST_SWEEP_DEAD);
++        if (atomic_compare_exchange_strong(Op_atomic_val(v) + i,
++                                           &seen, caml_ephe_none))
++          release_data = 1;
+       }
+     }
+   }
