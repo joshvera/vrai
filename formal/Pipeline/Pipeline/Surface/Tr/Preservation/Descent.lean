@@ -13,18 +13,23 @@ open _root_.Surface LocalTail
 
 variable {s : Schema} {ss : List SStmt} {qs : List Int} {w : Writes} {src : Source}
 
-theorem descend {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
+/-- The lower edge can move past earlier arms. Reserve the return at
+168 only for depths the independent block check can reach. This lets
+the original fixed-start rule discharge placement from depth alone. -/
+theorem descendAt {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
     (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env [("x",.int)])
     (input : block s true (expr s true d) env true (some .state)
       (.mk (body lo ss qs).1 (body lo ss qs).2 p) = some t)
-    (budget : t.size.depth + 3*i ≤ 10) (loc : lo = 143+4*i)
+    (budget : t.size.depth + 3*i ≤ 10) (lower : 143 ≤ lo)
+    (room : i+qs.length ≤ 2 → lo+4*qs.length ≤ 168)
     (depth : d+2*i = 14) (check : m+3*i = 99968) (fuel : k+6*i = 994) :
     i+qs.length ≤ 2 ∧ Fits ⟨lo,stop qs.length⟩ (marks lo w qs) ∧
     Layer m d k (body lo ss qs) (marks lo w qs) := by
   induction qs generalizing lo i m d k env t p with
   | nil =>
-    simp only [body,marks,List.length_nil,Nat.mul_zero,Nat.add_zero] at syntaxOK input ⊢
+    simp only [body,marks,List.length_nil,Nat.mul_zero,Nat.add_zero] at syntaxOK input room ⊢
     obtain ⟨size,_,_,step,loop,limit⟩ := series_loop input
+    have upper := room (by omega)
     obtain ⟨_,fits,seq,frames⟩ := syntaxOK.framed (m := m) (k := k) enums step ctx loop
       (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega))
       (by omega) (by omega) (by omega) (by omega) (by omega)
@@ -42,10 +47,24 @@ theorem descend {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
     simp only [body,shadow,shift,choiceAt] at input
     obtain ⟨v,hit,small⟩ := branch_input (binder := lo) (d := d+1) input
     have eq : lo+4+4*qs.length = lo+4*(q::qs).length := by simp; omega
+    rw [← eq] at room
+    simp only [List.length_cons] at room
     obtain ⟨bound,fits,inner⟩ := ih (i := i+1) (lo := lo+4) (m := m) (k := k+6)
-      (by rw [eq]; exact syntaxOK) next hit (by omega) (by omega) (by omega) (by omega) (by omega)
+      (by rw [eq]; exact syntaxOK) next hit (by omega) (by omega)
+      (fun h => room (by omega)) (by omega) (by omega) (by omega)
+    have upper := room (by omega)
     simp only [body,marks,List.length_cons]
     exact ⟨by omega,push_fit fits (by omega),inner.push q (by omega) (by omega)⟩
+
+theorem descend {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
+    (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env [("x",.int)])
+    (input : block s true (expr s true d) env true (some .state)
+      (.mk (body lo ss qs).1 (body lo ss qs).2 p) = some t)
+    (budget : t.size.depth + 3*i ≤ 10) (loc : lo = 143+4*i)
+    (depth : d+2*i = 14) (check : m+3*i = 99968) (fuel : k+6*i = 994) :
+    i+qs.length ≤ 2 ∧ Fits ⟨lo,stop qs.length⟩ (marks lo w qs) ∧
+    Layer m d k (body lo ss qs) (marks lo w qs) := by
+  exact descendAt syntaxOK enums ctx input budget (by omega) (by omega) depth check fuel
 
 theorem trace (syntaxOK : Series ss (143+4*qs.length) w) (v : Valid (model qs ss) "demo" src) :
     qs.length ≤ 2 ∧ Trace [lexicalLet] (tail qs ss)

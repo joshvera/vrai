@@ -22,6 +22,9 @@ def compute (lo pos : Nat) (e : SExpr) : SExpr :=
 
 def localResult (pos : Nat) : Writes := ⟨returned pos,xNames pos⟩
 
+def nestedAt (start : Nat) (ss : List SStmt) (qs : List Int) :=
+  blockAt ⟨start,Levels.stop qs.length⟩ (Levels.body start ss qs)
+
 inductive Arm : SExpr → Writes → Prop where
   | read (pos : Nat) : Arm (readX pos) (localResult pos)
   | literal (pos : Nat) (n : Int) : Arm (result pos n) ⟨returned pos,[]⟩
@@ -30,6 +33,18 @@ inductive Arm : SExpr → Writes → Prop where
       Arm (compute lo pos e) (w.thenWrite (localResult pos))
   | nested (qs : List Int) {ss w} (shape : Series ss (143+4*qs.length) w) :
       Arm (blockAt ⟨143,Levels.stop qs.length⟩ (Levels.body 143 ss qs)) (Levels.marks 143 w qs)
+  | placed (start : Nat) (qs : List Int) {ss w} (shape : Series ss (start+4*qs.length) w)
+      (room : start+4*qs.length ≤ 168) :
+      Arm (nestedAt start ss qs) (Levels.marks start w qs)
+
+/-- With a nonempty series, the first initializer is already located
+before useX. Only an empty series needs a separate span check. -/
+theorem Arm.series (start : Nat) (qs : List Int) {a ss w}
+    (shape : Series (a::ss) (start+4*qs.length) w) :
+    Arm (nestedAt start (a::ss) qs) (Levels.marks start w qs) := by
+  refine .placed start qs shape ?_
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,⟨_,p,_,l,h,r⟩,_⟩ := shape
+  exact Nat.le_trans l (Nat.le_trans (Nat.le_of_lt h) r)
 
 /-- The syntax order is also the order of visits. Later recordings are
 prepended, while action outcomes remain in source order. -/

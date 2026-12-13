@@ -103,6 +103,16 @@ theorem bind_checked {lo pos flat n} (tree : Operand e w flat n) (bare : Unambig
       (.ret _ _ rfl ((List.forall_mem_append.mp hits).1 _ (.head _))
         (.read (cx := cx.bind "x") (Witness.ident "x" (pos+7)) (later _ (.head _)) seen typed))
 
+theorem nested_checked {start ss qs} (shape : Series ss (start+4*qs.length) w)
+    (enums : s.enums = [("E",["A","B"])]) (lower : 143 ≤ start)
+    (room : qs.length ≤ 2 → start+4*qs.length ≤ 168) (input : Input s (nestedAt start ss qs)) :
+    qs.length ≤ 2 ∧ Checked (nestedAt start ss qs) (Levels.marks start w qs) := by
+  unfold nestedAt at input
+  obtain ⟨_,hit,depth⟩ := input.block
+  obtain ⟨bound,fit,layer⟩ := Levels.descendAt (qs := qs) (i := 0) (lo := start) (m := 99968)
+    (k := 994) shape enums Aligned.start hit (by omega) lower (by simpa) rfl rfl rfl
+  exact ⟨by omega,Checked.block fit layer⟩
+
 theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
     (inside : Syntax.Inside ⟨143,230⟩ e.sp) (input : Input s e) : Checked e w := by
   cases shape with
@@ -128,9 +138,8 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
         omega)))
   | bind tree bare loc => exact bind_checked tree bare loc inside enums input
   | nested qs shape =>
-    obtain ⟨_,hit,depth⟩ := input.block
-    obtain ⟨_,fit,layer⟩ := Levels.descend (qs := qs) (i := 0) (lo := 143) (m := 99968)
-      (k := 994) shape enums Aligned.start hit (by omega) rfl rfl rfl rfl
-    exact Checked.block fit layer
+    exact (nested_checked (start := 143) (qs := qs) shape enums (by decide) (by omega) input).2
+  | placed start qs shape room =>
+    exact (nested_checked (start := start) (qs := qs) shape enums inside.1 (fun _ => room) input).2
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

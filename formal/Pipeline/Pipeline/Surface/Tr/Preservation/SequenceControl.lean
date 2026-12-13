@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.ChoiceList
+import Pipeline.Surface.Tr.Preservation.Placement
 
 /-!
 # Experimental #249, one more strict binding changes the error
@@ -228,6 +228,68 @@ theorem control :
     rintro ⟨ns,rows,vals,_⟩
     have eq : [13,9,5,9] = ns := (List.map_inj_right (f := row "n") (by simp [row])).mp rows
     simp [← eq] at vals
+
+-- The last three positions before useX suffice for one strict x := x + 4.
+def compact := [Levels.shadow 165 4]
+
+def second := [compute 143 146 (.mk (.int 12) ⟨144,145⟩),
+  nestedAt 157 compact [1,2],readX 214]
+
+def third := [readX 143,readX 153,nestedAt 163 compact [],readX 182]
+
+theorem compact_series : ∃ w, Series compact 165 w := by
+  obtain ⟨_,tree⟩ := Levels.shift_tree 165 4
+  have done : Series [] 168 ⟨returned 168,letNames⟩ := rfl
+  exact ⟨_,_,_,_,_,_,_,_,_,_,rfl,by decide,tree,(by intro r h; cases h),
+    ⟨2,⟨166,168⟩,rfl,by unfold Syntax.Inside; decide⟩,done,rfl⟩
+
+private theorem outcomes {es w} {ns ms : List Int} (shape : Arms 143 es w)
+    (normal : observed (model es) 7 (ns.map (row "n"),false))
+    (failure : observed (model es) 9223372036854775805 (ms.map (row "n"),true)) :
+    ∃ src t, Valid (model es) "demo" src ∧ Corresponds (model es) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = (ns.map TypedTLA.Val.int,false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        (ms.map TypedTLA.Val.int,true) := by
+  obtain ⟨src,v,good⟩ := normal
+  obtain ⟨_,u,bad⟩ := failure
+  obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
+  obtain ⟨t,c⟩ := (accepted shape v).2.2.2
+  exact ⟨src,t,v,c,c.outcome good,c.outcome bad⟩
+
+/-- The first arm shadows x. Both the nested arm and the last read
+start from the outer value. An overflowing first shift spares both siblings. -/
+theorem second_control :
+    ∃ w, Arms 143 second w ∧ ∃ src t, Valid (model second) "demo" src ∧
+      Corresponds (model second) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 12,.int 16,.int 12,.int 10,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 12,.int 9223372036854775807],true) := by
+  obtain ⟨_,shape⟩ := compact_series
+  have first := Arm.bind (lo := 143) (pos := 146) (.lit 12 ⟨144,145⟩)
+    (by intro r h; cases h) ⟨1,⟨144,145⟩,rfl,by unfold Syntax.Inside; decide⟩
+  have arms : ∃ w, Arms 143 second w := by
+    refine ⟨_,.cons first ?_ (.cons (.series 157 [1,2] shape) ?_ (.cons (.read 214) ?_ (.nil _)))⟩
+    all_goals unfold Syntax.Inside; decide
+  obtain ⟨w,a⟩ := arms
+  refine ⟨w,a,outcomes (ns := [12,16,12,10,9]) (ms := [12,9223372036854775807]) a ?_ ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
+/-- Two preceding returns fit. On error three equal states survive. -/
+theorem third_control :
+    ∃ w, Arms 143 third w ∧ ∃ src t, Valid (model third) "demo" src ∧
+      Corresponds (model third) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 9,.int 9,.int 13,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 9223372036854775807,.int 9223372036854775807,.int 9223372036854775807],true) := by
+  obtain ⟨_,shape⟩ := compact_series
+  have arms : ∃ w, Arms 143 third w := by
+    refine ⟨_,.cons (.read 143) ?_ (.cons (.read 153) ?_
+      (.cons (.series 163 [] (shape.earlier (by decide))) ?_ (.cons (.read 182) ?_ (.nil _))))⟩
+    all_goals unfold Syntax.Inside; decide
+  obtain ⟨w,a⟩ := arms
+  refine ⟨w,a,outcomes (ns := [9,9,13,9])
+    (ms := [9223372036854775807,9223372036854775807,9223372036854775807]) a ?_ ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
 
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

@@ -65,7 +65,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.Checked.block, ``ChoiceList.bind_checked, ``ChoiceList.Arm.checked,
       ``ChoiceList.CheckedList.cons, ``ChoiceList.Arms.checked, ``ChoiceList.CheckedList.choice,
       ``ChoiceList.CheckedList.trace, ``ChoiceList.accepted, ``Series.earlier,
-      ``ChoiceList.sample_arms, ``ChoiceList.control] do
+      ``ChoiceList.sample_arms, ``ChoiceList.control,
+      ``Levels.descendAt, ``ChoiceList.Arm.series, ``ChoiceList.nested_checked,
+      ``ChoiceList.Arm.width, ``ChoiceList.Arms.before, ``ChoiceList.placement,
+      ``ChoiceList.compact_series, ``ChoiceList.second_control, ``ChoiceList.third_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -404,7 +407,51 @@ private def choiceListMutations : IO Unit := do
     readX 183,result 193 3,readX 203,result 213 1]
   let _ ← check "eight arms" eight 7 [9,1,9,2,9,3,9,1] false (report := false)
 
+/-- The first shadow must not leak into the nested choice, and failure
+inside it must leave earlier and later siblings in their original order. -/
+private def placementMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.second
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "second arm invalid")
+  unless src.size.depth == 16 do throw (IO.userError "expected full-depth second arm")
+  for (n,ns,err) in [(7,[12,16,12,10,9],false),(max-9,[12,max,max-4,max-6,max-7],false),
+      (max-5,[12,max,max-2,max-3],true),(max-3,[12,max,max-1],true),
+      (max-2,[12,max],true),(max,[],true)] do
+    let _ ← check "second arm" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "second arm refused")
+  localReads st ([153,158,162,166,175,192,208,221].map fun lo => (lo,"x"))
+  let .ok t := trFull st | throw (IO.userError "second arm translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [.letAct y b first,middle,last]) := m.next
+    | throw (IO.userError "expected a shadow before the nested arm")
+  let leaked := TypedTLA.Action.letAct x a (.any [.letAct y b (.any [first,middle]),last])
+  unless decide (m.evA (targetEnv 7) leaked = ([.int 12,.int 19,.int 15,.int 13,.int 9],false)) &&
+      decide (m.evA (targetEnv (max-2)) leaked =
+        ([.int 12,.int 19,.int 15,.int 13,.int max],false)) do
+    throw (IO.userError "leaked first binding did not mask the nested overflow")
+  -- An earlier failure also leaves the nested arm enabled.
+  let early := ChoiceList.compute 143 146 (Levels.shift 143 9)
+  let _ ← check "earlier overflow" (ChoiceList.model (early :: ChoiceList.second.tail))
+    (max-9) [max,max-4,max-6,max-7] true (report := false)
+  let third := ChoiceList.model ChoiceList.third
+  let _ ← check "third arm" third 7 [9,9,13,9] false (report := false)
+  let _ ← check "third arm overflow" third (max-2) [max,max,max] true (report := false)
+  let .ok later := Pipeline.Surface.Front.run third "demo" | throw (IO.userError "third arm refused")
+  localReads later ([150,160,166,175,189].map fun lo => (lo,"x"))
+  -- At 164 one shift ends exactly at the final return. A second shift
+  -- or a fourth arm position runs out of span space before depth runs out.
+  let edge := ChoiceList.model [readX 143,readX 153,ChoiceList.nestedAt 164 [] [1],readX 198]
+  let _ ← check "last shift" edge 7 [9,9,10,10,9] false (report := false)
+  for es in [[readX 143,readX 153,ChoiceList.nestedAt 163 [] [1,2],readX 214],
+      [readX 143,readX 153,readX 163,ChoiceList.nestedAt 173 [] []]] do
+    let bad := ChoiceList.model es
+    let some raw := Fragment.read bad "demo" | throw (IO.userError "expected readable span control")
+    unless raw.size.depth ≤ 16 && raw.size.nodes ≤ 256 && !Fragment.wellFormed bad &&
+        (Fragment.bounded bad "demo").isNone do
+      throw (IO.userError "expected isolated span rejection")
+
 #eval show IO Unit from do
+  placementMutations
   choiceListMutations
   levelMutations
   lexicalMutations
