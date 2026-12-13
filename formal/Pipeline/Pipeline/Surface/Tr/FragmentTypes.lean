@@ -15,7 +15,7 @@ private def enumOf : Item → Option TypeItem
   | .type t => some t
   | _ => none
 
-private def typeNameOf : Item → Option String
+def typeNameOf : _root_.Surface.Item → Option String
   | .struct r => some r.name.text
   | .type t => some t.name.text
   | _ => none
@@ -83,8 +83,10 @@ private theorem fresh_schema {xs : List Item} {r s}
       subst t
       exact List.isEmpty_iff.mp recOk.1.1.1.1
 
-private theorem fresh_types {g : Graph} {m : String} {src : Source} (v : Valid g m src)
-    {f : SourceFile} (hf : g.files = [f]) : FreshTypes f.ast.items := by
+private theorem read_schema {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+    {f : SourceFile} (hf : g.files = [f]) :
+    ∃ r s, f.ast.items.filterMap recordOf = [r] ∧
+      schema r (f.ast.items.filterMap enumOf) = some s := by
   have h := v.1
   unfold read at h
   rw [hf] at h
@@ -95,9 +97,12 @@ private theorem fresh_types {g : Graph} {m : String} {src : Source} (v : Valid g
   split at h <;> try contradiction
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨_, _, s, hs, _⟩ := h
-  apply fresh_schema (r := r) (s := s)
-  · exact hr
-  · exact hs
+  exact ⟨r, s, hr, hs⟩
+
+private theorem fresh_types {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+    {f : SourceFile} (hf : g.files = [f]) : FreshTypes f.ast.items := by
+  obtain ⟨_, _, one, hs⟩ := read_schema v hf
+  exact fresh_schema one hs
 
 private abbrev Given := List (String × _root_.Surface.ModelEntry)
 
@@ -183,7 +188,8 @@ private theorem root_fold (xs : List Item) (st : Check.St) :
     rw [List.foldl_cons, ih]
     cases x <;> rfl
 
-private theorem run_root {α : Type} (a : α) (act : Check.M α) (st st' : Check.St)
+/-- Entering and restoring the sole unit leaves the cursor unchanged. -/
+theorem run_root {α : Type} (a : α) (act : Check.M α) (st st' : Check.St)
     (h : st.cur = 0) (h' : st'.cur = 0)
     (run : act.run st = .ok (a, st')) :
     (Check.inUnit 0 act).run st = .ok (a, st') := by
@@ -378,20 +384,10 @@ theorem schema_fields {g : Graph} {m : String} {src : Source} (v : Valid g m src
       (∀ d ∈ r.fields, ∃ t, s.resolve false d.ty = some t ∧ t ≠ .state) ∧
       ∀ x, (s.enums.lookup x).isSome →
         x ∉ Check.builtinTypes ∧ ∃ i, st.names.get? x = some (.def_ i) := by
-  have h := v.1
-  unfold read at h
-  rw [hf] at h
-  dsimp only at h
-  split at h <;> try contradiction
-  rename_i r' one
+  obtain ⟨r', _, one, hs⟩ := read_schema v hf
   have mem : r ∈ f.ast.items.filterMap recordOf := List.mem_filterMap.mpr ⟨_, hr, rfl⟩
-  change f.ast.items.filterMap recordOf = [r'] at one
   rw [one, List.mem_singleton] at mem
   subst r'
-  split at h <;> try contradiction
-  split at h <;> try contradiction
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨_, _, s, hs, _⟩ := h
   unfold schema at hs
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hs
   obtain ⟨_, _, _, _, enums, he, _, nd, _, fields, _⟩ := hs
@@ -419,5 +415,80 @@ theorem schema_fields {g : Graph} {m : String} {src : Source} (v : Valid g m src
       exact List.mem_filterMap.mpr ⟨_, hi, rfl⟩
     refine ⟨?_, allocated _ initial _ (.inl inNames)⟩
     simpa using (fresh_types v hf).2.1 x inNames
+
+/-- The three surface spellings of a zero-field constructor. -/
+def Nullary (d : _root_.Surface.CtorDecl) : Prop :=
+  d.payload = .none ∨ d.payload = .named [] ∨ d.payload = .positional []
+
+def EnumShape (t : TypeItem) : Prop :=
+  t.typeParams = [] ∧ ∃ cs, t.def_ = .variant cs ∧
+    (cs.map (·.name.text)).Nodup ∧ ∀ d ∈ cs, Nullary d
+
+private theorem enum_shape {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+    {f : SourceFile} (hf : g.files = [f]) {t : TypeItem} (ht : .type t ∈ f.ast.items) :
+    EnumShape t := by
+  obtain ⟨_, _, _, hs⟩ := read_schema v hf
+  unfold schema at hs
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hs
+  obtain ⟨_, _, _, _, _, he, _⟩ := hs
+  obtain ⟨_, hy⟩ := each_success he t (List.mem_filterMap.mpr ⟨_, ht, rfl⟩)
+  split at hy <;> try contradiction
+  rename_i cs eq
+  obtain ⟨_, guardOk, _⟩ := Option.bind_eq_some_iff.mp hy
+  simp only [guard, Bool.and_eq_true, decide_eq_true_eq] at guardOk
+  split at guardOk <;> try contradiction
+  rename_i ok
+  refine ⟨List.isEmpty_iff.mp ok.1.1.1.1.1, cs, eq, ok.1.1.2, ?_⟩
+  intro d hd
+  have hd' := List.all_eq_true.mp ok.2 d hd
+  unfold Nullary
+  split at hd' <;> first | contradiction | simp_all only [true_or, or_true, eq_self]
+
+private def Slot (st : Check.St) (x : String) : Prop :=
+  ∃ id k, st.names.get? x = some (.def_ id) ∧ st.types[id]? = some ⟨x, k⟩
+
+private theorem push_slot (st : Check.St) (x y : String) (k : Check.DefKind)
+    (h : x = y ∨ Slot st x) : Slot (allocate st y k) x := by
+  by_cases e : y = x
+  · subst y
+    exact ⟨st.types.size, k, by simp [allocate], by simp [allocate]⟩
+  obtain ⟨id, kind, hit, atId⟩ := h.resolve_left (Ne.symm e)
+  have lt : id < st.types.size := (Array.getElem?_eq_some_iff.mp atId).choose
+  exact ⟨id, kind, by simp only [allocate, Std.HashMap.get?_insert, beq_iff_eq, ite_eq_right e, hit],
+    by simp only [allocate, Array.getElem?_push, ite_eq_right (Nat.ne_of_lt lt), atId]⟩
+
+private theorem slots (xs : List Item) (st : Check.St) (x : String)
+    (h : x ∈ xs.filterMap typeNameOf ∨ Slot st x) :
+    Slot (xs.foldl allocateItem st) x := by
+  induction xs generalizing st with
+  | nil => simpa using h
+  | cons i xs ih =>
+    apply ih
+    cases i <;> simp only [List.filterMap_cons, typeNameOf, List.mem_cons,
+      allocateItem] at h ⊢ <;> try exact h
+    all_goals
+      rcases h with (e | mem) | old
+      · exact .inr (push_slot _ _ _ _ (.inl e))
+      · exact .inl mem
+      · exact .inr (push_slot _ _ _ _ (.inr old))
+
+private theorem ctors_fold (xs : List Item) (st : Check.St) :
+    (xs.foldl allocateItem st).ctors = st.ctors := by
+  induction xs generalizing st with
+  | nil => rfl
+  | cons x xs ih => rw [List.foldl_cons, ih]; cases x <;> rfl
+
+/-- Every declared name points at an actual slot bearing that name.
+Allocation does not yet register any constructor. -/
+theorem definition_inputs {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+    {f : SourceFile} (hf : g.files = [f]) (initial : Check.St) :
+    let st := f.ast.items.foldl allocateItem initial
+    st.units = initial.units ∧ st.ctors = initial.ctors ∧
+    (f.ast.items.filterMap typeNameOf).Nodup ∧
+    (∀ x ∈ f.ast.items.filterMap typeNameOf, ∃ id k,
+      st.names.get? x = some (.def_ id) ∧ st.types[id]? = some ⟨x, k⟩) ∧
+    ∀ t, .type t ∈ f.ast.items → EnumShape t := by
+  exact ⟨(unchanged _ _).1, ctors_fold _ _, (fresh_types v hf).1,
+    fun x hx => slots _ _ x (.inl hx), fun _ ht => enum_shape v hf ht⟩
 
 end Pipeline.Surface.Tr.Fragment

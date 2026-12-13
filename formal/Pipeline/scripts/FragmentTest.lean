@@ -11,8 +11,9 @@ open Surface
   let std := [``propext, ``Classical.choice, ``Quot.sound]
   for n in [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
             ``pure_read, ``no_lift, ``no_interfaces, ``resolve_plain, ``single_unit,
-            ``front_plain, ``declare_types, ``declaration_passes, ``schema_fields,
+            ``front_plain, ``run_root, ``declare_types, ``declaration_passes, ``schema_fields,
             ``named_type, ``bool_type, ``int_type, ``check_fields, ``allocated_fields,
+            ``definition_inputs, ``define_types, ``constructor_index, ``constructor_at,
             ``discipline_plain, ``accept_plain, ``bounded_iff,
             ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
             ``match_bytes, ``match_fresh, ``match_local, ``named_state,
@@ -127,11 +128,28 @@ private def controls (g limit : Graph) : IO Unit := do
         | e => e }
     | i => i)
 
+-- The record sits between the two enums, refers forward to Other, and
+-- separates the two writes to the same constructor key.
+private def orderedTypes (st : Check.St) : IO Unit := do
+  let #[.mk "E" (.variant left), .mk "S" (.struct fields), .mk "Other" (.variant right)] :=
+      st.types | throw (IO.userError "unexpected declaration order")
+  ensure (left.map (·.name) == ["First", "Shared", "Last"] &&
+    right.map (·.name) == ["Shared", "End"] &&
+    (left ++ right).all (·.fields.isEmpty)) "unexpected nullary layout"
+  ensure (fields.map (fun f => (f.name, f.ty)) == [("e", .def_ 0), ("other", .def_ 2)])
+    "record lost a field or a declared type"
+  ensure (st.ctors.get? "Shared" == some [(0, 1), (2, 0)] &&
+    st.ctors.get? "First" == some [(0, 0)] && st.ctors.get? "Last" == some [(0, 2)] &&
+    st.ctors.get? "End" == some [(2, 1)] && (st.ctors.get? "Missing").isNone)
+    "unexpected constructor owners or indices"
+  IO.println "ordered-types E, S, Other with Shared at (0,1) and (2,0)"
+
 private def verify (label : String) (g : Graph) (size : Size) (sameType := false) : IO Bool := do
   let some src := bounded g "demo" | throw (IO.userError s!"invalid source {label}")
   ensure (src.size == size) s!"{label} size {repr src.size}"
   IO.println s!"{label} valid {repr src.size}"
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
+  if label == "ordered-types" then orderedTypes st
   match accept g "demo" with
   | .error e =>
     IO.println s!"{label} Front.run ok, accept refused: {e}"
@@ -281,7 +299,7 @@ private def regressions (exporter : String) (control capture : Graph) : IO Unit 
       ("capture", none, ⟨59,8⟩), ("u8", none, ⟨59,8⟩), ("Self", none, ⟨59,8⟩),
       ("free-next", none, ⟨44,7⟩),
       ("named", some Witness.named, ⟨60,8⟩), ("named-step", some namedStep, ⟨60,8⟩),
-      ("free", none, ⟨43,7⟩),
+      ("free", none, ⟨43,7⟩), ("ordered-types", none, ⟨55,7⟩),
       ("self-let", none, ⟨63,8⟩), ("context", none, ⟨71,8⟩),
       ("shorthand", none, ⟨71,8⟩)] : List (String × Option Graph × Size)) do
     let g ← if label == "capture" then pure capture else fixture exporter label expected
