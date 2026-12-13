@@ -65,6 +65,94 @@ fn a_bound_interface_loads_as_its_handler() {
     assert!(!shown.contains("\"Net\""), "{shown}");
 }
 
+mod handler_selection {
+    use super::{INIT, STEP, load, spec};
+    use spock_ir::{Program, Type, TypeDefKind, TypeId};
+    use spock_syntax::{Diagnostic, Span};
+
+    const FLAG: &str = "
+        struct Flag { sent: Bool }
+        impl Net for Flag {
+            action new() -> Flag { Flag { sent: false } }
+            action send(self, to: Node) -> (Flag, Sent) { (Flag { sent: true }, Sent::Delivered) }
+        }
+    ";
+
+    fn field_type<'a>(p: &'a Program, owner: TypeId, name: &str) -> &'a Type {
+        let def = p.def(owner);
+        let TypeDefKind::Struct(fields) = &def.kind else { panic!("expected struct {}", def.name) };
+        p.ty(fields.iter().find(|f| f.name == name).unwrap().ty)
+    }
+
+    #[test]
+    fn expanded_names_select_the_concrete_state_and_operations() {
+        // Put both implementations before State so either choice lowers successfully.
+        let source = spec(INIT, STEP, "", "type Net = any Net;")
+            .replace("struct State", &format!("{FLAG}struct State"));
+        let models = spock_types::models(&spock_syntax::parse(&source).unwrap());
+        assert_eq!(models, ["m[Net=Bag]", "m[Net=Flag]"]);
+        for (model, handler) in models.iter().zip(["Bag", "Flag"]) {
+            let p = load("effects.spock", &source, Some(model)).unwrap();
+            assert_eq!(p.validate(), Ok(()));
+            assert_eq!(&p.model.name, model);
+            let Type::Def(id) = field_type(&p, p.state, "net") else { panic!("{model}") };
+            assert_eq!(p.def(*id).name, handler, "{model}");
+            if handler == "Bag" {
+                assert!(matches!(field_type(&p, *id, "flight"), Type::Set(_)));
+            } else {
+                assert_eq!(field_type(&p, *id, "sent"), &Type::Bool);
+            }
+            let mut ops: Vec<_> = p
+                .actions
+                .iter()
+                .filter_map(|a| {
+                    let op = a.op.as_ref()?;
+                    Some((a.name.clone(), op.interface.as_str(), op.op.as_str(), op.constructs()))
+                })
+                .collect();
+            ops.sort_unstable();
+            assert_eq!(
+                ops,
+                [
+                    (format!("{handler}::new"), "Net", "new", true),
+                    (format!("{handler}::send"), "Net", "send", false),
+                ],
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_effect_implementation_is_opaque_when_unselected() {
+        let field = "spares: Set<Flag>";
+        // Store has no impl. Even if every impl is mistaken for a handler, its fields
+        // must still be checked (State itself has an inherent impl).
+        let source = spec(INIT, STEP, "", "type Net = Bag;")
+            .replace("n: Int", "store: Store")
+            .replace("n: 0", "store: Store { spares: {} }")
+            + FLAG
+            + &format!("struct Store {{ {field} }}");
+        // The same methods in an inherent impl leave Flag an ordinary data type.
+        let ordinary = source.replace("impl Net for Flag", "impl Flag");
+        let p = load("effects.spock", &ordinary, Some("m")).unwrap();
+        assert_eq!(p.validate(), Ok(()));
+        let Type::Def(store) = field_type(&p, p.state, "store") else { panic!("expected Store") };
+        assert_eq!(p.def(*store).name, "Store");
+        let Type::Set(elem) = field_type(&p, *store, "spares") else { panic!("expected set") };
+        let Type::Def(id) = p.ty(*elem) else { panic!("expected Flag") };
+        assert_eq!(p.def(*id).name, "Flag");
+
+        let lo = source.find(field).unwrap();
+        let expected = Diagnostic::new(
+            Span::new(lo, lo + field.len()),
+            "Flag is a handler, so it can't be a field's type: only the model's `type T = Flag;` \
+             and Flag's own actions and functions name it, so that the model means the \
+             same whichever implementation it binds",
+        );
+        assert_eq!(load("effects.spock", &source, Some("m")).unwrap_err(), expected);
+    }
+}
+
 #[test]
 fn a_model_must_bind_the_interface() {
     let message = load("effects.spock", &spec(INIT, STEP, "", ""), None).unwrap_err().message;
