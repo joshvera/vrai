@@ -27,10 +27,13 @@ or when a declaration under a signed-off claim has changed since the commit it w
 
 | Source | Commit | Note |
 |---|---|---|
-| joshvera/vrai `main` | `6a01069` | C1 to C3, C5 to C7 |
-| joshvera/vrai PR 127 | `17f38294` | C4 |
+| joshvera/vrai `origin/main` | `b6941261834f606c7b8f46737684cdbeb38e430a` | C1 to C7, local tracking ref at this refresh |
 | joshvera/conformance-testbed `main` | `4fe6f53` | C8, C10 |
-| joshvera/conformance-testbed `claude/project-thread-b12j1d` | `21f8d8c` | C9, not merged |
+| joshvera/conformance-testbed `main` | `21f8d8c` | C9, historical pin in main's history |
+
+The table names the evidence revisions. Individual source links can point to an
+earlier commit when the excerpt still matches. The historical testbed pins
+below are the sources for the excerpts.
 
 **Not in this packet.** The effect discipline (opacity, linearity, commit rule): the Rust check
 users run is a first pass "nothing relies on" (`docs/discipline.md`), and the proved checker
@@ -385,6 +388,14 @@ def Quiet (M : Model) (s : Val) : Prop :=
    covered) suffice for `Safe` without further hypotheses? This is the one place a weak
    statement would make every per-model verdict meaningless.
 8. Which models have a theorem, and which have only a CI comparison?
+
+**Scope on main.** [#238](https://github.com/joshvera/vrai/pull/238) carries
+the admitted initial state into the IR and distinguishes stateful
+`empty_init` (exit 1) from assumption-only `no_states`. The broader
+[released-binary objective](https://github.com/joshvera/vrai/issues/273)
+still needs evidence from the input file through the reported verdict,
+with each requested property, fairness condition and counterexample
+accounted for. The selected-model theorems above leave that work open.
 
 ---
 
@@ -1161,6 +1172,14 @@ def entriesOf (st : _root_.Surface.Check.St) : List _root_.Surface.ModelEntry :=
    sets, `range_len.spock`) was found by that diff on Dec 10, not by reading. Is "typed by
    construction, validated by sampled diffs" acceptable as the base for C1 to C3?
 
+**Corpus evidence.** The [translation baseline](../../research/translation-gaps/README.md)
+([#271](https://github.com/joshvera/vrai/pull/271)) counts 264 accepted models from
+153 entries, with IR for each. Of 151 requested temporal properties, 41
+could not be translated, across 33 models. Acceptance therefore leaves
+some requests without a Lean meaning. The baseline also records the two
+lowering checks separately (C5). The proof obligations in #248 and #249
+remain open.
+
 ---
 
 ## C5. spock's lowering agrees with the typed translator (F0020, PR 67)
@@ -1261,7 +1280,10 @@ structure IRSafe : Prop where
    which samples. Is this stated wherever C5 is cited?
 3. `IRLocal.steps` checks only `ownStepProps`, so a refinement's step properties are outside
    it. Is that excluded in F0020's text?
-4. The check covers the models it accepts (188 listed in `ci/lowercheck_proved.txt` at 6a01069); refused models have no C5 result.
+4. The [baseline](../../research/translation-gaps/README.md) counts 188 passing proved
+   checks and 76 unproved pairs. Of those 76, 45 match under the experimental
+   normalizer. What would justify transfer for a pair that only the normalizer
+   accepts? The proved check still needs a separate `IRSafe` result.
 
 ---
 
@@ -1567,6 +1589,18 @@ theorem verdict_accepts_of_skips {lines : List (Line Lab W Ob)} (hR : R s‚ÇÅ s‚Ç
    `verdict` on real logs. If that is right, C7 is a theorem about a design, not about the
    validator users run.
 
+**Rust evidence.** Experimental M1 captures the took-only prefix of a
+mapped drive failure and seals it after host receipt validation and a
+batch comparison ([#233](https://github.com/joshvera/vrai/pull/233)).
+Omitted `saw` and `[]` both mean zero hook observations
+([#243](https://github.com/joshvera/vrai/pull/243)).
+The [M2 matrix](../research/agent-loop/replay-m2-matrix.md)
+([#253](https://github.com/joshvera/vrai/pull/253)) sets the offline evidence
+boundary. M2 v1 requires an independently supplied original package ID.
+A missing or mismatched ID calls for exit 150. The offline reader remains
+pending on main. The [capture and replay findings](findings.md#capture-and-offline-replay)
+give examples of what the experiments detect and what they leave open.
+
 ---
 
 ## C8. redb model crash safety under reordering without early eviction or on a strict disk
@@ -1724,13 +1758,23 @@ model cert {
 3. `as_store` maps `dur` through `hist[d]`. Is reading the durable state through the history the
    right abstraction of "what an open would serve"?
 
+**For Josh.** [#259](https://github.com/joshvera/vrai/issues/259) tracks moving
+the historical pins to the corrected store and the three certified models,
+then reconciling the [property ledger](../F0023-property-ledger.md#shortcuts)
+with their inherited settings. Testbed [PR 48](https://github.com/joshvera/conformance-testbed/pull/48)
+is pending. Its proposed bound omits unversioned abort entries from the
+pending queue while keeping their power-loss cut. The branch reports a
+bounded Spock search for eviction-enabled `cert` and no certificate.
+Keep the three configurations above as the limit of the certificate claim.
+
 ---
 
 ## C9. raft-rs: the committed-log spec
 
 **Claim.** `raftrs.spock`'s `cert3` (3 nodes, restarts reloading Storage) refines the committed
-log of `raftrs_commit.spock`; `cert3_small`'s certificate passes the Lean checker. (testbed
-branch `claude/project-thread-b12j1d`, not merged)
+log of `raftrs_commit.spock`; `cert3_small`'s certificate passes the Lean checker.
+This evidence is pinned to testbed `21f8d8c`, now in main's history. Later
+changes to the model are outside the pinned result.
 
 <!-- item: raftrs.commit -->
 [`specs/raftrs/raftrs_commit.spock:1-33`](https://github.com/joshvera/conformance-testbed/blob/21f8d8c/specs/raftrs/raftrs_commit.spock#L1-L33) (testbed)
