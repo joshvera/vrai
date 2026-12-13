@@ -94,6 +94,28 @@ theorem match_local (cx : Cx) (Γ : TyEnv) (fuel : Nat) (sp : SSpan)
   simp only [Cx.bind, Cx.bindVar, List.lookup, beq_self_eq_true]
   exact lookup_var arm _ _ localTy
 
+/-- A valid source takes the ordinary binding path. Preserve any checker
+error, without requiring that the front end has already succeeded. -/
+theorem checked_state_valid {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cx : Cx) (fn : SFn) :
+    (Front.run g m >>= fun st => ({ cx with st } : Cx).checkedState fn) =
+      (Front.run g m).map (fun st => ({ cx with st } : Cx).bindState fn) := by
+  obtain ⟨f, mo, _, _, _, _, eq⟩ := front_plain v
+  rw [eq]
+  dsimp only
+  let units : Array _root_.Surface.Check.SrcUnit := #[⟨f.ast, g.entry, "", none, []⟩]
+  let model : _root_.Surface.Check.ResolvedModel := ⟨mo.name, mo.span, mo.entries⟩
+  cases (_root_.Surface.Check.run false).run { units, model, record := true } with
+  | error => rfl
+  | ok result => cases result; rfl
+
+/-- Neither translation may introduce a named state binding with effects. -/
+theorem checked_state_effects (cx : Cx) (fn : SFn) (effects : cx.st.effects ≠ [])
+    (named : fn.selfParam = none) : ∃ msg, cx.checkedState fn = .error msg := by
+  cases h : cx.st.effects with
+  | nil => exact False.elim (effects h)
+  | cons => simp [Cx.checkedState, h, named]; exact ⟨_, rfl⟩
+
 /-- For both state predicates and next actions, a named state input
 resolves to the target's current record, even if another local shadows
 the same name in the surrounding translation context. -/

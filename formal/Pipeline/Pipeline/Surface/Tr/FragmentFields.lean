@@ -3,8 +3,8 @@ import Pipeline.Surface.Tr.FragmentTypes
 /-! # Experimental F0019 / #248, scalar field lookup
 
 The table invariant below concerns the names and indices stored by the
-declaration pass. No successful checker call is assumed. Connecting the
-table and field judgments to every valid schema is still open.
+declaration pass. The field loop is checked against the allocated table
+for every valid source. No successful checker call is assumed.
 -/
 
 namespace Pipeline.Surface.Tr.Fragment
@@ -132,5 +132,85 @@ theorem check_fields {st : St} (scope : PlainScope st) {ds : List _root_.Surface
   refine ⟨fs, ?_, ok⟩
   rw [run]
   rfl
+
+private theorem no_bv (x : String) (h : fixedWidth x = false) :
+    bvType? x = none := by
+  unfold fixedWidth at h
+  unfold bvType?
+  split <;> simp_all
+
+private theorem scalar_field {st : St} {s : Schema} {te : _root_.Surface.TypeExpr}
+    {t : SortTy} (h : s.resolve false te = some t) (scalar : t ≠ .state)
+    (names : ∀ x, (s.enums.lookup x).isSome →
+      x ∉ builtinTypes ∧ ∃ i, st.names.get? x = some (.def_ i)) :
+    ∃ ty, FieldType st te ty := by
+  unfold Schema.resolve at h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨x, hx, h⟩ := h
+  unfold typeName at hx
+  split at hx <;> try contradiction
+  rename_i p sp
+  cases p with
+  | mk segs loc =>
+    simp only [one, Option.bind_eq_bind] at hx
+    split at hx <;> try contradiction
+    rename_i id
+    obtain ⟨_, _, hx⟩ := Option.bind_eq_some_iff.mp hx
+    cases hx
+    cases id with
+    | mk x pos =>
+      dsimp only at h
+      split at h
+      · exact ⟨_, .int ..⟩
+      · exact ⟨_, .bool ..⟩
+      · simp [guard, failure] at h
+      · rename_i other
+        simp [guard, failure] at h
+        split at h <;> try contradiction
+        rename_i width
+        simp only [Option.bind_some] at h
+        split at h
+        · exact False.elim (scalar (Option.some.inj h.symm))
+        split at h <;> try contradiction
+        rename_i enumName
+        obtain ⟨builtin, i, hit⟩ := names x enumName
+        exact ⟨_, .named _ _ _ i hit other (no_bv x width) builtin⟩
+
+private theorem allocated_scope (xs : List _root_.Surface.Item) (st : St) (h : PlainScope st) :
+    PlainScope (xs.foldl allocateItem st) := by
+  induction xs generalizing st with
+  | nil => exact h
+  | cons x xs ih =>
+    apply ih
+    cases x <;> exact ⟨h.cur, h.root, h.subs, h.structs, h.types⟩
+
+/-- The actual allocated name table suffices for the field loop. This
+checks the loop in isolation. Lifting it through preceding variant
+definitions in the ordered traversal of defineTypes remains separate. -/
+theorem allocated_fields {g : Graph} {m : String} {src : Source} (v : Valid g m src) :
+    ∃ f mo, g.files = [f] ∧ Effects.models f.ast = [mo] ∧
+      Check.resolveModel f.ast m = .ok ⟨mo.name, mo.span, mo.entries⟩ ∧
+      let model : Check.ResolvedModel := ⟨mo.name, mo.span, mo.entries⟩
+      let units : Array Check.SrcUnit := #[⟨f.ast, g.entry, "", none, []⟩]
+      let initial : St := { units, model, record := true }
+      let st := f.ast.items.foldl allocateItem initial
+      (do
+        Check.declareTypes
+        Check.declareConsts false
+        Check.checkGivens : Check.M Unit).run initial = .ok ((), st) ∧
+      PlainScope st ∧ ∀ r : StructItem, .struct r ∈ f.ast.items →
+        ∃ fs, (Check.fields r.fields).run st = .ok (fs, st) ∧ Fields st r.fields fs := by
+  obtain ⟨f, mo, hf, hm, resolved, passes⟩ := declaration_passes v
+  let model : Check.ResolvedModel := ⟨mo.name, mo.span, mo.entries⟩
+  let units : Array Check.SrcUnit := #[⟨f.ast, g.entry, "", none, []⟩]
+  let initial : St := { units, model, record := true }
+  have plain := allocated_scope f.ast.items initial ⟨rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨f, mo, hf, hm, resolved, passes, plain, ?_⟩
+  intro r hr
+  obtain ⟨nd, s, fields, names⟩ := schema_fields v hf hr initial
+  refine check_fields plain nd ?_
+  intro d hd
+  obtain ⟨t, ht, scalar⟩ := fields d hd
+  exact scalar_field ht scalar names
 
 end Pipeline.Surface.Tr.Fragment

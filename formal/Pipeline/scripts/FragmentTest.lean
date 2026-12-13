@@ -11,11 +11,12 @@ open Surface
   let std := [``propext, ``Classical.choice, ``Quot.sound]
   for n in [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
             ``pure_read, ``no_lift, ``no_interfaces, ``resolve_plain, ``single_unit,
-            ``front_plain, ``declare_types, ``declaration_passes,
-            ``named_type, ``bool_type, ``int_type, ``check_fields,
+            ``front_plain, ``declare_types, ``declaration_passes, ``schema_fields,
+            ``named_type, ``bool_type, ``int_type, ``check_fields, ``allocated_fields,
             ``discipline_plain, ``accept_plain, ``bounded_iff,
             ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
-            ``match_bytes, ``match_fresh, ``match_local, ``named_state] do
+            ``match_bytes, ``match_fresh, ``match_local, ``named_state,
+            ``checked_state_valid, ``checked_state_effects] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -180,10 +181,54 @@ private def fixture (exporter label : String) (expected : Option Graph := none) 
     ensure (encFile f.ast == encFile w.ast) s!"{label} differs from kernel fixture"
   return g
 
+-- Keep models in separate files. Rust checks handle-bearing signatures
+-- throughout a file, even when the selected model does not use them.
+private def effectCases (exporter : String) : IO (List String) := do
+  let mut failures := []
+  for (m, reason) in [("named", "named state parameter"), ("freeNext", "named state parameter"),
+      ("predicate", "named state parameter"), ("freeInit", "free init"),
+      ("receiver", "Net moved"), ("threaded", "")] do
+    let g ← fixture exporter (if m == "named" then "effect" else s!"effect-{m}")
+    let [file] := g.files | throw (IO.userError s!"{m} missing effect entry")
+    ensure ((bounded g m).isNone) s!"effect model {m} entered the fragment"
+    let st ← IO.ofExcept (Pipeline.Surface.Front.run g m)
+    ensure (!st.effects.isEmpty) s!"{m} lost its effect"
+    let erased ← IO.ofExcept (SurfaceErase.file file.ast)
+    let check {α : Type} (path : String) (r : Except String α) : IO Bool := do
+      match r with
+      | .ok _ =>
+        IO.println s!"effect {m} {path} ok"
+        return reason.isEmpty
+      | .error msg =>
+        IO.println s!"effect {m} {path} refused: {msg}"
+        return !reason.isEmpty && msg.contains reason
+    unless ← check "accept" (accept g m) do failures := s!"{m} accept" :: failures
+    unless ← check "trFx" (trFx st erased m) do failures := s!"{m} trFx" :: failures
+  return failures
+
 private def regressions (exporter : String) (control capture : Graph) : IO Unit := do
   let collision := body control "allowed" fun _ => .mk (.bool true) ⟨79,80⟩
   let empty := body control "allowed" fun _ => .mk (.bool true) ⟨265,265⟩
-  let mut failures := []
+  let mut failures ← effectCases exporter
+  -- In a type expression, contextual spellings win even if the same
+  -- name is present in the declaration table.
+  for x in ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "Self"] do
+    let s : Schema := ⟨"S", [(x, ["A"])], []⟩
+    let ty := Witness.ty x 0
+    let inside := if x == "Self" then some SortTy.state else none
+    unless (s.resolve false ty).isNone && s.resolve true ty == inside do
+      failures := s!"contextual type {x}" :: failures
+  for spelling in ["u8", "Self"] do
+    let label := spelling ++ "-annotation"
+    let g ← fixture exporter label
+    ensure (wellFormed g) s!"malformed {label} fixture"
+    let .error msg := Pipeline.Surface.Front.run g "demo"
+      | throw (IO.userError s!"checker accepted {label}")
+    IO.println s!"{label} Front.run refused: {msg}"
+    if (read g "demo").isSome || (bounded g "demo").isSome then
+      IO.println s!"source unexpectedly accepted {label}"
+      failures := label :: failures
+    else IO.println s!"rejected {label}"
   for (label, g) in [("conflicting span", collision), ("empty span", empty),
       ("invalid identifier", Witness.graph "a.b"), ("keyword", Witness.graph "let"),
       ("bare None", ← fixture exporter "bare-None"), ("bare Some", ← fixture exporter "bare-Some")] do
@@ -196,7 +241,8 @@ private def regressions (exporter : String) (control capture : Graph) : IO Unit 
       failures := label :: failures
     else IO.println s!"rejected {label}"
   for (label, expected, size) in ([
-      ("capture", none, ⟨59,8⟩),
+      ("capture", none, ⟨59,8⟩), ("u8", none, ⟨59,8⟩), ("Self", none, ⟨59,8⟩),
+      ("free-next", none, ⟨44,7⟩),
       ("named", some Witness.named, ⟨60,8⟩), ("named-step", some namedStep, ⟨60,8⟩),
       ("free", none, ⟨43,7⟩), ("same-type", none, ⟨57,8⟩),
       ("self-let", none, ⟨63,8⟩), ("context", none, ⟨71,8⟩),

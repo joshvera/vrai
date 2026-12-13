@@ -247,6 +247,10 @@ def behaviorOf (st : _root_.Surface.Check.St) : E Behavior := do
   let some initRef := settingIn entries "init" | throw "translator: the model has no init"
   let some nextRef := settingIn entries "next" | throw "translator: the model has no next"
   let init ← action initRef
+  -- Handles.settingActs only follows qualified state actions.
+  if !st.effects.isEmpty then
+    if let .mk (.path ⟨[_], _⟩) _ := initRef then
+      throw "translator: free init with effects is outside handle tracking"
   -- Keep the state name used by spock, including generic instances like Ring<Node>.
   let state := match initRef with
     | .mk (.genericPath _ _ (some m)) _ => (init.2.2.dropEnd (m.text.length + 2)).toString
@@ -267,6 +271,13 @@ def Cx.bindState (cx : Cx) (f : SFn) : Cx :=
   | none, [.mk x _ _] => cx.bindVar x.text "self"
   | _, _ => { cx with self := some "self" }
 
+/-- Handles.action and Handles.function track a syntactic receiver only.
+Both the plain and ambient translations retain the checked effects here. -/
+def Cx.checkedState (cx : Cx) (f : SFn) : E Cx := do
+  if !cx.st.effects.isEmpty && f.selfParam.isNone then
+    throw s!"translator: named state parameter of {f.name.text} with effects is outside handle tracking"
+  return cx.bindState f
+
 /-- A checked predicate over the current record (`elabPred`). -/
 def statePredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
     (fu : _root_.Surface.FnItem × Nat × String) : E (Tm .empty (Γ.extend "self" S) .bool) := do
@@ -276,7 +287,7 @@ def statePredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
   let fname := f.name.text
   let cx : Cx := { st, unit := u, key, fn := fname, stack := [fname] }
   let .mk stmts tail _ := f.body
-  trBlockAt 1000 .empty (Γ.extend "self" S) (cx.bindState f) .bool stmts tail
+  trBlockAt 1000 .empty (Γ.extend "self" S) (← cx.checkedState f) .bool stmts tail
 
 /-- The predicate a setting names, `Owner::f`. -/
 def statePredIn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv) (ref : SExpr) :
@@ -293,7 +304,7 @@ def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnIt
   let (f, u, key) := fu
   let fname := f.name.text
   let cx : Cx := { st, unit := u, key, fn := fname, stack := [fname] }
-  let cx := if withSelf then cx.bindState f else cx
+  let cx ← if withSelf then cx.checkedState f else pure cx
   let .mk stmts tail _ := f.body
   trBlockA 1000 .empty Γ cx _ sp.alg sp.out stmts tail
 

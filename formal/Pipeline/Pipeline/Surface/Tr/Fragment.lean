@@ -53,12 +53,20 @@ def typeName (t : TypeExpr) : Option String := do
   let .mk (.path p []) _ := t | none
   one p
 
+/-- These spellings are legal declarations. In type position they denote
+fixed-width integers, which are outside the scalar fragment. -/
+def fixedWidth (x : String) : Bool :=
+  (x.startsWith "u" || x.startsWith "i") &&
+    ["8", "16", "32", "64"].contains (x.drop 1).toString
+
 def Schema.resolve (s : Schema) (self : Bool) (t : TypeExpr) : Option SortTy := do
   match ← typeName t with
   | "Int" => return .int
   | "Bool" => return .bool
+  | "Self" => guard self; return .state
   | x =>
-    if x == s.state || (self && x == "Self") then return .state
+    guard (!fixedWidth x)
+    if x == s.state then return .state
     guard ((s.enums.lookup x).isSome)
     return .tag x
 
@@ -125,7 +133,7 @@ def binary (op : BinaryOp) (l r : SortTy) : Option SortTy := do
 def record (s : Schema) (method : Bool) (infer : Infer) (env : Env) (path : Path)
     (fields : List (Ident × Option Expr)) : Option Typed := do
   let name ← one path
-  guard (name == s.state || (method && name == "Self"))
+  guard (if name == "Self" then method else name == s.state)
   guard (fields.length == s.fields.length && (fields.map (·.1.text)).Nodup)
   let sizes ← fields.mapM fun (id, value) => do
     let t ← s.fields.lookup id.text
@@ -214,8 +222,8 @@ def schema (r : StructItem) (types : List TypeItem) : Option Schema := do
   guard (r.typeParams.isEmpty && r.derived.isEmpty && !r.fields.isEmpty &&
     r.fields.length ≤ 8 && types.length ≤ 8)
   let names := r.name.text :: types.map (·.name.text)
-  let reserved := ["Self", "Bool", "Int", "Nat", "Option", "Set", "Seq", "Map", "Temporal",
-    "Fairness", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
+  -- Declaration uniqueness is independent of type-expression precedence.
+  let reserved := ["Bool", "Int", "Nat", "Set", "Map", "Seq", "Option", "Temporal", "Fairness"]
   guard (names.Nodup && names.all (fun n => short n && !reserved.contains n))
   let enums ← types.mapM fun t => do
     let .variant cs := t.def_ | none

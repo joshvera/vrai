@@ -68,8 +68,7 @@ private theorem fresh_schema {xs : List Item} {r s}
   · intro x hx
     have short := (List.all_eq_true.mp ok.2 x (perm.mem_iff.mp hx))
     have no := (Bool.and_eq_true_iff.mp short).2
-    simp [Check.builtinTypes] at no ⊢
-    grind
+    exact (Bool.not_eq_true' _).mp no
   · intro i hi
     cases i <;> try trivial
     · rename_i t
@@ -342,5 +341,83 @@ theorem declaration_passes {g : Graph} {m : String} {src : Source} (v : Valid g 
   change (Check.declareConsts false >>= fun _ => Check.checkGivens).run st = _
   rw [StateT.run_bind, constants]
   exact givens
+
+private theorem output_origin {α β : Type} {xs : List α} {ys : List β} {f : α → Option β}
+    (h : xs.mapM f = some ys) : ∀ y ∈ ys, ∃ x ∈ xs, f x = some y := by
+  induction xs generalizing ys with
+  | nil => simp at h; simp [h]
+  | cons x xs ih =>
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      pure, Option.some.injEq] at h
+    obtain ⟨a, ha, bs, hb, rfl⟩ := h
+    intro y hy
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact ⟨x, .head _, ha⟩
+    obtain ⟨z, hz, e⟩ := ih hb y hy
+    exact ⟨z, .tail _ hz, e⟩
+
+private theorem allocated (xs : List Item) (st : Check.St) (x : String)
+    (h : x ∈ xs.filterMap typeNameOf ∨ ∃ i, st.names.get? x = some (.def_ i)) :
+    ∃ i, (xs.foldl allocateItem st).names.get? x = some (.def_ i) := by
+  induction xs generalizing st with
+  | nil => simpa using h
+  | cons i xs ih =>
+    apply ih
+    cases i <;> simp only [List.filterMap_cons, typeNameOf, List.mem_cons,
+      allocateItem, allocate, Std.HashMap.get?_insert, beq_iff_eq] at h ⊢ <;> try exact h
+    all_goals split <;> grind
+
+/-- The source fields are distinct and scalar. Each enum name in their
+scope is present after allocation, including declarations whose spelling
+has a different meaning in a type expression. -/
+theorem schema_fields {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+    {f : SourceFile} (hf : g.files = [f]) {r : StructItem} (hr : .struct r ∈ f.ast.items)
+    (initial : Check.St) :
+    let st := f.ast.items.foldl allocateItem initial
+    (r.fields.map (·.name.text)).Nodup ∧ ∃ s : Schema,
+      (∀ d ∈ r.fields, ∃ t, s.resolve false d.ty = some t ∧ t ≠ .state) ∧
+      ∀ x, (s.enums.lookup x).isSome →
+        x ∉ Check.builtinTypes ∧ ∃ i, st.names.get? x = some (.def_ i) := by
+  have h := v.1
+  unfold read at h
+  rw [hf] at h
+  dsimp only at h
+  split at h <;> try contradiction
+  rename_i r' one
+  have mem : r ∈ f.ast.items.filterMap recordOf := List.mem_filterMap.mpr ⟨_, hr, rfl⟩
+  change f.ast.items.filterMap recordOf = [r'] at one
+  rw [one, List.mem_singleton] at mem
+  subst r'
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨_, _, s, hs, _⟩ := h
+  unfold schema at hs
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hs
+  obtain ⟨_, _, _, _, enums, he, _, nd, _, fields, _⟩ := hs
+  simp [guard] at nd
+  refine ⟨nd, ⟨r.name.text, enums, []⟩, ?_, ?_⟩
+  · intro d hd
+    obtain ⟨y, hy⟩ := each_success fields d hd
+    simp only [Option.bind_eq_some_iff] at hy
+    obtain ⟨t, ht, _, ok, _⟩ := hy
+    refine ⟨t, ht, ?_⟩
+    rintro rfl
+    simp [guard] at ok
+    exact (by decide : (SortTy.state != SortTy.state) ≠ true) ok.2
+  · intro x hx
+    obtain ⟨p, hp, ep⟩ := List.lookup_isSome_iff.mp hx
+    obtain ⟨t, ht, e⟩ := output_origin he p hp
+    split at e <;> try contradiction
+    simp only [Option.bind_eq_some_iff, pure, Option.some.injEq] at e
+    obtain ⟨_, _, rfl⟩ := e
+    have inNames : x ∈ f.ast.items.filterMap typeNameOf := by
+      obtain ⟨i, hi, ti⟩ := List.mem_filterMap.mp ht
+      cases i <;> try contradiction
+      cases ti
+      rw [eq_of_beq ep]
+      exact List.mem_filterMap.mpr ⟨_, hi, rfl⟩
+    refine ⟨?_, allocated _ initial _ (.inl inNames)⟩
+    simpa using (fresh_types v hf).2.1 x inNames
 
 end Pipeline.Surface.Tr.Fragment
