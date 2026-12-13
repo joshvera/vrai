@@ -295,7 +295,7 @@ fn empty_saw_seals_the_same_failure_as_omission() {
     let (_baseline, omitted) = run("broken", true);
     let (dir, empty) = run("empty-saw", true);
     assert_eq!(empty["checker_exit"], 14, "{}", empty["done"]["message"]);
-    assert_eq!(empty["done"], omitted["done"]);
+    assert_eq!(untimed(&empty["done"]), untimed(&omitted["done"]));
     finalize(dir.path(), &empty, 0);
     assert!(dir.path().join("sealed/manifest.json").is_file());
 }
@@ -482,4 +482,23 @@ fn experimental_finalize_is_hidden() {
     let help = Command::new(cli()).args(["trace", "--help"]).output().unwrap();
     assert!(help.status.success());
     assert!(!String::from_utf8(help.stdout).unwrap().contains("experimental-finalize"));
+}
+
+/// `done` with the search time in its message (`generated in 0.01 s`) blanked, since two runs
+/// of the same failure differ only there.
+fn untimed(done: &Value) -> Value {
+    let mut done = done.clone();
+    if let Some(message) = done["message"].as_str() {
+        let mut out = String::new();
+        let mut rest = message;
+        while let Some(i) = rest.find(" generated in ") {
+            let after = &rest[i + " generated in ".len()..];
+            out.push_str(&rest[..i]);
+            out.push_str(" generated in _");
+            rest = after.find(" s").map_or(after, |j| &after[j..]);
+        }
+        out.push_str(rest);
+        done["message"] = Value::String(out);
+    }
+    done
 }
