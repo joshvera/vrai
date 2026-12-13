@@ -38,7 +38,19 @@ Each run prints `RESULT <mode> <verdict> site=<n>`: `OK`, `LOST_SET`,
 
 ## Results
 
-RESULTS_PLACEHOLDER
+GitHub-hosted `ubuntu-24.04`, 20 runs per mode and build
+([run](https://github.com/joshvera/vrai/actions/runs/49044540463), head e711ec2):
+
+| mode | hook only (5.4.0 stores) | hook + CAS |
+|---|---|---|
+| `sweep` | `LOST_SET` 20/20 | `OK` 20/20 |
+| `mark` | `UNSET_RETURNED` 20/20 | `OK` 20/20 |
+| `sweep-control` | `OK` 20/20 | `OK` 20/20 |
+| `mark-control` | `OK` 20/20 | `OK` 20/20 |
+
+Every run paused at the expected site (`site=1`, the sweep dead-key store;
+`site=2`, the `ephe_mark` short-circuit). A local run in a 4-core container
+gave the same verdicts in 200 of 200 runs per cell.
 
 The race modes never needed timing luck: the hook pauses the GC at the
 store, so the schedule is the model's. The controls run the same pause with
