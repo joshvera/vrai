@@ -300,7 +300,25 @@ open Surface
             ``Inventory.Targets.let_fields, ``Inventory.let_terms, ``Inventory.let_reads,
             ``Witness.Lets.difference, ``Witness.Lets.zero, ``Witness.Lets.outside,
             ``Witness.Lets.inputs, ``Witness.Lets.recordings, ``Inventory.complete_lets,
-            ``Witness.Lets.complete] do
+            ``Witness.Lets.complete,
+            ``Mixed.join, ``Mixed.Ready.locals, ``Mixed.checked, ``Mixed.number,
+            ``Mixed.negative, ``Mixed.same_op, ``Mixed.push_operand, ``Mixed.local_join,
+            ``LocalRef.path_int, ``LocalRef.context, ``LocalRef.after_note, ``LocalRef.read_int,
+            ``IntLet.under, ``IntLet.check_binding, ``LocalRef.local_read,
+            ``LocalTail.Operand.binary, ``LocalTail.Operand.input, ``LocalTail.Test.input,
+            ``LocalTail.init_int, ``LocalTail.Form.inputs, ``LocalTail.Operand.ranges,
+            ``LocalTail.Test.ranges, ``LocalTail.Form.locations, ``LocalTail.Form.ranges,
+            ``LocalTail.Slots.mark, ``LocalTail.Slots.seq, ``LocalTail.Operand.probe,
+            ``LocalTail.check_pair, ``LocalTail.more_flat, ``LocalTail.Operand.runs,
+            ``LocalTail.Test.run, ``LocalTail.Form.block_ok, ``LocalTail.Form.advance,
+            ``LocalTail.Operand.direct, ``LocalTail.Operand.translate,
+            ``LocalTail.Test.translate, ``LocalTail.Form.block_term, ``LocalTail.Form.predicate,
+            ``Inventory.WithTails.advance, ``Inventory.tail_loop,
+            ``Inventory.Targets.tail_fields, ``Inventory.tail_terms, ``Inventory.tail_reads,
+            ``Witness.Tails.projection, ``Witness.Tails.zero, ``Witness.Tails.bare,
+            ``Witness.Tails.difference, ``Witness.Tails.sum, ``Witness.Tails.outside,
+            ``Witness.Tails.inputs, ``Witness.Tails.recordings, ``Inventory.complete_tails,
+            ``Witness.Tails.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

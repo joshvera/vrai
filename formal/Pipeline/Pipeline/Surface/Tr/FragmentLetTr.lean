@@ -2,6 +2,39 @@ import Pipeline.Surface.Tr.FragmentLetBody
 
 /-! # Experimental F0019 / #248, scoped let translation and local reads -/
 
+namespace Pipeline.Surface.Tr.Fragment.LocalRef
+open _root_.Surface TypedTLA Mixed
+variable (r : LocalRef) {cx : Cx}
+
+abbrev env (x : String) (cx : Cx) := (Pipeline.Model.selfTy .int).extend (cx.name x) .int
+
+def variableTerm (x : String) (cx : Cx) : Tm .empty (env x cx) .int :=
+  ⟨.var (cx.name x),.var (by simp [env,TyEnv.extend])⟩
+
+theorem local_read (x : String) (d : Nat) (plain : NamedLt.Plain cx.st)
+    (same : r.use.text = x) (hit : Names cx r.names) :
+    tr (d+2) .empty (env x cx) (cx.bind x) r.name = .ok ⟨.int,variableTerm x cx⟩ := by
+  let c := cx.bind x
+  have no : NamedLt.Plain c.st := plain
+  have res : c.res r.path = .ok (.local_ x) := by
+    have atRes : c.resAtRec c.unit r.path = some (.local_ r.use.text) := hit _ (.head _)
+    rw [Cx.res,atRes,same]
+    rfl
+  have v : Tm.var (Φ := .empty) (Γ := env x cx) (cx.name x) =
+      .ok ⟨.int,variableTerm x cx⟩ := by
+    have found : env x cx (cx.name x) = some .int := by simp [env,TyEnv.extend]
+    unfold Tm.var
+    split <;> rename_i he <;> rw [found] at he
+    · cases he; rfl
+    · contradiction
+  change tr (d+2) .empty (env x cx) c r.name = _
+  rw [name,tr,no.want]
+  simp only [trPath,Bind.bind,Except.bind,res]
+  simp only [c,Cx.bind,Cx.bindVar,List.lookup,beq_self_eq_true]
+  exact v
+
+end Pipeline.Surface.Tr.Fragment.LocalRef
+
 namespace Pipeline.Surface.Tr.Fragment.IntLet
 open _root_.Surface _root_.Surface.Check Mixed TypedTLA CoveredBody
 open Capture (at_int)
@@ -24,25 +57,8 @@ def comparison (cx : Cx) : Tm .empty (r.env cx) .bool :=
 
 theorem local_read (d : Nat) (plain : NamedLt.Plain cx.st)
     (same : r.use.text = r.binder.text) (hit : Names cx r.names) :
-    tr (d+2) .empty (r.env cx) (cx.bind r.binder.text) r.name = .ok ⟨.int,r.variableTerm cx⟩ := by
-  let c := cx.bind r.binder.text
-  have no : NamedLt.Plain c.st := plain
-  have res : c.res r.path = .ok (.local_ r.binder.text) := by
-    have atRes : c.resAtRec c.unit r.path = some (.local_ r.use.text) := hit _ (.head _)
-    rw [Cx.res,atRes,same]
-    rfl
-  have v : Tm.var (Φ := .empty) (Γ := r.env cx) (cx.name r.binder.text) =
-      .ok ⟨.int,r.variableTerm cx⟩ := by
-    have found : r.env cx (cx.name r.binder.text) = some .int := by simp [env,TyEnv.extend]
-    unfold Tm.var
-    split <;> rename_i he <;> rw [found] at he
-    · cases he; rfl
-    · contradiction
-  change tr (d+2) .empty (r.env cx) c r.name = _
-  rw [name,tr,no.want]
-  simp only [trPath,Bind.bind,Except.bind,res]
-  simp only [c,Cx.bind,Cx.bindVar,List.lookup,beq_self_eq_true]
-  exact v
+    tr (d+2) .empty (r.env cx) (cx.bind r.binder.text) r.name = .ok ⟨.int,r.variableTerm cx⟩ :=
+  r.occurrence.local_read r.binder.text d plain same hit
 
 theorem comparison_term (d : Nat) (plain : NamedLt.Plain cx.st)
     (same : r.use.text = r.binder.text) (hit : Names cx r.names)

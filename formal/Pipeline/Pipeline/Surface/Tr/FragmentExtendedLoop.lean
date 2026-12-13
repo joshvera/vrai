@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentLetTr
+import Pipeline.Surface.Tr.FragmentTailTr
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -180,6 +180,35 @@ theorem WithLets.advance (form : WithLets h) (ready : LoopReady s id (h :: hs) s
     obtain ⟨_,_,ok⟩ := r.predicate tree shape ready atBody plain layout arity
     exact ⟨_,ok⟩
 
+/-- The coverage hypothesis describes syntax, including the two
+possible recording orders. The depth bound and each local lookup
+follow from independent validity during traversal. -/
+def WithTails (h : Header) : Prop :=
+  WithLets h ∨ ∃ f : LocalTail.Form, ∃ ps qs xs n w d,
+    h.2.body = f.body ∧ GroupedOperand f.value ps qs xs n ∧ LocalTail.Test f.binder.text f.test w d
+
+theorem WithTails.advance (form : WithTails h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨r,ps,qs,xs,n,w,d,shape,tree,test⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := r.advance tree test shape ready scalar ds
+  obtain ⟨ranges,paths⟩ := r.ranges tree test shape placed
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) (w.names ++ xs))
+    (w.types ++ ps)).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
+  intro last atBody plain layout
+  constructor
+  · intro next act
+    cases act.act.symm.trans (r.inputs tree test shape input placed sig).1.2.2.1
+  · intro _ arity
+    obtain ⟨_,_,_,_,ok⟩ := r.predicate tree test shape ready atBody plain layout arity
+    exact ⟨_,ok⟩
+
 theorem WithArithmetic.advance (form : WithArithmetic h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
@@ -211,8 +240,8 @@ theorem WithMixed.advance (form : WithMixed h) (ready : LoopReady s id (h :: hs)
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem let_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithLets h) (ds : List Check.Diag) :
+theorem tail_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithTails h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -232,6 +261,14 @@ theorem let_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem let_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithLets h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact tail_loop ready scalar ordinary (fun k mem => .inl (forms k mem)) ds
 
 theorem group_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithGroups h) (ds : List Check.Diag) :

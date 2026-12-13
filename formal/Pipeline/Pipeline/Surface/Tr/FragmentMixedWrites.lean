@@ -131,7 +131,7 @@ def Scoped (s : Schema) (h : Header) (id : Nat) (st : St) (ps : TypeWrites)
     ∀ x ty pos, h.2.params = [.mk x ty pos] → w.2 = x.text →
       (st.body.scopes.findSome? fun sc => sc.lookup w.2) = some (.def_ id)
 
-private theorem Ready.locals (a : Ready s h id st ps) (xs : LocalWrites) :
+theorem Ready.locals (a : Ready s h id st ps) (xs : LocalWrites) :
     Ready s h id (Mixed.locals (headerKey h) st xs) ps := by
   induction xs with
   | nil => exact a

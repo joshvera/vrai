@@ -284,7 +284,7 @@ private theorem enclose {sp sub ps} {mark : TypeMark} (child : Range sub ps)
     rintro rfl
     omega
 
-private theorem join {sp l r ls rs} (mark : TypeMark) (left : Range l ls) (right : Range r rs)
+theorem join {sp l r ls rs} (mark : TypeMark) (left : Range l ls) (right : Range r rs)
     (a : Syntax.Inside sp l) (b : Syntax.Inside sp r) (sep : l.hi ≤ r.lo) :
     Range sp ((sp,mark) :: (rs ++ ls)) ∧ Range sp (rs ++ ls) := by
   have both : Range sp (rs ++ ls) := by

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentLetWitness
+import Pipeline.Surface.Tr.FragmentTailWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- A single integer binder can be read repeatedly in arithmetic
+on either side of a predicate comparison. -/
+theorem complete_tails {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithTails h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := tail_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- In addition to grouped formulas, a predicate can bind a grouped
 integer operand and compare that local with a literal in either order. -/
 theorem complete_lets {g : Graph} {m : String} {src : Source}
@@ -419,6 +430,14 @@ theorem complete_extended {g : Graph} {m : String} {src : Source}
 end Inventory
 
 namespace Witness
+
+theorem Tails.complete :
+    ∃ src st t, Valid Tails.graph "tiny" src ∧ Front.run Tails.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Tails.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Tails.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_tails v forms
+  exact ⟨src,st,t,v,ok⟩
 
 theorem Lets.complete :
     ∃ src st t, Valid Lets.graph "tiny" src ∧ Front.run Lets.graph "tiny" = .ok st ∧

@@ -2,10 +2,10 @@ import Pipeline.Surface.Tr.FragmentLetInput
 
 /-! # Experimental F0019 / #248, literal deferral and local integer paths -/
 
-namespace Pipeline.Surface.Tr.Fragment.IntLet
+namespace Pipeline.Surface.Tr.Fragment.LocalRef
 open _root_.Surface _root_.Surface.Check Mixed
 
-variable (r : IntLet) {s : Schema} {h : Header} {id : Nat} {st : St} {key : String}
+variable (r : LocalRef) {st : St} {key : String}
 
 def Found (st : St) : Prop :=
   (st.body.scopes.findSome? fun sc => sc.lookup r.use.text) = some .int
@@ -18,10 +18,7 @@ theorem context (found : r.Found st) :
   simp [Expr.k,pathText,usedCtorPath,usedCtor,Check.lookup,StateT.run_bind,found]
   rfl
 
-private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
-    (Except.ok x >>= k) = k x := rfl
-
-private theorem after_note {p} (fr : FreshType st key p) :
+theorem after_note {p} (fr : FreshType st key p) :
     FreshType (saveLocal st key r.path r.use.text) key p := by
   unfold saveLocal
   split <;> exact ⟨fr.record,fr.mono,fr.within,fr.span,fr.instanceKey⟩
@@ -41,6 +38,34 @@ theorem read_int (d : Nat) {want} (found : r.Found st) (fr : FreshType st key r.
   cases syn : st.synthetic <;>
     simp only [noteRes,StateT.run_bind,StateT.run_get,pure_bind,fr.record,fr.mono,syn,
       fr.within,saveLocal] <;> rfl
+
+end Pipeline.Surface.Tr.Fragment.LocalRef
+
+namespace Pipeline.Surface.Tr.Fragment.IntLet
+open _root_.Surface _root_.Surface.Check Mixed
+
+variable (r : IntLet) {s : Schema} {h : Header} {id : Nat} {st : St} {key : String}
+
+def Found (st : St) : Prop :=
+  (st.body.scopes.findSome? fun sc => sc.lookup r.use.text) = some .int
+
+theorem context (found : r.Found st) :
+    (Check.needsContext r.name).run st = .ok (r.use.text == "None",st) :=
+  r.occurrence.context found
+
+private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
+    (Except.ok x >>= k) = k x := rfl
+
+private theorem after_note {p} (fr : FreshType st key p) :
+    FreshType (saveLocal st key r.path r.use.text) key p :=
+  r.occurrence.after_note fr
+
+theorem read_int (d : Nat) {want} (found : r.Found st) (fr : FreshType st key r.ref)
+    (ctx : want = none ∨ want = some Check.Ty.int) :
+    let t := saveType (saveLocal st key r.path r.use.text) key r.ref .int
+    (exprAt (d+4) r.name want).run st = .ok ({ty := .int},t) ∧
+    (exprInnerAt (d+3) r.name want).run st = .ok ({ty := .int},t) :=
+  r.occurrence.read_int d found fr ctx
 
 private theorem read_lit (d : Nat) (fr : FreshType st key r.lit) :
     (exprAt (d+4) r.number none).run st =

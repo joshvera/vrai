@@ -22,7 +22,7 @@ def IntegerRun (s : Schema) (h : Header) (e : _root_.Surface.Expr)
       (exprInnerAt (d+2) e want).run st =
         .ok ({ty := .int, lit, negLit},write id (headerKey h) st ps xs)
 
-private theorem checked {a b c d : Option Int} {sp : Span} :
+theorem checked {a b c d : Option Int} {sp : Span} :
     (pairCheckedV {ty := .int,lit := a,negLit := b} {ty := .int,lit := c,negLit := d} sp).run st =
       .ok (({ty := .int,lit := a,negLit := b},{ty := .int,lit := c,negLit := d}),st) := by
   have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
@@ -122,14 +122,14 @@ private theorem int_step {k sp want lit negLit}
       .ok ({ty := .int,lit,negLit},write id (headerKey h) st ((sp,.number)::ps) xs) :=
   fresh_int_step fr plain context body
 
-private theorem number (v : Int) (sp : Span) :
+theorem number (v : Int) (sp : Span) :
     IntegerRun s h (.mk (.int v) sp) [(sp,.number)] [] 1 := by
   intro st id d want slots fuel context
   refine ⟨some v,none,int_step slots.cons.1 (by simp) context ?_⟩
   rcases context with rfl | rfl <;> rw [exprBodyAt] <;> try simp
   all_goals rfl
 
-private theorem negative (v : Int) (p sp : Span) :
+theorem negative (v : Int) (p sp : Span) :
     IntegerRun s h (.mk (.unary .neg (.mk (.int v) p)) sp) [(sp,.number),(p,.number)] [] 1 := by
   intro st id d want slots fuel context
   obtain ⟨d,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
@@ -223,12 +223,12 @@ private theorem locals_order (left : OperandInfo l xs) (r : _root_.Surface.Expr)
     simp [left.paths lit]
   · rfl
 
-private theorem same_op {op k : _root_.Surface.BinaryOp}
+theorem same_op {op k : _root_.Surface.BinaryOp}
     (one : op = .add ∨ op = .sub) (two : k = .add ∨ k = .sub) (same : (k == op) = true) :
     op = k := by
   rcases one with rfl | rfl <;> rcases two with rfl | rfl <;> first | rfl | contradiction
 
-private theorem push_operand {op : _root_.Surface.BinaryOp} (arith : op = .add ∨ op = .sub)
+theorem push_operand {op : _root_.Surface.BinaryOp} (arith : op = .add ∨ op = .sub)
     (sp : Span) (tail : BoolFormula.Operands) :
     chain.go op (.mk (.binary op l r) sp) tail = chain.go op l ((r,sp)::tail) := by
   rcases arith with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl

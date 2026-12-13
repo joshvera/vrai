@@ -13,7 +13,7 @@ variable {xs : LocalWrites}
 def LocalRange (outer : Span) (xs : LocalWrites) : Prop :=
   (∀ w ∈ xs, Syntax.Inside outer w.1) ∧ xs.Pairwise (fun a b => a.1 ≠ b.1)
 
-private theorem local_join {x y : Span} {xs ys}
+theorem local_join {x y : Span} {xs ys}
     (left : Syntax.Inside outer x) (right : Syntax.Inside outer y) (sep : x.hi ≤ y.lo)
     (a : LocalRange x xs) (b : LocalRange y ys) :
     LocalRange outer (ys ++ xs) ∧ LocalRange outer (xs ++ ys) := by

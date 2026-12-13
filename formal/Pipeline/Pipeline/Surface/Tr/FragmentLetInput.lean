@@ -43,10 +43,23 @@ def pair : TypeWrites :=
 def marks : TypeWrites := (r.root,.flag) :: r.pair
 def names : LocalWrites := [(r.path,r.use.text)]
 
-private theorem resolved {t : SortTy} {env : List (String × SortTy)} {want}
-    (hit : resolveValue s ((r.binder.text,t) :: env) ⟨[r.use],r.path⟩ want = some .int)
-    (formals : ∀ x, env.lookup x ≠ some .int) : r.use.text = r.binder.text := by
-  by_cases same : r.use.text = r.binder.text
+end IntLet
+
+structure LocalRef where
+  use : Ident
+  path : Span
+  ref : Span
+
+namespace LocalRef
+variable (r : LocalRef) {s : Schema} {h : Header}
+
+def name : SExpr := .mk (.path ⟨[r.use],r.path⟩) r.ref
+def names : LocalWrites := [(r.path,r.use.text)]
+
+private theorem resolved (x : String) {t : SortTy} {env : List (String × SortTy)} {want}
+    (hit : resolveValue s ((x,t) :: env) ⟨[r.use],r.path⟩ want = some .int)
+    (formals : ∀ x, env.lookup x ≠ some .int) : r.use.text = x := by
+  by_cases same : r.use.text = x
   · exact same
   simp only [resolveValue,List.lookup_cons,beq_eq_false_iff_ne.mpr same] at hit
   split at hit
@@ -60,18 +73,25 @@ private theorem resolved {t : SortTy} {env : List (String × SortTy)} {want}
       obtain ⟨_,_,rest⟩ := Option.bind_eq_some_iff.mp hit
       first | split at rest <;> simp [pure] at rest | simp [pure] at rest
 
-private theorem path_int {v t want method}
-    (typed : expr s method 15 ((r.binder.text,t) :: (formalNames h.2).map (·,SortTy.state))
-      false want r.name = some v) (ty : v.ty = .int) : r.use.text = r.binder.text := by
+theorem path_int (x : String) {d} {v t want method}
+    (typed : expr s method (d+1) ((x,t) :: (formalNames h.2).map (·,SortTy.state))
+      false want r.name = some v) (ty : v.ty = .int) : r.use.text = x := by
   unfold name at typed
   rw [expr] at typed
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at typed
   obtain ⟨_,hit,rfl⟩ := typed
-  apply r.resolved (hit.trans (congrArg some ty))
+  apply r.resolved x (hit.trans (congrArg some ty))
   intro x
   induction formalNames h.2 with
   | nil => simp
   | cons y ys ih => simp only [List.map_cons,List.lookup_cons]; split <;> simp_all
+
+end LocalRef
+
+namespace IntLet
+variable (r : IntLet) {s : Schema} {h : Header} {ps qs : TypeWrites} {xs : LocalWrites} {n : Nat}
+
+def occurrence : LocalRef := ⟨r.use,r.path,r.ref⟩
 
 private theorem literal {v env want method}
     (typed : expr s method 15 env false want r.number = some v) : v.ty = .int := by
@@ -101,16 +121,16 @@ private theorem tail {v t action want method}
       Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at typed
     obtain ⟨l,hl,u,hu,_,rfl,_,ok,rfl⟩ := typed
     obtain ⟨same,bool⟩ := r.compare ok
-    exact ⟨r.path_int (h := h) hu (same.mp (r.literal hl)),bool⟩
+    exact ⟨r.occurrence.path_int r.binder.text (h := h) (d := 14) hu (same.mp (r.literal hl)),bool⟩
   · dsimp only at typed
     split at typed <;>
       simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at typed
     · obtain ⟨u,hu,l,hl,_,rfl,_,ok,rfl⟩ := typed
       obtain ⟨same,bool⟩ := r.compare ok
-      exact ⟨r.path_int (h := h) hl (same.mpr (r.literal hu)),bool⟩
+      exact ⟨r.occurrence.path_int r.binder.text (h := h) (d := 14) hl (same.mpr (r.literal hu)),bool⟩
     · obtain ⟨l,hl,u,hu,_,rfl,_,ok,rfl⟩ := typed
       obtain ⟨same,bool⟩ := r.compare ok
-      exact ⟨r.path_int (h := h) hl (same.mpr (r.literal hu)),bool⟩
+      exact ⟨r.occurrence.path_int r.binder.text (h := h) (d := 14) hl (same.mpr (r.literal hu)),bool⟩
 
 theorem inputs (tree : GroupedOperand r.value ps qs xs n) (shape : h.2.body = r.body)
     (input : BodyInput s h) (placed : Syntax.Placed h.2) (sig : Signature s h) :
