@@ -1323,7 +1323,15 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : E
   -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
   -- inside `resolve`, as `effects::resolve` does.
   let ast ← (Pure.read entry.ast).mapError diag
-  let resolved ← (Effects.resolve ast (some model)).mapError diag
+  -- Model enumeration supplies a concrete selection as m[I=H,...].
+  let (model, named) : String × Effects.Subst := match model.splitOn "[" with
+    | [base, tail] => (base, ((tail.dropEnd 1).toString.splitOn ",").filterMap fun (pair : String) =>
+        match pair.splitOn "=" with
+        | [i, h] => some (i, h)
+        | _ => none)
+    | _ => (model, [])
+  let bound ← (Effects.resolve ast (some model)).mapError diag
+  let resolved ← (Effects.resolvePlain bound model named).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
   let (info, st) ← (run experimental).run { units, model := rm, record }

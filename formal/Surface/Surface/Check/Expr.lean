@@ -281,7 +281,7 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
       match t with
       | .mk (.tuple items) _ => return .tuple (← items.mapM ty)
       | .mk (.anyTrait p _) sp =>
-        err sp s!"`any {pathText p}` names a trait with type parameters or from another file; the Lean surface checker reads only effect traits"
+        err sp s!"`any {pathText p}` has no local non-generic implementation selected for this model"
       | .mk (.range lo hi inclusive) _ =>
         return .range (← boundConst lo false) (← boundConst hi (!inclusive))
       | .mk (.path p args) sp =>
