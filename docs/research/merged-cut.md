@@ -134,7 +134,7 @@ Paths and line numbers refer to `22d2153`. Research results are historical obser
 | Second symmetry unit-test invocation | #280 | **Remove (a)**. Duplicates Gate discovery on runs that already executed it. | `gate.yml:82` discovers `test_symreach.py`. `spockir.yml:237` runs it again. One test deliberately waits for a timeout. | Remove the second invocation when Gate already ran discovery. | ci-evidence-fix extends the suite. Retain standalone and nightly execution where Gate discovery is absent. **Apply after ci-evidence-fix lands** |
 | Discipline sample expansion | #70 | **Keep** | Expected model count increases from 39 to 43. Generic log and imported ring exercise paths outside ordinary corpus selection. | Retain four new instances and explicit identity checks. | effect-optin changes benchmark opt-in and preserves explicit effect coverage. **Apply after effect-optin lands** |
 | Effects-evaluation skip expansion | #70 | **Slim** | Four additional test names skipped under the walk-only mutation configuration. These depend on typed checks that configuration disables. | Group typed-only cases explicitly instead of maintaining test-name exclusions. | effect-optin changes mutation exclusions and adds swap controls. Consolidate the final set. **Apply after effect-optin lands** |
-| README drift checker and `readme-check` | #279 | **Remove (b)** | Nine marked blocks. Empty marked output passed. Matching text accompanied by exit 150 also passed. Neither README nor its JSONL fixture enters the Spock filter or memo key. | Keep executable examples in existing integration tests. Drop the prose comparator, or require nonempty bodies, expected status and complete triggers. | ci-evidence-fix adds README triggers. The comparator's empty-output and exit-status defects remain separate. **Apply after ci-evidence-fix lands** |
+| README drift checker and `readme-check` | #279 | **Keep**. Josh kept it on 2026-12-13. Fix the comparator's empty-output and exit-status defects. | Nine marked blocks. Empty marked output passed. Matching text accompanied by exit 150 also passed. Neither README nor its JSONL fixture enters the Spock filter or memo key. | Keep executable examples in existing integration tests. Drop the prose comparator, or require nonempty bodies, expected status and complete triggers. | ci-evidence-fix adds README triggers. The comparator's empty-output and exit-status defects remain separate. **Apply after ci-evidence-fix lands** |
 | OCaml replay workflow | #281 | **Slim** | Two builds × four modes × 20 repetitions = 160 executions per trigger. Two 45-minute job limits, not measured consumption. Recorded run `49044540463` reports deterministic outcomes. | Make it dispatch-only. Reduce routine repetitions to one per deterministic schedule. | #286 remains open. No further OCaml implementation or workflow tuning is scheduled. **Drop: the OCaml stop decision already changes it** |
 
 ### Research, evidence and documentation
@@ -165,7 +165,7 @@ Paths and line numbers refer to `22d2153`. Research results are historical obser
 | C4 sign-off, review cases and source obligations | #261 | **Keep** | Human verdict and explicit limits on translation and preservation. F0019 contains concrete fairness and guard-order cases. | Keep signed evidence and semantic examples. | #287, #282 and #300 depend on the current claim boundary. Preserve signed wording. **Apply now** |
 | C1 sign-off | #274 | **Keep** | Human verdict explicitly limited to selected models and stated assumptions. | None. | #273 concerns invocation-specific evidence. #300 compares existing claims. Preserve the signed scope. **Apply now** |
 | Review checklist | #266 | **Slim** | Mandatory 104-line guide overlaps AGENTS.md and REVIEW.md. Repeated “Why it matters” prose contributes little to execution. | Keep lane-specific counterexamples and acceptance criteria. Link shared policy once. | review-drift-2 matches merged #293. Preserve lane-specific controls and the adopted escalation rule. **Apply now** |
-| Fix-round process | #291, #293 | **Slim** | Reviewer ownership of blocking decisions is useful. Automatic advisory intervention after two rounds adds coordination independent of remaining risk. | Keep blocker classification and escalation for disputed requirements. Remove fixed round counting. | review-drift-2 is already present on main. Retain reviewer ownership and the two-round scope check. **Drop: #293 already changes it** |
+| Fix-round process | #291, #293 | **Slim** | Reviewer ownership of blocking decisions is useful. Automatic advisory intervention after two rounds adds coordination independent of remaining risk. | Keep blocker classification and escalation for disputed requirements. Remove fixed round counting. | review-drift-2 is already present on main. Retain reviewer ownership and the two-round scope check. **Josh decides separately** |
 | Claim packet refresh and proposed public copy | #277 | **Slim** | `docs/review/findings.md:112` still calls M2 pending. The public draft remains pinned to `b6941261`. | Preserve reviewed excerpts, external pins and human explanations. Generate or delete parallel status narratives. | c8-pin verifies run 48711067069. #300 cites the packet. Preserve signed excerpts and C8 limits. **Apply after c8-pin lands** |
 | Expanded root README and JSONL example | #279 | **Slim** | 340 added README lines. Repeats effects, agent-loop and proof-boundary documentation. | Keep installation, one runnable example, the guarantee boundary and links. | effect-optin, #300 and the 0.17 upgrade guide depend on examples and compatibility wording. **Apply after the 0.17 upgrade guide lands** |
 | Historical handoff deletion | #154 | **Keep** | Already removes 508 lines. Three remaining Markdown references include `docs/review/findings.md:153`. | Keep deletion. Replace stale references with immutable historical links. | c8-pin edits findings.md. Preserve historical references when updating its remaining links. **Apply after c8-pin lands** |
@@ -201,3 +201,102 @@ The 256-byte pilot already has meaningful non-vacuity and provider proofs. It al
 - **Unrun:** Lean builds, Rust builds, full corpus checks and live GitHub workflow inspection.
 - **Workspace:** Final working-tree and staged diffs were clean. No files, commits, branches or GitHub records were changed.
 
+## Measurement follow-ups
+
+| Rank | Item | Expected value for cost | Decision | Estimated runner-hours | Estimated lane-hours |
+|---|---|---|---|---:|---:|
+| 1 | README drift checker | Kept on main by Josh on 2026-12-13, so no return experiment is needed. | Kept | 0 | 0 |
+| 2 | Engine hot-path inventory | Cheap structural experiment protecting a hard Rust performance requirement. Its incremental coverage is uncertain. | Measure | 0.1–0.2 | 1–2 |
+| 3 | Gate filter memoization | Potential recurring CI savings. Establishing complete input coverage costs more than measuring the savings. | Measure | 0.6–1.5 | 3–5 |
+| 4 | Historical M2 replay | Valuable if it exposes a unique identity defect. Portable controls and reproducible historical inputs must come first. | Defer | 2–5 | 6–12 |
+| 5 | Unbounded inference and liveness | Large potential gain in proof coverage. The archived learner is unavailable and fresh candidate generation needs implementation work. | Defer | 4–12+ | 16–40+ |
+| 6 | Public `--contract-limit` | Cheap to time, but no demonstrated caller needs an incomplete byte-domain result. | Park | 0.2–0.5 | 1–2 |
+
+These are planning estimates, not measurements. Lane-hours include harness
+preparation and interpretation. Runner-hours exclude prerequisite work.
+Run the three selected experiments on GitHub-hosted `ubuntu-latest`
+runners only, with each job below six hours and 16 GB. Limit builds to
+two concurrent compiler jobs. Use one dispatch-only workflow or existing
+jobs where practical.
+
+The [removal ledger](removed.md) sets the return thresholds. Freeze the
+candidate, baseline, inputs and expected outcomes before running each
+experiment. Record the commit IDs, commands, runner characteristics,
+elapsed time and raw results. A missing prerequisite, incomplete run or
+resource limit leaves the result inconclusive.
+
+A passing experiment justifies retaining or restoring the smallest
+demonstrated capability. A failed experiment closes the question until
+a new workload or counterexample changes the evidence.
+
+### 1. engine-hot-measure
+
+**Question.** Can a structural check detect an otherwise permitted change
+inside explicit search?
+
+**Experiment.** Regenerate the archived inventory against the pinned
+engine base. Identify the existing file-level policy before seeding edits
+in the level loop, a worker, a transitively called evaluator and an
+unrelated function. Compare both checks against the same four edits.
+
+**Return threshold.** Flag all three search edits, accept the unrelated
+edit and demonstrate at least one flagged edit that the existing
+file-level policy would permit. If no applicable policy can be identified,
+record the missing comparison and stop.
+
+**Runner plan.** One job capped at 20 minutes. Use source inspection and
+disposable Git trees. No Rust build or timing runs. Keep the ordinary
+performance gate regardless of the outcome.
+
+**Dependencies.** Recover `engine_hot.py` from the recorded source and
+pin the proposed engine base. Run before arm S if the base is available.
+Regenerate the inventory after 0.17 integration before adopting any check.
+The separate #70 lowering benchmark remains independent.
+
+### 2. gate-memo-measure
+
+**Question.** Do narrower memo keys save meaningful runner time while
+preserving every required invalidation?
+
+**Experiment.** Freeze the last 30 merged changes and collect their
+recorded job durations. Replay both conservative and proposed keys over
+the same chronological sequence, with identical initial cache state,
+suite eligibility and successful-run rules. Use a conservative baseline
+that includes every actual input, including documentation consumed by
+the Spock job.
+
+Independently enumerate each affected suite's repository inputs from its
+workflow, scripts and commands. Mutate each input in turn and verify both
+scheduling and key invalidation. Include `ci/rank/sfr.spock`, workflow
+files, README examples and root-level glob matches.
+
+**Return threshold.** At least 10% fewer runner-minutes across affected
+suites and zero stale hits. Report the numerator and denominator.
+Missing duration records, unknown input coverage or unpriced skipped
+jobs prevent a positive conclusion. Do not substitute zero for missing
+costs.
+
+**Runner plan.** Two sequential jobs capped at 45 and 90 minutes.
+Collect history and replay keys first. Stop if the savings threshold
+cannot be reached. Run the input mutation checks only for a candidate
+that clears the savings threshold. Use Git objects and recorded timings.
+Do not rebuild 30 historical revisions.
+
+**Dependencies.** Land ci-evidence-fix. The README checker stays, so
+its inputs belong in the conservative baseline. Require readable historical workflow records. Preserve
+conservative invalidation until the candidate passes both tests.
+
+### Deferred measurements
+
+- **Historical M2 replay.** Reconsider after #273 and the portable
+  replacement of all nine ignored groups. Require reproducible historical
+  inputs before scheduling two independent hosted jobs. Restore only
+  coverage that detects a genuine defect missed by the portable suite
+  on both machines.
+- **Unbounded inference.** Reconsider after the bounded fragment proofs
+  and 0.17 integration, when a candidate generator is available.
+  Rechecking archived certificates cannot establish fresh inference.
+  Keep the separate Lean requirement for liveness.
+- **Public contract limit.** Reconsider when a real caller outside the
+  regression suite needs bounded diagnostics. Until then, retain internal
+  truncation and failure-precedence controls without scheduling a benchmark.
