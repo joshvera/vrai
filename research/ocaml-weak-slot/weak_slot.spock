@@ -1,0 +1,131 @@
+// Can a Weak.set be lost to the major GC running on another domain?
+// Abstracts ocaml/ocaml#15304 to one weak-array slot, one mutator domain and
+// one GC domain. A dead key reads as empty; a Forward block to a live value
+// reads as that value. The GC either replaces a dead key with none
+// (caml_ephe_clean in Phase_sweep_ephe) or short-circuits a Forward key to its
+// target (caml_ephe_clean and ephe_mark). Weak.set first cleans a dead key in
+// the slot (do_check_key_clean), then stores (ephe_modify).
+type Slot = | Empty | Dead | Live | FwdLive
+
+// What Weak.get must return for a slot's contents.
+fn den(s: Slot) -> Slot {
+    match s { Dead => Empty, FwdLive => Live, _ => s }
+}
+
+// What the GC writes after reading `s`, if it writes at all.
+fn cleaned(s: Slot) -> Slot {
+    match s { Dead => Empty, FwdLive => Live, _ => s }
+}
+
+// ATOMIC: the GC tests and writes in one step (the coarse model).
+// CAS: the GC writes only if the slot still holds what it tested (proposed fix).
+const ATOMIC: Bool;
+const CAS: Bool;
+// DEAD_START: the slot may start with a dead key (else only the Forward path).
+const DEAD_START: Bool;
+
+struct State {
+    slot: Slot,
+    want: Slot,      // den of the mutator's last completed store
+    gc_busy: Bool,   // GC has tested the slot and not yet written
+    gc_saw: Slot,
+    mut_busy: Bool,  // mutator has cleaned and not yet stored
+    mut_val: Slot,
+}
+
+impl State {
+    action init() -> State {
+        any s: Slot {
+            require DEAD_START || s != Dead;
+            State { slot: s, want: den(s), gc_busy: false, gc_saw: s,
+                    mut_busy: false, mut_val: Empty }
+        }
+    }
+
+    action gc_clean(self) -> State {
+        require ATOMIC && !self.gc_busy;
+        Self { ..self, slot: cleaned(self.slot) }
+    }
+
+    action gc_test(self) -> State {
+        require !ATOMIC && !self.gc_busy;
+        Self { ..self, gc_busy: true, gc_saw: self.slot }
+    }
+
+    action gc_write(self) -> State {
+        require self.gc_busy;
+        let unchanged = self.slot == self.gc_saw;
+        let slot = if cleaned(self.gc_saw) != self.gc_saw && (!CAS || unchanged) {
+            cleaned(self.gc_saw)
+        } else {
+            self.slot
+        };
+        Self { ..self, slot: slot, gc_busy: false }
+    }
+
+    // Weak.set v (Empty is Weak.set None). The value stored is reachable,
+    // so it is never Dead.
+    action set_begin(self, v: Slot) -> State {
+        require !self.mut_busy && v != Dead;
+        let slot = if self.slot == Dead { Empty } else { self.slot };
+        Self { ..self, slot: slot, mut_busy: true, mut_val: v }
+    }
+
+    action set_store(self) -> State {
+        require self.mut_busy;
+        Self { ..self, slot: self.mut_val, want: den(self.mut_val), mut_busy: false }
+    }
+
+    action next(self) -> State {
+        any {
+            self.gc_clean(),
+            self.gc_test(),
+            self.gc_write(),
+            any v: Slot { self.set_begin(v) },
+            self.set_store(),
+        }
+    }
+
+    // Weak.get returns what the mutator last stored.
+    fn get_sees_last_set(self) -> Bool {
+        den(self.slot) == self.want
+    }
+}
+
+// The GC's test and write are one step: no lost store.
+model atomic_clean {
+    const ATOMIC = true;
+    const CAS = false;
+    const DEAD_START = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::get_sees_last_set];
+    deadlock = false;
+}
+
+// Split as in the runtime: a store between the test and the write is lost.
+model split_clean {
+    ..atomic_clean;
+    const ATOMIC = false;
+    expect = invariant(State::get_sees_last_set);
+}
+
+// Split, but the write is a compare-and-swap from the tested value.
+model split_cas {
+    ..split_clean;
+    const CAS = true;
+    expect = ok;
+}
+
+// Only the Forward short-circuit: a Weak.set None between the GC's read of a
+// Forward key and its write comes back as the forwarded value.
+model split_forward {
+    ..split_clean;
+    const DEAD_START = false;
+}
+
+model split_forward_cas {
+    ..split_forward;
+    const CAS = true;
+    expect = ok;
+}

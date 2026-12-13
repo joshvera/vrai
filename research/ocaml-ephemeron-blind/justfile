@@ -1,0 +1,16 @@
+target := justfile_directory() / ".target"
+spock := env("SPOCK", target / "release/spock")
+
+default:
+    @just --list
+
+build:
+    cd ../../spock && cargo +1.97 build --release --locked --bin spock --target-dir "{{target}}"
+
+# All 13 models, each graded against its recorded expectation.
+check:
+    "{{spock}}" check --no-cache ephemeron.spock
+
+# One model with its counterexample, e.g. `just trace handoff_dead_key`.
+trace model:
+    "{{spock}}" check --no-cache --ignore-expect --model {{model}} ephemeron.spock
