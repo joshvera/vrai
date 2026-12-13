@@ -1,13 +1,14 @@
 import Pipeline.Surface.Tr.FragmentBoolTree
+import Pipeline.Surface.Tr.FragmentAndChain
 
 /-! # Experimental F0019 / #248, actual Boolean pair checking -/
 
-namespace Pipeline.Surface.Tr.Fragment.BoolTree
+namespace Pipeline.Surface.Tr.Fragment.BoolFormula
 open _root_.Surface _root_.Surface.Check
 
-variable {e : _root_.Surface.Expr} {ps : List Span} {n : Nat}
+variable {e : _root_.Surface.Expr} {ps qs : List Span} {n : Nat}
 
-theorem context_free (tree : BoolTree e ps n) {d : Nat} (depth : n ≤ d) (st : St) :
+theorem context_free (tree : BoolFormula e ps qs n) {d : Nat} (depth : n ≤ d) (st : St) :
     (needsContextAt d e).run st = .ok (false, st) := by
   induction tree generalizing d with
   | group _ _ _ ih =>
@@ -32,7 +33,7 @@ private theorem rhs {d : Nat} {st t : St}
   rfl
 
 private theorem pair {d : Nat} {l r : _root_.Surface.Expr} {st mid t : St}
-    {qs m} (tree : BoolTree l ps n) (right : BoolTree r qs m) (small : max n m ≤ 16)
+    {lf rf m} (tree : BoolFormula l ps lf n) (right : BoolFormula r qs rf m) (small : max n m ≤ 16)
     (a : (exprAt (d+3) l none).run st = .ok ({ty := .bool}, mid))
     (b : (exprInnerAt (d+2) r (some .bool)).run mid = .ok ({ty := .bool}, t)) :
     (pairAt (d+4) l r).run st = .ok (({ty := .bool}, {ty := .bool}), t) := by
@@ -57,42 +58,67 @@ private theorem equality {d : Nat} {l r : _root_.Surface.Expr} {st t : St}
 
 /-- Both entry points produce the same trace. Six extra layers per
 level suffice even when the checker descends through pairRhsAt. -/
-theorem check (tree : BoolTree e ps n) (small : n ≤ 16) {st key d want}
-    (slots : ∀ p ∈ ps, BoolSlot st key p) (fuel : 6 * n ≤ d)
-    (context : want = none ∨ want = some Check.Ty.bool) :
-    (exprAt (d+3) e want).run st = .ok ({ty := .bool}, saveBools st key ps) ∧
-    (exprInnerAt (d+2) e want).run st = .ok ({ty := .bool}, saveBools st key ps) := by
-  induction tree generalizing st d want with
+theorem runs (tree : BoolFormula e ps qs n) (small : n ≤ 16) :
+    Direct e ps n ∧ Flat e qs n := by
+  induction tree with
   | lit b sp =>
+    apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
+    intro st key d want slots fuel context
     apply BoolSlot.step (spans := []) (slots sp (by simp)) (by simp) context
     rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
     rfl
   | neg sp _ ih =>
+    apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
+    intro st key d want slots fuel context
     obtain ⟨d,rfl⟩ : ∃ j, d = j+3 := ⟨d-3, by omega⟩
     obtain ⟨here,rest⟩ := List.forall_mem_cons.mp slots
     apply here.step (by simp) context
-    have sub := (ih (by omega) (d := d) rest (by omega) (.inl rfl)).1
+    have sub := ((ih (by omega)).1 (d := d) rest (by omega) (.inl rfl)).1
     rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
     simp only [Expr.k, show (_root_.Surface.UnaryOp.not == .neg) = false by decide,
       Bool.false_eq_true, ↓reduceIte, StateT.run_bind, sub, ok_bind, expectTy,
       bool_refl.2, isBv]
     rfl
   | group sp outer _ ih =>
+    apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
+    intro st key d want slots fuel context
     obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4, by omega⟩
     obtain ⟨here,rest⟩ := List.forall_mem_cons.mp slots
     apply here.step (by simp) context
     rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
     simp only [Expr.k]
-    exact bool_group outer (fun _ h => (ih (by omega) (d := d) h (by omega) context).1) rest
-  | @equal l r ls rs a b sp left right il ir =>
+    exact bool_group outer (fun _ h => ((ih (by omega)).1 (d := d) h (by omega) context).1) rest
+  | @equal l r ls rs lf rf a b sp left right il ir =>
+    apply terminal (by intro tail; rw [chain.go.eq_def] <;> rfl)
+    intro st key d want slots fuel context
     obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6, by omega⟩
     obtain ⟨here,rest⟩ := List.forall_mem_cons.mp slots
     obtain ⟨sr,sl⟩ := List.forall_mem_append.mp rest
-    have first := (il (by omega) (d := d) sl (by omega) (.inl rfl)).1
-    have second := (ir (by omega) (d := d) (fun p hp => (sr p hp).after ls)
+    have first := ((il (by omega)).1 (d := d) sl (by omega) (.inl rfl)).1
+    have second := ((ir (by omega)).1 (d := d) (fun p hp => (sr p hp).after ls)
       (by omega) (.inr rfl)).2
     apply here.step (by simp) context
     have run := equality sp context (pair left right (by omega) first second)
     simpa only [saveBools, List.foldr_append] using run
+  | conj sp _ _ il ir =>
+    exact conjunction (il (by omega)).2 (ir (by omega)).1 sp
+
+end Pipeline.Surface.Tr.Fragment.BoolFormula
+
+namespace Pipeline.Surface.Tr.Fragment.BoolTree
+open _root_.Surface _root_.Surface.Check
+
+variable {e : _root_.Surface.Expr} {ps : List Span} {n : Nat}
+
+theorem context_free (tree : BoolTree e ps n) {d : Nat} (depth : n ≤ d) (st : St) :
+    (needsContextAt d e).run st = .ok (false, st) := by
+  exact tree.formula.context_free depth st
+
+theorem check (tree : BoolTree e ps n) (small : n ≤ 16) {st key d want}
+    (slots : ∀ p ∈ ps, BoolSlot st key p) (fuel : 6 * n ≤ d)
+    (context : want = none ∨ want = some Check.Ty.bool) :
+    (exprAt (d+3) e want).run st = .ok ({ty := .bool}, saveBools st key ps) ∧
+    (exprInnerAt (d+2) e want).run st = .ok ({ty := .bool}, saveBools st key ps) := by
+  exact (tree.formula.runs small).1 slots fuel context
 
 end Pipeline.Surface.Tr.Fragment.BoolTree

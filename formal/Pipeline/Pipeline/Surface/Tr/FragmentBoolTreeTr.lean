@@ -10,7 +10,7 @@ variable {e : _root_.Surface.Expr} {ps : List Span} {n : Nat} {cx : Cx}
 theorem root (tree : BoolTree e ps n) : e.sp ∈ ps := by
   cases tree <;> exact .head _
 
-private theorem atBool {d : Nat} {t : Tm .empty (Pipeline.Model.selfTy .int) .bool}
+theorem atBool {d : Nat} {t : Tm .empty (Pipeline.Model.selfTy .int) .bool}
     (run : tr d .empty (Pipeline.Model.selfTy .int) cx e = .ok ⟨.bool,t⟩) :
     trAt (d+1) .empty (Pipeline.Model.selfTy .int) cx .bool e = .ok t := by
   rw [trAt.eq_def]
@@ -57,14 +57,12 @@ theorem translate (tree : BoolTree e ps n) (plain : NamedLt.Plain cx.st)
     simp only [bl, br, lhs, Bind.bind, Except.bind, atBool rhs]
     rfl
 
-theorem predicate {s id h hs st outer last}
-    (tree : BoolTree e ps n) (ready : LoopReady s id (h :: hs) st)
-    (shape : h.2.body = .mk [] e outer)
-    (body : Positions.BodyAt h (finish ps id h st) last)
-    (plain : NamedLt.Plain last) (arity : parameterTypes id h.2 = [.def_ id]) :
-    ∃ t, statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t := by
-  obtain ⟨_,input,sig,_⟩ := ready.inputs h (.head _)
-  have depth := (tree.inputs shape input).2
+theorem predicate_of_term {s id h outer last}
+    (sig : Signature s h) (shape : h.2.body = .mk [] e outer)
+    (plain : NamedLt.Plain last) (arity : parameterTypes id h.2 = [.def_ id])
+    {t : Tm .empty (Pipeline.Model.selfTy .int) .bool}
+    (term : tr 998 .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) e = .ok ⟨.bool,t⟩) :
+    statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t := by
   have count : h.2.selfParam.toList.length + h.2.params.length = 1 := by
     have params := sig.2.2
     unfold Params at params
@@ -76,15 +74,24 @@ theorem predicate {s id h hs st outer last}
     · rename_i _ _ _ absent one
       rw [absent, one]; rfl
     · contradiction
+  have checked : (NamedLt.context h last).checkedState h.2 = .ok (NamedLt.bound h last) := by
+    simp only [Cx.checkedState, NamedLt.context, plain.effects]; rfl
+  unfold NamedLt.context at checked
+  simp only [statePredFn, count, beq_self_eq_true, ↓reduceIte, shape, checked, Bind.bind, Except.bind]
+  exact Capture.pred_block 998 term
+
+theorem predicate {s id h hs st outer last}
+    (tree : BoolTree e ps n) (ready : LoopReady s id (h :: hs) st)
+    (shape : h.2.body = .mk [] e outer)
+    (body : Positions.BodyAt h (finish ps id h st) last)
+    (plain : NamedLt.Plain last) (arity : parameterTypes id h.2 = [.def_ id]) :
+    ∃ t, statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t := by
+  obtain ⟨_,input,sig,_⟩ := ready.inputs h (.head _)
+  have depth := (tree.inputs shape input).2
   have no : NamedLt.Plain (NamedLt.bound h last).st := by
     rw [show (NamedLt.bound h last).st = last from (Witness.Action.context_frame true h last).1]
     exact plain
   obtain ⟨t,term⟩ := tree.translate no (tree.recorded shape ready body) 998 (by omega)
-  have checked : (NamedLt.context h last).checkedState h.2 = .ok (NamedLt.bound h last) := by
-    simp only [Cx.checkedState, NamedLt.context, plain.effects]; rfl
-  unfold NamedLt.context at checked
-  refine ⟨t, ?_⟩
-  simp only [statePredFn, count, beq_self_eq_true, ↓reduceIte, shape, checked, Bind.bind, Except.bind]
-  exact Capture.pred_block 998 term
+  exact ⟨t, predicate_of_term sig shape plain arity term⟩
 
 end Pipeline.Surface.Tr.Fragment.BoolTree

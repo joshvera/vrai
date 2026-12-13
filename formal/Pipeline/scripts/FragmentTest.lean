@@ -201,7 +201,19 @@ open Surface
             ``Inventory.Branching.advance, ``Inventory.branching_loop,
             ``Inventory.Targets.branching_fields, ``Inventory.branching_terms,
             ``Witness.Tree.outside, ``Witness.Tree.inputs, ``Inventory.complete_branching,
-            ``Witness.Tree.complete] do
+            ``Witness.Tree.complete,
+            ``BoolFormula.inside, ``BoolFormula.closed, ``BoolFormula.bound,
+            ``BoolFormula.rest_cons, ``BoolFormula.terminal, ``BoolFormula.scan_conj,
+            ``BoolFormula.and_body, ``BoolFormula.conjunction, ``BoolFormula.context_free,
+            ``BoolFormula.runs, ``BoolFormula.inputs, ``BoolFormula.advance, ``BoolFormula.missing,
+            ``BoolFormula.reads, ``BoolFormula.no_bv, ``BoolFormula.translate,
+            ``BoolFormula.predicate, ``BoolTree.formula, ``BoolTree.atBool,
+            ``BoolTree.predicate_of_term, ``Inventory.Branching.formulas,
+            ``Inventory.WithFormulas.advance, ``Inventory.formula_loop,
+            ``Inventory.Targets.formula_fields, ``Inventory.formula_terms,
+            ``Inventory.formula_visit, ``Inventory.formula_reads, ``Inventory.complete_formulas,
+            ``Witness.Chain.formula, ``Witness.Chain.outside, ``Witness.Chain.inputs,
+            ``Witness.Chain.operands, ``Witness.Chain.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

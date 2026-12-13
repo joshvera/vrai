@@ -6,14 +6,19 @@ import Pipeline.Surface.Tr.FragmentTermBodies
 namespace Pipeline.Surface.Tr.Fragment.BoolTree
 open _root_.Surface _root_.Surface.Check
 
-variable {s : Schema} {h : Header} {hs : List Header} {st last : St} {id : Nat}
-  {e : _root_.Surface.Expr} {ps : List Span} {n : Nat} {outer : Span}
-
 def finish (ps : List Span) (id : Nat) (h : Header) (st : St) : St :=
   {leaveBody st (saveBools (enterBody id h st) (headerKey h) ps) with cur := 0}
 
+end Pipeline.Surface.Tr.Fragment.BoolTree
+
+namespace Pipeline.Surface.Tr.Fragment.BoolFormula
+open _root_.Surface _root_.Surface.Check BoolTree
+
+variable {s : Schema} {h : Header} {hs : List Header} {st : St} {id : Nat}
+  {e : _root_.Surface.Expr} {ps qs : List Span} {n : Nat} {outer : Span}
+
 /-- The independent result rules exclude actions and supply the budget. -/
-theorem inputs (tree : BoolTree e ps n) (shape : h.2.body = .mk [] e outer)
+theorem inputs (tree : BoolFormula e ps qs n) (shape : h.2.body = .mk [] e outer)
     (input : BodyInput s h) : h.2.kind = .fn ∧ n ≤ 16 := by
   obtain ⟨_, run, result⟩ := input
   simp only [shape, block, List.forIn_nil, pure, Option.bind_eq_bind, Option.bind_some,
@@ -24,13 +29,13 @@ theorem inputs (tree : BoolTree e ps n) (shape : h.2.body = .mk [] e outer)
   simp only [ty, resultSort] at result
   cases k : h.2.kind <;> simp [k] at result ⊢ <;> contradiction
 
-theorem advance (tree : BoolTree e ps n) (shape : h.2.body = .mk [] e outer)
+theorem advance (tree : BoolFormula e ps qs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (ds : List Check.Diag) :
     (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run (finish ps id h st) ∧
     LoopReady s id hs (finish ps id h st) := by
   obtain ⟨placed,input,sig,hit,_⟩ := ready.inputs h (.head _)
   obtain ⟨fn,small⟩ := tree.inputs shape input
-  have ins := tree.inside (placed.tail shape)
+  have ins := (tree.inside (placed.tail shape)).1
   refine ⟨?_, ready.bool_tail ins⟩
   let t := enterBody id h st
   have slots : ∀ p ∈ ps, BoolSlot t (headerKey h) p := by
@@ -40,10 +45,28 @@ theorem advance (tree : BoolTree e ps n) (shape : h.2.body = .mk [] e outer)
   have run : (checkBody id h.2).run t = .ok ((), saveBools t (headerKey h) ps) := by
     simp only [checkBody, fn, Check.block, shape, StateT.run_bind]
     rw [show checkDepth = 99996 + 3 + 1 from rfl,
-      bool_group outer (fun _ a => (tree.check small (d := 99996) a (by omega) (.inr rfl)).1) slots]
+      bool_group outer (fun _ a => ((tree.runs small).1 (d := 99996) a (by omega) (.inr rfl)).1) slots]
     rfl
   rw [bodyLoop_cons ready.scope sig hit, run]
   rfl
+
+end Pipeline.Surface.Tr.Fragment.BoolFormula
+
+namespace Pipeline.Surface.Tr.Fragment.BoolTree
+open _root_.Surface _root_.Surface.Check
+
+variable {s : Schema} {h : Header} {hs : List Header} {st last : St} {id : Nat}
+  {e : _root_.Surface.Expr} {ps : List Span} {n : Nat} {outer : Span}
+
+theorem inputs (tree : BoolTree e ps n) (shape : h.2.body = .mk [] e outer)
+    (input : BodyInput s h) : h.2.kind = .fn ∧ n ≤ 16 := by
+  exact tree.formula.inputs shape input
+
+theorem advance (tree : BoolTree e ps n) (shape : h.2.body = .mk [] e outer)
+    (ready : LoopReady s id (h :: hs) st) (ds : List Check.Diag) :
+    (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run (finish ps id h st) ∧
+    LoopReady s id hs (finish ps id h st) := by
+  exact tree.formula.advance shape ready ds
 
 /-- Even repeated expression spans have a Boolean in the active table
 and no entry in the other table. No new disjointness premise is needed. -/

@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.FragmentReceiverTr
-import Pipeline.Surface.Tr.FragmentBoolTreeTr
+import Pipeline.Surface.Tr.FragmentAndTr
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -55,12 +55,22 @@ theorem Extended.advance (form : Extended h) (ready : LoopReady s id (h :: hs) s
 def Branching (h : Header) : Prop :=
   Extended h ∨ ∃ e ps n outer, h.2.body = .mk [] e outer ∧ BoolTree e ps n
 
-theorem Branching.advance (form : Branching h) (ready : LoopReady s id (h :: hs) st)
+/-- Source syntax only, including equalities and conjunctions nested
+on either side of one another. -/
+def WithFormulas (h : Header) : Prop :=
+  Extended h ∨ ∃ e ps qs n outer, h.2.body = .mk [] e outer ∧ BoolFormula e ps qs n
+
+theorem Branching.formulas (form : Branching h) : WithFormulas h := by
+  rcases form with old | ⟨e,ps,n,outer,shape,tree⟩
+  · exact .inl old
+  · exact .inr ⟨e,ps,ps,n,outer,shape,tree.formula⟩
+
+theorem WithFormulas.advance (form : WithFormulas h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
       LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
       (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
-  rcases form with prev | ⟨e,ps,n,outer,shape,tree⟩
+  rcases form with prev | ⟨e,ps,qs,n,outer,shape,tree⟩
   · exact prev.advance ready scalar ds
   obtain ⟨placed,input,_⟩ := ready.inputs h (.head _)
   obtain ⟨step,tail⟩ := tree.advance shape ready ds
@@ -68,7 +78,7 @@ theorem Branching.advance (form : Branching h) (ready : LoopReady s id (h :: hs)
   · have units := congrArg St.typeUnits (saveBools_frame (enterBody id h st) (headerKey h) ps)
     exact units
   · intro cut late
-    have ins := tree.inside (placed.tail shape)
+    have ins := (tree.inside (placed.tail shape)).1
     exact ((Earlier.enter cut id h st).save_bools
       (fun q mem => Nat.le_trans late (ins q mem).1) (headerKey h)).leave
   · intro last atBody plain _
@@ -76,11 +86,18 @@ theorem Branching.advance (form : Branching h) (ready : LoopReady s id (h :: hs)
     intro next a
     cases a.act.symm.trans (tree.inputs shape input).1
 
+theorem Branching.advance (form : Branching h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.formulas.advance ready scalar ds
+
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem branching_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, Branching h) (ds : List Check.Diag) :
+theorem formula_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithFormulas h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -100,6 +117,14 @@ theorem branching_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem branching_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, Branching h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact formula_loop ready scalar ordinary (fun k mem => (forms k mem).formulas) ds
 
 theorem extended_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, Extended h) (ds : List Check.Diag) :
