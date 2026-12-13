@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentInnerWitness
+import Pipeline.Surface.Tr.FragmentManyWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Sequential lets in nested operands share a lexical frame. The
+independent size limit pays for both outer and inner statement lists. -/
+theorem complete_many {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMany h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := many_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- Nested integer blocks can shadow earlier names inside the operands
 of later bindings or the terminal comparison. -/
 theorem complete_inner {g : Graph} {m : String} {src : Source}
@@ -522,6 +533,20 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Series.family (u : Series.Args) {src : Source} (v : Valid (Series.graph u) "tiny" src) :
+    ∃ st t, Front.run (Series.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Series.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_many v (Series.forms u)
+
+theorem Series.complete :
+    ∃ src st t, Valid (Series.graph Series.sample) "tiny" src ∧
+      Front.run (Series.graph Series.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Series.graph Series.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Series.valid
+  obtain ⟨st,t,ok⟩ := Series.family Series.sample v
   exact ⟨src,st,t,v,ok⟩
 
 /-- The syntax proof works for every list of inner binders. The

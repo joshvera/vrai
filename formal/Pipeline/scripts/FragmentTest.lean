@@ -408,7 +408,19 @@ open Surface
             ``Inventory.inner_reads, ``Witness.Links.excludes_direct, ``Witness.Shadow.wraps,
             ``Witness.Shadow.forms, ``Witness.Shadow.valid, ``Witness.Shadow.outside,
             ``Witness.Shadow.comparison, ``Witness.Shadow.recordings,
-            ``Inventory.complete_inner, ``Witness.Shadow.family, ``Witness.Shadow.complete] do
+            ``Inventory.complete_inner, ``Witness.Shadow.family, ``Witness.Shadow.complete,
+            ``Many.of_inner, ``Many.Layer.derive, ``Many.Tree.derive, ``Many.inputs,
+            ``Many.Layer.ranges, ``Many.Test.ranges, ``Many.Tree.ranges, ``Many.ranges,
+            ``Many.push, ``Many.Layer.probe, ``Many.Layer.runs, ``Many.Layer.lookups,
+            ``Many.Test.run, ``Many.Checked.visit, ``Many.advance, ``Many.Layer.translate,
+            ``Many.Test.translate, ``Many.Checked.translate, ``Many.predicate,
+            ``Inventory.InnerForm.many, ``Inventory.WithInner.many, ``Inventory.InnerFuel.many,
+            ``Inventory.ManyFuel.advance, ``Inventory.many_loop,
+            ``Inventory.Targets.many_fields, ``Inventory.many_fuel, ``Inventory.many_terms,
+            ``Inventory.many_reads, ``Witness.Series.prepend, ``Witness.Series.forms,
+            ``Witness.Series.valid, ``Witness.Series.outside, ``Witness.Series.comparison,
+            ``Witness.Series.recordings, ``Inventory.complete_many, ``Witness.Series.family,
+            ``Witness.Series.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
