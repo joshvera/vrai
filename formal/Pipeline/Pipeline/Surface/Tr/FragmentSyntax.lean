@@ -373,4 +373,25 @@ theorem Located.pathSpan {outer p sp} (ok : Located outer (.mk (.path p) sp)) :
     rw [(within_ok valid).1]
     exact inside.trans sub
 
+/-- The path and label precede the value. In particular the record and
+its explicit value have different starting positions. -/
+theorem Located.one_field {outer p f k inner sp}
+    (ok : Located outer (.mk (.struct p [] [(f, some (.mk k inner))] none) sp)) :
+    Inside outer inner ∧ sp.lo < inner.lo := by
+  obtain ⟨d, q, eq, inside⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    change withinSpan sp [path p, name f, expression d (.mk k inner)] = some q at eq
+    obtain ⟨rfl, hi, ord, bound⟩ := within_ok eq
+    obtain ⟨u, _, a, b, tail⟩ := ordered_cons ord
+    obtain ⟨v, _, c, l, tail⟩ := ordered_cons tail
+    obtain ⟨w, hit, m, n, tail⟩ := ordered_cons tail
+    have := ordered_le tail
+    have sub : Inside sp w := ⟨by omega, n, by omega⟩
+    have pos : Located w (.mk k inner) := ⟨d, w, hit, Nat.le_refl _, n, Nat.le_refl _⟩
+    have := pos.span.1
+    exact ⟨(inside.trans sub).trans pos.span, by omega⟩
+
 end Pipeline.Surface.Tr.Fragment.Syntax

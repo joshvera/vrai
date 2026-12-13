@@ -36,7 +36,12 @@ open Surface
             ``BoolNest.inside, ``recording_start, ``LoopReady.fresh,
             ``LoopReady.slots, ``LoopReady.save_type, ``LoopReady.save_local,
             ``LoopReady.advance, ``LoopReady.prefix, ``LoopReady.run_prefix,
-            ``recording_prefix, ``Witness.ordered_recordings] do
+            ``recording_prefix, ``Witness.ordered_recordings,
+            ``Syntax.Located.one_field, ``int_value_ok, ``IntRecord.struct_ok,
+            ``IntRecord.expr_ok, ``IntRecord.step_block_ok, ``LoopReady.record_tail,
+            ``IntRecord.inputs, ``IntRecord.layout, ``IntRecord.advance,
+            ``afterVisits_types, ``recording_record, ``define_record_callables,
+            ``Witness.ordered_callables] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

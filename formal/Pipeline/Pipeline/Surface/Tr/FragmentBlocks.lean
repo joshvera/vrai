@@ -202,4 +202,121 @@ theorem step_block_state (d : Nat) {st t id key k sp} (outer : Span)
       else .error (mismatch sp t.types[id]!.name) := by
   rw [ite_eq_left (record_refl id).1, step_block_state_ok d outer leaf fr]
 
+/-- The integer field keeps its literal metadata. An expected Int cannot
+trigger fixed-width checking, narrowing to Nat or a coercion recording. -/
+theorem int_value_ok (d : Nat) {st : St} {key : String} {sp : Span} (n : Int)
+    (fr : FreshType st key sp) :
+    (exprAt (d + 3) (.mk (.int n) sp) (some .int)).run st =
+      .ok ({ty := .int, lit := some n}, saveType st key sp .int) := by
+  have inner : (exprInnerAt (d + 2) (.mk (.int n) sp) (some .int)).run st =
+      .ok ({ty := .int, lit := some n}, saveType st key sp .int) := by
+    apply record_inner fr
+    rw [exprBodyAt] <;> try simp
+    rfl
+  rw [exprAt, StateT.run_bind, inner, ok_bind]
+  generalize saveType st key sp .int = t
+  have no : needsCoerce .int .int = false := by
+    rw [needsCoerce.eq_def, ite_eq_left (beq_self_eq_true _)]
+  have ne : (Check.Ty.int == .nat) = false := by decide
+  simp only [expectedV, Expr.k, expectTy, compatible_self, no, coerce, narrowsToNat, ne,
+    Bool.not_false, Bool.false_eq_true, ↓reduceIte, StateT.run_bind, StateT.run_get,
+    pure_bind, Bool.and_false, Bool.false_and]
+  split <;> first | rfl | split <;> first | rfl | split <;> rfl
+
+/-- A singleton explicit field in a record literal. These are just source
+labels and spans, independent of resolution and the checker state. -/
+structure IntRecord where
+  owner : Ident
+  path : Span
+  field : Ident
+  value : Int
+  inner : Span
+  outer : Span
+
+namespace IntRecord
+
+def term (r : IntRecord) : _root_.Surface.Expr :=
+  .mk (.struct ⟨[r.owner], r.path⟩ []
+    [(r.field, some (.mk (.int r.value) r.inner))] none) r.outer
+
+def written (r : IntRecord) (id : Nat) (st : St) (key : String) : St :=
+  saveType (saveType st key r.inner .int) key r.outer (.def_ id)
+
+def Resolves (r : IntRecord) (id : Nat) (st : St) : Prop :=
+  if r.owner.text = "Self" then st.body.owner = some (.def_ id)
+  else st.names.get? r.owner.text = some (.def_ id)
+
+theorem struct_ok (r : IntRecord) (d : Nat) {st id key name}
+    (plain : PlainScope st) (owner : r.Resolves id st)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, .int⟩])))
+    (fr : FreshType st key r.inner) :
+    (structExprAt (d + 4) ⟨[r.owner], r.path⟩ []
+      [(r.field, some (.mk (.int r.value) r.inner))] none (some (.def_ id)) r.outer).run st =
+      .ok ({ty := .def_ id}, saveType st key r.inner .int) := by
+  obtain ⟨lt, atId⟩ := Array.getElem?_eq_some_iff.mp layout
+  rw [structExprAt]
+  dsimp only
+  unfold Resolves at owner
+  split at owner
+  all_goals
+    rename_i isSelf
+    simp only [beq_iff_eq, isSelf, ↓reduceIte, scopedPath, scopedPath.go, defOf,
+      StateT.run_bind, StateT.run_get, StateT.run_pure, pure_bind, owner,
+      plain.cur, plain.root, plain.structs, String.empty_append, getElem!_pos st.types id lt,
+      atId, List.forIn_cons, List.forIn_nil, List.find?_cons, List.find?_nil,
+      beq_self_eq_true, List.contains_nil, List.contains_cons, Std.HashMap.contains_empty,
+      Bool.false_eq_true, List.isEmpty_nil, Bool.not_true, int_value_ok d r.value fr, ok_bind]
+    rfl
+
+private theorem outer_slot {r : IntRecord} {st key}
+    (fr : FreshType st key r.outer) (sep : r.outer.lo < r.inner.lo) :
+    FreshType (saveType st key r.inner .int) key r.outer := by
+  have ne : r.inner.lo ≠ r.outer.lo := Nat.ne_of_gt sep
+  unfold saveType
+  split <;> refine ⟨fr.record, fr.mono, fr.within, ?_, ?_⟩ <;>
+    simp only [Std.HashMap.get?_insert, beq_iff_eq, Prod.mk.injEq, ne, false_and, and_false,
+      ↓reduceIte, fr.span, fr.instanceKey]
+
+theorem expr_ok (r : IntRecord) (d : Nat) {st id key name}
+    (plain : PlainScope st) (owner : r.Resolves id st)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, .int⟩])))
+    (child : FreshType st key r.inner) (root : FreshType st key r.outer)
+    (sep : r.outer.lo < r.inner.lo) :
+    (exprAt (d + 7) r.term (some (.def_ id))).run st =
+      .ok ({ty := .def_ id}, r.written id st key) := by
+  have body : (exprBodyAt (d + 5) r.term (some (.def_ id))).run st =
+      .ok ({ty := .def_ id}, saveType st key r.inner .int) := by
+    unfold term
+    rw [exprBodyAt] <;> try solve | simp
+    simp only [Expr.k]
+    exact r.struct_ok d plain owner layout child
+  rw [exprAt, StateT.run_bind, record_inner (outer_slot root sep) body, ok_bind]
+  exact expected_result _ _ _ (by simp [term, Expr.k])
+
+/-- The step's action-call probe falls through to expression checking.
+The inner scope is removed after recording both the field and the record. -/
+theorem step_block_ok (r : IntRecord) (d : Nat) (outer : Span) {st id key name}
+    (plain : PlainScope st) (owner : r.Resolves id st)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct [⟨r.field.text, .int⟩])))
+    (child : FreshType st key r.inner) (root : FreshType st key r.outer)
+    (sep : r.outer.lo < r.inner.lo) :
+    (stepBlockAt (d + 9) (.mk [] r.term outer) (.def_ id)).run st =
+      .ok ((), r.written id st key) := by
+  have inside : PlainScope (pushScope st) :=
+    ⟨plain.cur, plain.root, plain.subs, plain.structs, plain.types⟩
+  have run := r.expr_ok d (id := id) (name := name) inside owner layout
+    (fresh_push child) (fresh_push root) sep
+  have step : (stepAt (d + 8) r.term (.def_ id)).run (pushScope st) =
+      .ok ((), r.written id (pushScope st) key) := by
+    rw [stepAt]
+    simp only [term, Expr.k] at run ⊢
+    rw [actionCallAt]
+    simp only [Expr.k, StateT.run_bind, StateT.run_pure, pure_bind, run]
+    rfl
+  rw [stepBlockAt, scope_run, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind, step]
+  have pop : popScope (r.written id (pushScope st) key) = r.written id st key := by
+    cases syn : st.synthetic <;> simp [written, saveType, popScope, pushScope, syn]
+  exact congrArg (fun t => Except.ok ((), t)) pop
+
+end IntRecord
 end Pipeline.Surface.Tr.Fragment

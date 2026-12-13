@@ -186,6 +186,16 @@ private theorem save_bools (ready : LoopReady s id hs st) {spans : List Span}
     · exact ih tail
     · exact (ih tail).save_type nonempty sep key .bool
 
+/-- A field and its enclosing record are both before the next body.
+Separation within this body is needed for the run, not for the suffix. -/
+theorem record_tail (ready : LoopReady s id (h :: hs) st) {inner outer : Span}
+    (child : Syntax.Inside h.2.span inner) (root : Syntax.Inside h.2.span outer) :
+    let key := headerKey h
+    let value := saveType (enterBody id h st) key inner .int
+    LoopReady s id hs {leaveBody st (saveType value key outer (.def_ id)) with cur := 0} := by
+  have value := (ready.tail.enter h).save_type child.2.1 (ready.before child) (headerKey h) .int
+  exact (value.save_type root.2.1 (ready.before root) (headerKey h) (.def_ id)).leave st
+
 end LoopReady
 
 /-- Syntax cases with constructive body proofs so far. No output of a
