@@ -3,16 +3,18 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 from tempfile import mkdtemp
 
-from replay_inventory import exporter_row, verify_rows
+from replay_inventory import STREAMS, expected_rows, exporter_row, match_rows, replay_inputs
 from report_schema import (
     CHECK_VERDICTS, TRANSLATED, CheckError, census_model, inventory_row, property_check,
     read_json, record, refusal, require,
@@ -21,12 +23,13 @@ from report_schema import (
 HERE = Path(__file__).resolve().parent
 BASE = "64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab"
 INVENTORY_SHA256 = "5038de39a0da475d965033de74da5ca01caec639a8e0cfd0467351030ee449be"
-TABLE = "requests.tsv"
 MODEL = "witness"
 GENERIC = "translator: a temporal formula of another form"
 MODEL_TO_DROP = ("specs/internal_memory.spock", "two_procs")
 TRANSLATION_TO_DROP = ("specs/internal_memory.spock", "live")
 CENSUS_ALIAS = "liveness_property"
+BLOCKER_FIXTURE = "possibly_fair-neighbor.spock"
+PIN_CONTROLS = ("drop-checker-expectation", "matching-blocker")
 CROSSED_CASES = ("temporal_call_writes_under_execution_fairness",
                  "temporal_call_executions_under_write_fairness")
 REPORT_MUTANTS = ("drop-translation", "null-refusal", "unknown-key", "unknown-ignored", "mixed-row")
@@ -98,10 +101,10 @@ def line_of(source, offset):
     return source.count(b"\n", 0, offset) + 1
 
 
-def documents(scratch, mutant):
-    inventory = scratch / "inventory.jsonl"
-    expect(sha256(inventory), INVENTORY_SHA256, "pinned inventory SHA-256")
-    _, *entries = json_lines(inventory.read_text())
+def documents(scratch, table, mutant):
+    inventory = (scratch / "inventory.jsonl").read_bytes()
+    expect(hashlib.sha256(inventory).hexdigest(), INVENTORY_SHA256, "pinned inventory SHA-256")
+    _, *entries = json_lines(inventory.decode())
     models = {}
     rejected = set()
     checking = Counter()
@@ -123,9 +126,8 @@ def documents(scratch, mutant):
         models[path, model] = (fair, temporal)
     expect(dict(checking), {"unsupported:shape": 5, "unsupported:constraints not supported": 19},
            "checker-only requests in the pinned ledger")
-    with (HERE / TABLE).open() as f:
-        rows = unique(list(csv.DictReader(f, delimiter="\t")),
-                      lambda r: (r["source"].removeprefix("spock/"), r["model"], r["property"]))
+    rows = unique(list(csv.DictReader(io.StringIO(table), delimiter="\t")),
+                  lambda r: (r["source"].removeprefix("spock/"), r["model"], r["property"]))
     if mutant == "misclassify":
         rows["examples/lease_deadline.spock", "one_change", "State::respond_in_one"]["family"] = "fairness_value"
     expect(len(rows), 41, "documented requests")
@@ -135,10 +137,10 @@ def documents(scratch, mutant):
     return rows, {key: value for key, value in models.items() if key[0] in paths}, checking
 
 
-def source_files(work, cases, mutant):
+def source_files(work, cases, inputs, mutant):
     selected = {}
     for case, spec in cases.items():
-        template = (HERE / "templates" / f"{spec['template']}.spock.in").read_text()
+        template = inputs[f"templates/{spec['template']}.spock.in"]
         variants = {"rejected": spec["rejected"], "neighbor": spec["neighbor"]}
         if "unwrapped" in spec:
             variants["unwrapped"] = spec["unwrapped"]
@@ -220,9 +222,10 @@ def census(ast, pipeline, paths, cwd, log, label, mutant=None):
     return graphs, requests, counts, [*rows, summary]
 
 
-def check_recorded_census(label, graphs, rows):
-    verify_rows(f"{label}-export", [exporter_row(row) for row in graphs.values()])
-    verify_rows(f"{label}-census", rows)
+def check_recorded_census(label, graphs, rows, inventory):
+    match_rows(f"{label}-export", [exporter_row(row) for row in graphs.values()],
+               inventory[f"{label}-export"])
+    match_rows(f"{label}-census", rows, inventory[f"{label}-census"])
 
 
 def effective_claim(graph, request, model, name, fair):
@@ -334,14 +337,17 @@ def check_corpus_models(graphs, requests, observed, expected):
         expect(obs.dispositions, temporal, (*subject, "translation dispositions"))
 
 
-def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
+def corpus(scratch, ast, pipeline, cases, source_manifest, table, inventory, log, mutant):
+    rows, expected, checking = documents(scratch, table, mutant)
     cwd = scratch / "base" / "spock"
     paths = sorted({path for path, _, _ in rows})
     pins = {}
-    for line in (HERE / "sources.sha256").read_text().splitlines():
+    for line in source_manifest.splitlines():
         digest, path = line.split(maxsplit=1)
         pins[path] = digest
-    expect({path: sha256(cwd / path) for path in paths}, pins, "corpus source SHA-256 before export")
+    sources = {path: (cwd / path).read_bytes() for path in paths}
+    expect({path: hashlib.sha256(source).hexdigest() for path, source in sources.items()},
+           pins, "corpus source SHA-256 before export")
     graphs, requests, observed, census_rows = census(ast, pipeline, paths, cwd, log, "corpus", mutant)
     for path, graph in graphs.items():
         expect([file["path"] for file in graph["files"]], [path], (path, "graph source closure"))
@@ -357,7 +363,7 @@ def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
         _, error = temporal[name]
         expect(cases[family]["diagnostic"], error, key)
         expect(claim["file"], path, (key, "claim source"))
-        source = (cwd / path).read_bytes()
+        source = sources[path]
         items = graphs[path]["files"][0]["ast"]["items"]
         if error == GENERIC:
             definitions = {f"{item['Impl']['ty']['text']}::{f['name']['text']}": f
@@ -383,22 +389,36 @@ def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
         expect(f"State::{case['property']}", name, (key, "fixture property"))
         expect(case["fairness"], fairness, (key, "fixture fairness counts"))
         expect(f"[{case['fairness_declaration']}]", declaration, (key, "fixture fairness declaration"))
-    check_recorded_census("corpus", graphs, census_rows)
+    check_recorded_census("corpus", graphs, census_rows, inventory)
     translated = sum(result == TRANSLATED for _, temporal in expected.values() for result in temporal.values())
     print(f"corpus: {len(paths)} source files, {len(observed)} lowered and translated models, "
           f"{translated} translated requests, {len(rows)} rejected requests across 33 models")
     print(f"corpus family totals: {json.dumps(families, sort_keys=True)}")
     print(f"Temporal call fixture matrix: {len(call_cases)} requests with their source fairness")
+    print(f"checker-only (pinned ledger): {dict(checking)}")
 
 
-def fixtures(ast, pipeline, cases, log, mutant):
+def seed_matching_blocker(report, inventory):
+    # The controls run in an isolated lane copy. Edit its file without changing
+    # the snapshot already loaded by this replay.
+    registered = json.loads(json.dumps(inventory["fixtures-props"]))
+    [row] = [row for row in registered if row["file"] == BLOCKER_FIXTURE]
+    old, new = "machine closure not shown", "fairness not modelled"
+    expect(report.get("why"), old, "real blocker before seed")
+    expect(row["report"].get("why"), old, "registered blocker before seed")
+    row["report"]["why"] = report["why"] = new
+    (HERE / "expected/fixtures-props.jsonl").write_text(
+        "".join(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n" for row in registered))
+
+
+def fixtures(ast, pipeline, cases, inputs, inventory, log, mutant):
     configured = {(case, variant) for case, spec in cases.items()
                   for variant in ("rejected", "neighbor", "unwrapped") if variant in spec}
     same_identities(configured, REQUIRED_VARIANTS, "required fixture variants")
     same_identities(cases, REQUIRED_PAIRS, "required fixture cases")
     work = log / "fixtures"
     work.mkdir()
-    selected = source_files(work, cases, mutant)
+    selected = source_files(work, cases, inputs, mutant)
     if not selected:
         raise CheckError("empty fixtures", "fixtures: zero cases")
     same_identities(selected.values(), REQUIRED_VARIANTS, "rendered fixture variants")
@@ -434,6 +454,8 @@ def fixtures(ast, pipeline, cases, log, mutant):
         graph.write_text(json.dumps(graphs[path]))
         checked = run([pipeline, "props", graph, MODEL], work, log / f"props-{path}", (0, 1))
         report_row = read_json(checked.stdout, (path, "checker report"))
+        if mutant == "matching-blocker" and path == BLOCKER_FIXTURE:
+            seed_matching_blocker(report_row, inventory)
         report = property_check(report_row, path)
         expect(report.model, MODEL, path)
         expect(report.property, name, path)
@@ -450,8 +472,8 @@ def fixtures(ast, pipeline, cases, log, mutant):
         print(f"{case}/{variant}: State::{name}, fairness {lean_count}, "
               f"{report.verdict}, states {report.states}, props exit {checked.returncode}, "
               f"translation {disposition[0]}" + (f", blocker {report.blocker}" if report.blocker else ""))
-    check_recorded_census("fixtures", graphs, census_rows)
-    verify_rows("fixtures-props", props)
+    check_recorded_census("fixtures", graphs, census_rows, inventory)
+    match_rows("fixtures-props", props, inventory["fixtures-props"])
     expect({path: sha256(work / path) for path in selected}, source_pins, "fixture source SHA-256 after checks")
     print(f"fixtures: {len(REQUIRED_PAIRS)} pairs and {len(REQUIRED_UNWRAPPED)} unwrapped controls")
     # The unmodified probability graph admits no linear-time neighbor in Rust.
@@ -469,7 +491,8 @@ def fixtures(ast, pipeline, cases, log, mutant):
     for row in random_rows.values():
         expect(row["lowered"], {MODEL: "a random model supports only whole qualitative probability properties"},
                row["entry"])
-    verify_rows("random-neighbors", [exporter_row(row) for row in random_rows.values()])
+    match_rows("random-neighbors", [exporter_row(row) for row in random_rows.values()],
+               inventory["random-neighbors"])
     print(f"random-model boundary: {len(random_rows)} Rust refusals for the linear-time neighbors")
 
 
@@ -481,14 +504,18 @@ def main():
     parser.add_argument("pipeline_sha")
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("--mutant", choices=("translate", "omit", "empty", "fairness", "checker",
-                                             "drop-case", "drop-unwrapped",
+                                             "drop-case", "drop-unwrapped", "matching-blocker",
                                              *CORPUS_MUTANTS))
     args = parser.parse_args()
     scratch = args.scratch.resolve(strict=True)
     if not scratch.is_relative_to("/private/tmp") or os.environ.get("GIT_NO_REPLACE_OBJECTS") != "1":
         raise ValueError("use the justfile with a private directory under /private/tmp")
+    if args.mutant == "matching-blocker":
+        require(HERE.is_relative_to(scratch), "matching-blocker", "seed requires a private lane copy")
     expect((scratch / "base.sha").read_text().strip(), BASE, "baseline checkout")
     expect(sys.flags.optimize, 2, "Python optimization")
+    inputs = replay_inputs()
+    inventory = {stream: expected_rows(stream) for stream in STREAMS}
     ast = scratch / "target/debug/examples/ast_dump"
     pipeline = args.pipeline.resolve(strict=True)
     expect(sha256(pipeline), args.pipeline_sha, "pipeline SHA-256")
@@ -498,7 +525,7 @@ def main():
     print(f"logs: {log}")
     for binary, digest in pins.items():
         print(f"SHA-256 {digest} {binary}")
-    cases = read_json((HERE / "cases.json").read_text(), "fixture configuration")
+    cases = read_json(inputs["cases.json"], "fixture configuration")
     require(type(cases) is dict and all(type(case) is dict for case in cases.values()),
             "fixture configuration", "expected an object of named cases")
     if args.controls:
@@ -521,9 +548,20 @@ def main():
                              "State::respond_in_one", "source family"], None),
             ("drop-crossed-pairs", "Temporal call fixture model identities",
              [("specs/replicated_log.spock", model) for model in ("effectively_false_a", "effectively_false_b")]),
+            ("drop-checker-expectation", ["replay input SHA-256", "cases.json"], None),
+            ("matching-blocker", ["fixtures-props", BLOCKER_FIXTURE, "expected inventory"], None),
         ):
-            command = [sys.executable, __file__, "--experimental", scratch, pipeline,
-                       args.pipeline_sha, "--mutant", mutant]
+            driver = HERE / "verify.py"
+            flags = ["--mutant", mutant]
+            if mutant in PIN_CONTROLS:
+                copy = log / f"lane-{mutant}"
+                shutil.copytree(HERE, copy)
+                driver = copy / driver.name
+                if mutant == "drop-checker-expectation":
+                    del cases["fairness_value"]["checker_neighbor"]
+                    (copy / "cases.json").write_text(json.dumps(cases, indent=2) + "\n")
+                    flags = []
+            command = [sys.executable, driver, "--experimental", scratch, pipeline, args.pipeline_sha, *flags]
             red = run(command, HERE, log / mutant, (0, 1))
             expect(red.returncode, 1, f"{mutant} red exit")
             # Child emits one structured failure. The full command, stdout and failure are retained.
@@ -537,6 +575,8 @@ def main():
                 expect(failure["unexpected"], [field], f"{mutant} unexpected key")
             elif mutant == "unknown-ignored":
                 expect(failure["unknown"], "unknown_setting", f"{mutant} unexpected value")
+            elif mutant == "matching-blocker":
+                expect(failure["field"], ["report", "why"], f"{mutant} blocker field")
             print(f"{mutant}: exit {red.returncode}, {failure['error']}")
     else:
         if args.mutant == "drop-crossed-pairs":
@@ -547,10 +587,9 @@ def main():
         elif args.mutant == "drop-unwrapped":
             del cases["always_branch"]["unwrapped"]
         if args.mutant is None or args.mutant in CORPUS_MUTANTS:
-            rows, expected, checking = documents(scratch, args.mutant)
-            corpus(scratch, ast, pipeline, rows, expected, cases, log, args.mutant)
-            print(f"checker-only (pinned ledger): {dict(checking)}")
-        fixtures(ast, pipeline, cases, log, args.mutant)
+            corpus(scratch, ast, pipeline, cases, inputs["sources.sha256"], inputs["requests.tsv"],
+                   inventory, log, args.mutant)
+        fixtures(ast, pipeline, cases, inputs, inventory, log, args.mutant)
     expect({path: sha256(Path(path)) for path in pins}, pins, "binaries after execution")
 
 

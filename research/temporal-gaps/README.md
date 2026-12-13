@@ -126,9 +126,12 @@ past-product tests with the same target directory. See [evidence](evidence.md)
 for the actual commands, pins and results.
 
 The replay requires an exact match to the [committed report inventory](expected)
-from the pinned tool run. It covers the Rust exporter, detailed Lean census,
-and property reports with checker exit status and optional blocker. The large
-Rust AST field is represented by the SHA-256 of its compact, key-sorted JSON.
+from the pinned tool run. The [SHA-256 allow-list](replay_inventory.py) binds
+the case configuration, templates, request table, corpus source manifest, and
+all six report streams. The replay verifies these files and loads the report
+expectations before invoking Rust or Lean. It compares the output using that
+snapshot throughout the run. The large Rust AST field is represented by the
+SHA-256 of its compact, key-sorted JSON.
 Run `just experimental-mutations` to exercise the replay comparator against
 every expected row and nested field.
 
@@ -158,3 +161,12 @@ validates census rows and property dispositions from `pipeline trcensus` and
 inputs and observations checked by that path under `PYTHONOPTIMIZE=2`. The
 existing Rust test uses the VM and machine-code backends. The experiment adds
 no production semantics or public checks.
+
+## Known limits
+
+The generic mutation recipe starts at the normalized report rows. It mutates
+the stored AST digest and exercises the exact comparator. Coverage before that
+boundary remains limited to the existing replay and controls. The recipe does
+not inject a raw nested AST change before hashing or remove a stream comparison
+from the driver. The four round 4 production-path seeds used a separate local
+harness.

@@ -330,6 +330,55 @@ The clean run matched the pinned 55 corpus models, 5 translated requests
 and 41 refusals. The existing control recipe caught its 15 seeded changes.
 The older `once` recipe passed all five tests on the pinned Rust artifact.
 
+## Sol recheck #34
+
+The exact implementation base was
+`62efaba6110aa38e57cfa75515de5f1dd3203b90`. The merge base with
+`origin/main` was `4fa98e78bc2a4c14d9b78d8ad7ccc82bb107d9fa` (local tracking
+ref `6b481a91fdfd3896fa9fa6dab7cd55b85e7b3b14`). The two red runs used separate
+detached baseline checkouts and the same pinned corpus and producer binaries
+as the patched runs. Git replacements were disabled. The [input
+pins](replay_inventory.py) are SHA-256 digests of 17 files read from that
+base's Git objects. This covers 11 lane inputs and the six report streams.
+The external corpus sources and translation-gaps ledger retain their
+existing SHA-256 pins.
+
+`just experimental-fixtures` ran both seeds. The first deleted only
+`fairness_value.checker_neighbor` from the fixture configuration. The second
+changed the returned `props` blocker for `possibly_fair-neighbor.spock` and
+wrote the same changed value to the working report inventory immediately
+after the real producer returned. Each seed produced identical changed bytes
+on both revisions. The changed checker report left the verdict, exit status,
+and fairness observations intact.
+
+| Seed | Exact base | Patched replay |
+|---|---|---|
+| Missing checker expectation | Exit 0, `fixtures: 23 pairs and 4 unwrapped controls` | Exit 1 at input preflight, subject `["replay input SHA-256", "cases.json"]` |
+| Matching edit to report and inventory | Exit 0, `fixtures: 23 pairs and 4 unwrapped controls` | Exit 1, `report.why: expected 'machine closure not shown', got 'fairness not modelled'` |
+
+With the altered inventory already on disk at startup, the patched replay
+also exited 1 at input preflight, naming `expected/fixtures-props.jsonl`.
+`just experimental-controls` repeats the two #34 seeds in private lane
+copies and checks the structured failure identities and the blocker field.
+It exited 0 with all 17 controls rejected under `PYTHONOPTIMIZE=2`.
+
+```text
+corpus: 14 source files, 55 lowered and translated models, 5 translated requests, 41 rejected requests across 33 models
+fixtures: 23 pairs and 4 unwrapped controls
+random-model boundary: 3 Rust refusals for the linear-time neighbors
+experimental-fixtures exit=0
+expected inventory: 16677 of 16677 mutants rejected
+experimental-mutations exit=0
+```
+
+See `/private/tmp/vrai-temporal-final.8uVrAQbk` for the `red-*.log` and
+`green-*.log` logs, `fixtures.log`, `controls.log`, `mutations.log`, and
+`provenance.log`. The principal versions and the SHA-256 pins for
+`ast_dump`, `pipeline`, and Python match the initial run above. The observed
+results establish input and report identity for this research replay. This
+round changes no temporal semantics and reuses the verified artifacts.
+The mutation boundary is recorded in [Known limits](README.md#known-limits).
+
 ## Scope of the observations
 
 This is a replay of the affected files with the observed identities and
@@ -389,5 +438,6 @@ no deferred applicable Pipeline check to link from F0019.
   open PR reviews. The reconciliation is based on the pinned design, history,
   and executable evidence. A local fetch of main was denied access to the
   worktree's `FETCH_HEAD`. See `github.log`.
-- Sol recheck #32 requested changes. Independent re-review of the round 4
-  patch is pending.
+- Sol recheck #34 findings 1 and 2 are covered by the evidence above.
+  Finding 3 remains a [known limit](README.md#known-limits) under the final
+  round's advisor scope.
