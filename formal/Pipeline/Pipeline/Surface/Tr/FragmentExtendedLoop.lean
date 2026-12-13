@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.FragmentReceiverTr
-import Pipeline.Surface.Tr.FragmentAndTr
+import Pipeline.Surface.Tr.FragmentMixedTr
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -93,11 +92,32 @@ theorem Branching.advance (form : Branching h) (ready : LoopReady s id (h :: hs)
       (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
   exact form.formulas.advance ready scalar ds
 
+/-- Extend the previous syntax family with formulas whose comparisons
+can read the state receiver at arbitrary Boolean depth. -/
+def WithMixed (h : Header) : Prop :=
+  WithFormulas h ∨ ∃ e ps qs n outer, h.2.body = .mk [] e outer ∧ Mixed e ps qs n
+
+theorem WithMixed.advance (form : WithMixed h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  rcases form with prev | ⟨e,ps,qs,n,outer,shape,tree⟩
+  · exact prev.advance ready scalar ds
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
+  obtain ⟨step,tail⟩ := tree.advance shape ready scalar ds
+  have units := (Mixed.frame id (headerKey h) (enterBody id h st) ps).2.2.2.1
+  refine ⟨_,step,tail,rfl,units,fun _ => tree.keeps shape placed id st,?_⟩
+  intro last atBody plain layout
+  refine ⟨?_, fun _ arity => tree.predicate ready shape atBody plain layout arity⟩
+  intro next a
+  cases a.act.symm.trans (tree.inputs shape input placed sig).1.2.2.1
+
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem formula_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithFormulas h) (ds : List Check.Diag) :
+theorem mixed_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithMixed h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -117,6 +137,14 @@ theorem formula_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem formula_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WithFormulas h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact mixed_loop ready scalar ordinary (fun k mem => .inl (forms k mem)) ds
 
 theorem branching_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, Branching h) (ds : List Check.Diag) :

@@ -79,6 +79,19 @@ private theorem expected_result (st : St) (e : _root_.Surface.Expr) (t : Check.T
     Bool.and_false, ite_self]
   split <;> first | rfl | split <;> first | rfl | split <;> rfl
 
+theorem fresh_bool_step {d : Nat} {e : _root_.Surface.Expr} {want st t key}
+    (slot : FreshType t key e.sp) (plain : ∀ x, e.k ≠ .set [x])
+    (context : want = none ∨ want = some Check.Ty.bool)
+    (run : (exprBodyAt (d + 1) e want).run st = .ok ({ty := .bool}, t)) :
+    (exprAt (d + 3) e want).run st = .ok ({ty := .bool}, saveType t key e.sp .bool) ∧
+    (exprInnerAt (d + 2) e want).run st = .ok ({ty := .bool}, saveType t key e.sp .bool) := by
+  have inner := record_inner slot run
+  refine ⟨?_,inner⟩
+  rw [exprAt, StateT.run_bind, inner, ok_bind]
+  rcases context with rfl | rfl
+  · rfl
+  · exact expected_result _ _ _ plain
+
 private def pushScope (st : St) : St :=
   {st with body := {st.body with scopes := [] :: st.body.scopes}}
 
@@ -854,6 +867,25 @@ private theorem pair (r : FieldLt) (d : Nat) {st t id key k name fs}
     needsContextAt, Expr.k, StateT.run_bind, pure_bind, Bool.false_and,
     Bool.false_eq_true, ↓reduceIte, left, ok_bind, right]
 
+/-- The comparison is also usable in inference mode and as a right operand. -/
+theorem comparison_body (r : FieldLt) (d : Nat) {st t id key k name fs}
+    (leaf : StateLeaf st id key k t)
+    (layout : st.types[id]? = some (TypeDef.mk name (.struct fs)))
+    (found : fs.find? (·.name == r.field.text) = some ⟨r.field.text, .int⟩)
+    (slots : r.Slots st key)
+    {want : Option Check.Ty} :
+    (exprBodyAt (d + 11) (r.term k) want).run st =
+      .ok ({ty := .bool}, saveType (saveType (saveType t key r.base (.def_ id))
+        key r.proj .int) key r.rhs .int) := by
+  unfold term
+  rw [exprBodyAt.eq_def]
+  simp only [Expr.k]
+  rw [binaryAt, defaultBinaryAt] <;> try solve | simp
+  simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.run_bind,
+    r.pair d leaf layout found slots, ok_bind]
+  rw [binaryValuesAt]
+  rfl
+
 theorem expr_ok (r : FieldLt) (d : Nat) {st t id key k name fs}
     (leaf : StateLeaf st id key k t)
     (layout : st.types[id]? = some (TypeDef.mk name (.struct fs)))
@@ -867,16 +899,7 @@ theorem expr_ok (r : FieldLt) (d : Nat) {st t id key k name fs}
     FieldCopy.fresh_other (fresh_end
       (fresh_end fresh (Nat.lt_trans slots.baseEnd slots.rootEnd)) slots.rootEnd)
       (Nat.ne_of_gt slots.starts)
-  have body : (exprBodyAt (d + 11) (r.term k) (some .bool)).run st =
-      .ok ({ty := .bool}, saveType lhs key r.rhs .int) := by
-    unfold term
-    rw [exprBodyAt.eq_def]
-    simp only [Expr.k]
-    rw [binaryAt, defaultBinaryAt] <;> try solve | simp
-    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.run_bind,
-      r.pair d leaf layout found slots, ok_bind]
-    rw [binaryValuesAt]
-    rfl
+  have body := r.comparison_body d (want := some .bool) leaf layout found slots
   rw [exprAt, StateT.run_bind, record_inner last body, ok_bind]
   exact expected_result _ _ _ (by simp [term, Expr.k])
 

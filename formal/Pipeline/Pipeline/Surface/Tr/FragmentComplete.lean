@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentAndWitness
+import Pipeline.Surface.Tr.FragmentMixedWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Nested receiver comparisons and closed Boolean leaves can share
+a formula. The extra hypothesis only describes body syntax. -/
+theorem complete_mixed {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMixed h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := mixed_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- The same conclusion for mixed declarations including conjunction
 and Boolean equality. The body premise classifies source syntax alone. -/
 theorem complete_formulas {g : Graph} {m : String} {src : Source}
@@ -348,9 +359,7 @@ theorem complete_formulas {g : Graph} {m : String} {src : Source}
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFormulas h) :
     ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src st t := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := formula_terms v forms
-  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
-  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+  exact complete_mixed v (fun f hf h mem => .inl (forms f hf h mem))
 
 theorem complete_branching {g : Graph} {m : String} {src : Source}
     (v : Valid g m src)
@@ -371,6 +380,14 @@ theorem complete_extended {g : Graph} {m : String} {src : Source}
 end Inventory
 
 namespace Witness
+
+theorem Blend.complete :
+    ∃ src st t, Valid Blend.graph "tiny" src ∧ Front.run Blend.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Blend.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Blend.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_mixed v forms
+  exact ⟨src,st,t,v,ok⟩
 
 theorem Chain.complete :
     ∃ src st t, Valid Chain.graph "tiny" src ∧ Front.run Chain.graph "tiny" = .ok st ∧

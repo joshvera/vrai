@@ -213,7 +213,20 @@ open Surface
             ``Inventory.Targets.formula_fields, ``Inventory.formula_terms,
             ``Inventory.formula_visit, ``Inventory.formula_reads, ``Inventory.complete_formulas,
             ``Witness.Chain.formula, ``Witness.Chain.outside, ``Witness.Chain.inputs,
-            ``Witness.Chain.operands, ``Witness.Chain.complete] do
+            ``Witness.Chain.operands, ``Witness.Chain.complete,
+            ``Syntax.Located.tight, ``Syntax.Located.unary_start, ``Syntax.Located.group_end,
+            ``fresh_bool_step, ``FieldLt.comparison_body, ``LoopReady.written_tail,
+            ``BoolFormula.equality_of_checks, ``Mixed.positions, ``Mixed.closed,
+            ``Mixed.Input.receiver, ``Mixed.Input.neg, ``Mixed.Input.group, ``Mixed.Input.pair,
+            ``Mixed.bound, ``Mixed.inputs, ``Mixed.frame, ``Mixed.untouched, ``Mixed.Ready.cons,
+            ``Mixed.Ready.append, ``Mixed.Ready.group, ``Mixed.context_free, ``Mixed.scan_conj,
+            ``Mixed.conjunction, ``Mixed.runs, ``Mixed.inside, ``Mixed.advance, ``Mixed.keeps,
+            ``Mixed.reads, ``Mixed.no_bv, ``Mixed.translate, ``Mixed.predicate,
+            ``Inventory.WithMixed.advance, ``Inventory.mixed_loop,
+            ``Inventory.Targets.mixed_fields, ``Inventory.mixed_terms, ``Inventory.mixed_reads,
+            ``Witness.Blend.conjunction, ``Witness.Blend.equality, ``Witness.Blend.outside,
+            ``Witness.Blend.inputs, ``Witness.Blend.recordings, ``Inventory.complete_mixed,
+            ``Witness.Blend.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

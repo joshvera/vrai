@@ -323,9 +323,7 @@ theorem Placed.tail {f : FnItem} (ok : Placed f) {stmts e b}
   obtain ⟨_, run, inside⟩ := child ok (x := block (expression 16) (.mk stmts e b)) (by simp)
   exact tail_inside run inside
 
-theorem Located.span {outer k p} (ok : Located outer (.mk k p)) : Inside outer p := by
-  obtain ⟨d, sp, eq, inside⟩ := ok
-  suffices p = sp by rw [this]; exact inside
+private theorem child_span {k q d p} (eq : expression d (.mk k q) = some p) : q = p := by
   cases d with
   | zero => contradiction
   | succ d =>
@@ -336,6 +334,17 @@ theorem Located.span {outer k p} (ok : Located outer (.mk k p)) : Inside outer p
       simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at eq
       obtain ⟨_, _, _, _, final⟩ := eq
       first | exact (within_ok final).1 | exact Option.some.inj final
+
+theorem Located.span {outer k p} (ok : Located outer (.mk k p)) : Inside outer p := by
+  obtain ⟨d, sp, eq, inside⟩ := ok
+  rw [child_span eq]
+  exact inside
+
+/-- Recenter the span walk at its own root before descending. -/
+theorem Located.tight {outer k q} (ok : Located outer (.mk k q)) : Located q (.mk k q) := by
+  obtain ⟨d,p,hit,_,len,_⟩ := ok
+  rw [← child_span hit] at len hit
+  exact ⟨d,_,hit,Nat.le_refl _,len,Nat.le_refl _⟩
 
 theorem Located.unary {outer op e sp} (ok : Located outer (.mk (.unary op e) sp)) :
     Located outer e := by
@@ -359,6 +368,40 @@ theorem Located.group {outer stmts e b sp}
     rw [expression] at eq
     obtain ⟨_, run, sub⟩ := child eq (.head _)
     exact tail_inside run (inside.trans sub)
+
+theorem Located.unary_start {outer op k q sp} (ok : Located outer (.mk (.unary op (.mk k q)) sp)) :
+    sp.lo < q.lo := by
+  obtain ⟨d,p,eq,_⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at eq
+    obtain ⟨q, sub, _, guardOk, rest⟩ := eq
+    obtain ⟨_, hit, _⟩ := child rest (x := some q) (.head _)
+    cases hit
+    rw [child_span sub]
+    unfold guard at guardOk
+    split at guardOk <;> first | assumption | contradiction
+
+theorem Located.group_end {outer k q b sp}
+    (ok : Located outer (.mk (.block (.mk [] (.mk k q) b)) sp)) : q.hi < sp.hi := by
+  obtain ⟨d,p,eq,_⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨rfl,_⟩ := within_ok eq
+    obtain ⟨_, run, inside⟩ := child eq (.head _)
+    simp only [block, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+    obtain ⟨q,sub,_,guardOk,rest⟩ := run
+    obtain ⟨rfl,_⟩ := within_ok rest
+    obtain ⟨_,hit,_⟩ := child rest (x := some q) (by simp)
+    cases hit
+    rw [child_span sub]
+    apply Nat.lt_of_lt_of_le _ inside.2.2
+    unfold guard at guardOk
+    split at guardOk <;> first | assumption | contradiction
 
 theorem Located.pathSpan {outer p sp} (ok : Located outer (.mk (.path p) sp)) :
     Inside outer p.span := by

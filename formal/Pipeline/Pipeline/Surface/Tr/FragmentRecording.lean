@@ -186,6 +186,11 @@ private theorem save_bools (ready : LoopReady s id hs st) {spans : List Span}
     · exact ih tail
     · exact (ih tail).save_type nonempty sep key .bool
 
+theorem written_tail (ready : LoopReady s id (h :: hs) st) {t : St}
+    (writes : LoopReady s id hs (enterBody id h st) → LoopReady s id hs t) :
+    LoopReady s id hs {leaveBody st t with cur := 0} :=
+  (writes (ready.tail.enter h)).leave st
+
 theorem bool_tail (ready : LoopReady s id (h :: hs) st) {spans : List Span}
     (inside : ∀ p ∈ spans, Syntax.Inside h.2.span p) :
     LoopReady s id hs {leaveBody st

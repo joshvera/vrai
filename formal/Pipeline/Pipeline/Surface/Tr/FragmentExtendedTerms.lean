@@ -9,19 +9,35 @@ variable {g : Graph} {m : String} {f : SourceFile} {src : Source} {mo : ModelIte
   {sp : SpecItem} {xs ys : Entries} {ps : Paths} {id : Nat} {st checked last : St}
   {b : Binding}
 
-theorem Targets.formula_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithFormulas h)
+private theorem init_formula_fields (t : Targets f src sp mo) {o}
+    (mem : (o,src.init.decl) ∈ f.ast.items.flatMap headers) (form : WithFormulas (o,src.init.decl))
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
-  obtain ⟨o,mem,_⟩ := t.init.header
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
-  rcases forms _ mem with (old | ⟨_,form⟩) | ⟨_,_,_,_,_,shape,tree⟩
+  rcases form with (old | ⟨_,form⟩) | ⟨_,_,_,_,_,shape,tree⟩
   · obtain ⟨c⟩ := old
     have arity := t.init.arity id
     rw [ite_eq_left (beq_self_eq_true _)] at arity
     exact Positions.init_fields c placed input sig t.kinds.init arity st
   · cases (ReceiverLt.inputs form placed input sig).fn.symm.trans t.kinds.init
   · cases (tree.inputs shape input).1.symm.trans t.kinds.init
+
+theorem Targets.formula_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithFormulas h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  obtain ⟨_,mem,_⟩ := t.init.header
+  exact init_formula_fields t mem (forms _ mem) ready
+
+theorem Targets.mixed_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMixed h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  obtain ⟨o,mem,_⟩ := t.init.header
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
+  rcases forms _ mem with prev | ⟨_,_,_,_,_,shape,tree⟩
+  · exact init_formula_fields t mem prev ready
+  · cases (tree.inputs shape input placed sig).1.2.2.1.symm.trans t.kinds.init
 
 theorem Targets.branching_fields (t : Targets f src sp mo)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, Branching h)
@@ -73,18 +89,18 @@ theorem Checked.selected_terms (r : Checked g m f src mo sp xs ys ps id st check
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem formula_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFormulas h) :
+theorem mixed_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMixed h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.formula_fields cases ready
+  obtain ⟨label,fields⟩ := p.plan.targets.mixed_fields cases ready
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    formula_loop ready scalar p.start.fresh.synthetic cases []
+    mixed_loop ready scalar p.start.fresh.synthetic cases []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -101,6 +117,13 @@ theorem formula_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem formula_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithFormulas h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact mixed_terms v (fun f hf h mem => .inl (forms f hf h mem))
 
 theorem branching_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Branching h) :

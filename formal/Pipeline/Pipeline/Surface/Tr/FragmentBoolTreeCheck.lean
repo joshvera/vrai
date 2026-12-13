@@ -32,19 +32,6 @@ private theorem rhs {d : Nat} {st t : St}
     compatible_self, no, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   rfl
 
-private theorem pair {d : Nat} {l r : _root_.Surface.Expr} {st mid t : St}
-    {lf rf m} (tree : BoolFormula l ps lf n) (right : BoolFormula r qs rf m) (small : max n m ≤ 16)
-    (a : (exprAt (d+3) l none).run st = .ok ({ty := .bool}, mid))
-    (b : (exprInnerAt (d+2) r (some .bool)).run mid = .ok ({ty := .bool}, t)) :
-    (pairAt (d+4) l r).run st = .ok (({ty := .bool}, {ty := .bool}), t) := by
-  have lit : untypedLiteral l = false := by cases tree <;> rfl
-  have ctx := tree.context_free (d := checkDepth) (Nat.le_trans (Nat.max_le.mp small).1 (by decide)) st
-  have other := right.context_free (d := checkDepth)
-    (Nat.le_trans (Nat.max_le.mp small).2 (by decide)) st
-  rw [pairAt]
-  simp only [lit, Check.needsContext, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-    StateT.run_bind, ctx, other, ok_bind, a, rhs b]
-
 private theorem equality {d : Nat} {l r : _root_.Surface.Expr} {st t : St}
     (sp : Span) {want} (context : want = none ∨ want = some Check.Ty.bool)
     (both : (pairAt (d+4) l r).run st = .ok (({ty := .bool}, {ty := .bool}), t)) :
@@ -55,6 +42,19 @@ private theorem equality {d : Nat} {l r : _root_.Surface.Expr} {st t : St}
   simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.run_bind, both, ok_bind]
   rw [binaryValuesAt]
   rfl
+
+theorem equality_of_checks {d : Nat} {l r : _root_.Surface.Expr} {st mid t : St}
+    (sp : Span) {want} (context : want = none ∨ want = some Check.Ty.bool)
+    (lit : untypedLiteral l = false)
+    (ctx : (needsContextAt checkDepth l).run st = .ok (false, st))
+    (other : (needsContextAt checkDepth r).run st = .ok (false, st))
+    (a : (exprAt (d+3) l none).run st = .ok ({ty := .bool}, mid))
+    (b : (exprInnerAt (d+2) r (some .bool)).run mid = .ok ({ty := .bool}, t)) :
+    (exprBodyAt (d+7) (.mk (.binary .eq l r) sp) want).run st = .ok ({ty := .bool}, t) := by
+  apply equality sp context
+  rw [pairAt]
+  simp only [lit, Check.needsContext, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+    StateT.run_bind, ctx, other, ok_bind, a, rhs b]
 
 /-- Both entry points produce the same trace. Six extra layers per
 level suffice even when the checker descends through pairRhsAt. -/
@@ -98,7 +98,9 @@ theorem runs (tree : BoolFormula e ps qs n) (small : n ≤ 16) :
     have second := ((ir (by omega)).1 (d := d) (fun p hp => (sr p hp).after ls)
       (by omega) (.inr rfl)).2
     apply here.step (by simp) context
-    have run := equality sp context (pair left right (by omega) first second)
+    have run := equality_of_checks sp context (by cases left <;> rfl)
+      (left.context_free (by unfold checkDepth; omega) st)
+      (right.context_free (by unfold checkDepth; omega) st) first second
     simpa only [saveBools, List.foldr_append] using run
   | conj sp _ _ il ir =>
     exact conjunction (il (by omega)).2 (ir (by omega)).1 sp
