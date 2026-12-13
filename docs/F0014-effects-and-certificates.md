@@ -68,8 +68,12 @@ The same name cannot bind both kinds in one scope, including through imports. Di
 qualified names may coexist. Laws belong to pure `trait` declarations. The `trait-effect`
 lint is advisory and disabled unless lint runs with `--experimental-trait-effect`.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.
-Both sides of `type I = any I;` must resolve to the same interface. Surface specializes
-local non-generic plain traits to their selected implementations without effect marks.
+Both sides of `type I = any I;` must resolve to the same interface and arguments.
+Range arguments use closed bounds in expanded model names. For instance, `0..3`
+matches `0..=2` and differs from `0..4`. Pins, fields and implementations use the
+same keys. Surface uses the selected concrete type for local non-generic plain
+traits and keeps callable identities such as `<Bit as Cell>::new` separate from
+`Bit::new`. This resolution creates no effect marks.
 
 ```rust
 effect Net {
@@ -166,7 +170,9 @@ increment an unbounded integer. For these alone every mode checks a prefix with
 a 10,000 distinct-state limit. A timeout fails the recipe. The controls also require
 rejection of an empty inventory, a missing export and an exact-mode run missing
 `dual_20`. The Surface D0 and D0.5 controls use raw ASTs for plain ordered, swapped,
-enumerated and dual-pipeline models. Rust rejects the explicit-effect swap. Surface
+enumerated and dual-pipeline models. Two more controls check the exact calls recorded
+for translation when an inherent method and a trait share a name, and when two traits
+on one struct share constructor and receiver names. Rust rejects the explicit-effect swap. Surface
 type checking alone is wider and does not enforce the field identity rule.
 
 ### Checks (front end, `spock_types/src/effects/`)
