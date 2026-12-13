@@ -1,0 +1,248 @@
+name: Experimental fragment check evidence
+
+'on':
+  push:
+    branches: [codex/fragment-check-evidence]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: 019f409a70e70bdcd9b87388047924f7f457323f
+  GIT_NO_REPLACE_OBJECTS: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  LEAN_NUM_THREADS: "2"
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container:
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - name: Prepare the disposable runner
+        run: |
+          export OUT="$RUNNER_TEMP/evidence"
+          mkdir "$OUT"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/log-phase" <<'BASH'
+          set -euo pipefail
+          phase=$1
+          exec > >(tee "$OUT/$phase.log") 2>&1
+          trap 'printf "%s exit=%s\n" "$phase" "$?" >> "$OUT/status.txt"' EXIT
+          set -x
+          BASH
+          source "$RUNNER_TEMP/log-phase" bootstrap
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+            pkg-config libssl-dev python3 xz-utils unzip zstd z3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          curl -fsSL https://github.com/casey/just/releases/download/1.50.0/just-1.50.0-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz -C "$HOME/.cargo/bin" just
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v5
+        id: checkout
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the evidence driver and its sole parent
+        env:
+          DRIVER_REF: ${{ github.workflow_ref }}
+          DRIVER_SHA: ${{ github.workflow_sha }}
+        run: |
+          source "$RUNNER_TEMP/log-phase" provenance
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          driver=.github/workflows/fragment-check-evidence.yml
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REPOSITORY" = joshvera/vrai
+          test "$GITHUB_REF" = refs/heads/codex/fragment-check-evidence
+          test "$DRIVER_REF" = "$GITHUB_REPOSITORY/$driver@$GITHUB_REF"
+          test "$DRIVER_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse refs/remotes/origin/codex/fragment-check-evidence)" = "$DRIVER_SHA"
+          test "$GIT_NO_REPLACE_OBJECTS" = 1
+          test -z "$(git for-each-ref refs/replace)"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse "HEAD^{tree}")" = 27778de896a6696640e4bf693246e7437c5044e2
+          test "$(git show -s --format=%P "$DRIVER_SHA")" = "$SOURCE"
+          test "$(git diff --no-ext-diff --no-renames --name-status "$SOURCE" "$DRIVER_SHA")" = $'A\t'"$driver"
+          test "$(git ls-tree "$DRIVER_SHA" "$driver" | cut -d' ' -f1)" = 100644
+          git show "$DRIVER_SHA:$driver" > "$OUT/driver.yml"
+          git diff --no-ext-diff --exit-code HEAD
+          test -z "$(git status --porcelain -uall)"
+          git show -s --format='%H %T %P' "$DRIVER_SHA" HEAD
+          sha256sum .github/workflows/pipeline.yml spock/Cargo.lock \
+            spock/crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs \
+            formal/Pipeline/{lean-toolchain,lakefile.toml,lake-manifest.json,justfile} \
+            formal/Pipeline/Pipeline/Surface/Tr/Fragment*.lean \
+            formal/Pipeline/scripts/{FragmentTest.lean,fragment-*.spock} > "$OUT/source.sha256"
+          cp formal/Pipeline/{justfile,scripts/FragmentTest.lean} "$OUT/"
+
+      - name: Build the pinned release exporter in a fresh target
+        run: |
+          source "$RUNNER_TEMP/log-phase" exporter
+          git --version
+          python3 --version
+          just --version
+          rustc +1.97 -Vv
+          cargo +1.97 --version
+          (
+            cd formal/Pipeline
+            elan toolchain install "$(cat lean-toolchain)"
+            lean --version
+            lake --version
+            sha256sum "$(command -v just)" "$(elan which lean)" "$(elan which lake)" \
+              "$(rustup which --toolchain 1.97 rustc)" "$(rustup which --toolchain 1.97 cargo)" \
+              "$(command -v python3)" > "$OUT/tools.sha256"
+          )
+          exporter="$GITHUB_WORKSPACE/spock/target/release/examples/surface_ast_dump"
+          test ! -e spock/target
+          (
+            cd spock
+            git show HEAD:spock/crates/spock_types/examples/ast_dump.rs > crates/spock_types/examples/surface_ast_dump.rs
+            cargo +1.97 build -q --release -p spock_types --example surface_ast_dump
+          )
+          test -x "$exporter"
+          sha256sum "$exporter" > "$OUT/exporter.sha256"
+          sha256sum -c "$OUT/source.sha256"
+          git diff --no-ext-diff --exit-code HEAD
+          test -z "$(git status --porcelain -uall)"
+          echo "EXPORTER=$exporter" >> "$GITHUB_ENV"
+
+      - name: Run the full experimental fragment recipe
+        run: |
+          source "$RUNNER_TEMP/log-phase" recipe
+          sha256sum -c "$OUT/exporter.sha256"
+          cd formal/Pipeline
+          just experimental-fragment "$EXPORTER" complete 2>&1 | tee "$OUT/complete.log"
+
+      - name: Verify the named audits, boundary cases and both effect paths
+        run: |
+          source "$RUNNER_TEMP/log-phase" coverage
+          cat > "$OUT/check.py" <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import re
+
+          out = Path(__file__).parent
+          harness = (out / "FragmentTest.lean").read_text()
+          audit = harness.split("for n in [", 1)[1].split("] do", 1)[0]
+          names = re.findall(r"``([\w.]+)", audit)
+          if len(names) != 60 or len(set(names)) != 60:
+              raise SystemExit("expected 60 distinct declarations in the pinned audit")
+          prefix = "Pipeline.Surface.Tr.Fragment."
+          expected = []
+          for name in names:
+              axioms = "propext, Classical.choice, Quot.sound"
+              if name in ("no_interfaces", "each_success"):
+                  axioms = "propext, Quot.sound"
+              expected.append(f"{prefix}{name}: [{axioms}]")
+
+          retained = {
+              "renamed": (59, 8), "bounds": (256, 16),
+              "same-type": (57, 8), "same-type-empty-named": (57, 8),
+              "same-type-empty-positional": (57, 8), "capture": (59, 8),
+              "u8": (59, 8), "Self": (59, 8), "free-next": (44, 7),
+              "named": (60, 8), "named-step": (60, 8), "free": (43, 7),
+              "ordered-types": (55, 7), "self-let": (63, 8),
+              "context": (71, 8), "shorthand": (71, 8),
+          }
+          for name, (nodes, depth) in retained.items():
+              expected.append(f"{name} valid {{ nodes := {nodes}, depth := {depth} }}")
+              expected.append(f"{name} accept ok, all four bodies and settings retained")
+              if name.startswith("same-type"):
+                  expected.append(f"{name} E[0] A=0 B=1, init B, next B")
+          expected.append("ordered-types E, S, Other with Shared at (0,1) and (2,0)")
+
+          front = {
+              "u8-annotation": "expected `u8`, found `u8`",
+              "Self-annotation": "expected `S`, found `Self`",
+              "conflicting span": "check: two expressions at this span have different types",
+              "bare None": "None needs a type here, such as a field's or a parameter's",
+              "bare Some": "Some needs a type here, such as a field's or a parameter's",
+          }
+          expected.extend(f"{name} Front.run refused: {reason}" for name, reason in front.items())
+          rejected = [
+              "257 nodes", "depth 17", "33 bytes", "non-ASCII", "9 tags", "9 enum types",
+              "9 fields", "0 alternatives", "9 alternatives", "literal -9223372036854775809",
+              "literal 9223372036854775808", "unresolved variable", "open init",
+              "non-Boolean predicate", "missing field", "wrong field type", "missing wildcard",
+              "deadlock off", "fairness", "properties", "view", "terminal", "symmetry",
+              "invariants", "step_properties", "step_constraints", "constraints", "contracts",
+              "spec fairness", "spec properties", "weakly_fair", "strongly_fair", "extra property",
+              "missing invariant", "multiple invariants", "same-type-named-field",
+              "same-type-positional-field", "empty span", "invalid identifier", "keyword", *front,
+          ]
+          expected.extend(f"rejected {name}" for name in rejected)
+
+          reasons = {
+              "named": "translator: named state parameter of step with effects is outside handle tracking",
+              "freeNext": "translator: named state parameter of advance with effects is outside handle tracking",
+              "predicate": "translator: named state parameter of inv with effects is outside handle tracking",
+              "freeInit": "translator: free init with effects is outside handle tracking",
+              "receiver": "State::stale: self is a state whose Net moved: put the Net back into it",
+          }
+          for path in ("accept", "trFx"):
+              expected.extend(f"effect {m} {path} refused: {msg}" for m, msg in reasons.items())
+              expected.append(f"effect threaded {path} ok")
+
+          # Lake build messages precede the audit. From the first result onwards account
+          # for every line, including duplicates, without depending on output ordering.
+          if len(expected) != 158 or len(set(expected)) != 158:
+              raise SystemExit("invalid coverage inventory")
+          (out / "expected.txt").write_text("\n".join(sorted(expected)) + "\n")
+          lines = (out / "complete.log").read_text().splitlines()
+          if any("sorryAx" in line or "declaration uses 'sorry'" in line for line in lines):
+              raise SystemExit("unexpected sorry in fragment build")
+          def result(line):
+              return (line.startswith((prefix, "rejected ", "effect ")) or
+                      any(key in line for key in (" valid {", " accept ok,", " Front.run ", " failed:",
+                                                  " E[0] ", "ordered-types E,", "source unexpectedly accepted")))
+          start = next((i for i, line in enumerate(lines) if result(line)), len(lines))
+          actual = Counter(line for line in lines[start:] if line.strip())
+          missing, extra = Counter(expected) - actual, actual - Counter(expected)
+          if missing or extra:
+              raise SystemExit(f"missing={missing}\nunexpected or duplicated={extra}")
+          print("60 audits, 16 retained, 45 rejected, 5 front-end refusals, 4 constructor controls")
+          print("accept and trFx each refused 5 effect cases and accepted threaded")
+          PY
+          python3 "$OUT/check.py"
+          sha256sum -c "$OUT/source.sha256" "$OUT/tools.sha256" "$OUT/exporter.sha256"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git diff --no-ext-diff --exit-code HEAD
+          test -z "$(git status --porcelain -uall)"
+
+      - name: Record run identity, outcomes and evidence hashes
+        if: always()
+        env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          RESULT: ${{ job.status }}
+        run: |
+          set -euo pipefail
+          cd "$OUT"
+          printf 'checkout=%s job-before-upload=%s\n' "$CHECKOUT" "$RESULT" >> status.txt
+          printf 'repository=%s ref=%s driver=%s source=%s run=%s attempt=%s\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$SOURCE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > run.txt
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          sha256sum -c SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fragment-check-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
