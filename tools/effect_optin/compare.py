@@ -130,7 +130,8 @@ def dump(root, folder, files, twin=False):
         rows.extend(export(folder, [DUAL]))
     folder.with_suffix(".json").write_text(json.dumps(rows, indent=1))
     reported = {row["spec"] for row in rows}
-    require(reported == set(files) - {LIB}, f"unreported or extra specs {reported ^ set(files)}")
+    expected = set(files) - {LIB}
+    require(reported == expected, f"unreported or extra specs {reported ^ expected}")
     return read_exports(folder, rows)
 
 
