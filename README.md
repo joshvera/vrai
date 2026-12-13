@@ -144,18 +144,19 @@ A reads 0, B reads 0, A writes 1, then B writes 1. Both finish, but one incremen
 
 Effects are Vrai's main addition to spock. A model talks to its environment, such
 as a network or a disk, only through an effect, and each `model` picks the handler
-that implements it. Effects are declared as traits, and a field of type `any Net`
-holds whichever handler the model chose.
+that implements it. The experimental `effect Net` declaration opts into handler
+identity checks and operation tracing. A field of type `any Net` holds the chosen
+handler. A plain `trait Net` keeps spock's opacity, move and commit rules.
 
 ### Swap the network
 
 Does the same token ring work when messages arrive out of order? What if the
-network loses one? The trait and models below are copied from
+network loses one? The effect and models below are copied from
 [`token_ring.spock`](spock/examples/effects/token_ring.spock).
 
 <!-- readme: source=spock/examples/effects/token_ring.spock -->
 ```rust
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node, m: Msg) -> (Self, Sent);
     action recv(self) -> (Self, (Node, Msg));
@@ -206,7 +207,7 @@ which tries to ignore a lost send:
 type Node = 0..3;
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> (Self, Sent);
 }

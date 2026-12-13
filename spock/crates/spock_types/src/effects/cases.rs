@@ -99,7 +99,7 @@ fn both_halves_together_accept_exactly_the_allowed_cases() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Each case again, with the traits its fields hold generic (`trait Net<Ph>`, `any Net<Ph>`),
+/// Each case again, with the traits its fields hold generic (`effect Net<Ph>`, `any Net<Ph>`),
 /// and with its traits and their implementations in a module the case imports (`use fx::*;`):
 /// the traits lowering binds itself, which [`super::traits::lift`] does not lift. Both twins
 /// load as the case does, `ok` or refused, but for the differences [`TWIN_DIFFERENCES`] lists.
@@ -241,7 +241,9 @@ fn generic_verdict(source: &str) -> String {
         out.push_str(word);
         if traits.contains(&word) {
             let next = rest.trim_start();
-            if matches!(prev.as_str(), "trait" | "impl" | "any") && !next.starts_with('<') {
+            if matches!(prev.as_str(), "trait" | "effect" | "impl" | "any")
+                && !next.starts_with('<')
+            {
                 out.push_str("<Ph>");
             } else if prev != ":" && rest.starts_with("::") && !rest.starts_with("::<") {
                 out.push_str("::<Ph>");

@@ -7,7 +7,7 @@ const BASE: &str = "
 type Node = 0..3;
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> (Self, Sent);
 }

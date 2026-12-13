@@ -10,7 +10,7 @@ type TMState = | Init | Done { committed: Bool }
 
 type Message = | PreparedMsg { rm: RM } | Commit | Abort
 
-trait Msgs {
+effect Msgs {
     action new() -> Self;
     action send(self, m: Message) -> Self;
     action recv(self, m: Message) -> Self;
