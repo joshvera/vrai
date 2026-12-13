@@ -2,6 +2,7 @@ import Lean
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
+import Pipeline.Surface.Tr.Preservation.SequenceControl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -47,7 +48,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Trace.resolved, ``nested_accepted, ``nested_choice_accepted, ``nested_location,
       ``nested_tree, ``nested_recordings, ``nested_value, ``nested_execute, ``nested_source,
       ``nested_outcomes, ``nested_choice_source, ``nested_choice_outcomes, ``nested_control,
-      ``nested_choice_control] do
+      ``nested_choice_control,
+      ``Recording.Visits.finish, ``Suffix.finish, ``child_depth, ``sized_member, ``step_size,
+      ``choice_size, ``sum_input, ``operand_depth, ``loop_input, ``Aligned.start, ``Aligned.push,
+      ``series_int, ``Series.suffix, ``Series.block, ``series_accepted, ``series_choice_accepted,
+      ``Series.take, ``updates_series, ``prefix_outcome, ``prefix_control, ``series_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -267,7 +272,36 @@ private def nestedMutations : IO Unit := do
       decide (m.evA (targetEnv (edge+1)) reduced = ([.int (edge+4)],false)) do
     throw (IO.userError "cancellation failed to expose intermediate overflow")
 
+/-- Compare every prefix, then corrupt one final recording at a time.
+The alias z captures y before either x or y is replaced. -/
+private def seriesMutations : IO Unit := do
+  let edge : Int := 4611686018427387901
+  let max : Int := 9223372036854775807
+  for (i,limit) in [(0,max-2),(1,max-3),(2,max-3),(3,edge),(4,edge-1)] do
+    let single := graph (firstLet :: updates.take i) useX
+    for (g,tail) in [(single,[]),(prefixChoice i,[1,2,1])] do
+      for n in [7,edge-1,edge,edge+1,max-3,max-2,max-1,max] do
+        let err := decide (n > limit)
+        let values := if err then [] else [if i < 3 then n+2 else 2*n+5]
+        let _ ← check "sequential lets" g n (values ++ tail) err (report := false)
+      if i != 4 then continue
+      let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "series refused")
+      for (lo,name) in [(145,"x"),(152,"y"),(155,"x"),(159,"z"),(163,"x"),(175,"x")] do
+        let some (.local_ actual) := (Fragment.Capture.stepCx st).resAtRec 0 ⟨lo,lo+1⟩
+          | throw (IO.userError s!"missing series resolution at {lo}")
+        unless actual == name do throw (IO.userError s!"wrong series resolution at {lo}")
+        let erased := {st with resAt := st.resAt.erase (0,lo,lo+1)}
+        let .error _ := trFull erased | throw (IO.userError s!"erased read accepted at {lo}")
+      for (lo,name,n,expected) in [(152,"x",7,18),(159,"x",7,18),(175,"y",7,20),
+          (163,"z",edge,max)] do
+        let changed := {st with resAt := st.resAt.insert (0,lo,lo+1) (.local_ name)}
+        let .ok u := trFull changed | throw (IO.userError s!"visible name refused at {lo}")
+        let m := u.model.M
+        unless decide (m.evA (targetEnv n) m.next = ((expected :: tail).map TypedTLA.Val.int,false)) do
+          throw (IO.userError s!"failed to discriminate wrong read at {lo}")
+
 #eval show IO Unit from do
+  seriesMutations
   nestedMutations
   localMutations
   rebindMutations

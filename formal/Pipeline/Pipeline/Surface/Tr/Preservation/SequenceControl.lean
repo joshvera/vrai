@@ -1,0 +1,101 @@
+import Pipeline.Surface.Tr.Preservation.Sequence
+
+/-!
+# Experimental #249, one more strict binding changes the error
+
+The third update returns the new x at MAX. The fourth update shadows y,
+which the return does not read, but its initializer must still fail.
+-/
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface LocalTail
+
+theorem Series.take {ss lo w} (shape : Series ss lo w) (i : Nat) :
+    ∃ v, Series (ss.take i) lo v := by
+  induction ss generalizing lo w i with
+  | nil => exact ⟨⟨returned 168,letNames⟩,by simp [Series]⟩
+  | cons a ss ih =>
+    cases i with
+    | zero => exact ⟨⟨returned 168,letNames⟩,by simp [Series]⟩
+    | succ i =>
+      obtain ⟨x,p,pat,stmt,e,u,flat,n,_,rfl,src,tree,bare,loc,tail,rfl⟩ := shape
+      obtain ⟨v,rest⟩ := ih tail i
+      exact ⟨u.thenWrite v,x,p,pat,stmt,e,u,flat,n,v,rfl,src,tree,bare,loc,rest,rfl⟩
+
+def setInt (x : String) (lo hi : Nat) (e : SExpr) : SStmt :=
+  .let_ (.mk (.path (Witness.path x lo)) ⟨lo,lo+1⟩) none e ⟨lo,hi⟩
+
+def updates : List SStmt := [
+  setInt "y" 143 149 (.mk (.binary .add (Witness.ref "x" 145) (.mk (.int 1) ⟨148,149⟩)) ⟨145,149⟩),
+  setInt "z" 149 153 (Witness.ref "y" 152),
+  setInt "x" 153 160 (.mk (.binary .add (Witness.ref "x" 155) (Witness.ref "z" 159)) ⟨155,160⟩),
+  setInt "y" 160 168 (.mk (.binary .add (Witness.ref "x" 163) (.mk (.int 1) ⟨167,168⟩)) ⟨163,168⟩)]
+
+private def readAt (x : String) (lo : Nat) : LocalRef :=
+  ⟨Witness.ident x lo,(Witness.ident x lo).span,(Witness.ident x lo).span⟩
+
+theorem updates_series : ∃ w, Series updates 143 w ∧ w.names =
+    [(⟨175,176⟩,"x"),(⟨163,164⟩,"x"),(⟨159,160⟩,"z"),(⟨155,156⟩,"x"),
+      (⟨152,153⟩,"y"),(⟨145,146⟩,"x")] := by
+  have alias : Unambiguous (Witness.ref "y" 152) := by
+    rintro ⟨u,p,s⟩ eq
+    cases eq
+    decide
+  have cons {e w flat n ss v lo} (x : String) (a b : Nat) (ne : x ≠ "self")
+      (tree : Operand e w flat n) (bare : Unambiguous e) (loc : Syntax.Located ⟨lo,168⟩ e)
+      (rest : Series ss e.sp.hi v) : Series (setInt x a b e :: ss) lo (w.thenWrite v) :=
+    ⟨_,_,_,_,_,_,_,_,_,rfl,ne,tree,bare,loc,rest,rfl⟩
+  have done : Series [] 168 ⟨returned 168,letNames⟩ := rfl
+  have last := cons (lo := 160) "y" 160 168 (by decide)
+    (.pair ⟨163,168⟩ (.inl rfl) rfl (.use (readAt "x" 163)) (.lit 1 ⟨167,168⟩))
+    (by intro r h; cases h) ⟨2,⟨163,168⟩,rfl,by unfold Syntax.Inside; decide⟩ done
+  have shadow := cons (lo := 153) "x" 153 160 (by decide)
+    (.pair ⟨155,160⟩ (.inl rfl) rfl (.use (readAt "x" 155)) (.use (readAt "z" 159)))
+    (by intro r h; cases h) ⟨2,⟨155,160⟩,rfl,by unfold Syntax.Inside; decide⟩ last
+  have copy := cons (lo := 149) "z" 149 153 (by decide) (.use (readAt "y" 152))
+    alias ⟨1,⟨152,153⟩,rfl,by unfold Syntax.Inside; decide⟩ shadow
+  have first := cons (lo := 143) "y" 143 149 (by decide)
+    (.pair ⟨145,149⟩ (.inl rfl) rfl (.use (readAt "x" 145)) (.lit 1 ⟨148,149⟩))
+    (by intro r h; cases h) ⟨2,⟨145,149⟩,rfl,by unfold Syntax.Inside; decide⟩ copy
+  exact ⟨_,first,rfl⟩
+
+def prefixChoice (i : Nat) := graph [] (withSiblings (firstLet :: updates.take i))
+
+theorem prefix_outcome {i n err} {ns : List Int}
+    (obs : observed (prefixChoice i) n (ns.map (row "n"),err)) :
+    ∃ src w t, Valid (prefixChoice i) "demo" src ∧ Series (updates.take i) 143 w ∧
+      Corresponds (prefixChoice i) src (siblings ++ (w.types ++ sumWrites)) t ∧
+      t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
+  obtain ⟨src,v,out⟩ := obs
+  obtain ⟨_,shape,_⟩ := updates_series
+  obtain ⟨w,part⟩ := shape.take i
+  obtain ⟨t,c⟩ := (series_choice_accepted part v).2
+  exact ⟨src,w,t,v,part,c,c.outcome out⟩
+
+theorem prefix_control :
+    ∃ src w t, Valid (prefixChoice 3) "demo" src ∧ Series (updates.take 3) 143 w ∧
+      Corresponds (prefixChoice 3) src (siblings ++ (w.types ++ sumWrites)) t ∧
+      t.model.M.evA (targetEnv 4611686018427387901) t.model.M.next =
+        ([.int 9223372036854775807,.int 1,.int 2,.int 1],false) := by
+  apply prefix_outcome (i := 3) (ns := [9223372036854775807,1,2,1])
+    (n := 4611686018427387901) (err := false)
+  rw [observed_iff]
+  decide +kernel
+
+theorem series_control :
+    ∃ src w t, Valid (prefixChoice 4) "demo" src ∧ Series (updates.take 4) 143 w ∧
+      Corresponds (prefixChoice 4) src (siblings ++ (w.types ++ sumWrites)) t ∧
+      t.model.M.evA (targetEnv 4611686018427387901) t.model.M.next =
+        ([.int 1,.int 2,.int 1],true) ∧
+      ¬ Same "n" (successors src (row "n" 4611686018427387901)) ([.int 1,.int 2,.int 1],false) := by
+  have obs : observed (prefixChoice 4) 4611686018427387901 ([1,2,1].map (row "n"),true) := by
+    rw [observed_iff]
+    decide +kernel
+  obtain ⟨src,w,t,v,shape,c,out⟩ := prefix_outcome obs
+  refine ⟨src,w,t,v,shape,c,out,?_⟩
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,agree⟩ := c
+  obtain ⟨_,_,_,error⟩ := agree 4611686018427387901
+  rw [out] at error
+  exact fun ⟨_,_,_,lost⟩ => Bool.noConfusion (show true = false from error.symm.trans lost)
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases

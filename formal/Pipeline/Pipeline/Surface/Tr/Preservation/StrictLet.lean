@@ -73,16 +73,18 @@ theorem bind_int {e lf n} (x : Ident) (p pat stmt : Span) (sc) (d : Nat)
   · rw [actionCallAt]
     cases shape <;> rfl
 
-private theorem return_x (d : Nat) (sc) (a : Slots s h id st (returned 168)) :
-    (stepAt (d+9) useX (.def_ id)).run (inScope (("x",.int)::sc) st) =
-      .ok ((),inScope (("x",.int)::sc) (write id (headerKey h) st (returned 168) letNames)) := by
+private theorem return_x (d : Nat) (sc : List (String × Check.Ty))
+    (x : sc.lookup "x" = some .int) (a : Slots s h id st (returned 168)) :
+    (stepAt (d+9) useX (.def_ id)).run (inScope sc st) =
+      .ok ((),inScope sc (write id (headerKey h) st (returned 168) letNames)) := by
   let r : IntRecord := ⟨Witness.ident "S" 168, ⟨168,169⟩, Witness.ident "n" 172,
     0, ⟨175,176⟩, ⟨168,178⟩⟩
-  let t := inScope (("x",.int)::sc) st
+  let t := inScope sc st
   have plain : PlainScope t := ⟨a.plain.cur,a.plain.root,a.plain.subs,a.plain.structs,a.plain.types⟩
-  have f := (IntLet.under a.ready (("x",.int)::sc)).fresh
+  have f := (IntLet.under a.ready sc).fresh
   have run := r.local_expr_ok d (Witness.ident "x" 175) ⟨175,176⟩ (id := id) plain a.owner
-    (a.ready.scalar.slot a.fields) (by rfl) (f _ (.tail _ (.head _))) (f _ (.head _)) (by decide)
+    (a.ready.scalar.slot a.fields) (by simp [t,inScope,Witness.ident,x])
+    (f _ (.tail _ (.head _))) (f _ (.head _)) (by decide)
   change (stepAt (d+9) (r.localTerm (Witness.ident "x" 175) ⟨175,176⟩) (.def_ id)).run t = _
   rw [stepAt]
   simp only [IntRecord.localTerm,Expr.k] at run ⊢
@@ -153,12 +155,16 @@ def Visits (d : Nat) (sc : List (String × Check.Ty)) (ss : List SStmt)
     (visit d id ss).run (inScope sc st) =
       .ok ((),inScope finalScope (write id (headerKey h) st ps xs))
 
-theorem Visits.done (d : Nat) (sc) :
-    Visits d (("x",.int)::sc) [] (returned 168) letNames := by
+theorem Visits.finish (d : Nat) (sc : List (String × Check.Ty)) (x : sc.lookup "x" = some .int) :
+    Visits d sc [] (returned 168) letNames := by
   intro s h id st a
-  refine ⟨("x",.int)::sc,?_⟩
+  refine ⟨sc,?_⟩
   simpa only [visit,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind]
-    using return_x (d+19) sc a
+    using return_x (d+19) sc x a
+
+theorem Visits.done (d : Nat) (sc) :
+    Visits d (("x",.int)::sc) [] (returned 168) letNames :=
+  Visits.finish d _ rfl
 
 /-- Prepend an initializer. Each occurrence can read any visible integer
 name in the incoming scope, including an older binding of x itself. -/

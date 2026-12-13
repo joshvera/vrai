@@ -55,13 +55,17 @@ structure Suffix (m d k : Nat) (sc : Scope) (ss : List SStmt)
     Mixed.Reads id cx ps → NumericSites cx → Mixed.Names cx xs →
     Preservation.Body id "n" cx Δ d k ss useX
 
-theorem Suffix.done (m d k : Nat) (sc : Scope) :
-    Suffix m (d+2) (k+8) (("x",.int)::sc) [] (returned 168) letNames := by
-  refine ⟨Recording.Visits.done m sc,?_⟩
+theorem Suffix.finish (m d k : Nat) (sc : Scope) (x : sc.lookup "x" = some .int) :
+    Suffix m (d+2) (k+8) sc [] (returned 168) letNames := by
+  refine ⟨Recording.Visits.finish m sc x,?_⟩
   intro id cx Δ env _ hits _ names
-  obtain ⟨bound,typed⟩ := env "x" rfl
+  obtain ⟨bound,typed⟩ := env "x" x
   exact .ret _ _ rfl (hits _ (.head _))
     (.read (Witness.ident "x" 175) (names _ (.head _)) bound typed)
+
+theorem Suffix.done (m d k : Nat) (sc : Scope) :
+    Suffix m (d+2) (k+8) (("x",.int)::sc) [] (returned 168) letNames :=
+  Suffix.finish m d k _ rfl
 
 /-- Reuse #248's operand traversal for the initializer. Its names must
 be visible before the push. Only the continuation receives the push. -/
