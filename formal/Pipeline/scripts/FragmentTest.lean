@@ -103,7 +103,19 @@ open Surface
             ``NamedLt.tr_field, ``NamedLt.tr_lt, ``NamedLt.translate,
             ``NamedLt.Plain.visits, ``NamedLt.frame, ``NamedLt.fields,
             ``NamedLt.checked, ``recording_named, ``Witness.named_after_match,
-            ``Witness.named_source, ``Witness.named_predicate, ``Witness.shadow_predicate] do
+            ``Witness.named_source, ``Witness.named_predicate, ``Witness.shadow_predicate,
+            ``Syntax.impl_before_spec, ``Stable.trans, ``Stable.plain, ``Earlier.refl,
+            ``Earlier.trans, ``Earlier.enter, ``Earlier.leave, ``Earlier.save_type,
+            ``Earlier.save_local, ``Earlier.save_bools, ``Earlier.recorded, ``CoveredBody.restored,
+            ``CoveredBody.keeps, ``CoveredBody.Scalar.slot, ``CoveredBody.Scalar.transfer,
+            ``CoveredBody.advance, ``covered_prefix, ``NamedLt.Available.transfer,
+            ``NamedLt.Available.translate, ``NamedLt.Available.reference, ``NamedLt.through_bodies,
+            ``define_covered, ``request_arity, ``Witness.roles, ``Witness.select_methods,
+            ``Witness.Selection.installed, ``Earlier.resolve, ``Earlier.lowered,
+            ``Witness.ready_after_bodies, ``Witness.front_after_bodies,
+            ``Witness.PredicateRequest.early, ``Witness.PredicateRequest.selected,
+            ``Witness.PredicateRequest.front, ``Witness.selected_front, ``Witness.shadow_shape,
+            ``Witness.shadow_front, ``Witness.paired_front] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

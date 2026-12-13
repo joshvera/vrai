@@ -546,4 +546,30 @@ theorem Located.binary {outer op l r a b sp}
     exact ⟨⟨d, u, left, inside.trans ⟨start, hu, by omega⟩⟩,
       ⟨d, v, right, inside.trans ⟨by omega, hv, by omega⟩⟩, by omega, by omega, by omega⟩
 
+/-- A following spec cannot overwrite a resolution from the preceding
+implementation, including the final method at a shared boundary. -/
+theorem impl_before_spec {g : Graph} (ok : wellFormed g)
+    {f : SourceFile} (hf : g.files = [f]) {xs ys : List Item} {i : ImplItem} {sp : SpecItem}
+    (order : f.ast.items = xs ++ .impl i :: .spec sp :: ys) :
+    ∀ fn ∈ i.items, fn.span.hi ≤ sp.span.lo := by
+  simp only [wellFormed, hf, Bool.and_eq_true] at ok
+  obtain ⟨_, ord⟩ := Option.isSome_iff_exists.mp ok.2
+  rw [order, List.map_append] at ord
+  have skip : ∀ {lo hi : Nat} {ps qs : List (Option Span)},
+      ordered lo (ps ++ qs) = some hi → ∃ n, ordered n qs = some hi := by
+    intro lo hi ps qs visit
+    induction ps generalizing lo with
+    | nil => exact ⟨lo, visit⟩
+    | cons _ _ ih =>
+      obtain ⟨_, _, _, _, more⟩ := ordered_cons visit
+      exact ih more
+  obtain ⟨_, rest⟩ := skip ord
+  obtain ⟨a, implOk, _, _, tail⟩ := ordered_cons rest
+  obtain ⟨b, specOk, sep, _⟩ := ordered_cons tail
+  have eq : sp.span = b := (within_ok (by exact specOk :
+    withinSpan sp.span (name sp.name :: sp.entries.map entry) = some b)).1
+  intro fn mem
+  rw [eq]
+  exact Nat.le_trans ((item_ranges (.impl i) a implOk).1 fn mem).2.2 sep
+
 end Pipeline.Surface.Tr.Fragment.Syntax
