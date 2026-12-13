@@ -6,9 +6,11 @@ also goes beyond the release tag. In particular, the tag lacks the new test runn
 
 | Pinned input | Value |
 |---|---|
-| Vrai origin/main, subtree `spock/` | `68c866b25fc90dd28d6ae40cca40176ce58627d0` |
+| Vrai origin/main on 2026-12-12, subtree `spock/` | `68c866b25fc90dd28d6ae40cca40176ce58627d0` |
 | Performance reference, 0.15.0 | `e8cf7034b34d8b755793f15f5ba43c8313d893c9` |
 | Later whole-tree import, 0.15.0 | `5e74e1ce6193b9cd7208ac11952cffbc5475f43f` |
+| v0.16.0 peeled commit | `d0c9d4501b0873ec6705ec94af1e9666d6ae63e1` |
+| v0.17.0 peeled commit | `43eac45ed70fa17f063b2670107b8b53f637ad7b` |
 | Upstream target, 0.17.0 | `53d7304e4dc959c2cdd231c42d91583f27237dcc` |
 | Rust | Edition 2024, minimum 1.90 in Cargo.toml, CI and release use 1.100.1 |
 | Upstream formal/TypedTLA | `leanprover/lean4:v4.36.0` |
@@ -82,7 +84,16 @@ Vrai currently exits 2 and suggests `check`. Enabling this command still needs C
 | Results | Human results on stdout and summary on stderr, or `--json` pretty array of listings or results with expected/actual, pass flag, timing, seeds, coverage and optional shrink, replay and detail. Errors can still be plain stderr. Strict aggregate coverage skips explicit `--seed` replay. |
 | Exit | 0 for listing, no matches or all expectations met (including expected failures). 1 for any failed result including load or launch errors. 2 for malformed override mappings during execution. 150 for discovery, parse, resolution or invalid mode errors. |
 
+**Zero-seed caveat.** Test declarations require positive counts, but the CLI
+accepts `--seeds 0`. After setup succeeds, DST can pass with `coverage = partial`
+and `expect = ok` without starting a worker. The empty sweep skips every seed
+and grades the result as `ok` (spock_types/tests_check.rs:373-386 and
+spock/test_cmd.rs:46-48,342-347,523-528,585-591,1177-1182).
+
 Run `just upstream-inventory` with Python 3.11+ and the local mirror at
 `~/.local/share/vrai-evidence/spock-upstream.git`. `just upstream-inventory detail`
 adds all commit subjects and paths (merge diffs against first parent) and both
-path comparisons in upstream/Vrai order. Source inventory only. No Spock builds, runtime tests or merge.
+path comparisons in upstream/Vrai order. Both modes verify the peeled tags
+before reporting and use the pinned commits for all ranges.
+`just upstream-inventory-test` checks displaced tags in disposable mirrors.
+Source inventory only. No Spock builds, runtime tests or merge.

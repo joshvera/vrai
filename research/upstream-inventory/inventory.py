@@ -12,6 +12,8 @@ from pathlib import Path
 VRAI = "68c866b25fc90dd28d6ae40cca40176ce58627d0"
 PERF = "e8cf7034b34d8b755793f15f5ba43c8313d893c9"
 IMPORT = "5e74e1ce6193b9cd7208ac11952cffbc5475f43f"
+RELEASE_016 = "d0c9d4501b0873ec6705ec94af1e9666d6ae63e1"
+RELEASE_017 = "43eac45ed70fa17f063b2670107b8b53f637ad7b"
 TARGET = "53d7304e4dc959c2cdd231c42d91583f27237dcc"
 MIRROR = Path.home() / ".local/share/vrai-evidence/spock-upstream.git"
 Tree = dict[str, str]
@@ -72,6 +74,12 @@ def compare(label: str, base: Tree, upstream: Tree, vendor: Tree, detail: bool) 
 def inventory(repo: Path, detail: bool) -> None:
     root = Path.cwd()
     git(root, "clone", "--quiet", "--no-hardlinks", "--no-checkout", str(MIRROR), str(repo))
+    releases = {RELEASE_016: "v0.16.0", RELEASE_017: "v0.17.0"}
+    for expected, tag in releases.items():
+        actual = git(repo, "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
+        if actual != expected:
+            raise SystemExit(f"{tag} resolves to {actual}, expected {expected}")
+
     vendor = tree(root, VRAI + ":spock")
     target = tree(repo, TARGET)
     print("Vrai", VRAI, "target", TARGET)
@@ -92,14 +100,14 @@ def inventory(repo: Path, detail: bool) -> None:
     git(root, "merge-base", "--is-ancestor", "57d75b34", VRAI)
     print(git(root, "show", "-s", "--format=%H %B", "57d75b34").splitlines()[:3])
     print(git(root, "grep", "exit 2", VRAI, "--", "spock/crates/spock/src/main.rs"))
-    print("Perf through v0.16.0", git(repo, "rev-list", "--count", PERF + "..v0.16.0"),
-          "commits", len(changed(tree(repo, PERF), tree(repo, "v0.16.0"))), "paths")
-    refs = [PERF, IMPORT, "v0.16.0", "v0.17.0", TARGET]
+    print("Perf through v0.16.0", git(repo, "rev-list", "--count", f"{PERF}..{RELEASE_016}"),
+          "commits", len(changed(tree(repo, PERF), tree(repo, RELEASE_016))), "paths")
+    refs = [PERF, IMPORT, RELEASE_016, RELEASE_017, TARGET]
     for start, end in zip(refs, refs[1:]):
         git(repo, "merge-base", "--is-ancestor", start, end)
         span = f"{start}..{end}"
         package = tomllib.loads(git(repo, "show", end + ":Cargo.toml"))["workspace"]["package"]
-        print(end, git(repo, "rev-parse", end + "^{commit}"), package["version"],
+        print(releases.get(end, end), end, package["version"],
               git(repo, "rev-list", "--count", span), "commits",
               len(changed(tree(repo, start), tree(repo, end))), "paths")
         if detail:
