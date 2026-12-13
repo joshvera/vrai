@@ -347,6 +347,13 @@ replay-m2-eof target transcript adapter:
 readme-check spock="spock/target/release/spock":
     python3 tools/readme/check.py --spock {{spock}}
 
+# Read pinned trees only. Pass "detail" for per-path and per-commit evidence.
+upstream-inventory mode="summary":
+    python3 research/upstream-inventory/inventory.py {{quote(mode)}}
+
+upstream-inventory-test:
+    python3 -B research/upstream-inventory/test_releases.py
+
 lower70-test:
     GIT_NO_REPLACE_OBJECTS=1 python3 -B -m unittest discover -s research/lower70
 
