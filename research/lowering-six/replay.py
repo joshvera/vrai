@@ -18,7 +18,8 @@ PACKAGES = ("TypedTLA", "Composed", "SpockIR", "Cert", "Surface", "Pipeline")
 INIT_ORDER = ("examples/effects/init_order.spock", "m")
 TWO_COUNTERS = ("examples/effects/two_counters.spock", "m")
 FOLKLORE_NEXT = "bcast_folklore/four:next"
-SEEDS = ("none", "parts-zero", "swap-model", "probe-alpha-only", "probe-drop-expression", "fixture")
+SEEDS = ("none", "parts-zero", "swap-model", "probe-alpha-only", "probe-drop-expression", "fixture",
+         "diffs-object", "diffs-string", "diff-item", "proved-refused")
 PINS = json.loads((HERE / "inputs.json").read_text())
 JsonObject = dict[str, object]
 
@@ -218,19 +219,46 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
     positive = all(d == "normalisation" for d in differences.values())
     expect(whole.returncode, 0 if positive else 1, f"{label} pipeline exit")
     verdict = json.loads(whole.stdout)
-    if at_seed_model and seed == "parts-zero":
-        verdict["parts"] = 0
+    if not isinstance(verdict, dict):
+        raise ValueError(f"{label} pipeline verdict: expected JSON object")
+    proved = verdict.get("proved")
+    if not isinstance(proved, dict):
+        raise ValueError(f"{label} proved verdict: expected JSON object")
+    if at_seed_model:
+        if seed == "parts-zero":
+            verdict["parts"] = 0
+        elif seed == "diffs-object":
+            verdict["diffs"] = {}
+        elif seed == "diffs-string":
+            verdict["diffs"] = ""
+        elif seed == "diff-item":
+            proved["diffs"][0] = []
+        elif seed == "proved-refused":
+            proved["refused"] = "init"
     expect(verdict.get("parts"), PINS["wholeModelParts"][ir.name], f"{label} pipeline coverage")
-    expect(verdict["ok"], positive, f"{label} spike match")
-    expect(verdict["proved"]["checked"], False, f"{label} proved check")
-    for route, diffs in (("spike", verdict["diffs"]), ("proved", verdict["proved"]["diffs"])):
-        part_names = set() if route == "spike" and positive else set(differences)
-        expect(len(diffs), len(part_names), f"{label} {route} difference count")
-        expect({d["part"] for d in diffs}, part_names, f"{label} {route} parts")
-        for diff in diffs:
-            message = diff["diff"]
-            if not isinstance(message, str) or not message or (message == "normalisation") != positive:
-                raise ValueError(f"{label} {route}: unexpected diagnostic {diff!r}")
+    expect(verdict.get("ok"), positive, f"{label} spike match")
+    expect(proved.get("checked"), False, f"{label} proved check")
+    if "refused" in proved:
+        raise ValueError(f"{label} proved.refused is invalid on the compared route")
+    for route, diffs in (("spike", verdict.get("diffs")), ("proved", proved.get("diffs"))):
+        if not isinstance(diffs, list):
+            raise ValueError(f"{label} {route} diffs: expected JSON array, observed {type(diffs).__name__}")
+        expected_parts = set() if route == "spike" and positive else set(differences)
+        expect(len(diffs), len(expected_parts), f"{label} {route} difference count")
+        part_names = set()
+        for index, diff in enumerate(diffs):
+            item = f"{label} {route} diffs[{index}]"
+            if not isinstance(diff, dict):
+                raise ValueError(f"{item}: expected JSON object")
+            part, message = diff.get("part"), diff.get("diff")
+            if not isinstance(part, str) or not part:
+                raise ValueError(f"{item}.part: expected nonempty string")
+            if not isinstance(message, str) or not message:
+                raise ValueError(f"{item}.diff: expected nonempty string")
+            if (message == "normalisation") != positive:
+                raise ValueError(f"{item}.diff: unexpected diagnostic {message!r}")
+            part_names.add(part)
+        expect(part_names, expected_parts, f"{label} {route} parts")
     print(f"pipeline {label} exit={whole.returncode} parts={verdict['parts']} "
           f"spike={str(positive).lower()} proved=false differing={','.join(sorted(differences))}",
           flush=True)

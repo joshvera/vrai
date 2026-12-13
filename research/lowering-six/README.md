@@ -128,9 +128,11 @@ repository's Git object store.
 same Lean toolchain. Both recipes set `GIT_NO_REPLACE_OBJECTS=1` and
 `PYTHONOPTIMIZE=2`. The replay checks typed verdict and fixture fields,
 unique IDs, and coverage of all eight extracted parts. It also checks the
-spike's exact whole-model part count for each model. It matches the actual
-CLI arguments to the requested entry, model,
-graph file and IR file before accepting a result. When replay succeeds,
+spike's exact whole-model part count for each model. Both difference lists
+must be JSON arrays of objects with nonempty string `part` and `diff`
+fields. A `proved.refused` field invalidates a compared result. The replay
+matches the actual CLI arguments to the requested entry, model, graph
+file and IR file before accepting a result. When replay succeeds,
 `D/whole-models.jsonl` binds each verdict to that argument list and the
 SHA-256 digests of the graph file, selected graph row and IR file.
 
@@ -172,13 +174,34 @@ for `init_order/m:init`, or with the older combined transform in
 as the positive, the left action as the control and a defined literal
 instead of the undefined variable in the boundary test.
 
+### Review #26
+
+The round 2 base is `a852c66d020ce642dfb983aa6b00dc496a55d72c`. Its detached
+checkout adds only the seed injections for the baseline runs. All seeds
+execute the real `init_order/m` comparison before mutating its decoded
+response.
+
+| Seed | Mutation |
+|---|---|
+| `diffs-object` | Set the empty spike array to `{}`. |
+| `diffs-string` | Set the empty spike array to `""`. |
+| `diff-item` | Replace the first proved difference object with `[]`. |
+| `proved-refused` | Add `proved.refused: "init"` beside the proved differences. |
+
+For the round 2 logs, `D` is `/private/tmp/lowering-six-r2.ciUeQa7m`.
+The baseline runs use `just experimental-replay D/base-SEED CACHE SEED`,
+and the repaired runs use `just experimental-replay D/head-SEED CACHE SEED`.
+The clean command at the committed head is
+`just experimental-replay D/clean CACHE`. These runs reuse the pinned
+exports from round 1.
+
 ## Shortcuts
 
 - A fresh Lean build, full proof target, axiom audit and new 264-model
   sweep are deferred. The research lane uses pinned Lean artifacts under
   the serialized build schedule. The
-  [shortcut issue handoff](shortcut.md) gives the coordinator the
-  issue text, closure criteria and F0020 link to add. GitHub was
-  unreachable from this workspace.
-- Review #24 required changes. Independent Sol acceptance of this
-  revision is pending.
+  [F0020 Shortcuts entry](../../docs/F0020-lowering-validation.md#shortcuts)
+  carries `ISSUE-NEEDED` and closure criteria. The
+  [issue handoff](shortcut.md) contains the text for the coordinator.
+- Reviews #24 and #26 required changes. Independent Sol acceptance of
+  this revision is pending.
