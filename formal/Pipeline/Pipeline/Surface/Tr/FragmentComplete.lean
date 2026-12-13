@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentBehavior
+import Pipeline.Surface.Tr.FragmentStep
 
 /-!
 # Experimental F0019 / #248 translation obligation
