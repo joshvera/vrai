@@ -133,7 +133,7 @@ must have exactly `parts`, `ok`, `proved`, `diffs`, `load_ms`, `elab_ms`
 and `check_ms`. Counts and timings are nonnegative integers, and `ok`
 is boolean. The proved comparison contains only boolean `checked` and
 `diffs`. Both difference lists are JSON arrays of objects with exactly
-the nonempty string fields `part` and `diff`. The decoder rejects
+the nonempty UTF-8 string fields `part` and `diff`. The decoder rejects
 duplicate keys at any level. The replay matches the actual CLI arguments
 to the requested entry, model, graph file and IR file before accepting a
 result. When replay succeeds,
@@ -147,6 +147,10 @@ of sorted paths relative to `formal`, with each compiled module or library's
 SHA-256. The recipes log SHA-256 and versions for the invoked tools and local
 Rust exporters. Replay compares the regenerated `D/pairs.jsonl` to the
 checked-in extraction and records the fixture rows in `D/fixtures.jsonl`.
+The replay validates and UTF-8 encodes all three JSONL outputs in memory
+before staging any of them. Each report is written to a temporary file
+in its destination directory and renamed atomically. The whole-model
+report is published last.
 
 ## Local evidence
 
@@ -214,6 +218,24 @@ For these runs `D` is `/private/tmp/lowering-six-r3.XdUk0YQp`. Run
 The clean run at the committed head uses
 `just experimental-replay D/clean CACHE`. All three use pinned exports.
 
+### Review #31
+
+The round 4 base is `57d6d81c739a47b4d8a8bdc594c0301d339a2e21`.
+The `diagnostic-surrogate` seed changes only the first spike diagnostic
+of the real `bosco/four` exit-1 response to a lone surrogate. The
+`publish-first-row` seed fails the whole-model write after writing the
+first serialized row. The seeded base writes to the final path. The
+repaired writer stages the row in a sibling temporary file and cleans
+it up on failure.
+
+Logs and the exact-base seed patch are under
+`D=/private/tmp/lowering-six-r4.c5Rru0MO`. Run
+`just experimental-replay D/base-SEED CACHE SEED` in the detached base
+checkout with the seed patch, and
+`just experimental-replay D/head-SEED CACHE SEED` at the committed fix.
+The clean command at the fix is `just experimental-replay D/clean CACHE`.
+These runs reuse the pinned exports and Lean artifacts.
+
 ## Shortcuts
 
 - A fresh Lean build, full proof target, axiom audit and new 264-model
@@ -221,5 +243,5 @@ The clean run at the committed head uses
   the serialized build schedule. See the
   [F0020 closure criteria](../../docs/F0020-lowering-validation.md#shortcuts)
   and [issue #285](https://github.com/joshvera/vrai/issues/285).
-- Reviews #24, #26 and #28 required changes. Independent Sol acceptance of
-  this revision is pending.
+- Reviews #24, #26, #28 and #31 required changes. Independent Sol
+  acceptance of this revision is pending.

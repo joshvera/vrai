@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -21,7 +22,8 @@ FOLKLORE_NEXT = "bcast_folklore/four:next"
 SEEDS = ("none", "parts-zero", "swap-model", "probe-alpha-only", "probe-drop-expression", "fixture",
          "diffs-object", "diffs-string", "diff-item", "proved-refused",
          "reply-lift", "reply-rejected", "reply-unknown", "proved-unknown", "diff-unknown",
-         "timing-missing", "timing-bool", "timing-negative", "duplicate-proved")
+         "timing-missing", "timing-bool", "timing-negative", "duplicate-proved",
+         "diagnostic-surrogate", "publish-first-row")
 PINS = json.loads((HERE / "inputs.json").read_text())
 JsonObject = dict[str, object]
 
@@ -201,9 +203,28 @@ def fixture_id(spec: str, model: str, part: str) -> str:
     return f"{Path(spec).stem}/{model}:{part}"
 
 
-def write_rows(path: Path, rows: list[JsonObject]) -> None:
-    path.write_text("".join(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
-                            for row in rows))
+def serialize_rows(rows: list[JsonObject], *, compact: bool = False) -> bytes:
+    if not rows:
+        raise ValueError("cannot publish zero JSONL rows")
+    separators = (",", ":") if compact else None
+    return "".join(json.dumps(row, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                              separators=separators) + "\n" for row in rows).encode("utf-8")
+
+
+def publish(path: Path, payload: bytes, *, fail_after_first_row: bool = False) -> None:
+    staged = payload[:payload.index(b"\n") + 1] if fail_after_first_row else payload
+    temporary = tempfile.NamedTemporaryFile(mode="wb", dir=path.parent,
+                                            prefix=f".{path.name}.", delete=False)
+    try:
+        with temporary:
+            if temporary.write(staged) != len(staged):
+                raise OSError(f"short write while staging {path.name}")
+            if fail_after_first_row:
+                temporary.flush()
+                raise OSError("seeded write failure after first serialized row")
+        os.replace(temporary.name, path)
+    finally:
+        Path(temporary.name).unlink(missing_ok=True)
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> JsonObject:
@@ -229,6 +250,11 @@ def exact_object(value: object, schema: dict[str, type], label: str) -> JsonObje
         # All integer fields in these schemas are Lean Nat values.
         if type(field) is int and field < 0:
             raise ValueError(f"{label}.{key}: expected nonnegative integer, observed {field}")
+        if type(field) is str:
+            try:
+                field.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError(f"{label}.{key}: expected UTF-8 encodable string") from error
     return value
 
 
@@ -286,6 +312,8 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
             verdict["load_ms"] = False
         elif seed == "timing-negative":
             verdict["load_ms"] = -1
+    if seed == "diagnostic-surrogate" and (spec, model) == ("specs/bosco.spock", "four"):
+        verdict["diffs"][0]["diff"] = "\ud800"
     verdict = exact_object(verdict, COMPARED_RESPONSE, f"{label} compared response")
     proved = exact_object(verdict["proved"], PROVED_COMPARISON, f"{label} proved comparison")
     expect(verdict["parts"], PINS["wholeModelParts"][ir.name], f"{label} pipeline coverage")
@@ -402,16 +430,21 @@ def replay(directory: Path, formal: Path, seed: str) -> None:
                       f"subset_alias_guards={row['subsetAliasGuards']}->{row['probedSubsetAliasGuards']}",
                       flush=True)
     expect(len(expected_ids), 8, "nonempty extracted comparison gaps")
-    write_rows(dump, originals)
-    pair_digest = digest(dump)
+    pair_bytes = serialize_rows(originals)
+    pair_digest = hashlib.sha256(pair_bytes).hexdigest()
     expect(pair_digest, digest(HERE / "pairs.jsonl"), "extracted pairs SHA-256")
-    print(f"extracted pairs={len(originals)} SHA-256={pair_digest} {dump}", flush=True)
 
     fixture_seed = ["fixture"] if seed == "fixture" else []
     raw = checked(run([*driver, "--experimental-fixtures", *fixture_seed], env=env))
-    fixture_log.write_bytes(raw)
-    check_fixture_rows(decode(raw), expected_ids)
-    write_rows(whole_log, whole_rows)
+    fixture_rows = decode(raw)
+    check_fixture_rows(fixture_rows, expected_ids)
+    fixture_bytes = serialize_rows(fixture_rows, compact=True)
+    whole_bytes = serialize_rows(whole_rows)
+
+    publish(dump, pair_bytes)
+    print(f"extracted pairs={len(originals)} SHA-256={pair_digest} {dump}", flush=True)
+    publish(fixture_log, fixture_bytes)
+    publish(whole_log, whole_bytes, fail_after_first_row=seed == "publish-first-row")
 
 
 def main() -> None:
