@@ -381,3 +381,32 @@ effect-optin-compare work:
 
 # Run the complete pinned F0014 opt-in comparison in a new directory.
 effect-optin work candidate="HEAD": (effect-optin-build work candidate) (effect-optin-compare work) (effect-optin-reduce work)
+
+# Experimental #248. Run only in a fresh hosted checkout.
+[private]
+fragment-ci:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${RUNNER_TEMP:?requires a fresh hosted runner}"
+    test ! -e spock/target
+    test ! -e formal/Pipeline/.lake
+    git diff --no-ext-diff --exit-code HEAD
+    exporter="$PWD/spock/target/release/examples/surface_ast_dump"
+    (
+        cd spock
+        # pipeline.yml builds this example from the checked-in ast_dump.rs.
+        cmp crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs
+        cargo +1.97 build --locked --release -p spock_types --example surface_ast_dump
+    )
+    test -x "$exporter"
+    git diff --no-ext-diff --exit-code HEAD
+    sha256sum "$exporter" > "$RUNNER_TEMP/exporter.sha256"
+    log="$RUNNER_TEMP/fragment.log"
+    (cd formal/Pipeline && just experimental-fragment "$exporter" complete) 2>&1 | tee "$log"
+    python3 ci/fragment.py "$log" "$exporter"
+    sha256sum -c "$RUNNER_TEMP/exporter.sha256"
+    git diff --no-ext-diff --exit-code HEAD
+
+[private]
+fragment-push:
+    python3 ci/fragment_push.py
