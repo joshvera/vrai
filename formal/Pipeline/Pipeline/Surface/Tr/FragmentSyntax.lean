@@ -490,6 +490,21 @@ theorem Placed.param_name {f : FnItem} (ok : Placed f) {x t sp}
   simp [name, bad, show identifier "self" = false by decide, guard, failure] at hit
 
 
+/-- A one-segment path cannot stand for the dedicated receiver syntax. -/
+theorem Located.path_name {outer x p sp} (ok : Located outer (.mk (.path ⟨[x], p⟩) sp)) :
+    x.text ≠ "self" := by
+  obtain ⟨d, _, eq, _⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨_, run, _⟩ := child eq (.head _)
+    simp only [path, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+    obtain ⟨_, _, valid⟩ := run
+    obtain ⟨_, hit, _⟩ := child valid (.head _)
+    intro bad
+    simp [name, bad, show identifier "self" = false by decide, guard, failure] at hit
+
 theorem Located.path_inside {outer p sp} (ok : Located outer (.mk (.path p) sp)) :
     Inside sp p.span := by
   obtain ⟨d, q, eq, _⟩ := ok

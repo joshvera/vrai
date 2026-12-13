@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentEarlierWitness
+import Pipeline.Surface.Tr.FragmentCoveredFull
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -150,4 +150,62 @@ theorem Capture.complete {x : String} {src : Source} (v : Valid (Witness.graph x
   refine ⟨_, _, _, _, first, step, permit, check, target, ?_⟩
   repeat constructor
 
+namespace Witness
+open _root_.Surface
+
+/-- The conclusion of Complete for the variable-method witness family.
+Coverage only describes syntax, in the file's actual traversal order.
+Independent validity supplies all typing, placement and resolution facts. -/
+theorem covered_complete {i : ImplItem} {src : Source} (v : Valid (withMethods i) "demo" src)
+    (xs : Covered) (order : (fileOf i).ast.items.flatMap headers = xs.map Sigma.fst) :
+    ∃ st t, Front.run (withMethods i) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (withMethods i) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, t, _, _, _, _, pass, full, accepted, ty, target, first, step, permit, check⟩ :=
+    covered_full v xs order
+  refine ⟨_, Capture.withNames t src, pass.front, full, accepted, t.ok, ?_⟩
+  obtain ⟨m, s, ok⟩ := t
+  change s = .int at ty
+  subst s
+  refine ⟨_, _, _, _, first, step, permit.term, check.term, target, ?_⟩
+  repeat constructor
+
+/-- The named state argument is read in the first action, then both
+comparisons and the final initializer run before the translator. -/
+theorem paired_complete :
+    ∃ src st t, Valid (withMethods pairedMethods) "demo" src ∧
+      Front.run (withMethods pairedMethods) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (withMethods pairedMethods) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src, _, _, v, _⟩ := paired_front
+  have limit : limitLt.Shape limitHeader :=
+    ⟨rfl, rfl, ⟨ident "B" 94, ty "S" 97, ⟨94,98⟩, rfl⟩, ⟨⟨108,118⟩, rfl⟩⟩
+  obtain ⟨st, t, ok⟩ := covered_complete v
+    (firstVisits 1 ++ ⟨limitHeader, .comparison limitLt limit⟩ ::
+      ⟨shadowHeader, .comparison shadowLt shadow_shape⟩ :: lastVisit) rfl
+  exact ⟨src, st, t, v, ok⟩
+
+/-- Both actions precede both nested Boolean predicates. -/
+theorem copy_complete :
+    ∃ src st t, Valid copyGraph "demo" src ∧ Front.run copyGraph "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept copyGraph "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src, _, _, _, _, v, _⟩ := projection_callables
+  obtain ⟨st, t, ok⟩ := covered_complete (i := copyMethods) v
+    (⟨stepHeader, .copy copyStep .receiver rfl (sp := ⟨73,103⟩) rfl⟩ ::
+     ⟨initHeader, .literal copyInit rfl (sp := ⟨128,142⟩) rfl⟩ ::
+     copyPredicates.map fun a => ⟨a.1, .visit a.2⟩) rfl
+  exact ⟨src, st, t, v, ok⟩
+
+/-- A constructor-shadowing local initializer before the last predicate. -/
+theorem local_complete :
+    ∃ src st t, Valid localGraph "demo" src ∧ Front.run localGraph "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept localGraph "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src, _, _, _, _, v, _⟩ := local_callables
+  obtain ⟨st, t, ok⟩ := covered_complete (i := localMethods) v
+    (firstVisits 2 ++ ⟨localHeader, .binding localInit rfl (sp := ⟨143,168⟩) rfl⟩ ::
+      afterLocal.map fun a => ⟨a.1, .visit a.2⟩) rfl
+  exact ⟨src, st, t, v, ok⟩
+
+end Witness
 end Pipeline.Surface.Tr.Fragment

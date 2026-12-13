@@ -115,7 +115,20 @@ open Surface
             ``Witness.ready_after_bodies, ``Witness.front_after_bodies,
             ``Witness.PredicateRequest.early, ``Witness.PredicateRequest.selected,
             ``Witness.PredicateRequest.front, ``Witness.selected_front, ``Witness.shadow_shape,
-            ``Witness.shadow_front, ``Witness.paired_front] do
+            ``Witness.shadow_front, ``Witness.paired_front,
+            ``Syntax.Located.path_name, ``CoveredBody.type_units, ``covered_units,
+            ``Witness.final_units, ``Witness.traverse, ``Witness.Traversal.site,
+            ``Witness.Site.definition, ``Witness.Action.context_frame,
+            ``Witness.Action.Active.mono, ``Witness.Action.Active.reads,
+            ``Witness.Action.Active.receiver, ``Witness.Action.Active.named,
+            ``Witness.Action.literal, ``Witness.Action.return_struct, ``Witness.Action.local_value,
+            ``Witness.Action.let_record, ``Witness.Action.projection, ``Witness.Action.Active.leaf,
+            ``Witness.Action.Active.identity, ``Witness.Action.Active.body,
+            ``Witness.Action.Active.translate, ``Witness.Selection.actions,
+            ``Witness.Traversal.actions, ``Witness.actions_front, ``BoolNest.translate,
+            ``Witness.nested_predicate, ``Witness.Site.predicate, ``Witness.Traversal.predicate,
+            ``Witness.Traversal.model, ``Witness.covered_full, ``Witness.covered_complete,
+            ``Witness.paired_complete, ``Witness.copy_complete, ``Witness.local_complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
