@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentStackRun
+import Pipeline.Surface.Tr.FragmentOperandsRun
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -557,7 +557,25 @@ theorem WithDemand.stack (form : WithDemand s h) : WithStack s h :=
 theorem DemandFuel.stack (form : DemandFuel s h) : StackFuel s h :=
   form.imp_right fun pair => ⟨pair.1.stack,pair.2⟩
 
-theorem StackFuel.advance (form : StackFuel s h) (ready : LoopReady s id (h :: hs) st)
+def OperandsForm (s : Schema) (h : Header) : Prop :=
+  ∃ ss e outer, h.2.body = .mk ss e outer ∧ Operands.Body s h [] ss e
+
+def WithOperands (s : Schema) (h : Header) := WithEntry h ∨ OperandsForm s h
+
+def OperandsFuel (s : Schema) (h : Header) :=
+  EntryFuel s h ∨ OperandsForm s h ∧ Sequential.Budget s h
+
+theorem StackForm.operands (form : StackForm s h) : OperandsForm s h := by
+  obtain ⟨_,_,_,shape,old⟩ := form
+  exact ⟨_,_,_,shape,.old old⟩
+
+theorem WithStack.operands (form : WithStack s h) : WithOperands s h :=
+  form.imp_right StackForm.operands
+
+theorem StackFuel.operands (form : StackFuel s h) : OperandsFuel s h :=
+  form.imp_right fun pair => ⟨pair.1.operands,pair.2⟩
+
+theorem OperandsFuel.advance (form : OperandsFuel s h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
       LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
@@ -580,6 +598,13 @@ theorem StackFuel.advance (form : StackFuel s h) (ready : LoopReady s id (h :: h
     cases act.act.symm.trans kind
   · exact fun _ arity => ok.predicate shape (lim budget) ready atBody plain layout arity
 
+theorem StackFuel.advance (form : StackFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.operands.advance ready scalar ds
+
 theorem DemandFuel.advance (form : DemandFuel s h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
@@ -597,8 +622,8 @@ theorem CopyFuel.advance (form : CopyFuel s h) (ready : LoopReady s id (h :: hs)
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem stack_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, StackFuel s h) (ds : List Check.Diag) :
+theorem operands_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, OperandsFuel s h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -618,6 +643,14 @@ theorem stack_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem stack_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, StackFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact operands_loop ready scalar ordinary (fun k mem => (forms k mem).operands) ds
 
 theorem demand_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, DemandFuel s h) (ds : List Check.Diag) :

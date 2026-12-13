@@ -463,7 +463,24 @@ open Surface
             ``Witness.Frames.outside, ``Witness.Frames.alternate_valid, ``Witness.Frames.returned,
             ``Witness.Frames.protected_parameter, ``Witness.Frames.inward, ``Witness.Frames.nested,
             ``Witness.Frames.invariant, ``Witness.Frames.forms, ``Witness.Frames.family,
-            ``Witness.Frames.complete] do
+            ``Witness.Frames.complete,
+            ``Operands.int_context, ``Operands.Fixed.integer, ``Operands.Value.derive,
+            ``Operands.Body.result, ``Operands.Body.derive, ``Operands.Body.entry,
+            ``Operands.Trace.ranges, ``Operands.Test.ranges, ``Operands.Init.ranges,
+            ``Operands.Checked.ranges, ``Operands.Checked.bounds, ``Operands.Trace.probe,
+            ``Operands.Trace.runs, ``Operands.Trace.lookups, ``Operands.Test.run,
+            ``Operands.Init.runs, ``Operands.Checked.visit, ``Operands.Checked.block,
+            ``Operands.Trace.translate, ``Operands.Test.translate, ``Operands.Init.translate,
+            ``Operands.Checked.translate, ``Operands.Checked.advance, ``Operands.Checked.predicate,
+            ``Inventory.StackForm.operands, ``Inventory.WithStack.operands,
+            ``Inventory.StackFuel.operands, ``Inventory.OperandsFuel.advance,
+            ``Inventory.operands_loop, ``Inventory.Targets.operands_fields,
+            ``Inventory.operands_fuel, ``Inventory.operands_terms, ``Inventory.operands_reads,
+            ``Inventory.complete_operands, ``Witness.Folds.valid, ``Witness.Folds.positions,
+            ``Witness.Folds.timing, ``Witness.Folds.refused, ``Witness.Folds.outside,
+            ``Witness.Folds.nested, ``Witness.Folds.arithmetic, ``Witness.Folds.demand,
+            ``Witness.Folds.invariant, ``Witness.Folds.forms, ``Witness.Folds.family,
+            ``Witness.Folds.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
