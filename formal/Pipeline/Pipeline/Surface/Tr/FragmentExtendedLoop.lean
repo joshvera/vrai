@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentCopyRun
+import Pipeline.Surface.Tr.FragmentDemand
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -521,7 +521,25 @@ def WithCopy (s : Schema) (h : Header) := WithEntry h ∨ CopyForm s h
 def CopyFuel (s : Schema) (h : Header) :=
   EntryFuel s h ∨ CopyForm s h ∧ Sequential.Budget s h
 
-theorem CopyFuel.advance (form : CopyFuel s h) (ready : LoopReady s id (h :: hs) st)
+def DemandForm (s : Schema) (h : Header) : Prop :=
+  ∃ ss e outer, h.2.body = .mk ss e outer ∧ Flow.Body s h [] ss e
+
+def WithDemand (s : Schema) (h : Header) := WithEntry h ∨ DemandForm s h
+
+def DemandFuel (s : Schema) (h : Header) :=
+  EntryFuel s h ∨ DemandForm s h ∧ Sequential.Budget s h
+
+theorem CopyForm.demand (form : CopyForm s h) : DemandForm s h := by
+  obtain ⟨_,_,_,shape,old⟩ := form
+  exact ⟨_,_,_,shape,.old old⟩
+
+theorem WithCopy.demand (form : WithCopy s h) : WithDemand s h :=
+  form.imp_right CopyForm.demand
+
+theorem CopyFuel.demand (form : CopyFuel s h) : DemandFuel s h :=
+  form.imp_right fun pair => ⟨pair.1.demand,pair.2⟩
+
+theorem DemandFuel.advance (form : DemandFuel s h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
       LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
@@ -544,11 +562,18 @@ theorem CopyFuel.advance (form : CopyFuel s h) (ready : LoopReady s id (h :: hs)
     cases act.act.symm.trans kind
   · exact fun _ arity => ok.predicate shape (lim budget) ready atBody plain layout arity
 
+theorem CopyFuel.advance (form : CopyFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.demand.advance ready scalar ds
+
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem copy_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, CopyFuel s h) (ds : List Check.Diag) :
+theorem demand_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, DemandFuel s h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -568,6 +593,14 @@ theorem copy_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem copy_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, CopyFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact demand_loop ready scalar ordinary (fun k mem => (forms k mem).demand) ds
 
 theorem entry_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, EntryFuel s h) (ds : List Check.Diag) :

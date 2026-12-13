@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentCopyWitness
+import Pipeline.Surface.Tr.FragmentDemandWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Arithmetic uses in later initializers or nested under a
+comparison can force earlier locals, including through aliases. -/
+theorem complete_demand {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithDemand src.layout h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := demand_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- Integer copies can be justified by a chain of later uses or
 by excluding nonlocal fallback. Earlier shapes remain admissible. -/
 theorem complete_copy {g : Graph} {m : String} {src : Source}
@@ -556,6 +567,20 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Sums.family (u : Copies.Args) {src : Source} (v : Valid (Sums.graph u) "tiny" src) :
+    ∃ st t, Front.run (Sums.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Sums.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_demand v (Sums.forms u src.layout)
+
+theorem Sums.complete :
+    ∃ src st t, Valid (Sums.graph Copies.sample) "tiny" src ∧
+      Front.run (Sums.graph Copies.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Sums.graph Copies.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Sums.valid
+  obtain ⟨st,t,ok⟩ := Sums.family Copies.sample v
   exact ⟨src,st,t,v,ok⟩
 
 theorem Copies.family (u : Copies.Args) {src : Source} (v : Valid (Copies.graph u) "tiny" src) :

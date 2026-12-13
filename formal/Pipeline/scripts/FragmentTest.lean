@@ -441,7 +441,16 @@ open Surface
             ``Witness.Copies.outside, ``Witness.Copies.refused, ``Witness.Copies.constraint,
             ``Witness.Copies.invariant, ``Witness.Copies.forms, ``Witness.Copies.shadow_breaks,
             ``Witness.Copies.collisions, ``Witness.Copies.unused, ``Witness.Copies.terminal,
-            ``Witness.Copies.family, ``Witness.Copies.complete] do
+            ``Witness.Copies.family, ``Witness.Copies.complete,
+            ``Flow.Edge.operands, ``Flow.Use.integer, ``Flow.Need.integer, ``Flow.demanded,
+            ``Flow.Value.derive, ``Flow.Body.result, ``Flow.Body.derive, ``Flow.Body.entry,
+            ``Inventory.CopyForm.demand, ``Inventory.WithCopy.demand, ``Inventory.CopyFuel.demand,
+            ``Inventory.DemandFuel.advance, ``Inventory.demand_loop,
+            ``Inventory.Targets.demand_fields, ``Inventory.demand_fuel, ``Inventory.demand_terms,
+            ``Inventory.demand_reads, ``Inventory.complete_demand, ``Witness.Sums.valid,
+            ``Witness.Sums.outside, ``Witness.Sums.refused, ``Witness.Sums.passive,
+            ``Witness.Sums.beyond_lt, ``Witness.Sums.constraint, ``Witness.Sums.invariant,
+            ``Witness.Sums.forms, ``Witness.Sums.family, ``Witness.Sums.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
