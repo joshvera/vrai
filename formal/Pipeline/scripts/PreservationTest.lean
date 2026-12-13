@@ -56,7 +56,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Recording.Slots.withFrame, ``Recording.return_local, ``Recording.Framed.finish,
       ``Recording.Framed.cons, ``Recording.Framed.block, ``Series.framed, ``lexical_input,
       ``Recording.Framed.choice, ``Recording.Framed.outer, ``Suffix.lexical,
-      ``lexical_trace, ``lexical_accepted, ``lexical_control] do
+      ``lexical_trace, ``lexical_accepted, ``lexical_control,
+      ``step_depth, ``branch_input, ``Recording.branch_run, ``branch_form,
+      ``series_loop, ``Recording.outer_run, ``Levels.base, ``Levels.shift_tree,
+      ``Levels.Layer.push, ``Levels.arms_fit, ``Levels.push_fit, ``Levels.descend,
+      ``Levels.trace, ``Levels.accepted, ``Levels.bottom_series, ``Levels.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -276,13 +280,16 @@ private def nestedMutations : IO Unit := do
       decide (m.evA (targetEnv (edge+1)) reduced = ([.int (edge+4)],false)) do
     throw (IO.userError "cancellation failed to expose intermediate overflow")
 
-private def seriesReads (st : Check.St) (extra : List (Nat × String)) : IO Unit := do
-  for (lo,name) in [(145,"x"),(152,"y"),(155,"x"),(159,"z"),(163,"x"),(175,"x")] ++ extra do
+private def localReads (st : Check.St) (sites : List (Nat × String)) : IO Unit := do
+  for (lo,name) in sites do
     let some (.local_ actual) := (Fragment.Capture.stepCx st).resAtRec 0 ⟨lo,lo+1⟩
       | throw (IO.userError s!"missing series resolution at {lo}")
     unless actual == name do throw (IO.userError s!"wrong series resolution at {lo}")
     let erased := {st with resAt := st.resAt.erase (0,lo,lo+1)}
     let .error _ := trFull erased | throw (IO.userError s!"erased read accepted at {lo}")
+
+private def seriesReads (st : Check.St) (extra : List (Nat × String)) : IO Unit := do
+  localReads st ([(145,"x"),(152,"y"),(155,"x"),(159,"z"),(163,"x"),(175,"x")] ++ extra)
 
 /-- Compare every prefix, then corrupt one final recording at a time.
 The alias z captures y before either x or y is replaced. -/
@@ -335,7 +342,31 @@ private def lexicalMutations : IO Unit := do
       decide (m.evA (targetEnv edge) leaked = ([],true)) do
     throw (IO.userError "scope leak mutation failed to change the sibling")
 
+/-- Vary depth, exercise each failure point, and move the middle sibling
+inside the second shift. It then sees the wrong x or disappears on error. -/
+private def levelMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := Levels.model [1,2] Levels.bottom
+  for (qs,ns) in [([], [13,9]),([1],[14,10,9]),([0,0],[13,9,9,9])] do
+    let _ ← check "level count" (Levels.model qs Levels.bottom) 7 ns false (report := false)
+  for (n,ns,err) in [(7,[16,12,10,9],false),(max-9,[max,max-4,max-6,max-7],false),
+      (max-5,[max,max-2,max-3],true),(max-3,[max,max-1],true),(max-2,[max],true),
+      (max,[],true)] do
+    let _ ← check "nested choices" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "nested checker refused")
+  localReads st ([144,148,158,175,192,208,224].map fun lo => (lo,"x"))
+  let .ok t := trFull st | throw (IO.userError "nested choices refused")
+  let m := t.model.M
+  let .letAct x a (.any [.letAct y b (.any [.letAct z c body,middle]),outer]) := m.next
+    | throw (IO.userError "expected nested alternatives")
+  let leaked := TypedTLA.Action.letAct x a
+    (.any [.letAct y b (.letAct z c (.any [body,middle])),outer])
+  unless decide (m.evA (targetEnv 7) leaked = ([.int 16,.int 12,.int 12,.int 9],false)) &&
+      decide (m.evA (targetEnv (max-3)) leaked = ([.int (max-1)],true)) do
+    throw (IO.userError "middle sibling leak was not detected")
+
 #eval show IO Unit from do
+  levelMutations
   lexicalMutations
   seriesMutations
   nestedMutations

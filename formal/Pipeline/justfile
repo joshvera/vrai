@@ -72,6 +72,10 @@ experimental-preservation:
     Cases.Recording.Framed.cons Cases.Recording.Framed.block Cases.Series.framed Cases.lexical_input
     Cases.Recording.Framed.choice Cases.Recording.Framed.outer Cases.Suffix.lexical
     Cases.lexical_trace Cases.lexical_accepted Cases.lexical_control
+    Cases.step_depth Cases.branch_input Cases.Recording.branch_run Cases.branch_form
+    Cases.series_loop Cases.Recording.outer_run Cases.Levels.base Cases.Levels.shift_tree
+    Cases.Levels.Layer.push Cases.Levels.arms_fit Cases.Levels.push_fit Cases.Levels.descend
+    Cases.Levels.trace Cases.Levels.accepted Cases.Levels.bottom_series Cases.Levels.control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -93,7 +97,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 187 or len(set(observations)) != 18:
+    if len(set(audits)) != 203 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -114,4 +118,4 @@ experimental-preservation:
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
-    echo "Verified 187 preservation audits, 18 observations and the guard mutation"
+    echo "Verified 203 preservation audits, 18 observations and the guard mutation"

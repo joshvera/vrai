@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Lexical
+import Pipeline.Surface.Tr.Preservation.Descent
 
 /-!
 # Experimental #249, one more strict binding changes the error
@@ -129,4 +129,45 @@ theorem lexical_control :
     have eq : [19,9] = ns := (List.map_inj_right (f := row "n") (by simp [row])).mp rows
     simp [← eq] at vals
 
+namespace Levels
+
+def bottom := [setInt "x" 155 163 (.mk (.binary .add (Witness.ref "x" 158)
+  (.mk (.int 4) ⟨162,163⟩)) ⟨158,163⟩)]
+
+theorem bottom_series : ∃ w, Series bottom 151 w := by
+  have tree := Operand.pair ⟨158,163⟩ (.inl rfl) rfl (.use (readAt "x" 158)) (.lit 4 ⟨162,163⟩)
+  have done : Series [] 163 ⟨returned 168,letNames⟩ := rfl
+  exact ⟨_,_,_,_,_,_,_,_,_,_,rfl,by decide,tree,(by intro r h; cases h),
+    ⟨2,⟨158,163⟩,rfl,by unfold Syntax.Inside; decide⟩,done,rfl⟩
+
+/-- Reach the source depth bound. On success each return observes a
+different x. When the second shift fails both enclosing siblings survive. -/
+theorem control :
+    ∃ src w t, Valid (model [1,2] bottom) "demo" src ∧ Series bottom 151 w ∧
+      Corresponds (model [1,2] bottom) src ((writes [1,2] w).types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 16,.int 12,.int 10,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next =
+        ([.int 9223372036854775807,.int 9223372036854775806],true) ∧
+      ¬ Same "n" (successors src (row "n" 7)) ([.int 16,.int 12,.int 12,.int 9],false) ∧
+      ¬ Same "n" (successors src (row "n" 9223372036854775804))
+        ([.int 9223372036854775807,.int 9223372036854775806],false) := by
+  have normal : observed (model [1,2] bottom) 7 ([16,12,10,9].map (row "n"),false) := by
+    rw [observed_iff]
+    decide +kernel
+  have failure : observed (model [1,2] bottom) 9223372036854775804
+      ([9223372036854775807,9223372036854775806].map (row "n"),true) := by
+    rw [observed_iff]
+    decide +kernel
+  obtain ⟨src,v,good⟩ := normal
+  obtain ⟨_,u,bad⟩ := failure
+  obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
+  obtain ⟨w,shape⟩ := bottom_series
+  obtain ⟨t,c⟩ := (accepted (qs := [1,2]) shape v).2.2
+  refine ⟨src,w,t,v,shape,c,c.outcome good,c.outcome bad,?_,by rw [bad]; simp [Same]⟩
+  rw [good]
+  rintro ⟨ns,rows,vals,_⟩
+  have eq : [16,12,10,9] = ns := (List.map_inj_right (f := row "n") (by simp [row])).mp rows
+  simp [← eq] at vals
+
+end Levels
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

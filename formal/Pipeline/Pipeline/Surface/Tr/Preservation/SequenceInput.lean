@@ -51,9 +51,10 @@ def SmallBlock (s : Schema) (d : Nat) (ss : List SStmt) (tail : SExpr) (outer : 
   ∃ t, block s true (expr s true d) [("self",.state)] true (some .state)
     (.mk ss tail outer) = some t ∧ t.size.depth ≤ d
 
-theorem step_size (v : Valid (graph ss e) "demo" src) :
+theorem step_depth (v : Valid (graph ss e) "demo" src) :
     src.layout.enums = [("E",["A","B"])] ∧
-    SmallBlock src.layout 16 ss e ⟨112,233⟩ := by
+    ∃ t, block src.layout true (expr src.layout true 16) [("self",.state)] true (some .state)
+      (.mk ss e ⟨112,233⟩) = some t ∧ t.size.depth + 3 ≤ 16 := by
   obtain ⟨run,_,_,depth⟩ := v
   unfold graph Witness.withMethods read at run
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
@@ -68,8 +69,15 @@ theorem step_size (v : Valid (graph ss e) "demo" src) :
   simp only [functionSize,stepHeader,Witness.step,Witness.receiver,Option.bind_eq_bind,Option.bind_eq_some_iff,
     pure,Option.some.injEq] at step
   obtain ⟨_,_,_,_,_,_,_,rfl,_,_,t,hit,_,_,rfl⟩ := step
-  exact ⟨t,hit,Nat.le_trans (Nat.le_of_lt (child_depth (xs := [leaf,t.size,leaf])
-    (.tail _ (.head _)))) (Nat.le_trans (Nat.le_of_lt b) (Nat.le_trans (Nat.le_of_lt a) depth))⟩
+  have inner := child_depth (x := t.size) (xs := [leaf,t.size,leaf]) (.tail _ (.head _))
+  dsimp only at depth b
+  exact ⟨t,hit,by omega⟩
+
+theorem step_size (v : Valid (graph ss e) "demo" src) :
+    src.layout.enums = [("E",["A","B"])] ∧
+    SmallBlock src.layout 16 ss e ⟨112,233⟩ := by
+  obtain ⟨enums,t,run,depth⟩ := step_depth v
+  exact ⟨enums,t,run,by omega⟩
 
 theorem choice_size (input : SmallBlock s 16 [] (withSiblings ss) ⟨112,233⟩) :
     SmallBlock s 14 ss useX ⟨116,181⟩ := by
