@@ -17,11 +17,15 @@ MIRROR = Path.home() / ".local/share/vrai-evidence/spock-upstream.git"
 Tree = dict[str, str]
 
 
-def git(repo: Path, *args: str) -> str:
+def git_bytes(repo: Path, *args: str) -> bytes:
     return subprocess.check_output(
-        ["git", "-C", repo, *args], text=True,
+        ["git", "--no-replace-objects", "-C", repo, *args],
         env={**os.environ, "GIT_ALLOW_PROTOCOL": "file", "GIT_NO_LAZY_FETCH": "1"},
-    ).rstrip("\n")
+    )
+
+
+def git(repo: Path, *args: str) -> str:
+    return git_bytes(repo, *args).decode().rstrip("\n")
 
 
 def tree(repo: Path, ref: str) -> Tree:
@@ -107,7 +111,7 @@ def inventory(repo: Path, detail: bool) -> None:
         compare("perf" if pin == PERF else "import", tree(repo, pin), target, vendor, detail)
 
     print("Target workspace", package)
-    lock = subprocess.check_output(["git", "-C", repo, "cat-file", "blob", TARGET + ":Cargo.lock"])
+    lock = git_bytes(repo, "cat-file", "blob", TARGET + ":Cargo.lock")
     print("Cargo.lock", tomllib.loads(lock.decode())["version"],
           git(repo, "rev-parse", TARGET + ":Cargo.lock"), hashlib.sha256(lock).hexdigest())
     print(git(repo, "grep", "-n", "-E", "RUSTUP_TOOLCHAIN:", TARGET, "--", ".github/workflows"))
