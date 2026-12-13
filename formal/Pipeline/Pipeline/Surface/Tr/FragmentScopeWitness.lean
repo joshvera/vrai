@@ -159,22 +159,29 @@ private theorem nested_test {pred ns ss e w n} (t : Nested.Tree pred ns ss e w n
   | value => contradiction
   | step _ _ _ _ _ ih | inner _ _ _ _ _ ih => exact ih flag
 
-theorem outside : ¬ WithDirect (some (impl sample).ty,allow sample) := by
+/-- Two statements followed by a comparison ending in a projection
+cannot fit a direct body or any of the earlier local-only suffixes. -/
+theorem excludes_direct {h : Header} {a b : SStmt} {l base : SExpr} {field : Ident}
+    {op : _root_.Surface.BinaryOp} {p q r : Span} (kind : h.2.kind = .fn)
+    (body : h.2.body = .mk [a,b] (.mk (.binary op l (.mk (.field base field) p)) q) r) :
+    ¬ WithDirect h := by
+  obtain ⟨owner,fn⟩ := h
+  cases fn
+  simp only at kind body
+  subst_vars
   let check := fun (b : _root_.Surface.Block) => match b with | .mk _ e _ => endsField e
   rintro (((old | ⟨f,_,_,_,_,_,shape,_,test⟩) | ⟨f,_,_,_,_,_,_,shape,_,test⟩) | ⟨_,_,shape,_⟩)
-  case inr => cases shape
-  case inl.inr =>
-    have bad : true = false := (congrArg check shape).trans (nested_test test rfl)
+  rotate_left
+  · have bad : true = false := (congrArg check shape).trans (seq_test test)
     contradiction
-  case inl.inl.inr =>
-    have bad : true = false := (congrArg check shape).trans (seq_test test)
+  · have bad : true = false := (congrArg check shape).trans (nested_test test rfl)
     contradiction
+  · cases shape
   rcases old with ((prev | ⟨r,_,_,_,_,shape,_⟩) | ⟨r,_,_,_,_,_,_,shape,_⟩)
-  case inr =>
-    have bad : (2 : Nat) = 1 := congrArg (fun | .mk ss _ _ => ss.length) shape
+  rotate_left
+  · have bad : (2 : Nat) = 1 := congrArg (fun | .mk ss _ _ => ss.length) shape
     contradiction
-  case inl.inr =>
-    have bad : (2 : Nat) = 1 := congrArg (fun | .mk ss _ _ => ss.length) shape
+  · have bad : (2 : Nat) = 1 := congrArg (fun | .mk ss _ _ => ss.length) shape
     contradiction
   rcases prev with (((old | ⟨r,_,body⟩) | ⟨e,ps,qs,n,outer,shape,tree⟩) | ⟨e,ps,qs,xs,n,outer,shape,tree⟩)
   · obtain ⟨c⟩ := old
@@ -188,6 +195,9 @@ theorem outside : ¬ WithDirect (some (impl sample).ty,allow sample) := by
   · cases body
   · cases shape
   · cases shape
+
+theorem outside : ¬ WithDirect (some (impl sample).ty,allow sample) := by
+  exact excludes_direct rfl rfl
 
 def tail : Writes :=
   ⟨[(⟨325,348⟩,.flag),(⟨339,348⟩,.number),(⟨339,342⟩,.state),
