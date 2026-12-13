@@ -11,3 +11,62 @@ fragment-build:
 # For an already built, matching Lean environment.
 fragment-check exporter mode="complete":
     lake env lean -j1 --run scripts/FragmentTest.lean --experimental-fragment {{quote(exporter)}} {{quote(mode)}}
+
+# Experimental #249. A successful elaboration alone would miss a dropped #eval.
+experimental-preservation:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Preservation.Match
+    lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
+    import sys
+    from collections import Counter
+
+    audits = """
+    Number.translate Number.term Guard.translate checked_result IntegerResult.casesOf
+    Number.evaluate Guard.evaluate Same.append alternatives Body.preserves selected_block
+    selected_step retained_next Cases.observed_iff Cases.strict_boundary Cases.mixed_error
+    Cases.first_arm Cases.mixed_body Cases.next_decl Cases.mixed_step Cases.strict_body
+    Cases.strict_step Cases.match_steps
+    """.split()
+    observations = """strict n=-1 -> [1], error=false
+    strict n=0 -> [], error=false
+    strict n=1 -> [], error=false
+    false n=0 -> [], error=false
+    true n=0 -> [1], error=false
+    overflow n=0 -> [], error=true
+    mixed n=0 -> [1], error=true
+    disabled n=0 -> [1], error=false
+    ordered n=2 -> [1, 2, 1, 3], error=true
+    constructor n=0 -> [], error=false
+    wildcard n=0 -> [1], error=false
+    short circuit n=0 -> [], error=false
+    underflow n=-9223372036854775808 -> [], error=true
+    minimum n=-9223372036854775807 -> [1], error=false
+    after error n=0 -> [1], error=true
+    strict unused let n=0 -> [], error=true
+    nearest binder n=7 -> [2], error=false
+    lexical n=7 -> [7], error=false""".splitlines()
+    mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
+
+    if len(set(audits)) != 23 or len(set(observations)) != 18:
+        sys.exit("Incomplete preservation checklist")
+    prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
+    allowed = {"propext", "Classical.choice", "Quot.sound"}
+    expected = Counter(prefix + name for name in audits)
+    expected.update(observations + [mutation])
+    seen = Counter()
+    for line in sys.stdin:
+        print(line, end="")
+        line = line.rstrip("\n")
+        if line.startswith(prefix):
+            name, _, deps = line.partition(": ")
+            if not (deps.startswith("[") and deps.endswith("]")):
+                sys.exit(f"Malformed axiom audit: {line}")
+            if deps != "[]" and not set(deps[1:-1].split(", ")) <= allowed:
+                sys.exit(f"Unexpected axiom: {line}")
+            line = name
+        seen[line] += 1
+    if seen != expected:
+        sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
+    '
+    echo "Verified 23 preservation audits, 18 observations and the guard mutation"
