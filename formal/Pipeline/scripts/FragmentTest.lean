@@ -429,7 +429,19 @@ open Surface
             ``Witness.Entry.value, ``Witness.Entry.valid, ``Witness.Entry.forms,
             ``Witness.Entry.outside_first, ``Witness.Entry.outside_direct, ``Witness.Entry.refused,
             ``Witness.Entry.shared, ``Witness.Entry.initial_tree, ``Witness.Entry.direct_tree,
-            ``Witness.Entry.recordings, ``Witness.Entry.family, ``Witness.Entry.complete] do
+            ``Witness.Entry.recordings, ``Witness.Entry.family, ``Witness.Entry.complete,
+            ``Copy.group_input, ``Copy.Read.resolve, ``Copy.Demand.integer, ``Copy.demanded,
+            ``Copy.local_only, ``Copy.no_first, ``Copy.Read.derive, ``Copy.Body.result,
+            ``Copy.Body.derive, ``Copy.Body.entry, ``Copy.Init.ranges, ``Copy.Checked.ranges,
+            ``Copy.Checked.bounds, ``Copy.Init.run, ``Copy.Checked.visit, ``Copy.Checked.block,
+            ``Copy.Init.translate, ``Copy.Checked.translate, ``Copy.Checked.advance,
+            ``Copy.Checked.predicate, ``Inventory.CopyFuel.advance, ``Inventory.copy_loop,
+            ``Inventory.Targets.copy_fields, ``Inventory.copy_fuel, ``Inventory.copy_terms,
+            ``Inventory.copy_reads, ``Inventory.complete_copy, ``Witness.Copies.valid,
+            ``Witness.Copies.outside, ``Witness.Copies.refused, ``Witness.Copies.constraint,
+            ``Witness.Copies.invariant, ``Witness.Copies.forms, ``Witness.Copies.shadow_breaks,
+            ``Witness.Copies.collisions, ``Witness.Copies.unused, ``Witness.Copies.terminal,
+            ``Witness.Copies.family, ``Witness.Copies.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
