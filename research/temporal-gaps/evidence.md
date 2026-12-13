@@ -215,6 +215,63 @@ same 50 fixture source SHA-256 hashes as the base
 0 and reported five tests passed (`older-once.log`). The unchanged fresh
 build in `prepare` has the initial-run evidence above.
 
+## Round 3 recheck fixes
+
+The exact recheck base `fbaba5679de4b820172b91a690a229d2cabcf395` was
+exported with Git replacements disabled to
+`/private/tmp/vrai-temporal-r3.lhZVCtRd/red`. The original artifact and
+inventory SHA-256 pins, private Cargo target, and `PYTHONOPTIMIZE=2` still
+apply. Logs and SHA-256 utility and seed manifests are under
+`/private/tmp/vrai-temporal-r3.lhZVCtRd`.
+
+Both the base and the fix ran `experimental-fixtures` against the real
+exporter and Pipeline. The external seed either removed a case or variant
+after configuration parsing or altered a row in the actual census
+response. The corresponding `red-*.log` and `fixed-*.log` files cover
+the following observed results:
+
+| Seed | Base exit and observation | Fixed exit and structured failure |
+|---|---|---|
+| `drop-case` | 0, 22 pairs | 1, missing `possibly_next/neighbor` and `possibly_next/rejected` |
+| `drop-unwrapped` | 0, 3 unwrapped controls | 1, missing `always_branch/unwrapped` |
+| `unknown-key` | 0, accepted an extra model field | 1, unexpected `unknown_key` on `specs/internal_memory.spock live` |
+| `unknown-ignored` | 0, accepted an unknown setting | 1, unknown ignored-setting value `unknown_setting` |
+| `mixed-row` | 0, accepted a refusal field on a successful model | 1, unexpected `error` on the successful model row |
+
+The fixed runner checks case and variant identities against independent
+required sets. Its census decoder reads all rows, including the detailed
+inventory and summary. It checks exact keys, types and pinned enums, and
+converts each property's result into a disjoint translation disposition.
+It also checks the shape and disposition of every exercised `props`
+report. These checks cover the pinned detailed report contract for the
+experimental runner.
+
+```text
+corpus: 14 source files, 55 lowered and translated models, 5 translated requests, 41 rejected requests across 33 models
+fixtures: 23 pairs and 4 unwrapped controls
+fixtures exit=0
+controls exit=0
+older-once exit=0
+```
+
+The control recipe checked 15 seeded failures. The unchanged older `once`
+recipe reported `5 passed; 0 failed` using the pinned Rust binary.
+
+The exact base exited 1 because its Justfile had no
+`experimental-tree-sitter-scope` recipe (`red-tree-sitter-recipe.log`).
+From this directory, the named recipe now reproduces the scope comparison:
+
+```sh
+just experimental-tree-sitter-scope
+just experimental-tree-sitter-scope 1efd27fecfa19eaf751472dfaaf3c482c2f868ab
+```
+
+The clean comparison printed
+`Tree-sitter scope: 8 raw templates, 0 scan candidates, 0 memo inputs, 0 branch filter hits`
+and exited 0. The second command exercised the guard on the historical
+raw `.spock` tree and exited 1. That tree is the scope control. The exact
+round 3 base already had correct suffixes and lacked the recipe.
+
 ## Scope of the observations
 
 This is a replay of the affected files with the observed identities and
@@ -254,8 +311,10 @@ branch filter comparison exit=0
 The fixed branch and the pre-research merge base produced the same Tree-sitter
 memo key. `branch-tree-sitter.log` records that SHA-256 key, and
 `red-tree-sitter-scope.log` and `green-tree-sitter-scope.log` record the
-candidate input lists. A comparison against the immediately preceding research
-head still sees the old `.spock` paths being removed.
+round 2 candidate input lists. The round 3 `experimental-tree-sitter-scope`
+recipe reproduces the scope and memo comparison from Git objects. A round 2
+delta against its immediate parent still sees the old `.spock` paths being
+removed.
 
 The earlier evidence grouped three production verification jobs under
 Shortcuts. The fresh full Pipeline proof build and its axiom audit belong to
@@ -272,5 +331,5 @@ no deferred applicable Pipeline check to link from F0019.
   open PR reviews. The reconciliation is based on the pinned design, history,
   and executable evidence. A local fetch of main was denied access to the
   worktree's `FETCH_HEAD`. See `github.log`.
-- Sol recheck #27 requested changes. Independent re-review of the round 2
+- Sol recheck #29 requested changes. Independent re-review of the round 3
   patch is pending.

@@ -11,7 +11,11 @@ import sys
 from collections import Counter
 from pathlib import Path
 from tempfile import mkdtemp
-from typing import Literal
+
+from report_schema import (
+    CHECK_VERDICTS, TRANSLATED, CheckError, census_model, inventory_row, property_check,
+    read_json, record, refusal, require,
+)
 
 HERE = Path(__file__).resolve().parent
 BASE = "64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab"
@@ -19,13 +23,27 @@ INVENTORY_SHA256 = "5038de39a0da475d965033de74da5ca01caec639a8e0cfd0467351030ee4
 TABLE = "requests.tsv"
 MODEL = "witness"
 GENERIC = "translator: a temporal formula of another form"
-TRANSLATED = ("translated",)
 MODEL_TO_DROP = ("specs/internal_memory.spock", "two_procs")
 TRANSLATION_TO_DROP = ("specs/internal_memory.spock", "live")
 CENSUS_ALIAS = "liveness_property"
 CROSSED_CASES = ("temporal_call_writes_under_execution_fairness",
                  "temporal_call_executions_under_write_fairness")
-CORPUS_MUTANTS = ("drop-model", "drop-translation", "null-refusal", "misclassify", "drop-crossed-pairs")
+REPORT_MUTANTS = ("drop-translation", "null-refusal", "unknown-key", "unknown-ignored", "mixed-row")
+CORPUS_MUTANTS = ("drop-model", "misclassify", "drop-crossed-pairs", *REPORT_MUTANTS)
+REQUIRED_PAIRS = frozenset((
+    "once", "historically", "since", "prev_distinct", "possibly", "possibly_next",
+    "inevitably", "potentially_always", "always_branch", "possibly_fair", "almost_surely",
+    "positively_all", "positively_exists", "bounded_leads_to", "bounded_possibly",
+    "bounded_branch_and", "bounded_possibly_fair", "temporal_call", "fairness_value",
+    "temporal_call_writes", "temporal_call_executions", *CROSSED_CASES,
+))
+REQUIRED_UNWRAPPED = frozenset((
+    "always_branch", "bounded_possibly", "bounded_branch_and", "bounded_possibly_fair",
+))
+REQUIRED_VARIANTS = (
+    {(case, variant) for case in REQUIRED_PAIRS for variant in ("rejected", "neighbor")}
+    | {(case, "unwrapped") for case in REQUIRED_UNWRAPPED}
+)
 FAMILY_TOTALS = {
     "almost_surely": 4, "always_branch": 1, "bounded_branch_and": 1, "bounded_leads_to": 2,
     "bounded_possibly": 2, "bounded_possibly_fair": 1, "fairness_value": 1, "historically": 2,
@@ -33,13 +51,6 @@ FAMILY_TOTALS = {
     "positively_exists": 1, "potentially_always": 1, "prev_distinct": 3, "since": 2,
     "temporal_call": 1, "temporal_call_executions": 2, "temporal_call_writes": 2,
 }
-
-
-class CheckError(ValueError):
-    def __init__(self, subject, error, **details):
-        super().__init__(error)
-        self.subject = subject
-        self.details = details
 
 
 def expect(actual, expected, subject):
@@ -83,12 +94,6 @@ def run(argv, cwd, log, exit_codes=(0,)):
 
 def line_of(source, offset):
     return source.count(b"\n", 0, offset) + 1
-
-
-def refusal(diagnostic: object, subject: tuple[str, ...]) -> tuple[Literal["refused"], str]:
-    if not isinstance(diagnostic, str):
-        raise CheckError(subject, f"{subject}: expected a string refusal diagnostic, got {diagnostic!r}")
-    return ("refused", diagnostic)
 
 
 def documents(scratch, mutant):
@@ -171,19 +176,43 @@ def census(ast, pipeline, paths, cwd, log, label, mutant=None):
         graph_input = log / "seeded-export.jsonl"
         graph_input.write_text("".join(json.dumps(row) + "\n" for row in graphs.values()))
     observation = run([pipeline, "trcensus", graph_input], cwd, log / f"{label}-census")
-    *rows, summary = json_lines(observation.stdout)
-    if not rows or type(summary["models"]) is not int or summary["models"] <= 0:
-        raise ValueError(f"{label}: no observed models")
+    rows = [read_json(line, (label, f"census line {index}"))
+            for index, line in enumerate(observation.stdout.splitlines(), 1)]
+    require(bool(rows), (label, "census"), "empty census report")
+    summary = rows.pop()
+    record(summary, (label, "summary"), models=int, accepted=int, spock_refuses=int, accepted_spock_refuses=int)
+    require(summary["models"] > 0, (label, "summary"), "no observed models")
     expect(summary, {"models": summary["models"], "accepted": summary["models"],
                      "spock_refuses": 0, "accepted_spock_refuses": 0}, f"{label} census totals")
-    requests = unique([r for r in rows if "requests" in r], lambda r: r["entry"])
-    counts = unique([r for r in rows if "spec" in r], lambda r: (r["spec"], r["model"]))
-    if mutant in ("drop-translation", "null-refusal"):
-        model = counts[TRANSLATION_TO_DROP]
-        model["translated"].remove(CENSUS_ALIAS)
-        if mutant == "null-refusal":
-            model["unsupported"].append([CENSUS_ALIAS, None])
+    if mutant in REPORT_MUTANTS:
+        [model] = [row for row in rows if (row.get("spec"), row.get("model")) == TRANSLATION_TO_DROP]
+        match mutant:
+            case "drop-translation" | "null-refusal":
+                model["translated"].remove(CENSUS_ALIAS)
+                if mutant == "null-refusal":
+                    model["unsupported"].append([CENSUS_ALIAS, None])
+            case "unknown-key":
+                model["unknown_key"] = "unexpected"
+            case "unknown-ignored":
+                model["ignored"].append("unknown_setting")
+            case "mixed-row":
+                model["error"] = "contradictory model refusal"
         (log / "seeded-census.jsonl").write_text("".join(json.dumps(row) + "\n" for row in [*rows, summary]))
+    inventories, model_rows = [], []
+    for row in rows:
+        require(type(row) is dict, (label, "census row"), "expected an object")
+        if "entry" in row:
+            inventories.append(inventory_row(row, label))
+        else:
+            model_rows.append(row)
+    requests = unique(inventories, lambda row: row["entry"])
+    by_model = {}
+    for path, inventory in requests.items():
+        same_identities((row["model"] for row in inventory["requests"]), inventory["declared"],
+                        (label, path, "declared models"))
+        by_model.update({(path, row["model"]): row for row in inventory["requests"]})
+    models = [census_model(row, by_model, label) for row in model_rows]
+    counts = {identity: model for identity, model in unique(models, lambda pair: pair[0]).values()}
     expect(len(counts), summary["models"], f"{label} model coverage")
     expect(sorted(requests), sorted(graphs), f"{label} request entries")
     return graphs, requests, counts
@@ -278,27 +307,16 @@ def check_corpus_models(graphs, requests, observed, expected):
         rust = unique(graph["inventory"], lambda row: row["model"])[model]
         request = unique(requests[path]["requests"], lambda row: row["model"])[model]
         claims = [p for p in request["claims"] if p["kind"] == "temporal"]
-        aliases = unique(claims, lambda p: p["alias"])
         subject = (path, model)
         expect(graph["lowered"][model], None, (*subject, "Rust accepts"))
-        expect(obs["ok"], True, (*subject, "Lean accepts"))
         expect(request["fairness"], bool(declared), (*subject, "fairness declared"))
         expect(rust["fairness"], rust_count, (*subject, "Rust fairness binders"))
-        expect(obs["fairness"], lean_count, (*subject, "Lean expanded fairness"))
-        expect("fairness" in obs["ignored"], False, (*subject, "ignored fairness"))
+        expect(obs.fairness, lean_count, (*subject, "Lean expanded fairness"))
+        expect("fairness" in obs.ignored, False, (*subject, "ignored fairness"))
         expect(sorted(rust["temporal"]), sorted(temporal), (*subject, "Rust temporal requests"))
         expect(sorted(p["name"] for p in claims), sorted(temporal), (*subject, "Lean temporal requests"))
-        outcomes = [(alias, TRANSLATED) for alias in obs["translated"]]
-        outcomes.extend((alias, ("refused", diagnostic)) for alias, diagnostic in obs["unsupported"])
-        dispositions = {}
-        for alias, outcome in unique(outcomes, lambda row: row[0]).values():
-            if alias not in aliases:
-                raise CheckError((*subject, "translation dispositions"), f"unknown translation alias {alias!r}")
-            name = aliases[alias]["name"]
-            dispositions[name] = (refusal(outcome[1], (*subject, name, "refusal diagnostic"))
-                                  if outcome[0] == "refused" else TRANSLATED)
-        same_identities(dispositions, temporal, (*subject, "translation dispositions"))
-        expect(dispositions, temporal, (*subject, "translation dispositions"))
+        same_identities(obs.dispositions, temporal, (*subject, "translation dispositions"))
+        expect(obs.dispositions, temporal, (*subject, "translation dispositions"))
 
 
 def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
@@ -358,11 +376,16 @@ def corpus(scratch, ast, pipeline, rows, expected, cases, log, mutant):
 
 
 def fixtures(ast, pipeline, cases, log, mutant):
+    configured = {(case, variant) for case, spec in cases.items()
+                  for variant in ("rejected", "neighbor", "unwrapped") if variant in spec}
+    same_identities(configured, REQUIRED_VARIANTS, "required fixture variants")
+    same_identities(cases, REQUIRED_PAIRS, "required fixture cases")
     work = log / "fixtures"
     work.mkdir()
     selected = source_files(work, cases, mutant)
     if not selected:
         raise CheckError("empty fixtures", "fixtures: zero cases")
+    same_identities(selected.values(), REQUIRED_VARIANTS, "rendered fixture variants")
     source_pins = {path: sha256(work / path) for path in selected}
     (log / "fixture-sources.sha256.json").write_text(json.dumps(source_pins, indent=2) + "\n")
     graphs, requests, counts = census(ast, pipeline, sorted(selected), work, log, "fixtures")
@@ -377,9 +400,8 @@ def fixtures(ast, pipeline, cases, log, mutant):
         expect(claim["alias"], name, path)
         expect(len(request["requests"][0]["claims"]), 1, path)
         expect(graphs[path]["inventory"][0]["temporal"], [f"State::{name}"], (path, "Rust identity"))
-        expect(obs["ok"], True, path)
-        expect(obs["fairness"], lean_count, path)
-        expect("fairness" in obs["ignored"], False, path)
+        expect(obs.fairness, lean_count, path)
+        expect("fairness" in obs.ignored, False, path)
         if "corpus_model" in spec:
             items = graphs[path]["files"][0]["ast"]["items"]
             expect(model_fairness(items, MODEL, (work / path).read_bytes()),
@@ -387,30 +409,29 @@ def fixtures(ast, pipeline, cases, log, mutant):
 
         error = {"neighbor": None, "rejected": spec["diagnostic"],
                  "unwrapped": spec.get("unwrapped_diagnostic")}[variant]
-        expect(obs["translated"], [] if error else [name], (path, "translated"))
-        expect(obs["unsupported"], [[name, error]] if error else [], (path, "unsupported"))
+        qualified = f"State::{name}"
+        disposition = TRANSLATED if error is None else refusal(error, (path, qualified, "fixture diagnostic"))
+        expect(obs.dispositions, {qualified: disposition}, (path, "translation dispositions"))
         graph = log / f"{path}.json"
         graph.write_text(json.dumps(graphs[path]))
         checked = run([pipeline, "props", graph, MODEL], work, log / f"props-{path}", (0, 1))
-        report = json.loads(checked.stdout)
-        expect(report["model"], MODEL, path)
-        if type(report["states"]) is not int or report["states"] <= 0:
-            raise ValueError(f"{path}: checker did not reach a state")
-        [prop] = report["properties"]
-        expect(prop["property"], name, path)
-        if error:
-            expect(prop["verdict"], f"not modelled: {error}", path)
-        elif "checker_neighbor" in spec:
-            expect(prop["verdict"], spec["checker_neighbor"], path)
-        elif prop["verdict"] not in ("holds", "not shown", "not a checked shape"):
-            raise ValueError(f"{path}: unexpected checker result {prop['verdict']!r}")
-        expect(checked.returncode, 0 if prop["verdict"] == "holds" else 1, path)
-        translation = "refused" if error else "translated"
+        report = property_check(checked.stdout, path)
+        expect(report.model, MODEL, path)
+        expect(report.property, name, path)
+        expect(report.ok, checked.returncode == 0, (path, "checker exit"))
+        if error is not None:
+            expect(report.verdict, f"not modelled: {error}", path)
+        else:
+            require(report.verdict in CHECK_VERDICTS, path,
+                    f"checker did not model translated property: {report.verdict!r}")
+            if "checker_neighbor" in spec:
+                expect(report.verdict, spec["checker_neighbor"], path)
+        expect(checked.returncode, 0 if report.verdict == "holds" else 1, path)
         print(f"{case}/{variant}: State::{name}, fairness {lean_count}, "
-              f"{prop['verdict']}, states {report['states']}, props exit {checked.returncode}, "
-              f"translation {translation}")
+              f"{report.verdict}, states {report.states}, props exit {checked.returncode}, "
+              f"translation {disposition[0]}")
     expect({path: sha256(work / path) for path in selected}, source_pins, "fixture source SHA-256 after checks")
-    print(f"fixtures: {len(cases)} pairs and {len(selected) - 2 * len(cases)} unwrapped controls")
+    print(f"fixtures: {len(REQUIRED_PAIRS)} pairs and {len(REQUIRED_UNWRAPPED)} unwrapped controls")
     # The unmodified probability graph admits no linear-time neighbor in Rust.
     probability = []
     for case, spec in cases.items():
@@ -437,6 +458,7 @@ def main():
     parser.add_argument("pipeline_sha")
     parser.add_argument("--controls", action="store_true")
     parser.add_argument("--mutant", choices=("translate", "omit", "empty", "fairness", "checker",
+                                             "drop-case", "drop-unwrapped",
                                              *CORPUS_MUTANTS))
     args = parser.parse_args()
     scratch = args.scratch.resolve(strict=True)
@@ -453,10 +475,12 @@ def main():
     print(f"logs: {log}")
     for binary, digest in pins.items():
         print(f"SHA-256 {digest} {binary}")
-    cases = json.loads((HERE / "cases.json").read_text())
+    cases = read_json((HERE / "cases.json").read_text(), "fixture configuration")
+    require(type(cases) is dict and all(type(case) is dict for case in cases.values()),
+            "fixture configuration", "expected an object of named cases")
     if args.controls:
         for mutant, subject, missing in (
-            ("translate", ["bounded_leads_to-rejected.spock", "translated"], None),
+            ("translate", ["bounded_leads_to-rejected.spock", "translation dispositions"], None),
             ("omit", "missing request", None),
             ("empty", "empty fixtures", None),
             ("fairness", [MODEL, "Rust fairness binders"], None),
@@ -464,6 +488,12 @@ def main():
             ("drop-model", "corpus model identities", [MODEL_TO_DROP]),
             ("drop-translation", [*TRANSLATION_TO_DROP, "translation dispositions"], [f"State::{CENSUS_ALIAS}"]),
             ("null-refusal", [*TRANSLATION_TO_DROP, f"State::{CENSUS_ALIAS}", "refusal diagnostic"], None),
+            ("unknown-key", ["corpus", *TRANSLATION_TO_DROP, "model row"], None),
+            ("unknown-ignored", ["corpus", *TRANSLATION_TO_DROP, "ignored settings"], None),
+            ("mixed-row", ["corpus", *TRANSLATION_TO_DROP, "model row"], None),
+            ("drop-case", "required fixture variants", [("possibly_next", variant)
+                                                       for variant in ("neighbor", "rejected")]),
+            ("drop-unwrapped", "required fixture variants", [("always_branch", "unwrapped")]),
             ("misclassify", ["examples/lease_deadline.spock", "one_change",
                              "State::respond_in_one", "source family"], None),
             ("drop-crossed-pairs", "Temporal call fixture model identities",
@@ -479,11 +509,20 @@ def main():
             if missing is not None:
                 expect(failure["missing"], missing, f"{mutant} missing identities")
                 expect(failure["unexpected"], [], f"{mutant} unexpected identities")
+            if mutant in ("unknown-key", "mixed-row"):
+                field = "unknown_key" if mutant == "unknown-key" else "error"
+                expect(failure["unexpected"], [field], f"{mutant} unexpected key")
+            elif mutant == "unknown-ignored":
+                expect(failure["unknown"], "unknown_setting", f"{mutant} unexpected value")
             print(f"{mutant}: exit {red.returncode}, {failure['error']}")
     else:
         if args.mutant == "drop-crossed-pairs":
             for case in CROSSED_CASES:
                 del cases[case]
+        elif args.mutant == "drop-case":
+            del cases["possibly_next"]
+        elif args.mutant == "drop-unwrapped":
+            del cases["always_branch"]["unwrapped"]
         if args.mutant is None or args.mutant in CORPUS_MUTANTS:
             rows, expected, checking = documents(scratch, args.mutant)
             corpus(scratch, ast, pipeline, rows, expected, cases, log, args.mutant)

@@ -2,6 +2,7 @@
 set export
 GIT_NO_REPLACE_OBJECTS := "1"
 PYTHONOPTIMIZE := "2"
+PYTHONDONTWRITEBYTECODE := "1"
 base := "64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab"
 inventory := "e6ce6c7faeff014f02c2628b48d97bfe4528c58a"
 
@@ -23,6 +24,9 @@ experimental-fixtures dir pipeline pipeline-sha:
 
 experimental-controls dir pipeline pipeline-sha:
     python3 verify.py --experimental {{quote(dir)}} {{quote(pipeline)}} {{quote(pipeline-sha)}} --controls
+
+experimental-tree-sitter-scope candidate="HEAD":
+    python3 tree_sitter_scope.py {{quote(candidate)}}
 
 check-older-once dir:
     #!/bin/bash

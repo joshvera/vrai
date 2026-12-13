@@ -14,6 +14,7 @@ line. The table uses the following pinned inputs:
 | Production corpus and initial red-control base | `64ef4b929c4ec0eb9732b8fbe6e985bbd4c406ab` |
 | Round 1 red-control base | `34ed68ae7c8cea79c7e9c2fa371143325d45b8b1` |
 | Round 2 red-control base | `1efd27fecfa19eaf751472dfaaf3c482c2f868ab` |
+| Round 3 red-control base | `fbaba5679de4b820172b91a690a229d2cabcf395` |
 | Read-only translation inventory | `e6ce6c7faeff014f02c2628b48d97bfe4528c58a` |
 | Independent review checklist | `a36a90a2b727ab1060b2dbfcbe4c88eb5f35b264` |
 
@@ -125,6 +126,9 @@ for the actual commands, pins and results.
 
 The tracked `.spock.in` templates contain placeholders. The fixture recipe
 renders them as `.spock` files in its private run directory.
+Run `just experimental-tree-sitter-scope` to compare the checkout's commit
+with the pinned pre-research and pre-rename trees. Pass a Git revision to check
+a particular commit.
 
 Both fixture variants use the same qualified property name. The shared
 templates keep their fairness declarations and domains fixed. That includes
@@ -139,9 +143,10 @@ left random. The neighbor is a translation control, with no probability
 equivalence claim. The other neighbors are also boundary probes. Only the
 helper-call pairs use explicit expansion of the same formula.
 
-The experiment runs 23 fixture pairs and 4 unwrapped probes. It observes Rust
-lowering and named property outcomes from `pipeline trcensus` and
-`pipeline props`. Red controls modify the inputs and observations checked by
-that path under `PYTHONOPTIMIZE=2`. The existing Rust test uses the VM and
-machine-code backends. The experiment adds no production semantics or public
-checks.
+The experiment requires 23 named fixture pairs and 4 named unwrapped probes
+independently of the editable case definitions. It observes Rust lowering and
+validates census rows and property dispositions from `pipeline trcensus` and
+`pipeline props` against the pinned report schemas. Red controls modify the
+inputs and observations checked by that path under `PYTHONOPTIMIZE=2`. The
+existing Rust test uses the VM and machine-code backends. The experiment adds
+no production semantics or public checks.
