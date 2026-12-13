@@ -231,6 +231,121 @@ fn no_type_holds_the_state() {
     assert!(message.contains("an alias"), "{message}");
 }
 
+mod reachability {
+    use super::{INIT, STEP, load, spec};
+    use spock_syntax::{Diagnostic, Span};
+
+    const INTERFACE_ERROR: &str = "a trait's type is only a struct field's type: trait values in sets, \
+        maps, sequences, parameters and results aren't supported (F0014 rev 1)";
+
+    fn carrier(position: &str) -> String {
+        format!(
+            "State holds a Net in net, so it can't be {position}: a State is only the state its \
+             own actions take as `self` and yield"
+        )
+    }
+
+    // Only the combination of a forbidden type and a model that reaches it is an error.
+    #[track_caller]
+    fn check(decls: &str, use_site: &str, ty: &str, message: &str) {
+        let source = |items: &str, step: &str| {
+            let model =
+                spec(INIT, step, "", "type Net = Bag;").replace("trait Net {", "effect Net {");
+            format!("{items}\n{model}")
+        };
+        let step = format!("{use_site} {STEP}");
+        for valid in [source(decls, STEP), source(&decls.replacen(ty, "Int", 1), &step)] {
+            let program = load("effects.spock", &valid, Some("m"))
+                .unwrap_or_else(|d| panic!("{}\n{valid}", d.message));
+            assert_eq!(program.validate(), Ok(()));
+            let mut ops: Vec<_> = program
+                .actions
+                .iter()
+                .filter_map(|a| a.op.as_ref())
+                .map(|op| (op.interface.as_str(), op.op.as_str(), op.constructs()))
+                .collect();
+            ops.sort_unstable();
+            assert_eq!(ops, [("Net", "new", true), ("Net", "send", false)]);
+        }
+        // A later check may also reject the program. Pin the offending type itself.
+        let lo = decls.find(ty).unwrap();
+        let expected = Diagnostic::new(Span::new(lo, lo + ty.len()), message);
+        let err = load("effects.spock", &source(decls, &step), Some("m")).unwrap_err();
+        assert_eq!(err, expected);
+    }
+
+    #[test]
+    fn struct_field_containing_an_interface() {
+        check(
+            "struct Cache { entries: Set<any Net> }",
+            "let c = Cache { entries: {} }; require c.entries.len() == 0;",
+            "any Net",
+            INTERFACE_ERROR,
+        );
+    }
+
+    #[test]
+    fn free_function_returning_interfaces() {
+        check(
+            "fn nets() -> Set<any Net> { {} }",
+            "require nets().len() == 0;",
+            "any Net",
+            INTERFACE_ERROR,
+        );
+    }
+
+    #[test]
+    fn free_function_returning_carriers() {
+        check(
+            "fn states() -> Set<State> { {} }",
+            "require states().len() == 0;",
+            "State",
+            &carrier("a result type"),
+        );
+    }
+
+    #[test]
+    fn constant_containing_carriers() {
+        check(
+            "const STATES: Set<State> = {};",
+            "require STATES.len() == 0;",
+            "State",
+            &carrier("a constant's type"),
+        );
+    }
+
+    // Dependencies precede their users so a single pass from the model cannot reach them.
+    #[test]
+    fn carrier_alias_reached_through_a_variant_payload() {
+        check(
+            "type Hidden = State; type Wrapper = | Empty | Full(Hidden);",
+            "require Wrapper::Empty == Wrapper::Empty;",
+            "State",
+            &carrier("an alias"),
+        );
+    }
+
+    #[test]
+    fn carrier_reached_through_a_constant_initializer() {
+        check(
+            "const STATES: Set<State> = {}; const COUNT: Int = STATES.len();",
+            "require COUNT == 0;",
+            "State",
+            &carrier("a constant's type"),
+        );
+    }
+
+    #[test]
+    fn carrier_reached_through_a_free_function_body() {
+        check(
+            "const STATES: Set<State> = {}; fn ready() -> Bool { STATES.len() == 0 }",
+            "require ready();",
+            "State",
+            &carrier("a constant's type"),
+        );
+    }
+}
+
 /// Two fields of one interface load (F0014 rev 2.16), and each instance goes back only into
 /// its own field.
 #[test]
