@@ -290,7 +290,17 @@ open Surface
             ``Inventory.Targets.group_fields, ``Inventory.group_terms, ``Inventory.group_reads,
             ``Witness.Groups.comparison, ``Witness.Groups.equality, ``Witness.Groups.outside,
             ``Witness.Groups.inputs, ``Witness.Groups.recordings, ``Inventory.complete_groups,
-            ``Witness.Groups.complete] do
+            ``Witness.Groups.complete,
+            ``Syntax.Placed.let_value, ``Mixed.written_suffix, ``Mixed.written_keeps,
+            ``Mixed.written_types, ``Mixed.written_names, ``Mixed.written_no_bv,
+            ``IntLet.inputs, ``IntLet.locations, ``IntLet.ranges, ``IntLet.context,
+            ``IntLet.read_int, ``IntLet.check_tail, ``IntLet.block_ok, ``IntLet.advance,
+            ``IntLet.local_read, ``IntLet.comparison_term, ``IntLet.block_term,
+            ``IntLet.predicate, ``Inventory.WithLets.advance, ``Inventory.let_loop,
+            ``Inventory.Targets.let_fields, ``Inventory.let_terms, ``Inventory.let_reads,
+            ``Witness.Lets.difference, ``Witness.Lets.zero, ``Witness.Lets.outside,
+            ``Witness.Lets.inputs, ``Witness.Lets.recordings, ``Inventory.complete_lets,
+            ``Witness.Lets.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

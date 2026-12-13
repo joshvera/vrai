@@ -493,6 +493,28 @@ theorem Located.projection {outer k base field sp}
     have := pos.span.2.2
     exact ⟨⟨d, u, hit, inside.trans sub⟩, by omega⟩
 
+/-- A single unannotated initializer is disjoint from every tail visit. -/
+theorem Placed.let_value {f : FnItem} (ok : Placed f) {patn k v stmt l p b}
+    (shape : f.body = .mk [.let_ patn none (.mk k v) stmt] (.mk l p) b) :
+    Located f.span (.mk k v) ∧ v.hi ≤ p.lo := by
+  unfold Placed function at ok
+  obtain ⟨_, run, inside⟩ := child ok (x := block (expression 16) f.body) (by simp)
+  rw [shape] at run
+  simp only [block, Option.bind_eq_bind, Option.bind_eq_some_iff] at run
+  obtain ⟨q, tail, _, _, ord⟩ := run
+  obtain rfl := child_span tail
+  change withinSpan b [withinSpan stmt [pat patn, expression 16 (.mk k v)], some _] = _ at ord
+  obtain ⟨_, eq, sub⟩ := child ord (.head _)
+  obtain ⟨_, hit, value⟩ := child eq (.tail _ (.head _))
+  rw [← child_span hit] at value hit
+  obtain ⟨_, _, order, _⟩ := within_ok ord
+  obtain ⟨_, same, _, _, rest⟩ := ordered_cons order
+  rw [eq] at same
+  cases same
+  obtain ⟨_, last, sep, _⟩ := ordered_cons rest
+  cases last
+  exact ⟨⟨16, _, hit, (inside.trans sub).trans value⟩, Nat.le_trans value.2.2 sep⟩
+
 theorem Placed.let_projection {f : FnItem} (ok : Placed f) {patn e field proj stmt p fs sp b}
     (shape : f.body = .mk [.let_ patn none (.mk (.field e field) proj) stmt]
       (.mk (.struct p [] fs none) sp) b) :

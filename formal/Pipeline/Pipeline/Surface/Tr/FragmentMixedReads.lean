@@ -121,6 +121,27 @@ theorem param_inside (tree : ParamFormula e ps qs xs n) (loc : Syntax.Located ou
     ∀ w ∈ ps, Syntax.Inside outer w.1 := by
   exact numeric_inside tree.numeric loc
 
+theorem written_suffix (ready : LoopReady s id (h :: hs) st)
+    (ins : ∀ w ∈ ps, Syntax.Inside h.2.span w.1)
+    (paths : ∀ w ∈ xs, Syntax.Inside h.2.span w.1) :
+    LoopReady s id hs (finishParams ps xs id h st) := by
+  apply ready.written_tail
+  intro start
+  induction ps with
+  | nil =>
+    induction xs with
+    | nil => exact start
+    | cons w xs ih =>
+      obtain ⟨p,rest⟩ := List.forall_mem_cons.mp paths
+      exact (ih rest).save_local p.2.1
+        (fun k m => Nat.le_trans p.2.2 ((List.pairwise_cons.mp ready.ordered).1 k m))
+        (headerKey h) w.2
+  | cons w ps ih =>
+    obtain ⟨p,rest⟩ := List.forall_mem_cons.mp ins
+    exact (ih rest).save_type p.2.1
+      (fun k m => Nat.le_trans p.2.2 ((List.pairwise_cons.mp ready.ordered).1 k m))
+      (headerKey h) (w.2.ty id)
+
 theorem group_advance (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id st) (ds : List Check.Diag) :
     (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run (finishParams ps xs id h st) ∧
@@ -143,24 +164,7 @@ theorem group_advance (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .
       rfl
     rw [bodyLoop_cons ready.scope sig hit, run]
     rfl
-  · apply ready.written_tail
-    intro start
-    have paths := (group_locals tree loc).1
-    clear slots tree
-    induction ps with
-    | nil =>
-      induction xs with
-      | nil => exact start
-      | cons w xs ih =>
-        obtain ⟨p,rest⟩ := List.forall_mem_cons.mp paths
-        exact (ih rest).save_local p.2.1
-          (fun k m => Nat.le_trans p.2.2 ((List.pairwise_cons.mp ready.ordered).1 k m))
-          (headerKey h) w.2
-    | cons w ps ih =>
-      obtain ⟨p,rest⟩ := List.forall_mem_cons.mp ins
-      exact (ih rest).save_type p.2.1
-        (fun k m => Nat.le_trans p.2.2 ((List.pairwise_cons.mp ready.ordered).1 k m))
-        (headerKey h) (w.2.ty id)
+  · exact written_suffix ready ins (group_locals tree loc).1
 
 theorem arith_advance (tree : ArithFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id st) (ds : List Check.Diag) :
@@ -180,13 +184,11 @@ theorem param_advance (tree : ParamFormula e ps qs xs n) (shape : h.2.body = .mk
     LoopReady s id hs (finishParams ps xs id h st) := by
   exact numeric_advance tree.numeric shape ready scalar ds
 
-theorem group_keeps (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
-    (placed : Syntax.Placed h.2) (id : Nat) (st : St) {cut : Nat} (late : cut ≤ h.2.span.lo) :
+theorem written_keeps (ins : ∀ w ∈ ps, Syntax.Inside h.2.span w.1)
+    (paths : ∀ w ∈ xs, Syntax.Inside h.2.span w.1)
+    (id : Nat) (st : St) {cut : Nat} (late : cut ≤ h.2.span.lo) :
     Earlier cut st (finishParams ps xs id h st) := by
-  have ins := group_inside tree (placed.tail shape)
-  have paths := (group_locals tree (placed.tail shape)).1
   apply Earlier.leave
-  clear tree
   induction ps with
   | nil =>
     induction xs with
@@ -197,6 +199,11 @@ theorem group_keeps (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk
   | cons w ps ih =>
     obtain ⟨p,rest⟩ := List.forall_mem_cons.mp ins
     exact (ih rest).save_type (Nat.le_trans late p.1) (headerKey h) (w.2.ty id)
+
+theorem group_keeps (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (placed : Syntax.Placed h.2) (id : Nat) (st : St) {cut : Nat} (late : cut ≤ h.2.span.lo) :
+    Earlier cut st (finishParams ps xs id h st) := by
+  exact written_keeps (group_inside tree (placed.tail shape)) (group_locals tree (placed.tail shape)).1 id st late
 
 theorem arith_keeps (tree : ArithFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (placed : Syntax.Placed h.2) (id : Nat) (st : St) {cut : Nat} (late : cut ≤ h.2.span.lo) :
@@ -267,7 +274,7 @@ private theorem tables {key w} (fresh : FreshType st key w.1) (distinct : Distin
 def Reads (id : Nat) (cx : Cx) (ps : TypeWrites) : Prop :=
   ∀ w ∈ ps, cx.tyAtRec cx.unit w.1 = some (w.2.ty id)
 
-theorem group_types (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+theorem written_types (ranges : Range h.2.span ps)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last) :
     let cx := NamedLt.bound h last
     Reads id cx ps ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ ps, p ≠ w.1) →
@@ -284,9 +291,8 @@ theorem group_types (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk
   have cur : (enterBody id h st).cur = 0 := ready.scope.plain.cur
   constructor
   · intro w m
-    have loc := (ready.inputs h (.head _)).1.tail shape
-    have ins := group_inside tree loc w m
-    obtain ⟨a,b⟩ := tables (ready.fresh (.head _) ins) (group_positions tree loc).1.unique m id
+    have ins := ranges.inside w m
+    obtain ⟨a,b⟩ := tables (ready.fresh (.head _) ins) ranges.unique m id
     rw [cur] at a b
     rw [read ins]
     obtain ⟨_,_,_,ty,mono⟩ := local_frame (headerKey h) (save id (headerKey h) (enterBody id h st) ps) xs
@@ -300,6 +306,14 @@ theorem group_types (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk
     rw [read ins]
     obtain ⟨_,_,_,ty,mono⟩ := local_frame (headerKey h) (save id (headerKey h) (enterBody id h st) ps) xs
     simp only [Cx.tyAtRec,key,finishParams,leaveBody,← commute,ty,mono,a,b,Option.orElse_none]
+
+theorem group_types (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last) :
+    let cx := NamedLt.bound h last
+    Reads id cx ps ∧ ∀ p, Syntax.Inside h.2.span p → (∀ w ∈ ps, p ≠ w.1) →
+      cx.tyAtRec cx.unit p = none := by
+  have loc := (ready.inputs h (.head _)).1.tail shape
+  exact written_types ⟨group_inside tree loc,(group_positions tree loc).1.unique⟩ ready body
 
 theorem arith_types (tree : ArithFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last) :

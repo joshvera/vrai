@@ -15,7 +15,7 @@ private theorem visit {post : St → St}
       (bodyLoop (h :: tail) []).run u = (bodyLoop tail []).run (post u) ∧
       LoopReady s id tail (post u) ∧ Earlier 0 u (post u) ∧ (post u).synthetic = false)
     (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (forms : ∀ k ∈ hs, WithGroups k) (mem : h ∈ hs) :
+    (forms : ∀ k ∈ hs, WithLets k) (mem : h ∈ hs) :
     ∃ checked mid tail, (bodyLoop hs []).run st = .ok ([], checked) ∧
       LoopReady s id (h :: tail) mid ∧ Earlier h.2.span.hi (post mid) checked := by
   induction hs generalizing st with
@@ -25,7 +25,7 @@ private theorem visit {post : St → St}
     rcases List.mem_cons.mp mem with rfl | later
     · obtain ⟨step,tail,keep,mode⟩ := runHead ready scalar
       obtain ⟨checked,loop,_,_,_,frame,_⟩ :=
-        group_loop tail (scalar.transfer keep.toStable) mode rest []
+        let_loop tail (scalar.transfer keep.toStable) mode rest []
       exact ⟨checked,st,hs,step.trans loop,ready,frame _ (List.pairwise_cons.mp ready.ordered).1⟩
     · obtain ⟨_,step,tail,_,_,keep,_⟩ := form.advance ready scalar []
       obtain ⟨checked,mid,more,run,visit,frame⟩ :=
@@ -39,7 +39,7 @@ theorem formula_visit (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       LoopReady s id (h :: tail) mid ∧
       Earlier h.2.span.hi (BoolTree.finish ps id h mid) checked := by
   apply visit (post := BoolTree.finish ps id h) _ ready scalar
-    (fun k m => .inl (forms k m)) mem
+    (fun k m => .inl (.inl (forms k m))) mem
   intro u tail start _
   obtain ⟨step,rest⟩ := tree.advance shape start []
   exact ⟨step,rest,((Earlier.enter 0 id h u).save_bools
@@ -97,13 +97,50 @@ theorem group_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs
     visit (post := Mixed.finishParams xs paths id h) (fun {u _} start layout => by
       obtain ⟨step,rest⟩ := Mixed.group_advance tree shape start layout []
       exact ⟨step,rest,Mixed.group_keeps tree shape (start.inputs _ (.head _)).1 id u (Nat.zero_le _),rfl⟩)
-      ready scalar cases mem
+      ready scalar (fun k m => .inl (cases k m)) mem
   have bodies := r.bodies
   rw [plan.start.traversal, loop] at bodies
   cases bodies
   exact ⟨last,id,r.front,r.lower.result.state,scalar.transfer r.stable,
     Mixed.group_types tree shape atSite (body_at mem frame r.lower.stable r.lower.reads),
     Mixed.group_names tree shape atSite (body_at mem frame r.lower.stable r.lower.reads)⟩
+
+/-- The initializer and tail occupy the same final recording tables.
+The tail's path resolves to the new binder even when it shadows a formal. -/
+theorem let_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs ys : TypeWrites}
+    {paths : LocalWrites} (a : IntLet)
+    (v : Valid g m src) (hf : f ∈ g.files)
+    (forms : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers, WithLets k)
+    (mem : h ∈ f.ast.items.flatMap headers)
+    (shape : h.2.body = a.body) (tree : GroupedOperand a.value xs ys paths n) :
+    ∃ last id, Front.run g m = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Scalar src.layout id last ∧
+      let cx := NamedLt.bound h last
+      (Mixed.Reads id cx (a.marks ++ xs) ∧ ∀ p, Syntax.Inside h.2.span p →
+        (∀ w ∈ a.marks ++ xs, p ≠ w.1) → cx.tyAtRec cx.unit p = none) ∧
+      Mixed.Names cx (a.names ++ paths) ∧ ∀ p, Syntax.Inside h.2.span p →
+        (∀ w ∈ a.names ++ paths, p ≠ w.1) → cx.resAtRec cx.unit p = none := by
+  obtain ⟨file,_,_,_,_,_,id,_,checked,last,r,_⟩ := let_terms v forms
+  have plan := r.prepared
+  rw [plan.file] at hf
+  obtain rfl : f = file := List.mem_singleton.mp hf
+  have cases := forms f (by rw [plan.file]; exact .head _)
+  have ready := recording_start v plan.file plan.start
+  obtain ⟨label,fields⟩ := plan.plan.targets.let_fields cases ready
+  have scalar := plan.scalar label fields
+  obtain ⟨_,_,_,loop,atSite,frame⟩ :=
+    visit (post := a.finish xs paths id h) (fun {u _} start layout => by
+      obtain ⟨step,rest⟩ := a.advance tree shape start layout []
+      obtain ⟨bounds,uses⟩ := a.ranges tree shape (start.inputs _ (.head _)).1
+      exact ⟨step,rest,Mixed.written_keeps bounds.inside uses.1 id u (Nat.zero_le _),rfl⟩)
+      ready scalar cases mem
+  have bodies := r.bodies
+  rw [plan.start.traversal, loop] at bodies
+  cases bodies
+  obtain ⟨bounds,uses⟩ := a.ranges tree shape (atSite.inputs _ (.head _)).1
+  have kept := body_at mem frame r.lower.stable r.lower.reads
+  exact ⟨last,id,r.front,r.lower.result.state,scalar.transfer r.stable,
+    Mixed.written_types bounds atSite kept,Mixed.written_names uses atSite kept⟩
 
 theorem arith_reads {g : Graph} {m : String} {src : Source} {f : SourceFile} {xs ys : TypeWrites}
     {paths : LocalWrites}

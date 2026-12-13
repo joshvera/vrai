@@ -11,11 +11,11 @@ variable {e : _root_.Surface.Expr} {ps qs : TypeWrites} {n : Nat}
 
 variable {xs : LocalWrites}
 
-theorem group_no_bv {outer} (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+theorem written_no_bv (ranges : Range h.2.span ps)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last)
     (plain : NamedLt.Plain last) (scalar : Scalar s id last)
     {p} (inside : Syntax.Inside h.2.span p) : bvAt (NamedLt.bound h last) p = none := by
-  obtain ⟨hit,miss⟩ := group_types tree shape ready body
+  obtain ⟨hit,miss⟩ := written_types ranges ready body
   by_cases mem : ∃ k, (p,k) ∈ ps
   · obtain ⟨k,m⟩ := mem
     have eq := hit _ m
@@ -34,6 +34,13 @@ theorem group_no_bv {outer} (tree : GroupedFormula e ps qs xs n) (shape : h.2.bo
       exact mem ⟨k,m⟩
     rw [bvAt,miss p inside sep]
     rfl
+
+theorem group_no_bv {outer} (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last)
+    (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    {p} (inside : Syntax.Inside h.2.span p) : bvAt (NamedLt.bound h last) p = none := by
+  have loc := (ready.inputs h (.head _)).1.tail shape
+  exact written_no_bv ⟨group_inside tree loc,(group_positions tree loc).1.unique⟩ ready body plain scalar inside
 
 theorem arith_no_bv {outer} (tree : ArithFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (ready : LoopReady s id (h :: hs) st) (body : Positions.BodyAt h (finishParams ps xs id h st) last)
