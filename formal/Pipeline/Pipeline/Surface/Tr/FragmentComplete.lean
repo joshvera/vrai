@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentTailWitness
+import Pipeline.Surface.Tr.FragmentSeqWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Sequential unannotated integer lets, with local copies, arithmetic
+dependencies and shadowing in the same scope. -/
+theorem complete_seq {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithSeq h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := seq_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- A single integer binder can be read repeatedly in arithmetic
 on either side of a predicate comparison. -/
 theorem complete_tails {g : Graph} {m : String} {src : Source}
@@ -437,6 +448,14 @@ theorem Tails.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Tails.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_tails v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Seq.complete :
+    ∃ src st t, Valid Seq.graph "tiny" src ∧ Front.run Seq.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Seq.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
   exact ⟨src,st,t,v,ok⟩
 
 theorem Lets.complete :

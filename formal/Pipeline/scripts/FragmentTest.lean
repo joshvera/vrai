@@ -318,7 +318,20 @@ open Surface
             ``Witness.Tails.projection, ``Witness.Tails.zero, ``Witness.Tails.bare,
             ``Witness.Tails.difference, ``Witness.Tails.sum, ``Witness.Tails.outside,
             ``Witness.Tails.inputs, ``Witness.Tails.recordings, ``Inventory.complete_tails,
-            ``Witness.Tails.complete] do
+            ``Witness.Tails.complete,
+            ``Syntax.Placed.suffix, ``Syntax.Suffix.cons, ``Syntax.Suffix.nil,
+            ``IntLet.write_under, ``LocalTail.split, ``LocalTail.agree, ``LocalTail.ints,
+            ``LocalTail.Fits.concat, ``Sequential.operand_input, ``Sequential.test_input,
+            ``Sequential.Form.inputs, ``Sequential.budgets, ``Sequential.binding_location,
+            ``Sequential.More.ranges, ``Sequential.Form.locations, ``Sequential.Form.ranges,
+            ``Sequential.Form.block_ok, ``Sequential.Form.advance, ``Sequential.Visible.push,
+            ``Sequential.direct, ``Sequential.translate, ``Sequential.comparison,
+            ``Sequential.Resolved.translate, ``Sequential.Form.predicate,
+            ``Inventory.WithSeq.fuel, ``Inventory.WithFuel.advance, ``Inventory.seq_loop,
+            ``Inventory.Targets.seq_fields, ``Inventory.seq_fuel, ``Inventory.seq_terms,
+            ``Inventory.seq_reads, ``Witness.Seq.dependency, ``Witness.Seq.one,
+            ``Witness.Seq.rebinding, ``Witness.Seq.outside, ``Witness.Seq.inputs,
+            ``Witness.Seq.recordings, ``Inventory.complete_seq, ``Witness.Seq.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

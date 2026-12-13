@@ -82,7 +82,7 @@ variable {l r e : SExpr} {w u v lf rf : Writes} {n a b : Nat} {x : String} {s : 
 
 def Bound (x : String) (w : Writes) := ∀ p ∈ w.names, p.2 = x
 
-private theorem split {op sp env m d action want t}
+theorem split {op sp env m d action want t}
     (run : expr s m (d+1) env action want (.mk (.binary op l r) sp) = some t) :
     ∃ i j wl wr, expr s m d env false wl l = some i ∧ expr s m d env false wr r = some j ∧
       binary op i.ty j.ty = some t.ty := by
@@ -95,12 +95,12 @@ private theorem split {op sp env m d action want t}
   · obtain ⟨i,hi,j,hj,_,rfl,_,ok,rfl⟩ := run
     exact ⟨i,j,_,_,hi,hj,ok⟩
 
-private theorem agree {op i j t} (ok : binary op i j = some t) : i = .int ↔ j = .int := by
+theorem agree {op i j t} (ok : binary op i j = some t) : i = .int ↔ j = .int := by
   obtain ⟨_,same,_⟩ := Option.bind_eq_some_iff.mp ok
   unfold guard at same
   split at same <;> cases i <;> cases j <;> first | contradiction | simp
 
-private theorem ints {op i j t} (arith : op = _root_.Surface.BinaryOp.add ∨ op = .sub)
+theorem ints {op i j t} (arith : op = _root_.Surface.BinaryOp.add ∨ op = .sub)
     (ok : binary op i j = some t) : i = .int ∧ j = .int ∧ t = .int := by
   have same := agree ok
   obtain ⟨_,_,ret⟩ := Option.bind_eq_some_iff.mp ok

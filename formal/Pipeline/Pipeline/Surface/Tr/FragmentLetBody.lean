@@ -19,7 +19,7 @@ theorem under (a : Ready s h id st ps) (sc) : Ready s h id (inScope sc st) ps :=
     obtain ⟨b,c,d,f,g⟩ := a.fresh w m
     exact ⟨b,c,d,f,g⟩
 
-private theorem write_under (id key sc st ps xs) :
+theorem write_under (id key sc st ps xs) :
     write id key (inScope sc st) ps xs = inScope sc (write id key st ps xs) := by
   induction ps with
   | nil =>

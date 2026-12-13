@@ -795,3 +795,50 @@ theorem request_ranges {g : Graph} (ok : wellFormed g) {f : SourceFile} (hf : g.
     (sibling_ranges run hx model noM hp hb).inside sub ⟨Nat.le_refl _, mb, Nat.le_refl _⟩⟩
 
 end Pipeline.Surface.Tr.Fragment.Syntax
+
+namespace Pipeline.Surface.Tr.Fragment.Syntax
+open _root_.Surface
+
+/-- The remaining statements and tail occupy the part of the function
+after the preceding statement. The last child is always present. -/
+def Suffix (p : Span) (ss : List Stmt) (e : Expr) : Prop :=
+  let children := ss.map fun
+    | .let_ a t v sp => withinSpan sp ([pat a] ++ t.toList.map ty ++ [expression 16 v])
+    | .require v sp => withinSpan sp [expression 16 v]
+    | _ => none
+  ∃ q hi, expression 16 e = some q ∧
+    ordered p.lo (children ++ [some q]) = some hi ∧ hi ≤ p.hi
+
+theorem Placed.suffix {f : FnItem} (ok : Placed f) {ss e b} (shape : f.body = .mk ss e b) :
+    ∃ p, Inside f.span p ∧ Suffix p ss e := by
+  unfold Placed function at ok
+  obtain ⟨_, run, inside⟩ := child ok (x := block (expression 16) f.body) (by simp)
+  rw [shape] at run
+  simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
+  obtain ⟨q,tail,_,_,ord⟩ := run
+  obtain ⟨rfl,hi,visit,last⟩ := within_ok ord
+  exact ⟨_,inside,q,hi,tail,visit,last⟩
+
+theorem Suffix.cons {p a k v sp ss e}
+    (ok : Suffix p (.let_ a none (.mk k v) sp :: ss) e) :
+    Located p (.mk k v) ∧ ∃ r, Inside p r ∧ v.hi ≤ r.lo ∧ Suffix r ss e := by
+  obtain ⟨q,hi,tail,ord,last⟩ := ok
+  obtain ⟨t,hit,start,len,rest⟩ := ordered_cons ord
+  change withinSpan sp [pat a, expression 16 (.mk k v)] = some t at hit
+  obtain ⟨u,got,sub⟩ := child hit (.tail _ (.head _))
+  have stop := ordered_le rest
+  have strict : t.hi < hi := by
+    cases ss <;> obtain ⟨_,_,le,lt,more⟩ := ordered_cons rest <;>
+      exact Nat.lt_of_le_of_lt le (Nat.lt_of_lt_of_le lt (ordered_le more))
+  have inside : Inside p t := ⟨start,len,Nat.le_trans stop last⟩
+  refine ⟨⟨16,u,got,inside.trans sub⟩,⟨t.hi,hi⟩,⟨by dsimp; omega,strict,last⟩,?_,q,hi,tail,rest,Nat.le_refl _⟩
+  rw [← child_span got] at sub
+  exact sub.2.2
+
+theorem Suffix.nil {p e} (ok : Suffix p [] e) : Located p e := by
+  obtain ⟨q,hi,tail,ord,last⟩ := ok
+  obtain ⟨_,eq,start,len,rest⟩ := ordered_cons ord
+  cases eq
+  exact ⟨16,q,tail,start,len,Nat.le_trans (ordered_le rest) last⟩
+
+end Pipeline.Surface.Tr.Fragment.Syntax
