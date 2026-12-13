@@ -1,5 +1,9 @@
 name: Experimental explicit search baseline
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  # Dispatch needs the file on main; until it merges, a push to this branch runs it.
+  push:
+    branches: [codex/factored-step0]
 permissions:
   contents: read
 jobs:
