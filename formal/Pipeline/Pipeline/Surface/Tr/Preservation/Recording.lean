@@ -116,7 +116,7 @@ private theorem sum_test (d : Nat) (a : Slots s h id st sumTest) :
       (.lit 0 _)
   exact tree.run (d := d+18) ⟨a.ready, by simp [LocalTail.Present]⟩ (by omega)
 
-private theorem require_result (d lo : Nat) (n : Int) (sp outer : Span) (e : SExpr)
+theorem require_result (d lo : Nat) (n : Int) (sp outer : Span) (e : SExpr)
     (a : Slots s h id st (returned lo ++ ps))
     (test : ∀ t, Slots s h id t ps →
       (exprAt (d+21) e (some .bool)).run t =

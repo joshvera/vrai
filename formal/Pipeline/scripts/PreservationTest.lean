@@ -1,6 +1,6 @@
 import Lean
 import Pipeline.Surface.Tr.Preservation.Match
-import Pipeline.Surface.Tr.Preservation.Front
+import Pipeline.Surface.Tr.Preservation.Chain
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -16,7 +16,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``next_decl, ``mixed_step, ``strict_body, ``strict_step, ``match_steps,
       ``Recording.Slots.split, ``Recording.strict_block, ``Recording.mixed_block,
       ``strict_trace, ``mixed_trace, ``Trace.advance, ``Trace.front, ``Trace.accepted,
-      ``strict_accepted, ``mixed_accepted, ``Corresponds.outcome, ``strict_control, ``mixed_control] do
+      ``strict_accepted, ``mixed_accepted, ``Corresponds.outcome, ``strict_control, ``mixed_control,
+      ``Recording.require_result, ``Recording.field_add_flat, ``Recording.chain_test, ``chain_trace,
+      ``chain_accepted, ``chain_recordings, ``chain_source, ``chain_outcomes, ``chain_control,
+      ``chain_comparison, ``chain_receiver, ``mixed_dropped_error] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -57,7 +60,31 @@ private def mutation : IO Unit := do
       throw (IO.userError s!"wrong non-strict result at {n}: {repr changed}")
   IO.println "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
+/-- Corrupt one read of the real final state, then change only the
+comparison in the uncorrupted model. Check both overflow sites. -/
+private def chainMutations : IO Unit := do
+  let g := guarded chainGuard
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "invalid chain")
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "chain refused")
+  let .ok t := trFull st | throw (IO.userError "chain translation failed")
+  let bad := { st with tyAt := st.tyAt.insert (0,128,132) .int }
+  let some (.int) := (Fragment.Capture.stepCx bad).tyAtRec 0 ⟨128,132⟩
+    | throw (IO.userError "receiver mutation masked")
+  let .error _ := trFull bad | throw (IO.userError "wrong receiver accepted")
+  let m := t.model.M
+  let .req (.lt l r) body := m.next | throw (IO.userError "chain comparison missing")
+  let mutant := TypedTLA.Action.req (.le l r) body
+  for n in [(-3 : Int), -2, 9223372036854775806, 9223372036854775807] do
+    let (ns,err) := chainOutcome n
+    let expected := (ns.map TypedTLA.Val.int,err)
+    let changed := if n == -2 then ([TypedTLA.Val.int 1],false) else expected
+    unless decide (successors src (row "n" n) = (ns.map (row "n"),err)) &&
+        decide (m.evA (targetEnv n) m.next = expected) &&
+        decide (m.evA (targetEnv n) mutant = changed) do
+      throw (IO.userError s!"unexpected chain result at {n}")
+
 #eval show IO Unit from do
+  chainMutations
   mutation
   let _ ← check "false" (guarded (.mk (.bool false) ⟨141,146⟩)) 0 [] false
   let _ ← check "true" (guarded (.mk (.bool true) ⟨141,145⟩)) 0 [1] false

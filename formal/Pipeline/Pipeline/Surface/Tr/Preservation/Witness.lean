@@ -30,9 +30,9 @@ theorem mixed_body : Body 1 (Capture.stepCx mixedTable) "n" 16 1000 [] mixed := 
       (.lt _ (.op _ true (.lit 9223372036854775807 ?_) (.lit 1 ?_) ?_ ?_) (.lit 0 ?_) ?_ ?_)
       (.ret _ _ rfl ?_ (.lit 2 ?_)))
   all_goals
-    simp only [Capture.stepCx, Cx.tyAtRec, mixedTable, Std.HashMap.get?_insert,
+    simp only [bvAt, Capture.stepCx, Cx.tyAtRec, mixedTable, Std.HashMap.get?_insert,
       _root_.Surface.Expr.sp]
-    simp
+    simp <;> rfl
 
 theorem next_decl {ss e src} (v : Valid (graph ss e) "demo" src) :
     src.next.decl = { Witness.step "val" with body := .mk ss e ⟨112,233⟩ } := by
@@ -73,10 +73,10 @@ theorem strict_body : Body 1 (Capture.stepCx strictTable) "n" 16 1000
   refine .require _ (.lt _ (.field _ rfl ?_) (.lit 0 ?_) ?_ ?_)
     (.ret _ _ rfl ?_ (.lit 1 ?_))
   all_goals
-    simp only [Capture.stepCx, Cx.tyAtRec, strictTable, mixedTable, Witness.field,
+    simp only [bvAt, Capture.stepCx, Cx.tyAtRec, strictTable, mixedTable, Witness.field,
       Std.HashMap.get?_insert,
       _root_.Surface.Expr.sp]
-    simp
+    simp <;> rfl
 
 /-- The numerical boundary matters even though the altered action is
 well typed. The script mutates the production result at the same site. -/

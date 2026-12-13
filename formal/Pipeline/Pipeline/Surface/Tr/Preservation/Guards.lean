@@ -11,7 +11,7 @@ indices count #248 expression descent and actual translator descent.
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation
 open _root_.Surface TypedTLA
-open Witness.Action (FieldLayout literal project_field)
+open Witness.Action (FieldLayout project_field)
 open Capture (selfTerm at_int)
 
 abbrev Γ := Pipeline.Model.selfTy .int
@@ -27,15 +27,18 @@ structure Layout (s : Schema) (id : Nat) (cx : Cx) (key : String) : Prop where
   target : FieldLayout id cx s.state key
   self : cx.self = some "self"
 
+/-- Flattened sums can omit an intermediate span. Numeric dispatch only
+inspects whether the span selects a bit vector. Projection still needs
+the actual state type at the receiver. -/
 inductive Number (id : Nat) (cx : Cx) (key : String) : Nat → Nat → SExpr → Term .int → Prop
-  | lit {d k sp} (n : Int) (hit : cx.tyAtRec cx.unit sp = some .int) :
+  | lit {d k sp} (n : Int) (plain : bvAt cx sp = none) :
       Number id cx key (d+1) (k+1) (.mk (.int n) sp) (Tm.intLit n)
   | field {d k base sp} (x : Ident) (name : x.text = key)
       (hit : cx.tyAtRec cx.unit base = some (.def_ id)) :
       Number id cx key (d+2) (k+3) (.mk (.field (.mk .selfValue base) x) sp) selfTerm
   | op {d k l r a b} (sp : Span) (add : Bool)
       (left : Number id cx key d k l a) (right : Number id cx key d k r b)
-      (lhs : cx.tyAtRec cx.unit l.sp = some .int) (rhs : cx.tyAtRec cx.unit r.sp = some .int) :
+      (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
       Number id cx key (d+1) (k+3) (.mk (.binary (if add then .add else .sub) l r) sp)
         (if add then Tm.add a b else Tm.sub a b)
 
@@ -44,7 +47,7 @@ inductive Guard (id : Nat) (cx : Cx) (key : String) : Nat → Nat → SExpr → 
       Guard id cx key (d+1) (k+1) (.mk (.bool b) sp) (Tm.boolLit b)
   | lt {d k l r a b} (sp : Span)
       (left : Number id cx key d k l a) (right : Number id cx key d k r b)
-      (lhs : cx.tyAtRec cx.unit l.sp = some .int) (rhs : cx.tyAtRec cx.unit r.sp = some .int) :
+      (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
       Guard id cx key (d+1) (k+3) (.mk (.binary .lt l r) sp) (Tm.lt a b)
 
 variable {s : Schema} {id d k : Nat} {cx : Cx} {key : String} {e : SExpr}
@@ -54,15 +57,16 @@ theorem Number.translate {t} (h : Number id cx key d k e t) (layout : Layout s i
     tr (extra+k) .empty Γ cx e = .ok ⟨.int,t⟩ := by
   have no := layout.target.plain
   induction h generalizing extra with
-  | lit n hit => exact literal _ n no hit
+  | lit n plain =>
+    rw [← Nat.add_assoc, tr, no.want]
+    simp only [plain]
+    rfl
   | @field d k base sp x name hit =>
     apply project_field (extra+k+1) sp (e := .mk .selfValue base) layout.target name hit
     rw [tr, no.want]
     simp only [layout.self]
     rfl
-  | @op d k l r a b sp add _ _ lhs rhs il ir =>
-    have vl : bvAt cx l.sp = none := by rw [bvAt, lhs]; rfl
-    have vr : bvAt cx r.sp = none := by rw [bvAt, rhs]; rfl
+  | @op d k l r a b sp add _ _ vl vr il ir =>
     rw [Nat.add_assoc .. |>.symm, tr, no.want]
     change trBinary (extra+k+2) .empty Γ cx _ l r = _
     have more := il (extra+1)
@@ -80,9 +84,7 @@ theorem Guard.translate {t} (h : Guard id cx key d k e t) (layout : Layout s id 
   have term : tr k .empty Γ cx e = .ok ⟨.bool,t⟩ := by
     cases h with
     | lit => rw [tr, no.want]; rfl
-    | @lt d k l r a b sp left right lhs rhs =>
-      have vl : bvAt cx l.sp = none := by rw [bvAt, lhs]; rfl
-      have vr : bvAt cx r.sp = none := by rw [bvAt, rhs]; rfl
+    | @lt d k l r a b sp left right vl vr =>
       rw [tr, no.want]
       change trBinary (k+2) .empty Γ cx .lt l r = _
       rw [trBinary]

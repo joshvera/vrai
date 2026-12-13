@@ -29,7 +29,7 @@ private theorem order (ss : List SStmt) (e : SExpr) :
       [start "val",stepHeader ss e,allowed,safe] := rfl
 
 private theorem step_translation (t : Trace ss e ps) {id last}
-    (v : Valid (graph ss e) "demo" src) (reads : Recorded id last ps)
+    (v : Valid (graph ss e) "demo" src) (reads : Recorded id last ps) (dispatch : Dispatch last)
     (layout : Witness.Action.Layout id (stepCx last)) :
     Translated (stepHeader ss e) id last := by
   refine ⟨?_,fun fn => by cases fn⟩
@@ -38,7 +38,7 @@ private theorem step_translation (t : Trace ss e ps) {id last}
   have decl := next_decl v
   have path := (select_methods (i := implementation ss e) v).roles.next.path
   obtain ⟨a,step,_⟩ := selected_step (i := implementation ss e) (ss := ss) (e := e)
-    (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl]) layout (t.form reads.1)
+    (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl]) layout (t.form reads.1 dispatch)
   rw [Binding.resolved,decl,path] at step
   exact ⟨a,step⟩
 
@@ -49,7 +49,7 @@ theorem Trace.front (t : Trace ss e ps) (v : Valid (graph ss e) "demo" src) :
       last.stateTy = some (.def_ id) ∧ Witness.Action.Layout id (stepCx last) ∧
       Recorded id last ps ∧ Terms src id last ∧
       stateOf last = .ok (.def_ id, .int) ∧ accept (graph ss e) "demo" = trFull last ∧
-      ∃ paths entries, Result src paths id entries last := by
+      Dispatch last ∧ ∃ paths entries, Result src paths id entries last := by
   have sel := select_methods (i := implementation ss e) v
   obtain ⟨f,mo,sp,xs,ys,paths,id,st,p⟩ := prepare v
   have eq : f = fileOf (implementation ss e) := List.singleton_inj.mp p.file.symm
@@ -84,7 +84,8 @@ theorem Trace.front (t : Trace ss e ps) (v : Valid (graph ss e) "demo" src) :
   have earlier := (List.pairwise_cons.mp atStep.ordered).1
   have stepMem : stepHeader ss e ∈ (fileOf (implementation ss e)).ast.items.flatMap headers := by
     rw [order]; exact .tail _ (.head _)
-  have saved := read last (body_at stepMem (frame _ earlier) run.lower.stable run.lower.reads)
+  obtain ⟨saved,noBV⟩ := read last (body_at stepMem (frame _ earlier) run.lower.stable run.lower.reads)
+  have dispatch := noBV run.plain finalScalar
   have all : Translations (fileOf (implementation ss e)) id last := by
     intro h mem
     have atSite {u : Check.St} (prior : Earlier h.2.span.hi u checked) :=
@@ -95,12 +96,12 @@ theorem Trace.front (t : Trace ss e ps) (v : Valid (graph ss e) "demo" src) :
       have prior := (keepN _ sep).trans (frame _ later)
       exact init last (atSite prior) run.plain finalScalar
     rcases List.mem_cons.mp mem with rfl | mem
-    · exact step_translation t v saved layout
+    · exact step_translation t v saved dispatch layout
     obtain ⟨_,prior,site⟩ := sites _ mem
     exact site last (atSite prior) run.plain finalScalar
   exact ⟨last,id,run.front,run.lower.result.state,layout,saved,
     run.selected_terms finalScalar unit all, run.state_of finalScalar, run.acceptEq,
-    paths,_,run.lower.result⟩
+    dispatch,paths,_,run.lower.result⟩
 
 /-- Only raw next-action behavior is compared here. Retains also
 identifies the selected predicates and settings syntactically. -/
@@ -113,7 +114,7 @@ def Corresponds (g : Graph) (src : Source) (ps : TypeWrites) (t : TFull) : Prop 
 
 theorem Trace.accepted (trace : Trace ss e ps) (v : Valid (graph ss e) "demo" src) :
     ∃ t, Corresponds (graph ss e) src ps t := by
-  obtain ⟨last,id,front,state,layout,reads,terms,ty,acceptEq,_,_,requests⟩ := trace.front v
+  obtain ⟨last,id,front,state,layout,reads,terms,ty,acceptEq,dispatch,_,_,requests⟩ := trace.front v
   obtain ⟨t,full,typed,kept⟩ := requests.retention_iff.mpr terms
   have names : t.invNames = [src.invariant.decl.name.text] := by
     obtain ⟨_,_,_,_,_,_,_,_,_,_,_,names,_⟩ := kept
@@ -122,7 +123,7 @@ theorem Trace.accepted (trace : Trace ss e ps) (v : Valid (graph ss e) "demo" sr
   have decl := next_decl v
   exact ⟨t,last,id,front,state,layout,reads,full,acceptEq.trans full,typed,kept,int,
     retained_next (i := implementation ss e) (ss := ss) (e := e) (sp := ⟨112,233⟩)
-      v (by rw [decl]; rfl) (by rw [decl]) layout (trace.form reads.1) kept int⟩
+      v (by rw [decl]; rfl) (by rw [decl]) layout (trace.form reads.1 dispatch) kept int⟩
 
 theorem strict_accepted (v : Valid (guarded strict) "demo" src) :
     ∃ t, Corresponds (guarded strict) src strictWrites t := strict_trace.accepted v
