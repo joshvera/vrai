@@ -1,0 +1,13 @@
+# Experimental #248. The complete run reports each in-bounds refusal and fails.
+# Pass the path to surface_ast_dump. The controls run checks the source boundary,
+# axiom audit and successful translations separately from the open counterexamples.
+experimental-fragment exporter mode="complete": fragment-build
+    just fragment-check {{quote(exporter)}} {{quote(mode)}}
+
+[private]
+fragment-build:
+    lake build Pipeline.Surface.Tr.FragmentComplete Surface.Json
+
+# For an already built, matching Lean environment.
+fragment-check exporter mode="complete":
+    lake env lean -j1 --run scripts/FragmentTest.lean --experimental-fragment {{quote(exporter)}} {{quote(mode)}}
