@@ -1,6 +1,6 @@
 import Lean
 import Pipeline.Surface.Tr.Preservation.Match
-import Pipeline.Surface.Tr.Preservation.Chain
+import Pipeline.Surface.Tr.Preservation.LetChoice
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -19,13 +19,19 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``strict_accepted, ``mixed_accepted, ``Corresponds.outcome, ``strict_control, ``mixed_control,
       ``Recording.require_result, ``Recording.field_add_flat, ``Recording.chain_test, ``chain_trace,
       ``chain_accepted, ``chain_recordings, ``chain_source, ``chain_outcomes, ``chain_control,
-      ``chain_comparison, ``chain_receiver, ``mixed_dropped_error] do
+      ``chain_comparison, ``chain_receiver, ``mixed_dropped_error,
+      ``RelatedEnv.start, ``RelatedEnv.extend, ``strictLet,
+      ``Recording.Slots.pushScope, ``Recording.save_scope, ``Recording.ok_bind,
+      ``Recording.result_step, ``Recording.sum_run, ``Recording.sum_shape, ``sum_form,
+      ``Recording.bind_int, ``Recording.let_block, ``let_form, ``let_trace, ``let_recordings,
+      ``let_accepted, ``outer_value, ``let_source, ``let_outcomes, ``let_control,
+      ``Recording.choice_block, ``let_choice_trace, ``let_choice_accepted, ``let_choice_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
     IO.println s!"{name}: {axioms.toList}"
 
-private def check (name : String) (g : Graph) (n : Int) (ns : List Int) (err : Bool) :
+private def check (name : String) (g : Graph) (n : Int) (ns : List Int) (err : Bool) (report := true) :
     IO Pipeline.Model := do
   let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{name}: invalid source")
   let .ok t := accept g "demo" | throw (IO.userError s!"{name}: translation refused")
@@ -45,7 +51,7 @@ private def check (name : String) (g : Graph) (n : Int) (ns : List Int) (err : B
       decide (m.constraints.map (m.ev (targetEnv n)) = [.ok (.bool true)]) &&
       decide (m.invs.map (m.ev (targetEnv n)) = [.ok (.bool (decide (n < 2)))]) do
     throw (IO.userError s!"{name}: unexpected predicates")
-  IO.println s!"{name} n={n} -> {ns}, error={err}"
+  if report then IO.println s!"{name} n={n} -> {ns}, error={err}"
   return m
 
 /-- Change exactly the operator on the accepted next action. Refuse a
@@ -83,7 +89,41 @@ private def chainMutations : IO Unit := do
         decide (m.evA (targetEnv n) mutant = changed) do
       throw (IO.userError s!"unexpected chain result at {n}")
 
+/-- Removing the outer binding loses a strict error. Removing the inner
+one exposes the old value. Also corrupt the actual local resolution. -/
+private def letMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  for n in [7, max-2, max-1, max] do
+    let err := decide (max-2 < n)
+    for shadow in [false,true] do
+      let ns := if err then [] else [if shadow then 2 else n+2]
+      let _ ← check "strict binding" (letGraph shadow) n ns err (report := false)
+    let ns := if err then [1,2,1] else [2,1,2,1]
+    let _ ← check "let siblings" (graph [] letChoice) n ns err (report := false)
+  -- The second initializer still sees the first x.
+  let rhs := Expr.mk (.binary .add (Fragment.Witness.ref "x" 153) (.mk (.int 1) ⟨157,158⟩)) ⟨153,158⟩
+  let rebind := Stmt.let_ (.mk (.path (Fragment.Witness.path "x" 149)) ⟨149,150⟩) none rhs ⟨145,159⟩
+  let g := graph [firstLet,rebind] useX
+  let _ ← check "old x" g 7 [10] false (report := false)
+  let _ ← check "rebind overflow" g (max-2) [] true (report := false)
+  let .ok st := Pipeline.Surface.Front.run (letGraph true) "demo"
+    | throw (IO.userError "let checker refused")
+  let some (.local_ "x") := (Fragment.Capture.stepCx st).resAtRec 0 ⟨175,176⟩
+    | throw (IO.userError "missing x resolution")
+  let bad := { st with resAt := st.resAt.insert (0,175,176) (.local_ "missing") }
+  let some (.local_ "missing") := (Fragment.Capture.stepCx bad).resAtRec 0 ⟨175,176⟩
+    | throw (IO.userError "local mutation masked")
+  let .error _ := trFull bad | throw (IO.userError "unbound name translated")
+  let .ok t := trFull st | throw (IO.userError "let translation failed")
+  let m := t.model.M
+  let .letAct x outer (.letAct y inner body) := m.next
+    | throw (IO.userError "missing nested lets")
+  unless x == y && decide (m.evA (targetEnv 7) (.letAct x outer body) = ([.int 9],false)) &&
+      decide (m.evA (targetEnv max) (.letAct y inner body) = ([.int 2],false)) do
+    throw (IO.userError "failed to distinguish shadowing or strict evaluation")
+
 #eval show IO Unit from do
+  letMutations
   chainMutations
   mutation
   let _ ← check "false" (guarded (.mk (.bool false) ⟨141,146⟩)) 0 [] false

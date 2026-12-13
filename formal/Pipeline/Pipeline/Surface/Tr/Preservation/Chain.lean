@@ -51,7 +51,7 @@ theorem field_add_flat {r ps xs n} (base proj root : Span) (field : Ident)
   rw [Mixed.push_operand (.inl rfl), Mixed.chain_start (by rfl), Mixed.write_append]
   exact Mixed.sum_start tail lhs run
 
-private theorem sum_run (self : h.2.selfParam.isSome = true) (fields : s.fields = [("n",.int)]) :
+theorem sum_run (self : h.2.selfParam.isSome = true) (fields : s.fields = [("n",.int)]) :
     IntegerRun s h outerSum sumWrites [] 4 := by
   have first : ArithFlat s h firstSum flatWrites.tail [] 3 :=
     field_add_flat ⟨128,132⟩ ⟨128,134⟩ ⟨128,138⟩ (Witness.ident "n" 133)
@@ -68,19 +68,28 @@ private theorem sum_run (self : h.2.selfParam.isSome = true) (fields : s.fields 
     (by simp [outerSum,Expr.k]) context ?_⟩
   exact Mixed.arith_body (.inl rfl) rfl context run
 
+theorem sum_shape : ArithOperand outerSum sumWrites flatWrites [] 4 :=
+  .more _ (.inl rfl) rfl (.pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit 1 _)) (.lit 1 _)
+
 theorem chain_test (d : Nat) (a : Slots s h id st guardWrites)
     (self : h.2.selfParam.isSome = true) :
     (exprAt (d+33) chainGuard (some .bool)).run st =
       .ok ({ty := .bool}, save id (headerKey h) st guardWrites) := by
-  have left : ArithOperand outerSum sumWrites flatWrites [] 4 :=
-    .more _ (.inl rfl) rfl (.pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit 1 _)) (.lit 1 _)
   have slots : Scoped s h id st guardWrites [] := ⟨a.ready, by simp⟩
   refine (fresh_bool_step (d := d+30) (e := chainGuard) slots.cons.1
     (by simp [chainGuard,Expr.k]) (.inr rfl) ?_).1
-  exact Mixed.arith_test_body (d := d+24) _ (.inl rfl) left (.lit 0 _)
+  exact Mixed.arith_test_body (d := d+24) _ (.inl rfl) sum_shape (.lit 0 _)
     (sum_run self a.fields) (Mixed.number 0 _) slots.cons.2 (by omega)
 
 end Recording
+
+theorem sum_form {id st} (d k : Nat)
+    (base : (Capture.stepCx st).tyAtRec 0 ⟨128,132⟩ = some (.def_ id))
+    (dispatch : Dispatch st) :
+    ∃ t, Number id (Capture.stepCx st) "n" Γ (d+4) (k+9) outerSum t := by
+  refine ⟨_, .op _ true (.op _ true (.field (Δ := Γ) (Witness.ident "n" 133) rfl rfl base)
+    (.lit 1 ?_) ?_ ?_) (.lit 1 ?_) ?_ ?_⟩
+  all_goals apply dispatch; unfold Syntax.Inside; decide
 
 theorem chain_trace :
     Trace [.require chainGuard ⟨119,178⟩] (result 185 1) chainWrites := by
@@ -88,16 +97,16 @@ theorem chain_trace :
   · constructor <;>
       simp [chainWrites, returned, guardWrites, sumWrites, flatWrites, Mixed.Distinct,
         List.pairwise_cons, Syntax.Inside, Span.mk.injEq]
+  · constructor <;> simp
   · intro s id st a
     exact Recording.require_result 99977 185 1 _ _ chainGuard (ps := guardWrites) a
       (fun _ b => Recording.chain_test 99965 b rfl)
-  · intro id st hits dispatch
+  · intro id st hits dispatch _
     have record := hits _ (.head _)
     have base := hits (⟨128,132⟩,.state) (by
       simp [chainWrites,returned,guardWrites,sumWrites,flatWrites])
-    refine .require _ (.lt _
-      (.op _ true (.op _ true (.field _ rfl base) (.lit 1 ?_) ?_ ?_) (.lit 1 ?_) ?_ ?_)
-      (.lit 0 ?_) ?_ ?_) (.ret _ _ rfl record (.lit 1 ?_))
+    obtain ⟨_,sum⟩ := sum_form 11 986 (id := id) base dispatch
+    refine .require _ (.lt _ sum (.lit 0 ?_) ?_ ?_) (.ret _ _ rfl record (.lit 1 ?_))
     all_goals apply dispatch; unfold Syntax.Inside; decide
 
 variable {src : Source}
@@ -116,7 +125,7 @@ theorem chain_recordings (v : Valid (guarded chainGuard) "demo" src) :
       bvAt (Capture.stepCx last) ⟨128,138⟩ = none ∧
       (Capture.stepCx last).tyAtRec 0 ⟨128,142⟩ = some .int ∧
       (Capture.stepCx last).tyAtRec 0 ⟨185,195⟩ = some (.def_ id) := by
-  obtain ⟨last,id,front,state,_,reads,_,_,_,dispatch,_⟩ := chain_trace.front v
+  obtain ⟨last,id,front,state,_,reads,_,_,_,dispatch,_,_⟩ := chain_trace.front v
   refine ⟨last,id,front,state,reads,reads.1 (⟨128,132⟩,.state) ?_,
     reads.2 _ (by unfold Syntax.Inside; decide) ?_,
     dispatch _ (by unfold Syntax.Inside; decide),reads.1 (⟨128,142⟩,.number) ?_,
@@ -200,10 +209,10 @@ theorem chain_comparison (v : Valid (guarded chainGuard) "demo" src) :
 justify projection from a receiver that needs a state entry. -/
 theorem chain_receiver {st : St} (wrong : (Capture.stepCx st).tyAtRec 0 ⟨128,132⟩ = some .int)
     (id d k : Nat) (t : Term .int) :
-    ¬ Number id (Capture.stepCx st) "n" d k (Witness.field 128) t := by
+    ¬ Number id (Capture.stepCx st) "n" Γ d k (Witness.field 128) t := by
   intro term
   cases term with
-  | field _ _ hit =>
+  | field _ _ _ hit =>
     change (Capture.stepCx st).tyAtRec 0 ⟨128,132⟩ = some (.def_ id) at hit
     rw [wrong] at hit
     cases hit

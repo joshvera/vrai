@@ -20,7 +20,7 @@ def mixedTable : Check.St :=
       |>.insert (0,167,168) .int
       |>.insert (0,171,181) (.def_ 1) |>.insert (0,178,179) .int }
 
-theorem mixed_body : Body 1 (Capture.stepCx mixedTable) "n" 16 1000 [] mixed := by
+theorem mixed_body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] mixed := by
   apply Body.any
   intro e mem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
@@ -68,9 +68,9 @@ def strictTable : Check.St :=
       |>.insert (0,128,132) (.def_ 1) |>.insert (0,128,134) .int |>.insert (0,137,138) .int
       |>.insert (0,185,195) (.def_ 1) |>.insert (0,192,193) .int }
 
-theorem strict_body : Body 1 (Capture.stepCx strictTable) "n" 16 1000
+theorem strict_body : Body 1 "n" (Capture.stepCx strictTable) Γ 16 1000
     [.require strict ⟨119,178⟩] (result 185 1) := by
-  refine .require _ (.lt _ (.field _ rfl ?_) (.lit 0 ?_) ?_ ?_)
+  refine .require _ (.lt _ (.field (Δ := Γ) (Witness.ident "n" 133) rfl rfl ?_) (.lit 0 ?_) ?_ ?_)
     (.ret _ _ rfl ?_ (.lit 1 ?_))
   all_goals
     simp only [bvAt, Capture.stepCx, Cx.tyAtRec, strictTable, mixedTable, Witness.field,

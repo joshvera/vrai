@@ -60,7 +60,7 @@ private def scrutinee (b : Bool) : Term (.sum .bool .bool) :=
   if b then Tm.inl .bool (Tm.boolLit false) else Tm.inr .bool (Tm.boolLit false)
 
 private theorem dispatch (b : Bool) :
-    ∃ a, blockTr (ctx (index b)) 1000 [] (matching (tag b)) = .ok a ∧
+    ∃ a, blockTr Γ (ctx (index b)) 1000 [] (matching (tag b)) = .ok a ∧
       evalActionM elabCfg (targetEnv 0) a.a = (if b then [] else [.int 1], false) := by
   let i := index b
   have pts : (ctx i).payloadTys (.def_ 0) = .ok [.bool, .bool] := rfl

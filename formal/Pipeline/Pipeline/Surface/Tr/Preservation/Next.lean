@@ -18,7 +18,7 @@ variable {i : ImplItem} {src : Source} {st : Check.St} {id : Nat}
 theorem selected_block (v : Valid (Witness.withMethods i) "demo" src)
     (params : src.next.decl.params = []) (body : src.next.decl.body = .mk ss e sp)
     (no : st.effects = []) :
-    stepActOf st .int src.next.resolved Γ true = blockTr (Capture.stepCx st) 1000 ss e := by
+    stepActOf st .int src.next.resolved Γ true = blockTr Γ (Capture.stepCx st) 1000 ss e := by
   have role := (Witness.select_methods v).roles.next
   have checked : Cx.checkedState
       {st, unit := 0, key := "S::step", fn := "step", stack := ["step"]} src.next.decl =
@@ -33,14 +33,14 @@ theorem selected_block (v : Valid (Witness.withMethods i) "demo" src)
       {st, unit := 0, key := "S::step", fn := src.next.decl.name.text,
        stack := [src.next.decl.name.text]} src.next.decl
     let .mk stmts tail _ := src.next.decl.body
-    blockTr cx 1000 stmts tail) = _
+    blockTr Γ cx 1000 stmts tail) = _
   rw [role.label, checked, body]
   rfl
 
 theorem selected_step (v : Valid (Witness.withMethods i) "demo" src)
     (params : src.next.decl.params = []) (body : src.next.decl.body = .mk ss e sp)
     (layout : Witness.Action.Layout id (Capture.stepCx st))
-    (form : Body id (Capture.stepCx st) "n" 16 1000 ss e) :
+    (form : Body id "n" (Capture.stepCx st) Γ 16 1000 ss e) :
     ∃ a, stepActOf st .int src.next.resolved Γ true = .ok a ∧ ∀ n,
       Same "n" (successors src (row "n" n)) (evalActionM elabCfg (targetEnv n) a.a) := by
   have sel := Witness.select_methods v
@@ -54,14 +54,14 @@ theorem selected_step (v : Valid (Witness.withMethods i) "demo" src)
   · rw [selected_block (st := st) v params body layout.plain.effects]
     exact built
   · simp only [successors, run, role.path, entry, params, body]
-    exact agree n
+    exact agree (RelatedEnv.start "n" n st)
 
 /-- The same ordered observation on the assembled model whenever #248
 has retained these requests in that checker state. -/
 theorem retained_next {t : TFull} (v : Valid (Witness.withMethods i) "demo" src)
     (params : src.next.decl.params = []) (body : src.next.decl.body = .mk ss e sp)
     (layout : Witness.Action.Layout id (Capture.stepCx st))
-    (form : Body id (Capture.stepCx st) "n" 16 1000 ss e)
+    (form : Body id "n" (Capture.stepCx st) Γ 16 1000 ss e)
     (kept : Retains src st t) (ty : t.model.S = .int) (n : Int) :
     Same "n" (successors src (row "n" n)) (t.model.M.evA (targetEnv n) t.model.M.next) := by
   obtain ⟨a, built, eq⟩ := selected_step v params body layout form

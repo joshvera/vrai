@@ -11,6 +11,7 @@ at execution time. These lemmas concern the checker, not evaluation.
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
 open _root_.Surface _root_.Surface.Check
 open Mixed (save Ready)
+open IntLet (inScope)
 
 def stepHeader (ss : List SStmt) (e : SExpr) : Header :=
   (some (Witness.ident "S" 42), { Witness.step "val" with body := .mk ss e ⟨112,233⟩ })
@@ -38,19 +39,9 @@ structure Slots (s : Schema) (h : Header) (id : Nat) (st : St) (ps : TypeWrites)
   owner : st.names.get? "S" = some (.def_ id)
   fields : s.fields = [("n",.int)]
 
-private def push (st : St) : St :=
-  {st with body := {st.body with scopes := [] :: st.body.scopes}}
-
-private theorem Slots.pushScope (a : Slots s h id st ps) : Slots s h id (push st) ps := by
-  have p := a.plain
-  refine ⟨⟨⟨a.ready.scalar.layout⟩, ?_, a.ready.distinct, ?_⟩,
-    ⟨p.cur,p.root,p.subs,p.structs,p.types⟩, a.owner, a.fields⟩
-  · intro has
-    cases a.ready.self has with
-    | self present ty => exact .self present ty
-  · intro w mem
-    have f := a.ready.fresh w mem
-    exact ⟨f.record,f.mono,f.within,f.span,f.instanceKey⟩
+theorem Slots.pushScope (a : Slots s h id st ps) : Slots s h id (inScope [] st) ps :=
+  ⟨IntLet.under a.ready [], ⟨a.plain.cur,a.plain.root,a.plain.subs,a.plain.structs,a.plain.types⟩,
+    a.owner,a.fields⟩
 
 theorem Slots.split (a : Slots s h id st (qs ++ ps)) :
     Slots s h id st ps ∧ Slots s h id (save id (headerKey h) st ps) qs := by
@@ -70,21 +61,21 @@ theorem Slots.split (a : Slots s h id st (qs ++ ps)) :
       split <;> exact ⟨⟨plain.cur,plain.root,plain.subs,plain.structs,plain.types⟩,owner⟩
   exact ⟨⟨left,a.plain,a.owner,a.fields⟩,right,frame.1,frame.2,a.fields⟩
 
-private theorem save_push (id : Nat) (key : String) (st : St) (ps : TypeWrites) :
-    save id key (push st) ps = push (save id key st ps) := by
+theorem save_scope (id key st sc ps) :
+    save id key (inScope sc st) ps = inScope sc (save id key st ps) := by
   induction ps with
   | nil => rfl
   | cons w ps ih =>
-    change saveType (save id key (push st) ps) key w.1 _ =
-      push (saveType (save id key st ps) key w.1 _)
+    change saveType (save id key (inScope sc st) ps) key w.1 _ =
+      inScope sc (saveType (save id key st ps) key w.1 _)
     rw [ih]
     generalize save id key st ps = t
-    cases syn : t.synthetic <;> simp [push,saveType,syn]
+    cases syn : t.synthetic <;> simp [inScope,saveType,syn]
 
-private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
+theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
-private theorem result_step (d lo : Nat) (n : Int) (a : Slots s h id st (returned lo)) :
+theorem result_step (d lo : Nat) (n : Int) (a : Slots s h id st (returned lo)) :
     (stepAt (d+8) (result lo n) (.def_ id)).run st =
       .ok ((), save id (headerKey h) st (returned lo)) := by
   let r : IntRecord := ⟨Witness.ident "S" lo, ⟨lo,lo+1⟩, Witness.ident "n" (lo+4),
@@ -124,16 +115,16 @@ theorem require_result (d lo : Nat) (n : Int) (sp outer : Span) (e : SExpr)
     (stepBlockAt (d+23) (.mk [.require e sp] (result lo n) outer) (.def_ id)).run st =
       .ok ((), save id (headerKey h) st (returned lo ++ ps)) := by
   obtain ⟨before,after⟩ := a.pushScope.split
-  have req : (stepStmtAt (d+22) (.require e sp)).run (push st) =
-      .ok ((), save id (headerKey h) (push st) ps) := by
+  have req : (stepStmtAt (d+22) (.require e sp)).run (inScope [] st) =
+      .ok ((), save id (headerKey h) (inScope [] st) ps) := by
     rw [stepStmtAt]
     simp only [StateT.run_bind, test _ before]
     rfl
   have tail := result_step (d+14) lo n after
-  rw [save_push] at req tail
-  rw [save_push] at tail
+  rw [save_scope] at req tail
+  rw [save_scope] at tail
   rw [stepBlockAt,arm_scope]
-  unfold push at req tail
+  unfold inScope at req tail
   simp only [List.forIn_cons, List.forIn_nil, StateT.run_bind, StateT.run_pure,
     req, ok_bind, pure_bind, tail]
   rfl
@@ -148,21 +139,21 @@ private theorem mixed_step_run (d : Nat) (a : Slots s h id st mixedWrites) :
     (stepAt (d+25) mixed (.def_ id)).run st =
       .ok ((), save id (headerKey h) st mixedWrites) := by
   obtain ⟨before,after⟩ := a.pushScope.split
-  have first : (stepBranchAt (d+24) (result 119 1) (.def_ id)).run (push st) =
-      .ok ((), save id (headerKey h) (push st) (returned 119)) := by
+  have first : (stepBranchAt (d+24) (result 119 1) (.def_ id)).run (inScope [] st) =
+      .ok ((), save id (headerKey h) (inScope [] st) (returned 119)) := by
     rw [stepBranchAt]
     exact result_step (d+15) 119 1 before
   have second : (stepBranchAt (d+24) (branch overflow) (.def_ id)).run
-      (save id (headerKey h) (push st) (returned 119)) =
-      .ok ((), save id (headerKey h) (push st) mixedWrites) := by
+      (save id (headerKey h) (inScope [] st) (returned 119)) =
+      .ok ((), save id (headerKey h) (inScope [] st) mixedWrites) := by
     rw [stepBranchAt]
     exact require_result d 171 2 ⟨133,169⟩ ⟨131,183⟩ overflow after (fun _ b => sum_test d b)
-  rw [save_push] at first
-  rw [save_push,save_push] at second
+  rw [save_scope] at first
+  rw [save_scope,save_scope] at second
   rw [stepAt]
   simp only [mixed,choice,Expr.k]
   rw [arm_scope]
-  unfold push at first second
+  unfold inScope at first second
   have empty (t : St) : (bindersAt (d+24) [] false).run t = .ok (([],[]),t) := by
     rw [bindersAt]
     simp only [List.forIn_nil,StateT.run_pure,pure_bind]
@@ -175,8 +166,8 @@ theorem mixed_block (d : Nat) (a : Slots s h id st mixedWrites) :
     (stepBlockAt (d+26) (.mk [] mixed ⟨112,233⟩) (.def_ id)).run st =
       .ok ((), save id (headerKey h) st mixedWrites) := by
   have step := mixed_step_run d a.pushScope
-  rw [save_push] at step
-  unfold push at step
+  rw [save_scope] at step
+  unfold inScope at step
   rw [stepBlockAt,arm_scope,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,step]
   rfl
 
