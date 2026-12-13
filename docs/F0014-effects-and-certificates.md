@@ -63,7 +63,10 @@ and does not infer effects from the shape of a plain field.
 
 The same name cannot bind both kinds in one scope, including through imports. Distinct
 qualified names may coexist. Laws belong to pure `trait` declarations. The `trait-effect`
-lint is an advisory note because changing the keyword can change acceptance and traces.
+lint is advisory and disabled unless lint runs with `--experimental-trait-effect`.
+The loader checks local, glob and aliased bindings before pure desugaring and lifting.
+Both sides of `type I = any I;` must resolve to the same interface. Surface specializes
+local non-generic plain traits to their selected implementations without effect marks.
 
 ```rust
 effect Net {
@@ -114,6 +117,52 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
   it apart. `next`, `init` and every action a model setting names still return the state.
 - Spock has no generic variants, so a result type is a variant the spec declares
   (`type Sent = | Delivered | Lost;`), matched with `match`.
+
+### Opt-in migration evidence
+
+Run `just effect-optin WORK [CANDIDATE]` at the repository root with a new directory
+outside the checkout. The candidate defaults to HEAD. The recipe builds fresh isolated
+checkouts of `ee94f371f70268a3602b3efdc0ec319ab429ec07` and the resolved commit,
+ignores Git replacement refs and runs the Python checks with optimization level 2.
+The baseline engine reads its original sources. For the RQ1 VM smoke test the candidate
+harness spells declarations as `trait` for that engine only.
+
+The measured migration changes 328 declarations in 282 files (238 with one, 42 with
+two, two with three). The import-only library is exercised through `imported_ring`.
+`WORK/audit/migration.tsv` records counts and SHA-256 per file. The other TSVs give
+each model's disposition and mark counts. The comparison checks action names and
+full operation records, including constructors. These are static counts. Rows overlap.
+
+| Observation | Before | After |
+| --- | ---: | ---: |
+| Migration reports, accepted / refused | 150 / 200 | 150 / 200 |
+| Marked actions, constructors / consuming | 159 / 324 | 159 / 324 |
+| Generic log and imported ring, models / marks | 4 / 12 | 4 / 12 |
+| Local walk, cases / refused | 136 / 92 | 136 / 92 |
+| Typed check alone, cases / refused | 136 / 91 | 136 / 91 |
+| Both checks, cases / refused | 136 / 92 | 136 / 92 |
+| Generic twins, cases / refused | 136 / 92 | 136 / 92 |
+| Imported twins, cases / refused | 136 / 92 | 136 / 92 |
+| Discipline inputs, models / marks | 43 / 148 | 43 / 148 |
+| Actions passing both WT and SCommittedR, calls / reads | 304, 446 / 12 | 304, 446 / 12 |
+| Plain benchmark exports, models / marks | 12 / 49 | 12 / 0 |
+
+No refused fixture became accepted. Three syntax refusals are included in the 200.
+Only the diagnostic for the effect with laws changed. Two additional plain benchmark
+reports refuse unbound abstract inputs. Discipline retains the three dual-pipeline
+models through a separate explicit-effect copy. All 12 plain exports now have zero
+marks and no Discipline layout. The targeted Lean runs evaluate the deciders on
+exports. They provide no proof that Rust always exports the right marks.
+
+The reduction comparison checks 151 migrated files and five plain files against
+the same paths at the base. All seven runs agree on identities and dispositions
+for 213 reports (103 non-error, 106 errors, four budget stops). Four typed fixtures
+increment an unbounded integer. For these alone every mode checks a prefix with
+a 10,000 distinct-state limit. A timeout fails the recipe. The controls also require
+rejection of an empty inventory, a missing export and an exact-mode run missing
+`dual_20`. The Surface D0 and D0.5 controls use raw ASTs for plain ordered, swapped,
+enumerated and dual-pipeline models. Rust rejects the explicit-effect swap. Surface
+type checking alone is wider and does not enforce the field identity rule.
 
 ### Checks (front end, `spock_types/src/effects/`)
 
