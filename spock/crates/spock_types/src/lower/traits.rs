@@ -236,7 +236,8 @@ pub(super) fn validate_enumerations(units: &[Unit<'_>]) -> R<()> {
                 let ast::ModelEntry::Type { ty, ty_args, target, .. } = entry else { continue };
                 let TypeExprKind::AnyTrait(rhs, args) = &target.kind else { continue };
                 let left = interface_id(units, index, ty);
-                if left.is_none() || left != interface_id(units, index, rhs)
+                if left.is_none()
+                    || left != interface_id(units, index, rhs)
                     || !ty_args
                         .iter()
                         .map(|a| ast_type_label(units, index, a))

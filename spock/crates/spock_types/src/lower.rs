@@ -186,15 +186,7 @@ pub(crate) fn lower_files(
     let bindings = bindings.into_iter().filter(|(t, _)| !resolved.ifaces.contains(t)).collect();
     let file: &ast::File = &resolved.file;
     let model = resolve_model(file, base_model).map_err(one)?;
-    lower_prepared(
-        &resolved,
-        scope,
-        Some(model),
-        bindings,
-        display_name,
-        allow_abstract,
-        contracts,
-    )
+    lower_prepared(&resolved, scope, Some(model), bindings, display_name, allow_abstract, contracts)
 }
 
 /// Lowers `resolved`'s file, whose effect handlers are already bound (F0014), for `model`, or
