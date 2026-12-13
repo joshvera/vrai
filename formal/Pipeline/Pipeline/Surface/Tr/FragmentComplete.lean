@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.FragmentWitness
-import Pipeline.Surface.Tr.FragmentCallables
+import Pipeline.Surface.Tr.FragmentSpecs
 
 /-!
 # Experimental F0019 / #248 translation obligation

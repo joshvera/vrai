@@ -16,6 +16,7 @@ open Surface
             ``definition_inputs, ``define_types, ``constructor_index, ``constructor_at,
             ``free_identifier, ``each_success, ``no_bv, ``owner_type,
             ``signature_inputs, ``signature_ty, ``declare_callables,
+            ``declare_derived, ``declare_specs,
             ``discipline_plain, ``accept_plain, ``bounded_iff,
             ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
             ``match_bytes, ``match_fresh, ``match_local, ``named_state,
