@@ -1,0 +1,6 @@
+702a703
+>         res.setdefault('inst_check_s', []).append(round(R.last_check_s, 2))   # L0: + the instance's check time
+884c885
+<     res.update(sample=[dict(states=len(S['seen']), bindings=len(S['binds']), beyond=S.get('beyond', 0)) for S in T.samples])
+---
+>     res.update(sample=[dict(env={k: str(v) for k, v in (S['env'] or {}).items()}, states=len(S['seen']), bindings=len(S['binds']), beyond=S.get('beyond', 0)) for S in T.samples])   # L0: + env

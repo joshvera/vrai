@@ -1,0 +1,53 @@
+# spock's release binary and the corpus dumpers its checks run, built once per spock/ tree.
+# The outputs are cached under the tree hashes of spock/, tools/spock (ir_dump.rs is copied in;
+# walk_dump.rs is an example of spock_engine from there) and this action, the toolchain and the
+# runner image. The gate's `spock-bins` job builds and saves them before the suites that need
+# them start, so a gate run builds spock once, and a run whose spock/ already built on main
+# builds nothing. A suite started on its own (nightly, by hand) builds here on a miss.
+#
+# Leaves spock/target/release/spock and spock/target/release/examples/{ir_dump,ast_dump,walk_dump}.
+name: spock-bins
+description: spock and its corpus dumpers, built once per spock/ tree and cached
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: |
+        mkdir -p spock/crates/spock_types/examples
+        cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
+        trees="$(git rev-parse HEAD:spock HEAD:tools/spock HEAD:.github/actions/spock-bins | tr '\n' ' ')"
+        echo "key=spock-bins-v1-rust1.97-${ImageOS:-unknown}-${{ runner.arch }}-$(echo "$trees" | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          spock/target/release/spock
+          spock/target/release/examples/ir_dump
+          spock/target/release/examples/ast_dump
+          spock/target/release/examples/walk_dump
+        key: ${{ steps.key.outputs.key }}
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: spock
+        key: spock-bins
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - if: steps.restore.outputs.cache-hit != 'true'
+      name: build spock and the dumpers
+      working-directory: spock
+      shell: bash
+      run: |
+        rustup toolchain install 1.97 --profile minimal
+        cargo +1.97 build -q --release --locked --bin spock
+        cargo +1.97 build -q --release --locked -p spock_types --example ir_dump --example ast_dump
+        cargo +1.97 build -q --release --locked -p spock_engine --example walk_dump
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          spock/target/release/spock
+          spock/target/release/examples/ir_dump
+          spock/target/release/examples/ast_dump
+          spock/target/release/examples/walk_dump
+        key: ${{ steps.key.outputs.key }}

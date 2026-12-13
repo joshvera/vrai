@@ -1,0 +1,461 @@
+// OCaml 5 weak arrays under concurrent mutators and GC, modelled blind from the runtime C
+// source at tag 5.4.0 (runtime/weak.c, runtime/major_gc.c, runtime/minor_gc.c). RULES.md
+// gives the scope and the atomicity rule, written before this spec was checked.
+//
+// One weak array of length 1, created by D0, so only D0's GC slices mark and sweep it. Every
+// domain may call Weak.set and Weak.get. Each load, store or CAS of the slot is one step.
+
+// The words that can sit in the slot. Empty is caml_ephe_none, Locked is caml_ephe_locked.
+//   Ka, Kb  major blocks that mutators hold, so marked.
+//   Kd      a major block reachable only through the slot, unmarked unless a get darkens it.
+//   Kf      a Forward_tag block (a forced lazy) whose target is Ka, itself only weakly held.
+//   Ky      a block on D1's minor heap. Kyp is its promoted copy.
+type Val = | Empty | Ka | Kb | Kd | Kf | Ky | Kyp | Locked
+
+type Dom = | D0 | D1 | D2
+
+// Mark stands for Phase_sweep_and_mark_main and Phase_mark_final: weak.c cleans nothing then.
+// Done is the next cycle's STW, after which unmarked blocks are garbage.
+type Phase = | Mark | SweepEphe | Done
+
+type Minor = | NotYet | Cleaning | Over
+
+// One label per shared access. A Set carries the value it stores; GetLoad is the read whose
+// value the get returns.
+type Pc =
+    | Idle
+    // Weak.set: do_check_key_clean (await, then read, then maybe clear), then ephe_modify.
+    | SetAwait(Val)
+    | SetRead(Val)
+    | SetClear(Val, Val)
+    | SetStore(Val)
+    // Weak.get: clean_field as above, then elt = Field(e, offset).
+    | GetAwait
+    | GetRead
+    | GetClear(Val)
+    | GetLoad
+    // D0's ephe_mark on this ephemeron: read the key, short-circuit a Forward.
+    | MarkRead
+    | MarkFwd
+    // D0's ephe_sweep -> caml_ephe_clean: read the key, short-circuit a Forward, clear if dead.
+    | SweepRead
+    | SweepFwd
+    | SweepClear(Val)
+    // D1's ephe_clean_minor after leaving the minor GC barrier.
+    | MinorClean
+
+struct State {
+    slot: Val,
+    pc: Map<Dom, Pc>,
+    phase: Phase,
+    // Major blocks marked this cycle.
+    marked: Set<Val>,
+    // D0's ephe_mark visited this ephemeron (it then sits on the live list).
+    ephe_marked: Bool,
+    // D0's ephe_sweep cleaned this ephemeron.
+    ephe_swept: Bool,
+    minor: Minor,
+    // Whether D1 still holds Ky when the minor GC runs.
+    ky_held: Bool,
+    // Ghost: the slot's abstract value, set at the store in ephe_modify.
+    abs: Val,
+    // Ghost: for each get in flight, the abstract values the slot held since the call began.
+    // With the values of sets still in flight when the get reads, these are the values a
+    // linearizable get may return.
+    seen: Map<Dom, Set<Val>>,
+    // Ghost: every completed get returned an allowed value (P1, P2).
+    p1_ok: Bool,
+    p2_ok: Bool,
+}
+
+const DOMS: Set<Dom> = {D0, D1, D2};
+
+// Scope switches, so each mechanism can be checked on its own.
+const FORWARDS: Bool; // the slot may start as a forced lazy (Kf)
+const DEAD_KEY: Bool; // the slot may start as an unreachable block (Kd)
+const YOUNG: Bool; // D1 may store a block from its minor heap (Ky)
+const MUTATORS: Set<Dom>; // the domains that call Weak.set and Weak.get
+// A candidate fix, not the 5.4.0 code: a store that cleans or short-circuits a key is a CAS
+// against the value read, so it cannot overwrite a store made since the read. CAS_GC covers
+// D0's ephe_mark and caml_ephe_clean, CAS_MUTATOR covers do_check_key_clean in set and get.
+const CAS_GC: Bool;
+const CAS_MUTATOR: Bool;
+
+// An unmarked major block: what is_unmarked would report dead. Young blocks are skipped by
+// every major-GC check (Is_young), and Empty is not a block.
+fn dead_major(v: Val, marked: Set<Val>) -> Bool {
+    (v == Kd || v == Kf) && !(v in marked)
+}
+
+// The value a set in flight will store, if p is inside Weak.set.
+fn storing(p: Pc) -> Set<Val> {
+    match p {
+        SetAwait(x) | SetRead(x) | SetClear(x, _) | SetStore(x) => ({x}),
+        _ => ({}),
+    }
+}
+
+fn in_get(p: Pc) -> Bool {
+    match p {
+        GetAwait | GetRead | GetClear(_) | GetLoad => true,
+        _ => false,
+    }
+}
+
+
+impl State {
+    action init() -> State {
+        let starts = {Empty, Ka, Kb}
+            | (if FORWARDS { {Kf} } else { {} })
+            | (if DEAD_KEY { {Kd} } else { {} })
+            | (if YOUNG { {Ky} } else { {} });
+        any slot in starts, ky_held in {true, false} {
+            State {
+                slot,
+                pc: { d -> Idle for d in DOMS },
+                phase: Mark,
+                marked: {Ka, Kb, Kyp},
+                ephe_marked: false,
+                ephe_swept: false,
+                minor: NotYet,
+                ky_held,
+                abs: slot,
+                seen: { d -> {} for d in DOMS },
+                p1_ok: true,
+                p2_ok: true,
+            }
+        }
+    }
+
+    fn all_idle(self) -> Bool {
+        all d in DOMS { self.pc[d] == Idle }
+    }
+
+    // Values domain d may store: blocks it holds, or None.
+    fn storable(self, d: Dom) -> Set<Val> {
+        let base = {Empty, Ka, Kb};
+        if !YOUNG {
+            base
+        } else if d == D1 && self.minor == NotYet {
+            base | {Ky}
+        } else if d == D1 && self.ky_held {
+            base | {Kyp}
+        } else {
+            base
+        }
+    }
+
+    // A cleaning store of new over a slot read as old: a plain store in 5.4.0, a CAS when cas.
+    fn clean_store(self, cas: Bool, old: Val, new: Val) -> Val {
+        if !cas || self.slot == old { new } else { self.slot }
+    }
+
+    fn goto(self, d: Dom, p: Pc) -> State {
+        Self { ..self, pc: self.pc.update(d, p) }
+    }
+
+    // The clean step common to Weak.set and Weak.get (do_check_key_clean): only in
+    // Phase_sweep_ephe, and only for an unmarked major block.
+    fn after_await(self, d: Dom, read: Pc, skip: Pc) -> State {
+        if self.phase == SweepEphe { self.goto(d, read) } else { self.goto(d, skip) }
+    }
+
+    // r is an allowed result for a get that saw abstract value s.
+    fn allowed(self, r: Val, s: Val) -> Bool {
+        r == s
+            || (s == Kf && r == Ka)
+            || (s == Ky && r == Kyp)
+            || (r == Empty && (s in {Kd, Kf} || (s == Ky && !self.ky_held)))
+    }
+
+    action step(self, d: Dom) -> State {
+        match self.pc[d] {
+            Idle => any {
+                {
+                    require self.phase != Done && d in MUTATORS;
+                    any x in self.storable(d) { self.goto(d, SetAwait(x)) }
+                },
+                {
+                    require self.phase != Done && d in MUTATORS;
+                    Self {
+                        ..self,
+                        pc: self.pc.update(d, GetAwait),
+                        seen: self.seen.update(d, {self.abs}),
+                    }
+                },
+                // D0's major slice reaches this ephemeron.
+                {
+                    require d == D0 && self.phase == Mark && !self.ephe_marked;
+                    self.goto(d, MarkRead)
+                },
+                {
+                    require d == D0 && self.phase == SweepEphe && !self.ephe_swept;
+                    self.goto(d, SweepRead)
+                },
+            },
+            SetAwait(x) => {
+                require self.slot != Locked;
+                self.after_await(d, SetRead(x), SetStore(x))
+            },
+            SetRead(x) => if dead_major(self.slot, self.marked) {
+                self.goto(d, SetClear(x, self.slot))
+            } else {
+                self.goto(d, SetStore(x))
+            },
+            SetClear(x, old) => Self {
+                ..self,
+                slot: self.clean_store(CAS_MUTATOR, old, Empty),
+                pc: self.pc.update(d, SetStore(x)),
+            },
+            SetStore(x) => Self {
+                ..self,
+                slot: x,
+                abs: x,
+                pc: self.pc.update(d, Idle),
+                seen: { e -> if in_get(self.pc[e]) { self.seen[e] | {x} } else { self.seen[e] }
+                        for e in DOMS },
+            },
+            GetAwait => {
+                require self.slot != Locked;
+                self.after_await(d, GetRead, GetLoad)
+            },
+            GetRead => if dead_major(self.slot, self.marked) {
+                self.goto(d, GetClear(self.slot))
+            } else {
+                self.goto(d, GetLoad)
+            },
+            GetClear(old) => Self {
+                ..self,
+                slot: self.clean_store(CAS_MUTATOR, old, Empty),
+                pc: self.pc.update(d, GetLoad),
+            },
+            GetLoad => {
+                let r = self.slot;
+                // A set still in flight may linearize before this get.
+                let pending = { x for e in DOMS, x in storing(self.pc[e]) };
+                let ok1 = exists s in self.seen[d] | pending { self.allowed(r, s) };
+                let ok2 = !(self.phase == SweepEphe && dead_major(r, self.marked));
+                // caml_darken: a block handed out during marking becomes marked.
+                let marked = if self.phase == Mark && r in {Kd, Kf} {
+                    self.marked | {r}
+                } else {
+                    self.marked
+                };
+                Self {
+                    ..self,
+                    marked,
+                    pc: self.pc.update(d, Idle),
+                    seen: self.seen.update(d, {}),
+                    p1_ok: self.p1_ok && ok1,
+                    p2_ok: self.p2_ok && ok2,
+                }
+            },
+            MarkRead => {
+                require self.slot != Locked;
+                if self.slot == Kf {
+                    self.goto(d, MarkFwd)
+                } else {
+                    Self { ..self, ephe_marked: true, pc: self.pc.update(d, Idle) }
+                }
+            },
+            // Field(v, i) = key = f; the mark test then runs on the local f, a plain read.
+            MarkFwd => Self {
+                ..self,
+                slot: self.clean_store(CAS_GC, Kf, Ka),
+                ephe_marked: true,
+                pc: self.pc.update(d, Idle),
+            },
+            SweepRead => {
+                require self.slot != Locked;
+                if self.slot == Kf {
+                    self.goto(d, SweepFwd)
+                } else if dead_major(self.slot, self.marked) {
+                    self.goto(d, SweepClear(self.slot))
+                } else {
+                    Self { ..self, ephe_swept: true, pc: self.pc.update(d, Idle) }
+                }
+            },
+            // Field(v, i) = child = f; then the local f (Ka, marked) is kept.
+            SweepFwd => Self {
+                ..self,
+                slot: self.clean_store(CAS_GC, Kf, Ka),
+                ephe_swept: true,
+                pc: self.pc.update(d, Idle),
+            },
+            SweepClear(old) => Self {
+                ..self,
+                slot: self.clean_store(CAS_GC, old, Empty),
+                ephe_swept: true,
+                pc: self.pc.update(d, Idle),
+            },
+            MinorClean => Self {
+                ..self,
+                slot: if self.ky_held { Kyp } else { Empty },
+                minor: Over,
+                pc: self.pc.update(d, Idle),
+            },
+        }
+    }
+
+    // Stop-the-world events, taken only when no domain is inside a primitive.
+    action stw(self) -> State {
+        require self.all_idle();
+        any {
+            {
+                require self.phase == Mark && self.ephe_marked;
+                Self { ..self, phase: SweepEphe }
+            },
+            {
+                require self.phase == SweepEphe && self.ephe_swept;
+                Self { ..self, phase: Done }
+            },
+            // Minor GC: D1 locks a key on its own minor heap during promotion, and unlocks
+            // it after the barrier while the other domains may already run.
+            {
+                require self.minor == NotYet && self.phase != Done;
+                let abs = if self.abs == Ky && self.ky_held { Kyp } else { self.abs };
+                if self.slot == Ky {
+                    Self {
+                        ..self,
+                        slot: Locked,
+                        abs,
+                        minor: Cleaning,
+                        pc: self.pc.update(D1, MinorClean),
+                    }
+                } else {
+                    Self { ..self, abs, minor: Over }
+                }
+            },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any d in DOMS { self.step(d) },
+            self.stw(),
+        }
+    }
+
+    // P1: every get returned a value the slot held during the call, or None for a dead one.
+    fn linearizable_get(self) -> Bool {
+        self.p1_ok
+    }
+
+    // P2: no get returned a block the GC had decided was dead.
+    fn no_resurrection(self) -> Bool {
+        self.p2_ok
+    }
+
+    // P3: when the cycle ends the slot holds no unmarked major block.
+    fn no_dangling(self) -> Bool {
+        self.phase == Done ==> !dead_major(self.slot, self.marked)
+    }
+
+    // P4: with no primitive in flight, a live abstract value is in the slot.
+    fn quiescent_agreement(self) -> Bool {
+        self.all_idle() ==> self.allowed(self.slot, self.abs)
+    }
+}
+
+model weak_slot {
+    const FORWARDS = true;
+    const DEAD_KEY = true;
+    const YOUNG = true;
+    const CAS_GC = false;
+    const CAS_MUTATOR = false;
+    const MUTATORS = {D0, D1, D2};
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::linearizable_get,
+        State::no_resurrection,
+        State::no_dangling,
+        State::quiescent_agreement,
+    ];
+    deadlock = false;
+    expect = invariant(State::quiescent_agreement);
+}
+
+model no_forward {
+    ..weak_slot;
+    const FORWARDS = false;
+    expect = invariant(State::quiescent_agreement);
+}
+
+model dead_key_only {
+    ..weak_slot;
+    const FORWARDS = false;
+    const YOUNG = false;
+    expect = invariant(State::quiescent_agreement);
+}
+
+model forward_only {
+    ..weak_slot;
+    const DEAD_KEY = false;
+    const YOUNG = false;
+    expect = invariant(State::quiescent_agreement);
+}
+
+model young_only {
+    ..weak_slot;
+    const FORWARDS = false;
+    const DEAD_KEY = false;
+    expect = ok;
+}
+
+// Only the observable promise: drop P4 so the checker has to reach a get that returns the
+// wrong value.
+model observed {
+    ..weak_slot;
+    invariants = [State::linearizable_get, State::no_resurrection, State::no_dangling];
+    expect = invariant(State::linearizable_get);
+}
+
+// The candidate fix: cleaning stores become CAS.
+model cas_clean {
+    ..weak_slot;
+    const CAS_GC = true;
+    const CAS_MUTATOR = true;
+    expect = ok;
+}
+
+// Half fixes: which side's races remain.
+model cas_gc_only {
+    ..observed;
+    const CAS_GC = true;
+    expect = invariant(State::linearizable_get);
+}
+
+model cas_mutator_only {
+    ..observed;
+    const CAS_MUTATOR = true;
+    expect = invariant(State::linearizable_get);
+}
+
+// Memory safety alone on the 5.4.0 code: no resurrection, no dangling pointer.
+model memory_safety {
+    ..weak_slot;
+    invariants = [State::no_resurrection, State::no_dangling];
+    expect = ok;
+}
+
+// One user domain: D0 creates the array and hands it to D1, then only runs GC. No program
+// race on the array, yet D1 can lose its own Weak.set.
+model handoff {
+    ..observed;
+    const MUTATORS = {D1};
+    const YOUNG = false;
+    expect = invariant(State::linearizable_get);
+}
+
+model handoff_forward {
+    ..handoff;
+    const DEAD_KEY = false;
+    expect = invariant(State::linearizable_get);
+}
+
+model handoff_dead_key {
+    ..handoff;
+    const FORWARDS = false;
+    expect = invariant(State::linearizable_get);
+}

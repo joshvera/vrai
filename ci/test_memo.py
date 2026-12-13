@@ -13,6 +13,8 @@ def keys(repo, workflow):
     text = Path(f".github/workflows/{workflow}.yml").read_text()
     command, = re.findall(r"python3 ci/memo\.py lookup ([^\n]+(?:\n +--[^\n]+)*)", text)
     args = shlex.split(command)
+    # --filters names gate.yml in this checkout; the fixture repository has none.
+    args = [str(Path(a).resolve()) if i and args[i - 1] == "--filters" else a for i, a in enumerate(args)]
     suites = [args[i + 1] for i, arg in enumerate(args) if arg == "--suite"]
     output = subprocess.check_output(
         [sys.executable, Path("ci/memo.py").resolve(), "key", *args], cwd=repo, text=True)
@@ -32,6 +34,13 @@ class MemoTest(unittest.TestCase):
         self.check_keys("gate", "tree-sitter", [
             "research/pure-traits/effect_attempt.spock", "docs/new.spock", "paper/new.spock",
         ], ["research/notes.md"])
+
+    def test_gate_paths(self):
+        # The spock suite reads only what its gate filter lists: another merge into main
+        # that touches Lean leaves its key, and so its memo, as it was.
+        self.check_keys("gate", "spock", [
+            "spock/crates/spock_engine/src/lib.rs", "ci/determinism.py", ".github/workflows/spock.yml",
+        ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "README.md"])
 
     def check_keys(self, workflow, suite, inputs, excluded):
         with tempfile.TemporaryDirectory() as tmp:
