@@ -285,14 +285,15 @@ action receive(self, p: Proc) -> State {
 - **Effects, opaque `any Effect` fields, and linearity:** Declare a component with state as an
   effect, `effect Net { action init() -> Self; fn pending(&self) -> Int; spec fn in_flight(&self) -> Set<Msg>; action send(self, m: Msg) -> (Self, Ack); }`,
   implement it with `impl Net for GoodNet { .. }`, and hold it in state as `net: any Net`.
-  `effect` is a keyword only at the start of an item. Leo's spelling `trait Net { .. }` means
-  the same; `spock lint` notes it (`trait-effect`) and `spock fmt --effects` rewrites it, since
-  `trait` is for pure traits (`fn`s and laws, used as bounds).
-  Actions can only call methods declared on the trait (`spec fn` is invariant/property-only);
-  `self` consumes the handle linearly (requiring the returned handle back in `State` and
-  forbidding `require` after the call), while `&self` borrows read-only. Models that leave
-  `Net` unpinned expand automatically across every `impl Net` in scope (`m[Net=GoodNet]`,
-  `m[Net=ShittyNet]`), or pin one with `type Net = GoodNet;`. Wrapper structs compose over
+  `effect` is contextual at the start of an item. Plain `trait` keeps upstream opacity,
+  move and commit rules. A consuming call moves the handle and commits the action.
+  Unpinned plain traits expand over the implementations in scope. A pure trait
+  (`fn`s and laws) can be used as a bound.
+  Experimental `effect` adds handler identity checks and operation tracing.
+  Use `type Net = GoodNet;` to pin an implementation or `type Net = any Net;` to
+  enumerate implementations. The experimental `spock lint --experimental-trait-effect`
+  note is advisory. `spock fmt --effects` opts non-pure plain declarations in and can
+  change acceptance. Wrapper structs compose over
   concrete impls (`struct Flaky { inner: Mem }`).
 - **Generics (`<T>`):** `type` (variants and aliases), `struct`, `effect`, `impl`, and
   `any Net<..>` accept explicit type parameters (`type Res<T, E> = | Ok(T) | Err(E)`,

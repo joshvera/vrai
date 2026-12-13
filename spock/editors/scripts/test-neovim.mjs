@@ -70,7 +70,7 @@ try {
   writeFileSync(join(work, 'spec.lua'), spec);
 
   const source = `/* outer /* inner */ still a comment */
-use lib/stock as stock;
+use lib::stock as stock;
 const CAPACITY: Nat = 2;
 struct State { free: Nat }
 impl State {

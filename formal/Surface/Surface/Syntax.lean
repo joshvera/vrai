@@ -274,8 +274,7 @@ structure TraitMethod where
   ret : TypeExpr
   span : Span
 
-/-- The word a trait declaration starts with: `trait` (a pure trait, or an effect in Leo's
-spelling) or `effect`. -/
+/-- Only `effect` opts into F0014. An absent JSON keyword denotes a plain trait. -/
 inductive TraitKeyword | trait | effect
   deriving Repr, BEq, Inhabited
 

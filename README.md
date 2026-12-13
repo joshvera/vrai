@@ -144,8 +144,9 @@ A reads 0, B reads 0, A writes 1, then B writes 1. Both finish, but one incremen
 
 Effects are Vrai's main addition to spock. A model talks to its environment, such
 as a network or a disk, only through an effect, and each `model` picks the handler
-that implements it. Effects are declared as traits, and a field of type `any Net`
-holds whichever handler the model chose.
+that implements it. The experimental `effect Net` declaration opts into handler
+identity checks and operation tracing. A field of type `any Net` holds the chosen
+handler. A plain `trait Net` keeps spock's opacity, move and commit rules.
 
 ### Swap the network
 

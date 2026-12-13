@@ -775,8 +775,13 @@ impl<'a> Lowerer<'a> {
             for f in &imp.item.items {
                 let mname = &f.name.text;
                 let Some(exp) = expected.get(mname) else {
-                    // A helper of the implementation (F0014: a handler's own actions and
-                    // functions): callable on the implementing type, not through the trait.
+                    if trait_item.keyword == ast::TraitKeyword::Trait {
+                        return err(
+                            f.name.span,
+                            format!("`{mname}` is not a member of trait `{trait_key}`"),
+                        );
+                    }
+                    // Effect handlers may have private helpers.
                     continue;
                 };
                 implemented.insert(mname.clone());

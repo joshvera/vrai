@@ -15,9 +15,7 @@
 //!   finished are compared instead (`at_depth`).
 //! - `symmetry-inert` (note, `simplify`): a type the model's `symmetry` names that has
 //!   fewer than two atoms in this model, so the symmetry over it merges no states.
-//! - `trait-effect` (note, `rename`): an effect declared with `trait`, Leo's spelling. The
-//!   fix writes `effect`, which `spock fmt --effects` does for a whole file; `trait` is kept
-//!   for pure traits.
+//! - `trait-effect` (note): optional F0014 checks for stateful traits.
 //! - `dead-action` (warning, `spec-bug`): an action of `next` no reachable state takes, from
 //!   the `unreachable` list of `spock check --cover guards`. Its implementation goes untested.
 //! - `redundant-guard` (note, `simplify`): a `require` that never alone refuses its action in
@@ -64,6 +62,9 @@ pub struct LintArgs {
     /// Skip the coverage search: report only what reading the spec finds.
     #[arg(long)]
     no_search: bool,
+    /// Experimental advisory suggesting F0014 opt-in for plain stateful traits.
+    #[arg(long)]
+    experimental_trait_effect: bool,
     /// Print the lints as JSON.
     #[arg(long)]
     json: bool,
@@ -101,7 +102,9 @@ pub fn run(args: LintArgs) -> ExitCode {
             }
         };
     let mut lints: Vec<Lint> = warnings.iter().map(|w| choose_lint(spec, &source, w)).collect();
-    lints.extend(trait_effects(spec, &source));
+    if args.experimental_trait_effect {
+        lints.extend(trait_effects(spec, &source));
+    }
     for candidate in spock_types::symmetry::candidates(&program) {
         lints.push(undeclared(&program, &candidate, args.measure));
     }
@@ -124,25 +127,26 @@ pub fn run(args: LintArgs) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `trait-effect` for each effect `source` declares with the word `trait`.
 fn trait_effects(spec: &str, source: &str) -> Vec<Lint> {
     let Ok(file) = spock_syntax::parse(source) else { return Vec::new() };
     spock_types::effects_written_trait(&file)
         .map(|t| Lint {
             code: "trait-effect",
             severity: "note",
-            class: "rename",
+            class: "verification",
             message: format!(
-                "{0} has operations or reads, so it is an effect: declare it `effect {0}`; \
-                 `trait` is for pure traits",
+                "{} is a plain trait. Experimental `effect` opts into F0014 checks",
                 t.name.text
             ),
             location: Some(Location::at(spec, source, t.span.lo)),
-            fix: format!("`spock fmt --effects {spec}` writes `effect` for every such `trait`"),
-            verify: "only the declaration's first word changes; `spock check` gives the same \
-                     answer and the same state count"
-                .into(),
-            breaks: vec!["upstream Spock (Leo's) does not know the word `effect`".into()],
+            fix: format!(
+                "If intended, declare `effect {}` to enforce handler identity",
+                t.name.text
+            ),
+            verify: "Recheck each model and inspect its operation marks".into(),
+            breaks: vec![
+                "Stricter checks can reject this model. Upstream Spock lacks `effect`".into(),
+            ],
             measured: None,
         })
         .collect()

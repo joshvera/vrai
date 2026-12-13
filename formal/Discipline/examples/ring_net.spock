@@ -5,7 +5,7 @@ type Msg = | Token;
 
 type Sent = | Delivered | Lost;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: 0..3, m: Msg) -> (Self, Sent);
     action recv(self) -> (Self, (0..3, Msg));

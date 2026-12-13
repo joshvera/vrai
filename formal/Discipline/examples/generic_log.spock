@@ -6,7 +6,7 @@ type Node = 0..2;
 
 type Val = 0..4;
 
-trait Log<V> {
+effect Log<V> {
     action new() -> Self;
     action append(self, x: V) -> Self;
     action last(self) -> (Self, Option<V>);
