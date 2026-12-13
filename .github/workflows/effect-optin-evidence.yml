@@ -1,0 +1,311 @@
+name: Effect opt-in evidence
+
+'on':
+  push:
+    branches: [codex/effect-optin-evidence-r2]
+
+# The pushed commit supplies only this driver. Both jobs check out the reviewed source.
+env:
+  CANDIDATE: 3f43d668993327fd53ad1b76bfb614c49a70b8df
+  BASE: f1b270cfed6e13128662cba4662e0021a3de6836
+  GIT_NO_REPLACE_OBJECTS: "1"
+  PYTHONOPTIMIZE: "2"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+  CARGO_INCREMENTAL: "0"
+  CARGO_BUILD_JOBS: "2"
+  LEAN_NUM_THREADS: "2"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 315
+    container: &bounded
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    steps:
+      - &bootstrap
+        name: Prepare a fresh hosted runner
+        timeout-minutes: 10
+        run: |
+          export OUT="$RUNNER_TEMP/evidence"
+          mkdir "$OUT"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/start-log" <<'BASH'
+          set -euo pipefail
+          phase=$1
+          exec > >(tee "$OUT/$phase.log") 2>&1
+          trap 'printf "%s exit=%s\n" "$phase" "$?" | tee -a "$OUT/status.txt"' EXIT
+          if [[ $phase != bootstrap ]]; then cd "$GITHUB_WORKSPACE/reviewed"; fi
+          BASH
+          source "$RUNNER_TEMP/start-log" bootstrap
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+            pkg-config libssl-dev python3 xz-utils unzip zstd z3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - &checkout
+        uses: actions/checkout@v5
+        with:
+          path: reviewed
+          clean: false
+          ref: ${{ env.CANDIDATE }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - &pins
+        name: Verify the driver, both input commits and the pre-migration parent
+        run: |
+          source "$RUNNER_TEMP/start-log" pins
+          driver=.github/workflows/effect-optin-evidence.yml
+          test "$GITHUB_REF" = refs/heads/codex/effect-optin-evidence-r2
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git show -s --format=%P "$GITHUB_SHA")" = "$CANDIDATE"
+          test "$(git diff --no-ext-diff --name-only "$CANDIDATE" "$GITHUB_SHA")" = "$driver"
+          git show "$GITHUB_SHA:$driver" > "$OUT/driver.yml"
+          git merge-base --is-ancestor "$BASE" "$CANDIDATE"
+          printf 'driver %s\ncandidate %s\nbase %s\n' "$GITHUB_SHA" "$CANDIDATE" "$BASE"
+          git show -s --format='%H %T %P' "$GITHUB_SHA" HEAD "$BASE" "$BASE^"
+          git diff --exit-code --no-ext-diff HEAD
+          python3 -c 'from tools.effect_optin.build import BASE; import os, sys; sys.exit(BASE != os.environ["BASE"] or sys.flags.optimize != 2)'
+          git --version
+          rustc +1.97 -Vv
+          cargo +1.97 --version
+          python3 --version
+          z3 --version
+          sha256sum "$(command -v rustup)" "$(rustup which --toolchain 1.97 rustc)" "$(rustup which --toolchain 1.97 cargo)" \
+            "$(command -v git)" "$(command -v python3)" "$(command -v z3)" > "$OUT/tools.sha256"
+
+      - name: Install just and the pinned Lean toolchain
+        timeout-minutes: 15
+        run: |
+          source "$RUNNER_TEMP/start-log" tools
+          curl -fsSL https://github.com/casey/just/releases/download/1.50.0/just-1.50.0-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz -C "$HOME/.cargo/bin" just
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          cmp formal/Surface/lean-toolchain formal/Discipline/lean-toolchain
+          cd formal/Surface
+          elan toolchain install "$(cat lean-toolchain)"
+          just --version
+          lean --version
+          lake --version
+          sha256sum "$(command -v just)" "$(elan which lean)" "$(elan which lake)" >> "$OUT/tools.sha256"
+          cd ../..
+          sha256sum tools/effect_optin/*.py tools/effect_optin/*.lean justfile spock/redteam/engine/effects_reduce_diff.py \
+            spock/bench/effects/rq1.py spock/crates/spock_types/tests/effect_cases/VERDICTS > "$OUT/recipe.sha256"
+
+      # The recipe checks the complete migration, refusals and twin verdicts, typed
+      # marks, Discipline, D0/D0.5 and callables, range bindings, RQ1 and reduction.
+      # It also seeds empty inventories and a missing model in the real CLI path.
+      - name: Fresh comparison of the reviewed commits
+        id: compare
+        timeout-minutes: 205
+        run: |
+          source "$RUNNER_TEMP/start-log" comparison
+          work="$RUNNER_TEMP/work"
+          just effect-optin "$work" "$CANDIDATE"
+          test "$(git -C "$work/base" rev-parse HEAD)" = "$BASE"
+          test "$(git -C "$work/head" rev-parse HEAD)" = "$CANDIDATE"
+          for side in base head; do
+            (
+              cd "$work/$side"
+              git diff --exit-code --no-ext-diff HEAD
+              git ls-files -z -- '*.spock' '*.lean' '*.rs' '*.py' '*Cargo.lock' '*lean-toolchain' justfile \
+                | LC_ALL=C sort -z | xargs -0 sha256sum > "$OUT/$side-inputs.sha256"
+              spock/target/gate/spock --version
+            )
+          done
+
+      - name: Reject a withheld export and a missing source in an isolated checkout
+        timeout-minutes: 10
+        run: |
+          source "$RUNNER_TEMP/start-log" withheld
+          export WORK="$RUNNER_TEMP/work" NEG="$RUNNER_TEMP/negative"
+          mkdir "$NEG"
+          ln -s "$WORK/base" "$WORK/base.log" "$WORK/head.log" "$NEG/"
+          git clone -q --local --no-hardlinks --no-checkout . "$NEG/head"
+          git -C "$NEG/head" checkout -q --detach "$CANDIDATE"
+          mkdir -p "$NEG/head/spock/target/gate/examples"
+          cat > "$OUT/withhold.sh" <<'BASH'
+          #!/bin/bash
+          set -eu
+          "$WORK/head/spock/target/gate/examples/ir_dump" "$@"
+          if [[ "$1" == "$NEG/audit/head-plain" ]]; then
+            mv "$1/$EXPORT" "$OUT/withheld.json"
+          fi
+          BASH
+          export EXPORT=spock_bench_traits_dual_pipeline_traits__dual_20.json
+          install "$OUT/withhold.sh" "$NEG/head/spock/target/gate/examples/ir_dump"
+          expect_refusal() {
+            local log="$OUT/$1.log" rc=0
+            just effect-optin-compare "$NEG" > "$log" 2>&1 || rc=$?
+            cat "$log"
+            echo "$1 comparison exit=$rc"
+            test "$rc" = 1
+            grep -Fx "ValueError: $2" "$log"
+            mv "$NEG/audit" "$OUT/$1-audit"
+          }
+          expect_refusal missing-export "missing export ('spock/bench/traits/dual_pipeline_traits.spock', 'dual_20') at $NEG/audit/head-plain/$EXPORT"
+          python3 - "$OUT/withheld.json" "$WORK/audit/head-plain/$EXPORT" <<'PY'
+          import json, pathlib, sys
+          withheld, original = (json.loads(pathlib.Path(p).read_bytes()) for p in sys.argv[1:])
+          if withheld["model"]["name"] != "dual_20" or withheld["actions"] != original["actions"]:
+              raise SystemExit("wrong export withheld")
+          PY
+          missing=formal/Discipline/examples/imported_ring.spock
+          mv "$NEG/head/$missing" "$OUT/omitted.spock"
+          expect_refusal missing-input "unreported or extra specs {'$missing'}"
+
+      - name: Run the entire rewrite regression suite with the candidate CLI
+        if: ${{ !cancelled() && steps.compare.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          source "$RUNNER_TEMP/start-log" rewrite
+          cd "$RUNNER_TEMP/work/head/spock"
+          export SPOCK="$PWD/target/gate/spock"
+          python3 - <<'PY'
+          import unittest
+          from redteam.engine import test_rewrite_fuzz as suite
+          tests = unittest.defaultTestLoader.loadTestsFromModule(suite)
+          result = unittest.TextTestRunner(verbosity=2).run(tests)
+          if not suite.CORPUS or result.testsRun != 27 or result.skipped or not result.wasSuccessful():
+              raise SystemExit("incomplete or failed rewrite suite")
+          PY
+
+      - name: Preserve build logs, all comparison outputs and verified executable hashes
+        if: always()
+        run: |
+          source "$RUNNER_TEMP/start-log" collect
+          work="$RUNNER_TEMP/work"
+          for item in "$work"/*.log "$work/audit"; do
+            if [[ -e $item ]]; then cp -R "$item" "$OUT/"; fi
+          done
+          if [[ -d "$RUNNER_TEMP/negative/audit" ]]; then
+            cp -R "$RUNNER_TEMP/negative/audit" "$OUT/negative-audit"
+          fi
+          awk '$1 == "SHA-256" {print $2 "  " $3}' "$OUT/comparison.log" > "$OUT/binaries.sha256"
+          test "$(wc -l < "$OUT/binaries.sha256")" = 9
+          sha256sum -c "$OUT/binaries.sha256"
+          sha256sum -c "$OUT/recipe.sha256"
+          for table in migration models generic-imported plain effects; do
+            test -s "$OUT/audit/$table.tsv"
+          done
+
+      - &manifest
+        name: Record artifact checksums even for partial runs
+        if: always()
+        run: |
+          cd "$OUT"
+          find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > "$RUNNER_TEMP/checksums"
+          mv "$RUNNER_TEMP/checksums" SHA256SUMS
+          sha256sum --quiet -c SHA256SUMS
+          sha256sum -c tools.sha256
+
+      - &upload
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: effect-optin-${{ github.job }}-${{ env.CANDIDATE }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 30
+
+  # Gate runs parser roundtrip, Bun syntax/highlighting, Tree-sitter acceptance,
+  # CLI lint, opt_in and the Discipline bridge + mutants. Pipeline has the effect
+  # and handle negatives. Exercise the other Rust targets and real editor clients.
+  consumers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 125
+    container: *bounded
+    steps:
+      - *bootstrap
+      - *checkout
+      - *pins
+
+      - name: Check syntax, LSP and SMT effects and record the named opt-in and lint regressions
+        timeout-minutes: 65
+        run: |
+          source "$RUNNER_TEMP/start-log" rust
+          cd spock
+          run_tests() {
+            cargo +1.97 test --locked --profile gate "$@" -- --test-threads=1
+          }
+          run_tests -p spock_lsp --lib
+          run_tests -p spock_syntax --lib --test format --test parse --test probability
+          run_tests -p spock_smt --test effects
+          run_tests -p spock_types --test opt_in
+          run_tests -p spock-cli --test lint
+          # The CLI integration test builds the matching CARGO_BIN_EXE_spock.
+          test -x target/gate/spock
+          echo "SPOCK=$PWD/target/gate/spock" >> "$GITHUB_ENV"
+          sha256sum target/gate/spock > "$OUT/rust.sha256"
+          find target/gate/deps -type f -executable -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum >> "$OUT/rust.sha256"
+          sha256sum -c "$OUT/rust.sha256"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install editor tools and record the exact plugin revisions
+        timeout-minutes: 12
+        run: |
+          source "$RUNNER_TEMP/start-log" editors
+          version=$(node -p "require('./spock/editors/tree-sitter-spock/package.json').devDependencies['tree-sitter-cli']")
+          mkdir "$RUNNER_TEMP/editor"
+          npm install --prefix "$RUNNER_TEMP/editor" --no-audit --no-fund "tree-sitter-cli@$version" bun@1.4.4
+          cd "$RUNNER_TEMP/editor"
+          curl -fsSL https://github.com/neovim/neovim/releases/download/v0.12.0/nvim-linux-x86_64.tar.gz | tar -xz
+          for dir in "$PWD/node_modules/.bin" "$PWD/nvim-linux-x86_64/bin"; do
+            export PATH="$dir:$PATH"
+            echo "$dir" >> "$GITHUB_PATH"
+          done
+          for tool in node bun nvim tree-sitter; do
+            "$tool" --version
+            sha256sum "$(command -v "$tool")" >> "$OUT/tools.sha256"
+          done
+          find node_modules -type f -executable -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum > "$OUT/editor-tools.sha256"
+          sha256sum -c "$OUT/editor-tools.sha256"
+          git clone --depth 1 --branch main https://github.com/folke/lazy.nvim.git
+          git clone --depth 1 --branch main https://github.com/nvim-treesitter/nvim-treesitter.git
+          git clone --depth 1 https://github.com/neovim/nvim-lspconfig.git
+          for plugin in lazy.nvim nvim-treesitter nvim-lspconfig; do
+            test -d "$plugin/lua"
+            git -C "$plugin" log -1 --format="$plugin %H %T"
+          done
+
+      - name: Exercise the VS Code client over stdio
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/start-log" vscode
+          cd spock/editors/vscode-spock
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+          bun run test
+
+      - name: Exercise lazy.nvim, parser fallback and LSP against the same CLI
+        timeout-minutes: 15
+        run: |
+          source "$RUNNER_TEMP/start-log" neovim
+          cd spock/editors
+          plugins="$RUNNER_TEMP/editor"
+          node scripts/test-neovim.mjs --spock "$SPOCK" --lazy "$plugins/lazy.nvim" \
+            --treesitter "$plugins/nvim-treesitter" --lspconfig "$plugins/nvim-lspconfig" | tee "$OUT/neovim.json"
+          python3 - "$OUT/neovim.json" <<'PY'
+          import json, pathlib, sys
+          report = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+          modes = {r["mode"] for r in report["results"]}
+          if report["ok"] is not True or len(modes) != 14 or len(report["results"]) != 14:
+              raise SystemExit(f"incomplete Neovim results {modes}")
+          PY
+
+      - *manifest
+      - *upload
