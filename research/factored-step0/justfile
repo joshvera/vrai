@@ -46,3 +46,7 @@ factored-load:
 # Recompute the hosted table without invoking the checker.
 factored-replay artifact:
     python3 -B replay.py replay "{{artifact}}"
+
+# Run the clean replay and corruption controls on disposable artifact copies.
+factored-replay-controls artifact:
+    python3 -B replay_controls.py replay "{{artifact}}"

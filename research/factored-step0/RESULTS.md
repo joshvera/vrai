@@ -139,6 +139,18 @@ inputs, results, wall times and RSS, regenerates the fixtures in a temporary
 directory, and uses the measured harness to recompute the table and decision.
 It does not launch Spock. The result matched `panel/summary.md` byte for byte.
 
+Run `just factored-replay-controls <artifact-directory>` with the same inputs.
+It first requires a clean replay, then checks ten independent corruptions
+on disposable copies. On `b48c02b11fa276b18e5e334364318d9280a686a6`,
+`just factored-replay` exited 0 for each of three changes to the
+`dual-8-1-0` warm-up (`code: false`, `code: 0.0` or `timeout: true`).
+With the strict completion check each exited 1. The controls recipe exited
+0 under `PYTHONOPTIMIZE=2`, including the seven checks for missing samples,
+worker, timing, prefix, exit status, input digest and seed evidence.
+Replay uses the original completion check text only to verify the hosted
+source and seed hashes. Every sample must now have an integer exit code
+matching its expected status and no timeout.
+
 The replay checked all 13 sanity records. Bag and inline each reached 6
 states with 7 generations. Drop exited 11, keep and the inline probe
 exited 12, pairwise reconstruction added the empty seventh state, and the

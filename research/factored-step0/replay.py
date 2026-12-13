@@ -66,10 +66,17 @@ def main(artifact: Path) -> None:
         machine.splitlines()[0] == meta["head"] and artifact.name == "factored-step0-" + meta["head"],
         "revision",
     )
-    require(sha(Path(b.__file__)) == meta["harness_sha256"], "harness changed")
+    source = Path(b.__file__).read_text()
+    if meta["head"] == "79a044ad5587372aece2cd863c34480da06d7087":
+        # Run 49047515451 predates the strict completion guard. Reconstruct
+        # only those two lines for hashing, never for execution. The entire
+        # measured source and each mutant must still match the recorded hashes.
+        source = source.replace("from completion import completed\n", "", 1).replace(
+            "require(completed(result, code),", 'require(result.get("code") == code,', 1
+        )
+    require(hashlib.sha256(source.encode()).hexdigest() == meta["harness_sha256"], "harness changed")
     require(sha(Path(b.perf.__file__)) == meta["perf_sha256"], "timer changed")
     # Each seed used a disposable copy with exactly one known source change.
-    source = Path(b.__file__).read_text()
     log = (artifact / "seeds.log").read_text().splitlines()
     require(len(SEEDS) == 17, "seed count")
     for name, old, new, rejection in SEEDS + [("ambient", "", "", None)]:

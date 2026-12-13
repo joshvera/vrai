@@ -11,6 +11,7 @@ import statistics
 import subprocess
 import sys
 from dataclasses import dataclass
+from completion import completed
 
 ROOT = Path(__file__).resolve().parents[2] / "spock"
 sys.path.insert(0, str(ROOT / "bench/perf"))
@@ -58,7 +59,7 @@ def run(
     result = perf.run(cmd, ENV, 300)
     result.update(cmd=cmd, spec_sha256=sha(path))
     (OUT / f"{label}.json").write_text(json.dumps(result))
-    require(result.get("code") == code, (label, result))
+    require(completed(result, code), (label, result))
     r = json.loads(result["out"])
     actual = r["outcome"].copy()
     if "location" not in outcome:

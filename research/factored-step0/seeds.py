@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from completion import completed
+
 SEEDS = [
     # name, unique source anchor, replacement, expected rejection
     ("ring", 'run(name, path, "bag")', 'run(name, path, "lossy")', "bag"),
@@ -79,7 +81,7 @@ def verify_seed(name: str, out: Path, failure: list) -> None:
     if name in RAW:
         label, *expected = RAW[name]
         raw = json.loads((out / f"{label}.json").read_text())
-        if raw.get("code") != expected[0]:
+        if not completed(raw, expected[0]):
             raise ValueError((name, raw))
         report = json.loads(raw["out"])
         actual = [raw["code"], report["outcome"]["kind"], report["distinct"], report["generated"]]
@@ -114,6 +116,7 @@ def check() -> None:
         with TemporaryDirectory(dir=Path.cwd().parent) as folder:
             tmp = Path(folder)
             shutil.copy("justfile", tmp)
+            shutil.copy("completion.py", tmp)
             (tmp / "baseline.py").write_text(source.replace(old, new))
             (tmp / "release").symlink_to(target / "release", target_is_directory=True)
             if name == "ambient":
