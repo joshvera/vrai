@@ -275,7 +275,22 @@ open Surface
             ``Witness.Arithmetic.comparison, ``Witness.Arithmetic.equality,
             ``Witness.Arithmetic.outside, ``Witness.Arithmetic.inputs,
             ``Witness.Arithmetic.recordings, ``Inventory.complete_arithmetic,
-            ``Witness.Arithmetic.complete] do
+            ``Witness.Arithmetic.complete,
+            ``GroupedOperand.binary, ``ArithFormula.grouped, ``Mixed.grouped_positions,
+            ``Mixed.group_positions, ``Mixed.group_closed, ``Mixed.grouped_closed,
+            ``Mixed.grouped_bound, ``Mixed.group_bound, ``Mixed.group_inputs,
+            ``Mixed.Scoped.block_tail, ``Mixed.grouped_context_free, ``Mixed.integer_group,
+            ``Mixed.grouped_runs_both, ``Mixed.grouped_runs, ``Mixed.group_test_body,
+            ``Mixed.group_context_free, ``Mixed.group_runs, ``Mixed.grouped_locals,
+            ``Mixed.group_locals, ``Mixed.group_inside, ``Mixed.group_advance,
+            ``Mixed.group_keeps, ``Mixed.group_types, ``Mixed.group_names,
+            ``Mixed.grouped_translate, ``Mixed.group_test_translate, ``Mixed.group_no_bv,
+            ``Mixed.group_translate, ``Mixed.group_predicate, ``Inventory.WithArithmetic.groups,
+            ``Inventory.WithGroups.advance, ``Inventory.group_loop,
+            ``Inventory.Targets.group_fields, ``Inventory.group_terms, ``Inventory.group_reads,
+            ``Witness.Groups.comparison, ``Witness.Groups.equality, ``Witness.Groups.outside,
+            ``Witness.Groups.inputs, ``Witness.Groups.recordings, ``Inventory.complete_groups,
+            ``Witness.Groups.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

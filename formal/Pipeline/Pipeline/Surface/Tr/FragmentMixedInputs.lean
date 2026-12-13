@@ -7,12 +7,15 @@ open _root_.Surface _root_.Surface.Check
 
 variable {s : Schema} {h : Header} {e : _root_.Surface.Expr} {ps qs : TypeWrites} {n : Nat}
 
-theorem arith_closed {xs} (tree : ArithFormula e ps qs xs n) (d : Nat) : needsContext d e = false := by
+theorem group_closed {xs} (tree : GroupedFormula e ps qs xs n) (d : Nat) : needsContext d e = false := by
   induction tree generalizing d with
   | group _ _ _ ih => cases d with
     | zero => rfl
     | succ d => exact ih d
   | _ => cases d <;> rfl
+
+theorem arith_closed {xs} (tree : ArithFormula e ps qs xs n) (d : Nat) : needsContext d e = false := by
+  exact group_closed tree.grouped d
 
 theorem numeric_closed {xs} (tree : NumericFormula e ps qs xs n) (d : Nat) : needsContext d e = false := by
   exact arith_closed tree.arith d
@@ -189,6 +192,15 @@ theorem Input.group {sp outer} (input : Input s h (.mk (.block (.mk [] e outer))
 theorem operand_closed {xs} (tree : ArithOperand e ps qs xs n) (d : Nat) : needsContext d e = false := by
   cases tree <;> cases d <;> rfl
 
+theorem grouped_closed {xs} (tree : GroupedOperand e ps qs xs n) (d : Nat) :
+    needsContext d e = false := by
+  induction tree generalizing d with
+  | plain a => exact operand_closed a d
+  | group _ _ _ ih => cases d with
+    | zero => rfl
+    | succ d => exact ih d
+  | _ => cases d <;> rfl
+
 theorem int_closed {xs} (tree : IntOperand e ps xs n) (d : Nat) : needsContext d e = false := by
   cases tree <;> cases d <;> rfl
 
@@ -228,6 +240,30 @@ theorem operand_bound {xs} (tree : ArithOperand e ps qs xs n) {d action want t}
       obtain ⟨_,hl,_,hr,_⟩ := typed
       exact Nat.succ_le_succ (Nat.max_le.mpr ⟨il hl,ir hr⟩)
 
+theorem grouped_bound {xs} (tree : GroupedOperand e ps qs xs n) {d action want t}
+    (typed : infer s h d action want e = some t) : n ≤ d := by
+  unfold infer at typed
+  induction tree generalizing d action want t with
+  | plain a => exact operand_bound (s := s) (h := h) a typed
+  | group _ _ _ ih =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      rw [expr] at typed
+      simp only [block,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+        Option.bind_eq_some_iff,Option.some.injEq] at typed
+      obtain ⟨_,⟨_,sub,rfl⟩,rfl⟩ := typed
+      exact Nat.succ_le_succ (ih sub)
+  | pair _ _ _ left _ il ir | more _ _ _ left _ il ir =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      rw [expr] at typed
+      simp only [grouped_closed left, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at typed
+      obtain ⟨_,hl,_,hr,_⟩ := typed
+      exact Nat.succ_le_succ (Nat.max_le.mpr ⟨il hl,ir hr⟩)
+
 theorem int_bound {xs} (tree : IntOperand e ps xs n) {d action want t}
     (typed : infer s h d action want e = some t) : n ≤ d := by
   obtain ⟨_,a⟩ := tree.arith
@@ -237,7 +273,7 @@ theorem Input.pair {op r sp} (input : Input s h (.mk (.binary op e r) sp))
     (tree : Mixed e ps qs n) : Input s h e ∧ Input s h r := by
   exact input.param_pair tree.params
 
-theorem arith_bound {xs} (tree : ArithFormula e ps qs xs n) {d action want t}
+theorem group_bound {xs} (tree : GroupedFormula e ps qs xs n) {d action want t}
     (typed : infer s h d action want e = some t) : n ≤ d ∧ t.ty = .bool := by
   unfold infer at typed
   induction tree generalizing d action want t with
@@ -253,11 +289,11 @@ theorem arith_bound {xs} (tree : ArithFormula e ps qs xs n) {d action want t}
     | zero => contradiction
     | succ d =>
       rw [expr] at typed
-      simp only [operand_closed left, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+      simp only [grouped_closed left, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at typed
       obtain ⟨l,hl,r,hr,_,rfl,_,op,rfl⟩ := typed
       refine ⟨Nat.succ_le_succ (Nat.max_le.mpr
-        ⟨operand_bound (s := s) (h := h) left hl,operand_bound (s := s) (h := h) right hr⟩),?_⟩
+        ⟨grouped_bound (s := s) (h := h) left hl,grouped_bound (s := s) (h := h) right hr⟩),?_⟩
       unfold binary at op
       obtain ⟨_,_,result⟩ := Option.bind_eq_some_iff.mp op
       dsimp only at result
@@ -285,7 +321,7 @@ theorem arith_bound {xs} (tree : ArithFormula e ps qs xs n) {d action want t}
     | zero => contradiction
     | succ d =>
       rw [expr] at typed
-      simp only [arith_closed left, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+      simp only [group_closed left, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
         Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at typed
       obtain ⟨l, hl, r, hr, _, rfl, _, op, rfl⟩ := typed
       have a := il hl
@@ -293,6 +329,10 @@ theorem arith_bound {xs} (tree : ArithFormula e ps qs xs n) {d action want t}
       simp only [a.2, b.2] at op
       cases op
       exact ⟨Nat.succ_le_succ (Nat.max_le.mpr ⟨a.1, b.1⟩), rfl⟩
+
+theorem arith_bound {xs} (tree : ArithFormula e ps qs xs n) {d action want t}
+    (typed : infer s h d action want e = some t) : n ≤ d ∧ t.ty = .bool := by
+  exact group_bound tree.grouped typed
 
 theorem numeric_bound {xs} (tree : NumericFormula e ps qs xs n) {d action want t}
     (typed : infer s h d action want e = some t) : n ≤ d ∧ t.ty = .bool := by
@@ -306,17 +346,22 @@ theorem bound (tree : Mixed e ps qs n) {d action want t}
     (typed : infer s h d action want e = some t) : n ≤ d ∧ t.ty = .bool := by
   exact param_bound tree.params typed
 
-theorem arith_inputs {xs} {outer} (tree : ArithFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+theorem group_inputs {xs} {outer} (tree : GroupedFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (input : BodyInput s h) (placed : Syntax.Placed h.2) (sig : Signature s h) :
     Input s h e ∧ n ≤ 16 := by
   obtain ⟨_, run, result⟩ := input
   simp only [shape, block, List.forIn_nil, pure, Option.bind_eq_bind, Option.bind_some,
     Option.bind_eq_some_iff, Option.some.injEq] at run
   obtain ⟨_, sub, rfl⟩ := run
-  obtain ⟨depth, ty⟩ := arith_bound (s := s) (h := h) tree sub
+  obtain ⟨depth, ty⟩ := group_bound (s := s) (h := h) tree sub
   refine ⟨⟨placed,sig,?_,16,_,_,_,sub⟩, depth⟩
   simp only [ty, resultSort] at result
   cases k : h.2.kind <;> simp [k] at result ⊢ <;> contradiction
+
+theorem arith_inputs {xs} {outer} (tree : ArithFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
+    (input : BodyInput s h) (placed : Syntax.Placed h.2) (sig : Signature s h) :
+    Input s h e ∧ n ≤ 16 := by
+  exact group_inputs tree.grouped shape input placed sig
 
 theorem numeric_inputs {xs} {outer} (tree : NumericFormula e ps qs xs n) (shape : h.2.body = .mk [] e outer)
     (input : BodyInput s h) (placed : Syntax.Placed h.2) (sig : Signature s h) :

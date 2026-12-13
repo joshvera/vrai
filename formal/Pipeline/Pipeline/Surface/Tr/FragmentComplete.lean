@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentArithWitness
+import Pipeline.Surface.Tr.FragmentGroupWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -343,14 +343,21 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
 
 /-- Integer comparisons can infer either side first and occur under
 Boolean connectives. The extra hypothesis only describes body syntax. -/
+theorem complete_groups {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithGroups h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := group_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 theorem complete_arithmetic {g : Graph} {m : String} {src : Source}
     (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithArithmetic h) :
     ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src st t := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := arith_terms v forms
-  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
-  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+  exact complete_groups v (fun f i k j => (forms f i k j).groups)
 
 theorem complete_integers {g : Graph} {m : String} {src : Source}
     (v : Valid g m src)
@@ -403,6 +410,14 @@ theorem complete_extended {g : Graph} {m : String} {src : Source}
 end Inventory
 
 namespace Witness
+
+theorem Groups.complete :
+    ∃ src st t, Valid Groups.graph "tiny" src ∧ Front.run Groups.graph "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept Groups.graph "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨⟨src,v⟩,forms,_⟩ := Groups.inputs
+  obtain ⟨st,t,ok⟩ := Inventory.complete_groups v forms
+  exact ⟨src,st,t,v,ok⟩
 
 theorem Arithmetic.complete :
     ∃ src st t, Valid Arithmetic.graph "tiny" src ∧ Front.run Arithmetic.graph "tiny" = .ok st ∧

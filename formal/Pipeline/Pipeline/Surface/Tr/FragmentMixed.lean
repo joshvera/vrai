@@ -181,6 +181,61 @@ inductive ArithFormula : _root_.Surface.Expr → TypeWrites → TypeWrites → L
       (left : ArithFormula l ls lf xs a) (right : ArithFormula r rs rf ys b) :
       ArithFormula (.mk (.binary .and l r) sp) ((sp,.flag) :: (rs ++ lf)) (rs ++ lf) (ys ++ xs) (max a b + 1)
 
+/-- A statement-free integer block terminates the surrounding chain.
+Its tail starts a new direct traversal and the outer expression has
+its own Int recording. Both share the same path resolutions. -/
+inductive GroupedOperand : _root_.Surface.Expr → TypeWrites → TypeWrites → LocalWrites → Nat → Prop where
+  | plain {e ps qs xs n} (tree : ArithOperand e ps qs xs n) : GroupedOperand e ps qs xs n
+  | group {e ps qs xs n} (sp outer : Span) (child : GroupedOperand e ps qs xs n) :
+      GroupedOperand (.mk (.block (.mk [] e outer)) sp) ((sp,.number) :: ps) [] xs (n+1)
+  | pair {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp} (sp : Span)
+      (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
+      (left : GroupedOperand l ls lf xs a) (right : GroupedOperand r rs rf ys b) :
+      GroupedOperand (.mk (.binary op l r) sp) ((sp,.number) :: orderedPair l r ls rs)
+        (firstMarks op l r ls rs) (orderedPair l r xs ys) (max a b + 1)
+  | more {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp} (sp : Span)
+      (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
+      (left : GroupedOperand l ls lf xs a) (right : GroupedOperand r rs rf ys b) :
+      GroupedOperand (.mk (.binary op l r) sp) ((sp,.number) :: (rs ++ lf))
+        (rs ++ lf) (ys ++ xs) (max a b + 1)
+
+theorem GroupedOperand.binary {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp}
+    (sp : Span) (arith : op = .add ∨ op = .sub)
+    (left : GroupedOperand l ls lf xs a) (right : GroupedOperand r rs rf ys b) :
+    ∃ ps qs zs, GroupedOperand (.mk (.binary op l r) sp) ps qs zs (max a b + 1) := by
+  cases same : leftChain op l with
+  | false => exact ⟨_,_,_,.pair sp arith same left right⟩
+  | true => exact ⟨_,_,_,.more sp arith same left right⟩
+
+inductive GroupedFormula : _root_.Surface.Expr → TypeWrites → TypeWrites → LocalWrites → Nat → Prop where
+  | lit (b : Bool) (sp : Span) : GroupedFormula (.mk (.bool b) sp) [(sp,.flag)] [(sp,.flag)] [] 1
+  | test {l r ls rs lf rf xs ys a b} {op : _root_.Surface.BinaryOp} (sp : Span) (cmp : op = .lt ∨ op = .eq)
+      (left : GroupedOperand l ls lf xs a) (right : GroupedOperand r rs rf ys b) :
+      GroupedFormula (.mk (.binary op l r) sp)
+        ((sp,.flag) :: orderedPair l r ls rs) ((sp,.flag) :: orderedPair l r ls rs)
+        (orderedPair l r xs ys) (max a b + 1)
+  | neg {e ps qs xs n} (sp : Span) (child : GroupedFormula e ps qs xs n) :
+      GroupedFormula (.mk (.unary .not e) sp) ((sp,.flag) :: ps) ((sp,.flag) :: ps) xs (n+1)
+  | group {e ps qs xs n} (sp outer : Span) (child : GroupedFormula e ps qs xs n) :
+      GroupedFormula (.mk (.block (.mk [] e outer)) sp) ((sp,.flag) :: ps) ((sp,.flag) :: ps) xs (n+1)
+  | equal {l r ls rs lf rf xs ys a b} (sp : Span)
+      (left : GroupedFormula l ls lf xs a) (right : GroupedFormula r rs rf ys b) :
+      GroupedFormula (.mk (.binary .eq l r) sp) ((sp,.flag) :: (rs ++ ls))
+        ((sp,.flag) :: (rs ++ ls)) (ys ++ xs) (max a b + 1)
+  | conj {l r ls rs lf rf xs ys a b} (sp : Span)
+      (left : GroupedFormula l ls lf xs a) (right : GroupedFormula r rs rf ys b) :
+      GroupedFormula (.mk (.binary .and l r) sp) ((sp,.flag) :: (rs ++ lf)) (rs ++ lf) (ys ++ xs) (max a b + 1)
+
+theorem ArithFormula.grouped {e ps qs xs n} (tree : ArithFormula e ps qs xs n) :
+    GroupedFormula e ps qs xs n := by
+  induction tree with
+  | lit => exact .lit _ _
+  | test sp op l r => exact .test sp op (.plain l) (.plain r)
+  | neg _ _ ih => exact .neg _ ih
+  | group _ _ _ ih => exact .group _ _ ih
+  | equal _ _ _ il ir => exact .equal _ il ir
+  | conj _ _ _ il ir => exact .conj _ il ir
+
 theorem NumericFormula.arith {e ps qs xs n} (tree : NumericFormula e ps qs xs n) :
     ArithFormula e ps qs xs n := by
   induction tree with
@@ -298,12 +353,36 @@ theorem operand_positions {outer xs} (tree : ArithOperand e ps qs xs n)
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
     exact join .number (il loc.binary.1).2 (ir loc.binary.2.1).1 a.span b.span sep
 
+theorem grouped_positions {outer xs} (tree : GroupedOperand e ps qs xs n)
+    (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by
+  induction tree with
+  | plain a => exact operand_positions a loc
+  | @group e _ _ _ _ _ _ _ ih =>
+    cases e
+    exact ⟨enclose (ih loc.group).1 loc.tight.group.span (.inr loc.group_end),
+      ⟨by simp,by simp [Distinct]⟩⟩
+  | @pair l r _ _ _ _ _ _ _ _ _ _ _ _ _ _ il ir =>
+    cases l; cases r
+    obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
+    have u := (il loc.binary.1).1
+    have v := (ir loc.binary.2.1).1
+    have result := paired .number u v a.span b.span sep
+    refine ⟨result,?_⟩
+    unfold firstMarks
+    split
+    · exact (join .number u v a.span b.span sep).2
+    · exact ⟨(List.forall_mem_cons.mp result.inside).2,(List.pairwise_cons.mp result.unique).2⟩
+  | @more l r _ _ _ _ _ _ _ _ _ _ _ _ _ _ il ir =>
+    cases l; cases r
+    obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
+    exact join .number (il loc.binary.1).2 (ir loc.binary.2.1).1 a.span b.span sep
+
 theorem int_positions {outer xs} (tree : IntOperand e ps xs n)
     (loc : Syntax.Located outer e) : Range e.sp ps := by
   obtain ⟨_,a⟩ := tree.arith
   exact (operand_positions a loc).1
 
-theorem arith_positions {outer xs} (tree : ArithFormula e ps qs xs n)
+theorem group_positions {outer xs} (tree : GroupedFormula e ps qs xs n)
     (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by
   induction tree with
   | lit =>
@@ -312,8 +391,8 @@ theorem arith_positions {outer xs} (tree : ArithFormula e ps qs xs n)
   | @test l r _ _ _ _ _ _ _ _ _ _ _ left right =>
     cases l; cases r
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
-    have u := paired .flag (operand_positions left loc.binary.1).1
-      (operand_positions right loc.binary.2.1).1 a.span b.span sep
+    have u := paired .flag (grouped_positions left loc.binary.1).1
+      (grouped_positions right loc.binary.2.1).1 a.span b.span sep
     exact ⟨u,u⟩
   | @neg e _ _ _ _ _ _ ih =>
     cases e
@@ -332,6 +411,10 @@ theorem arith_positions {outer xs} (tree : ArithFormula e ps qs xs n)
     cases l; cases r
     obtain ⟨a,b,_,sep,_⟩ := loc.tight.binary
     exact join .flag (il loc.binary.1).2 (ir loc.binary.2.1).1 a.span b.span sep
+
+theorem arith_positions {outer xs} (tree : ArithFormula e ps qs xs n)
+    (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by
+  exact group_positions tree.grouped loc
 
 theorem numeric_positions {outer xs} (tree : NumericFormula e ps qs xs n)
     (loc : Syntax.Located outer e) : Range e.sp ps ∧ Range e.sp qs := by

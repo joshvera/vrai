@@ -157,8 +157,79 @@ theorem int_translate (tree : IntOperand e ps xs n) (plain : NamedLt.Plain last)
   obtain ⟨t,_,ok⟩ := operand_translate a plain scalar input ok safe (.inl saved) names fuel depth
   exact ⟨t,ok⟩
 
-theorem arith_test_translate {l r ls rs lf rf ys a b sp} {op : _root_.Surface.BinaryOp}
-    (cmp : op = .lt ∨ op = .eq) (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b)
+/-- A block retains its tail term without merging the arithmetic
+on either side of the scope boundary. -/
+inductive GroupedTerm : _root_.Surface.Expr → Tm .empty (Pipeline.Model.selfTy .int) .int → Prop where
+  | plain {e t} (old : OperandTerm e t) : GroupedTerm e t
+  | group {e t} (sp outer : Span) (child : GroupedTerm e t) :
+      GroupedTerm (.mk (.block (.mk [] e outer)) sp) t
+  | add {l r x y} (sp) (a : GroupedTerm l x) (b : GroupedTerm r y) :
+      GroupedTerm (.mk (.binary .add l r) sp) (.add x y)
+  | sub {l r x y} (sp) (a : GroupedTerm l x) (b : GroupedTerm r y) :
+      GroupedTerm (.mk (.binary .sub l r) sp) (.sub x y)
+
+theorem grouped_translate (tree : GroupedOperand e ps qs xs n) (plain : NamedLt.Plain last)
+    (scalar : Scalar s id last) (input : Input s h e)
+    {outer} (ok : Syntax.Located outer e)
+    (safe : ∀ p, Syntax.Inside outer p → bvAt (NamedLt.bound h last) p = none)
+    (saved : Reads id (NamedLt.bound h last) ps ∨
+      (∃ op, leftChain op e = true) ∧ Reads id (NamedLt.bound h last) qs)
+    (names : Names (NamedLt.bound h last) xs)
+    (fuel : Nat) (depth : 3 * n ≤ fuel) :
+    ∃ t : Tm .empty (Pipeline.Model.selfTy .int) .int, GroupedTerm e t ∧
+      tr fuel .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) e = .ok ⟨.int,t⟩ := by
+  have state : (NamedLt.bound h last).st = last := (Witness.Action.context_frame true h last).1
+  have no : NamedLt.Plain (NamedLt.bound h last).st := state.symm ▸ plain
+  induction tree generalizing fuel with
+  | plain a =>
+    obtain ⟨t,ordered,run⟩ := operand_translate a plain scalar input ok safe saved names fuel depth
+    exact ⟨t,.plain ordered,run⟩
+  | group sp outer child ih =>
+    obtain ⟨d,rfl⟩ : ∃ j, fuel = j+2 := ⟨fuel-2,by omega⟩
+    obtain hit | ⟨⟨_,bad⟩,_⟩ := saved
+    · obtain ⟨t,ordered,run⟩ := ih input.group ok.group
+        (.inl (List.forall_mem_cons.mp hit).2) names d (by omega)
+      refine ⟨t,.group sp outer ordered,?_⟩
+      rw [tr,no.want]
+      simp only [trBlock,run]
+    · contradiction
+  | @pair l r ls rs lf rf xs ys a b op sp arith single left right il ir
+  | @more l r ls rs lf rf xs ys a b op sp arith single left right il ir =>
+    obtain ⟨d,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
+    obtain ⟨a,b⟩ := input.split_pair (grouped_closed left)
+    obtain ⟨u,v⟩ := operands ok
+    have splitReads :
+        (Reads id (NamedLt.bound h last) ls ∨
+          (∃ k, leftChain k l = true) ∧ Reads id (NamedLt.bound h last) lf) ∧
+        Reads id (NamedLt.bound h last) rs := by
+      have hit := saved.imp_right And.right
+      first
+      | obtain ⟨sl,sr⟩ := pair_reads hit
+        exact ⟨.inl sl,sr⟩
+      | obtain ⟨sr,sl⟩ := List.forall_mem_append.mp
+          (hit.elim (fun ok => (List.forall_mem_cons.mp ok).2) (fun x => x))
+        exact ⟨.inr ⟨⟨op,single⟩,sl⟩,sr⟩
+    have locals : Names (NamedLt.bound h last) xs ∧ Names (NamedLt.bound h last) ys := by
+      first | exact separate names | exact (List.forall_mem_append.mp names).symm
+    obtain ⟨y,ty,rhs⟩ := ir b v (.inl splitReads.2) locals.2 d (by omega)
+    rcases arith with rfl | rfl
+    · obtain ⟨x,tx,lhs⟩ := il a u splitReads.1 locals.1 d (by omega)
+      refine ⟨Tm.add x y,.add _ tx ty,?_⟩
+      rw [tr,no.want]
+      change trBinary (d+2) .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) .add l r = _
+      rw [trBinary]
+      simp only [safe _ (within u),safe _ (within v),at_int d lhs,at_int d rhs]
+      rfl
+    · obtain ⟨x,tx,lhs⟩ := il a u splitReads.1 locals.1 (d+1) (by omega)
+      refine ⟨Tm.sub x y,.sub _ tx ty,?_⟩
+      rw [tr,no.want]
+      change trBinary (d+2) .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) .sub l r = _
+      rw [trBinary]
+      simp only [safe _ (within u),safe _ (within v),lhs,Bind.bind,Except.bind,at_int d rhs]
+      rfl
+
+theorem group_test_translate {l r ls rs lf rf ys a b sp} {op : _root_.Surface.BinaryOp}
+    (cmp : op = .lt ∨ op = .eq) (left : GroupedOperand l ls lf xs a) (right : GroupedOperand r rs rf ys b)
     (plain : NamedLt.Plain last) (scalar : Scalar s id last)
     (input : Input s h (.mk (.binary op l r) sp))
     {outer} (ok : Syntax.Located outer (.mk (.binary op l r) sp))
@@ -172,26 +243,40 @@ theorem arith_test_translate {l r ls rs lf rf ys a b sp} {op : _root_.Surface.Bi
   obtain ⟨d,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
   have state : (NamedLt.bound h last).st = last := (Witness.Action.context_frame true h last).1
   have no : NamedLt.Plain (NamedLt.bound h last).st := state.symm ▸ plain
-  obtain ⟨i,j⟩ := input.split_pair (operand_closed left)
+  obtain ⟨i,j⟩ := input.split_pair (grouped_closed left)
   obtain ⟨u,v⟩ := operands ok
   obtain ⟨sl,sr⟩ := separate saved
   obtain ⟨nl,nr⟩ := separate names
-  obtain ⟨y,_,rhs⟩ := operand_translate right plain scalar j v safe (.inl sr) nr d (by omega)
+  obtain ⟨y,_,rhs⟩ := grouped_translate right plain scalar j v safe (.inl sr) nr d (by omega)
   rcases cmp with rfl | rfl
-  · obtain ⟨x,_,lhs⟩ := operand_translate left plain scalar i u safe (.inl sl) nl d (by omega)
+  · obtain ⟨x,_,lhs⟩ := grouped_translate left plain scalar i u safe (.inl sl) nl d (by omega)
     refine ⟨Tm.lt x y,?_⟩
     rw [tr,no.want]
     change trBinary (d+2) .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) .lt l r = _
     rw [trBinary]
     simp only [safe _ (within u),safe _ (within v),at_int d lhs,at_int d rhs]
     rfl
-  · obtain ⟨x,_,lhs⟩ := operand_translate left plain scalar i u safe (.inl sl) nl (d+1) (by omega)
+  · obtain ⟨x,_,lhs⟩ := grouped_translate left plain scalar i u safe (.inl sl) nl (d+1) (by omega)
     refine ⟨Tm.eq x y,?_⟩
     rw [tr,no.want]
     change trBinary (d+2) .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) .eq l r = _
     rw [trBinary]
     simp only [safe _ (within u),safe _ (within v),lhs,Bind.bind,Except.bind,at_int d rhs]
     rfl
+
+theorem arith_test_translate {l r ls rs lf rf ys a b sp} {op : _root_.Surface.BinaryOp}
+    (cmp : op = .lt ∨ op = .eq) (left : ArithOperand l ls lf xs a) (right : ArithOperand r rs rf ys b)
+    (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (input : Input s h (.mk (.binary op l r) sp))
+    {outer} (ok : Syntax.Located outer (.mk (.binary op l r) sp))
+    (safe : ∀ p, Syntax.Inside outer p → bvAt (NamedLt.bound h last) p = none)
+    (saved : Reads id (NamedLt.bound h last) (orderedPair l r ls rs))
+    (names : Names (NamedLt.bound h last) (orderedPair l r xs ys))
+    (fuel : Nat) (depth : 3 * (max a b + 1) ≤ fuel) :
+    ∃ t : Tm .empty (Pipeline.Model.selfTy .int) .bool,
+      tr fuel .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last)
+        (.mk (.binary op l r) sp) = .ok ⟨.bool,t⟩ := by
+  exact group_test_translate cmp (.plain left) (.plain right) plain scalar input ok safe saved names fuel depth
 
 theorem test_translate {l r ls rs ys a b sp} {op : _root_.Surface.BinaryOp}
     (cmp : op = .lt ∨ op = .eq) (left : IntOperand l ls xs a) (right : IntOperand r rs ys b)

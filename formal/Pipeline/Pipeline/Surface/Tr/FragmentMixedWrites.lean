@@ -166,11 +166,12 @@ private theorem local_scope (key : String) (st : St) (xs : LocalWrites) :
     generalize locals key st xs = t
     cases syn : t.synthetic <;> simp [push,saveLocal,syn]
 
-theorem Scoped.group {d e want} (a : Scoped s h id st ps xs) (outer : Span)
-    (run : ∀ u, Scoped s h id u ps xs →
-      (exprAt d e want).run u = .ok ({ty := .bool}, write id (headerKey h) u ps xs)) :
-    (blockAt (d+1) (.mk [] e outer) want).run st =
-      .ok ({ty := .bool}, write id (headerKey h) st ps xs) := by
+/-- Enter the empty scope once. Every successful tail returns its entire
+value (including literal metadata) and the same ordered writes after pop. -/
+theorem Scoped.block_tail {d e want} (a : Scoped s h id st ps xs) (outer : Span) :
+    ∃ u, Scoped s h id u ps xs ∧ ∀ v : V,
+      (exprAt d e want).run u = .ok (v, write id (headerKey h) u ps xs) →
+      (blockAt (d+1) (.mk [] e outer) want).run st = .ok (v, write id (headerKey h) st ps xs) := by
   have ready : Scoped s h id (push st) ps xs := by
     refine ⟨⟨⟨a.1.scalar.layout⟩,?_,a.1.distinct,?_⟩,a.2⟩
     · intro has
@@ -178,7 +179,8 @@ theorem Scoped.group {d e want} (a : Scoped s h id st ps xs) (outer : Span)
     · intro w m
       obtain ⟨b,c,d,f,g⟩ := a.1.fresh w m
       exact ⟨b,c,d,f,g⟩
-  have sub := run _ ready
+  refine ⟨_,ready,?_⟩
+  intro v sub
   have catch_run {act : Check.M V} {k : Check.Diag → Check.M V} {t : St} :
       (tryCatch act k).run t = tryCatch (act.run t) (fun diag => (k diag).run t) := rfl
   rw [write,local_scope,scope] at sub
@@ -187,6 +189,14 @@ theorem Scoped.group {d e want} (a : Scoped s h id st ps xs) (outer : Span)
   simp only [Check.scope, enter, leave, StateT.run_bind, StateT.run_modify,
     pure_bind, catch_run, List.forIn_nil, StateT.run_pure, sub]
   rfl
+
+theorem Scoped.group {d e want} (a : Scoped s h id st ps xs) (outer : Span)
+    (run : ∀ u, Scoped s h id u ps xs →
+      (exprAt d e want).run u = .ok ({ty := .bool}, write id (headerKey h) u ps xs)) :
+    (blockAt (d+1) (.mk [] e outer) want).run st =
+      .ok ({ty := .bool}, write id (headerKey h) st ps xs) := by
+  obtain ⟨u,ready,exit⟩ := a.block_tail (d := d) (e := e) (want := want) outer
+  exact exit _ (run u ready)
 
 theorem Ready.group {d e want} (a : Ready s h id st ps) (outer : Span)
     (run : ∀ u, Ready s h id u ps →
