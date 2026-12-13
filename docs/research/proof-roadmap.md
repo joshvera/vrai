@@ -176,9 +176,12 @@ deferrals as linked shortcuts in the affected design.
 | C5 | Preserve conditional safety transfer. Stronger equivalence or counterexample transfer requires its own theorem and review. |
 | C8 | Keep the historical pins and current narrow wording pending #259. Corrected evidence covers three configurations. Eviction-enabled reordering remains excluded. |
 
-Josh decides the supported source boundary, any incompatible semantic
-correction, the acceptable trusted base for released verdicts, the 0.16
-release surface and whether to resume redb step 5.
+Josh decided on 2026-12-13 to adopt the bounded first fragment in
+[proof-fragment.md](proof-fragment.md), widening it one construct at a time
+with proof cases for each. For #273, record residual trust per invocation and
+discharge parsing, export and execution links one by one. Fold the 0.16
+release scope into the 0.17 integration using freeze-and-exclude. Redb step 5
+remains deferred. Any incompatible semantic correction still needs a decision.
 
 No milestone automatically changes a headline claim. Update the reading
 packet and follow [REVIEW.md](../../REVIEW.md) when a reviewed statement,
