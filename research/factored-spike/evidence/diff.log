@@ -1,0 +1,37 @@
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 4.35s
+f765539402a9f9cdb89771c98b96271020e62459ed922d443841969d1a8c577e  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+1 test, 0 benchmarks
+
+running 1 test
+test factored::controls::factored_differentials ... m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=10
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=1 generated=2 depth=1 exit=0
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=2 generated=3 depth=2 exit=12
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=4 generated=4 depth=4 exit=12
+m: distinct=2 generated=2 depth=2 exit=12
+m: distinct=2 generated=2 depth=2 exit=12
+m: distinct=1 generated=1 depth=1 exit=0
+m: distinct=1 generated=1 depth=1 exit=11
+m: distinct=1 generated=2 depth=1 exit=0
+m: distinct=1 generated=2 depth=1 exit=0
+m: distinct=1 generated=3 depth=1 exit=0
+m: distinct=1 generated=3 depth=1 exit=0
+m: distinct=1 generated=2 depth=1 exit=0
+m: distinct=1 generated=2 depth=1 exit=0
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=0
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 104 filtered out; finished in 0.04s
+

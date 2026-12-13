@@ -1,0 +1,16 @@
+edc55f47569043af55e18e79721ae68e20ea724f2b54b6277561e41873005b4d  /private/tmp/factored-spike.DCfjCg/A
+35d22685362e959feb14fc0e45800096c296890f48e0dc4228679ecfb4be00f2  /private/tmp/factored-spike.DCfjCg/B
+5e0a034c764e374a95800fc766e47dadc183b017c3c5afae6d45cee16390e0d1  specs/simple_regular.spock
+1788f65c1b2e2f9867262056bfe628bb445a73d234246a2822a076763ec0ae8a  specs/key_value_store.spock
+A exit=0
+{"version":1,"spec":"specs/simple_regular.spock","model":"eight","outcome":{"kind":"ok"},"distinct":277726,"generated":1454776,"depth":25,"seconds":0.529018709,"unchecked":[],"seen_set":"packed","distinct_by_depth":[1,9,45,165,495,1279,2931,6075,11542,20294,33266,51130,74030,101382,131806,163262,193407,220047,241599,257407,267743,273631,276447,277471,277726],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}
+B exit=0
+{"version":1,"spec":"specs/simple_regular.spock","model":"eight","outcome":{"kind":"ok"},"distinct":277726,"generated":1454776,"depth":25,"seconds":0.656204791,"unchecked":[],"seen_set":"packed","distinct_by_depth":[1,9,45,165,495,1279,2931,6075,11542,20294,33266,51130,74030,101382,131806,163262,193407,220047,241599,257407,267743,273631,276447,277471,277726],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}
+C exit=0
+{"version":1,"spec":"specs/simple_regular.spock","model":"eight","outcome":{"kind":"ok"},"distinct":277726,"generated":1454776,"depth":25,"seconds":1.855925667,"unchecked":[],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}
+A exit=0
+{"version":1,"spec":"specs/key_value_store.spock","model":"small","outcome":{"kind":"ok"},"distinct":3409605,"generated":56349379,"depth":23,"seconds":23.597676791,"unchecked":[],"seen_set":"packed","distinct_by_depth":[1,4,19,66,202,613,1797,5119,13912,35246,82893,180063,358837,654841,1090450,1643430,2233648,2753689,3120293,3316554,3390438,3407721,3409605],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}
+B exit=0
+{"version":1,"spec":"specs/key_value_store.spock","model":"small","outcome":{"kind":"ok"},"distinct":3409605,"generated":56349379,"depth":23,"seconds":37.843226125,"unchecked":[],"seen_set":"packed","distinct_by_depth":[1,4,19,66,202,613,1797,5119,13912,35246,82893,180063,358837,654841,1090450,1643430,2233648,2753689,3120293,3316554,3390438,3407721,3409605],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}
+C exit=0
+{"version":1,"spec":"specs/key_value_store.spock","model":"small","outcome":{"kind":"ok"},"distinct":3409605,"generated":56349379,"depth":23,"seconds":224.889056417,"unchecked":[],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}

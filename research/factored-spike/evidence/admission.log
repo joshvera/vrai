@@ -1,0 +1,37 @@
+cd spock && GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 ../research/factored-spike/admission.py '/private/tmp/factored-spike.DCfjCg'
+SHA-256 35d22685362e959feb14fc0e45800096c296890f48e0dc4228679ecfb4be00f2 /private/tmp/factored-spike.DCfjCg/B
+bag --arms exit 2 error: the argument '--experimental-factored' cannot be used with '--arms'
+bag --ir exit 2 error: the argument '--experimental-factored' cannot be used with '--ir'
+bag --symbolic exit 2 error: the argument '--experimental-factored' cannot be used with '--symbolic'
+bag --gpu exit 2 error: the argument '--experimental-factored' cannot be used with '--gpu'
+bag --coi exit 2 error: the argument '--experimental-factored' cannot be used with '--coi'
+bag --por exit 2 error: the argument '--experimental-factored' cannot be used with '--por'
+bag --reduce exit 2 error: the argument '--experimental-factored' cannot be used with '--reduce'
+bag --dump-smt exit 2 error: the argument '--experimental-factored' cannot be used with '--dump-smt'
+bag --experimental-contract-feasibility exit 2 error: the argument '--experimental-factored' cannot be used with '--experimental-contract-feasibility'
+bag --certificate /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/forbidden exit 2 error: the argument '--experimental-factored' cannot be used with '--certificate <FILE>'
+bag --ir-json /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/forbidden exit 2 error: the argument '--experimental-factored' cannot be used with '--ir-json <FILE>'
+bag --cache-dir /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/forbidden exit 2 error: the argument '--experimental-factored' cannot be used with '--cache-dir <DIR>'
+bag --workers 2 exit 150 error: experimental factored search requires one worker
+bag --max-distinct 1 exit 2 error: the argument '--experimental-factored' cannot be used with '--max-distinct <N>'
+bag --solver z3 exit 2 error: the argument '--experimental-factored' cannot be used with '--solver <SOLVER>'
+bag --timeout 30 exit 2 error: the argument '--experimental-factored' cannot be used with '--timeout <SECS>'
+bag --depth 10 exit 2 error: the argument '--experimental-factored' cannot be used with '--depth <N>'
+bag --cover guards exit 2 error: the argument '--experimental-factored' cannot be used with '--cover <WHAT>'
+bag --cover guards --cases /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/forbidden exit 2 error: the argument '--experimental-factored' cannot be used with '--cover <WHAT>'
+bag --cover guards --walk-seed 2 exit 2 error: the argument '--experimental-factored' cannot be used with '--cover <WHAT>'
+bag --cover guards --json --walk-seeds 1..2 exit 2 error: the argument '--experimental-factored' cannot be used with '--cover <WHAT>'
+bag --cover guards --json --walk-plans - exit 2 error: the argument '--experimental-factored' cannot be used with '--cover <WHAT>'
+bag --config /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/spock.toml exit 150 error: experimental factored search does not support GPU or state limits
+bag --config /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/spock.toml exit 150 error: experimental factored search does not support GPU or state limits
+live --json exit 150 examples/effects/token_ring.spock: experimental factored search unsupported: model settings outside init, next, assumptions, invariants, inductive and deadlock
+medium --json exit 150 specs/key_value_store.spock: experimental factored search unsupported: model settings outside init, next, assumptions, invariants, inductive and deadlock
+SHA-256 286bb2974a547b4e9258f2a30cfe5245c741c14859ced33c3fa63f8d5138de5f /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock
+m --json exit 150 /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock: experimental factored search unsupported: model settings outside init, next, assumptions, invariants, inductive and deadlock
+SHA-256 071f4b5b08380321362dd721a961cf6738fef3cd24160239e9ad45d3b2e52291 /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock
+m --json exit 150 /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock: experimental factored search unsupported: abstract model
+SHA-256 b92a93fb483e26cc0ee41a9cbea1937b13538ed6630bf7abbfaf12e21713cbb9 /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock
+m --json exit 150 /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock: experimental factored search unsupported: model settings outside init, next, assumptions, invariants, inductive and deadlock
+SHA-256 a7fc13d054dcda283206c526b766635a61571c7ed66ef4d46f59612f8c4d9f0d /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock
+m --json exit 150 /private/tmp/factored-spike.DCfjCg/tmp_v8h5fhy/x.spock: experimental factored search unsupported: unsupported domain Int
+30 refusals, uncached bag exit 0
