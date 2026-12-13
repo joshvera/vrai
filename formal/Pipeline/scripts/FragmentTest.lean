@@ -354,7 +354,20 @@ open Surface
             ``Inventory.first_reads, ``Witness.Initial.projection, ``Witness.Initial.dependency,
             ``Witness.Initial.constant, ``Witness.Initial.distinct, ``Witness.Initial.outside,
             ``Witness.Initial.inputs, ``Witness.Initial.recordings, ``Inventory.complete_first,
-            ``Witness.Initial.complete] do
+            ``Witness.Initial.complete,
+            ``Mixed.paired, ``Mixed.group_info, ``Mixed.arithmetic, ``Mixed.flat_of_info,
+            ``Mixed.longer, ``Mixed.separate, ``Mixed.pair_reads, ``Nested.inner_input_at,
+            ``Nested.block_runs, ``Nested.Checked.visitAtType, ``BlockMath.of_first,
+            ``BlockMath.Tree.derive, ``BlockMath.Tree.ranges, ``BlockMath.inputs,
+            ``BlockMath.ranges, ``BlockMath.Typed.info, ``BlockMath.Typed.runs_both,
+            ``BlockMath.Typed.runs, ``BlockMath.advance, ``BlockMath.Typed.translate,
+            ``BlockMath.predicate, ``Inventory.FirstForm.math, ``Inventory.WithFirst.math,
+            ``Inventory.FirstFuel.math, ``Inventory.MathFuel.advance, ``Inventory.math_loop,
+            ``Inventory.Targets.math_fields, ``Inventory.math_fuel, ``Inventory.math_terms,
+            ``Inventory.math_reads, ``Witness.Chains.subtraction, ``Witness.Chains.dependency,
+            ``Witness.Chains.addition, ``Witness.Chains.distinct, ``Witness.Chains.outside,
+            ``Witness.Chains.inputs, ``Witness.Chains.recordings, ``Inventory.complete_math,
+            ``Witness.Chains.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

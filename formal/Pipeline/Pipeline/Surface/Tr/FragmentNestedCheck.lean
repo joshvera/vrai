@@ -93,43 +93,70 @@ theorem pop {stmt tail b t} {expected : Option Check.Ty} {ty}
   rw [run]
   rfl
 
+/-- A nonempty integer block returns through either checker entry point.
+Only its expression recordings escape, even when the caller supplied Int. -/
+theorem block_runs {stmt tail b out expected}
+    (here : FreshType (write id (headerKey h) st ps xs) (headerKey h) sp)
+    (ctx : expected = none ∨ expected = some Check.Ty.int)
+    (run : (visitAt (d+3) expected (stmt :: ss) tail).run (inScope [] st) =
+      .ok ({ty := .int},inScope out (write id (headerKey h) st ps xs))) :
+    let after := write id (headerKey h) st ((sp,.number) :: ps) xs
+    let block := Expr.mk (.block (.mk (stmt :: ss) tail b)) sp
+    ((exprAt (d+4+3) block expected).run st = .ok ({ty := .int},after) ∧
+      (exprInnerAt (d+4+2) block expected).run st = .ok ({ty := .int},after)) ∧
+      after.body.scopes = st.body.scopes ∧
+      ∀ x, (Check.lookup x).run after =
+        .ok (st.body.scopes.findSome? (fun names => names.lookup x),after) := by
+  intro after block
+  have same : after.body = st.body :=
+    (frame _ _ _ _).2.2.2.2.trans (local_frame _ _ _).2.2.1
+  refine ⟨?_,congrArg Check.Body.scopes same,fun x => ?_⟩
+  · refine fresh_int_step (d := d+4) (e := block) (lit := none) (negLit := none)
+      here (by simp [block,Expr.k]) ctx ?_
+    unfold block
+    rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
+    simp only [Expr.k]
+    exact pop run
+  · simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,same]
+    rfl
+
 theorem nested_value {stmt tail b out}
     (ready : Ready s h id st ((sp,.number) :: u.types))
     (run : (visitAt (d+3) none (stmt :: ss) tail).run (inScope [] st) =
       .ok ({ty := .int},inScope out (write id (headerKey h) st u.types u.names))) :
     (exprAt (d+4+3) (.mk (.block (.mk (stmt :: ss) tail b)) sp) none).run st =
       .ok ({ty := .int},write id (headerKey h) st ((sp,.number) :: u.types) u.names) := by
-  refine (fresh_int_step (d := d+4) (e := .mk (.block (.mk (stmt :: ss) tail b)) sp)
-    (lit := none) (negLit := none) (want := none) (st := st)
-    ((ready.locals u.names).cons.1) (by simp [Expr.k]) (.inl rfl) ?_).1
-  rw [exprBodyAt] <;> try solve | simp
-  simp only [Expr.k]
-  exact pop run
+  exact (block_runs (b := b) (ready.locals u.names).cons.1 (.inl rfl) run).1.1
 
 /-- The inner induction runs on a fresh scope over the old stack.
 The continuation reuses the original stack, extended only by b. -/
-theorem Checked.visit (ok : Checked pred ns ss e w c) (ready : Ready s h id st w.types)
-    (live : Available ns sc st) (fuel : 6 * 16 + 4 * c ≤ d) :
-    ∃ out, (visitAt (d+3) (want pred) ss e).run (inScope sc st) =
+theorem Checked.visitAtType (ok : Checked pred ns ss e w c) (ready : Ready s h id st w.types)
+    (live : Available ns sc st) (fuel : 6 * 16 + 4 * c ≤ d)
+    {expected : Option Check.Ty}
+    (ctx : expected = want pred ∨ pred = false ∧ expected = some .int) :
+    ∃ out, (visitAt (d+3) expected ss e).run (inScope sc st) =
       .ok ({ty := resultTy pred},inScope out (write id (headerKey h) st w.types w.names)) := by
-  induction ok generalizing st sc d with
+  induction ok generalizing st sc d expected with
   | test cmp depth hit =>
+    have eq : expected = want true := ctx.resolve_right (by simp)
+    subst expected
     have run := cmp.run (slots ready live hit) (d := d) (by omega)
     rw [write_under] at run
     refine ⟨sc,?_⟩
     simp only [visitAt,List.forIn_nil,pure_bind,StateT.run_bind,show want true = some .bool from rfl,run]
     rfl
   | value tree depth hit =>
-    obtain ⟨_,_,run,_⟩ := tree.runs.1 (slots ready live hit) (d := d) (by omega) (.inl rfl)
+    have use : expected = none ∨ expected = some .int := ctx.imp_right And.right
+    obtain ⟨_,_,run,_⟩ := tree.runs.1 (slots ready live hit) (d := d) (by omega) use
     rw [write_under] at run
     refine ⟨sc,?_⟩
-    simp only [visitAt,List.forIn_nil,pure_bind,StateT.run_bind,show want false = none from rfl,run]
+    simp only [visitAt,List.forIn_nil,pure_bind,StateT.run_bind,run]
     rfl
   | @step b pred ns ss e u v flat n c tree depth hit _ ih =>
     have fresh : Ready s h id st (v.types ++ u.types) := ready
     obtain ⟨_,_,run,_⟩ := tree.runs.1 (slots fresh.append.1 live hit) (d := d) (by omega) (.inl rfl)
     rw [write_under] at run
-    obtain ⟨out,rest⟩ := ih ((fresh.locals u.names).append.2) (live.push _ _ _ _ _) (d := d) (by omega)
+    obtain ⟨out,rest⟩ := ih ((fresh.locals u.names).append.2) (live.push _ _ _ _ _) (d := d) (by omega) ctx
     refine ⟨out,?_⟩
     simp only [Writes.thenWrite,write_append]
     exact visitAt_cons b run rest
@@ -137,14 +164,20 @@ theorem Checked.visit (ok : Checked pred ns ss e w c) (ready : Ready s h id st w
     obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
     have fresh : Ready s h id st (v.types ++ ((sp,.number) :: u.types)) := ready
     have start := under fresh.append.1 sc
-    obtain ⟨_,body⟩ := ii start.cons.2 live.enter (d := d) (by omega)
+    obtain ⟨_,body⟩ := ii start.cons.2 live.enter (d := d) (by omega) (.inl rfl)
     have run := nested_value (b := block) (u := u) start body
     rw [write_under,← shape] at run
     obtain ⟨out,rest⟩ := ir ((fresh.locals u.names).append.2) (live.push _ _ _ _ _)
-      (d := d+4) (by omega)
+      (d := d+4) (by omega) ctx
     refine ⟨out,?_⟩
     simp only [Writes.thenWrite,Writes.mark,write_append]
     exact visitAt_cons b run rest
+
+theorem Checked.visit (ok : Checked pred ns ss e w c) (ready : Ready s h id st w.types)
+    (live : Available ns sc st) (fuel : 6 * 16 + 4 * c ≤ d) :
+    ∃ out, (visitAt (d+3) (want pred) ss e).run (inScope sc st) =
+      .ok ({ty := resultTy pred},inScope out (write id (headerKey h) st w.types w.names)) := by
+  exact ok.visitAtType ready live fuel (.inl rfl)
 
 /-- Before the enclosing let binds its result, the incoming lookup
 is restored for every spelling, including missing names and shadowed
@@ -158,15 +191,9 @@ theorem Checked.initializer {stmt b}
       .ok ({ty := .int},after) ∧ after.body.scopes = st.body.scopes ∧
       ∀ x, (Check.lookup x).run after =
         .ok (st.body.scopes.findSome? (fun names => names.lookup x),after) := by
-  intro after
-  have same : after.body = st.body :=
-    (frame _ _ _ _).2.2.2.2.trans (local_frame _ _ _).2.2.1
-  refine ⟨?_,congrArg Check.Body.scopes same,fun x => ?_⟩
-  case refine_2 =>
-    simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,same]
-    rfl
   obtain ⟨_,run⟩ := ok.visit ready.cons.2 live fuel
-  exact nested_value (u := w) ready run
+  have result := block_runs (b := b) (ready.locals w.names).cons.1 (.inl rfl) run
+  exact ⟨result.1.1,result.2⟩
 
 theorem block_ok (d : Nat) (fuel : 6 * 16 + 4 * c ≤ d) (depth : a ≤ 16)
     (ok : Checked true [f.first.binder.text] f.rest f.test w c)

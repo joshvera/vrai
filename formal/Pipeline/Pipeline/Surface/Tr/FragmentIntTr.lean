@@ -22,7 +22,7 @@ theorem operands {outer op l r sp}
   cases r
   exact ⟨ok.binary.1,ok.binary.2.1⟩
 
-private theorem separate {α : Type} {p : α → Prop} {l r : SExpr} {a b}
+theorem separate {α : Type} {p : α → Prop} {l r : SExpr} {a b}
     (both : ∀ w ∈ orderedPair l r a b, p w) :
     (∀ w ∈ a, p w) ∧ (∀ w ∈ b, p w) := by
   unfold orderedPair at both
@@ -64,7 +64,7 @@ inductive OperandTerm : _root_.Surface.Expr → Tm .empty (Pipeline.Model.selfTy
   | sub {l r x y} (sp) (a : OperandTerm l x) (b : OperandTerm r y) :
       OperandTerm (.mk (.binary .sub l r) sp) (.sub x y)
 
-private theorem pair_reads {cx id sp op l r ls rs}
+theorem pair_reads {cx id sp op l r ls rs}
     (saved : Reads id cx ((sp,.number)::orderedPair l r ls rs) ∨ Reads id cx (firstMarks op l r ls rs)) :
     Reads id cx ls ∧ Reads id cx rs := by
   rcases saved with all | flat

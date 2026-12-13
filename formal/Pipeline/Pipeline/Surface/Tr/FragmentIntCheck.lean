@@ -43,7 +43,7 @@ theorem grouped_context_free (tree : GroupedOperand e ps lf xs n) {fuel : Nat}
     | succ d => exact ih (Nat.le_of_succ_le_succ depth)
   | _ => cases fuel <;> first | contradiction | rfl
 
-private structure OperandInfo (e : _root_.Surface.Expr) (xs : LocalWrites) : Prop where
+structure OperandInfo (e : _root_.Surface.Expr) (xs : LocalWrites) : Prop where
   free : ∀ st, (needsContextAt checkDepth e).run st = .ok (false,st)
   literal : untypedLiteral e = literalForm e
   paths : literalForm e = true → xs = []
@@ -51,7 +51,7 @@ private structure OperandInfo (e : _root_.Surface.Expr) (xs : LocalWrites) : Pro
 private theorem plain_info (tree : ArithOperand e ps lf xs n) : OperandInfo e xs := by
   cases tree <;> exact ⟨fun _ => rfl,rfl,fun h => by first | contradiction | rfl⟩
 
-private theorem group_info (tree : GroupedOperand e ps lf xs n) (small : n ≤ 16) :
+theorem group_info (tree : GroupedOperand e ps lf xs n) (small : n ≤ 16) :
     OperandInfo e xs := by
   cases tree with
   | plain a => exact plain_info a
@@ -181,7 +181,7 @@ private theorem field {outer base field sp} {ref : FieldCopy.Base}
     atId,List.find?_cons,beq_self_eq_true]
   rfl
 
-private theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
     (left : OperandInfo l xs) (right : OperandInfo r ys)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b) :
@@ -233,7 +233,7 @@ theorem push_operand {op : _root_.Surface.BinaryOp} (arith : op = .add ∨ op = 
     chain.go op (.mk (.binary op l r) sp) tail = chain.go op l ((r,sp)::tail) := by
   rcases arith with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl
 
-private theorem flat_of_info {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem flat_of_info {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
     (left : OperandInfo l xs) (right : OperandInfo r ys)
     (il : IntegerRun s h l ls xs a) (ir : IntegerRun s h r rs ys b) :
@@ -279,7 +279,7 @@ theorem more_flat {op : _root_.Surface.BinaryOp} (sp : Span)
     have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
     simp only [sib,StateT.run_bind,rhs,ok_bind,checked]
 
-private theorem longer {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem longer {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
     (flat : ArithFlat s h (.mk (.binary op l r) sp) ps xs (n+1)) :
     IntegerRun s h (.mk (.binary op l r) sp) ((sp,.number)::ps) xs (n+1) := by

@@ -61,9 +61,9 @@ theorem result (tree : Tree pred ns ss e w c) {m action env sizes want t}
     obtain ⟨_,_,rest⟩ := scanAt_step b run
     exact ih rest flag
 
-theorem inner_input {m d env st more tail block sp i}
-    (run : expr s m d env false none (.mk (.block (.mk (st :: more) tail block)) sp) = some i) :
-    ∃ j t, d = j+1 ∧ scanAt j s m env false none [] (st :: more) tail = some t ∧
+theorem inner_input_at {m d env want st more tail block sp i}
+    (run : expr s m d env false want (.mk (.block (.mk (st :: more) tail block)) sp) = some i) :
+    ∃ j t, d = j+1 ∧ scanAt j s m env false want [] (st :: more) tail = some t ∧
       i.ty = t.ty ∧ i.size.nodes = 1 + t.size.nodes := by
   cases d with
   | zero => contradiction
@@ -72,6 +72,12 @@ theorem inner_input {m d env st more tail block sp i}
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
     obtain ⟨t,body,rfl⟩ := run
     exact ⟨d,t,rfl,body,rfl,by simp [node]⟩
+
+theorem inner_input {m d env st more tail block sp i}
+    (run : expr s m d env false none (.mk (.block (.mk (st :: more) tail block)) sp) = some i) :
+    ∃ j t, d = j+1 ∧ scanAt j s m env false none [] (st :: more) tail = some t ∧
+      i.ty = t.ty ∧ i.size.nodes = 1 + t.size.nodes := by
+  exact inner_input_at run
 
 /-- The source node sum pays for both the nested body and the rest
 of the current block. No per-scope size or depth budget is assumed. -/
