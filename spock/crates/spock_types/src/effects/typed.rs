@@ -1192,6 +1192,62 @@ model m { type Net = Bag; init = State::init; next = State::step; }
     }
 
     #[test]
+    fn only_an_effect_implementation_is_opaque_when_unselected() {
+        use spock_ir::{Type, TypeDefKind, TypeId};
+        use spock_syntax::{Diagnostic, Span};
+
+        const FLAG: &str = "
+            struct Flag { sent: Bool }
+            impl Net for Flag {
+                action new() -> Flag { Flag { sent: false } }
+                action send(self, to: Node) -> (Flag, Sent) { (Flag { sent: true }, Sent::Delivered) }
+            }
+        ";
+
+        let field = "spares: Set<Flag>";
+        // Store has no impl. Even if every impl is mistaken for a handler, its fields
+        // must still be checked (State itself has an inherent impl).
+        let source = SPEC
+            .replace("STEP", "let (net, s) = self.net.send(1); State { ..self, net }")
+            .replace("PEEK", "0")
+            .replace("n: Int", "store: Store")
+            .replace("n: 0", "store: Store { spares: {} }")
+            + FLAG
+            + &format!("struct Store {{ {field} }}");
+        let lower = |source: &str| {
+            let previous = SKIP_SYNTACTIC.with(|s| s.replace(true));
+            let result = crate::load("effects.spock", source, Some("m"));
+            SKIP_SYNTACTIC.with(|s| s.set(previous));
+            result
+        };
+        // The same methods in an inherent impl leave Flag an ordinary data type.
+        let ordinary = source.replace("impl Net for Flag", "impl Flag");
+        let p = lower(&ordinary).unwrap();
+        assert_eq!(p.validate(), Ok(()));
+        let field_type = |owner: TypeId, name: &str| {
+            let def = p.def(owner);
+            let TypeDefKind::Struct(fields) = &def.kind else {
+                panic!("expected struct {}", def.name)
+            };
+            p.ty(fields.iter().find(|f| f.name == name).unwrap().ty)
+        };
+        let Type::Def(store) = field_type(p.state, "store") else { panic!("expected Store") };
+        assert_eq!(p.def(*store).name, "Store");
+        let Type::Set(elem) = field_type(*store, "spares") else { panic!("expected set") };
+        let Type::Def(id) = p.ty(*elem) else { panic!("expected Flag") };
+        assert_eq!(p.def(*id).name, "Flag");
+
+        let lo = source.find(field).unwrap();
+        let expected = Diagnostic::new(
+            Span::new(lo, lo + field.len()),
+            "Flag is a handler, so it can't be a field's type: only the model's `type T = Flag;` \
+             and Flag's own actions and functions name it, so that the model means the \
+             same whichever implementation it binds",
+        );
+        assert_eq!(lower(&source).unwrap_err(), expected);
+    }
+
+    #[test]
     fn the_typed_checks_alone_refuse_each_counterexample() {
         for (step, peek) in [
             // Opacity: a handler's state read, compared, built, or copied out.

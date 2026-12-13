@@ -68,7 +68,6 @@ fn a_bound_interface_loads_as_its_handler() {
 mod handler_selection {
     use super::{INIT, STEP, load, spec};
     use spock_ir::{Program, Type, TypeDefKind, TypeId};
-    use spock_syntax::{Diagnostic, Span};
 
     const FLAG: &str = "
         struct Flag { sent: Bool }
@@ -120,36 +119,6 @@ mod handler_selection {
                 "{model}"
             );
         }
-    }
-
-    #[test]
-    fn only_an_effect_implementation_is_opaque_when_unselected() {
-        let field = "spares: Set<Flag>";
-        // Store has no impl. Even if every impl is mistaken for a handler, its fields
-        // must still be checked (State itself has an inherent impl).
-        let source = spec(INIT, STEP, "", "type Net = Bag;")
-            .replace("n: Int", "store: Store")
-            .replace("n: 0", "store: Store { spares: {} }")
-            + FLAG
-            + &format!("struct Store {{ {field} }}");
-        // The same methods in an inherent impl leave Flag an ordinary data type.
-        let ordinary = source.replace("impl Net for Flag", "impl Flag");
-        let p = load("effects.spock", &ordinary, Some("m")).unwrap();
-        assert_eq!(p.validate(), Ok(()));
-        let Type::Def(store) = field_type(&p, p.state, "store") else { panic!("expected Store") };
-        assert_eq!(p.def(*store).name, "Store");
-        let Type::Set(elem) = field_type(&p, *store, "spares") else { panic!("expected set") };
-        let Type::Def(id) = p.ty(*elem) else { panic!("expected Flag") };
-        assert_eq!(p.def(*id).name, "Flag");
-
-        let lo = source.find(field).unwrap();
-        let expected = Diagnostic::new(
-            Span::new(lo, lo + field.len()),
-            "Flag is a handler, so it can't be a field's type: only the model's `type T = Flag;` \
-             and Flag's own actions and functions name it, so that the model means the \
-             same whichever implementation it binds",
-        );
-        assert_eq!(load("effects.spock", &source, Some("m")).unwrap_err(), expected);
     }
 }
 
