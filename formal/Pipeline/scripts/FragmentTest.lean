@@ -24,11 +24,38 @@ open Surface
             ``discipline_plain, ``accept_plain, ``bounded_iff,
             ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
             ``match_bytes, ``match_fresh, ``match_local, ``named_state,
-            ``checked_state_valid, ``checked_state_effects] do
+            ``checked_state_valid, ``checked_state_effects,
+            ``Check.Ty.beq_iff_eq, ``Check.instLawfulBEqTy,
+            ``compatible_self, ``bool_refl, ``record_refl, ``block_bool_ok, ``step_block_state_ok,
+            ``bool_callable_ok, ``self_callable_ok, ``param_callable_ok, ``capture_bool_ok] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
     IO.println s!"{n}: {axs.toList}"
+
+-- Keep these reductions in the kernel. Executable tests alone also passed
+-- when nested type equality was opaque.
+example : (Check.Ty.bool == Check.Ty.bool) = true := by decide +kernel
+example : (Check.Ty.def_ 1 == Check.Ty.def_ 1) = true := by decide +kernel
+example : Check.compatible .bool .bool = true := by decide +kernel
+example : Check.compatible (.def_ 1) (.def_ 1) = true := by decide +kernel
+
+example : (Check.Ty.def_ 1 == .def_ 2) = false := by decide +kernel
+example : (Check.Ty.int == .nat) = false := by decide +kernel
+example : Check.compatible .int .nat = true := by decide +kernel
+example : Check.compatible (.def_ 1) (.def_ 2) = false := by decide +kernel
+example : (Check.Ty.range "0" "4" == .range "1" "4") = false := by decide +kernel
+example : (Check.Ty.range "0" "4" == .range "0" "5") = false := by decide +kernel
+example : (Check.Ty.bv true 8 == .bv false 8) = false := by decide +kernel
+example : (Check.Ty.bv true 8 == .bv true 16) = false := by decide +kernel
+example : (Check.Ty.tuple [.int] == .tuple [.int, .bool]) = false := by decide +kernel
+example : (Check.Ty.tuple [.int, .bool] == .tuple [.int]) = false := by decide +kernel
+example : (Check.Ty.tuple [.option (.seq .nat), .map .int (.set (.tuple [.def_ 3]))] ==
+    .tuple [.option (.seq .nat), .map .int (.set (.tuple [.def_ 4]))]) = false := by decide +kernel
+example : (Check.Ty.tuple [.int, .nat] == .tuple [.nat, .int]) = false := by decide +kernel
+example : (Check.Ty.map (.seq .bool) .nat == .map (.set .bool) .nat) = false := by decide +kernel
+example : (Check.Ty.tuple [.tuple [], .option (.bv false 32)] ==
+    .tuple [.tuple [], .option (.bv false 32)]) = true := by decide +kernel
 
 private def ensure (ok : Bool) (msg : String) : IO Unit := do
   unless ok do throw (IO.userError msg)

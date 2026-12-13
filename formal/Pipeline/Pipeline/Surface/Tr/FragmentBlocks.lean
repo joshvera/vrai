@@ -54,28 +54,30 @@ def mismatch (sp : Span) (name : String) : Check.Diag :=
   let q := s!"`{name}`"
   {span := sp, msg := s!"expected {q}, found {q}"}
 
-private theorem expected_result (st : St) (e : _root_.Surface.Expr) (t : Check.Ty) (name : String)
-    (plain : ∀ x, e.k ≠ .set [x])
-    (scalar : (t = .bool ∧ name = "Bool") ∨ ∃ i, t = .def_ i ∧ name = st.types[i]!.name) :
-    (expectedV e {ty := t} (some t)).run st =
-      if t == t then .ok ({ty := t}, st) else .error (mismatch e.sp name) := by
-  have comp : compatible t t = (t == t) := by
-    rcases scalar with ⟨rfl, _⟩ | ⟨i, rfl, _⟩ <;> simp [compatible, isInt]
-  have no : needsCoerce t t = false := by
-    rcases scalar with ⟨rfl, _⟩ | ⟨i, rfl, _⟩ <;> simp [needsCoerce, narrowsToNat]
-  have shown : (showQ t).run st = .ok (s!"`{name}`", st) := by
-    rcases scalar with ⟨rfl, rfl⟩ | ⟨i, rfl, rfl⟩ <;> rw [showQ, showTy] <;> rfl
+theorem compatible_self (t : Check.Ty) : compatible t t = true := by
+  rw [compatible.eq_def, ite_eq_left (beq_self_eq_true t)]
+
+theorem bool_refl : (Check.Ty.bool == .bool) = true ∧ compatible .bool .bool = true :=
+  ⟨beq_self_eq_true _, compatible_self _⟩
+
+theorem record_refl (id : Nat) :
+    (Check.Ty.def_ id == .def_ id) = true ∧ compatible (.def_ id) (.def_ id) = true :=
+  ⟨beq_self_eq_true _, compatible_self _⟩
+
+private theorem expected_result (st : St) (e : _root_.Surface.Expr) (t : Check.Ty)
+    (plain : ∀ x, e.k ≠ .set [x]) :
+    (expectedV e {ty := t} (some t)).run st = .ok ({ty := t}, st) := by
+  have no : needsCoerce t t = false := by rw [needsCoerce.eq_def, ite_eq_left (beq_self_eq_true t)]
   unfold expectedV
   dsimp only
   split
   · rename_i x bad
     exact (plain _ bad).elim
-  cases eq : t == t <;> simp only [expectTy, comp, eq, no, coerce, V.negative,
+  simp only [expectTy, compatible_self, no, coerce, V.negative,
     Bool.not_false, Bool.false_eq_true, ↓reduceIte, StateT.run_bind,
-    StateT.run_get, shown, ok_bind, pure_bind, Option.map_none, Option.getD_none,
+    StateT.run_get, pure_bind, Option.map_none, Option.getD_none,
     Bool.and_false, ite_self]
-  · rfl
-  · split <;> first | rfl | split <;> first | rfl | split <;> rfl
+  split <;> first | rfl | split <;> first | rfl | split <;> rfl
 
 private def pushScope (st : St) : St :=
   {st with body := {st.body with scopes := [] :: st.body.scopes}}
@@ -109,20 +111,22 @@ theorem inner_bool (d : Nat) (st : St) (key : String) (sp : Span) (b : Bool)
   rw [exprBodyAt] <;> try simp
   rfl
 
-/-- Boolean leaf recording succeeds before the expected-type check. -/
+/-- A Boolean leaf is recorded and the outer scope is restored. -/
+theorem block_bool_ok (d : Nat) (st : St) (key : String) (sp outer : Span) (b : Bool)
+    (fr : FreshType st key sp) :
+    (blockAt (d + 4) (.mk [] (.mk (.bool b) sp) outer) (some .bool)).run st =
+      .ok ({ty := .bool}, saveType st key sp .bool) := by
+  rw [blockAt, scope_run, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind]
+  rw [exprAt, StateT.run_bind, StateT.run_bind, inner_bool d _ key sp b (fresh_push fr), ok_bind,
+    expected_result _ _ _ (by intro x; simp [Expr.k]), ok_bind, StateT.run_pure]
+  exact congrArg (fun t => Except.ok (V.mk .bool none none, t)) (pop_type st key sp .bool)
+
 theorem block_bool (d : Nat) (st : St) (key : String) (sp outer : Span) (b : Bool)
     (fr : FreshType st key sp) :
     (blockAt (d + 4) (.mk [] (.mk (.bool b) sp) outer) (some .bool)).run st =
       if Check.Ty.bool == .bool then .ok ({ty := .bool}, saveType st key sp .bool)
       else .error (mismatch sp "Bool") := by
-  rw [blockAt]
-  rw [scope_run, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind]
-  rw [exprAt]
-  rw [StateT.run_bind, StateT.run_bind, inner_bool d _ key sp b (fresh_push fr), ok_bind,
-    expected_result _ _ _ "Bool" (by intro x; simp [Expr.k]) (.inl ⟨rfl, rfl⟩)]
-  split <;> simp only [ok_bind, StateT.run_pure]
-  · exact congrArg (fun t => Except.ok (V.mk .bool none none, t)) (pop_type st key sp .bool)
-  · rfl
+  rw [ite_eq_left bool_refl.1, block_bool_ok d st key sp outer b fr]
 
 /-- A state leaf before expression recording. A named local also records
 a resolution at the path span, which can differ from the expression span. -/
@@ -171,31 +175,31 @@ private theorem push_leaf {st t id key k} (leaf : StateLeaf st id key k t) :
 
 private theorem state_step (d : Nat) {st t id key k sp}
     (leaf : StateLeaf st id key k t) (fr : FreshType st key sp) :
-    (stepAt (d + 5) (.mk k sp) (.def_ id)).run st =
-      if Check.Ty.def_ id == .def_ id then .ok ((), saveType t key sp (.def_ id))
-      else .error (mismatch sp t.types[id]!.name) := by
+    (stepAt (d + 5) (.mk k sp) (.def_ id)).run st = .ok ((), saveType t key sp (.def_ id)) := by
   have exprRun : (exprAt (d + 4) (.mk k sp) (some (.def_ id))).run st =
-      if Check.Ty.def_ id == .def_ id then .ok ({ty := .def_ id}, saveType t key sp (.def_ id))
-      else .error (mismatch sp t.types[id]!.name) := by
+      .ok ({ty := .def_ id}, saveType t key sp (.def_ id)) := by
     rw [exprAt, StateT.run_bind, state_inner d leaf fr, ok_bind]
     apply expected_result
-    · cases leaf <;> simp [Expr.k]
-    · exact .inr ⟨id, rfl, by unfold saveType; split <;> rfl⟩
+    cases leaf <;> simp [Expr.k]
   cases leaf <;> rw [stepAt] <;> simp only [_root_.Surface.Expr.k] <;>
     rw [actionCallAt] <;> simp only [_root_.Surface.Expr.k, StateT.run_bind, StateT.run_pure,
-      pure_bind, exprRun] <;> split <;> rfl
+      pure_bind, exprRun] <;> rfl
 
 /-- A step returning the receiver or a named state, including the action-call
 probe. The successful state has the outer scopes and the leaf recordings. -/
+theorem step_block_state_ok (d : Nat) {st t id key k sp} (outer : Span)
+    (leaf : StateLeaf st id key k t) (fr : FreshType st key sp) :
+    (stepBlockAt (d + 6) (.mk [] (.mk k sp) outer) (.def_ id)).run st =
+      .ok ((), saveType t key sp (.def_ id)) := by
+  rw [stepBlockAt, scope_run, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind]
+  rw [state_step d (push_leaf leaf) (fresh_push fr)]
+  exact congrArg (fun u => Except.ok ((), u)) (pop_type t key sp (.def_ id))
+
 theorem step_block_state (d : Nat) {st t id key k sp} (outer : Span)
     (leaf : StateLeaf st id key k t) (fr : FreshType st key sp) :
     (stepBlockAt (d + 6) (.mk [] (.mk k sp) outer) (.def_ id)).run st =
       if Check.Ty.def_ id == .def_ id then .ok ((), saveType t key sp (.def_ id))
       else .error (mismatch sp t.types[id]!.name) := by
-  rw [stepBlockAt, scope_run, List.forIn_nil, StateT.run_bind, StateT.run_pure, pure_bind]
-  rw [state_step d (push_leaf leaf) (fresh_push fr)]
-  split
-  · exact congrArg (fun u => Except.ok ((), u)) (pop_type t key sp (.def_ id))
-  · rfl
+  rw [ite_eq_left (record_refl id).1, step_block_state_ok d outer leaf fr]
 
 end Pipeline.Surface.Tr.Fragment

@@ -3,9 +3,9 @@ import Pipeline.Surface.Tr.FragmentWitness
 
 /-! # Experimental F0019 / #248, leaf bodies at callable entry
 
-These equivalences isolate the remaining comparison in Check.expectedV.
-Check.Ty derives a partial BEq for a nested inductive. Its comparisons
-execute but are opaque to kernel reduction. No equality law is assumed.
+The equivalences isolate the comparison in Check.expectedV. Structural
+equality discharges it for Boolean and state returns, with the exact
+recordings and restored scope stated in the success lemmas.
 -/
 
 namespace Pipeline.Surface.Tr.Fragment
@@ -27,10 +27,15 @@ theorem bool_callable {s xs id st} (start : BodyStart s xs id st)
   obtain ⟨_, sig, hit, _⟩ := start.inputs h mem
   rw [callable_body start.owner sig hit]
   simp only [checkBody, fn, shape, Check.block, StateT.run_bind]
-  rw [show checkDepth = 99996 + 4 from rfl, block_bool _ _ _ _ _ _ (fresh_entry start.fresh id h sp)]
-  split
-  · exact iff_of_true rfl (by assumption)
-  · exact iff_of_false (by intro e; contradiction) (by assumption)
+  rw [show checkDepth = 99996 + 4 from rfl, block_bool_ok _ _ _ _ _ _ (fresh_entry start.fresh id h sp)]
+  exact iff_of_true rfl bool_refl.1
+
+theorem bool_callable_ok {s xs id st} (start : BodyStart s xs id st)
+    {h : Header} (mem : h ∈ xs.flatMap headers) (fn : h.2.kind = .fn)
+    {b : Bool} {sp outer : Span} (shape : h.2.body = .mk [] (.mk (.bool b) sp) outer) :
+    (Check.defineCallable h.1 h.2).run st =
+      .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) sp .bool)) :=
+  (bool_callable start mem fn shape).2 bool_refl.1
 
 private theorem state_callable {s xs id st} (start : BodyStart s xs id st)
     {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
@@ -42,10 +47,8 @@ private theorem state_callable {s xs id st} (start : BodyStart s xs id st)
   obtain ⟨_, sig, hit, _⟩ := start.inputs h mem
   rw [callable_body start.owner sig hit]
   simp only [checkBody, act, shape, Check.stepBlock]
-  rw [show checkDepth = 99994 + 6 from rfl, step_block_state _ outer leaf (fresh_entry start.fresh id h sp)]
-  split
-  · exact iff_of_true rfl (by assumption)
-  · exact iff_of_false (by intro e; contradiction) (by assumption)
+  rw [show checkDepth = 99994 + 6 from rfl, step_block_state_ok _ outer leaf (fresh_entry start.fresh id h sp)]
+  exact iff_of_true rfl (record_refl id).1
 
 /-- A moved receiver needs no path-resolution entry. -/
 theorem self_callable {s xs id st} (start : BodyStart s xs id st)
@@ -57,6 +60,14 @@ theorem self_callable {s xs id st} (start : BodyStart s xs id st)
     (Check.Ty.def_ id == .def_ id) = true := by
   apply state_callable start mem act shape
   exact .self receiver (by simp [enterBody, bodyContext, receiver])
+
+theorem self_callable_ok {s xs id st} (start : BodyStart s xs id st)
+    {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
+    (receiver : h.2.selfParam.isSome = true)
+    {sp outer : Span} (shape : h.2.body = .mk [] (.mk .selfValue sp) outer) :
+    (Check.defineCallable h.1 h.2).run st =
+      .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) sp (.def_ id))) :=
+  (self_callable start mem act receiver shape).2 (record_refl id).1
 
 private theorem param_lookup {s : Schema} {h : Header} (input : BodyInput s h)
     (act : h.2.kind = .action) {x : Ident} {p sp outer : Span}
@@ -103,6 +114,14 @@ theorem param_callable {s xs id st} (start : BodyStart s xs id st)
   apply StateLeaf.param
   simp [enterBody, bodyContext, hit]
 
+theorem param_callable_ok {s xs id st} (start : BodyStart s xs id st)
+    {h : Header} (mem : h ∈ xs.flatMap headers) (act : h.2.kind = .action)
+    {x : Ident} {p sp outer : Span} (shape : h.2.body = .mk [] (.mk (.path ⟨[x], p⟩) sp) outer) :
+    let t := saveLocal (enterBody id h st) (headerKey h) p x.text
+    (Check.defineCallable h.1 h.2).run st =
+      .ok ((), leaveBody st (saveType t (headerKey h) sp (.def_ id))) :=
+  (param_callable start mem act shape).2 (record_refl id).1
+
 /-- The existing capture witness contains the Boolean case. No hypothesis
 about checker success, equality, or recording freshness is needed. -/
 theorem capture_bool :
@@ -123,5 +142,15 @@ theorem capture_bool :
     exact .tail _ (.tail _ (.head _))
   exact ⟨src, f, id, st, h, v, hf, start, mem, (start.inputs h mem).1, rfl, rfl,
     bool_callable start mem rfl (b := true) (outer := ⟨263, 271⟩) rfl⟩
+
+theorem capture_bool_ok :
+    ∃ src f id st h, Valid (Witness.graph "__s") "demo" src ∧
+      (Witness.graph "__s").files = [f] ∧ BodyStart src.layout f.ast.items id st ∧
+      h ∈ f.ast.items.flatMap headers ∧ BodyInput src.layout h ∧
+      h.2.kind = .fn ∧ h.2.body = .mk [] (.mk (.bool true) ⟨265, 269⟩) ⟨263, 271⟩ ∧
+      (Check.defineCallable h.1 h.2).run st =
+        .ok ((), leaveBody st (saveType (enterBody id h st) (headerKey h) ⟨265, 269⟩ .bool)) := by
+  obtain ⟨src, f, id, st, h, v, files, start, mem, input, fn, shape, run⟩ := capture_bool
+  exact ⟨src, f, id, st, h, v, files, start, mem, input, fn, shape, run.2 bool_refl.1⟩
 
 end Pipeline.Surface.Tr.Fragment
