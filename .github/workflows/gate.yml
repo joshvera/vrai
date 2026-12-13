@@ -312,18 +312,10 @@ jobs:
     if: needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true'
     uses: ./.github/workflows/verdicts.yml
 
-  # Lane pushes already run this expensive check. Only use that run for a PR
-  # from this repository. Forks (even with a lane name) build the head here.
+  # A push result can be superseded while the other suites run. Every PR,
+  # including same-repository lanes, builds its exact head within this Gate.
   fragment:
-    permissions:
-      contents: read
-      actions: read
     uses: ./.github/workflows/fragment.yml
-    with:
-      verify-push: >-
-        ${{ github.event_name == 'pull_request' &&
-            github.event.pull_request.head.repo.full_name == github.repository &&
-            (startsWith(github.head_ref, 'codex/') || startsWith(github.head_ref, 'claude/')) }}
 
   required:
     if: always()

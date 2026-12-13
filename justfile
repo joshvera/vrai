@@ -401,12 +401,10 @@ fragment-ci:
     test -x "$exporter"
     git diff --no-ext-diff --exit-code HEAD
     sha256sum "$exporter" > "$RUNNER_TEMP/exporter.sha256"
+    read -r digest _ < "$RUNNER_TEMP/exporter.sha256"
+    printf 'source=%s surface_ast_dump SHA256=%s\n' "$SOURCE" "$digest"
     log="$RUNNER_TEMP/fragment.log"
     (cd formal/Pipeline && just experimental-fragment "$exporter" complete) 2>&1 | tee "$log"
     python3 ci/fragment.py "$log" "$exporter"
     sha256sum -c "$RUNNER_TEMP/exporter.sha256"
     git diff --no-ext-diff --exit-code HEAD
-
-[private]
-fragment-push:
-    python3 ci/fragment_push.py

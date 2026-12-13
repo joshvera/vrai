@@ -1,16 +1,17 @@
 """Regression tests for the experimental fragment run and required check."""
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+import tempfile
 import textwrap
 import unittest
-from unittest.mock import patch
 
 import fragment
-import fragment_push
 
 
 HEAD = "a" * 40
@@ -37,7 +38,7 @@ class FragmentGate(unittest.TestCase):
         self.assertFalse(self.required("success", other="failure"))
 
     def test_no_missing_or_skipped_fragment(self):
-        for result in (None, "skipped", "failure", "cancelled"):
+        for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required(result))
 
@@ -47,48 +48,30 @@ class FragmentGate(unittest.TestCase):
                 self.assertFalse(self.required("success", sha))
 
 
-class PushEvidence(unittest.TestCase):
-    def setUp(self):
-        self.run = dict(id=7, run_number=2, run_attempt=3, status="completed",
-                        conclusion="success", path=".github/workflows/fragment.yml",
-                        event="push", head_repository=dict(full_name="owner/repo"),
-                        head_branch="codex/nested/lane", head_sha=HEAD)
-        self.step = dict(name="Check complete experimental fragment", conclusion="success")
-        self.job = dict(name="build", conclusion="success", head_sha=HEAD, steps=[self.step])
+class FragmentBuild(unittest.TestCase):
+    def test_gate_waits_for_its_own_build_even_on_lane_prs(self):
+        gate = Path(".github/workflows/gate.yml").read_text()
+        required = gate.split("\n  required:\n")[1].split("runs-on:", 1)[0]
+        self.assertRegex(required, r"needs: \[.*\bfragment\b.*\]")
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        # A separate push can be rerun or superseded after a successful lookup.
+        # Only the build in this Gate run may supply the checked revision.
+        self.assertIn("value: ${{ jobs.build.outputs.checked }}", workflow)
+        self.assertIn("checked: ${{ steps.complete.outputs.checked }}", workflow)
+        self.assertNotIn("verify-push", gate)
 
-    def check(self, runs: list[dict], jobs: list[dict]) -> bool | None:
-        responses = {
-            f"actions/runs?event=push&branch=codex%2Fnested%2Flane&head_sha={HEAD}&per_page=100":
-                dict(total_count=len(runs), workflow_runs=runs),
-            "actions/runs/7/attempts/3/jobs?per_page=100": dict(jobs=jobs),
-        }
-        with patch.object(fragment_push, "api", side_effect=responses.__getitem__):
-            return fragment_push.passed("owner/repo", "codex/nested/lane", HEAD)
-
-    def test_exact_attempt_only(self):
-        self.assertTrue(self.check([self.run], [self.job]))
-        self.assertIsNone(self.check([], []))
-        self.assertIsNone(self.check([dict(self.run, path=".github/workflows/gate.yml")], []))
-        old = dict(self.run, run_number=1)
-        pending = dict(self.run, status="queued", conclusion=None)
-        self.assertFalse(self.check([old, pending], [self.job]))
-        for conclusion in ("failure", "cancelled", "skipped", "neutral"):
-            with self.subTest(conclusion=conclusion), self.assertRaises(SystemExit):
-                self.check([old, dict(self.run, conclusion=conclusion)], [self.job])
-
-    def test_wrong_push_identity(self):
-        for change in (dict(head_sha=OTHER), dict(event="pull_request"), dict(head_branch="claude/lane"),
-                       dict(head_repository=dict(full_name="fork/repo"))):
-            with self.subTest(change=change), self.assertRaises(SystemExit):
-                self.check([dict(self.run, **change)], [self.job])
-
-    def test_workflow_success_cannot_hide_a_missing_or_unsuccessful_execution(self):
-        for jobs in ([], [dict(self.job, head_sha=OTHER)], [dict(self.job, conclusion="skipped")],
-                     [dict(self.job, steps=[])],
-                     [dict(self.job, steps=[dict(self.step, conclusion="skipped")])],
-                     [dict(self.job, steps=[dict(self.step, conclusion="failure")])]):
-            with self.subTest(jobs=jobs), self.assertRaises(SystemExit):
-                self.check([self.run], jobs)
+    def test_hosted_log_pairs_revision_with_exporter_digest(self):
+        recipe = Path("justfile").read_text().split("\nfragment-ci:\n")[1]
+        # Exercise the evidence block with a real binary and checksum utility.
+        evidence = recipe[recipe.index('sha256sum "$exporter"'):recipe.index('log="$RUNNER_TEMP/fragment.log"')]
+        with tempfile.TemporaryDirectory() as tmp:
+            exporter = Path(sys.executable)
+            digest = sha256(exporter.read_bytes()).hexdigest()
+            log = subprocess.check_output(
+                ["bash", "-euo", "pipefail", "-c", evidence],
+                env={**os.environ, "exporter": str(exporter), "RUNNER_TEMP": tmp, "SOURCE": HEAD},
+                text=True)
+            self.assertIn(f"source={HEAD} surface_ast_dump SHA256={digest}", log.splitlines())
 
 
 class Transcript(unittest.TestCase):

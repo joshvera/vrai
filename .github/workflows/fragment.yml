@@ -5,21 +5,16 @@ on:
   push:
     branches: ["codex/**", "claude/**"]
   workflow_call:
-    inputs:
-      verify-push:
-        type: boolean
-        default: false
     outputs:
       checked:
         description: Commit whose full experimental recipe passed
-        value: ${{ jobs.build.outputs.checked || jobs.verify.outputs.checked }}
+        value: ${{ jobs.build.outputs.checked }}
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.verify-push }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     container:
@@ -64,27 +59,4 @@ jobs:
           (cd formal/Pipeline && elan toolchain install "$(cat lean-toolchain)")
           just fragment-ci
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          echo "checked=$SOURCE" >> "$GITHUB_OUTPUT"
-
-  # The read token stays out of the build. This job runs only inside Gate.
-  verify:
-    if: inputs.verify-push
-    runs-on: ubuntu-latest
-    timeout-minutes: 190
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      checked: ${{ steps.push.outputs.checked }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: extractions/setup-just@v3
-      - id: push
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE: ${{ github.event.pull_request.head.sha }}
-        run: |
-          just fragment-push
           echo "checked=$SOURCE" >> "$GITHUB_OUTPUT"
