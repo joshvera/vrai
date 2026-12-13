@@ -35,6 +35,140 @@ are ineligible. FIFO, Life and lost_update are controls only.
   their generated prefix, checks at each result commit and explicit refusals
   of unsupported features (#263). Counts alone cannot certify equivalence.
 
+## Hosted result, 2026-12-13 UTC
+
+**Continue to the sort-and-merge experiment (S).** The one-worker dual
+pipeline cleared every registered threshold. The baseline does not establish that
+cache misses caused the slowdown, that S will help, or that any alternative
+engine is exact.
+
+[GitHub Actions run 49047515451](https://github.com/joshvera/vrai/actions/runs/49047515451)
+succeeded on `79a044ad5587372aece2cd863c34480da06d7087` after the branch push.
+The single `ubuntu-24.04` job used an Azure VM with an AMD EPYC 7763,
+4 logical CPUs (2 cores, 2 threads each), 16,760,320,000 bytes of RAM,
+1 MiB L2 across two instances and one 32 MiB L3. Linux 7.0.0-1020-azure,
+x86_64, cargo and rustc 1.97.1, Python 3.12.3 and just 1.59.0.
+One-minute load averages were 2.29 before and 2.48 after the panel.
+
+### Why the gate opened
+
+* **Dual, 200 to 1,200 stages.** One-worker wall cost rose from 383.77
+  to 532.16 ns per state and 177.13 to 245.61 ns per successor. Both
+  ratios were 1.3866×. Branching stayed at 2.167 successors per state,
+  packed width at 8 bytes. At 1,200 stages median peak RSS was 1,180.84
+  MiB, 10.54× the 8-stage floor. The derived slot array reached 512 MiB
+  after six doublings. It exceeded L3 and the RSS ratio exceeded 4×.
+* **Phase, 7 to 9 RMs.** The 256 MiB slot array and 6.97× RSS ratio
+  cleared the memory thresholds. Wall cost rose 1.3348× per state but
+  only 1.0342× per successor (191.18 to 197.72 ns). Branching increased
+  from 9.259 to 11.949. Phase did not meet the 1.25× successor threshold.
+* **Default workers.** Dual cost fell from 188.88 to 141.98 ns per
+  successor. Phase fell from 100.64 to 99.27 ns. The slowdown did not
+  reproduce at the default worker setting. Resizing, allocation and
+  shared-host variability remain plausible contributors. Test S against
+  the matched one-worker A curve before drawing a causal conclusion.
+
+### Hosted panel
+
+All 384 invocations exited 0 across the 48 registered points. Each row
+uses seven measured samples after one excluded warm-up. Succ excludes
+initial emissions. Width, slots, growth count and slot MiB are derived
+from the pinned engine layout and counts. RSS is the median of process
+peaks. The repeated 112.05 MiB readings at small sizes are the observed
+process floor, not a measurement of the table alone. Only dual and phase
+are eligible. The other families provide controls.
+
+|family|size|workers|distinct|succ|succ/state|wall s|ns/state|ns/succ|RSS MiB|floor ×|packed B|slots|grows|slot MiB|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|bag|3|1|41|96|2.341|0.010666|260137.24|111100.28|112.05|1.00|8|1048576|0|8|
+|bag|3|default|41|96|2.341|0.010698|260923.95|111436.27|112.05|1.00|8|1048576|0|8|
+|bag|4|1|162|512|3.160|0.010674|65888.70|20847.60|112.05|1.00|8|1048576|0|8|
+|bag|4|default|162|512|3.160|0.010724|66200.19|20946.15|112.05|1.00|8|1048576|0|8|
+|bag|5|1|637|2560|4.019|0.012775|20055.48|4990.37|112.05|1.00|8|1048576|0|8|
+|bag|5|default|637|2560|4.019|0.014876|23353.03|5810.89|112.05|1.00|8|1048576|0|8|
+|bag|6|1|2509|12288|4.898|0.021056|8392.13|1713.53|112.05|1.00|8|1048576|0|8|
+|bag|6|default|2509|12288|4.898|0.021318|8496.47|1734.83|112.05|1.00|8|1048576|0|8|
+|bag|7|1|9907|57344|5.788|0.039660|4003.24|691.62|112.05|1.00|8|1048576|0|8|
+|bag|7|default|9907|57344|5.788|0.031794|3209.26|554.45|112.05|1.00|8|1048576|0|8|
+|bag|8|1|39202|262144|6.687|0.099503|2538.22|379.58|112.05|1.00|8|1048576|0|8|
+|bag|8|default|39202|262144|6.687|0.061780|1575.95|235.67|112.05|1.00|8|1048576|0|8|
+|bag|9|1|155381|1179648|7.592|0.365872|2354.68|310.15|112.05|1.00|8|1048576|0|8|
+|bag|9|default|155381|1179648|7.592|0.189855|1221.87|160.94|112.05|1.00|8|1048576|0|8|
+|bag|10|1|616665|5242880|8.502|1.616122|2620.74|308.25|112.05|1.00|8|2097152|1|16|
+|bag|10|default|616665|5242880|8.502|0.770225|1249.02|146.91|112.05|1.00|8|2097152|1|16|
+|dual|8|1|972|2106|2.167|0.012761|13128.49|6059.30|112.05|1.00|8|1048576|0|8|
+|dual|8|default|972|2106|2.167|0.012810|13179.13|6082.68|112.05|1.00|8|1048576|0|8|
+|dual|20|1|5292|11466|2.167|0.018946|3580.04|1652.33|112.05|1.00|8|1048576|0|8|
+|dual|20|default|5292|11466|2.167|0.019010|3592.24|1657.96|112.05|1.00|8|1048576|0|8|
+|dual|50|1|31212|67626|2.167|0.029275|937.95|432.90|112.05|1.00|8|1048576|0|8|
+|dual|50|default|31212|67626|2.167|0.029427|942.81|435.14|112.05|1.00|8|1048576|0|8|
+|dual|200|1|484812|1050426|2.167|0.186059|383.77|177.13|112.05|1.00|8|1048576|0|8|
+|dual|200|default|484812|1050426|2.167|0.198404|409.24|188.88|112.05|1.00|8|1048576|0|8|
+|dual|400|1|1929612|4180826|2.167|0.805507|417.44|192.67|112.05|1.00|8|4194304|2|32|
+|dual|400|default|1929612|4180826|2.167|0.650716|337.23|155.64|112.05|1.00|8|4194304|2|32|
+|dual|800|1|7699212|16681626|2.167|3.510291|455.93|210.43|318.94|2.85|8|16777216|4|128|
+|dual|800|default|7699212|16681626|2.167|2.279346|296.05|136.64|320.61|2.86|8|16777216|4|128|
+|dual|1200|1|17308812|37502426|2.167|9.211015|532.16|245.61|1180.84|10.54|8|67108864|6|512|
+|dual|1200|default|17308812|37502426|2.167|5.324624|307.63|141.98|1173.18|10.47|8|67108864|6|512|
+|fifo|7|1|2446655|4587296|1.875|2.374613|970.55|517.65|227.76|1.00|8|8388608|3|64|
+|fifo|7|default|2446655|4587296|1.875|1.127491|460.83|245.79|228.29|1.00|8|8388608|3|64|
+|life|4|1|65536|65536|1.000|0.595460|9086.00|9086.00|112.05|1.00|8|1048576|0|8|
+|life|4|default|65536|65536|1.000|0.301184|4595.70|4595.70|112.05|1.00|8|1048576|0|8|
+|phase|3|1|288|1145|3.976|0.012782|44383.49|11163.71|112.05|1.00|16|1048576|0|8|
+|phase|3|default|288|1145|3.976|0.012811|44481.35|11188.32|112.05|1.00|16|1048576|0|8|
+|phase|4|1|1568|8257|5.266|0.018991|12111.43|2299.95|112.05|1.00|16|1048576|0|8|
+|phase|4|default|1568|8257|5.266|0.017352|11066.40|2101.50|112.05|1.00|24|1048576|0|8|
+|phase|5|1|8832|58145|6.583|0.031397|3554.97|539.99|112.05|1.00|16|1048576|0|8|
+|phase|5|default|8832|58145|6.583|0.027290|3089.93|469.35|112.05|1.00|24|1048576|0|8|
+|phase|6|1|50816|402305|7.917|0.095415|1877.65|237.17|112.05|1.00|24|1048576|0|8|
+|phase|6|default|50816|402305|7.917|0.059969|1180.11|149.06|112.05|1.00|24|1048576|0|8|
+|phase|7|1|296448|2744705|9.259|0.524724|1770.04|191.18|112.05|1.00|24|1048576|0|8|
+|phase|7|default|296448|2744705|9.259|0.276224|931.78|100.64|112.05|1.00|24|1048576|0|8|
+|phase|8|1|1745408|18507777|10.604|3.518084|2015.62|190.09|123.60|1.10|24|4194304|2|32|
+|phase|8|default|1745408|18507777|10.604|1.771485|1014.94|95.72|125.80|1.12|24|4194304|2|32|
+|phase|9|1|10340352|123558401|11.949|24.429926|2362.58|197.72|780.76|6.97|24|33554432|5|256|
+|phase|9|default|10340352|123558401|11.949|12.265366|1186.17|99.27|781.18|6.97|24|33554432|5|256|
+
+### Reproduction and provenance
+
+Run `just factored-replay <artifact-directory>` from this directory with
+STEP0_TARGET set as for the other recipes. Pass the extracted
+[artifact 16648566882](https://github.com/joshvera/vrai/actions/runs/49047515451/artifacts/16648566882)
+directory with its original name. The recipe reads the recorded commands,
+inputs, results, wall times and RSS, regenerates the fixtures in a temporary
+directory, and uses the measured harness to recompute the table and decision.
+It does not launch Spock. The result matched `panel/summary.md` byte for byte.
+
+The replay checked all 13 sanity records. Bag and inline each reached 6
+states with 7 generations. Drop exited 11, keep and the inline probe
+exited 12, pairwise reconstruction added the empty seventh state, and the
+H=3 filter kept 20 of 41. Lost update exited 12. The evaluation prefix
+and gap, once and mixed controls exited 150 with the expected traces.
+The hosted seed recipe rejected 17 faults, passed the ambient config
+control and passed 14 synthetic decision checks. The replay matched each
+seed's recorded executable and modified harness digests to its inputs.
+
+All digests below use SHA-256. GitHub reported the ZIP digest on upload.
+The download contained extracted files only. The local manifest digest
+covers all 450 files in sorted relative path order, one lowercase file
+digest, two spaces, relative path and LF per entry. The runner recorded
+the executable hashes. The download contained no checker binary.
+
+| Evidence | SHA-256 |
+|---|---|
+| Uploaded ZIP (GitHub log) | `c7e0119765a213bb53e916db87dc972c5a645b74459b4dda36c96d08cb33d9bb` |
+| Extracted file manifest | `4daeb426a8f50477fe8b13bb523a8d1fbe08c7912b5c7059ee8bbf62ac5033d9` |
+| run.log | `4c72effd9669f3e28aace46a242d0385832acc74cbe00680a0569c43e652882f` |
+| machine.txt | `e87c8781e3732b7510aea444fe4e5a5d981073afa45f471fd646cc52d5c8ae9a` |
+| panel/metadata.json | `8b3ce99677be78385931e0dd9ba107fbb1b5e24c2af1b09923a9339575a86b58` |
+| panel/summary.md | `ab5e1f295b7df71519bd5cd7c8950fa98495ec0756de0f277ae0cb696b651dcf` |
+| sanity.log | `dc446526a445886145aac4c01a1897bf10cf434e4aaf0a7a3bee6b41b7b6ed23` |
+| seeds.log | `09f24a6e5cd5c668c6e1b161c21f4360de305a856372657ca087f344e99079cd` |
+| Spock release binary | `de2618b069b6135768989aa83f217efe57d4a329ebadb9f6036442a5bc30319e` |
+| Python executable | `e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f` |
+| baseline.py | `e39630c168d3d6940ddd5c12125c1cf64053ad282334b18cf80aa47e2104d7a1` |
+| perf.py | `fff6baea3a3a9bbcd6c0f141e1ac29a84e4d086b5cc870cb429faa66e6455123` |
+
 ## Execution
 
 In this directory use `just factored-sanity` and `just factored-step0`.
@@ -125,7 +259,7 @@ Arm A, SHA-256 5168b18a50b794d13a1708bfb49a9256f66c6052fb621f5d69aa4f98e7062ffe,
 |phase|4|1|1568|8257|5.266|0.014364|9160.56|1739.58|24.44|1.24|16|1048576|0|8|
 
 
-local smoke only, hosted decision pending. Cache attribution is provisional. No exactness win.
+These local samples exercised the harness only. The hosted run above decides S.
 
 The timer is bench/perf/perf.py's wait4 runner. Succ excludes init emissions.
 Raw JSON retains generated counts and cumulative distinct_by_depth (difference
@@ -204,12 +338,3 @@ performance evidence. The real seed runner also rejected an invalid gap
 mutant (checker exit 150 instead of the intended successful exit 0).
 See red-base.log, hosted-base2.log, workflow.log, invalid-green.log,
 factored-*.log and green/ for the commands' output and raw records.
-
-## Hosted evidence pending
-
-Claude owns the push. The next report requires the corrected head SHA,
-successful job and matching uploaded artifact, machine metadata, binary
-SHA-256, passing controls and all 48 points with eight samples each.
-The local 1.24× maximum RSS ratio cannot decide S. The prior run
-49045338094 was inaccessible from this sandbox and predates the fixes.
-No hosted decision, cross-arm differential or proof is claimed.

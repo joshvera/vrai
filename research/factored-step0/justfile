@@ -42,3 +42,7 @@ factored-provenance:
 
 factored-load:
     if [ "$(uname -s)" = Darwin ]; then python3 -c 'import os; print(os.getloadavg())'; else cat /proc/loadavg; fi >> "$STEP0_TARGET/evidence/machine.txt"
+
+# Recompute the hosted table without invoking the checker.
+factored-replay artifact:
+    python3 -B replay.py replay "{{artifact}}"
