@@ -172,7 +172,11 @@ rejection of an empty inventory, a missing export and an exact-mode run missing
 `dual_20`. The Surface D0 and D0.5 controls use raw ASTs for plain ordered, swapped,
 enumerated and dual-pipeline models. Two more controls check the exact calls recorded
 for translation when an inherent method and a trait share a name, and when two traits
-on one struct share constructor and receiver names. Rust rejects the explicit-effect swap. Surface
+on one struct share constructor and receiver names. They follow receivers through
+conditionals, matches, tuple components, destructuring and calls returning tuples.
+The range tests reload both expanded models for each comparison and nested match
+bound and check the concrete type of each state field.
+Rust rejects the explicit-effect swap. Surface
 type checking alone is wider and does not enforce the field identity rule.
 
 ### Checks (front end, `spock_types/src/effects/`)

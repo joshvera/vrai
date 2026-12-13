@@ -6,10 +6,37 @@ import shutil
 import subprocess
 import sys
 
-from compare import DUAL, HERE, read_exports, require
+from compare import DUAL, HERE, digest, read_exports, require
 
 
-def surface(head, out):
+def range_bindings(head: Path, profile: str = "gate") -> None:
+    """Run the public loader regressions against the candidate's own library."""
+    spock = head / "spock"
+    build = subprocess.run(
+        ["cargo", "+1.97", "test", "--locked", "--profile", profile, "-p", "spock_types",
+         "--test", "range_traits", "--no-run", "--message-format=json-render-diagnostics"],
+        cwd=spock, check=True, text=True, stdout=subprocess.PIPE)
+    artifacts = (json.loads(line) for line in build.stdout.splitlines())
+    binary, = (Path(a["executable"]) for a in artifacts if a["reason"] == "compiler-artifact"
+               and a["target"]["name"] == "range_traits" and a["profile"]["test"])
+    print("SHA-256", digest(binary), binary)
+    listing = subprocess.check_output([binary, "--list", "--format", "terse"], cwd=spock, text=True)
+    tests = {line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")}
+    required = {
+        "plain_expansion_excludes_the_other_range",
+        "enumeration_checks_both_endpoints_and_inclusivity",
+        "equivalent_ranges_select_only_matching_implementations",
+        "two_ranges_of_one_trait_expand_independently",
+        "expression_bounds_are_not_placeholders",
+        "less_than_in_bound_preserves_following_binding",
+        "greater_than_in_bound_preserves_following_binding",
+        "nested_match_separators_in_bound_preserve_following_binding",
+    }
+    require(required <= tests, f"missing range controls: {sorted(required - tests)}")
+    subprocess.run([binary, "--test-threads=1"], cwd=spock, check=True)
+
+
+def surface(head: Path, out: Path, profile: str = "gate") -> None:
     fixtures = {
         "tools/surface/opt_in/ordered.spock": {"m": None},
         "tools/surface/opt_in/inherent.spock": {"m": None},
@@ -21,7 +48,7 @@ def surface(head, out):
     }
     raw = out / "ast.jsonl"
     with raw.open("w") as log:
-        subprocess.run([head / "spock/target/gate/examples/ast_dump", "--types", *fixtures],
+        subprocess.run([head / "spock/target" / profile / "examples/ast_dump", "--types", *fixtures],
                        cwd=head, check=True, stdout=log)
     rows = [json.loads(line) for line in raw.read_text().splitlines()]
     require(len(rows) == len(fixtures) and {r["entry"]: r["lowered"] for r in rows} == fixtures,
@@ -29,7 +56,7 @@ def surface(head, out):
     cwd = head / "formal/Surface"
     with (out / "surface.log").open("w") as log:
         subprocess.run(["lake", "build", "+Main"], cwd=cwd, check=True, stdout=log, stderr=subprocess.STDOUT)
-    for command, minimum in [("d0", str(sum(map(len, fixtures.values())))), ("d05", "309")]:
+    for command, minimum in [("d0", str(sum(map(len, fixtures.values())))), ("d05", "383")]:
         subprocess.run(["lake", "env", "lean", "--run", "Main.lean", command, raw, minimum],
                        cwd=cwd, check=True)
     subprocess.run(["lake", "env", "lean", "--run", HERE / "Callables.lean", raw],
@@ -93,5 +120,6 @@ def missing_export(out):
 if __name__ == "__main__":
     work, out = (Path(arg).resolve() for arg in sys.argv[1:])
     missing_export(out)
+    range_bindings(work / "head")
     surface(work / "head", out)
     consumers(work, out)
