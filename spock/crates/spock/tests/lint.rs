@@ -229,3 +229,22 @@ fn a_symmetry_over_one_atom_is_inert() {
     assert!(l["message"].as_str().unwrap().contains("names W, which has 1 atom"), "{l}");
     assert_eq!(l["fix"], "declare `symmetry = [P];` in sym");
 }
+
+#[test]
+fn trait_effect_is_advisory_and_opt_in_only() {
+    for (spec, model, count) in [
+        ("bench/traits/dual_pipeline_traits.spock", "dual_8", 1),
+        ("examples/effects/two_counters.spock", "m", 0),
+    ] {
+        let (code, report) = lint(&[spec, "--model", model]);
+        assert_eq!(code, 0, "{report}");
+        let notes: Vec<_> = report["lints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["code"] == "trait-effect")
+            .map(|l| &l["severity"])
+            .collect();
+        assert_eq!(notes, vec!["note"; count], "{report}");
+    }
+}

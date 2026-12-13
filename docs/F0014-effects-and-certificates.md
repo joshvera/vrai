@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.19 (generic and imported traits under the effect checks, §1); rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.20 (explicit effect opt-in, §1), rev 2.19 (generic and imported traits under the effect checks, §1); rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -29,7 +29,7 @@
 
 ## Summary
 
-1. **User-defined effects.** `interface` declarations, handler structs with ordinary actions,
+1. **User-defined effects.** `effect` declarations, handler structs with ordinary actions,
    and a per-model binding `type Net = Bag;`. Operations return `(Self, T)`; a failure is a
    result. The front end checks opacity, linearity and the commit rule on the file as
    written, then substitutes the model's handler. The engine checks the commit rule again at
@@ -53,11 +53,20 @@ how Spock implements them.
 
 ### Syntax
 
-Rev 2.14 (Dec 10, Josh: unify on Leo's trait syntax): an effect is a trait of the model's file
-with no type parameters. `interface` is gone; the parser points at `trait`.
+Rev 2.20. The experimental contextual keyword `effect` opts a declaration into F0014.
+The keyword belongs to the declaration and survives imports and generic instantiation.
+A plain `trait` keeps Spock's opacity, move and commit rules for `any I`. It can exchange
+two fields of the same interface if both values move exactly once. Unpinned plain traits
+expand across their in-scope implementations. They contribute no handler identity tags,
+operation marks or reads to the extra checks. Lean Discipline consumes exported marks
+and does not infer effects from the shape of a plain field.
+
+The same name cannot bind both kinds in one scope, including through imports. Distinct
+qualified names may coexist. Laws belong to pure `trait` declarations. The `trait-effect`
+lint is an advisory note because changing the keyword can change acceptance and traces.
 
 ```rust
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node, m: Msg) -> (Self, Sent);
     action recv(self) -> (Self, (Node, Msg));
@@ -71,7 +80,7 @@ model bag { type Net = Bag; .. }
 model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net=Fifo]`, ..
 ```
 
-- `trait I { .. }` declares the operations, `action op(self, ..) -> R` with `R` `Self` or
+- `effect I { .. }` declares the operations, `action op(self, ..) -> R` with `R` `Self` or
   `(Self, T)`. The constructor has no `self` and any name: `action new(..) -> Self;`. Its op
   mark says so (`OpSite::ctor`).
 - A read, `fn r(&self, ..) -> T` or a nondeterministic `action r(&self, ..) -> T`, gives a value
@@ -84,30 +93,19 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
   effect unbound is an error. `type I = any I;` asks for one model per implementation in the
   file, named `m[I=H]` (Leo's expansion, opt-in here: a model binds one handler unless it asks).
 - `effects::traits::lift` reads the trait form as the interface form the checks below were
-  written for (`any I` as `I`, `impl I for H` as `impl H`). It lifts the traits of the model's
+  written for (`any I` as `I`, `impl I for H` as `impl H`). It lifts the explicit effects of the model's
   own file with no type parameters.
-- Rev 2.19 (Dec 10): a trait with type parameters, or one a file imports, lowers as a trait
-  (`lower/traits.rs`, `lower/generics.rs`), and is an effect all the same. After lowering,
-  `Lowerer::trait_effects` marks each trait some struct field holds (`any I<..>`, or
-  `Map<K, any I<..>>` for one instance per key) as the lift's resolve marks an interface:
-  the bound implementation's consuming actions get an `OpSite` (named `I<args>` by the
-  argument types, `m::I` for another module's trait), its `&self` methods are reads, and its
-  fields are tagged. The typed checks below (opacity, linearity, `declarations`), the commit
-  rule across actions, and the Lean discipline on the IR then apply unchanged. What the source
-  walk alone decides (the walk runs on the entry file only) is not checked for these traits;
-  `effects::cases::generic_and_imported_twins_decide_as_the_case` rewrites each of the 130
-  check cases with a generic and with an imported trait and pins that both twins decide as
-  the case. Two differ: the walk refuses `any k: 0..3` after an operation as a range that may
-  be empty, and the commit rule on the IR sees it isn't; and lowering refuses `any Net` inside
-  a `Set` in any declaration, while the effect checks refuse only what a model reaches (rev
-  2.12), so an unread constant `Set<any Net>` is refused for a lowered trait only. The typed
-  `declarations` check skips what no model reaches, as the walk does.
-- Rev 2.19: Vrai's rules replace Leo's where they differ, for all traits: an implementation may
-  have helper actions and functions besides the trait's methods; invariants and properties
-  read an implementation's fields through `any I` (actions don't: typed opacity); a field
-  `Map<K, any I>` holds an instance per key. Leo's opacity and
-  linearity checks still run on lowered traits; on the twins they refuse nothing the effect
-  checks accept.
+- Generic and imported effects lower as traits. After binding, `Lowerer::trait_effects`
+  selects only fields of declared effects (`any I<..>` or `Map<K, any I<..>>`). It marks
+  the bound implementation's consuming actions and constructors, records its reads and
+  tags its fields. The typed checks, cross-action commit check and Lean Discipline use
+  these marks. The source walk covers local non-generic effects only.
+  `effects::cases::generic_and_imported_twins_decide_as_the_case` exercises all 136
+  cases as generic and imported effects. Two differences from the local walk are pinned.
+  The walk treats `any k: 0..3` after an operation as potentially empty. Lowering rejects
+  even an unreachable `Set<any Net>`.
+- Effects allow handler helpers, direct property reads of handler fields and per-key
+  instances in `Map<K, any I>`. Plain traits retain Spock's restrictions on all three.
 - A model binds one implementation of each trait it uses: pinned (`type I = H;`), named
   (`m[I=H]`, from `type I = any I;`), or, for a trait lowering binds, the only one in scope.
   Lowering with abstract types (`spock prove`, `check --symbolic`) no longer binds the first
@@ -119,12 +117,11 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
 
 ### Checks (front end, `spock_types/src/effects/`)
 
-The checks run on the file before substitution, so they are about the interface, not a
-handler. A **carrier** is a struct with an interface field.
+The source checks run on the file before handler substitution. A **carrier** is a struct with an interface field.
 
 The checks and the substitution match type names by their text, before names are resolved.
 So that this respects scope, every type parameter that spells the name of a trait, struct or
-type of the file (`struct Cell<Net> { v: Net }` beside `trait Net`) is first renamed apart, to
+type of the file (`struct Cell<Net> { v: Net }` beside `effect Net`) is first renamed apart, to
 the name with a prime (`Net'`), which no identifier can spell (`effects/hygiene.rs`; the Lean
 mirror is `Surface.Effects.renameBound`). A parameter shadows the item it spells, so the
 renaming changes no program; before it, such a parameter was read as the trait, its handler or
@@ -946,3 +943,12 @@ version the testbed's driver pins.
 3. Scale beyond 10^5 states (above); version 3 and chunks are done.
 4. (per-key instances and `on` done in rev 2.9) `state` compared without interface fields, `ops` in `log`-action
    and multi-log modes.
+
+
+## Shortcuts
+
+- ISSUE-NEEDED. Verify the editor update with the pinned Tree-sitter CLI and the
+  locked Bun dependencies. The local Bun rejects lockfile version 2 and the sandbox
+  lacks `vscode-textmate`. Local grammar tests alone could miss stale generated files
+  or incorrect highlighting. Close when the tree-sitter CI job passes typechecking,
+  editor tests, regeneration and the repository acceptance check on this change.

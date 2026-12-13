@@ -15,6 +15,7 @@
 //!   finished are compared instead (`at_depth`).
 //! - `symmetry-inert` (note, `simplify`): a type the model's `symmetry` names that has
 //!   fewer than two atoms in this model, so the symmetry over it merges no states.
+//! - `trait-effect` (note): optional F0014 checks for stateful traits.
 //! - `dead-action` (warning, `spec-bug`): an action of `next` no reachable state takes, from
 //!   the `unreachable` list of `spock check --cover guards`. Its implementation goes untested.
 //! - `redundant-guard` (note, `simplify`): a `require` that never alone refuses its action in
@@ -98,6 +99,7 @@ pub fn run(args: LintArgs) -> ExitCode {
             }
         };
     let mut lints: Vec<Lint> = warnings.iter().map(|w| choose_lint(spec, &source, w)).collect();
+    lints.extend(trait_effects(spec, &source));
     for candidate in spock_types::symmetry::candidates(&program) {
         lints.push(undeclared(&program, &candidate, args.measure));
     }
@@ -118,6 +120,31 @@ pub fn run(args: LintArgs) -> ExitCode {
         print!("{}", text(&model, &lints));
     }
     ExitCode::SUCCESS
+}
+
+fn trait_effects(spec: &str, source: &str) -> Vec<Lint> {
+    let Ok(file) = spock_syntax::parse(source) else { return Vec::new() };
+    spock_types::effect_candidates(&file)
+        .map(|t| Lint {
+            code: "trait-effect",
+            severity: "note",
+            class: "verification",
+            message: format!(
+                "{} is a plain trait. Experimental `effect` opts into F0014 checks",
+                t.name.text
+            ),
+            location: Some(Location::at(spec, source, t.span.lo)),
+            fix: format!(
+                "If intended, declare `effect {}` to enforce handler identity",
+                t.name.text
+            ),
+            verify: "Recheck each model and inspect its operation marks".into(),
+            breaks: vec![
+                "Stricter checks can reject this model. Upstream Spock lacks `effect`".into(),
+            ],
+            measured: None,
+        })
+        .collect()
 }
 
 fn choose_lint(spec: &str, source: &str, w: &Warning) -> Lint {
