@@ -2002,7 +2002,7 @@ impl<'a> Lowerer<'a> {
         let int = self.int_ty();
         let mut body = self.body(Ctx::Const { model: false });
         let mut value = self.expr(&mut body, e, Some(int))?;
-        let mut name = bound_text(e, minus);
+        let mut name = bound_text(e, minus, &|p| self.qualify(p));
         if let Some(minus) = minus {
             if let ir::ExprKind::Int(n) = value.kind
                 && let Some(folded) = n.checked_sub(minus)
@@ -7235,30 +7235,51 @@ fn block_names<'e>(b: &'e ast::Block, out: &mut HashSet<&'e str>) {
 }
 
 /// A range's bound as spock writes it, for its constant's name: `N - 1` for the end of `0..N`.
-fn bound_text(e: &Expr, minus: Option<i64>) -> String {
-    fn text(e: &Expr) -> String {
-        match &e.kind {
-            ExprKind::Int(n) => n.to_string(),
-            ExprKind::Path(p) => p.text(),
-            ExprKind::Unary { op: ast::UnaryOp::Neg, operand } => format!("-{}", text(operand)),
-            ExprKind::Binary { op, lhs, rhs } => {
-                let side = |e: &Expr| match e.kind {
-                    ExprKind::Binary { .. } => format!("({})", text(e)),
-                    _ => text(e),
-                };
-                format!("{} {} {}", side(lhs), op.text(), side(rhs))
-            }
-            _ => "..".to_owned(),
+fn bound_text(e: &Expr, minus: Option<i64>, qualify: &impl Fn(&ast::Path) -> String) -> String {
+    let text = |e: &Expr| bound_text(e, None, qualify);
+    let side = |e: &Expr| match e.kind {
+        ExprKind::Binary { .. } => format!("({})", text(e)),
+        _ => text(e),
+    };
+    if let Some(m) = minus {
+        if let ExprKind::Int(n) = e.kind
+            && let Some(v) = n.checked_sub(m)
+        {
+            return v.to_string();
         }
+        return format!("{} - {m}", side(e));
     }
-    match (&e.kind, minus) {
-        (ExprKind::Int(n), Some(m)) => match n.checked_sub(m) {
-            Some(v) => v.to_string(),
-            None => format!("{n} - {m}"),
-        },
-        (ExprKind::Binary { .. }, Some(m)) => format!("({}) - {m}", text(e)),
-        (_, Some(m)) => format!("{} - {m}", text(e)),
-        (_, None) => text(e),
+    match &e.kind {
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Path(p) => qualify(p),
+        ExprKind::Unary { op: ast::UnaryOp::Neg, operand } => format!("-{}", side(operand)),
+        ExprKind::Binary { op, lhs, rhs } => format!("{} {} {}", side(lhs), op.text(), side(rhs)),
+        ExprKind::Bool(b) => b.to_string(),
+        ExprKind::If { cond, then, otherwise: Some(other) } if then.stmts.is_empty() => {
+            format!("(if {} {{ {} }} else {})", text(cond), text(&then.tail), text(other))
+        }
+        ExprKind::Block(block) if block.stmts.is_empty() => format!("{{ {} }}", text(&block.tail)),
+        // More complex bounds (for example a match) must also be distinct across
+        // instances. Keep the syntax, not its position in the field, pin or impl.
+        _ => {
+            fn strip_positions(value: &mut serde_json::Value) {
+                match value {
+                    serde_json::Value::Object(fields) => {
+                        fields.retain(|key, _| key != "span" && !key.ends_with("_span"));
+                        fields.values_mut().for_each(strip_positions);
+                    }
+                    serde_json::Value::Array(items) => items.iter_mut().for_each(strip_positions),
+                    _ => {}
+                }
+            }
+            match serde_json::to_value(&e.kind) {
+                Ok(mut value) => {
+                    strip_positions(&mut value);
+                    format!("({value})")
+                }
+                Err(_) => format!("({:?})", e.kind),
+            }
+        }
     }
 }
 

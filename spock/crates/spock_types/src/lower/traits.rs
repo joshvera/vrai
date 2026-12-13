@@ -74,6 +74,7 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
     let Some(inner) = rest.strip_suffix(']') else {
         return (spec, Vec::new());
     };
+    // The last '=' separates the binding. Earlier ones may belong to inclusive ranges.
     let mut bindings = Vec::new();
     let mut depth = 0usize;
     let mut start = 0usize;
@@ -83,7 +84,7 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
             '>' | ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
                 let part = inner[start..i].trim();
-                if let Some((tr, imp)) = part.split_once('=') {
+                if let Some((tr, imp)) = part.rsplit_once('=') {
                     bindings.push((tr.trim(), imp.trim()));
                 }
                 start = i + 1;
@@ -92,7 +93,7 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
         }
     }
     let tail = inner[start..].trim();
-    if let Some((tr, imp)) = tail.split_once('=') {
+    if let Some((tr, imp)) = tail.rsplit_once('=') {
         bindings.push((tr.trim(), imp.trim()));
     }
     (base, bindings)
@@ -200,7 +201,14 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
                 items.iter().map(|a| ast_type_label(units, unit, a)).collect();
             format!("({})", inner.join(", "))
         }
-        TypeExprKind::Range { .. } => "Range".to_owned(),
+        TypeExprKind::Range { lo, hi, inclusive } => {
+            // Use the same closed bounds as lowered types, including the subtraction
+            // on an exclusive end. This key is shared by pins, fields and impls.
+            let qualify = |path: &ast::Path| qualify_in_units(units, unit, path);
+            let lo = crate::lower::bound_text(lo, None, &qualify);
+            let hi = crate::lower::bound_text(hi, (!inclusive).then_some(1), &qualify);
+            format!("{lo}..={hi}")
+        }
     }
 }
 
@@ -447,23 +455,21 @@ fn resolve_model_traits<'a>(
     for m in chain {
         for entry in &m.entries {
             match entry {
-                // `type Net = any Net;`: check the model once per implementation of `Net`.
-                ast::ModelEntry::Type { ty, ty_args, target, .. }
-                    if ty_args.is_empty() && matches!(target.kind, TypeExprKind::AnyTrait(..)) =>
-                {
+                ast::ModelEntry::Type { ty, ty_args, target, .. } => {
                     let base = qualify_in_units(units, 0, ty);
-                    pinned.remove(&base);
-                    each.insert(base);
-                }
-                ast::ModelEntry::Type { ty, ty_args, .. } => {
-                    let base = qualify_in_units(units, 0, ty);
-                    each.remove(&base);
-                    if ty_args.is_empty() {
-                        pinned.insert(base);
+                    let key = if ty_args.is_empty() {
+                        base
                     } else {
-                        let args: Vec<String> =
+                        let args: Vec<_> =
                             ty_args.iter().map(|a| ast_type_label(units, 0, a)).collect();
-                        pinned.insert(format!("{base}<{}>", args.join(", ")));
+                        format!("{base}<{}>", args.join(", "))
+                    };
+                    if matches!(target.kind, TypeExprKind::AnyTrait(..)) {
+                        pinned.remove(&key);
+                        each.insert(key);
+                    } else {
+                        each.remove(&key);
+                        pinned.insert(key);
                     }
                 }
                 ast::ModelEntry::Set { key, value, .. } if key.text == "init" => {
