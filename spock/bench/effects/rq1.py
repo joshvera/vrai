@@ -32,6 +32,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -142,6 +143,8 @@ def main():
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--backends", default="jit,vm")
     ap.add_argument("--only", default="")
+    ap.add_argument("--ir-only", action="store_true",
+                    help="check effect and wrapped IR on every selected model without timing searches")
     ap.add_argument("--legacy-traits", action="store_true",
                     help="for the pre-opt-in engine only, spell effect declarations as trait")
     ap.add_argument("--skip-refused", action="store_true",
@@ -160,12 +163,14 @@ def main():
     skipped = []
     failed = False
     with tempfile.TemporaryDirectory() as tmp:
+        if a.legacy_traits:
+            # Keep sibling imports (voucher_life_cycle) beside the legacy and wrapped specs.
+            for sibling in HERE.glob("*.spock"):
+                shutil.copyfile(sibling, Path(tmp) / sibling.name)
         for name, efile, emodel, ifile, imodel, binding in benches:
             efile, ifile = ROOT / efile, ROOT / ifile
             original = efile
             if a.legacy_traits:
-                # All current benchmarks are self-contained. Only the declaration
-                # keyword differs, so this cannot silently benchmark a different model.
                 source, count = re.subn(r"(?m)^effect(?=\s+\w+\s*\{)", "trait", efile.read_text())
                 if count != len(binding):
                     raise SystemExit(f"{name}: expected {len(binding)} effect declarations, got {count}")
@@ -185,6 +190,11 @@ def main():
             wfile.write_text(unwrap(efile.read_text(), binding))
             try:
                 same_ir = strip(ir(spock, efile, emodel, ROOT)) == strip(ir(spock, wfile, emodel, ROOT))
+                if a.ir_only:
+                    if not same_ir:
+                        raise SystemExit(f"{name}: wrapped IR differs")
+                    results.append({"bench": name, "model": emodel, "same_ir": same_ir})
+                    continue
                 files = {"effect": (efile, emodel), "wrapped": (wfile, emodel), "inline": (ifile, imodel)}
                 for backend in a.backends.split(","):
                     runs = {v: [] for v in VARIANTS}
@@ -217,6 +227,11 @@ def main():
                 wfile.unlink()
 
     (out / "rq1.json").write_text(json.dumps({"results": results, "skipped": skipped}, indent=1))
+    if a.ir_only:
+        if len(results) != len(benches):
+            raise SystemExit("IR comparison requires every selected benchmark")
+        print(f"{len(results)} RQ1 models with matching wrapped IR")
+        return
     lines = ["| benchmark | backend | distinct states | same states | same IR (effect = wrapped) | effect s | wrapped s | inline s | effect/wrapped | effect/inline |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:

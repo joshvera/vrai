@@ -35,18 +35,24 @@ def surface(head, out):
 def consumers(work, out):
     spock = work / "head/spock"
     cli = spock / "target/gate/spock"
+    inventory = {}
     for side in ("base", "head"):
         folder = out / side
         command = [sys.executable, "-B", "bench/effects/rq1.py", "--spock",
-                   work / side / "spock/target/gate/spock", "--only", "token_ring/bag",
-                   "--backends", "vm", "--repeats", "1", "--out", folder]
+                   work / side / "spock/target/gate/spock"]
         if side == "base":
             command.append("--legacy-traits")
-        subprocess.run(command, cwd=spock, check=True)
+        subprocess.run([*command, "--ir-only", "--out", folder / "ir"], cwd=spock, check=True)
+        results = json.loads((folder / "ir/rq1.json").read_text())["results"]
+        inventory[side] = {(r["bench"], r["model"]) for r in results if r["same_ir"] is True}
+        require(len(results) == len(inventory[side]) == 14, results)
+        subprocess.run([*command, "--only", "token_ring/bag", "--backends", "vm",
+                        "--repeats", "1", "--out", folder], cwd=spock, check=True)
         row, = json.loads((folder / "rq1.json").read_text())["results"]
         require(row["bench"] == "token_ring/bag" and row["backend"] == "vm"
                 and row["same_ir"] is True and row["same_answer"] is True
                 and row["answer"] == {v: [["ok", 6, 6]] for v in ("effect", "wrapped", "inline")}, row)
+    require(inventory["base"] == inventory["head"], inventory)
     subprocess.run([sys.executable, "-B", "-m", "unittest",
                     "redteam.engine.test_rewrite_fuzz.Oracles.test_a_type_parameter_spelled_as_a_trait_keeps_the_program"],
                    env=dict(os.environ, SPOCK=str(cli)), cwd=spock, check=True)
