@@ -43,7 +43,7 @@ private theorem collect {s : Schema} {st : St} (xs : List _root_.Surface.Item)
     rw [List.forIn_cons, StateT.run_bind, act _ _ one, List.flatMap_cons, ← List.append_assoc]
     exact ih rest _
 
-private theorem functions {s id st} (scope : RecordScope s id st)
+theorem fn_items {s id st} (scope : RecordScope s id st)
     (simple : ∀ i ∈ st.units[0]!.file.items, SimpleItem s i) :
     Check.fnItems.run st = .ok (st.units[0]!.file.items.flatMap headers, st) := by
   unfold Check.fnItems
@@ -114,7 +114,7 @@ private theorem idle {s : Schema} (st : St) (xs : List _root_.Surface.Item)
     rw [List.forIn_cons, StateT.run_bind, act _ (simple i (.head _))]
     exact ih (List.forall_mem_cons.mp simple).2
 
-private theorem key_owner {s id st} (scope : RecordScope s id st)
+theorem key_owner {s id st} (scope : RecordScope s id st)
     {o f} (sig : Signature s (o, f)) :
     (callableKey o f).run st = .ok (headerKey (o, f), st) ∧
       (o.mapM namedType).run st = .ok (receiver id o.isSome, st) := by
@@ -217,7 +217,7 @@ private theorem declare {s id st} (scope : RecordScope s id st)
   · rfl
   · rw [StateT.run_bind, Check.unit, StateT.run_bind, StateT.run_get, pure_bind,
         StateT.run_pure, pure_bind, scope.plain.cur, StateT.run_bind, idle _ _ inputs.simple pre skip,
-        ok_bind, StateT.run_bind, functions scope inputs.simple, ok_bind, StateT.run_bind, loop]
+        ok_bind, StateT.run_bind, fn_items scope inputs.simple, ok_bind, StateT.run_bind, loop]
     rfl
 
 private theorem outside (id : Nat) (hs : List Header) (st : St) (x : String)

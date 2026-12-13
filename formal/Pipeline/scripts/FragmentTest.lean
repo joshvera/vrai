@@ -17,6 +17,8 @@ open Surface
             ``free_identifier, ``each_success, ``no_bv, ``owner_type,
             ``signature_inputs, ``signature_ty, ``declare_callables,
             ``declare_derived, ``declare_specs,
+            ``fn_items, ``key_owner, ``no_constants, ``body_inputs, ``callable_body,
+            ``bodyLoop_nil, ``bodyLoop_cons, ``define_consts,
             ``discipline_plain, ``accept_plain, ``bounded_iff,
             ``Witness.capture_valid, ``Witness.named_valid, ``local_bytes,
             ``match_bytes, ``match_fresh, ``match_local, ``named_state,
