@@ -524,4 +524,26 @@ theorem Placed.let_path {f : FnItem} (ok : Placed f) {p patSp e stmt tail b}
   rw [(within_ok valid).1, (within_ok hp).1]
   exact sub
 
+/-- The two operand ranges are ordered even when the parent shares its
+start with the left operand or its end with the right operand. -/
+theorem Located.binary {outer op l r a b sp}
+    (ok : Located outer (.mk (.binary op (.mk l a) (.mk r b)) sp)) :
+    Located outer (.mk l a) ∧ Located outer (.mk r b) ∧
+    sp.lo ≤ a.lo ∧ a.hi ≤ b.lo ∧ b.hi ≤ sp.hi := by
+  obtain ⟨d, p, eq, inside⟩ := ok
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    rw [expression] at eq
+    obtain ⟨rfl, hi, ord, bound⟩ := within_ok eq
+    obtain ⟨u, left, start, hu, rest⟩ := ordered_cons ord
+    obtain ⟨v, right, sep, hv, tail⟩ := ordered_cons rest
+    have := ordered_le tail
+    have lu : Located u (.mk l a) := ⟨d, u, left, Nat.le_refl _, hu, Nat.le_refl _⟩
+    have rv : Located v (.mk r b) := ⟨d, v, right, Nat.le_refl _, hv, Nat.le_refl _⟩
+    obtain ⟨al, _, ah⟩ := lu.span
+    obtain ⟨bl, _, bh⟩ := rv.span
+    exact ⟨⟨d, u, left, inside.trans ⟨start, hu, by omega⟩⟩,
+      ⟨d, v, right, inside.trans ⟨by omega, hv, by omega⟩⟩, by omega, by omega, by omega⟩
+
 end Pipeline.Surface.Tr.Fragment.Syntax

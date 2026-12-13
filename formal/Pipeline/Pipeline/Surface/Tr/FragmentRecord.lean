@@ -138,6 +138,18 @@ theorem layout (r : IntRecord) {g : Graph} {m : String} {src : Source} (v : Vali
   rw [int_field typed resolved] at slot
   exact slot
 
+/-- A singleton Int layout also follows from reading the field in a
+predicate, independently of any particular record literal. -/
+theorem int_layout {label : String} {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) {f : SourceFile} (hf : g.files = [f]) {base defined id}
+    (tables : DefinedTypes f.ast.items base defined)
+    (hit : defined.names.get? src.layout.state = some (.def_ id))
+    (fields : src.layout.fields = [(label, .int)]) :
+    defined.types[id]? = some ⟨src.layout.state, .struct [⟨label, .int⟩]⟩ := by
+  obtain ⟨ty, slot, _, _, resolved, typed⟩ := singleton_layout v hf tables hit fields
+  rw [int_field typed resolved] at slot
+  exact slot
+
 def finish (r : IntRecord) (id : Nat) (h : Header) (st : St) : St :=
   {leaveBody st (r.written id (enterBody id h st) (headerKey h)) with cur := 0}
 

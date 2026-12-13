@@ -230,6 +230,22 @@ theorem copy_tail (ready : LoopReady s id (h :: hs) st) (r : FieldCopy)
   have typed := actual.save_type child.2.1 (ready.before child) (headerKey h) ty
   exact (typed.save_type root.2.1 (ready.before root) (headerKey h) (.def_ id)).leave st
 
+/-- A comparison writes its base, projection, literal and Boolean result.
+A named base also writes a resolution, possibly at a different span. -/
+theorem comparison_tail (ready : LoopReady s id (h :: hs) st) (r : FieldLt)
+    {x p} (base : Syntax.Located h.2.span (.mk (.path ⟨[x], p⟩) r.base))
+    (proj : Syntax.Inside h.2.span r.proj) (rhs : Syntax.Inside h.2.span r.rhs)
+    (root : Syntax.Inside h.2.span r.root) :
+    let key := headerKey h
+    let t := saveLocal (enterBody id h st) key p x.text
+    LoopReady s id hs {leaveBody st (r.written id t key) with cur := 0} := by
+  have path := base.pathSpan
+  have named := (ready.tail.enter h).save_local path.2.1 (ready.before path) (headerKey h) x.text
+  have b := named.save_type base.span.2.1 (ready.before base.span) (headerKey h) (.def_ id)
+  have field := b.save_type proj.2.1 (ready.before proj) (headerKey h) .int
+  have lit := field.save_type rhs.2.1 (ready.before rhs) (headerKey h) .int
+  exact (lit.save_type root.2.1 (ready.before root) (headerKey h) .bool).leave st
+
 end LoopReady
 
 /-- Syntax cases with constructive body proofs so far. No output of a

@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentCaptureFull
+import Pipeline.Surface.Tr.FragmentNamedWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation

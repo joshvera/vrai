@@ -96,7 +96,14 @@ open Surface
             ``Capture.predicates_ok, ``Witness.capture_predicates, ``Capture.settings_of,
             ``Capture.settings_run, ``Capture.model_of, ``Capture.model_ok,
             ``Witness.capture_model, ``Capture.predicate_names, ``Capture.metadata,
-            ``Capture.full_of, ``Capture.full_ok, ``Capture.complete] do
+            ``Capture.full_of, ``Capture.full_ok, ``Capture.complete,
+            ``Syntax.Located.binary, ``LoopReady.comparison_tail, ``IntRecord.int_layout,
+            ``NamedLt.positions, ``NamedLt.inputs, ``NamedLt.recorded,
+            ``NamedLt.advance, ``NamedLt.Plain.want, ``NamedLt.tr_param,
+            ``NamedLt.tr_field, ``NamedLt.tr_lt, ``NamedLt.translate,
+            ``NamedLt.Plain.visits, ``NamedLt.frame, ``NamedLt.fields,
+            ``NamedLt.checked, ``recording_named, ``Witness.named_after_match,
+            ``Witness.named_source, ``Witness.named_predicate, ``Witness.shadow_predicate] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
