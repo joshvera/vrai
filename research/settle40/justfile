@@ -26,3 +26,10 @@ _machine:
     lscpu --caches
     free -g
     cat /proc/loadavg
+
+_placement:
+    cargo +1.97 test --locked --release --target-dir {{quote(target)}}
+
+# No timing or corpus searches. Also exercises the publication gate.
+settle40-check: _build _placement
+    python3 -m unittest -v test_panel

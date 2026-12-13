@@ -23,6 +23,9 @@ class Model:
     entry: str
     source: bytes
 
+    def identity(self) -> dict[str, str]:
+        return dict(name=self.name, entry=self.entry, source_sha256=hashlib.sha256(self.source).hexdigest())
+
     def scale(self, constant: str, old: int, new: int) -> "Model":
         marker = f"model {self.entry} {{".encode()
         head, sep, tail = self.source.partition(marker)
@@ -34,7 +37,7 @@ class Model:
                      head + sep + tail.replace(before, after, 1))
 
 
-def corpus() -> list[Model]:
+def corpus(smoke: bool = False) -> list[Model]:
     subprocess.run(["git", "diff", "--no-ext-diff", "--exit-code", BASE, "--", str(SPOCK)], check=True)
     models = []
     for line in (SPOCK / "bench/perf/models.txt").read_text().splitlines():
@@ -44,6 +47,8 @@ def corpus() -> list[Model]:
             models.append(Model(name, path, entry, path.read_bytes()))
     if len(models) != 14 or len({m.name for m in models}) != 14:
         raise ValueError("expected all fourteen perf models")
+    if smoke:
+        models = [m for m in models if m.name in ("tcommit", "lamport_mutex")]
     path = Path("control.spock")
     return [*models, Model("control", path, "control", path.read_bytes())]
 
@@ -86,7 +91,7 @@ def pair(binary: Path, model: Model, workers: int) -> dict:
         raise ValueError(f"exactness or census failure: {model.name} {warm}")
     print(f"{model.name} {workers}w {sites} {answer} "
           f"plain={warm['plain']['seconds']:.4f}s guarded={warm['guarded']['seconds']:.4f}s", flush=True)
-    return dict(name=model.name, entry=model.entry, source_sha256=hashlib.sha256(model.source).hexdigest(),
+    return dict(**model.identity(),
                 workers=workers, sites=sites, answer=answer, warmup=warm, runs=[])
 
 
@@ -116,8 +121,7 @@ def candidates(model: Model) -> list[Model]:
 
 def calibrate(binary: Path, model: Model, data: dict) -> Model | None:
     for candidate in candidates(model):
-        record = dict(name=candidate.name, entry=candidate.entry,
-                      source_sha256=hashlib.sha256(candidate.source).hexdigest())
+        record = candidate.identity()
         data["calibration"].append(record)
         try:
             probe = invoke(binary, candidate, 1, "guarded", limit=122)
@@ -146,10 +150,8 @@ def main() -> None:
     args = parser.parse_args()
     signal.signal(signal.SIGALRM, timeout)
     binary = args.out / "target/release/settle40"
-    models = corpus()
     smoke = os.getenv("SETTLE40_SMOKE") == "1"
-    if smoke:
-        models = [m for m in models if m.name in ("tcommit", "lamport_mutex", "control")]
+    models = corpus(smoke)
     data = dict(base=BASE, binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                 head=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                 machine=platform.platform(), runner=os.getenv("RUNNER_LABEL", "local"),
@@ -157,7 +159,8 @@ def main() -> None:
                 cpu=next((line.split(":", 1)[1].strip() for line in Path("/proc/cpuinfo").read_text().splitlines()
                           if line.startswith("model name")), platform.machine()) if sys.platform == "linux" else platform.machine())
     print({k: v for k, v in data.items() if k != "points"}, flush=True)
-    output = args.out / (("smoke-" if smoke else "") + args.mode + ".json")
+    prefix = "smoke-" if smoke else ""
+    output = args.out / (prefix + "diff.json")
     def save() -> None:
         output.write_text(json.dumps(data, indent=2) + "\n")
 
@@ -173,6 +176,8 @@ def main() -> None:
         check(model)
     if args.mode == "diff":
         return
+    # Keep the exactness artifact. Its searches are the single warm-up per arm.
+    output = args.out / (prefix + "time.json")
     if not smoke:
         heavy = sorted(data["points"][::2], key=lambda r: sum(r["sites"].values()), reverse=True)[:2]
         by_name = {m.name: m for m in models}

@@ -1,4 +1,4 @@
-//! Postorder on the original program. Newly emitted guards are never revisited.
+//! Recover typed operations in both arms, then add guards postorder to one clone.
 use crate::Result;
 use serde::Serialize;
 use spock_ir::{
@@ -15,9 +15,21 @@ pub struct Sites {
     pub set_card: usize,
 }
 
-pub fn rewrite(original: &Program) -> Result<(Program, Sites)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Recover,
+    Guard,
+}
+
+pub fn programs(original: &Program) -> Result<(Program, Program, Sites)> {
+    let (plain, _) = walk(original, Phase::Recover)?;
+    let (guarded, sites) = walk(&plain, Phase::Guard)?;
+    Ok((plain, guarded, sites))
+}
+
+fn walk(original: &Program, phase: Phase) -> Result<(Program, Sites)> {
     let mut p = original.clone();
-    let mut pass = Pass { types: original.clone(), sites: Sites::default() };
+    let mut pass = Pass { phase, types: original.clone(), sites: Sites::default() };
     for c in &mut p.consts {
         if let Some(e) = &mut c.value {
             pass.expr(e, &mut c.locals)?;
@@ -44,6 +56,7 @@ pub fn rewrite(original: &Program) -> Result<(Program, Sites)> {
 }
 
 struct Pass {
+    phase: Phase,
     types: Program,
     sites: Sites,
 }
@@ -167,6 +180,9 @@ impl Pass {
             };
             Ok(update(d, pass.write(frame, child, rest, value, span)?))
         };
+        if matches!(self.types.ty(ty), Type::Seq(_)) {
+            return Err("unrecovered sequence update".into());
+        }
         if matches!(self.types.ty(ty), Type::Map(..)) {
             self.sites.map_update += 1;
             self.map(frame, base, span, body)
@@ -178,10 +194,50 @@ impl Pass {
         }
     }
 
+    // Surface/Tr/Cx.lean seqElems. Bind the receiver once. The length guard
+    // belongs outside the comprehension and the index guard inside it.
+    fn elements(&mut self, f: &mut Frame, seq: Expr, ty: Ty, span: Span) -> Result<Expr> {
+        let Type::Seq(item) = *self.types.ty(seq.ty) else { return Err("elements receiver".into()) };
+        let int = self.types.intern(Type::Int);
+        let bool_ty = self.types.intern(Type::Bool);
+        let range = self.types.intern(Type::Set(int));
+        let one = Expr { ty: int, span, kind: E::Int(1) };
+        let a = fresh(f, &seq)?;
+        let i = fresh(f, &one)?;
+        let E::Local(id) = i.kind else { return Err("expected index local".into()) };
+        let len = Expr { ty: int, span, kind: E::Builtin(Builtin::Len, vec![a.clone()]) };
+        let domain = Expr { ty: range, span, kind: E::Builtin(Builtin::RangeSet, vec![one.clone(), len]) };
+        let key = Expr { ty: int, span, kind: E::Binary(BinOp::Sub, Box::new(i), Box::new(one)) };
+        let value = Expr { ty: item, span, kind: E::Index(Box::new(a.clone()), Box::new(key)) };
+        let kind = E::SetOf {
+            binders: vec![(id, Domain::Set(domain))],
+            filter: Some(Box::new(Expr { ty: bool_ty, span, kind: E::Bool(true) })),
+            value: Box::new(value),
+        };
+        bind(a, seq, Expr { kind, ty, span })
+    }
+
     fn expr(&mut self, e: &mut Expr, f: &mut Frame) -> Result<()> {
         match &mut e.kind {
             E::Bool(_) | E::Int(_) | E::Atom(..) | E::Const(_) | E::Local(_) | E::BitVec(_) => {}
             E::Field(a, _) | E::Component(a, _) | E::Unary(_, a) => self.expr(a, f)?,
+            // lower.rs gives all three generated nodes the method span.
+            // A written len() == 0 has separate spans. Tr/Expr.lean:931-945
+            // uses equality for sets/maps, but length for sequences.
+            E::Binary(BinOp::Eq, a, b)
+                if a.span == e.span
+                    && b.span == e.span
+                    && matches!(b.kind, E::Int(0))
+                    && matches!(a.kind, E::Builtin(Builtin::Len, _)) =>
+            {
+                let E::Builtin(_, args) = &mut a.kind else { return Err("expected len".into()) };
+                let [x] = args.as_mut_slice() else { return Err("is_empty arity".into()) };
+                if matches!(self.types.ty(x.ty), Type::Seq(_)) {
+                    self.expr(a, f)?;
+                } else {
+                    self.expr(x, f)?;
+                }
+            }
             E::Binary(_, a, b) | E::Let { value: a, body: b, .. } => {
                 self.expr(a, f)?;
                 self.expr(b, f)?;
@@ -189,11 +245,29 @@ impl Pass {
             E::Index(a, b) => {
                 self.expr(a, f)?;
                 self.expr(b, f)?;
-                *e = self.index(f, *a.clone(), *b.clone(), e.ty, e.span)?;
+                if self.phase == Phase::Guard {
+                    *e = self.index(f, *a.clone(), *b.clone(), e.ty, e.span)?;
+                }
+            }
+            E::Builtin(Builtin::Elements, args) => {
+                let [seq] = args.as_mut_slice() else { return Err("elements arity".into()) };
+                self.expr(seq, f)?;
+                *e = self.elements(f, seq.clone(), e.ty, e.span)?;
             }
             E::Builtin(Builtin::Len, args) => {
                 let [x] = args.as_mut_slice() else { return Err("len arity".into()) };
                 self.expr(x, f)?;
+                if self.phase == Phase::Recover {
+                    // Map length is the cardinality of the domain.
+                    if let Type::Map(k, _) = *self.types.ty(x.ty) {
+                        *x = Expr {
+                            ty: self.types.intern(Type::Set(k)),
+                            span: e.span,
+                            kind: E::Builtin(Builtin::Keys, vec![x.clone()]),
+                        };
+                    }
+                    return Ok(());
+                }
                 match self.types.ty(x.ty) {
                     Type::Seq(_) => {
                         self.sites.seq_len += 1;
@@ -203,10 +277,10 @@ impl Pass {
                         self.sites.set_card += 1;
                         binary_guard(x, BinOp::Diff, E::Set(vec![]));
                     }
-                    Type::Map(..) => {}
                     _ => return Err("unexpected len type".into()),
                 }
             }
+            E::Builtin(Builtin::Remove, _) => return Err("unrecovered map removal".into()),
             E::Builtin(_, a)
             | E::Call(_, a)
             | E::Struct(_, a)
@@ -227,6 +301,9 @@ impl Pass {
                 }
             }
             E::Map(pairs) => {
+                if !pairs.is_empty() && matches!(self.types.ty(e.ty), Type::Map(..)) {
+                    return Err("unrecovered nonempty map literal".into());
+                }
                 for (k, v) in pairs {
                     self.expr(k, f)?;
                     self.expr(v, f)?;
@@ -243,6 +320,9 @@ impl Pass {
                         }
                     }
                     self.expr(v, f)?;
+                }
+                if self.phase == Phase::Recover {
+                    return Ok(());
                 }
                 // Preserve the engine's single record update for disjoint fields.
                 // Consecutive writes to one field form a chain on that field.

@@ -41,7 +41,9 @@ jobs:
             echo "Using ubuntu-latest fallback" >> "$GITHUB_STEP_SUMMARY"
           fi
           just _machine | tee "$SETTLE40_DIR/before.txt"
-      - name: Build release, check live guard and exactness, measure
+      - name: Build release and check guard placement and publication controls
+        run: just settle40-check
+      - name: Check live guard, run full diff as warm-up, then measure
         run: just settle40-time
       - name: Machine after
         if: always() && env.SETTLE40_DIR != ''

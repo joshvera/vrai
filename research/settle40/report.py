@@ -1,13 +1,79 @@
 """Render the paired observations, keeping smoke and partial runs out of the verdict."""
 import json
+from math import inf, isfinite
 from pathlib import Path
 from statistics import geometric_mean, median
+
+from panel import Model, candidates, corpus
+
+
+def expected_models(data: dict) -> list[Model]:
+    # Replay the candidate order against pinned sources, never against row names.
+    models = corpus(data["smoke"])
+    probes = iter(data["calibration"])
+    unscaled = []
+    if not data["smoke"]:
+        by_name = {m.name: m for m in models}
+        for name in ("multi_paxos", "boulanger"):  # Top two in the checked census.
+            selected = None
+            for candidate in candidates(by_name[name]):
+                record = next(probes, None)
+                if not record or any(record.get(k) != v for k, v in candidate.identity().items()):
+                    raise ValueError(f"missing or wrong calibration for {candidate.name}")
+                if record.get("timeout"):
+                    if name == "boulanger":
+                        break
+                    continue
+                seconds = record["probe"]["guarded"]["seconds"]
+                if not isfinite(seconds) or seconds <= 0:
+                    raise ValueError("invalid calibration")
+                if 30 <= seconds <= 120:
+                    selected = candidate
+                    break
+                if seconds > 120 and name == "boulanger":
+                    break
+            if selected is None:
+                unscaled.append(name)
+            else:
+                models.append(selected)
+    if next(probes, None) is not None or data["unscaled"] != unscaled:
+        raise ValueError("unexpected calibration or missing scale target")
+    return models
+
+
+def validate_panel(data: dict) -> None:
+    expected = {(m.name, w): m for m in expected_models(data) for w in (1, 4)}
+    results = {}
+    for row in data["points"]:
+        name, workers = row["name"], row["workers"]
+        model = expected.pop((name, workers), None)
+        if type(workers) is not int or model is None or any(row.get(k) != v for k, v in model.identity().items()):
+            raise ValueError(f"unexpected or duplicate panel row: {name} {workers}w")
+        answer, sites, warm = row["answer"], row["sites"], row["warmup"]
+        if (answer["verdict"] != "Ok" or not answer["distinct"] or answer["unchecked"]
+                or (sum(sites.values()) == 0) != (name == "control") or warm["sites"] != sites
+                or warm["plain"]["answer"] != answer or warm["guarded"]["answer"] != answer):
+            raise ValueError(f"invalid warm-up: {name} {workers}w")
+        reference = warm["native_reference"]
+        # These pinned sources (including their scaled entries) use elements().
+        if reference is None and model.path.stem in ("multi_paxos", "sailfish"):
+            raise ValueError(f"missing native reference: {name} {workers}w")
+        if reference is not None and reference["answer"] != answer:
+            raise ValueError(f"native disagreement: {name} {workers}w")
+        result = answer, sites
+        if results.setdefault(name, result) != result:
+            raise ValueError(f"worker disagreement: {name}")
+        if len(row["runs"]) != 14:
+            raise ValueError(f"incomplete or extra runs: {name} {workers}w")
+    if expected:
+        raise ValueError(f"missing panel rows: {list(expected)}")
 
 
 def summary(row: dict, arm: str) -> tuple[float, float, str]:
     runs = [r for r in row["runs"] if r["arm"] == arm]
-    if len(runs) != 7 or any(r["answer"] != row["answer"] or r["seconds"] <= 0 or
-                             r["rss_mib"] <= 0 for r in runs):
+    if len(runs) != 7 or any(r["answer"] != row["answer"] or
+                             not 0 < r["seconds"] < inf or
+                             not 0 < r["rss_mib"] < inf for r in runs):
         raise ValueError(f"invalid runs for {row['name']} {arm}")
     seconds = [r["seconds"] for r in runs]
     return median(seconds), median(r["rss_mib"] for r in runs), ", ".join(f"{t:.6f}" for t in seconds)
@@ -15,13 +81,12 @@ def summary(row: dict, arm: str) -> tuple[float, float, str]:
 
 def render(data: dict, output: Path) -> None:
     points = data["points"]
-    expected = 3 if data["smoke"] else 17 - len(data["unscaled"])
-    if len(points) != expected * 2 or len({p["name"] for p in points}) != expected:
-        raise ValueError("incomplete panel")
+    validate_panel(data)
     header = ["# Experimental guard proxy for #40", "",
               f"Base `{data['base']}`, source `{data['head']}`. Binary SHA-256 `{data['binary_sha256']}`.",
               f"{data['runner']}, {data['cpu']}, {data['machine']}.",
-              "Only guard cost, including recovery of fused map writes. Whole-graph Lean lowering remains untested.",
+              "Both arms expand sequence elements and map length and agree with the native program.",
+              "The guard cost includes exposing fused map writes. Whole-graph Lean lowering remains untested.",
               "Release JIT, no cache. The clock covers engine check including compilation. RSS covers the process.",
               "Each arm had one warm-up and seven timed searches. The starting arm switched each pair.", ""]
     census = ["|Model|Map read|Map write|Seq len|Seq read|Set card|Total|Both arms, 1 + 4 workers|Distinct|Generated|Depth|",
@@ -77,7 +142,8 @@ def render(data: dict, output: Path) -> None:
         draft = (f"At `{data['head']}` on {data['runner']} ({data['cpu']}), {verdict[0].lower()}{verdict[1:]} "
                  "Both IRs agreed on verdict, distinct, generated and depth for all 14 perf models, "
                  "two larger configurations and a zero-site control at 1 and 4 workers. "
-                 "This measures the guard proxy on Rust IR, including breaking fused updates where needed. "
+                 "Both arms use the same elements and map length expansions and match the native reference. "
+                 "This guard proxy includes exposing fused updates. "
                  "F0019 D1b whole-graph agreement and Lean packaging remain open.\n")
         output.with_name("issue-40.md").write_text(draft)
     if not data["smoke"] and (noisy or geo is None):

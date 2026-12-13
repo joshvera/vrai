@@ -1,5 +1,7 @@
 //! Experimental F0019 search proxy. Never writes the model or touches the CLI cache.
 mod guards;
+#[cfg(test)]
+mod placement;
 use guards::Sites;
 use serde::Serialize;
 use spock_engine::{ErrorKind, Options, Outcome};
@@ -60,7 +62,7 @@ fn live() -> Result<()> {
     // Deliberately keep Seq<Int> on the map. Native len counts one key, but
     // concat materializes both words of the entry, making index 2 undefined.
     arg.kind = ExprKind::Map(vec![(one.clone(), one.clone())]);
-    let (g, sites) = guards::rewrite(&p)?;
+    let (p, g, sites) = guards::programs(&p)?;
     let plain = search(&p, 1);
     let guarded = search(&g, 1);
     if plain.answer.verdict != Outcome::Ok
@@ -80,6 +82,7 @@ fn live() -> Result<()> {
 #[derive(Serialize)]
 struct Sample {
     sites: Sites,
+    native_reference: Option<Run>,
     plain: Option<Run>,
     guarded: Option<Run>,
 }
@@ -98,16 +101,24 @@ fn main() -> Result<()> {
     let model = args.next().ok_or("model")?;
     let mut source = String::new();
     std::io::stdin().read_to_string(&mut source)?;
-    let p = load(&path, &model, &source)?;
-    let (g, sites) = guards::rewrite(&p)?;
+    let native = load(&path, &model, &source)?;
+    let (p, g, sites) = guards::programs(&native)?;
     if (sites == Sites::default()) != (p == g) {
         return Err("census disagrees with IR equality".into());
     }
-    let mut sample = Sample { sites, plain: None, guarded: None };
+    let mut sample = Sample { sites, native_reference: None, plain: None, guarded: None };
     match mode.as_str() {
         "census" => {}
         "diff" => {
+            if native != p {
+                sample.native_reference = Some(search(&native, workers));
+            }
             let a = search(&p, workers);
+            if let Some(reference) = &sample.native_reference
+                && reference.answer != a.answer
+            {
+                return Err(format!("{model}: native {reference:?} != recovered {a:?}").into());
+            }
             let b = search(&g, workers);
             if a.answer != b.answer {
                 return Err(format!("{model}: {a:?} != {b:?}").into());
