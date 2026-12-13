@@ -1,0 +1,17 @@
+struct State { phase: Int }
+
+impl State {
+    action init() -> State { State { phase: 0 } }
+    action next(self) -> State {
+        if self.phase < 2 { State { phase: self.phase + 1 } } else { self }
+    }
+    fn pending(self) -> Bool { self.phase == 0 }
+    fn done(self) -> Bool { self.phase == 2 }
+    @DEFINITION@
+}
+
+model witness {
+    init = State::init;
+    next = State::next;
+    properties = [State::@PROPERTY@];
+}

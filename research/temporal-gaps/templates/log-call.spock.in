@@ -1,0 +1,39 @@
+type Node;
+type Transaction;
+struct State { written: Bool, executed: Bool }
+
+impl State {
+    action init() -> State { State { written: false, executed: false } }
+    action write_tx(self, n: Node, tx: Transaction) -> State {
+        State { ..self, written: true }
+    }
+    action execute_tx(self, n: Node) -> State {
+        require self.written;
+        State { ..self, executed: true }
+    }
+    action next(self) -> State {
+        any n: Node { any { any tx: Transaction { self.write_tx(n, tx) }, self.execute_tx(n) } }
+    }
+    fn executed_all(self) -> Bool { self.executed }
+    fn convergence() -> Temporal { always(eventually(State::executed_all)) }
+    fn only_writes_eventually() -> Temporal {
+        all n: Node, tx: Transaction {
+            eventually(always(|s: State, t: State| t == s || steps_to(s.write_tx(n, tx), t)))
+        }
+    }
+    fn only_executions_eventually() -> Temporal {
+        all n: Node {
+            eventually(always(|s: State, t: State| t == s || steps_to(s.execute_tx(n), t)))
+        }
+    }
+    @DEFINITION@
+}
+
+model witness {
+    type Node = {n1, n2, n3};
+    type Transaction = {tx1, tx2};
+    init = State::init;
+    next = State::next;
+    fairness = [@FAIRNESS@];
+    properties = [State::@PROPERTY@];
+}

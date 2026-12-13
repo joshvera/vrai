@@ -1,0 +1,28 @@
+struct State { phase: Int }
+
+impl State {
+    action init() -> State { State { phase: 0 } }
+    action move_to(self, dest: Int) -> State { State { phase: dest } }
+    action next(self) -> State {
+        match self.phase {
+            0 => any { self.move_to(1), self.move_to(2) },
+            2 => self.move_to(3),
+            _ => self,
+        }
+    }
+    action acknowledge(self) -> State {
+        require self.phase == 1;
+        self.move_to(3)
+    }
+    fn parked(self) -> Bool { self.phase == 1 }
+    fn repaired(self) -> Bool { self.phase == 1 || self.phase == 2 }
+    @DEFINITION@
+}
+
+model witness {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    fairness = [weakly_fair(State::acknowledge), weakly_fair(State::next)];
+    properties = [State::@PROPERTY@];
+}
