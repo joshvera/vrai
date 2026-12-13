@@ -41,6 +41,8 @@ def surface(head: Path, out: Path, profile: str = "gate") -> None:
         "tools/surface/opt_in/ordered.spock": {"m": None},
         "tools/surface/opt_in/inherent.spock": {"m": None},
         "tools/surface/opt_in/shared.spock": {"m": None},
+        "tools/surface/opt_in/pair_bool.spock": {"m": None},
+        "tools/surface/opt_in/pair_int.spock": {"m": None},
         "tools/surface/opt_in/swapped.spock": {"m": None},
         "tools/surface/opt_in/effect_swap.spock": {"m": "a must get the Cell the last operation on it returned"},
         "tools/surface/opt_in/enumerated.spock": {f"m[First=A, Second={ty}]": None for ty in ("B", "C")},
@@ -56,7 +58,7 @@ def surface(head: Path, out: Path, profile: str = "gate") -> None:
     cwd = head / "formal/Surface"
     with (out / "surface.log").open("w") as log:
         subprocess.run(["lake", "build", "+Main"], cwd=cwd, check=True, stdout=log, stderr=subprocess.STDOUT)
-    for command, minimum in [("d0", str(sum(map(len, fixtures.values())))), ("d05", "383")]:
+    for command, minimum in [("d0", str(sum(map(len, fixtures.values())))), ("d05", "430")]:
         subprocess.run(["lake", "env", "lean", "--run", "Main.lean", command, raw, minimum],
                        cwd=cwd, check=True)
     subprocess.run(["lake", "env", "lean", "--run", HERE / "Callables.lean", raw],

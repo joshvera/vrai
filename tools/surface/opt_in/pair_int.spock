@@ -1,0 +1,26 @@
+trait Cell {
+    action new() -> Self;
+    fn pair(self) -> (Bool, Bit);
+    action put(self, x: Bool) -> Self;
+}
+struct Bit { v: Bool }
+impl Cell for Bit {
+    action new() -> Self { Bit { v: false } }
+    fn pair(self) -> (Bool, Self) { (self.v, self) }
+    action put(self, x: Bool) -> Bit { Bit { v: x } }
+}
+impl Bit {
+    action put(self, x: Int) -> Self { Bit { v: x == 0 } }
+}
+struct S { cell: any Cell }
+impl S {
+    action init() -> S { let cell = Cell::new(); S { cell } }
+    action next(self) -> S {
+        let pair = self.cell.pair();
+        let flag = pair.0;
+        let first = pair.1.put(flag);
+        let cell = first.put(true);
+        S { cell }
+    }
+}
+model m { type Cell = Bit; init = S::init; next = S::next; }

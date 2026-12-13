@@ -440,16 +440,12 @@ def callableKey (owner : Option Ident) (f : FnItem) (iface : Option Path := none
 def declareCallables : M Unit := do
   for u in List.range (← get).units.size do
     inUnit u do
-      -- The trait signature determines the opaque shape for every impl, even
-      -- when an impl spells Self as its concrete type or the model pins another.
-      let mut returns : Std.HashMap (String × String) Opaque := {}
+      let mut declaredReturns : Std.HashMap (String × String) TypeExpr := {}
       for item in (← unit).file.items do
         if let .trait t := item then
           if u == 0 && t.keyword == .trait && t.typeParams.isEmpty then
             for method in t.items do
-              let shape := Opaque.ofType method.ret (.iface t.name.text)
-              if let .none := shape then continue
-              returns := returns.insert (t.name.text, method.name.text) shape
+              declaredReturns := declaredReturns.insert (t.name.text, method.name.text) method.ret
         let .impl i := item | continue
         if ← builtinHead i then
           modify fun s => { s with builtinImpls := s.builtinImpls ++ [(u, i)] }
@@ -460,8 +456,13 @@ def declareCallables : M Unit := do
         let key ← callableKey owner f iface
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
         if let some ⟨[i], _⟩ := iface then
-          if let some shape := returns.get? (i.text, f.name.text) then
-            modify fun s => { s with plainReturns := s.plainReturns.insert key shape }
+          if let some declared := declaredReturns.get? (i.text, f.name.text) then
+            -- Rust records fn_ret_opaque from the impl. Trait actions use the
+            -- signature's ret_opaque. Self and the concrete type can differ here.
+            let result := if f.kind == .fn then f.ret else declared
+            match Opaque.ofType result (.iface i.text) with
+            | .none => pure ()
+            | shape => modify fun s => { s with plainReturns := s.plainReturns.insert key shape }
         modify fun s => { s with fnDefs := s.fnDefs.insert key (f, u) }
         let formula : Option Bool := match f.ret with
           | .mk (.path p []) _ => match p.segments with
