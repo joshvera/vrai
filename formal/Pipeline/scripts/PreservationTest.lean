@@ -137,7 +137,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.LocalName.source_lookup, ``ChoiceList.Covers.start, ``ChoiceList.Covers.push,
       ``ChoiceList.initializer_of_integer, ``ChoiceList.InputIn.source_loop, ``ChoiceList.SourceLoop.bind,
       ``ChoiceList.SourceLoop.check, ``ChoiceList.SourceLoop.finish, ``ChoiceList.SourceLoop.lookup,
-      ``ChoiceList.SourceLoop.returned_integer, ``ChoiceList.PrefixShape.returned, ``ChoiceList.shadowed_fallback] do
+      ``ChoiceList.SourceLoop.returned_integer, ``ChoiceList.PrefixShape.returned, ``ChoiceList.shadowed_fallback,
+      ``ChoiceList.IntegerPrefix.copy, ``ChoiceList.IntegerPrefix.derive, ``ChoiceList.guarded_site,
+      ``ChoiceList.inherited_site, ``ChoiceList.guarded_copies, ``ChoiceList.inherited_copies,
+      ``ChoiceList.copies_control, ``ChoiceList.hidden_not_integer] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -985,6 +988,34 @@ private def enumMutations : IO Unit := do
       throw (IO.userError s!"expected integer field rejection after leaving {a}'s scope")
     let .error _ := accept bad "demo" | throw (IO.userError s!"accepted unbound constructor {a}")
 
+private def copyMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.guardedCopies
+  for (n,ns,err) in [(0,[2,3,2],false),(2,[4,4],false),(max-3,[max-1,max-1],false),
+      (max-2,[max,max],true)] do
+    let _ ← check "copy across guard" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "guarded copies refused")
+  localReads st [(150,"x"),(154,"x"),(157,"A"),(158,"B"),(161,"B"),(170,"B"),(181,"x")]
+  let wrong ← staleModel st 154 161
+  unless decide (wrong.evA (targetEnv 0) wrong.next = ([.int 2,.int 2,.int 2],false)) do
+    throw (IO.userError "second B did not distinguish the previous B from x")
+  let g := ChoiceList.model ChoiceList.inheritedCopies
+  for (n,ns,err) in [(7,[11,11,10,12,9,9],false),(max-4,[max,max,max-1,12,max-2,max-2],false),
+      (max-3,[max-1,max-1],true),(max,[],true)] do
+    let _ ← check "copies across scopes" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "nested copies refused")
+  localReads st [(145,"x"),(148,"x"),(158,"B"),(162,"B"),(164,"x"),(166,"A"),(174,"A"),
+    (185,"A"),(207,"x"),(218,"x")]
+  -- The same B recording selects the shadow inside and the original outside.
+  let inner ← staleModel st 158 166
+  unless decide (inner.evA (targetEnv 7) inner.next =
+      ([.int 11,.int 9,.int 10,.int 12,.int 9,.int 9],false)) do
+    throw (IO.userError "inner initializer did not distinguish A from the shadow B")
+  let sibling ← staleModel st 158 185
+  unless decide (sibling.evA (targetEnv 7) sibling.next =
+      ([.int 11,.int 11,.int 11,.int 12,.int 9,.int 9],false)) do
+    throw (IO.userError "sibling did not distinguish restored A from restored B")
+
 private def bareMutations : IO Unit := do
   let max : Int := 9223372036854775807
   let g := ChoiceList.model ChoiceList.guardedCopy
@@ -1137,6 +1168,7 @@ private def blockRoom : IO Unit := do
   blockRoom
   siblingOrder
   choiceBoundaries
+  copyMutations
   bareMutations
   enumMutations
   namedMutations

@@ -12,6 +12,7 @@ environment before the binding.
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
 open _root_.Surface LocalTail
 
+section
 variable {ns : List String} {env : Env} {s : Schema} {j d : Nat} {ss : List SStmt}
   {e tail : SExpr} {w flat : Writes} {n : Nat}
 
@@ -123,5 +124,59 @@ theorem PrefixShape.returned {x p pat stmt pos u ns' v}
     PrefixShape u ns ns' (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) (w.thenWrite v) := by
   obtain ⟨_,run,ty⟩ := loop.returned_integer field depth keep
   exact .bind x src tree (initializer_of_integer cover tree run ty) rest
+
+end
+
+/-- A source check at every binding occurrence, including declarations
+that disappear from lookup later. The environment indices follow source
+order. No lexical name list or final field expectation is required. -/
+inductive IntegerPrefix (s : Schema) (d : Nat) :
+    Env → Env → List SStmt → (Writes → Writes) → Prop where
+  | finish {env} : IntegerPrefix s d env env [] id
+  | check {env out stmt l r sp w n ss v} (tree : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (rest : IntegerPrefix s d env out ss v) :
+      IntegerPrefix s d env out (.require (.mk (.binary .lt l r) sp) stmt :: ss) (fun u => w.thenWrite (v u))
+  | bind {env out p pat stmt e w flat n ss v} (x : Ident) (src : x.text ≠ "self")
+      (tree : Operand e w flat n)
+      (integer : ∀ t, expr s true d env false none e = some t → t.ty = .int)
+      (rest : IntegerPrefix s d ((x.text,.int)::env) out ss v) :
+      IntegerPrefix s d env out
+        (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) (fun u => w.thenWrite (v u))
+
+/-- The source lookup must precede the push even for x := x. -/
+theorem IntegerPrefix.copy {s d env out ss f p pat stmt} (x : Ident) (src : x.text ≠ "self")
+    (r : LocalRef) (hit : env.lookup r.use.text = some .int)
+    (rest : IntegerPrefix s d ((x.text,.int)::env) out ss f) :
+    IntegerPrefix s d env out (.let_ (.mk (.path ⟨[x],p⟩) pat) none r.name stmt :: ss)
+      (fun u => (Writes.mk [(r.ref,.number)] r.names).thenWrite (f u)) := by
+  refine .bind x src (.use r) ?_ rest
+  intro t run
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    unfold LocalRef.name at run
+    rw [expr] at run
+    simp only [resolveValue,hit,Option.bind_eq_bind,Option.bind_some,pure,Option.some.injEq] at run
+    subst t
+    rfl
+
+/-- Compare the independent evidence with the initializer actually
+visited by the block. Derive membership before extending the scope.
+The resulting environment belongs to the tail, never to a sibling. -/
+theorem IntegerPrefix.derive {s d env out ss f j tail ns} (pre : IntegerPrefix s d env out ss f)
+    (loop : SourceLoop s j d env ss tail) (cover : Covers ns env) :
+    ∃ ns', (∀ u, PrefixShape u ns ns' ss (f u)) ∧ Covers ns' out ∧ InputIn s out j d tail := by
+  induction pre generalizing ns with
+  | finish => exact ⟨_,fun _ => .finish,cover,loop.finish⟩
+  | check tree _ ih =>
+    obtain ⟨_,shape,last,ret⟩ := ih loop.check cover
+    exact ⟨_,fun u => .check tree (shape u),last,ret⟩
+  | bind x src tree integer _ ih =>
+    obtain ⟨t,run,rest⟩ := loop.bind
+    have integer := integer t run
+    have bare := initializer_of_integer cover tree run integer
+    rw [integer] at rest
+    obtain ⟨_,shape,last,ret⟩ := ih rest (cover.push src)
+    exact ⟨_,fun u => .bind x src tree bare (shape u),last,ret⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
