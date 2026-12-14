@@ -30,13 +30,16 @@ theorem Input.condition (a : Input s (guardedRead lo pos e)) :
   change (node [out.size,node [t.size]]).depth ≤ 10 at size
   omega
 
-theorem condition_lt (test : Test "x" (.mk (.binary .lt l r) sp) w n)
+/-- The shared comparison rule needs only the depth left after the
+statement node in a depth-14 loop. The immediate return still gives
+the tighter bound of eight in condition_lt. -/
+theorem checked_lt {t} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
     (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))
-    (input : Input s (guardedRead lo pos (.mk (.binary .lt l r) sp))) :
-    n ≤ 8 ∧ LocalTail.Bound "x" w ∧
+    (run : expr s true 14 [("x",.int),("self",.state)] false (some .bool)
+      (.mk (.binary .lt l r) sp) = some t) (size : t.size.depth ≤ 12) :
+    n ≤ t.size.depth ∧ LocalTail.Bound "x" w ∧
     ∀ {id cx Δ}, Visible [("x",.int)] cx Δ → NumericSites cx → Mixed.Names cx w.names →
       ∃ term, Guard id cx "n" Δ 14 992 (.mk (.binary .lt l r) sp) term := by
-  obtain ⟨_,run,size⟩ := input.condition
   rw [expr] at run
   simp only [show (_root_.Surface.BinaryOp.lt == .eq) = false from rfl,Bool.false_and,
     Bool.false_eq_true,↓reduceIte,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
@@ -46,7 +49,7 @@ theorem condition_lt (test : Test "x" (.mk (.binary .lt l r) sp) w n)
     obtain ⟨_,_,ret⟩ := Option.bind_eq_some_iff.mp ok
     cases eq : i.ty <;> rw [eq] at ret <;> first | rfl | contradiction
   have tj := (agree ok).mp ti
-  change (node [i.size,j.size]).depth ≤ 8 at size
+  change (node [i.size,j.size]).depth ≤ 12 at size
   have il := child_depth (x := i.size) (.head [j.size])
   have jr := child_depth (x := j.size) (.tail i.size (.head []))
   cases test with
@@ -58,7 +61,7 @@ theorem condition_lt (test : Test "x" (.mk (.binary .lt l r) sp) w n)
       Aligned.start.integers (by omega) (by omega)
     obtain ⟨br,nr⟩ := operand_number (d := 13) (k := 989) right lr hj tj
       Aligned.start.integers (by omega) (by omega)
-    refine ⟨by omega,?_,?_⟩
+    refine ⟨by change _ ≤ (node [i.size,j.size]).depth; omega,?_,?_⟩
     · intro p mem
       have hit := ((visit_names _ _ _ _ p).mp mem).elim (bl p) (br p)
       simp only [List.lookup_cons] at hit
@@ -68,30 +71,49 @@ theorem condition_lt (test : Test "x" (.mk (.binary .lt l r) sp) w n)
       obtain ⟨_,rhs⟩ := nr (id := id) vis disp fun p h => names p ((visit_names _ _ _ _ p).mpr (.inr h))
       exact ⟨_,.lt sp lhs rhs (disp _ (Mixed.within ll)) (disp _ (Mixed.within lr))⟩
 
+theorem condition_lt (test : Test "x" (.mk (.binary .lt l r) sp) w n)
+    (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))
+    (input : Input s (guardedRead lo pos (.mk (.binary .lt l r) sp))) :
+    n ≤ 8 ∧ LocalTail.Bound "x" w ∧
+    ∀ {id cx Δ}, Visible [("x",.int)] cx Δ → NumericSites cx → Mixed.Names cx w.names →
+      ∃ term, Guard id cx "n" Δ 14 992 (.mk (.binary .lt l r) sp) term := by
+  obtain ⟨t,run,size⟩ := input.condition
+  obtain ⟨height,rest⟩ := checked_lt test loc run (by omega)
+  exact ⟨Nat.le_trans height size,rest⟩
+
+open _root_.Surface.Check in
+/-- Check a guard without changing the current frame. Its resolution and
+type writes are visible to the continuation in the same block. -/
+theorem require_step {h id st frame ps} (d : Nat) (stmt : Span)
+    (test : Test "x" e w n) (fuel : 6*n ≤ d+24) (bound : LocalTail.Bound "x" w)
+    (a : Recording.Slots s h id st (ps ++ w.types)) (live : Nested.Available ["x"] frame st) :
+    let mid := write id (headerKey h) st w.types w.names
+    (stepStmtAt (d+28) (.require e stmt)).run (inScope frame st) = .ok ((),inScope frame mid) ∧
+      Recording.Slots s h id mid ps ∧ Nested.Available ["x"] frame mid := by
+  obtain ⟨before,after⟩ := a.split
+  have run := test.run ⟨(before.withFrame frame).ready,fun p mem => by
+    rw [bound p mem]
+    exact live "x" (.head _)⟩ fuel
+  refine ⟨?_,?_,?_⟩
+  · rw [stepStmtAt]
+    simp only [StateT.run_bind,run,Recording.write_scope]
+    rfl
+  · have next := after.afterNames w.names
+    rw [Mixed.commute] at next
+    exact next
+  · intro x mem
+    unfold write
+    rw [(Mixed.frame _ _ _ _).2.2.2.2,(Mixed.local_frame _ _ _).2.2.1]
+    exact live x mem
+
 open _root_.Surface.Check in
 theorem require_read {h id st} (d pos : Nat) (stmt outer : Span)
     (test : Test "x" e w n) (fuel : 6*n ≤ d+24) (bound : LocalTail.Bound "x" w)
     (a : Recording.Slots s h id st (returned pos ++ w.types)) (live : Nested.Available ["x"] [] st) :
     (stepBlockAt (d+29) (.mk [.require e stmt] (readX pos) outer) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st (returned pos ++ w.types) (xNames pos ++ w.names)) := by
-  obtain ⟨before,after⟩ := a.pushScope.split
-  have run := test.run ⟨before.ready,fun p mem => by
-    rw [bound p mem]
-    exact live "x" (.head _)⟩ fuel
-  let mid := write id (headerKey h) (inScope [] st) w.types w.names
-  have req : (stepStmtAt (d+28) (.require e stmt)).run (inScope [] st) = .ok ((),mid) := by
-    rw [stepStmtAt]
-    simp only [StateT.run_bind,run]
-    rfl
-  have next := after.afterNames w.names
-  rw [Mixed.commute] at next
-  have see : (mid.body.scopes.findSome? fun sc => sc.lookup "x") = some (.int,.none) := by
-    unfold mid write
-    rw [(Mixed.frame _ _ _ _).2.2.2.2,(Mixed.local_frame _ _ _).2.2.1]
-    exact live "x" (.head _)
-  have tail := Recording.return_local (d+19) pos see next
-  unfold mid at req tail
-  rw [Recording.write_scope] at req tail
+  obtain ⟨req,next,see⟩ := require_step d stmt test fuel bound a live
+  have tail := Recording.return_local (d+19) pos (by exact see "x" (.head _)) (next.withFrame [])
   rw [Recording.write_scope] at tail
   rw [Mixed.write_append,stepBlockAt,arm_scope]
   unfold inScope at req tail

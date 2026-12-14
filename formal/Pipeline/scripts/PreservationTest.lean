@@ -70,7 +70,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.Arm.width, ``ChoiceList.Arms.before, ``ChoiceList.placement,
       ``ChoiceList.compact_series, ``ChoiceList.second_control, ``ChoiceList.third_control,
       ``ChoiceList.Input.condition, ``ChoiceList.condition_lt, ``ChoiceList.require_read,
-      ``ChoiceList.guarded_checked, ``ChoiceList.guarded_control] do
+      ``ChoiceList.guarded_checked, ``ChoiceList.guarded_control,
+      ``ChoiceList.checked_lt, ``ChoiceList.require_step, ``ChoiceList.require_suffix,
+      ``ChoiceList.Input.after_require, ``ChoiceList.guarded_layer,
+      ``ChoiceList.suffix_arms, ``ChoiceList.suffix_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -482,7 +485,38 @@ private def guardedReadMutations : IO Unit := do
   let .ok two := Pipeline.Surface.Front.run pair "demo" | throw (IO.userError "two reads refused")
   localReads two ([160,164,177,189].map fun lo => (lo,"x"))
 
+private def suffixMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.suffixSiblings
+  for (n,ns,err) in [(7,[15,9,15],false),(8,[15,15,10,15],false),
+      (max-7,[15,max,max-5,15],false),(max-6,[15,max-4,15],true),
+      (max-3,[15,max-1,15],true),(max-2,[15,max,15],true),(max-1,[],true)] do
+    let _ ← check "guarded suffix" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "guarded suffix refused")
+  localReads st ([157,162,166,175,189].map fun lo => (lo,"x"))
+  let .ok t := trFull st | throw (IO.userError "guarded suffix translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [first,.req cond (.letAct y b (.letAct z c ret)),next,last]) := m.next
+    | throw (IO.userError "missing guarded bindings")
+  let leaked := TypedTLA.Action.letAct x a
+    (.any [first,.req cond (.letAct y b (.letAct z c (.any [ret,next]))),last])
+  unless decide (m.evA (targetEnv 8) leaked = ([.int 15,.int 15,.int 15,.int 15],false)) do
+    throw (IO.userError "sibling failed to distinguish a leaked shadow")
+  let stale := TypedTLA.Action.letAct x a (.any [first,.req cond (.letAct y b ret),next,last])
+  unless decide (m.evA (targetEnv 8) stale = ([.int 15,.int 11,.int 10,.int 15],false)) &&
+      decide (m.evA (targetEnv (max-3)) stale = ([.int 15,.int max,.int (max-1),.int 15],false)) do
+    throw (IO.userError "skipping the last binding did not expose stale x and a lost error")
+  let empty := ChoiceList.guardedSeries 154 ⟨154,160⟩ ChoiceList.suffixGuard []
+  let _ ← check "empty guarded suffix" (ChoiceList.model [empty,readX 182]) 8 [10,10] false
+    (report := false)
+  -- With x positive, adding MAX would overflow. Only the true guard reaches it.
+  let risky := ChoiceList.guardedSeries 154 ⟨154,160⟩ ChoiceList.suffixGuard [Levels.shadow 165 max]
+  let pair := ChoiceList.model [risky,readX 182]
+  let _ ← check "skipped suffix overflow" pair 7 [9] false (report := false)
+  let _ ← check "enabled suffix overflow" pair 8 [10] true (report := false)
+
 #eval show IO Unit from do
+  suffixMutations
   guardedReadMutations
   placementMutations
   choiceListMutations

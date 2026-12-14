@@ -297,6 +297,13 @@ def guardedSiblings := [compute 143 146 (.mk (.int 12) ⟨144,145⟩),
   guardedRead 158 170 (.mk (.binary .lt (Levels.shift 159 1) (.mk (.int 10) ⟨164,166⟩)) ⟨160,166⟩),
   readX 182,result 193 12]
 
+private theorem atInput {g src ps t} (v : Valid g "demo" src) (c : Corresponds g src ps t)
+    (n : Int) (ns : List Int) (err : Bool) (seen : observed g n (ns.map (row "n"),err)) :
+    t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
+  obtain ⟨_,u,run⟩ := seen
+  obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
+  exact c.outcome run
+
 theorem guarded_control :
     ∃ w, Arms 143 guardedSiblings w ∧ ∃ src t, Valid (model guardedSiblings) "demo" src ∧
       Corresponds (model guardedSiblings) src (w.types ++ sumWrites) t ∧
@@ -318,14 +325,55 @@ theorem guarded_control :
     rw [observed_iff]; decide +kernel
   obtain ⟨src,v,hit⟩ := good
   obtain ⟨t,c⟩ := (accepted a v).2.2.2
-  have atInput (n : Int) (ns : List Int) (err : Bool)
-      (seen : observed (model guardedSiblings) n (ns.map (row "n"),err)) :
-      t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
-    obtain ⟨_,u,run⟩ := seen
-    obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
-    exact c.outcome run
-  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput 7 [12,9,12] false ?_,
-    atInput 9223372036854775805 [12,9223372036854775807,12] true ?_⟩
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 7 [12,9,12] false ?_,
+    atInput v c 9223372036854775805 [12,9223372036854775807,12] true ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
+/-- Both initializers read x before shadowing it. The following sibling
+must read the outer x even if the second initializer fails. -/
+def suffixGuard : SExpr :=
+  .mk (.binary .lt (.mk (.int 10) ⟨154,156⟩) (Levels.shift 156 1)) ⟨154,159⟩
+
+def suffixSiblings := [result 143 15,
+  guardedSeries 154 ⟨154,160⟩ suffixGuard [Levels.shadow 161 1,Levels.shadow 165 4],
+  readX 182,result 193 15]
+
+theorem suffix_arms : ∃ w, Arms 143 suffixSiblings w ∧ w.names =
+    [(⟨189,190⟩,"x"),(⟨175,176⟩,"x"),(⟨166,167⟩,"x"),(⟨162,163⟩,"x"),(⟨157,158⟩,"x")] := by
+  have push (a q lo) {ss v} (loc : Syntax.Located ⟨lo,168⟩ (Levels.shift a q))
+      (rest : Series ss (a+3) v) :
+      Series (Levels.shadow a q :: ss) lo ((Levels.shiftWrites a).thenWrite v) := by
+    obtain ⟨_,tree⟩ := Levels.shift_tree a q
+    exact ⟨_,_,_,_,_,_,_,_,_,rfl,by change "x" ≠ "self"; decide,tree,
+      (by intro r h; cases h),loc,rest,rfl⟩
+  have done : Series [] 168 ⟨returned 168,letNames⟩ := rfl
+  have last := push 165 4 164 ⟨2,⟨166,168⟩,rfl,by unfold Syntax.Inside; decide⟩ done
+  have both := push 161 1 159 ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩ last
+  obtain ⟨_,tree⟩ := Levels.shift_tree 156 1
+  have arm := Arm.requireSeries (lo := 154) (stmt := ⟨154,160⟩)
+    (.compare ⟨154,159⟩ (.inl rfl) (.lit 10 ⟨154,156⟩) tree)
+    ⟨3,⟨154,159⟩,rfl,by unfold Syntax.Inside; decide⟩ both
+  refine ⟨_,.cons (.literal 143 15) ?_ (.cons arm ?_ (.cons (.read 182) ?_
+    (.cons (.literal 193 15) ?_ (.nil _)))),rfl⟩
+  all_goals unfold Syntax.Inside; decide
+
+theorem suffix_control :
+    ∃ w, Arms 143 suffixSiblings w ∧ ∃ src t, Valid (model suffixSiblings) "demo" src ∧
+      Corresponds (model suffixSiblings) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 8) t.model.M.next = ([.int 15,.int 15,.int 10,.int 15],false) ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 15,.int 9,.int 15],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next =
+        ([.int 15,.int 9223372036854775806,.int 15],true) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 15,.int 9223372036854775807,.int 15],true) := by
+  obtain ⟨w,a,_⟩ := suffix_arms
+  have good : observed (model suffixSiblings) 8 ([15,15,10,15].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 7 [15,9,15] false ?_,
+    atInput v c 9223372036854775804 [15,9223372036854775806,15] true ?_,
+    atInput v c 9223372036854775805 [15,9223372036854775807,15] true ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
 end ChoiceList

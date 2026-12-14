@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.GuardedRead
+import Pipeline.Surface.Tr.Preservation.GuardedSeries
 
 /-! # Experimental #249, deriving each alternative from its source check -/
 
@@ -157,6 +157,9 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
         unfold Syntax.Inside at inside ⊢
         dsimp at inside ⊢
         omega)))
+  | requireSeries test loc rest =>
+    obtain ⟨fit,layer⟩ := guarded_layer test loc rest enums inside.1 input
+    exact Checked.block fit layer
   | requireLt test loc => exact guarded_checked test loc inside input
   | bind tree bare loc => exact bind_checked tree bare loc inside enums input
   | nested qs shape =>
