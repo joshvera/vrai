@@ -54,14 +54,7 @@ theorem Trace.probe (tree : Trace s h ns depth e w lf n) (enough : depth ≤ 16)
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
-def RunIf (P : St → Prop) (req : Lookup.Requirement) (s : Schema) (h : Header)
-    (e : SExpr) (w : Writes) (n : Nat) :=
-  ∀ {st id d want}, Slots req s h id st w → P st → 6 * n ≤ d →
-    (want = none ∨ want = some Check.Ty.int) → ∃ lit negLit,
-      (exprAt (d+3) e want).run st =
-        .ok ({ty := .int, lit, negLit},write id (headerKey h) st w.types w.names) ∧
-      (exprInnerAt (d+2) e want).run st =
-        .ok ({ty := .int, lit, negLit},write id (headerKey h) st w.types w.names)
+abbrev RunIf := Lookup.RunIf
 
 /-- Both context probes see the incoming scopes. Deferral infers both
 operands, reversal checks the left against the right, and the forward
@@ -124,14 +117,16 @@ theorem check_pair (left : Probe req depth l u) (right : Probe req depth r v)
   check_pairIf (P := fun _ => True) (fun _ _ _ _ _ => trivial) left right
     (fun slots _ => il slots) (fun slots _ => ir slots) slots trivial fuel
 
-theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem arithmeticIf {P : St → Prop}
+    (keep : ∀ {st}, P st → ∀ id key ps xs, P (write id key st ps xs))
+    {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
     (left : Probe req depth l u) (right : Probe req depth r v)
-    (il : Run req s h l u a) (ir : Run req s h r v b) :
-    Run req s h (.mk (.binary op l r) sp) ((order depth l r u v).mark sp .number) (max a b + 1) := by
-  intro st id d want slots fuel context
+    (il : RunIf P req s h l u a) (ir : RunIf P req s h r v b) :
+    RunIf P req s h (.mk (.binary op l r) sp) ((order depth l r u v).mark sp .number) (max a b + 1) := by
+  intro st id d want slots inv fuel context
   obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
-  obtain ⟨_,_,_,_,pair⟩ := check_pair (d := d) left right il ir slots.mark.2 (by omega)
+  obtain ⟨_,_,_,_,pair⟩ := check_pairIf (d := d) keep left right il ir slots.mark.2 inv (by omega)
   refine ⟨none,none,fresh_int_step slots.mark.1 (by simp [Expr.k]) context ?_⟩
   rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
   simp only [Expr.k]
@@ -147,25 +142,43 @@ theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
         Bool.and_false,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind] <;>
       rw [binaryValuesAt] <;> rfl
 
-theorem first_flat {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
     (left : Probe req depth l u) (right : Probe req depth r v)
     (il : Run req s h l u a) (ir : Run req s h r v b) :
-    Flat req s h (.mk (.binary op l r) sp) (start depth op l r u v) (max a b + 1) := by
-  intro k choice matchOp st id d slots fuel tail
+    Run req s h (.mk (.binary op l r) sp) ((order depth l r u v).mark sp .number) (max a b + 1) :=
+  fun slots => arithmeticIf (P := fun _ => True) (fun _ _ _ _ _ => trivial) sp arith single
+    left right (fun slots _ => il slots) (fun slots _ => ir slots) slots trivial
+
+theorem first_flatIf {P : St → Prop}
+    (keep : ∀ {st}, P st → ∀ id key ps xs, P (write id key st ps xs))
+    {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
+    (left : Probe req depth l u) (right : Probe req depth r v)
+    (il : RunIf P req s h l u a) (ir : RunIf P req s h r v b) :
+    Lookup.FlatIf P req s h (.mk (.binary op l r) sp) (start depth op l r u v) (max a b + 1) := by
+  intro k choice matchOp st id d slots inv fuel tail
   obtain rfl := same_op choice arith matchOp
   rw [push_operand arith,chain_start single]
   rcases arith with rfl | rfl
   · change Slots req s h id st (u.thenWrite v) at slots
     obtain ⟨sl,sr⟩ := slots.seq
-    obtain ⟨_,_,lhs,_⟩ := il (d := d+2) sl (by omega) (.inl rfl)
-    obtain ⟨_,_,rhs,_⟩ := ir (d := d+2) sr (by omega) (.inr rfl)
+    obtain ⟨_,_,lhs,_⟩ := il (d := d+2) sl inv (by omega) (.inl rfl)
+    obtain ⟨_,_,rhs,_⟩ := ir (d := d+2) sr (keep inv _ _ _ _) (by omega) (.inr rfl)
     change _ = (arithRest .add d tail).run
       (write id (headerKey h) st (v.types ++ u.types) (v.names ++ u.names))
     rw [Mixed.write_append]
     exact sum_start tail lhs rhs
-  · obtain ⟨_,_,_,_,pair⟩ := check_pair (d := d) left right il ir slots (by omega)
+  · obtain ⟨_,_,_,_,pair⟩ := check_pairIf (d := d) keep left right il ir slots inv (by omega)
     exact diff_start tail pair
+
+theorem first_flat {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
+    (left : Probe req depth l u) (right : Probe req depth r v)
+    (il : Run req s h l u a) (ir : Run req s h r v b) :
+    Flat req s h (.mk (.binary op l r) sp) (start depth op l r u v) (max a b + 1) :=
+  fun {_} k eq {_ _ _} slots => first_flatIf (P := fun _ => True) (fun _ _ _ _ _ => trivial) sp arith single
+    left right (fun slots _ => il slots) (fun slots _ => ir slots) k eq slots trivial
 
 theorem compare {op : _root_.Surface.BinaryOp} (sp : Span) (cmp : op = .lt ∨ op = .eq)
     (left : Probe req depth l u) (right : Probe req depth r v)

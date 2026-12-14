@@ -170,6 +170,24 @@ def Flat (req : Requirement) (s : Schema) (h : Header) (e : _root_.Surface.Expr)
       (arithScan op d (chain.go op e tail)).run st =
         (arithRest op d tail).run (write id (headerKey h) st w.types w.names)
 
+/-- Invariant required on entry to each arithmetic operand. The
+flattened visit may omit the intermediate binary root. -/
+def RunIf (P : St → Prop) (req : Requirement) (s : Schema) (h : Header)
+    (e : SExpr) (w : Writes) (n : Nat) :=
+  ∀ {st id d want}, Slots req s h id st w → P st → 6 * n ≤ d →
+    (want = none ∨ want = some Check.Ty.int) → ∃ lit negLit,
+      (exprAt (d+3) e want).run st =
+        .ok ({ty := .int, lit, negLit},write id (headerKey h) st w.types w.names) ∧
+      (exprInnerAt (d+2) e want).run st =
+        .ok ({ty := .int, lit, negLit},write id (headerKey h) st w.types w.names)
+
+def FlatIf (P : St → Prop) (req : Requirement) (s : Schema) (h : Header) (e : _root_.Surface.Expr)
+    (w : Writes) (n : Nat) : Prop :=
+  ∀ {op : _root_.Surface.BinaryOp}, (op = .add ∨ op = .sub) → leftChain op e = true →
+    ∀ {st id d}, Slots req s h id st w → P st → 6 * n ≤ d+6 → ∀ tail,
+      (arithScan op d (chain.go op e tail)).run st =
+        (arithRest op d tail).run (write id (headerKey h) st w.types w.names)
+
 theorem first_flat {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)
     (left : Probe req l u) (right : Probe req r v)
@@ -190,34 +208,51 @@ theorem first_flat {op : _root_.Surface.BinaryOp} (sp : Span)
   · obtain ⟨_,_,_,_,pair⟩ := check_pair (d := d) left right il ir slots (by omega)
     exact diff_start tail pair
 
-theorem more_flat {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem more_flatIf {P : St → Prop}
+    (keep : ∀ {st}, P st → ∀ id key ps xs, P (write id key st ps xs))
+    {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
-    (il : Flat req s h l lf a) (ir : Run req s h r v b) :
-    Flat req s h (.mk (.binary op l r) sp) (lf.thenWrite v) (max a b + 1) := by
-  intro k choice matchOp st id d slots depth tail
+    (il : FlatIf P req s h l lf a) (ir : RunIf P req s h r v b) :
+    FlatIf P req s h (.mk (.binary op l r) sp) (lf.thenWrite v) (max a b + 1) := by
+  intro k choice matchOp st id d slots inv depth tail
   obtain rfl := same_op choice arith matchOp
   obtain ⟨sl,sr⟩ := slots.seq
-  rw [push_operand arith,il arith same sl (by omega),Writes.thenWrite,write_append]
+  rw [push_operand arith,il arith same sl inv (by omega),Writes.thenWrite,write_append]
   rcases arith with rfl | rfl
-  · obtain ⟨_,_,rhs,_⟩ := ir (d := d+2) sr (by omega) (.inr rfl)
+  · obtain ⟨_,_,rhs,_⟩ := ir (d := d+2) sr (keep inv _ _ _ _) (by omega) (.inr rfl)
     exact sum_next tail rhs
-  · obtain ⟨c,f,_,rhs⟩ := ir (d := d+1) sr (by omega) (.inr rfl)
+  · obtain ⟨c,f,_,rhs⟩ := ir (d := d+1) sr (keep inv _ _ _ _) (by omega) (.inr rfl)
     apply diff_next (c := c) (f := f)
     rw [pairRhsAt]
     have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
     simp only [sib,StateT.run_bind,rhs,ok_bind,Mixed.checked]
 
-theorem longer {op : _root_.Surface.BinaryOp} (sp : Span)
+theorem more_flat {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
-    (flat : Flat req s h (.mk (.binary op l r) sp) w (n+1)) :
-    Run req s h (.mk (.binary op l r) sp) (w.mark sp .number) (n+1) := by
-  intro st id d want slots fuel context
+    (il : Flat req s h l lf a) (ir : Run req s h r v b) :
+    Flat req s h (.mk (.binary op l r) sp) (lf.thenWrite v) (max a b + 1) :=
+  fun {_} k eq {_ _ _} slots => more_flatIf (P := fun _ => True) (fun _ _ _ _ _ => trivial) sp arith same
+    (fun {_} k eq {_ _ _} slots _ => il k eq slots) (fun slots _ => ir slots)
+    k eq slots trivial
+
+theorem longerIf {P : St → Prop} {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
+    (flat : FlatIf P req s h (.mk (.binary op l r) sp) w (n+1)) :
+    RunIf P req s h (.mk (.binary op l r) sp) (w.mark sp .number) (n+1) := by
+  intro st id d want slots inv fuel context
   obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
   have hit : (op == op) = true := by rcases arith with rfl | rfl <;> rfl
-  have run := flat (d := d) arith hit slots.mark.2 fuel []
+  have run := flat (d := d) arith hit slots.mark.2 inv fuel []
   rw [push_operand arith] at run
   exact ⟨none,none,fresh_int_step slots.mark.1 (by simp [Expr.k]) context
     (arith_body arith same context run)⟩
+
+theorem longer {op : _root_.Surface.BinaryOp} (sp : Span)
+    (arith : op = .add ∨ op = .sub) (same : leftChain op l = true)
+    (flat : Flat req s h (.mk (.binary op l r) sp) w (n+1)) :
+    Run req s h (.mk (.binary op l r) sp) (w.mark sp .number) (n+1) :=
+  fun slots => longerIf (P := fun _ => True) sp arith same
+    (fun {_} k eq {_ _ _} slots _ => flat k eq slots) slots trivial
 
 theorem compare {op : _root_.Surface.BinaryOp} (sp : Span) (cmp : op = .lt ∨ op = .eq)
     (left : Probe req l u) (right : Probe req r v)

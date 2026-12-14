@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.FragmentAnnotatedArithmetic
 import Pipeline.Surface.Tr.FragmentAnnotatedFormula
 
 /-! # Experimental F0019 / #248, inspect Boolean formulas with annotated leaves -/
@@ -11,25 +12,35 @@ open DualTail (Context empty)
 variable {ρ : Context} {d : Nat} {e : SExpr} {a : Info} {pick : Picker}
 
 /-- Try the integer branch only after the Boolean equality route misses. -/
-def numericPair (enabled : Bool) (pick : Picker) (ρ : Context) (sp : Span) (l r : SExpr) :
+def pairBy (enabled : Bool) (num : Parse) (ρ : Context) (sp : Span) (l r : SExpr) :
     Option Info := do
   if enabled then
-    let a := Series.test sp l r (← numberAt pick ρ l) (← numberAt pick ρ r)
+    let a := Series.test sp l r (← num ρ l) (← num ρ r)
     return flagInfo a.marks a.height
   else none
 
-theorem numericPair_sound {enabled sp l r} {op : _root_.Surface.BinaryOp} (sound : Sound pick)
-    (kind : op = .lt ∨ op = .eq) (ok : numericPair enabled pick ρ sp l r = some a) :
+def OperandSound (num : Parse) := ∀ {ρ e a}, num ρ e = some a → Operand ρ e a
+
+theorem pairBy_sound {enabled sp l r} {op : _root_.Surface.BinaryOp} {num : Parse}
+    (numbers : OperandSound num)
+    (kind : op = .lt ∨ op = .eq) (ok : pairBy enabled num ρ sp l r = some a) :
     Formula ρ (.mk (.binary op l r) sp) a.marks a.flat a.height 1 := by
-  unfold numericPair at ok
+  unfold pairBy at ok
   split at ok <;> try contradiction
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
   obtain ⟨_,left,_,right,rfl⟩ := ok
-  exact .numeric _ kind (numberAt_sound sound left) (numberAt_sound sound right)
+  exact .numeric _ kind (numbers left) (numbers right)
+
+def numericPair (enabled : Bool) (pick : Picker) := pairBy enabled (numberAt pick)
+
+theorem numericPair_sound {enabled sp l r} {op : _root_.Surface.BinaryOp} (sound : Sound pick)
+    (kind : op = .lt ∨ op = .eq) (ok : numericPair enabled pick ρ sp l r = some a) :
+    Formula ρ (.mk (.binary op l r) sp) a.marks a.flat a.height 1 :=
+  pairBy_sound (num := numberAt pick) (numberAt_sound sound) kind ok
 
 /-- The operator depth bounds probes, independently of the statement
 walk. An existing formula is consumed whole, including its flat writes. -/
-def operatorsWith (enabled : Bool) (pick : Picker) : Nat → Parse
+def operatorsBy (num : Parse) (enabled : Bool) (pick : Picker) : Nat → Parse
   | 0 => fun _ _ => none
   | n+1 => fun ρ e =>
     match Sorted.logicAt true true bindings (n+1) ρ e with
@@ -40,28 +51,28 @@ def operatorsWith (enabled : Bool) (pick : Picker) : Nat → Parse
         | some (.flag,u) => some (flagInfo (u.marks.mark sp .flag) (u.height+1))
         | _ => none
       | .mk (.unary .not t) sp | .mk (.block (.mk [] t _)) sp => do
-        let u ← operatorsWith enabled pick n ρ t
+        let u ← operatorsBy num enabled pick n ρ t
         return flagInfo (u.marks.mark sp .flag) (u.height+1)
       | .mk (.binary .eq l r) sp =>
-        match operatorsWith enabled pick n ρ l, operatorsWith enabled pick n ρ r with
+        match operatorsBy num enabled pick n ρ l, operatorsBy num enabled pick n ρ r with
         | some u, some v => some (flagInfo ((Wrapped.order 16 l r u.marks v.marks).mark sp .flag)
             (max u.height v.height+1))
-        | _, _ => numericPair enabled pick ρ sp l r
-      | .mk (.binary .lt l r) sp => numericPair enabled pick ρ sp l r
+        | _, _ => pairBy enabled num ρ sp l r
+      | .mk (.binary .lt l r) sp => pairBy enabled num ρ sp l r
       | .mk (.binary .and l r) sp => do
-        let u ← operatorsWith enabled pick n ρ l
-        let v ← operatorsWith enabled pick n ρ r
+        let u ← operatorsBy num enabled pick n ρ l
+        let v ← operatorsBy num enabled pick n ρ r
         let chain := u.flat.thenWrite v.marks
         return ⟨chain.mark sp .flag,chain,max u.height v.height+1⟩
       | _ => none
 
-theorem operatorsWith_sound {enabled} (sound : Sound pick) (bound : d ≤ 16)
-    (ok : operatorsWith enabled pick d ρ e = some a) :
+theorem operatorsBy_sound {num : Parse} (numbers : OperandSound num) {enabled} (sound : Sound pick) (bound : d ≤ 16)
+    (ok : operatorsBy num enabled pick d ρ e = some a) :
     ∃ i, Formula ρ e a.marks a.flat a.height i ∧ i ≤ d := by
   induction d generalizing e a with
   | zero => contradiction
   | succ d ih =>
-    simp only [operatorsWith] at ok
+    simp only [operatorsBy] at ok
     split at ok
     · rename_i old
       cases ok
@@ -86,13 +97,20 @@ theorem operatorsWith_sound {enabled} (sound : Sound pick) (bound : d ≤ 16)
         obtain ⟨_,left,il⟩ := ih down l
         obtain ⟨_,right,ir⟩ := ih down r
         exact ⟨_,.equal _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
-      · exact ⟨1,numericPair_sound sound (.inr rfl) ok,by omega⟩
-    · exact ⟨1,numericPair_sound sound (.inl rfl) ok,by omega⟩
+      · exact ⟨1,pairBy_sound numbers (.inr rfl) ok,by omega⟩
+    · exact ⟨1,pairBy_sound numbers (.inl rfl) ok,by omega⟩
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
       obtain ⟨_,l,_,r,rfl⟩ := ok
       obtain ⟨_,left,il⟩ := ih down l
       obtain ⟨_,right,ir⟩ := ih down r
       exact ⟨_,.conj _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
+
+def operatorsWith (enabled : Bool) (pick : Picker) := operatorsBy (numberAt pick) enabled pick
+
+theorem operatorsWith_sound {enabled} (sound : Sound pick) (bound : d ≤ 16)
+    (ok : operatorsWith enabled pick d ρ e = some a) :
+    ∃ i, Formula ρ e a.marks a.flat a.height i ∧ i ≤ d :=
+  operatorsBy_sound (num := numberAt pick) (numberAt_sound sound) sound bound ok
 
 def operators := operatorsWith false
 
@@ -126,25 +144,38 @@ theorem formula_sound (s : Schema) (h : Header) (n : Nat) : Sound (formulaPick n
 
 /-- Use the same block recursion for integer operands and Boolean
 subformulas, bounding transitions independently of prefix length. -/
-def comparisonPick : Nat → Picker
+def pickWith (numbers : Picker → Parse) : Nat → Picker
   | 0 => formulaPick 16
   | n+1 => fun ρ e =>
     match formulaPick 16 ρ e with
     | some pair => some pair
-    | none => (operatorsWith true (comparisonPick n) 16 ρ e).map (Prod.mk .flag)
+    | none => (operatorsBy (numbers (pickWith numbers n)) true (pickWith numbers n) 16 ρ e).map (Prod.mk .flag)
 
-theorem comparison_sound (s : Schema) (h : Header) (n : Nat) : Sound (comparisonPick n) := by
+theorem pickWith_sound {numbers : Picker → Parse}
+    (numeric : ∀ {pick}, Sound pick → OperandSound (numbers pick))
+    (s : Schema) (h : Header) (n : Nat) : Sound (pickWith numbers n) := by
   induction n with
   | zero => exact formula_sound s h 16
   | succ n ih =>
     intro ρ e k a ok
-    simp only [comparisonPick] at ok
+    simp only [pickWith] at ok
     split at ok
     · cases ok
       exact formula_sound s h 16 (by assumption)
     · obtain ⟨_,hit,eq⟩ := Option.map_eq_some_iff.mp ok
       cases eq
-      obtain ⟨_,tree,small⟩ := operatorsWith_sound ih (by decide) hit
+      obtain ⟨_,tree,small⟩ := operatorsBy_sound (numeric ih) ih (by decide) hit
       exact tree.value small
+
+def comparisonPick := pickWith numberAt
+
+theorem comparison_sound (s : Schema) (h : Header) (n : Nat) : Sound (comparisonPick n) :=
+  pickWith_sound (numbers := numberAt) (fun good => numberAt_sound good) s h n
+
+def arithmeticPick := pickWith (fun pick => arithmetic pick 15)
+
+theorem arithmeticPick_sound (s : Schema) (h : Header) (n : Nat) : Sound (arithmeticPick n) :=
+  pickWith_sound (numbers := fun pick => arithmetic pick 15)
+    (fun {_} good {_ _ _} ok => arithmetic_operand (arithmetic_sound good (by decide) ok)) s h n
 
 end Pipeline.Surface.Tr.Fragment.Annotated

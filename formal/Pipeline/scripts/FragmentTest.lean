@@ -1134,7 +1134,21 @@ open Surface
             ``Annotated.analyze_operators, ``Annotated.coverage_operators,
             ``Witness.AnnCmp.valid, ``Witness.AnnCmp.missed,
             ``Witness.AnnCmp.outside, ``Witness.AnnCmp.order,
-            ``Witness.AnnCmp.rejected, ``Witness.AnnCmp.complete] do
+            ``Witness.AnnCmp.rejected, ``Witness.AnnCmp.complete,
+            ``LocalTail.Lookup.more_flatIf, ``LocalTail.Lookup.longerIf,
+            ``Wrapped.arithmeticIf, ``Wrapped.first_flatIf,
+            ``Sorted.Numeric.restrict, ``Sorted.NumericIf.forget,
+            ``Sorted.NumericIf.probe, ``Sorted.group_runsIf,
+            ``Sorted.NumericIf.group, ``Sorted.NumericIf.pair,
+            ``Annotated.Chain.arithmetic, ``Annotated.arithmetic_operand,
+            ``Annotated.arithmetic_sound, ``Annotated.pairBy_sound,
+            ``Annotated.operatorsBy_sound, ``Annotated.pickWith_sound,
+            ``Annotated.arithmeticPick_sound, ``Annotated.arithmetic_guard,
+            ``Annotated.arithmetic_keep, ``Annotated.analyze_comparisons,
+            ``Annotated.coverage_comparisons, ``Witness.AnnArith.valid,
+            ``Witness.AnnArith.missed, ``Witness.AnnArith.outside,
+            ``Witness.AnnArith.order, ``Witness.AnnArith.rejected,
+            ``Witness.AnnArith.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
