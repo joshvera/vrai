@@ -1464,7 +1464,14 @@ open Surface
             ``Witness.ActionField.flipped_schedule,
             ``Witness.ActionField.flipped_wrong,
             ``Witness.ActionField.flipped_valid,
-            ``Witness.ActionField.flipped_complete]] do
+            ``Witness.ActionField.flipped_complete,
+            ``ActionScope.keep_grouped_int,
+            ``ActionScope.analyze_grouped_int,
+            ``Witness.ActionField.groupedInt_gain,
+            ``Witness.ActionField.groupedInt_schedule,
+            ``Witness.ActionField.groupedInt_wrong,
+            ``Witness.ActionField.groupedInt_valid,
+            ``Witness.ActionField.groupedInt_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -2276,6 +2283,23 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
   ensure (wellFormed g && (ActionScope.analyze ⟨180,184⟩ DualTail.empty mismatch).isNone &&
     (read g "demo").isNone && (accept g "demo" matches .error _))
     s!"{label} admitted Boolean annotation on integer field"
+  let grouped := @Witness.ActionField.groupedInt shadow
+  let tag := s!"{label} annotated grouped projection"
+  let ss := grouped "n" none "Int"
+  checkActionLocals shadow (Witness.Compare.graphWith ss) tag [⟨115,118⟩,⟨132,135⟩]
+    (some false) (adjacent := some false)
+  let wrong := grouped "z" none "Int"
+  ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 15)
+    s!"{tag} skipped independent field resolution"
+  let mismatch := grouped "n" none "Bool"
+  let missing := grouped "n" (some "z") "Int"
+  for bad in [mismatch,missing] do
+    ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone
+      s!"{tag} scheduled wrong annotation or missing local"
+  for bad in [wrong,mismatch,missing] do
+    let g := Witness.Compare.graphWith bad
+    ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+      s!"{tag} admitted wrong field, annotation or local"
   for (aliasState,eq,rev) in [(false,false,false),(true,false,false),(true,true,false),(true,true,true)] do
     let tag := s!"{label} receiver alias={aliasState} equality={eq} literal-first={rev}"
     let body := fun f last => if rev then Witness.ActionField.flipAlias shadow f last
