@@ -1972,3 +1972,96 @@ fn captured_values_from_initialization_are_distinct_from_later_factory_calls() {
     load_single(&src).unwrap();
     assert_init_only(&src.replace("require clean(true)", "require self.op(true)"));
 }
+
+#[test]
+fn applied_alias_is_not_a_shadowing_parameter() {
+    let src = constant_query(
+        "type Hidden<T> = any Cell<T>; type Outer<Hidden> = Hidden<Hidden>;",
+        "exists xs: Set<Outer<0..3> > { exists x in xs { x.v } }",
+    );
+    load_single(&src.replace("type Hidden<T> = any Cell<T>", "type Hidden<T> = Bit")).unwrap();
+    load_single(&src.replace("Hidden<Hidden>;", "Hidden;").replace("Outer<0..3>", "Outer<Bit>"))
+        .unwrap();
+    assert_opacity(load_single(&src), "inside `Set`");
+}
+
+fn assert_carrier_type(src: &str, name: &str, implementation: &str, effect: bool) {
+    let program = load("ranges.spock", src, Some(name)).unwrap();
+    assert_eq!(program.model.name, name);
+    assert_eq!(program.has_ops(), effect);
+    let spock_ir::TypeDefKind::Struct(fields) = &program.def(program.state).kind else {
+        panic!("expected a state struct")
+    };
+    let field = fields.iter().find(|f| f.name == "a").unwrap();
+    let spock_ir::Type::Def(id) = program.ty(field.ty) else {
+        panic!("expected a concrete implementation")
+    };
+    assert_eq!(program.def(*id).name, implementation);
+}
+
+#[test]
+fn model_bindings_follow_written_generic_arguments() {
+    let src = alias_carrier("type R = Bool; type Hidden<T> = any Cell<T>;", "Hidden<R>")
+        .replace("0..3", "R");
+    let names = models(&spock_syntax::parse(&src).unwrap());
+    assert_eq!(names, ["m[Cell<R>=Bit]", "m[Cell<R>=Other]"]);
+    for (name, implementation) in names.iter().zip(["Bit", "Other"]) {
+        assert_carrier_type(&src, name, implementation, false);
+    }
+    let pinned = src.replace("model m {", "model m { type Cell<R> = Other;");
+    assert_carrier_type(&pinned, "m", "Other", false);
+}
+
+fn branching_helpers(depth: usize) -> String {
+    let mut helpers = "fn g0(x: Bool) -> Bool { x } ".to_owned();
+    for i in 1..=depth {
+        let j = i - 1;
+        helpers += &format!(
+            "fn g{i}(x: Bool) -> Bool {{ if x {{ g{j}(true) }} else {{ g{j}(false) }} }} "
+        );
+    }
+    stored_operation("F", &format!("g{depth}(true)"))
+        .replace("impl S {", &format!("{helpers} impl S {{"))
+}
+
+fn duplicated_aliases(depth: usize) -> String {
+    let mut aliases = "type First<X, Y> = X; type A0<T> = T; ".to_owned();
+    for i in 1..=depth {
+        aliases += &format!("type A{i}<T> = A{}<First<T, T> >; ", i - 1);
+    }
+    with_methods()
+        .replace("struct S {", &format!("{aliases} struct S {{ ordinary: A{depth}<Bool>,"))
+        .replace("S { a }", "S { a, ordinary: false }")
+}
+
+#[test]
+fn scalar_call_paths_do_not_multiply_stored_closure_contexts() {
+    let src = branching_helpers(20);
+    load_single(&src).unwrap();
+    assert_init_only(&src.replace("g20(true)", "g20(self.op(true))"));
+}
+
+#[test]
+fn repeated_arguments_in_an_ordinary_alias_preserve_model_selection() {
+    let src = duplicated_aliases(20);
+    enumerate(&src, &["m[Cell<0..=2>=Bit]"], false);
+}
+
+#[test]
+fn written_arguments_survive_chained_aliases_and_effect_selection() {
+    let src = alias_carrier(
+        "type R = Bool; type Hidden<T> = any Cell<T>; type More<X> = Hidden<X>;",
+        "More<R>",
+    )
+    .replace("0..3", "R");
+    let effect = src
+        .replace("trait Cell", "effect Cell")
+        .replace("model m {", "model m { type Cell<R> = any Cell<R>;");
+    for (source, marked) in [(&src, false), (&effect, true)] {
+        let names = models(&spock_syntax::parse(source).unwrap());
+        assert_eq!(names, ["m[Cell<R>=Bit]", "m[Cell<R>=Other]"]);
+        for (name, implementation) in names.iter().zip(["Bit", "Other"]) {
+            assert_carrier_type(source, name, implementation, marked);
+        }
+    }
+}

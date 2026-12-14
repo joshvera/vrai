@@ -237,11 +237,33 @@ impl Flow {
             K::Local(id) => self.locals.get(&(owner, *id)).cloned().unwrap_or_default(),
             K::Const(id) => self.call(Frame(Def::Constant(*id), 0), &[]),
             K::Call(id, args) => {
-                let args = self.args(lower, owner, args);
+                let values = self.args(lower, owner, args);
                 let Some(dispatcher) = lower.dispatcher_results.get(id) else {
-                    let callee = self.frame(owner, Def::Function(*id), e.span);
-                    return self.call(callee, &args);
+                    // Scalar parameters carry no closure sites. Visit their argument
+                    // expressions above, then share the body across all callers.
+                    // A temporarily empty set of origins is not a scalar type.
+                    let target = Def::Function(*id);
+                    let callee = if args.iter().all(|arg| {
+                        matches!(
+                            lower.program.ty(arg.ty),
+                            spock_ir::Type::Bool
+                                | spock_ir::Type::Int
+                                | spock_ir::Type::Nat
+                                | spock_ir::Type::Range { .. }
+                                | spock_ir::Type::BitVec(_)
+                                | spock_ir::Type::Float(_)
+                                | spock_ir::Type::Rational
+                                | spock_ir::Type::Char
+                                | spock_ir::Type::String
+                        )
+                    }) {
+                        Frame(target, 0)
+                    } else {
+                        self.frame(owner, target, e.span)
+                    };
+                    return self.call(callee, &values);
                 };
+                let args = values;
                 let mut results = Values::new();
                 let body = &lower.program.fns[id.index()].body;
                 dispatcher.visit_arms(body, |tid, index, pat, _| {

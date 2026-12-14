@@ -15,7 +15,10 @@ use super::{
     Callable, Ctx, Lowerer, R, err,
     traits::{TraitDef, TraitImpl, TraitMethodSig, trait_impl_key},
 };
-use crate::lower::{defunc::FnOpacity, traits::Opaque};
+use crate::lower::{
+    defunc::FnOpacity,
+    traits::{LabelId, Opaque},
+};
 
 /// Upper bound on monomorphized instances of a single generic item (prevents infinite
 /// instantiation on polymorphic recursion).
@@ -48,10 +51,38 @@ impl<'a> Lowerer<'a> {
         subst: HashMap<String, Ty>,
         f: impl FnOnce(&mut Self) -> R<T>,
     ) -> R<T> {
+        self.with_labels(subst, HashMap::new(), f)
+    }
+
+    fn with_labels<T>(
+        &mut self,
+        subst: HashMap<String, Ty>,
+        written: HashMap<String, LabelId>,
+        f: impl FnOnce(&mut Self) -> R<T>,
+    ) -> R<T> {
         let prev = std::mem::replace(&mut self.ty_subst, subst);
+        let labels = std::mem::replace(&mut self.label_subst, written);
         let res = f(self);
+        self.label_subst = labels;
         self.ty_subst = prev;
         res
+    }
+
+    // Resolve written arguments in the caller's scope before entering the
+    // declaration. The same substitutions drive model discovery.
+    fn argument_labels(
+        &mut self,
+        params: &[ast::Ident],
+        args: &[TypeExpr],
+    ) -> HashMap<String, LabelId> {
+        params
+            .iter()
+            .zip(args)
+            .map(|(p, a)| {
+                let id = self.type_labels.intern(&self.units, self.cur, a, &self.label_subst);
+                (p.text.clone(), id)
+            })
+            .collect()
     }
 
     /// Instantiates a generic `type` alias or variant (`type Result<T, E> = ...`).
@@ -87,7 +118,7 @@ impl<'a> Lowerer<'a> {
             self.forbid_any_trait_nested(a, &format!("`{}`", item.name.text))?;
             arg_tys.push(self.ty(a)?);
         }
-        self.instantiate_generic_type_tys(key, &arg_tys, span, item, unit)
+        self.instantiate_generic_type_tys(key, &arg_tys, args, span, item, unit)
     }
 
     fn ty_node_count(&self, ty: Ty, remaining: &mut usize) {
@@ -148,6 +179,7 @@ impl<'a> Lowerer<'a> {
         &mut self,
         key: &str,
         arg_tys: &[Ty],
+        args: &[TypeExpr],
         span: Span,
         item: &'a ast::TypeItem,
         unit: usize,
@@ -166,8 +198,9 @@ impl<'a> Lowerer<'a> {
             .zip(arg_tys.iter())
             .map(|(p, &t)| (p.text.clone(), t))
             .collect();
+        let labels = self.argument_labels(&item.type_params, args);
         let res = self.in_unit(unit, |this| {
-            this.with_subst(subst, |this| match &item.def {
+            this.with_labels(subst, labels, |this| match &item.def {
                 ast::TypeDef::Alias(target) => {
                     let ty = this.ty(target)?;
                     Ok((ty, this.type_expr_opaque(target, None)))
@@ -258,13 +291,14 @@ impl<'a> Lowerer<'a> {
             self.forbid_any_trait_nested(a, &format!("`{}`", item.name.text))?;
             arg_tys.push(self.ty(a)?);
         }
-        self.instantiate_generic_struct_tys(key, &arg_tys, span, item, unit)
+        self.instantiate_generic_struct_tys(key, &arg_tys, args, span, item, unit)
     }
 
     fn instantiate_generic_struct_tys(
         &mut self,
         key: &str,
         arg_tys: &[Ty],
+        args: &[TypeExpr],
         span: Span,
         item: &'a ast::StructItem,
         unit: usize,
@@ -283,8 +317,9 @@ impl<'a> Lowerer<'a> {
             .zip(arg_tys.iter())
             .map(|(p, &t)| (p.text.clone(), t))
             .collect();
+        let labels = self.argument_labels(&item.type_params, args);
         let res = self.in_unit(unit, |this| {
-            this.with_subst(subst, |this| {
+            this.with_labels(subst, labels, |this| {
                 let id = TypeId(this.program.types.len() as u32);
                 let mangled = this.mangle(key, arg_tys);
                 this.program.types.push(ir::TypeDef {
@@ -516,8 +551,13 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        let ast_args: Vec<String> =
-            args.iter().map(|a| super::traits::ast_type_label(&self.units, self.cur, a)).collect();
+        let ast_args: Vec<String> = args
+            .iter()
+            .map(|a| {
+                let id = self.type_labels.intern(&self.units, self.cur, a, &self.label_subst);
+                self.type_labels.render(id)
+            })
+            .collect();
         let ast_inst_key = format!("{base_key}<{}>", ast_args.join(", "));
         let name_binding = self
             .trait_bindings

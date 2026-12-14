@@ -212,65 +212,93 @@ fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> Strin
 }
 
 pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> String {
-    type_label_with(units, unit, t, &HashMap::new())
+    let mut labels = TypeLabels::default();
+    let id = labels.intern(units, unit, t, &HashMap::new());
+    labels.render(id)
 }
 
-fn type_label_with(
-    units: &[Unit<'_>],
-    unit: usize,
-    t: &TypeExpr,
-    subst: &HashMap<String, String>,
-) -> String {
-    let label = |ty: &TypeExpr| type_label_with(units, unit, ty, subst);
-    match &t.kind {
-        TypeExprKind::Path(path, args) => {
-            if args.is_empty()
-                && path.segments.len() == 1
-                && let Some(actual) = subst.get(&path.last().text)
-            {
-                return actual.clone();
+/// Keep the written argument alongside its lowered Ty so model names
+/// retain aliases after substitution. Repeated arguments share a node
+/// until an interface actually needs its display name.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) struct LabelId(usize);
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum Label {
+    Named(String, Vec<LabelId>),
+    Tuple(Vec<LabelId>),
+    Function(Vec<LabelId>, LabelId),
+}
+
+#[derive(Default)]
+pub(super) struct TypeLabels {
+    ids: HashMap<Label, LabelId>,
+    nodes: Vec<Label>,
+}
+
+impl TypeLabels {
+    pub(super) fn intern(
+        &mut self,
+        units: &[Unit<'_>],
+        unit: usize,
+        t: &TypeExpr,
+        subst: &HashMap<String, LabelId>,
+    ) -> LabelId {
+        let mut child = |ty: &TypeExpr| self.intern(units, unit, ty, subst);
+        let node = match &t.kind {
+            TypeExprKind::Path(path, args) => {
+                if args.is_empty()
+                    && path.segments.len() == 1
+                    && let Some(&actual) = subst.get(&path.last().text)
+                {
+                    return actual;
+                }
+                let base = if path.segments.len() == 1
+                    && matches!(
+                        path.last().text.as_str(),
+                        "Bool" | "Int" | "Nat" | "Set" | "Seq" | "Option" | "Map"
+                    ) {
+                    path.last().text.clone()
+                } else {
+                    qualify_in_units(units, unit, path)
+                };
+                Label::Named(base, args.iter().map(child).collect())
             }
-            let base = if path.segments.len() == 1
-                && matches!(
-                    path.last().text.as_str(),
-                    "Bool" | "Int" | "Nat" | "Set" | "Seq" | "Option" | "Map"
-                ) {
-                path.last().text.clone()
-            } else {
-                qualify_in_units(units, unit, path)
-            };
-            if args.is_empty() {
-                base
-            } else {
-                let inner: Vec<String> = args.iter().map(label).collect();
-                format!("{base}<{}>", inner.join(", "))
+            TypeExprKind::AnyTrait(path, args) => {
+                let base = qualify_in_units(units, unit, path);
+                Label::Named(format!("any {base}"), args.iter().map(child).collect())
             }
-        }
-        TypeExprKind::AnyTrait(path, args) => {
-            let base = qualify_in_units(units, unit, path);
-            if args.is_empty() {
-                format!("any {base}")
-            } else {
-                let inner: Vec<String> = args.iter().map(label).collect();
-                format!("any {base}<{}>", inner.join(", "))
+            TypeExprKind::Tuple(items) => Label::Tuple(items.iter().map(child).collect()),
+            TypeExprKind::Range { lo, hi, inclusive } => {
+                // Use the same closed bounds as pins, fields and impls.
+                let qualify = |path: &ast::Path| qualify_in_units(units, unit, path);
+                let lo = crate::lower::bound_text(lo, None, &qualify);
+                let hi = crate::lower::bound_text(hi, (!inclusive).then_some(1), &qualify);
+                Label::Named(format!("{lo}..={hi}"), Vec::new())
             }
-        }
-        TypeExprKind::Tuple(items) => {
-            let inner: Vec<String> = items.iter().map(label).collect();
-            format!("({})", inner.join(", "))
-        }
-        TypeExprKind::Range { lo, hi, inclusive } => {
-            // Use the same closed bounds as lowered types, including the subtraction
-            // on an exclusive end. This key is shared by pins, fields and impls.
-            let qualify = |path: &ast::Path| qualify_in_units(units, unit, path);
-            let lo = crate::lower::bound_text(lo, None, &qualify);
-            let hi = crate::lower::bound_text(hi, (!inclusive).then_some(1), &qualify);
-            format!("{lo}..={hi}")
-        }
-        TypeExprKind::Fn { params, ret } => {
-            let ps: Vec<String> = params.iter().map(label).collect();
-            format!("fn({}) -> {}", ps.join(", "), label(ret))
-        }
+            TypeExprKind::Fn { params, ret } => {
+                Label::Function(params.iter().map(&mut child).collect(), child(ret))
+            }
+        };
+        *self.ids.entry(node).or_insert_with_key(|node| {
+            let id = LabelId(self.nodes.len());
+            self.nodes.push(node.clone());
+            id
+        })
+    }
+
+    pub(super) fn render(&self, id: LabelId) -> String {
+        let list = |args: &[LabelId]| {
+            args.iter().map(|&arg| self.render(arg)).collect::<Vec<_>>().join(", ")
+        };
+        crate::grow_stack(|| match &self.nodes[id.0] {
+            Label::Named(name, args) if args.is_empty() => name.clone(),
+            Label::Named(name, args) => format!("{name}<{}>", list(args)),
+            Label::Tuple(items) => format!("({})", list(items)),
+            Label::Function(params, ret) => {
+                format!("fn({}) -> {}", list(params), self.render(*ret))
+            }
+        })
     }
 }
 
@@ -431,8 +459,7 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                 _ => None,
             };
             if let Some((name, unit, args)) = root_struct {
-                let labels = args.iter().map(|a| ast_type_label(units, unit, a)).collect();
-                used_traits = collect_carrier_traits(units, &carriers, name, labels);
+                used_traits = collect_carrier_traits(units, &carriers, name, unit, args);
             }
         }
         let unpinned: Vec<(String, Vec<String>)> = used_traits
@@ -588,18 +615,22 @@ fn collect_carrier_traits(
     units: &[Unit<'_>],
     carriers: &HashMap<String, Carrier<'_>>,
     root: String,
-    labels: Vec<String>,
+    root_unit: usize,
+    root_args: &[TypeExpr],
 ) -> Vec<(String, String, Vec<String>)> {
     use std::rc::Rc;
     enum Visit<'a> {
-        Enter(String, Vec<String>),
-        Member(usize, &'a TypeExpr, Rc<HashMap<String, String>>),
+        Enter(String, Vec<LabelId>),
+        Member(usize, &'a TypeExpr, Rc<HashMap<String, LabelId>>),
         Leave(String),
     }
 
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut active = HashSet::new();
+    let mut names = TypeLabels::default();
+    let empty = HashMap::new();
+    let labels = root_args.iter().map(|t| names.intern(units, root_unit, t, &empty)).collect();
     let mut todo = vec![Visit::Enter(root, labels)];
     while let Some(work) = todo.pop() {
         match work {
@@ -622,11 +653,16 @@ fn collect_carrier_traits(
             }
             Visit::Member(unit, ty, subst) => {
                 let member = |t| Visit::Member(unit, t, Rc::clone(&subst));
-                let label = |t: &TypeExpr| type_label_with(units, unit, t, &subst);
                 match &ty.kind {
                     TypeExprKind::AnyTrait(path, args) => {
                         let base = qualify_in_units(units, unit, path);
-                        let labels: Vec<_> = args.iter().map(label).collect();
+                        let labels: Vec<_> = args
+                            .iter()
+                            .map(|arg| {
+                                let id = names.intern(units, unit, arg, &subst);
+                                names.render(id)
+                            })
+                            .collect();
                         let display = if labels.is_empty() {
                             base.clone()
                         } else {
@@ -646,7 +682,9 @@ fn collect_carrier_traits(
                         todo.extend(args.iter().rev().map(member));
                         let name = qualify_in_units(units, unit, path);
                         if carriers.contains_key(&name) {
-                            todo.push(Visit::Enter(name, args.iter().map(label).collect()));
+                            let ids =
+                                args.iter().map(|a| names.intern(units, unit, a, &subst)).collect();
+                            todo.push(Visit::Enter(name, ids));
                         }
                     }
                     TypeExprKind::Tuple(items) => todo.extend(items.iter().rev().map(member)),
@@ -1058,8 +1096,11 @@ impl<'a> Lowerer<'a> {
                 match &ty.kind {
                     TypeExprKind::AnyTrait(..) => return true,
                     TypeExprKind::Tuple(parts) => todo.extend(parts),
-                    TypeExprKind::Path(p, _) => {
-                        if p.segments.len() != 1 || !params.iter().any(|t| t.text == p.last().text)
+                    TypeExprKind::Path(p, args) => {
+                        // Only a bare name can substitute a type parameter.
+                        if !args.is_empty()
+                            || p.segments.len() != 1
+                            || !params.iter().any(|t| t.text == p.last().text)
                         {
                             names.push(qualify_in_units(&self.units, unit, p));
                         }
