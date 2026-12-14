@@ -19,7 +19,7 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
-import Pipeline.Surface.Tr.Preservation.ReachReplay
+import Pipeline.Surface.Tr.Preservation.ScalarSafety
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -285,7 +285,8 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.PreservedFile.no_deadlock,
       ``Trace.finite_deadlock, ``EndAgreement.refutes, ``one_edge_deadlock,
       ``Corresponds.reachable_end, ``Trace.reachable_replay, ``Trace.refute_at,
-      ``Receiver.reachable_overflow] do
+      ``Receiver.reachable_overflow,
+      ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1881,6 +1882,36 @@ private def reachableFailure : IO Unit := do
       throw (IO.userError s!"{label} policy mismatch {repr results}")
     IO.println s!"reachable {label} (actual, exempt, denied, off) = {repr results}"
 
+/-- The positive proof uses reachability, never a successful search.
+Here the executable verdicts and individual paths check the boundary. -/
+private def scalarSafety : IO Unit := do
+  let g := ChoiceList.model (ChoiceList.cycleArms 1)
+  let changed := ChoiceList.model (ChoiceList.cycleArms 2)
+  let good ← check "cycle reset" g 0 [0,1,1] false
+  let _ ← check "cycle return" g 1 [0,1,1] false
+  let _ ← check "cycle last fitting" g (i64max-2) [0,1,1] false
+  let _ ← check "cycle second overflow" g (i64max-1) [] true
+  let _ ← check "cycle first overflow" g i64max [] true
+  let bad ← check "changed sibling" changed 0 [0,1,2] false
+  let dirty ← check "reach gap" (graph [] mixed) 0 [1] true
+  let blocked ← check "reachable empty" (guarded untilOne) 1 [] false
+  checkEnd "real cycle" g [.int 0,.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "unreachable overflow" g [.int i64max,.int 0] false true false none
+  checkEnd "unreachable violation" g [.int 2,.int 0] false true false none
+  checkEnd "added violation" changed [.int 2,.int 0] true true true (some (false,false,true))
+  checkEnd "survivor gap" (graph [] mixed) [.int 1,.int 0] true false true none
+  let .ok states := Pipeline.searchC good 16 | throw (IO.userError "cycle search failed")
+  unless states == [.int 0,.int 1] && Pipeline.succsC good (.int 1) == [.int 0,.int 1,.int 1] &&
+      !Pipeline.localCB good (.int i64max) && !Pipeline.isTraceCB good [.int i64max,.int 0] do
+    throw (IO.userError "cycle reachability or unreachable failure changed")
+  for (label,m,expected) in [("cycle",good,true),("sibling",bad,false),
+      ("survivor",dirty,false),("empty",blocked,false)] do
+    let verified := Pipeline.verifyCK m 16
+    let refuted := Pipeline.refuteCB m 16
+    unless verified == expected && refuted == !expected do
+      throw (IO.userError s!"{label} unexpected constrained checks {verified}, {refuted}")
+    IO.println s!"safety {label} verify={verified} refute={refuted}"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2365,6 +2396,7 @@ private def deadlockControls : IO Unit := do
   deadlockControls
   finiteDeadlock
   reachableFailure
+  scalarSafety
   namedEquivalence
   namedForward
   invariantMove
