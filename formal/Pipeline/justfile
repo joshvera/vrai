@@ -289,6 +289,8 @@ experimental-preservation:
     Cases.DirectSafety.touching_control
     Cases.ReceiverSafety.traversal Cases.ReceiverSafety.fits Cases.ReceiverSafety.raw
     Cases.ReceiverSafety.safety Cases.ReceiverSafety.control
+    Cases.ReceiverSafety.ArmOrder.traversal Cases.ReceiverSafety.ArmOrder.fits Cases.ReceiverSafety.ArmOrder.parts
+    Cases.ReceiverSafety.ArmOrder.raw Cases.ReceiverSafety.ArmOrder.safety Cases.ReceiverSafety.ArmOrder.control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -443,10 +445,21 @@ experimental-preservation:
     receiver stationary verify=true refute=false
     receiver underflow verify=false refute=true
     receiver sibling verify=false refute=true
-    receiver rejected corrupted owner, wrong field and out-of-range literals = true""".splitlines()
+    receiver rejected corrupted owner, wrong field and out-of-range literals = true
+    ordered receiver [(128, 132), (128, 134), (137, 157), (128, 157), (121, 159), (192, 193), (185, 195)] errors=[true, false]
+    ordered receiver [(128, 129), (121, 131), (192, 196), (192, 198), (201, 221), (192, 221), (185, 223)] errors=[false, true]
+    literal first reset n=0 -> [1, 0], error=false
+    literal first duplicate n=1 -> [1, 1], error=false
+    literal first signed n=0 -> [1, -9223372036854775808], error=false
+    literal first underflow n=-9223372036854775808 -> [1], error=true
+    literal first upper edge n=9223372036854775806 -> [1, 9223372036854775807], error=false
+    literal first overflow n=9223372036854775807 -> [1], error=true
+    endpoint literal first failure some (false, true, false) member=true clean=true replay=true
+    endpoint literal first dirty survivor none member=true clean=false replay=false
+    literal first verdicts, corrupted second receiver and reversed placement checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 759 or len(set(observations)) != 154:
+    if len(set(audits)) != 765 or len(set(observations)) != 165:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

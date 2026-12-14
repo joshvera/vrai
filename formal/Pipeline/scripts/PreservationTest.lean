@@ -290,7 +290,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``DirectSafety.Arms.trace, ``DirectSafety.Arms.constant, ``DirectSafety.Arms.safety,
       ``DirectSafety.touching_control,
       ``ReceiverSafety.traversal, ``ReceiverSafety.fits, ``ReceiverSafety.raw,
-      ``ReceiverSafety.safety, ``ReceiverSafety.control] do
+      ``ReceiverSafety.safety, ``ReceiverSafety.control,
+      ``ReceiverSafety.ArmOrder.traversal, ``ReceiverSafety.ArmOrder.fits, ``ReceiverSafety.ArmOrder.parts,
+      ``ReceiverSafety.ArmOrder.raw, ``ReceiverSafety.ArmOrder.safety, ``ReceiverSafety.ArmOrder.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2002,6 +2004,55 @@ private def receiverSafety : IO Unit := do
         throw (IO.userError "out-of-range receiver literal admitted")
   IO.println "receiver rejected corrupted owner, wrong field and out-of-range literals = true"
 
+/-- Aggregation hides which branch failed. Inspect the retained actions before
+combining them and check the concrete front-end visit sequence separately. -/
+private def orderedReceiver : IO Unit := do
+  let low := SpockIR.i64min
+  let first := ReceiverSafety.ArmOrder.shiftFirst
+  let last := ReceiverSafety.ArmOrder.literalFirst
+  for (o,expected,sites) in [
+      (first,[low+low,1],[(128,132),(128,134),(137,157),(128,157),(121,159),(192,193),(185,195)]),
+      (last,[1,low+low],[(128,129),(121,131),(192,196),(192,198),(201,221),(192,221),(185,223)])] do
+    let g := o.graphOf low 1
+    let some src := Fragment.bounded g "demo" | throw (IO.userError "invalid ordered request")
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "ordered front refused")
+    let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+    unless writes == [(79,80),(72,82)] ++ sites ++
+        [(265,269),(300,304),(300,306),(309,310),(300,310)] do
+      throw (IO.userError s!"ordered recordings changed {writes}")
+    let .ok t := accept g "demo" | throw (IO.userError "ordered translation refused")
+    let m := t.model.M
+    let .any acts := m.next | throw (IO.userError "lost ordered choice")
+    let a := (o.steps low 1).map (action src.layout true 15 (receiver "n" low))
+    let b := acts.map (m.evA (targetEnv low))
+    unless decide (a = expected.map Order.raw) && decide (b = expected.map Order.typed) do
+      throw (IO.userError "wrong ordered branch outcomes")
+    IO.println s!"ordered receiver {sites} errors={b.map Prod.snd}"
+  let graphAt := last.graphOf
+  let good ← check "literal first reset" (graphAt 0 1) 0 [1,0] false
+  let _ ← check "literal first duplicate" (graphAt 0 1) 1 [1,1] false
+  let _ ← check "literal first signed" (graphAt low 1) 0 [1,low] false
+  let bad ← check "literal first underflow" (graphAt low 1) low [1] true
+  let _ ← check "literal first upper edge" (graphAt 1 1) (i64max-1) [1,i64max] false
+  let _ ← check "literal first overflow" (graphAt 1 1) i64max [1] true
+  checkEnd "literal first failure" (graphAt low 1) [.int low,.int 0]
+    true true true (some (false,true,false))
+  checkEnd "literal first dirty survivor" (graphAt low 1) [.int 1,.int low,.int 0]
+    true false false none
+  unless Pipeline.verifyCK good 16 && Pipeline.refuteCB bad 16 do
+    throw (IO.userError "literal first verdict mismatch")
+  let .ok st := Pipeline.Surface.Front.run (graphAt 0 1) "demo"
+    | throw (IO.userError "literal first front refused")
+  let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨192,196⟩
+    | throw (IO.userError "missing second receiver")
+  let corrupt := { st with tyAt := st.tyAt.insert (0,192,196) .int }
+  let .error _ := trFull corrupt | throw (IO.userError "integer second receiver accepted")
+  let reversed := graph [] (choice (first.steps 0 1).reverse)
+  unless (Fragment.read reversed "demo").isSome && !Fragment.wellFormed reversed &&
+      (Fragment.bounded reversed "demo").isNone do
+    throw (IO.userError "unrelocated reversal discriminator failed")
+  IO.println "literal first verdicts, corrupted second receiver and reversed placement checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2489,6 +2540,7 @@ private def deadlockControls : IO Unit := do
   scalarSafety
   directSafety
   receiverSafety
+  orderedReceiver
   namedEquivalence
   namedForward
   invariantMove
