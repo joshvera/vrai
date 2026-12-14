@@ -48,6 +48,17 @@ theorem walk_of {I J : Initializers} {u v l r : Parse}
     obtain ⟨⟨_,_⟩,init,_,tail,rfl⟩ := ok
     simp only [step init,Option.bind_eq_bind,Option.bind_some,ih tail,pure]
 
+/-- The prefix and final expression policies can be extended separately. -/
+theorem inspectWith_of {I J : Initializers} {l r : Parse}
+    (step : ∀ {ρ e pair}, I.pick (I.number 16) ρ e = some pair →
+      J.pick (J.number 16) ρ e = some pair)
+    (last : Preserves l r) (ok : I.inspectWith l e = some a) : J.inspectWith r e = some a := by
+  rw [Initializers.inspectWith.eq_def] at ok ⊢
+  split at ok <;> try contradiction
+  obtain ⟨_,run,rfl⟩ := Option.map_eq_some_iff.mp ok
+  rw [walk_of (I := I) (J := J) step last run]
+  rfl
+
 section
 variable {I J : Initializers}
   (step : ∀ {d}, Preserves (I.number d) (J.number d) →
@@ -83,14 +94,8 @@ theorem finish_of : Preserves I.finish J.finish := by
   rw [ite_eq_left (by assumption)]
   simp only [number_of step 15 l,number_of step 15 r,Option.bind_eq_bind,Option.bind_some,pure]
 
-theorem inspect_of (ok : I.scanner.inspect e = some a) : J.scanner.inspect e = some a := by
-  change I.inspect e = _ at ok
-  change J.inspect e = _
-  rw [Initializers.inspect.eq_def] at ok ⊢
-  split at ok <;> try contradiction
-  obtain ⟨_,run,rfl⟩ := Option.map_eq_some_iff.mp ok
-  rw [walk_of (step (number_of step 16)) (finish_of step) run]
-  rfl
+theorem inspect_of (ok : I.scanner.inspect e = some a) : J.scanner.inspect e = some a :=
+  inspectWith_of (I := I) (J := J) (step (number_of step 16)) (finish_of step) ok
 
 end
 

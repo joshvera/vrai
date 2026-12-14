@@ -27,10 +27,12 @@ def finish := basic.finish
 def guardInfo (root : Span) (a : Info) : Info :=
   ⟨a.marks.mark root .flag,⟨[],[]⟩,a.height+1⟩
 
-def Initializers.inspect (I : Initializers) : SExpr → Option Info
+def Initializers.inspectWith (I : Initializers) (exit : Parse) : SExpr → Option Info
   | .mk (.block (.mk (stmt :: ss) e _)) sp =>
-    (I.walk (I.number 16) I.finish empty (stmt :: ss) e).map (guardInfo sp)
+    (I.walk (I.number 16) exit empty (stmt :: ss) e).map (guardInfo sp)
   | _ => none
+
+def Initializers.inspect (I : Initializers) := I.inspectWith I.finish
 
 def inspect := basic.inspect
 
@@ -167,12 +169,19 @@ theorem Initializers.finish_sound {I : Initializers} (run : I.finish ρ e = some
     (Initializers.number_sound (I := I) (s := s) (h := h) (by decide) right)
 
 include s h in
-theorem Initializers.inspect_sound {I : Initializers} (run : I.inspect e = some a) : Guard e a := by
-  rw [Initializers.inspect.eq_def] at run
+theorem Initializers.inspectWith_sound {I : Initializers} {exit : Parse}
+    (last : ∀ {ρ e a}, exit ρ e = some a → Value .flag ρ e a)
+    (run : I.inspectWith exit e = some a) : Guard e a := by
+  rw [Initializers.inspectWith.eq_def] at run
   split at run <;> try contradiction
   obtain ⟨_,t,rfl⟩ := Option.map_eq_some_iff.mp run
   exact .block _ _ (Initializers.walk_sound (fun ok => (Initializers.number_sound (I := I) (s := s) (h := h) (by decide) ok).direct)
-    (Initializers.finish_sound (I := I) (s := s) (h := h)) t)
+    last t)
+
+include s h in
+theorem Initializers.inspect_sound {I : Initializers} (run : I.inspect e = some a) : Guard e a :=
+  Initializers.inspectWith_sound (I := I) (s := s) (h := h)
+    (Initializers.finish_sound (I := I) (s := s) (h := h)) run
 
 include s h in
 theorem finish_sound (run : finish ρ e = some a) : Value .flag ρ e a := by
@@ -233,16 +242,23 @@ theorem Guard.render (ok : Guard e a) (loc : Syntax.Located p e)
   rw [tr,no.want]
   exact run
 
-def Initializers.scanner (I : Initializers) : Series.Scanner where
-  inspect := I.inspect
-  size := fun s h {_ _} ok => (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).size
-  range := fun s h {_ _ _} ok => (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).range
+/-- Both block scanners use the same prefix traversal. Only the
+Boolean expression checked in the final lexical scope changes. -/
+def Initializers.scanWith (I : Initializers) (exit : Parse)
+    (last : ∀ (_s : Schema) (_h : Header) {ρ e a}, exit ρ e = some a → Value .flag ρ e a) :
+    Series.Scanner where
+  inspect := I.inspectWith exit
+  size := fun s h {_ _} ok => (Initializers.inspectWith_sound (I := I) (s := s) (h := h) (last s h) ok).size
+  range := fun s h {_ _ _} ok => (Initializers.inspectWith_sound (I := I) (s := s) (h := h) (last s h) ok).range
   consume := by
     intro q c ty outer a p s h id st ss e ok
-    exact (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).consume
+    exact (Initializers.inspectWith_sound (I := I) (s := s) (h := h) (last s h) ok).consume
   render := by
-    intro e a p h last s id d ok loc has plain scalar safe seen room
-    exact (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).render loc has plain scalar safe seen room
+    intro e a p h st s id d ok loc has plain scalar safe seen room
+    exact (Initializers.inspectWith_sound (I := I) (s := s) (h := h) (last s h) ok).render loc has plain scalar safe seen room
+
+def Initializers.scanner (I : Initializers) : Series.Scanner :=
+  I.scanWith I.finish (fun s h => Initializers.finish_sound (I := I) (s := s) (h := h))
 
 def scanner := basic.scanner
 
