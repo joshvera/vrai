@@ -2,6 +2,7 @@ import Lean
 import Surface.Json
 import Pipeline.Surface.Tr.FragmentComplete
 import Pipeline.Surface.Tr.FragmentReceiverWitness
+import Pipeline.Surface.Tr.FragmentReceiverConjunction
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1207,7 +1208,23 @@ open Surface
             ``Witness.ReceiverGuard.outside,
             ``Witness.ReceiverGuard.order,
             ``Witness.ReceiverGuard.rejected,
-            ``Witness.ReceiverGuard.complete] do
+            ``Witness.ReceiverGuard.complete,
+            ``ReceiverConjunction.GuardTree.ranges,
+            ``ReceiverConjunction.GuardTree.runs,
+            ``ReceiverConjunction.GuardTree.render,
+            ``ReceiverConjunction.GuardTree.consume,
+            ``ReceiverConjunction.GuardTree.visit,
+            ``ReceiverConjunction.GuardTree.complete,
+            ``Witness.ReceiverConjunction.original,
+            ``Witness.ReceiverConjunction.localTree,
+            ``Witness.ReceiverConjunction.testTree,
+            ``Witness.ReceiverConjunction.tree,
+            ``Witness.ReceiverConjunction.valid,
+            ``Witness.ReceiverConjunction.active,
+            ``Witness.ReceiverConjunction.outside,
+            ``Witness.ReceiverConjunction.rejected,
+            ``Witness.ReceiverConjunction.recording,
+            ``Witness.ReceiverConjunction.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -1332,44 +1349,94 @@ example : (marks true).names = [(⟨133,134⟩,"x")] := rfl
 example : ReceiverGuards.budget (guards false) = 51 := rfl
 example : ReceiverGuards.budget (guards true) = 51 := rfl
 
+private def receiverTest (rev : Bool) : TypedTLA.Expr :=
+  if rev then .lt (.intLit 2) (.var "self") else .lt (.var "self") (.intLit 2)
+
+private def localTest := TypedTLA.Expr.letIn "step.x" (.boolLit true) (.var "step.x")
+
 -- Test the actual final recording, then perturb only the receiver type
 -- or the scoped reference. Both translation entry points must notice.
-private def receiverRecordings (rev : Bool) : IO Unit := do
-  let g := graph rev
-  let label := if rev then "2 < self.n" else "self.n < 2"
+private def checkReceiverRecordings (label : String) (g : Graph) (writes : LocalTail.Writes)
+    (lo x fuel : Nat) (target : TypedTLA.Action) (absent : List Span := []) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError s!"invalid guard {label}")
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError s!"missing S for {label}")
   let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
-  let expected := (marks rev).types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
+  let expected := writes.types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
   ensure (rows == expected) s!"wrong guard recording order for {label}"
   let cx := Fuel.context st src.next
-  let some (.local_ "x") := cx.resAtRec 0 ⟨133,134⟩
+  for (_,p,t) in expected do
+    ensure (cx.tyAtRec 0 p == some t) s!"wrong type at {p.lo}-{p.hi} for {label}"
+  for p in absent do
+    ensure ((cx.tyAtRec 0 p).isNone && (cx.resAtRec 0 p).isNone)
+      s!"unexpected recording at {p.lo}-{p.hi} for {label}"
+  let some (.local_ "x") := cx.resAtRec 0 ⟨x,x+1⟩
     | throw (IO.userError s!"missing guard local for {label}")
   ensure (cx.locals.lookup "x").isNone s!"guard local escaped for {label}"
   let step := fun s => Fuel.stepAt s .int src.next 1000
-  let action ← IO.ofExcept (Fuel.stepAt st .int src.next (ReceiverGuards.budget (guards rev)))
+  let action ← IO.ofExcept (Fuel.stepAt st .int src.next fuel)
   let accepted ← IO.ofExcept (accept g "demo")
-  let test : TypedTLA.Expr :=
-    if rev then .lt (.intLit 2) (.var "self") else .lt (.var "self") (.intLit 2)
-  let localTest := TypedTLA.Expr.letIn "step.x" (.boolLit true) (.var "step.x")
-  let target : TypedTLA.Action :=
-    .req (.not localTest) (.req test (.req (.boolLit false) (.ret (.var "self"))))
   ensure (decide (accepted.model.M.next = target ∧ action.a = target))
     s!"wrong translated guard order for {label}"
-  let lo := if rev then 155 else 150
   let base := (0,lo,lo+4)
-  let useX := (0,133,134)
+  let useX := (0,x,x+1)
   let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
     let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
     ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
   for (changed,reason) in [
       ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{lo+4}"),
       ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct"),
-      ({st with resAt := st.resAt.erase useX}, "translator: no resolution at 133-134"),
+      ({st with resAt := st.resAt.erase useX}, s!"translator: no resolution at {x}-{x+1}"),
       ({st with resAt := st.resAt.insert useX (.local_ "absent")}, "translator: no local absent")] do
     refused (step changed) reason
     refused (trFull changed) reason
+
+private def receiverRecordings (rev : Bool) : IO Unit := do
+  let g := graph rev
+  let label := if rev then "2 < self.n" else "self.n < 2"
+  let target : TypedTLA.Action :=
+    .req (.not localTest) (.req (receiverTest rev) (.req (.boolLit false) (.ret (.var "self"))))
+  let lo := if rev then 155 else 150
+  checkReceiverRecordings label g (marks rev) lo 133 (ReceiverGuards.budget (guards rev)) target
+
+end
+
+section
+open Witness.ReceiverConjunction
+
+-- Flattening skips the intermediate conjunction at 120..145. The outer one
+-- at 120..170 survives. The left and right children trade places, but
+-- the receiver always precedes the literal in checker order.
+private def conjunctionWrites (swap rev : Bool) :=
+  ReceiverConjunction.result (marks swap rev) ⟨180,184⟩
+
+example : (conjunctionWrites false false).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨141,145⟩,.flag),
+     (⟨150,154⟩,.state), (⟨150,156⟩,.number), (⟨160,161⟩,.number), (⟨150,161⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (conjunctionWrites false true).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨141,145⟩,.flag),
+     (⟨155,159⟩,.state), (⟨155,161⟩,.number), (⟨150,151⟩,.number), (⟨150,161⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (conjunctionWrites true false).types.reverse =
+    [(⟨120,124⟩,.state), (⟨120,126⟩,.number), (⟨130,131⟩,.number), (⟨120,131⟩,.flag),
+     (⟨141,145⟩,.flag), (⟨157,161⟩,.flag), (⟨163,164⟩,.flag), (⟨150,169⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (conjunctionWrites true true).types.reverse =
+    [(⟨125,129⟩,.state), (⟨125,131⟩,.number), (⟨120,121⟩,.number), (⟨120,131⟩,.flag),
+     (⟨141,145⟩,.flag), (⟨157,161⟩,.flag), (⟨163,164⟩,.flag), (⟨150,169⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example (rev : Bool) : (conjunctionWrites false rev).names = [(⟨133,134⟩,"x")] := rfl
+example (rev : Bool) : (conjunctionWrites true rev).names = [(⟨163,164⟩,"x")] := rfl
+
+private def conjunctionRecordings (swap rev : Bool) : IO Unit := do
+  let (l,r) := if swap then (receiverTest rev,localTest) else (localTest,receiverTest rev)
+  let target : TypedTLA.Action := .req (.and (.and l (.boolLit true)) r) (.ret (.var "self"))
+  let i := if swap then 120 else 150
+  let other := if rev then i else i+5
+  checkReceiverRecordings s!"conjunction swap={swap} rev={rev}" (graph swap rev)
+    (conjunctionWrites swap rev) (if rev then i+5 else i) (if swap then 163 else 133)
+    17 target [⟨120,145⟩,⟨other,other+4⟩]
 
 end
 
@@ -1408,6 +1475,8 @@ private def invalid (name : String) (g : Graph) : IO Unit := do
 
 private def controls (g limit : Graph) : IO Unit := do
   for rev in [false, true] do receiverRecordings rev
+  for swap in [false, true] do
+    for rev in [false, true] do conjunctionRecordings swap rev
   let extra := body limit "allowed" neg
   let deep := body g "safe" fun e => Nat.repeat neg 10 e
   ensure ((read extra "demo").map (·.size) == some ⟨257,16⟩) "wrong node neighbor"
