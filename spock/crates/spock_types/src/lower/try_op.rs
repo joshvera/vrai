@@ -620,6 +620,7 @@ impl<'a> Lowerer<'a> {
             let val = self.expr(b, &first.expr, None)?;
             b.enter();
             let local = b.bind(&first.ident.text, val.ty, first.ident.span);
+            b.record_opacity(local, self.expr_opaque(b, &val));
             let body = self.lower_hoisted_chain(b, rest, rewritten, want, kind);
             b.leave();
             let body = body?;

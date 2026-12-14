@@ -242,7 +242,7 @@ impl<'a> Lowerer<'a> {
         let mut capture_args = Vec::with_capacity(raw_captures.len());
         for (cap_name, outer_id) in &raw_captures {
             let cap_ty = b.ty(*outer_id);
-            let inner_id = inner.bind(cap_name, cap_ty, span);
+            let inner_id = inner.bind_capture(cap_name, b, *outer_id, span);
             if cap_name == "self" {
                 inner.self_capture = Some(inner_id);
             }
@@ -282,6 +282,7 @@ impl<'a> Lowerer<'a> {
             self.expr(&mut inner, body, want_ret)?
         };
         let mut lowered_body = super::with_lets(param_lets, lowered_body);
+        self.check_provenance(&inner, &lowered_body, "closure return value")?;
         let ret_ty = match want_ret {
             Some(expected) => {
                 self.expect_ty(lowered_body.ty, expected, body.span)?;

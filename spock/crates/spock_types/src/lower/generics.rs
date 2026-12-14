@@ -781,6 +781,7 @@ impl<'a> Lowerer<'a> {
                 Callable::Action { id, params, ret }
             }
         };
+        self.record_signature(&key, f);
         self.callables.insert(key, callable);
         Ok(())
     }
@@ -992,6 +993,7 @@ impl<'a> Lowerer<'a> {
                             } else {
                                 this.block(&mut body, &mb.item.body, Some(ret))?
                             };
+                            this.check_return(&body, id, &value)?;
                             let function = &mut this.program.fns[id.index()];
                             function.body = value;
                             function.locals = body.locals;
@@ -1068,6 +1070,7 @@ impl<'a> Lowerer<'a> {
                     params.push(this.ty(&p.ty)?);
                 }
                 let ret = this.ty(&item.ret)?;
+                this.record_signature(&mangled, item);
                 Ok((params, ret))
             })
         })?;
@@ -1126,7 +1129,9 @@ impl<'a> Lowerer<'a> {
                     format!("{} is a `spec fn` and cannot be called in an action", item.name.text),
                 );
             }
-            let lowered = self.call_args(b, args, &params, &item.name.text, span)?;
+            let name = self.program.fns[id.index()].name.clone();
+            let lowered =
+                self.checked_args(b, args, &params, &item.name.text, span, Some(&name))?;
             return Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span));
         }
 
@@ -1279,6 +1284,12 @@ impl<'a> Lowerer<'a> {
         for (i, (opt_ir, &expected)) in lowered_args.into_iter().zip(&params).enumerate() {
             let ir_expr = opt_ir.expect("arg lowered");
             self.expect_ty(ir_expr.ty, expected, args[i].value.span)?;
+            let expected_shape = self
+                .param_opaque
+                .get(&self.program.fns[id.index()].name)
+                .and_then(|parts| parts.get(i))
+                .unwrap_or(&super::traits::Opaque::None);
+            self.check_binding(b, &ir_expr, expected_shape, "argument")?;
             final_args.push(self.coerce_expr(b, ir_expr, expected));
         }
         Ok(self.mk(ir::ExprKind::Call(id, final_args), ret, span))

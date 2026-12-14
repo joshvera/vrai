@@ -14,7 +14,7 @@ use spock_syntax::{
     ast::{self, FnKind, Item, SelfMode, TypeExpr, TypeExprKind},
 };
 
-use super::{ActiveImpls, Body, Callable, Lowerer, R, TypeName, Unit, err};
+use super::{ActiveImpls, Body, Callable, IntoSyntax, Lowerer, R, TypeName, Unit, err};
 
 /// Abstract opacity shape of a lowered expression or local.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,34 +22,52 @@ pub(super) enum Opaque {
     None,
     /// An opaque `any Trait` value (keyed by qualified trait name, e.g. `"Net"`).
     Trait(String),
+    /// At least one path is opaque, but there is no common interface on all paths.
+    Ambiguous,
     /// A tuple whose components may hold opaque trait values, e.g. `(any Net, Sent)`.
     Tuple(Vec<Opaque>),
 }
 
 impl Opaque {
-    /// A component is private if any branch can supply an opaque value there.
-    /// Equal concrete types do not imply interchangeable trait interfaces.
-    fn join(self, other: Self, span: ir::Span) -> R<Self> {
+    /// Join actual alternatives. A public branch weakens every private component
+    /// of its sibling, even when the public tuple has no recorded shape.
+    fn join(self, other: Self) -> Self {
         crate::grow_stack(|| match (self, other) {
-            (Self::None, shape) | (shape, Self::None) => Ok(shape),
-            (Self::Trait(a), Self::Trait(b)) if a == b => Ok(Self::Trait(a)),
-            (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => a
-                .into_iter()
-                .zip(b)
-                .map(|(left, right)| left.join(right, span))
-                .collect::<R<_>>()
-                .map(Self::Tuple),
-            _ => err(
-                Span { lo: span.lo, hi: span.hi },
-                "branches have incompatible opaque interfaces",
-            ),
+            (Self::None, Self::None) => Self::None,
+            (Self::Trait(a), Self::Trait(b)) if a == b => Self::Trait(a),
+            (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => {
+                Self::Tuple(a.into_iter().zip(b).map(|(left, right)| left.join(right)).collect())
+            }
+            (Self::Tuple(items), Self::None) | (Self::None, Self::Tuple(items)) => {
+                Self::Tuple(items.into_iter().map(|item| item.join(Self::None)).collect())
+            }
+            _ => Self::Ambiguous,
         })
+    }
+
+    pub(super) fn receiver_trait(self, span: Span) -> R<Option<String>> {
+        match self {
+            Self::Trait(key) => Ok(Some(key)),
+            Self::Ambiguous => err(span, "method receiver has no definite opaque interface"),
+            Self::None | Self::Tuple(_) => Ok(None),
+        }
+    }
+
+    // Preserve the separate rules for definite Vrai effect handlers. An ambiguous
+    // value never gets that exemption, even when one path is an effect.
+    fn needs_interface(&self, lowerer: &Lowerer<'_>) -> bool {
+        match self {
+            Self::Ambiguous => true,
+            Self::Tuple(parts) => parts.iter().any(|part| part.needs_interface(lowerer)),
+            Self::None => false,
+            Self::Trait(key) => !lowerer.is_effect(key),
+        }
     }
 
     pub(super) fn is_opaque(&self) -> bool {
         match self {
             Opaque::None => false,
-            Opaque::Trait(_) => true,
+            Opaque::Trait(_) | Opaque::Ambiguous => true,
             Opaque::Tuple(items) => items.iter().any(Opaque::is_opaque),
         }
     }
@@ -1217,54 +1235,97 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// The concrete IR type cannot distinguish an implementation from its interface.
+    /// Record explicit annotations before lowering callers, including forward calls.
+    pub(super) fn record_signature(&mut self, key: &str, f: &ast::FnItem) {
+        let shapes: Vec<_> = f.params.iter().map(|p| self.type_expr_opaque(&p.ty, None)).collect();
+        if shapes.iter().any(Opaque::is_opaque) {
+            self.param_opaque.insert(key.to_owned(), shapes);
+        }
+        if f.kind == FnKind::Fn {
+            let shape = self.type_expr_opaque(&f.ret, None);
+            if shape.is_opaque() {
+                self.return_opaque.insert(key.to_owned(), shape);
+            }
+        }
+    }
+
+    pub(super) fn check_provenance(&self, b: &Body, value: &ir::Expr, at: &str) -> R<()> {
+        self.check_binding(b, value, &Opaque::None, at)
+    }
+
+    pub(super) fn check_binding(
+        &self,
+        b: &Body,
+        value: &ir::Expr,
+        expected: &Opaque,
+        at: &str,
+    ) -> R<()> {
+        let got = self.expr_opaque(b, value);
+        if got != *expected && (got.needs_interface(self) || expected.needs_interface(self)) {
+            return err(
+                value.span.into_syntax(),
+                format!("{at} does not match the declared opaque interface"),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_return(&self, b: &Body, id: FnId, value: &ir::Expr) -> R<()> {
+        let expected =
+            self.return_opaque.get(&self.program.fns[id.index()].name).unwrap_or(&Opaque::None);
+        self.check_binding(b, value, expected, "return value")
+    }
+
     /// Computes the `Opaque` shape of a lowered expression in `b`.
-    pub(super) fn expr_opaque(&self, b: &Body, e: &ir::Expr) -> R<Opaque> {
+    pub(super) fn expr_opaque(&self, b: &Body, e: &ir::Expr) -> Opaque {
         if self.field_opaque.is_empty()
             && b.local_opaque.is_empty()
             && self.fn_ret_opaque.is_empty()
+            && self.return_opaque.is_empty()
         {
-            return Ok(Opaque::None);
+            return Opaque::None;
         }
-        crate::grow_stack(|| {
-            Ok(match &e.kind {
-                ir::ExprKind::Local(id) => b.local_opaque.get(id).cloned().unwrap_or(Opaque::None),
-                ir::ExprKind::Field(base, field_idx) => {
-                    if let Type::Def(struct_id) = *self.program.ty(base.ty)
-                        && let Some(tr) = self.field_opaque.get(&(struct_id, *field_idx))
-                    {
-                        return Ok(Opaque::Trait(tr.clone()));
-                    }
-                    Opaque::None
+        crate::grow_stack(|| match &e.kind {
+            ir::ExprKind::Local(id) => b.local_opaque.get(id).cloned().unwrap_or(Opaque::None),
+            ir::ExprKind::Field(base, field_idx) => {
+                if let Type::Def(struct_id) = *self.program.ty(base.ty)
+                    && let Some(tr) = self.field_opaque.get(&(struct_id, *field_idx))
+                {
+                    return Opaque::Trait(tr.clone());
                 }
-                ir::ExprKind::Component(base, idx) => match self.expr_opaque(b, base)? {
-                    Opaque::Tuple(mut items) if (*idx as usize) < items.len() => {
-                        items.swap_remove(*idx as usize)
-                    }
-                    _ => Opaque::None,
-                },
-                ir::ExprKind::Tuple(items) => {
-                    let parts: Vec<Opaque> =
-                        items.iter().map(|i| self.expr_opaque(b, i)).collect::<R<_>>()?;
-                    if parts.iter().any(Opaque::is_opaque) {
-                        Opaque::Tuple(parts)
-                    } else {
-                        Opaque::None
-                    }
-                }
-                ir::ExprKind::Call(fn_id, _) => {
-                    self.fn_ret_opaque.get(fn_id).cloned().unwrap_or(Opaque::None)
-                }
-                ir::ExprKind::Let { body, .. } => self.expr_opaque(b, body)?,
-                ir::ExprKind::If { then, otherwise, .. } => {
-                    self.expr_opaque(b, then)?.join(self.expr_opaque(b, otherwise)?, e.span)?
-                }
-                ir::ExprKind::Match { arms, .. } => {
-                    arms.iter().try_fold(Opaque::None, |shape, (_, arm)| {
-                        shape.join(self.expr_opaque(b, arm)?, arm.span)
-                    })?
+                Opaque::None
+            }
+            ir::ExprKind::Component(base, idx) => match self.expr_opaque(b, base) {
+                Opaque::Tuple(mut items) if (*idx as usize) < items.len() => {
+                    items.swap_remove(*idx as usize)
                 }
                 _ => Opaque::None,
-            })
+            },
+            ir::ExprKind::Tuple(items) => {
+                let parts: Vec<Opaque> = items.iter().map(|i| self.expr_opaque(b, i)).collect();
+                if parts.iter().any(Opaque::is_opaque) {
+                    Opaque::Tuple(parts)
+                } else {
+                    Opaque::None
+                }
+            }
+            ir::ExprKind::Call(fn_id, _) => self
+                .fn_ret_opaque
+                .get(fn_id)
+                .or_else(|| self.return_opaque.get(&self.program.fns[fn_id.index()].name))
+                .cloned()
+                .unwrap_or(Opaque::None),
+            ir::ExprKind::Let { body, .. } => self.expr_opaque(b, body),
+            ir::ExprKind::If { then, otherwise, .. } => {
+                self.expr_opaque(b, then).join(self.expr_opaque(b, otherwise))
+            }
+            ir::ExprKind::Match { arms, .. } => arms
+                .iter()
+                .map(|(_, arm)| self.expr_opaque(b, arm))
+                .reduce(Opaque::join)
+                .unwrap_or(Opaque::None),
+            _ => Opaque::None,
         })
     }
 
@@ -1718,7 +1779,7 @@ impl<'a> Lowerer<'a> {
         let span = local.span;
         if let Some(op) = body.local_opaque.get(&id) {
             match op {
-                Opaque::Trait(_) => {
+                Opaque::Trait(_) | Opaque::Ambiguous => {
                     if borrowed {
                         state.borrowed.insert(LinKey::Local(id), (name, span));
                     } else {
@@ -1728,7 +1789,7 @@ impl<'a> Lowerer<'a> {
                 }
                 Opaque::Tuple(items) => {
                     for (idx, item) in items.iter().enumerate() {
-                        if matches!(item, Opaque::Trait(_)) {
+                        if item.is_opaque() {
                             let label = format!("{name}.{idx}");
                             if borrowed {
                                 state.borrowed.insert(LinKey::Comp(id, idx as u32), (label, span));
@@ -1798,11 +1859,7 @@ impl<'a> Lowerer<'a> {
                     self.action_self_mode.get(action).copied().unwrap_or(SelfMode::Move);
                 let commits = self.trait_actions.contains(action)
                     && recv_mode == SelfMode::Move
-                    && args
-                        .first()
-                        .map(|a| self.expr_opaque(body, a))
-                        .transpose()?
-                        .is_some_and(|op| op.is_opaque());
+                    && args.first().is_some_and(|a| self.expr_opaque(body, a).is_opaque());
                 let commit_span = args.first().map(|a| a.span).unwrap_or_default();
                 for (i, arg) in args.iter().enumerate() {
                     let mode = if i == 0 && recv_mode == SelfMode::Borrow {
@@ -1902,12 +1959,12 @@ impl<'a> Lowerer<'a> {
                 let lname = &body.locals[id.index()].name;
                 if let Some(op) = body.local_opaque.get(id) {
                     match op {
-                        Opaque::Trait(_) => {
+                        Opaque::Trait(_) | Opaque::Ambiguous => {
                             return self.use_key(LinKey::Local(*id), lname, e.span, mode, state);
                         }
                         Opaque::Tuple(items) => {
                             for (idx, item) in items.iter().enumerate() {
-                                if matches!(item, Opaque::Trait(_)) {
+                                if item.is_opaque() {
                                     self.use_key(
                                         LinKey::Comp(*id, idx as u32),
                                         &format!("{lname}.{idx}"),
@@ -1965,7 +2022,7 @@ impl<'a> Lowerer<'a> {
                 if let K::Local(id) = base.kind
                     && let Some(Opaque::Tuple(items)) = body.local_opaque.get(&id)
                 {
-                    if matches!(items.get(*cidx as usize), Some(Opaque::Trait(_))) {
+                    if items.get(*cidx as usize).is_some_and(Opaque::is_opaque) {
                         let lname = &body.locals[id.index()].name;
                         return self.use_key(
                             LinKey::Comp(id, *cidx),
