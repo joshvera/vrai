@@ -92,4 +92,20 @@ theorem IntegerPrefix.ofSyntax {env ss out f s d} (ok : prefixTrace env ss = som
   cases eq
   exact a.sound s d
 
+/-- Compute and guarded-read arms share the same return. Only the block
+tail sees the new environment. The sibling keeps the incoming one. -/
+theorem Supported.returnX {s legacy env out d lo hi pos ss f es w room}
+    (ok : prefixTrace env ss = some (out,f)) (rest : Supported s legacy env (d+1) es w room) :
+    Supported s legacy env (d+1) (blockAt ⟨lo,hi⟩ (ss,readX pos) :: es)
+      ((f (localResult pos)).thenWrite w) (pos+10 < hi ∧ room) :=
+  .named "x" (by unfold LocalName; decide) (.ofSyntax ok) rest
+
+theorem Supported.accepted {es w room src}
+    (tree : Supported src.layout true [("x",.int),("self",.state)] 15 es w room)
+    (v : Valid (model es) "demo" src) :
+    room ∧ Arms 143 es w ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
+      Resolved (model es) src (w.types ++ sumWrites) w.names := by
+  obtain ⟨bounds,_,alt⟩ := tree.atRoot v
+  exact ⟨bounds,(alt rfl).accepted v⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

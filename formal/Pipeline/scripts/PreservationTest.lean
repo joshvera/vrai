@@ -144,7 +144,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.Supported.derive, ``ChoiceList.Supported.atRoot, ``ChoiceList.Supported.resolved,
       ``ChoiceList.fork_copies, ``ChoiceList.fork_copies_control,
       ``ChoiceList.IntegerPrefix.ofSyntax, ``ChoiceList.guarded_syntax,
-      ``ChoiceList.inherited_syntax, ``ChoiceList.prefix_scope_control] do
+      ``ChoiceList.inherited_syntax, ``ChoiceList.prefix_scope_control,
+      ``ChoiceList.Supported.returnX, ``ChoiceList.Supported.accepted,
+      ``ChoiceList.gate_at, ``ChoiceList.guarded_tail_at, ``ChoiceList.choice_literal_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -770,6 +772,8 @@ private def leafMutations : IO Unit := do
   for (n,ns,err) in [(6,[12,5,8,8,8],false),(7,[12,5,9,9],false),
       (max-3,[12,5,max-1,max-1],false),(max-2,[12,5,max,max],true)] do
     let _ ← check "nested guarded read" deep n ns err (report := false)
+  let _ ← check "raised threshold" (ChoiceList.model (ChoiceList.gateAt 11)) 7 [12,5,9,9,9] false
+    (report := false)
   let .ok st := Pipeline.Surface.Front.run deep "demo" | throw (IO.userError "nested guard refused")
   localReads st ([161,182,194,211,223].map fun pos => (pos,"x"))
   let .ok t := trFull st | throw (IO.userError "nested guard translation refused")
@@ -861,6 +865,8 @@ private def tailMutations : IO Unit := do
   for (n,ns,err) in [(0,[2,3,max,3,2],false),(1,[3,4,4,3],true),(2,[4,4],false),
       (7,[9],false),(max-2,[max],true)] do
     let _ ← check "guarded choice tail" deep n ns err (report := false)
+  let _ ← check "sibling overflow" (ChoiceList.model (ChoiceList.guardedTailAt 2)) (max-3) [max-1] true
+    (report := false)
   let .ok st := Pipeline.Surface.Front.run deep "demo" | throw (IO.userError "guarded tail refused")
   localReads st [(150,"x"),(157,"x"),(159,"x"),(169,"x"),(173,"x"),(182,"x"),(193,"x"),
     (204,"x"),(215,"x")]

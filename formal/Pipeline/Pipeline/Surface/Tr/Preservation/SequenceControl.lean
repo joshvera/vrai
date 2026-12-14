@@ -630,36 +630,36 @@ theorem compute_control :
 
 /-- Five choices deep, the test and its return both read the outer x,
 independently of the preceding constant shadow. -/
-def leafGate := guardedRead 181 187
-  (.mk (.binary .lt (Levels.shift 181 1) (.mk (.int 10) ⟨184,186⟩)) ⟨182,186⟩)
+def leafGateAt (limit : Int) := guardedRead 181 187
+  (.mk (.binary .lt (Levels.shift 181 1) (.mk (.int limit) ⟨184,186⟩)) ⟨182,186⟩)
+def leafGate := leafGateAt 10
 def gateContext (child : SExpr) :=
   [anyAt ⟨143,215⟩ [compute 151 154 (.mk (.int 12) ⟨152,154⟩),
     anyAt ⟨166,203⟩ [result 167 5,child],readX 204],readX 216]
-def leafGuards :=
-  gateContext (anyAt ⟨178,202⟩ [anyAt ⟨179,201⟩ [anyAt ⟨180,200⟩ [leafGate]]])
+def gateAt (limit : Int) :=
+  gateContext (anyAt ⟨178,202⟩ [anyAt ⟨179,201⟩ [anyAt ⟨180,200⟩ [leafGateAt limit]]])
+def leafGuards := gateAt 10
 
 private theorem gate_seen : observed (model leafGuards) 6 ([12,5,8,8,8].map (row "n"),false) := by
   rw [observed_iff]; decide +kernel
 
+/-- Recognition is independent of the comparison threshold. At the two
+blocks the prefix depths are 13 and 9 respectively. -/
+theorem gate_at {limit src} (v : Valid (model (gateAt limit)) "demo" src) :
+    ∃ w, Arms 143 (gateAt limit) w ∧ w.names =
+      [(⟨223,224⟩,"x"),(⟨211,212⟩,"x"),(⟨194,195⟩,"x"),(⟨182,183⟩,"x"),(⟨161,162⟩,"x")] ∧
+      Resolved (model (gateAt limit)) src (w.types ++ sumWrites) w.names := by
+  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted
+    (.fork ⟨143,215⟩ (.returnX rfl (.fork ⟨166,203⟩
+      (.leaf (.literal 167 5) (.fork ⟨178,202⟩ (.fork ⟨179,201⟩ (.fork ⟨180,200⟩
+        (.returnX rfl .nil) .nil) .nil) .nil)) (.leaf (.read 204) .nil))) (.read 216 .nil)) v
+  exact ⟨_,arms,rfl,res⟩
+
 theorem gate_arms : ∃ w, Arms 143 leafGuards w ∧ w.names =
     [(⟨223,224⟩,"x"),(⟨211,212⟩,"x"),(⟨194,195⟩,"x"),(⟨182,183⟩,"x"),(⟨161,162⟩,"x")] := by
   obtain ⟨_,v,_⟩ := gate_seen
-  have root := root_ranges v
-  have top := choice_ranges (root.1 _ (.head _)).1
-  have pair := choice_ranges (top.1 _ (.tail _ (.head _))).1
-  have outer := choice_ranges (pair.1 _ (.tail _ (.head _))).1
-  have middle := choice_ranges outer.cons.1
-  have inner := choice_ranges middle.cons.1
-  have shadow := Leaf.bind (lo := 151) (pos := 154) (.lit 12 ⟨152,154⟩)
-    (by intro r h; cases h) (compute_loc top.cons.1)
-  obtain ⟨_,tree⟩ := Levels.shift_tree 181 1
-  have gate := Leaf.requireLt (lo := 181) (pos := 187)
-    (.compare ⟨182,186⟩ (.inl rfl) tree (.lit 10 ⟨184,186⟩))
-    (guarded_loc inner.cons.1)
-  have shape := Alternatives.choice ⟨143,215⟩ (.cons shadow (.fork ⟨166,203⟩
-    (.cons (.literal 167 5) (.fork ⟨178,202⟩ (.fork ⟨179,201⟩ (.fork ⟨180,200⟩
-      (.cons gate .nil) .nil) .nil) .nil)) (.cons (.read 204) .nil))) (.cons (.read 216) .nil)
-  exact ⟨_,shape.place root,rfl⟩
+  obtain ⟨w,arms,names,_⟩ := gate_at v
+  exact ⟨w,arms,names⟩
 
 theorem gate_control :
     ∃ w, Arms 143 leafGuards w ∧ ∃ src t, Valid (model leafGuards) "demo" src ∧
@@ -670,9 +670,8 @@ theorem gate_control :
         ([.int 12,.int 5,.int 9,.int 9],false) ∧
       t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
         ([.int 12,.int 5,.int 9223372036854775807,.int 9223372036854775807],true) := by
-  obtain ⟨w,a,_⟩ := gate_arms
   obtain ⟨src,v,hit⟩ := gate_seen
-  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  obtain ⟨w,a,_,_,t,c⟩ := gate_at v
   refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 7 [12,5,9,9] false ?_,
     atInput v c 9223372036854775805 [12,5,9223372036854775807,9223372036854775807] true ?_⟩
   all_goals rw [observed_iff]; decide +kernel
@@ -815,30 +814,37 @@ theorem captured_control :
 /-- At MAX−3 the prefix guard disables the choice. The sibling guard
 must evaluate in the restored scope to avoid an overflow. -/
 def guardedChildrenAt := [readX 162,compute 172 175 (Levels.shift 172 9223372036854775804),readX 186]
-def tailSibling := guardedRead 203 208
-  (.mk (.binary .lt (Levels.shift 203 1) (.mk (.int 10) ⟨206,208⟩)) ⟨204,208⟩)
-def guardedTail := [readX 143,anyAt ⟨153,229⟩ [anyAt ⟨154,228⟩ [anyAt ⟨155,227⟩
+def tailSiblingAt (delta : Int) := guardedRead 203 208
+  (.mk (.binary .lt (Levels.shift 203 delta) (.mk (.int 10) ⟨206,208⟩)) ⟨204,208⟩)
+def tailSibling := tailSiblingAt 1
+def guardedTailAt (delta : Int) := [readX 143,anyAt ⟨153,229⟩ [anyAt ⟨154,228⟩ [anyAt ⟨155,227⟩
   [blockAt ⟨156,203⟩ ([Levels.shadow 156 1,belowFive "x" 159],anyAt ⟨161,202⟩ guardedChildrenAt),
-   tailSibling]]]]
+   tailSiblingAt delta]]]]
+def guardedTail := guardedTailAt 1
+
+private theorem guarded_tail_seen : observed (model guardedTail) 1 ([3,4,4,3].map (row "n"),true) := by
+  rw [observed_iff]; decide +kernel
+
+/-- Only the children inherit the shift before the choice. The sibling
+guard starts again at prefix depth 11, after the compute at depth 9. -/
+theorem guarded_tail_at {delta src} (v : Valid (model (guardedTailAt delta)) "demo" src) :
+    ∃ w, Arms 143 (guardedTailAt delta) w ∧ w.names =
+      [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨193,194⟩,"x"),(⟨182,183⟩,"x"),
+        (⟨173,174⟩,"x"),(⟨169,170⟩,"x"),(⟨159,160⟩,"x"),(⟨157,158⟩,"x"),(⟨150,151⟩,"x")] ∧
+      Resolved (model (guardedTailAt delta)) src (w.types ++ sumWrites) w.names := by
+  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted
+    (.read 143 (.fork ⟨153,229⟩ (.fork ⟨154,228⟩ (.fork ⟨155,227⟩
+      (.after ⟨161,202⟩ (.ofSyntax rfl)
+        (.leaf (.read 162) (.returnX rfl (.leaf (.read 186) .nil)))
+        (.returnX rfl .nil)) .nil) .nil) .nil)) v
+  exact ⟨_,arms,rfl,res⟩
 
 theorem guarded_tail_arms : ∃ w, Arms 143 guardedTail w ∧ w.names =
     [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨193,194⟩,"x"),(⟨182,183⟩,"x"),
       (⟨173,174⟩,"x"),(⟨169,170⟩,"x"),(⟨159,160⟩,"x"),(⟨157,158⟩,"x"),(⟨150,151⟩,"x")] := by
-  obtain ⟨_,tree⟩ := Levels.shift_tree 203 1
-  have gate := Leaf.requireLt (lo := 203) (pos := 208)
-    (.compare ⟨204,208⟩ (.inl rfl) tree (.lit 10 ⟨206,208⟩))
-    ⟨3,⟨204,208⟩,rfl,by unfold Syntax.Inside; decide⟩
-  obtain ⟨_,add⟩ := Levels.shift_tree 172 9223372036854775804
-  have addition := Leaf.bind (lo := 172) (pos := 175) add
-    (by intro r h; cases h) ⟨2,⟨173,175⟩,rfl,by unfold Syntax.Inside; decide⟩
-  refine ⟨_,.cons (.read 143) ?_ (.cons (.direct ⟨153,229⟩ (.fork ⟨154,228⟩ (.fork ⟨155,227⟩
-    (.after ⟨161,202⟩ (.cons (.read 162) ?_ ?_ (.cons addition ?_ ?_ (.cons (.read 186) ?_ ?_ (.nil _ _))))
-      (.shift 1 (.check (stmt := ⟨159,161⟩) (.compare ⟨159,161⟩ (.inl rfl)
-        (.use (readAt "x" 159)) (.lit 5 ⟨160,161⟩))
-        ⟨2,⟨159,161⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish ?_)))
-      ?_ ?_ ?_ (.cons gate ?_ ?_ (.nil _ _))) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _))) ?_ (.nil _)),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
+  obtain ⟨_,v,_⟩ := guarded_tail_seen
+  obtain ⟨w,arms,names,_⟩ := guarded_tail_at v
+  exact ⟨w,arms,names⟩
 
 theorem guarded_tail_control :
     ∃ w, Arms 143 guardedTail w ∧ ∃ src t, Valid (model guardedTail) "demo" src ∧
@@ -846,14 +852,34 @@ theorem guarded_tail_control :
       t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 3,.int 4,.int 4,.int 3],true) ∧
       t.model.M.evA (targetEnv 2) t.model.M.next = ([.int 4,.int 4],false) ∧
       t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next = ([.int 9223372036854775806],false) := by
-  obtain ⟨w,a,_⟩ := guarded_tail_arms
-  have good : observed (model guardedTail) 1 ([3,4,4,3].map (row "n"),true) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,hit⟩ := good
-  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  obtain ⟨src,v,hit⟩ := guarded_tail_seen
+  obtain ⟨w,a,_,_,t,c⟩ := guarded_tail_at v
   refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 2 [4,4] false ?_,
     atInput v c 9223372036854775804 [9223372036854775806] false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
+
+/-- Increasing the threshold admits one more copy of 9. Increasing the
+sibling increment instead changes only the error at MAX−3. Compare
+gate_control and guarded_tail_control at the same two inputs. -/
+theorem choice_literal_control :
+    (∃ w, Arms 143 (gateAt 11) w ∧ ∃ src t, Valid (model (gateAt 11)) "demo" src ∧
+      Corresponds (model (gateAt 11)) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 12,.int 5,.int 9,.int 9,.int 9],false)) ∧
+    (∃ w, Arms 143 (guardedTailAt 2) w ∧ ∃ src t, Valid (model (guardedTailAt 2)) "demo" src ∧
+      Corresponds (model (guardedTailAt 2)) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next = ([.int 9223372036854775806],true)) := by
+  constructor
+  · have seen : observed (model (gateAt 11)) 7 ([12,5,9,9,9].map (row "n"),false) := by
+      rw [observed_iff]; decide +kernel
+    obtain ⟨src,v,hit⟩ := seen
+    obtain ⟨w,a,_,_,t,c⟩ := gate_at v
+    exact ⟨w,a,src,t,v,c,c.outcome hit⟩
+  · have seen : observed (model (guardedTailAt 2)) 9223372036854775804
+        ([9223372036854775806].map (row "n"),true) := by
+      rw [observed_iff]; decide +kernel
+    obtain ⟨src,v,hit⟩ := seen
+    obtain ⟨w,a,_,_,t,c⟩ := guarded_tail_at v
+    exact ⟨w,a,src,t,v,c,c.outcome hit⟩
 
 /-- Both shifts and the innermost return use the new path through
 Arm.after, Direct.after and Leaf.sequence at the last legal start. -/
