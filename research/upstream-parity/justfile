@@ -6,3 +6,7 @@ default:
 # Experimental. Use a prebuilt CLI. Optional --guards and --patterns require support.
 experimental-verify spock *flags:
     @python3 -BO verify.py --experimental "$@"
+
+# Offline controls for local targeting, diagnostic matching and empty input.
+experimental-controls:
+    @PYTHONOPTIMIZE=2 python3 -B test_verify.py -v

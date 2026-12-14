@@ -1,14 +1,17 @@
 # Experimental Spock parity fixtures (#319)
 
 Run `just experimental-verify /absolute/path/to/spock` here with a prebuilt
-candidate. The recipe runs each model with one worker, ordinary settings
-and then `--exact`, without cache or config. Repeat with `SPOCK_VM=1` for
-the VM. It checks one identified JSON report, raw exit and outcome, no
+candidate that supports `check --local`. Every invocation forces local execution,
+even with a saved cloud default. The recipe runs each model with one worker,
+ordinary settings and then `--exact`, without cache or config. Repeat with
+`SPOCK_VM=1` for the VM. It checks one identified JSON report, raw exit and outcome, no
 unchecked requests, distinct and generated counts, depth and the trace of
 `x`. Expectation grading is disabled.
 
 By default the candidate must explicitly refuse action guards and predicate
-patterns before exploration. The error must name the excluded feature.
+patterns before exploration. The diagnostic must identify the feature directly,
+for example `unsupported action match guards` or `predicate patterns are not supported`.
+A file or model name alone cannot establish why the check failed.
 Add `--guards` or `--patterns` to require the corresponding behavior instead,
 including the invalid cases. Use both for the unrestricted development
 comparison. These switches select fixture expectations only.
@@ -21,6 +24,16 @@ comparison. These switches select fixture expectations only.
 | `annotation`, `arity` | Reject a Boolean body annotated as Int and a three-state predicate, even when extra arguments are unused. |
 | `pair`, `changed_pair`, `tuple_arity` | Destructuring a pair binds locals inside a one-state predicate. Reject a three-component pattern on that pair. Internal errors fail the check. |
 | `exact` | An independent spare bit doubles the state space. Both runs must report 4 distinct states, 9 generated and depth 3. |
+
+`just experimental-controls` runs offline with Python optimization level 2.
+It substitutes CLI reports to check argument placement, specific diagnostics
+and failure on an empty inventory. It never launches Spock.
+
+These small models distinguish reduced counts from exact counts. They do
+not establish that partial-order reduction (POR) ran or that a particular
+reduction caused a difference. At the pin a distinct-state cap disables POR.
+The default engine starts in the VM and may promote hot code to the JIT.
+A run with `SPOCK_VM=0` alone gives no evidence of native code execution.
 
 The comparison target is leostera/spock
 `fdb414a41f8aa5566b05e8f2e563a3902ef4b191`. These probes can fail on that

@@ -20,27 +20,33 @@ class Case:
 
 GUARD = "guard"
 PATTERN = "pattern"
+# Match the reason itself. Names like guards.spock and tuple_arity occur in
+# unrelated diagnostics, including selection and parse failures.
+FEATURE_NAMES = {
+    GUARD: r"(?:action (?:match )?|match )guards?",
+    PATTERN: r"predicate (?:closure )?patterns?",
+}
 CASES = (
     Case("exact", "exact", (4, 9, 3)),
     Case("guards", "ordered", (3, 4, 3), feature=GUARD),
     Case("guards", "first", (2, 2, 2), "skips_one", (0, 1), feature=GUARD),
     Case("guards", "fallthrough", (3, 3, 3), "skips_two", (0, 1, 2), feature=GUARD),
     Case("guard_error", "guard_error", (1, 1, 1), trace=(0,),
-         diagnostic="division by zero", feature=GUARD),
-    Case("guard_type", "guard_type", diagnostic=r"Bool.*Int|Int.*Bool", feature=GUARD),
+         diagnostic="computing the successors of a state: division by zero", feature=GUARD),
+    Case("guard_type", "guard_type", diagnostic="expected `Bool`, found `Int`", feature=GUARD),
     Case("predicates", "bounded", (2, 3, 2)),
     Case("predicates", "changed", (2, 2, 2), "unchanged", (0, 1)),
-    Case("annotation", "annotation", diagnostic=r"Bool.*Int|Int.*Bool"),
-    Case("arity", "arity", diagnostic=r"predicate takes one state|predicate.*arity"),
+    Case("annotation", "annotation", diagnostic=r"expected `Int`, found `Bool`|expected `Bool`, found `Int`"),
+    Case("arity", "arity", diagnostic="a predicate takes one state, or two for a step"),
     Case("pattern", "pair", (2, 3, 2), feature=PATTERN),
     Case("pattern", "changed_pair", (2, 2, 2), "unchanged", (0, 1), feature=PATTERN),
-    Case("tuple", "tuple_arity", diagnostic=r"tuple.*(2 components|arity)", feature=PATTERN),
+    Case("tuple", "tuple_arity", diagnostic="the tuple has 2 components", feature=PATTERN),
 )
 
 
 def verify(binary: Path, case: Case, excluded: bool, exact: bool) -> None:
     source = case.source + ".spock"
-    command = [binary, "check", "--no-cache", "--no-config", "--workers", "1",
+    command = [binary, "check", "--local", "--no-cache", "--no-config", "--workers", "1",
                "--ignore-expect", "--json", "--model", case.model]
     if exact:
         command.append("--exact")
@@ -63,10 +69,11 @@ def verify(binary: Path, case: Case, excluded: bool, exact: bool) -> None:
         message = outcome["message"]
         require(not re.search(r"internal error|panic|engine failed", message, re.I), "internal failure")
         if excluded:
-            require(bool(re.search(r"unsupported|not (yet )?supported", message, re.I))
-                    and case.feature in message.lower(), "expected explicit feature refusal")
+            name = FEATURE_NAMES[case.feature]
+            refusal = rf"(?:unsupported {name}|{name} (?:is|are) not (?:yet )?supported)\.?"
+            require(bool(re.fullmatch(refusal, message, re.I)), "expected explicit feature refusal")
         else:
-            require(bool(re.search(case.diagnostic, message, re.I)), "wrong diagnostic")
+            require(bool(re.fullmatch(case.diagnostic, message)), "wrong diagnostic")
     elif case.violation:
         require(run.returncode == 12 and outcome["kind"] == "invariant"
                 and outcome["name"] == "State::" + case.violation, "wrong violation")
@@ -90,6 +97,8 @@ def main() -> None:
     parser.add_argument("--guards", action="store_true", help="require action guard support")
     parser.add_argument("--patterns", action="store_true", help="require predicate pattern support")
     args = parser.parse_args()
+    if not CASES:
+        raise SystemExit("empty fixture inventory")
     enabled = {"": True, GUARD: args.guards, PATTERN: args.patterns}
     binary = args.spock.resolve(strict=True)
     failures = 0
