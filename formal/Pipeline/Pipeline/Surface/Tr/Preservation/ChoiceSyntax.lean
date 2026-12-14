@@ -20,15 +20,21 @@ local instance : DecidableEq Ident
 local instance : DecidableEq _root_.Surface.Path
   | ⟨a,b⟩, ⟨c,d⟩ => decidable_of_iff (a = c ∧ b = d) (by simp)
 
+local instance (z : String) : Decidable (LocalName z) := by
+  unfold LocalName
+  infer_instance
+
 private inductive ReturnForm (e : SExpr) where
-  | read (pos : Nat) (eq : e = readX pos)
+  | read (z : String) (pos : Nat) (ok : LocalName z) (eq : e = readName z pos)
   | literal (pos : Nat) (n : Int) (eq : e = result pos n)
 
 private def returnForm : (e : SExpr) → Option (ReturnForm e)
-  | .mk (.struct p [] [(i,some (.mk (.path x) sp))] none) ⟨lo,hi⟩ =>
-    if h : p = Witness.path "S" lo ∧ i = Witness.ident "n" (lo+4) ∧ hi = lo+10 ∧
-        x = Witness.path "x" (lo+7) ∧ sp = ⟨lo+7,lo+8⟩ then
-      some (.read lo (by rcases h with ⟨rfl,rfl,rfl,rfl,rfl⟩; rfl))
+  | .mk (.struct p [] [(i,some (.mk (.path ⟨[⟨z,idSpan⟩],pathSpan⟩) sp))] none) ⟨lo,hi⟩ =>
+    if ok : LocalName z then
+      if h : p = Witness.path "S" lo ∧ i = Witness.ident "n" (lo+4) ∧ hi = nameEnd z lo ∧
+          idSpan = nameSpan z lo ∧ pathSpan = nameSpan z lo ∧ sp = nameSpan z lo then
+        some (.read z lo ok (by rcases h with ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩; rfl))
+      else none
     else none
   | .mk (.struct p [] [(i,some (.mk (.int n) sp))] none) ⟨lo,hi⟩ =>
     if h : p = Witness.path "S" lo ∧ i = Witness.ident "n" (lo+4) ∧ hi = lo+10 ∧
@@ -45,12 +51,14 @@ private structure ChoicePlan (legacy : Bool) (env : Env) (d : Nat) (es : List SE
 private def directReturn {legacy env d e es} (head : ReturnForm e)
     (rest : ChoicePlan legacy env d es) : Option (ChoicePlan legacy env d (e::es)) :=
   match head, legacy with
-  | .read pos eq, true =>
-    some ⟨(localResult pos).thenWrite rest.writes,rest.room,
-      fun s => by subst e; exact .read pos (rest.sound s)⟩
-  | .read pos eq, false =>
-    some ⟨(localResult pos).thenWrite rest.writes,rest.room,
-      fun s => by subst e; exact .leaf (.read pos) (rest.sound s)⟩
+  | .read z pos _ eq, true =>
+    if hx : z = "x" then
+      some ⟨(localResult pos).thenWrite rest.writes,rest.room,
+        fun s => by subst z e; exact .read pos (rest.sound s)⟩
+    else none
+  | .read z pos ok eq, false =>
+    some ⟨(nameResult z pos).thenWrite rest.writes,rest.room,
+      fun s => by subst e; exact .leaf (.localRead z pos ok) (rest.sound s)⟩
   | .literal pos n eq, false =>
     some ⟨(Writes.mk (returned pos) []).thenWrite rest.writes,rest.room,
       fun s => by subst e; exact .leaf (.literal pos n) (rest.sound s)⟩
@@ -88,11 +96,11 @@ private def prepend {legacy env} (k : Nat) (fork : ChildScan k) (after : ChildSc
               subst bp
               exact .after sp (.ofSyntax ok) (inner.sound s) (rest.sound s)⟩
         | _, _, tail => do
-          let .read pos eq ← returnForm tail | none
-          return ⟨(f (localResult pos)).thenWrite rest.writes,pos+10 < p.hi ∧ rest.room,
+          let .read z pos name eq ← returnForm tail | none
+          return ⟨(f (nameResult z pos)).thenWrite rest.writes,nameEnd z pos < p.hi ∧ rest.room,
             fun s => by
               subst bp tail
-              exact .returnX ok (rest.sound s)⟩
+              exact .named z name (.ofSyntax ok) (rest.sound s)⟩
     else none
   | e => do directReturn (← returnForm e) rest
 
@@ -106,9 +114,10 @@ private def choices (d : Nat) (legacy : Bool) (env : Env) :
   | k+2 => siblings (prepend (k+1) (choices (k+1) false) (choices k false))
 termination_by structural d
 
-/-- Recognize the canonical x-returning subset of Supported. A successful
-scan computes writes and endpoint obligations, without asserting Valid.
-Legacy roots exclude direct literals and prefixed choices. -/
+/-- Recognize canonical returns and compute writes and endpoint obligations.
+A nested read or block tail can name a local. Validity and the integer
+field expectation establish visibility separately. Legacy roots allow
+only x as a direct read and exclude direct literals and prefixed choices. -/
 def choiceTrace (legacy : Bool) (env : Env) (d : Nat) (es : List SExpr) : Option (Writes × Prop) :=
   (choices d legacy env es).map fun a => (a.writes,a.room)
 
@@ -136,6 +145,24 @@ theorem choice_form_control :
     (choiceTrace true env 1 [anyAt p [result 144 5]]).isSome = true := by
   refine ⟨rfl,?_,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
   rw [observed_iff]; decide +kernel
+
+/-- The two UTF-8 bytes of this spelling must occur in all three spans.
+Visibility is a separate source obligation, even for a canonical read. -/
+theorem choice_name_control :
+    let env : Env := [("é",.int),("x",.int),("self",.state)]
+    let nested := choiceTrace false env 0
+    let full : Span := ⟨150,152⟩
+    let short : Span := ⟨150,151⟩
+    let ret := fun i p sp => Witness.ret 143 154 (.mk (.path ⟨[⟨"é",i⟩],p⟩) sp)
+    (nested [readName "é" 143]).map (fun t => t.1.names) = some [(full,"é")] ∧
+    nested [ret short full full] = none ∧
+    nested [ret full short full] = none ∧
+    nested [ret full full short] = none ∧
+    nested [Witness.ret 143 153 (Witness.ref "é" 150)] = none ∧
+    nested [readName "" 143] = none ∧
+    nested [readName "self" 143] = none ∧
+    choiceTrace true env 15 [readName "é" 143] = none := by
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 /-- Only the child can copy A. The sibling must start with the incoming
 scope, even though it uses the same kind of initializer. -/

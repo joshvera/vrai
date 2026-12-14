@@ -147,7 +147,8 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.inherited_syntax, ``ChoiceList.prefix_scope_control,
       ``ChoiceList.Supported.returnX, ``ChoiceList.Supported.accepted,
       ``ChoiceList.gate_at, ``ChoiceList.guarded_tail_at, ``ChoiceList.choice_literal_control,
-      ``ChoiceList.Supported.ofSyntax, ``ChoiceList.choice_form_control, ``ChoiceList.choice_scope_control] do
+      ``ChoiceList.Supported.ofSyntax, ``ChoiceList.choice_form_control, ``ChoiceList.choice_scope_control,
+      ``ChoiceList.choice_name_control, ``ChoiceList.choice_enum_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"

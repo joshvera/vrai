@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.PrefixSyntax
+import Pipeline.Surface.Tr.Preservation.ChoiceSyntax
 import Pipeline.Surface.Tr.Preservation.Placement
 
 /-! # Experimental #249, local returns at fixed and variable sites -/
@@ -211,18 +211,17 @@ theorem shadow_return_control :
     [9223372036854775805,9223372036854775804,12,9223372036854775803,9223372036854775803] true ?_⟩
   rw [observed_iff]; decide +kernel
 
+private theorem long_return_seen : observed (model (longReturn "old")) 7
+    ([9,10,9].map (row "n"),false) := by
+  rw [observed_iff]; decide +kernel
+
 /-- The middle arm reads all three bytes of old. The later x binding
 must evaluate even though it contributes no value to the return. -/
 theorem long_return_arms : ∃ w, Arms 143 (longReturn "old") w ∧ w.names =
     [(⟨197,198⟩,"x"),(⟨184,187⟩,"old"),(⟨159,160⟩,"x"),(⟨156,157⟩,"x"),(⟨150,151⟩,"x")] := by
-  obtain ⟨_,tree⟩ := Levels.shift_tree 155 1
-  refine ⟨_,.cons (.read 143) ?_ (.cons (.named (lo := 153) (pos := 177) (hi := 190)
-    "old" (by unfold LocalName; decide)
-    (.bind (p := ⟨153,156⟩) (pat := ⟨153,156⟩) (stmt := ⟨153,158⟩) (Witness.ident "old" 153)
-      (by decide) tree (by intro r h; cases h) ⟨2,⟨156,158⟩,rfl,by unfold Syntax.Inside; decide⟩
-      (.shift 4 (.finish ?_))) ?_) ?_ (.cons (.read 190) ?_ (.nil _))),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
+  obtain ⟨_,v,_⟩ := long_return_seen
+  obtain ⟨_,arms,_,_,_⟩ := Supported.accepted (.ofSyntax rfl) v
+  exact ⟨_,arms,rfl⟩
 
 theorem long_return_control :
     ∃ w, Arms 143 (longReturn "old") w ∧ ∃ src t, Valid (model (longReturn "old")) "demo" src ∧
@@ -231,9 +230,7 @@ theorem long_return_control :
       t.model.M.evA (targetEnv 9223372036854775802) t.model.M.next =
         ([.int 9223372036854775804,.int 9223372036854775804],true) := by
   obtain ⟨w,a,_⟩ := long_return_arms
-  have good : observed (model (longReturn "old")) 7 ([9,10,9].map (row "n"),false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨src,v,hit⟩ := long_return_seen
   obtain ⟨t,c⟩ := (accepted a v).2.2.2
   refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775802
     [9223372036854775804,9223372036854775804] true ?_⟩
@@ -299,6 +296,16 @@ theorem enum_return_rejected :
   have ok := v.1
   rw [bad] at ok
   contradiction
+
+/-- Both trees have the same return shape at 197. The enclosing bindings
+have ended there, so the sibling's A resolves to a constructor. -/
+theorem choice_enum_control :
+    let scan := choiceTrace true [("x",.int),("self",.state)] 15
+    (scan (enumReturn "A" "B" "x")).isSome = true ∧
+    (scan (enumReturn "A" "B" "A")).isSome = true ∧
+    wellFormed (model (enumReturn "A" "B" "A")) = true ∧
+    ¬ ∃ src, Valid (model (enumReturn "A" "B" "A")) "demo" src :=
+  ⟨rfl,rfl,enum_return_rejected.2⟩
 
 theorem return_boundaries :
     ¬ LocalName "self" ∧ ¬ Unambiguous (Witness.ref "A" 162) ∧
@@ -544,14 +551,16 @@ theorem guarded_copies {src} (v : Valid (model guardedCopies) "demo" src) :
       [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"B"),(⟨158,159⟩,"B"),
        (⟨157,158⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] ∧
       Resolved (model guardedCopies) src (w.types ++ sumWrites) w.names := by
-  exact (guarded_syntax v rfl).2
+  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
+  exact ⟨_,arms,rfl,res⟩
 
 theorem inherited_copies {src} (v : Valid (model inheritedCopies) "demo" src) :
     ∃ w, Arms 143 inheritedCopies w ∧ w.names =
       [(⟨218,219⟩,"x"),(⟨207,208⟩,"x"),(⟨185,186⟩,"A"),(⟨174,175⟩,"A"),(⟨166,167⟩,"A"),
        (⟨164,165⟩,"x"),(⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] ∧
       Resolved (model inheritedCopies) src (w.types ++ sumWrites) w.names := by
-  exact (inherited_syntax v rfl).2.2
+  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
+  exact ⟨_,arms,rfl,res⟩
 
 theorem copies_control :
     observed (model guardedCopies) 0 ([2,3,2].map (row "n"),false) ∧
