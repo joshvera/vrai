@@ -332,6 +332,22 @@ impl<'s> Shared<'s> {
         true
     }
 
+    /// Poll at a point where this worker can park. Once a grow is denied, nobody
+    /// can safely insert into the old table, including the worker that tried to grow it.
+    #[inline]
+    fn poll_worker(&self, check_growth: bool) -> bool {
+        if check_growth && self.needs_growth() {
+            self.grow.requested.store(true, Ordering::Release);
+        }
+        if self.grow.requested.load(Ordering::Acquire) {
+            self.park();
+        }
+        if crate::memory::is_oom_tripped() {
+            self.oom.store(true, Ordering::Release);
+        }
+        !self.oom.load(Ordering::Acquire)
+    }
+
     /// # Safety
     ///
     /// No other thread may use the tables until it returns.
@@ -828,6 +844,9 @@ fn replay_coi_trace(
     }
     if let Some(replayed) = replay_projected_trace(original, live_fields, trace, backend) {
         *trace = replayed;
+    } else {
+        report.outcome =
+            internal(format!("{ENGINE_FAILED}: cannot reconstruct a concrete COI trace"));
     }
 }
 
@@ -844,15 +863,27 @@ fn replay_projected_trace(
             compile(original, &[], &[], &mut heap, backend, CompileOptions::default()).ok()?;
         let mut vm = Vm::new(&compiled.code, compiled.vars);
 
-        let matches = |heap: &Heap, words: &[Word], target: &State| -> Option<State> {
-            let full =
-                crate::report::decode_state(original, &compiled.code.layout, heap.store, words);
-            if live_fields
-                .iter()
-                .zip(&target.fields)
-                .all(|(&orig_idx, val)| full.fields.get(orig_idx) == Some(val))
+        let matches = |heap: &Heap,
+                       words: &[Word],
+                       overflow: Option<&[Option<Word>]>,
+                       target: &State|
+         -> Option<State> {
+            // A map outside its declared domain exists only in the overflow buffer.
+            // Its slots alone cannot identify or reconstruct the offending state.
+            let fields = decode_overflowing(
+                original,
+                &compiled.code.layout,
+                heap.store,
+                words,
+                overflow.unwrap_or_default(),
+            );
+            if live_fields.len() == target.fields.len()
+                && live_fields
+                    .iter()
+                    .zip(&target.fields)
+                    .all(|(&orig_idx, val)| fields.get(orig_idx) == Some(val))
             {
-                Some(full)
+                Some(State { action: None, args: Vec::new(), fields })
             } else {
                 None
             }
@@ -860,17 +891,15 @@ fn replay_projected_trace(
 
         let mut cur_words: Option<Vec<Word>> = None;
         let mut cur_state: Option<State> = None;
-        let _ = vm.run(&mut heap, &compiled.init, &[], &mut |heap, words, emit| {
-            if emit.overflow.is_some() {
-                return Ok(true);
-            }
-            if let Some(full) = matches(heap, words, &projected[0]) {
+        vm.run(&mut heap, &compiled.init, &[], &mut |heap, words, emit| {
+            if let Some(full) = matches(heap, words, emit.overflow, &projected[0]) {
                 cur_words = Some(words.to_vec());
                 cur_state = Some(full);
                 return Ok(false);
             }
             Ok(true)
-        });
+        })
+        .ok()?;
         let mut cur = cur_words?;
         let mut out = Vec::with_capacity(projected.len());
         out.push(cur_state?);
@@ -879,18 +908,16 @@ fn replay_projected_trace(
             let mut next_words: Option<Vec<Word>> = None;
             let mut next_fields: Option<Vec<Value>> = None;
             let mut site: Option<u32> = None;
-            let _ = vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
-                if emit.overflow.is_some() {
-                    return Ok(true);
-                }
-                if let Some(full) = matches(heap, words, target) {
+            vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
+                if let Some(full) = matches(heap, words, emit.overflow, target) {
                     next_words = Some(words.to_vec());
                     next_fields = Some(full.fields);
                     site = Some(emit.site);
                     return Ok(false);
                 }
                 Ok(true)
-            });
+            })
+            .ok()?;
             let fields = next_fields?;
             let state = if let Some(site_idx) = site {
                 let s = &compiled.code.sites[site_idx as usize];
@@ -1202,12 +1229,26 @@ impl RawSeed<'_> {
         if vars == 0 {
             return true;
         }
+        // Slotted maps store only values. Check each domain once, including domains
+        // of flattened struct parts. A key belongs to a state only if its slot is present.
+        let mut outside = Vec::new();
+        for field in &self.layout.fields {
+            if let Some(domain) = field.keys {
+                for (i, &key) in self.layout.domains[domain as usize].keys.iter().enumerate() {
+                    if !word_ok(self.store, key, lo, hi) {
+                        outside.push(field.slot as usize + i);
+                    }
+                }
+            }
+        }
         let check_slice = |ids: &[StateId]| -> bool {
             for &id in ids {
                 // SAFETY: ids come from the initial frontier of this set.
                 let state = unsafe { self.seen.state(id) };
                 let words = as_words(&state);
-                if !words[..vars].iter().all(|&w| word_ok(self.store, w, lo, hi)) {
+                if outside.iter().any(|&i| words[i] != Word::ABSENT)
+                    || !words[..vars].iter().all(|&w| word_ok(self.store, w, lo, hi))
+                {
                     return false;
                 }
             }
@@ -1829,6 +1870,14 @@ fn run(
             }
             // No graph check gets a partial graph (e.g. a state-limit stop).
             if outcome == Outcome::Ok {
+                if !shared.check_memory(0) {
+                    return (
+                        temporal_error(Error::limit(crate::memory::OUT_OF_MEMORY)),
+                        depth,
+                        false,
+                        Vec::new(),
+                    );
+                }
                 if !probability.is_empty() {
                     let (outcome, unchecked) = search.probability(probability);
                     return (outcome, depth, true, unchecked);
@@ -1849,6 +1898,15 @@ fn run(
         shared.start.wait();
         match levels {
             Ok((outcome, depth, live, unchecked)) => {
+                // A graph job can finish after cancellation, including during the
+                // coordinator's final product search. Never publish a partial verdict.
+                if live && !shared.check_memory(0) {
+                    let outcome = temporal_error(Error::limit(crate::memory::OUT_OF_MEMORY));
+                    let mut stopped = report(search.distinct, search.generated, depth, outcome);
+                    stopped.search = Some(search.stats());
+                    stopped.distinct_by_depth = search.distinct_by_depth;
+                    return (stopped, false, None, false);
+                }
                 let coverage = coverage.filter(|_| outcome == Outcome::Ok || search.budget_spent);
                 let mut report = report(search.distinct, search.generated, depth, outcome);
                 report.unchecked = unchecked;
@@ -3940,11 +3998,11 @@ fn find_initial<'c, 's>(
     let mut emitted = 0u64;
     let result = walk.run(heap, &compiled.init, &[], &mut |heap, state, emit| {
         emitted += 1;
-        if emitted.is_multiple_of(64) && shared.needs_growth() {
-            shared.grow.requested.store(true, Ordering::Release);
-        }
-        if shared.grow.requested.load(Ordering::Acquire) {
-            shared.park();
+        if !shared.poll_worker(emitted.is_multiple_of(64))
+            || (emitted.is_multiple_of(4096) && !shared.check_memory(0))
+        {
+            cut.store(0, Ordering::Release);
+            return Ok(false);
         }
         if let Some(overflow) = emit.overflow {
             let in_model = checks
@@ -4008,6 +4066,9 @@ fn run_live<'c, 's>(
     ids: &Arc<[StateId]>,
     job: live::Job,
 ) -> Option<Error> {
+    if !shared.check_memory(0) {
+        return Some(Error::limit(crate::memory::OUT_OF_MEMORY));
+    }
     let task = Arc::new(LiveTask { eval: eval.clone(), job, ids: ids.clone() });
     shared.run_task(Task::Live(task.clone()), crew);
     if shared.needs_growth() {
@@ -4016,6 +4077,9 @@ fn run_live<'c, 's>(
     }
     shared.grow.requested.store(false, Ordering::Release);
     let found = std::mem::take(&mut *shared.found.lock().expect("found"));
+    if !shared.check_memory(0) {
+        return Some(Error::limit(crate::memory::OUT_OF_MEMORY));
+    }
     // A worker that panicked.
     if let Some((_, Problem::Error(err))) = found.into_iter().find_map(|f| f.event) {
         return Some(err);
@@ -4036,8 +4100,9 @@ fn evaluate_live<'s>(
     let mut scratch = [Vec::new(), Vec::new()];
     while let Some(units) = task.job.claim(&task.eval) {
         for i in units {
-            if shared.grow.requested.load(Ordering::Acquire) {
-                shared.park();
+            if !shared.poll_worker(i.is_multiple_of(16)) {
+                task.job.stop();
+                return;
             }
             // SAFETY: every id here came from this set, and no one grows it until this worker
             // parks, after the unit.
@@ -4057,9 +4122,6 @@ fn evaluate_live<'s>(
             };
             let params = &shared.compiled.params;
             task.job.run(i, &task.eval, params, vm, heap, &words, &mut scratch, &mut bits);
-            if i % 16 == 0 && shared.needs_growth() {
-                shared.grow.requested.store(true, Ordering::Release);
-            }
         }
         bits.flush(&task.eval);
     }
@@ -4188,6 +4250,12 @@ impl<'s> Look<'_, '_, '_, 's> {
             break;
         }
         batch.clear();
+        // Flushes include partial batches at the end of each expansion. Stutters
+        // advance the successor index without inserting anything into this batch.
+        if !self.shared.poll_worker(true) {
+            self.level.cut.store(0, Ordering::Release);
+            return Some(Stop { event: None });
+        }
         stop
     }
 
@@ -4313,26 +4381,11 @@ fn expand_level<'s>(
     let claim = (n / (shared.workers * 8)).clamp(1, CLAIM);
     let mut claims_done = 0u32;
     loop {
-        if shared.oom.load(Ordering::Acquire) || crate::memory::is_oom_tripped() {
-            shared.oom.store(true, Ordering::Release);
-            level.cut.store(0, Ordering::Release);
-            return;
-        }
-        if (claims_done & 0x3f) == 0 && !shared.check_memory(0) {
+        if !shared.poll_worker(true) || (claims_done & 0x3f == 0 && !shared.check_memory(0)) {
             level.cut.store(0, Ordering::Release);
             return;
         }
         claims_done = claims_done.wrapping_add(1);
-        if shared.needs_growth() {
-            shared.grow.requested.store(true, Ordering::Release);
-        }
-        if shared.grow.requested.load(Ordering::Acquire) {
-            shared.park();
-            if shared.oom.load(Ordering::Acquire) {
-                level.cut.store(0, Ordering::Release);
-                return;
-            }
-        }
         let start = level.claim.fetch_add(claim, Ordering::Relaxed);
         if start >= n || start > level.cut.load(Ordering::Relaxed) {
             return;
@@ -4341,8 +4394,9 @@ fn expand_level<'s>(
             if p > level.cut.load(Ordering::Relaxed) {
                 return;
             }
-            if shared.grow.requested.load(Ordering::Relaxed) {
-                shared.park();
+            if !shared.poll_worker(false) {
+                level.cut.store(0, Ordering::Release);
+                return;
             }
             // SAFETY: frontier ids came from this set.
             let id = level.frontier[p];
@@ -4392,6 +4446,13 @@ fn expand_level<'s>(
                         )));
                     };
                     k += 1;
+                    // Count all emissions for memory polling, even a run of pure stutters.
+                    if k.is_multiple_of(4096) && !shared.check_memory(0) {
+                        level.cut.store(0, Ordering::Release);
+                        batch.clear();
+                        stop = Some(Stop { event: None });
+                        return Ok(false);
+                    }
                     if let Some(firsts) = &shared.firsts
                         && (succ == cur
                             || emitted.overflow.is_some()
@@ -4449,21 +4510,6 @@ fn expand_level<'s>(
                     seen.prefetch(hash);
                     if batch.is_full() {
                         stop = look.flush(heap, batch);
-                        if stop.is_none() && (k & 0xfff) == 0 {
-                            // P1-T: a single state can emit > 2^20 successors; check & park between
-                            // flushed batches (all inserted entries are published and arenas never
-                            // move across table growth).
-                            if shared.needs_growth() {
-                                shared.grow.requested.store(true, Ordering::Release);
-                            }
-                            if shared.grow.requested.load(Ordering::Acquire) {
-                                shared.park();
-                            }
-                            if !shared.check_memory(0) {
-                                level.cut.store(0, Ordering::Release);
-                                return Ok(false);
-                            }
-                        }
                     }
                     Ok(stop.is_none())
                 })
@@ -4652,4 +4698,262 @@ fn try_por_ample<'s>(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tiered_tests {
+    use crate::{Backend, ErrorKind, Options, Outcome, RawSeedResult, Value, check_on, seed_with};
+
+    fn load(source: &str) -> spock_ir::Program {
+        let program = spock_types::load("tiered.spock", source, Some("m")).expect("load model");
+        program.validate().expect("valid model");
+        program
+    }
+
+    fn options() -> Options {
+        Options { workers: 1, ..Options::exact() }
+    }
+
+    #[test]
+    fn growth_after_stutter() {
+        let p = load(
+            "struct State { x: Int }
+            impl State {
+                action init() -> State { State { x: 0 } }
+                action next(self) -> State {
+                    if self.x == 0 { any i in 0..=16384 { State { x: i } } } else { self }
+                }
+            }
+            model m { init = State::init; next = State::next; }",
+        );
+        let r = check_on(&p, &options(), Backend::Vm);
+        assert_eq!(r.outcome, Outcome::Ok, "stuttering first emission must not prevent growth");
+        assert_eq!((r.distinct, r.generated, r.depth), (16385, 32770, 2));
+    }
+
+    #[test]
+    fn cumulative_growth() {
+        let p = load(
+            "struct State { x: Int }
+            impl State {
+                action init() -> State { any i in 0..128 { State { x: i } } }
+                action next(self) -> State {
+                    if self.x < 16 {
+                        any i in 0..1024 { State { x: 128 + self.x * 1024 + i } }
+                    } else { self }
+                }
+            }
+            model m { init = State::init; next = State::next; }",
+        );
+        let r = check_on(&p, &options(), Backend::Vm);
+        assert_eq!(r.outcome, Outcome::Ok, "small expansions must also grow the table");
+        assert_eq!((r.distinct, r.generated, r.depth), (16512, 33008, 2));
+    }
+
+    /// Exercise a real denial at a grow without changing the process-wide watchdog.
+    /// The worker starts below the limit on slots and crosses it during init.
+    #[test]
+    fn denied_growth_stops_init_and_live_jobs() {
+        use super::*;
+        let p = load(
+            "struct State { x: Int }
+            impl State {
+                action init() -> State { any i in 0..224 { State { x: i } } }
+                action next(self) -> State { self }
+                fn valid(self) -> Bool { self.x >= 0 }
+                fn prop() -> Temporal { eventually(State::valid) }
+            }
+            model m { init = State::init; next = State::next; properties = [State::prop]; }",
+        );
+        let lowered = properties::lower(&p).unwrap();
+        let store = Store::new(10, 2);
+        let mut heap = Heap::new(store.writer(0));
+        let program = &lowered.program;
+        let compiled = compile(
+            program,
+            &lowered.initial,
+            &lowered.live.fns,
+            &mut heap,
+            Backend::Vm,
+            CompileOptions::default(),
+        )
+        .unwrap();
+        let seen: SeenSet = PlainSeen::new(2 * compiled.vars, 8, 2).into();
+        let shared = Shared {
+            workers: 1,
+            program,
+            compiled: &compiled,
+            seen: &seen,
+            store: &store,
+            start: Barrier::new(1),
+            end: Barrier::new(1),
+            task: Mutex::new(Task::Init),
+            init: InitUnits { next: AtomicU64::new(0), cut: AtomicU64::new(u64::MAX) },
+            found: Mutex::new(Vec::new()),
+            grow: Grow::new(),
+            launch: Launch::default(),
+            done: AtomicBool::new(false),
+            budget: crate::memory::Budget::from_max(Some(1)),
+            oom: AtomicBool::new(false),
+            record: true,
+            firsts: None,
+        };
+        // Start at the task boundary. A whole search would reject a one-byte
+        // budget at preflight on hosts where the footprint is available.
+        let mut worker = Worker::new(&shared, 0);
+        shared.run_task(Task::Init, Some(&mut worker));
+        let found = shared.found.lock().unwrap().pop().unwrap();
+        assert!(found.event.is_none() && shared.oom.load(Ordering::Acquire));
+        assert!(seen.len() < 224, "init continued after a denied growth");
+        let mut vm = Vm::new(&compiled.code, compiled.vars);
+        let mut env = live::Env {
+            params: &compiled.params,
+            store: &store,
+            heap: &mut heap,
+            vm: &mut vm,
+            any: &[],
+        };
+        let plan = live::plan(&lowered.live, &mut env).unwrap();
+        let eval = Arc::new(live::Eval::new(&plan, Arc::new(live::Graph::new(1, &[(0, 0)]))));
+        let ids: Arc<[StateId]> = Arc::from([found.new[0]]);
+        let error = run_live(&shared, Some(&mut worker), &eval, &ids, live::Job::formulas(&plan))
+            .expect("latched memory stop");
+        assert_eq!(error.kind, ErrorKind::Limit);
+        assert_eq!(error.message, crate::memory::OUT_OF_MEMORY);
+    }
+
+    fn overflow(initial: bool) -> spock_ir::Program {
+        let init = if initial { "{ k -> k for k in {0, 1, 2} }" } else { "{0 -> 0, 1 -> 1}" };
+        let p = load(&format!(
+            "struct State {{ m: Map<0..2, Int>, spare: Bool }}
+            impl State {{
+                action init() -> State {{ State {{ m: {init}, spare: false }} }}
+                action next(self) -> State {{
+                    Self {{ ..self, m: self.m.update(2, 2), spare: true }}
+                }}
+            }}
+            model m {{ init = State::init; next = State::next; }}"
+        ));
+        assert_eq!(spock_ir::coi::project_dead_fields(&p).expect("spare is dead").live_fields, [0]);
+        p
+    }
+
+    fn assert_overflow(initial: bool) {
+        let p = overflow(initial);
+        let exact = check_on(&p, &options(), Backend::Vm);
+        let reduced = check_on(&p, &Options { coi: true, ..options() }, Backend::Vm);
+        let Outcome::InvariantViolated { name, trace } = &exact.outcome else {
+            panic!("{:?}", exact.outcome)
+        };
+        assert_eq!(name, "State.m: Map<0..=1, Int>");
+        assert_eq!(trace.len(), if initial { 1 } else { 2 });
+        let map = Value::Map((0..=2).map(|i| (Value::Int(i), Value::Int(i))).collect());
+        assert_eq!(trace.last().unwrap().fields, [map, Value::Bool(!initial)]);
+        assert_eq!(
+            reduced.outcome, exact.outcome,
+            "COI must replay the complete offending map and spare field"
+        );
+    }
+
+    #[test]
+    fn initial_overflow() {
+        assert_overflow(true);
+    }
+
+    #[test]
+    fn successor_overflow() {
+        assert_overflow(false);
+    }
+
+    #[test]
+    fn failed_reconstruction() {
+        let p = overflow(true);
+        let projection = spock_ir::coi::project_dead_fields(&p).unwrap();
+        let mut r = check_on(&projection.program, &options(), Backend::Vm);
+        let Outcome::InvariantViolated { trace, .. } = &mut r.outcome else {
+            panic!("{:?}", r.outcome)
+        };
+        trace[0].fields[0] = Value::Map(Vec::new());
+        super::replay_coi_trace(&p, &projection.live_fields, &mut r, Backend::Vm);
+        assert!(
+            matches!(&r.outcome, Outcome::Error { kind: ErrorKind::Internal, trace, .. } if trace.is_empty())
+                && r.outcome.is_engine_failure(),
+            "unreplayable projected trace escaped: {:?}",
+            r.outcome
+        );
+    }
+
+    fn keys(ty: &str, key: &str, nested: bool, expected: bool) {
+        let decl = format!("m: Map<{ty}, Bool>");
+        let field = format!("m: {{{key} -> true}}");
+        let (extra, decl, field) = if nested {
+            (
+                format!("struct Wrap {{ {decl} }}"),
+                "w: Wrap".to_owned(),
+                format!("w: Wrap {{ {field} }}"),
+            )
+        } else {
+            (String::new(), decl, field)
+        };
+        let p = load(&format!(
+            "{extra} struct State {{ {decl} }}
+            impl State {{
+                action init() -> State {{ State {{ {field} }} }}
+                action next(self) -> State {{ self }}
+            }}
+            model m {{ init = State::init; next = State::next; }}"
+        ));
+        seed_with(&p, &options(), |seed| {
+            let RawSeedResult::Ready(raw) = seed else { panic!("missing seed") };
+            if !nested {
+                assert!(raw.slotted_map_keys(0).is_some());
+            }
+            let decoded = raw.decode_state_field(0, 0);
+            let map = match &decoded {
+                Value::Struct(_, fields) => &fields[0],
+                m => m,
+            };
+            let Value::Map(entries) = map else { panic!("{map:?}") };
+            assert_eq!(entries.len(), 1);
+            let n = match &entries[0].0 {
+                Value::Int(i) => *i,
+                Value::Tuple(parts) => match parts[0] {
+                    Value::Int(i) => i,
+                    _ => panic!(),
+                },
+                _ => panic!(),
+            };
+            assert_eq!((0..=7).contains(&n), expected);
+            assert!(raw.all_ints_in_range(0, 9));
+            assert_eq!(
+                raw.all_ints_in_range(0, 7),
+                expected,
+                "count only present keys of {decoded:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn present_key() {
+        keys("8..=9", "8", false, false);
+    }
+
+    #[test]
+    fn nested_key() {
+        keys("7..=8", "8", true, false);
+    }
+
+    #[test]
+    fn tuple_key() {
+        keys("(7..=8, Bool)", "(8, false)", false, false);
+        keys("(7..=8, Bool)", "(8, true)", true, false);
+    }
+
+    #[test]
+    fn absent_key() {
+        for nested in [false, true] {
+            keys("7..=8", "7", nested, true);
+            keys("(7..=8, Bool)", "(7, true)", nested, true);
+        }
+    }
 }
