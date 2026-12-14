@@ -37,6 +37,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarLift
 import Pipeline.Surface.Tr.Preservation.ScalarCapture
 import Pipeline.Surface.Tr.Preservation.ScalarGraph
 import Pipeline.Surface.Tr.Preservation.ScalarIRTrace
+import Pipeline.Surface.Tr.Preservation.ScalarIRNamed
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -586,7 +587,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.finite,
       ``LexicalGuard.ThreeArm.File.failed_end,
       ``LexicalGuard.ThreeArm.File.finite_ir,
-      ``LexicalGuard.ThreeArm.File.zero_escape] do
+      ``LexicalGuard.ThreeArm.File.zero_escape,
+      ``LexicalGuard.ThreeArm.File.named_results,
+      ``LexicalGuard.ThreeArm.File.named_iff,
+      ``LexicalGuard.ThreeArm.File.named_cases,
+      ``LexicalGuard.ThreeArm.File.named_overlap] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3854,6 +3859,54 @@ private def unaryTraces : IO Unit := do
   checkUnaryTrace "blocked" i64max [.int 1,.int (1-i64max),.int 0] none
   checkUnaryTrace "alternate" i64max [.int 1,.int 0] (some 1)
 
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def checkUnaryNamed (label : String) (k : Int) (tr : List Val)
+    (expected : Option (Bool × Bool)) : IO Unit := do
+  let g := File.family k
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "named validity")
+  let .ok t := accept g "demo" | throw (IO.userError "named acceptance")
+  let m := t.model.M
+  let .ok c := SpockIR.Ctx.load (Dump.Unary.program k) | throw (IO.userError "named load")
+  unless Pipeline.Lowering.checkLowering c m && src.invariant.path == ["S","safe"] &&
+      t.invNames == ["safe"] && c.prog.model.invariants == [1] &&
+      c.prog.fns.toList.map (·.name) == ["S::allowed","S::safe"] do
+    throw (IO.userError s!"unary named {label} selection mismatch")
+  let some f := c.prog.model.invariants[0]? | throw (IO.userError "missing IR invariant")
+  let some p := m.invs[0]? | throw (IO.userError "missing typed invariant")
+  let source := (sourceEndpoint src tr).bind fun r =>
+    (predicate src.layout src.invariant r).map (·, (expansion (successors src r)).isNone)
+  let typed := (if clean m tr && isTraceCB m tr then tr.head? else none).bind fun s =>
+    match m.ev (Pipeline.Model.env s) p with
+    | .ok (.bool b) => some (b, (m.evA (Pipeline.Model.env s) m.next).2)
+    | _ => none
+  let ir ← match irEndpoint c tr with
+    | none => pure none
+    | some n => do
+      let .ok b := c.predicate f (state n) | throw (IO.userError "IR predicate error")
+      match c.successors (state n) with
+      | .ok _ => pure (some (b,false))
+      | .error (.undefined _) => pure (some (b,true))
+      | _ => throw (IO.userError "unexpected IR expansion error")
+  unless source == expected && typed == expected && ir == expected do
+    throw (IO.userError s!"unary named {label} result mismatch")
+  let violation := expected.any fun pair => !pair.1
+  unless sourceHit src tr 0 == violation && replayNamedInvC m tr 0 == violation &&
+      !(sourceHit src tr 1) && !(replayNamedInvC m tr 1) && c.prog.model.invariants[1]?.isNone do
+    throw (IO.userError s!"unary named {label} index mismatch")
+  IO.println s!"unary named {label} (holds, error)={repr expected} witness={violation} wrongIndex=false"
+
+private def unaryNamed : IO Unit := do
+  let bad := [Val.int 2,.int 1,.int 0]
+  checkUnaryNamed "violation" 0 bad (some (false,false))
+  checkUnaryNamed "crossed" 1 bad none
+  checkUnaryNamed "skipped" 0 [.int 2,.int 0] none
+  checkUnaryNamed "returned" 0 (.int 1 :: bad) (some (true,false))
+  checkUnaryNamed "repeat" 0 [.int 2,.int 1,.int 1,.int 0] (some (false,false))
+  checkUnaryNamed "stutter" 1 [.int 1,.int 1,.int 0] (some (true,false))
+  checkUnaryNamed "overflow" i64max [.int (1-i64max),.int 0] (some (true,true))
+  checkUnaryNamed "escape" i64max [.int 2,.int (1-i64max),.int 0] none
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4373,6 +4426,7 @@ private def deadlockControls : IO Unit := do
   parameterChecks
   reflectChecks
   unaryTraces
+  unaryNamed
   namedEquivalence
   namedForward
   invariantMove
