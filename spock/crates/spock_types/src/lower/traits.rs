@@ -91,6 +91,8 @@ pub(super) struct TraitMethodSig {
 pub(super) struct TraitImpl<'a> {
     pub unit: usize,
     pub ty_key: String,
+    // Source spelling for selection. Lowered names can contain synthetic closure IDs.
+    pub selection_name: Option<String>,
     pub ty_id: TypeId,
     pub item: &'a ast::ImplItem,
 }
@@ -129,7 +131,7 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
             ')' => parens = parens.saturating_sub(1),
             _ if parens != 0 => continue,
             '<' => angles += 1,
-            '>' => angles = angles.saturating_sub(1),
+            '>' if !inner[..i].ends_with('-') => angles = angles.saturating_sub(1),
             '=' if angles == 0 && key.is_none() => {
                 key = Some(inner[start..i].trim());
                 start = i + 1;
@@ -232,6 +234,9 @@ enum Label {
     Named(String, Vec<LabelId>),
     Tuple(Vec<LabelId>),
     Function(Vec<LabelId>, LabelId),
+    // Retain the written trait argument even when the module prefix is
+    // absent from the built-in's concrete identity.
+    BitVec(String, ir::bitvec::BitVecType),
 }
 
 #[derive(Default)]
@@ -266,6 +271,27 @@ impl TypeLabels {
         format!("{base}<{}>", labels.join(", "))
     }
 
+    // Render the same resolved source arguments for discovery and lookup,
+    // independently of the order in which lowering allocates function types.
+    fn implementation_name(
+        &mut self,
+        units: &[Unit<'_>],
+        unit: usize,
+        imp: &ast::ImplItem,
+        subst: &HashMap<String, LabelId>,
+    ) -> String {
+        let key = format!("{}{}", units[unit].prefix, imp.ty.text);
+        let args: Vec<_> = imp
+            .ty_args
+            .iter()
+            .map(|arg| {
+                let written = self.intern(units, unit, arg, subst);
+                self.resolve(units, written)
+            })
+            .collect();
+        self.display(&key, &args)
+    }
+
     pub(super) fn intern(
         &mut self,
         units: &[Unit<'_>],
@@ -291,7 +317,14 @@ impl TypeLabels {
                 } else {
                     qualify_in_units(units, unit, path)
                 };
-                Label::Named(base, args.iter().map(child).collect())
+                if args.is_empty()
+                    && path.segments.len() == 1
+                    && let Ok(fixed) = path.last().text.parse::<ir::bitvec::BitVecType>()
+                {
+                    Label::BitVec(base, fixed)
+                } else {
+                    Label::Named(base, args.iter().map(child).collect())
+                }
             }
             TypeExprKind::AnyTrait(path, args) => {
                 let base = qualify_in_units(units, unit, path);
@@ -351,6 +384,7 @@ impl TypeLabels {
                     }
                     Label::Named(name, args)
                 }
+                Label::BitVec(_, fixed) => Label::BitVec(fixed.to_string(), fixed),
                 Label::Tuple(args) => Label::Tuple(children(args)),
                 Label::Function(args, ret) => {
                     Label::Function(children(args), self.resolve(units, ret))
@@ -369,6 +403,7 @@ impl TypeLabels {
         crate::grow_stack(|| match &self.nodes[id.0] {
             Label::Named(name, args) if args.is_empty() => name.clone(),
             Label::Named(name, args) => format!("{name}<{}>", list(args)),
+            Label::BitVec(written, _) => written.clone(),
             Label::Tuple(items) => format!("({})", list(items)),
             Label::Function(params, ret) => {
                 format!("fn({}) -> {}", list(params), self.render(*ret))
@@ -611,15 +646,7 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                 let choice = if counts.get(key) == Some(&1) {
                     key.clone()
                 } else {
-                    let args: Vec<_> = imp
-                        .ty_args
-                        .iter()
-                        .map(|arg| {
-                            let written = names.intern(units, unit, arg, &subst);
-                            names.resolve(units, written)
-                        })
-                        .collect();
-                    names.display(key, &args)
+                    names.implementation_name(units, unit, imp, &subst)
                 };
                 if !matching.contains(&choice) {
                     matching.push(choice);
@@ -837,9 +864,9 @@ impl Lowerer<'_> {
         base: &str,
         args: &[TypeExpr],
         key: &str,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, Option<Instance>) {
         if self.trait_bindings.is_empty() {
-            return Vec::new();
+            return (Vec::new(), None);
         }
         let (display, instance) = self.type_labels.instance(
             &self.units,
@@ -856,7 +883,24 @@ impl Lowerer<'_> {
                 choices.push(choice.clone());
             }
         }
-        choices
+        // Only full implementation choices need a second, source-level name.
+        // Include later spellings that can first occur on a cached constructor.
+        let full = self.trait_bindings.iter().any(|(_, name)| name.contains('<'));
+        (choices, full.then_some(instance))
+    }
+
+    pub(super) fn selection_name(
+        &mut self,
+        instance: &Instance,
+        unit: usize,
+        imp: &ast::ImplItem,
+    ) -> Option<String> {
+        if imp.ty_args.is_empty() {
+            return None;
+        }
+        let subst =
+            impl_substitution(&self.units, &mut self.type_labels, unit, imp, &instance.args)?;
+        Some(self.type_labels.implementation_name(&self.units, unit, imp, &subst))
     }
 }
 
@@ -996,7 +1040,13 @@ impl<'a> Lowerer<'a> {
                             format!("{} already implements {}", imp.ty.text, trait_path.text()),
                         );
                     }
-                    def.impls.push(TraitImpl { unit, ty_key, ty_id, item: imp });
+                    def.impls.push(TraitImpl {
+                        unit,
+                        ty_key,
+                        selection_name: None,
+                        ty_id,
+                        item: imp,
+                    });
                 }
                 Ok(())
             })?;

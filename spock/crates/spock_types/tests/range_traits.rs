@@ -2304,3 +2304,40 @@ fn concrete_slot_choices_agree_with_full_pins_and_repeats() {
         conflicting_cells(&pinned, &format!("m[Cell<R>={b}]"));
     }
 }
+
+#[test]
+fn colliding_function_arguments_round_trip_by_signature() {
+    let src = slot_cells().replace("Slot<Bool>", "Slot<fn(Bool) -> Bool>");
+    let names = models(&spock_syntax::parse(&src).unwrap());
+    assert_eq!(
+        names,
+        [
+            "m[Cell<R>=Slot<fn(Bool) -> Bool>, Cell<Q>=Slot<fn(Bool) -> Bool>]",
+            "m[Cell<R>=Slot<Int>, Cell<Q>=Slot<Int>]",
+        ]
+    );
+    for (name, implementation) in names.iter().zip(["Slot<__Fn_0>", "Slot<Int>"]) {
+        check_cells(&src, name, [(implementation, "Bool"); 2]);
+    }
+}
+
+#[test]
+fn function_choices_keep_pins_and_commas_after_the_arrow() {
+    let src = slot_cells()
+        .replace("struct Slot<T>", "type Predicate = fn(Bool) -> Bool; struct Slot<T, U>")
+        .replace("Slot<Bool>", "Slot<Predicate, Int>")
+        .replace("Slot<Int>", "Slot<fn(Int) -> Bool, Int>");
+    let names = models(&spock_syntax::parse(&src).unwrap());
+    let a = "Slot<fn(Bool) -> Bool, Int>";
+    let b = "Slot<fn(Int) -> Bool, Int>";
+    assert_eq!(names, [a, b].map(|target| format!("m[Cell<R>={target}, Cell<Q>={target}]")));
+    for (name, (choice, other, target)) in
+        names.iter().zip([(a, b, "Slot<__Fn_0, Int>"), (b, a, "Slot<__Fn_1, Int>")])
+    {
+        check_cells(&src, name, [(target, "Bool"); 2]);
+        let pinned = src.replace("model m {", &format!("model m {{ type Cell<Q> = {choice};"));
+        check_cells(&pinned, name, [(target, "Bool"); 2]);
+        conflicting_cells(&pinned, &format!("m[Cell<R>={other}]"));
+        conflicting_cells(&src, &format!("m[Cell<Bool>={choice}, Cell<Bool>={other}]"));
+    }
+}

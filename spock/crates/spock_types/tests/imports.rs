@@ -547,3 +547,75 @@ fn a_module_alias_takes_precedence_over_a_builtin_constructor() {
     let ratio = p.fns.iter().find(|f| f.name == "ratio").unwrap();
     assert!(matches!(ratio.body.kind, spock_ir::ExprKind::Call(_, _)));
 }
+
+#[test]
+fn imported_slot_bit_vector_names_round_trip() {
+    let lib = "type R = Bool; trait Cell<T> { fn new() -> Self; fn read(&self) -> Bool; }
+        struct Slot<T> { v: Bool }
+        impl Cell<R> for Slot<u8> { fn new() -> Self { Self { v: false } } fn read(&self) -> Bool { self.v } }
+        impl Cell<R> for Slot<Int> { fn new() -> Self { Self { v: true } } fn read(&self) -> Bool { self.v } }
+        type Hidden<T> = any Cell<T>;";
+    let src = "use lib; type R = Int; struct S { a: lib::Hidden<lib::R> }
+        impl S { action init() -> S { let a = lib::Cell::<lib::R>::new(); S { a } }
+        action next(self) -> S { require self.a.read(); self } }
+        model m { init = S::init; next = S::next; }";
+    check_imported_slots(
+        src,
+        lib,
+        "lib::R",
+        "Bool",
+        [("lib::Slot<u8>", "lib::Slot<u8>"), ("lib::Slot<Int>", "lib::Slot<Int>")],
+    );
+
+    // A trait argument written in the imported unit keeps its existing
+    // display name. The two distinct structs still use short choices.
+    let lib = lib
+        .replace("Cell<R>", "Cell<u8>")
+        .replace("any Cell<T>", "any Cell<u8>")
+        .replace("Slot<Int>", "Other")
+        .replace("struct Slot<T>", "struct Other { v: Bool } struct Slot<T>");
+    let src = src.replace("::<lib::R>", "::<u8>");
+    check_imported_slots(
+        &src,
+        &lib,
+        "lib::u8",
+        "u8",
+        [("lib::Slot", "lib::Slot<u8>"), ("lib::Other", "lib::Other")],
+    );
+}
+
+fn check_imported_slots(
+    src: &str,
+    lib: &str,
+    display: &str,
+    arg: &str,
+    expected: [(&str, &str); 2],
+) {
+    let path = "spec/main.spock";
+    let files = Memory::new(&[(path, src), ("spec/lib.spock", lib)]);
+    let root = SourceRoot::infer(path);
+    let entry = || Entry { path, source: src, root: &root, files: &files };
+    let names = spock_types::models_in_entry(&spock_syntax::parse(src).unwrap(), entry());
+    assert_eq!(names.len(), 2);
+    for (name, (choice, target)) in names.iter().zip(expected) {
+        let p = load_entry(entry(), Some(name), Constants::Bound).unwrap().program;
+        assert_eq!(&p.model.name, name);
+        assert_eq!(name, &format!("m[lib::Cell<{display}>={choice}]"));
+        let spock_ir::TypeDefKind::Struct(fields) = &p.def(p.state).kind else {
+            panic!("missing state")
+        };
+        let a = fields.iter().find(|f| f.name == "a").unwrap();
+        assert_eq!(p.show(a.ty), target);
+        let spock_ir::Step::Let { value, .. } = &p.actions[p.model.init.index()].body else {
+            panic!("missing init binding")
+        };
+        let mut expr = value;
+        while let spock_ir::ExprKind::Let { value, .. } = &expr.kind {
+            expr = value;
+        }
+        let spock_ir::ExprKind::Call(id, _) = &expr.kind else {
+            panic!("missing constructor call")
+        };
+        assert_eq!(p.fns[id.index()].name, format!("<{target} as lib::Cell<{arg}>>::new"));
+    }
+}

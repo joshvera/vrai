@@ -455,6 +455,7 @@ impl<'a> Lowerer<'a> {
     ) -> R<Option<&'i TraitImpl<'a>>> {
         let mut matches = impls.iter().filter(|imp| {
             imp.ty_key == name
+                || imp.selection_name.as_deref() == Some(name)
                 || name.strip_prefix(&self.units[imp.unit].prefix) == Some(&imp.item.ty.text)
         });
         let found = matches.next();
@@ -501,7 +502,7 @@ impl<'a> Lowerer<'a> {
             arg_tys.push(self.ty(a)?);
         }
         let inst_key = self.mangle(&base_key, &arg_tys);
-        let choices = self.instance_choices(&base_key, args, &inst_key);
+        let (choices, instance) = self.instance_choices(&base_key, args, &inst_key);
         if let Some(def) = self.traits.get(&inst_key) {
             // A constructor outside the carrier can introduce a new written
             // spelling after this instance has already selected its impl.
@@ -552,7 +553,12 @@ impl<'a> Lowerer<'a> {
             if matched.iter().any(|(existing, _)| existing.ty_id == ty_id) {
                 return err(imp.span, format!("{ty_key} already implements {inst_key}"));
             }
-            matched.push((TraitImpl { unit: imp_unit, ty_key, ty_id, item: imp }, impl_subst));
+            let selection_name =
+                instance.as_ref().and_then(|i| self.selection_name(i, imp_unit, imp));
+            matched.push((
+                TraitImpl { unit: imp_unit, ty_key, selection_name, ty_id, item: imp },
+                impl_subst,
+            ));
         }
 
         // 2. Select which concrete impl is bound for this model.
