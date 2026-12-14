@@ -18,6 +18,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay
 import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
+import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -274,7 +275,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.Comparison.placement, ``ScalarDemo.Sites.Comparison.valid,
       ``ScalarDemo.Sites.Comparison.relocate, ``ScalarDemo.Sites.Comparison.window,
       ``ScalarDemo.Sites.Comparison.atBytes_valid, ``ScalarDemo.Sites.Comparison.overlap,
-      ``ScalarDemo.Sites.Comparison.shifted] do
+      ``ScalarDemo.Sites.Comparison.shifted, ``Trace.named_iff] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1765,6 +1766,76 @@ private def scalarAt (input : Int → Graph) : IO Unit := do
         Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete do
       throw (IO.userError s!"wrong relocated scalar witness for {q}")
 
+section
+open TypedTLA (Val)
+open Pipeline (isTraceCB)
+open Pipeline.Witness (clean replayNamedInvC)
+open SpockIR (i64max)
+open ScalarDemo (request)
+
+-- Evaluate the source side directly from arbitrary newest-first values.
+private def sourceHit (src : Fragment.Source) (tr : List Val) (i : Nat) : Bool := Id.run do
+  if i != 0 then return false
+  let .int 0 :: labels := tr.reverse | return false
+  let mut r := row "n" 0
+  unless (expansion (initial src)).any (·.contains r) &&
+      predicate src.layout src.constraint r == some true do return false
+  for label in labels do
+    let .int n := label | return false
+    let dst := row "n" n
+    unless (expansion (successors src r)).any (·.contains dst) &&
+        predicate src.layout src.constraint dst == some true do return false
+    r := dst
+  return predicate src.layout src.invariant r == some false
+
+/-- Compare the source condition and named replay on the very same supplied trace.
+Membership can survive an error, and cleanliness alone cannot establish a path. -/
+private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
+    (membership complete named : Bool) : IO Unit := do
+  let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label} not bounded")
+  let .ok t := accept g "demo" | throw (IO.userError s!"{label} not accepted")
+  unless t.invNames == ["safe"] && src.invariant.path == ["S","safe"] do
+    throw (IO.userError s!"{label} changed property")
+  let m := t.model.M
+  let actual := (sourceHit src tr i,isTraceCB m tr,clean m tr,replayNamedInvC m tr i)
+  unless actual == (named,membership,complete,named) do
+    throw (IO.userError s!"{label} unexpected {repr actual}")
+  IO.println s!"iff {label} {repr actual}"
+
+private def namedEquivalence : IO Unit := do
+  let lexical := graph [] letChoice
+  let ordered := graph [] (choice Origin.onlyTwo)
+  let one := [Val.int 2,.int 0]
+  let many := [Val.int 2,.int 1,.int 1,.int 0]
+  checkNamedIff ordered "direct" one 0 true true true
+  checkNamedIff lexical "ordered repeated" many 0 true true true
+  checkNamedIff lexical "earlier violation" [.int 2,.int 1,.int 2,.int 0] 0 true true true
+  checkNamedIff lexical "same labels different endpoint" [.int 1,.int 1,.int 2,.int 0] 0 true true false
+  checkNamedIff lexical "safe final" [.int 1,.int 2,.int 0] 0 true true false
+  checkNamedIff lexical "index" many 1 true true false
+  checkNamedIff lexical "empty" [] 0 false true false
+  checkNamedIff lexical "reset" [.int 0] 0 true true false
+  checkNamedIff lexical "missing reset" [.int 2,.int 1] 0 false true false
+  checkNamedIff lexical "wrong direction" many.reverse 0 false true false
+  checkNamedIff lexical "unknown state" [.int 2,.int 3,.int 0] 0 false true false
+  checkNamedIff ordered "unjustified stutter" [.int 2,.int 0,.int 0] 0 false true false
+  checkNamedIff ordered "spurious later reset" [.int 2,.int 0,.int 2,.int 0] 0 false true false
+  checkNamedIff ordered "real self-edge" [.int 2,.int 2,.int 0] 0 true true true
+  checkNamedIff ordered "non-integer origin" [.int 2,.bool false,.int 0] 0 false true false
+  checkNamedIff ordered "non-integer reset" [.int 2,.bool false] 0 false true false
+  checkNamedIff ordered "non-integer head" [.bool true,.int 0] 0 false true false
+  checkNamedIff (graph [] (choice Origin.twoFirst)) "partial candidate first" one 0 true false false
+  checkNamedIff (graph [] (choice Origin.overflowFirst)) "partial error first" one 0 true false false
+  checkNamedIff (graph [] (choice Origin.middle)) "partial repeated" many 0 true false false
+  checkNamedIff (graph [] (choice Origin.middle)) "partial single" one 0 true false false
+  checkNamedIff (request i64max) "first sum endpoint" [.int i64max,.int 0] 0 true true true
+  checkNamedIff (request i64max) "first sum origin" [.int i64max,.int i64max,.int 0] 0 false false false
+  checkNamedIff (request (i64max-1)) "second sum endpoint" [.int (i64max-1),.int 0] 0 true true true
+  checkNamedIff (request (i64max-1)) "second sum origin" [.int (i64max-1),.int (i64max-1),.int 0] 0 false false false
+  checkNamedIff (request (i64max-2)) "last valid repeat" [.int (i64max-2),.int (i64max-2),.int 0] 0 true true true
+
+end
+
 /-- Walk chronological source destinations, including duplicates. Check admission,
 endpoint failure, typed trace membership, cleanliness and named replay separately. -/
 private def forwardCase (label : String) (g : Graph) (ns : List Int) (i : Nat)
@@ -2165,6 +2236,7 @@ private def replayOrigins : IO Unit := do
     checkReplay s!"{label} repeated" m [.int 2,.int 2,.int 2,.int 0] (true,!err,!err)
 
 #eval show IO Unit from do
+  namedEquivalence
   namedForward
   invariantMove
   namedReflection
