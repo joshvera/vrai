@@ -761,8 +761,6 @@ struct Compiler<'p, 'h, 's> {
     cur_memo: Option<HashMap<FnId, (Reg, Label)>>,
     /// Thunks pending emission at the end of the current entry.
     cur_memo_pending: Vec<(FnId, Reg, Label)>,
-    /// Functions currently being compiled as a `cur_memo` thunk (guards re-entrancy).
-    cur_memo_active: std::collections::HashSet<FnId>,
     /// Locals bound by enclosing `Quant` loops, so `nest_unordered` never fuses a loop-invariant
     /// `SetOf` / helper call (which would defeat `hoist.rs` caching).
     active_quant_locals: Vec<LocalId>,
@@ -825,7 +823,6 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             const_fns: HashMap::new(),
             cur_memo: None,
             cur_memo_pending: Vec::new(),
-            cur_memo_active: std::collections::HashSet::new(),
             active_quant_locals: Vec::new(),
             ops: false,
             gates: None,
@@ -968,11 +965,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(())
     }
 
-    /// A call in a subroutine shares its caller's remaining recursion depth.
-    /// A fresh VM or a cached value would erase that cost, even for a closed
-    /// expression that calls a recursive function only indirectly.
+    /// Only an entry starts with both the full VM stack and the full inline
+    /// budget. Even a nonrecursive helper can reach MAX_INLINED transitively
+    /// and require a CallFn frame. Never reuse an entry fold or memo there.
     fn can_fold_calls(&self) -> bool {
-        !self.in_const && !self.in_function && self.arms.is_none()
+        !self.in_const && !self.in_function && self.inlined == 0 && self.arms.is_none()
     }
 
     /// Evaluates a closed, side-effect-free expression once at compile time on a bounded VM.
@@ -988,7 +985,6 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let loops = std::mem::take(&mut self.loops);
         let reads = self.reads.take();
         let splits = std::mem::replace(&mut self.splits, false);
-        let inlined = std::mem::replace(&mut self.inlined, 0);
         let saved_span = self.span;
         self.in_const = true;
 
@@ -1009,7 +1005,6 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         self.loops = loops;
         self.reads = reads;
         self.splits = splits;
-        self.inlined = inlined;
         self.span = saved_span;
         self.in_const = false;
 
@@ -1238,9 +1233,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             if func.params == 1 {
                 sub.set(LocalId(0), Bind::State(Src::Cur));
             }
-            self.cur_memo_active.insert(f);
-            let val = self.expr(&func.body, &mut sub)?;
-            self.cur_memo_active.remove(&f);
+            // A thunk replaces one inline call, including its depth cost.
+            let val = self.inline_body(&func.body, &mut sub)?;
             self.emit(Inst::Move { dst: cache_reg, src: val });
             self.emit(Inst::Ret);
         }
@@ -4273,8 +4267,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                     return Ok(self.konst(w));
                 }
             } else {
-                let folded = if self.is_closed_const_root(&func.body) {
-                    self.eval_const_expr(&func.body, func.locals.len())
+                // Compile the call so its body consumes the same inline level as at runtime.
+                let call =
+                    Expr { kind: ExprKind::Call(f, Vec::new()), ty: func.ret, span: self.span };
+                let folded = if self.is_closed_const_root(&call) {
+                    self.eval_const_expr(&call, scope.locals.len())
                 } else {
                     None
                 };
@@ -4285,7 +4282,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             }
             // If a costly 0-arg closed pure function exceeded the compile-time fold budget
             // (e.g. `test()` in `MCReachabilityTestAllGraphs`), memoize it once per entry!
-            if self.cur_memo.is_some() && !self.cur_memo_active.contains(&f) && costly(&func.body) {
+            if self.cur_memo.is_some() && costly(&func.body) {
                 let existing = self.cur_memo.as_ref().and_then(|m| m.get(&f).copied());
                 let (cache_reg, thunk_lbl) = match existing {
                     Some(pair) => pair,
@@ -4326,7 +4323,6 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             && self.cur_memo.is_some()
             && self.can_fold_calls()
             && !func.recursive
-            && !self.cur_memo_active.contains(&f)
             && self.state_of(&args[0], scope) == Some(Src::Cur)
             && costly(&func.body)
         {
@@ -4366,16 +4362,10 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         if inline_recursion && let Some(res) = self.try_set_fold_loop(f, args, scope)? {
             return Ok(res);
         }
-        if inline_recursion
-            && self.inlined < MAX_INLINED
-            && let Some(res) = self.try_seq_from_loop(f, args, scope)?
-        {
+        if inline_recursion && let Some(res) = self.try_seq_from_loop(f, args, scope)? {
             return Ok(res);
         }
-        if inline_recursion
-            && self.inlined < MAX_INLINED
-            && let Some(res) = self.try_tail_rec_loop(f, args, scope)?
-        {
+        if inline_recursion && let Some(res) = self.try_tail_rec_loop(f, args, scope)? {
             return Ok(res);
         }
         if func.recursive || self.inlined >= MAX_INLINED {
@@ -4392,10 +4382,14 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             let bind = self.bind_value(arg, scope)?;
             inner.set(LocalId(i as u32), bind);
         }
+        self.inline_body(&func.body, &mut inner)
+    }
+
+    fn inline_body(&mut self, body: &Expr, scope: &mut Scope) -> R<Reg> {
         self.inlined += 1;
-        let r = self.expr(&func.body, &mut inner);
+        let result = self.expr(body, scope);
         self.inlined -= 1;
-        r
+        result
     }
 
     /// A loop with n iterations replaces n recursive calls plus the base call.
