@@ -1614,3 +1614,189 @@ fn recursive_constant_users_distinguish_clean_and_spec_dependencies() {
     let msg = load_single(&src).unwrap_err();
     assert!(msg.contains("uses a `spec fn`"), "{msg}");
 }
+
+fn stored_operation(init: &str, guard: &str) -> String {
+    next_guard(
+        "const F: fn(Bool) -> Bool = fn(x: Bool) -> Bool { Cell::<0..3>::new().read() };
+        const CLEAN: fn(Bool) -> Bool = fn(x: Bool) -> Bool { x };",
+        guard,
+    )
+    .replace("struct S { a:", "struct S { op: fn(Bool) -> Bool, a:")
+    .replace("S { a }", &format!("S {{ a, op: {init} }}"))
+}
+
+#[test]
+fn state_dispatch_preserves_init_only_closure_identity() {
+    load_single(&stored_operation("CLEAN", "self.op(true)")).unwrap();
+    load_single(&stored_operation("F", "self.a.read()")).unwrap();
+    assert_init_only(&stored_operation("F", "self.op(true)"));
+}
+
+#[test]
+fn state_dispatch_distinguishes_sibling_fields_and_reads_through_locals() {
+    let src = stored_operation("F", "self.safe(true)")
+        .replace("struct S {", "struct S { safe: fn(Bool) -> Bool,")
+        .replace("S { a, op:", "S { a, safe: CLEAN, op:");
+    load_single(&src).unwrap();
+    let bad = src.replace("require self.safe(true)", "let f = self.op; require f(true)");
+    assert_init_only(&bad);
+}
+
+#[test]
+fn state_dispatch_tracks_factory_and_branch_results() {
+    let src = stored_operation("make(true)", "self.op(true)").replace(
+        "impl S {",
+        "fn make(flag: Bool) -> fn(Bool) -> Bool { if flag { CLEAN } else { F } } impl S {",
+    );
+    load_single(&src.replace("else { F }", "else { CLEAN }")).unwrap();
+    assert_init_only(&src);
+}
+
+fn bounded_guard(guard: &str) -> String {
+    next_guard("spec fn limit() -> Int { 2 } const N: Int = limit(); type R = 0..N;", guard)
+}
+
+fn assert_spec_dependency(src: &str) {
+    load_single(&src.replace("spec fn", "fn")).unwrap();
+    let msg = load_single(src).unwrap_err();
+    assert!(msg.contains("`spec fn`"), "{msg}");
+}
+
+#[test]
+fn typed_domains_follow_range_bounds_even_if_the_binder_is_unused() {
+    assert_spec_dependency(&bounded_guard("N > 1"));
+    assert_spec_dependency(&bounded_guard("exists i: R { i == 1 }"));
+    assert_spec_dependency(&bounded_guard("exists i: R { true }"));
+}
+
+#[test]
+fn nested_domain_dependencies_reach_actions_through_helpers() {
+    let src = bounded_guard("check()").replace(
+        "impl S {",
+        "struct Wrap { value: R } fn check() -> Bool { exists x: (Bool, Wrap) { true } } impl S {",
+    );
+    assert_spec_dependency(&src);
+}
+
+#[test]
+fn typed_action_choices_follow_spec_bounds() {
+    let src = bounded_guard("true").replace("require true; self", "any i: R { self }");
+    assert_spec_dependency(&src);
+}
+
+fn hidden_constant(value: &str, body: &str) -> String {
+    constant_query(&format!("type Hidden = any Cell<0..3>; const CELL: Hidden = {value};"), body)
+}
+
+#[test]
+fn opaque_alias_constants_check_concrete_initializers() {
+    let src = hidden_constant("Bit::new()", "CELL.v");
+    load_single(&src.replace("any Cell<0..3>;", "Bit;")).unwrap();
+    assert_opacity(load_single(&src), "constant initializer");
+}
+
+#[test]
+fn opaque_alias_constants_keep_selected_results() {
+    let src = hidden_constant("Cell::<0..3>::new()", "CELL.read()");
+    load_single(&src).unwrap();
+    assert_opacity(load_single(&src.replace("CELL.read()", "CELL.v")), "fields cannot be read");
+    let chain = src.replace("const CELL: Hidden", "type More = Hidden; const CELL: More");
+    load_single(&chain).unwrap();
+    assert_opacity(load_single(&chain.replace("CELL.read()", "CELL.v")), "fields cannot be read");
+}
+
+#[test]
+fn typed_domains_do_not_enumerate_opaque_interfaces() {
+    query("exists x: Bit { x.v }").unwrap();
+    assert_opacity(query("exists x: any Cell<0..3> { x.v }"), "enumerate");
+}
+
+#[test]
+fn tuple_and_alias_domains_cannot_erase_opaque_binders() {
+    let src = constant_query(
+        "type Hidden = any Cell<0..3>;",
+        "exists (x, flag): (Hidden, Bool) { x.v && flag }",
+    );
+    load_single(&src.replace("any Cell<0..3>;", "Bit;")).unwrap();
+    assert_opacity(load_single(&src), "enumerate");
+}
+
+#[test]
+fn state_dispatch_keeps_calls_to_the_same_factory_separate() {
+    let src = stored_operation("pass(F)", "self.safe(true)")
+        .replace(
+            "struct S {",
+            "fn pass(f: fn(Bool) -> Bool) -> fn(Bool) -> Bool { f }
+            struct S { safe: fn(Bool) -> Bool,",
+        )
+        .replace("S { a, op:", "S { a, safe: pass(CLEAN), op:");
+    load_single(&src).unwrap();
+    assert_init_only(&src.replace("self.safe(true)", "self.op(true)"));
+}
+
+#[test]
+fn state_dispatch_follows_stored_values_across_successors() {
+    let src = stored_operation("CLEAN", "self.op(true)")
+        .replace("struct S {", "struct S { other: fn(Bool) -> Bool,")
+        .replace("S { a, op:", "S { a, other: F, op:")
+        .replace(
+            "require self.op(true); self",
+            "require self.op(true); S { ..self, op: self.other }",
+        );
+    load_single(&src.replace("op: self.other", "op: self.op")).unwrap();
+    assert_init_only(&src);
+}
+
+#[test]
+fn state_dispatch_checks_the_single_collapsed_arm() {
+    let src = stored_operation("F", "self.op(true)")
+        .replace("const CLEAN: fn(Bool) -> Bool = fn(x: Bool) -> Bool { x };", "");
+    load_single(&src.replace("Cell::<0..3>::new().read()", "x")).unwrap();
+    assert_init_only(&src);
+}
+
+#[test]
+fn typed_domains_follow_init_only_bounds() {
+    let src = bounded_guard("exists i: R { true }").replace(
+        "spec fn limit() -> Int { 2 }",
+        "fn limit() -> Int { if Cell::<0..3>::new().read() { 2 } else { 1 } }",
+    );
+    load_single(&src.replace("Cell::<0..3>::new().read()", "true")).unwrap();
+    assert_init_only(&src);
+}
+
+#[test]
+fn typed_domains_follow_ghost_bounds() {
+    let src = ghost_constant("exists i: R { true }").replace(
+        "impl S {",
+        "fn limit(s: S) -> Int { if s.#h { 2 } else { 1 } }
+        const N: Int = limit(S { #h: true, v: true });
+        type R = 0..N; impl S {",
+    );
+    if cfg!(feature = "experimental-upstream") {
+        load_single(&src.replace("s.#h", "s.v")).unwrap();
+        let msg = load_single(&src).unwrap_err();
+        assert!(msg.contains("cannot depend on a ghost"), "{msg}");
+    } else {
+        assert_eq!(load_single(&src).unwrap_err(), "unsupported ghost fields");
+    }
+}
+
+#[test]
+fn aliases_preserve_carrier_fields_and_nested_constant_shapes() {
+    let src = with_methods()
+        .replace(
+            "struct S { a: any Cell<0..3> }",
+            "type Hidden = any Cell<0..3>; struct S { a: Hidden }",
+        )
+        .replace("impl S {", "impl S { fn inspect(&self) -> Bool { self.a.read() }");
+    load_single(&src).unwrap();
+    assert_opacity(load_single(&src.replace("self.a.read()", "self.a.v")), "fields cannot be read");
+    let tuple = constant_query(
+        "type Hidden = any Cell<0..3>; type Pair = (Hidden, Bool);
+         const TWO: Pair = (Cell::<0..3>::new(), false);",
+        "let (c, flag) = TWO; c.read() || flag",
+    );
+    load_single(&tuple).unwrap();
+    assert_opacity(load_single(&tuple.replace("c.read()", "c.v")), "fields cannot be read");
+}

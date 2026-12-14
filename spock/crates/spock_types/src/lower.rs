@@ -56,6 +56,7 @@ mod probability;
 mod pure_impls;
 mod ranking;
 mod refine;
+mod stored;
 pub(crate) mod traits;
 mod try_op;
 
@@ -1059,7 +1060,7 @@ struct Lowerer<'a> {
     alias_stack: HashSet<String>,
     /// What each alias names, lowered once: a range's bounds are new constants each time
     /// they're lowered, and `Option<Node>` must be one type wherever it's written.
-    alias_tys: HashMap<String, Ty>,
+    alias_tys: HashMap<String, (Ty, Opaque)>,
     /// Constructor names and the variants that have them.
     ctors: HashMap<String, Vec<(TypeId, u32)>>,
     consts: HashMap<String, (ConstId, Ty)>,
@@ -1967,10 +1968,10 @@ impl<'a> Lowerer<'a> {
         let saved_depth = self.depth;
         let res = (|| loop {
             match self.types.get(&cur_key).copied() {
-                Some(TypeName::Def(id)) => return Ok(self.intern(Type::Def(id))),
+                Some(TypeName::Def(id)) => return Ok((self.intern(Type::Def(id)), Opaque::None)),
                 Some(TypeName::Alias(target, unit)) => {
-                    if let Some(ty) = self.alias_tys.get(&cur_key) {
-                        return Ok(*ty);
+                    if let Some(resolved) = self.alias_tys.get(&cur_key) {
+                        return Ok(resolved.clone());
                     }
                     if self.alias_stack.contains(&cur_key) {
                         return err(
@@ -1991,7 +1992,12 @@ impl<'a> Lowerer<'a> {
                         cur_name = next_name;
                         continue;
                     }
-                    return self.in_unit(unit, |this| this.ty(target));
+                    // Resolve both halves in the declaring unit. The interned
+                    // implementation type alone cannot recover an interface.
+                    return self.in_unit(unit, |this| {
+                        let ty = this.ty(target)?;
+                        Ok((ty, this.type_expr_opaque(target, None)))
+                    });
                 }
                 None => return err(cur_name.span, format!("there's no type {}", cur_name.text)),
             }
@@ -2000,9 +2006,9 @@ impl<'a> Lowerer<'a> {
         for k in &visited {
             self.alias_stack.remove(k);
         }
-        let ty = res?;
+        let (ty, shape) = res?;
         for k in visited {
-            self.alias_tys.insert(k, ty);
+            self.alias_tys.insert(k, (ty, shape.clone()));
         }
         Ok(ty)
     }
@@ -2057,10 +2063,10 @@ impl<'a> Lowerer<'a> {
                 Ok(self.intern(Type::Range { lo, hi }))
             }
             TypeExprKind::Fn { params, ret } => {
+                let inputs = params.iter().map(|p| self.ty(p)).collect::<R<Vec<_>>>()?;
+                let output = self.ty(ret)?;
                 let opacity = self.fn_opacity(params, ret);
-                let params = params.iter().map(|p| self.ty(p)).collect::<R<Vec<_>>>()?;
-                let ret = self.ty(ret)?;
-                Ok(self.intern_fn_type(params, ret, opacity, t.span))
+                Ok(self.intern_fn_type(inputs, output, opacity, t.span))
             }
             TypeExprKind::Path(path, args) => {
                 let (unit, rest) = self.resolve_path(path);
@@ -5933,6 +5939,9 @@ impl<'a> Lowerer<'a> {
             ast::Domain::In(set) => self.set_domain(b, set, elem_want),
             ast::Domain::Type(t) => {
                 let ty = self.ty(t)?;
+                if self.type_expr_opaque(t, None).is_opaque() {
+                    return err(t.span, "cannot enumerate an opaque interface as a type domain");
+                }
                 if self.ty_contains_fn(ty) {
                     return err(
                         t.span,

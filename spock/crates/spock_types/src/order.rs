@@ -83,7 +83,12 @@ struct Use {
 
 /// Walks every type reachable from `ty` iteratively, skipping already-visited `Ty`s so
 /// deep nested types (e.g. `Option<Option<...>>`) are traversed O(1) times per `Ty`.
-fn collect_ty_consts(p: &Program, ty: ir::Ty, seen: &mut [bool], mut f: impl FnMut(ConstId)) {
+pub(crate) fn collect_ty_consts(
+    p: &Program,
+    ty: ir::Ty,
+    seen: &mut [bool],
+    mut f: impl FnMut(ConstId),
+) {
     if seen[ty.index()] {
         return;
     }

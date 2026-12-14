@@ -56,14 +56,14 @@ impl Dispatcher {
     pub(super) fn visit_arms(
         &self,
         body: &ir::Expr,
-        mut visit: impl FnMut(TypeId, u32, &ir::Expr),
+        mut visit: impl FnMut(TypeId, u32, Option<&ir::Pattern>, &ir::Expr),
     ) {
         if let Some(tid) = self.collapsed {
-            visit(tid, 0, body);
+            visit(tid, 0, None, body);
         } else if let ir::ExprKind::Match { arms, .. } = &body.kind {
             for (pat, arm) in arms {
                 if let ir::Pattern::Ctor(tid, ci, _) = pat {
-                    visit(*tid, *ci, arm);
+                    visit(*tid, *ci, Some(pat), arm);
                 }
             }
         }

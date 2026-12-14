@@ -434,7 +434,7 @@ fn domain_is_tainted(
 ) -> bool {
     match d {
         ir::Domain::Set(e) | ir::Domain::Seq(e) => expr_is_tainted(p, info, e, tainted),
-        ir::Domain::Type(_) => false,
+        ir::Domain::Type(ty) => info.contains_key(&Dependency::Domain(*ty)),
     }
 }
 

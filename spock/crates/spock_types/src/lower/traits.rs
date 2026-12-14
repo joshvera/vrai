@@ -937,6 +937,10 @@ impl<'a> Lowerer<'a> {
                     None => Opaque::None,
                 }
             }
+            TypeExprKind::Path(path, args) if args.is_empty() && self.alias_path(path) => self
+                .alias_tys
+                .get(&self.qualify(path))
+                .map_or(Opaque::None, |(_, shape)| shape.clone()),
             TypeExprKind::Tuple(items) => {
                 let parts: Vec<Opaque> =
                     items.iter().map(|i| self.type_expr_opaque(i, self_opaque)).collect();
@@ -950,14 +954,21 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    fn alias_path(&self, path: &ast::Path) -> bool {
+        !(path.segments.len() == 1 && self.ty_subst.contains_key(&path.last().text))
+            && matches!(
+                self.types.get(&self.qualify(path)),
+                Some(crate::lower::TypeName::Alias(..))
+            )
+    }
+
     /// Registers field `idx` of struct `id` when it holds a trait's instance: `any Net` (one
     /// instance, opaque to Leo's checks), or `Map<K, any Net>` (one instance per key, F0014
     /// §1, which only the typed checks of `effects::typed` see). Any other type may not hold
     /// an `any Trait`.
     pub(super) fn carrier_field(&mut self, id: TypeId, idx: u32, decl: &ast::FieldDecl) -> R<()> {
-        match &decl.ty.kind {
-            TypeExprKind::AnyTrait(path, targs) => {
-                let key = self.trait_instance_key(path, targs, decl.ty.span)?;
+        match self.type_expr_opaque(&decl.ty, None) {
+            Opaque::Trait(key) => {
                 self.field_opaque.insert((id, idx), key.clone());
                 self.carrier_fields.entry(id).or_default().push((idx, decl.name.text.clone(), key));
                 Ok(())
@@ -985,7 +996,7 @@ impl<'a> Lowerer<'a> {
 
     /// Rejects `any Trait` inside containers (`Set`, `Map`, `Seq`, `Option`) or variant payloads
     /// where linear/opaque values could be duplicated or inspected.
-    pub(super) fn forbid_any_trait_nested(&self, t: &TypeExpr, where_ctx: &str) -> R<()> {
+    pub(super) fn forbid_any_trait_nested(&mut self, t: &TypeExpr, where_ctx: &str) -> R<()> {
         if self.traits.is_empty() && self.generic_traits.is_empty() {
             return Ok(());
         }
@@ -1000,6 +1011,19 @@ impl<'a> Lowerer<'a> {
                             path.text()
                         ),
                     );
+                }
+                TypeExprKind::Path(path, args) if args.is_empty() && self.alias_path(path) => {
+                    // Container checks can precede resolution of their arguments.
+                    self.ty(cur)?;
+                    if self.type_expr_opaque(cur, None).is_opaque() {
+                        return err(
+                            cur.span,
+                            format!(
+                                "opaque interface alias `{}` cannot appear inside {where_ctx}",
+                                path.text()
+                            ),
+                        );
+                    }
                 }
                 TypeExprKind::Path(_, args) | TypeExprKind::Tuple(args) => {
                     stack.extend(args.iter());
@@ -1285,7 +1309,7 @@ impl<'a> Lowerer<'a> {
                             "a closure or function value that calls a `spec fn` cannot be used in action `{}`",
                             action.name
                         ),
-                        Dependency::Action(_) => return,
+                        Dependency::Action(_) | Dependency::Domain(_) => return,
                     };
                     violation = Some((e.span, message));
                 },
@@ -1294,6 +1318,15 @@ impl<'a> Lowerer<'a> {
             if let Some((span, msg)) = violation {
                 let file = &self.program.files[span.file as usize];
                 return Err(Diagnostic::new(Span { lo: span.lo, hi: span.hi }, msg).in_file(file));
+            }
+        }
+        for &(id, ty, span) in &deps.action_domains {
+            if reaches_spec.contains_key(&Dependency::Domain(ty)) {
+                let action = &self.program.actions[id.index()];
+                let msg =
+                    format!("a type domain in action `{}` depends on a `spec fn`", action.name);
+                return Err(Diagnostic::new(Span { lo: span.lo, hi: span.hi }, msg)
+                    .in_file(&self.program.files[span.file as usize]));
             }
         }
         Ok(())
@@ -1309,7 +1342,22 @@ impl<'a> Lowerer<'a> {
     pub(super) fn check_trait_ctors_init_only(&self, next: ActionId, deps: &Dependencies) -> R<()> {
         let sources = self.trait_ctors.iter().map(|&(owner, span)| (owner, (owner, span)));
         let affected = deps.propagate(sources);
-        let Some(&(origin, span)) = affected.get(&Dependency::Action(next)) else {
+        let violation = affected.get(&Dependency::Action(next)).or_else(|| {
+            if !affected.keys().any(|key| matches!(key, Dependency::Arm(..)))
+                || !self.program.actions[next.index()]
+                    .locals
+                    .first()
+                    .is_some_and(|state| self.ty_contains_fn(state.ty))
+            {
+                return None;
+            }
+            let called = self.stored_calls();
+            called
+                .iter()
+                .filter_map(|key| affected.get(key))
+                .min_by_key(|(_, span)| (span.file, span.lo))
+        });
+        let Some(&(origin, span)) = violation else {
             return Ok(());
         };
         let name = match origin {
@@ -1317,6 +1365,7 @@ impl<'a> Lowerer<'a> {
             Dependency::Function(id) => &self.program.fns[id.index()].name,
             Dependency::Constant(id) => &self.program.consts[id.index()].name,
             Dependency::Arm(..) => "closure",
+            Dependency::Domain(_) => "type domain",
         };
         let file = &self.program.files[span.file as usize];
         Err(Diagnostic::new(
