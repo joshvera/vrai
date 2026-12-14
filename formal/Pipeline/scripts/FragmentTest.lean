@@ -1450,7 +1450,14 @@ open Surface
             ``Witness.ActionField.adjacent_schedule,
             ``Witness.ActionField.adjacent_wrong,
             ``Witness.ActionField.adjacent_valid,
-            ``Witness.ActionField.adjacent_complete]] do
+            ``Witness.ActionField.adjacent_complete,
+            ``ActionScope.keep_alias,
+            ``ActionScope.analyze_alias,
+            ``Witness.ActionField.aliasEq_gain,
+            ``Witness.ActionField.aliasEq_schedule,
+            ``Witness.ActionField.aliasEq_wrong,
+            ``Witness.ActionField.aliasEq_valid,
+            ``Witness.ActionField.aliasEq_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1924,7 +1931,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let tailAction := TypedTLA.Action.ret (.var "self")
   let rest : TypedTLA.Action := match directGuard with
     | some later => .req init (if later then .req first tailAction else tailAction)
-    | none => if projection then .letAct key init (.req (.lt (.var key) (.intLit 2)) tailAction)
+    | none => if projection then
+        let cmp := if equality then TypedTLA.Expr.eq else TypedTLA.Expr.lt
+        .letAct key init (.req (cmp (.var key) (.intLit 2)) tailAction)
         else .letAct key init (.req inner (.req (.var key) tailAction))
   let target := TypedTLA.Action.letAct "step.x" (.intLit 1) (.req first rest)
   let accepted ← IO.ofExcept (accept g "demo")
@@ -1932,7 +1941,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
-    else if adjacent == some true then 13
+    else if adjacent == some true then (if equality then 12 else 13)
     else if projection then 11
     else if directGuard.isSome then 15
     else if directInit.isSome then 16
@@ -2254,21 +2263,26 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
   ensure (wellFormed g && (ActionScope.analyze ⟨180,184⟩ DualTail.empty mismatch).isNone &&
     (read g "demo").isNone && (accept g "demo" matches .error _))
     s!"{label} admitted Boolean annotation on integer field"
-  for aliasState in [false,true] do
-    let tag := s!"{label} receiver alias={aliasState}"
-    let ss := Witness.ActionField.adjacent shadow aliasState
+  for (aliasState,eq) in [(false,false),(true,false),(true,true)] do
+    let tag := s!"{label} receiver alias={aliasState} equality={eq}"
+    let body := fun f last => if eq then Witness.ActionField.aliasEquality shadow f last
+      else Witness.ActionField.adjacent shadow aliasState f last
+    let ss := body "n" none
     checkActionLocals shadow (Witness.Compare.graphWith ss) tag [⟨115,118⟩] (some false)
-      (adjacent := some aliasState)
-    let wrong := Witness.ActionField.adjacent shadow aliasState "z"
+      (equality := eq) (adjacent := some aliasState)
+    let wrong := body "z" none
     ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd ==
       some (Witness.ActionField.adjacentBudget aliasState)) s!"{tag} skipped field resolution"
-    let missing := Witness.ActionField.adjacent shadow aliasState "n" (some "z")
-    let stale := Witness.ActionField.adjacent shadow aliasState "n"
-      (some (Witness.ActionLocals.localName (!shadow)))
+    let missing := body "n" (some "z")
+    let stale := body "n" (some (Witness.ActionLocals.localName (!shadow)))
     for bad in (if aliasState then [wrong,missing,stale] else [wrong,missing]) do
       let g := Witness.Compare.graphWith bad
       ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
         s!"{tag} admitted wrong field, missing local or non-state receiver"
+    if aliasState then
+      for bad in [missing,stale] do
+        ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone
+          s!"{tag} matched the wrong receiver binder"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
