@@ -1,0 +1,50 @@
+export GIT_NO_REPLACE_OBJECTS := "1"
+
+default:
+    @just --list
+
+# Experimental hosted baseline only. The two checkouts are siblings.
+experimental-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    evidence="${PROBE_ROOT:?}/evidence"
+    mkdir "$evidence"
+    exec 3>&1 > "$evidence/build.log" 2>&1
+    trap 'echo "$?" > "$evidence/build.exit"; tail -40 "$evidence/build.log" >&3' EXIT
+    echo "Vrai $(git rev-parse HEAD)"
+    test "$(git rev-parse HEAD)" = "${GITHUB_SHA:?}"
+    test -z "$(git status --porcelain -- ../upstream-parity)"
+    echo "P2 $(git rev-parse HEAD:research/upstream-parity)"
+    test "$(git rev-parse HEAD:research/upstream-parity)" = 4dfc8a0584cd50d55d4818a5dc1affac3579b7d8
+    python3 --version
+    just --version
+    cd "${GITHUB_WORKSPACE:?}/upstream"
+    echo "Upstream $(git rev-parse HEAD)"
+    test "$(git rev-parse HEAD)" = "${UPSTREAM_REF:?}"
+    test -z "$(git status --porcelain)"
+    echo '723e721ea76ec9e8650e816fc3e4c4de7badac5e1ca624a438677161ce975f73  Cargo.lock' > "$evidence/lock.sha256"
+    sha256sum -c "$evidence/lock.sha256"
+    rustc +1.97 -Vv
+    cargo +1.97 -V
+    echo 'cargo build --release --locked -p spock-cli --bin spock'
+    cargo +1.97 build --release --locked -p spock-cli --bin spock --target-dir "$PROBE_ROOT/target" || {
+        rc=$?
+        echo "$rc" > "$evidence/cargo.exit"
+        exit "$rc"
+    }
+    echo 0 > "$evidence/cargo.exit"
+    sha256sum -c "$evidence/lock.sha256"
+    sha256sum "$PROBE_ROOT/target/release/spock" | tee "$evidence/cli.sha256"
+
+experimental-compare:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    evidence="${PROBE_ROOT:?}/evidence"
+    test "$(cat "$evidence/build.exit")" = 0
+    test "$(cat "$evidence/cargo.exit")" = 0
+    sha256sum -c "$evidence/cli.sha256"
+    python3 -BO probe.py --experimental "$PROBE_ROOT"
+
+experimental-controls:
+    just --justfile ../upstream-parity/justfile experimental-controls
+    python3 -BO -m unittest -v test_probe

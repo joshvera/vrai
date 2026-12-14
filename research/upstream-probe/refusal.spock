@@ -1,0 +1,55 @@
+// Experimental reduction of the KVS reset probe. The only disabled input is rollback(t1).
+type TxId;
+
+struct State { tx: Set<TxId>, }
+
+impl State {
+    action init() -> State { State { tx: {} } }
+
+    action open_tx(self, t: TxId) -> State {
+        require !(t in self.tx);
+        State { tx: self.tx | {t} }
+    }
+
+    action rollback_tx(self, t: TxId) -> State {
+        State { tx: self.tx - {t} }
+    }
+
+    action next(self) -> State {
+        any {
+            any t: TxId { self.open_tx(t) },
+            any t in self.tx { self.rollback_tx(t) },
+        }
+    }
+}
+
+model single {
+    type TxId = {t1};
+    init = State::init;
+    next = State::next;
+}
+
+test unchanged {
+    model = single;
+    mode = drive;
+    runtime = python;
+    entry = "driver.py";
+    args = ["unchanged"];
+    disabled_every = 1;
+    steps = 1;
+    seeds = 1;
+    shrink = false;
+    coverage = partial;
+}
+
+test disabled_success {
+    ..unchanged;
+    args = ["disabled_success"];
+    expect = diverges;
+}
+
+test mutation {
+    ..unchanged;
+    args = ["mutation"];
+    expect = diverges;
+}

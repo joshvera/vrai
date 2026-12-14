@@ -1,0 +1,49 @@
+name: Experimental upstream CLI compatibility
+on:
+  push:
+    branches: [codex/upstream-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+      UPSTREAM_REF: fdb414a41f8aa5566b05e8f2e563a3902ef4b191
+      CARGO_TERM_COLOR: never
+    defaults:
+      run:
+        working-directory: vrai/research/upstream-probe
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: vrai
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: leostera/spock
+          ref: ${{ env.UPSTREAM_REF }}
+          path: upstream
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Prepare isolated target
+        run: |
+          echo "PROBE_ROOT=$(mktemp -d "$RUNNER_TEMP/upstream.XXXXXXXX")" >> "$GITHUB_ENV"
+          rustup toolchain install 1.97 --profile minimal
+      - name: Check the evidence controls
+        run: just experimental-controls
+      - name: Verify pins and build the locked upstream CLI
+        run: just experimental-build
+      - name: Check both backends against P2 and the refusal controls
+        run: just experimental-compare
+      - uses: actions/upload-artifact@v4
+        if: always() && env.PROBE_ROOT != ''
+        with:
+          name: upstream-probe-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.PROBE_ROOT }}/evidence
+          if-no-files-found: error
+          retention-days: 14
