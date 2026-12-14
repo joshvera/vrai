@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentAnnotatedLine
+import Pipeline.Surface.Tr.FragmentAnnotatedBlock
 
 /-! # Experimental F0019 / #248, annotated guard blocks and measured require lists -/
 
@@ -74,8 +74,37 @@ theorem inspect_keep (ok : bindingScanner.inspect e = some a) : inspect e = some
   obtain ⟨_,run,rfl⟩ := Option.map_eq_some_iff.mp ok
   simp only [inspect,walk_keep run,Option.map_some]
 
-/-- The cost charges the same heights as the unannotated scanner.
-Source sizes additionally count the annotation nodes. -/
+
+/-- Prefer the old recording verbatim. On a miss, allow nonempty
+blocks in initializer and result positions up to the source depth cap. -/
+def inspectNested (e : SExpr) : Option Info :=
+  match inspect e with
+  | some a => some a
+  | none =>
+    match e with
+    | .mk (.block (.mk (b :: ss) t _)) sp =>
+      match scan (nestedPick 16) empty (b :: ss) t with
+      | some (.flag,u) => some (guardInfo sp u)
+      | _ => none
+    | _ => none
+
+include s h in
+theorem nested_guard (ok : inspectNested e = some a) : ScopedGuard e a := by
+  unfold inspectNested at ok
+  split at ok
+  · cases ok
+    exact (sound (s := s) (h := h) (by assumption)).lift
+  · split at ok <;> try contradiction
+    split at ok <;> try contradiction
+    cases ok
+    exact .block _ _ (scan_sound (nested_sound s h 16) (by assumption))
+
+theorem nested_keep (old : inspect e = some a) : inspectNested e = some a := by
+  simp only [inspectNested,old]
+
+/- Reference policy for the prior outer-only annotation route. -/
+namespace Outer
+
 def Conditions (ss : List SStmt) := ∀ stmt ∈ ss, ∃ c q a, stmt = .require c q ∧ inspect c = some a
 
 def cost : List SStmt → Nat
@@ -84,11 +113,30 @@ def cost : List SStmt → Nat
 
 def budget (ss : List SStmt) := 3 * cost ss + 4
 
+def analyze (sp : Span) : List SStmt → Option Writes
+  | [] => some ⟨[(sp,.state)],[]⟩
+  | .require c _ :: ss => do
+    let a ← inspect c
+    return a.marks.thenWrite (← analyze sp ss)
+  | _ => none
+
+end Outer
+
+/-- The cost charges the same heights as the unannotated scanner.
+Source sizes additionally count the annotation nodes. -/
+def Conditions (ss : List SStmt) := ∀ stmt ∈ ss, ∃ c q a, stmt = .require c q ∧ inspectNested c = some a
+
+def cost : List SStmt → Nat
+  | .require c _ :: tail => 1 + ((inspectNested c).map Info.height).getD 0 + cost tail
+  | _ => 0
+
+def budget (ss : List SStmt) := 3 * cost ss + 4
+
 /-- Unlike Series.Scanner, this traversal passes PlainScope to the
 checker at each guard and to the translator at the final state. -/
 inductive Plan (sp : Span) : List SStmt → Writes → Prop where
   | done : Plan sp [] ⟨[(sp,.state)],[]⟩
-  | guard {c q a ss w} (ok : inspect c = some a) (tail : Plan sp ss w) :
+  | guard {c q a ss w} (ok : inspectNested c = some a) (tail : Plan sp ss w) :
       Plan sp (.require c q :: ss) (a.marks.thenWrite w)
 
 theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
@@ -105,7 +153,7 @@ theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : Body
     obtain ⟨_,_,_,eq,run⟩ := (List.forall_mem_cons.mp ok).1
     cases eq
     obtain ⟨_,rest⟩ := ih
-    have len := (sound (s := s) (h := h) run).size val
+    have len := (nested_guard (s := s) (h := h) run).size val
     exact ⟨by simp [cost,run]; omega,_,.guard run rest⟩
 
 include s h in
@@ -116,7 +164,7 @@ theorem Plan.range (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
   | @guard c _ _ _ _ ok _ ih =>
     cases c
     obtain ⟨here,_,sub,sep,later⟩ := SuffixAt.require loc
-    exact ((sound (s := s) (h := h) ok).range here).concat (ih later) here.span sub sep
+    exact ((nested_guard (s := s) (h := h) ok).range here).concat (ih later) here.span sub sep
 
 theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
     (scope : PlainScope st) (has : h.2.selfParam.isSome = true)
@@ -131,7 +179,7 @@ theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValu
     obtain ⟨here,_,_,_,later⟩ := SuffixAt.require loc
     have fresh : Ready s h id st (v.types ++ a.marks.types) := slots
     simp only [cost,ok,Option.map_some,Option.getD_some] at small
-    rw [(sound (s := s) (h := h) ok).consume (by omega) scope here fresh.append.1 has,
+    rw [(nested_guard (s := s) (h := h) ok).consume (by omega) scope here fresh.append.1 has,
         ih (st := write id (headerKey h) st a.marks.types a.marks.names) later (scope_write scope _ _ _ _)
           ((fresh.locals a.marks.names).append.2) (by omega)]
     simp only [Writes.thenWrite,write_append]
@@ -159,7 +207,7 @@ theorem Plan.render (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp)
     obtain ⟨here,_,sub,_,later⟩ := SuffixAt.require loc
     simp only [cost,ok,Option.map_some,Option.getD_some] at room
     obtain ⟨d,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-    obtain ⟨x,guardTerm⟩ := (sound (s := s) (h := h) ok).render scope here has plain scalar
+    obtain ⟨x,guardTerm⟩ := (nested_guard (s := s) (h := h) ok).render scope here has plain scalar
       safe seen.seq.1 (d := d) (by omega)
     obtain ⟨y,suffix⟩ := ih later (fun q i => safe q (sub.trans i)) seen.seq.2 (k := d+1) (by omega)
     refine ⟨(Alg.act .empty .int).req x y,?_⟩
@@ -191,7 +239,7 @@ theorem Plan.finish {outer} (plan : Plan sp ss w) (recorded : Recorded s h w las
 def analyze (sp : Span) : List SStmt → Option Writes
   | [] => some ⟨[(sp,.state)],[]⟩
   | .require c _ :: ss => do
-    let a ← inspect c
+    let a ← inspectNested c
     return a.marks.thenWrite (← analyze sp ss)
   | _ => none
 
