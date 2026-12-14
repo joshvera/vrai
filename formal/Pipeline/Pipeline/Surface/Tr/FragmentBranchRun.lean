@@ -4,7 +4,7 @@ import Pipeline.Surface.Tr.FragmentInterleaveCheck
 
 namespace Pipeline.Surface.Tr.Fragment.TypedChain.Branch
 open _root_.Surface _root_.Surface.Check Syntax Variant
-open Sequential (visitAt binding_at)
+open Sequential (visitAt)
 open IntLet (inScope)
 
 def Runs (base : St) (s : Schema) (h : Header) (I : Init) :=
@@ -32,12 +32,19 @@ variable {copies : Bool} {base st : St} {p : Span} {s : Schema} {h : Header} {ρ
   {k n d : Nat} {I : Init} {K : TraceEnd} {ss : List SStmt} {e : SExpr} {sel : Bool}
   {want : Option Check.Ty} {result : Check.Ty} {finish : St → St}
 
-theorem replay_append (base h us ws st) :
-    replay base h (us ++ ws) st = replay base h ws (replay base h us st) := List.foldl_append
+variable {limit : Nat}
 
-/-- Induct once for both a variant return and a predicate comparison.
-Only the suffix sees the binder. Each initializer restores the incoming
-scope, and all its writes survive in the disjoint suffix. -/
+theorem Returns.endpoint (tail : Returns copies base s h o K e want result finish) :
+    Endpoint copies base s h K e want result finish limit
+      (fun l r t => l = none ∧ r = none ∧ Owner base o ∧ Root h e.sp result t) := by
+  intro _ _ _ _ _ _ _ v _ loc ctx nums lim
+  obtain ⟨run,own,root,out⟩ := tail v loc ctx nums lim
+  exact ⟨none,none,run,⟨rfl,rfl,own,root⟩,out⟩
+
+theorem Checks.executes (initial : Checks copies base s h I) :
+    Executes copies base s h I limit :=
+  fun v _ loc ctx nums lim => v.checked loc ctx nums lim initial
+
 theorem Line.visit (chain : Line copies I K ρ ss ps ws n) (loc : SuffixAt k p ss e)
     (a : Context base s h ρ p (inScope sc st))
     (ints : Integers copies ρ (inScope sc st).body) (fuel : 6*n ≤ d)
@@ -47,26 +54,10 @@ theorem Line.visit (chain : Line copies I K ρ ss ps ws n) (loc : SuffixAt k p s
     ∃ out, (visitAt (d+7) want ss e).run (inScope sc st) = .ok ({ty := result},inScope out t) ∧
       (ss = [] → (exprAt (d+7) e want).run (inScope sc st) = .ok ({ty := result},inScope out t)) ∧
       Owner base o ∧ Root h e.sp result t ∧ Output base s h p st t ps := by
-  induction chain generalizing p sc st with
-  | @done ρ n ps ws endpoint =>
-    have sub := Mixed.within loc.nil
-    obtain ⟨run,own,root,ok⟩ := tail endpoint loc.nil (a.restrict sub) ints fuel
-    rw [replay_scope,laws.scope []] at run root ok
-    refine ⟨sc,?_,fun _ => run,own,root,(ok.strip ((laws.body [] _).trans
-      ((framed base h).body ws st))).widen sub⟩
-    simp only [visitAt,List.forIn_nil,pure_bind,StateT.run_bind,run]
-    rfl
-  | @step b ρ n w xs us ps ws ss i name init rest ih =>
-    obtain ⟨first,q,sub,sep,later⟩ := binding_at (b := b) loc
-    have x := Mixed.within first
-    have apart : Variant.Apart b.value.sp q := by intro _ i j; unfold Inside at *; omega
-    obtain ⟨_,_,_,ty,entry,ok⟩ := init.run first (a.restrict x) ints (d := d) (by omega) initial
-    rw [replay_scope] at entry ok
-    obtain ⟨next,more⟩ := after_bind (a.restrict sub) ints ok (fun _ i j => apart _ j i) ty b.binder.text
-    obtain ⟨out,run,_,owner,root,done⟩ := ih later next more (by omega)
-    have written := ok.strip ((framed base h).body us st)
-    rw [replay_append]
-    exact ⟨out,visit_literal_cons b entry run,by simp,owner,root,written.join done x sub apart⟩
+  obtain ⟨out,_,_,run,empty,⟨rfl,rfl,own,root⟩,ok⟩ :=
+    chain.visitFlags (P := fun l r t => l = none ∧ r = none ∧ Owner base o ∧ Root h e.sp result t)
+      loc a ints fuel initial.executes (Nat.le_refl _) (fun keep => keep) laws tail.endpoint
+  exact ⟨out,run,empty,own,root,ok⟩
 
 theorem Line.block (chain : Line copies I K ρ ss ps ws n) (loc : SuffixAt k p ss e)
     (a : Context base s h ρ p st)
@@ -76,20 +67,10 @@ theorem Line.block (chain : Line copies I K ρ ss ps ws n) (loc : SuffixAt k p s
     let t := finish (replay base h ws st)
     (blockAt (d+8) (.mk ss e outer) want).run st = .ok ({ty := result},t) ∧
       Owner base o ∧ Root h e.sp result t ∧ Output base s h p st t ps := by
-  obtain ⟨out,run,empty,keep⟩ := chain.visit loc a.scope (fun yes x hit => ints yes x hit) fuel initial laws tail
-  refine ⟨?_,keep⟩
-  cases ss with
-  | cons => exact Nested.pop run
-  | nil =>
-    have last := empty rfl
-    have catch_run {act : Check.M V} {k : Check.Diag → Check.M V} {z : St} :
-        (tryCatch act k).run z = tryCatch (act.run z) (fun diag => (k diag).run z) := rfl
-    unfold inScope at last
-    rw [blockAt]
-    simp only [scope,Check.enter,leave,StateT.run_bind,StateT.run_modify,pure_bind,catch_run,
-      List.forIn_nil,StateT.run_pure]
-    rw [last]
-    rfl
+  obtain ⟨_,_,run,⟨rfl,rfl,own,root⟩,ok⟩ :=
+    chain.blockFlags (P := fun l r t => l = none ∧ r = none ∧ Owner base o ∧ Root h e.sp result t)
+      loc a ints fuel initial.executes (Nat.le_refl _) (fun keep => keep) laws tail.endpoint outer
+  exact ⟨by simpa only [ite_self] using run,own,root,ok⟩
 
 theorem Tree.probe {k} (tree : Tree copies s d sel o e ρ ps ws n)
     (a : Context base s h ρ p st) (lim : d ≤ k) :

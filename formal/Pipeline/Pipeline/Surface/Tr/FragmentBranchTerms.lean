@@ -69,9 +69,15 @@ def MixedPost (s : Schema) (h : Header) (last : St) :=
   (Covered h → Post s h last) ∧
   (¬ Covered h → ∃ ps ws, Schedule s h ps ws ∧ Final h ps last ∧ Final h ws last)
 
-theorem mixed_step {f label} (v : Valid g m src) (hf : g.files = [f])
+def BlockCoverage (g : Graph) : Prop :=
+  ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Covered h ∨ BlockShape h
+
+theorem include_mixed (cases : MixedCoverage g) : BlockCoverage g :=
+  fun f hf h mem => (cases f hf h mem).imp_right Interleaved.blocks
+
+theorem block_step {f label} (v : Valid g m src) (hf : g.files = [f])
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
-    (form : Covered h ∨ Interleaved h) :
+    (form : Covered h ∨ BlockShape h) :
     Advance src.layout h (fun id mid =>
       After h (MixedPost src.layout h) id mid ∧
       (¬ (Scoped.Shape h ∨ ¬ Prior h) → Saved src.layout id h mid)) := by
@@ -82,7 +88,7 @@ theorem mixed_step {f label} (v : Valid g m src) (hf : g.files = [f])
     exact ⟨mid,run,tail,mode,units,keep,tables,(fun last body unchanged =>
       ⟨fun _ => read last body unchanged,fun miss => (miss earlier).elim⟩),saved⟩
   have shape := form.resolve_left earlier
-  obtain ⟨ps,ws,plan⟩ := schedule v hf mem shape
+  obtain ⟨ps,ws,plan⟩ := scheduleWith numeric v hf mem shape
   have checked : Advance src.layout h (After h (Final h ps)) := by
     obtain ⟨_,_,_,_,_,_,_,body,line,lim⟩ := plan
     exact advance_line shape.1 body line lim
@@ -93,6 +99,14 @@ theorem mixed_step {f label} (v : Valid g m src) (hf : g.files = [f])
       have final := read last body unchanged
       exact ⟨ps,ws,plan,final,final.1,fun m mem => final.2 m (plan.perm.mem_iff.mpr mem)⟩⟩),
     fun miss => (miss (.inr (fun old => earlier (.inl old)))).elim⟩
+
+theorem mixed_step {f label} (v : Valid g m src) (hf : g.files = [f])
+    (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
+    (form : Covered h ∨ Interleaved h) :
+    Advance src.layout h (fun id mid =>
+      After h (MixedPost src.layout h) id mid ∧
+      (¬ (Scoped.Shape h ∨ ¬ Prior h) → Saved src.layout id h mid)) :=
+  block_step v hf layout mem (form.imp_right Interleaved.blocks)
 
 theorem Schedule.translated {ps ws last id} (kind : h.2.kind = .fn) (sig : Signature s h)
     (plan : Schedule s h ps ws) (seen : Final h ps last) (plain : NamedLt.Plain last) :
@@ -106,7 +120,7 @@ theorem Schedule.translated {ps ws last id} (kind : h.2.kind = .fn) (sig : Signa
   obtain ⟨t,run⟩ := render_line (sp := sp) chain seen plain (k := 999) (by omega)
   exact ⟨t,Deep.predicate sig shape plain arity run⟩
 
-theorem mixed_terms (v : Valid g m src) (cases : MixedCoverage g) :
+theorem block_terms (v : Valid g m src) (cases : BlockCoverage g) :
     ∃ f mo sp xs ys paths id st checked last,
       Checked g m f src mo sp xs ys paths id st checked last ∧
       Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
@@ -124,7 +138,7 @@ theorem mixed_terms (v : Valid g m src) (cases : MixedCoverage g) :
   obtain ⟨_,layout⟩ := fields
   obtain ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,tables,scalar,unit,post⟩ :=
     produced_for (test := fun h => Scoped.Shape h ∨ ¬ Prior h) (reads := MixedPost src.layout) v layout
-      (fun hf h mem => mixed_step v hf layout mem (cases _ (by rw [hf]; simp) h mem))
+      (fun hf h mem => block_step v hf layout mem (cases _ (by rw [hf]; simp) h mem))
   have all : Translations f id last := by
     intro h mem
     obtain ⟨read,saved⟩ := post h mem
@@ -143,6 +157,13 @@ theorem mixed_terms (v : Valid g m src) (cases : MixedCoverage g) :
     exact plan.translated (form.resolve_left earlier).1 sig final r.plain
   exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,r.selected_terms scalar unit all,
     tables,fun h mem => (post h mem).1⟩
+
+theorem mixed_terms (v : Valid g m src) (cases : MixedCoverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      ∀ h ∈ f.ast.items.flatMap headers, MixedPost src.layout h last :=
+  block_terms v (include_mixed cases)
 
 theorem terms (v : Valid g m src) (cases : Coverage g) :
     ∃ f mo sp xs ys paths id st checked last,

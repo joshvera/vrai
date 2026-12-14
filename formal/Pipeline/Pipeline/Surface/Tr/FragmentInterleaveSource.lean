@@ -14,26 +14,41 @@ inductive Kind where
 abbrev Kinds := List (String × Kind)
 abbrev Site := Kinds → SExpr → Prop
 
-inductive Code (I K : Site) : Kinds → List SStmt → SExpr → Prop where
-  | done {ns e} (tail : K ns e) : Code I K ns [] e
+inductive Series (N I K : Site) : Kinds → List SStmt → SExpr → Prop where
+  | done {ns e} (tail : K ns e) : Series N I K ns [] e
   | step (b : Sequential.Binding) {ns ss e} (init : I ns b.value)
-      (rest : Code I K ((b.binder.text,.variant) :: ns) ss e) : Code I K ns (b.stmt :: ss) e
+      (rest : Series N I K ((b.binder.text,.variant) :: ns) ss e) : Series N I K ns (b.stmt :: ss) e
   | number (b : Sequential.Binding) {ns ss e}
-      (init : (∃ v sp, b.value = .mk (.int v) sp) ∨
-        ∃ r : LocalRef, b.value = r.name ∧ ns.lookup r.use.text = some .number)
-      (rest : Code I K ((b.binder.text,.number) :: ns) ss e) : Code I K ns (b.stmt :: ss) e
+      (init : N ns b.value)
+      (rest : Series N I K ((b.binder.text,.number) :: ns) ss e) : Series N I K ns (b.stmt :: ss) e
 
-def Allowed (h : Header) : Nat → Site
+def Basic : Site := fun ns e =>
+  (∃ v sp, e = .mk (.int v) sp) ∨
+  ∃ r : LocalRef, e = r.name ∧ ns.lookup r.use.text = some .number
+
+/-- Integer blocks have arbitrary sequential integer prefixes. Each new
+binder is classified only in the suffix. There is no expected sort. -/
+inductive Numeric : Site where
+  | atom {ns e} (form : Basic ns e) : Numeric ns e
+  | block {ns ss t p sp} (body : Series Numeric (fun _ _ => False) Numeric ns ss t) :
+      Numeric ns (.mk (.block (.mk ss t p)) sp)
+
+def Side (N : Site) (h : Header) : Nat → Site
   | 0 => fun _ _ => False
   | d+1 => fun ns e =>
     (∃ p sp, e = .mk (.path p) sp ∧ ∀ x, p.segments = [x] →
       ns.lookup x.text = some .variant ∨ (ns.lookup x.text = none ∧ x.text ∉ formalNames h.2)) ∨
-    ∃ ss t p sp, e = .mk (.block (.mk ss t p)) sp ∧ Code (Allowed h d) (Allowed h d) ns ss t
+    ∃ ss t p sp, e = .mk (.block (.mk ss t p)) sp ∧ Series N (Side N h d) (Side N h d) ns ss t
 
-def Interleaved (h : Header) :=
+def SiteShape (N : Site) (h : Header) :=
   h.2.kind = .fn ∧ ∃ ss l r sp p, h.2.body = .mk ss (.mk (.binary .eq l r) sp) p ∧
-    Code (Allowed h 16) (fun ns _ => Allowed h 15 ns l ∧ Allowed h 15 ns r)
+    Series N (Side N h 16) (fun ns _ => Side N h 15 ns l ∧ Side N h 15 ns r)
       [] ss (.mk (.binary .eq l r) sp)
+
+abbrev Code := Series Basic
+abbrev Allowed := Side Basic
+abbrev Interleaved := SiteShape Basic
+abbrev BlockShape := SiteShape Numeric
 
 def Tracks (h : Header) (ns : Kinds) (ρ : Env) :=
   ∀ x, match ns.lookup x with
@@ -44,6 +59,29 @@ def Tracks (h : Header) (ns : Kinds) (ρ : Env) :=
 variable {s : Schema} {h : Header} {ρ : Env} {ns : Kinds} {ss : List SStmt}
   {t : Typed} {e : SExpr} {d : Nat}
 
+theorem Series.map {N I K N' I' K'}
+    (code : Series N I K ns ss e) (num : ∀ {ys u}, N ys u → N' ys u)
+    (init : ∀ {ys u}, I ys u → I' ys u) (tail : ∀ {ys u}, K ys u → K' ys u) :
+    Series N' I' K' ns ss e := by
+  induction code with
+  | done v => exact .done (tail v)
+  | step b i _ ih => exact .step b (init i) ih
+  | number b i _ ih => exact .number b (num i) ih
+
+theorem Allowed.blocks (side : Allowed h d ns e) : Side Numeric h d ns e := by
+  induction d generalizing ns e with
+  | zero => contradiction
+  | succ d ih =>
+    rcases side with path | ⟨_,_,_,_,rfl,body⟩
+    · exact .inl path
+    exact .inr ⟨_,_,_,_,rfl,body.map Numeric.atom (fun t => ih t) (fun t => ih t)⟩
+
+theorem Interleaved.blocks (form : Interleaved h) : BlockShape h := by
+  obtain ⟨kind,ss,l,r,sp,p,body,code⟩ := form
+  exact ⟨kind,ss,l,r,sp,p,body,code.map Numeric.atom (fun v => Allowed.blocks (d := 16) (h := h) v)
+    (fun both => ⟨Allowed.blocks (d := 15) (h := h) both.1,
+      Allowed.blocks (d := 15) (h := h) both.2⟩)⟩
+
 theorem Tracks.push {σ} {b : Kind} (a : Tracks h ns ρ) (x : String)
     (sort : (b = .variant ∧ ∃ o, σ = SortTy.tag o) ∨ (b = .number ∧ σ = .int)) :
     Tracks h ((x,b) :: ns) ((x,σ) :: ρ) := by
@@ -53,9 +91,35 @@ theorem Tracks.push {σ} {b : Kind} (a : Tracks h ns ρ) (x : String)
   simp only [List.lookup_cons,beq_eq_false_iff_ne.mpr eq]
   exact a y
 
-/-- Scan both terminal shapes with the inferred sort. Each initializer
+def Numbers (N : Site) (h : Header) (s : Schema) (d : Nat) (I : Init) :=
+  ∀ {ys env u v}, Tracks h ys env → N ys u → expr s h.1.isSome d env false none u = some v →
+    v.ty = .int ∧ ∃ ps ws n, Entry true I .int u env ps ws n ∧ n ≤ v.size.nodes + 16
+
+def NumericSite (N : Site) := ∀ {h s d I}, Numbers N h s d I
+
+theorem basic : NumericSite Basic := by
+  intro h s d I ns env u i ag form init
+  cases d with
+  | zero => contradiction
+  | succ =>
+    rcases form with ⟨v,sp,eq⟩ | ⟨r,eq,found⟩
+    · rw [eq,expr] at init
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at init
+      obtain ⟨_,_,rfl⟩ := init
+      rw [eq]
+      exact ⟨rfl,_,_,1,.literal v sp,by omega⟩
+    · have hit := ag r.use.text
+      rw [found] at hit
+      change env.lookup r.use.text = some .int at hit
+      rw [eq,LocalRef.name,expr] at init
+      simp [resolveValue,hit] at init
+      rw [eq]
+      exact ⟨by cases init; rfl,_,_,2,.copy r rfl hit,by omega⟩
+
+/-- Scan all three terminal shapes at a common index. Each initializer
 uses the old scope. The suffix sees precisely one new binding. -/
-theorem scan_mixed {A K : Site} {I : Init} {Q : String → TraceEnd} {want sizes} {R : String → Prop}
+theorem scanWith {α : Type} {N A K : Site} {I : Init} {Q : α → TraceEnd} {want sizes} {R : α → Prop}
+    (number : Numbers N h s d I)
     (start : ∀ {ys env u v}, Tracks h ys env → A ys u →
       expr s h.1.isSome d env false none u = some v →
       ∃ o ps ws n, v.ty = .tag o ∧ I o u env ps ws n ∧ n ≤ v.size.nodes + 16)
@@ -63,12 +127,12 @@ theorem scan_mixed {A K : Site} {I : Init} {Q : String → TraceEnd} {want sizes
       expr s h.1.isSome d env false want e = some v → v.ty = t.ty →
       ∃ o ps ws n, R o ∧ Q o env ps ws n ∧ n ≤ v.size.nodes + 16)
     (run : scanAt d s h.1.isSome ρ false want sizes ss e = some t)
-    (a : Tracks h ns ρ) (form : Code A K ns ss e) :
+    (a : Tracks h ns ρ) (form : Series N A K ns ss e) :
     ∃ o ps ws n, R o ∧ Line true I (Q o) ρ ss ps ws n ∧
-      max 16 n + (sizes.map (·.nodes)).sum ≤ t.size.nodes + 16 := by
-  refine scan_induction (fun env zs stmts => ∀ ys, Tracks h ys env → Code A K ys stmts e →
+      max 16 n + (sizes.map (·.nodes)).sum < t.size.nodes + 16 := by
+  refine scan_induction (fun env zs stmts => ∀ ys, Tracks h ys env → Series N A K ys stmts e →
     ∃ o ps ws n, R o ∧ Line true I (Q o) env stmts ps ws n ∧
-      max 16 n + (zs.map (·.nodes)).sum ≤ t.size.nodes + 16) run ?_ ?_ ns a form
+      max 16 n + (zs.map (·.nodes)).sum < t.size.nodes + 16) run ?_ ?_ ns a form
   · intro env zs v last eq ys ag empty
     cases empty with
     | done endpt =>
@@ -84,27 +148,49 @@ theorem scan_mixed {A K : Site} {I : Init} {Q : String → TraceEnd} {want sizes
       exact ⟨_,_,_,_,res,.step b name (.variant value) next,by simp [node] at bound; omega⟩
     | number b form later =>
       obtain ⟨i,name,init,ih⟩ := binding b rfl
-      have fact : i.ty = .int ∧ ∃ m n, Entry true I .int b.value env [m] [m] n ∧ n ≤ 2 := by
-        cases d with
-        | zero => contradiction
-        | succ =>
-          rcases form with ⟨v,sp,eq⟩ | ⟨r,eq,found⟩
-          · rw [eq,expr] at init
-            simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at init
-            obtain ⟨_,_,rfl⟩ := init
-            rw [eq]
-            exact ⟨rfl,_,1,.literal v sp,by decide⟩
-          · have hit := ag r.use.text
-            rw [found] at hit
-            change env.lookup r.use.text = some .int at hit
-            rw [eq,LocalRef.name,expr] at init
-            simp [resolveValue,hit] at init
-            rw [eq]
-            exact ⟨by cases init; rfl,_,2,.copy r rfl hit,by decide⟩
-      obtain ⟨ty,_,_,value,small⟩ := fact
+      obtain ⟨ty,_,_,_,value,small⟩ := number ag form init
       rw [ty] at ih
       obtain ⟨_,_,_,_,res,next,bound⟩ := ih _ (ag.push _ (.inr ⟨rfl,rfl⟩)) later
       exact ⟨_,_,_,_,res,.step b name value next,by simp [node] at bound; omega⟩
+
+/-- Scan a mixed prefix at any terminal index. Each initializer
+uses the old scope. The suffix sees precisely one new binding. -/
+theorem scan_mixed {A K : Site} {I : Init} {Q : String → TraceEnd} {want sizes} {R : String → Prop}
+    (start : ∀ {ys env u v}, Tracks h ys env → A ys u →
+      expr s h.1.isSome d env false none u = some v →
+      ∃ o ps ws n, v.ty = .tag o ∧ I o u env ps ws n ∧ n ≤ v.size.nodes + 16)
+    (finish : ∀ {ys env v}, Tracks h ys env → K ys e →
+      expr s h.1.isSome d env false want e = some v → v.ty = t.ty →
+      ∃ o ps ws n, R o ∧ Q o env ps ws n ∧ n ≤ v.size.nodes + 16)
+    (run : scanAt d s h.1.isSome ρ false want sizes ss e = some t)
+    (a : Tracks h ns ρ) (form : Code A K ns ss e) :
+    ∃ o ps ws n, R o ∧ Line true I (Q o) ρ ss ps ws n ∧
+      max 16 n + (sizes.map (·.nodes)).sum ≤ t.size.nodes + 16 := by
+  obtain ⟨o,ps,ws,n,r,c,b⟩ := scanWith basic start finish run a form
+  exact ⟨o,ps,ws,n,r,c,Nat.le_of_lt b⟩
+
+/-- The inner scan leaves one strict unit for the block node. Together
+with the enclosing expression node it pays both translator calls. -/
+theorem numeric : NumericSite Numeric := by
+  intro h s d I
+  induction d with
+  | zero => intro _ _ _ _ _ _ bad; contradiction
+  | succ d ih =>
+    intro ns env u i ag form init
+    cases form with
+    | atom b => exact basic ag b init
+    | @block ns ss t p sp body =>
+      rw [expr] at init
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at init
+      obtain ⟨v,loop,rfl⟩ := init
+      obtain ⟨_,ps,ws,n,ty,line,bound⟩ :=
+        scanWith (sizes := []) (t := v) (I := I) (want := none)
+          (Q := fun _ : Unit => Entry true I .int t) (R := fun _ => v.ty = .int)
+          ih (fun _ bad => bad.elim) (fun a shape read eq => by
+            obtain ⟨ty,_,_,_,tr,b⟩ := ih a shape read
+            exact ⟨(),_,_,_,eq.symm.trans ty,tr,b⟩) loop ag body
+      exact ⟨ty,_,_,_,.block (Line.atTail (K := Entry true I .int) (e := t) line),
+        by simp [node]; omega⟩
 
 def PairOf (copies : Bool) (s : Schema) (l r : SExpr) (o : String) : TraceEnd := fun ρ ps ws n =>
   ∃ xs us ys vs a b, Tree copies s 15 (rhsFirst 15 l r) o l ρ xs us a ∧
@@ -118,7 +204,7 @@ theorem Equal.pairOf {l r o ps ws n} (c : Equal s l r o ρ ps ws n) :
   obtain ⟨_,_,_,_,_,_,x,y,rfl,rfl,rfl⟩ := c
   exact ⟨_,_,_,_,_,_,x.tree,y.tree,rfl,rfl,rfl⟩
 
-theorem Allowed.derive {want sel} (a : Tracks h ns ρ) (side : Allowed h d ns e)
+theorem Side.deriveWith {N} (number : NumericSite N) {want sel} (a : Tracks h ns ρ) (side : Side N h d ns e)
     (run : expr s h.1.isSome d ρ false want e = some t)
     (ctx : want = expect sel t.ty) :
     ∃ o ps ws n, t.ty = .tag o ∧ Tree true s d sel o e ρ ps ws n ∧ n ≤ t.size.nodes + 16 := by
@@ -146,16 +232,22 @@ theorem Allowed.derive {want sel} (a : Tracks h ns ρ) (side : Allowed h d ns e)
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
     obtain ⟨v,loop,rfl⟩ := run
     obtain ⟨o,ps,ws,n,ty,chain,bound⟩ :=
-      scan_mixed (sizes := []) (t := v) (I := Tree true s d false)
+      scanWith (sizes := []) (t := v) (I := Tree true s d false)
         (Q := fun o => Tree true s d sel o tail) (R := fun o => v.ty = .tag o)
-        (fun ag inner read => ih ag inner read rfl)
+        number (fun ag inner read => ih ag inner read rfl)
         (fun ag inner read eq => by
           obtain ⟨_,_,_,_,ty,tr,b⟩ := ih (sel := sel) ag inner read (by rw [eq]; exact ctx)
           exact ⟨_,_,_,_,eq.symm.trans ty,tr,b⟩) loop a body
     exact ⟨o,_,_,_,ty,Or.inr ⟨_,_,_,_,_,_,_,rfl,chain,rfl,rfl,rfl⟩,by simp [node]; omega⟩
 
-theorem mixed_equality {l r : SExpr} {sp want} (a : Tracks h ns ρ)
-    (left : Allowed h 15 ns l) (right : Allowed h 15 ns r)
+theorem Allowed.derive {want sel} (a : Tracks h ns ρ) (side : Allowed h d ns e)
+    (run : expr s h.1.isSome d ρ false want e = some t)
+    (ctx : want = expect sel t.ty) :
+    ∃ o ps ws n, t.ty = .tag o ∧ Tree true s d sel o e ρ ps ws n ∧ n ≤ t.size.nodes + 16 :=
+  side.deriveWith basic a run ctx
+
+theorem equalityWith {N} (number : NumericSite N) {l r : SExpr} {sp want} (a : Tracks h ns ρ)
+    (left : Side N h 15 ns l) (right : Side N h 15 ns r)
     (run : expr s h.1.isSome 16 ρ false want (.mk (.binary .eq l r) sp) = some t) :
     ∃ o ps ws n, Comparison s l r o ρ ps ws n ∧ n ≤ t.size.nodes + 16 := by
   rw [expr] at run
@@ -167,18 +259,24 @@ theorem mixed_equality {l r : SExpr} {sp want} (a : Tracks h ns ρ)
       Option.bind_eq_some_iff,pure,Option.some.injEq] at run ⊢
   · obtain ⟨i,hi,j,hj,_,rfl,_,ok,rfl⟩ := run
     have same := same_sort ok
-    obtain ⟨o,_,_,_,li,x,boundX⟩ := left.derive (sel := false) a hi rfl
-    obtain ⟨w,_,_,_,rj,y,boundY⟩ := right.derive (sel := true) a hj (by rw [same]; rfl)
+    obtain ⟨o,_,_,_,li,x,boundX⟩ := left.deriveWith number (sel := false) a hi rfl
+    obtain ⟨w,_,_,_,rj,y,boundY⟩ := right.deriveWith number (sel := true) a hj (by rw [same]; rfl)
     rw [li,rj] at same
     cases same
     exact ⟨_,_,_,_,⟨_,_,_,_,_,_,x,y,rfl,rfl,rfl⟩,by simp [node]; omega⟩
   · obtain ⟨j,hj,i,hi,_,rfl,_,ok,rfl⟩ := run
     have same := same_sort ok
-    obtain ⟨w,_,_,_,rj,y,boundY⟩ := right.derive (sel := false) a hj rfl
-    obtain ⟨o,_,_,_,li,x,boundX⟩ := left.derive (sel := true) a hi (by rw [same]; rfl)
+    obtain ⟨w,_,_,_,rj,y,boundY⟩ := right.deriveWith number (sel := false) a hj rfl
+    obtain ⟨o,_,_,_,li,x,boundX⟩ := left.deriveWith number (sel := true) a hi (by rw [same]; rfl)
     rw [li,rj] at same
     cases same
     exact ⟨_,_,_,_,⟨_,_,_,_,_,_,x,y,rfl,rfl,rfl⟩,by simp [node]; omega⟩
+
+theorem mixed_equality {l r : SExpr} {sp want} (a : Tracks h ns ρ)
+    (left : Allowed h 15 ns l) (right : Allowed h 15 ns r)
+    (run : expr s h.1.isSome 16 ρ false want (.mk (.binary .eq l r) sp) = some t) :
+    ∃ o ps ws n, Comparison s l r o ρ ps ws n ∧ n ≤ t.size.nodes + 16 :=
+  equalityWith basic a left right run
 
 /-- Charge the longer child at each binding and equality, plus one
 for each enclosing node. This bound alone says nothing about checker or translator fuel. -/
@@ -186,9 +284,9 @@ def Schedule (s : Schema) (h : Header) (ps ws : List Mark) :=
   ∃ ss l r sp p o n, h.2.body = .mk ss (.mk (.binary .eq l r) sp) p ∧
     Line true (Tree true s 16 false) (Comparison s l r o) (Sequential.locals h []) ss ps ws n ∧ n ≤ 272
 
-theorem schedule {g : Graph} {m : String} {src : Source} {f : SourceFile}
+theorem scheduleWith {N} (number : NumericSite N) {g : Graph} {m : String} {src : Source} {f : SourceFile}
     (v : Valid g m src) (hf : g.files = [f]) (mem : h ∈ f.ast.items.flatMap headers)
-    (shape : Interleaved h) : ∃ ps ws, Schedule src.layout h ps ws := by
+    (shape : SiteShape N h) : ∃ ps ws, Schedule src.layout h ps ws := by
   obtain ⟨kind,ss,l,r,sp,p,body,form⟩ := shape
   obtain ⟨t,run,_⟩ := body_inputs v hf h mem
   have bound := Sequential.budgets v hf h mem t run
@@ -198,12 +296,17 @@ theorem schedule {g : Graph} {m : String} {src : Source} {f : SourceFile}
   rw [kind] at run
   have start : Tracks h [] (Sequential.locals h []) := fun _ => rfl
   obtain ⟨o,ps,ws,n,_,chain,small⟩ :=
-    scan_mixed (I := Tree true src.layout 16 false) (Q := Comparison src.layout l r) (R := fun _ => True)
-      (fun a form read => form.derive (sel := false) a read rfl)
+    scanWith (I := Tree true src.layout 16 false) (Q := Comparison src.layout l r) (R := fun _ => True)
+      number (fun a form read => form.deriveWith number (sel := false) a read rfl)
       (fun a sides last _ => by
-        obtain ⟨_,_,_,_,ok,lim⟩ := mixed_equality a sides.1 sides.2 last
+        obtain ⟨_,_,_,_,ok,lim⟩ := equalityWith number a sides.1 sides.2 last
         exact ⟨_,_,_,_,trivial,ok,lim⟩) run start form
   exact ⟨ps,ws,ss,l,r,sp,p,o,n,body,chain,by omega⟩
+
+theorem schedule {g : Graph} {m : String} {src : Source} {f : SourceFile}
+    (v : Valid g m src) (hf : g.files = [f]) (mem : h ∈ f.ast.items.flatMap headers)
+    (shape : Interleaved h) : ∃ ps ws, Schedule src.layout h ps ws :=
+  scheduleWith basic v hf mem shape
 
 theorem Schedule.perm {ps ws} (plan : Schedule s h ps ws) : ps.Perm ws := by
   obtain ⟨_,_,_,_,_,_,_,_,c,_⟩ := plan

@@ -62,7 +62,7 @@ theorem hit_init {r : LocalRef}
     obtain ⟨_,a,rfl,rfl⟩ := path t
     obtain ⟨rfl,rfl⟩ := localMark (r := r) a hit
     exact ⟨rfl,rfl,rfl⟩
-  | literal => cases eq
+  | literal | block => cases eq
   | copy x _ found =>
     cases r; cases x; cases eq
     rw [hit] at found
@@ -85,7 +85,7 @@ theorem num_init {r : LocalRef}
       cases tree with
       | bare b => have miss := b.absent; rw [hit] at miss; contradiction
     | use x found => cases r; cases x; cases hp; rw [hit] at found; cases found
-  | literal => cases eq
+  | literal | block => cases eq
   | copy x _ _ => cases r; cases x; cases eq; exact ⟨rfl,rfl,rfl⟩
 
 theorem literal_init {v sp}

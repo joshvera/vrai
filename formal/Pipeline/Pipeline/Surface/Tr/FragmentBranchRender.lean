@@ -56,54 +56,88 @@ def Produces (copies : Bool) (h : Header) (last : St) (K : TraceEnd) (e : SExpr)
     Bound copies last ρ Γ cx → AtHeader h last cx → n + c ≤ k →
     ∃ τ, Q τ ∧ ∃ t : Tm .empty Γ τ, tr k .empty Γ cx e = .ok ⟨τ,t⟩
 
+def RendersEntry (copies : Bool) (h : Header) (last : St) (I : Init) (limit d : Nat) :=
+  ∀ {σ u ρ ps ws n Γ cx k}, Entry copies I σ u ρ ps ws n → n ≤ limit →
+    (∀ m ∈ ps, Read last h last m) → Bound copies last ρ Γ cx → AtHeader h last cx →
+    n+d ≤ k → ∃ τ, Represents last σ τ ∧ ∃ t : Tm .empty Γ τ, tr k .empty Γ cx u = .ok ⟨τ,t⟩
+
+/-- Each initializer takes two of the available units before its
+translation, the suffix takes one. Their budgets use the same maximum. -/
+theorem Line.renderWith {I K ss c limit} {Q : TypedTLA.Ty → Prop}
+    (chain : Line copies I K ρ ss ps ws n) (seen : ∀ m ∈ ps, Read last h last m)
+    (env : Bound copies last ρ Γ cx) (ctx : AtHeader h last cx)
+    (initial : RendersEntry copies h last I limit d) (small : n ≤ limit)
+    (tail : ∀ {ρ ps ws n Γ cx k}, K ρ ps ws n → n ≤ limit → (∀ m ∈ ps, Read last h last m) →
+      Bound copies last ρ Γ cx → AtHeader h last cx → n+c ≤ k →
+      ∃ τ, Q τ ∧ ∃ t : Tm .empty Γ τ, tr k .empty Γ cx e = .ok ⟨τ,t⟩)
+    (depth : d ≤ c) (fuel : n+c+1 ≤ k) :
+    ∃ τ, Q τ ∧ ∃ t : Tm .empty Γ τ, trBlock k .empty Γ cx ss e = .ok ⟨τ,t⟩ := by
+  unfold Line at chain
+  generalize eq : () = z at chain
+  clear eq
+  induction chain generalizing Γ cx k with
+  | done endpoint =>
+    obtain ⟨j,rfl⟩ : ∃ j, k = j+1 := ⟨k-1,by omega⟩
+    rw [trBlock.eq_def]
+    exact tail endpoint small seen env ctx (by omega)
+  | @step b _ ρ n w xs us ps ws ss i name init rest ih =>
+    obtain ⟨here,later⟩ := List.forall_mem_append.mp seen
+    obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
+    obtain ⟨_,tag,v,value⟩ := initial init (by omega) here env ctx (k := j) (by omega)
+    obtain ⟨_,sort,t,run⟩ := ih later (env.push tag b.binder.text)
+      ⟨ctx.state,ctx.unit,ctx.key,ctx.plain⟩ (k := j+1) (by omega) (by omega)
+    refine ⟨_,sort,Tm.letIn (cx.name b.binder.text) v t,?_⟩
+    rw [trBlock.eq_def]
+    simp only [Sequential.Binding.stmt,trLetValue,value,Bind.bind,Except.bind,run]
+    rfl
+
 theorem Entry.render {I σ} (init : Entry copies I σ e ρ ps ws n)
     (seen : ∀ m ∈ ps, Read last h last m) (env : Bound copies last ρ Γ cx)
     (ctx : AtHeader h last cx) (initial : ∀ w u, Produces copies h last (I w u) u (AsTag last w) d)
     (fuel : n+d ≤ k) :
     ∃ τ, Represents last σ τ ∧ ∃ t : Tm .empty Γ τ, tr k .empty Γ cx e = .ok ⟨τ,t⟩ := by
-  cases init with
-  | variant v =>
-    obtain ⟨_,tag,t,run⟩ := initial _ _ v seen env ctx fuel
-    exact ⟨_,.tag tag,t,run⟩
-  | literal v sp =>
-    obtain ⟨j,rfl⟩ : ∃ j, k = j+1 := ⟨k-1,by omega⟩
-    have read := seen _ (.head _) cx ctx.key
-    rw [← ctx.state] at read
-    exact ⟨_,.int,_,Witness.Action.literal j v ctx.plain (by rw [ctx.unit]; exact read)⟩
-  | copy r enabled hit =>
-    obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-    obtain ⟨found,ty⟩ := env.2 enabled _ hit
-    have read := (seen _ (.head _) cx ctx.key).1
-    rw [← ctx.state] at read
-    refine ⟨_,.int,_,Sequential.read r j ctx.plain ?_ found ty⟩
-    intro w mem
-    obtain rfl := List.mem_singleton.mp mem
-    rw [ctx.unit]
-    exact read
+  induction n using Nat.strongRecOn generalizing σ e ρ ps ws Γ cx k with
+  | ind n ih =>
+    cases init with
+    | variant v =>
+      obtain ⟨_,tag,t,run⟩ := initial _ _ v seen env ctx fuel
+      exact ⟨_,.tag tag,t,run⟩
+    | literal v sp =>
+      obtain ⟨j,rfl⟩ : ∃ j, k = j+1 := ⟨k-1,by omega⟩
+      have read := seen _ (.head _) cx ctx.key
+      rw [← ctx.state] at read
+      exact ⟨_,.int,_,Witness.Action.literal j v ctx.plain (by rw [ctx.unit]; exact read)⟩
+    | copy r enabled hit =>
+      obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
+      obtain ⟨found,ty⟩ := env.2 enabled _ hit
+      have read := (seen _ (.head _) cx ctx.key).1
+      rw [← ctx.state] at read
+      refine ⟨_,.int,_,Sequential.read r j ctx.plain ?_ found ty⟩
+      intro w mem
+      obtain rfl := List.mem_singleton.mp mem
+      rw [ctx.unit]
+      exact read
+    | @block ss e p sp ρ ps ws n body =>
+      obtain ⟨j,rfl⟩ : ∃ j, k = j+1 := ⟨k-1,by omega⟩
+      have recurse : RendersEntry copies h last I n d := by
+        intro σ u env xs us i g c b value small
+        exact ih i (by omega) value
+      obtain ⟨_,ty,t,run⟩ := body.line.renderWith (Q := Represents last .int) (c := d) (e := e)
+        (List.forall_mem_cons.mp seen).2 env ctx recurse (Nat.le_refl _)
+        (fun v small => recurse v small) (Nat.le_refl _) (k := j) (by omega)
+      refine ⟨_,ty,t,?_⟩
+      rw [tr,ctx.plain.want]
+      exact run
 
-/-- Each initializer takes two of the available units before its
-translation, the suffix takes one. Their budgets use the same maximum. -/
 theorem Line.render {I K ss c} {Q : TypedTLA.Ty → Prop}
     (chain : Line copies I K ρ ss ps ws n) (seen : ∀ m ∈ ps, Read last h last m)
     (env : Bound copies last ρ Γ cx) (ctx : AtHeader h last cx)
     (initial : ∀ w u, Produces copies h last (I w u) u (AsTag last w) d)
     (tail : Produces copies h last K e Q c) (depth : d ≤ c) (fuel : n+c+1 ≤ k) :
     ∃ τ, Q τ ∧ ∃ t : Tm .empty Γ τ, trBlock k .empty Γ cx ss e = .ok ⟨τ,t⟩ := by
-  induction chain generalizing Γ cx k with
-  | done endpoint =>
-    obtain ⟨j,rfl⟩ : ∃ j, k = j+1 := ⟨k-1,by omega⟩
-    rw [trBlock.eq_def]
-    exact tail endpoint seen env ctx (by omega)
-  | @step b ρ n w xs us ps ws ss i name init rest ih =>
-    obtain ⟨here,later⟩ := List.forall_mem_append.mp seen
-    obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-    obtain ⟨_,tag,v,value⟩ := init.render here env ctx initial (k := j) (by omega)
-    obtain ⟨_,sort,t,run⟩ := ih later (env.push tag b.binder.text)
-      ⟨ctx.state,ctx.unit,ctx.key,ctx.plain⟩ (k := j+1) (by omega)
-    refine ⟨_,sort,Tm.letIn (cx.name b.binder.text) v t,?_⟩
-    rw [trBlock.eq_def]
-    simp only [Sequential.Binding.stmt,trLetValue,value,Bind.bind,Except.bind,run]
-    rfl
+  exact chain.renderWith (Q := Q) (c := c) (d := d) (e := e) seen env ctx
+    (fun v _ read bound atHead => v.render read bound atHead initial)
+    (Nat.le_refl _) (fun v _ => tail v) depth fuel
 
 theorem tree_term (copies h last s d sel o e) :
     Produces copies h last (Tree copies s d sel o e) e (AsTag last o) d := by

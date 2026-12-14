@@ -724,7 +724,25 @@ open Surface
             ``Witness.Interleave.hit_init, ``Witness.Interleave.num_init,
             ``Witness.Interleave.literal_init, ``Witness.Interleave.order,
             ``TypedChain.Branch.mixed_complete, ``Witness.Interleave.complete,
-            ``Witness.Interleave.restored] do
+            ``Witness.Interleave.restored,
+            ``TypedChain.Branch.Walk.line, ``TypedChain.Branch.Line.atTail,
+            ``TypedChain.Branch.Entry.perm, ``TypedChain.Branch.Line.visitFlags,
+            ``TypedChain.Branch.Line.blockFlags, ``TypedChain.Branch.Entry.checked,
+            ``TypedChain.Branch.Returns.endpoint, ``TypedChain.Branch.Checks.executes,
+            ``TypedChain.Branch.Series.map, ``TypedChain.Branch.Allowed.blocks,
+            ``TypedChain.Branch.Interleaved.blocks, ``TypedChain.Branch.basic,
+            ``TypedChain.Branch.scanWith, ``TypedChain.Branch.numeric,
+            ``TypedChain.Branch.Side.deriveWith, ``TypedChain.Branch.equalityWith,
+            ``TypedChain.Branch.scheduleWith, ``TypedChain.Branch.Line.renderWith,
+            ``TypedChain.Branch.include_mixed, ``TypedChain.Branch.block_step,
+            ``TypedChain.Branch.block_terms, ``Witness.IntScope.shape,
+            ``Witness.IntScope.valid, ``Witness.IntScope.flags,
+            ``Witness.IntScope.boundary, ``Witness.IntScope.coverage,
+            ``Witness.IntScope.outside, ``Witness.IntScope.last_site,
+            ``Witness.IntScope.no_group, ``Witness.IntScope.gain,
+            ``Witness.IntScope.endpoint, ``Witness.IntScope.intBlock,
+            ``Witness.IntScope.intGroup, ``Witness.IntScope.order,
+            ``TypedChain.Branch.blocks_complete, ``Witness.IntScope.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

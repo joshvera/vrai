@@ -9,7 +9,7 @@ import Pipeline.Surface.Tr.FragmentTypedChecked
 import Pipeline.Surface.Tr.FragmentTypedTerms
 import Pipeline.Surface.Tr.FragmentNestedCopies
 import Pipeline.Surface.Tr.FragmentBranchOrder
-import Pipeline.Surface.Tr.FragmentInterleaveOrder
+import Pipeline.Surface.Tr.FragmentIntScopeOrder
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -1367,4 +1367,34 @@ theorem restored :
   exact ⟨src,st,t,v,r,f,a,ty,keep,plan,x,y⟩
 
 end Witness.Interleave
+
+/-- Integer-valued blocks in both mixed prefixes. Source shape specifies
+the available arithmetic-free expressions, never a successful run. -/
+theorem TypedChain.Branch.blocks_complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : TypedChain.Branch.BlockCoverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, TypedChain.Branch.MixedPost src.layout h st := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,r,_,bodies,_,reads⟩ := TypedChain.Branch.block_terms v cases
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  refine ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,?_⟩
+  rw [r.prepared.file]
+  exact List.forall_mem_singleton.mpr reads
+
+namespace Witness.IntScope
+open TypedChain
+
+theorem complete (rev : Bool) :
+    ∃ src st t, Valid (graph rev) "tiny" src ∧ Front.run (graph rev) "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph rev) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Branch.Schedule src.layout (head rev) (sourceOrder rev) (checkOrder rev) ∧
+      Final (head rev) (sourceOrder rev) st ∧ Final (head rev) (checkOrder rev) st := by
+  obtain ⟨src,v⟩ := valid rev
+  obtain ⟨st,t,run,full,accepted,typed,retained,post⟩ := Branch.blocks_complete v (coverage rev)
+  obtain ⟨ps,ws,plan,final⟩ :=
+    (post _ (.head _) (head rev) (.tail _ (.tail _ (.head _)))).2 (outside rev)
+  obtain ⟨rfl,rfl⟩ := order plan
+  exact ⟨src,st,t,v,run,full,accepted,typed,retained,plan,final⟩
+
+end Witness.IntScope
 end Pipeline.Surface.Tr.Fragment
