@@ -476,7 +476,17 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.cross_typed,
       ``LexicalGuard.Returns.cross_invariant,
       ``LexicalGuard.Returns.cross_failure,
-      ``LexicalGuard.Returns.cross_global] do
+      ``LexicalGuard.Returns.cross_global,
+      ``LexicalGuard.Returns.guard_fits,
+      ``LexicalGuard.Returns.failure_window,
+      ``LexicalGuard.Returns.offset_rows,
+      ``LexicalGuard.Returns.offset_end,
+      ``LexicalGuard.Returns.offset_expansion,
+      ``LexicalGuard.Returns.offset_source,
+      ``LexicalGuard.Returns.offset_typed,
+      ``LexicalGuard.Returns.offset_top,
+      ``LexicalGuard.Returns.offset_invariant,
+      ``LexicalGuard.Returns.offset_global] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3288,6 +3298,39 @@ private def crossingChecks : IO Unit := do
     throw (IO.userError "cross constrained boundary changed")
   IO.println "cross failed origin retains typed candidates = true"
 
+open LexicalGuard.Returns (near beyond firstFailure) in
+private def offsetChecks : IO Unit := do
+  let g := fun q b => beyond.atThreshold i64max .standard 42 ScalarDemo.Sites.spread
+    ScalarDemo.Sites.across ⟨73,250⟩ ⟨140,249⟩ near 0 q b
+  let low := SpockIR.i64min
+  let last := i64max-1
+  let early := g i64max i64max
+  let next := g last i64max
+  checkEnd "offset at reset" early [.int 0] true true true (some (false,true,false))
+  checkEnd "offset dirty edge" early [.int 1,.int 0] true false true none
+  checkEnd "offset before" next [.int 0] true true false (some (false,false,false))
+  checkEnd "offset first" next [.int 1,.int 0] true true true (some (false,true,false))
+  checkEnd "offset beyond" next [.int 2,.int 1,.int 0] true false true none
+  let _ ← checkBound i64max "offset equal" (g low (low+1)) 0 [1,1] false
+  let _ ← checkBound i64max "offset enabled" (g low (low+2)) 0 [1,1,1] false
+  let _ ← checkBound i64max "offset negative" (g (-1) i64max) last [1,i64max,i64max] false
+  let _ ← checkBound i64max "offset zero" (g 0 i64max) last [1,i64max] false
+  let _ ← checkBound i64max "offset outer" (g low low) i64max [] true
+  let _ ← checkBound i64max "offset disabled" next 0 [1,1] false
+  let m ← checkBound i64max "offset overflow" early 0 [1,1] true
+  unless decide (LexicalGuard.after m.cfg 0 m.next =
+      some [([.int 1],false),([],true),([.int 1],false)]) do
+    throw (IO.userError "offset guard order changed")
+  IO.println "offset error between duplicates = true"
+  unless firstFailure low == i64max && firstFailure 0 == i64max &&
+      firstFailure last == 1 && firstFailure i64max == 0 do
+    throw (IO.userError "offset first failure changed")
+  IO.println "offset signed endpoints = true"
+  for bad in [g (low-1) 0,g (i64max+1) 0,g 0 (low-1),g 0 (i64max+1)] do
+    if (Fragment.bounded bad "demo").isSome then
+      throw (IO.userError "offset invalid literal admitted")
+  IO.println "offset invalid neighbors rejected = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3797,6 +3840,7 @@ private def deadlockControls : IO Unit := do
   movedSurround
   thresholdChecks
   crossingChecks
+  offsetChecks
   namedEquivalence
   namedForward
   invariantMove

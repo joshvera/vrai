@@ -458,6 +458,16 @@ experimental-preservation:
     Cases.LexicalGuard.Returns.cross_invariant
     Cases.LexicalGuard.Returns.cross_failure
     Cases.LexicalGuard.Returns.cross_global
+    Cases.LexicalGuard.Returns.guard_fits
+    Cases.LexicalGuard.Returns.failure_window
+    Cases.LexicalGuard.Returns.offset_rows
+    Cases.LexicalGuard.Returns.offset_end
+    Cases.LexicalGuard.Returns.offset_expansion
+    Cases.LexicalGuard.Returns.offset_source
+    Cases.LexicalGuard.Returns.offset_typed
+    Cases.LexicalGuard.Returns.offset_top
+    Cases.LexicalGuard.Returns.offset_invariant
+    Cases.LexicalGuard.Returns.offset_global
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -971,10 +981,25 @@ experimental-preservation:
     cross guard n=9223372036854775806 -> [1, 9223372036854775807], error=true
     cross outer n=9223372036854775807 -> [], error=true
     cross ordered guard failure = true
-    cross failed origin retains typed candidates = true""".splitlines()
+    cross failed origin retains typed candidates = true
+    endpoint offset at reset some (false, true, false) member=true clean=true replay=true
+    endpoint offset dirty edge none member=true clean=false replay=true
+    endpoint offset before some (false, false, false) member=true clean=true replay=false
+    endpoint offset first some (false, true, false) member=true clean=true replay=true
+    endpoint offset beyond none member=true clean=false replay=true
+    offset equal n=0 -> [1, 1], error=false
+    offset enabled n=0 -> [1, 1, 1], error=false
+    offset negative n=9223372036854775806 -> [1, 9223372036854775807, 9223372036854775807], error=false
+    offset zero n=9223372036854775806 -> [1, 9223372036854775807], error=false
+    offset outer n=9223372036854775807 -> [], error=true
+    offset disabled n=0 -> [1, 1], error=false
+    offset overflow n=0 -> [1, 1], error=true
+    offset error between duplicates = true
+    offset signed endpoints = true
+    offset invalid neighbors rejected = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 985 or len(set(observations)) != 513:
+    if len(set(audits)) != 995 or len(set(observations)) != 528:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
