@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.ScalarVerdict
+import Pipeline.Surface.Tr.Preservation.Exterior
 
 /-! # Experimental #249, variable placements in the four-method request
 
@@ -10,7 +10,6 @@ Only the block check itself ignores the enclosing delimiters.
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.BlockAt
 open _root_.Surface TypedTLA Inventory
 open Capture (start allowed safe comparison stepCx)
-open Fragment.Witness (fileOf select_methods)
 open Witness.Action (context literal return_field)
 
 def header (b : Span) (ss : List SStmt) (e : SExpr) : Header :=
@@ -150,21 +149,17 @@ private def MethodsFit (p : Surround) (m : MethodSites) : Prop :=
 function checks instead of evaluating any body a second time. -/
 private theorem shell (init : Syntax.Placed p.start.2) (step : Syntax.Placed (m.header b ss e).2)
     (allow : Syntax.Placed p.allowed.2) (safe : Syntax.Placed p.safe.2) :
-    wellFormed (m.owned o p b ss e) ↔ Fits p o p.extent ∧ MethodsFit p m := by
+    Outer.single (m.ownedDecl o p b ss e) ↔
+    (p.extent.lo ≤ o ∧ o < p.init.lo ∧ p.invariant.extent.hi ≤ p.extent.hi) ∧ MethodsFit p m := by
   unfold Syntax.Placed at init step allow safe
-  simp only [wellFormed,owned,Witness.withMethods,List.map_cons,List.map_nil,Bool.and_eq_true]
+  simp only [Outer.single,wellFormed,List.map_cons,List.map_nil,Bool.and_eq_true]
   rw [and_iff_right (show (!"capture.spock".isEmpty) = true ∧ ("capture.spock" == "capture.spock") = true by decide)]
-  change ((_ : Nat → List (Option Span) → Option Nat) 0
-    [some ⟨0,16⟩,some ⟨17,36⟩,_,some ⟨315,365⟩,some ⟨366,482⟩]).isSome = true ↔ _
-  with_unfolding_all change ((_ : Nat → List (Option Span) → Option Nat) 36
-    [_,some ⟨315,365⟩,some ⟨366,482⟩]).isSome = true ↔ _
   let i := m.ownedDecl o p b ss e
-  with_unfolding_all change ((_ : Nat → List (Option Span) → Option Nat) 36
+  with_unfolding_all change ((_ : Nat → List (Option Span) → Option Nat) 0
     [(do
         guard i.bounds.isEmpty
         (_ : Span → List (Option Span) → Option Span) i.span
-          ((_ : Ident → Option Span) i.ty :: i.items.map (_ : _root_.Surface.FnItem → Option Span)) : Option Span),
-     some ⟨315,365⟩,some ⟨366,482⟩]).isSome = true ↔ _
+          ((_ : Ident → Option Span) i.ty :: i.items.map (_ : _root_.Surface.FnItem → Option Span)) : Option Span)]).isSome = true ↔ _
   have hi : i.items = [p.start.2, (m.header b ss e).2, p.allowed.2, p.safe.2] := rfl
   simp only [hi,List.map_cons,List.map_nil, show i.bounds.isEmpty = true by rfl, guard, ↓reduceIte, pure_bind]
   rw [init,step,allow,safe]
@@ -198,42 +193,30 @@ private theorem shell (init : Syntax.Placed p.start.2) (step : Syntax.Placed (m.
       guard (identifier i.ty.text && i.ty.span.hi == i.ty.span.lo + i.ty.text.utf8ByteSize)
       return i.ty.span : Option Span)
     rw [hname]
-  change ((_ : Nat → List (Option Span) → Option Nat) 36
-    [(_ : Span → List (Option Span) → Option Span) t [some ⟨o,o+1⟩,some a,some x,some c,some d],
-      some ⟨315,365⟩,some ⟨366,482⟩]).isSome = true ↔ _
-  with_unfolding_all change ((_ : Nat → List (Option Span) → Option Nat) 36
-    [shell,some ⟨315,365⟩,some ⟨366,482⟩]).isSome = true ↔ _
+  change ((_ : Nat → List (Option Span) → Option Nat) 0
+    [(_ : Span → List (Option Span) → Option Span) t [some ⟨o,o+1⟩,some a,some x,some c,some d]]).isSome = true ↔ _
+  with_unfolding_all change ((_ : Nat → List (Option Span) → Option Nat) 0
+    [shell]).isSome = true ↔ _
   have hit (z : Span) : shell = some z ↔
       t.lo < t.hi ∧ t.lo ≤ o ∧ o < a.lo ∧ a.lo < a.hi ∧ a.hi ≤ x.lo ∧ x.lo < x.hi ∧
       x.hi ≤ c.lo ∧ c.lo < c.hi ∧ c.hi ≤ d.lo ∧ d.lo < d.hi ∧ d.hi ≤ t.hi ∧ t = z := by
     simp only [shell, Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq]
     simp [guard, failure, and_assoc, Nat.lt_iff_add_one_le]
-  unfold Fits MethodsFit
+  unfold MethodsFit
   constructor
   · generalize hs : shell = r
     cases r with
     | none => intro h; contradiction
     | some z =>
       obtain ⟨len,lo,lt,la,ax,lx,xc,lc,cd,ld,hi,rfl⟩ := (hit z).mp hs
-      with_unfolding_all change (do
-        guard (36 ≤ t.lo && t.lo < t.hi)
-        guard (t.hi ≤ 315 && 315 < (365 : Nat))
-        return 482 : Option Nat).isSome = true → _
-      intro h
-      obtain ⟨_,h⟩ := Option.isSome_iff_exists.mp h
-      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at h
-      simp [guard,failure] at h
-      exact ⟨⟨h.1.1,lo,lt,hi,h.2.1⟩,la,ax,lx,xc,lc,cd,ld⟩
-  · rintro ⟨⟨left,lo,lt,hi,right⟩,la,ax,lx,xc,lc,cd,ld⟩
+      exact fun _ => ⟨⟨lo,lt,hi⟩,la,ax,lx,xc,lc,cd,ld⟩
+  · rintro ⟨⟨lo,lt,hi⟩,la,ax,lx,xc,lc,cd,ld⟩
     have len : t.lo < t.hi := by unfold t; omega
     rw [(hit t).mpr ⟨len,lo,lt,la,ax,lx,xc,lc,cd,ld,hi,rfl⟩]
     with_unfolding_all change (do
-      guard (36 ≤ t.lo && t.lo < t.hi)
-      guard (t.hi ≤ 315 && 315 < (365 : Nat))
-      return 482 : Option Nat).isSome = true
-    change 36 ≤ t.lo at left
-    change t.hi ≤ 315 at right
-    simp [left,len,right,guard]
+      guard (0 ≤ t.lo && t.lo < t.hi)
+      return t.hi : Option Nat).isSome = true
+    simp [len,guard]
 
 /-- Moving the owner and enclosing extent leaves the independent type
 walk and resource accounting unchanged, even at illegal placements. -/
@@ -245,11 +228,18 @@ theorem read_owner (o' : Nat) (t : Span) :
     List.mapM_cons,List.mapM_nil]
   rfl
 
-/-- Factor the file walk into unchanged method checks and exactly the
-new boundary obligations. No type or acceptance premise is needed. -/
-theorem owner_placement (wf : wellFormed (m.owned o p b ss e)) (o' : Nat) (t : Span) :
-    wellFormed (m.owned o' {p with extent := t} b ss e) ↔ Fits p o' t := by
-  have placed := (header_ranges wf (f := fileOf (m.ownedDecl o p b ss e)) rfl).1
+variable {d : Outer}
+
+/-- Only the four external declarations need a fresh syntax walk.
+These inequalities allow contact with either neighboring declaration. -/
+def FitsFile (d : Outer) (p : Surround) (o : Nat) (t : Span) : Prop :=
+  d.placed ∧ d.structSpan.hi ≤ t.lo ∧ t.lo ≤ o ∧ o < p.init.lo ∧
+    p.invariant.extent.hi ≤ t.hi ∧ t.hi ≤ d.specSpan.lo
+
+theorem file_placement (wf : wellFormed (d.graph (m.ownedDecl o p b ss e)))
+    (d' : Outer) (o' : Nat) (t : Span) :
+    wellFormed (d'.graph (m.ownedDecl o' {p with extent := t} b ss e)) ↔ FitsFile d' p o' t := by
+  have placed := (header_ranges wf (f := d.file (m.ownedDecl o p b ss e)) rfl).1
   have init : Syntax.Placed p.start.2 := placed (some (Witness.ident "S" o),p.start.2) (.head _)
   have step : Syntax.Placed (m.header b ss e).2 :=
     placed (some (Witness.ident "S" o),(m.header b ss e).2) (.tail _ (.head _))
@@ -257,9 +247,27 @@ theorem owner_placement (wf : wellFormed (m.owned o p b ss e)) (o' : Nat) (t : S
     placed (some (Witness.ident "S" o),p.allowed.2) (.tail _ (.tail _ (.head _)))
   have safe : Syntax.Placed p.safe.2 :=
     placed (some (Witness.ident "S" o),p.safe.2) (.tail _ (.tail _ (.tail _ (.head _))))
-  have order := ((shell (o := o) init step allow safe).mp wf).2
-  rw [shell (p := {p with extent := t}) init step allow safe]
-  exact and_iff_left order
+  have order := ((shell (o := o) init step allow safe).mp ((d.separate _).mp wf).2.1).2
+  rw [d'.separate, shell (p := {p with extent := t}) init step allow safe]
+  exact ⟨fun ⟨left,⟨⟨lo,pos,hi⟩,_⟩,a,b⟩ => ⟨left,a,lo,pos,hi,b⟩,
+    fun ⟨left,a,lo,pos,hi,b⟩ => ⟨left,⟨⟨lo,pos,hi⟩,order⟩,a,b⟩⟩
+
+theorem move_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+    (d' : Outer) (o' : Nat) (t : Span) :
+    Valid (d'.graph (m.ownedDecl o' {p with extent := t} b ss e)) "demo" src ↔ FitsFile d' p o' t := by
+  have same := (d'.read_eq _).trans ((read_owner (m := m) (p := p) (o := o)
+    (b := b) (ss := ss) (e := e) o' t).trans ((d.read_eq _).symm.trans v.1))
+  unfold Valid
+  rw [same,and_iff_right rfl,and_iff_left v.2.2]
+  exact file_placement v.2.1 d' o' t
+
+/-- Factor the file walk into unchanged method checks and exactly the
+new boundary obligations. No type or acceptance premise is needed. -/
+theorem owner_placement (wf : wellFormed (m.owned o p b ss e)) (o' : Nat) (t : Span) :
+    wellFormed (m.owned o' {p with extent := t} b ss e) ↔ Fits p o' t := by
+  have h := file_placement (d := .standard) (m := m) (p := p) (o := o)
+    (b := b) (ss := ss) (e := e) wf .standard o' t
+  exact h.trans (and_iff_right (by decide +kernel))
 
 /-- Starting with any legal file, the new span inequalities are
 necessary and sufficient. The exact same Source survives the move. -/
@@ -269,18 +277,31 @@ theorem move_owner (v : Valid (m.owned o p b ss e) "demo" src) (o' : Nat) (t : S
   rw [read_owner (o := o),v.1,and_iff_right rfl,and_iff_left v.2.2]
   exact owner_placement v.2.1 o' t
 
+/-- Recover the schema and all four bindings from the independent
+reader. In particular the complete next path survives relocation. -/
+theorem selection_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src) :
+    src.layout.state = "S" ∧ src.layout.fields = [("n",.int)] ∧
+    src.init = ⟨["S","start"],p.start.2⟩ ∧ src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧
+    src.invariant = ⟨["S","safe"],p.safe.2⟩ ∧ src.next = ⟨["S","step"],(m.header b ss e).2⟩ := by
+  have readOk := (d.read_eq _).symm.trans v.1
+  unfold read at readOk
+  dsimp only [Witness.withMethods] at readOk
+  simp only [List.filterMap_cons, List.filterMap_nil, Option.bind_eq_bind,
+    Option.bind_eq_some_iff, pure, Option.some.injEq] at readOk
+  obtain ⟨_,_,s,schemaOk,_,_,_,requests,_,_,rfl⟩ := readOk
+  have schema : ("S", [("n", SortTy.int)]) = (s.state, s.fields) :=
+    Option.some.inj (congrArg (Option.map (fun a : Schema => (a.state,a.fields))) schemaOk)
+  have selected := congrArg (Option.map (fun t => (t.1.init,t.1.constraint,t.1.invariant,t.1.next))) requests
+  have eq := Prod.mk.inj (Option.some.inj selected.symm)
+  exact ⟨(Prod.mk.inj schema).1.symm,(Prod.mk.inj schema).2.symm,
+    eq.1,(Prod.mk.inj eq.2).1,Prod.mk.inj (Prod.mk.inj eq.2).2⟩
+
 theorem selection_owned (v : Valid (m.owned o p b ss e) "demo" src) : src.init = ⟨["S","start"],p.start.2⟩ ∧
     src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧ src.invariant = ⟨["S","safe"],p.safe.2⟩ ∧
     src.next.decl = (m.header b ss e).2 := by
-  have readOk := v.1
-  unfold read at readOk
-  dsimp only [owned, Witness.withMethods] at readOk
-  simp only [List.filterMap_cons, List.filterMap_nil, Option.bind_eq_bind,
-    Option.bind_eq_some_iff, pure, Option.some.injEq] at readOk
-  obtain ⟨_,_,_,_,_,_,_,requests,_,_,rfl⟩ := readOk
-  have selected := congrArg (Option.map (fun t => (t.1.init,t.1.constraint,t.1.invariant,t.1.next.decl))) requests
-  have eq := Prod.mk.inj (Option.some.inj selected.symm)
-  exact ⟨eq.1,(Prod.mk.inj eq.2).1,Prod.mk.inj (Prod.mk.inj eq.2).2⟩
+  obtain ⟨_,_,i,c,a,n⟩ := selection_file (d := .standard) (m := m) (o := o) (p := p)
+    (b := b) (ss := ss) (e := e) v
+  exact ⟨i,c,a,congrArg Binding.decl n⟩
 
 theorem selection_in (v : Valid (m.surrounded p b ss e) "demo" src) : src.init = ⟨["S","start"],p.start.2⟩ ∧
     src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧ src.invariant = ⟨["S","safe"],p.safe.2⟩ ∧
@@ -325,10 +346,10 @@ structure Between (p : Surround) (m : MethodSites) (b : Span) : Prop where
   inside : Syntax.Inside m.extent b
   beforeAllowed : m.extent.hi ≤ p.constraint.extent.lo
 
-theorem placed_owned (wf : wellFormed (m.owned o p b ss e)) :
+theorem placed_file (wf : wellFormed (d.graph (m.ownedDecl o p b ss e))) :
     m.Between p b ∧ Syntax.Suffix b ss e ∧
     ∃ d r, Syntax.Inside b r ∧ r.hi < b.hi ∧ Syntax.SuffixAt d r ss e := by
-  obtain ⟨placed,order⟩ := header_ranges wf (f := fileOf (m.ownedDecl o p b ss e)) rfl
+  obtain ⟨placed,order⟩ := header_ranges wf (f := d.file (m.ownedDecl o p b ss e)) rfl
   have pos := placed (underS o (m.header b ss e)) (.tail _ (.head _))
   change List.Pairwise _ [underS o p.start,underS o (m.header b ss e),underS o p.allowed,underS o p.safe] at order
   obtain ⟨prior,rest⟩ := List.pairwise_cons.mp order
@@ -394,6 +415,11 @@ theorem placed_owned (wf : wellFormed (m.owned o p b ss e)) :
   change m.result + 1 ≤ b.lo at l
   exact ⟨⟨before,first,second,third,l,⟨by omega,len,stop⟩,after⟩,
     ⟨tail,hi,read,run,room⟩,outer.suffix⟩
+
+theorem placed_owned (wf : wellFormed (m.owned o p b ss e)) :
+    m.Between p b ∧ Syntax.Suffix b ss e ∧
+    ∃ d r, Syntax.Inside b r ∧ r.hi < b.hi ∧ Syntax.SuffixAt d r ss e :=
+  placed_file (d := .standard) (m := m) (o := o) (p := p) (b := b) (ss := ss) (e := e) wf
 
 theorem placed_in (wf : wellFormed (m.surrounded p b ss e)) :
     m.Between p b ∧ Syntax.Suffix b ss e ∧
@@ -544,29 +570,29 @@ private theorem allowed_term {last} (plain : NamedLt.Plain last) :
 
 /-- Combine the four method checks in one traversal. The continuation
 supplies an exact step term from the final reads, never an assumed table. -/
-theorem accepted_owned (trace : TraceIn m b ss e ps xs) (v : Valid (m.owned o p b ss e) "demo" src)
+theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
     {next : Step}
     (exactStep : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
       Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
       blockTr Γ (stepCx last) 1000 ss e = .ok next) :
-    ∃ t, CorrespondsIn m.extent (m.owned o p b ss e) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target next ∧
-      ∃ last, Front.run (m.owned o p b ss e) "demo" = .ok last ∧ Mixed.Names (stepCx last) xs := by
-  have sel := select_methods (i := m.ownedDecl o p b ss e) v
+      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧ Mixed.Names (stepCx last) xs := by
+  obtain ⟨state,fields,i,c,a,decl⟩ := selection_file v
   obtain ⟨f,mo,sp,us,ys,paths,id,st,prep⟩ := prepare v
-  have eq : f = fileOf (m.ownedDecl o p b ss e) := List.singleton_inj.mp prep.file.symm
+  have eq : f = d.file (m.ownedDecl o p b ss e) := List.singleton_inj.mp prep.file.symm
   subst f
-  have order : (fileOf (m.ownedDecl o p b ss e)).ast.items.flatMap headers =
+  have order : (d.file (m.ownedDecl o p b ss e)).ast.items.flatMap headers =
       [underS o p.start,underS o (m.header b ss e),underS o p.allowed,underS o p.safe] := rfl
   have ready := recording_start v prep.file prep.start
   rw [order] at ready
   obtain ⟨beforeStart,tailOrder⟩ := List.pairwise_cons.mp ready.ordered
   have afterStep := (List.pairwise_cons.mp tailOrder).1
-  have scalar := prep.scalar "n" sel.fields
+  have scalar := prep.scalar "n" fields
   obtain ⟨first,atStep⟩ := (zero o p).advance ready scalar []
   have before := (zero o p).keeps id st (ready.inputs _ (.head _)).1 (Nat.zero_le _)
   obtain ⟨step,tail,_,unitN,keepStep,read⟩ :=
-    advance trace atStep (scalar.transfer before.toStable) sel.state sel.fields []
+    advance trace atStep (scalar.transfer before.toStable) state fields []
   have through := before.trans (keepStep 0 (Nat.zero_le _))
   have permit : Extended (underS o p.allowed) :=
     .inl ⟨.visit (.predicate rfl (outer := p.constraint.block) (nest := .lit true p.truth) rfl)⟩
@@ -582,16 +608,16 @@ theorem accepted_owned (trace : TraceIn m b ss e ps xs) (v : Valid (m.owned o p 
   have run := prep.finish v bodies (passed.trans (keep (Nat.zero_le _))).toStable rfl rfl
   let last := paths.lowered id checked
   have layout := scalar.transfer run.stable
-  have slot := layout.slot sel.fields
-  rw [sel.state] at slot
-  have atStart := body_at (f := fileOf (m.ownedDecl o p b ss e)) (h := underS o p.start)
+  have slot := layout.slot fields
+  rw [state] at slot
+  have atStart := body_at (f := d.file (m.ownedDecl o p b ss e)) (h := underS o p.start)
     (by rw [order]; exact .head _)
     (((keepStep _ (beforeStart _ (.head _))).trans (frame _ (beforeStart _ (.tail _ (.head _))))).trans
       (keep (beforeStart _ (.tail _ (.tail _ (.head _))))))
     run.lower.stable run.lower.reads
-  have atEnd := body_at (f := fileOf (m.ownedDecl o p b ss e)) (h := underS o p.safe)
+  have atEnd := body_at (f := d.file (m.ownedDecl o p b ss e)) (h := underS o p.safe)
     (by rw [order]; simp) (Earlier.refl _ checked) run.lower.stable run.lower.reads
-  have atNext := body_at (f := fileOf (m.ownedDecl o p b ss e)) (h := underS o (m.header b ss e))
+  have atNext := body_at (f := d.file (m.ownedDecl o p b ss e)) (h := underS o (m.header b ss e))
     (by rw [order]; exact .tail _ (.head _))
     ((frame _ (afterStep _ (.head _))).trans (keep (afterStep _ (.tail _ (.head _)))))
     run.lower.stable run.lower.reads
@@ -599,7 +625,7 @@ theorem accepted_owned (trace : TraceIn m b ss e ps xs) (v : Valid (m.owned o p 
   have dispatch := clear run.plain layout
   have target : Witness.Action.Layout id (stepCx last) := ⟨run.plain,slot⟩
   have l : Layout src.layout id (stepCx last) "n" :=
-    ⟨sel.fields,⟨run.plain,layout.slot sel.fields⟩,rfl⟩
+    ⟨fields,⟨run.plain,layout.slot fields⟩,rfl⟩
   have unit : last.typeUnits[id]? = some 0 := by
     have units : last.typeUnits = st.typeUnits := by
       have invUnits : checked.typeUnits = mid.typeUnits := by
@@ -607,13 +633,22 @@ theorem accepted_owned (trace : TraceIn m b ss e ps xs) (v : Valid (m.owned o p 
           show Check.lawCopy (underS o p.safe).1 (underS o p.safe).2 = false from rfl]
       simp only [last, Paths.lowered, Paths.withState, Paths.actions, Paths.write, Capture.resolve,
         invUnits,unitP,unitN,(zero o p).type_units]
-    obtain ⟨lt,_⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot sel.fields)
+    obtain ⟨lt,_⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot fields)
     rw [units,declaration_units v prep.file prep.models prep.decl,Array.getElem?_replicate,ite_eq_left lt]
-  obtain ⟨i,c,a,decl⟩ := selection_owned v
-  have body : src.next.decl.body = .mk ss e b := by rw [decl]; rfl
-  have params : src.next.decl.params = [] := by rw [decl]; rfl
-  have built := (selected_block (st := last) (i := m.ownedDecl o p b ss e) v params body run.plain.effects).trans
-    (exactStep reads.1 dispatch locals l)
+  have built : stepActOf last .int src.next.resolved Γ true = .ok next := by
+    rw [decl]
+    have checkedStep : Cx.checkedState
+        {st := last, unit := 0, key := "S::step", fn := "step", stack := ["step"]} (m.header b ss e).2 =
+        .ok (Capture.stepCx last) := by
+      rw [Cx.checkedState, run.plain.effects]
+      rfl
+    unfold stepActOf stepIn Binding.resolved
+    change (do
+      let cx ← Cx.checkedState
+        {st := last, unit := 0, key := "S::step", fn := "step", stack := ["step"]} (m.header b ss e).2
+      blockTr Γ cx 1000 ss e) = _
+    rw [checkedStep]
+    exact exactStep reads.1 dispatch locals l
   have init := zero_term ready atStart run.plain slot
   have allow := allowed_term (p := p) run.plain
   have inv := ReceiverLt.translate cmp atSafe atEnd run.plain layout
@@ -634,20 +669,36 @@ theorem accepted_owned (trace : TraceIn m b ss e ps xs) (v : Valid (m.owned o p 
     exact n
   have int := (Prod.mk.inj (Except.ok.inj
     ((requests.full_layout full names).1.symm.trans (run.state_of layout)))).2
+  have exactModel : t.model.M = Capture.target next := by
+    obtain ⟨u,n,r,w,f,g,h,j,model,_⟩ := kept
+    rw [i] at f
+    rw [c] at h
+    rw [a] at j
+    generalize t.model.S = S at int u n r w f g h j model
+    subst S
+    obtain rfl := Except.ok.inj (f.symm.trans init)
+    obtain rfl := Except.ok.inj (g.symm.trans built)
+    obtain rfl := Except.ok.inj (h.symm.trans allow)
+    obtain rfl := Except.ok.inj (j.symm.trans inv)
+    exact model
   refine ⟨t,⟨last,id,run.front,requests.state,target,reads,full,run.acceptEq.trans full,typed,kept,int,
-    retained_next (i := m.ownedDecl o p b ss e) v params body target (trace.form reads.1 dispatch locals) kept int⟩,
-    by rw [names,a]; rfl,?_,last,run.front,locals⟩
-  obtain ⟨u,n,r,w,f,g,h,j,model,_⟩ := kept
-  rw [i] at f
-  rw [c] at h
-  rw [a] at j
-  generalize t.model.S = S at int u n r w f g h j model
-  subst S
-  obtain rfl := Except.ok.inj (f.symm.trans init)
-  obtain rfl := Except.ok.inj (g.symm.trans built)
-  obtain rfl := Except.ok.inj (h.symm.trans allow)
-  obtain rfl := Except.ok.inj (j.symm.trans inv)
-  exact model
+    ?_⟩,by rw [names,a]; rfl,exactModel,last,run.front,locals⟩
+  intro n
+  obtain ⟨term,tr,agree⟩ := (trace.form reads.1 dispatch locals).preserves l
+  obtain rfl := Except.ok.inj (tr.symm.trans (exactStep reads.1 dispatch locals l))
+  rw [exactModel]
+  simp only [successors,decl,entry,header,Witness.step]
+  exact agree (RelatedEnv.start "n" n last)
+
+theorem accepted_owned (trace : TraceIn m b ss e ps xs) (v : Valid (m.owned o p b ss e) "demo" src)
+    {next : Step}
+    (exactStep : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
+      Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
+      blockTr Γ (stepCx last) 1000 ss e = .ok next) :
+    ∃ t, CorrespondsIn m.extent (m.owned o p b ss e) src ps t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target next ∧
+      ∃ last, Front.run (m.owned o p b ss e) "demo" = .ok last ∧ Mixed.Names (stepCx last) xs :=
+  accepted_file (d := .standard) (o := o) (p := p) trace v exactStep
 
 theorem accepted_in (trace : TraceIn m b ss e ps xs) (v : Valid (m.surrounded p b ss e) "demo" src)
     {next : Step}

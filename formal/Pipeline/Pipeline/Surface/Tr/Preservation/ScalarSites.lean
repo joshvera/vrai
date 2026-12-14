@@ -9,7 +9,7 @@ No relationship to a particular text or exporter is required.
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo
 open _root_.Surface
-open BlockAt (MethodSites Surround)
+open BlockAt (MethodSites Surround Outer)
 
 structure Sites where
   first : Span
@@ -46,6 +46,9 @@ def body (q : Int) : List SStmt := [
 def result : SExpr :=
   .mk (.struct (Witness.path "S" a.owner) []
     [(Witness.ident "n" a.label,some (Witness.ref "x" a.useAt))] none) a.record
+
+def atFile (d : Outer) (o : Nat) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :=
+  d.graph (m.ownedDecl o p b (a.body q) a.result)
 
 def atOwner (o : Nat) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :=
   m.owned o p b (a.body q) a.result
@@ -108,11 +111,15 @@ theorem contain_in {p : Span} {d : Nat} (sub : Syntax.Inside region p)
     List.forall_mem_singleton.mpr (sub.trans (mid.trans (last.trans ret.one_field.1))),
     List.pairwise_singleton _ _⟩
 
-theorem places_owned {o p m b} (wf : wellFormed (a.atOwner o p m b q)) :
+theorem places_file {d o p m b} (wf : wellFormed (a.atFile d o p m b q)) :
     a.InRegion m.extent ∧ m.Between p b ∧ Syntax.Inside b a.record ∧ a.record.hi < b.hi := by
-  obtain ⟨order,_,_,_,inside,strict,seq⟩ := MethodSites.placed_owned wf
+  obtain ⟨order,_,_,_,inside,strict,seq⟩ := MethodSites.placed_file wf
   obtain ⟨ok,ret⟩ := contain_in (order.inside.trans inside) seq
   exact ⟨ok,order,inside.trans ret,Nat.lt_of_le_of_lt ret.2.2 strict⟩
+
+theorem places_owned {o p m b} (wf : wellFormed (a.atOwner o p m b q)) :
+    a.InRegion m.extent ∧ m.Between p b ∧ Syntax.Inside b a.record ∧ a.record.hi < b.hi :=
+  places_file (d := .standard) (o := o) (p := p) (m := m) (a := a) (b := b) (q := q) wf
 
 theorem places_in {p m b} (wf : wellFormed (a.atSites p m b q)) :
     a.InRegion m.extent ∧ m.Between p b ∧ Syntax.Inside b a.record ∧ a.record.hi < b.hi :=

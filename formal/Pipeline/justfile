@@ -249,6 +249,18 @@ experimental-preservation:
     Cases.ScalarDemo.Sites.PreservedOwned.verdict Cases.ScalarDemo.Sites.PreservedOwned.endpoint
     Cases.ScalarDemo.Sites.PreservedOwned.named_results Cases.ScalarDemo.Sites.relocate_owned
     Cases.ScalarDemo.Sites.move_iff Cases.ScalarDemo.Sites.owner_windows
+    Cases.BlockAt.Outer.read_eq Cases.BlockAt.Outer.separate
+    Cases.BlockAt.MethodSites.file_placement Cases.BlockAt.MethodSites.move_file
+    Cases.BlockAt.MethodSites.selection_file Cases.BlockAt.MethodSites.placed_file
+    Cases.BlockAt.MethodSites.accepted_file Cases.ScalarDemo.Sites.places_file
+    Cases.ScalarDemo.Sites.fits_file Cases.ScalarDemo.Sites.valid_file
+    Cases.ScalarDemo.Sites.file_window Cases.ScalarDemo.Sites.trace_file
+    Cases.ScalarDemo.Sites.accepted_file Cases.ScalarDemo.Sites.fixed_file
+    Cases.ScalarDemo.Sites.preserve_file Cases.ScalarDemo.Sites.PreservedFile.edges
+    Cases.ScalarDemo.Sites.PreservedFile.source Cases.ScalarDemo.Sites.PreservedFile.verdict
+    Cases.ScalarDemo.Sites.PreservedFile.endpoint Cases.ScalarDemo.Sites.PreservedFile.named_results
+    Cases.ScalarDemo.Sites.relocate_file Cases.ScalarDemo.Sites.move_file_iff
+    Cases.ScalarDemo.Sites.file_windows Cases.ScalarDemo.Sites.file_neighbors
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -270,7 +282,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 679 or len(set(observations)) != 18:
+    if len(set(audits)) != 703 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

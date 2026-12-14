@@ -243,7 +243,19 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.PreservedOwned.edges, ``ScalarDemo.Sites.PreservedOwned.source,
       ``ScalarDemo.Sites.PreservedOwned.verdict, ``ScalarDemo.Sites.PreservedOwned.endpoint,
       ``ScalarDemo.Sites.PreservedOwned.named_results, ``ScalarDemo.Sites.relocate_owned,
-      ``ScalarDemo.Sites.move_iff, ``ScalarDemo.Sites.owner_windows] do
+      ``ScalarDemo.Sites.move_iff, ``ScalarDemo.Sites.owner_windows,
+      ``BlockAt.Outer.read_eq, ``BlockAt.Outer.separate,
+      ``BlockAt.MethodSites.file_placement, ``BlockAt.MethodSites.move_file,
+      ``BlockAt.MethodSites.selection_file, ``BlockAt.MethodSites.placed_file,
+      ``BlockAt.MethodSites.accepted_file, ``ScalarDemo.Sites.places_file,
+      ``ScalarDemo.Sites.fits_file, ``ScalarDemo.Sites.valid_file,
+      ``ScalarDemo.Sites.file_window, ``ScalarDemo.Sites.trace_file,
+      ``ScalarDemo.Sites.accepted_file, ``ScalarDemo.Sites.fixed_file,
+      ``ScalarDemo.Sites.preserve_file, ``ScalarDemo.Sites.PreservedFile.edges,
+      ``ScalarDemo.Sites.PreservedFile.source, ``ScalarDemo.Sites.PreservedFile.verdict,
+      ``ScalarDemo.Sites.PreservedFile.endpoint, ``ScalarDemo.Sites.PreservedFile.named_results,
+      ``ScalarDemo.Sites.relocate_file, ``ScalarDemo.Sites.move_file_iff,
+      ``ScalarDemo.Sites.file_windows, ``ScalarDemo.Sites.file_neighbors] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1781,6 +1793,52 @@ private def scalarOwners : IO Unit := do
     localReads st [(if o == 74 then 175 else 247,"x")]
     if o == 36 || o == 74 then scalarAt input
 
+/-- Move both neighbors and the four references. Inspect the actual
+checker writes and run the same replay at each new layout. -/
+private def scalarFiles : IO Unit := do
+  let d := ScalarDemo.Sites.extended
+  let a := ScalarDemo.Sites.outside
+  let p := {ScalarDemo.Sites.spread with extent := ⟨14,340⟩}
+  let m := ScalarDemo.Sites.across
+  let b : Span := ⟨73,250⟩
+  let expanded := fun sites => a.atFile sites 14 p m b
+  for bad in [{d with structSpan := ⟨6,15⟩}, {d with specSpan := ⟨339,390⟩},
+      {d with enumSpan := ⟨0,7⟩}, {d with field := ⟨7,15⟩}, {d with modelSpan := ⟨389,510⟩},
+      {d with next.ref.method := 362}, {d with constraintSeq := ⟨413,421⟩},
+      {d with invariantSeq := ⟨436,441⟩}, {d with setting := ⟨441,452⟩}] do
+    let g := expanded bad 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "expected outer placement rejection")
+  -- Same span and width, wrong role. The spec must select an action.
+  let entries := d.spec.entries.set 1
+    (.set (Fragment.Witness.ident "next" d.next.key) (d.next.ref.term "safe") d.next.span)
+  let spec := {d.spec with entries}
+  let f := d.file (m.ownedDecl 14 p b (a.body 2) a.result)
+  let wrong : Graph := ⟨"capture.spock",".",["demo"],[("demo",none)],
+    [{f with ast := ⟨f.ast.items.set 3 (.spec spec)⟩}]⟩
+  unless Fragment.wellFormed wrong && (Fragment.read wrong "demo").isNone &&
+      (Fragment.bounded wrong "demo").isNone && (accept wrong "demo" matches .error _) do
+    throw (IO.userError "wrong next role accepted")
+  let other := ScalarDemo.Sites.compressed
+  let reduced := ScalarDemo.Sites.original.atFile other 74
+    {ScalarDemo.Sites.packed with extent := ⟨74,236⟩} ScalarDemo.Sites.tight ⟨118,179⟩
+  for (sites,input) in [(d,expanded d),(other,reduced)] do
+    let .ok st := Pipeline.Surface.Front.run (input 2) "demo"
+      | throw (IO.userError "relocated file front failed")
+    for (setting,key) in [(sites.init,"S::start"),(sites.next,"S::step"),
+        (sites.constraints,"S::allowed"),(sites.invariants,"S::safe")] do
+      let sp := setting.ref.span
+      let some (.fn fn) := st.resAt.get? (0,sp.lo,sp.hi)
+        | throw (IO.userError s!"missing request at {sp.lo}")
+      unless fn == key do throw (IO.userError s!"wrong request at {sp.lo}")
+    let old := BlockAt.Outer.standard
+    for stale in [old.init,old.next,old.constraints,old.invariants] do
+      let sp := stale.ref.span
+      unless (st.resAt.get? (0,sp.lo,sp.hi)).isNone do
+        throw (IO.userError s!"stale request at {sp.lo}")
+    scalarAt input
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1871,6 +1929,7 @@ private def replayOrigins : IO Unit := do
   scalarMethods
   scalarSurroundings
   scalarOwners
+  scalarFiles
   prefixBounds
   blockRoom
   siblingOrder
