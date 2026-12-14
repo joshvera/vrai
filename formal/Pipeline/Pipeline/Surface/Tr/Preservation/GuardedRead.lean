@@ -55,14 +55,15 @@ theorem Input.condition (a : Input s (guardedRead lo pos e)) :
 /-- For less-than the name index of Test is unused. Each operand
 resolves in the aligned scope, including names other than x. Depth
 twelve leaves at most eleven levels per operand, costing 33 fuel. -/
-theorem aligned_lt {t env sc k} (ctx : Aligned env sc) (fuel : 33 ≤ k)
+theorem aligned_lt_at {t env sc k d} (ctx : Aligned env sc) (fuel : 33 ≤ k)
     (test : Test "x" (.mk (.binary .lt l r) sp) w n)
     (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))
-    (run : expr s true 14 env false (some .bool)
-      (.mk (.binary .lt l r) sp) = some t) (size : t.size.depth ≤ 12) :
+    (run : expr s true d env false (some .bool)
+      (.mk (.binary .lt l r) sp) = some t) (size : t.size.depth + 2 ≤ d) (cap : d ≤ 14) :
     n ≤ t.size.depth ∧ (∀ u ∈ w.names, sc.lookup u.2 = some .int) ∧
     ∀ {id cx Δ}, Visible sc cx Δ → NumericSites cx → Mixed.Names cx w.names →
-      ∃ term, Guard id cx "n" Δ 14 (k+3) (.mk (.binary .lt l r) sp) term := by
+      ∃ term, Guard id cx "n" Δ d (k+3) (.mk (.binary .lt l r) sp) term := by
+  obtain ⟨d,rfl⟩ : ∃ j, d = j+1 := ⟨d-1,by omega⟩
   rw [expr] at run
   simp only [show (_root_.Surface.BinaryOp.lt == .eq) = false from rfl,Bool.false_and,
     Bool.false_eq_true,↓reduceIte,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
@@ -72,7 +73,7 @@ theorem aligned_lt {t env sc k} (ctx : Aligned env sc) (fuel : 33 ≤ k)
     obtain ⟨_,_,ret⟩ := Option.bind_eq_some_iff.mp ok
     cases eq : i.ty <;> rw [eq] at ret <;> first | rfl | contradiction
   have tj := (agree ok).mp ti
-  change (node [i.size,j.size]).depth ≤ 12 at size
+  change (node [i.size,j.size]).depth + 2 ≤ d+1 at size
   have il := child_depth (x := i.size) (.head [j.size])
   have jr := child_depth (x := j.size) (.tail i.size (.head []))
   cases test with
@@ -80,9 +81,9 @@ theorem aligned_lt {t env sc k} (ctx : Aligned env sc) (fuel : 33 ≤ k)
     have a := operand_depth left hi
     have b := operand_depth right hj
     obtain ⟨ll,lr⟩ := Mixed.operands loc
-    obtain ⟨bl,nl⟩ := operand_number (d := 13) (k := k) left ll hi ti
+    obtain ⟨bl,nl⟩ := operand_number (d := d) (k := k) left ll hi ti
       ctx.integers (by omega) (by omega)
-    obtain ⟨br,nr⟩ := operand_number (d := 13) (k := k) right lr hj tj
+    obtain ⟨br,nr⟩ := operand_number (d := d) (k := k) right lr hj tj
       ctx.integers (by omega) (by omega)
     refine ⟨by change _ ≤ (node [i.size,j.size]).depth; omega,?_,?_⟩
     · intro p mem
@@ -91,6 +92,16 @@ theorem aligned_lt {t env sc k} (ctx : Aligned env sc) (fuel : 33 ≤ k)
       obtain ⟨_,lhs⟩ := nl (id := id) vis disp fun p h => names p ((visit_names _ _ _ _ p).mpr (.inl h))
       obtain ⟨_,rhs⟩ := nr (id := id) vis disp fun p h => names p ((visit_names _ _ _ _ p).mpr (.inr h))
       exact ⟨_,.lt sp lhs rhs (disp _ (Mixed.within ll)) (disp _ (Mixed.within lr))⟩
+
+theorem aligned_lt {t env sc k} (ctx : Aligned env sc) (fuel : 33 ≤ k)
+    (test : Test "x" (.mk (.binary .lt l r) sp) w n)
+    (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))
+    (run : expr s true 14 env false (some .bool)
+      (.mk (.binary .lt l r) sp) = some t) (size : t.size.depth ≤ 12) :
+    n ≤ t.size.depth ∧ (∀ u ∈ w.names, sc.lookup u.2 = some .int) ∧
+    ∀ {id cx Δ}, Visible sc cx Δ → NumericSites cx → Mixed.Names cx w.names →
+      ∃ term, Guard id cx "n" Δ 14 (k+3) (.mk (.binary .lt l r) sp) term := by
+  exact aligned_lt_at ctx fuel test loc run (by omega) (by decide)
 
 theorem checked_lt {t} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
     (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))

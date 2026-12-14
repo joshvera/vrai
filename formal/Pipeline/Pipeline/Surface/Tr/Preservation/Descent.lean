@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Levels
+import Pipeline.Surface.Tr.Preservation.GuardedPrefix
 
 /-!
 # Experimental #249, bounded induction over nested choices
@@ -16,7 +16,8 @@ variable {s : Schema} {ss : List SStmt} {qs : List Int} {w : Writes} {src : Sour
 /-- The lower edge can move past earlier arms. Reserve the return at
 168 only for depths the independent block check can reach. This lets
 the original fixed-start rule discharge placement from depth alone. -/
-theorem descendAt {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
+theorem descendStatements {g env t p m d k i lo}
+    (syntaxOK : lo+4*qs.length ≤ 168 → ChoiceList.Statements g ss (lo+4*qs.length) w)
     (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env [("x",.int)])
     (input : block s true (expr s true d) env true (some .state)
       (.mk (body lo ss qs).1 (body lo ss qs).2 p) = some t)
@@ -28,12 +29,13 @@ theorem descendAt {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
   induction qs generalizing lo i m d k env t p with
   | nil =>
     simp only [body,marks,List.length_nil,Nat.mul_zero,Nat.add_zero] at syntaxOK input room ⊢
-    obtain ⟨size,_,_,step,loop,limit⟩ := series_loop input
+    obtain ⟨size,_,_,step,req,loop,limit⟩ := statement_loop input
     have upper := room (by omega)
-    obtain ⟨_,fits,seq,frames⟩ := syntaxOK.framed (m := m) (k := k) enums step ctx loop
+    obtain ⟨_,fits,frames,form⟩ := (syntaxOK upper).deriveAt (m := m) (k := k)
+      enums step req ctx loop
       (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega))
-      (by omega) (by omega) (by omega) (by omega) (by omega)
-    exact ⟨by omega,fits,fun p a live => frames.block p a live,seq.form⟩
+      lower (by omega) (by omega) (by omega)
+    exact ⟨by omega,fits,fun p a live => frames.block p a live,form⟩
   | cons q qs ih =>
     obtain ⟨d,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
     obtain ⟨m,rfl⟩ : ∃ j, m = j+3 := ⟨m-3,by omega⟩
@@ -55,6 +57,18 @@ theorem descendAt {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
     have upper := room (by omega)
     simp only [body,marks,List.length_cons]
     exact ⟨by omega,push_fit fits (by omega),inner.push q (by omega) (by omega)⟩
+
+theorem descendAt {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
+    (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env [("x",.int)])
+    (input : block s true (expr s true d) env true (some .state)
+      (.mk (body lo ss qs).1 (body lo ss qs).2 p) = some t)
+    (budget : t.size.depth + 3*i ≤ 10) (lower : 143 ≤ lo)
+    (room : i+qs.length ≤ 2 → lo+4*qs.length ≤ 168)
+    (depth : d+2*i = 14) (check : m+3*i = 99968) (fuel : k+6*i = 994) :
+    i+qs.length ≤ 2 ∧ Fits ⟨lo,stop qs.length⟩ (marks lo w qs) ∧
+    Layer m d k (body lo ss qs) (marks lo w qs) := by
+  exact descendStatements (g := false) (fun h => ChoiceList.Statements.of_series syntaxOK h)
+    enums ctx input budget lower room depth check fuel
 
 theorem descend {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
     (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env [("x",.int)])

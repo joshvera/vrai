@@ -34,6 +34,11 @@ theorem Arm.width {e w} (a : Arm e w) : e.sp.lo + 10 ≤ e.sp.hi := by
     change 143 + 10 ≤ Levels.stop qs.length
     unfold Levels.stop
     omega
+  | guarded start qs shape =>
+    have room := shape.room
+    change start + 10 ≤ Levels.stop qs.length
+    unfold Levels.stop
+    omega
   | placed start qs _ room =>
     change start + 10 ≤ Levels.stop qs.length
     unfold Levels.stop
@@ -81,6 +86,14 @@ private theorem nested_bounds {s e w start ss qs} (a : Arm e w)
   | nested ns shape =>
     have depth := (nested_checked (start := 143) (qs := ns) shape enums lower (by omega) input).1
     have left : 143 = start := congrArg (fun x : SExpr => x.sp.lo) eq
+    have right : Levels.stop ns.length = Levels.stop qs.length :=
+      congrArg (fun x : SExpr => x.sp.hi) eq
+    unfold Levels.stop at right
+    omega
+  | guarded p ns shape =>
+    have depth := (guarded_nested_checked (start := p) (qs := ns) shape enums lower input).1
+    have room := shape.room
+    have left : p = start := congrArg (fun x : SExpr => x.sp.lo) eq
     have right : Levels.stop ns.length = Levels.stop qs.length :=
       congrArg (fun x : SExpr => x.sp.hi) eq
     unfold Levels.stop at right

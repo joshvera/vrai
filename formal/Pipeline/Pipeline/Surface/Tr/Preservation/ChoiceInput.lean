@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Descent
+import Pipeline.Surface.Tr.Preservation.Levels
 
 /-!
 # Experimental #249, source syntax for heterogeneous action alternatives
@@ -86,6 +86,8 @@ inductive Arm : SExpr → Writes → Prop where
       Arm (blockAt ⟨143,Levels.stop qs.length⟩ (Levels.body 143 ss qs)) (Levels.marks 143 w qs)
   | placed (start : Nat) (qs : List Int) {ss w} (shape : Series ss (start+4*qs.length) w)
       (room : start+4*qs.length ≤ 168) :
+      Arm (nestedAt start ss qs) (Levels.marks start w qs)
+  | guarded (start : Nat) (qs : List Int) {ss w} (shape : Guarded ss (start+4*qs.length) w) :
       Arm (nestedAt start ss qs) (Levels.marks start w qs)
   | requireLt {lo pos l r sp w n} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
       (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp)) :

@@ -36,43 +36,31 @@ theorem Input.guard_loop (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
       forIn ss ([("x",SortTy.int),("self",.state)],[]) f = some final ∧
       ∀ z ∈ final.2, z.depth < 10 := by
   obtain ⟨_,run,size⟩ := input.block
-  simp only [Fragment.block,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
-  obtain ⟨final,loop,out,_,rfl⟩ := run
-  refine ⟨_,final,?_,?_,loop,?_⟩
-  · intro x p pat stmt val env sizes res step
-    simp only [one,Option.mapM_none,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,
-      Option.some.injEq] at step
-    obtain ⟨_,⟨_,short,rfl⟩,_,rfl,u,check,_,_,rfl⟩ := step
-    refine ⟨?_,u,check,rfl⟩
-    simp only [one,Option.bind_eq_bind,short,Option.bind_some,pure]
-  · intro e stmt env sizes res step
-    simp only [Option.bind_eq_some_iff,Option.some.injEq] at step
-    obtain ⟨_,_,t,check,_,_,rfl⟩ := step
-    exact ⟨t,check,rfl⟩
-  · intro z mem
-    exact Nat.lt_of_lt_of_le (child_depth (x := z) (.tail out.size mem)) size
+  obtain ⟨_,f,final,step,req,loop,limit⟩ := statement_loop run
+  exact ⟨f,final,step,req,loop,fun z mem => Nat.lt_of_lt_of_le (limit z mem) size⟩
 
 /-- The bound is on the initializers and comparisons still to visit.
 Their spans are disjoint and nonempty, ending by the return at 168. -/
-theorem Statements.derive {g} {f : BlockStep} {sizes final} (shape : Statements g ss lo w)
-    (enums : s.enums = [("E",["A","B"])]) (step : LetStep s 14 f)
+theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : Statements g ss lo w)
+    (enums : s.enums = [("E",["A","B"])]) (step : LetStep s d f)
     (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
-      ∃ t, expr s true 14 env false (some .bool) e = some t ∧
+      ∃ t, expr s true d env false (some .bool) e = some t ∧
         out = .yield (env,node [t.size] :: sizes))
     (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
-    (depth : ∀ z ∈ final.2, z.depth < 14) (lower : 143 ≤ lo)
-    (fuel : 2*(168-lo) + 48 ≤ k) :
-    (∀ z ∈ sizes, z.depth < 14) ∧ Fits ⟨lo,181⟩ w ∧
-    Recording.Framed 99968 sc ss w.types w.names ∧
+    (depth : ∀ z ∈ final.2, z.depth < d) (lower : 143 ≤ lo)
+    (small : 2 ≤ d ∧ d ≤ 14) (checker : 72 ≤ m) (fuel : 2*(168-lo) + 48 ≤ k) :
+    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,181⟩ w ∧
+    Recording.Framed m sc ss w.types w.names ∧
     ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
-      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ 14 k ss useX := by
+      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ d k ss useX := by
   induction shape generalizing env sc sizes k with
   | @finish lo room =>
     simp only [List.forIn_nil,pure,Option.some.injEq] at loop
     subst final
     obtain ⟨b,rfl⟩ : ∃ b, k = b+8 := ⟨k-8,by omega⟩
-    refine ⟨depth,⟨?_,?_⟩,Recording.Framed.finish 99968 ctx.returnX,
-      (Suffix.finish 99968 12 b sc ctx.returnX).form⟩
+    obtain ⟨j,rfl⟩ : ∃ j, d = j+2 := ⟨d-2,by omega⟩
+    refine ⟨depth,⟨?_,?_⟩,Recording.Framed.finish m ctx.returnX,
+      (Suffix.finish m j b sc ctx.returnX).form⟩
     · constructor <;> simp [returned,Mixed.Distinct,Syntax.Inside,Span.mk.injEq] <;> omega
     · constructor <;> simp [letNames,Syntax.Inside] <;> omega
   | @check g lo stmt l r sp w n ss v tree loc rest ih =>
@@ -90,7 +78,8 @@ theorem Statements.derive {g} {f : BlockStep} {sizes final} (shape : Statements 
     have wide : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp) := by
       obtain ⟨d,p,hit,ok⟩ := loc
       exact ⟨d,p,hit,Syntax.Inside.trans (by unfold Syntax.Inside; dsimp; omega) ok⟩
-    obtain ⟨height,bound,guard⟩ := aligned_lt (k := b) ctx (by omega) tree wide run (by omega)
+    obtain ⟨height,bound,guard⟩ := aligned_lt_at (k := b) ctx (by omega) tree wide run
+      (by omega) small.2
     refine ⟨fun z mem => before z (.tail _ mem),
       (tree.ranges loc).concat fit ?_ ?_ (Nat.le_refl _),?_,?_⟩
     · exact ⟨left,width,by change sp.hi ≤ 181; omega⟩
@@ -125,7 +114,7 @@ theorem Statements.derive {g} {f : BlockStep} {sizes final} (shape : Statements 
     have wide : Syntax.Located ⟨89,233⟩ e := by
       obtain ⟨d,q,hit,ok⟩ := loc
       exact ⟨d,q,hit,Syntax.Inside.trans (by unfold Syntax.Inside; dsimp; omega) ok⟩
-    obtain ⟨bound,num⟩ := operand_number (d := 14) (k := b) tree wide run ty ctx.integers
+    obtain ⟨bound,num⟩ := operand_number (d := d) (k := b) tree wide run ty ctx.integers
       (by omega) (by omega)
     refine ⟨fun z mem => before z (.tail _ mem),
       (tree.ranges loc).1.concat fit ?_ ?_ (Nat.le_refl _),
@@ -146,6 +135,20 @@ theorem Statements.derive {g} {f : BlockStep} {sizes final} (shape : Statements 
         omega
       exact .bind x p pat stmt name src dst value
         (form (visible.push x.text) fn (List.forall_mem_append.mp hits).1 disp later)
+
+theorem Statements.derive {g} {f : BlockStep} {sizes final} (shape : Statements g ss lo w)
+    (enums : s.enums = [("E",["A","B"])]) (step : LetStep s 14 f)
+    (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+      ∃ t, expr s true 14 env false (some .bool) e = some t ∧
+        out = .yield (env,node [t.size] :: sizes))
+    (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
+    (depth : ∀ z ∈ final.2, z.depth < 14) (lower : 143 ≤ lo)
+    (fuel : 2*(168-lo) + 48 ≤ k) :
+    (∀ z ∈ sizes, z.depth < 14) ∧ Fits ⟨lo,181⟩ w ∧
+    Recording.Framed 99968 sc ss w.types w.names ∧
+    ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
+      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ 14 k ss useX := by
+  exact Statements.deriveAt shape enums step req ctx loop depth lower (by decide) (by decide) fuel
 
 theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
     (enums : s.enums = [("E",["A","B"])]) (step : LetStep s 14 f)

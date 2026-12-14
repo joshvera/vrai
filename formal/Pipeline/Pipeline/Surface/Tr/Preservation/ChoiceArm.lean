@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Preservation.Descent
 import Pipeline.Surface.Tr.Preservation.GuardedSeries
 
 /-! # Experimental #249, deriving each alternative from its source check -/
@@ -124,15 +125,29 @@ theorem bind_checked {lo pos flat n} (tree : Operand e w flat n) (bare : Unambig
       (.ret _ _ rfl ((List.forall_mem_append.mp hits).1 _ (.head _))
         (.read (cx := cx.bind "x") (Witness.ident "x" (pos+7)) (later _ (.head _)) seen typed))
 
-theorem nested_checked {start ss qs} (shape : Series ss (start+4*qs.length) w)
+theorem nestedStatements {g start ss qs}
+    (shape : start+4*qs.length ≤ 168 → Statements g ss (start+4*qs.length) w)
     (enums : s.enums = [("E",["A","B"])]) (lower : 143 ≤ start)
     (room : qs.length ≤ 2 → start+4*qs.length ≤ 168) (input : Input s (nestedAt start ss qs)) :
     qs.length ≤ 2 ∧ Checked (nestedAt start ss qs) (Levels.marks start w qs) := by
   unfold nestedAt at input
   obtain ⟨_,hit,depth⟩ := input.block
-  obtain ⟨bound,fit,layer⟩ := Levels.descendAt (qs := qs) (i := 0) (lo := start) (m := 99968)
+  obtain ⟨bound,fit,layer⟩ := Levels.descendStatements (qs := qs) (i := 0) (lo := start) (m := 99968)
     (k := 994) shape enums Aligned.start hit (by omega) lower (by simpa) rfl rfl rfl
   exact ⟨by omega,Checked.block fit layer⟩
+
+theorem nested_checked {start ss qs} (shape : Series ss (start+4*qs.length) w)
+    (enums : s.enums = [("E",["A","B"])]) (lower : 143 ≤ start)
+    (room : qs.length ≤ 2 → start+4*qs.length ≤ 168) (input : Input s (nestedAt start ss qs)) :
+    qs.length ≤ 2 ∧ Checked (nestedAt start ss qs) (Levels.marks start w qs) := by
+  exact nestedStatements (g := false) (Statements.of_series shape) enums lower room input
+
+theorem guarded_nested_checked {start ss qs} (shape : Guarded ss (start+4*qs.length) w)
+    (enums : s.enums = [("E",["A","B"])]) (lower : 143 ≤ start)
+    (input : Input s (nestedAt start ss qs)) :
+    qs.length ≤ 2 ∧ Checked (nestedAt start ss qs) (Levels.marks start w qs) := by
+  exact nestedStatements (g := true) (fun _ => shape) enums lower
+    (fun _ => Nat.le_of_lt shape.room) input
 
 theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
     (inside : Syntax.Inside ⟨143,230⟩ e.sp) (input : Input s e) : Checked e w := by
@@ -165,6 +180,8 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
     exact Checked.block fit layer
   | requireLt test loc => exact guarded_checked test loc inside input
   | bind tree bare loc => exact bind_checked tree bare loc inside enums input
+  | guarded start qs shape =>
+    exact (guarded_nested_checked (start := start) (qs := qs) shape enums inside.1 input).2
   | nested qs shape =>
     exact (nested_checked (start := 143) (qs := qs) shape enums (by decide) (by omega) input).2
   | placed start qs shape room =>

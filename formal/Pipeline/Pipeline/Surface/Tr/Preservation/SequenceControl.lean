@@ -443,9 +443,9 @@ def interleaved := [setInt "y" 154 156 (Witness.ref "x" 155),belowFive "y" 156,
 def interleavedSiblings := [result 143 14,blockAt ⟨154,181⟩ (interleaved,useX),
   readX 182,result 193 14]
 
-theorem interleaved_arms : ∃ w, Arms 143 interleavedSiblings w ∧ w.names =
-    [(⟨189,190⟩,"x"),(⟨175,176⟩,"x"),(⟨166,167⟩,"x"),(⟨161,162⟩,"x"),
-      (⟨159,160⟩,"x"),(⟨156,157⟩,"y"),(⟨155,156⟩,"x")] := by
+theorem interleaved_shape : ∃ w, Guarded interleaved 154 w ∧ w.names =
+    [(⟨175,176⟩,"x"),(⟨166,167⟩,"x"),(⟨161,162⟩,"x"),(⟨159,160⟩,"x"),
+      (⟨156,157⟩,"y"),(⟨155,156⟩,"x")] := by
   have done := Statements.finish (lo := 168) (by decide)
   obtain ⟨_,post⟩ := Levels.shift_tree 165 9223372036854775804
   have last := Statements.bind (lo := 163) (p := ⟨165,166⟩) (pat := ⟨165,166⟩)
@@ -468,9 +468,17 @@ theorem interleaved_arms : ∃ w, Arms 143 interleavedSiblings w ∧ w.names =
   have start := Statements.bind (lo := 154) (p := ⟨154,155⟩) (pat := ⟨154,155⟩)
     (stmt := ⟨154,156⟩) (Witness.ident "y" 154) (by decide) (.use (readAt "x" 155))
     bare ⟨1,⟨155,156⟩,rfl,by unfold Syntax.Inside; decide⟩ outer
+  exact ⟨_,start,rfl⟩
+
+theorem interleaved_arms : ∃ w, Arms 143 interleavedSiblings w ∧ w.names =
+    [(⟨189,190⟩,"x"),(⟨175,176⟩,"x"),(⟨166,167⟩,"x"),(⟨161,162⟩,"x"),
+      (⟨159,160⟩,"x"),(⟨156,157⟩,"y"),(⟨155,156⟩,"x")] := by
+  obtain ⟨w,start,names⟩ := interleaved_shape
   refine ⟨_,.cons (.literal 143 14) ?_ (.cons (.prefixed start) ?_ (.cons (.read 182) ?_
-    (.cons (.literal 193 14) ?_ (.nil _)))),rfl⟩
-  all_goals unfold Syntax.Inside; decide
+    (.cons (.literal 193 14) ?_ (.nil _)))),?_⟩
+  all_goals try (unfold Syntax.Inside; decide)
+  simp only [Writes.thenWrite,names]
+  rfl
 
 theorem interleaved_control :
     ∃ w, Arms 143 interleavedSiblings w ∧ ∃ src t, Valid (model interleavedSiblings) "demo" src ∧
@@ -490,6 +498,42 @@ theorem interleaved_control :
   refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 1 [14,3,14] true ?_,
     atInput v c 2 [14,4,14] false ?_,
     atInput v c 9223372036854775805 [14,9223372036854775807,14] false ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
+/-- Both enclosing scopes provide a sibling reading their own x.
+The deepest comparison reads the x bound between the guards. -/
+def nestedGuards := [nestedAt 146 interleaved [1,2],readX 217]
+
+theorem nested_guards_arms : ∃ w, Arms 143 nestedGuards w ∧ w.names =
+    [(⟨224,225⟩,"x"),(⟨208,209⟩,"x"),(⟨192,193⟩,"x"),(⟨175,176⟩,"x"),
+      (⟨166,167⟩,"x"),(⟨161,162⟩,"x"),(⟨159,160⟩,"x"),(⟨156,157⟩,"y"),
+      (⟨155,156⟩,"x"),(⟨151,152⟩,"x"),(⟨147,148⟩,"x")] := by
+  obtain ⟨w,shape,names⟩ := interleaved_shape
+  refine ⟨_,.cons (.guarded 146 [1,2] shape) ?_ (.cons (.read 217) ?_ (.nil _)),?_⟩
+  · unfold Syntax.Inside; decide
+  · unfold Syntax.Inside; decide
+  · simp only [Levels.marks,Levels.arms,Writes.thenWrite,names]
+    rfl
+
+theorem nested_guards_control :
+    ∃ w, Arms 143 nestedGuards w ∧ ∃ src t, Valid (model nestedGuards) "demo" src ∧
+      Corresponds (model nestedGuards) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv (-3)) t.model.M.next =
+        ([.int 9223372036854775807,.int 2,.int 0,.int (-1)],false) ∧
+      t.model.M.evA (targetEnv (-2)) t.model.M.next = ([.int 3,.int 1,.int 0],true) ∧
+      t.model.M.evA (targetEnv (-1)) t.model.M.next = ([.int 4,.int 2,.int 1],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775802) t.model.M.next =
+        ([.int 9223372036854775807,.int 9223372036854775805,.int 9223372036854775804],false) := by
+  obtain ⟨w,a,_⟩ := nested_guards_arms
+  have good : observed (model nestedGuards) (-3)
+      ([9223372036854775807,2,0,-1].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c (-2) [3,1,0] true ?_,
+    atInput v c (-1) [4,2,1] false ?_,
+    atInput v c 9223372036854775802 [9223372036854775807,9223372036854775805,9223372036854775804]
+      false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
 end ChoiceList

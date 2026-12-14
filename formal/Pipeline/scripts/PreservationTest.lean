@@ -78,7 +78,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.require_visible, ``ChoiceList.require_framed, ``ChoiceList.Input.guard_loop,
       ``ChoiceList.Guarded.derive, ``ChoiceList.Guarded.layer, ``ChoiceList.pre_arms, ``ChoiceList.pre_control,
       ``ChoiceList.Statements.of_series, ``ChoiceList.Guarded.test, ``ChoiceList.Guarded.bind,
-      ``ChoiceList.Statements.derive, ``ChoiceList.interleaved_arms, ``ChoiceList.interleaved_control] do
+      ``ChoiceList.Statements.derive, ``ChoiceList.interleaved_arms, ``ChoiceList.interleaved_control,
+      ``statement_loop, ``ChoiceList.aligned_lt_at, ``ChoiceList.Statements.deriveAt,
+      ``Levels.descendStatements, ``ChoiceList.nestedStatements, ``ChoiceList.guarded_nested_checked,
+      ``ChoiceList.interleaved_shape, ``ChoiceList.nested_guards_arms, ``ChoiceList.nested_guards_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -588,7 +591,54 @@ private def interleavedMutations : IO Unit := do
   let .ok two := Pipeline.Surface.Front.run pair "demo" | throw (IO.userError "adjacent guards refused")
   localReads two ([154,156,164,175,189].map fun lo => (lo,"x"))
 
+/-- Full depth with two enclosing shifts. The bottom guard can disable
+an overflow without affecting any of the three enclosing reads. -/
+private def nestedGuardMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.nestedGuards
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "nested guards invalid")
+  unless src.size.depth == 16 do throw (IO.userError "expected full-depth nested guards")
+  for (n,ns,err) in [((-3 : Int),[max,2,0,-1],false),(-2,[3,1,0],true),(-1,[4,2,1],false),
+      (max-5,[max,max-2,max-3],false),(max-4,[max-1,max-2],true),(max-2,[max],true)] do
+    let _ ← check "nested guards" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "nested guards refused")
+  localReads st [(147,"x"),(151,"x"),(155,"x"),(156,"y"),(159,"x"),(161,"x"),
+    (166,"x"),(175,"x"),(192,"x"),(208,"x"),(224,"x")]
+  let .ok t := trFull st | throw (IO.userError "nested guards translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [.letAct y b (.any [.letAct z c (.any [bottom,near]),mid]),far]) := m.next
+    | throw (IO.userError "missing enclosing shadows")
+  let .letAct u d (.req first (.letAct v e (.req second tail))) := bottom
+    | throw (IO.userError "missing interleaved bottom")
+  let enclose := fun inner => TypedTLA.Action.letAct x a
+    (.any [.letAct y b (.any [.letAct z c inner,mid]),far])
+  let early := enclose (.any [.letAct u d (.req first (.req second (.letAct v e tail))),near])
+  unless decide (m.evA (targetEnv (-1)) early = ([.int 4,.int 2,.int 1],true)) do
+    throw (IO.userError "pre-shadow guard did not expose overflow")
+  let leak := enclose (.letAct u d (.req first (.letAct v e (.any [.req second tail,near]))))
+  unless decide (m.evA (targetEnv (-2)) leak = ([.int 4,.int 1,.int 0],true)) &&
+      decide (m.evA (targetEnv (-1)) leak = ([.int 5,.int 2,.int 1],false)) do
+    throw (IO.userError "nearest sibling did not discriminate leaked x")
+  -- Move the block past the binder but keep the initializer inside.
+  let misplaced := ChoiceList.model [ChoiceList.nestedAt 147 ChoiceList.interleaved [1,2],readX 217]
+  let some raw := Fragment.read misplaced "demo" | throw (IO.userError "unreadable span control")
+  unless raw.size.depth == 16 && raw.size.nodes ≤ 256 && !Fragment.wellFormed misplaced &&
+      (Fragment.bounded misplaced "demo").isNone do
+    throw (IO.userError "expected isolated nested span rejection")
+  -- The same comparison with x+0 fits its span but exceeds the depth limit.
+  let deeper : SStmt := .require (.mk (.binary .lt (Levels.shift 161 0)
+    (.mk (.int 5) ⟨164,165⟩)) ⟨162,165⟩) ⟨161,165⟩
+  let ss := ChoiceList.interleaved.set 3 deeper
+  let shallower := ChoiceList.model [ChoiceList.nestedAt 150 ss [1],readX 217]
+  let _ ← check "one shift with addition" shallower (-1) [max,2,1] false (report := false)
+  let deep := ChoiceList.model [ChoiceList.nestedAt 146 ss [1,2],readX 217]
+  let some raw := Fragment.read deep "demo" | throw (IO.userError "unreadable depth control")
+  unless raw.size.depth == 17 && raw.size.nodes ≤ 256 && Fragment.wellFormed deep &&
+      (Fragment.bounded deep "demo").isNone do
+    throw (IO.userError "expected isolated nested depth rejection")
+
 #eval show IO Unit from do
+  nestedGuardMutations
   interleavedMutations
   prefixMutations
   suffixMutations
