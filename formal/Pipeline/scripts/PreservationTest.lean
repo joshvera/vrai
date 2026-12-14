@@ -14,6 +14,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarTransport
 import Pipeline.Surface.Tr.Preservation.ScalarVerdict
 import Pipeline.Surface.Tr.Preservation.ScalarInvariance
 import Pipeline.Surface.Tr.Preservation.MethodMove
+import Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -262,7 +263,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.PreservedFile.recording, ``ScalarDemo.Sites.relocate_rebind,
       ``ScalarDemo.Sites.valid_methods, ``ScalarDemo.Sites.move_methods_iff,
       ``ScalarDemo.Sites.internal_iff, ``ScalarDemo.Sites.joint_windows,
-      ``ScalarDemo.Sites.joint_neighbors, ``ScalarDemo.Sites.compact_move] do
+      ``ScalarDemo.Sites.joint_neighbors, ``ScalarDemo.Sites.compact_move,
+      ``ScalarDemo.repeat_endpoint, ``ScalarDemo.finite_replay,
+      ``ScalarDemo.Sites.PreservedFile.finite_replay, ``ScalarDemo.Sites.PreservedFile.replay_error] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1614,6 +1617,31 @@ private def scalarExport : IO Unit := do
     let .error (.unsupported "no field 1") := d.successors (s 0)
       | throw (IO.userError "wrong field did not fail in step")
 
+/-- Keep membership, error-free expansion and named refutation separate.
+These accepted models have exactly one invariant, at index zero. -/
+private def checkReplay (label : String) (m : Pipeline.Model) (tr : List TypedTLA.Val)
+    (expected : Bool × Bool × Bool) : IO Unit := do
+  let actual := (Pipeline.isTraceCB m tr, Pipeline.Witness.clean m tr,
+    Pipeline.Witness.replayNamedInvC m tr 0)
+  unless actual == expected do
+    throw (IO.userError s!"{label}: expected (trace, clean, named) {repr expected}, got {repr actual}")
+  if Pipeline.Witness.replayNamedInvC m tr 1 then
+    throw (IO.userError s!"{label}: replayed a missing invariant")
+
+/-- The first edge only expands reset. Every further copy expands q,
+including when the overwritten initializer overflows there. -/
+private def finiteScalar (m : Pipeline.Model) (q : Int) (safe complete : Bool) : IO Unit := do
+  for k in [0,1,2,3,7] do
+    let tr := List.replicate k (TypedTLA.Val.int q) ++ [.int 0]
+    let ok := k ≤ 1 || complete
+    checkReplay s!"finite q={q} copies={k}" m tr (ok,ok,ok && k != 0 && !safe)
+  if q == 2 then
+    -- Clean expansion alone cannot certify a trace, even with a violating head.
+    checkReplay "empty" m [] (false,true,false)
+    checkReplay "reversed" m [.int 0,.int 2] (false,true,false)
+    checkReplay "wrong interior" m [.int 2,.int 1,.int 0] (false,true,false)
+    checkReplay "missing reset" m [.int 2,.int 2] (false,true,false)
+
 /-- Only 1 and 2 come from captures. The other cases vary the literal
 in the Lean graph and IR test string, with the same fixed spans. -/
 private def scalarRange : IO Unit := do
@@ -1626,6 +1654,7 @@ private def scalarRange : IO Unit := do
       (top-1,false,false),(top,false,false)] do
     let g := ScalarDemo.request q
     let m ← check "first scalar edge" g 0 [q] false (report := false)
+    finiteScalar m q safe complete
     let _ ← check "endpoint scalar edge" g q (if complete then [q] else []) (!complete)
       (report := false)
     let path := [TypedTLA.Val.int q,.int 0]
@@ -1658,6 +1687,7 @@ private def scalarAt (input : Int → Graph) : IO Unit := do
       (2,false,true),(top-2,false,true),(top-1,false,false),(top,false,false)] do
     let g := input q
     let m ← check "relocated scalar reset" g 0 [q] false (report := false)
+    finiteScalar m q safe complete
     let _ ← check "relocated scalar endpoint" g q (if complete then [q] else []) (!complete)
       (report := false)
     let _ ← check "relocated scalar shadow" g 7 [q] false (report := false)
@@ -1973,6 +2003,9 @@ private def replayOrigins : IO Unit := do
         !Pipeline.Witness.replayNamedInvC m edge 1 &&
         !Pipeline.Witness.replayNamedInvC m [.int 0] 0 do
       throw (IO.userError s!"{label}: wrong named witness eligibility")
+
+    -- Each choice still returns 2 on repetition, even with a failing sibling.
+    checkReplay s!"{label} repeated" m [.int 2,.int 2,.int 2,.int 0] (true,!err,!err)
 
 #eval show IO Unit from do
   replayOrigins
