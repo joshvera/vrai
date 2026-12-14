@@ -182,10 +182,10 @@ theorem ScopedArm.after {ss u} (p : Span) (pre : Prefix p.lo u ss lo w)
 
 /-- An unbound constructor can resolve even with an integer expectation.
 Invert the record's equality check to rule out this tag-valued fallback. -/
-theorem LocalName.lookup {z pos t} (field : s.fields.lookup "n" = some .int)
-    (ctx : Aligned env sc) (depth : 2 ≤ d)
+theorem LocalName.source_lookup {z pos t} (field : s.fields.lookup "n" = some .int)
+    (depth : 2 ≤ d)
     (run : expr s true d env true (some .state) (readName z pos) = some t) :
-    sc.lookup z = some .int := by
+    env.lookup z = some .int := by
   obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
   unfold readName Witness.ret at run
   rw [expr] at run
@@ -198,7 +198,13 @@ theorem LocalName.lookup {z pos t} (field : s.fields.lookup "n" = some .int)
     generalize i.ty = ty at equal ⊢
     cases ty <;> first | rfl | contradiction
   let r : LocalRef := ⟨Witness.ident z (pos+7),nameSpan z pos,nameSpan z pos⟩
-  exact ctx.integers z (integer_path r read ty)
+  exact integer_path r read ty
+
+theorem LocalName.lookup {z pos t} (field : s.fields.lookup "n" = some .int)
+    (ctx : Aligned env sc) (depth : 2 ≤ d)
+    (run : expr s true d env true (some .state) (readName z pos) = some t) :
+    sc.lookup z = some .int :=
+  ctx.integers z (LocalName.source_lookup field depth run)
 
 theorem LocalName.fit {z} (ok : LocalName z) (pos : Nat) :
     Fits ⟨pos,nameEnd z pos⟩ (nameResult z pos) := by

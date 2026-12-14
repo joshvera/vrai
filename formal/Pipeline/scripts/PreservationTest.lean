@@ -133,7 +133,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.guarded_copy_at, ``ChoiceList.inherited_copy_at, ``ChoiceList.copy_room_control,
       ``ChoiceList.suffix_inside, ``ChoiceList.prefix_sites, ``ChoiceList.PrefixSites.room,
       ``ChoiceList.PrefixSites.bind, ``ChoiceList.PrefixSites.check, ``ChoiceList.compute_loc,
-      ``ChoiceList.guarded_loc, ``ChoiceList.PrefixShape.place, ``ChoiceList.nested_room] do
+      ``ChoiceList.guarded_loc, ``ChoiceList.PrefixShape.place, ``ChoiceList.nested_room,
+      ``ChoiceList.LocalName.source_lookup, ``ChoiceList.Covers.start, ``ChoiceList.Covers.push,
+      ``ChoiceList.initializer_of_integer, ``ChoiceList.InputIn.source_loop, ``ChoiceList.SourceLoop.bind,
+      ``ChoiceList.SourceLoop.check, ``ChoiceList.SourceLoop.finish, ``ChoiceList.SourceLoop.lookup,
+      ``ChoiceList.SourceLoop.returned_integer, ``ChoiceList.PrefixShape.returned, ``ChoiceList.shadowed_fallback] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1013,6 +1017,18 @@ private def bareMutations : IO Unit := do
     | throw (IO.userError "unbound A must resolve to the constructor before binding")
   let bad := ChoiceList.model (ChoiceList.unusedTag "A")
   let .error _ := accept bad "demo" | throw (IO.userError "accepted tag in an integer field")
+  -- Only rebinding A hides the tag from the final integer field.
+  let hidden := ChoiceList.model (ChoiceList.hiddenCopy "A")
+  for (n,ns,err) in [(7,[10,9],false),(max-3,[max,max-1],false),(max-2,[max],true)] do
+    let _ ← check "shadowed constructor" hidden n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run hidden "demo" | throw (IO.userError "hidden tag refused")
+  let some (.ctor (.def_ 0) 0) := (Fragment.Capture.stepCx st).resAtRec 0 ⟨144,145⟩
+    | throw (IO.userError "later A changed the first initializer resolution")
+  localReads st [(146,"x"),(155,"A"),(167,"x")]
+  let exposed := ChoiceList.model (ChoiceList.hiddenCopy "B")
+  unless Fragment.wellFormed exposed && (Fragment.read exposed "demo").isNone do
+    throw (IO.userError "expected integer field rejection when only B is rebound")
+  let .error _ := accept exposed "demo" | throw (IO.userError "accepted exposed constructor A")
 
 /-- Compact records leave room for a ninth arm. Check the arity
 guard independently of the ten-byte minimum in the Arm grammar. -/
