@@ -1471,7 +1471,14 @@ open Surface
             ``Witness.ActionField.groupedInt_schedule,
             ``Witness.ActionField.groupedInt_wrong,
             ``Witness.ActionField.groupedInt_valid,
-            ``Witness.ActionField.groupedInt_complete]] do
+            ``Witness.ActionField.groupedInt_complete,
+            ``ActionScope.keep_wrapped,
+            ``ActionScope.analyze_wrapped,
+            ``Witness.ActionField.doubleGroup_gain,
+            ``Witness.ActionField.doubleGroup_schedule,
+            ``Witness.ActionField.doubleGroup_wrong,
+            ``Witness.ActionField.doubleGroup_valid,
+            ``Witness.ActionField.doubleGroup_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1827,7 +1834,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (numericBlock : Option Bool := none)
     (numericInit : Option Bool := none) (directInit : Option Bool := none)
     (directGuard : Option Bool := none) (projection := false)
-    (adjacent : Option Bool := none) (literalAlias := false) : IO Unit := do
+    (adjacent : Option Bool := none) (literalAlias := false) (double := false) : IO Unit := do
   let projection := projection || adjacent.isSome
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
@@ -1839,7 +1846,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if literalAlias then Witness.ActionField.flippedMarks shadow
+        if double then Witness.ActionField.doubleMarks shadow
+        else if literalAlias then Witness.ActionField.flippedMarks shadow
         else if let some aliasState := adjacent then Witness.ActionField.adjacentMarks shadow aliasState
         else if projection then Witness.ActionField.projectionMarks shadow
         else if let some later := directGuard then Witness.ActionField.directGuardMarks shadow later
@@ -1957,6 +1965,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
+    else if double then 12
     else if literalAlias then 13
     else if adjacent == some true then (if equality then 12 else 13)
     else if projection then 11
@@ -1973,7 +1982,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
   let probes : List Nat :=
-    if let some aliasState := adjacent then [short+1,Witness.ActionField.adjacentBudget aliasState]
+    if double then [short+1,17]
+    else if let some aliasState := adjacent then [short+1,Witness.ActionField.adjacentBudget aliasState]
     else if projection then [short+1,13]
     else if directGuard.isSome then [short+1,23]
     else if directInit.isSome then [short+1,24]
@@ -1998,7 +2008,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if paired then (if rev then 138 else 139)
       else if negatedTest || groupTest || localBlock then (if rev then 139 else 138)
       else if nestedTest then (if rev then 134 else 133) else if rev then 139 else 135
-    let hi := if literalAlias then 164
+    let hi := if double then 143 else if literalAlias then 164
       else if let some aliasState := adjacent then (if aliasState then 159 else 141) else lo + 4
     let base := (0,lo,hi)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
@@ -2034,7 +2044,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
       else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
     let bare : List Span :=
-      if literalAlias then [⟨131,132⟩,⟨136,140⟩,⟨158,159⟩,⟨163,166⟩,⟨165,166⟩,⟨158,166⟩]
+      if double then [⟨131,132⟩,⟨137,141⟩,⟨136,142⟩,⟨135,143⟩,⟨135,145⟩,⟨144,145⟩,⟨158,163⟩]
+      else if literalAlias then [⟨131,132⟩,⟨136,140⟩,⟨158,159⟩,⟨163,166⟩,⟨165,166⟩,⟨158,166⟩]
       else if let some aliasState := adjacent then
         [⟨131,132⟩,⟨136,140⟩] ++ (if aliasState then [⟨158,161⟩,⟨160,161⟩,⟨158,164⟩]
           else [⟨135,141⟩,⟨135,143⟩,⟨142,143⟩,⟨158,163⟩])
@@ -2283,6 +2294,22 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
   ensure (wellFormed g && (ActionScope.analyze ⟨180,184⟩ DualTail.empty mismatch).isNone &&
     (read g "demo").isNone && (accept g "demo" matches .error _))
     s!"{label} admitted Boolean annotation on integer field"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.doubleGroup shadow annotated
+    let tag := s!"{label} double group annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+    let ss := binding "n" none "Int"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (double := true)
+    let wrong := binding "z" none "Int"
+    let missing := binding "n" (some "z") "Int"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 17 &&
+      (ActionScope.analyze ⟨180,184⟩ DualTail.empty missing).isNone)
+      s!"{tag} field and local resolution"
+    for bad in [wrong,missing] ++ (if annotated then [binding "n" none "Bool"] else []) do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted wrong field, annotation or local"
   let grouped := @Witness.ActionField.groupedInt shadow
   let tag := s!"{label} annotated grouped projection"
   let ss := grouped "n" none "Int"
