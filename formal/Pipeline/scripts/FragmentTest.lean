@@ -590,7 +590,16 @@ open Surface
             ``Variant.Deep.enter_input, ``Variant.Deep.suffix, ``Variant.Deep.predicate,
             ``Variant.Deep.visit, ``Variant.Deep.visits, ``Witness.Tags.Nested.valid,
             ``Witness.Tags.Nested.direction, ``Witness.Tags.Nested.negative, ``Witness.Tags.Nested.captured,
-            ``Variant.Deep.complete, ``Witness.Tags.Nested.inputs, ``Witness.Tags.Nested.complete] do
+            ``Variant.Deep.complete, ``Witness.Tags.Nested.inputs, ``Witness.Tags.Nested.complete,
+            ``Classify.terminal, ``Classify.endpoint, ``Classify.scan_end,
+            ``Classify.constructor_tag, ``Classify.path_sort, ``Classify.side_iff,
+            ``Classify.path_tail, ``Classify.side_sort, ``Classify.eq_inputs,
+            ``Classify.classify_eq, ``Classify.classify, ``Classify.of_previous,
+            ``Classify.previous, ``Classify.marked, ``Classify.fields,
+            ``Classify.source, ``Classify.cases_iff, ``Witness.Lexical.valid,
+            ``Witness.Lexical.coverage, ``Witness.Lexical.falsifier, ``Witness.Lexical.selected,
+            ``Witness.Lexical.mixed_refused, ``Witness.Lexical.outside, ``Witness.Lexical.missing_producer,
+            ``Classify.complete, ``Witness.Lexical.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

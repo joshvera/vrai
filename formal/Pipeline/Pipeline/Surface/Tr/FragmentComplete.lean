@@ -2,6 +2,7 @@ import Pipeline.Surface.Tr.FragmentInferenceWitness
 import Pipeline.Surface.Tr.FragmentVariantWitness
 import Pipeline.Surface.Tr.FragmentVariantLoop
 import Pipeline.Surface.Tr.FragmentVariantNested
+import Pipeline.Surface.Tr.FragmentClassifyWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -1152,4 +1153,44 @@ theorem complete (rev : Bool) :
   exact ⟨src,st,t,eid,v,front,full,accepted,typed,retained,both⟩
 
 end Witness.Tags.Nested
+end Pipeline.Surface.Tr.Fragment
+
+namespace Pipeline.Surface.Tr.Fragment
+
+/-- Numeric and variant comparisons share a syntax premise. The proof
+derives the selected sites, including the owner of each terminal pair. -/
+theorem Classify.complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : Classify.Coverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers,
+        Variant.Result h st (Variant.Deep.focus (Classify.site src.layout h)) := by
+  obtain ⟨f,hf,forms⟩ := (Classify.cases_iff v).mp cases
+  obtain ⟨st,t,front,full,accepted,typed,retained,reads⟩ :=
+    Variant.Deep.complete (sites := Classify.site src.layout) v hf forms
+  refine ⟨st,t,front,full,accepted,typed,retained,?_⟩
+  rw [hf]
+  exact List.forall_mem_singleton.mpr reads
+
+namespace Witness.Lexical
+open Variant
+
+/-- The synthetic constraint is checked before the ordinary invariant.
+Both conclusions refer to the same final state after model lowering. -/
+theorem complete (u : Sample) :
+    ∃ src st t, Valid (graph u) "tiny" src ∧ Front.run (graph u) "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Result (first u) st (Deep.focus (expected u)) ∧
+      Result later st (Deep.focus (some ("E",Tags.Nested.left true,Tags.Nested.right true))) := by
+  obtain ⟨src,v⟩ := valid u
+  obtain ⟨st,t,front,full,accepted,typed,retained,reads⟩ := Classify.complete v (coverage u)
+  have both := reads (file u) (.head _)
+  have early := both (first u) (.tail _ (.tail _ (.head _)))
+  have last := both later (.tail _ (.tail _ (.tail _ (.head _))))
+  obtain ⟨a,b⟩ := selected u v
+  rw [a] at early
+  rw [b] at last
+  exact ⟨src,st,t,v,front,full,accepted,typed,retained,early,last⟩
+
+end Witness.Lexical
 end Pipeline.Surface.Tr.Fragment
