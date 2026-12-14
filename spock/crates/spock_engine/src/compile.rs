@@ -330,54 +330,6 @@ fn after_left<'e>(op: BinOp, a: &'e Expr, b: &'e Expr) -> Option<AfterLeft<'e>> 
     Some(AfterLeft::Op2 { op, right: b })
 }
 
-fn is_local_component(e: &Expr, local: LocalId, idx: u32) -> bool {
-    matches!(
-        &e.kind,
-        ExprKind::Component(inner, i) if *i == idx && matches!(inner.kind, ExprKind::Local(l) if l == local)
-    )
-}
-
-fn expr_mentions_local(e: &Expr, target: LocalId) -> bool {
-    let mut found = false;
-    e.visit(&mut |sub| {
-        if matches!(sub.kind, ExprKind::Local(l) if l == target) {
-            found = true;
-        }
-    });
-    found
-}
-
-/// Matches relational composition `{ (p.0, q.1) for p in r1, q in r2 if p.1 == q.0 }`
-/// (where `r2` does not depend on `p`), allowing `compile` to emit O(|E1| + |E2| + |out|)
-/// `Op2::RelJoin` while keeping pure `SetOf` IR for SMT and GPU backends.
-fn match_rel_join_setof<'a>(
-    binders: &'a [(LocalId, Domain)],
-    filter: Option<&'a Expr>,
-    value: &'a Expr,
-) -> Option<(&'a Expr, &'a Expr)> {
-    let [(p, Domain::Set(r1)), (q, Domain::Set(r2))] = binders else {
-        return None;
-    };
-    if expr_mentions_local(r2, *p) {
-        return None;
-    }
-    let ExprKind::Tuple(elems) = &value.kind else {
-        return None;
-    };
-    if elems.len() != 2
-        || !is_local_component(&elems[0], *p, 0)
-        || !is_local_component(&elems[1], *q, 1)
-    {
-        return None;
-    }
-    let ExprKind::Binary(BinOp::Eq, lhs, rhs) = &filter?.kind else {
-        return None;
-    };
-    let eq_ok = (is_local_component(lhs, *p, 1) && is_local_component(rhs, *q, 0))
-        || (is_local_component(lhs, *q, 0) && is_local_component(rhs, *p, 1));
-    eq_ok.then_some((r1, r2))
-}
-
 fn collect_pattern_locals(pat: &Pattern, out: &mut Vec<LocalId>) {
     match pat {
         Pattern::Bind(l) => out.push(*l),
@@ -1016,10 +968,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(())
     }
 
+    /// A call in a subroutine shares its caller's remaining recursion depth.
+    /// A fresh VM or a cached value would erase that cost, even for a closed
+    /// expression that calls a recursive function only indirectly.
+    fn can_fold_calls(&self) -> bool {
+        !self.in_const && !self.in_function && self.arms.is_none()
+    }
+
     /// Evaluates a closed, side-effect-free expression once at compile time on a bounded VM.
     /// Returns `None` if evaluation fails or exceeds the step budget (preserving runtime error semantics).
     fn eval_const_expr(&mut self, e: &Expr, locals_len: usize) -> Option<Word> {
-        if self.in_const || self.arms.is_some() {
+        if !self.can_fold_calls() {
             return None;
         }
         let main = std::mem::take(&mut self.code);
@@ -3120,32 +3079,14 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 dst
             }
             ExprKind::SetOf { binders, filter, value } => {
-                if !self.in_const
-                    && self.arms.is_none()
+                if self.can_fold_calls()
                     && self.is_closed_const_root(e)
                     && let Some(w) = self.eval_const_expr(e, scope.locals.len())
                 {
                     return Ok(self.konst(w));
                 }
-                if let Some((r1, r2)) = match_rel_join_setof(binders, filter.as_deref(), value) {
-                    let r1_reg = self.expr(r1, scope)?;
-                    let dst = self.reg();
-                    let empty_lbl = self.label();
-                    let done_lbl = self.label();
-                    let len = self.op1(Op1::Len, r1_reg);
-                    let zero = self.reg();
-                    self.emit(Inst::Const { dst: zero, w: Word::int(0) });
-                    let is_empty = self.op2(Op2::Eq, len, zero);
-                    self.emit(Inst::Test { cond: is_empty, when: true, to: empty_lbl });
-                    let r2_reg = self.expr(r2, scope)?;
-                    let joined = self.op2(Op2::RelJoin, r1_reg, r2_reg);
-                    self.emit(Inst::Move { dst, src: joined });
-                    self.emit(Inst::Jump { to: done_lbl });
-                    self.place(empty_lbl);
-                    self.emit(Inst::Move { dst, src: r1_reg });
-                    self.place(done_lbl);
-                    return Ok(dst);
-                }
+                // A relational join is still a comprehension. The bounded collector
+                // drops duplicates as it grows and checks the distinct result size.
                 self.collect(Build::Set, binders, filter.as_deref(), value, scope)?
             }
             ExprKind::SeqOf { binders, filter, value } => {
@@ -3170,8 +3111,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 dst
             }
             ExprKind::MapOf { local, domain, value } => {
-                if !self.in_const
-                    && self.arms.is_none()
+                if self.can_fold_calls()
                     && self.is_closed_const_root(e)
                     && let Some(w) = self.eval_const_expr(e, scope.locals.len())
                 {
@@ -4215,6 +4155,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let Some(s_idx) = s_param else {
             return Ok(None);
         };
+        // Both set shortcuts replace choose with iteration or an extremum.
+        // Over permuted atoms choose must still reject a second match.
+        if self.permuted.as_ref().is_some_and(|m| m.ty(self.p, args[s_idx].ty)) {
+            return Ok(None);
+        }
         let s_local = LocalId(s_idx as u32);
         // Fast path: recursive set max/min of the shape
         // `if s.is_empty() { base } else if choose(s) >= f(s - {choose(s)}) { choose(s) } else { f(s - {choose(s)}) }`
@@ -4322,7 +4267,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     fn call(&mut self, f: FnId, args: &[Expr], scope: &mut Scope) -> R<Reg> {
         let p = self.p;
         let func = &p.fns[f.index()];
-        if args.is_empty() && !self.in_const && self.arms.is_none() {
+        if args.is_empty() && !func.recursive && self.can_fold_calls() {
             if let Some(cached) = self.const_fns.get(&f).copied() {
                 if let Some(w) = cached {
                     return Ok(self.konst(w));
@@ -4340,11 +4285,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             }
             // If a costly 0-arg closed pure function exceeded the compile-time fold budget
             // (e.g. `test()` in `MCReachabilityTestAllGraphs`), memoize it once per entry!
-            if self.cur_memo.is_some()
-                && !func.recursive
-                && !self.cur_memo_active.contains(&f)
-                && costly(&func.body)
-            {
+            if self.cur_memo.is_some() && !self.cur_memo_active.contains(&f) && costly(&func.body) {
                 let existing = self.cur_memo.as_ref().and_then(|m| m.get(&f).copied());
                 let (cache_reg, thunk_lbl) = match existing {
                     Some(pair) => pair,
@@ -4368,8 +4309,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             }
         }
         if !args.is_empty()
-            && !self.in_const
-            && self.arms.is_none()
+            && self.can_fold_calls()
             && args.iter().all(|a| self.is_closed_const_root(a))
         {
             let synthetic =
@@ -4380,19 +4320,11 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 return Ok(self.konst(w));
             }
         }
-        if func.name.starts_with("__rel_closure_") && args.len() == 1 {
-            let rel = self.expr(&args[0], scope)?;
-            return Ok(self.op1(Op1::RelClosure, rel));
-        }
-        if func.name.starts_with("__rel_reach_") && args.len() == 2 {
-            let rel = self.expr(&args[0], scope)?;
-            let roots = self.expr(&args[1], scope)?;
-            return Ok(self.op2(Op2::RelReachable, rel, roots));
-        }
+        // Relation helpers and user functions share the same IR. A name prefix
+        // cannot identify a generated body, so compile both through their FnId.
         if args.len() == 1
             && self.cur_memo.is_some()
-            && !self.in_const
-            && self.arms.is_none()
+            && self.can_fold_calls()
             && !func.recursive
             && !self.cur_memo_active.contains(&f)
             && self.state_of(&args[0], scope) == Some(Src::Cur)
@@ -4421,8 +4353,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
         // A flattened recursive call must account for the same depth as CallFn.
         // Leave nested calls on the ordinary stack.
-        let mut inline_recursion =
-            func.recursive && !self.in_const && !self.in_function && self.arms.is_none();
+        let mut inline_recursion = func.recursive && self.can_fold_calls();
         if inline_recursion {
             func.body.visit(&mut |e| {
                 if matches!(e.kind, ExprKind::Call(other, _) if other != f)
