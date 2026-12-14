@@ -1161,11 +1161,77 @@ open Surface
             ``Annotated.coverage_typed, ``Witness.RootFlag.valid,
             ``Witness.RootFlag.missed, ``Witness.RootFlag.outside,
             ``Witness.RootFlag.order, ``Witness.RootFlag.rejected,
-            ``Witness.RootFlag.complete] do
+            ``Witness.RootFlag.complete,
+            ``Annotated.ArithmeticCoverage.Tree.weaken,
+            ``Annotated.ArithmeticCoverage.Body.recognized,
+            ``Annotated.ArithmeticCoverage.Tree.recognized,
+            ``Annotated.ArithmeticCoverage.Tree.checked,
+            ``Annotated.ArithmeticCoverage.atom_picks,
+            ``Annotated.ArithmeticCoverage.Tree.comparison,
+            ``Annotated.ArithmeticCoverage.Tree.operators,
+            ``Annotated.ArithmeticCoverage.Tree.picked,
+            ``Annotated.ArithmeticCoverage.Example.mixed,
+            ``Annotated.ArithmeticCoverage.Example.comparison,
+            ``Annotated.ArithmeticCoverage.Example.controls,
+            ``Annotated.ArithmeticCoverage.typed_atoms,
+            ``Annotated.ArithmeticCoverage.Tree.typedInitializer,
+            ``Annotated.ArithmeticCoverage.Tree.typedComparison,
+            ``Annotated.ArithmeticCoverage.Example.typedComparison,
+            ``Annotated.ArithmeticCoverage.Example.typedScan,
+            ``Annotated.ArithmeticCoverage.Example.typedControls,
+            ``Witness.ArithmeticLimit.placed,
+            ``Witness.ArithmeticLimit.located,
+            ``Witness.ArithmeticLimit.operand,
+            ``Witness.ArithmeticLimit.recognized,
+            ``Witness.ArithmeticLimit.controls] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
     IO.println s!"{n}: {axs.toList}"
+
+-- Exercise the actual picker at the two different arithmetic limits.
+-- The mixed initializer has depth four before adding empty groups.
+namespace ArithmeticControl
+open Annotated ArithmeticCoverage.Example
+
+private def grouped : Nat → Expr
+  | 0 => lhs "Int" "t" "y"
+  | n+1 => .mk (.block (.mk [] (grouped n) ⟨0,40⟩)) ⟨0,40⟩
+
+private def compareAt (n : Nat) : Expr :=
+  .mk (.binary .lt (grouped n) rhs) ⟨0,45⟩
+
+example : (typedPick 16 scope (grouped 12)).map Prod.fst = some .num := rfl
+example : typedPick 16 scope (grouped 13) = none := rfl
+example : (typedPick 16 scope (compareAt 11)).map Prod.fst = some .flag := rfl
+example : typedPick 16 scope (compareAt 12) = none := rfl
+
+-- The older scan misses the typed initializer. An incorrect annotation
+-- or a reference to the initializer's inner t must still fail.
+private def scanSort (pick : Picker) (ann : String) (op : BinaryOp) (name : String) :=
+  (scan pick DualTail.empty (statements ann) (comparisonTail op name)).map Prod.fst
+
+example : scanSort (arithmeticPick 16) "Int" .lt "z" = none := rfl
+example : scanSort (typedPick 16) "Int" .lt "z" = some .flag := rfl
+example : scanSort (typedPick 16) "Int" .eq "z" = some .flag := rfl
+example : scanSort (typedPick 16) "Bool" .eq "z" = none := rfl
+example : scanSort (typedPick 16) "Int" .lt "t" = none := rfl
+
+end ArithmeticControl
+
+-- In the pinned comparison the left x comes from outside. The right
+-- operand binds its own x and must work even with no incoming locals.
+section
+open Annotated Witness.ArithmeticLimit
+
+example : (typedPick 16 scope comparison).map Prod.fst = some .flag := rfl
+example : typedPick 16 DualTail.empty comparison = none := rfl
+example : typedPick 16 (DualTail.push scope "x" .flag) comparison = none := rfl
+example : (typedPick 16 DualTail.empty rhs).map Prod.fst = some .num := rfl
+example : (arithmetic (typedPick 15) 2 scope rhs).isSome = true := rfl
+example : arithmetic (typedPick 15) 1 scope rhs = none := rfl
+
+end
 
 -- The other root conditions alone admit this interface redirection.
 -- The fragment starts with an empty dispatch table and preserves it.

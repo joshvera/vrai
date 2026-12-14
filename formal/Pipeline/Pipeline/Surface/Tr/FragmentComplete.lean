@@ -17,6 +17,7 @@ import Pipeline.Surface.Tr.FragmentScopedInitWitness
 import Pipeline.Surface.Tr.FragmentAnnotatedWitness
 import Pipeline.Surface.Tr.FragmentNestedAnnWitness
 import Pipeline.Surface.Tr.FragmentRootFlagWitness
+import Pipeline.Surface.Tr.FragmentArithmeticWitness
 import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
