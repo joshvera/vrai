@@ -1,0 +1,144 @@
+import Pipeline.Surface.Tr.FragmentLogic
+
+/-! # Experimental F0019 / #248, comparison leaves under Boolean connectives -/
+
+namespace Pipeline.Surface.Tr.Fragment.Sorted
+open _root_.Surface LocalTail Mixed
+open Series (Info Parse test)
+open DualTail (Context Kind)
+
+variable {I J : Initializers} {ρ : Context} {e : SExpr} {a : Info} {d : Nat}
+
+/-- Numeric operands use the enclosing comparison policy. A comparison
+is a leaf only for Boolean traversal, not for the execution budget. -/
+def logic (I : Initializers) : Nat → Parse
+  | 0 => fun _ _ => none
+  | d+1 => fun ρ e => match e with
+    | .mk (.binary .lt l r) sp => do
+      let a := test sp l r (← I.number 15 ρ l) (← I.number 15 ρ r)
+      return flagInfo a.marks a.height
+    | .mk (.unary .not e) sp | .mk (.block (.mk [] e _)) sp => do
+      let a ← logic I d ρ e
+      return flagInfo (a.marks.mark sp .flag) (a.height+1)
+    | .mk (.binary .eq l r) sp => do
+      let a ← logic I d ρ l
+      let b ← logic I d ρ r
+      return flagInfo ((Wrapped.order 16 l r a.marks b.marks).mark sp .flag) (max a.height b.height+1)
+    | .mk (.binary .and l r) sp => do
+      let a ← logic I d ρ l
+      let b ← logic I d ρ r
+      let chain := a.flat.thenWrite b.marks
+      return ⟨chain.mark sp .flag,chain,max a.height b.height+1⟩
+    | _ => formula 1 ρ e
+
+theorem logic_sound (run : logic I d ρ e = some a) :
+    ∃ i, Logic ρ e a.marks a.flat a.height i ∧ i ≤ d := by
+  induction d generalizing e a with
+  | zero => contradiction
+  | succ d ih =>
+    rw [logic] at run
+    dsimp only at run
+    split at run
+    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+      obtain ⟨_,l,_,r,rfl⟩ := run
+      exact ⟨1,.cmp _ (operand15 l) (operand15 r),by omega⟩
+    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+      obtain ⟨_,sub,rfl⟩ := run
+      obtain ⟨_,inner,small⟩ := ih sub
+      exact ⟨_,.neg _ inner,Nat.succ_le_succ small⟩
+    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+      obtain ⟨_,sub,rfl⟩ := run
+      obtain ⟨_,inner,small⟩ := ih sub
+      exact ⟨_,.group _ _ inner,Nat.succ_le_succ small⟩
+    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+      obtain ⟨_,l,_,r,rfl⟩ := run
+      obtain ⟨_,left,il⟩ := ih l
+      obtain ⟨_,right,ir⟩ := ih r
+      exact ⟨_,.equal _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
+    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+      obtain ⟨_,l,_,r,rfl⟩ := run
+      obtain ⟨_,left,il⟩ := ih l
+      obtain ⟨_,right,ir⟩ := ih r
+      exact ⟨_,.conj _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
+    · obtain ⟨base,small⟩ := formula_sound run
+      exact ⟨_,.base base,by omega⟩
+
+/-- Keep the existing top-level representation (including its unused
+flat field). Only retry connective roots after an unsuccessful choice. -/
+def pickLogic (I : Initializers) (num : Parse) (ρ : Context) (e : SExpr) : Option (Kind × Info) :=
+  match pickComparison I num ρ e with
+  | some u => some u
+  | none => match e with
+    | .mk (.binary .lt _ _) _ => none
+    | _ => (logic I 16 ρ e).map (Prod.mk .flag)
+
+theorem pickLogic_sound {num : Parse} {j}
+    (nums : ∀ {σ x b}, num σ x = some b → Value .num σ x b)
+    (ok : pickLogic I num ρ e = some (j,a)) : Value j ρ e a := by
+  unfold pickLogic at ok
+  split at ok
+  · rename_i run
+    cases ok
+    exact pickComparison_sound nums run
+  · split at ok <;> try contradiction
+    obtain ⟨_,run,eq⟩ := Option.map_eq_some_iff.mp ok
+    cases eq
+    obtain ⟨_,tree,small⟩ := logic_sound run
+    exact tree.value small
+
+def logicalLayer (I : Initializers) : Initializers :=
+  ⟨pickLogic I,fun nums ok => pickLogic_sound nums ok⟩
+
+def logicalLayers : Nat → Initializers
+  | 0 => formulas
+  | n+1 => logicalLayer (logicalLayers n)
+
+def logical := logicalLayers 16
+
+theorem logical_pick {pair}
+    (sub : Preserves (I.number 15) (J.number 15))
+    (keep : Preserves ((layer I).number d) ((logicalLayer J).number d))
+    (ok : (layer I).pick ((layer I).number d) ρ e = some pair) :
+    (logicalLayer J).pick ((logicalLayer J).number d) ρ e = some pair := by
+  change pickComparison _ _ _ _ = _ at ok
+  change pickLogic _ _ _ _ = _
+  suffices hit : pickComparison J ((logicalLayer J).number d) ρ e = some pair by
+    unfold pickLogic; rw [hit]
+  unfold pickComparison at ok ⊢
+  split at ok
+  · rename_i found
+    rw [formula_pick_of keep found]
+    exact ok
+  · obtain ⟨_,run,rfl⟩ := Option.map_eq_some_iff.mp ok
+    unfold comparisonInit at run
+    split at run <;> try contradiction
+    simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+    obtain ⟨_,l,_,r,rfl⟩ := run
+    have miss (K : Initializers) (n : Nat) (x y : SExpr) (p : Span) :
+        pickFormula (K.number n) ρ (.mk (.binary .lt x y) p) = none := by
+      cases n <;> rfl
+    simp only [miss,comparisonInit,sub l,sub r,Option.bind_eq_bind,Option.bind_some,pure]
+    rfl
+
+theorem logical_number (n : Nat) :
+    Preserves ((layers n).number d) ((logicalLayers n).number d) := by
+  induction n generalizing d with
+  | zero => exact fun ok => ok
+  | succ n ih =>
+    exact number_of (I := layer (layers n)) (J := logicalLayer (logicalLayers n))
+      (fun keep => logical_pick ih keep) d
+
+theorem logical_inspect (ok : comparisons.scanner.inspect e = some a) :
+    logical.scanner.inspect e = some a :=
+  inspect_of (I := layer (layers 15)) (J := logicalLayer (logicalLayers 15))
+    (fun keep => logical_pick (logical_number 15) keep) ok
+
+theorem logical_analysis {ss sp w} (ok : comparisons.scanner.analyze sp ss = some w) :
+    logical.scanner.analyze sp ss = some w ∧ logical.scanner.budget ss = comparisons.scanner.budget ss :=
+  analysis_of (F := comparisons.scanner) (G := logical.scanner) logical_inspect ok
+
+theorem logical_coverage {g : Graph} (old : comparisons.scanner.family.Coverage g) :
+    logical.scanner.family.Coverage g :=
+  coverage_of (F := comparisons.scanner) (G := logical.scanner) logical_inspect old
+
+end Pipeline.Surface.Tr.Fragment.Sorted

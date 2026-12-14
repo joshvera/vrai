@@ -16,17 +16,18 @@ def comparisonInit (I : Initializers) : Parse := fun ρ e => match e with
     return test sp l r (← I.number 15 ρ l) (← I.number 15 ρ r)
   | _ => none
 
+-- The range proof in number_sound specializes a universally quantified
+-- trace. These indices witness inhabitation only. Numeric quantifies
+-- afresh over every actual schema and header for execution and translation.
+theorem operand15 {x b} (run : I.number 15 ρ x = some b) : Numeric 15 ρ x b :=
+  Initializers.number_sound (s := ⟨"",[],[]⟩) (h := (none,Witness.step "x")) (by decide) run
+
 theorem comparisonInit_sound (ok : comparisonInit I ρ e = some a) : Value .flag ρ e a := by
   unfold comparisonInit at ok
   split at ok <;> try contradiction
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
   obtain ⟨_,l,_,r,rfl⟩ := ok
-  -- The range proof in number_sound specializes a universally quantified
-  -- trace. These indices witness inhabitation only. Numeric quantifies
-  -- afresh over every actual schema and header for execution and translation.
-  have operand {x b} (run : I.number 15 ρ x = some b) : Numeric 15 ρ x b :=
-    Initializers.number_sound (s := ⟨"",[],[]⟩) (h := (none,Witness.step "x")) (by decide) run
-  exact lessThan _ (operand l) (operand r)
+  exact lessThan _ (operand15 l) (operand15 r)
 
 def pickComparison (I : Initializers) (num : Parse) (ρ : Context) (e : SExpr) : Option (Kind × Info) :=
   match pickFormula num ρ e with
@@ -68,11 +69,10 @@ theorem formula_numbers {w f n} (tree : LinkTail.Formula (ρ .flag) e w f n) :
       simp only [Initializers.number,Initializers.walk,ih (d := d)]
   | path | lit | neg | equal | conj => cases d <;> rfl
 
-theorem formula_pick_kept {pair}
-    (keep : Preserves (formulas.number d) (J.number d))
-    (ok : formulas.pick (formulas.number d) ρ e = some pair) :
+theorem formula_pick_of {pair}
+    (keep : Preserves (I.number d) (J.number d))
+    (ok : pickFormula (I.number d) ρ e = some pair) :
     pickFormula (J.number d) ρ e = some pair := by
-  change pickFormula _ _ _ = _ at ok
   unfold pickFormula at ok
   split at ok
   · rename_i hit
@@ -80,12 +80,18 @@ theorem formula_pick_kept {pair}
     exact keep_pick keep hit
   · rename_i miss
     obtain ⟨_,run,rfl⟩ := Option.map_eq_some_iff.mp ok
-    have same := formula_numbers (I := formulas) (J := J) (d := d) (formula_sound run).1
-    have eq : choose (J.number d) ρ e = choose (formulas.number d) ρ e := by
+    have same := formula_numbers (I := I) (J := J) (d := d) (formula_sound run).1
+    have eq : choose (J.number d) ρ e = choose (I.number d) ρ e := by
       unfold choose
       split <;> first | rfl | rw [same]
     rw [pickFormula,eq,miss,run]
     rfl
+
+theorem formula_pick_kept {pair}
+    (keep : Preserves (formulas.number d) (J.number d))
+    (ok : formulas.pick (formulas.number d) ρ e = some pair) :
+    pickFormula (J.number d) ρ e = some pair :=
+  formula_pick_of (I := formulas) keep ok
 
 theorem layer_pick_kept {pair}
     (keep : Preserves (formulas.number d) ((layer I).number d))

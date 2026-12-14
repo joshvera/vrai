@@ -86,36 +86,9 @@ theorem Formula.runs (tree : Formula ρ e w f n) (small : n ≤ 16) (loc : Synta
       slots.1.cons.1 (by simp) ctx ?_
     rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
     rfl
-  | neg sp _ ih =>
-    apply stop (by intro tail; rw [chain.go.eq_def] <;> rfl)
-    intro st id d want slots fuel ctx
-    obtain ⟨d,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
-    obtain ⟨here,inside⟩ := slots.mark
-    have sub := ((ih (by omega) loc.unary).1 (d := d) inside (by omega) (.inl rfl)).1
-    apply fresh_bool_step here (by simp [Expr.k]) ctx
-    rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
-    simp only [Expr.k,show (_root_.Surface.UnaryOp.not == .neg) = false by decide,
-      Bool.false_eq_true,↓reduceIte,StateT.run_bind,sub,ok_bind,expectTy,bool_refl.2,isBv]
-    rfl
+  | neg sp _ ih => exact LinkTail.negBy sp (ih (by omega) loc.unary).1
   | group sp body _ ih =>
-    apply stop (by intro tail; rw [chain.go.eq_def] <;> rfl)
-    intro st id d want slots fuel ctx
-    obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
-    obtain ⟨here,inside⟩ := slots.mark
-    have sub := ((ih (by omega) loc.group).1 (st := inScope [] st) (d := d)
-      ⟨under inside.1 _,inside.2⟩ (by omega) ctx).1
-    rw [write_under] at sub
-    apply fresh_bool_step here (by simp [Expr.k]) ctx
-    rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
-    simp only [Expr.k]
-    have catch_run {act : Check.M V} {k : Check.Diag → Check.M V} {t : St} :
-        (tryCatch act k).run t = tryCatch (act.run t) (fun diag => (k diag).run t) := rfl
-    rw [blockAt]
-    simp only [scope,enter,leave,StateT.run_bind,StateT.run_modify,pure_bind,catch_run,
-      List.forIn_nil,StateT.run_pure]
-    unfold inScope at sub
-    rw [sub]
-    rfl
+    exact LinkTail.groupBy sp body (fun seen => seen) (ih (by omega) loc.group).1
   | equal sp left right il ir =>
     obtain ⟨l,r⟩ := operands loc
     apply stop (by intro tail; rw [chain.go.eq_def] <;> rfl)
