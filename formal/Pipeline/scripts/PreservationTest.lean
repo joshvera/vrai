@@ -19,6 +19,7 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
+import Pipeline.Surface.Tr.Preservation.Deadlock
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -275,7 +276,13 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.Comparison.placement, ``ScalarDemo.Sites.Comparison.valid,
       ``ScalarDemo.Sites.Comparison.relocate, ``ScalarDemo.Sites.Comparison.window,
       ``ScalarDemo.Sites.Comparison.atBytes_valid, ``ScalarDemo.Sites.Comparison.overlap,
-      ``ScalarDemo.Sites.Comparison.shifted, ``Trace.named_iff] do
+      ``ScalarDemo.Sites.Comparison.shifted, ``Trace.named_iff,
+      ``Corresponds.expansion_agreement,
+      ``BlockAt.MethodSites.CorrespondsIn.expansion_agreement,
+      ``ExpansionAgreement.deadlock, ``ExpansionAgreement.enabled,
+      ``Trace.deadlock, ``Trace.reset_failure,
+      ``strict_deadlock, ``mixed_failure,
+      ``ScalarDemo.Sites.PreservedFile.no_deadlock] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2235,7 +2242,41 @@ private def replayOrigins : IO Unit := do
     -- Each choice still returns 2 on repetition, even with a failing sibling.
     checkReplay s!"{label} repeated" m [.int 2,.int 2,.int 2,.int 0] (true,!err,!err)
 
+/-- At reset the invariant is true. A true terminal or turning off
+deadlock checking can excuse an empty expansion, never an error.
+The setting and constraint changes below are typed-model controls only. -/
+private def deadlockControls : IO Unit := do
+  let r := TypedTLA.Val.int 0
+  for (label,g,ns,err) in [("strict",guarded strict,[],false),
+      ("overflow",guarded overflow,[],true),("mixed",graph [] mixed,[1],true),
+      ("error first",graph [] (choice [branch overflow,result 185 1]),[1],true),
+      ("constructor",graph [] (matching "A"),[],false),
+      ("wildcard",graph [] (matching "B"),[1],false)] do
+    let m ← check label g 0 ns err (report := false)
+    let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label}: missing source")
+    let expanded := expansion (successors src (row "n" 0))
+    let dead := expanded == some []
+    let failed := Pipeline.replayC m [r]
+    let exempt := {m with terminal := some (.boolLit true)}
+    let denied := {m with terminal := some (.boolLit false)}
+    let off := {m with deadlock := false}
+    unless m.terminal.isNone && Pipeline.isTraceCB m [r] &&
+        dead == (ns.isEmpty && !err) && expanded.isNone == err &&
+        failed == (err || dead) && Pipeline.localCB m r == !failed &&
+        !Pipeline.Witness.replayNamedInvC m [r] 0 &&
+        Pipeline.localCB exempt r == !err && Pipeline.localCB off r == !err &&
+        Pipeline.localCB denied r == !failed do
+      throw (IO.userError s!"{label}: incorrect deadlock, error or terminal handling")
+    IO.println s!"{label} deadlock={dead}, error={expanded.isNone}, replay={failed}"
+    if !err && !ns.isEmpty then
+      -- The wildcard yields 1, which satisfies the invariant even when excluded.
+      let excluded := {m with stepConstraints := [.boolLit false]}
+      unless !(Pipeline.succsC m r).isEmpty && (Pipeline.succsC excluded r).isEmpty &&
+          Pipeline.localCB excluded r do
+        throw (IO.userError "filtering all successors manufactured a deadlock")
+
 #eval show IO Unit from do
+  deadlockControls
   namedEquivalence
   namedForward
   invariantMove
