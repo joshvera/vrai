@@ -23,7 +23,7 @@ theorem analyze_keep (old : bindingScanner.analyze sp ss = some w) :
     simp only [Series.Scanner.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
     obtain ⟨_,first,_,tail,rfl⟩ := old
     obtain ⟨more,price⟩ := ih tail
-    simp only [analyze,arithmetic_keep (compare_keep (formula_keep (nested_keep (inspect_keep first)))),
+    simp only [analyze,typed_keep (arithmetic_keep (compare_keep (formula_keep (nested_keep (inspect_keep first))))),
       Option.bind_eq_bind,Option.bind_some,more,pure,cost,Series.Scanner.cost,first]
     exact ⟨trivial,by omega⟩
 
@@ -37,7 +37,7 @@ theorem analyze_outer (old : Outer.analyze sp ss = some w) :
     simp only [Outer.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
     obtain ⟨_,first,_,tail,rfl⟩ := old
     obtain ⟨more,price⟩ := ih tail
-    simp only [analyze,arithmetic_keep (compare_keep (formula_keep (nested_keep first))),
+    simp only [analyze,typed_keep (arithmetic_keep (compare_keep (formula_keep (nested_keep first)))),
       Option.bind_eq_bind,Option.bind_some,more,pure,
       cost,Outer.cost,first]
     exact ⟨trivial,by omega⟩
@@ -63,7 +63,7 @@ theorem analyze_blocks (old : Blocks.analyze sp ss = some w) :
     simp only [Blocks.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
     obtain ⟨_,first,_,tail,rfl⟩ := old
     obtain ⟨more,price⟩ := ih tail
-    simp only [analyze,arithmetic_keep (compare_keep (formula_keep first)),Option.bind_eq_bind,Option.bind_some,more,pure,
+    simp only [analyze,typed_keep (arithmetic_keep (compare_keep (formula_keep first))),Option.bind_eq_bind,Option.bind_some,more,pure,
       cost,Blocks.cost,first]
     exact ⟨trivial,by omega⟩
 
@@ -107,7 +107,7 @@ theorem coverage_keep (old : bindingScanner.family.Coverage g) : Coverage g := b
   refine .inr ⟨act,ss,sp,b,shape,?_⟩
   intro st member
   obtain ⟨_,_,_,eq,ok⟩ := forms st member
-  exact ⟨_,_,_,eq,arithmetic_keep (compare_keep (formula_keep (nested_keep (inspect_keep ok))))⟩
+  exact ⟨_,_,_,eq,typed_keep (arithmetic_keep (compare_keep (formula_keep (nested_keep (inspect_keep ok)))))⟩
 
 theorem coverage_outer (old : Outer.Coverage g) : Coverage g := by
   intro f mem h hit
@@ -116,7 +116,7 @@ theorem coverage_outer (old : Outer.Coverage g) : Coverage g := by
   refine .inr ⟨act,ss,sp,b,shape,?_⟩
   intro st member
   obtain ⟨_,_,_,eq,ok⟩ := forms st member
-  exact ⟨_,_,_,eq,arithmetic_keep (compare_keep (formula_keep (nested_keep ok)))⟩
+  exact ⟨_,_,_,eq,typed_keep (arithmetic_keep (compare_keep (formula_keep (nested_keep ok))))⟩
 
 theorem coverage_blocks (old : Blocks.Coverage g) : Coverage g := by
   intro f mem h hit
@@ -125,7 +125,7 @@ theorem coverage_blocks (old : Blocks.Coverage g) : Coverage g := by
   refine .inr ⟨act,ss,sp,b,shape,?_⟩
   intro st member
   obtain ⟨_,_,_,eq,ok⟩ := forms st member
-  exact ⟨_,_,_,eq,arithmetic_keep (compare_keep (formula_keep ok))⟩
+  exact ⟨_,_,_,eq,typed_keep (arithmetic_keep (compare_keep (formula_keep ok)))⟩
 
 theorem analyze_operators (old : Operators.analyze sp ss = some w) :
     analyze sp ss = some w ∧ budget ss = Operators.budget ss := by
@@ -137,7 +137,7 @@ theorem analyze_operators (old : Operators.analyze sp ss = some w) :
     simp only [Operators.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
     obtain ⟨_,first,_,tail,rfl⟩ := old
     obtain ⟨more,price⟩ := ih tail
-    simp only [analyze,arithmetic_keep (compare_keep first),Option.bind_eq_bind,Option.bind_some,more,pure,
+    simp only [analyze,typed_keep (arithmetic_keep (compare_keep first)),Option.bind_eq_bind,Option.bind_some,more,pure,
       cost,Operators.cost,first]
     exact ⟨trivial,by omega⟩
 
@@ -159,7 +159,7 @@ theorem coverage_operators (old : Operators.Coverage g) : Coverage g := by
   refine .inr ⟨act,ss,sp,b,shape,?_⟩
   intro st member
   obtain ⟨_,_,_,eq,ok⟩ := forms st member
-  exact ⟨_,_,_,eq,arithmetic_keep (compare_keep ok)⟩
+  exact ⟨_,_,_,eq,typed_keep (arithmetic_keep (compare_keep ok))⟩
 
 theorem analyze_comparisons (old : Comparisons.analyze sp ss = some w) :
     analyze sp ss = some w ∧ budget ss = Comparisons.budget ss := by
@@ -171,7 +171,7 @@ theorem analyze_comparisons (old : Comparisons.analyze sp ss = some w) :
     simp only [Comparisons.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
     obtain ⟨_,first,_,tail,rfl⟩ := old
     obtain ⟨more,price⟩ := ih tail
-    simp only [analyze,arithmetic_keep first,Option.bind_eq_bind,Option.bind_some,more,pure,
+    simp only [analyze,typed_keep (arithmetic_keep first),Option.bind_eq_bind,Option.bind_some,more,pure,
       cost,Comparisons.cost,first]
     exact ⟨trivial,by omega⟩
 
@@ -193,7 +193,41 @@ theorem coverage_comparisons (old : Comparisons.Coverage g) : Coverage g := by
   refine .inr ⟨act,ss,sp,b,shape,?_⟩
   intro st member
   obtain ⟨_,_,_,eq,ok⟩ := forms st member
-  exact ⟨_,_,_,eq,arithmetic_keep ok⟩
+  exact ⟨_,_,_,eq,typed_keep (arithmetic_keep ok)⟩
+
+theorem analyze_arithmetic (old : ArithmeticGuards.analyze sp ss = some w) :
+    analyze sp ss = some w ∧ budget ss = ArithmeticGuards.budget ss := by
+  unfold budget ArithmeticGuards.budget
+  induction ss generalizing w with
+  | nil => exact ⟨old,rfl⟩
+  | cons b ss ih =>
+    cases b <;> try contradiction
+    simp only [ArithmeticGuards.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
+    obtain ⟨_,first,_,tail,rfl⟩ := old
+    obtain ⟨more,price⟩ := ih tail
+    simp only [analyze,typed_keep first,Option.bind_eq_bind,Option.bind_some,more,pure,
+      cost,ArithmeticGuards.cost,first]
+    exact ⟨trivial,by omega⟩
+
+namespace ArithmeticGuards
+
+def Form (h : Header) :=
+  h.2.kind = .action ∧ ∃ ss sp outer,
+    h.2.body = .mk ss (.mk .selfValue sp) outer ∧ Conditions ss
+
+def Coverage (g : Graph) :=
+  ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Guarded.Prior h ∨ Form h
+
+end ArithmeticGuards
+
+theorem coverage_arithmetic (old : ArithmeticGuards.Coverage g) : Coverage g := by
+  intro f mem h hit
+  rcases old f mem h hit with prior | ⟨act,ss,sp,b,shape,forms⟩
+  · exact .inl prior
+  refine .inr ⟨act,ss,sp,b,shape,?_⟩
+  intro st member
+  obtain ⟨_,_,_,eq,ok⟩ := forms st member
+  exact ⟨_,_,_,eq,typed_keep ok⟩
 
 theorem advance (v : Valid g m src) (hf : g.files = [f]) {label}
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)

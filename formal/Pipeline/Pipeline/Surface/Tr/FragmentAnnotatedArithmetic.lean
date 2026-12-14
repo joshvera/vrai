@@ -29,18 +29,22 @@ theorem Chain.arithmetic {b ss body sp} (line : Chain .num ρ (b :: ss) e a) :
     · exact line.block.translate env scope.1 scope.2 plain scalar loc safe seen
     contradiction
 
+/-- A binding uses direct marks at the root and needs no comparison
+probe. Left subtrees can still consume their flattened marks. -/
+theorem arithmetic_value (n : Arithmetic d ρ e a) : ScopedValue .num ρ e a where
+  size := n.size
+  range := fun loc => (n.ranges loc).1
+  run := by
+    intro p s h st id fuel want loc scope slots room ctx
+    obtain ⟨_,_,run,_⟩ := (n.runs loc).1 slots scope room ctx
+    exact ⟨_,_,run⟩
+  translate := fun env scope unit plain scalar loc safe saved =>
+    n.translate env ⟨scope,unit⟩ plain scalar loc safe (.inl saved)
+
 /-- Direct comparison needs only the root mode of the arithmetic proof.
 Nested left chains can still read the flattened mode during translation. -/
 theorem arithmetic_operand (n : Arithmetic 15 ρ e a) : Operand ρ e a where
-  value := {
-    size := n.size
-    range := fun loc => (n.ranges loc).1
-    run := by
-      intro p s h st id fuel want loc scope slots room ctx
-      obtain ⟨_,_,run,_⟩ := (n.runs loc).1 slots scope room ctx
-      exact ⟨_,_,run⟩
-    translate := fun env scope unit plain scalar loc safe saved =>
-      n.translate env ⟨scope,unit⟩ plain scalar loc safe (.inl saved) }
+  value := arithmetic_value n
   input := ⟨n.probe (by decide),fun loc => (n.runs loc).1⟩
 
 /-- Reuse an entire old numeric subtree on a hit. Otherwise descend

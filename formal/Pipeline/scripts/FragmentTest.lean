@@ -1148,7 +1148,13 @@ open Surface
             ``Annotated.coverage_comparisons, ``Witness.AnnArith.valid,
             ``Witness.AnnArith.missed, ``Witness.AnnArith.outside,
             ``Witness.AnnArith.order, ``Witness.AnnArith.rejected,
-            ``Witness.AnnArith.complete] do
+            ``Witness.AnnArith.complete,
+            ``Annotated.arithmetic_value, ``Annotated.typedPick_sound,
+            ``Annotated.typed_guard, ``Annotated.typed_keep,
+            ``Annotated.analyze_arithmetic, ``Annotated.coverage_arithmetic,
+            ``Witness.NumInit.valid, ``Witness.NumInit.missed,
+            ``Witness.NumInit.outside, ``Witness.NumInit.order,
+            ``Witness.NumInit.rejected, ``Witness.NumInit.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

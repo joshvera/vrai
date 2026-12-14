@@ -178,4 +178,43 @@ theorem arithmeticPick_sound (s : Schema) (h : Header) (n : Nat) : Sound (arithm
   pickWith_sound (numbers := fun pick => arithmetic pick 15)
     (fun {_} good {_ _ _} ok => arithmetic_operand (arithmetic_sound good (by decide) ok)) s h n
 
+/-- The same incoming environment serves both initializer sorts.
+Scan a nonempty block once, returning its actual sort to the caller.
+Only nested blocks spend layers, never sibling statements. -/
+def typedPick : Nat → Picker
+  | 0 => formulaPick 16
+  | n+1 => fun ρ e =>
+    match e with
+    | .mk (.block (.mk (b :: ss) tail _)) sp => do
+      let (k,a) ← scan (typedPick n) ρ (b :: ss) tail
+      return (k,enclose k sp a)
+    | _ =>
+      match operatorsBy (arithmetic (typedPick n) 15) true (typedPick n) 16 ρ e with
+      | some a => some (.flag,a)
+      | none => (arithmetic (typedPick n) 16 ρ e).map (Prod.mk .num)
+
+/-- Initializers use the full arithmetic depth. A comparison reserves
+one level for the context probe. Both reuse the same arithmetic tree. -/
+theorem typedPick_sound (s : Schema) (h : Header) (n : Nat) : Sound (typedPick n) := by
+  induction n with
+  | zero => exact formula_sound s h 16
+  | succ n ih =>
+    intro ρ e k a ok
+    simp only [typedPick] at ok
+    split at ok
+    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+      obtain ⟨⟨_,_⟩,run,eq⟩ := ok
+      cases eq
+      exact (scan_sound ih run).block
+    split at ok
+    · rename_i hit
+      cases ok
+      have nums : OperandSound (arithmetic (typedPick n) 15) :=
+        fun run => arithmetic_operand (arithmetic_sound ih (by decide) run)
+      obtain ⟨_,tree,small⟩ := operatorsBy_sound nums ih (by decide) hit
+      exact tree.value small
+    · obtain ⟨_,hit,eq⟩ := Option.map_eq_some_iff.mp ok
+      cases eq
+      exact arithmetic_value (arithmetic_sound ih (by decide) hit)
+
 end Pipeline.Surface.Tr.Fragment.Annotated
