@@ -155,6 +155,22 @@ fn stream(mut args: DriveArgs) -> package::Result<ExitCode> {
         Some(Box::new(Capture::new(program)))
     } else {
         drop(program);
+        // Omission is a property of the input list, before any seed runs. An empty list
+        // without omissions is valid, and disabled inputs are still listed for probing.
+        if !omitted.is_empty() {
+            let reasons = omitted
+                .iter()
+                .map(|(name, why)| format!("omitted {name}: {why}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            if inputs.is_empty() {
+                let message = format!("no drive inputs could be listed: {reasons}");
+                eprintln!("spock trace drive: {message}");
+                send(&json!({"done": {"failure": "spec", "message": message}}))?;
+                return Ok(Exit::Error.into());
+            }
+            eprintln!("spock trace drive: warning: {reasons}");
+        }
         None
     };
     let io = Rc::new(RefCell::new(Stdio { capture }));
