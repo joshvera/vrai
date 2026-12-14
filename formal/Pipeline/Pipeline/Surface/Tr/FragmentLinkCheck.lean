@@ -5,7 +5,7 @@ import Pipeline.Surface.Tr.FragmentLinkTail
 namespace Pipeline.Surface.Tr.Fragment.LinkTail
 open _root_.Surface _root_.Surface.Check Mixed LocalTail Sequential
 open FlagTail (Live visitFlag)
-open BoolTail.ByLookup (Direct Flat stop conjunction)
+open BoolTail.ByLookup (Direct Flat stop conjunction DirectIf FlatIf stopIf KeptByWrite)
 open IntLet (inScope under write_under)
 
 variable {s : Schema} {h : Header} {xs ns : List String} {ss : List SStmt} {e l r : SExpr}
@@ -48,13 +48,13 @@ def Probes (req : Lookup.Requirement) (e : SExpr) (w : Writes) (n : Nat) :=
     (needsContextAt d e).run st = .ok (Fragment.needsContext k e,st) ∧
       untypedLiteral e = false ∧ literalForm e = false
 
-theorem equalityAt {i j} (sp : Span) {req : Lookup.Requirement}
+theorem equalityIf {P : St → Prop} (frame : KeptByWrite P) {i j} (sp : Span) {req : Lookup.Requirement}
     (left : Probes req l u i) (right : Probes req r v j)
     (small : max i j + 1 ≤ 16)
-    (il : Direct s h req l u a) (ir : Direct s h req r v b) :
-    Direct s h req (.mk (.binary .eq l r) sp)
+    (il : DirectIf P s h req l u a) (ir : DirectIf P s h req r v b) :
+    DirectIf P s h req (.mk (.binary .eq l r) sp)
       ((Wrapped.order 16 l r u v).mark sp .flag) (max a b+1) := by
-  intro st id d want slots fuel ctx
+  intro st id d want slots inv fuel ctx
   obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
   obtain ⟨here,both⟩ := slots.mark
   have pres : Lookup.Present req id st u ∧ Lookup.Present req id st v := by
@@ -78,14 +78,14 @@ theorem equalityAt {i j} (sp : Span) {req : Lookup.Requirement}
     by_cases rev : (Fragment.needsContext 16 l && !Fragment.needsContext 16 r) = true
     · simp only [rev,↓reduceIte] at both ⊢
       obtain ⟨sr,sl⟩ := both.seq
-      have rhs := (ir (d := d) sr (by omega) (.inl rfl)).1
-      have lhs := (il (d := d) sl (by omega) (.inr rfl)).1
+      have rhs := (ir (d := d) sr inv (by omega) (.inl rfl)).1
+      have lhs := (il (d := d) sl (frame inv _ _ _ _) (by omega) (.inr rfl)).1
       simp only [StateT.run_bind,rhs,ok_bind,lhs,Writes.thenWrite,write_append]
       rfl
     · simp only [rev,Bool.false_eq_true,↓reduceIte] at both ⊢
       obtain ⟨sl,sr⟩ := both.seq
-      have lhs := (il (d := d) sl (by omega) (.inl rfl)).1
-      have rhs := (ir (d := d) sr (by omega) (.inr rfl)).2
+      have lhs := (il (d := d) sl inv (by omega) (.inl rfl)).1
+      have rhs := (ir (d := d) sr (frame inv _ _ _ _) (by omega) (.inr rfl)).2
       simp only [StateT.run_bind,lhs,ok_bind]
       rw [pairRhsAt]
       have sib : siblingTy .bool = .bool := by rw [siblingTy.eq_def]
@@ -97,6 +97,17 @@ theorem equalityAt {i j} (sp : Span) {req : Lookup.Requirement}
   simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
   rw [binaryValuesAt]
   rfl
+
+theorem equalityAt {i j} (sp : Span) {req : Lookup.Requirement}
+    (left : Probes req l u i) (right : Probes req r v j)
+    (small : max i j + 1 ≤ 16)
+    (il : Direct s h req l u a) (ir : Direct s h req r v b) :
+    Direct s h req (.mk (.binary .eq l r) sp)
+      ((Wrapped.order 16 l r u v).mark sp .flag) (max a b+1) := by
+  intro st id d want slots
+  exact equalityIf (s := s) (h := h) (req := req)
+    (a := a) (b := b) (u := u) (v := v) (P := fun _ => True) (fun _ _ _ _ _ => trivial) sp left right small
+    (il.restrict (fun _ => True)) (ir.restrict (fun _ => True)) slots trivial
 
 theorem equalityBy (sp : Span) {req : Lookup.Requirement}
     (left : Probes req l u a) (right : Probes req r v b)
@@ -114,32 +125,41 @@ theorem equality (sp : Span) {lf rf}
       ((Wrapped.order 16 l r u v).mark sp .flag) (max a b+1) :=
   equalityBy sp (fun seen => left.probe seen) (fun seen => right.probe seen) small il ir
 
-theorem negBy (sp : Span) {req : Lookup.Requirement}
-    (subtree : Direct s h req e w n) :
-    Direct s h req (.mk (.unary .not e) sp) (w.mark sp .flag) (n+1) ∧
-    Flat s h req (.mk (.unary .not e) sp) (w.mark sp .flag) (n+1) := by
-  apply stop (by intro tail; rw [chain.go.eq_def] <;> rfl)
-  intro st id d want slots fuel ctx
+theorem negIf {P : St → Prop} (sp : Span) {req : Lookup.Requirement}
+    (subtree : DirectIf P s h req e w n) :
+    DirectIf P s h req (.mk (.unary .not e) sp) (w.mark sp .flag) (n+1) ∧
+    FlatIf P s h req (.mk (.unary .not e) sp) (w.mark sp .flag) (n+1) := by
+  apply stopIf (by intro tail; rw [chain.go.eq_def] <;> rfl)
+  intro st id d want slots inv fuel ctx
   obtain ⟨d,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
   obtain ⟨here,inside⟩ := slots.mark
-  have sub := (subtree (d := d) inside (by omega) (.inl rfl)).1
+  have sub := (subtree (d := d) inside inv (by omega) (.inl rfl)).1
   apply fresh_bool_step here (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
   simp only [Expr.k,show (_root_.Surface.UnaryOp.not == .neg) = false by decide,
     Bool.false_eq_true,↓reduceIte,StateT.run_bind,sub,ok_bind,expectTy,bool_refl.2,isBv]
   rfl
 
-theorem groupBy (sp body : Span) {req : Lookup.Requirement}
-    (lift : ∀ {st id}, Lookup.Present req id st w → Lookup.Present req id (inScope [] st) w)
+theorem negBy (sp : Span) {req : Lookup.Requirement}
     (subtree : Direct s h req e w n) :
-    Direct s h req (.mk (.block (.mk [] e body)) sp) (w.mark sp .flag) (n+1) ∧
-    Flat s h req (.mk (.block (.mk [] e body)) sp) (w.mark sp .flag) (n+1) := by
-  apply stop (by intro tail; rw [chain.go.eq_def] <;> rfl)
-  intro st id d want slots fuel ctx
+    Direct s h req (.mk (.unary .not e) sp) (w.mark sp .flag) (n+1) ∧
+    Flat s h req (.mk (.unary .not e) sp) (w.mark sp .flag) (n+1) := by
+  have ok := negIf (s := s) (h := h) (req := req)
+    (w := w) (n := n) (P := fun _ => True) sp (subtree.restrict (fun _ => True))
+  exact ⟨fun slots => ok.1 slots trivial,fun slots => ok.2 slots trivial⟩
+
+theorem groupIf {P : St → Prop}
+    (entering : ∀ {st}, P st → P (inScope [] st)) (sp body : Span) {req : Lookup.Requirement}
+    (lift : ∀ {st id}, Lookup.Present req id st w → Lookup.Present req id (inScope [] st) w)
+    (subtree : DirectIf P s h req e w n) :
+    DirectIf P s h req (.mk (.block (.mk [] e body)) sp) (w.mark sp .flag) (n+1) ∧
+    FlatIf P s h req (.mk (.block (.mk [] e body)) sp) (w.mark sp .flag) (n+1) := by
+  apply stopIf (by intro tail; rw [chain.go.eq_def] <;> rfl)
+  intro st id d want slots inv fuel ctx
   obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
   obtain ⟨here,inside⟩ := slots.mark
   have sub := (subtree (st := inScope [] st) (d := d)
-    ⟨under inside.1 _,lift inside.2⟩ (by omega) ctx).1
+    ⟨under inside.1 _,lift inside.2⟩ (entering inv) (by omega) ctx).1
   rw [write_under] at sub
   apply fresh_bool_step here (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
@@ -152,6 +172,15 @@ theorem groupBy (sp body : Span) {req : Lookup.Requirement}
   unfold inScope at sub
   rw [sub]
   rfl
+
+theorem groupBy (sp body : Span) {req : Lookup.Requirement}
+    (lift : ∀ {st id}, Lookup.Present req id st w → Lookup.Present req id (inScope [] st) w)
+    (subtree : Direct s h req e w n) :
+    Direct s h req (.mk (.block (.mk [] e body)) sp) (w.mark sp .flag) (n+1) ∧
+    Flat s h req (.mk (.block (.mk [] e body)) sp) (w.mark sp .flag) (n+1) := by
+  have ok := groupIf (s := s) (h := h) (req := req)
+    (w := w) (n := n) (P := fun _ => True) (fun _ => trivial) sp body lift (subtree.restrict (fun _ => True))
+  exact ⟨fun slots => ok.1 slots trivial,fun slots => ok.2 slots trivial⟩
 
 theorem Formula.runs (tree : Formula xs e w f n) (small : n ≤ 16) :
     Direct s h (access xs) e w n ∧ Flat s h (access xs) e f n := by

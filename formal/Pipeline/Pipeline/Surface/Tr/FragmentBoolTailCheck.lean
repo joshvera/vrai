@@ -31,35 +31,78 @@ def Flat (s : Schema) (h : Header) (req : Lookup.Requirement) (e : SExpr) (w : W
     (scan (d+3) (chain.go .and e tail)).run st =
       (rest (d+3) tail).run (write id (headerKey h) st w.types w.names)
 
-theorem stop (last : ∀ tail, chain.go .and e tail = (e,tail))
-    (direct : Direct s h req e w n) : Direct s h req e w n ∧ Flat s h req e w n := by
-  refine ⟨direct,?_⟩
-  intro st id d slots fuel tail
-  rw [last,scan,StateT.run_bind,(direct slots fuel (.inr rfl)).1,ok_bind]
+/-- Carry a checker invariant through both ordinary and flattened
+visits. In particular, an annotated block needs the type scope even
+when the block records no lexical reads. -/
+def DirectIf (P : St → Prop) (s : Schema) (h : Header) (req : Lookup.Requirement)
+    (e : SExpr) (w : Writes) (n : Nat) :=
+  ∀ {st id d want}, Lookup.Slots req s h id st w → P st → 6 * n ≤ d →
+    (want = none ∨ want = some Check.Ty.bool) →
+    (exprAt (d+3) e want).run st =
+      .ok ({ty := .bool},write id (headerKey h) st w.types w.names) ∧
+    (exprInnerAt (d+2) e want).run st =
+      .ok ({ty := .bool},write id (headerKey h) st w.types w.names)
 
-theorem conjunction (sp : Span) (left : Flat s h req l u a) (right : Direct s h req r v b) :
-    Direct s h req (.mk (.binary .and l r) sp) ((u.thenWrite v).mark sp .flag) (max a b+1) ∧
-    Flat s h req (.mk (.binary .and l r) sp) (u.thenWrite v) (max a b+1) := by
+def FlatIf (P : St → Prop) (s : Schema) (h : Header) (req : Lookup.Requirement)
+    (e : SExpr) (w : Writes) (n : Nat) :=
+  ∀ {st id d}, Lookup.Slots req s h id st w → P st → 6 * n ≤ d → ∀ tail,
+    (scan (d+3) (chain.go .and e tail)).run st =
+      (rest (d+3) tail).run (write id (headerKey h) st w.types w.names)
+
+def KeptByWrite (P : St → Prop) := ∀ {st}, P st → ∀ id key ps xs, P (write id key st ps xs)
+
+variable {P : St → Prop}
+
+theorem Direct.restrict (direct : Direct s h req e w n) (P : St → Prop) : DirectIf P s h req e w n :=
+  fun slots _ => direct slots
+
+theorem Flat.restrict (flat : Flat s h req e w n) (P : St → Prop) : FlatIf P s h req e w n :=
+  fun slots _ => flat slots
+
+theorem stopIf (last : ∀ tail, chain.go .and e tail = (e,tail))
+    (direct : DirectIf P s h req e w n) : DirectIf P s h req e w n ∧ FlatIf P s h req e w n := by
+  refine ⟨direct,?_⟩
+  intro st id d slots inv fuel tail
+  rw [last,scan,StateT.run_bind,(direct slots inv fuel (.inr rfl)).1,ok_bind]
+
+theorem conjunctionIf (frame : KeptByWrite P) (sp : Span)
+    (left : FlatIf P s h req l u a) (right : DirectIf P s h req r v b) :
+    DirectIf P s h req (.mk (.binary .and l r) sp) ((u.thenWrite v).mark sp .flag) (max a b+1) ∧
+    FlatIf P s h req (.mk (.binary .and l r) sp) (u.thenWrite v) (max a b+1) := by
   have chainRun {st id d} (slots : Lookup.Slots req s h id st (u.thenWrite v))
-      (fuel : 6 * max a b ≤ d) (tail : BoolFormula.Operands) :
+      (inv : P st) (fuel : 6 * max a b ≤ d) (tail : BoolFormula.Operands) :
       (scan (d+3) (chain.go .and (.mk (.binary .and l r) sp) tail)).run st =
         (rest (d+3) tail).run (write id (headerKey h) st (u.thenWrite v).types (u.thenWrite v).names) := by
     obtain ⟨sl,sr⟩ := slots.seq
-    have run := (right (d := d) sr (by omega) (.inr rfl)).1
+    have run := (right (d := d) sr (frame inv _ _ _ _) (by omega) (.inr rfl)).1
     rw [chain.go.eq_def]
     change (scan (d+3) (chain.go .and l ((r,sp)::tail))).run st = _
-    rw [left sl (by omega),rest_cons sp tail run]
+    rw [left sl inv (by omega),rest_cons sp tail run]
     simp only [Writes.thenWrite,write_append]
-  refine ⟨?_,fun slots fuel => chainRun slots (by omega)⟩
-  intro st id d want slots fuel ctx
+  refine ⟨?_,fun slots inv fuel => chainRun slots inv (by omega)⟩
+  intro st id d want slots inv fuel ctx
   obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
-  have run := chainRun (d := d) slots.mark.2 (by omega) []
+  have run := chainRun (d := d) slots.mark.2 inv (by omega) []
   rw [chain.go.eq_def] at run
   apply fresh_bool_step slots.mark.1 (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
   simp only [Expr.k]
   rw [binaryAt] <;> try solve | simp
   exact run
+
+theorem stop (last : ∀ tail, chain.go .and e tail = (e,tail))
+    (direct : Direct s h req e w n) : Direct s h req e w n ∧ Flat s h req e w n := by
+  have ok := stopIf (s := s) (h := h) (req := req)
+    (w := w) (n := n) (P := fun _ => True) last (direct.restrict (fun _ => True))
+  exact ⟨fun slots => ok.1 slots trivial,fun slots => ok.2 slots trivial⟩
+
+theorem conjunction (sp : Span) (left : Flat s h req l u a) (right : Direct s h req r v b) :
+    Direct s h req (.mk (.binary .and l r) sp) ((u.thenWrite v).mark sp .flag) (max a b+1) ∧
+    Flat s h req (.mk (.binary .and l r) sp) (u.thenWrite v) (max a b+1) := by
+  have ok := conjunctionIf (s := s) (h := h) (req := req)
+    (a := a) (b := b) (u := u) (v := v) (P := fun _ => True) (fun _ _ _ _ _ => trivial) sp
+    (left.restrict (fun _ => True)) (right.restrict (fun _ => True))
+  exact ⟨fun slots => ok.1 slots trivial,fun slots => ok.2 slots trivial⟩
 
 end ByLookup
 

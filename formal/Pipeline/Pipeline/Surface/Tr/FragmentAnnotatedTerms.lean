@@ -23,7 +23,7 @@ theorem analyze_keep (old : bindingScanner.analyze sp ss = some w) :
     simp only [Series.Scanner.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
     obtain ⟨_,first,_,tail,rfl⟩ := old
     obtain ⟨more,price⟩ := ih tail
-    simp only [analyze,nested_keep (inspect_keep first),Option.bind_eq_bind,Option.bind_some,more,pure,
+    simp only [analyze,formula_keep (nested_keep (inspect_keep first)),Option.bind_eq_bind,Option.bind_some,more,pure,
       cost,Series.Scanner.cost,first]
     exact ⟨trivial,by omega⟩
 
@@ -37,7 +37,7 @@ theorem analyze_outer (old : Outer.analyze sp ss = some w) :
     simp only [Outer.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
     obtain ⟨_,first,_,tail,rfl⟩ := old
     obtain ⟨more,price⟩ := ih tail
-    simp only [analyze,nested_keep first,Option.bind_eq_bind,Option.bind_some,more,pure,
+    simp only [analyze,formula_keep (nested_keep first),Option.bind_eq_bind,Option.bind_some,more,pure,
       cost,Outer.cost,first]
     exact ⟨trivial,by omega⟩
 
@@ -51,6 +51,31 @@ def Coverage (g : Graph) :=
   ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Guarded.Prior h ∨ Form h
 
 end Outer
+
+theorem analyze_blocks (old : Blocks.analyze sp ss = some w) :
+    analyze sp ss = some w ∧ budget ss = Blocks.budget ss := by
+  unfold budget Blocks.budget
+  induction ss generalizing w with
+  | nil => exact ⟨old,rfl⟩
+  | cons b ss ih =>
+    cases b <;> try contradiction
+    simp only [Blocks.analyze,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at old
+    obtain ⟨_,first,_,tail,rfl⟩ := old
+    obtain ⟨more,price⟩ := ih tail
+    simp only [analyze,formula_keep first,Option.bind_eq_bind,Option.bind_some,more,pure,
+      cost,Blocks.cost,first]
+    exact ⟨trivial,by omega⟩
+
+namespace Blocks
+
+def Form (h : Header) :=
+  h.2.kind = .action ∧ ∃ ss sp outer,
+    h.2.body = .mk ss (.mk .selfValue sp) outer ∧ Conditions ss
+
+def Coverage (g : Graph) :=
+  ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Guarded.Prior h ∨ Form h
+
+end Blocks
 
 def Form (h : Header) :=
   h.2.kind = .action ∧ ∃ ss sp outer,
@@ -81,7 +106,7 @@ theorem coverage_keep (old : bindingScanner.family.Coverage g) : Coverage g := b
   refine .inr ⟨act,ss,sp,b,shape,?_⟩
   intro st member
   obtain ⟨_,_,_,eq,ok⟩ := forms st member
-  exact ⟨_,_,_,eq,nested_keep (inspect_keep ok)⟩
+  exact ⟨_,_,_,eq,formula_keep (nested_keep (inspect_keep ok))⟩
 
 theorem coverage_outer (old : Outer.Coverage g) : Coverage g := by
   intro f mem h hit
@@ -90,7 +115,16 @@ theorem coverage_outer (old : Outer.Coverage g) : Coverage g := by
   refine .inr ⟨act,ss,sp,b,shape,?_⟩
   intro st member
   obtain ⟨_,_,_,eq,ok⟩ := forms st member
-  exact ⟨_,_,_,eq,nested_keep ok⟩
+  exact ⟨_,_,_,eq,formula_keep (nested_keep ok)⟩
+
+theorem coverage_blocks (old : Blocks.Coverage g) : Coverage g := by
+  intro f mem h hit
+  rcases old f mem h hit with prior | ⟨act,ss,sp,b,shape,forms⟩
+  · exact .inl prior
+  refine .inr ⟨act,ss,sp,b,shape,?_⟩
+  intro st member
+  obtain ⟨_,_,_,eq,ok⟩ := forms st member
+  exact ⟨_,_,_,eq,formula_keep ok⟩
 
 theorem advance (v : Valid g m src) (hf : g.files = [f]) {label}
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)

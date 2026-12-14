@@ -16,6 +16,7 @@ import Pipeline.Surface.Tr.FragmentGuardWitness
 import Pipeline.Surface.Tr.FragmentScopedInitWitness
 import Pipeline.Surface.Tr.FragmentAnnotatedWitness
 import Pipeline.Surface.Tr.FragmentNestedAnnWitness
+import Pipeline.Surface.Tr.FragmentAnnOpsWitness
 import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
@@ -2139,4 +2140,21 @@ theorem complete (k : Case) :
   AnnotatedGuard.finish (valid k) (order k) (by cases k <;> intro bad <;> contradiction)
 
 end Witness.NestedAnn
+
+namespace Witness.AnnOps
+open LocalGuards (Recorded)
+open CompareGuards (atFuel)
+
+theorem complete (k : Case) :
+    ∃ src st t, Valid (graph k) "demo" src ∧ Front.run (graph k) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph k) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith (guards k)) (marks k) st ∧
+      Annotated.budget (guards k) ≤ 772 ∧
+      (∀ fuel, Annotated.budget (guards k) ≤ fuel →
+        ∃ u, atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ fuel = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ 1000 :=
+  AnnotatedGuard.finish (valid k) (order k) (by cases k <;> intro bad <;> contradiction)
+
+end Witness.AnnOps
 end Pipeline.Surface.Tr.Fragment

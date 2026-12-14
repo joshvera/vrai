@@ -1111,7 +1111,20 @@ open Surface
             ``Annotated.coverage_outer, ``Witness.NestedAnn.valid,
             ``Witness.NestedAnn.missed, ``Witness.NestedAnn.outside,
             ``Witness.NestedAnn.order, ``Witness.NestedAnn.rejected,
-            ``Witness.NestedAnn.complete] do
+            ``Witness.NestedAnn.complete,
+            ``BoolTail.ByLookup.Direct.restrict, ``BoolTail.ByLookup.Flat.restrict,
+            ``BoolTail.ByLookup.stopIf, ``BoolTail.ByLookup.conjunctionIf,
+            ``LinkTail.equalityIf, ``LinkTail.negIf,
+            ``LinkTail.groupIf, ``Annotated.Chain.flagBlock,
+            ``Annotated.Formula.nodes, ``Annotated.Formula.ranges,
+            ``Annotated.Formula.probes, ``Annotated.Formula.runs,
+            ``Annotated.Formula.translate, ``Annotated.Formula.value,
+            ``Annotated.operators_sound, ``Annotated.formula_sound,
+            ``Annotated.formula_guard, ``Annotated.formula_keep,
+            ``Annotated.analyze_blocks, ``Annotated.coverage_blocks,
+            ``Witness.AnnOps.valid, ``Witness.AnnOps.missed,
+            ``Witness.AnnOps.outside, ``Witness.AnnOps.order,
+            ``Witness.AnnOps.rejected, ``Witness.AnnOps.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

@@ -13,6 +13,21 @@ variable {ρ : Context} {k : Kind} {ss : List SStmt} {e : SExpr} {a : Info}
 def enclose (k : Kind) (sp : Span) (a : Info) : Info :=
   ⟨a.marks.mark sp (match k with | .flag => .flag | .num => .number),⟨[],[]⟩,a.height+1⟩
 
+/-- Equality may call the inner checker at the sibling expectation. -/
+theorem Chain.flagBlock {p s h stmt ss sp body} (line : Chain .flag ρ (stmt :: ss) e a)
+    (loc : Syntax.Located p (.mk (.block (.mk (stmt :: ss) e body)) sp)) :
+    BoolTail.ByLookup.DirectIf PlainScope s (CompareGuards.view h) (Fusion.access h ρ) (.mk (.block (.mk (stmt :: ss) e body)) sp)
+      (a.marks.mark sp .flag) (a.height+1) := by
+  intro st id fuel want slots plain room ctx
+  obtain ⟨_,_,_,_,inside⟩ := loc.suffix
+  obtain ⟨j,rfl⟩ : ∃ j, fuel = j+4 := ⟨fuel-4,by omega⟩
+  obtain ⟨here,fresh⟩ := slots.mark
+  obtain ⟨_,visited⟩ := line.visit inside (sc := []) fresh.2 plain fresh.1 (d := j) (by omega) ctx
+  apply fresh_bool_step here (by simp [Expr.k]) ctx
+  rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
+  simp only [Expr.k]
+  exact Nested.pop visited
+
 /-- A nonempty block pops its lexical scope and clears literal flags.
 The root type is recorded after all the inner writes. -/
 theorem Chain.block {b body sp} (ok : Chain k ρ (b :: ss) e a) :
@@ -30,20 +45,15 @@ theorem Chain.block {b body sp} (ok : Chain k ρ (b :: ss) e a) :
     exact ⟨Mixed.enclose fit.1 sub (.inr lt),(widen fit sub).2⟩
   run := by
     intro p s h st id fuel want loc plain slots room ctx
-    obtain ⟨_,_,_,_,inside⟩ := loc.suffix
-    simp only [enclose] at room
-    obtain ⟨j,rfl⟩ : ∃ j, fuel = j+4 := ⟨fuel-4,by omega⟩
-    obtain ⟨here,fresh⟩ := slots.mark
-    obtain ⟨_,visited⟩ := ok.visit inside (sc := []) fresh.2 plain fresh.1 (d := j) (by omega) ctx
-    refine ⟨none,none,?_⟩
     cases k with
-    | num => exact (Nested.block_runs (b := body) here ctx visited).1.1
-    | flag =>
-      refine (fresh_bool_step (d := j+4) (e := .mk (.block (.mk (b :: ss) e body)) sp)
-        here (by simp [Expr.k]) ctx ?_).1
-      rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp [DualTail.checkTy]
-      simp only [Expr.k]
-      exact Nested.pop visited
+    | flag => exact ⟨none,none,(ok.flagBlock loc slots plain room ctx).1⟩
+    | num =>
+      obtain ⟨_,_,_,_,inside⟩ := loc.suffix
+      simp only [enclose] at room
+      obtain ⟨j,rfl⟩ : ∃ j, fuel = j+4 := ⟨fuel-4,by omega⟩
+      obtain ⟨here,fresh⟩ := slots.mark
+      obtain ⟨_,visited⟩ := ok.visit inside (sc := []) fresh.2 plain fresh.1 (d := j) (by omega) ctx
+      exact ⟨none,none,(Nested.block_runs (b := body) here ctx visited).1.1⟩
   translate := by
     intro s h id Γ cx outer env scope unit plain scalar loc safe seen fuel room
     obtain ⟨_,_,sub,_,inside⟩ := loc.suffix
