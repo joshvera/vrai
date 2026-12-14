@@ -86,23 +86,16 @@ private theorem transport {next}
         exact List.mem_map_of_mem inside
       · exact ih
 
-/-- The actual accepted model has the global obligations independently
-of safety. Transport reaches exactly the states needed by LocalC.
-All source premises on the left are independent of the translator. -/
-theorem Trace.scalar_safety {ss e ps xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.model.M.GlobalC ∧
-      ReachTransport src t.model.M ∧
+/-- Safety transport uses only the proved correspondence and exact model.
+It applies also when the original Body evidence cannot express the step. -/
+theorem Corresponds.scalar_safety {ss e ps t next}
+    (c : Corresponds (graph ss e) src ps t) (v : Valid (graph ss e) "demo" src)
+    (model : t.model.M = Capture.target next) :
+    t.model.M.GlobalC ∧ ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →
         predicate src.layout src.invariant r = some true ∧
         ∃ rows, expansion (successors src r) = some rows ∧ rows ≠ []) ↔ SafeC t.model.M) := by
-  obtain ⟨t,c,_,_,_,atState⟩ := trace.deadlock v
-  obtain ⟨u,next,d,_,model⟩ := trace.replay_model v
-  have eq : t = u := by
-    obtain ⟨_,_,_,_,_,_,_,a,_⟩ := c
-    obtain ⟨_,_,_,_,_,_,_,b,_⟩ := d
-    exact Except.ok.inj (a.symm.trans b)
-  subst u
+  have atState := c.local_iff v model
   obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := ss) (e := e) v
   have paths : ReachTransport src t.model.M := by
     obtain ⟨_,_,_,_,_,_,_,_,_,_,_,agree⟩ := c
@@ -113,7 +106,7 @@ theorem Trace.scalar_safety {ss e ps xs} (trace : Trace ss e ps xs)
     intro s _
     have keep : (Capture.target next).stateIn s = some true := rfl
     simp [Model.InitOk,keep]
-  refine ⟨t,c,global,paths,?_,?_⟩
+  refine ⟨global,paths,?_,?_⟩
   · intro ok
     have complete : ∀ r, sourceReach src r → ∃ rows, expansion (successors src r) = some rows := by
       intro r reach
@@ -125,6 +118,19 @@ theorem Trace.scalar_safety {ss e ps xs} (trace : Trace ss e ps xs)
   · intro safe r reach
     obtain ⟨n,rfl,typed⟩ := paths.forward r reach
     exact (atState n).1.mp (safe.2 _ typed)
+
+/-- The actual accepted model has the global obligations independently
+of safety. Transport reaches exactly the states needed by LocalC.
+All source premises on the left are independent of the translator. -/
+theorem Trace.scalar_safety {ss e ps xs} (trace : Trace ss e ps xs)
+    (v : Valid (graph ss e) "demo" src) :
+    ∃ t, Corresponds (graph ss e) src ps t ∧ t.model.M.GlobalC ∧
+      ReachTransport src t.model.M ∧
+      ((∀ r, sourceReach src r →
+        predicate src.layout src.invariant r = some true ∧
+        ∃ rows, expansion (successors src r) = some rows ∧ rows ≠ []) ↔ SafeC t.model.M) := by
+  obtain ⟨t,next,c,_,model⟩ := trace.replay_model v
+  exact ⟨t,c,c.scalar_safety v model⟩
 
 /-- A source cover closes over complete lists only. With a failed
 expansion no candidate, even a raw survivor, extends reachability. -/

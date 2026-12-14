@@ -22,6 +22,7 @@ import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.RecursiveControl
 import Pipeline.Surface.Tr.Preservation.LexicalEvents
+import Pipeline.Surface.Tr.Preservation.PureGuard
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -320,7 +321,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.shadow, ``LexicalGuard.require_scope, ``LexicalGuard.retained,
       ``LexicalGuard.accepted, ``LexicalGuard.action_accepted, ``LexicalGuard.outside_trace,
       ``LexicalGuard.block_boundary, ``LexicalGuard.block_arm, ``LexicalGuard.visible,
-      ``LexicalGuard.failed] do
+      ``LexicalGuard.failed,
+      ``BlockAt.MethodSites.realize_file, ``Corresponds.local_iff, ``Corresponds.scalar_safety,
+      ``LexicalGuard.compose, ``LexicalGuard.snapshot, ``LexicalGuard.block_test,
+      ``LexicalGuard.checked_return, ``LexicalGuard.guard_site, ``LexicalGuard.branches,
+      ``LexicalGuard.traversal, ``LexicalGuard.pure_accepted, ``LexicalGuard.restored,
+      ``LexicalGuard.pure_failed] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2722,6 +2728,46 @@ private def lexicalGuards : IO Unit := do
       throw (IO.userError "invalid lexical literal admitted")
   IO.println "lexical action and block writes, local hits and range checked = true"
 
+open LexicalGuard (actionArms pureArms) in
+private def pureGuards : IO Unit := do
+  let good := ChoiceList.model (pureArms 1 4)
+  let bad := ChoiceList.model (pureArms (i64max-2) 2)
+  let m ← check "pure restored" good 0 [1,2,2] false
+  let _ ← check "pure lifted" (ChoiceList.model (actionArms 1 4)) 0 [1,3,2] false
+  let _ ← check "pure equality" good 1 [1,3] false
+  let _ ← check "pure before overflow" bad 0 [1,2] false
+  let t ← check "pure reached overflow" bad 1 [1,3] true
+  let _ ← check "pure outer overflow" bad i64max [] true
+  checkEnd "pure inner error" bad [.int 1,.int 0] true true true (some (false,true,false))
+  checkEnd "pure survivor" bad [.int 3,.int 1,.int 0] true false true none
+  checkEnd "pure clean sibling" good [.int 3,.int 1,.int 0] true true true (some (false,false,true))
+  checkEnd "pure simultaneous" bad [.int 2,.int 0] true true true (some (false,true,true))
+  let .letAct x init (.any [l,.req (.lt (.letIn y rhs read) limit) ret,r]) := m.next
+    | throw (IO.userError "pure operand not retained")
+  let lifted := m.evA (targetEnv 0) (.letAct x init (.any [l,.letAct y rhs (.req (.lt read limit) ret),r]))
+  let stale := m.evA (targetEnv 1) (.letAct x init (.any [l,.req (.lt read limit) ret,r]))
+  unless decide (lifted = ([.int 1,.int 3,.int 2],false)) &&
+      decide (stale = ([.int 1,.int 3,.int 3],false)) do
+    throw (IO.userError "pure lifetime discriminators missed")
+  IO.println "pure lifted let and stale read change different returns = true"
+  let some src := Fragment.bounded bad "demo" | throw (IO.userError "pure invalid")
+  let es := pureArms (i64max-2) 2
+  unless decide (LexicalGuard.before src.layout es 1 =
+      [([row "n" 1],false),([],true),([row "n" 3],false)]) &&
+      decide (LexicalGuard.after t.cfg 1 t.next =
+        some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "pure error position lost")
+  let .ok full := accept bad "demo" | throw (IO.userError "pure refused")
+  unless full.invNames == ["safe"] && replayNamedInvC t [.int 2,.int 0] 0 &&
+      !replayNamedInvC t [.int 2,.int 0] 1 do
+    throw (IO.userError "pure named property mismatch")
+  IO.println "pure ordered error and exact named index = true"
+  let .ok st := Pipeline.Surface.Front.run good "demo" | throw (IO.userError "pure checker refused")
+  for (lo,hi) in [(128,132),(143,153),(185,195),(198,208)] do
+    let corrupt := {st with tyAt := st.tyAt.erase (0,lo,hi)}
+    let .error _ := trFull corrupt | throw (IO.userError s!"pure missing record translated {lo}")
+  IO.println "pure receiver and all return hits required = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3220,6 +3266,7 @@ private def deadlockControls : IO Unit := do
   subtractionGuards
   nestedCalculations
   lexicalGuards
+  pureGuards
   namedEquivalence
   namedForward
   invariantMove

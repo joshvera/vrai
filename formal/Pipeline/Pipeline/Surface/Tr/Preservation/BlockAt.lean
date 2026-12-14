@@ -467,6 +467,15 @@ Only instantiated at numeric dispatch sites. -/
 def DispatchIn (region : Span) (st : Check.St) : Prop :=
   ∀ p, Syntax.Inside region p → bvAt (Capture.stepCx st) p = none
 
+/-- Checker-only obligations, independent of the language used to prove translation. -/
+structure Traversal (m : MethodSites) (b : Span) (ss : List SStmt) (e : SExpr)
+    (ps : TypeWrites) (xs : LocalWrites) : Prop where
+  positions : Mixed.Range m.extent ps
+  paths : Mixed.LocalRange m.extent xs
+  run : ∀ {s id st}, Recording.Slots s (m.header b ss e) id st ps →
+    (Check.stepBlock (.mk ss e b) (.def_ id)).run st =
+      .ok ((), Mixed.write id (headerKey (m.header b ss e)) st ps xs)
+
 structure TraceIn (m : MethodSites) (b : Span) (ss : List SStmt) (e : SExpr)
     (ps : TypeWrites) (xs : LocalWrites) : Prop where
   positions : Mixed.Range m.extent ps
@@ -510,7 +519,7 @@ private theorem same_slots {s h k id st ps} (key : headerKey h = headerKey k)
   · rw [← key]
     exact a.ready.fresh
 
-private theorem advance (t : TraceIn m b ss e ps xs) {s : Schema} {hs : List Header}
+private theorem advance (t : Traversal m b ss e ps xs) {s : Schema} {hs : List Header}
     (ready : LoopReady s id (underS o (m.header b ss e) :: hs) st)
     (scalar : CoveredBody.Scalar s id st) (state : s.state = "S")
     (fields : s.fields = [("n",.int)]) (ds : List Check.Diag) :
@@ -591,16 +600,21 @@ private theorem allowed_term {last} (plain : NamedLt.Plain last) :
   rw [tr, plainCx.want]
   rfl
 
-/-- Combine the four method checks in one traversal. The continuation
-supplies an exact step term from the final reads, never an assumed table. -/
-theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
-    {next : Step}
-    (exactStep : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
+/-- Close the four methods from the actual final reads. The caller may
+retain evidence about the translated action, such as per-arm events.
+No assumption on the success of front checking or translation. -/
+theorem realize_file (walk : Traversal m b ss e ps xs)
+    (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+    {cert : Step → Prop}
+    (produce : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
       Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
-      blockTr Γ (stepCx last) 1000 ss e = .ok next) :
-    ∃ t, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧ t.invNames = ["safe"] ∧
-      t.model.M = Capture.target next ∧
-      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧ Mixed.Names (stepCx last) xs := by
+      ∃ next : Step, blockTr Γ (stepCx last) 1000 ss e = .ok next ∧
+        (∀ n, Same "n" (execute src.layout 16 (Preservation.receiver "n" n) ss e)
+          (evalActionM elabCfg (targetEnv n) next.a)) ∧ cert next) :
+    ∃ t next, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧
+      t.invNames = ["safe"] ∧ t.model.M = Capture.target next ∧ cert next ∧
+      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧
+        Mixed.Names (stepCx last) xs := by
   obtain ⟨state,fields,i,c,a,decl⟩ := selection_file v
   obtain ⟨f,mo,sp,us,ys,paths,id,st,prep⟩ := prepare v
   have eq : f = d.file (m.ownedDecl o p b ss e) := List.singleton_inj.mp prep.file.symm
@@ -615,7 +629,7 @@ theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ow
   obtain ⟨first,atStep⟩ := (zero o p).advance ready scalar []
   have before := (zero o p).keeps id st (ready.inputs _ (.head _)).1 (Nat.zero_le _)
   obtain ⟨step,tail,_,unitN,keepStep,read⟩ :=
-    advance trace atStep (scalar.transfer before.toStable) state fields []
+    advance walk atStep (scalar.transfer before.toStable) state fields []
   have through := before.trans (keepStep 0 (Nat.zero_le _))
   have permit : Extended (underS o p.allowed) :=
     .inl ⟨.visit (.predicate rfl (outer := p.constraint.block) (nest := .lit true p.truth) rfl)⟩
@@ -658,6 +672,7 @@ theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ow
         invUnits,unitP,unitN,(zero o p).type_units]
     obtain ⟨lt,_⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot fields)
     rw [units,declaration_units v prep.file prep.models prep.decl,Array.getElem?_replicate,ite_eq_left lt]
+  obtain ⟨next,tr,agree,extra⟩ := produce reads.1 dispatch locals l
   have built : stepActOf last .int src.next.resolved Γ true = .ok next := by
     rw [decl]
     have checkedStep : Cx.checkedState
@@ -671,7 +686,7 @@ theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ow
         {st := last, unit := 0, key := "S::step", fn := "step", stack := ["step"]} (m.header b ss e).2
       blockTr Γ cx 1000 ss e) = _
     rw [checkedStep]
-    exact exactStep reads.1 dispatch locals l
+    exact tr
   have init := zero_term ready atStart run.plain slot
   have allow := allowed_term (p := p) run.plain
   have inv := ReceiverLt.translate cmp atSafe atEnd run.plain layout
@@ -704,14 +719,31 @@ theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ow
     obtain rfl := Except.ok.inj (h.symm.trans allow)
     obtain rfl := Except.ok.inj (j.symm.trans inv)
     exact model
-  refine ⟨t,⟨last,id,run.front,requests.state,target,reads,full,run.acceptEq.trans full,typed,kept,int,
-    ?_⟩,by rw [names,a]; rfl,exactModel,last,run.front,locals⟩
+  refine ⟨t,next,⟨last,id,run.front,requests.state,target,reads,full,run.acceptEq.trans full,typed,kept,int,
+    ?_⟩,by rw [names,a]; rfl,exactModel,extra,last,run.front,locals⟩
   intro n
-  obtain ⟨term,tr,agree⟩ := (trace.form reads.1 dispatch locals).preserves l
-  obtain rfl := Except.ok.inj (tr.symm.trans (exactStep reads.1 dispatch locals l))
   rw [exactModel]
   simp only [successors,decl,entry,header,Witness.step]
-  exact agree (RelatedEnv.start "n" n last)
+  exact agree n
+
+/-- Combine the four method checks in one traversal. The continuation
+supplies an exact step term from the final reads, never an assumed table. -/
+theorem accepted_file (trace : TraceIn m b ss e ps xs) (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+    {next : Step}
+    (exactStep : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
+      Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
+      blockTr Γ (stepCx last) 1000 ss e = .ok next) :
+    ∃ t, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target next ∧
+      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧ Mixed.Names (stepCx last) xs := by
+  have walk : Traversal m b ss e ps xs := ⟨trace.positions,trace.paths,trace.run⟩
+  refine (realize_file (o := o) (p := p) (cert := fun u => u = next) walk v ?_).imp ?_
+  · intro id last hits dispatch locals layout
+    obtain ⟨a,tr,agree⟩ := (trace.form hits dispatch locals).preserves layout
+    exact ⟨a,tr,fun n => agree (RelatedEnv.start "n" n last),
+      Except.ok.inj (tr.symm.trans (exactStep hits dispatch locals layout))⟩
+  · rintro t ⟨_,c,names,model,rfl,reads⟩
+    exact ⟨c,names,model,reads⟩
 
 theorem accepted_owned (trace : TraceIn m b ss e ps xs) (v : Valid (m.owned o p b ss e) "demo" src)
     {next : Step}

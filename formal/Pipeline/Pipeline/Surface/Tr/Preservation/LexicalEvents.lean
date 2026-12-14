@@ -18,8 +18,7 @@ inductive Paired : List Raw → List (List Val × Bool) → Prop where
   | nil : Paired [] []
   | cons {r a rs as} (head : Same "n" r a) (tail : Paired rs as) : Paired (r::rs) (a::as)
 
-private theorem siblings (layout : Layout s id cx "n")
-    (forms : ∀ e ∈ es, Body id "n" cx Δ d (k+1) [] e) :
+private theorem siblings (forms : ∀ e ∈ es, Preserves s d (k+1) Δ cx "n" [] e) :
     ∃ ts : List (Ta .empty Δ .int), es.mapM (stepTr Δ cx k) = .ok ts ∧
       ∀ {ρ η}, RelatedEnv "n" cx ρ η →
         Paired (es.map (action s true d ρ))
@@ -27,7 +26,7 @@ private theorem siblings (layout : Layout s id cx "n")
   induction es with
   | nil => exact ⟨[],rfl,fun _ => .nil⟩
   | cons e es ih =>
-    obtain ⟨a,tr,agree⟩ := (forms e (.head _)).preserves layout
+    obtain ⟨a,tr,agree⟩ := forms e (.head _)
     obtain ⟨ts,later,each⟩ := ih (fun b m => forms b (.tail _ m))
     unfold blockTr at tr
     rw [trBlockA.eq_def] at tr
@@ -52,6 +51,42 @@ def OrderedAt (s : Schema) (es : List SExpr) (cfg : Cfg) (step : TypedTLA.Action
   ∀ n, ∃ events, after cfg n step = some events ∧
     Paired (before s es n) events
 
+abbrev localCx (st : Check.St) := (Capture.stepCx st).bind "x"
+abbrev localEnv (st : Check.St) := Γ.extend ((Capture.stepCx st).name "x") .int
+
+/-- Any arm proof yielding the actual translation and evaluation can
+participate, including an arm outside the original Body grammar. -/
+theorem compose {st : Check.St} {t}
+    (layout : Layout s id (Capture.stepCx st) "n")
+    (init : Number id (Capture.stepCx st) "n" Γ 16 997 outerSum t)
+    (arms : ∀ e ∈ es, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e) :
+    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [lexicalLet] (choiceOf es) = .ok a ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [lexicalLet] (choiceOf es))
+        (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedAt s es elabCfg a.a := by
+  obtain ⟨ts,steps,each⟩ := siblings (k := 995) arms
+  obtain ⟨us,also,all⟩ := alternatives (k := 995) es arms
+  obtain rfl := Except.ok.inj (steps.symm.trans also)
+  have src : (Witness.ident "x" 122).text ≠ "self" := by decide
+  have dst : (Capture.stepCx st).name (Witness.ident "x" 122).text ≠ "self" := by
+    change "step.x" ≠ "self"; decide
+  refine ⟨_,Order.translate_bind init layout (a := Ta.any ts) ?_,?_,?_⟩
+  · unfold blockTr choiceOf
+    rw [trBlockA.eq_def]
+    simp only [trA.eq_def,trAny.eq_def]
+    unfold stepTr at steps
+    erw [steps]
+    rfl
+  · intro n
+    have env := RelatedEnv.start "n" n st
+    exact strictLet env rfl src dst (init.evaluate s env none) (fun _ ext => all ext)
+  intro n
+  have env := RelatedEnv.start "n" n st
+  rcases (init.evaluate s env none).casesOf with ⟨no,err⟩ | ⟨i,yes,ok⟩
+  · simp only [after,before,Ta.letAct,Ta.any,no,err]
+    exact ⟨_,rfl,.cons ⟨[],rfl,rfl,rfl⟩ .nil⟩
+  · simp only [after,before,Ta.letAct,Ta.any,yes,ok]
+    exact ⟨_,rfl,each (env.extend src dst i)⟩
+
 private theorem build {st : Check.St}
     (layout : Layout s id (Capture.stepCx st) "n")
     (form : Body id "n" (Capture.stepCx st) Γ 16 1000 [lexicalLet] (choiceOf es)) :
@@ -63,21 +98,9 @@ private theorem build {st : Check.St}
     | any sp arms forms =>
       have ext : Layout s id ((Capture.stepCx st).bind (Witness.ident "x" 122).text) "n" :=
         ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
-      obtain ⟨ts,steps,each⟩ := siblings (k := 995) ext forms
-      refine ⟨_,Order.translate_bind init layout (a := Ta.any ts) ?_,?_⟩
-      · unfold blockTr choiceOf
-        rw [trBlockA.eq_def]
-        simp only [trA.eq_def,trAny.eq_def]
-        unfold stepTr at steps
-        rw [steps]
-        rfl
-      intro n
-      have env := RelatedEnv.start "n" n st
-      rcases (init.evaluate s env none).casesOf with ⟨no,err⟩ | ⟨i,yes,ok⟩
-      · simp only [after,before,Ta.letAct,Ta.any,no,err]
-        exact ⟨_,rfl,.cons ⟨[],rfl,rfl,rfl⟩ .nil⟩
-      · simp only [after,before,Ta.letAct,Ta.any,yes,ok]
-        exact ⟨_,rfl,each (env.extend src dst i)⟩
+      obtain ⟨a,tr,_,ordered⟩ := compose (es := es) layout init
+        (fun e mem => (forms e mem).preserves ext)
+      exact ⟨a,tr,ordered⟩
 
 /-- Decompose the very step retained by the request. No hypothesis
 about success of the initializer or any branch is needed. -/
@@ -186,9 +209,6 @@ initializer at 156 and the return at 192 both read the outer x. Only
 the path at 179 reads the local declared inside the comparison. -/
 def innerNames : LocalWrites := [(⟨192,193⟩,"x"),(⟨179,180⟩,"x"),(⟨156,157⟩,"x")]
 
-abbrev localCx (st : Check.St) := (Capture.stepCx st).bind "x"
-abbrev localEnv (st : Check.St) := Γ.extend ((Capture.stepCx st).name "x") .int
-
 theorem block_arm (q b : Int) {st : Check.St}
     (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
     (names : Mixed.Names (Capture.stepCx st) innerNames)
@@ -223,7 +243,7 @@ private theorem unique {a b c} (u : Paired a b) (v : Paired a c) : b = c := by
       obtain rfl := (List.map_inj_right (f := row "n") (by simp [row])).mp (h.symm.trans g)
       exact congr (congrArg List.cons (Prod.ext (l.trans r.symm) (i.symm.trans j))) (ih tail)
 
-private theorem snapshot {es w t n events} (a : Agreement src es w t)
+theorem snapshot {es w t n events} (a : Agreement src es w t)
     (expected : Paired (before src.layout es n) events) :
     after t.model.M.cfg n t.model.M.next = some events := by
   obtain ⟨_,eq,h⟩ := a.ordered n

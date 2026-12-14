@@ -59,24 +59,16 @@ theorem ExpansionAgreement.enabled (h : ExpansionAgreement src m) (n : Int) :
   unfold expansion
   split <;> simp
 
-/-- The scalar constraint is true and there are no step properties.
-Check both the logical and executable verdicts at every integer state,
-without assuming a successful expansion or a true invariant. -/
-theorem Trace.deadlock {ss e xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
-      ScalarDemo.admitted src (initial src) (row "n" 0) ∧ Pipeline.isTraceCB t.model.M [.int 0] = true ∧
-      ∀ n, let ok := predicate src.layout src.invariant (row "n" n) = some true ∧
-          ∃ rows, expansion (successors src (row "n" n)) = some rows ∧ rows ≠ []
-        (t.model.M.LocalC (.int n) ↔ ok) ∧ (localCB t.model.M (.int n) = true ↔ ok) := by
-  obtain ⟨t,next,c,_,model⟩ := trace.replay_model v
+/-- Factor the local obligations through the retained scalar model.
+No grammar assumption on the step is needed here. -/
+theorem Corresponds.local_iff {ss e next}
+    (c : Corresponds (graph ss e) src ps t) (v : Valid (graph ss e) "demo" src)
+    (model : t.model.M = Capture.target next) (n : Int) :
+    let ok := predicate src.layout src.invariant (row "n" n) = some true ∧
+      ∃ rows, expansion (successors src (row "n" n)) = some rows ∧ rows ≠ []
+    (t.model.M.LocalC (.int n) ↔ ok) ∧ (localCB t.model.M (.int n) = true ↔ ok) := by
   have h := c.expansion_agreement
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := ss) (e := e) v
-  refine ⟨t,c,h,?_,?_,fun n => ?_⟩
-  · rw [reset]
-    exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
-  · rw [model]
-    rfl
+  obtain ⟨_,_,_,preds⟩ := ScalarDemo.fixed (ss := ss) (e := e) v
   dsimp only
   rw [h.enabled, (preds n).2]
   have holds : t.model.M.Holds (.int n) ↔ some (decide (n < 2)) = some true := by
@@ -101,6 +93,25 @@ theorem Trace.deadlock {ss e xs} (trace : Trace ss e ps xs)
   obtain ⟨⟨⟨err,inv⟩,nonempty⟩,_⟩ := checked
   refine ⟨holds.mp inv,err,fun _ empty => ?_⟩
   simp [empty] at nonempty
+
+/-- The scalar constraint is true and there are no step properties.
+Check both the logical and executable verdicts at every integer state,
+without assuming a successful expansion or a true invariant. -/
+theorem Trace.deadlock {ss e xs} (trace : Trace ss e ps xs)
+    (v : Valid (graph ss e) "demo" src) :
+    ∃ t, Corresponds (graph ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
+      ScalarDemo.admitted src (initial src) (row "n" 0) ∧ Pipeline.isTraceCB t.model.M [.int 0] = true ∧
+      ∀ n, let ok := predicate src.layout src.invariant (row "n" n) = some true ∧
+          ∃ rows, expansion (successors src (row "n" n)) = some rows ∧ rows ≠ []
+        (t.model.M.LocalC (.int n) ↔ ok) ∧ (localCB t.model.M (.int n) = true ↔ ok) := by
+  obtain ⟨t,next,c,_,model⟩ := trace.replay_model v
+  have h := c.expansion_agreement
+  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := ss) (e := e) v
+  refine ⟨t,c,h,?_,?_,c.local_iff v model⟩
+  · rw [reset]
+    exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+  · rw [model]
+    rfl
 
 /-- At the admitted reset the invariant holds. Ordinary replay detects
 either a failed expansion or a deadlock, even when a candidate survives. -/
