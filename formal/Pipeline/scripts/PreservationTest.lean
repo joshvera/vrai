@@ -42,6 +42,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIREnd
 import Pipeline.Surface.Tr.Preservation.ScalarIRFaults
 import Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes
 import Pipeline.Surface.Tr.Preservation.ScalarIRFirst
+import Pipeline.Surface.Tr.Preservation.ScalarIRScan
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -617,7 +618,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.first_named_state,
       ``LexicalGuard.ThreeArm.File.first_named_iff,
       ``LexicalGuard.ThreeArm.File.extract_named,
-      ``LexicalGuard.ThreeArm.File.first_named] do
+      ``LexicalGuard.ThreeArm.File.first_named,
+      ``LexicalGuard.ThreeArm.File.Scan.source_hit,
+      ``LexicalGuard.ThreeArm.File.Scan.ir_hit,
+      ``LexicalGuard.ThreeArm.File.Scan.scan_some,
+      ``LexicalGuard.ThreeArm.File.Scan.scan_none,
+      ``LexicalGuard.ThreeArm.File.Scan.typed_first,
+      ``LexicalGuard.ThreeArm.File.Scan.agreement,
+      ``LexicalGuard.ThreeArm.File.Scan.none_on_path] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2119,22 +2127,7 @@ open Pipeline.Witness (clean replayNamedInvC)
 open SpockIR (i64max)
 open ScalarDemo (request)
 
--- Evaluate the source side directly from arbitrary newest-first values.
-private def sourceEndpoint (src : Fragment.Source) (tr : List Val) : Option Record := Id.run do
-  let .int 0 :: labels := tr.reverse | return none
-  let mut r := row "n" 0
-  unless (expansion (initial src)).any (·.contains r) &&
-      predicate src.layout src.constraint r == some true do return none
-  for label in labels do
-    let .int n := label | return none
-    let dst := row "n" n
-    unless (expansion (successors src r)).any (·.contains dst) &&
-        predicate src.layout src.constraint dst == some true do return none
-    r := dst
-  return some r
-
-private def sourceHit (src : Fragment.Source) (tr : List Val) (i : Nat) : Bool :=
-  i == 0 && (sourceEndpoint src tr).any fun r => predicate src.layout src.invariant r == some false
+open LexicalGuard.ThreeArm.File.Scan (sourceEndpoint sourceHit irEndpoint)
 
 /-- Keep bare membership and replay visible even when cleanliness rejects
 the path. On an admitted path compare deadlock, expansion error and the
@@ -3833,21 +3826,6 @@ private def reflectChecks : IO Unit := do
           typedEdge == ns.contains j do throw (IO.userError "reflection edge mismatch")
   IO.println "reflection MAX-1 shared, MAX typed only with no raw successor = true"
 
-open ScalarDemo.Export (state) in
-private def irEndpoint (c : SpockIR.Ctx) (tr : List Val) : Option Int := Id.run do
-  let .int 0 :: labels := tr.reverse | return none
-  let .ok xs := c.initStates | return none
-  unless xs.any (fun x => decide (x = state 0)) &&
-      (c.stateIn (state 0)).toOption == some true do return none
-  let mut n := (0 : Int)
-  for label in labels do
-    let .int j := label | return none
-    let .ok ys := c.successors (state n) | return none
-    unless ys.any (fun y => decide (y = state j)) &&
-        (c.inModel (state n) (state j)).toOption == some true do return none
-    n := j
-  return some n
-
 open LexicalGuard.ThreeArm in
 open ScalarDemo.Export (state) in
 private def checkUnaryTrace (label : String) (k : Int) (tr : List Val)
@@ -4034,18 +4012,15 @@ private def unaryPrefixes : IO Unit := do
 /- Scan chronological prefixes of the supplied newest-first lists.
 Check the visits themselves, including any repeats before the first hit. -/
 open LexicalGuard.ThreeArm in
-open ScalarDemo.Export (state) in
 private def checkFirst (label : String) (k : Int) (tr : List Val)
     (expected : Option (List Val)) (last : Option (Bool × Bool)) : IO Unit := do
   checkUnaryNamed ("first " ++ label) k tr last
   let some src := Fragment.bounded (File.family k) "demo" | throw (IO.userError "first validity")
   let .ok t := accept (File.family k) "demo" | throw (IO.userError "first acceptance")
   let c := Dump.Unary.run k
-  let visits := (List.range tr.length).map fun i => tr.drop (tr.length - (i+1))
-  let source := visits.find? fun p => sourceHit src p 0
-  let typed := visits.find? fun p => replayNamedInvC t.model.M p 0
-  let ir := visits.find? fun p => (irEndpoint c p).any fun n =>
-    (c.predicate 1 (state n)).toOption == some false
+  let source := File.Scan.scan tr fun p => sourceHit src p 0
+  let typed := File.Scan.scan tr fun p => replayNamedInvC t.model.M p 0
+  let ir := File.Scan.scan tr (File.Scan.irHit c)
   unless source == expected && typed == expected && ir == expected do
     throw (IO.userError s!"earliest {label} mismatch")
   IO.println s!"unary earliest {label} found={expected.isSome} length={repr (expected.map List.length)}"
@@ -4062,6 +4037,13 @@ private def unaryFirst : IO Unit := do
   checkFirst "crossed" 1 hit none none
   checkFirst "stable" 1 [.int 0,.int 0] none good
   checkFirst "fault" i64max [.int (1-i64max),.int 0] none (some (true,true))
+  checkFirst "reset only" 0 [.int 0] none good
+  checkFirst "delayed" 0 delayed (some delayed) bad
+  checkFirst "late recovery" 0 [.int 1,.int 3,.int 2,.int 1,.int 1,.int 0] (some delayed) good
+  checkFirst "broken tail" 0 (.bool false :: hit) (some hit) none
+  checkFirst "gap" 0 [.int 2,.int 0] none none
+  checkFirst "fault escape" i64max [.int 2,.int (1-i64max),.int 0] none none
+  checkFirst "empty" 0 [] none none
 
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
