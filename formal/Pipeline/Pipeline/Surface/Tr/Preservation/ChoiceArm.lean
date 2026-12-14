@@ -86,6 +86,8 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
       (by omega) room (inner.scoped enums) enums Aligned.start inside.1 inside.2.2
       input (by decide) (by decide) (by decide) (by omega)
     exact ⟨arm.fit,arm.run,arm.form⟩
+  | sequence shape room =>
+    exact .ofAt ((Leaf.sequence shape room).checked (j := 0) enums inside input rfl rfl rfl)
   | prefixed shape =>
     obtain ⟨fit,layer⟩ := shape.layer enums inside.1 input
     exact Checked.block fit layer

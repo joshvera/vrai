@@ -19,6 +19,7 @@ theorem Arm.width {e w} (a : Arm e w) : e.sp.lo + 10 ≤ e.sp.hi := by
     have left := pre.room
     change start + 10 ≤ stop
     omega
+  | sequence shape room => exact (Leaf.sequence shape room).width
   | direct p inner =>
     have wide := inner.width (by simp)
     change p.lo + 10 ≤ p.hi
@@ -148,6 +149,7 @@ theorem Arm.nestedBounds {s start ss qs w} (arm : Arm (nestedAt start ss qs) w)
   have right : Levels.stop qs.length = e.sp.hi := congrArg (fun x : SExpr => x.sp.hi) eq
   cases arm with
   | read | literal | direct => cases eq
+  | sequence shape room => exact leaf_room (.sequence shape room) eq.symm
   | bind tree bare loc => exact leaf_room (.bind tree bare loc) eq.symm
   | requireLt test loc => exact leaf_room (.requireLt test loc) eq.symm
   | @after lo hi _ _ _ _ _ p inner pre room =>

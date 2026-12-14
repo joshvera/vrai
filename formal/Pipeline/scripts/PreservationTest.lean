@@ -106,7 +106,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.captured_arms, ``ChoiceList.captured_control, ``ChoiceList.guarded_tail_arms, ``ChoiceList.guarded_tail_control,
       ``ChoiceList.Input.nestedDepth, ``ChoiceList.Direct.nestedRoom, ``ChoiceList.Arm.nestedBounds,
       ``ChoiceList.overlap_arms, ``ChoiceList.overlap_control,
-      ``ChoiceList.outer_capture_arms, ``ChoiceList.outer_capture_control] do
+      ``ChoiceList.outer_capture_arms, ``ChoiceList.outer_capture_control,
+      ``ChoiceList.atInput, ``ChoiceList.shiftThen,
+      ``ChoiceList.alias_return_arms, ``ChoiceList.alias_return_control,
+      ``ChoiceList.final_return_arms, ``ChoiceList.final_return_control, ``ChoiceList.final_return_rejected] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -878,7 +881,38 @@ private def outerMutations : IO Unit := do
       (Fragment.bounded more "demo").isNone do
     throw (IO.userError "expected depth rejection for an extra choice around the block")
 
+private def returnMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let legacy := ChoiceList.model ChoiceList.aliasReturn
+  for (n,ns,err) in [(7,[12,9,11,9],false),(max-4,[12,max-2,max,max-2],false),
+      (max-3,[12,max-1,max-1],true)] do
+    let _ ← check "alias return" legacy n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run legacy "demo" | throw (IO.userError "alias block refused")
+  localReads st [(160,"x"),(164,"x"),(166,"y"),(175,"x"),(188,"x")]
+  let g := ChoiceList.model (ChoiceList.finalReturnAt 218 229)
+  for (n,ns,err) in [(0,[12,2,2,max],false),(1,[12,3,3],true),(2,[12,4,4],false),
+      (max-2,[12,max,max],false)] do
+    let _ ← check "fourth arm return" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "fourth arm refused")
+  localReads st [(160,"x"),(170,"x"),(174,"x"),(175,"y"),(209,"x"),(211,"x"),(216,"x"),(225,"x")]
+  -- The old return site now reads y. Its resolution still translates
+  -- at both sites but changes the returned value or just the error.
+  let wrong ← staleModel st 175 225
+  unless decide (wrong.evA (targetEnv 0) wrong.next = ([.int 12,.int 2,.int 2,.int 2],false)) do
+    throw (IO.userError "stale return did not distinguish the final x from y")
+  let guard ← staleModel st 175 211
+  unless decide (guard.evA (targetEnv 2) guard.next = ([.int 12,.int 4,.int 4],true)) do
+    throw (IO.userError "stale guard did not expose the skipped overflow")
+  -- Check both closing delimiters separately, keeping the model readable.
+  for (pos,hi) in [(218,228),(219,229),(219,230),(218,230)] do
+    let bad := ChoiceList.model (ChoiceList.finalReturnAt pos hi)
+    let some raw := Fragment.read bad "demo" | throw (IO.userError "unreadable boundary block")
+    unless raw.size.nodes == 85 && raw.size.depth == 10 && !Fragment.wellFormed bad &&
+        (Fragment.bounded bad "demo").isNone do
+      throw (IO.userError s!"expected span rejection for return {pos} in block ending at {hi}")
+
 #eval show IO Unit from do
+  returnMutations
   outerMutations
   tailMutations
   siteMutations

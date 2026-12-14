@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Placement
+import Pipeline.Surface.Tr.Preservation.ReturnControl
 
 /-!
 # Experimental #249, one more strict binding changes the error
@@ -22,17 +22,11 @@ theorem Series.take {ss lo w} (shape : Series ss lo w) (i : Nat) :
       obtain ⟨v,rest⟩ := ih tail i
       exact ⟨u.thenWrite v,x,p,pat,stmt,e,u,flat,n,v,rfl,src,tree,bare,loc,rest,rfl⟩
 
-def setInt (x : String) (lo hi : Nat) (e : SExpr) : SStmt :=
-  .let_ (.mk (.path (Witness.path x lo)) ⟨lo,lo+1⟩) none e ⟨lo,hi⟩
-
 def updates : List SStmt := [
   setInt "y" 143 149 (.mk (.binary .add (Witness.ref "x" 145) (.mk (.int 1) ⟨148,149⟩)) ⟨145,149⟩),
   setInt "z" 149 153 (Witness.ref "y" 152),
   setInt "x" 153 160 (.mk (.binary .add (Witness.ref "x" 155) (Witness.ref "z" 159)) ⟨155,160⟩),
   setInt "y" 160 168 (.mk (.binary .add (Witness.ref "x" 163) (.mk (.int 1) ⟨167,168⟩)) ⟨163,168⟩)]
-
-private def readAt (x : String) (lo : Nat) : LocalRef :=
-  ⟨Witness.ident x lo,(Witness.ident x lo).span,(Witness.ident x lo).span⟩
 
 theorem updates_series : ∃ w, Series updates 143 w ∧ w.names =
     [(⟨175,176⟩,"x"),(⟨163,164⟩,"x"),(⟨159,160⟩,"z"),(⟨155,156⟩,"x"),
@@ -297,13 +291,6 @@ def guardedSiblings := [compute 143 146 (.mk (.int 12) ⟨144,145⟩),
   guardedRead 158 170 (.mk (.binary .lt (Levels.shift 159 1) (.mk (.int 10) ⟨164,166⟩)) ⟨160,166⟩),
   readX 182,result 193 12]
 
-private theorem atInput {g src ps t} (v : Valid g "demo" src) (c : Corresponds g src ps t)
-    (n : Int) (ns : List Int) (err : Bool) (seen : observed g n (ns.map (row "n"),err)) :
-    t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
-  obtain ⟨_,u,run⟩ := seen
-  obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
-  exact c.outcome run
-
 theorem guarded_control :
     ∃ w, Arms 143 guardedSiblings w ∧ ∃ src t, Valid (model guardedSiblings) "demo" src ∧
       Corresponds (model guardedSiblings) src (w.types ++ sumWrites) t ∧
@@ -431,9 +418,6 @@ theorem pre_control :
     atInput v c 9223372036854775803 [14,9223372036854775805,14] true ?_,
     atInput v c 9223372036854775800 [14,9223372036854775802,14] true ?_⟩
   all_goals rw [observed_iff]; decide +kernel
-
-def belowFive (x : String) (lo : Nat) : SStmt :=
-  .require (.mk (.binary .lt (Witness.ref x lo) (.mk (.int 5) ⟨lo+1,lo+2⟩)) ⟨lo,lo+2⟩) ⟨lo,lo+2⟩
 
 /-- The first guard can skip an overflowing shadow. The second sees the
 shadow and can skip a different overflow in the final binding. -/
@@ -694,14 +678,6 @@ def twoSites :=
     readX 161,blockAt ⟨171,188⟩ ([setInt "y" 171 174 (Levels.shift 171 1),
       setInt "x" 174 177 (.mk (.binary .add (Witness.ref "y" 175) (.mk (.int 2) ⟨176,177⟩))
         ⟨175,177⟩)],readX 177)],readX 196]
-
-private theorem shiftThen {pos g ss w lo} (x : String) (start : Nat) (q : Int)
-    (src : x ≠ "self") (loc : Syntax.Located ⟨lo,pos⟩ (Levels.shift start q))
-    (rest : StatementsAt pos g ss (start+3) w) :
-    StatementsAt pos g (setInt x start (start+3) (Levels.shift start q) :: ss) lo
-      ((Levels.shiftWrites start).thenWrite w) := by
-  obtain ⟨_,tree⟩ := Levels.shift_tree start q
-  exact .bind (Witness.ident x start) src tree (by intro r h; cases h) loc rest
 
 theorem two_sites_arms : ∃ w, Arms 143 twoSites w ∧ w.names =
     [(⟨203,204⟩,"x"),(⟨184,185⟩,"x"),(⟨175,176⟩,"y"),(⟨172,173⟩,"x"),
