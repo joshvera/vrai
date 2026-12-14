@@ -1064,6 +1064,8 @@ fn run_drive_mode(
         let mut failed_outcome: Option<(Vec<DrivenStep>, String, spock_engine::trace::Report)> =
             None;
 
+        // The take-only shrinker cannot reproduce observations from refused calls.
+        let mut has_refusal_observation = false;
         for step_idx in 0..steps {
             let all_candidates = match session.enabled_steps_classified(128) {
                 Ok(c) => c,
@@ -1148,15 +1150,41 @@ fn run_drive_mode(
                         unsupported.insert(((*probe_action).to_owned(), probe_key_args.clone()));
                         continue;
                     }
-                    if outcome == "refused" || probe_resp.get("error").is_some() {
-                        // Refusal accepted: if driver returned state, verify refusal changed nothing.
+                    if outcome == "refused" {
+                        if let Some(state) = probe_resp.get("state") {
+                            has_refusal_observation = true;
+                            match push_refusal(program, session, &mut ndjson_lines, state) {
+                                Ok(None) => {}
+                                Ok(Some(rep)) => {
+                                    failed_outcome =
+                                        Some((taken_steps.clone(), ndjson_lines.join("\n"), rep));
+                                    break;
+                                }
+                                Err(err) => {
+                                    driver.quit();
+                                    return make_err(
+                                        spec_str,
+                                        test,
+                                        "error",
+                                        err,
+                                        Some(seed),
+                                        seeds_run,
+                                        started,
+                                    );
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if probe_resp.get("error").is_some() {
+                        // Preserve the temporary observation used for driver errors.
                         if let Some(st) = probe_resp.get("state") {
                             let mark = session.mark();
-                            let stutter_line = json!({ "state": st }).to_string();
+                            let observation = json!({ "state": st }).to_string();
                             let ev = spock_types::trace_json_event(
                                 program,
                                 "<drive>",
-                                &stutter_line,
+                                &observation,
                                 (step_idx + 2) as u32,
                                 false,
                             );
@@ -1165,7 +1193,7 @@ fn run_drive_mode(
                             {
                                 session.rewind(mark);
                                 let mut fail_lines = ndjson_lines.clone();
-                                fail_lines.push(stutter_line);
+                                fail_lines.push(observation);
                                 failed_outcome =
                                     Some((taken_steps.clone(), fail_lines.join("\n"), rep));
                                 break;
@@ -1181,19 +1209,35 @@ fn run_drive_mode(
                         Some(probe_args),
                         &probe_resp,
                     );
-                    ndjson_lines.push(event_json.clone());
-                    taken_steps.push(DrivenStep {
-                        action: (*probe_action).to_owned(),
-                        args: probe_args.clone(),
-                    });
-                    if let Ok(ev) = spock_types::trace_json_event(
+                    let ev = match spock_types::trace_json_event(
                         program,
                         "<drive>",
                         &event_json,
                         (step_idx + 2) as u32,
                         false,
-                    ) && let Err(rep) = session.push(&ev)
-                    {
+                    ) {
+                        Ok(ev) => ev,
+                        Err(diag) => {
+                            driver.quit();
+                            let rendered =
+                                spock_report::diagnostics(&[diag], "drive", &event_json, color);
+                            return make_err(
+                                spec_str,
+                                test,
+                                "error",
+                                rendered,
+                                Some(seed),
+                                seeds_run,
+                                started,
+                            );
+                        }
+                    };
+                    ndjson_lines.push(event_json);
+                    taken_steps.push(DrivenStep {
+                        action: (*probe_action).to_owned(),
+                        args: probe_args.clone(),
+                    });
+                    if let Err(rep) = session.push(&ev) {
                         failed_outcome = Some((taken_steps.clone(), ndjson_lines.join("\n"), rep));
                         break;
                     }
@@ -1282,11 +1326,13 @@ fn run_drive_mode(
             }
             if outcome == "refused" {
                 if !session.has_hidden() && chosen.enablement == Enablement::All {
+                    // The refused call has no event here. Every line so far is valid.
                     let prefix_ndjson = ndjson_lines.join("\n");
-                    record_prefix_coverage(
+                    record_trace_coverage(
                         program,
                         session,
                         &prefix_ndjson,
+                        "<prefix>",
                         &mut seen_actions,
                         &mut seen_fields,
                     );
@@ -1318,24 +1364,28 @@ fn run_drive_mode(
                         detail,
                     );
                 }
-                if let Some(st) = driver_resp.get("state") {
-                    let mark = session.mark();
-                    let stutter_line = json!({ "state": st }).to_string();
-                    if let Ok(ev) = spock_types::trace_json_event(
-                        program,
-                        "<drive>",
-                        &stutter_line,
-                        (step_idx + 2) as u32,
-                        false,
-                    ) && let Err(rep) = session.push(&ev)
-                    {
-                        session.rewind(mark);
-                        let mut fail_lines = ndjson_lines.clone();
-                        fail_lines.push(stutter_line);
-                        failed_outcome = Some((taken_steps.clone(), fail_lines.join("\n"), rep));
-                        break;
+                if let Some(state) = driver_resp.get("state") {
+                    has_refusal_observation = true;
+                    match push_refusal(program, session, &mut ndjson_lines, state) {
+                        Ok(None) => {}
+                        Ok(Some(rep)) => {
+                            failed_outcome =
+                                Some((taken_steps.clone(), ndjson_lines.join("\n"), rep));
+                            break;
+                        }
+                        Err(err) => {
+                            driver.quit();
+                            return make_err(
+                                spec_str,
+                                test,
+                                "error",
+                                err,
+                                Some(seed),
+                                seeds_run,
+                                started,
+                            );
+                        }
                     }
-                    session.rewind(mark);
                 }
                 continue;
             }
@@ -1457,6 +1507,7 @@ fn run_drive_mode(
             let orig_len = steps_before_shrink.len();
             let mut shrunk_len = None;
             if test.shrink
+                && !has_refusal_observation
                 && orig_len > 1
                 && let Some((shrunk, shrunk_ndjson, shrunk_rep)) = shrink_driven(
                     program,
@@ -1497,14 +1548,14 @@ fn run_drive_mode(
         // Accumulate coverage for this passing run.
         let ndjson = ndjson_lines.join("\n");
         let trace_name = format!("{}#seed={seed}", test.name);
-        if let Ok(trace) = spock_types::trace(program, &trace_name, &ndjson) {
-            let rep = session.validate(&trace);
-            if let Outcome::Matches { behavior } = &rep.outcome {
-                let cov = TraceCoverage::of(program, &trace, behavior);
-                seen_actions.extend(cov.actions);
-                seen_fields.extend(cov.observed_fields);
-            }
-        }
+        record_trace_coverage(
+            program,
+            session,
+            &ndjson,
+            &trace_name,
+            &mut seen_actions,
+            &mut seen_fields,
+        );
     }
 
     driver.quit();
@@ -1535,7 +1586,18 @@ fn record_prefix_coverage(
         return;
     }
     let prefix = lines[..lines.len() - 1].join("\n");
-    if let Ok(trace) = spock_types::trace(program, "<prefix>", &prefix) {
+    record_trace_coverage(program, session, &prefix, "<prefix>", seen_actions, seen_fields);
+}
+
+fn record_trace_coverage(
+    program: &Program,
+    session: &mut Session,
+    ndjson: &str,
+    name: &str,
+    seen_actions: &mut BTreeSet<String>,
+    seen_fields: &mut BTreeSet<String>,
+) {
+    if let Ok(trace) = spock_types::trace(program, name, ndjson) {
         let rep = session.validate(&trace);
         if let Outcome::Matches { behavior } = &rep.outcome {
             let cov = TraceCoverage::of(program, &trace, behavior);
@@ -1543,6 +1605,30 @@ fn record_prefix_coverage(
             seen_fields.extend(cov.observed_fields);
         }
     }
+}
+
+// Enabledness was judged before this response. Keep its observation for later
+// selections and for trace replay, without recording a taken action.
+fn push_refusal(
+    program: &Program,
+    session: &mut Session,
+    lines: &mut Vec<String>,
+    state: &Value,
+) -> Result<Option<spock_engine::trace::Report>, String> {
+    if !state.is_object() {
+        return Err("invalid refusal state, expected an object".into());
+    }
+    let line = refusal_line(state);
+    let event =
+        spock_types::trace_json_event(program, "<drive>", &line, (lines.len() + 1) as u32, false)
+            .map_err(|diag| format!("invalid refusal state: {}", diag.message))?;
+    lines.push(line);
+    Ok(session.push(&event).err())
+}
+
+// A state-only observation could match a different enabled action.
+fn refusal_line(state: &Value) -> String {
+    json!({ "stutter": true, "state": state }).to_string()
 }
 
 fn step_outcome(resp: &Value) -> &str {
@@ -1685,7 +1771,8 @@ fn replay_driven(
                 return None;
             }
         };
-        if resp.get("error").is_some() {
+        // Only taken steps can witness a failure of this replay candidate.
+        if resp.get("error").is_some() || matches!(step_outcome(&resp), "refused" | "unsupported") {
             return None;
         }
         let line = build_drive_event(program, Some(&step.action), Some(&step.args), &resp);
@@ -2455,6 +2542,85 @@ SpockBeamWorker.loop(mod, fun)
 #[cfg(test)]
 mod refusal_tests {
     use super::*;
+
+    #[test]
+    fn refusal_refines_future_inputs_and_replay_without_taking_an_action() {
+        let source = r#"
+            struct S { gate: Bool }
+            impl S {
+                action init() -> S { any { S { gate: true }, S { gate: false } } }
+                action take(self, x: Int) -> S { require self.gate; self }
+                action next(self) -> S { any i in 0..=0 { self.take(i) } }
+            }
+            model m { init = S::init; next = S::next; inputs = [S::take]; deadlock = false; }
+        "#;
+        let p = spock_types::load("gate.spock", source, Some("m")).unwrap();
+        for gate in [true, false] {
+            let mut session = Session::open(&p, &Options::default()).unwrap();
+            let mut lines = vec![r#"{"state":{}}"#.to_owned()];
+            let initial = spock_types::trace_json_event(&p, "test", &lines[0], 1, true).unwrap();
+            assert_eq!(session.push(&initial), Ok(2));
+            let candidates = session.enabled_steps_classified(128).unwrap();
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].enablement, Enablement::Some);
+            for bad in [json!(null), json!(42), json!({"gate":1})] {
+                assert!(push_refusal(&p, &mut session, &mut lines, &bad).is_err());
+                assert_eq!((session.matched(), lines.len()), (1, 1));
+            }
+            let observation = json!({"gate":gate});
+            assert!(push_refusal(&p, &mut session, &mut lines, &observation).unwrap().is_none());
+            let after = session.enabled_steps_classified(128).unwrap();
+            if gate {
+                assert_eq!(after.len(), 1);
+                assert_eq!(after[0].enablement, Enablement::All);
+            } else {
+                assert!(after.is_empty());
+            }
+            let trace = spock_types::trace(&p, "test", &lines.join("\n")).unwrap();
+            let mut fresh = Session::open(&p, &Options::default()).unwrap();
+            let report = fresh.validate(&trace);
+            let Outcome::Matches { behavior } = report.outcome else {
+                panic!("refusal must replay")
+            };
+            let coverage = TraceCoverage::of(&p, &trace, &behavior);
+            assert!(coverage.actions.is_empty());
+            assert_eq!(coverage.stutters, 1);
+            assert_eq!(coverage.observed_fields, ["gate"]);
+            let failure = push_refusal(&p, &mut session, &mut lines, &json!({"gate":!gate}))
+                .unwrap()
+                .unwrap();
+            assert!(matches!(failure.outcome, Outcome::Diverges { at: 2, .. }));
+            let trace = spock_types::trace(&p, "test", &lines.join("\n")).unwrap();
+            assert_eq!(fresh.validate(&trace).outcome, failure.outcome);
+        }
+    }
+
+    #[test]
+    fn refusal_cannot_match_an_enabled_successor() {
+        let source = r#"
+            struct S { n: Bool }
+            impl S {
+                action init() -> S { S { n: false } }
+                action take(self, x: Int) -> S {
+                    require x < 128 || self.n;
+                    S { n: true }
+                }
+                action next(self) -> S { any i in 0..=128 { self.take(i) } }
+            }
+            model m { init = S::init; next = S::next; inputs = [S::take]; }
+        "#;
+        let p = spock_types::load("refusal.spock", source, Some("m")).unwrap();
+        let mut session = Session::open(&p, &Options::default()).unwrap();
+        let initial = r#"{"state":{"n":false}}"#;
+        let replay =
+            |line: &str| spock_types::trace(&p, "test", &format!("{initial}\n{line}")).unwrap();
+        let successor = replay(r#"{"action":"S::take","args":[0],"state":{"n":true}}"#);
+        assert!(matches!(session.validate(&successor).outcome, Outcome::Matches { .. }));
+        let unchanged = replay(&refusal_line(&json!({"n":false})));
+        assert!(matches!(session.validate(&unchanged).outcome, Outcome::Matches { .. }));
+        let changed = replay(&refusal_line(&json!({"n":true})));
+        assert!(matches!(session.validate(&changed).outcome, Outcome::Diverges { at: 1, .. }));
+    }
 
     #[test]
     fn probe_support_follows_the_current_state() {
