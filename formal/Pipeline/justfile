@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.ScalarSafety
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.DirectSafety
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -285,6 +285,8 @@ experimental-preservation:
     Cases.Corresponds.reachable_end Cases.Trace.reachable_replay Cases.Trace.refute_at
     Cases.Receiver.reachable_overflow
     Cases.Trace.scalar_safety Cases.ChoiceList.safe_cycle Cases.survivor_gap
+    Cases.DirectSafety.Arms.trace Cases.DirectSafety.Arms.constant Cases.DirectSafety.Arms.safety
+    Cases.DirectSafety.touching_control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -410,10 +412,23 @@ experimental-preservation:
     safety cycle verify=true refute=false
     safety sibling verify=false refute=true
     safety survivor verify=false refute=true
-    safety empty verify=false refute=true""".splitlines()
+    safety empty verify=false refute=true
+    direct nested n=0 -> [0, 1, 0, 1], error=false
+    direct no implicit let n=9223372036854775807 -> [0, 1, 0, 1], error=false
+    direct changed sum n=0 -> [0, 2, 0, 1], error=false
+    direct overflow n=0 -> [0, 0, 1], error=true
+    direct last fitting n=1 -> [0, 9223372036854775807, 0, 1], error=false
+    endpoint direct invariant some (false, false, true) member=true clean=true replay=true
+    endpoint direct incomplete none member=true clean=false replay=true
+    direct closed verify=true refute=false
+    direct unsafe verify=false refute=true
+    direct overflow verify=false refute=true
+    direct depth 16 n=0 -> [1], error=false
+    direct eight arms n=0 -> [0, 1, 2, 3, 4, 5, 6, 7], error=false
+    direct rejected depth 17, overlapping sibling and ninth arm = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 750 or len(set(observations)) != 125:
+    if len(set(audits)) != 754 or len(set(observations)) != 138:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

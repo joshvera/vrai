@@ -19,7 +19,7 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
-import Pipeline.Surface.Tr.Preservation.ScalarSafety
+import Pipeline.Surface.Tr.Preservation.DirectSafety
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -286,7 +286,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Trace.finite_deadlock, ``EndAgreement.refutes, ``one_edge_deadlock,
       ``Corresponds.reachable_end, ``Trace.reachable_replay, ``Trace.refute_at,
       ``Receiver.reachable_overflow,
-      ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap] do
+      ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap,
+      ``DirectSafety.Arms.trace, ``DirectSafety.Arms.constant, ``DirectSafety.Arms.safety,
+      ``DirectSafety.touching_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1912,6 +1914,43 @@ private def scalarSafety : IO Unit := do
       throw (IO.userError s!"{label} unexpected constrained checks {verified}, {refuted}")
     IO.println s!"safety {label} verify={verified} refute={refuted}"
 
+private def nestedReturn (n : Nat) : SExpr :=
+  (List.range n).foldl (fun e i => ChoiceList.anyAt ⟨149-i,161+i⟩ [e]) (result 150 1)
+
+private def manyReturns (n : Nat) :=
+  graph [] (choice ((List.range n).map fun i => result (115+10*i) (i : Int)))
+
+private def directSafety : IO Unit := do
+  let requestAt := fun q => graph [] (choice (DirectSafety.touching q))
+  let good ← check "direct nested" (requestAt 0) 0 [0,1,0,1] false
+  let _ ← check "direct no implicit let" (requestAt 0) i64max [0,1,0,1] false
+  let bad ← check "direct changed sum" (requestAt 1) 0 [0,2,0,1] false
+  let dirty ← check "direct overflow" (requestAt i64max) 0 [0,0,1] true
+  let _ ← check "direct last fitting" (requestAt (i64max-1)) 1 [0,i64max,0,1] false
+  checkEnd "direct invariant" (requestAt 1) [.int 2,.int 0] true true true (some (false,false,true))
+  checkEnd "direct incomplete" (requestAt i64max) [.int 1,.int 0] true false true none
+  for (label,m,expected) in [("closed",good,true),("unsafe",bad,false),("overflow",dirty,false)] do
+    let verified := Pipeline.verifyCK m 16
+    let refuted := Pipeline.refuteCB m 16
+    unless verified == expected && refuted == !expected do
+      throw (IO.userError s!"{label} direct safety mismatch")
+    IO.println s!"direct {label} verify={verified} refute={refuted}"
+  let exactDepth := graph [] (choice [nestedReturn 9])
+  let _ ← check "direct depth 16" exactDepth 0 [1] false
+  let _ ← check "direct eight arms" (manyReturns 8) 0 [0,1,2,3,4,5,6,7] false
+  let deep := graph [] (choice [nestedReturn 10])
+  let overlap := graph [] (choice ((DirectSafety.touching 0).set 2 (result 169 1)))
+  let some short := Fragment.read exactDepth "demo" | throw (IO.userError "depth 16 unreadable")
+  let some tall := Fragment.read deep "demo" | throw (IO.userError "depth 17 unreadable")
+  let some shifted := Fragment.read overlap "demo" | throw (IO.userError "overlap unreadable")
+  unless short.size.depth == 16 && tall.size.depth == 17 && tall.size.nodes ≤ 256 &&
+      Fragment.wellFormed deep && (Fragment.bounded deep "demo").isNone &&
+      shifted.size.depth ≤ 16 && shifted.size.nodes ≤ 256 && !Fragment.wellFormed overlap &&
+      (Fragment.bounded overlap "demo").isNone && Fragment.wellFormed (manyReturns 9) &&
+      (Fragment.read (manyReturns 9) "demo").isNone do
+    throw (IO.userError "direct depth, overlap or arity discriminator failed")
+  IO.println "direct rejected depth 17, overlapping sibling and ninth arm = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2397,6 +2436,7 @@ private def deadlockControls : IO Unit := do
   finiteDeadlock
   reachableFailure
   scalarSafety
+  directSafety
   namedEquivalence
   namedForward
   invariantMove
