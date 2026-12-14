@@ -124,7 +124,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.inherited_copy_arms, ``ChoiceList.inherited_copy_control, ``ChoiceList.bare_fallback,
       ``ChoiceList.choice_children, ``ChoiceList.Arm.casesIn, ``ChoiceList.Arm.prepend,
       ``ChoiceList.choice_placed, ``ChoiceList.root_placed, ``ChoiceList.Arms.directIn, ``ChoiceList.DirectIn.atRoot,
-      ``ChoiceList.endpoint_control, ``ChoiceList.choice_depth_control] do
+      ``ChoiceList.endpoint_control, ``ChoiceList.choice_depth_control,
+      ``ChoiceList.OrderedIn.cons, ``ChoiceList.choice_ranges, ``ChoiceList.root_ranges,
+      ``ChoiceList.Branches.place, ``ChoiceList.Alternatives.place, ``ChoiceList.Alternatives.accepted,
+      ``ChoiceList.guarded_copy_shape, ``ChoiceList.inherited_copy_shape,
+      ``ChoiceList.read_pair_order, ``ChoiceList.read_pair_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1039,7 +1043,22 @@ private def choiceBoundaries : IO Unit := do
       throw (IO.userError s!"wrong root or child depth for {i} wrappers")
   let _ ← check "full depth choice" (ChoiceList.model [ChoiceList.tower 9]) 7 [9] false (report := false)
 
+private def siblingOrder : IO Unit := do
+  for nested in [false,true] do
+    let pair := fun a b => ChoiceList.model (ChoiceList.readPair nested a b)
+    let touching := pair 144 154
+    let _ ← check "touching reads" touching 7 [9,9] false (report := false)
+    let _ ← check "touching overflow" touching 9223372036854775807 [] true (report := false)
+    let .ok st := Pipeline.Surface.Front.run touching "demo" | throw (IO.userError "touching reads refused")
+    localReads st [(151,"x"),(161,"x")]
+    for (a,b) in [(144,153),(154,144)] do
+      let g := pair a b
+      unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+          (Fragment.bounded g "demo").isNone do
+        throw (IO.userError s!"expected sibling order failure at {a}, {b}, nested={nested}")
+
 #eval show IO Unit from do
+  siblingOrder
   choiceBoundaries
   bareMutations
   enumMutations

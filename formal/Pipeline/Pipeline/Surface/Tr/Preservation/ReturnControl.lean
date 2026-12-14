@@ -336,34 +336,54 @@ private theorem bindCopy {ns ns' pos u ss w} (x y : String) (lo hi : Nat)
   .bind (Witness.ident x lo) src (.use (readAt y (lo+1)))
     (.inr ⟨readAt y (lo+1),rfl,ne,mem⟩) loc rest
 
-theorem guarded_copy_arms : ∃ w, Arms 143 guardedCopy w ∧ w.names =
+theorem guarded_copy_shape : ∃ w, Alternatives guardedCopy w ∧ w.names =
     [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
       (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
-  refine ⟨_,.cons (.read 143) ?_ (.cons (.lexical (lo := 153) (pos := 163) (hi := 174)
+  refine ⟨_,.cons (.read 143) (.cons (.lexical (lo := 153) (pos := 163) (hi := 174)
     "B" (oneByte rfl) (bindShift "A" 153 1 (by decide) ⟨2,⟨154,156⟩,rfl,?_⟩
       (.check (stmt := ⟨156,158⟩) (.compare ⟨156,158⟩ (.inl rfl)
         (.use (readAt "A" 156)) (.lit 5 ⟨157,158⟩)) ⟨2,⟨156,158⟩,rfl,?_⟩
       (bindCopy "B" "A" 158 160 (by decide) (by decide) (by decide) ⟨1,⟨159,160⟩,rfl,?_⟩
       (bindShift "A" 160 5 (by decide) ⟨2,⟨161,163⟩,rfl,?_⟩ (.finish ?_))))) ?_)
-    ?_ (.cons (.read 174) ?_ (.nil _))),rfl⟩
+    (.cons (.read 174) .nil)),rfl⟩
   all_goals try unfold Syntax.Inside
   all_goals decide
+
+theorem inherited_copy_shape : ∃ w, Alternatives inheritedCopy w ∧ w.names =
+    [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),
+      (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
+  refine ⟨_,.choice ⟨143,208⟩ (.after (start := 144) (stop := 197) ⟨150,196⟩
+    (bindShift "A" 144 1 (by decide) ⟨2,⟨145,147⟩,rfl,?_⟩
+      (bindShift "B" 147 2 (by decide) ⟨2,⟨148,150⟩,rfl,?_⟩ (.finish ?_)))
+    (.cons (.localRead "B" 151 (oneByte rfl))
+      (.named (start := 161) (stop := 175) (pos := 164) "A" (oneByte rfl)
+        (bindCopy "A" "B" 161 164 (by decide) (by decide) (by decide)
+          ⟨1,⟨162,163⟩,rfl,?_⟩ (.finish ?_)) ?_
+        (.cons (.localRead "A" 175 (oneByte rfl))
+          (.cons (.literal 185 12) .nil)))) ?_
+    (.cons (.read 197) .nil)) (.cons (.read 208) .nil),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+private theorem guarded_seen : observed (model guardedCopy) 0 ([2,3,2].map (row "n"),false) := by
+  rw [observed_iff]; decide +kernel
+
+theorem guarded_copy_arms : ∃ w, Arms 143 guardedCopy w ∧ w.names =
+    [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
+      (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
+  obtain ⟨w,shape,names⟩ := guarded_copy_shape
+  obtain ⟨_,v,_⟩ := guarded_seen
+  exact ⟨w,shape.place (root_ranges v),names⟩
+
+private theorem inherited_seen : observed (model inheritedCopy) 7 ([11,11,10,12,9,9].map (row "n"),false) := by
+  rw [observed_iff]; decide +kernel
 
 theorem inherited_copy_arms : ∃ w, Arms 143 inheritedCopy w ∧ w.names =
     [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),
       (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
-  refine ⟨_,.cons (.localChoice ⟨143,208⟩ (.after (start := 144) (stop := 197) ⟨150,196⟩
-    (bindShift "A" 144 1 (by decide) ⟨2,⟨145,147⟩,rfl,?_⟩
-      (bindShift "B" 147 2 (by decide) ⟨2,⟨148,150⟩,rfl,?_⟩ (.finish ?_)))
-    (.cons (.localRead "B" 151 (oneByte rfl)) ?_ ?_
-      (.named (start := 161) (stop := 175) (pos := 164) "A" (oneByte rfl)
-        (bindCopy "A" "B" 161 164 (by decide) (by decide) (by decide)
-          ⟨1,⟨162,163⟩,rfl,?_⟩ (.finish ?_)) ?_ ?_ ?_
-        (.cons (.localRead "A" 175 (oneByte rfl)) ?_ ?_
-          (.cons (.literal 185 12) ?_ ?_ (.nil _ _))))) ?_ ?_ ?_
-    (.cons (.read 197) ?_ ?_ (.nil _ _)))) ?_ (.cons (.read 208) ?_ (.nil _)),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
+  obtain ⟨w,shape,names⟩ := inherited_copy_shape
+  obtain ⟨_,v,_⟩ := inherited_seen
+  exact ⟨w,shape.place (root_ranges v),names⟩
 
 /-- The name being declared cannot justify its own initializer.
 An unused constructor is valid, but returning it as an integer is not. -/
@@ -401,11 +421,9 @@ theorem guarded_copy_control :
         ([.int 9223372036854775806,.int 9223372036854775806],false) ∧
       t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
         ([.int 9223372036854775807,.int 9223372036854775807],true) := by
-  obtain ⟨w,a,_⟩ := guarded_copy_arms
-  have good : observed (model guardedCopy) 0 ([2,3,2].map (row "n"),false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,hit⟩ := good
-  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  obtain ⟨w,shape,_⟩ := guarded_copy_shape
+  obtain ⟨src,v,hit⟩ := guarded_seen
+  obtain ⟨a,_,_,_,t,c⟩ := shape.accepted v
   refine ⟨w,a,src,t,v,c,c.outcome hit,
     atInput v c 9223372036854775804 [9223372036854775806,9223372036854775806] false ?_,
     atInput v c 9223372036854775805 [9223372036854775807,9223372036854775807] true ?_⟩
@@ -419,11 +437,9 @@ theorem inherited_copy_control :
       t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 11,.int 11,.int 10,.int 12,.int 9,.int 9],false) ∧
       t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next =
         ([.int 9223372036854775806,.int 9223372036854775806],true) := by
-  obtain ⟨w,a,_⟩ := inherited_copy_arms
-  have good : observed (model inheritedCopy) 7 ([11,11,10,12,9,9].map (row "n"),false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,hit⟩ := good
-  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  obtain ⟨w,shape,_⟩ := inherited_copy_shape
+  obtain ⟨src,v,hit⟩ := inherited_seen
+  obtain ⟨a,_,_,_,t,c⟩ := shape.accepted v
   refine ⟨w,a,src,t,v,c,c.outcome hit,
     atInput v c 9223372036854775804 [9223372036854775806,9223372036854775806] true ?_⟩
   rw [observed_iff]; decide +kernel
@@ -450,15 +466,12 @@ def tower : Nat → SExpr
   | 0 => readX 160
   | n+1 => anyAt ⟨159-n,171+n⟩ [tower n]
 
-private theorem tower_direct (n lo hi : Nat) (left : lo ≤ 160-n) (cap : n ≤ 10)
-    (right : 170+n < hi) : DirectIn ["x"] lo hi [tower n]
-      ((localResult 160).thenWrite ⟨[],[]⟩) := by
-  induction n generalizing lo hi with
-  | zero => exact .cons (.read 160) left right (.nil _ _)
+private theorem tower_branches (n : Nat) :
+    Branches ["x"] [tower n] ((localResult 160).thenWrite ⟨[],[]⟩) := by
+  induction n with
+  | zero => exact .cons (.read 160) .nil
   | succ n ih =>
-    have inner := ih (159-n+1) (171+n) (by omega) (by omega) (by omega)
-    simpa [tower,Writes.thenWrite] using DirectIn.fork (lo := lo) (hi := hi)
-      ⟨159-n,171+n⟩ inner (by dsimp; omega) (by dsimp; omega) (.nil _ _)
+    simpa [tower,Writes.thenWrite] using Branches.fork ⟨159-n,171+n⟩ ih .nil
 
 /-- The root can have depth twelve. One extra wrapper remains
 well-formed and readable but exceeds the independent file depth. -/
@@ -472,10 +485,50 @@ theorem choice_depth_control :
   have good : observed (model [tower 9]) 7 ([row "n" 9],false) := by
     rw [observed_iff]; decide +kernel
   obtain ⟨src,v,_⟩ := good
-  have shape := Arms.cons (lo := 143) (.localChoice ⟨151,179⟩
-    (tower_direct 8 152 179 (by decide) (by decide) (by decide)))
-    (by unfold Syntax.Inside; decide) (.nil _)
-  exact ⟨_,src,shape,v,(accepted shape v).2.2⟩
+  have shape := Alternatives.choice ⟨151,179⟩ (tower_branches 8) .nil
+  obtain ⟨arms,_,_,resolved⟩ := shape.accepted v
+  exact ⟨_,src,arms,v,resolved⟩
+
+def readPair (nested : Bool) (a b : Nat) :=
+  let es := [readX a,readX b]
+  if nested then [anyAt ⟨143,165⟩ es] else es
+
+/-- Syntax alone admits both orders. A successful walk requires the
+first read to finish before or at the start of the second, even when
+both are individually inside their parent. -/
+theorem read_pair_order (nested : Bool) (a b : Nat) :
+    (∃ w, Alternatives (readPair nested a b) w) ∧
+    (∀ src, Valid (model (readPair nested a b)) "demo" src → a+10 ≤ b) := by
+  constructor
+  · cases nested
+    · exact ⟨_,.cons (.read a) (.cons (.read b) .nil)⟩
+    · exact ⟨_,.choice ⟨143,165⟩ (.cons (.read a) (.cons (.read b) .nil)) .nil⟩
+  intro src valid
+  have root := root_ranges valid
+  cases nested
+  · exact (List.pairwise_cons.mp root.2).1 _ (.head _)
+  · have child : Syntax.Located ⟨142,230⟩ (anyAt ⟨143,165⟩ [readX a,readX b]) :=
+      (root.1 _ (.head _)).1
+    exact (List.pairwise_cons.mp (choice_ranges child).2).1 _ (.head _)
+
+theorem read_pair_control (nested : Bool) :
+    (∃ (w : Writes) (src : Source), Valid (model (readPair nested 144 154)) "demo" src ∧
+      Resolved (model (readPair nested 144 154)) src (w.types ++ sumWrites) w.names) ∧
+    (¬ ∃ src, Valid (model (readPair nested 144 153)) "demo" src) ∧
+    (¬ ∃ src, Valid (model (readPair nested 154 144)) "demo" src) := by
+  refine ⟨?_,?_,?_⟩
+  · obtain ⟨w,shape⟩ := (read_pair_order nested 144 154).1
+    have good : observed (model (readPair nested 144 154)) 7 ([9,9].map (row "n"),false) := by
+      rw [observed_iff]
+      cases nested <;> decide +kernel
+    obtain ⟨src,v,_⟩ := good
+    exact ⟨w,src,v,(shape.accepted v).2.2.2⟩
+  · rintro ⟨src,v⟩
+    have := (read_pair_order nested 144 153).2 src v
+    omega
+  · rintro ⟨src,v⟩
+    have := (read_pair_order nested 154 144).2 src v
+    omega
 
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

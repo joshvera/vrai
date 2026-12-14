@@ -89,12 +89,28 @@ private theorem map_head {visit : SExpr → Option Span} {e : SExpr} {es : List 
   | none => rw [h,fail] at hit; contradiction
   | some q => exact ⟨q,rfl,by rwa [h] at hit⟩
 
+/-- Each remaining sibling starts after the previous end. Equality
+is allowed at a shared boundary, but the parent must close later. -/
+def OrderedIn (p : Span) (lo : Nat) (es : List SExpr) : Prop :=
+  (∀ e ∈ es, Syntax.Located p e ∧ lo ≤ e.sp.lo ∧ e.sp.hi < p.hi) ∧
+  es.Pairwise (fun a b => a.sp.hi ≤ b.sp.lo)
+
+theorem OrderedIn.cons {p e} (ranges : OrderedIn p lo (e::es)) :
+    Syntax.Located p e ∧ Syntax.Inside ⟨lo,p.hi⟩ e.sp ∧ e.sp.hi < p.hi ∧
+    OrderedIn p e.sp.hi es := by
+  obtain ⟨loc,left,right⟩ := ranges.1 _ (.head _)
+  obtain ⟨before,pairs⟩ := List.pairwise_cons.mp ranges.2
+  refine ⟨loc,⟨left,(Mixed.within loc).2.1,Nat.le_of_lt right⟩,right,?_,pairs⟩
+  intro x mem
+  obtain ⟨hit,_,endpt⟩ := ranges.1 x (.tail _ mem)
+  exact ⟨hit,before x mem,endpt⟩
+
 /-- Project the strict child ranges from a successful syntax walk.
 The visitor and its ordered-list helper are private to FragmentSyntax.
 Reduce the outer bind and each nonempty step, keeping the visit itself
 abstract until Mixed.within identifies the returned span. -/
-theorem choice_placed {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
-    ∀ e ∈ es, Syntax.Located p e ∧ p.lo + 1 ≤ e.sp.lo ∧ e.sp.hi < p.hi := by
+theorem choice_ranges {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
+    OrderedIn p (p.lo+1) es := by
   obtain ⟨d,sp,hit,sub⟩ := loc
   cases d with
   | zero => contradiction
@@ -111,11 +127,11 @@ theorem choice_placed {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
       split at ok <;> first | assumption | contradiction
     have lower : p.lo ≤ p.lo+1 := Nat.le_succ _
     generalize p.lo+1 = lo at order lower ⊢
-    suffices lo ≤ last ∧ ∀ e ∈ es, Syntax.Located p e ∧ lo ≤ e.sp.lo ∧ e.sp.hi < p.hi from this.2
+    suffices lo ≤ last ∧ OrderedIn p lo es from this.2
     induction es generalizing lo with
     | nil =>
       change some lo = some last at order
-      simp [Option.some.inj order]
+      simp [Option.some.inj order,OrderedIn]
     | cons e es ih =>
       obtain ⟨q,visit,order⟩ := map_head order rfl
       conv at order => lhs; whnf
@@ -126,22 +142,32 @@ theorem choice_placed {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
       split at ok <;> try contradiction
       rename_i checked
       simp at checked
-      obtain ⟨stop,tail⟩ := ih q.hi order (by omega)
-      refine ⟨by omega,?_⟩
-      intro x mem
-      rcases List.mem_cons.mp mem with rfl | later
-      · have inside := Mixed.within (show Syntax.Located ⟨lo,last⟩ x from
-          ⟨d,q,visit,checked.1,checked.2,stop⟩)
-        exact ⟨⟨d,q,visit,by unfold Syntax.Inside; omega⟩,inside.1,Nat.lt_of_le_of_lt inside.2.2 bound⟩
-      obtain ⟨loc,l,r⟩ := tail x later
-      exact ⟨loc,by omega,r⟩
+      obtain ⟨stop,tail,pairs⟩ := ih q.hi order (by omega)
+      have inside := Mixed.within (show Syntax.Located q e from
+        ⟨d,q,visit,Nat.le_refl _,checked.2,Nat.le_refl _⟩)
+      refine ⟨by omega,?_,List.pairwise_cons.mpr ⟨?_,pairs⟩⟩
+      · intro x mem
+        rcases List.mem_cons.mp mem with rfl | later
+        · exact ⟨⟨d,q,visit,by unfold Syntax.Inside; omega⟩,
+            Nat.le_trans checked.1 inside.1,by have := inside.2.2; omega⟩
+        obtain ⟨loc,l,r⟩ := tail x later
+        exact ⟨loc,by omega,r⟩
+      · exact fun x mem => Nat.le_trans inside.2.2 (tail x mem).2.1
 
-theorem root_placed {es src} (v : Valid (model es) "demo" src) :
-    ∀ e ∈ es, Syntax.Located ⟨142,230⟩ e ∧ 143 ≤ e.sp.lo ∧ e.sp.hi < 230 := by
+theorem choice_placed {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
+    ∀ e ∈ es, Syntax.Located p e ∧ p.lo + 1 ≤ e.sp.lo ∧ e.sp.hi < p.hi :=
+  (choice_ranges loc).1
+
+theorem root_ranges {es src} (v : Valid (model es) "demo" src) :
+    OrderedIn ⟨142,230⟩ 143 es := by
   have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation [lexicalLet] (choiceOf es))) rfl).1
     (stepHeader [lexicalLet] (choiceOf es)) (.tail _ (.head _))
-  exact choice_placed (p := ⟨142,230⟩) (es := es)
+  exact choice_ranges (p := ⟨142,230⟩) (es := es)
     (placed.tail (stmts := [lexicalLet]) (b := ⟨112,233⟩) rfl)
+
+theorem root_placed {es src} (v : Valid (model es) "demo" src) :
+    ∀ e ∈ es, Syntax.Located ⟨142,230⟩ e ∧ 143 ≤ e.sp.lo ∧ e.sp.hi < 230 :=
+  (root_ranges v).1
 
 /-- Sibling order is supplied by Arms. The final strict byte comes
 from the source walk, since Arms by itself permits an end at 230. -/
@@ -171,5 +197,68 @@ theorem accepted {src} (shape : Arms 143 es w) (v : Valid (model es) "demo" src)
     rfl
   have tree := shape.directIn (fun e h => (root_placed v e h).2.2)
   exact ⟨min,max,(tree.atRoot enums field each).trace.resolved v⟩
+
+/-- The nested grammar records syntax and lexical scope only. Range
+comparisons between alternatives and their parent are reconstructed
+from the enclosing choice. Block-internal room is still explicit. -/
+inductive Branches : List String → List SExpr → Writes → Prop where
+  | nil {ns} : Branches ns [] ⟨[],[]⟩
+  | cons {ns e u es w} (leaf : Leaf e u) (rest : Branches ns es w) :
+      Branches ns (e::es) (u.thenWrite w)
+  | named {ns ns' start stop pos ss u es w} (z : String) (ok : LocalName z)
+      (pre : PrefixIn pos (nameResult z pos) ns ns' ss start u)
+      (room : nameEnd z pos < stop) (rest : Branches ns es w) :
+      Branches ns (blockAt ⟨start,stop⟩ (ss,readName z pos) :: es) (u.thenWrite w)
+  | fork {ns a as u es w} (p : Span) (inner : Branches ns (a::as) u)
+      (rest : Branches ns es w) :
+      Branches ns (anyAt p (a::as)::es) (u.thenWrite w)
+  | after {ns ns' start stop ss a as u v es w} (p : Span)
+      (pre : PrefixIn p.lo u ns ns' ss start v) (inner : Branches ns' (a::as) u)
+      (endpt : p.hi < stop) (rest : Branches ns es w) :
+      Branches ns (blockAt ⟨start,stop⟩ (ss,anyAt p (a::as)) :: es) (v.thenWrite w)
+
+theorem Branches.place {ns p} (tree : Branches ns es w) (ranges : OrderedIn p lo es) :
+    DirectIn ns lo p.hi es w := by
+  induction tree generalizing p lo with
+  | nil => exact .nil _ _
+  | cons leaf _ tail =>
+    obtain ⟨_,inside,right,rest⟩ := ranges.cons
+    exact .cons leaf inside.1 right (tail rest)
+  | named z ok pre room _ tail =>
+    obtain ⟨_,inside,right,rest⟩ := ranges.cons
+    exact .named z ok pre inside.1 room right (tail rest)
+  | fork sp _ _ children tail =>
+    obtain ⟨loc,inside,right,rest⟩ := ranges.cons
+    exact .fork sp (children (choice_ranges loc)) inside.1 right (tail rest)
+  | after sp pre _ endpt _ children tail =>
+    obtain ⟨loc,inside,right,rest⟩ := ranges.cons
+    exact .after sp pre (children (choice_ranges loc.group)) inside.1 endpt right (tail rest)
+
+/-- Existing individual arms can be mixed with nested choices whose
+sibling positions have yet to be checked. -/
+inductive Alternatives : List SExpr → Writes → Prop where
+  | nil : Alternatives [] ⟨[],[]⟩
+  | cons {e u es w} (arm : Arm e u) (rest : Alternatives es w) :
+      Alternatives (e::es) (u.thenWrite w)
+  | choice {a as u es w} (p : Span) (inner : Branches ["x"] (a::as) u)
+      (rest : Alternatives es w) :
+      Alternatives (anyAt p (a::as)::es) (u.thenWrite w)
+
+theorem Alternatives.place (shape : Alternatives es w) (ranges : OrderedIn ⟨142,230⟩ lo es) :
+    Arms lo es w := by
+  induction shape generalizing lo with
+  | nil => exact .nil _
+  | cons arm _ tail =>
+    obtain ⟨_,inside,_,rest⟩ := ranges.cons
+    exact .cons arm inside (tail rest)
+  | choice p inner _ tail =>
+    obtain ⟨loc,inside,_,rest⟩ := ranges.cons
+    exact .cons (.localChoice p (inner.place (choice_ranges loc))) inside (tail rest)
+
+theorem Alternatives.accepted {src} (shape : Alternatives es w) (v : Valid (model es) "demo" src) :
+    Arms 143 es w ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
+      Resolved (model es) src (w.types ++ sumWrites) w.names := by
+  have arms := shape.place (root_ranges v)
+  exact ⟨arms,ChoiceList.accepted arms v⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
