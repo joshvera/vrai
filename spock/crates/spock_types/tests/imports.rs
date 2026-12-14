@@ -619,3 +619,36 @@ fn check_imported_slots(
         assert_eq!(p.fns[id.index()].name, format!("<{target} as lib::Cell<{arg}>>::new"));
     }
 }
+
+#[test]
+fn selective_import_takes_precedence_over_a_bit_vector_name() {
+    let src = "use lib::{R as u8};
+        trait Cell<T> { action new() -> Self; }
+        struct Bit { v: Bool }
+        struct Other { v: Bool }
+        impl Cell<Bool> for Bit { action new() -> Self { Bit { v: false } } }
+        impl Cell<Bool> for Other { action new() -> Self { Other { v: true } } }
+        struct S { a: any Cell<u8> }
+        impl S { action init() -> S { let a = Cell::<Bool>::new(); S { a } }
+        action next(self) -> S { self } }
+        model m { init = S::init; next = S::next; }";
+    let path = "spec/main.spock";
+    let files = Memory::new(&[(path, src), ("spec/lib.spock", "type R = Bool;")]);
+    let root = SourceRoot::infer(path);
+    let entry = || Entry { path, source: src, root: &root, files: &files };
+    let names = spock_types::models_in_entry(&spock_syntax::parse(src).unwrap(), entry());
+    assert_eq!(names, ["m[Cell<lib::R>=Bit]", "m[Cell<lib::R>=Other]"]);
+    for (name, target) in names.iter().zip(["Bit", "Other"]) {
+        let p = load_entry(entry(), Some(name), Constants::Bound).unwrap().program;
+        assert_eq!(&p.model.name, name);
+        let spock_ir::TypeDefKind::Struct(fields) = &p.def(p.state).kind else {
+            panic!("missing state")
+        };
+        let a = fields.iter().find(|f| f.name == "a").unwrap();
+        assert_eq!(p.show(a.ty), target);
+        let spock_ir::Step::Bind { action, .. } = &p.actions[p.model.init.index()].body else {
+            panic!("missing constructor")
+        };
+        assert_eq!(p.actions[action.index()].name, format!("<{target} as Cell<Bool>>::new"));
+    }
+}

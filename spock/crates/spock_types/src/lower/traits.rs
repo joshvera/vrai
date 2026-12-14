@@ -196,25 +196,13 @@ pub(crate) fn expand_models(file: &ast::File) -> Vec<String> {
     expand_models_units(&units)
 }
 
+fn resolved_name(units: &[Unit<'_>], start: usize, path: &ast::Path) -> (usize, String) {
+    let (unit, rest) = crate::lower::resolve_path_in_units(units, start, path);
+    (unit, format!("{}{}", units[unit].prefix, rest.join("::")))
+}
+
 fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> String {
-    let mut unit = start;
-    let mut rest = path.segments.as_slice();
-    while rest.len() > 1
-        && let Some(&child) = units[unit].uses.get(&rest[0].text)
-    {
-        unit = child;
-        rest = &rest[1..];
-    }
-    if let Some((first, tail)) = rest.split_first()
-        && let Some((target, orig)) = units[unit].imported_items.get(&first.text)
-    {
-        let mut segs = Vec::with_capacity(1 + tail.len());
-        segs.push(orig.as_str());
-        segs.extend(tail.iter().map(|s| s.text.as_str()));
-        return format!("{}{}", units[*target].prefix, segs.join("::"));
-    }
-    let text: Vec<&str> = rest.iter().map(|s| s.text.as_str()).collect();
-    format!("{}{}", units[unit].prefix, text.join("::"))
+    resolved_name(units, start, path).1
 }
 
 pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> String {
@@ -308,16 +296,19 @@ impl TypeLabels {
                 {
                     return actual;
                 }
-                let base = if path.segments.len() == 1
+                let (target, base) = if path.segments.len() == 1
                     && matches!(
                         path.last().text.as_str(),
                         "Bool" | "Int" | "Nat" | "Set" | "Seq" | "Option" | "Map"
                     ) {
-                    path.last().text.clone()
+                    (unit, path.last().text.clone())
                 } else {
-                    qualify_in_units(units, unit, path)
+                    resolved_name(units, unit, path)
                 };
-                if args.is_empty()
+                // As in lowering, a selective import can bind a bit-vector spelling.
+                // Only a name resolved in the current unit can denote the built-in.
+                if target == unit
+                    && args.is_empty()
                     && path.segments.len() == 1
                     && let Ok(fixed) = path.last().text.parse::<ir::bitvec::BitVecType>()
                 {

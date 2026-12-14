@@ -605,6 +605,32 @@ pub(super) struct Unit<'a> {
     pub(super) active_impls: ActiveImpls,
 }
 
+/// Resolves `path` from `start` through both module `uses` (`net::Rpc`) and
+/// selective/glob `imported_items` (`Rpc`, `MyRpc::init`).
+fn resolve_path_in_units(
+    units: &[Unit<'_>],
+    start: usize,
+    path: &ast::Path,
+) -> (usize, Vec<String>) {
+    let mut unit = start;
+    let mut rest = path.segments.as_slice();
+    while rest.len() > 1
+        && let Some(&child) = units[unit].uses.get(&rest[0].text)
+    {
+        unit = child;
+        rest = &rest[1..];
+    }
+    if let Some((first, tail)) = rest.split_first()
+        && let Some((target, orig)) = units[unit].imported_items.get(&first.text)
+    {
+        let mut segs = Vec::with_capacity(1 + tail.len());
+        segs.push(orig.clone());
+        segs.extend(tail.iter().map(|s| s.text.clone()));
+        return (*target, segs);
+    }
+    (unit, rest.iter().map(|s| s.text.clone()).collect())
+}
+
 fn file_has_unbound_params(file: &ast::File) -> bool {
     file.items.iter().any(|item| match item {
         Item::Type(t) => matches!(t.def, ast::TypeDef::Atoms),
@@ -1425,26 +1451,8 @@ impl<'a> Lowerer<'a> {
         format!("{}{}", self.unit().prefix, name)
     }
 
-    /// Resolves `path` from the current unit through both module `uses` (`net::Rpc`) and
-    /// selective/glob `imported_items` (`Rpc`, `MyRpc::init`).
     fn resolve_path(&self, path: &ast::Path) -> (usize, Vec<String>) {
-        let mut unit = self.cur;
-        let mut rest = path.segments.as_slice();
-        while rest.len() > 1
-            && let Some(&child) = self.units[unit].uses.get(&rest[0].text)
-        {
-            unit = child;
-            rest = &rest[1..];
-        }
-        if let Some((first, tail)) = rest.split_first()
-            && let Some((target, orig)) = self.units[unit].imported_items.get(&first.text)
-        {
-            let mut segs = Vec::with_capacity(1 + tail.len());
-            segs.push(orig.clone());
-            segs.extend(tail.iter().map(|s| s.text.clone()));
-            return (*target, segs);
-        }
-        (unit, rest.iter().map(|s| s.text.clone()).collect())
+        resolve_path_in_units(&self.units, self.cur, path)
     }
 
     fn has_declared_type(&self, name: &str) -> bool {
