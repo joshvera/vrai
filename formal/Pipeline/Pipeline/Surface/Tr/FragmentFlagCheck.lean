@@ -23,12 +23,14 @@ theorem Live.push (live : Live xs sc st) (x : String) (key ps names) :
   · simp only [List.findSome?_cons,List.lookup_cons,beq_eq_false_iff_ne.mpr same]
     exact live y ((List.mem_cons.mp hit).resolve_left same)
 
-private theorem readFlag (r : LocalRef) {key : String} {want}
+theorem readFlag (r : LocalRef) {key : String} {want}
     (found : (st.body.scopes.findSome? fun scope => scope.lookup r.use.text) = some (.bool,.none))
     (fr : FreshType st key r.ref) (ctx : want = none ∨ want = some Check.Ty.bool) :
     (exprAt (d+4) r.name want).run st =
+      .ok ({ty := .bool},saveType (saveLocal st key r.path r.use.text) key r.ref .bool) ∧
+    (exprInnerAt (d+3) r.name want).run st =
       .ok ({ty := .bool},saveType (saveLocal st key r.path r.use.text) key r.ref .bool) := by
-  refine (fresh_bool_step (r.after_note fr) (by simp [LocalRef.name,Expr.k]) ctx ?_).1
+  apply fresh_bool_step (r.after_note fr) (by simp [LocalRef.name,Expr.k]) ctx
   unfold LocalRef.name
   rw [exprBodyAt.eq_def]
   simp only [Expr.k]
@@ -46,7 +48,7 @@ theorem Use.run (tree : Use xs e w n) {want} (live : Live xs sc st)
   induction tree generalizing d want with
   | path r hit =>
     obtain ⟨d,rfl⟩ : ∃ j, d = j+1 := ⟨d-1,by omega⟩
-    exact readFlag r (live _ hit) ready.cons.1 ctx
+    exact (readFlag r (d := d) (live _ hit) ready.cons.1 ctx).1
   | @neg e u _ sp _ ih =>
     obtain ⟨d,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
     have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
@@ -58,7 +60,7 @@ theorem Use.run (tree : Use xs e w n) {want} (live : Live xs sc st)
       Bool.false_eq_true,↓reduceIte,StateT.run_bind,sub,ok_bind,expectTy,bool_refl.2,isBv]
     rfl
 
-private theorem visitFlag (b : Sequential.Binding) {t out : St}
+theorem visitFlag (b : Sequential.Binding) {t out : St}
     (init : (exprAt (d+3) b.value none).run (inScope sc st) = .ok ({ty := .bool},inScope sc t))
     (rest : (visitAt (d+3) (some .bool) ss e).run (inScope ((b.binder.text,.bool,.none) :: sc) t) =
       .ok ({ty := .bool},out)) :

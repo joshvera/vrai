@@ -15,29 +15,32 @@ variable {s : Schema} {h : Header} {ns : List String} {ss : List SStmt} {e l r :
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
-def Direct (s : Schema) (h : Header) (ns : List String) (e : SExpr) (w : Writes) (n : Nat) :=
-  ∀ {st id d want}, Lookup.Slots (access h ns) s h id st w → 6 * n ≤ d →
+namespace ByLookup
+variable {req : Lookup.Requirement}
+
+def Direct (s : Schema) (h : Header) (req : Lookup.Requirement) (e : SExpr) (w : Writes) (n : Nat) :=
+  ∀ {st id d want}, Lookup.Slots req s h id st w → 6 * n ≤ d →
     (want = none ∨ want = some Check.Ty.bool) →
     (exprAt (d+3) e want).run st =
       .ok ({ty := .bool},write id (headerKey h) st w.types w.names) ∧
     (exprInnerAt (d+2) e want).run st =
       .ok ({ty := .bool},write id (headerKey h) st w.types w.names)
 
-def Flat (s : Schema) (h : Header) (ns : List String) (e : SExpr) (w : Writes) (n : Nat) :=
-  ∀ {st id d}, Lookup.Slots (access h ns) s h id st w → 6 * n ≤ d → ∀ tail,
+def Flat (s : Schema) (h : Header) (req : Lookup.Requirement) (e : SExpr) (w : Writes) (n : Nat) :=
+  ∀ {st id d}, Lookup.Slots req s h id st w → 6 * n ≤ d → ∀ tail,
     (scan (d+3) (chain.go .and e tail)).run st =
       (rest (d+3) tail).run (write id (headerKey h) st w.types w.names)
 
-private theorem stop (last : ∀ tail, chain.go .and e tail = (e,tail))
-    (direct : Direct s h ns e w n) : Direct s h ns e w n ∧ Flat s h ns e w n := by
+theorem stop (last : ∀ tail, chain.go .and e tail = (e,tail))
+    (direct : Direct s h req e w n) : Direct s h req e w n ∧ Flat s h req e w n := by
   refine ⟨direct,?_⟩
   intro st id d slots fuel tail
   rw [last,scan,StateT.run_bind,(direct slots fuel (.inr rfl)).1,ok_bind]
 
-theorem conjunction (sp : Span) (left : Flat s h ns l u a) (right : Direct s h ns r v b) :
-    Direct s h ns (.mk (.binary .and l r) sp) ((u.thenWrite v).mark sp .flag) (max a b+1) ∧
-    Flat s h ns (.mk (.binary .and l r) sp) (u.thenWrite v) (max a b+1) := by
-  have chainRun {st id d} (slots : Lookup.Slots (access h ns) s h id st (u.thenWrite v))
+theorem conjunction (sp : Span) (left : Flat s h req l u a) (right : Direct s h req r v b) :
+    Direct s h req (.mk (.binary .and l r) sp) ((u.thenWrite v).mark sp .flag) (max a b+1) ∧
+    Flat s h req (.mk (.binary .and l r) sp) (u.thenWrite v) (max a b+1) := by
+  have chainRun {st id d} (slots : Lookup.Slots req s h id st (u.thenWrite v))
       (fuel : 6 * max a b ≤ d) (tail : BoolFormula.Operands) :
       (scan (d+3) (chain.go .and (.mk (.binary .and l r) sp) tail)).run st =
         (rest (d+3) tail).run (write id (headerKey h) st (u.thenWrite v).types (u.thenWrite v).names) := by
@@ -57,6 +60,23 @@ theorem conjunction (sp : Span) (left : Flat s h ns l u a) (right : Direct s h n
   simp only [Expr.k]
   rw [binaryAt] <;> try solve | simp
   exact run
+
+end ByLookup
+
+def Direct (s : Schema) (h : Header) (ns : List String) (e : SExpr) (w : Writes) (n : Nat) :=
+  ByLookup.Direct s h (access h ns) e w n
+
+def Flat (s : Schema) (h : Header) (ns : List String) (e : SExpr) (w : Writes) (n : Nat) :=
+  ByLookup.Flat s h (access h ns) e w n
+
+private theorem stop (last : ∀ tail, chain.go .and e tail = (e,tail))
+    (direct : Direct s h ns e w n) : Direct s h ns e w n ∧ Flat s h ns e w n :=
+  ByLookup.stop last direct
+
+theorem conjunction (sp : Span) (left : Flat s h ns l u a) (right : Direct s h ns r v b) :
+    Direct s h ns (.mk (.binary .and l r) sp) ((u.thenWrite v).mark sp .flag) (max a b+1) ∧
+    Flat s h ns (.mk (.binary .and l r) sp) (u.thenWrite v) (max a b+1) :=
+  ByLookup.conjunction sp left right
 
 /-- These Boolean roots never defer. Numeric leaves still use both
 context probes and both actual orders in Lookup.check_pair. -/
