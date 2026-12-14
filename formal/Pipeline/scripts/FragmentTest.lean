@@ -1315,7 +1315,14 @@ open Surface
             ``Witness.ActionField.receiverSum_valid,
             ``Witness.ActionField.receiverSum_rejected,
             ``Witness.ActionField.receiverSum_hidden,
-            ``Witness.ActionField.receiverSum_complete]] do
+            ``Witness.ActionField.receiverSum_complete,
+            ``ActionScope.keep_ordered,
+            ``Witness.ActionField.receiverEq_gain,
+            ``Witness.ActionField.receiverOp_schedule,
+            ``Witness.ActionField.receiverOp_valid,
+            ``Witness.ActionField.receiverOp_rejected,
+            ``Witness.ActionField.receiverOp_hidden,
+            ``Witness.ActionField.receiverOp_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1688,13 +1695,11 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
-      if sumOperand then
-        let sum := TypedTLA.Expr.add (.var "step.x") (.intLit 1)
-        if rev then .lt sum (.var "self") else .lt (.var "self") sum
-      else if pathOperand then
+      if pathOperand then
         let x := TypedTLA.Expr.var "step.x"
+        let operand := if sumOperand then TypedTLA.Expr.add x (.intLit 1) else x
         let receiver := TypedTLA.Expr.var "self"
-        let (lhs,rhs) := if rev then (x,receiver) else (receiver,x)
+        let (lhs,rhs) := if rev then (operand,receiver) else (receiver,operand)
         if equality then .eq lhs rhs else .lt lhs rhs
       else receiverComparison equality rev
     | none => if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
@@ -1761,16 +1766,17 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
         let bad := Witness.Compare.graphWith ss
         ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
           s!"{context} invalid path initializer"
-  for rev in [false,true] do
+  for (equality,rev) in [(false,false),(false,true),(true,false)] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
     let sum (field ann name : String) :=
       if rev then Witness.ActionField.sumBody shadow field ann name
-      else Witness.ActionField.receiverSum shadow field ann name
+      else Witness.ActionField.receiverOp op shadow field ann name
     checkActionLocals shadow (Witness.Compare.graphWith (sum "n" "Bool" "x"))
-      s!"{label} sum first={rev}" [⟨115,118⟩,⟨131,135⟩] (some rev) false true true
+      s!"{label} sum first={rev} equality={equality}" [⟨115,118⟩,⟨131,135⟩] (some rev) equality true true
     for ss in [sum "x" "Bool" "x",sum "n" "Int" "x",sum "n" "Bool" "y"] do
       let bad := Witness.Compare.graphWith ss
       ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
-        s!"{label} invalid sum initializer first={rev}"
+        s!"{label} invalid sum initializer first={rev} equality={equality}"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
