@@ -12,6 +12,7 @@ import Pipeline.Surface.Tr.Preservation.ReceiverControl
 import Pipeline.Surface.Tr.Preservation.ScalarReplay
 import Pipeline.Surface.Tr.Preservation.ScalarTransport
 import Pipeline.Surface.Tr.Preservation.ScalarVerdict
+import Pipeline.Surface.Tr.Preservation.ScalarPinned
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -199,7 +200,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.family, ``ScalarDemo.supported, ``ScalarDemo.recognized, ``ScalarDemo.Family.complete,
       ``ScalarDemo.Family.steps, ``ScalarDemo.Family.source, ``ScalarDemo.Family.typed, ``ScalarDemo.Family.exported,
       ``ScalarDemo.Family.replay, ``ScalarDemo.Family.extended, ``ScalarDemo.Family.safe, ``ScalarDemo.Family.named,
-      ``ScalarDemo.boundary] do
+      ``ScalarDemo.boundary,
+      ``ScalarDemo.Pinned.same_request, ``ScalarDemo.Pinned.selection, ``ScalarDemo.Pinned.wrong_request,
+      ``ScalarDemo.Pinned.both, ``ScalarDemo.Pinned.paired_iff] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1586,6 +1589,39 @@ private def scalarRange : IO Unit := do
       let .error (.undefined "integer overflow: 9223372036854775808") := c.successors (s q)
         | throw (IO.userError s!"expected exact endpoint overflow for {q}")
 
+/-- Feed the total reader's output directly to acceptance. Check that
+changing just the inventory, or just the IR, breaks the pairing. -/
+private def scalarPinned : IO Unit := do
+  for (primary,q,other) in [(true,(2 : Int),1),(false,1,2)] do
+    let input := Fragment.ScalarExport.bytes primary
+    let some e := Fragment.ScalarExport.decodeBytes input | throw (IO.userError "pin refused")
+    let some t := ScalarDemo.Pinned.translate input "demo" "S::safe"
+      | throw (IO.userError "pinned request refused")
+    let _ ← check "read scalar graph" e.graph 0 [q] false (report := false)
+    let path := [TypedTLA.Val.int q,.int 0]
+    unless t.invNames == ["safe"] && Pipeline.Witness.clean t.model.M path &&
+        Pipeline.isTraceCB t.model.M path && Pipeline.Witness.replayNamedInvC t.model.M path 0 == primary &&
+        Pipeline.verifyCK t.model.M 16 == !primary do
+      throw (IO.userError "pinned verdict changed")
+    unless (ScalarDemo.Pinned.translate input "other" "S::safe").isNone &&
+        (ScalarDemo.Pinned.translate input "demo" "S::allowed").isNone do
+      throw (IO.userError "wrong request accepted")
+    let changed := ((Fragment.ScalarExport.pinned primary).replace "S::safe" "S::allowed").toUTF8
+    let some bad := Fragment.ScalarExport.decodeBytes changed
+      | throw (IO.userError "inventory mutation failed to parse")
+    unless bad.invariant == "S::allowed" && (accept bad.graph "demo").toOption.isSome &&
+        (ScalarDemo.Pinned.translate changed "demo" "S::safe").isNone do
+      throw (IO.userError "inventory mutation did not isolate the request check")
+    for k in [q,other] do
+      let ir := scalarBytes k
+      let p ← IO.ofExcept (ScalarDemo.Export.decode ir)
+      let .ok c := SpockIR.Ctx.load p | throw (IO.userError "pinned IR refused")
+      let s := ScalarDemo.Export.state
+      unless ScalarDemo.Export.check ir == some k && c.initStates.toOption == some [s 0] &&
+          (c.successors (s 0)).toOption == some [s k] && (c.inModel (s 0) (s k)).toOption == some true &&
+          (c.predicate 1 (s k)).toOption == some (if k == q then !primary else primary) do
+        throw (IO.userError "matching and swapped scalar programs did not separate")
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1672,6 +1708,7 @@ private def replayOrigins : IO Unit := do
   scalarReplay
   scalarExport
   scalarRange
+  scalarPinned
   prefixBounds
   blockRoom
   siblingOrder
