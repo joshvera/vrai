@@ -1457,7 +1457,14 @@ open Surface
             ``Witness.ActionField.aliasEq_schedule,
             ``Witness.ActionField.aliasEq_wrong,
             ``Witness.ActionField.aliasEq_valid,
-            ``Witness.ActionField.aliasEq_complete]] do
+            ``Witness.ActionField.aliasEq_complete,
+            ``ActionScope.keep_literal_alias,
+            ``ActionScope.analyze_alias_equality,
+            ``Witness.ActionField.flipped_gain,
+            ``Witness.ActionField.flipped_schedule,
+            ``Witness.ActionField.flipped_wrong,
+            ``Witness.ActionField.flipped_valid,
+            ``Witness.ActionField.flipped_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1813,7 +1820,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (numericBlock : Option Bool := none)
     (numericInit : Option Bool := none) (directInit : Option Bool := none)
     (directGuard : Option Bool := none) (projection := false)
-    (adjacent : Option Bool := none) : IO Unit := do
+    (adjacent : Option Bool := none) (literalAlias := false) : IO Unit := do
   let projection := projection || adjacent.isSome
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
@@ -1825,7 +1832,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if let some aliasState := adjacent then Witness.ActionField.adjacentMarks shadow aliasState
+        if literalAlias then Witness.ActionField.flippedMarks shadow
+        else if let some aliasState := adjacent then Witness.ActionField.adjacentMarks shadow aliasState
         else if projection then Witness.ActionField.projectionMarks shadow
         else if let some later := directGuard then Witness.ActionField.directGuardMarks shadow later
         else if let some copy := directInit then Witness.ActionField.directInitMarks copy shadow
@@ -1933,7 +1941,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     | some later => .req init (if later then .req first tailAction else tailAction)
     | none => if projection then
         let cmp := if equality then TypedTLA.Expr.eq else TypedTLA.Expr.lt
-        .letAct key init (.req (cmp (.var key) (.intLit 2)) tailAction)
+        let test := if literalAlias then cmp (.intLit 2) (.var key) else cmp (.var key) (.intLit 2)
+        .letAct key init (.req test tailAction)
         else .letAct key init (.req inner (.req (.var key) tailAction))
   let target := TypedTLA.Action.letAct "step.x" (.intLit 1) (.req first rest)
   let accepted ← IO.ofExcept (accept g "demo")
@@ -1941,6 +1950,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
+    else if literalAlias then 13
     else if adjacent == some true then (if equality then 12 else 13)
     else if projection then 11
     else if directGuard.isSome then 15
@@ -1972,7 +1982,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
     ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
   if let some rev := receiverOrder then
-    let lo := if let some aliasState := adjacent then (if aliasState then 158 else 135)
+    let lo := if literalAlias then 163
+      else if let some aliasState := adjacent then (if aliasState then 158 else 135)
       else if projection || directGuard.isSome || directInit.isSome || numericInit.isSome then 136
       else if numericBlock.isSome then 135
       else if wrapper.isSome then 137
@@ -1980,7 +1991,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if paired then (if rev then 138 else 139)
       else if negatedTest || groupTest || localBlock then (if rev then 139 else 138)
       else if nestedTest then (if rev then 134 else 133) else if rev then 139 else 135
-    let hi := if let some aliasState := adjacent then (if aliasState then 159 else 141) else lo + 4
+    let hi := if literalAlias then 164
+      else if let some aliasState := adjacent then (if aliasState then 159 else 141) else lo + 4
     let base := (0,lo,hi)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
     let roots : List Span :=
@@ -2015,7 +2027,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
       else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
     let bare : List Span :=
-      if let some aliasState := adjacent then
+      if literalAlias then [⟨131,132⟩,⟨136,140⟩,⟨158,159⟩,⟨163,166⟩,⟨165,166⟩,⟨158,166⟩]
+      else if let some aliasState := adjacent then
         [⟨131,132⟩,⟨136,140⟩] ++ (if aliasState then [⟨158,161⟩,⟨160,161⟩,⟨158,164⟩]
           else [⟨135,141⟩,⟨135,143⟩,⟨142,143⟩,⟨158,163⟩])
       else ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
@@ -2263,13 +2276,14 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
   ensure (wellFormed g && (ActionScope.analyze ⟨180,184⟩ DualTail.empty mismatch).isNone &&
     (read g "demo").isNone && (accept g "demo" matches .error _))
     s!"{label} admitted Boolean annotation on integer field"
-  for (aliasState,eq) in [(false,false),(true,false),(true,true)] do
-    let tag := s!"{label} receiver alias={aliasState} equality={eq}"
-    let body := fun f last => if eq then Witness.ActionField.aliasEquality shadow f last
+  for (aliasState,eq,rev) in [(false,false,false),(true,false,false),(true,true,false),(true,true,true)] do
+    let tag := s!"{label} receiver alias={aliasState} equality={eq} literal-first={rev}"
+    let body := fun f last => if rev then Witness.ActionField.flipAlias shadow f last
+      else if eq then Witness.ActionField.aliasEquality shadow f last
       else Witness.ActionField.adjacent shadow aliasState f last
     let ss := body "n" none
     checkActionLocals shadow (Witness.Compare.graphWith ss) tag [⟨115,118⟩] (some false)
-      (equality := eq) (adjacent := some aliasState)
+      (equality := eq) (adjacent := some aliasState) (literalAlias := rev)
     let wrong := body "z" none
     ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd ==
       some (Witness.ActionField.adjacentBudget aliasState)) s!"{tag} skipped field resolution"
