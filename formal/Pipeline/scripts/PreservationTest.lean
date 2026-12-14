@@ -14,6 +14,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarTransport
 import Pipeline.Surface.Tr.Preservation.ScalarVerdict
 import Pipeline.Surface.Tr.Preservation.ScalarPinned
 import Pipeline.Surface.Tr.Preservation.ScalarIRCapture
+import Pipeline.Surface.Tr.Preservation.ScalarPair
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -206,7 +207,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Pinned.both, ``ScalarDemo.Pinned.paired_iff,
       ``ScalarDemo.Pinned.Result.unique, ``ScalarDemo.IRReader.decode_of_read,
       ``ScalarDemo.IRCapture.primary_read, ``ScalarDemo.IRCapture.control_read, ``ScalarDemo.IRCapture.exact_bytes,
-      ``ScalarDemo.IRCapture.recognized, ``ScalarDemo.IRCapture.both, ``ScalarDemo.IRCapture.paired_iff] do
+      ``ScalarDemo.IRCapture.recognized, ``ScalarDemo.IRCapture.both, ``ScalarDemo.IRCapture.paired_iff,
+      ``ScalarDemo.BytePair.exact_source, ``ScalarDemo.BytePair.check_iff,
+      ``ScalarDemo.BytePair.sound, ``ScalarDemo.BytePair.captures] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1676,6 +1679,50 @@ private def scalarIRCaptures : IO Unit := do
   unless ScalarDemo.Export.literal extra == some 37 do
     throw (IO.userError "reader did not recover the non-capture literal")
 
+/-- The synthetic values vary only the shadowing literal. Source spans
+stay fixed, so longer spellings do not model a fresh source export. -/
+private def scalarPairs : IO Unit := do
+  let run := ScalarDemo.BytePair.check
+  for (primary,q) in [(true,(2 : Int)),(false,1)] do
+    let g := Fragment.ScalarExport.bytes primary
+    let ir := ScalarDemo.IRCapture.bytes primary
+    unless run g ir == some ⟨q,!primary⟩ && (run g (ScalarDemo.IRCapture.bytes (!primary))).isNone do
+      throw (IO.userError "pinned pairs or swaps misclassified")
+  let base := Fragment.ScalarExport.pinned true
+  let source := fun (q : Int) =>
+    (base.replace r#""Int":2},"span":{"hi":154"# (r#""Int":"# ++ toString q ++ r#"},"span":{"hi":154"#)).toUTF8
+  for (q,safe) in [((0 : Int),true),(3,false),(37,false),(999999999,false)] do
+    let g := source q
+    let ir := (scalarBytes q).toUTF8
+    unless run g ir == some ⟨q,safe⟩ do
+      throw (IO.userError s!"wrong verdict on supplied scalar pair {q}")
+    let some e := Fragment.ScalarExport.decodeBytes g | throw (IO.userError "source refused")
+    let m ← check "supplied scalar" e.graph q [q] false (report := false)
+    unless Pipeline.Witness.replayNamedInvC m [.int q,.int 0] 0 == !safe do
+      throw (IO.userError "supplied pair disagrees with named replay")
+  -- Same verdict, different literals. Neither program is malformed.
+  unless (run (source 3) (scalarBytes 37).toUTF8).isNone &&
+      (run (source 37) (scalarBytes 3).toUTF8).isNone do
+    throw (IO.userError "same-verdict mismatch accepted")
+  for q in [(-1 : Int),1000000000,SpockIR.i64max] do
+    unless (run (source q) (scalarBytes q).toUTF8).isNone do
+      throw (IO.userError "unsupported decimal accepted")
+  let ir := scalarBytes 2
+  for (old,new) in [("S::safe","S::allowed"),(r#""model":"demo""#,r#""model":"other""#),
+      (r#""module":"capture""#,r#""module":"elsewhere""#),("\"A\"","\"C\""),
+      (r#""hi":154,"lo":153"#,r#""hi":155,"lo":153"#),("\"Lt\"","\"Add\"")] do
+    let changed := (base.replace old new).toUTF8
+    unless (Fragment.ScalarExport.decodeBytes changed).isSome && (run changed ir.toUTF8).isNone do
+      throw (IO.userError s!"source comparison failed to isolate {old}")
+  for (old,new) in [(r#""constraints":[0]"#,r#""constraints":[]"#),
+      (r#""ty":2},0]}"#,r#""ty":2},1]}"#),("S::safe","S::other")] do
+    let changed := (ir.replace old new).toUTF8
+    unless (ScalarDemo.IRReader.decode changed).isSome && (run base.toUTF8 changed).isNone do
+      throw (IO.userError s!"IR comparison failed to isolate {old}")
+  for (g,p) in [(base.toUTF8.push 255,ir.toUTF8),(base.toUTF8,ir.toUTF8.push 255),
+      ((base.dropEnd 1).toString.toUTF8,ir.toUTF8),(base.toUTF8,(ir ++ "x").toUTF8)] do
+    unless (run g p).isNone do throw (IO.userError "malformed byte pair accepted")
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1764,6 +1811,7 @@ private def replayOrigins : IO Unit := do
   scalarRange
   scalarPinned
   scalarIRCaptures
+  scalarPairs
   prefixBounds
   blockRoom
   siblingOrder
