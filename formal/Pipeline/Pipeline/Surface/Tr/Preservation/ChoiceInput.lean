@@ -55,6 +55,35 @@ inductive StatementsAt (pos : Nat) : Bool → List SStmt → Nat → Writes → 
       (rest : StatementsAt pos g ss e.sp.hi v) :
       StatementsAt pos g (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) lo (w.thenWrite v)
 
+/-- The final expression supplies its own position and writes. A generated
+Levels shadow has a fixed three-byte layout, even at a symbolic offset. -/
+inductive Prefix (pos : Nat) (endWrites : Writes) : List SStmt → Nat → Writes → Prop where
+  | finish {lo} (room : lo ≤ pos) : Prefix pos endWrites [] lo endWrites
+  | check {lo stmt l r sp w n ss v} (tree : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp)) (rest : Prefix pos endWrites ss sp.hi v) :
+      Prefix pos endWrites (.require (.mk (.binary .lt l r) sp) stmt :: ss) lo (w.thenWrite v)
+  | bind {lo p pat stmt e w flat n ss v} (x : Ident) (src : x.text ≠ "self")
+      (tree : Operand e w flat n) (bare : Unambiguous e) (loc : Syntax.Located ⟨lo,pos⟩ e)
+      (rest : Prefix pos endWrites ss e.sp.hi v) :
+      Prefix pos endWrites (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) lo (w.thenWrite v)
+  | shift {lo ss v} (q : Int) (rest : Prefix pos endWrites ss (lo+3) v) :
+      Prefix pos endWrites (Levels.shadow lo q :: ss) lo ((Levels.shiftWrites lo).thenWrite v)
+
+theorem Prefix.room {pos u ss lo w} (a : Prefix pos u ss lo w) : lo ≤ pos := by
+  induction a with
+  | finish room => exact room
+  | check _ loc _ _ | bind _ _ _ _ loc _ _ =>
+    obtain ⟨l,h,r⟩ := Mixed.within loc
+    exact Nat.le_trans l (Nat.le_trans (Nat.le_of_lt h) r)
+  | shift _ _ _ => omega
+
+theorem StatementsAt.toPrefix {pos g ss lo w} (a : StatementsAt pos g ss lo w) :
+    Prefix pos (localResult pos) ss lo w := by
+  induction a with
+  | finish room => exact .finish room
+  | check tree loc _ ih => exact .check tree loc ih
+  | bind x src tree bare loc _ ih => exact .bind x src tree bare loc ih
+
 theorem StatementsAt.room {pos g ss lo w} (shape : StatementsAt pos g ss lo w) : lo ≤ pos := by
   cases shape with
   | finish room => exact room
@@ -130,6 +159,11 @@ inductive Direct : Nat → Nat → List SExpr → Writes → Prop where
   | fork {lo hi a as u es w} (p : Span) (inner : Direct (p.lo+1) p.hi (a::as) u)
       (left : lo ≤ p.lo) (right : p.hi < hi) (rest : Direct p.hi hi es w) :
       Direct lo hi (anyAt p (a::as)::es) (u.thenWrite w)
+  | after {lo hi start stop ss a as u v es w} (p : Span)
+      (inner : Direct (p.lo+1) p.hi (a::as) u) (pre : Prefix p.lo u ss start v)
+      (left : lo ≤ start) (endpt : p.hi < stop) (right : stop < hi)
+      (rest : Direct stop hi es w) :
+      Direct lo hi (blockAt ⟨start,stop⟩ (ss,anyAt p (a::as)) :: es) (v.thenWrite w)
 
 theorem Statements.room {g ss lo w} (shape : Statements g ss lo w) : lo ≤ 168 :=
   shape.atReturn.room
@@ -157,6 +191,10 @@ theorem Direct.width {lo hi es w} (a : Direct lo hi es w) (ne : es ≠ []) : lo 
   | nil => contradiction
   | cons leaf left right => have := leaf.width; omega
   | fork p _ left right _ inner _ => have := inner (by simp); omega
+  | after p _ pre left endpt right _ inner _ =>
+    have := inner (by simp)
+    have := pre.room
+    omega
 
 inductive Arm : SExpr → Writes → Prop where
   | read (pos : Nat) : Arm (readX pos) (localResult pos)

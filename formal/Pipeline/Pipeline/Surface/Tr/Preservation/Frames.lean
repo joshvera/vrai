@@ -16,12 +16,21 @@ open IntLet (inScope)
 variable {s : Schema} {h : Header} {id d : Nat} {st : St}
   {ss : List SStmt} {ps : TypeWrites} {xs : LocalWrites} {sc : Scope}
 
+def visitTail (tail : SExpr) (d id : Nat) (ss : List SStmt) : Check.M Unit := do
+  for stmt in ss do stepStmtAt (d+28) stmt
+  stepAt (d+28) tail (.def_ id)
+
+/-- Logical integer names may live in any enclosing checker frame.
+Only the current frame changes. Type and name writes survive its pop. -/
+def FramedTail (tail : SExpr) (d : Nat) (sc : Scope) (ss : List SStmt) (ps : TypeWrites) (xs : LocalWrites) :=
+  ∀ {s h id st frame}, Slots s h id st ps → Nested.Available (sc.map Prod.fst) frame st →
+    ∃ out, (visitTail tail d id ss).run (inScope frame st) =
+      .ok ((),inScope out (write id (headerKey h) st ps xs))
+
 def visitEnding (pos d id : Nat) (ss : List SStmt) : Check.M Unit := do
   for stmt in ss do stepStmtAt (d+28) stmt
   stepAt (d+28) (readX pos) (.def_ id)
 
-/-- Logical integer names may live in any enclosing checker frame.
-Only the current frame changes. Type and name writes survive its pop. -/
 def FramedAt (pos d : Nat) (sc : Scope) (ss : List SStmt) (ps : TypeWrites) (xs : LocalWrites) :=
   ∀ {s h id st frame}, Slots s h id st ps → Nested.Available (sc.map Prod.fst) frame st →
     ∃ out, (visitEnding pos d id ss).run (inScope frame st) =
@@ -51,11 +60,11 @@ theorem FramedAt.finish (pos d : Nat) (x : sc.lookup "x" = some .int) :
   simp only [visitEnding,List.forIn_nil,pure_bind]
   exact run
 
-theorem FramedAt.cons {pos e w flat n} (x : Ident) (p pat stmt : Span)
+theorem FramedTail.cons {tail e w flat n} (x : Ident) (p pat stmt : Span)
     (tree : LocalTail.Operand e w flat n) (fuel : 6 * n ≤ d+24)
     (visible : ∀ u ∈ w.names, sc.lookup u.2 = some .int)
-    (rest : FramedAt pos d ((x.text,.int)::sc) ss ps xs) :
-    FramedAt pos d sc (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss)
+    (rest : FramedTail tail d ((x.text,.int)::sc) ss ps xs) :
+    FramedTail tail d sc (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss)
       (ps ++ w.types) (xs ++ w.names) := by
   intro s h id st frame a live
   obtain ⟨before,after⟩ := a.split
@@ -66,21 +75,35 @@ theorem FramedAt.cons {pos e w flat n} (x : Ident) (p pat stmt : Span)
   obtain ⟨out,last⟩ := rest next (live.push x.text _ _ _ _)
   refine ⟨out,?_⟩
   rw [Mixed.write_append]
-  unfold visitEnding at last ⊢
+  unfold visitTail at last ⊢
   simp only [List.forIn_cons,StateT.run_bind,first,ok_bind]
   exact last
 
-theorem FramedAt.block {pos} (run : FramedAt pos d sc ss ps xs) (outer : Span)
+theorem FramedTail.block {tail} (run : FramedTail tail d sc ss ps xs) (outer : Span)
     (a : Slots s h id st ps) (live : Nested.Available (sc.map Prod.fst) [] st) :
-    (stepBlockAt (d+29) (.mk ss (readX pos) outer) (.def_ id)).run st =
+    (stepBlockAt (d+29) (.mk ss tail outer) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st ps xs) := by
   obtain ⟨out,last⟩ := run a live
   rw [stepBlockAt]
-  change (Check.scope (visitEnding pos d id ss)).run st = _
+  change (Check.scope (visitTail tail d id ss)).run st = _
   rw [arm_scope]
   unfold inScope at last
   rw [last]
   rfl
+
+theorem FramedAt.cons {pos e w flat n} (x : Ident) (p pat stmt : Span)
+    (tree : LocalTail.Operand e w flat n) (fuel : 6 * n ≤ d+24)
+    (visible : ∀ u ∈ w.names, sc.lookup u.2 = some .int)
+    (rest : FramedAt pos d ((x.text,.int)::sc) ss ps xs) :
+    FramedAt pos d sc (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss)
+      (ps ++ w.types) (xs ++ w.names) :=
+  FramedTail.cons (tail := readX pos) x p pat stmt tree fuel visible rest
+
+theorem FramedAt.block {pos} (run : FramedAt pos d sc ss ps xs) (outer : Span)
+    (a : Slots s h id st ps) (live : Nested.Available (sc.map Prod.fst) [] st) :
+    (stepBlockAt (d+29) (.mk ss (readX pos) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st ps xs) :=
+  FramedTail.block (tail := readX pos) run outer a live
 
 theorem Framed.finish (d : Nat) (x : sc.lookup "x" = some .int) :
     Framed d sc [] (returned 168) letNames :=

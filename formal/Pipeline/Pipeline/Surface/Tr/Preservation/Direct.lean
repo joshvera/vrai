@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Descent
+import Pipeline.Surface.Tr.Preservation.Scoped
 
 /-!
 # Experimental #249, direct nested choices
@@ -12,7 +12,6 @@ the same budgets and scope, keeping all earlier recordings.
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
 open _root_.Surface LocalTail
 open Mixed (write)
-open IntLet (inScope)
 
 structure CheckedAt (m d k : Nat) (e : SExpr) (w : Writes) : Prop where
   fit : Fits e.sp w
@@ -22,9 +21,6 @@ structure CheckedAt (m d k : Nat) (e : SExpr) (w : Writes) : Prop where
   form : ∀ {id cx Δ}, Visible [("x",.int)] cx Δ → cx.fn = "step" →
     Mixed.Reads id cx w.types → NumericSites cx → Mixed.Names cx w.names →
     Preservation.Body id "n" cx Δ d k [] e
-
-def visitAt (m : Nat) (id : Nat) (es : List SExpr) : Check.M Unit := do
-  for e in es do Check.stepBranchAt (m+30) e (.def_ id)
 
 structure CheckedListAt (m d k lo hi : Nat) (es : List SExpr) (w : Writes) : Prop where
   fit : Fits ⟨lo,hi⟩ w
@@ -37,68 +33,31 @@ structure CheckedListAt (m d k lo hi : Nat) (es : List SExpr) (w : Writes) : Pro
 variable {m d k lo hi j : Nat} {p : Span} {es : List SExpr} {w : Writes} {s : Schema}
 
 theorem CheckedListAt.nil : CheckedListAt m d k lo hi [] ⟨[],[]⟩ := by
-  refine ⟨⟨⟨by simp,by simp [Mixed.Distinct]⟩,by simp [Mixed.LocalRange]⟩,?_,?_⟩
-  · intro s h id st a live
-    simp only [visitAt,List.forIn_nil,Check.M]
-    rfl
-  · intro id cx Δ vis fn hits dispatch names e mem
-    contradiction
+  have all : ScopedList [("x",.int)] m d k lo hi [] ⟨[],[]⟩ := .nil
+  exact ⟨all.fit,all.run,all.form⟩
 
 theorem CheckedListAt.cons {e u} (first : CheckedAt m d k e u)
     (placed : Syntax.Inside ⟨lo,hi⟩ e.sp) (room : e.sp.hi < hi)
     (rest : CheckedListAt m d k e.sp.hi hi es w) :
     CheckedListAt m d k lo hi (e::es) (u.thenWrite w) := by
-  constructor
-  · exact first.fit.concat rest.fit placed
-      ⟨Nat.le_trans placed.1 (Nat.le_of_lt placed.2.1),room,Nat.le_refl _⟩ (Nat.le_refl _)
-  · intro s h id st a live
-    obtain ⟨before,next,seen⟩ := Recording.Slots.advance (ps := w.types) u a live
-    have head := first.run before live
-    have tail := rest.run next seen
-    simp only [Writes.thenWrite]
-    rw [Mixed.write_append]
-    unfold visitAt at tail ⊢
-    simp only [List.forIn_cons,StateT.run_bind,head,Recording.ok_bind]
-    exact tail
-  · intro id cx Δ visible fn hits dispatch names a mem
-    simp only [Writes.thenWrite] at hits names
-    obtain ⟨later,earlier⟩ := List.forall_mem_append.mp hits
-    obtain ⟨right,left⟩ := List.forall_mem_append.mp names
-    rcases List.mem_cons.mp mem with rfl | mem
-    · exact first.form visible fn earlier dispatch left
-    · exact rest.form visible fn later dispatch right a mem
+  have all : ScopedList [("x",.int)] m d k lo hi (e::es) (u.thenWrite w) :=
+    .cons ⟨first.fit,first.run,first.form⟩ placed room ⟨rest.fit,rest.run,rest.form⟩
+  exact ⟨all.fit,all.run,all.form⟩
 
 open _root_.Surface.Check in
 theorem CheckedListAt.runChoice (p : Span) {h id st} (all : CheckedListAt m d k lo hi es w)
     (a : Recording.Slots s h id st w.types) (live : Nested.Available ["x"] [] st) :
     (stepAt (m+31) (anyAt p es) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st w.types w.names) := by
-  have run := all.run a.pushScope live.enter
-  rw [Recording.write_scope] at run
-  have empty : (bindersAt (m+30) [] false).run (inScope [] st) =
-      .ok (([],[]),inScope [] st) := by
-    rw [bindersAt]
-    simp only [List.forIn_nil,StateT.run_pure,pure_bind]
-    rfl
-  rw [stepAt]
-  simp only [anyAt,Expr.k]
-  rw [arm_scope]
-  unfold visitAt at run
-  unfold inScope at run empty
-  simp only [StateT.run_bind] at run
-  simp only [StateT.run_bind,empty,Recording.ok_bind]
-  rw [run]
-  rfl
+  have body : ScopedList [("x",.int)] m d k lo hi es w := ⟨all.fit,all.run,all.form⟩
+  exact body.runChoice p a live
 
 theorem CheckedListAt.choice (all : CheckedListAt m d (k+1) (p.lo+1) p.hi es w)
     (room : p.lo+1 < p.hi) :
     CheckedAt (m+2) (d+1) (k+3) (anyAt p es) w := by
-  refine ⟨Sequential.widen all.fit ⟨Nat.le_succ _,room,Nat.le_refl _⟩,?_,?_⟩
-  · intro s h id st slots live
-    rw [Check.stepBranchAt]
-    exact all.runChoice p slots live
-  · intro id cx Δ vis fn hits disp names
-    exact .any p es (all.form vis fn hits disp names)
+  have body : ScopedList [("x",.int)] m d (k+1) (p.lo+1) p.hi es w := ⟨all.fit,all.run,all.form⟩
+  have all := body.choice (p := p) room
+  exact ⟨all.fit,all.run,all.form⟩
 
 theorem CheckedAt.block {b} (fit : Fits p w) (a : Levels.Layer m d k b w) :
     CheckedAt m (d+1) (k+2) (blockAt p b) w := by
@@ -107,29 +66,10 @@ theorem CheckedAt.block {b} (fit : Fits p w) (a : Levels.Layer m d k b w) :
   rw [Check.stepBranchAt]
   exact a.run _ slots live
 
-theorem localResult_fit (pos : Nat) : Fits ⟨pos,pos+10⟩ (localResult pos) := by
-  constructor <;> constructor <;>
-    simp [localResult,returned,xNames,Syntax.Inside,Mixed.Distinct,Span.mk.injEq]
-
 theorem InputAt.children (input : InputAt s j (d+1) (anyAt p es)) :
     1 ≤ es.length ∧ es.length ≤ 8 ∧ ∀ e ∈ es, InputAt s (j+1) d e := by
-  obtain ⟨_,run,size⟩ := input
-  unfold anyAt at run
-  rw [expr] at run
-  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
-  obtain ⟨_,guarded,sizes,branches,rfl⟩ := run
-  unfold guard at guarded
-  split at guarded <;> try contradiction
-  rename_i ok
-  simp at ok
-  refine ⟨List.length_pos_iff.mpr ok.1,ok.2,?_⟩
-  intro e mem
-  obtain ⟨_,hit,small⟩ := sized_member branches e mem
-  simp only [Option.bind_eq_some_iff,Option.some.injEq] at hit
-  obtain ⟨t,check,_,_,rfl⟩ := hit
-  refine ⟨t,check,?_⟩
-  change (node sizes).depth + j ≤ 11 at size
-  omega
+  exact InputIn.children (env := [("x",.int),("self",.state)]) (s := s)
+    (j := j) (d := d) (p := p) (es := es) input
 
 private theorem read_layout {lo pos e} (loc : Syntax.Located ⟨lo,pos⟩ e)
     (inside : Syntax.Inside ⟨143,230⟩ ⟨lo,pos+11⟩) (fit : Fits e.sp w) :
@@ -192,18 +132,9 @@ theorem sequence_checked_at {pos g ss} (shape : StatementsAt pos g ss lo w)
     (input : InputAt s j d (blockAt ⟨lo,hi⟩ (ss,readX pos)))
     (depth : d+j = 15) (check : m+2*j = 99968) (fuel : k+2*j = 996) :
     CheckedAt m d k (blockAt ⟨lo,hi⟩ (ss,readX pos)) w := by
-  obtain ⟨d,k,rfl,rfl⟩ := input.room depth fuel
-  obtain ⟨_,hit,size⟩ := input.block
-  obtain ⟨_,_,_,step,req,loop,limit⟩ := statement_loop_at hit
-  obtain ⟨left,_,right⟩ := inside
-  change 143 ≤ lo at left
-  change hi ≤ 230 at right
-  obtain ⟨_,fit,frames,form⟩ := shape.derive (m := m) (k := k+10) enums step req Aligned.start
-    loop (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega))
-    left (by omega) (by omega) (by omega) (by omega)
-  have span := shape.room
-  exact CheckedAt.block (Sequential.widen fit (by unfold Syntax.Inside; dsimp; omega))
-    ⟨fun p a live => frames.block p a live,form⟩
+  have all := ScopedArm.sequence (j := j) (m := m) (d := d) (k := k) shape room enums
+    Aligned.start inside.1 inside.2.2 input (by omega) (by omega) (by omega) (by omega)
+  exact ⟨all.fit,all.run,all.form⟩
 
 theorem bind_checked_at {lo pos flat n e} (tree : Operand e w flat n) (bare : Unambiguous e)
     (loc : Syntax.Located ⟨lo,pos⟩ e) (inside : Syntax.Inside ⟨143,230⟩ (compute lo pos e).sp)
@@ -219,42 +150,9 @@ theorem Leaf.checked {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
     (inside : Syntax.Inside ⟨143,230⟩ e.sp) (input : InputAt s j d e)
     (depth : d+j = 15) (check : m+2*j = 99968) (fuel : k+2*j = 996) :
     CheckedAt m d k e w := by
-  have bound : j ≤ 11 := by obtain ⟨_,_,h⟩ := input; omega
-  obtain ⟨d,rfl⟩ : ∃ a, d = a+1 := ⟨d-1,by omega⟩
-  obtain ⟨k,rfl⟩ : ∃ a, k = a+6 := ⟨k-6,by omega⟩
-  obtain ⟨b,rfl⟩ : ∃ a, d = a+1 := ⟨d-1,by omega⟩
-  obtain ⟨c,rfl⟩ : ∃ a, k = a+2 := ⟨k-2,by omega⟩
-  cases leaf with
-  | read pos =>
-    refine ⟨localResult_fit pos,?_,?_⟩
-    · intro s h id st a live
-      rw [Check.stepBranchAt]
-      exact Recording.return_local (m+20) pos (live "x" (.head _)) a
-    · intro id cx Δ vis _ hits _ names
-      obtain ⟨seen,ty⟩ := vis "x" rfl
-      exact .ret _ _ rfl (hits _ (.head _))
-        (.read (Witness.ident "x" (pos+7)) (names _ (.head _)) seen ty)
-  | literal pos n =>
-    refine ⟨⟨(localResult_fit pos).1,by simp [Mixed.LocalRange]⟩,?_,?_⟩
-    · intro s h id st a _
-      rw [Check.stepBranchAt]
-      exact Recording.result_step (m+21) pos n a
-    · intro id cx Δ _ _ hits disp _
-      change Syntax.Inside ⟨143,230⟩ ⟨pos,pos+10⟩ at inside
-      exact .ret _ _ rfl (hits _ (.head _)) (.lit n (disp _ (by
-        unfold Syntax.Inside at inside ⊢
-        dsimp at inside ⊢
-        omega)))
-  | bind tree bare loc => exact bind_checked_at tree bare loc inside enums input depth check fuel
-  | requireLt test loc => exact guarded_checked_at test loc inside input depth check fuel
-  | sequence shape room => exact sequence_checked_at shape room inside enums input depth check fuel
-  | levels start qs shape =>
-    unfold nestedAt at input
-    obtain ⟨_,hit,size⟩ := input.block
-    obtain ⟨_,fit,layer⟩ := Levels.descendWithin (qs := qs) (i := 0) (j := j) (lo := start)
-      (m := m) (k := c+6) (g := _) (fun _ => shape) enums Aligned.start hit (by omega)
-      inside.1 (fun _ => shape.room) (by omega) (by omega) (by omega)
-    exact CheckedAt.block fit layer
+  have all := leaf.scoped (j := j) (m := m) (d := d) (k := k) enums Aligned.start inside
+    input (by omega) (by omega) (by omega) (by omega)
+  exact ⟨all.fit,all.run,all.form⟩
 
 /-- Each recursive call receives a smaller source expression or the
 remaining siblings. The budget equations are invariant across siblings. -/
@@ -262,25 +160,8 @@ theorem Direct.checked (tree : Direct lo hi es w) (enums : s.enums = [("E",["A",
     (lower : 143 ≤ lo) (upper : hi ≤ 230) (each : ∀ e ∈ es, InputAt s j d e)
     (depth : d+j = 15) (check : m+2*j = 99968) (fuel : k+2*j = 996) :
     CheckedListAt m d k lo hi es w := by
-  induction tree generalizing j m d k with
-  | nil => exact .nil
-  | cons leaf left right _ ih =>
-    have width := leaf.width
-    exact .cons (leaf.checked enums ⟨Nat.le_trans lower left,by omega,Nat.le_trans (Nat.le_of_lt right) upper⟩
-      (each _ (.head _)) depth check fuel)
-      ⟨left,by omega,Nat.le_of_lt right⟩ right
-      (ih (by omega) upper (fun e h => each e (.tail _ h)) depth check fuel)
-  | fork p inner left right _ children tail =>
-    have wide := inner.width (by simp)
-    have first := each _ (.head _)
-    have bound : j ≤ 11 := by obtain ⟨_,_,h⟩ := first; omega
-    obtain ⟨d,rfl⟩ : ∃ a, d = a+1 := ⟨d-1,by omega⟩
-    obtain ⟨m,rfl⟩ : ∃ a, m = a+2 := ⟨m-2,by omega⟩
-    obtain ⟨k,rfl⟩ : ∃ a, k = a+3 := ⟨k-3,by omega⟩
-    have body := children (m := m) (k := k+1) (by omega) (by omega)
-      first.children.2.2 (by omega) (by omega) (by omega)
-    exact .cons (body.choice (p := p) (by omega))
-      (show Syntax.Inside _ p from ⟨left,by omega,Nat.le_of_lt right⟩) right
-      (tail (by omega) upper (fun e h => each e (.tail _ h)) depth check fuel)
+  have all := tree.scoped (j := j) (m := m) (d := d) (k := k) enums Aligned.start lower
+    upper each (by omega) (by omega) (by omega) (by omega)
+  exact ⟨all.fit,all.run,all.form⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

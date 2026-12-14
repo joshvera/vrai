@@ -112,6 +112,13 @@ experimental-preservation:
     Cases.ChoiceList.StatementsAt.derive Cases.ChoiceList.sequence_checked_at
     Cases.ChoiceList.two_sites_arms Cases.ChoiceList.two_sites_control
     Cases.ChoiceList.late_sites_arms Cases.ChoiceList.late_sites_control
+    Cases.Recording.FramedTail.cons Cases.Recording.FramedTail.block Cases.statement_loop_tail
+    Cases.ChoiceList.Prefix.room Cases.ChoiceList.StatementsAt.toPrefix Cases.ChoiceList.require_tail Cases.ChoiceList.Prefix.derive
+    Cases.ChoiceList.ScopedList.nil Cases.ChoiceList.ScopedList.cons Cases.ChoiceList.ScopedList.runChoice Cases.ChoiceList.ScopedList.choice
+    Cases.ChoiceList.InputIn.children Cases.ChoiceList.InputIn.block Cases.ChoiceList.ScopedList.finish Cases.ChoiceList.ScopedArm.after
+    Cases.ChoiceList.ScopedArm.read Cases.ChoiceList.ScopedArm.sequence Cases.ChoiceList.ScopedArm.levels
+    Cases.ChoiceList.Leaf.scoped Cases.ChoiceList.Direct.scoped
+    Cases.ChoiceList.captured_arms Cases.ChoiceList.captured_control Cases.ChoiceList.guarded_tail_arms Cases.ChoiceList.guarded_tail_control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -133,7 +140,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 304 or len(set(observations)) != 18:
+    if len(set(audits)) != 328 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -154,4 +161,4 @@ experimental-preservation:
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
-    echo "Verified 304 preservation audits, 18 observations and the guard mutation"
+    echo "Verified 328 preservation audits, 18 observations and the guard mutation"

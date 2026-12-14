@@ -789,5 +789,91 @@ theorem late_sites_control :
     atInput v c 2 [14,4,4] false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+/-- The inner compute reads captured y. The next read sees the prefix x,
+and the last two reads see the original x. -/
+def captureBody :=
+  [setInt "y" 144 147 (Levels.shift 144 1),Levels.shadow 147 2]
+def captureChildren := [readX 151,compute 161 164
+    (.mk (.binary .add (Witness.ref "y" 162) (.mk (.int 4) ⟨163,164⟩)) ⟨162,164⟩),
+    readX 175,result 185 12]
+def captured := [anyAt ⟨143,208⟩ [blockAt ⟨144,197⟩
+  (captureBody,anyAt ⟨150,196⟩ captureChildren),readX 197],readX 208]
+
+theorem captured_arms : ∃ w, Arms 143 captured w ∧ w.names =
+    [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"x"),(⟨171,172⟩,"x"),
+      (⟨162,163⟩,"y"),(⟨158,159⟩,"x"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
+  have useY := Leaf.bind (lo := 161) (pos := 164)
+    (.pair ⟨162,164⟩ (.inl rfl) rfl (.use (readAt "y" 162)) (.lit 4 ⟨163,164⟩))
+    (by intro r h; cases h) ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩
+  obtain ⟨_,tree⟩ := Levels.shift_tree 144 1
+  refine ⟨_,.cons (.direct ⟨143,208⟩ (.after ⟨150,196⟩
+    (.cons (.read 151) ?_ ?_ (.cons useY ?_ ?_ (.cons (.read 175) ?_ ?_
+      (.cons (.literal 185 12) ?_ ?_ (.nil _ _)))))
+    (.bind (p := ⟨144,145⟩) (pat := ⟨144,145⟩) (stmt := ⟨144,147⟩) (Witness.ident "y" 144)
+      (by decide) tree (by intro r h; cases h) ⟨2,⟨145,147⟩,rfl,by unfold Syntax.Inside; decide⟩
+      (.shift 2 (.finish ?_))) ?_ ?_ ?_ (.cons (.read 197) ?_ ?_ (.nil _ _))))
+    ?_ (.cons (.read 208) ?_ (.nil _)),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem captured_control :
+    ∃ w, Arms 143 captured w ∧ ∃ src t, Valid (model captured) "demo" src ∧
+      Corresponds (model captured) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 11,.int 14,.int 11,.int 12,.int 9,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775801) t.model.M.next =
+        ([.int 9223372036854775805,.int 9223372036854775805,.int 12,.int 9223372036854775803,
+          .int 9223372036854775803],true) := by
+  obtain ⟨w,a,_⟩ := captured_arms
+  have good : observed (model captured) 7 ([11,14,11,12,9,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775801
+    [9223372036854775805,9223372036854775805,12,9223372036854775803,9223372036854775803] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
+/-- At MAX−3 the prefix guard disables the choice. The sibling guard
+must evaluate in the restored scope to avoid an overflow. -/
+def guardedChildrenAt := [readX 162,compute 172 175 (Levels.shift 172 9223372036854775804),readX 186]
+def tailSibling := guardedRead 203 208
+  (.mk (.binary .lt (Levels.shift 203 1) (.mk (.int 10) ⟨206,208⟩)) ⟨204,208⟩)
+def guardedTail := [readX 143,anyAt ⟨153,229⟩ [anyAt ⟨154,228⟩ [anyAt ⟨155,227⟩
+  [blockAt ⟨156,203⟩ ([Levels.shadow 156 1,belowFive "x" 159],anyAt ⟨161,202⟩ guardedChildrenAt),
+   tailSibling]]]]
+
+theorem guarded_tail_arms : ∃ w, Arms 143 guardedTail w ∧ w.names =
+    [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨193,194⟩,"x"),(⟨182,183⟩,"x"),
+      (⟨173,174⟩,"x"),(⟨169,170⟩,"x"),(⟨159,160⟩,"x"),(⟨157,158⟩,"x"),(⟨150,151⟩,"x")] := by
+  obtain ⟨_,tree⟩ := Levels.shift_tree 203 1
+  have gate := Leaf.requireLt (lo := 203) (pos := 208)
+    (.compare ⟨204,208⟩ (.inl rfl) tree (.lit 10 ⟨206,208⟩))
+    ⟨3,⟨204,208⟩,rfl,by unfold Syntax.Inside; decide⟩
+  obtain ⟨_,add⟩ := Levels.shift_tree 172 9223372036854775804
+  have addition := Leaf.bind (lo := 172) (pos := 175) add
+    (by intro r h; cases h) ⟨2,⟨173,175⟩,rfl,by unfold Syntax.Inside; decide⟩
+  refine ⟨_,.cons (.read 143) ?_ (.cons (.direct ⟨153,229⟩ (.fork ⟨154,228⟩ (.fork ⟨155,227⟩
+    (.after ⟨161,202⟩ (.cons (.read 162) ?_ ?_ (.cons addition ?_ ?_ (.cons (.read 186) ?_ ?_ (.nil _ _))))
+      (.shift 1 (.check (stmt := ⟨159,161⟩) (.compare ⟨159,161⟩ (.inl rfl)
+        (.use (readAt "x" 159)) (.lit 5 ⟨160,161⟩))
+        ⟨2,⟨159,161⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish ?_)))
+      ?_ ?_ ?_ (.cons gate ?_ ?_ (.nil _ _))) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _))) ?_ (.nil _)),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem guarded_tail_control :
+    ∃ w, Arms 143 guardedTail w ∧ ∃ src t, Valid (model guardedTail) "demo" src ∧
+      Corresponds (model guardedTail) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 3,.int 4,.int 4,.int 3],true) ∧
+      t.model.M.evA (targetEnv 2) t.model.M.next = ([.int 4,.int 4],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next = ([.int 9223372036854775806],false) := by
+  obtain ⟨w,a,_⟩ := guarded_tail_arms
+  have good : observed (model guardedTail) 1 ([3,4,4,3].map (row "n"),true) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 2 [4,4] false ?_,
+    atInput v c 9223372036854775804 [9223372036854775806] false ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

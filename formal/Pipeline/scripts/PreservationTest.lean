@@ -96,7 +96,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.StatementsAt.room, ``ChoiceList.Statements.atReturn, ``ChoiceList.require_framed_at,
       ``ChoiceList.StatementsAt.derive, ``ChoiceList.sequence_checked_at,
       ``ChoiceList.two_sites_arms, ``ChoiceList.two_sites_control,
-      ``ChoiceList.late_sites_arms, ``ChoiceList.late_sites_control] do
+      ``ChoiceList.late_sites_arms, ``ChoiceList.late_sites_control,
+      ``Recording.FramedTail.cons, ``Recording.FramedTail.block, ``statement_loop_tail,
+      ``ChoiceList.Prefix.room, ``ChoiceList.StatementsAt.toPrefix, ``ChoiceList.require_tail, ``ChoiceList.Prefix.derive,
+      ``ChoiceList.ScopedList.nil, ``ChoiceList.ScopedList.cons, ``ChoiceList.ScopedList.runChoice, ``ChoiceList.ScopedList.choice,
+      ``ChoiceList.InputIn.children, ``ChoiceList.InputIn.block, ``ChoiceList.ScopedList.finish, ``ChoiceList.ScopedArm.after,
+      ``ChoiceList.ScopedArm.read, ``ChoiceList.ScopedArm.sequence, ``ChoiceList.ScopedArm.levels,
+      ``ChoiceList.Leaf.scoped, ``ChoiceList.Direct.scoped,
+      ``ChoiceList.captured_arms, ``ChoiceList.captured_control, ``ChoiceList.guarded_tail_arms, ``ChoiceList.guarded_tail_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -791,7 +798,42 @@ private def siteMutations : IO Unit := do
       (Fragment.bounded over "demo").isNone do
     throw (IO.userError "expected depth rejection with seven enclosing choices")
 
+private def tailMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.captured
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "invalid capture")
+  unless src.size.nodes == 87 && src.size.depth == 14 do
+    throw (IO.userError "unexpected capture layout")
+  for (n,ns,err) in [(7,[11,14,11,12,9,9],false),(max-7,[max-3,max,max-3,12,max-5,max-5],false),
+      (max-6,[max-2,max-2,12,max-4,max-4],true),(max-3,[max-1,max-1],true)] do
+    let _ ← check "captured y" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "capture refused")
+  localReads st [(145,"x"),(148,"x"),(158,"x"),(162,"y"),(171,"x"),(182,"x"),(204,"x"),(215,"x")]
+  let wrong ← staleModel st 158 162
+  unless decide (wrong.evA (targetEnv 7) wrong.next =
+      ([.int 11,.int 15,.int 11,.int 12,.int 9,.int 9],false)) do
+    throw (IO.userError "stale x did not distinguish captured y")
+  let deep := ChoiceList.model ChoiceList.guardedTail
+  let some src := Fragment.bounded deep "demo" | throw (IO.userError "invalid guarded tail")
+  unless src.size.nodes == 94 && src.size.depth == 16 do
+    throw (IO.userError "expected full depth for guarded choice tail")
+  for (n,ns,err) in [(0,[2,3,max,3,2],false),(1,[3,4,4,3],true),(2,[4,4],false),
+      (7,[9],false),(max-2,[max],true)] do
+    let _ ← check "guarded choice tail" deep n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run deep "demo" | throw (IO.userError "guarded tail refused")
+  localReads st [(150,"x"),(157,"x"),(159,"x"),(169,"x"),(173,"x"),(182,"x"),(193,"x"),
+    (204,"x"),(215,"x")]
+  -- Extend the prefix binding across the next sibling. The candidates
+  -- are unchanged, but the sibling guard now evaluates MAX + 1.
+  let m ← check "restored guard" deep (max-3) [max-1] false (report := false)
+  let .letAct x a (.any [r,.any [.any [.any [.letAct z b body,near]]]]) := m.next
+    | throw (IO.userError "guarded sibling missing")
+  let leaked := TypedTLA.Action.letAct x a (.any [r,.any [.any [.any [.letAct z b (.any [body,near])]]]])
+  unless decide (m.evA (targetEnv (max-3)) leaked = ([.int (max-1)],true)) do
+    throw (IO.userError "leaked binding did not isolate the sibling overflow")
+
 #eval show IO Unit from do
+  tailMutations
   siteMutations
   leafMutations
   directMutations

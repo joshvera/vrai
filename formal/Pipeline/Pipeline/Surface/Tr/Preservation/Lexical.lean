@@ -26,26 +26,17 @@ variable {s : Schema} {ss : List SStmt} {w : Writes} {src : Source}
 
 /-- A single independent block check supplies both statement rules,
 including when the return is under a shadowing outer scope. -/
-theorem statement_loop_at {pos d env p v}
-    (hit : block s true (expr s true d) env true (some .state) (.mk ss (readX pos) p) = some v) :
-    2 ≤ v.size.depth ∧ ∃ (f : BlockStep) (final : Env × List Size), LetStep s d f ∧
+theorem statement_loop_tail {tail d env p v}
+    (hit : block s true (expr s true d) env true (some .state) (.mk ss tail p) = some v) :
+    ∃ (f : BlockStep) (final : Env × List Size), LetStep s d f ∧
       (∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
         ∃ t, expr s true d env false (some .bool) e = some t ∧
           out = .yield (env,node [t.size] :: sizes)) ∧
-      forIn ss (env,[]) f = some final ∧ ∀ z ∈ final.2, z.depth < v.size.depth := by
+      forIn ss (env,[]) f = some final ∧ (∀ z ∈ final.2, z.depth < v.size.depth) ∧
+      ∃ t, expr s true d final.1 true (some .state) tail = some t ∧ t.size.depth < v.size.depth := by
   simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
   obtain ⟨final,loop,t,ret,rfl⟩ := hit
-  refine ⟨?_,_,final,?_,?_,loop,?_⟩
-  · have child := child_depth (x := t.size) (.head final.2)
-    suffices 1 ≤ t.size.depth from Nat.lt_of_le_of_lt this child
-    cases d with
-    | zero => contradiction
-    | succ d =>
-      unfold readX Witness.ret at ret
-      rw [expr] at ret
-      simp only [record,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ret
-      obtain ⟨_,_,_,_,_,_,_,_,rfl⟩ := ret
-      exact Nat.le_add_right _ _
+  refine ⟨_,final,?_,?_,loop,?_,t,ret,child_depth (x := t.size) (.head final.2)⟩
   · intro x p pat stmt e env sizes out step
     simp only [one,Option.mapM_none,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,
       Option.some.injEq] at step
@@ -58,6 +49,25 @@ theorem statement_loop_at {pos d env p v}
     exact ⟨u,check,rfl⟩
   · intro z mem
     exact child_depth (x := z) (.tail t.size mem)
+
+theorem statement_loop_at {pos d env p v}
+    (hit : block s true (expr s true d) env true (some .state) (.mk ss (readX pos) p) = some v) :
+    2 ≤ v.size.depth ∧ ∃ (f : BlockStep) (final : Env × List Size), LetStep s d f ∧
+      (∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+        ∃ t, expr s true d env false (some .bool) e = some t ∧
+          out = .yield (env,node [t.size] :: sizes)) ∧
+      forIn ss (env,[]) f = some final ∧ ∀ z ∈ final.2, z.depth < v.size.depth := by
+  obtain ⟨f,final,step,req,loop,limit,t,ret,child⟩ := statement_loop_tail hit
+  refine ⟨?_,f,final,step,req,loop,limit⟩
+  suffices 1 ≤ t.size.depth from Nat.lt_of_le_of_lt this child
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    unfold readX Witness.ret at ret
+    rw [expr] at ret
+    simp only [record,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ret
+    obtain ⟨_,_,_,_,_,_,_,_,rfl⟩ := ret
+    exact Nat.le_add_right _ _
 
 theorem statement_loop {d env p v}
     (hit : block s true (expr s true d) env true (some .state) (.mk ss useX p) = some v) :
