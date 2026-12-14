@@ -532,4 +532,237 @@ theorem classified_ir (v : Valid (family k) "demo" src) :
       · rw [err] at done; contradiction
       · exact ⟨n,i,path,tr,ir_path v path,err,flag,out,fault⟩
 
+open SpockIR (i64max)
+
+/-- Reflect every constrained IR state, including an origin where the
+next expansion fails. Only incoming edges must have collected cleanly. -/
+theorem ir_reflect (v : Valid (family k) "demo" src) {s} (h : IRReach (Dump.Unary.run k) s) :
+    ∃ n, s = state n ∧ sourceReach src (row "n" n) := by
+  have v2 := v
+  unfold family at v2
+  obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed v2
+  induction h with
+  | init eq mem _ =>
+    obtain rfl := Except.ok.inj (eq.symm.trans (Dump.Unary.start k))
+    refine ⟨0,List.mem_singleton.mp mem,.init ?_⟩
+    rw [reset]
+    exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+  | step _ eq mem _ ih =>
+    obtain ⟨n,rfl,path⟩ := ih
+    rcases expansions v n with ⟨ns,clean,done⟩ | ⟨_,_,_,err⟩
+    · obtain rfl := Except.ok.inj (eq.symm.trans done)
+      obtain ⟨j,hj,rfl⟩ := List.mem_map.mp mem
+      exact ⟨j,rfl,.step path (.inl ⟨⟨_,clean,List.mem_map_of_mem hj⟩,(preds j).1⟩)⟩
+    · rw [err] at eq; contradiction
+
+theorem ir_iff (v : Valid (family k) "demo" src) (n : Int) :
+    IRReach (Dump.Unary.run k) (state n) ↔ sourceReach src (row "n" n) := by
+  refine ⟨fun h => ?_,ir_path v⟩
+  obtain ⟨j,eq,path⟩ := ir_reflect v h
+  have same : n = j := by simpa [state] using eq
+  exact same.symm ▸ path
+
+/-- The only raw survivors of a dirty choice occur at zero adjustment
+and MAX-1. The initializer can fail too, but leaves no candidates. -/
+private theorem dirty (v : Valid (family k) "demo" src) {n j : Int}
+    (err : (successors src (row "n" n)).2 = true)
+    (mem : row "n" j ∈ (successors src (row "n" n)).1) :
+    k = 0 ∧ n = i64max-1 ∧ (j = 1 ∨ j = i64max) := by
+  have lo := (operand_bounds v).1
+  rw [rows_at v] at err mem
+  split at err
+  · rename_i ok
+    rw [ite_eq_left ok] at mem
+    obtain ⟨first,second⟩ := (Bool.and_eq_true _ _).mp ok
+    split at err
+    · contradiction
+    rename_i miss
+    rw [ite_eq_right miss] at mem
+    simp [row] at mem
+    simp [i64] at first second miss
+    unfold i64max
+    omega
+  · rename_i bad
+    rw [ite_eq_right bad] at mem
+    cases mem
+
+private theorem upto (v : Valid (family 0) "demo" src) :
+    sourceReach src (row "n" (i64max-1)) ∧ sourceReach src (row "n" 1) := by
+  have v2 := v
+  unfold family at v2
+  obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed v2
+  have path (i : Nat) (lim : (i:Int) < i64max) : sourceReach src (row "n" i) := by
+    induction i with
+    | zero =>
+      apply Reachable.init
+      rw [reset]
+      exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+    | succ i ih =>
+      refine .step (ih (by omega)) (.inl ⟨?_,(preds _).1⟩)
+      have a : i64 ((i:Int)+1) = true := by unfold i64max at lim; simp [i64]; omega
+      have b : i64 ((i:Int)+1+1) = true := by unfold i64max at lim; simp [i64]; omega
+      rw [rows_at v]
+      simp [a,b,show ¬ (i:Int)+1+1 < 2 by omega]
+      exact ⟨_,rfl,.tail _ (.head _)⟩
+  exact ⟨path 9223372036854775806 (by decide),path 1 (by decide)⟩
+
+/-- No clean successor at k = 0 is MAX. Its guard would have checked
+MAX + 1, so the evaluator would have refused to collect that list. -/
+theorem max_excluded : ¬ IRReach (Dump.Unary.run 0) (state i64max) := by
+  intro h
+  obtain ⟨src,v⟩ := (window 0).mpr (by decide)
+  cases h with
+  | init eq mem _ =>
+    obtain rfl := Except.ok.inj (eq.symm.trans (Dump.Unary.start 0))
+    simp [state,i64max] at mem
+  | step path eq mem _ =>
+    obtain ⟨n,rfl,_⟩ := ir_reflect v path
+    rw [Dump.Unary.successors (by decide) (by decide)] at eq
+    repeat' first | contradiction | split at eq
+    all_goals
+      cases eq
+      simp [state,i64max] at mem
+      rename_i _ _ ok _
+      simp [i64] at ok
+      omega
+
+/-- Typed NextC uses raw membership. A step from a failed expansion
+can add MAX at k = 0. That state has no raw successor of its own. -/
+private theorem typed_cover (v : Valid (family k) "demo" src) {m : Pipeline.Model}
+    (model : m = targetAt (-k))
+    (agree : ∀ n, Same "n" (successors src (row "n" n)) (m.evA (targetEnv n) m.next))
+    {s} (h : typedReach m s) :
+    (∃ n, s = .int n ∧ sourceReach src (row "n" n)) ∨ (k = 0 ∧ s = .int i64max) := by
+  have v2 := v
+  unfold family at v2
+  obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed v2
+  induction h with
+  | init init =>
+    have mem := init.1
+    rw [model] at mem
+    change _ ∈ [Val.int 0] at mem
+    refine .inl ⟨0,List.mem_singleton.mp mem,.init ?_⟩
+    rw [reset]
+    exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+  | step _ edge ih =>
+    rcases edge with next | rfl
+    · have mem := next.1
+      rcases ih with ⟨n,rfl,path⟩ | ⟨rfl,rfl⟩
+      · obtain ⟨ns,rows,vals,_⟩ := agree n
+        change _ ∈ (m.evA (targetEnv n) m.next).1 at mem
+        rw [vals] at mem
+        obtain ⟨j,hj,rfl⟩ := List.mem_map.mp mem
+        have raw : row "n" j ∈ (successors src (row "n" n)).1 := by
+          rw [rows]; exact List.mem_map_of_mem hj
+        by_cases bad : (successors src (row "n" n)).2 = true
+        · obtain ⟨rfl,_,one | top⟩ := dirty v bad raw
+          · exact .inl ⟨1,by rw [one],(upto v).2⟩
+          · exact .inr ⟨rfl,by rw [top]⟩
+        · exact .inl ⟨j,rfl,.step path (.inl ⟨⟨_,ite_eq_right bad,raw⟩,(preds j).1⟩)⟩
+      · obtain ⟨ns,rows,vals,_⟩ := agree i64max
+        have nil : successors src (row "n" i64max) = ([],true) := rows_at v _
+        rw [nil] at rows
+        have empty : ns = [] := by simpa using rows.symm
+        change _ ∈ (m.evA (targetEnv i64max) m.next).1 at mem
+        rw [vals,empty] at mem
+        cases mem
+    · exact ih
+
+/-- Sharp boundary for ordinary typed reachability. The extra typed
+state is real, even though no complete source or IR edge leads to it. -/
+theorem typed_iff (v : Valid (family k) "demo" src) {t}
+    (ok : accept (family k) "demo" = .ok t) (s : Val) :
+    typedReach t.model.M s ↔
+      (∃ n, s = .int n ∧ IRReach (Dump.Unary.run k) (state n)) ∨
+        (k = 0 ∧ s = .int i64max) := by
+  obtain ⟨u,a,model⟩ := agreement_at v
+  obtain ⟨_,_,_,_,_,_,_,accepted,_,_,_,agree⟩ := a.accepted
+  have equal : t = u := Except.ok.inj (ok.symm.trans accepted)
+  subst t
+  have forward (n) (path : sourceReach src (row "n" n)) : typedReach u.model.M (.int n) := by
+    obtain ⟨j,eq,hit⟩ := a.paths.forward _ path
+    have same : n = j := by simpa [row] using eq
+    exact same.symm ▸ hit
+  constructor
+  · intro h
+    rcases typed_cover v model agree h with ⟨n,rfl,path⟩ | extra
+    · exact .inl ⟨n,rfl,ir_path v path⟩
+    · exact .inr extra
+  · rintro (⟨n,rfl,h⟩ | ⟨rfl,rfl⟩)
+    · exact forward n ((ir_iff v n).mp h)
+    · have raw : successors src (row "n" (i64max-1)) = ([1,i64max].map (row "n"),true) :=
+        rows_at v _
+      refine .step (forward _ (upto v).1) (.inl ⟨?_,by rw [model]; rfl⟩)
+      change Val.int i64max ∈ (u.model.M.evA (targetEnv (i64max-1)) u.model.M.next).1
+      rw [a.outcome raw]
+      exact .tail _ (.head _)
+
+/-- Classify failing origins separately from clean destinations.
+Every reachable IR state has both a source row and an accepted typed
+state. The extra typed state also fails on expansion. -/
+theorem reachable (v : Valid (family k) "demo" src) :
+    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+      t.model.M = targetAt (-k) ∧ checkLowering (Dump.Unary.run k) t.model.M = true ∧
+      (∀ s, IRReach (Dump.Unary.run k) s ↔
+        ∃ n, s = state n ∧ sourceReach src (row "n" n) ∧ typedReach t.model.M (.int n)) ∧
+      (∀ n,
+        let irFail := IRReach (Dump.Unary.run k) (state n) ∧
+          ∃ i, i64 i = false ∧ (Dump.Unary.run k).successors (state n) = .error (Ordered.overflow i)
+        (irFail ↔ sourceReach src (row "n" n) ∧ expansion (successors src (row "n" n)) = none) ∧
+        ((typedReach t.model.M (.int n) ∧ (t.model.M.evA (targetEnv n) t.model.M.next).2 = true) ↔
+          irFail ∨ (k = 0 ∧ n = i64max))) := by
+  obtain ⟨t,a,model⟩ := agreement_at v
+  obtain ⟨_,_,_,_,_,_,_,ok,_,_,_,agree⟩ := a.accepted
+  have pass := Dump.Unary.compared (operand_bounds v).2.1
+  refine ⟨t,ok,a.label,model,model.symm ▸ pass,?_,?_⟩
+  · intro s
+    constructor
+    · intro h
+      obtain ⟨n,rfl,path⟩ := ir_reflect v h
+      exact ⟨n,rfl,path,(typed_iff v ok _).mpr (.inl ⟨n,rfl,h⟩)⟩
+    · rintro ⟨n,rfl,path,_⟩
+      exact ir_path v path
+  · intro n
+    obtain ⟨_,_,_,flag⟩ := agree n
+    have failed : (∃ i, i64 i = false ∧
+        (Dump.Unary.run k).successors (state n) = .error (Ordered.overflow i)) ↔
+        expansion (successors src (row "n" n)) = none := by
+      rcases expansions v n with ⟨_,clean,done⟩ | ⟨err,fault⟩
+      · simp [clean,done]
+      · exact ⟨fun _ => err,fun _ => fault⟩
+    dsimp only
+    rw [failed,ir_iff v,← flag]
+    refine ⟨Iff.rfl,?_⟩
+    rw [typed_iff v ok]
+    constructor
+    · rintro ⟨(⟨j,eq,h⟩ | ⟨zero,eq⟩),err⟩
+      · cases eq
+        exact .inl ⟨(ir_iff v _).mp h,by simp [expansion,err]⟩
+      · exact .inr ⟨zero,Val.int.inj eq⟩
+    · rintro (⟨path,err⟩ | ⟨rfl,rfl⟩)
+      · exact ⟨.inl ⟨n,rfl,ir_path v path⟩,by simpa [expansion] using err⟩
+      · exact ⟨.inr ⟨rfl,rfl⟩,congrArg Prod.snd (rows_at v i64max)⟩
+
+/-- Closed counterexample to unrestricted three-way equality. The
+origin is shared. Only the typed relation follows the last raw return. -/
+theorem zero_boundary :
+    ∃ src t, Valid (family 0) "demo" src ∧ accept (family 0) "demo" = .ok t ∧
+      sourceReach src (row "n" (i64max-1)) ∧ typedReach t.model.M (.int (i64max-1)) ∧
+      IRReach (Dump.Unary.run 0) (state (i64max-1)) ∧
+      successors src (row "n" (i64max-1)) = ([1,i64max].map (row "n"),true) ∧
+      t.model.M.evA (targetEnv (i64max-1)) t.model.M.next = ([.int 1,.int i64max],true) ∧
+      (Dump.Unary.run 0).successors (state (i64max-1)) = .error (Ordered.overflow (i64max+1)) ∧
+      typedReach t.model.M (.int i64max) ∧ t.model.M.evA (targetEnv i64max) t.model.M.next = ([],true) ∧
+      ¬ sourceReach src (row "n" i64max) ∧ ¬ IRReach (Dump.Unary.run 0) (state i64max) := by
+  obtain ⟨src,v⟩ := (window 0).mpr (by decide)
+  obtain ⟨t,a,_⟩ := agreement_at v
+  obtain ⟨_,_,_,_,_,_,_,ok,_⟩ := a.accepted
+  have raw : successors src (row "n" (i64max-1)) = ([1,i64max].map (row "n"),true) := rows_at v _
+  have hit := ir_path v (upto v).1
+  have endRows : successors src (row "n" i64max) = ([],true) := rows_at v _
+  exact ⟨src,t,v,ok,(upto v).1,(typed_iff v ok _).mpr (.inl ⟨_,rfl,hit⟩),hit,raw,a.outcome raw,
+    Dump.Unary.successors (k := 0) (by decide) (by decide) (i64max-1),
+    (typed_iff v ok _).mpr (.inr ⟨rfl,rfl⟩),a.outcome (ns := []) endRows,
+    fun h => max_excluded (ir_path v h),max_excluded⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard.ThreeArm.File

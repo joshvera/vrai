@@ -551,6 +551,12 @@ experimental-preservation:
     Cases.LexicalGuard.ThreeArm.File.expansions
     Cases.LexicalGuard.ThreeArm.File.ir_path
     Cases.LexicalGuard.ThreeArm.File.classified_ir
+    Cases.LexicalGuard.ThreeArm.File.ir_reflect
+    Cases.LexicalGuard.ThreeArm.File.ir_iff
+    Cases.LexicalGuard.ThreeArm.File.max_excluded
+    Cases.LexicalGuard.ThreeArm.File.typed_iff
+    Cases.LexicalGuard.ThreeArm.File.reachable
+    Cases.LexicalGuard.ThreeArm.File.zero_boundary
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -1136,10 +1142,14 @@ experimental-preservation:
     parameter 9223372036854775807 n=0 -> [1, -9223372036854775806, -9223372036854775806], error=false
     parameter mixed n=9223372036854775806 -> [1, 9223372036854775807], error=true
     parameter initializer n=-9223372036854775806 -> [], error=true
-    parameter zero violates at 2, MAX underflows with invariant true = true""".splitlines()
+    parameter zero violates at 2, MAX underflows with invariant true = true
+    reflection n=9223372036854775805 -> [1, 9223372036854775806], error=false
+    reflection n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    reflection n=9223372036854775807 -> [], error=true
+    reflection MAX-1 shared, MAX typed only with no raw successor = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 1078 or len(set(observations)) != 585:
+    if len(set(audits)) != 1084 or len(set(observations)) != 589:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

@@ -572,7 +572,13 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.Dump.Unary.invariant,
       ``LexicalGuard.ThreeArm.File.expansions,
       ``LexicalGuard.ThreeArm.File.ir_path,
-      ``LexicalGuard.ThreeArm.File.classified_ir] do
+      ``LexicalGuard.ThreeArm.File.classified_ir,
+      ``LexicalGuard.ThreeArm.File.ir_reflect,
+      ``LexicalGuard.ThreeArm.File.ir_iff,
+      ``LexicalGuard.ThreeArm.File.max_excluded,
+      ``LexicalGuard.ThreeArm.File.typed_iff,
+      ``LexicalGuard.ThreeArm.File.reachable,
+      ``LexicalGuard.ThreeArm.File.zero_boundary] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3757,6 +3763,37 @@ private def parameterChecks : IO Unit := do
     throw (IO.userError "parameter initializer or predicate")
   IO.println "parameter zero violates at 2, MAX underflows with invariant true = true"
 
+/- Exercise incoming edges at the boundary. The long prefix to MAX-1
+is proved by induction in File.zero_boundary. -/
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def reflectChecks : IO Unit := do
+  let top := SpockIR.i64max
+  let g := File.family 0
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "reflection validity")
+  let c := Dump.Unary.run 0
+  for (n,ns,err) in [(top-2,[1,top-1],false),(top-1,[1,top],true),(top,[],true)] do
+    let m ← check "reflection" g n ns err
+    let raw := successors src (row "n" n)
+    let typed := m.evA (targetEnv n) m.next
+    let ir := c.successors (state n)
+    match ir with
+    | .ok xs =>
+      unless !err && decide (xs = ns.map state) do throw (IO.userError "reflection list")
+    | .error (.undefined msg) =>
+      unless err && msg == "integer overflow: 9223372036854775808" do
+        throw (IO.userError "reflection overflow")
+    | _ => throw (IO.userError "reflection IR error")
+    for j in [1,top-1,top] do
+      let srcEdge := (expansion raw).any (fun rs => decide (row "n" j ∈ rs)) &&
+        predicate src.layout src.constraint (row "n" j) == some true
+      let irEdge := ir.toOption.any (fun xs => xs.any (fun v => decide (v = state j))) &&
+        (c.inModel (state n) (state j)).toOption == some true
+      let typedEdge := decide (TypedTLA.Val.int j ∈ typed.1) && m.inModel (.int n) (.int j) == some true
+      unless srcEdge == irEdge && irEdge == (!err && ns.contains j) &&
+          typedEdge == ns.contains j do throw (IO.userError "reflection edge mismatch")
+  IO.println "reflection MAX-1 shared, MAX typed only with no raw successor = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4274,6 +4311,7 @@ private def deadlockControls : IO Unit := do
   unaryChecks
   descentChecks
   parameterChecks
+  reflectChecks
   namedEquivalence
   namedForward
   invariantMove
