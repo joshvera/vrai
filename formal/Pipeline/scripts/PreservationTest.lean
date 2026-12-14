@@ -5,6 +5,7 @@ import Pipeline.Surface.Tr.Preservation.NestedExample
 import Pipeline.Surface.Tr.Preservation.SequenceControl
 import Pipeline.Surface.Tr.Preservation.ReplayControl
 import Pipeline.Surface.Tr.Preservation.OrderedControl
+import Pipeline.Surface.Tr.Preservation.GuardControl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -159,7 +160,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Origin.traces, ``Origin.controls, ``Origin.IR.orders,
       ``Ordered.checked_ir, ``Ordered.lower_number, ``Order.branches, ``Order.aggregate,
       ``Trace.ordered_next, ``Trace.ordered_replay, ``Origin.middle_trace,
-      ``Order.controls, ``Order.middle_position] do
+      ``Order.controls, ``Order.middle_position,
+      ``Ordered.no_recs, ``Ordered.lower_guard, ``Order.guarded_body, ``Order.guarded_branches,
+      ``Order.scan_returns, ``Order.live_some, ``Order.guarded_aggregate,
+      ``Order.GuardedNext.returns, ``Trace.ordered_guards, ``Order.equivalent,
+      ``Order.GuardedNext.program, ``Trace.guarded_program, ``Origin.between_trace,
+      ``Order.guard_trace, ``Order.guard_controls] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1216,16 +1222,28 @@ private def blockRoom : IO Unit := do
     let .ok st := Pipeline.Surface.Front.run tight "demo" | throw (IO.userError "tight block check failed")
     localReads st [(150,"x"),(155,"x"),(157,"y"),(160,"x"),(170,"x"),(180,"y"),(192,"x"),(203,"x")]
 
-/-- Only the next action is lowered. Supply an inert context for these
-closed returns and keep the model's constraint in place. -/
+/-- The original must refuse whole-model lowering. Compare its lowered
+step against the actual program of the equivalent literal-true case. -/
 private def checkLowered (label : String) (m : Pipeline.Model)
     (parts : List (List Int × Bool)) (err : Bool) : IO Unit := do
   unless (Pipeline.IR.lowerModel m 1).isNone do
     throw (IO.userError s!"{label}: lowered a non-plain model")
   let some step := Pipeline.IR.lowerA 1 (Pipeline.IR.tableOf m) Pipeline.IR.selfScope m.next
     | throw (IO.userError s!"{label}: next did not lower")
-  let yes := Pipeline.IR.mk (.bool true)
-  let ctx : SpockIR.Ctx := ⟨Pipeline.IR.program 1 yes .stop step yes m.deadlock,#[]⟩
+  let [.boolLit true] := m.constraints | throw (IO.userError s!"{label}: missing literal true")
+  let plain := { m with constraints := [] }
+  -- Dropping a false constraint would admit the excluded initial state.
+  let excluded := { m with constraints := [.boolLit false] }
+  unless (Pipeline.IR.lowerModel excluded 1).isNone && !Pipeline.isTraceCB excluded [.int 0] &&
+      Pipeline.isTraceCB plain [.int 0] do
+    throw (IO.userError s!"{label}: failed to distinguish false constraint")
+  let some p := Pipeline.IR.lowerModel plain 1
+    | throw (IO.userError s!"{label}: plain model refused")
+  unless (Pipeline.IR.lowerModel plain 0).isNone do
+    throw (IO.userError s!"{label}: zero frame accepted")
+  let ctx := Pipeline.IR.ctxOf p
+  let whole := SpockIR.outs (SpockIR.actionProg ctx SpockIR.maxDepth p.model.next [.int 0])
+  let expected := parts.filter (· != ([],false))
   let run := Order.events ctx (SpockIR.Env.ofArgs [.int 0] 1)
   let msg := "integer overflow: 9223372036854775808"
   let read := fun (xs : SpockIR.Outs) => xs.mapM fun
@@ -1235,22 +1253,24 @@ private def checkLowered (label : String) (m : Pipeline.Model)
     | _ => none
   let summary := fun (xs : SpockIR.Outs) =>
     let all := match SpockIR.collect xs with
-      | .ok [.int 2] => !err
+      | .ok vs => !err && vs == (expected.flatMap Prod.fst).map SpockIR.Val.int
       | .error (.undefined reason) => err && reason == msg
       | _ => false
     let early := match SpockIR.firstOk xs with
-      | .ok true => parts.head? == some ([2],false)
-      | .error (.undefined reason) => parts.head? == some ([],true) && reason == msg
+      | .ok true => (expected.head?.any fun part => !part.2)
+      | .error (.undefined reason) => expected.head? == some ([],true) && reason == msg
       | _ => false
     all && early
   let actual := run step
-  unless summary actual && read actual == some parts do
+  unless summary actual && read actual == some expected do
     throw (IO.userError s!"{label}: incorrect lowered events")
-  if parts.length == 4 then
+  unless summary whole && read whole == some expected do
+    throw (IO.userError s!"{label}: wrong program events")
+  if expected == [([2],false),([],true),([1],false),([2],false)] then
     let .any [a,b,c,d] := step | throw (IO.userError "missing four lowered arms")
     let moved := run (.any [a,c,b,d])
     unless summary moved && read moved == some [([2],false),([1],false),([],true),([2],false)] &&
-        read moved != some parts do
+        read moved != some expected do
       throw (IO.userError "undetected shift of the middle overflow")
 
 /-- The aggregate hides the position of overflow. Check the source,
@@ -1263,15 +1283,35 @@ private def replayOrigins : IO Unit := do
     (.mk (.int 1) ⟨163,164⟩)) ⟨141,164⟩
   let nested := Fragment.Witness.ret 134 175 (.mk (.binary .sub sum
     (.mk (.int 1) ⟨167,168⟩)) ⟨141,168⟩)
+  let disabled : List Int × Bool := ([],false)
+  let one : List Int × Bool := ([1],false)
+  let twice := fun (b : Bool) (c : SExpr) => Surface.Expr.mk (.block (.mk
+    [.require (.mk (.bool b) ⟨124,129⟩) ⟨117,130⟩,.require c ⟨133,169⟩]
+    (result 171 2) ⟨116,183⟩)) ⟨116,183⟩
+  -- A disabled prefix cannot admit an unsupported equality in the suffix.
+  let eq := Surface.Expr.mk (.binary .eq (.mk (.int 1) ⟨141,142⟩)
+    (.mk (.int 1) ⟨167,168⟩)) ⟨141,168⟩
+  let unsupported := twice false eq
+  unless (Fragment.bounded (graph [] (choice [unsupported,result 185 2])) "demo").isSome &&
+      (Order.scan 15 [] unsupported).isNone do
+    throw (IO.userError "disabled guard masked unsupported equality")
   for (label,es,parts,ns,err) in [("candidate first",Origin.twoFirst,[hit,fail],[2],true),
       ("overflow first",Origin.overflowFirst,[fail,hit],[2],true),("clean",Origin.onlyTwo,[hit],[2],false),
       ("intermediate",[nested,result 185 2],[fail,hit],[2],true),
-      ("middle",Origin.middle,[hit,fail,([1],false),hit],[2,1,2],true)] do
+      ("middle",Origin.middle,[hit,fail,one,hit],[2,1,2],true),
+      ("guard boundary",Order.guardedArms 0 1,[hit,disabled,one,hit],[2,1,2],false),
+      ("guard true",Order.guardedArms 0 2,[hit,hit,one,hit],[2,2,1,2],false),
+      ("guard overflow",Order.guardedArms SpockIR.i64max 1,[hit,fail,one,hit],[2,1,2],true),
+      ("stop before overflow",[twice false overflow,result 185 2],[disabled,hit],[2],false),
+      ("reach overflow",[twice true overflow,result 185 2],[fail,hit],[2],true)] do
     let g := graph [] (choice es)
     let m ← check label g 0 ns err (report := false)
-    let some labels := es.mapM Order.label | throw (IO.userError s!"{label}: missing arithmetic")
-    unless decide (labels.map Order.typed = parts.map fun (vs,b) => (vs.map TypedTLA.Val.int,b)) do
+    let some labels := es.mapM (Order.scan 15 []) | throw (IO.userError s!"{label}: refused arm")
+    unless decide (labels.map Order.typedPart = parts.map fun (vs,b) => (vs.map TypedTLA.Val.int,b)) do
       throw (IO.userError s!"{label}: wrong arithmetic labels")
+    if labels.all Option.isSome && es.all (fun e => match e.k with | .struct .. => true | _ => false) then
+      unless es.mapM Order.label == some (Order.live labels) do
+        throw (IO.userError s!"{label}: changed direct return labels")
     checkLowered label m parts err
     let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label}: missing source")
     let .any arms := m.next | throw (IO.userError s!"{label}: missing choice")

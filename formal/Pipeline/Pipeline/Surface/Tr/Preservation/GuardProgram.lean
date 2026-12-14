@@ -1,0 +1,108 @@
+import Pipeline.Surface.Tr.Preservation.OrderedLowering
+import Pipeline.Witness
+
+/-! # Experimental #249, the literal true state constraint
+
+The retained model still fails the plain-model check. For this fixed
+family only, compare it to a separate typed model whose sole difference
+is the empty list in place of the singleton literal true. No arbitrary
+constraint is accepted or removed by this construction.
+-/
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface TypedTLA
+open Pipeline (SafeC Safe replayC isTraceCB)
+open Pipeline.Witness (replayNamedInvC)
+open Pipeline.IR (lowerModel lowerA tableOf selfScope recsA ctxOf)
+open SpockIR (outs actionProg maxDepth)
+
+namespace Order
+
+def plainTarget (a : Step) : Pipeline.Model := { Capture.target a with constraints := [] }
+
+private theorem same_trace (a : Step) : ∀ tr,
+    isTraceCB (Capture.target a) tr = isTraceCB (plainTarget a) tr
+  | [] => rfl
+  | [_] => rfl
+  | s :: t :: tr => by
+    rw [isTraceCB,isTraceCB,same_trace a (t :: tr)]
+    rfl
+
+def Equivalent (m p : Pipeline.Model) : Prop :=
+  p.Typed .int ∧ p.plain = true ∧ p = { m with constraints := [] } ∧
+  (∀ s, m.stateIn s = some true ∧ (m.InitC s ↔ p.InitC s) ∧
+    ∀ t, m.NextC s t ↔ p.NextC s t) ∧
+  (SafeC m ↔ Safe p) ∧
+  ∀ tr, replayC m tr = replayC p tr ∧ ∀ i, replayNamedInvC m tr i = replayNamedInvC p tr i
+
+theorem equivalent (a : Step) : Equivalent (Capture.target a) (plainTarget a) := by
+  have typed : (plainTarget a).Typed .int := by
+    refine ⟨.ret .intLit, a.ok, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · intro φ mem
+      obtain rfl := List.mem_singleton.mp mem
+      exact Capture.safeTerm.ok
+    all_goals simp [plainTarget,Capture.target]
+  have safe : SafeC (Capture.target a) ↔ SafeC (plainTarget a) := Iff.rfl
+  refine ⟨typed,rfl,rfl,fun _ => ⟨rfl,Iff.rfl,fun _ => Iff.rfl⟩,
+    safe.trans (Pipeline.safeC_iff_safe rfl),?_⟩
+  intro tr
+  constructor
+  · rw [replayC,replayC,same_trace]
+    rfl
+  · intro i
+    rw [replayNamedInvC,replayNamedInvC,same_trace]
+    rfl
+
+variable {src : Source} {es : List SExpr} {os : List (Option Int)} {N : Nat} {a : Step}
+
+private theorem table_empty (closed : recsA a.a = []) : tableOf (plainTarget a) = [] := by
+  unfold tableOf
+  change (_ ++ recsA a.a ++ _).eraseDups = []
+  rw [closed]
+  rfl
+
+private theorem builds {st} (pos : 0 < N) (closed : recsA a.a = [])
+    (step : lowerA N (tableOf (Capture.target a)) selfScope a.a = some st) :
+    ∃ p, lowerModel (plainTarget a) N = some p := by
+  have table := table_empty (a := a) closed
+  change lowerA N (tableOf (plainTarget a)) selfScope (plainTarget a).next = some st at step
+  rw [table] at step
+  unfold lowerModel
+  rw [table]
+  simp only [step,pos, show (plainTarget a).plain = true from rfl, true_or, and_self, ↓reduceIte]
+  exact ⟨_,rfl⟩
+
+/-- The program's actual next action exposes all the ordered events,
+including failures that collect would suppress after an earlier error. -/
+theorem GuardedNext.program (h : GuardedNext src es os (Capture.target a) N) (pos : 0 < N) :
+    ∃ p, lowerModel (plainTarget a) N = some p ∧ Pipeline.IR.Lowers (plainTarget a) (ctxOf p) ∧
+      ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (live os).map event := by
+  obtain ⟨_,_,closed,⟨st,lower,run⟩,_⟩ := h
+  obtain ⟨p,built⟩ := builds (a := a) pos closed lower
+  refine ⟨p,built,Pipeline.IR.lowerModel_lowers built,?_⟩
+  obtain ⟨recs,assumes,init,next,invs,fs,gs,rfl,_,_,_,_,nx,_⟩ := Pipeline.IR.lowerModel_parts built
+  obtain rfl := Option.some.inj (nx.symm.trans lower)
+  intro s
+  have fits : ¬ 1 > N := by omega
+  simp [actionProg,SpockIR.actionD,ctxOf,Pipeline.IR.program,Pipeline.IR.frameLocals,fits]
+  exact run _ _
+
+end Order
+
+theorem Trace.guarded_program {es ps xs src os N} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graph [] (choice es)) "demo" src)
+    (shape : es.mapM (Order.scan 15 []) = some os) (pos : 0 < N) :
+    ∃ t a p, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target a ∧ Order.GuardedNext src es os t.model.M N ∧
+      Order.Equivalent t.model.M (Order.plainTarget a) ∧
+      lowerModel (Order.plainTarget a) N = some p ∧
+      Pipeline.IR.Lowers (Order.plainTarget a) (ctxOf p) ∧
+      ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (Order.live os).map Order.event := by
+  obtain ⟨t,a,c,names,model,h⟩ := trace.ordered_guards v shape N
+  rw [model] at h
+  obtain ⟨p,built,ok⟩ := h.program pos
+  refine ⟨t,a,p,c,names,model,?_,?_,built,ok⟩
+  · rwa [model]
+  · rw [model]; exact Order.equivalent a
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases

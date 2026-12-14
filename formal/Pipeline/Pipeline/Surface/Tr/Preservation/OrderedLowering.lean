@@ -1,5 +1,5 @@
 import Pipeline.Surface.Tr.Preservation.OrderedArms
-import Pipeline.Surface.Tr.Preservation.Front
+import Pipeline.Surface.Tr.Preservation.ReplayModel
 
 /-! # Experimental #249, ordered events of the retained step -/
 
@@ -22,6 +22,23 @@ def Next (src : Source) (es : List SExpr) (is : List Int) (m : Pipeline.Model) (
   (∃ st, lowerA N (tableOf m) selfScope m.next = some st ∧
     ∀ c env, events c env st = is.map event) ∧
   Pipeline.IR.lowerModel m N = none
+
+def GuardedNext (src : Source) (es : List SExpr) (os : List (Option Int)) (m : Pipeline.Model) (N : Nat) : Prop :=
+  (∀ n, successors src (row "n" n) =
+    (((live os).filter i64).map (row "n"), (live os).any (fun i => !i64 i))) ∧
+  (∃ as, m.next = .any as ∧ ∀ n,
+    es.map (action src.layout true 15 (entry src.next.decl (row "n" n))) = os.map sourcePart ∧
+    as.map (m.evA (targetEnv n)) = os.map typedPart) ∧
+  Pipeline.IR.recsA m.next = [] ∧
+  (∃ st, lowerA N (tableOf m) selfScope m.next = some st ∧
+    ∀ c env, events c env st = (live os).map event) ∧
+  Pipeline.IR.lowerModel m N = none
+
+theorem GuardedNext.returns {src m N} (h : GuardedNext src es (is.map some) m N) :
+    Next src es is m N := by
+  unfold GuardedNext at h
+  simp only [live_some,List.map_map] at h
+  exact ⟨h.1,h.2.1,h.2.2.2⟩
 
 private theorem constrained {m : Pipeline.Model} (h : m.plain = false) (N : Nat) :
     Pipeline.IR.lowerModel m N = none := by
@@ -74,12 +91,12 @@ private theorem raw_next {src : Source} {e : SExpr} (v : Valid (graph [] e) "dem
   rw [successors,env,run,method,next_decl v]
   rfl
 
-private theorem assembled {src : Source} {last : Check.St} {t : TFull}
+private theorem assembled {os} {src : Source} {last : Check.St} {t : TFull}
     (v : Valid (graph [] (choice es)) "demo" src)
     (layout : Witness.Action.Layout id (Capture.stepCx last))
     (form : Body id "n" (Capture.stepCx last) Γ 16 1000 [] (choice es))
     (kept : Retains src last t) (ty : t.model.S = .int)
-    (shape : es.mapM label = some is) (N : Nat) : Next src es is t.model.M N := by
+    (shape : es.mapM (scan 15 []) = some os) (N : Nat) : GuardedNext src es os t.model.M N := by
   have sel := Witness.select_methods (i := implementation [] (choice es)) v
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields, ⟨layout.plain, ?_⟩, rfl⟩
@@ -87,24 +104,38 @@ private theorem assembled {src : Source} {last : Check.St} {t : TFull}
     exact layout.slot
   have forms : ∀ a ∈ es, Body id "n" (Capture.stepCx last) Γ 15 998 [] a := by
     exact formsOf (k := 997) form
-  obtain ⟨ts,trArms,results,bs,lower,runIR⟩ := branches l forms shape N (tableOf t.model.M)
+  obtain ⟨ts,trArms,results,closed,bs,lower,runIR⟩ := guarded_branches l forms shape N (tableOf t.model.M)
   have decl := next_decl v
   have built := selected v layout trArms
   obtain ⟨actual,cfg,plain⟩ := retained kept ty built
   have obs (n : Int) := results _ _ (RelatedEnv.start "n" n last)
-  refine ⟨?_, ⟨_,actual,?_⟩, ⟨.any bs, ?_, ?_⟩, constrained plain N⟩
+  refine ⟨?_, ⟨_,actual,?_⟩, ?_, ⟨.any bs, ?_, ?_⟩, constrained plain N⟩
   · intro n
-    exact (raw_next v n).trans (aggregate (obs n).1)
+    exact (raw_next v n).trans (guarded_aggregate (obs n).1)
   · intro n
     rw [decl]
     unfold Pipeline.Model.evA
     rw [cfg]
     exact obs n
+  · rw [actual,Pipeline.IR.recsA,closed]
   · rw [actual,lowerA,lower]; rfl
   · intro c env
     rw [events, SpockIR.stepD, runIR]
 
 end Order
+
+/-- Use the actual fixed terms as well as the selected next action. -/
+theorem Trace.ordered_guards {es ps xs src os} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graph [] (choice es)) "demo" src)
+    (shape : es.mapM (Order.scan 15 []) = some os) (N : Nat) :
+    ∃ t a, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target a ∧ Order.GuardedNext src es os t.model.M N := by
+  obtain ⟨t,a,c,names,model⟩ := trace.replay_model v
+  obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
+  refine ⟨t,a,c,names,model,?_⟩
+  obtain ⟨other,_,run,_,_,_,_,_,_,kept,ty,_⟩ := c
+  obtain rfl := Except.ok.inj (front.symm.trans run)
+  exact Order.assembled v layout (trace.form reads.1 dispatch locals) kept ty shape N
 
 /-- The independent source check and existing checker trace suffice.
 Neither a table, a successful lowering nor a clean run is a premise. -/
@@ -112,11 +143,7 @@ theorem Trace.ordered_next {es ps xs src is} (trace : Trace [] (choice es) ps xs
     (v : Valid (graph [] (choice es)) "demo" src) (shape : es.mapM Order.label = some is)
     (N : Nat) :
     ∃ t, Corresponds (graph [] (choice es)) src ps t ∧ Order.Next src es is t.model.M N := by
-  obtain ⟨t,c⟩ := trace.accepted v
-  obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,names,_⟩ := trace.front v
-  refine ⟨t,c,?_⟩
-  obtain ⟨other,_,run,_,_,_,_,_,_,kept,ty,_⟩ := c
-  obtain rfl := Except.ok.inj (front.symm.trans run)
-  exact Order.assembled v layout (trace.form reads.1 dispatch names) kept ty shape N
+  obtain ⟨t,_,c,_,_,h⟩ := trace.ordered_guards v (Order.scan_returns shape) N
+  exact ⟨t,c,h.returns⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases
