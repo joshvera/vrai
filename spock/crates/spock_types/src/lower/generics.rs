@@ -476,7 +476,20 @@ impl<'a> Lowerer<'a> {
             arg_tys.push(self.ty(a)?);
         }
         let inst_key = self.mangle(&base_key, &arg_tys);
-        if self.traits.contains_key(&inst_key) {
+        let choices = self.instance_choices(&base_key, args, &inst_key);
+        if let Some(def) = self.traits.get(&inst_key) {
+            // A constructor outside the carrier can introduce a new written
+            // spelling after this instance has already selected its impl.
+            for choice in &choices {
+                if !def.impls.iter().any(|imp| {
+                    Some(imp.ty_id) == def.bound
+                        && (imp.ty_key == *choice
+                            || choice.strip_prefix(&self.units[imp.unit].prefix)
+                                == Some(&imp.item.ty.text))
+                }) {
+                    return err(span, format!("conflicting implementations for {inst_key}"));
+                }
+            }
             let bound_ty = self.bound_ty_of_trait(&inst_key, span)?;
             return Ok((inst_key, bound_ty));
         }
@@ -551,21 +564,6 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        let ast_args: Vec<String> = args
-            .iter()
-            .map(|a| {
-                let id = self.type_labels.intern(&self.units, self.cur, a, &self.label_subst);
-                self.type_labels.render(id)
-            })
-            .collect();
-        let ast_inst_key = format!("{base_key}<{}>", ast_args.join(", "));
-        let name_binding = self
-            .trait_bindings
-            .get(&inst_key)
-            .or_else(|| self.trait_bindings.get(&ast_inst_key))
-            .or_else(|| self.trait_bindings.get(&base_key))
-            .cloned();
-
         let mut bound_id: Option<TypeId> = None;
         let mut bound_key: Option<String> = None;
 
@@ -595,7 +593,8 @@ impl<'a> Lowerer<'a> {
             };
             bound_id = Some(found.ty_id);
             bound_key = Some(found.ty_key);
-        } else if let Some(impl_name) = name_binding {
+        }
+        for impl_name in choices {
             let found = matched
                 .iter()
                 .find(|(imp, sk, _)| imp.ty_key == impl_name || *sk == impl_name)
@@ -610,9 +609,13 @@ impl<'a> Lowerer<'a> {
                     ),
                 );
             };
+            if bound_id.is_some_and(|id| id != found.ty_id) {
+                return err(span, format!("conflicting implementations for {inst_key}"));
+            }
             bound_id = Some(found.ty_id);
             bound_key = Some(found.ty_key);
-        } else {
+        }
+        if bound_id.is_none() {
             let active: Vec<&TraitImpl<'a>> = matched
                 .iter()
                 .map(|(imp, _, _)| imp)

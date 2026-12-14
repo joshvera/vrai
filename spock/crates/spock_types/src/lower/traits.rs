@@ -234,9 +234,34 @@ enum Label {
 pub(super) struct TypeLabels {
     ids: HashMap<Label, LabelId>,
     nodes: Vec<Label>,
+    resolved: HashMap<LabelId, LabelId>,
+    active: HashSet<String>,
+    aliases: HashMap<String, (usize, usize)>,
 }
 
 impl TypeLabels {
+    fn instance(
+        &mut self,
+        units: &[Unit<'_>],
+        unit: usize,
+        base: String,
+        args: &[TypeExpr],
+        subst: &HashMap<String, LabelId>,
+    ) -> (String, Instance) {
+        let written: Vec<_> = args.iter().map(|a| self.intern(units, unit, a, subst)).collect();
+        let display = self.display(&base, &written);
+        let args = written.into_iter().map(|id| self.resolve(units, id)).collect();
+        (display, Instance { base, args })
+    }
+
+    fn display(&self, base: &str, args: &[LabelId]) -> String {
+        if args.is_empty() {
+            return base.to_owned();
+        }
+        let labels: Vec<_> = args.iter().map(|&id| self.render(id)).collect();
+        format!("{base}<{}>", labels.join(", "))
+    }
+
     pub(super) fn intern(
         &mut self,
         units: &[Unit<'_>],
@@ -280,11 +305,57 @@ impl TypeLabels {
                 Label::Function(params.iter().map(&mut child).collect(), child(ret))
             }
         };
+        self.node(node)
+    }
+
+    fn node(&mut self, node: Label) -> LabelId {
         *self.ids.entry(node).or_insert_with_key(|node| {
             let id = LabelId(self.nodes.len());
             self.nodes.push(node.clone());
             id
         })
+    }
+
+    // Written labels remain available for display. Compare arguments by
+    // expanding only transparent aliases, in their declaration scopes.
+    // Keep the result interned too: a substitution can repeat a large tree.
+    fn resolve(&mut self, units: &[Unit<'_>], id: LabelId) -> LabelId {
+        if let Some(&resolved) = self.resolved.get(&id) {
+            return resolved;
+        }
+        let resolved = crate::grow_stack(|| {
+            let original = self.nodes[id.0].clone();
+            let mut children = |args: Vec<LabelId>| {
+                args.into_iter().map(|arg| self.resolve(units, arg)).collect::<Vec<_>>()
+            };
+            let node = match original {
+                Label::Named(name, args) => {
+                    let args = children(args);
+                    if let Some(&(unit, index)) = self.aliases.get(&name)
+                        && let Item::Type(alias) = &units[unit].file.items[index]
+                        && let ast::TypeDef::Alias(target) = &alias.def
+                        && alias.type_params.len() == args.len()
+                        // Invalid cycles are diagnosed by lowering.
+                        && self.active.insert(name.clone())
+                    {
+                        let subst =
+                            alias.type_params.iter().map(|p| p.text.clone()).zip(args).collect();
+                        let target = self.intern(units, unit, target, &subst);
+                        let result = self.resolve(units, target);
+                        self.active.remove(&name);
+                        return result;
+                    }
+                    Label::Named(name, args)
+                }
+                Label::Tuple(args) => Label::Tuple(children(args)),
+                Label::Function(args, ret) => {
+                    Label::Function(children(args), self.resolve(units, ret))
+                }
+            };
+            self.node(node)
+        });
+        self.resolved.insert(id, resolved);
+        resolved
     }
 
     pub(super) fn render(&self, id: LabelId) -> String {
@@ -356,7 +427,32 @@ pub(super) fn validate_enumerations(units: &[Unit<'_>]) -> R<()> {
     Ok(())
 }
 
-fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct Instance {
+    base: String,
+    args: Vec<LabelId>,
+}
+
+struct ModelTraits<'a> {
+    model: &'a ast::ModelItem,
+    used: Vec<(String, Instance)>,
+    pinned: HashSet<Instance>,
+    each: HashSet<String>,
+}
+
+struct Inventory<'a> {
+    plain: HashSet<String>,
+    impls: HashMap<String, Vec<(usize, &'a ast::ImplItem, String)>>,
+    models: Vec<ModelTraits<'a>>,
+}
+
+// Loading a selected model needs its spellings before any generic alias
+// or struct can hit the monomorphization cache. Never expand the product here.
+fn discover<'a>(
+    units: &[Unit<'a>],
+    names: &mut TypeLabels,
+    selected: Option<&str>,
+) -> Inventory<'a> {
     let mut plain = HashSet::new();
     // base_trait_key -> list of (imp_unit, impl_item, short_ty_key)
     let mut impls_by_trait: HashMap<String, Vec<(usize, &ast::ImplItem, String)>> = HashMap::new();
@@ -368,7 +464,7 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
 
     for (u_idx, unit) in units.iter().enumerate() {
         let q = |name: &str| format!("{}{name}", unit.prefix);
-        for item in &unit.file.items {
+        for (index, item) in unit.file.items.iter().enumerate() {
             match item {
                 Item::Trait(t) if t.keyword == ast::TraitKeyword::Trait => {
                     plain.insert(q(&t.name.text));
@@ -385,6 +481,7 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                 }
                 Item::Type(t) => {
                     let ast::TypeDef::Alias(target) = &t.def else { continue };
+                    names.aliases.insert(q(&t.name.text), (u_idx, index));
                     carriers.insert(
                         q(&t.name.text),
                         Carrier { unit: u_idx, params: &t.type_params, members: vec![target] },
@@ -424,16 +521,16 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
         }
     }
 
-    if impls_by_trait.is_empty() {
-        return model_list.into_iter().map(|m| m.name.text.clone()).collect();
-    }
-
-    let mut out = Vec::new();
+    let mut models = Vec::new();
     for m in model_list {
-        let (init_expr, pinned, each) = resolve_model_traits(units, m, &model_map, &specs);
-        // Each entry is `(display_key, base_key, arg_labels)`.
-        let mut used_traits: Vec<(String, String, Vec<String>)> = Vec::new();
-        if let Some((init_unit, init_expr)) = init_expr {
+        if selected.is_some_and(|name| name != m.name.text) {
+            continue;
+        }
+        let (init_expr, pinned, each) = resolve_model_traits(units, names, m, &model_map, &specs);
+        let mut used = Vec::new();
+        if (!impls_by_trait.is_empty() || selected.is_some())
+            && let Some((init_unit, init_expr)) = init_expr
+        {
             let root_struct = match &init_expr.kind {
                 ast::ExprKind::Path(path) => {
                     let qpath = qualify_in_units(units, init_unit, path);
@@ -459,49 +556,70 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                 _ => None,
             };
             if let Some((name, unit, args)) = root_struct {
-                used_traits = collect_carrier_traits(units, &carriers, name, unit, args);
+                used = collect_carrier_traits(units, names, &carriers, name, unit, args);
             }
         }
-        let unpinned: Vec<(String, Vec<String>)> = used_traits
-            .into_iter()
-            // Only effects require an explicit `type T = any T;` to enumerate handlers.
-            .filter(|(disp, base, _)| {
-                !pinned.contains(disp)
-                    && !pinned.contains(base)
-                    && (plain.contains(base) || each.contains(disp) || each.contains(base))
-            })
-            .map(|(disp, base, arg_labels)| {
-                let matching: Vec<String> = impls_by_trait
-                    .get(&base)
-                    .map(|list| {
-                        list.iter()
-                            .filter(|(iu, imp, _)| impl_matches_ast(units, *iu, imp, &arg_labels))
-                            .map(|(_, _, ty_key)| ty_key.clone())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                (disp, matching)
-            })
-            .collect();
-        if unpinned.is_empty() || unpinned.iter().any(|(_, list)| list.is_empty()) {
-            out.push(m.name.text.clone());
+        models.push(ModelTraits { model: m, used, pinned, each });
+    }
+    Inventory { plain, impls: impls_by_trait, models }
+}
+
+fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
+    let mut names = TypeLabels::default();
+    let Inventory { plain, impls, models } = discover(units, &mut names, None);
+    let mut out = Vec::new();
+    for ModelTraits { model, used, pinned, each } in models {
+        let mut slots = HashMap::new();
+        let mut displays = Vec::new();
+        let mut options = Vec::new();
+        for (display, instance) in used {
+            let base = Instance { base: instance.base.clone(), args: Vec::new() };
+            if pinned.contains(&instance)
+                || pinned.contains(&base)
+                // An effect opt-in names the written spelling(s) to display.
+                || !(plain.contains(&instance.base)
+                    || each.contains(&display)
+                    || each.contains(&instance.base))
+            {
+                continue;
+            }
+            // Keep every spelling in field order but branch only once per
+            // resolved instance, even for non-adjacent equivalent arguments.
+            if let Some(&slot) = slots.get(&instance) {
+                displays.push((display, slot));
+                continue;
+            }
+            let slot = slots.len();
+            displays.push((display, slot));
+            let mut matching = Vec::new();
+            for (iu, imp, key) in impls.get(&instance.base).into_iter().flatten() {
+                if impl_matches_ast(units, &mut names, *iu, imp, &instance.args) {
+                    matching.push(key.as_str());
+                }
+            }
+            slots.insert(instance, slot);
+            options.push(matching);
+        }
+        if options.is_empty() || options.iter().any(Vec::is_empty) {
+            out.push(model.name.text.clone());
             continue;
         }
-        let mut combos: Vec<Vec<(String, String)>> = vec![Vec::new()];
-        for (tr, impls) in unpinned {
-            let mut next = Vec::with_capacity(combos.len() * impls.len());
+        let mut combos = vec![Vec::new()];
+        for impls in options {
+            let mut next = Vec::new();
             for combo in &combos {
-                for imp in &impls {
-                    let mut c = combo.clone();
-                    c.push((tr.clone(), imp.clone()));
-                    next.push(c);
+                for key in &impls {
+                    let mut choices = combo.clone();
+                    choices.push(*key);
+                    next.push(choices);
                 }
             }
             combos = next;
         }
         for combo in combos {
-            let suffix: Vec<String> = combo.into_iter().map(|(t, i)| format!("{t}={i}")).collect();
-            out.push(format!("{}[{}]", m.name.text, suffix.join(", ")));
+            let suffix: Vec<_> =
+                displays.iter().map(|(name, slot)| format!("{name}={}", combo[*slot])).collect();
+            out.push(format!("{}[{}]", model.name.text, suffix.join(", ")));
         }
     }
     out
@@ -509,15 +627,16 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
 
 fn impl_matches_ast(
     units: &[Unit<'_>],
+    names: &mut TypeLabels,
     imp_unit: usize,
     imp: &ast::ImplItem,
-    arg_labels: &[String],
+    arg_labels: &[LabelId],
 ) -> bool {
     if imp.trait_args.len() != arg_labels.len() {
         return false;
     }
     let params: HashSet<&str> = imp.type_params.iter().map(|p| p.text.as_str()).collect();
-    let mut bound: HashMap<&str, &str> = HashMap::new();
+    let mut bound: HashMap<&str, LabelId> = HashMap::new();
     for (pat, actual) in imp.trait_args.iter().zip(arg_labels.iter()) {
         if let TypeExprKind::Path(p, pargs) = &pat.kind
             && p.segments.len() == 1
@@ -526,14 +645,14 @@ fn impl_matches_ast(
         {
             let name = p.last().text.as_str();
             if let Some(&prev) = bound.get(name)
-                && prev != actual.as_str()
+                && prev != *actual
             {
                 return false;
             }
-            bound.insert(name, actual.as_str());
+            bound.insert(name, *actual);
         } else {
-            let pat_label = ast_type_label(units, imp_unit, pat);
-            if pat_label != *actual {
+            let pat_label = names.intern(units, imp_unit, pat, &HashMap::new());
+            if names.resolve(units, pat_label) != *actual {
                 return false;
             }
         }
@@ -543,10 +662,11 @@ fn impl_matches_ast(
 
 fn resolve_model_traits<'a>(
     units: &[Unit<'a>],
+    names: &mut TypeLabels,
     model: &'a ast::ModelItem,
     models: &HashMap<&'a str, &'a ast::ModelItem>,
     specs: &HashMap<String, (usize, &'a ast::SpecItem)>,
-) -> (Option<(usize, &'a ast::Expr)>, HashSet<String>, HashSet<String>) {
+) -> (Option<(usize, &'a ast::Expr)>, HashSet<Instance>, HashSet<String>) {
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
     let mut cur = Some(model);
@@ -559,25 +679,19 @@ fn resolve_model_traits<'a>(
     }
     chain.reverse();
     let mut init_expr: Option<(usize, &'a ast::Expr)> = None;
-    let mut pinned: HashSet<String> = HashSet::new();
-    let mut each: HashSet<String> = HashSet::new();
+    let mut pinned = HashSet::new();
+    let mut each = HashSet::new();
     for m in chain {
         for entry in &m.entries {
             match entry {
                 ast::ModelEntry::Type { ty, ty_args, target, .. } => {
                     let base = qualify_in_units(units, 0, ty);
-                    let key = if ty_args.is_empty() {
-                        base
-                    } else {
-                        let args: Vec<_> =
-                            ty_args.iter().map(|a| ast_type_label(units, 0, a)).collect();
-                        format!("{base}<{}>", args.join(", "))
-                    };
+                    let (display, key) = names.instance(units, 0, base, ty_args, &HashMap::new());
                     if matches!(target.kind, TypeExprKind::AnyTrait(..)) {
                         pinned.remove(&key);
-                        each.insert(key);
+                        each.insert(display);
                     } else {
-                        each.remove(&key);
+                        each.remove(&display);
                         pinned.insert(key);
                     }
                 }
@@ -613,11 +727,12 @@ struct Carrier<'a> {
 
 fn collect_carrier_traits(
     units: &[Unit<'_>],
+    names: &mut TypeLabels,
     carriers: &HashMap<String, Carrier<'_>>,
     root: String,
     root_unit: usize,
     root_args: &[TypeExpr],
-) -> Vec<(String, String, Vec<String>)> {
+) -> Vec<(String, Instance)> {
     use std::rc::Rc;
     enum Visit<'a> {
         Enter(String, Vec<LabelId>),
@@ -628,7 +743,6 @@ fn collect_carrier_traits(
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut active = HashSet::new();
-    let mut names = TypeLabels::default();
     let empty = HashMap::new();
     let labels = root_args.iter().map(|t| names.intern(units, root_unit, t, &empty)).collect();
     let mut todo = vec![Visit::Enter(root, labels)];
@@ -656,20 +770,9 @@ fn collect_carrier_traits(
                 match &ty.kind {
                     TypeExprKind::AnyTrait(path, args) => {
                         let base = qualify_in_units(units, unit, path);
-                        let labels: Vec<_> = args
-                            .iter()
-                            .map(|arg| {
-                                let id = names.intern(units, unit, arg, &subst);
-                                names.render(id)
-                            })
-                            .collect();
-                        let display = if labels.is_empty() {
-                            base.clone()
-                        } else {
-                            format!("{base}<{}>", labels.join(", "))
-                        };
-                        if !out.iter().any(|(d, _, _)| d == &display) {
-                            out.push((display, base, labels));
+                        let (display, instance) = names.instance(units, unit, base, args, &subst);
+                        if !out.iter().any(|(d, _)| d == &display) {
+                            out.push((display, instance));
                         }
                     }
                     TypeExprKind::Path(path, args) => {
@@ -698,6 +801,35 @@ fn collect_carrier_traits(
         }
     }
     out
+}
+
+impl Lowerer<'_> {
+    pub(super) fn instance_choices(
+        &mut self,
+        base: &str,
+        args: &[TypeExpr],
+        key: &str,
+    ) -> Vec<String> {
+        if self.trait_bindings.is_empty() {
+            return Vec::new();
+        }
+        let (display, instance) = self.type_labels.instance(
+            &self.units,
+            self.cur,
+            base.to_owned(),
+            args,
+            &self.label_subst,
+        );
+        let mut choices = self.generic_bindings.get(&instance).cloned().unwrap_or_default();
+        for spelling in [key, &display, base] {
+            if let Some(choice) = self.trait_bindings.get(spelling)
+                && !choices.contains(choice)
+            {
+                choices.push(choice.clone());
+            }
+        }
+        choices
+    }
 }
 
 /// What [`Lowerer::trait_effects`] finds.
@@ -875,6 +1007,36 @@ impl<'a> Lowerer<'a> {
             let base = tr_name.split_once('<').map(|(b, _)| b).unwrap_or(tr_name.as_str());
             if !self.traits.contains_key(tr_name) && !self.generic_traits.contains_key(base) {
                 return err(Span::default(), format!("there's no trait {tr_name}"));
+            }
+        }
+
+        if let Some(model) = &self.model
+            && let Some(spec) = &self.display_model_name
+            && name_bindings.keys().any(|k| k.contains('<'))
+        {
+            let inventory = discover(&self.units, &mut self.type_labels, Some(&model.name.text));
+            let mut spellings =
+                inventory.models.into_iter().flat_map(|m| m.used).collect::<HashMap<_, _>>();
+            // A pin can name the same instance with yet another alias.
+            for entry in &model.entries {
+                if let ast::ModelEntry::Type { ty, ty_args, .. } = entry
+                    && !ty_args.is_empty()
+                {
+                    let base = qualify_in_units(&self.units, 0, ty);
+                    let (display, key) =
+                        self.type_labels.instance(&self.units, 0, base, ty_args, &HashMap::new());
+                    spellings.insert(display, key);
+                }
+            }
+            // Keep repeated keys too. A short and a full implementation name
+            // can agree, so compare concrete IDs when matching the impls.
+            for (display, choice) in parse_model_spec(spec).1 {
+                if let Some(instance) = spellings.get(display) {
+                    let choices = self.generic_bindings.entry(instance.clone()).or_default();
+                    if !choices.iter().any(|value| value == choice) {
+                        choices.push(choice.to_owned());
+                    }
+                }
             }
         }
 

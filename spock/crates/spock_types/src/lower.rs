@@ -275,6 +275,7 @@ fn lower_prepared<'a>(
         opaque_effect_binds: HashSet::new(),
         ty_subst: HashMap::new(),
         type_labels: traits::TypeLabels::default(),
+        generic_bindings: HashMap::new(),
         label_subst: HashMap::new(),
         generic_types: HashMap::new(),
         generic_structs: HashMap::new(),
@@ -1132,6 +1133,8 @@ struct Lowerer<'a> {
     /// Active type-parameter substitutions while monomorphizing a generic item.
     ty_subst: HashMap<String, Ty>,
     type_labels: traits::TypeLabels,
+    /// All explicit choices for the same resolved carrier, including aliases.
+    generic_bindings: HashMap<traits::Instance, Vec<String>>,
     label_subst: HashMap<String, traits::LabelId>,
     /// Generic `type` items (aliases and variants), keyed by qualified name.
     generic_types: HashMap<String, (&'a ast::TypeItem, usize)>,

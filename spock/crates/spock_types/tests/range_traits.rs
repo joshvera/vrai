@@ -2065,3 +2065,147 @@ fn written_arguments_survive_chained_aliases_and_effect_selection() {
         }
     }
 }
+
+fn equivalent_cells() -> String {
+    with_methods()
+        .replace("0..3", "R")
+        .replace("0..4", "Q")
+        .replace(
+            "struct S { a: any Cell<R> }",
+            "type R = Bool; type Q = Bool;
+             type Hidden<T> = any Cell<T>;
+             struct S { a: Hidden<R>, b: Hidden<Q> }",
+        )
+        .replace("S { a }", "let b = Cell::<Q>::new(); S { a, b }")
+}
+
+fn check_cells(source: &str, model: &str, expected: [(&str, &str); 2]) {
+    let p = load("ranges.spock", source, Some(model)).unwrap();
+    assert_eq!(p.model.name, model);
+    let spock_ir::TypeDefKind::Struct(fields) = &p.def(p.state).kind else {
+        panic!("expected a state struct")
+    };
+    let mut step = &p.actions[p.model.init.index()].body;
+    for (name, (implementation, argument)) in ["a", "b"].into_iter().zip(expected) {
+        let field = fields.iter().find(|field| field.name == name).unwrap();
+        assert_eq!(p.show(field.ty), implementation, "{model} field {name}");
+        let spock_ir::Step::Bind { action, then, .. } = step else {
+            panic!("missing constructor for {name}")
+        };
+        assert_eq!(
+            p.actions[action.index()].name,
+            format!("<{implementation} as Cell<{argument}>>::new"),
+            "{model} constructor for {name}"
+        );
+        step = then;
+    }
+}
+
+fn conflicting_cells(src: &str, name: &str) {
+    let error = load("ranges.spock", src, Some(name)).expect_err(name);
+    assert!(
+        error.message.contains("conflicting implementations for Cell<Bool>"),
+        "{name}: {}",
+        error.message
+    );
+}
+
+fn cell_spellings(src: &str) -> [String; 4] {
+    [
+        src.to_owned(),
+        src.replace(": Hidden<", ": any Cell<"),
+        // Both constructors use Bool, so the only evidence of the second
+        // written binding is behind two generic alias caches.
+        src.replace("struct S {", "type More<X> = Hidden<X>; struct S {")
+            .replace(": Hidden<", ": More<")
+            .replace("::<R>", "::<Bool>")
+            .replace("::<Q>", "::<Bool>"),
+        src.replace("type Q = Bool;", "type Id<X> = X; type Q = Id<R>;"),
+    ]
+}
+
+#[test]
+fn equivalent_cells_enumerate_only_consistent_choices() {
+    for (first, second) in [("R", "Q"), ("Q", "R")] {
+        let mut src = equivalent_cells();
+        if first == "Q" {
+            src = src.replace("a: Hidden<R>, b: Hidden<Q>", "b: Hidden<Q>, a: Hidden<R>");
+        }
+        for source in cell_spellings(&src) {
+            let names = models(&spock_syntax::parse(&source).unwrap());
+            assert_eq!(
+                names,
+                ["Bit", "Other"].map(|i| format!("m[Cell<{first}>={i}, Cell<{second}>={i}]"))
+            );
+            for (name, choice) in names.iter().zip(["Bit", "Other"]) {
+                check_cells(&source, name, [(choice, "Bool"); 2]);
+            }
+            for name in [
+                "m[Cell<R>=Bit, Cell<Q>=Other]",
+                "m[Cell<Q>=Other, Cell<R>=Bit]",
+                "m[Cell<R>=Other, Cell<Q>=Bit]",
+                "m[Cell<Bool>=Other, Cell<R>=Bit]",
+                "m[Cell<R>=Bit, Cell<R>=Other]",
+            ] {
+                conflicting_cells(&source, name);
+            }
+        }
+    }
+}
+
+#[test]
+fn equivalent_cells_reconcile_explicit_choices_before_reuse() {
+    for source in cell_spellings(&equivalent_cells()) {
+        conflicting_cells(&source, "m[Cell<R>=Bit, Cell<Q>=Other]");
+        for name in ["m[Cell<Q>=Other]", "m[Cell<Bool>=Other]", "m[Cell<Q>=Other, Cell<R>=Other]"] {
+            check_cells(&source, name, [("Other", "Bool"); 2]);
+        }
+    }
+    // A different spelling in an init call can also reach an already
+    // instantiated trait without appearing in the carrier inventory.
+    let src = equivalent_cells().replace("b: Hidden<Q>", "b: Hidden<R>");
+    conflicting_cells(&src, "m[Cell<R>=Bit, Cell<Q>=Other]");
+    let pinned =
+        src.replace("::<Q>", "::<R>").replace("model m {", "model m { type Cell<Q> = Other;");
+    conflicting_cells(&pinned, "m[Cell<Q>=Bit]");
+}
+
+#[test]
+fn equivalent_cells_respect_pins_across_spellings() {
+    for pin in ["Cell<R>", "Cell<Q>", "Cell<Bool>", "Cell"] {
+        let src =
+            equivalent_cells().replace("model m {", &format!("model m {{ type {pin} = Other;"));
+        assert_eq!(models(&spock_syntax::parse(&src).unwrap()), ["m"]);
+        for name in ["m", "m[Cell<R>=Other]", "m[Cell<Q>=Other]"] {
+            check_cells(&src, name, [("Other", "Bool"); 2]);
+        }
+        for name in ["m[Cell<R>=Bit]", "m[Cell<Q>=Bit]"] {
+            conflicting_cells(&src, name);
+        }
+    }
+}
+
+#[test]
+fn equivalent_cells_distinguish_separate_arguments() {
+    let src = equivalent_cells().replace("type Q = Bool;", "type Q = Int;");
+    let name = "m[Cell<R>=Bit, Cell<Q>=Other]";
+    assert_eq!(models(&spock_syntax::parse(&src).unwrap()), [name]);
+    check_cells(&src, name, [("Bit", "Bool"), ("Other", "Int")]);
+    let pinned = src.replace("model m {", "model m { type Cell<R> = Bit;");
+    let name = "m[Cell<Q>=Other]";
+    assert_eq!(models(&spock_syntax::parse(&pinned).unwrap()), [name]);
+    check_cells(&pinned, name, [("Bit", "Bool"), ("Other", "Int")]);
+}
+
+#[test]
+fn equivalent_cells_keep_effect_opt_in_and_its_written_name() {
+    let src = equivalent_cells().replace("trait Cell", "effect Cell");
+    assert_eq!(models(&spock_syntax::parse(&src).unwrap()), ["m"]);
+    let each = src.replace("model m {", "model m { type Cell<R> = any Cell<R>;");
+    let names = models(&spock_syntax::parse(&each).unwrap());
+    assert_eq!(names, ["m[Cell<R>=Bit]", "m[Cell<R>=Other]"]);
+    for (name, choice) in names.iter().zip(["Bit", "Other"]) {
+        check_cells(&each, name, [(choice, "Bool"); 2]);
+        assert!(load("ranges.spock", &each, Some(name)).unwrap().has_ops());
+    }
+}
