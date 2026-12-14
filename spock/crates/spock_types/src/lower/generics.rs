@@ -805,7 +805,6 @@ impl<'a> Lowerer<'a> {
             params: Vec<Ty>,
             ret: Ty,
             explicit: FnOpacity,
-            result: Opaque,
         }
         let impl_ty = self.intern(Type::Def(imp.ty_id));
         let mut expected: HashMap<String, ExpectedMethod> = HashMap::new();
@@ -821,6 +820,9 @@ impl<'a> Lowerer<'a> {
                         for p in &m.params {
                             params.push(this.ty(&p.ty)?);
                         }
+                        if trait_item.keyword == ast::TraitKeyword::Trait {
+                            Self::check_trait_result(&m.ret)?;
+                        }
                         let ret = this.ty(&m.ret)?;
                         expected.insert(
                             m.name.text.clone(),
@@ -831,7 +833,6 @@ impl<'a> Lowerer<'a> {
                                 params,
                                 ret,
                                 explicit: this.signature_opacity(&m.params, &m.ret),
-                                result: this.type_expr_opaque(&m.ret, Some(trait_key)),
                             },
                         );
                     }
@@ -896,9 +897,9 @@ impl<'a> Lowerer<'a> {
                     );
                 }
                 let key = trait_impl_key(&imp.ty_key, trait_key, mname);
-                let (got_params, got_ret, function, actual) = match this.callables.get(&key) {
-                    Some(Callable::Fn { id, params, ret }) => (params, *ret, Some(*id), this.fn_shapes.get(id)),
-                    Some(Callable::Action { id, params, ret }) => (params, *ret, None, this.action_shapes.get(id)),
+                let (got_params, got_ret, actual) = match this.callables.get(&key) {
+                    Some(Callable::Fn { id, params, ret }) => (params, *ret, this.fn_shapes.get(id)),
+                    Some(Callable::Action { id, params, ret }) => (params, *ret, this.action_shapes.get(id)),
                     _ => {
                         return err(
                             f.name.span,
@@ -950,9 +951,6 @@ impl<'a> Lowerer<'a> {
                     }
                     let got = actual.map_or(&Opaque::None, |s| &s.ret);
                     this.check_shape(got, &exp.explicit.ret, f.ret.span, "trait return value")?;
-                    if let Some(id) = function {
-                        this.fn_ret_opaque.insert(id, exp.result.clone());
-                    }
                 }
             }
             for m in &trait_item.items {

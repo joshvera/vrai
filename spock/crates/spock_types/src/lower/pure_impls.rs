@@ -61,15 +61,8 @@ impl<'a> Lowerer<'a> {
         }
         match self.callables.get(&key).cloned() {
             Some(Callable::Fn { id, params, ret }) if params.first() == Some(&recv.ty) => {
-                let mut lowered = vec![recv];
-                lowered.extend(self.checked_args(
-                    b,
-                    args,
-                    &params[1..],
-                    &key,
-                    span,
-                    Arguments::Function(id),
-                )?);
+                let lowered =
+                    self.method_args(b, recv, args, &params, &key, span, Arguments::Function(id))?;
                 Ok(Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span)))
             }
             _ => Ok(Err((recv, None))),

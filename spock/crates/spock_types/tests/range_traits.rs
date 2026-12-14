@@ -1189,3 +1189,191 @@ fn a_log_action_cannot_exchange_opaque_values_as_concrete_lines_or_states() {
     load_single(&src.replace("line: any Cell<0..3>) -> any Cell<0..3>", "line: Bit) -> Bit"))
         .unwrap();
 }
+
+fn competing_cells(body: &str) -> String {
+    echo_model("Bit", body).replace("Cell<0..4>", "Cell<0..3>").replace(
+        "for Other { fn echo(&self) -> Self { self } fn read(&self) -> Bool { self.v }",
+        "for Other { fn echo(&self) -> Self { self } fn read(&self) -> Bool { true }",
+    )
+}
+
+#[test]
+fn self_dispatch_tracks_the_actual_receiver_even_when_another_impl_is_selected() {
+    for selected in ["Other", "Bit"] {
+        let model = format!("m[Cell<0..=2>={selected}]");
+        for (body, owner) in [
+            ("let b = Bit { v: false }; b.echo().read()", "Bit"),
+            ("self.a.echo().read()", selected),
+        ] {
+            let src = competing_cells(body);
+            let p = load("ranges.spock", &src, Some(&model)).unwrap();
+            let probe = p.fns.iter().find(|f| f.name == "S::probe").unwrap();
+            let mut methods = Vec::new();
+            probe.body.visit(&mut |e| {
+                if let spock_ir::ExprKind::Call(id, args) = &e.kind {
+                    let target = &p.fns[id.index()];
+                    assert_eq!(
+                        target.locals[0].ty, args[0].ty,
+                        "{model} {body} -> {}",
+                        target.name
+                    );
+                    assert!(target.name.starts_with(&format!("<{owner} as ")), "{}", target.name);
+                    methods.push(target.name.rsplit("::").next().unwrap().to_owned());
+                }
+            });
+            methods.sort();
+            assert_eq!(methods, ["echo", "read"]);
+        }
+    }
+}
+
+#[test]
+fn only_interface_receivers_make_self_results_opaque() {
+    for selected in ["Bit", "Other"] {
+        let model = format!("m[Cell<0..=2>={selected}]");
+        let check = |body| {
+            load("ranges.spock", &competing_cells(body), Some(&model))
+                .map(|_| ())
+                .map_err(|e| e.message)
+        };
+        check("let b = Bit { v: false }; b.echo().echo().v").unwrap();
+        assert_opacity(check("self.a.echo().echo().v"), "fields cannot be read");
+        if selected == "Bit" {
+            let mixed = "let b = Bit { v: false }; let x = if true { b.echo() } else { self.a.echo() }; x.read()";
+            assert!(check(mixed).unwrap_err().contains("opaque"));
+        }
+    }
+}
+
+fn positional_query(decl: &str, call: &str) -> Result<(), String> {
+    load_single(&with_methods().replace(
+        "impl S {",
+        &format!(
+            "{decl} impl S {{ fn probe(&self) -> Bool {{ let b = Bit {{ v: false }}; {call} }}"
+        ),
+    ))
+}
+
+#[test]
+fn dot_calls_check_the_actual_explicit_parameter_positions() {
+    let decl = "impl Bit { fn expose(x: any Cell<0..3>, y: Bit) -> Bool { y.v } }";
+    assert_opacity(positional_query(decl, "Bit::expose(b, self.a)"), "argument");
+    positional_query(decl, "Bit::expose(self.a, b)").unwrap();
+    positional_query(&decl.replace("expose(", "expose(&self, "), "b.expose(self.a, b)").unwrap();
+    assert_opacity(positional_query(decl, "b.expose(self.a)"), "argument");
+}
+
+#[test]
+fn action_dot_calls_check_the_actual_explicit_parameter_positions() {
+    let decl = "impl Bit { action expose(x: any Cell<0..3>, y: Bit) -> any Cell<0..3> { require y.v; x } }";
+    positional_query(decl, "enabled(Bit::expose(self.a, b))").unwrap();
+    assert_opacity(positional_query(decl, "enabled(Bit::expose(b, self.a))"), "argument");
+    assert_opacity(positional_query(decl, "enabled(b.expose(self.a))"), "argument");
+}
+
+#[test]
+fn stamped_dot_calls_check_the_actual_explicit_parameter_positions() {
+    let decl = "impl Bool { fn expose(flag: Bool, x: any Cell<0..3>, y: Bit) -> Bool { y.v } }";
+    assert_opacity(positional_query(decl, "true.expose(b, self.a)"), "argument");
+    positional_query(decl, "true.expose(self.a, b)").unwrap();
+}
+
+fn container_result(ret: &str, value: &str, probe: &str) -> String {
+    echo_model("Self", probe)
+        .replace("echo(&self) -> Self { self }", &format!("echo(&self) -> {ret} {{ {value} }}"))
+        .replace("echo(&self) -> Self;", &format!("echo(&self) -> {ret};"))
+}
+
+#[test]
+fn trait_self_cannot_escape_inside_a_container() {
+    let probe = "match self.a.echo() { Some(x) => x.v, None => false }";
+    load_single(&container_result("Option<Bool>", "Some(self.v)", &probe.replace("x.v", "x")))
+        .unwrap();
+    assert_opacity(load_single(&container_result("Option<Self>", "Some(self)", probe)), "Self");
+}
+
+#[test]
+fn tuple_components_cannot_hide_container_wrapped_self() {
+    let src =
+        container_result("(Bool, Option<(Self, Bool)>)", "(true, Some((self, false)))", "true");
+    assert_opacity(load_single(&src), "Self");
+}
+
+fn closure_match(body: &str) -> String {
+    format!("fn via(s: S) -> Bool {{ let f = fn(x: S) -> Bool {{ {body} }}; f(s) }}")
+}
+
+#[test]
+fn collapsed_dispatch_scans_user_match_scrutinees_and_arms_for_spec_calls() {
+    for body in [
+        "match original(x) { true => true, false => false }",
+        "match true { true => original(x), false => false }",
+    ] {
+        let src = with_methods()
+            .replace(
+                "impl S {",
+                &format!(
+                    "spec fn original(s: S) -> Bool {{ s.a.read() }} {} impl S {{",
+                    closure_match(body)
+                ),
+            )
+            .replace("next(self) -> S { self }", "next(self) -> S { require via(self); self }");
+        load_single(&src.replace("spec fn", "fn")).unwrap();
+        let error = load_single(&src).unwrap_err();
+        assert!(error.contains("uses a `spec fn`"), "{error}");
+    }
+}
+
+#[test]
+fn collapsed_dispatch_scans_user_match_scrutinees_and_arms_for_ghost_reads() {
+    for body in [
+        "match x.#h { true => true, false => false }",
+        "match true { true => x.#h, false => false }",
+    ] {
+        let src = format!(
+            "struct S {{ #h: Bool, v: Bool }} {}
+            impl S {{
+                action init() -> S {{ S {{ #h: true, v: true }} }}
+                action next(self) -> S {{ require via(self); self }}
+            }}
+            model m {{ init = S::init; next = S::next; }}",
+            closure_match(body)
+        );
+        if cfg!(feature = "experimental-upstream") {
+            load_single(&src.replace("x.#h", "x.v")).unwrap();
+            let error = load_single(&src).unwrap_err();
+            assert!(error.contains("cannot depend on a ghost"), "{error}");
+        } else {
+            assert_eq!(load_single(&src).unwrap_err(), "unsupported ghost fields");
+        }
+    }
+}
+
+#[test]
+fn receiverless_trait_constructors_and_concrete_aliases_have_distinct_results() {
+    let src = with_methods()
+        .replace("action new()", "fn new()")
+        .replace("impl S {", "impl S { fn probe(&self) -> Bool { Bit::new().v }");
+    load_single(&src).unwrap();
+    assert_opacity(
+        load_single(&src.replace("Bit::new().v", "Cell::<0..3>::new().v")),
+        "fields cannot be read",
+    );
+    load_single(&src.replace("Bit::new().v", "Cell::<0..3>::new().read()")).unwrap();
+}
+
+#[test]
+fn a_clean_closure_does_not_inherit_another_arms_spec_calls() {
+    let src = with_methods()
+        .replace(
+            "impl S {",
+            "spec fn original(s: S) -> Bool { s.a.read() }
+            fn other(s: S) -> Bool { let g = fn(x: S) -> Bool { original(x) }; g(s) }
+            fn via(s: S) -> Bool { let f = fn(x: S) -> Bool { x.a.read() }; f(s) }
+            impl S {",
+        )
+        .replace("next(self) -> S { self }", "next(self) -> S { require via(self); self }");
+    load_single(&src).unwrap();
+    let error = load_single(&src.replace("require via(self)", "require other(self)")).unwrap_err();
+    assert!(error.contains("uses a `spec fn`"), "{error}");
+}

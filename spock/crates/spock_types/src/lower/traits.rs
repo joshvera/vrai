@@ -887,6 +887,34 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    /// Only tuples have component-wise opacity. A container or function
+    /// around Self would otherwise erase the interface on extraction.
+    pub(super) fn check_trait_result(ret: &TypeExpr) -> R<()> {
+        let mut stack = vec![(ret, false)];
+        while let Some((ty, nested)) = stack.pop() {
+            match &ty.kind {
+                TypeExprKind::Path(path, _)
+                    if nested && path.segments.len() == 1 && path.last().text == "Self" =>
+                {
+                    return err(
+                        ty.span,
+                        "opaque `Self` in a trait result must occur directly or in a tuple",
+                    );
+                }
+                TypeExprKind::Tuple(items) => stack.extend(items.iter().map(|t| (t, nested))),
+                TypeExprKind::Path(_, args) | TypeExprKind::AnyTrait(_, args) => {
+                    stack.extend(args.iter().map(|t| (t, true)));
+                }
+                TypeExprKind::Fn { params, ret } => {
+                    stack.push((ret, true));
+                    stack.extend(params.iter().map(|t| (t, true)));
+                }
+                TypeExprKind::Range { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Computes the abstract `Opaque` shape of a `TypeExpr`, treating `Self` as `self_opaque`.
     pub(super) fn type_expr_opaque(&mut self, t: &TypeExpr, self_opaque: Option<&str>) -> Opaque {
         match &t.kind {
@@ -1144,6 +1172,7 @@ impl<'a> Lowerer<'a> {
     pub(super) fn fn_result_opaque(&self, id: FnId) -> Opaque {
         self.dispatcher_results
             .get(&id)
+            .map(|dispatcher| &dispatcher.result)
             .or_else(|| self.fn_ret_opaque.get(&id))
             .or_else(|| self.fn_shapes.get(&id).map(|s| &s.ret))
             .cloned()
@@ -1174,6 +1203,7 @@ impl<'a> Lowerer<'a> {
     pub(super) fn expr_opaque(&self, b: &Body, e: &ir::Expr) -> Opaque {
         if self.field_opaque.is_empty()
             && b.local_opaque.is_empty()
+            && b.selected_results.is_empty()
             && self.fn_ret_opaque.is_empty()
             && self.dispatcher_results.is_empty()
             && self.fn_shapes.is_empty()
@@ -1205,7 +1235,9 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ir::ExprKind::Call(fn_id, _) => self.fn_result_opaque(*fn_id),
-            ir::ExprKind::Let { body, .. } => self.expr_opaque(b, body),
+            ir::ExprKind::Let { local, body, .. } => {
+                b.selected_results.get(local).cloned().unwrap_or_else(|| self.expr_opaque(b, body))
+            }
             ir::ExprKind::If { then, otherwise, .. } => {
                 self.expr_opaque(b, then).join(self.expr_opaque(b, otherwise))
             }
@@ -1230,8 +1262,8 @@ impl<'a> Lowerer<'a> {
             let mut changed = false;
             for (idx, f) in self.program.fns.iter().enumerate() {
                 let id = FnId(idx as u32);
-                if self.dispatcher_results.contains_key(&id) {
-                    let mut check_arm = |tid: TypeId, ci: u32, arm_body: &ir::Expr| {
+                if let Some(dispatcher) = self.dispatcher_results.get(&id) {
+                    dispatcher.visit_arms(&f.body, |tid, ci, arm_body| {
                         if spec_ctors.contains(&(tid, ci)) {
                             return;
                         }
@@ -1249,19 +1281,7 @@ impl<'a> Lowerer<'a> {
                             spec_ctors.insert((tid, ci));
                             changed = true;
                         }
-                    };
-                    if let ir::ExprKind::Match { arms, .. } = &f.body.kind {
-                        for (pat, arm_body) in arms {
-                            if let ir::Pattern::Ctor(tid, ci, _) = pat {
-                                check_arm(*tid, *ci, arm_body);
-                            }
-                        }
-                    } else if let Some(fn_param) = f.locals.first()
-                        && let Type::Def(tid) = *self.program.ty(fn_param.ty)
-                    {
-                        // Single-arm 0-capture collapsed `__apply_N`: its lone constructor is `(tid, 0)`.
-                        check_arm(tid, 0, &f.body);
-                    }
+                    });
                     continue;
                 }
                 if reaches_spec.contains(&id) {
@@ -2015,6 +2035,11 @@ impl<'a> Lowerer<'a> {
                     *state = s;
                 }
                 Ok(())
+            }
+            // The identity binding transfers the call result without acquiring
+            // a second linear handle or changing the caller's borrow mode.
+            K::Let { local, value, .. } if body.selected_results.contains_key(local) => {
+                self.check_expr_lin(body, value, mode, state)
             }
             K::Let { local, value, body: then } => {
                 self.check_expr_lin(body, value, LinUse::Move, state)?;

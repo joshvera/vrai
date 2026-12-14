@@ -44,6 +44,31 @@ impl FnOpacity {
     }
 }
 
+/// Isolation follows individual constructors. After collapse even a top-level
+/// match is user code and the entire body belongs to the sole constructor.
+pub(super) struct Dispatcher {
+    pub(super) result: Opaque,
+    collapsed: Option<TypeId>,
+}
+
+impl Dispatcher {
+    pub(super) fn visit_arms(
+        &self,
+        body: &ir::Expr,
+        mut visit: impl FnMut(TypeId, u32, &ir::Expr),
+    ) {
+        if let Some(tid) = self.collapsed {
+            visit(tid, 0, body);
+        } else if let ir::ExprKind::Match { arms, .. } = &body.kind {
+            for (pat, arm) in arms {
+                if let ir::Pattern::Ctor(tid, ci, _) = pat {
+                    visit(*tid, *ci, arm);
+                }
+            }
+        }
+    }
+}
+
 /// One closure or named-function arm lowered into a defunctionalized `__Fn_N` variant.
 pub(super) struct ClosureArm {
     pub(super) ctor_idx: u32,
@@ -119,7 +144,8 @@ impl<'a> Lowerer<'a> {
             span: ir_span,
         });
 
-        self.dispatcher_results.insert(apply_fn, sig.opacity.ret.clone());
+        self.dispatcher_results
+            .insert(apply_fn, Dispatcher { result: sig.opacity.ret.clone(), collapsed: None });
         self.fn_types.push(FnTypeEntry {
             sig: sig.clone(),
             type_id,
@@ -614,6 +640,10 @@ impl<'a> Lowerer<'a> {
             let func_body = if entry.arms.len() == 1 && entry.arms[0].capture_count == 0 {
                 // Single-constructor, zero-capture function type: skip the `Match` tag dispatch
                 // completely and inline the lone closure body directly as `__apply_N`'s body.
+                self.dispatcher_results.insert(
+                    apply_fn,
+                    Dispatcher { result: entry.sig.opacity.ret.clone(), collapsed: Some(type_id) },
+                );
                 let mut arm = entry.arms.pop().unwrap();
                 let mut map = Vec::with_capacity(arm.locals.len());
                 for i in 0..arm.param_count {

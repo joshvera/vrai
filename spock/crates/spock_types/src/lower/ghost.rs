@@ -112,33 +112,17 @@ fn compute_ghost_info(lowerer: &Lowerer<'_>) -> GhostInfo {
 
     for (i, f) in p.fns.iter().enumerate() {
         let fid = FnId(i as u32);
-        if lowerer.dispatcher_results.contains_key(&fid) {
-            if let K::Match { arms, .. } = &f.body.kind {
-                for (pat, arm_body) in arms {
-                    if let Pattern::Ctor(tid, ci, _) = pat {
-                        let mut reads = false;
-                        let mut calls = Vec::new();
-                        let mut ctors = Vec::new();
-                        scan_fn_expr(p, arm_body, &mut reads, &mut calls, &mut ctors);
-                        if reads {
-                            ghost_ctors.insert((*tid, *ci));
-                        }
-                        ctor_edges.insert((*tid, *ci), (calls, ctors));
-                    }
-                }
-            } else if let Some(fn_param) = f.locals.first()
-                && let Type::Def(tid) = *p.ty(fn_param.ty)
-            {
-                // Single-arm 0-capture collapsed `__apply_N`: its lone constructor is `(tid, 0)`.
+        if let Some(dispatcher) = lowerer.dispatcher_results.get(&fid) {
+            dispatcher.visit_arms(&f.body, |tid, ci, arm_body| {
                 let mut reads = false;
                 let mut calls = Vec::new();
                 let mut ctors = Vec::new();
-                scan_fn_expr(p, &f.body, &mut reads, &mut calls, &mut ctors);
+                scan_fn_expr(p, arm_body, &mut reads, &mut calls, &mut ctors);
                 if reads {
-                    ghost_ctors.insert((tid, 0));
+                    ghost_ctors.insert((tid, ci));
                 }
-                ctor_edges.insert((tid, 0), (calls, ctors));
-            }
+                ctor_edges.insert((tid, ci), (calls, ctors));
+            });
             continue;
         }
         let mut reads = false;

@@ -1104,11 +1104,11 @@ struct Lowerer<'a> {
     action_self_mode: HashMap<ActionId, ast::SelfMode>,
     /// Receiver move/borrow mode for trait functions (non-trait fns default to Borrow).
     fn_self_mode: HashMap<FnId, ast::SelfMode>,
-    /// Caller-visible trait results. A trait's Self is concrete inside its impl.
+    /// Effect handler results. Plain trait Self is specific to the dispatch site.
     fn_ret_opaque: HashMap<FnId, Opaque>,
     /// Every generated dispatcher, including those returning concrete values.
     /// Its display name can also be a user function's name.
-    dispatcher_results: HashMap<FnId, Opaque>,
+    dispatcher_results: HashMap<FnId, defunc::Dispatcher>,
     /// Explicit interfaces on source declarations, excluding receivers. Synthetic
     /// functions can have the same display name but never inherit these annotations.
     fn_shapes: HashMap<FnId, defunc::FnOpacity>,
@@ -1277,6 +1277,9 @@ struct Body {
     file: u32,
     /// Opacity shape of any local holding `any Trait` or a tuple containing one.
     local_opaque: HashMap<LocalId, Opaque>,
+    /// Identity bindings for selected trait calls. A concrete alias can call
+    /// the same function, even without a receiver, with a different result shape.
+    selected_results: HashMap<LocalId, Opaque>,
     action_return: Opaque,
     /// Span of the first trait constructor (`Net::init()`) called in this body, if any.
     trait_ctor_span: Option<ir::Span>,
@@ -1457,6 +1460,7 @@ impl<'a> Lowerer<'a> {
             ctx,
             file: self.unit().index,
             local_opaque: HashMap::new(),
+            selected_results: HashMap::new(),
             action_return: Opaque::None,
             trait_ctor_span: None,
         }
@@ -4183,6 +4187,38 @@ impl<'a> Lowerer<'a> {
         self.checked_args(b, args, params, name, span, Arguments::Concrete)
     }
 
+    fn method_args(
+        &mut self,
+        b: &mut Body,
+        recv: ir::Expr,
+        args: &[ast::Arg],
+        params: &[Ty],
+        name: &str,
+        span: Span,
+        signature: Arguments<'_>,
+    ) -> R<Vec<ir::Expr>> {
+        let Some((first, trailing)) = params.split_first() else {
+            return err(span, format!("{name} doesn't take a receiver"));
+        };
+        self.expect_ty(recv.ty, *first, span)?;
+        // Signatures exclude a declared self. For positional dot syntax the
+        // receiver instead occupies the first explicit annotation.
+        let shapes = signature.shapes(self);
+        let rest;
+        let trailing_signature = if shapes.len() == params.len()
+            && let Some((first_shape, tail)) = shapes.split_first()
+        {
+            self.check_binding(b, &recv, first_shape, "argument")?;
+            rest = tail.to_vec();
+            Arguments::Indirect(&rest)
+        } else {
+            signature
+        };
+        let mut lowered = vec![recv];
+        lowered.extend(self.checked_args(b, args, trailing, name, span, trailing_signature)?);
+        Ok(lowered)
+    }
+
     fn checked_args(
         &mut self,
         b: &mut Body,
@@ -4216,6 +4252,30 @@ impl<'a> Lowerer<'a> {
                 Ok(arg)
             })
             .collect()
+    }
+
+    /// Bind only a selected Self result whose shape differs from the concrete
+    /// implementation. The fresh ID survives cloning and distinct calls sharing a span.
+    fn selected_call(
+        &self,
+        b: &mut Body,
+        id: FnId,
+        args: Vec<ir::Expr>,
+        trait_key: &str,
+        sig: traits::TraitMethodSig,
+        span: Span,
+    ) -> ir::Expr {
+        use ir::ExprKind as K;
+        let ret = sig.ret;
+        let shape = sig.ret_opaque;
+        let value = self.mk(K::Call(id, args), ret, span);
+        if self.is_effect(trait_key) || !shape.is_opaque() || self.fn_result_opaque(id) == shape {
+            return value;
+        }
+        let local = b.fresh("__selected", ret, span);
+        b.selected_results.insert(local, shape);
+        let body = self.mk(K::Local(local), ret, span);
+        self.mk(K::Let { local, value: Box::new(value), body: Box::new(body) }, ret, span)
     }
 
     fn call_expr(
@@ -4288,7 +4348,7 @@ impl<'a> Lowerer<'a> {
                         ),
                     );
                 }
-                if let Some(Callable::Fn { id, params, ret }) =
+                if let Some(Callable::Fn { id, params, .. }) =
                     self.callables.get(&sig.impl_key).cloned()
                 {
                     if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
@@ -4296,7 +4356,7 @@ impl<'a> Lowerer<'a> {
                     }
                     let lowered =
                         self.checked_args(b, args, &params, &label, span, Arguments::Function(id))?;
-                    return Ok(self.mk(K::Call(id, lowered), ret, span));
+                    return Ok(self.selected_call(b, id, lowered, &inst_key, sig, span));
                 }
                 return Ok(self.mk(K::Bool(false), sig.ret, span));
             }
@@ -4574,7 +4634,7 @@ impl<'a> Lowerer<'a> {
                             ),
                         );
                     }
-                    if let Some(Callable::Fn { id, params, ret }) =
+                    if let Some(Callable::Fn { id, params, .. }) =
                         self.callables.get(&sig.impl_key).cloned()
                     {
                         if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
@@ -4588,7 +4648,7 @@ impl<'a> Lowerer<'a> {
                             span,
                             Arguments::Function(id),
                         )?;
-                        return Ok(self.mk(K::Call(id, args), ret, span));
+                        return Ok(self.selected_call(b, id, args, &trait_key, sig, span));
                     }
                 }
             }
@@ -4678,19 +4738,12 @@ impl<'a> Lowerer<'a> {
                     ),
                 );
             }
-            if let Some(Callable::Fn { id, params, ret }) =
+            if let Some(Callable::Fn { id, params, .. }) =
                 self.callables.get(&sig.impl_key).cloned()
             {
-                let mut lowered = vec![recv];
-                lowered.extend(self.checked_args(
-                    b,
-                    args,
-                    &params[1..],
-                    name,
-                    span,
-                    Arguments::Function(id),
-                )?);
-                return Ok(self.mk(K::Call(id, lowered), ret, span));
+                let lowered =
+                    self.method_args(b, recv, args, &params, name, span, Arguments::Function(id))?;
+                return Ok(self.selected_call(b, id, lowered, &trait_key, sig, span));
             }
             // Authoring without an impl: typecheck args against trait signature.
             let _ = self.call_args(b, args, &sig.params[1..], name, span)?;
@@ -4708,15 +4761,15 @@ impl<'a> Lowerer<'a> {
                 Some(Callable::Fn { id, params, ret })
                     if !params.is_empty() && params[0] == recv.ty =>
                 {
-                    let mut lowered = vec![recv];
-                    lowered.extend(self.checked_args(
+                    let lowered = self.method_args(
                         b,
+                        recv,
                         args,
-                        &params[1..],
+                        &params,
                         &key,
                         span,
                         Arguments::Function(id),
-                    )?);
+                    )?;
                     return Ok(self.mk(K::Call(id, lowered), ret, span));
                 }
                 Some(Callable::Action { .. }) => {
@@ -6886,15 +6939,15 @@ impl<'a> Lowerer<'a> {
                     else {
                         return Ok(None);
                     };
-                    let mut lowered = vec![recv];
-                    lowered.extend(self.checked_args(
+                    let lowered = self.method_args(
                         b,
+                        recv,
                         args,
-                        &params[1..],
+                        &params,
                         &format!("{trait_key}::{}", method.text),
                         e.span,
                         Arguments::Action(id),
-                    )?);
+                    )?;
                     return Ok(Some(ActionCall {
                         action: id,
                         args: lowered,
@@ -6920,15 +6973,8 @@ impl<'a> Lowerer<'a> {
                         format!("{key} doesn't take `self`; call it as `{key}(..)`"),
                     );
                 }
-                let mut lowered = vec![recv];
-                lowered.extend(self.checked_args(
-                    b,
-                    args,
-                    &params[1..],
-                    &key,
-                    e.span,
-                    Arguments::Action(id),
-                )?);
+                let lowered =
+                    self.method_args(b, recv, args, &params, &key, e.span, Arguments::Action(id))?;
                 Ok(Some(ActionCall {
                     action: id,
                     args: lowered,
