@@ -59,19 +59,44 @@ come from different revisions. The archived CLI reports `(unknown)`. Only
 that specific local build record is admitted with this version string.
 Its revision comes from the build record. Neither pin authenticates a release.
 
-**Hosted run for delivery.** On a fresh GitHub-hosted Ubuntu runner, use the
-pilot head for these recipes and a separate clean checkout of
-`7ec8ff3e15a7bc481f47def366422fc67339653e` for the Rust 1.97 locked release
-build of Spock and `ast_dump` as in [spock-bins](../../.github/actions/spock-bins/action.yml).
-Avoid cached binaries from a different commit. Supply an independently
-retained BUILD using the same seven fields as local.json with provenance
-`hosted-pin`, both revisions set to that full base, the exact clean
-`spock 0.15.0 (<short base>)` version, and the two tool SHA-256 values.
-Only standalone executable distribution is modeled, so release and executable
-digests must coincide. Run all three recipes. Keep the build record, receipt,
-artifacts and logs for review. This checks a hosted build. A shipped binary
-needs independent release authentication and admission of its reviewed
-profile. A package archive, signature or build attestation is outside v1.
+## Experimental hosted reproduction
+
+A push to `codex/evidence-273` alone triggers the [read-only workflow](../../.github/workflows/invocation-binding.yml).
+It checks out the pushed pilot and a separate full repository at
+`7ec8ff3e15a7bc481f47def366422fc67339653e` on GitHub-hosted Ubuntu 24.04.
+Neither checkout persists credentials.
+
+* `just hosted-prepare` checks both revisions and clean trees, the base
+  history, request pin and source agreement. It reserves a fresh private
+  runner directory. `just test-hosted BASE PILOT SCRATCH` exercises Git
+  abbreviation length, path separation, missing pins and archive failures.
+* `just hosted-build` builds Spock and `ast_dump` with locked Rust 1.97
+  release builds using an empty Cargo home and target. No binary cache
+  participates. It checks the context again and hashes the tools before
+  the first invocation. The expected version uses the base checkout's own
+  Git abbreviation, just as [build.rs](../../spock/crates/spock/build.rs)
+  does. The observed CLI version must match in full. The build record
+  uses `hosted-pin`. Only standalone executable distribution is modeled,
+  so release and executable digests must coincide.
+* `just reproduce ROOT` runs the three recipes above with conflicting
+  parent settings to exercise environment isolation. It requires the
+  two-process and budget controls, captures and verifies a fresh run, then
+  checks that the CLI rejects a resealed prior report for the receipt
+  mismatch. A failing command fails the job even when logs are piped.
+* `just pack ROOT` retains diagnostics after a failed build or experiment,
+  provided preparation succeeded. It refuses links and special files.
+  Only successful packaging enables the two fixed upload paths. The
+  reference archive holds checkout and run identity, independent build
+  pins and the collector receipt. The evidence archive holds logs,
+  controls and the capture. Failed jobs may have partial archives.
+  Neither archive includes executables, checkout metadata directories
+  or the Cargo home.
+
+For review, match the pushed SHA, run ID and attempt in both artifact
+names to the successful job. Check the tar digests in its log. Retain
+the reference archive independently of the capture. Reverification
+requires the same executable bytes. The hosted build and archived hashes
+provide no release authentication.
 
 ## What the receipt establishes
 
