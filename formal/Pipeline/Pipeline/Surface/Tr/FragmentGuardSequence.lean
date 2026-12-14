@@ -590,8 +590,11 @@ variable (r : LocalPair)
 
 def projection : SExpr := .mk (.field (.mk .selfValue r.base) r.field) r.proj
 
-def term : SExpr := if r.localFirst then .mk (.binary .eq r.ref.name r.projection) r.root
-  else .mk (.binary .eq r.projection r.ref.name) r.root
+def comparison (op : _root_.Surface.BinaryOp) : SExpr :=
+  if r.localFirst then .mk (.binary op r.ref.name r.projection) r.root
+  else .mk (.binary op r.projection r.ref.name) r.root
+
+def term : SExpr := r.comparison .eq
 
 /-- A local named None can defer even on the left. Use the same context
 probe as the general integer pair proof, independently of field lookup. -/
@@ -605,15 +608,16 @@ def marks : Writes :=
 def info : Series.Info := ⟨r.marks,r.marks,3⟩
 
 private theorem test {ns : List String} {rule : Scope.Rule}
+    {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
     (hit : r.ref.use.text ∈ ns) (use : rule.localName r.ref.use.text)
     (field : rule.projection .receiver r.projection) :
-    Scope.Test ns rule r.term r.marks 3 := by
+    Scope.Test ns rule (r.comparison op) r.marks 3 := by
   have x := Scope.Number.use (rule := rule) r.ref use
   have y := Scope.Number.field (rule := rule) .receiver r.base r.field r.proj field
-  unfold term marks
+  unfold comparison marks
   split
-  · exact .compare r.root (.inr ⟨rfl,.inl (by exact hit)⟩) x y
-  · exact .compare r.root (.inr ⟨rfl,.inr (by exact hit)⟩) y x
+  · exact .compare r.root (cmp.imp_right fun eq => ⟨eq,.inl (by exact hit)⟩) x y
+  · exact .compare r.root (cmp.imp_right fun eq => ⟨eq,.inr (by exact hit)⟩) y x
 
 end LocalPair
 
@@ -624,7 +628,7 @@ private def localPair : SExpr → Option LocalPair
     some ⟨⟨x,q,t⟩,b,f,p,sp,false⟩
   | _ => none
 
-def initializer : Annotated.Picker := fun ρ e =>
+def equalityPick : Annotated.Picker := fun ρ e =>
   match literalPick ρ e with
   | some t => some t
   | none => do
@@ -632,21 +636,51 @@ def initializer : Annotated.Picker := fun ρ e =>
     guard (r.ref.use.text ∈ ρ .num)
     return (.flag,r.info)
 
+private def lessPair : SExpr → Option LocalPair
+  | .mk (.binary .lt (.mk (.path ⟨[x],q⟩) t) (.mk (.field (.mk .selfValue b) f) p)) sp =>
+    some ⟨⟨x,q,t⟩,b,f,p,sp,true⟩
+  | .mk (.binary .lt (.mk (.field (.mk .selfValue b) f) p) (.mk (.path ⟨[x],q⟩) t)) sp =>
+    some ⟨⟨x,q,t⟩,b,f,p,sp,false⟩
+  | _ => none
+
+/-- Try the entire earlier scanner before the ordered comparison. -/
+def initializer : Annotated.Picker := fun ρ e =>
+  match equalityPick ρ e with
+  | some t => some t
+  | none => do
+    let r ← lessPair e
+    guard (r.ref.use.text ∈ ρ .num)
+    return (.flag,r.info)
+
 private theorem picked {j} (hit : initializer ρ e = some (j,a)) :
     literalPick ρ e = some (j,a) ∨
-    ∃ r : LocalPair, r.ref.use.text ∈ ρ .num ∧ e = r.term ∧ j = .flag ∧ a = r.info := by
-  unfold initializer at hit
-  split at hit
-  · exact .inl (by rename_i ok; exact ok.trans hit)
-  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
-  obtain ⟨r,pick,_,ok,eq⟩ := hit
-  cases eq
-  refine .inr ⟨r,?_,?_,rfl,rfl⟩
-  · by_cases mem : r.ref.use.text ∈ ρ .num
+    ∃ (op : _root_.Surface.BinaryOp) (r : LocalPair), (op = .lt ∨ op = .eq) ∧
+      r.ref.use.text ∈ ρ .num ∧ e = r.comparison op ∧ j = .flag ∧ a = r.info := by
+  have found (p : Option LocalPair) (ok : (do
+      let r ← p
+      guard (r.ref.use.text ∈ ρ .num)
+      return (DualTail.Kind.flag,r.info)) = some (j,a)) :
+      ∃ r, p = some r ∧ r.ref.use.text ∈ ρ .num ∧ j = .flag ∧ a = r.info := by
+    simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+    obtain ⟨r,pick,_,live,eq⟩ := ok
+    cases eq
+    refine ⟨r,pick,?_,rfl,rfl⟩
+    by_cases mem : r.ref.use.text ∈ ρ .num
     · exact mem
-    · simp [guard,mem] at ok
-  · unfold localPair at pick
+    · simp [guard,mem] at live
+  unfold initializer equalityPick at hit
+  split at hit
+  · rename_i eq
+    split at eq
+    · exact .inl (by rename_i ok; exact ok.trans (eq.trans hit))
+    obtain ⟨r,pick,mem,rfl,rfl⟩ := found (localPair e) (eq.trans hit)
+    refine .inr ⟨.eq,r,.inr rfl,mem,?_,rfl,rfl⟩
+    unfold localPair at pick
     split at pick <;> cases pick <;> rfl
+  obtain ⟨r,pick,mem,rfl,rfl⟩ := found (lessPair e) hit
+  refine .inr ⟨.lt,r,.inl rfl,mem,?_,rfl,rfl⟩
+  unfold lessPair at pick
+  split at pick <;> cases pick <;> rfl
 
 abbrev Rule := Context → SExpr → DualTail.Kind → Series.Info → Prop
 abbrev Hit (pick : Annotated.Picker) : Rule := fun ρ e j a => pick ρ e = some (j,a)
@@ -692,7 +726,7 @@ private theorem Plan.extend (plan : Plan sp ρ ss w k) : Proposed sp ρ ss w k :
   apply Steps.map plan
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,literalPick,less,forward,ok]
+  rw [initializer,equalityPick,literalPick,less,forward,ok]
 
 /-- The inferred binding rule remains a specialization with no annotation. -/
 theorem Plan.bind (b : Sequential.Binding) {ρ j ss a w k}
@@ -753,11 +787,12 @@ private theorem field_input {env want i rev op} {r : FieldLt} (placed : Syntax.P
 /-- Only the projection can be moved to the receiver view. The path
 must keep its lexical evidence from the incoming action scope. -/
 private theorem LocalPair.derive (r : LocalPair) {env want i}
+    {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
     (placed : Syntax.Placed h.2) (sig : Signature s h) (has : h.2.selfParam.isSome = true)
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
     (hit : r.ref.use.text ∈ ρ .num)
-    (val : expr s h.1.isSome 16 env false want r.term = some i) :
-    Scope.Test (ρ .num) (Scope.resolved s (view h) (ρ .num)) r.term r.marks 3 ∧
+    (val : expr s h.1.isSome 16 env false want (r.comparison op) = some i) :
+    Scope.Test (ρ .num) (Scope.resolved s (view h) (ρ .num)) (r.comparison op) r.marks 3 ∧
       3 ≤ i.size.nodes := by
   have signature := receiver_signature sig has
   have transport {w t} (sub : expr s h.1.isSome 15 env false w r.projection = some t) :
@@ -771,11 +806,11 @@ private theorem LocalPair.derive (r : LocalPair) {env want i}
       obtain ⟨_,⟨_,_,rfl⟩,_,_,_,_,rfl⟩ := sub
       exact Nat.le_refl 2
   have withPath {w t} (sub : expr s h.1.isSome 15 env false w r.projection = some t) :
-      Scope.Test (ρ .num) (Scope.resolved s (view h) (ρ .num)) r.term r.marks 3 ∧
+      Scope.Test (ρ .num) (Scope.resolved s (view h) (ρ .num)) (r.comparison op) r.marks 3 ∧
       2 ≤ t.size.nodes := by
     obtain ⟨inp,sz⟩ := transport sub
-    exact ⟨r.test hit hit ⟨inp,by simp [FieldCopy.Base.paths]⟩,sz⟩
-  unfold LocalPair.term at val
+    exact ⟨r.test cmp hit hit ⟨inp,by simp [FieldCopy.Base.paths]⟩,sz⟩
+  unfold LocalPair.comparison at val
   split at val <;> obtain ⟨_,_,_,_,l,rhs,_,size,_⟩ := Operands.sizes_of val
   · obtain ⟨test,sz⟩ := withPath rhs
     exact ⟨test,by rw [size]; simp [node]; omega⟩
@@ -832,8 +867,8 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
     (val : expr s h.1.isSome 16 env false want e = some i) :
     Resolved s h ρ e j a ∧ a.height ≤ i.size.nodes := by
-  rcases (picked ok).symm with ⟨r,hit,rfl,rfl,rfl⟩ | lit
-  · obtain ⟨test,sz⟩ := r.derive placed sig has same hit val
+  rcases (picked ok).symm with ⟨op,r,cmp,hit,rfl,rfl,rfl⟩ | lit
+  · obtain ⟨test,sz⟩ := r.derive cmp placed sig has same hit val
     exact ⟨.pair test,sz⟩
   rcases chosen lit with old | ⟨op,rev,r,cmp,rfl,rfl,rfl⟩
   · exact ⟨.prior old,(value old).size val⟩
@@ -842,8 +877,8 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
 
 private theorem initial_range {j} (ok : initializer ρ e = some (j,a))
     (loc : Syntax.Located p e) : Fits e.sp a.marks := by
-  rcases (picked ok).symm with ⟨r,hit,rfl,rfl,rfl⟩ | lit
-  · exact (r.test (rule := Scope.syntaxRule) hit trivial trivial).ranges loc
+  rcases (picked ok).symm with ⟨op,r,cmp,hit,rfl,rfl,rfl⟩ | lit
+  · exact (r.test (rule := Scope.syntaxRule) cmp hit trivial trivial).ranges loc
   rcases chosen lit with old | ⟨op,rev,r,cmp,rfl,rfl,rfl⟩
   · exact (value old).range loc
   exact ⟨(Mixed.numeric_positions (field_tree cmp rev r) loc).1,by simp [fieldInfo,LocalRange]⟩
@@ -1034,7 +1069,7 @@ theorem keep_forward (hit : analyzeWith forward sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,literalPick,less,ok]
+  rw [initializer,equalityPick,literalPick,less,ok]
 
 /-- Adding equality preserves all previous syntax schedules and budgets. -/
 theorem keep_less (hit : analyzeWith less sp ρ ss = some (w,k)) :
@@ -1043,10 +1078,20 @@ theorem keep_less (hit : analyzeWith less sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,literalPick,ok]
+  rw [initializer,equalityPick,literalPick,ok]
 
 /-- Prior receiver and local-only schedules retain both tables and fuel. -/
 theorem keep_literal (hit : analyzeWith literalPick sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) := by
+  apply Steps.analyzed
+  apply Steps.map (analyze_sound hit)
+  intro ρ e j a ok
+  unfold Hit at ok ⊢
+  rw [initializer,equalityPick,ok]
+
+/-- Exact schedule preservation includes the inferred fuel, even for
+suffixes with a nonempty incoming lexical environment. -/
+theorem keep_equality (hit : analyzeWith equalityPick sp ρ ss = some (w,k)) :
     analyze sp ρ ss = some (w,k) := by
   apply Steps.analyzed
   apply Steps.map (analyze_sound hit)
@@ -1613,15 +1658,20 @@ theorem complete (shadow : Bool) :
 
 /-- Read the incoming x, including when the result itself binds x.
 An integer nested in the next guard must not replace the Boolean result. -/
-def pathBody (rev shadow : Bool) (fieldName := "n") (annotation := "Bool")
+def pathComparison (op : _root_.Surface.BinaryOp) (rev shadow : Bool)
+    (fieldName := "n") (annotation := "Bool")
     (name := "x") : List SStmt :=
   match ActionTypes.statements shadow (some annotation) with
   | a :: c :: .let_ p ann _ _ :: rest =>
     let pair := if rev then (ref name 135,ReceiverGuard.projection fieldName 139)
       else (ReceiverGuard.projection fieldName 135,ref name 144)
-    let e := Expr.mk (.binary .eq pair.1 pair.2) ⟨135,145⟩
+    let e := Expr.mk (.binary op pair.1 pair.2) ⟨135,145⟩
     a :: c :: .let_ p ann e ⟨130,145⟩ :: rest
   | _ => []
+
+def pathBody (rev shadow : Bool) (fieldName := "n") (annotation := "Bool")
+    (name := "x") : List SStmt :=
+  pathComparison .eq rev shadow fieldName annotation name
 
 def pathMarks (rev shadow : Bool) : Writes :=
   let visits : TypeWrites := if rev then
@@ -1630,25 +1680,53 @@ def pathMarks (rev shadow : Bool) : Writes :=
   let pos : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
   actionMarks shadow visits [(pos,"x")]
 
+theorem pair_schedule {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (pathComparison op rev shadow) =
+      some (pathMarks rev shadow,19) := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> rfl
+
 theorem path_schedule (rev shadow : Bool) :
     ActionScope.analyze ⟨180,184⟩ DualTail.empty (pathBody rev shadow) =
-      some (pathMarks rev shadow,19) := by
-  cases rev <;> cases shadow <;> rfl
+      some (pathMarks rev shadow,19) :=
+  pair_schedule (.inr rfl) rev shadow
 
 theorem path_gain (rev shadow : Bool) :
     ActionScope.analyzeWith ActionScope.literalPick ⟨180,184⟩ DualTail.empty
       (pathBody rev shadow) = none := by
   cases rev <;> cases shadow <;> rfl
 
-theorem path_valid (rev shadow : Bool) :
-    ∃ src, Valid (graphWith (pathBody rev shadow)) "demo" src ∧ src.size = ⟨72,9⟩ := by
-  suffices h : (bounded (graphWith (pathBody rev shadow)) "demo").map Source.size = some ⟨72,9⟩ by
+theorem less_gain (rev shadow : Bool) :
+    ActionScope.analyzeWith ActionScope.equalityPick ⟨180,184⟩ DualTail.empty
+      (pathComparison .lt rev shadow) = none := by
+  cases rev <;> cases shadow <;> rfl
+
+theorem pair_valid {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ∃ src, Valid (graphWith (pathComparison op rev shadow)) "demo" src ∧ src.size = ⟨72,9⟩ := by
+  suffices h : (bounded (graphWith (pathComparison op rev shadow)) "demo").map Source.size = some ⟨72,9⟩ by
     obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
     exact ⟨_,bounded_iff.mp ok,sz⟩
-  cases rev <;> cases shadow <;> decide +kernel
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> decide +kernel
+
+theorem path_valid (rev shadow : Bool) :
+    ∃ src, Valid (graphWith (pathBody rev shadow)) "demo" src ∧ src.size = ⟨72,9⟩ :=
+  pair_valid (.inr rfl) rev shadow
 
 /-- The field cannot resolve to the local x. The initializer also cannot
 use an unbound y, even when that is the name being introduced. -/
+theorem pair_rejected {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (pathComparison op rev shadow "x") =
+      some (pathMarks rev shadow,19) ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (pathComparison op rev shadow "n" "Int") = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (pathComparison op rev shadow "n" "Bool" "y") = none ∧
+    ∀ ss ∈ [pathComparison op rev shadow "x",pathComparison op rev shadow "n" "Int",
+        pathComparison op rev shadow "n" "Bool" "y"],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
+  simp only [List.forall_mem_cons]
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> exact ⟨rfl,rfl,rfl,by decide +kernel⟩
+
 theorem path_rejected (rev shadow : Bool) :
     ActionScope.analyze ⟨180,184⟩ DualTail.empty (pathBody rev shadow "x") =
       some (pathMarks rev shadow,19) ∧
@@ -1656,19 +1734,47 @@ theorem path_rejected (rev shadow : Bool) :
     ActionScope.analyze ⟨180,184⟩ DualTail.empty (pathBody rev shadow "n" "Bool" "y") = none ∧
     ∀ ss ∈ [pathBody rev shadow "x",pathBody rev shadow "n" "Int",
         pathBody rev shadow "n" "Bool" "y"],
-      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
-  simp only [List.forall_mem_cons]
-  cases rev <;> cases shadow <;> exact ⟨rfl,rfl,rfl,by decide +kernel⟩
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone :=
+  pair_rejected (.inr rfl) rev shadow
 
 /-- The same initializer can no longer select x after a Boolean x
 has hidden the incoming integer in the action scope. -/
+theorem pair_hidden {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let incoming := DualTail.push DualTail.empty "x" .num
+    let hidden := DualTail.push incoming "x" .flag
+    let suffix := (pathComparison op rev shadow).drop 2
+    (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> exact ⟨rfl,rfl⟩
+
 theorem path_hidden (rev shadow : Bool) :
     let incoming := DualTail.push DualTail.empty "x" .num
     let hidden := DualTail.push incoming "x" .flag
     let suffix := (pathBody rev shadow).drop 2
     (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
-      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
-  cases rev <;> cases shadow <;> exact ⟨rfl,rfl⟩
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none :=
+  pair_hidden (.inr rfl) rev shadow
+
+theorem pair_complete {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let ss := pathComparison op rev shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (pathMarks rev shadow) st ∧
+      (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := pair_valid cmp rev shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (pathComparison op rev shadow))
+      (file := fileWith (pathComparison op rev shadow))
+      (outer := ⟨112,233⟩) (pair_schedule cmp rev shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (pathComparison op rev shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
 
 theorem path_complete (rev shadow : Bool) :
     let ss := pathBody rev shadow
@@ -1678,15 +1784,7 @@ theorem path_complete (rev shadow : Bool) :
       Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (pathMarks rev shadow) st ∧
       (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
       stepActOf st .int src.next.resolved (Model.selfTy .int) true =
-        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
-  obtain ⟨src,v,_⟩ := path_valid rev shadow
-  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
-    ActionScope.complete (h := stepWith (pathBody rev shadow))
-      (file := fileWith (pathBody rev shadow))
-      (outer := ⟨112,233⟩) (path_schedule rev shadow) v rfl (.tail _ (.head _)) rfl rfl
-      (GuardSequence.other_headers (pathBody rev shadow))
-  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
-  rw [Compare.selectedWith v]
-  exact entry
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 :=
+  pair_complete (.inr rfl) rev shadow
 
 end Pipeline.Surface.Tr.Fragment.Witness.ActionField

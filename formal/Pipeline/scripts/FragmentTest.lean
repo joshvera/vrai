@@ -1294,7 +1294,14 @@ open Surface
             ``Witness.ActionField.path_valid,
             ``Witness.ActionField.path_rejected,
             ``Witness.ActionField.path_hidden,
-            ``Witness.ActionField.path_complete]] do
+            ``Witness.ActionField.path_complete,
+            ``ActionScope.keep_equality,
+            ``Witness.ActionField.pair_schedule,
+            ``Witness.ActionField.less_gain,
+            ``Witness.ActionField.pair_valid,
+            ``Witness.ActionField.pair_rejected,
+            ``Witness.ActionField.pair_hidden,
+            ``Witness.ActionField.pair_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1665,7 +1672,10 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
       if pathOperand then
-        if rev then .eq (.var "step.x") (.var "self") else .eq (.var "self") (.var "step.x")
+        let x := TypedTLA.Expr.var "step.x"
+        let receiver := TypedTLA.Expr.var "self"
+        let (lhs,rhs) := if rev then (x,receiver) else (receiver,x)
+        if equality then .eq lhs rhs else .lt lhs rhs
       else receiverComparison equality rev
     | none => if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
   let inner := TypedTLA.Expr.letIn key (.intLit 1) (.lt (.var key) (.intLit 2))
@@ -1721,15 +1731,13 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
         let bad := Witness.Compare.graphWith ss
         ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
           s!"{context} invalid receiver initializer"
-  for rev in [false,true] do
-    let body := @Witness.ActionField.pathBody rev shadow
-    let context := s!"{label} local and receiver equality rev={rev}"
-    checkActionLocals shadow (Witness.Compare.graphWith (body "n" "Bool" "x")) context
-      [⟨115,118⟩,⟨131,135⟩] (some rev) true true
-    for ss in [body "x" "Bool" "x",body "n" "Int" "x",body "n" "Bool" "y"] do
-      let bad := Witness.Compare.graphWith ss
-      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
-        s!"{context} invalid path initializer"
+      let path := @Witness.ActionField.pathComparison op rev shadow
+      checkActionLocals shadow (Witness.Compare.graphWith (path "n" "Bool" "x"))
+        s!"{context} local operand" [⟨115,118⟩,⟨131,135⟩] (some rev) equality true
+      for ss in [path "x" "Bool" "x",path "n" "Int" "x",path "n" "Bool" "y"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{context} invalid path initializer"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
