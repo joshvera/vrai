@@ -20,6 +20,9 @@ def compute (lo pos : Nat) (e : SExpr) : SExpr :=
   blockAt ⟨lo,pos+11⟩
     ([.let_ (.mk (.path (Witness.path "x" lo)) ⟨lo,lo+1⟩) none e ⟨lo,pos⟩], readX pos)
 
+def guardedRead (lo pos : Nat) (e : SExpr) :=
+  blockAt ⟨lo,pos+11⟩ ([.require e ⟨lo,pos⟩],readX pos)
+
 def localResult (pos : Nat) : Writes := ⟨returned pos,xNames pos⟩
 
 def nestedAt (start : Nat) (ss : List SStmt) (qs : List Int) :=
@@ -36,6 +39,9 @@ inductive Arm : SExpr → Writes → Prop where
   | placed (start : Nat) (qs : List Int) {ss w} (shape : Series ss (start+4*qs.length) w)
       (room : start+4*qs.length ≤ 168) :
       Arm (nestedAt start ss qs) (Levels.marks start w qs)
+  | requireLt {lo pos l r sp w n} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp)) :
+      Arm (guardedRead lo pos (.mk (.binary .lt l r) sp)) (w.thenWrite (localResult pos))
 
 /-- With a nonempty series, the first initializer is already located
 before useX. Only an empty series needs a separate span check. -/

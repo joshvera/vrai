@@ -68,7 +68,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.sample_arms, ``ChoiceList.control,
       ``Levels.descendAt, ``ChoiceList.Arm.series, ``ChoiceList.nested_checked,
       ``ChoiceList.Arm.width, ``ChoiceList.Arms.before, ``ChoiceList.placement,
-      ``ChoiceList.compact_series, ``ChoiceList.second_control, ``ChoiceList.third_control] do
+      ``ChoiceList.compact_series, ``ChoiceList.second_control, ``ChoiceList.third_control,
+      ``ChoiceList.Input.condition, ``ChoiceList.condition_lt, ``ChoiceList.require_read,
+      ``ChoiceList.guarded_checked, ``ChoiceList.guarded_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -450,7 +452,38 @@ private def placementMutations : IO Unit := do
         (Fragment.bounded bad "demo").isNone do
       throw (IO.userError "expected isolated span rejection")
 
+private def guardedReadMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.guardedSiblings
+  for (n,ns,err) in [(6,[12,8,8,12],false),(7,[12,9,12],false),
+      (max-3,[12,max-1,12],false),(max-2,[12,max,12],true),(max-1,[],true)] do
+    let _ ← check "guarded read" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "guarded read refused")
+  localReads st ([153,160,177,189].map fun lo => (lo,"x"))
+  let .ok t := trFull st | throw (IO.userError "guarded read translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [.letAct y b first,.req (.lt l r) ret,next,last]) := m.next
+    | throw (IO.userError "missing guarded sibling")
+  let inclusive := TypedTLA.Action.letAct x a (.any [.letAct y b first,.req (.le l r) ret,next,last])
+  unless decide (m.evA (targetEnv 7) inclusive = ([.int 12,.int 9,.int 9,.int 12],false)) do
+    throw (IO.userError "inclusive guard did not duplicate the boundary result")
+  -- Extend the shadow across the guard alone. It disables a true arm
+  -- and masks overflow without changing the surviving siblings.
+  let leaked := TypedTLA.Action.letAct x a (.any [.letAct y b (.any [first,.req (.lt l r) ret]),next,last])
+  unless decide (m.evA (targetEnv 6) leaked = ([.int 12,.int 8,.int 12],false)) &&
+      decide (m.evA (targetEnv (max-2)) leaked = ([.int 12,.int max,.int 12],false)) do
+    throw (IO.userError "leaked shadow failed to distinguish guard success and error")
+  -- Both sides resolve x. At max-3 only the right operand overflows.
+  let both := ChoiceList.guardedRead 158 170
+    (.mk (.binary .lt (Levels.shift 159 1) (Levels.shift 163 2)) ⟨160,166⟩)
+  let pair := ChoiceList.model [both,readX 182]
+  for (n,ns,err) in [(max-4,[max-2,max-2],false),(max-3,[max-1],true),(max-2,[max],true)] do
+    let _ ← check "two guard reads" pair n ns err (report := false)
+  let .ok two := Pipeline.Surface.Front.run pair "demo" | throw (IO.userError "two reads refused")
+  localReads two ([160,164,177,189].map fun lo => (lo,"x"))
+
 #eval show IO Unit from do
+  guardedReadMutations
   placementMutations
   choiceListMutations
   levelMutations

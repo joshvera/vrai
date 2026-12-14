@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.ChoiceInput
+import Pipeline.Surface.Tr.Preservation.GuardedRead
 
 /-! # Experimental #249, deriving each alternative from its source check -/
 
@@ -33,18 +33,10 @@ private theorem local_fit (pos : Nat) : Fits ⟨pos,pos+10⟩ (localResult pos) 
   constructor <;> constructor <;>
     simp [localResult,returned,xNames,Syntax.Inside,Mixed.Distinct,Span.mk.injEq]
 
-open _root_.Surface.Check in
-/-- The new x is available only to the return. Its initializer must use
-the preexisting scope, even when another arm has already shadowed x. -/
-theorem bind_checked {lo pos flat n} (tree : Operand e w flat n) (bare : Unambiguous e)
-    (loc : Syntax.Located ⟨lo,pos⟩ e) (inside : Syntax.Inside ⟨143,230⟩ (compute lo pos e).sp)
-    (enums : s.enums = [("E",["A","B"])]) (input : Input s (compute lo pos e)) :
-    Checked (compute lo pos e) (w.thenWrite (localResult pos)) := by
-  obtain ⟨t,init,size⟩ := input.initializer
-  have ty := series_int enums Aligned.start tree bare init
-  have height := operand_depth tree init
+private theorem read_layout {lo pos} (loc : Syntax.Located ⟨lo,pos⟩ e)
+    (inside : Syntax.Inside ⟨143,230⟩ ⟨lo,pos+11⟩) (fit : Fits e.sp w) :
+    Syntax.Located ⟨89,233⟩ e ∧ Fits ⟨lo,pos+11⟩ (w.thenWrite (localResult pos)) := by
   have part := Mixed.within loc
-  change Syntax.Inside ⟨143,230⟩ ⟨lo,pos+11⟩ at inside
   have left : Syntax.Inside ⟨lo,pos+11⟩ e.sp := by
     unfold Syntax.Inside at part ⊢
     dsimp at part ⊢
@@ -59,14 +51,43 @@ theorem bind_checked {lo pos flat n} (tree : Operand e w flat n) (bare : Unambig
       unfold Syntax.Inside at inside ok ⊢
       dsimp at inside ok ⊢
       omega) ok⟩
+  have ret := local_fit pos
+  exact ⟨wide,(Mixed.join .number fit.1 ret.1 left right part.2.2).2,
+    (Mixed.local_join left right part.2.2 fit.2 ret.2).1⟩
+
+theorem guarded_checked {lo pos l r sp n} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
+    (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp))
+    (inside : Syntax.Inside ⟨143,230⟩ ⟨lo,pos+11⟩)
+    (input : Input s (guardedRead lo pos (.mk (.binary .lt l r) sp))) :
+    Checked (guardedRead lo pos (.mk (.binary .lt l r) sp)) (w.thenWrite (localResult pos)) := by
+  obtain ⟨wide,fit⟩ := read_layout loc inside (test.ranges loc)
+  obtain ⟨height,bound,guard⟩ := condition_lt test wide input
+  apply Checked.block fit
+  constructor
+  · intro s h id st p a live
+    exact require_read 99968 pos _ p test (by omega) bound a live
+  · intro id cx Δ visible _ hits disp names
+    simp only [Writes.thenWrite] at hits names
+    obtain ⟨later,uses⟩ := List.forall_mem_append.mp names
+    obtain ⟨_,cond⟩ := guard (id := id) visible disp uses
+    obtain ⟨seen,typed⟩ := visible "x" rfl
+    exact .require _ cond (.ret _ _ rfl ((List.forall_mem_append.mp hits).1 _ (.head _))
+      (.read (Witness.ident "x" (pos+7)) (later _ (.head _)) seen typed))
+
+open _root_.Surface.Check in
+/-- The new x is available only to the return. Its initializer must use
+the preexisting scope, even when another arm has already shadowed x. -/
+theorem bind_checked {lo pos flat n} (tree : Operand e w flat n) (bare : Unambiguous e)
+    (loc : Syntax.Located ⟨lo,pos⟩ e) (inside : Syntax.Inside ⟨143,230⟩ (compute lo pos e).sp)
+    (enums : s.enums = [("E",["A","B"])]) (input : Input s (compute lo pos e)) :
+    Checked (compute lo pos e) (w.thenWrite (localResult pos)) := by
+  obtain ⟨t,init,size⟩ := input.initializer
+  have ty := series_int enums Aligned.start tree bare init
+  have height := operand_depth tree init
+  obtain ⟨wide,fit⟩ := read_layout loc inside (tree.ranges loc).1
   obtain ⟨bound,num⟩ := operand_number (d := 14) (k := 991) tree wide init ty
     Aligned.start.integers (by omega) (by omega)
-  obtain ⟨types,names⟩ := (tree.ranges loc).1
-  have ret := local_fit pos
-  unfold compute
-  apply Checked.block
-  · exact ⟨(Mixed.join .number types ret.1 left right part.2.2).2,
-      (Mixed.local_join left right part.2.2 names ret.2).1⟩
+  apply Checked.block fit
   constructor
   · intro s h id st p a live
     obtain ⟨before,after⟩ := Recording.Slots.split (ps := w.types) (qs := returned pos) a
@@ -136,6 +157,7 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
         unfold Syntax.Inside at inside ⊢
         dsimp at inside ⊢
         omega)))
+  | requireLt test loc => exact guarded_checked test loc inside input
   | bind tree bare loc => exact bind_checked tree bare loc inside enums input
   | nested qs shape =>
     exact (nested_checked (start := 143) (qs := qs) shape enums (by decide) (by omega) input).2

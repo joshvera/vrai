@@ -291,5 +291,42 @@ theorem third_control :
     (ms := [9223372036854775807,9223372036854775807,9223372036854775807]) a ?_ ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+/-- A shadow, a guarded read, an unconditional read and a duplicate of
+the first result. Only the second arm evaluates x + 1. -/
+def guardedSiblings := [compute 143 146 (.mk (.int 12) ⟨144,145⟩),
+  guardedRead 158 170 (.mk (.binary .lt (Levels.shift 159 1) (.mk (.int 10) ⟨164,166⟩)) ⟨160,166⟩),
+  readX 182,result 193 12]
+
+theorem guarded_control :
+    ∃ w, Arms 143 guardedSiblings w ∧ ∃ src t, Valid (model guardedSiblings) "demo" src ∧
+      Corresponds (model guardedSiblings) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 6) t.model.M.next = ([.int 12,.int 8,.int 8,.int 12],false) ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 12,.int 9,.int 12],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 12,.int 9223372036854775807,.int 12],true) := by
+  have first := Arm.bind (lo := 143) (pos := 146) (.lit 12 ⟨144,145⟩)
+    (by intro r h; cases h) ⟨1,⟨144,145⟩,rfl,by unfold Syntax.Inside; decide⟩
+  obtain ⟨_,tree⟩ := Levels.shift_tree 159 1
+  have gate := Arm.requireLt (lo := 158) (pos := 170)
+    (.compare ⟨160,166⟩ (.inl rfl) tree (.lit 10 ⟨164,166⟩))
+    ⟨3,⟨160,166⟩,rfl,by unfold Syntax.Inside; decide⟩
+  have arms : ∃ w, Arms 143 guardedSiblings w := by
+    refine ⟨_,.cons first ?_ (.cons gate ?_ (.cons (.read 182) ?_ (.cons (.literal 193 12) ?_ (.nil _))))⟩
+    all_goals unfold Syntax.Inside; decide
+  obtain ⟨w,a⟩ := arms
+  have good : observed (model guardedSiblings) 6 ([12,8,8,12].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  have atInput (n : Int) (ns : List Int) (err : Bool)
+      (seen : observed (model guardedSiblings) n (ns.map (row "n"),err)) :
+      t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
+    obtain ⟨_,u,run⟩ := seen
+    obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
+    exact c.outcome run
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput 7 [12,9,12] false ?_,
+    atInput 9223372036854775805 [12,9223372036854775807,12] true ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases
