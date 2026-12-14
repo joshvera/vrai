@@ -3952,6 +3952,93 @@ fn expand_level<'s>(
 }
 
 #[cfg(test)]
+mod scalar_panel_two {
+    use crate::{
+        Backend, Options, Outcome, Value,
+        compile::{CompileOptions, compile},
+        rt::Heap,
+        store::Store,
+        vm::Vm,
+        word::Word,
+    };
+
+    fn raw_step_at_witness(backend: Backend) {
+        let source = include_str!("../../../../research/same-model-demo/scalar/capture.spock");
+        let program = spock_types::load_all("capture.spock", source, Some("demo")).unwrap();
+        let next = program.model.next;
+        assert_eq!(program.actions[next.index()].name, "S::step");
+        assert_eq!(program.actions[next.index()].params, 1);
+
+        // Obtain the actual failing state. The normal check ends here.
+        let options = Options { workers: 1, ..Options::default() };
+        let report = crate::check_on(&program, &options, backend);
+        let Outcome::InvariantViolated { name, trace } = &report.outcome else {
+            panic!("expected the invariant violation, got {:?}", report.outcome);
+        };
+        assert_eq!(name, "S::safe");
+        let [start, witness] = trace.as_slice() else { panic!("unexpected trace {trace:?}") };
+        assert_eq!(start.fields, [Value::Int(0)]);
+        assert_eq!(witness.action, Some(next));
+        assert!(witness.args.is_empty());
+        let [Value::Int(n)] = witness.fields.as_slice() else { panic!("expected one integer") };
+        assert_eq!(*n, 2);
+
+        // Separate raw query on the same program, without extending the failed trace.
+        let store = Store::new(12, 1);
+        let mut heap = Heap::new(store.writer(0));
+        let compiled = compile(&program, &[], &[], &mut heap, backend, CompileOptions::default())
+            .expect("compile panel two");
+        assert_eq!(compiled.code.native.is_some(), backend == Backend::MachineCode);
+        assert_eq!(compiled.vars, 1);
+        let cur = [Word::small(*n).unwrap()];
+        let mut vm = Vm::new(&compiled.code, compiled.vars);
+        let [allowed] = compiled.constraints.as_slice() else { panic!("expected one constraint") };
+        let [safe] = compiled.invariants.as_slice() else { panic!("expected one invariant") };
+        assert_eq!(allowed.name, "S::allowed");
+        assert_eq!(safe.name, "S::safe");
+        assert!(vm.holds(&mut heap, &allowed.entry, &cur, None).unwrap());
+        assert!(!vm.holds(&mut heap, &safe.entry, &cur, None).unwrap());
+
+        // Collect every emission in order, including stutters and duplicates.
+        let mut emitted = Vec::new();
+        let complete = vm.run(&mut heap, &compiled.next, &cur, &mut |_, words, event| {
+            emitted.push((event.site, event.overflow.is_some(), words.to_vec()));
+            Ok(true)
+        });
+        assert_eq!(complete, Ok(true), "raw next failed or stopped early");
+        let mut actual = Vec::new();
+        for (site, overflow, words) in emitted {
+            assert!(!overflow);
+            let site = &compiled.code.sites[site as usize];
+            assert_eq!(site.action, next.0);
+            assert!(site.args.is_empty());
+            let [word] = words.as_slice() else { panic!("expected one slot") };
+            actual.push(word.as_small().expect("scalar destination"));
+        }
+        let claims: [(&[i64], bool); 4] =
+            [(&[2], true), (&[1], false), (&[], false), (&[2, 2], false)];
+        for (claim, matches) in claims {
+            assert_eq!(
+                actual.as_slice() == claim,
+                matches,
+                "{backend:?} emitted {actual:?}, claim {claim:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn vm() {
+        raw_step_at_witness(Backend::Vm);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn machine_code() {
+        raw_step_at_witness(Backend::MachineCode);
+    }
+}
+
+#[cfg(test)]
 mod hint_tests {
     use super::{FIRST_LOG2, MAX_HINTED_LOG2, first_seen_log2};
 
