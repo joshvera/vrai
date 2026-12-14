@@ -60,6 +60,13 @@ impl Cache {
         Some(Cache { dir, build, write: Mutex::new(()) })
     }
 
+    /// Open a cache directory with an explicit [`BuildId`] (for tests and WASI targets where the
+    /// running executable path isn't exposed via `dladdr`).
+    pub fn open_with_build(path: &Path, build: BuildId) -> Option<Cache> {
+        let dir = CacheDir::open(&path.join(FORMAT))?;
+        Some(Cache { dir, build, write: Mutex::new(()) })
+    }
+
     /// Where the cache is unless a run says otherwise: `$SPOCK_CACHE_DIR`, or spock's folder in
     /// the user's cache directory, which every worktree shares.
     pub fn default_path() -> Option<PathBuf> {
@@ -204,8 +211,8 @@ pub fn check(program: &Program, options: &Options, cache: Option<&Cache>) -> Che
         ..*options
     };
     let report = spock_engine::check(program, &hinted);
-    // A failure of the engine is a bug in spock, not an answer about the model.
-    if report.outcome.is_engine_failure() {
+    // An engine failure or host memory stop is not an answer about the model.
+    if report.outcome.is_engine_failure() || report.outcome.is_out_of_memory() {
         return Checked { report, source: Source::Checked };
     }
     cache.keep_hint(program, report.distinct);
@@ -214,4 +221,36 @@ pub fn check(program: &Program, options: &Options, cache: Option<&Cache>) -> Che
         cache.commit(&Generation { used: Vec::new(), added: vec![(key, bytes.into())] });
     }
     Checked { report: kept.report, source: Source::Checked }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn a_memory_stop_preserves_the_hint_and_leaves_the_report_uncached() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = Cache::open(dir.path()).unwrap();
+    let source = "struct State { x: Int }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action next(self) -> State { require self.x < 2; State { x: self.x + 1 } }
+        }
+        model m { init = State::init; next = State::next; deadlock = false; }";
+    let original = spock_types::load("counter.spock", source, Some("m")).unwrap();
+    let edited =
+        spock_types::load("counter.spock", &source.replace("< 2", "< 3"), Some("m")).unwrap();
+    let options = Options { workers: 1, ..Options::default() };
+    let limited = Options { max_memory_bytes: Some(1), ..options };
+
+    check(&original, &options, Some(&cache));
+    assert_eq!(cache.expected_distinct(&edited), Some(3));
+    for _ in 0..2 {
+        let stopped = check(&edited, &limited, Some(&cache));
+        assert!(stopped.report.outcome.is_out_of_memory());
+        assert_eq!(stopped.source, Source::Checked);
+        assert_eq!(cache.expected_distinct(&edited), Some(3));
+    }
+    let retry = check(&edited, &options, Some(&cache));
+    assert_eq!(retry.source, Source::Checked);
+    assert_eq!(retry.report.outcome, spock_engine::Outcome::Ok);
+    assert_eq!(cache.expected_distinct(&edited), Some(4));
+    assert!(matches!(check(&edited, &options, Some(&cache)).source, Source::Cache { .. }));
 }
