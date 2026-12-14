@@ -3,6 +3,7 @@ import Surface.Json
 import Pipeline.Surface.Tr.FragmentComplete
 import Pipeline.Surface.Tr.FragmentReceiverWitness
 import Pipeline.Surface.Tr.FragmentReceiverConjunction
+import Pipeline.Surface.Tr.FragmentGuardSequence
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1224,7 +1225,17 @@ open Surface
             ``Witness.ReceiverConjunction.outside,
             ``Witness.ReceiverConjunction.rejected,
             ``Witness.ReceiverConjunction.recording,
-            ``Witness.ReceiverConjunction.complete] do
+            ``Witness.ReceiverConjunction.complete,
+            ``ReceiverConjunction.GuardTree.height,
+            ``ReceiverConjunction.Sequence.derive,
+            ``ReceiverConjunction.Sequence.bound,
+            ``ReceiverConjunction.Sequence.visit,
+            ``ReceiverConjunction.Sequence.complete,
+            ``Witness.GuardSequence.sequence,
+            ``Witness.GuardSequence.valid,
+            ``Witness.GuardSequence.outside,
+            ``Witness.GuardSequence.rejected,
+            ``Witness.GuardSequence.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -1440,6 +1451,59 @@ private def conjunctionRecordings (swap rev : Bool) : IO Unit := do
 
 end
 
+section
+open Witness.GuardSequence
+
+-- A repeated spelling has two distinct resolutions. Both guards check
+-- the receiver before the literal, despite their opposite source orders.
+example (late : Bool) : (marks late).names.reverse = [(⟨128,129⟩,"x"),(⟨172,173⟩,"x")] := by
+  cases late <;> rfl
+
+example (late : Bool) : (marks late).types.reverse =
+    (if late then [(⟨113,114⟩,.flag)] else []) ++
+    [(⟨122,126⟩,.flag),(⟨128,129⟩,.flag),(⟨115,134⟩,.flag),
+     (⟨135,139⟩,.state),(⟨135,141⟩,.number),(⟨145,146⟩,.number),
+     (⟨135,146⟩,.flag),(⟨115,146⟩,.flag),
+     (⟨152,156⟩,.state),(⟨152,158⟩,.number),(⟨147,148⟩,.number),
+     (⟨147,158⟩,.flag),(⟨166,170⟩,.flag),(⟨172,173⟩,.flag),
+     (⟨159,178⟩,.flag),(⟨147,178⟩,.flag)] ++
+    (if late then [] else [(⟨179,180⟩,.flag)]) ++ [(⟨180,184⟩,.state)] := by
+  cases late <;> rfl
+
+private def sequenceRecordings (late : Bool) : IO Unit := do
+  let a := TypedTLA.Expr.and localTest (receiverTest false)
+  let b := TypedTLA.Expr.and (receiverTest true) localTest
+  let c := TypedTLA.Expr.boolLit true
+  let tail := TypedTLA.Action.ret (.var "self")
+  let target : TypedTLA.Action :=
+    if late then .req c (.req a (.req b tail)) else .req a (.req b (.req c tail))
+  let label := s!"guard sequence late={late}"
+  for (base,x) in [(135,128),(152,172)] do
+    checkReceiverRecordings label (graph late) (marks late) base x (budget late) target
+      [⟨140,144⟩,⟨147,151⟩,if late then ⟨179,180⟩ else ⟨113,114⟩]
+  let some src := bounded (graph late) "demo" | throw (IO.userError label)
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run (graph late) "demo")
+  -- First successes for these graphs only. The theorem gives sufficient fuel.
+  let cut := if late then 13 else 12
+  let .error "translator: out of fuel" := Fuel.stepAt st .int src.next (cut-1)
+    | throw (IO.userError s!"{label} failed to distinguish the suffix cost")
+  let atCut ← IO.ofExcept (Fuel.stepAt st .int src.next cut)
+  ensure (decide (atCut.a = target)) s!"{label} wrong action at fuel {cut}"
+  let bad := Witness.Compare.graphWith (guards late "x")
+  ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+    s!"{label} unresolved field"
+
+private def sequenceScope : IO Unit := do
+  let [a,b,c] := guards false | throw (IO.userError "expected three guards")
+  let leak := Witness.Compare.graphWith [a,b,.require (Witness.ref "x" 179) ⟨179,180⟩]
+  ensure (wellFormed leak && (read leak "demo").isNone && (accept leak "demo" matches .error _))
+    "guard local leaked into a later statement"
+  let reversed := Witness.Compare.graphWith [b,a,c]
+  ensure ((read reversed "demo").isSome && !wellFormed reversed && (bounded reversed "demo").isNone)
+    "out-of-order sibling spans admitted"
+
+end
+
 private def parsed (exporter file : String) : IO Graph := do
   let out ← IO.Process.output { cmd := exporter, args := #[file] }
   ensure (out.exitCode == 0) out.stderr
@@ -1477,6 +1541,8 @@ private def controls (g limit : Graph) : IO Unit := do
   for rev in [false, true] do receiverRecordings rev
   for swap in [false, true] do
     for rev in [false, true] do conjunctionRecordings swap rev
+  for late in [false,true] do sequenceRecordings late
+  sequenceScope
   let extra := body limit "allowed" neg
   let deep := body g "safe" fun e => Nat.repeat neg 10 e
   ensure ((read extra "demo").map (·.size) == some ⟨257,16⟩) "wrong node neighbor"
