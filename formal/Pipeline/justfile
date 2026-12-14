@@ -306,6 +306,8 @@ experimental-preservation:
     Cases.ReceiverSafety.Flat.Recursive.checked_traversal Cases.ReceiverSafety.Flat.Recursive.checked_raw Cases.ReceiverSafety.Flat.Recursive.checked_retained
     Cases.ReceiverSafety.Flat.Recursive.checked_safety Cases.ReceiverSafety.Flat.Recursive.guard_overflow Cases.ReceiverSafety.Flat.Recursive.guard_false
     Cases.ReceiverSafety.Flat.Recursive.guard_underflow Cases.ReceiverSafety.Flat.Recursive.guard_minimum Cases.ReceiverSafety.Flat.Recursive.subtract_minimum
+    Cases.ReceiverSafety.Flat.Recursive.Calc.evaluate Cases.ReceiverSafety.Flat.Recursive.GuardPair.condition Cases.ReceiverSafety.Flat.Recursive.GuardPair.failed
+    Cases.ReceiverSafety.Flat.Recursive.GuardPair.evaluate Cases.ReceiverSafety.Flat.Recursive.intermediate_overflow Cases.ReceiverSafety.Flat.Recursive.intermediate_disabled
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -642,10 +644,31 @@ experimental-preservation:
     subtract boundary verify=true refute=false
     subtract underflow verify=false refute=true
     subtract minimum verify=false refute=true
-    subtract recordings, receiver hits and both literal bounds checked = true""".splitlines()
+    subtract recordings, receiver hits and both literal bounds checked = true
+    nested reset n=0 -> [1, 1, 1], error=false
+    nested intermediate overflow n=1 -> [1, 1, 1], error=true
+    nested skipped n=2 -> [1, 1], error=false
+    nested flat prefix overflow n=1 -> [1, 1, 1], error=true
+    nested disabled n=1 -> [1, 1, 1], error=false
+    nested enabled n=0 -> [1, 1, 2, 3, 1], error=false
+    nested equality n=1 -> [1, 1, 1], error=false
+    nested reversed n=0 -> [1, 1, 1], error=false
+    nested flat=false q=9223372036854775807 n=1 errors=[false, false, true, false] matched=true
+    nested flat=true q=9223372036854775807 n=1 errors=[false, false, true, false] matched=true
+    nested flat=false q=9223372036854775806 n=1 errors=[false, false, false] matched=true
+    nested flat=false q=0 n=0 errors=[false, false, false, false, false] matched=true
+    endpoint nested reached failure some (false, true, false) member=true clean=true replay=true
+    endpoint nested dirty repeat none member=true clean=false replay=true
+    endpoint nested clean repeat some (false, false, false) member=true clean=true replay=false
+    endpoint nested named violation some (false, false, true) member=true clean=true replay=true
+    nested reassociation loses the intermediate error = true
+    nested disabled verify=true refute=false
+    nested mixed verify=false refute=true
+    nested flat verify=false refute=true
+    nested mixed and flat writes, receiver and literal range checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 810 or len(set(observations)) != 336:
+    if len(set(audits)) != 816 or len(set(observations)) != 357:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

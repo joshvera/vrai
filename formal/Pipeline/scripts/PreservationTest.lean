@@ -308,7 +308,13 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.safety, ``ReceiverSafety.Flat.Recursive.enabled, ``ReceiverSafety.Flat.Recursive.disabled,
       ``ReceiverSafety.Flat.Recursive.checked_traversal, ``ReceiverSafety.Flat.Recursive.checked_raw, ``ReceiverSafety.Flat.Recursive.checked_retained,
       ``ReceiverSafety.Flat.Recursive.checked_safety, ``ReceiverSafety.Flat.Recursive.guard_overflow, ``ReceiverSafety.Flat.Recursive.guard_false,
-      ``ReceiverSafety.Flat.Recursive.guard_underflow, ``ReceiverSafety.Flat.Recursive.guard_minimum, ``ReceiverSafety.Flat.Recursive.subtract_minimum] do
+      ``ReceiverSafety.Flat.Recursive.guard_underflow, ``ReceiverSafety.Flat.Recursive.guard_minimum, ``ReceiverSafety.Flat.Recursive.subtract_minimum,
+      ``ReceiverSafety.Flat.Recursive.Calc.evaluate,
+      ``ReceiverSafety.Flat.Recursive.GuardPair.condition,
+      ``ReceiverSafety.Flat.Recursive.GuardPair.failed,
+      ``ReceiverSafety.Flat.Recursive.GuardPair.evaluate,
+      ``ReceiverSafety.Flat.Recursive.intermediate_overflow,
+      ``ReceiverSafety.Flat.Recursive.intermediate_disabled] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2588,6 +2594,68 @@ private def subtractionGuards : IO Unit := do
       throw (IO.userError "invalid subtraction literal admitted")
   IO.println "subtract recordings, receiver hits and both literal bounds checked = true"
 
+open ReceiverSafety.Flat.Recursive (cancel cancelGraph siblingArms sourceEvents targetEvents Limit) in
+private def nestedCalculations : IO Unit := do
+  let high := SpockIR.i64max
+  let bad := cancelGraph false high
+  let flat := cancelGraph true high
+  let good := cancelGraph false (high-1)
+  let enabled := cancelGraph false 0
+  let m ← check "nested reset" bad 0 [1,1,1] false
+  let _ ← check "nested intermediate overflow" bad 1 [1,1,1] true
+  let _ ← check "nested skipped" bad 2 [1,1] false
+  let chain ← check "nested flat prefix overflow" flat 1 [1,1,1] true
+  let safe ← check "nested disabled" good 1 [1,1,1] false
+  let live ← check "nested enabled" enabled 0 [1,1,2,3,1] false
+  let _ ← check "nested equality" enabled 1 [1,1,1] false
+  let reverse : Limit := .nested 41 ⟨.op false ⟨155,185⟩ (.lit 1 ⟨155,156⟩)
+    (.op true ⟨158,185⟩ (.field 158) (.lit 0 ⟨166,185⟩)),.lit 0 ⟨190,191⟩,⟨155,191⟩⟩
+  let _ ← check "nested reversed" (graph [] (choice (siblingArms 1 reverse))) 0 [1,1,1] false
+  let events := fun (flatten : Bool) (q n : Int) (t : Pipeline.Model) (values : List Int) => do
+    let es := siblingArms 1 (cancel flatten q)
+    let some src := Fragment.bounded (graph [] (choice es)) "demo" | throw (IO.userError "nested refused")
+    let .any arms := t.next | throw (IO.userError "nested choice lost")
+    let before := sourceEvents src.layout n 15 es
+    let after := targetEvents t.cfg n 15 arms
+    unless decide (before = values.map Order.raw) && decide (after = values.map Order.typed) do
+      throw (IO.userError s!"nested event mismatch flat={flatten} q={q} n={n}")
+    IO.println s!"nested flat={flatten} q={q} n={n} errors={after.map Prod.snd} matched=true"
+  events false high 1 m [1,1,high+1,1]
+  events true high 1 chain [1,1,high+1,1]
+  events false (high-1) 1 safe [1,1,1]
+  events false 0 0 live [1,1,2,3,1]
+  checkEnd "nested reached failure" bad [.int 1,.int 0] true true true (some (false,true,false))
+  checkEnd "nested dirty repeat" bad [.int 1,.int 1,.int 0] true false true none
+  checkEnd "nested clean repeat" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "nested named violation" enabled [.int 2,.int 0] true true true (some (false,false,true))
+  let .any [l,.req outer (.any [x,.req (.lt (.sub (.add u v) y) b) body]),r] := m.next
+    | throw (IO.userError "lost arithmetic structure")
+  let reassociated := m.evA (targetEnv 1)
+    (.any [l,.req outer (.any [x,.req (.lt (.add u (.sub v y)) b) body]),r])
+  unless decide (reassociated = ([.int 1,.int 1,.int 1],false)) do
+    throw (IO.userError "undetected reassociation")
+  IO.println "nested reassociation loses the intermediate error = true"
+  for (label,t,ok) in [("disabled",safe,true),("mixed",m,false),("flat",chain,false)] do
+    let verified := Pipeline.verifyCK t 16
+    let refuted := Pipeline.refuteCB t 16
+    unless verified == ok && refuted == !ok do
+      throw (IO.userError s!"{label} nested verdict mismatch")
+    IO.println s!"nested {label} verify={verified} refute={refuted}"
+  for (g,mid) in [(bad,[(158,185)]),(flat,[])] do
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "nested front refused")
+    let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+    unless writes == [(79,80),(72,82),(122,123),(115,125),(127,131),(127,133),(136,138),
+        (127,138),(148,149),(141,151),(158,162),(158,164),(166,185)] ++ mid ++
+        [(186,188),(158,188),(190,191),(158,191),(201,202),(194,204),(211,212),(204,214),
+        (226,227),(219,229),(265,269),(300,304),(300,306),(309,310),(300,310)] do
+      throw (IO.userError s!"nested recordings mismatch {writes}")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,158,162) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt nested receiver translated")
+  let invalid := cancelGraph false (high+1)
+  unless Fragment.wellFormed invalid && (Fragment.bounded invalid "demo").isNone do
+    throw (IO.userError "invalid nested literal admitted")
+  IO.println "nested mixed and flat writes, receiver and literal range checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3084,6 +3152,7 @@ private def deadlockControls : IO Unit := do
   recursiveGuards
   arithmeticGuards
   subtractionGuards
+  nestedCalculations
   namedEquivalence
   namedForward
   invariantMove

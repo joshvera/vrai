@@ -277,4 +277,57 @@ theorem subtract_minimum :
   obtain ⟨t,c,_,_,_,⟨as,actual,each⟩,_⟩ := checked_safety shape v
   exact ⟨src,t,as,v,c,actual,each (-1),each 0,by rw [out]; rfl⟩
 
+/-- Compare (self.n + q) - 1 with zero. The alternate spelling adds -1,
+so the checker flattens the addition chain but execution still checks its prefix. -/
+def cancel (flat : Bool) (q : Int) : Limit :=
+  .nested 41 ⟨.op flat ⟨158,188⟩ (.op true ⟨158,185⟩ (.field 158) (.lit q ⟨166,185⟩))
+    (.lit (if flat then -1 else 1) ⟨186,188⟩),.lit 0 ⟨190,191⟩,⟨158,191⟩⟩
+
+def cancelGraph (flat : Bool) (q : Int) := graph [] (choice (siblingArms 1 (cancel flat q)))
+
+/-- Reassociation to self.n + (MAX - 1) would miss the reachable error. -/
+theorem intermediate_overflow :
+    i64 ((1+i64max)-1) = true ∧ (cancel false i64max).sum 1 = 1+i64max ∧
+    ∃ src t as, Valid (cancelGraph false i64max) "demo" src ∧
+      Corresponds (cancelGraph false i64max) src (siblingWrites (cancel false i64max)) t ∧
+      sourceReach src (row "n" 1) ∧ t.model.M.next = .any as ∧
+      targetEvents t.model.M.cfg 1 15 as =
+        [([.int 1],false),([.int 1],false),([],true),([.int 1],false)] ∧
+      successors src (row "n" 1) = ([row "n" 1,row "n" 1,row "n" 1],true) ∧
+      expansion (successors src (row "n" 1)) = none ∧ ¬ SafeC t.model.M := by
+  refine ⟨rfl,rfl,?_⟩
+  have start : observed (cancelGraph false i64max) 0 ([row "n" 1,row "n" 1,row "n" 1],false) := by
+    rw [observed_iff]
+    decide +kernel
+  obtain ⟨src,v,initial⟩ := start
+  have shape := sibling_shape 1 (cancel false i64max)
+  obtain ⟨t,c,_,_,_,⟨as,actual,each⟩,iff⟩ := checked_safety shape v
+  have reach := first_edge v initial
+  refine ⟨src,t,as,v,c,reach,actual,each 1,(checked_raw shape v 1).2,?_,?_⟩
+  · rw [(checked_raw shape v 1).2]; rfl
+  · intro safe
+    have fit := (iff.mp safe 1 reach).2.2 (1+i64max) (by decide)
+    contradiction
+
+/-- Lowering the offset by one leaves the same three candidates.
+The guard now evaluates to false, so expansion succeeds at both origins. -/
+theorem intermediate_disabled :
+    ∃ src t as, Valid (cancelGraph false (i64max-1)) "demo" src ∧
+      Corresponds (cancelGraph false (i64max-1)) src (siblingWrites (cancel false (i64max-1))) t ∧
+      sourceReach src (row "n" 1) ∧ t.model.M.next = .any as ∧
+      targetEvents t.model.M.cfg 1 15 as =
+        [([.int 1],false),([.int 1],false),([.int 1],false)] ∧
+      expansion (successors src (row "n" 1)) = some [row "n" 1,row "n" 1,row "n" 1] ∧
+      SafeC t.model.M := by
+  have start : observed (cancelGraph false (i64max-1)) 0 ([row "n" 1,row "n" 1,row "n" 1],false) := by
+    rw [observed_iff]
+    decide +kernel
+  obtain ⟨src,v,initial⟩ := start
+  have shape := sibling_shape 1 (cancel false (i64max-1))
+  obtain ⟨t,c,_,_,_,⟨as,actual,each⟩,iff⟩ := checked_safety shape v
+  refine ⟨src,t,as,v,c,first_edge v initial,actual,each 1,?_,iff.mpr ?_⟩
+  · rw [(checked_raw shape v 1).2]; rfl
+  exact clean_cycle (x := 1) shape v rfl rfl (by decide) rfl
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive
+

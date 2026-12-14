@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Preservation.DirectSafety
+import Pipeline.Surface.Tr.Preservation.RecursiveNumbers
 
 /-! # Experimental #249, direct scalar steps with a receiver
 
@@ -2030,12 +2031,14 @@ inductive Branches (w : Nat → Nat) : List SExpr → TypeWrites → Labels → 
       Branches w (nest p r b cs :: es) (ps ++ (qs ++ (cutoff p b).marks))
         (fun n => (if n < b then g n else []) ++ f n)
 
-/-- Compare the field directly or after checked addition or subtraction.
-The literal on the right is evaluated only after the left succeeds. -/
+/-- Legacy layouts and a recursive comparison with absolute operand sites.
+The width reserves the require statement before the choice tail.
+Validity checks the placement of every operand within that statement. -/
 inductive Limit where
   | direct (bound : Int)
   | add (offset bound : Int)
   | sub (offset bound : Int)
+  | nested (width : Nat) (g : GuardPair)
 
 private def comparison (p : Nat) (op : _root_.Surface.BinaryOp) (q b : Int) : SExpr :=
   .mk (.binary .lt (operandAt p 19 op q) (.mk (.int b) ⟨p+39,p+40⟩)) ⟨p+7,p+40⟩
@@ -2047,14 +2050,17 @@ def Limit.term (p : Nat) : Limit → SExpr
   | .direct b => (cutoff p b).term .selfValue
   | .add q b => comparison p .add q b
   | .sub q b => comparison p .sub q b
+  | .nested _ g => g.code
 
 def Limit.marks (p : Nat) : Limit → TypeWrites
   | .direct b => (cutoff p b).marks
   | .add _ _ | .sub _ _ => comparisonMarks p
+  | .nested _ g => g.marks
 
 def Limit.width : Limit → Nat
   | .direct _ => 14
   | .add _ _ | .sub _ _ => 41
+  | .nested width _ => width
 
 def guardedAt (p r : Nat) (c : Limit) (cs : List SExpr) :=
   blockAt ⟨p,r+1⟩ ([.require (c.term p) ⟨p+1,p+c.width⟩],anyAt ⟨p+c.width+1,r⟩ cs)
@@ -2063,6 +2069,7 @@ def Limit.status (n : Int) : Limit → Option Bool
   | .direct b => some (decide (n < b))
   | .add q b => if i64 (n+q) then some (decide (n+q < b)) else none
   | .sub q b => if i64 (n-q) then some (decide (n-q < b)) else none
+  | .nested _ g => (g.eval n).toOption
 
 /-- On failure retain exactly one out-of-range arithmetic result in the ordered
 labels. Order.raw and Order.typed both turn this into a single error. -/
@@ -2070,6 +2077,7 @@ def Limit.sum (n : Int) : Limit → Int
   | .direct _ => n
   | .add q _ => n+q
   | .sub q _ => n-q
+  | .nested _ g => match g.eval n with | .error i => i | .ok _ => 0
 
 def Limit.choose (n : Int) (cs : List Int) (c : Limit) :=
   Gated.select (c.sum n) cs (c.status n)
@@ -2081,10 +2089,16 @@ private theorem failed {n : Int} {c : Limit} (h : c.status n = none) :
   | add q b | sub q b =>
     simp only [Limit.status,Limit.sum] at h ⊢
     split at h <;> simp_all
+  | nested _ g =>
+    simp only [Limit.status,Limit.sum] at h ⊢
+    cases eq : g.eval n with
+    | error i => exact GuardPair.failed eq
+    | ok v => rw [eq] at h; contradiction
 
-private def Limit.fits : Limit → Prop
+private def Limit.fits (d : Nat) : Limit → Prop
   | .direct b => i64 b = true
   | .add q b | .sub q b => i64 q = true ∧ i64 b = true
+  | .nested _ g => g.depth ≤ d ∧ g.depth ≤ 16
 
 /-- Each guard, including one in a nested choice, can use any supported
 comparison. No recording or execution hypothesis is required. -/
@@ -2101,7 +2115,7 @@ private inductive Walk (w : Nat → Nat) : Nat → List SExpr → TypeWrites →
   | nil {d : Nat} : Walk w d [] [] (fun _ => [])
   | leaf {es ps f d} (a : Arm) (fit : i64 a.literal = true) (rest : Walk w (d+4) es ps f) :
       Walk w (d+4) (codeAt w a :: es) (ps ++ marksAt w a) (fun n => a.atState n :: f n)
-  | guard {cs es qs ps g f d} (p r : Nat) (b : Limit) (fit : b.fits) (pos : 1 ≤ cs.length)
+  | guard {cs es qs ps g f d} (p r : Nat) (b : Limit) (fit : b.fits (d+4)) (pos : 1 ≤ cs.length)
       (inside : Walk w (d+3) cs qs g) (rest : Walk w (d+5) es ps f) :
       Walk w (d+5) (guardedAt p r b cs :: es) (ps ++ (qs ++ b.marks p))
         (fun n => b.choose n (g n) ++ f n)
@@ -2121,9 +2135,14 @@ private theorem Branches.promote (shape : Branches w es ps f) : CheckedBranches 
     rw [eq]
     exact .guard p r (.direct b) l h
 
-private theorem guard_fit {c : Limit} {t env}
-    (read : expr s true (d+4) env false (some .bool) (c.term p) = some t) : c.fits := by
-  cases c <;> simp only [Limit.term,comparison,FieldLt.term] at read <;> rw [expr] at read <;>
+private theorem guard_fit {c : Limit} {t} (cap : d+4 ≤ 16)
+    (read : expr s true (d+4) [("self",.state)] false (some .bool) (c.term p) = some t) : c.fits (d+4) := by
+  cases c
+  case nested width g =>
+    have small : g.depth ≤ d+4 := (Mixed.arith_bound (s := s) (h := stepHeader [] g.code)
+      (d := d+4) (action := false) (want := some .bool) (t := t) g.condition.tree read).1
+    exact ⟨small,by omega⟩
+  all_goals simp only [Limit.term,comparison,FieldLt.term] at read <;> rw [expr] at read <;>
     simp only [show (_root_.Surface.BinaryOp.lt == .eq) = false from rfl,Bool.false_and,
       Bool.false_eq_true,↓reduceIte,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at read
   · obtain ⟨_,_,_,rhs,_⟩ := read
@@ -2137,7 +2156,7 @@ private theorem guard_fit {c : Limit} {t env}
 
 private theorem descend (shape : CheckedBranches w es ps f) (fields : s.fields = [("n",.int)])
     (inputs : ∀ e ∈ es, InputIn s [("self",.state)] j d e)
-    (depth : 15 ≤ d+j) : Walk w d es ps f := by
+    (depth : 15 ≤ d+j) (cap : d ≤ 15) : Walk w d es ps f := by
   induction shape generalizing j d with
   | nil => exact .nil
   | leaf a rest ih =>
@@ -2146,7 +2165,7 @@ private theorem descend (shape : CheckedBranches w es ps f) (fields : s.fields =
     obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
     have one := size_walk (j := j) (d := d+4) (ForestAt.leaf (w := w) a .nil) fields
       (by simpa only [List.forall_mem_singleton] using first) depth
-    exact .leaf a (one.bounds.2 a (.head _)) (ih (fun e m => inputs e (.tail _ m)) depth)
+    exact .leaf a (one.bounds.2 a (.head _)) (ih (fun e m => inputs e (.tail _ m)) depth cap)
   | @guard cs es qs ps g f p r b inside rest child ih =>
     have first := inputs _ (.head _)
     have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
@@ -2163,15 +2182,15 @@ private theorem descend (shape : CheckedBranches w es ps f) (fields : s.fields =
     have sub : InputIn s [("self",.state)] (j+1) (d+4) (anyAt ⟨p+b.width+1,r⟩ cs) :=
       ⟨t,tail,by omega⟩
     obtain ⟨pos,_,each⟩ := sub.children
-    refine .guard p r b ?_ pos (child each (by omega)) (ih (fun e m => inputs e (.tail _ m)) depth)
-    exact guard_fit read
+    refine .guard p r b ?_ pos (child each (by omega) (by omega)) (ih (fun e m => inputs e (.tail _ m)) depth cap)
+    exact guard_fit (by omega) read
 
 private theorem root (shape : CheckedBranches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) :
     Walk w 15 es ps f ∧ OrderedIn ⟨114,230⟩ 115 es := by
   have located := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
     (stepHeader [] (choice es)) (.tail _ (.head _))
   exact ⟨descend shape (Witness.select_methods (i := implementation [] (choice es)) v).fields
-    (root_inputs v).2.2 (by decide),choice_ranges
+    (root_inputs v).2.2 (by decide) (by decide),choice_ranges
       (located.tail (stmts := []) (b := ⟨112,233⟩) rfl)⟩
 
 private theorem child_ranges {b : Limit} (ranges : OrderedIn outer lo (guardedAt p r b cs :: es)) (pos : 1 ≤ cs.length) :
@@ -2182,6 +2201,24 @@ private theorem child_ranges {b : Limit} (ranges : OrderedIn outer lo (guardedAt
   obtain ⟨e,mem⟩ := List.exists_mem_of_length_pos pos
   obtain ⟨a,l,u⟩ := inner.1 e mem
   exact ⟨Nat.lt_trans (Nat.lt_of_le_of_lt l (Mixed.within a).2.1) u,inner⟩
+
+private theorem test_loc {b : Limit} (ranges : OrderedIn outer lo (guardedAt p r b cs :: es)) :
+    Syntax.Located ⟨p,p+b.width+1⟩ (b.term p) :=
+  (prefix_sites (p := ⟨p,r+1⟩) (ss := [.require (b.term p) ⟨p+1,p+b.width⟩])
+    (e := anyAt ⟨p+b.width+1,r⟩ cs) (ranges.1 _ (.head _)).1).check.1
+
+private theorem guard_sites {b : Limit} (loc : Syntax.Located ⟨p,p+b.width+1⟩ (b.term p)) :
+    Fits ⟨p,p+b.width+2⟩ ⟨b.marks p,[]⟩ := by
+  cases b
+  case nested width g =>
+    have fit : Fits g.code.sp ⟨g.marks,[]⟩ :=
+      ⟨(Mixed.arith_positions g.condition.tree loc).1,by simp [Mixed.LocalRange]⟩
+    have sub : Syntax.Inside ⟨p,p+width+1⟩ g.code.sp := Mixed.within loc
+    exact Sequential.widen fit (Syntax.Inside.trans (b := ⟨p,p+width+1⟩)
+      (by unfold Syntax.Inside; simp [Limit.width] <;> omega) sub)
+  all_goals constructor <;> constructor <;>
+    simp [Limit.marks,comparisonMarks,Limit.width,cutoff,FieldLt.marks,shiftMarksAt,Syntax.Inside,
+      Mixed.Distinct,List.pairwise_cons,Span.mk.injEq]
 
 private theorem sites (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es) :
     Fits ⟨lo,outer.hi⟩ ⟨ps,[]⟩ := by
@@ -2195,10 +2232,7 @@ private theorem sites (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es)
   | guard p r b _ pos _ _ child ih =>
     obtain ⟨_,site,room,next⟩ := ranges.cons
     obtain ⟨space,inner⟩ := child_ranges ranges pos
-    have test : Fits ⟨p,p+b.width+2⟩ ⟨b.marks p,[]⟩ := by
-      cases b <;> constructor <;> constructor <;>
-        simp [Limit.marks,comparisonMarks,Limit.width,cutoff,FieldLt.marks,shiftMarksAt,Syntax.Inside,
-          Mixed.Distinct,List.pairwise_cons,Span.mk.injEq]
+    have test := guard_sites (test_loc ranges)
     have all := test.concat (outer := ⟨p,r+1⟩) (child inner)
       (by unfold Syntax.Inside; dsimp; omega) (by unfold Syntax.Inside; dsimp; omega) (Nat.le_refl _)
     exact all.concat (ih next) site
@@ -2217,7 +2251,8 @@ private theorem comparison_run (m p : Nat) (op : _root_.Surface.BinaryOp)
   exact Mixed.arith_test_body (d := m+21) _ (.inl rfl) left (.lit b _)
     (operand_run p 19 op arith q self a.fields) (Mixed.number b _) slots.cons.2 (by omega)
 
-private theorem guard_run (m p : Nat) (c : Limit) (a : Slots s h id st (c.marks p))
+private theorem guard_run (m p : Nat) (c : Limit) {d : Nat}
+    (fit : c.fits (d+4)) (fuel : 96 ≤ m) (a : Slots s h id st (c.marks p))
     (self : h.2.selfParam.isSome = true) :
     (exprAt (m+30) (c.term p) (some .bool)).run st =
       .ok ({ty := .bool},save id (headerKey h) st (c.marks p)) := by
@@ -2231,15 +2266,17 @@ private theorem guard_run (m p : Nat) (c : Limit) (a : Slots s h id st (c.marks 
        by simp [cutoff], by simp [cutoff]⟩
   | add q b => exact comparison_run m p .add (.inl rfl) q b a self
   | sub q b => exact comparison_run m p .sub (.inr rfl) q b a self
+  | nested _ g =>
+    exact g.condition.run (d := m+21) a self fit.2 (by have h := fit.2; omega)
 
-private theorem enter {b : Limit} (run : VisitWrites m cs qs)
+private theorem enter {b : Limit} (fit : b.fits (d+4)) (fuel : 96 ≤ m) (run : VisitWrites m cs qs)
     (a : Slots s h id st (qs ++ b.marks p)) (self : h.2.selfParam.isSome = true) :
     (stepBranchAt (m+33) (guardedAt p r b cs) (.def_ id)).run st =
       .ok ((),save id (headerKey h) st (qs ++ b.marks p)) := by
   obtain ⟨before,after⟩ := a.pushScope.split
   have req : (stepStmtAt (m+31) (.require (b.term p) ⟨p+1,p+b.width⟩)).run
       (inScope [] st) = .ok ((),save id (headerKey h) (inScope [] st) (b.marks p)) := by
-    have test := guard_run m p b before self
+    have test := guard_run m p b fit fuel before self
     rw [stepStmtAt]
     simp only [StateT.run_bind,test]
     rfl
@@ -2255,7 +2292,7 @@ private theorem enter {b : Limit} (run : VisitWrites m cs qs)
   simp only [Mixed.save,List.foldr_append]
   rfl
 
-private theorem scan (walk : Walk w d es ps f) (fuel : 3*d ≤ m) : VisitWrites m es ps := by
+private theorem scan (walk : Walk w d es ps f) (fuel : 3*d+96 ≤ m) : VisitWrites m es ps := by
   induction walk generalizing m with
   | nil =>
     intro s h id st slots self
@@ -2269,11 +2306,11 @@ private theorem scan (walk : Walk w d es ps f) (fuel : 3*d ≤ m) : VisitWrites 
     simp only [List.forIn_cons,StateT.run_bind,head,ok_bind]
     simp only [Mixed.save,List.foldr_append] at tail ⊢
     exact tail
-  | guard p r b _ _ _ _ child ih =>
+  | guard p r b fit _ _ _ child ih =>
     intro s h id st slots self
     obtain ⟨before,after⟩ := slots.split
     obtain ⟨m,rfl⟩ : ∃ x, m = x+3 := ⟨m-3,by omega⟩
-    have head := enter (b := b) (r := r) (child (m := m) (by omega)) before self
+    have head := enter (b := b) (r := r) fit (by omega) (child (m := m) (by omega)) before self
     have tail := ih fuel after self
     unfold visitAt at tail ⊢
     simp only [List.forIn_cons,StateT.run_bind,head,ok_bind]
@@ -2291,6 +2328,8 @@ private theorem comparison_form (add : Bool) (q b : Int)
   all_goals apply disp; simp [Syntax.Inside,Expr.sp,operandAt,Witness.field] <;> omega
 
 private theorem guard_form {c : Limit}
+    (fit : c.fits (d+4)) (fuel : 3*(d+4) ≤ k+9)
+    (loc : Syntax.Located ⟨p,p+c.width+1⟩ (c.term p))
     (low : 115 ≤ p) (high : p+c.width+2 ≤ 230)
     (hits : Mixed.Reads id (Capture.stepCx st) (c.marks p)) (disp : Dispatch st) :
     ∃ t, Guard id (Capture.stepCx st) "n" Γ (d+4) (k+9) (c.term p) t := by
@@ -2301,6 +2340,12 @@ private theorem guard_form {c : Limit}
     all_goals apply disp; simp [Syntax.Inside,cutoff,Expr.sp,Limit.width] at high ⊢ <;> omega
   | add q b => exact comparison_form true q b low high hits disp
   | sub q b => exact comparison_form false q b low high hits disp
+  | nested width g =>
+    obtain ⟨n,q,visit,sub⟩ := loc
+    have full : Syntax.Located ⟨89,233⟩ g.code :=
+      ⟨n,q,visit,Syntax.Inside.trans (b := ⟨p,p+width+1⟩)
+        (by unfold Syntax.Inside; simp [Limit.width] at high ⊢ <;> omega) sub⟩
+    exact g.condition.form fit.1 fuel full hits disp
 
 private theorem bodies (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es)
     (left : 115 ≤ lo) (right : outer.hi ≤ 230) (fuel : 3*d+10 ≤ k)
@@ -2319,7 +2364,7 @@ private theorem bodies (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es
         earlier disp _ (.head _)
     · exact ih next (Nat.le_trans left (Nat.le_trans site.1 (Nat.le_of_lt site.2.1)))
         right fuel later e m
-  | @guard cs es qs ps g f d p r b _ pos _ _ child ih =>
+  | @guard cs es qs ps g f d p r b fit pos _ _ child ih =>
     obtain ⟨_,site,room,next⟩ := ranges.cons
     obtain ⟨space,inner⟩ := child_ranges ranges pos
     obtain ⟨later,earlier⟩ := List.forall_mem_append.mp hits
@@ -2329,7 +2374,8 @@ private theorem bodies (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es
     intro e mem
     rcases List.mem_cons.mp mem with rfl | m
     · obtain ⟨k,rfl⟩ : ∃ x, k = x+13 := ⟨k-13,by omega⟩
-      obtain ⟨_,form⟩ := guard_form (c := b) (p := p) (k := k) (d := d) (by omega) (by omega) test disp
+      obtain ⟨_,form⟩ := guard_form (c := b) (p := p) (k := k) (d := d) fit (by omega)
+        (test_loc ranges) (by omega) (by omega) test disp
       exact .block _ _ (.require _ form (.any _ _
         (child inner (by omega) (by dsimp; omega) (by omega) sub)))
     · exact ih next (Nat.le_trans left (Nat.le_trans site.1 (Nat.le_of_lt site.2.1)))
@@ -2372,10 +2418,11 @@ private theorem direct_value (s : Schema) (p d : Nat) (n : Int) (fit : i64 b = t
     Bool.false_and,Bool.false_eq_true,↓reduceIte,applyBinary,
     show checked b = some (.scalar (.int b)) by simp [checked,fit]]
 
-private theorem test_value (s : Schema) (p d : Nat) (n : Int) {b : Limit} (fit : b.fits) :
+private theorem test_value (s : Schema) (p d : Nat) (n : Int) {b : Limit} (fit : b.fits (d+4)) :
     value s true (d+4) (receiver "n" n) (some .bool) (b.term p) =
       (b.status n).map (fun v => Value.scalar (.bool v)) := by
   cases b with
+  | nested _ g => exact g.evaluate s n fit.1
   | direct b => exact direct_value s p (d+1) n fit
   | add q b | sub q b =>
     change i64 q = true ∧ i64 b = true at fit
