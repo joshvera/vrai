@@ -647,6 +647,31 @@ theorem WithGrouped.anchored (form : WithGrouped s h) : WithAnchored s h :=
 theorem GroupedFuel.anchored (form : GroupedFuel s h) : AnchoredFuel s h :=
   form.imp_right fun pair => ⟨pair.1.anchored,pair.2⟩
 
+/-- A derived traversal step. The source judgment never assumes a
+checker run. Each producer proves this interface for its own header. -/
+def Step (s : Schema) (h : Header) : Prop :=
+  ∀ {id st hs}, LoopReady s id (h :: hs) st → Scalar s id st → ∀ ds : List Check.Diag,
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid
+
+theorem step_of_checked {ss e outer w n} (shape : h.2.body = .mk ss e outer)
+    (kind : h.2.kind = .fn) (ok : Grouped.Checked s h [] ss e w n) (lim : n ≤ 272) :
+    Step s h := by
+  intro id st hs ready scalar ds
+  have placed := (ready.inputs h (.head _)).1
+  obtain ⟨step,tail⟩ := ok.advance shape kind lim ready scalar ds
+  obtain ⟨ranges,paths⟩ := ok.bounds shape placed
+  have units := (Mixed.frame id (headerKey h)
+    (Mixed.locals (headerKey h) (enterBody id h st) w.names)
+    w.types).2.2.2.1.trans (units_local _ _ _)
+  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
+  intro last atBody plain layout
+  constructor
+  · intro next act
+    cases act.act.symm.trans kind
+  · exact fun _ arity => ok.predicate shape lim ready atBody plain layout arity
+
 theorem AnchoredFuel.advance (form : AnchoredFuel s h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
@@ -658,17 +683,11 @@ theorem AnchoredFuel.advance (form : AnchoredFuel s h) (ready : LoopReady s id (
   obtain ⟨kind,provide⟩ := syntaxOnly.entry shape input placed sig
   obtain ⟨label,fields,_⟩ := scalar.layout
   obtain ⟨w,_,ok,lim⟩ := provide label fields
-  obtain ⟨step,tail⟩ := ok.advance shape kind (lim budget) ready scalar ds
-  obtain ⟨ranges,paths⟩ := ok.bounds shape placed
-  have units := (Mixed.frame id (headerKey h)
-    (Mixed.locals (headerKey h) (enterBody id h st) w.names)
-    w.types).2.2.2.1.trans (units_local _ _ _)
-  refine ⟨_,step,tail,rfl,units,fun _ => Mixed.written_keeps ranges.inside paths.1 id st,?_⟩
-  intro last atBody plain layout
-  constructor
-  · intro next act
-    cases act.act.symm.trans kind
-  · exact fun _ arity => ok.predicate shape (lim budget) ready atBody plain layout arity
+  exact step_of_checked shape kind ok (lim budget) ready scalar ds
+
+theorem AnchoredFuel.toStep (form : AnchoredFuel s h) : Step s h := by
+  intro id st hs
+  exact form.advance
 
 theorem GroupedFuel.advance (form : GroupedFuel s h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
@@ -722,8 +741,8 @@ theorem CopyFuel.advance (form : CopyFuel s h) (ready : LoopReady s id (h :: hs)
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem anchored_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, AnchoredFuel s h) (ds : List Check.Diag) :
+theorem step_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, Step s h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -734,7 +753,7 @@ theorem anchored_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       fun cut _ => Earlier.refl cut st, by simp⟩
   | cons h hs ih =>
     obtain ⟨head, rest⟩ := List.forall_mem_cons.mp forms
-    obtain ⟨mid,step,tail,mode,units,keep,saved⟩ := head.advance ready scalar ds
+    obtain ⟨mid,step,tail,mode,units,keep,saved⟩ := head ready scalar ds
     obtain ⟨checked,loop,cur,done,table,frame,sites⟩ :=
       ih tail (scalar.transfer (keep 0 (Nat.zero_le _)).toStable) mode rest
     refine ⟨checked, step.trans loop, cur, done, table.trans units, ?_, ?_⟩
@@ -743,6 +762,14 @@ theorem anchored_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem anchored_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, AnchoredFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact step_loop ready scalar ordinary (fun k mem => (forms k mem).toStep) ds
 
 theorem grouped_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, GroupedFuel s h) (ds : List Check.Diag) :

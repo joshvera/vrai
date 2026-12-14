@@ -540,7 +540,15 @@ open Surface
             ``Witness.Pivots.boundary, ``Witness.Pivots.selection, ``Witness.Pivots.enumTail,
             ``Witness.Pivots.timing, ``Witness.Pivots.outside, ``Witness.Pivots.outer,
             ``Witness.Pivots.localTail, ``Witness.Pivots.invariant, ``Witness.Pivots.forms,
-            ``Witness.Pivots.family, ``Witness.Pivots.complete] do
+            ``Witness.Pivots.family, ``Witness.Pivots.complete,
+            ``Inference.source_traces, ``Inference.source_checked, ``Inference.of_valid,
+            ``Inference.source_steps, ``Inference.reads, ``Inventory.step_of_checked,
+            ``Inventory.AnchoredFuel.toStep, ``Inventory.step_loop, ``Inventory.step_terms,
+            ``Inventory.anchored_steps, ``Inventory.step_reads, ``Inventory.complete_steps,
+            ``Inventory.complete_inferred, ``Witness.Trial.valid, ``Witness.Trial.numeric,
+            ``Witness.Trial.constructors, ``Witness.Trial.limits, ``Witness.Trial.inputs,
+            ``Witness.Trial.split_inputs, ``Witness.Trial.family, ``Witness.Trial.complete,
+            ``Witness.Trial.split] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

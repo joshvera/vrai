@@ -443,18 +443,19 @@ theorem nested_fuel (v : Valid g m src) (hf : g.files = [f])
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem anchored_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
+theorem step_terms {label} (v : Valid g m src) (hf : g.files = [f])
+    (fields : src.layout.fields = [(label,.int)])
+    (steps : ∀ h ∈ f.ast.items.flatMap headers, Step src.layout h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
-  have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.anchored_fields cases ready
+  have eq := List.singleton_inj.mp (hf.symm.trans p.file)
+  subst f
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    anchored_loop ready scalar p.start.fresh.synthetic (anchored_fuel v p.file ready cases) []
+    step_loop ready scalar p.start.fresh.synthetic steps []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -471,6 +472,24 @@ theorem anchored_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem anchored_steps (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
+    ∃ f label, g.files = [f] ∧ src.layout.fields = [(label,.int)] ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Step src.layout h := by
+  obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
+  have ready := recording_start v p.file p.start
+  have cases := forms file (by rw [p.file]; exact .head _)
+  obtain ⟨label,fields⟩ := p.plan.targets.anchored_fields cases ready
+  exact ⟨file,label,p.file,fields,fun h mem => (anchored_fuel v p.file ready cases h mem).toStep⟩
+
+theorem anchored_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  obtain ⟨_,_,hf,fields,steps⟩ := anchored_steps v forms
+  exact step_terms v hf fields steps
 
 theorem grouped_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h) :

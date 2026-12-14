@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentAnchoredWitness
+import Pipeline.Surface.Tr.FragmentInferenceWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,29 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Consume the common traversal result. The steps are internal proof
+obligations, discharged from source hypotheses by each application. -/
+theorem complete_steps {g : Graph} {m : String} {src : Source} {f : SourceFile} {label}
+    (v : Valid g m src) (hf : g.files = [f]) (fields : src.layout.fields = [(label,.int)])
+    (steps : ∀ h ∈ f.ast.items.flatMap headers, Step src.layout h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := step_terms v hf fields steps
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
+/-- The direct path uses only independent validity and source occurrences.
+The older alternative handles actions and nonnumeric predicates. -/
+theorem complete_inferred {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (cases : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers,
+      Nonempty (CoveredBody h) ∨ h.2.kind = .fn ∧ Inference.residual h.2.body = []) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨f,hf,_⟩ := wellFormed_file v.2.1
+  obtain ⟨_,fields,steps⟩ := Inference.source_steps v hf (cases f (by rw [hf]; exact .head _))
+  exact complete_steps v hf fields steps
+
 /-- A nonempty block can anchor either operand of equality,
 including after local shadowing. -/
 theorem complete_anchored {g : Graph} {m : String} {src : Source}
@@ -348,9 +371,8 @@ theorem complete_anchored {g : Graph} {m : String} {src : Source}
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
     ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src st t := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := anchored_terms v forms
-  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
-  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+  obtain ⟨_,_,hf,fields,steps⟩ := anchored_steps v forms
+  exact complete_steps v hf fields steps
 
 /-- Groups and nonempty scopes can alternate in arithmetic,
 including initializers evaluated before a shadowing binding. -/
@@ -634,6 +656,39 @@ theorem Seq.complete :
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
   exact ⟨src,st,t,v,ok⟩
+
+theorem Trial.family {b} {src : Source} (v : Valid (Trial.graph b) "tiny" src)
+    (seen : Inference.residual b = []) :
+    ∃ st t, Front.run (Trial.graph b) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Trial.graph b) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  apply Inventory.complete_inferred v
+  intro f hf
+  obtain rfl : f = Trial.file b := List.mem_singleton.mp hf
+  exact Trial.inputs seen
+
+theorem Trial.complete (site : Trial.Site) :
+    let g := Trial.graph (Trial.body site)
+    ∃ src st t, Valid g "tiny" src ∧ Front.run g "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept g "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨src,v⟩ := Trial.valid site
+  obtain ⟨st,t,ok⟩ := Trial.family v (Trial.numeric site)
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Trial.split :
+    ∃ src st t, Valid splitGraph "demo" src ∧ Front.run splitGraph "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept splitGraph "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  have valid : ∃ src, Valid splitGraph "demo" src := by
+    simp only [← bounded_iff, ← Option.isSome_iff_exists]
+    decide +kernel
+  obtain ⟨src,v⟩ := valid
+  refine ⟨src,?_⟩
+  have ok := Inventory.complete_inferred v (by
+    intro f hf
+    obtain rfl : f = splitFile := List.mem_singleton.mp hf
+    exact Trial.split_inputs)
+  obtain ⟨st,t,proof⟩ := ok
+  exact ⟨st,t,v,proof⟩
 
 theorem Pivots.family (u : Pivots.Args) {src : Source} (v : Valid (Pivots.graph u) "tiny" src) :
     ∃ st t, Front.run (Pivots.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
