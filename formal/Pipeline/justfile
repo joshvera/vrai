@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.DeadTrace
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.ReachReplay
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -282,6 +282,8 @@ experimental-preservation:
     Cases.strict_deadlock Cases.mixed_failure
     Cases.ScalarDemo.Sites.PreservedFile.no_deadlock
     Cases.Trace.finite_deadlock Cases.EndAgreement.refutes Cases.one_edge_deadlock
+    Cases.Corresponds.reachable_end Cases.Trace.reachable_replay Cases.Trace.refute_at
+    Cases.Receiver.reachable_overflow
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -374,10 +376,26 @@ experimental-preservation:
     endpoint repeat violation some (false, false, true) member=true clean=true replay=true
     endpoint earlier violation some (false, false, false) member=true clean=true replay=false
     endpoint overflow some (false, true, true) member=true clean=true replay=true
-    endpoint past overflow none member=false clean=false replay=false""".splitlines()
+    endpoint past overflow none member=false clean=false replay=false
+    before overflow n=0 -> [4, 1, 2, 1], error=false
+    surviving siblings n=1 -> [1, 2, 1], error=true
+    last fitting addition n=1 -> [4, 1, 2, 1], error=false
+    blocked after step n=1 -> [], error=false
+    endpoint failed at one some (false, true, false) member=true clean=true replay=true
+    endpoint direct two some (false, true, true) member=true clean=true replay=true
+    endpoint two via failure none member=true clean=false replay=true
+    endpoint repeat via failure none member=true clean=false replay=true
+    endpoint invented reset none member=false clean=true replay=false
+    endpoint last fitting origin some (false, false, false) member=true clean=true replay=false
+    endpoint two via clean some (false, true, true) member=true clean=true replay=true
+    endpoint repeat via clean some (false, false, false) member=true clean=true replay=false
+    endpoint two fits some (false, false, true) member=true clean=true replay=true
+    reachable failed (actual, exempt, denied, off) = (true, true, true, true)
+    reachable enabled (actual, exempt, denied, off) = (false, false, false, false)
+    reachable empty (actual, exempt, denied, off) = (true, false, true, false)""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 743 or len(set(observations)) != 92:
+    if len(set(audits)) != 747 or len(set(observations)) != 108:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

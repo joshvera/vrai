@@ -19,7 +19,7 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
-import Pipeline.Surface.Tr.Preservation.DeadTrace
+import Pipeline.Surface.Tr.Preservation.ReachReplay
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -283,7 +283,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Trace.deadlock, ``Trace.reset_failure,
       ``strict_deadlock, ``mixed_failure,
       ``ScalarDemo.Sites.PreservedFile.no_deadlock,
-      ``Trace.finite_deadlock, ``EndAgreement.refutes, ``one_edge_deadlock] do
+      ``Trace.finite_deadlock, ``EndAgreement.refutes, ``one_edge_deadlock,
+      ``Corresponds.reachable_end, ``Trace.reachable_replay, ``Trace.refute_at,
+      ``Receiver.reachable_overflow] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1840,6 +1842,45 @@ private def finiteDeadlock : IO Unit := do
   checkEnd "overflow" (request i64max) [.int i64max,.int 0] true true true (some (false,true,true))
   checkEnd "past overflow" (request i64max) [.int i64max,.int i64max,.int 0] false false false none
 
+/-- Compare the same destination via a clean prefix and via a failed
+origin. Terminal overrides below are negative controls on typed copies
+only. The accepted scalar model always checks deadlock without exemption. -/
+private def reachableFailure : IO Unit := do
+  let requestAt := fun q => graph [] (choice (Receiver.arms (Receiver.nearLimit q)))
+  let g := requestAt i64max
+  let one := [Val.int 1,.int 0]
+  let via := Val.int 2 :: one
+  let _ ← check "before overflow" g 0 [4,1,2,1] false
+  let failed ← check "surviving siblings" g 1 [1,2,1] true
+  let healthy ← check "last fitting addition" (requestAt (i64max-1)) 1 [4,1,2,1] false
+  let empty ← check "blocked after step" (guarded untilOne) 1 [] false
+  checkEnd "failed at one" g one true true true (some (false,true,false))
+  checkEnd "direct two" g [.int 2,.int 0] true true true (some (false,true,true))
+  checkEnd "two via failure" g via true false true none
+  checkEnd "repeat via failure" g (.int 1 :: one) true false true none
+  checkEnd "invented reset" g [.int 1,.int 0,.int 0] false true false none
+  checkEnd "last fitting origin" (requestAt (i64max-1)) one true true false
+    (some (false,false,false))
+  checkEnd "two via clean" (requestAt (i64max-1)) via true true true (some (false,true,true))
+  checkEnd "repeat via clean" (requestAt (i64max-1)) (.int 1 :: one) true true false
+    (some (false,false,false))
+  checkEnd "two fits" (requestAt (i64max-2)) via true true true (some (false,false,true))
+  unless replayNamedInvC failed [.int 2,.int 0] 0 && !replayNamedInvC failed via 0 &&
+      replayNamedInvC healthy via 0 do
+    throw (IO.userError "named replay crossed a failed origin or lost a clean path")
+  for (label,m,expected) in [("failed",failed,(true,true,true,true)),
+      ("enabled",healthy,(false,false,false,false)),("empty",empty,(true,false,true,false))] do
+    let exempt := {m with terminal := some (.boolLit true)}
+    let denied := {m with terminal := some (.boolLit false)}
+    let off := {m with deadlock := false}
+    let results := (Pipeline.replayC m one, Pipeline.replayC exempt one,
+      Pipeline.replayC denied one, Pipeline.replayC off one)
+    unless m.deadlock && m.terminal.isNone && results == expected &&
+        [m,exempt,denied,off].all (fun a => isTraceCB a one && clean a one &&
+          !replayNamedInvC a one 0) do
+      throw (IO.userError s!"{label} policy mismatch {repr results}")
+    IO.println s!"reachable {label} (actual, exempt, denied, off) = {repr results}"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2323,6 +2364,7 @@ private def deadlockControls : IO Unit := do
 #eval show IO Unit from do
   deadlockControls
   finiteDeadlock
+  reachableFailure
   namedEquivalence
   namedForward
   invariantMove
