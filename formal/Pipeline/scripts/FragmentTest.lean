@@ -856,7 +856,14 @@ open Surface
             ``Witness.FlagGuard.forms, ``Witness.FlagGuard.coverage,
             ``Witness.FlagGuard.fresh, ``Witness.FlagGuard.outside,
             ``Witness.FlagGuard.positions, ``LocalGuards.Engine.complete,
-            ``LocalGuards.Flags.complete, ``Witness.FlagGuard.complete] do
+            ``LocalGuards.Flags.complete, ``Witness.FlagGuard.complete,
+            ``ScalarExport.characters, ``ScalarExport.primary_read,
+            ``ScalarExport.control_read, ``ScalarExport.decode_of_read,
+            ``ScalarExport.exact_export, ``ScalarExport.decode_utf8,
+            ``ScalarExport.exact_bytes, ``ScalarExport.graph_eq,
+            ``ScalarExport.request_injective, ``ScalarExport.request_iff,
+            ``ScalarExport.no_swap, ``ScalarExport.distinct,
+            ``ScalarExport.selected] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

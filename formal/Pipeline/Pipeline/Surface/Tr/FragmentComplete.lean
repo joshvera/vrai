@@ -14,6 +14,7 @@ import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
 import Pipeline.Surface.Tr.FragmentGuardWitness
 import Pipeline.Surface.Tr.FragmentFlagWitness
+import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
 # Experimental F0019 / #248 translation obligation
