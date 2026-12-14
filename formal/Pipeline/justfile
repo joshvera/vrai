@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -178,6 +178,11 @@ experimental-preservation:
     Cases.Order.GuardedNext.returns Cases.Trace.ordered_guards Cases.Order.equivalent
     Cases.Order.GuardedNext.program Cases.Trace.guarded_program Cases.Origin.between_trace
     Cases.Order.guard_trace Cases.Order.guard_controls
+    Ordered.Slots.push Ordered.Values.push Ordered.Stored.push Ordered.compute_empty
+    Ordered.lower_in Ordered.test_empty Ordered.lower_test Cases.Order.walk_zero
+    Cases.Order.lexical_body Cases.Order.lexical_branches Cases.Order.LexicalNext.zero
+    Cases.Trace.ordered_in Cases.Order.LexicalNext.program Cases.Trace.lexical_program
+    Cases.Origin.between_locals Cases.Order.local_trace Cases.Order.local_controls
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -199,7 +204,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 487 or len(set(observations)) != 18:
+    if len(set(audits)) != 504 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -220,4 +225,4 @@ experimental-preservation:
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
-    echo "Verified 487 preservation audits, 18 observations and the guard mutation"
+    echo "Verified 504 preservation audits, 18 observations and the guard mutation"

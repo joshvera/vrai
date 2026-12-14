@@ -74,7 +74,7 @@ private theorem builds {st} (pos : 0 < N) (closed : recsA a.a = [])
 
 /-- The program's actual next action exposes all the ordered events,
 including failures that collect would suppress after an earlier error. -/
-theorem GuardedNext.program (h : GuardedNext src es os (Capture.target a) N) (pos : 0 < N) :
+theorem LexicalNext.program {room} (h : LexicalNext src es os (Capture.target a) N room) (pos : 0 < N) :
     ∃ p, lowerModel (plainTarget a) N = some p ∧ Pipeline.IR.Lowers (plainTarget a) (ctxOf p) ∧
       ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (live os).map event := by
   obtain ⟨_,_,closed,⟨st,lower,run⟩,_⟩ := h
@@ -85,7 +85,16 @@ theorem GuardedNext.program (h : GuardedNext src es os (Capture.target a) N) (po
   intro s
   have fits : ¬ 1 > N := by omega
   simp [actionProg,SpockIR.actionD,ctxOf,Pipeline.IR.program,Pipeline.IR.frameLocals,fits]
-  exact run _ _
+  apply run
+  intro _
+  simp [SpockIR.Env.ofArgs,SpockIR.Env.new,SpockIR.Env.put,Array.set!]
+
+theorem GuardedNext.program (h : GuardedNext src es os (Capture.target a) N) (pos : 0 < N) :
+    ∃ p, lowerModel (plainTarget a) N = some p ∧ Pipeline.IR.Lowers (plainTarget a) (ctxOf p) ∧
+      ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (live os).map event := by
+  have zero : LexicalNext src es os (Capture.target a) N 0 := by
+    simpa only [LexicalNext,GuardedNext,Ordered.Sized,Nat.lt_irrefl,false_implies,true_implies] using h
+  exact zero.program pos
 
 end Order
 
@@ -99,6 +108,24 @@ theorem Trace.guarded_program {es ps xs src os N} (trace : Trace [] (choice es) 
       Pipeline.IR.Lowers (Order.plainTarget a) (ctxOf p) ∧
       ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (Order.live os).map Order.event := by
   obtain ⟨t,a,c,names,model,h⟩ := trace.ordered_guards v shape N
+  rw [model] at h
+  obtain ⟨p,built,ok⟩ := h.program pos
+  refine ⟨t,a,p,c,names,model,?_,?_,built,ok⟩
+  · rwa [model]
+  · rw [model]; exact Order.equivalent a
+
+/-- Slot zero is self. Each arm starts with the same remaining slots.
+Even an unreachable binding must fit the frame for lowering to succeed. -/
+theorem Trace.lexical_program {es ps xs src os N} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graph [] (choice es)) "demo" src)
+    (shape : es.mapM (Order.walk 15 (N-1) [] []) = some os) (pos : 0 < N) :
+    ∃ t a p, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target a ∧ Order.LexicalNext src es os t.model.M N (N-1) ∧
+      Order.Equivalent t.model.M (Order.plainTarget a) ∧
+      lowerModel (Order.plainTarget a) N = some p ∧
+      Pipeline.IR.Lowers (Order.plainTarget a) (ctxOf p) ∧
+      ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (Order.live os).map Order.event := by
+  obtain ⟨t,a,c,names,model,h⟩ := trace.ordered_in v (N := N) (by simp [Ordered.Capacity,selfScope]; omega) shape
   rw [model] at h
   obtain ⟨p,built,ok⟩ := h.program pos
   refine ⟨t,a,p,c,names,model,?_,?_,built,ok⟩

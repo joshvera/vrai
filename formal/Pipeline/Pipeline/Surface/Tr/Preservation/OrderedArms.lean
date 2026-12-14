@@ -34,7 +34,7 @@ variable {s : Schema} {id : Nat} {cx : Cx} {e : SExpr} {i : Int}
 private theorem observations {Δ d k t ρ η p sp} {x : Ident}
     (layout : Layout s id cx "n") (name : x.text = "n")
     (num : Number id cx "n" Δ d k e t)
-    (valueEq : ∀ η, evalM elabCfg .empty η t.e = elabCfg.ints.chk i)
+    (valueEq : evalM elabCfg .empty η t.e = elabCfg.ints.chk i)
     (env : RelatedEnv "n" cx ρ η) :
     action s true (d+1) ρ (.mk (.struct p [] [(x,some e)] none) sp) = raw i ∧
       evalActionM elabCfg η (Ta.ret t).a = typed i := by
@@ -61,6 +61,33 @@ def scan : Nat → List SStmt → SExpr → Option (Option Int)
   | _+1, [], e => (label e).map some
   | _, _, _ => none
 termination_by d ss _ => (d,ss.length)
+
+def labelIn (xs : Store) : SExpr → Option Int
+  | .mk (.struct _ [] [(_,some e)] none) _ => compute xs e
+  | _ => none
+
+private theorem label_empty (e : SExpr) : labelIn [] e = label e := by
+  unfold labelIn label
+  split <;> simp_all [compute_empty]
+
+/-- Room counts available binding slots after self. Traverse even an
+unreachable suffix to check its syntax and slot use. An overflowing
+initializer takes priority over its suffix, so its label cannot escape
+as the value of a live local. -/
+def walk : Nat → Nat → Store → List SStmt → SExpr → Option (Option Int)
+  | d, room, xs, .require c _ :: ss, e => do
+    return gate (← testIn xs c) (← walk d room xs ss e)
+  | d, r+1, xs, .let_ (.mk (.path ⟨[x],_⟩) _) none v _ :: ss, e => do
+    let i ← compute xs v
+    let o ← walk d r ((x.text,i)::xs) ss e
+    return if i64 i then o else some i
+  | d+1, r, xs, [], .mk (.block (.mk ss e _)) _ => walk d r xs ss e
+  | _+1, _, xs, [], e => (labelIn xs e).map some
+  | _, _, _, _, _ => none
+termination_by d _ _ ss _ => (d,ss.length)
+
+theorem walk_zero (d : Nat) (ss : List SStmt) (e : SExpr) : walk d 0 [] ss e = scan d ss e := by
+  fun_induction scan d ss e <;> simp_all [walk,test_empty,label_empty]
 
 def sourcePart : Option Int → Raw
   | none => ([],false)
@@ -92,27 +119,50 @@ private theorem guard_events {c env x g st o}
     · rfl
     · exact rest
 
+private theorem translate_bind {Δ d k v t ss tail} {x : Ident} {p pat stmt : Span}
+    {a : Ta .empty (Δ.extend (cx.name x.text) .int) .int}
+    (init : Number id cx "n" Δ d k v t) (layout : Layout s id cx "n")
+    (built : blockTr _ (cx.bind x.text) (k+1) ss tail = .ok a) :
+    blockTr Δ cx (k+3) (.let_ (.mk (.path ⟨[x],p⟩) pat) none v stmt :: ss) tail =
+      .ok (Ta.letAct (cx.name x.text) t a) := by
+  have value : trLetValue (k+1) .empty Δ cx none v = .ok ⟨.int,t⟩ := by
+    rw [trLetValue.eq_def]; exact init.term layout
+  unfold blockTr at *
+  rw [trBlockA.eq_def]
+  have ordinary : calledAction cx v = none := by cases init <;> rfl
+  have run : trLet (k+2) .empty Δ cx _ (Alg.act .empty .int) (Out.top .int)
+      (.let_ (.mk (.path ⟨[x],p⟩) pat) none v stmt :: ss) tail =
+      .ok (Ta.letAct (cx.name x.text) t a) := by
+    rw [trLet.eq_def]
+    simp only [ordinary, value, Bind.bind, Except.bind]
+    erw [built]
+    rfl
+  cases init <;> exact run
+
 /-- Guard statements keep the same expression fuel. Blocks consume one
 level. Even a disabled continuation must translate and lower. -/
-theorem guarded_body {cx Δ d k ss e o} (form : Body id "n" cx Δ d k ss e)
-    (layout : Layout s id cx "n") (shape : scan d ss e = some o)
-    (depth : d ≤ SpockIR.budget - 1) (N : Nat) (T : RecTable) :
+theorem lexical_body {cx Δ d k ss e o} (form : Body id "n" cx Δ d k ss e)
+    (layout : Layout s id cx "n") {xs σ room N}
+    (slots : Slots cx xs σ) (cap : Capacity N σ room)
+    (shape : walk d room xs ss e = some o)
+    (depth : d ≤ SpockIR.budget - 1) (T : RecTable) :
     ∃ a : Ta .empty Δ .int, blockTr Δ cx k ss e = .ok a ∧
-      (∀ ρ η, RelatedEnv "n" cx ρ η → execute s d ρ ss e = sourcePart o ∧
+      (∀ ρ η, RelatedEnv "n" cx ρ η → Values cx xs η → execute s d ρ ss e = sourcePart o ∧
         evalActionM elabCfg η a.a = typedPart o) ∧
       Pipeline.IR.recsA a.a = [] ∧
-      ∃ st, lowerA N T selfScope a.a = some st ∧ ∀ c env, events c env st = emitted o := by
-  induction form generalizing o with
+      ∃ st, lowerA N T σ a.a = some st ∧ ∀ c env,
+        Stored cx xs σ env → Sized N room env → events c env st = emitted o := by
+  induction form generalizing o xs σ room with
   | @ret cx Δ d k e t sp p x name hit num =>
-    simp only [scan,label,Option.map_eq_some_iff] at shape
+    simp only [walk,labelIn,Option.map_eq_some_iff] at shape
     obtain ⟨i,matchNum,rfl⟩ := shape
-    obtain ⟨valueEq,u,lower,run⟩ := lower_number num matchNum N T
+    obtain ⟨valueEq,u,lower,run⟩ := lower_in num slots matchNum N T
     refine ⟨Ta.ret t, Witness.Action.return_field k p layout.target name hit (num.term layout),
-      fun _ _ env => observations layout name num valueEq env, ?_, .yield u, ?_, ?_⟩
+      fun _ _ env values => observations layout name num (valueEq _ values) env, ?_, .yield u, ?_, ?_⟩
     · exact no_recs num
     · simp only [Ta.ret,lowerA,lower]; rfl
-    · intro c env
-      have eq := run (SpockIR.budget - 1) (by omega) c maxDepth env
+    · intro c env stored size
+      have eq := run (SpockIR.budget - 1) (by omega) c maxDepth env stored
       change outs (SpockIR.Prog.lift (SpockIR.evalF (SpockIR.budget - 1) c maxDepth env u)
         Composed.Act.set) = _
       rw [eq,checked_ir]
@@ -120,21 +170,21 @@ theorem guarded_body {cx Δ d k ss e o} (form : Body id "n" cx Δ d k ss e)
         simp only [emitted,Option.toList_some,List.map_cons,List.map_nil,event,h,
           Bool.false_eq_true,↓reduceIte] <;> rfl
   | @require cx Δ d k c t ss tail sp check _ ih =>
-    rw [scan] at shape
+    rw [walk] at shape
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at shape
     obtain ⟨g,cond,r,tailShape,rfl⟩ := shape
-    obtain ⟨a,body,rest,recs,st,lower,run⟩ := ih layout tailShape depth
-    obtain ⟨bad,closed,truth,x,lx,eval⟩ := lower_guard check cond N T
+    obtain ⟨a,body,rest,recs,st,lower,run⟩ := ih layout slots cap tailShape depth
+    obtain ⟨bad,closed,truth,x,lx,eval⟩ := lower_test check slots cond N T
     refine ⟨Ta.req t a, ?_, ?_, ?_, .ite x st .stop, ?_, ?_⟩
     · unfold blockTr at *
       rw [trBlockA.eq_def]
       simp only [check.translate layout,body]
       rfl
-    · intro ρ η env
+    · intro ρ η env values
       have h := check.evaluate s env
-      rw [truth] at h
+      rw [truth _ values] at h
       unfold execute
-      rw [statements,Ta.req,evalActionM,truth]
+      rw [statements,Ta.req,evalActionM,truth _ values]
       generalize value s true d ρ (some .bool) c = v at h ⊢
       cases g with
       | error i =>
@@ -144,23 +194,82 @@ theorem guarded_body {cx Δ d k ss e o} (form : Body id "n" cx Δ d k ss e)
         cases h
         cases b
         · exact ⟨rfl,rfl⟩
-        · exact rest _ _ env
+        · exact rest _ _ env values
     · simp [Ta.req,Pipeline.IR.recsA,closed,recs]
     · simp only [Ta.req,lowerA,lx,lower]; rfl
-    · exact fun ctx env => guard_events (eval _ depth ctx maxDepth env) bad (run ctx env)
-  | bind => simp [scan] at shape
+    · exact fun ctx env stored size => guard_events (eval _ depth ctx maxDepth env stored) bad
+        (run ctx env stored size)
+  | @bind cx Δ d k v t ss tail x p pat stmt name src dst init _ ih =>
+    cases room with
+    | zero => simp [walk] at shape
+    | succ r =>
+      rw [walk] at shape
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at shape
+      obtain ⟨i,hv,o,hs,rfl⟩ := shape
+      have space := cap (by omega)
+      have ext : Layout s id (cx.bind x.text) "n" :=
+        ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
+      obtain ⟨a,built,rest,recs,st,lower,run⟩ :=
+        ih ext (slots.push x.text i) (fun _ => by simp; omega) hs depth
+      obtain ⟨val,u,term,eval⟩ := lower_in init slots hv N T
+      refine ⟨Ta.letAct (cx.name x.text) t a,?_,?_,?_,.let_ σ.length u st,?_,?_⟩
+      · exact translate_bind init layout built
+      · intro ρ η env values
+        have agree := init.evaluate s env none
+        have ev := val η values
+        change _ = if i64 i then EvalRes.ok (.int i) else .err at ev
+        rw [ev] at agree
+        unfold execute
+        rw [statements,Ta.letAct,Pipeline.SymEval.evalActionM_letAct,ev]
+        cases ok : i64 i <;> simp only [ok,Bool.false_eq_true,↓reduceIte] at agree ⊢
+        · rcases agree.casesOf with ⟨h,_⟩ | ⟨_,_,no⟩
+          · simp [bindLocal,name,h,Pipeline.SymEval.bindA,sourcePart,typedPart,raw,typed,ok]
+          · cases no
+        · rcases agree.casesOf with ⟨_,no⟩ | ⟨_,h,eq⟩
+          · cases no
+          cases eq
+          simpa [bindLocal,name,h,Pipeline.SymEval.bindA,execute] using
+            rest _ _ (env.extend src dst i) (values.push x.text ok)
+      · simp [Ta.letAct,Pipeline.IR.recsA,no_recs init,recs]
+      · have fresh : σ.fresh N = some σ.length := Pipeline.IR.Scope.fresh_some.mpr ⟨rfl,by omega⟩
+        simp only [Ta.letAct,lowerA,fresh,term,lower]; rfl
+      · intro c env stored size
+        have len := size (by omega)
+        change outs (SpockIR.Prog.lift (SpockIR.evalF (SpockIR.budget - 1) c maxDepth env u)
+          (fun v => stepD (sem c maxDepth) (env.put σ.length v) st)) = _
+        rw [eval _ depth c maxDepth env stored,checked_ir]
+        cases ok : i64 i <;> simp only [Bool.false_eq_true,↓reduceIte]
+        · simp only [emitted,Option.toList_some,List.map_cons,List.map_nil,event,ok,
+            Bool.false_eq_true,↓reduceIte]
+          rfl
+        · exact run c _ (stored.push x.text ok (by omega)) (fun _ => by
+            simp [SpockIR.Env.put,Array.set!,len])
   | block _ _ _ ih =>
-    rw [scan] at shape
-    obtain ⟨a,built,obs,closed,lower⟩ := ih layout shape (by omega)
+    rw [walk] at shape
+    obtain ⟨a,built,obs,closed,lower⟩ := ih layout slots cap shape (by omega)
     refine ⟨a, ?_, ?_,closed,lower⟩
     · unfold blockTr
       rw [trBlockA.eq_def]
       simp only [trA.eq_def]
       exact built
-    · intro ρ η env
+    · intro ρ η env values
       simp only [execute,statements,action]
-      exact obs _ _ env
-  | any => simp [scan,label] at shape
+      exact obs _ _ env values
+  | any => simp [walk,labelIn] at shape
+
+theorem guarded_body {cx Δ d k ss e o} (form : Body id "n" cx Δ d k ss e)
+    (layout : Layout s id cx "n") (shape : scan d ss e = some o)
+    (depth : d ≤ SpockIR.budget - 1) (N : Nat) (T : RecTable) :
+    ∃ a : Ta .empty Δ .int, blockTr Δ cx k ss e = .ok a ∧
+      (∀ ρ η, RelatedEnv "n" cx ρ η → execute s d ρ ss e = sourcePart o ∧
+        evalActionM elabCfg η a.a = typedPart o) ∧
+      Pipeline.IR.recsA a.a = [] ∧
+      ∃ st, lowerA N T selfScope a.a = some st ∧ ∀ c env, events c env st = emitted o := by
+  rw [← walk_zero] at shape
+  obtain ⟨a,tr,obs,closed,b,low,run⟩ := lexical_body form layout (σ := selfScope) (N := N)
+    (by simp [Slots]) (by simp [Capacity]) shape depth T
+  exact ⟨a,tr,fun ρ η h => obs ρ η h (by simp [Values]),closed,b,low,
+    fun c env => run c env (by simp [Stored]) (by simp [Sized])⟩
 
 private theorem outs_or (p q : SpockIR.Prog) : outs (p.or q) = outs p ++ outs q := by
   change outs p ++ (outs q ++ []) = _
@@ -173,6 +282,44 @@ def live (os : List (Option Int)) := os.filterMap (fun o => o)
 
 /-- Preserve arm indices through translation. Only disabled arms
 disappear from the IR stream. No assumption of clean evaluation. -/
+theorem lexical_branches (layout : Layout s id cx "n")
+    (forms : ∀ a ∈ es, Body id "n" cx Γ 15 998 [] a)
+    {room N} (cap : Capacity N selfScope room)
+    (shape : es.mapM (walk 15 room [] []) = some os) (T : RecTable) :
+    ∃ ts : List Step, es.mapM (stepTr Γ cx 997) = .ok ts ∧
+      (∀ ρ η, RelatedEnv "n" cx ρ η → es.map (action s true 15 ρ) = os.map sourcePart ∧
+        (Ta.branches ts).val.map (evalActionM elabCfg η) = os.map typedPart) ∧
+      Pipeline.IR.recsAs (Ta.branches ts).val = [] ∧
+      ∃ bs, lowerAs N T selfScope (Ta.branches ts).val = some bs ∧
+        ∀ c env, Sized N room env → outs (anyD (sem c maxDepth) env bs) = (live os).map event := by
+  induction es generalizing os with
+  | nil =>
+    obtain rfl := Option.some.inj shape
+    exact ⟨[], rfl, fun _ _ _ => ⟨rfl,rfl⟩, rfl, [], rfl, fun _ _ _ => rfl⟩
+  | cons a rest ih =>
+    simp only [List.mapM_cons,Option.bind_eq_bind,Option.bind_eq_some_iff,
+      Option.pure_def,Option.some.injEq] at shape
+    obtain ⟨i,head,js,tail,rfl⟩ := shape
+    obtain ⟨t,first,h,closed,st,l,r⟩ :=
+      lexical_body (forms a (.head _)) layout (by simp [Slots]) cap head (by decide) T
+    unfold blockTr at first
+    rw [trBlockA.eq_def] at first
+    obtain ⟨ts,later,hs,more,bs,ls,rs⟩ := ih (fun b mem => forms b (.tail _ mem)) tail
+    refine ⟨t :: ts, ?_, ?_, ?_, st :: bs, ?_, ?_⟩
+    · rw [List.mapM_cons,show stepTr Γ cx 997 a = .ok t from first,later]; rfl
+    · intro ρ η env
+      obtain ⟨src,dst⟩ := h ρ η env (by simp [Values])
+      obtain ⟨srcs,dsts⟩ := hs ρ η env
+      simp only [execute,statements] at src srcs
+      simp only [List.map_cons,Ta.branches,src,dst,srcs,dsts,and_self]
+    · simp only [Ta.branches,Pipeline.IR.recsAs,closed,more,List.nil_append]
+    · simp only [Ta.branches,lowerAs,l,ls]; rfl
+    · intro c env size
+      rw [anyD,outs_or,rs c env size]
+      unfold events at r
+      rw [r c env (by simp [Stored]) size]
+      cases i <;> rfl
+
 theorem guarded_branches (layout : Layout s id cx "n")
     (forms : ∀ a ∈ es, Body id "n" cx Γ 15 998 [] a)
     (shape : es.mapM (scan 15 []) = some os) (N : Nat) (T : RecTable) :
@@ -182,33 +329,11 @@ theorem guarded_branches (layout : Layout s id cx "n")
       Pipeline.IR.recsAs (Ta.branches ts).val = [] ∧
       ∃ bs, lowerAs N T selfScope (Ta.branches ts).val = some bs ∧
         ∀ c env, outs (anyD (sem c maxDepth) env bs) = (live os).map event := by
-  induction es generalizing os with
-  | nil =>
-    obtain rfl := Option.some.inj shape
-    exact ⟨[], rfl, fun _ _ _ => ⟨rfl,rfl⟩, rfl, [], rfl, fun _ _ => rfl⟩
-  | cons a rest ih =>
-    simp only [List.mapM_cons,Option.bind_eq_bind,Option.bind_eq_some_iff,
-      Option.pure_def,Option.some.injEq] at shape
-    obtain ⟨i,head,js,tail,rfl⟩ := shape
-    obtain ⟨t,first,h,closed,st,l,r⟩ :=
-      guarded_body (forms a (.head _)) layout head (by decide) N T
-    unfold blockTr at first
-    rw [trBlockA.eq_def] at first
-    obtain ⟨ts,later,hs,more,bs,ls,rs⟩ := ih (fun b mem => forms b (.tail _ mem)) tail
-    refine ⟨t :: ts, ?_, ?_, ?_, st :: bs, ?_, ?_⟩
-    · rw [List.mapM_cons,show stepTr Γ cx 997 a = .ok t from first,later]; rfl
-    · intro ρ η env
-      obtain ⟨src,dst⟩ := h ρ η env
-      obtain ⟨srcs,dsts⟩ := hs ρ η env
-      simp only [execute,statements] at src srcs
-      simp only [List.map_cons,Ta.branches,src,dst,srcs,dsts,and_self]
-    · simp only [Ta.branches,Pipeline.IR.recsAs,closed,more,List.nil_append]
-    · simp only [Ta.branches,lowerAs,l,ls]; rfl
-    · intro c env
-      rw [anyD,outs_or,rs]
-      unfold events at r
-      rw [r]
-      cases i <;> rfl
+  have old : walk 15 0 [] [] = scan 15 [] := funext (walk_zero 15 [])
+  rw [← old] at shape
+  obtain ⟨ts,tr,obs,closed,bs,l,run⟩ :=
+    lexical_branches layout forms (N := N) (by simp [Capacity]) shape T
+  exact ⟨ts,tr,obs,closed,bs,l,fun c env => run c env (by simp [Sized])⟩
 
 theorem scan_returns (shape : es.mapM label = some is) :
     es.mapM (scan 15 []) = some (is.map some) := by

@@ -148,22 +148,29 @@ def middleWrites := returned 205 ++ returned 185 ++ excessWrites ++ returned 119
 
 /-- Insert an arm between the two successes without assuming that the
 arm produces a result. Its checker writes still precede the final pair. -/
-theorem between_trace {e ps} (arm : ScopedArm [] 99968 15 998 e ⟨ps,[]⟩)
+theorem between_locals {e ps xs} (arm : ScopedArm [] 99968 15 998 e ⟨ps,xs⟩)
     (loc : Syntax.Inside ⟨129,185⟩ e.sp) :
     Trace [] (choice [result 119 2,e,result 185 1,result 205 2])
-      (returned 205 ++ returned 185 ++ ps ++ returned 119) := by
+      (returned 205 ++ returned 185 ++ ps ++ returned 119) xs := by
   have right : e.sp.hi ≤ 185 := loc.2.2
   have later : Syntax.Inside ⟨e.sp.hi,230⟩ (result 185 1).sp :=
     ⟨right, by change 185 < 195; decide, by change 195 ≤ 230; decide⟩
   have arms : ScopedList [] 99968 15 998 115 230 [result 119 2,e,result 185 1,result 205 2]
-      ⟨returned 205 ++ returned 185 ++ ps ++ returned 119,[]⟩ :=
-    ScopedList.cons (hi := 230) (lo := 115) (literal_arm 119 2 (by decide) (by decide))
-      (by unfold Syntax.Inside; decide) (by decide)
-      (.cons arm ⟨loc.1,loc.2.1,by change e.sp.hi ≤ 230; omega⟩ (by omega)
-        (.cons (literal_arm 185 1 (by decide) (by decide)) later (by decide)
-          (.cons (literal_arm 205 2 (by decide) (by decide)) (by unfold Syntax.Inside; decide)
-            (by decide) .nil)))
+      ⟨returned 205 ++ returned 185 ++ ps ++ returned 119,xs⟩ := by
+    simpa only [Writes.thenWrite,List.append_nil,List.nil_append] using
+      ScopedList.cons (hi := 230) (lo := 115) (literal_arm 119 2 (by decide) (by decide))
+        (by unfold Syntax.Inside; decide) (by decide)
+        (.cons arm ⟨loc.1,loc.2.1,by change e.sp.hi ≤ 230; omega⟩ (by omega)
+          (.cons (literal_arm 185 1 (by decide) (by decide)) later (by decide)
+            (.cons (literal_arm 205 2 (by decide) (by decide)) (by unfold Syntax.Inside; decide)
+              (by decide) .nil)))
   exact arms.empty_scope
+
+theorem between_trace {e ps} (arm : ScopedArm [] 99968 15 998 e ⟨ps,[]⟩)
+    (loc : Syntax.Inside ⟨129,185⟩ e.sp) :
+    Trace [] (choice [result 119 2,e,result 185 1,result 205 2])
+      (returned 205 ++ returned 185 ++ ps ++ returned 119) :=
+  between_locals arm loc
 
 theorem middle_trace : Trace [] (choice middle) middleWrites :=
   between_trace excess_arm (by unfold Syntax.Inside; decide)

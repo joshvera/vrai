@@ -2,7 +2,7 @@ import Pipeline.Surface.Tr.Preservation.OrderedNumbers
 
 /-! # Experimental #249, strict comparisons before ordered returns
 
-Classify only Boolean literals and strict comparisons of closed integer
+Classify only Boolean literals and strict comparisons of lexical integer
 trees. Refuse unsupported syntax even when a prior guard would disable it.
 -/
 
@@ -21,6 +21,16 @@ def test : SExpr → Option (Except Int Bool)
   | .mk (.binary .lt l r) _ => do
     return compareInt (← arithmetic l) (← arithmetic r)
   | _ => none
+
+def testIn (xs : Store) : SExpr → Option (Except Int Bool)
+  | .mk (.bool b) _ => some (.ok b)
+  | .mk (.binary .lt l r) _ => do
+    return compareInt (← compute xs l) (← compute xs r)
+  | _ => none
+
+theorem test_empty (e : SExpr) : testIn [] e = test e := by
+  unfold testIn test
+  split <;> simp_all [compute_empty]
 
 def typedTest : Except Int Bool → EvalRes
   | .ok b => .ok (.bool b)
@@ -44,39 +54,52 @@ private theorem checked_lt (x y : Int) :
 
 /-- In particular a false comparison returns a Boolean. An error on
 either side carries the exact failing integer to the IR evaluator. -/
+theorem lower_test {id cx key Δ d k e t g} (guard : Guard id cx key Δ d k e t)
+    {xs σ} (slots : Slots cx xs σ)
+    (shape : testIn xs e = some g) (N : Nat) (T : RecTable) :
+    (∀ i, g = .error i → i64 i = false) ∧ recsE t.e = [] ∧
+    (∀ η, Values cx xs η → evalM elabCfg .empty η t.e = typedTest g) ∧
+    ∃ x, lowerE N T [] σ t.e = some x ∧ ∀ n, d ≤ n → ∀ c fuel env,
+      Stored cx xs σ env →
+      SpockIR.evalF n c fuel env x = irTest g := by
+  cases guard with
+  | lit sp b =>
+    simp only [testIn,Option.some.injEq] at shape
+    subst g
+    refine ⟨fun _ eq => (by cases eq), rfl, fun _ _ => rfl, Pipeline.IR.mk (.bool b), rfl, ?_⟩
+    rintro (_|n) h c fuel env stored
+    · omega
+    · rw [Pipeline.IR.mk, SpockIR.evalF]; rfl
+  | @lt d k l r a b sp left right _ _ =>
+    simp [testIn,Option.bind_eq_some_iff] at shape
+    obtain ⟨x,hx,y,hy,rfl⟩ := shape
+    obtain ⟨tx,u,lu,eu⟩ := lower_in left slots hx N T
+    obtain ⟨ty,v,lv,ev⟩ := lower_in right slots hy N T
+    refine ⟨?_, ?_, ?_, Pipeline.IR.mk (.binary .lt u v), ?_, ?_⟩
+    · intro i eq
+      cases ex : i64 x <;> cases ey : i64 y <;>
+        simp [compareInt,ex,ey] at eq <;> subst i <;> assumption
+    · simp [Tm.lt,recsE,no_recs left,no_recs right]
+    · intro η values
+      have checked (i : Int) : elabCfg.ints.chk i = if i64 i then .ok (.int i) else .err := rfl
+      cases ex : i64 x <;> cases ey : i64 y <;>
+        simp [Tm.lt,evalM,tx _ values,ty _ values,checked,compareInt,typedTest,ex,ey]
+    · simp only [Tm.lt,lowerE,lu,lv]; rfl
+    · rintro (_|n) h c fuel env stored
+      · omega
+      have bound : d ≤ n := Nat.le_of_succ_le_succ h
+      simp only [Pipeline.IR.mk, SpockIR.evalF,eu n bound _ _ _ stored,ev n bound _ _ _ stored]
+      exact checked_lt x y
+
 theorem lower_guard {id cx key Δ d k e t g} (guard : Guard id cx key Δ d k e t)
     (shape : test e = some g) (N : Nat) (T : RecTable) :
     (∀ i, g = .error i → i64 i = false) ∧ recsE t.e = [] ∧
     (∀ η, evalM elabCfg .empty η t.e = typedTest g) ∧
     ∃ x, lowerE N T [] selfScope t.e = some x ∧ ∀ n, d ≤ n → ∀ c fuel env,
       SpockIR.evalF n c fuel env x = irTest g := by
-  cases guard with
-  | lit sp b =>
-    simp only [test,Option.some.injEq] at shape
-    subst g
-    refine ⟨fun _ eq => (by cases eq), rfl, fun _ => rfl, Pipeline.IR.mk (.bool b), rfl, ?_⟩
-    rintro (_|n) h c fuel env
-    · omega
-    · rw [Pipeline.IR.mk, SpockIR.evalF]; rfl
-  | @lt d k l r a b sp left right _ _ =>
-    simp [test,Option.bind_eq_some_iff] at shape
-    obtain ⟨x,hx,y,hy,rfl⟩ := shape
-    obtain ⟨tx,u,lu,eu⟩ := lower_number left hx N T
-    obtain ⟨ty,v,lv,ev⟩ := lower_number right hy N T
-    refine ⟨?_, ?_, ?_, Pipeline.IR.mk (.binary .lt u v), ?_, ?_⟩
-    · intro i eq
-      cases ex : i64 x <;> cases ey : i64 y <;>
-        simp [compareInt,ex,ey] at eq <;> subst i <;> assumption
-    · simp [Tm.lt,recsE,no_recs left,no_recs right]
-    · intro η
-      have checked (i : Int) : elabCfg.ints.chk i = if i64 i then .ok (.int i) else .err := rfl
-      cases ex : i64 x <;> cases ey : i64 y <;>
-        simp [Tm.lt,evalM,tx,ty,checked,compareInt,typedTest,ex,ey]
-    · simp only [Tm.lt,lowerE,lu,lv]; rfl
-    · rintro (_|n) h c fuel env
-      · omega
-      have bound : d ≤ n := Nat.le_of_succ_le_succ h
-      simp only [Pipeline.IR.mk, SpockIR.evalF,eu n bound,ev n bound]
-      exact checked_lt x y
+  rw [← test_empty] at shape
+  obtain ⟨bad,closed,ev,u,lower,run⟩ := lower_test guard (σ := selfScope) (by simp [Slots]) shape N T
+  exact ⟨bad,closed,fun η => ev η (by simp [Values]),u,lower,
+    fun n h c f env => run n h c f env (by simp [Stored])⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Ordered

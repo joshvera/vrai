@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.Preservation.SequenceControl
 import Pipeline.Surface.Tr.Preservation.ReplayControl
 import Pipeline.Surface.Tr.Preservation.OrderedControl
 import Pipeline.Surface.Tr.Preservation.GuardControl
+import Pipeline.Surface.Tr.Preservation.OrderLocalControl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -165,7 +166,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Order.scan_returns, ``Order.live_some, ``Order.guarded_aggregate,
       ``Order.GuardedNext.returns, ``Trace.ordered_guards, ``Order.equivalent,
       ``Order.GuardedNext.program, ``Trace.guarded_program, ``Origin.between_trace,
-      ``Order.guard_trace, ``Order.guard_controls] do
+      ``Order.guard_trace, ``Order.guard_controls,
+      ``Ordered.Slots.push, ``Ordered.Values.push, ``Ordered.Stored.push, ``Ordered.compute_empty,
+      ``Ordered.lower_in, ``Ordered.test_empty, ``Ordered.lower_test, ``Order.walk_zero,
+      ``Order.lexical_body, ``Order.lexical_branches, ``Order.LexicalNext.zero,
+      ``Trace.ordered_in, ``Order.LexicalNext.program, ``Trace.lexical_program,
+      ``Origin.between_locals, ``Order.local_trace, ``Order.local_controls] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1224,27 +1230,31 @@ private def blockRoom : IO Unit := do
 
 /-- The original must refuse whole-model lowering. Compare its lowered
 step against the actual program of the equivalent literal-true case. -/
-private def checkLowered (label : String) (m : Pipeline.Model)
+private def checkLowered (label : String) (slots : Nat) (m : Pipeline.Model)
     (parts : List (List Int × Bool)) (err : Bool) : IO Unit := do
-  unless (Pipeline.IR.lowerModel m 1).isNone do
+  unless (Pipeline.IR.lowerModel m slots).isNone do
     throw (IO.userError s!"{label}: lowered a non-plain model")
-  let some step := Pipeline.IR.lowerA 1 (Pipeline.IR.tableOf m) Pipeline.IR.selfScope m.next
+  let some step := Pipeline.IR.lowerA slots (Pipeline.IR.tableOf m) Pipeline.IR.selfScope m.next
     | throw (IO.userError s!"{label}: next did not lower")
   let [.boolLit true] := m.constraints | throw (IO.userError s!"{label}: missing literal true")
   let plain := { m with constraints := [] }
   -- Dropping a false constraint would admit the excluded initial state.
   let excluded := { m with constraints := [.boolLit false] }
-  unless (Pipeline.IR.lowerModel excluded 1).isNone && !Pipeline.isTraceCB excluded [.int 0] &&
+  unless (Pipeline.IR.lowerModel excluded slots).isNone && !Pipeline.isTraceCB excluded [.int 0] &&
       Pipeline.isTraceCB plain [.int 0] do
     throw (IO.userError s!"{label}: failed to distinguish false constraint")
-  let some p := Pipeline.IR.lowerModel plain 1
+  let some p := Pipeline.IR.lowerModel plain slots
     | throw (IO.userError s!"{label}: plain model refused")
   unless (Pipeline.IR.lowerModel plain 0).isNone do
     throw (IO.userError s!"{label}: zero frame accepted")
+  if slots == 3 then
+    unless (Pipeline.IR.lowerA 2 (Pipeline.IR.tableOf m) Pipeline.IR.selfScope m.next).isNone &&
+        (Pipeline.IR.lowerModel plain 2).isNone do
+      throw (IO.userError s!"{label}: shadow fit in a short frame")
   let ctx := Pipeline.IR.ctxOf p
   let whole := SpockIR.outs (SpockIR.actionProg ctx SpockIR.maxDepth p.model.next [.int 0])
   let expected := parts.filter (· != ([],false))
-  let run := Order.events ctx (SpockIR.Env.ofArgs [.int 0] 1)
+  let run := Order.events ctx (SpockIR.Env.ofArgs [.int 0] slots)
   let msg := "integer overflow: 9223372036854775808"
   let read := fun (xs : SpockIR.Outs) => xs.mapM fun
     | some (.ok () (.int n)) => some ([n],false)
@@ -1272,6 +1282,16 @@ private def checkLowered (label : String) (m : Pipeline.Model)
     unless summary moved && read moved == some [([2],false),([1],false),([],true),([2],false)] &&
         read moved != some expected do
       throw (IO.userError "undetected shift of the middle overflow")
+  -- Change only the final read. Both the guard and x + 1 still use the old slot.
+  if slots == 3 && expected == [([2],false),([4],false),([1],false),([2],false)] then
+    let .any [a,.let_ old init (.ite cond (.let_ fresh rhs (.yield _)) .stop),c,d] := step
+      | throw (IO.userError "missing shadowing branch")
+    let stale := SpockIR.Step.let_ old init
+      (.ite cond (.let_ fresh rhs (.yield (Pipeline.IR.mk (.local_ old)))) .stop)
+    let wrong := run (.any [a,stale,c,d])
+    unless old != fresh && read wrong == some [([2],false),([3],false),([1],false),([2],false)] &&
+        read wrong != read actual do
+      throw (IO.userError "stale slot failed to distinguish shadowed x")
 
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
@@ -1295,7 +1315,11 @@ private def replayOrigins : IO Unit := do
   unless (Fragment.bounded (graph [] (choice [unsupported,result 185 2])) "demo").isSome &&
       (Order.scan 15 [] unsupported).isNone do
     throw (IO.userError "disabled guard masked unsupported equality")
-  for (label,es,parts,ns,err) in [("candidate first",Origin.twoFirst,[hit,fail],[2],true),
+  let leaked := [Order.localArm 3,readX 185]
+  unless (Fragment.bounded (graph [] (choice leaked)) "demo").isNone &&
+      (leaked.mapM (Order.walk 15 2 [] [])).isNone do
+    throw (IO.userError "local escaped to the next arm")
+  let closed := [("candidate first",Origin.twoFirst,[hit,fail],[2],true),
       ("overflow first",Origin.overflowFirst,[fail,hit],[2],true),("clean",Origin.onlyTwo,[hit],[2],false),
       ("intermediate",[nested,result 185 2],[fail,hit],[2],true),
       ("middle",Origin.middle,[hit,fail,one,hit],[2,1,2],true),
@@ -1303,16 +1327,30 @@ private def replayOrigins : IO Unit := do
       ("guard true",Order.guardedArms 0 2,[hit,hit,one,hit],[2,2,1,2],false),
       ("guard overflow",Order.guardedArms SpockIR.i64max 1,[hit,fail,one,hit],[2,1,2],true),
       ("stop before overflow",[twice false overflow,result 185 2],[disabled,hit],[2],false),
-      ("reach overflow",[twice true overflow,result 185 2],[fail,hit],[2],true)] do
+      ("reach overflow",[twice true overflow,result 185 2],[fail,hit],[2],true)]
+  let locals := [("local disabled",Order.localArms 0,[hit,disabled,one,hit],[2,1,2],false),
+      ("local shadow",Order.localArms 3,[hit,([4],false),one,hit],[2,4,1,2],false),
+      ("local overflow",Order.localArms SpockIR.i64max,[hit,fail,one,hit],[2,1,2],true)]
+  for (slots,label,es,parts,ns,err) in closed.map (1,·) ++ locals.map (3,·) do
     let g := graph [] (choice es)
     let m ← check label g 0 ns err (report := false)
-    let some labels := es.mapM (Order.scan 15 []) | throw (IO.userError s!"{label}: refused arm")
+    let some labels := es.mapM (Order.walk 15 (slots-1) [] [])
+      | throw (IO.userError s!"{label}: refused arm")
+    if slots == 3 then
+      unless (es.mapM (Order.scan 15 [])).isNone && (es.mapM (Order.walk 15 1 [] [])).isNone do
+        throw (IO.userError s!"{label}: missing lexical frame boundary")
+      let .ok st := Pipeline.Surface.Front.run g "demo"
+        | throw (IO.userError s!"{label}: missing recordings")
+      localReads st [(156,"x"),(161,"x"),(175,"x")]
+    else
+      unless es.mapM (Order.scan 15 []) == some labels do
+        throw (IO.userError s!"{label}: changed closed labels")
     unless decide (labels.map Order.typedPart = parts.map fun (vs,b) => (vs.map TypedTLA.Val.int,b)) do
       throw (IO.userError s!"{label}: wrong arithmetic labels")
     if labels.all Option.isSome && es.all (fun e => match e.k with | .struct .. => true | _ => false) then
       unless es.mapM Order.label == some (Order.live labels) do
         throw (IO.userError s!"{label}: changed direct return labels")
-    checkLowered label m parts err
+    checkLowered label slots m parts err
     let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label}: missing source")
     let .any arms := m.next | throw (IO.userError s!"{label}: missing choice")
     let env := entry src.next.decl (row "n" 0)

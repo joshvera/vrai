@@ -1,7 +1,6 @@
-import Pipeline.Surface.Tr.Preservation.Actions
-import Pipeline.IR.Model
+import Pipeline.Surface.Tr.Preservation.OrderFrame
 
-/-! # Experimental #249, lowering closed arithmetic in a return
+/-! # Experimental #249, lowering integer expressions with local reads
 
 A label in range is the returned integer. An out-of-range label is the
 first overflowing intermediate, in evaluation order. Compute these labels
@@ -27,6 +26,20 @@ def arithmetic : SExpr → Option Int
     return combineInt add (← arithmetic l) (← arithmetic r)
   | _ => none
 
+def compute (xs : Store) : SExpr → Option Int
+  | .mk (.int n) _ => some n
+  | .mk (.binary op l r) _ => do
+    let add ← match op with
+      | .add => some true
+      | .sub => some false
+      | _ => none
+    return combineInt add (← compute xs l) (← compute xs r)
+  | .mk (.path ⟨[x],_⟩) _ => xs.lookup x.text
+  | _ => none
+
+theorem compute_empty (e : SExpr) : compute [] e = arithmetic e := by
+  fun_induction compute [] e <;> simp_all +zetaDelta [arithmetic]
+
 def overflow (i : Int) : SpockIR.Err := .undefined s!"integer overflow: {i}"
 
 theorem checked_ir (i : Int) :
@@ -50,39 +63,64 @@ private theorem checked_typed (i : Int) :
 
 /-- The source fuel already bounds the IR expression depth. No successful
 IR evaluation or absence of overflow is assumed. -/
-theorem lower_number {id cx key Δ d k e t i} (num : Number id cx key Δ d k e t)
-    (shape : arithmetic e = some i) (N : Nat) (T : RecTable) :
-    (∀ η, evalM elabCfg .empty η t.e = elabCfg.ints.chk i) ∧
-    ∃ x, lowerE N T [] selfScope t.e = some x ∧ ∀ n, d ≤ n → ∀ c fuel env,
+theorem lower_in {id cx key Δ d k e t i} (num : Number id cx key Δ d k e t)
+    {xs σ} (slots : Slots cx xs σ)
+    (shape : compute xs e = some i) (N : Nat) (T : RecTable) :
+    (∀ η, Values cx xs η → evalM elabCfg .empty η t.e = elabCfg.ints.chk i) ∧
+    ∃ x, lowerE N T [] σ t.e = some x ∧ ∀ n, d ≤ n → ∀ c fuel env,
+      Stored cx xs σ env →
       SpockIR.evalF n c fuel env x = SpockIR.chk i := by
   induction num generalizing i with
   | lit j =>
-    simp only [arithmetic, Option.some.injEq] at shape
+    simp only [compute, Option.some.injEq] at shape
     subst i
-    refine ⟨fun _ => rfl, Pipeline.IR.mk (.int j), rfl, ?_⟩
-    rintro (_|n) h c fuel env
+    refine ⟨fun _ _ => rfl, Pipeline.IR.mk (.int j), rfl, ?_⟩
+    rintro (_|n) h c fuel env stored
     · omega
     · rw [Pipeline.IR.mk, SpockIR.evalF]
-  | negative | read | field => simp [arithmetic] at shape
+  | @read d k p sp x _ _ typed =>
+    simp only [compute] at shape
+    obtain ⟨l,hit⟩ := slots _ _ shape
+    refine ⟨?_, Pipeline.IR.mk (.local_ l), ?_, ?_⟩
+    · intro η values
+      obtain ⟨ok,bound⟩ := values _ _ shape
+      simp [varTerm,evalM,bound,checked_typed,ok]
+    · simp [varTerm,lowerE,hit]
+    · rintro (_|n) h c fuel env stored
+      · omega
+      obtain ⟨ok,bound⟩ := stored _ _ _ shape hit
+      simp [Pipeline.IR.mk,SpockIR.evalF,bound,checked_ir,ok]
+      rfl
+  | negative | field => simp [compute] at shape
   | @op d k l r a b sp add _ _ _ _ left right =>
-    have parts : ∃ x y, arithmetic l = some x ∧ arithmetic r = some y ∧ combineInt add x y = i := by
-      cases add <;> simp [arithmetic,Option.bind_eq_some_iff] at shape <;>
+    have parts : ∃ x y, compute xs l = some x ∧ compute xs r = some y ∧ combineInt add x y = i := by
+      cases add <;> simp [compute,Option.bind_eq_some_iff] at shape <;>
         obtain ⟨x,hx,y,hy,eq⟩ := shape <;> exact ⟨x,y,hx,hy,eq⟩
     obtain ⟨x,y,hx,hy,rfl⟩ := parts
     obtain ⟨tx,u,lu,eu⟩ := left hx
     obtain ⟨ty,v,lv,ev⟩ := right hy
     constructor
-    · intro η
+    · intro η values
       cases add <;> cases ex : i64 x <;> cases ey : i64 y <;>
-        simp [Tm.add,Tm.sub,evalM,tx,ty,combineInt,checked_typed,ex,ey]
+        simp [Tm.add,Tm.sub,evalM,tx _ values,ty _ values,combineInt,checked_typed,ex,ey]
     · refine ⟨Pipeline.IR.mk (.binary (if add then .add else .sub) u v), ?_, ?_⟩
       · cases add <;> simp only [Bool.false_eq_true, ↓reduceIte,Tm.add,Tm.sub,lowerE,lu,lv] <;> rfl
-      rintro (_|n) h c fuel env
+      rintro (_|n) h c fuel env stored
       · omega
       have bound : d ≤ n := Nat.le_of_succ_le_succ h
       cases add <;> simp only [Bool.false_eq_true, ↓reduceIte, Pipeline.IR.mk, SpockIR.evalF,
-        eu n bound, ev n bound]
+        eu n bound _ _ _ stored, ev n bound _ _ _ stored]
       · exact checked_bin false x y
       · exact checked_bin true x y
+
+theorem lower_number {id cx key Δ d k e t i} (num : Number id cx key Δ d k e t)
+    (shape : arithmetic e = some i) (N : Nat) (T : RecTable) :
+    (∀ η, evalM elabCfg .empty η t.e = elabCfg.ints.chk i) ∧
+    ∃ x, lowerE N T [] selfScope t.e = some x ∧ ∀ n, d ≤ n → ∀ c fuel env,
+      SpockIR.evalF n c fuel env x = SpockIR.chk i := by
+  rw [← compute_empty] at shape
+  obtain ⟨ev,u,lower,run⟩ := lower_in num (σ := selfScope) (by simp [Slots]) shape N T
+  exact ⟨fun η => ev η (by simp [Values]),u,lower,
+    fun n h c f env => run n h c f env (by simp [Stored])⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Ordered
