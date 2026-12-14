@@ -815,7 +815,27 @@ open Surface
             ``Witness.LocalGuard.coverage, ``Witness.LocalGuard.fresh,
             ``Witness.LocalGuard.outside, ``Witness.LocalGuard.positions,
             ``Witness.Compare.selectedWith, ``LocalGuards.complete,
-            ``Witness.LocalGuard.complete] do
+            ``Witness.LocalGuard.complete,
+            ``BoolTail.previous, ``BoolTail.Formula.derive,
+            ``BoolTail.Tree.derive, ``BoolTail.Formula.ranges,
+            ``BoolTail.Tree.ranges, ``BoolTail.conjunction,
+            ``BoolTail.Formula.probe, ``BoolTail.Formula.runs,
+            ``BoolTail.Checked.visitDepth, ``BoolTail.atBool,
+            ``BoolTail.Formula.translate, ``BoolTail.Checked.translateAt,
+            ``LocalGuards.Boolean.previous, ``LocalGuards.Boolean.liftChecked,
+            ``LocalGuards.Boolean.liftGuard, ``LocalGuards.Boolean.liftPlan,
+            ``LocalGuards.Boolean.Condition.check, ``LocalGuards.Boolean.derive,
+            ``LocalGuards.Boolean.Guard.range, ``LocalGuards.Boolean.Plan.range,
+            ``LocalGuards.Boolean.block_run, ``LocalGuards.Boolean.Guard.consume,
+            ``LocalGuards.Boolean.Plan.run, ``LocalGuards.Boolean.Guard.render,
+            ``LocalGuards.Boolean.Plan.render, ``LocalGuards.Recorded.renderFormula,
+            ``LocalGuards.Boolean.Plan.advance, ``LocalGuards.Family.advance,
+            ``LocalGuards.Family.terms, ``LocalGuards.Boolean.terms,
+            ``Witness.BoolGuard.valid, ``Witness.BoolGuard.operand_sort,
+            ``Witness.BoolGuard.forms, ``Witness.BoolGuard.coverage,
+            ``Witness.BoolGuard.fresh, ``Witness.BoolGuard.outside,
+            ``Witness.BoolGuard.positions, ``LocalGuards.Family.complete,
+            ``LocalGuards.Boolean.complete, ``Witness.BoolGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

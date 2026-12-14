@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentLocalGuards
+import Pipeline.Surface.Tr.FragmentBoolGuards
 
 /-! # Experimental F0019 / #248, popping guard blocks and retaining both tables -/
 
@@ -10,9 +10,11 @@ open IntLet (inScope write_under)
 variable {s : Schema} {h : Header} {ss : List SStmt} {sp p : Span} {w : Writes}
   {st : St} {id : Nat} {c : SExpr}
 
+namespace Boolean
+
 /-- The initializer runs before the binder is visible. The block pops
 its entire scope, even when several binders have the same spelling. -/
-theorem block_run {stmt e b} (ok : Scope.Checked s (view h) [] (stmt :: ss) e w)
+theorem block_run {stmt e b} (ok : BoolTail.Checked s (view h) [] (stmt :: ss) e w)
     (loc : Located p (.mk (.block (.mk (stmt :: ss) e b)) sp))
     (ready : Ready s h id st ((sp,.flag) :: w.types)) (has : h.2.selfParam.isSome = true)
     {d : Nat} (fuel : 6 * 16 ≤ d) :
@@ -80,6 +82,33 @@ theorem Plan.run {outer} (plan : Plan s h sp ss w) (loc : Suffix p ss (.mk .self
     have fresh : Ready s h id st (v.types ++ u.types) := slots
     rw [head.consume here fresh.append.1 has,ih (st := write id (headerKey h) st u.types u.names) later ((fresh.locals u.names).append.2)]
     simp only [Writes.thenWrite,write_append]
+
+end Boolean
+
+/-- The initializer runs before the binder is visible. The block pops
+its entire scope, even when several binders have the same spelling. -/
+theorem block_run {stmt e b} (ok : Scope.Checked s (view h) [] (stmt :: ss) e w)
+    (loc : Located p (.mk (.block (.mk (stmt :: ss) e b)) sp))
+    (ready : Ready s h id st ((sp,.flag) :: w.types)) (has : h.2.selfParam.isSome = true)
+    {d : Nat} (fuel : 6 * 16 ≤ d) :
+    let after := write id (headerKey h) st ((sp,.flag) :: w.types) w.names
+    (exprAt (d+4+3) (.mk (.block (.mk (stmt :: ss) e b)) sp) (some .bool)).run st =
+      .ok ({ty := .bool},after) ∧ after.body = st.body ∧
+    ∀ x, (Check.lookup x).run after =
+      .ok (st.body.scopes.findSome? (fun names => names.lookup x),after) :=
+  Boolean.block_run (Boolean.liftChecked ok) loc ready has fuel
+
+theorem Guard.consume {q e ty outer} (guard : Guard s h c w)
+    (loc : Located p c) (ready : Ready s h id st w.types) (has : h.2.selfParam.isSome = true) :
+    (stepBlockAt checkDepth (.mk (.require c q :: ss) e outer) ty).run st =
+      (stepBlockAt checkDepth (.mk ss e outer) ty).run (write id (headerKey h) st w.types w.names) :=
+  (Boolean.liftGuard guard).consume loc ready has
+
+theorem Plan.run {outer} (plan : Plan s h sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (slots : Ready s h id st w.types) :
+    (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st w.types w.names) :=
+  (Boolean.liftPlan plan).run loc has slots
 
 theorem ordered (st : St) (key : String) (id : Nat) (w : Writes) :
     (write id key st w.types w.names).typed.toList = st.typed.toList ++

@@ -9,6 +9,8 @@ open CompareGuards (view context atFuel)
 variable {s : Schema} {h : Header} {ss : List SStmt} {sp p : Span} {w : Writes}
   {last : St} {id : Nat} {c : SExpr}
 
+namespace Boolean
+
 theorem Guard.render (guard : Guard s h c w) (loc : Located p c)
     (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
     (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h last) q = none)
@@ -62,6 +64,25 @@ theorem Plan.render (plan : Plan s h sp ss w) (loc : Suffix p ss (.mk .selfValue
     simp only [BoolTree.atBool guardTerm,suffix]
     rfl
 
+end Boolean
+
+theorem Guard.render (guard : Guard s h c w) (loc : Located p c)
+    (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h last) q = none)
+    (seen : Seen id (NamedLt.bound h last) w) {d : Nat} (room : bindings c + 51 ≤ d) :
+    ∃ t : Tm .empty (Model.selfTy .int) .bool,
+      tr d .empty (Model.selfTy .int) (NamedLt.bound h last) c = .ok ⟨.bool,t⟩ :=
+  (Boolean.liftGuard guard).render loc has plain scalar safe seen room
+
+/-- Each sibling starts in the action context. Only the inner translation
+extends it. Both the current guard and the suffix use the remaining fuel. -/
+theorem Plan.render (plan : Plan s h sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h last) q = none)
+    (seen : Seen id (NamedLt.bound h last) w) {k : Nat} (room : budget ss ≤ k) :
+    ∃ t, atFuel h last ss sp k = .ok t :=
+  (Boolean.liftPlan plan).render loc has plain scalar safe seen room
+
 /-- Both ordinary and keyed reads are observed through the actual
 translator context. The negative side includes binders and skipped roots. -/
 def Recorded (s : Schema) (h : Header) (w : Writes) (last : St) :=
@@ -76,7 +97,7 @@ def Recorded (s : Schema) (h : Header) (w : Writes) (last : St) :=
     (∀ q, Inside h.2.span q → (∀ z ∈ w.types, q ≠ z.1) → cx.tyAtRec cx.unit q = none) ∧
     ∀ q, Inside h.2.span q → (∀ z ∈ w.names, q ≠ z.1) → cx.resAtRec cx.unit q = none
 
-theorem Recorded.render (recorded : Recorded s h w last) (plan : Plan s h sp ss w)
+theorem Recorded.renderFormula (recorded : Recorded s h w last) (plan : Boolean.Plan s h sp ss w)
     {outer} (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
     (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last)
     (scalar : Scalar s id last) (owner : last.names.get? s.state = some (.def_ id))
@@ -86,5 +107,12 @@ theorem Recorded.render (recorded : Recorded s h w last) (plan : Plan s h sp ss 
   obtain ⟨_,sub,loc⟩ := (ready.inputs _ (.head _)).1.suffix shape
   exact plan.render loc has plain scalar
     (fun q i => written_no_bv range.1 ready body plain scalar (sub.trans i)) seen room
+
+theorem Recorded.render (recorded : Recorded s h w last) (plan : Plan s h sp ss w)
+    {outer} (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
+    (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last)
+    (scalar : Scalar s id last) (owner : last.names.get? s.state = some (.def_ id))
+    {k} (room : budget ss ≤ k) : ∃ t, atFuel h last ss sp k = .ok t :=
+  recorded.renderFormula (Boolean.liftPlan plan) shape has plain scalar owner room
 
 end Pipeline.Surface.Tr.Fragment.LocalGuards
