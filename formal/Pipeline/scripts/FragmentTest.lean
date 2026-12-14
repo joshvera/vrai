@@ -1069,7 +1069,14 @@ open Surface
             ``Sorted.Initializers.scoped_analysis, ``Sorted.Initializers.scoped_coverage,
             ``Witness.ScopedFlag.valid, ``Witness.ScopedFlag.missed,
             ``Witness.ScopedFlag.outside, ``Witness.ScopedFlag.order,
-            ``Witness.ScopedFlag.rejected, ``Witness.ScopedFlag.complete] do
+            ``Witness.ScopedFlag.rejected, ``Witness.ScopedFlag.complete,
+            ``Sorted.pickWith_keep, ``Sorted.binding_pick,
+            ``Sorted.binding_number, ``Sorted.bindingTail_sound,
+            ``Sorted.binding_inspect, ``Sorted.binding_analysis,
+            ``Sorted.binding_coverage, ``Witness.ScopedInit.valid,
+            ``Witness.ScopedInit.missed, ``Witness.ScopedInit.outside,
+            ``Witness.ScopedInit.order, ``Witness.ScopedInit.rejected,
+            ``Witness.ScopedInit.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
