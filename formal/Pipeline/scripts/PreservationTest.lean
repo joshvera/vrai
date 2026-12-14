@@ -10,6 +10,7 @@ import Pipeline.Surface.Tr.Preservation.OrderLocalControl
 import Pipeline.Surface.Tr.Preservation.OrderFieldControl
 import Pipeline.Surface.Tr.Preservation.ReceiverControl
 import Pipeline.Surface.Tr.Preservation.ScalarReplay
+import Pipeline.Surface.Tr.Preservation.ScalarTransport
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -188,7 +189,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.fixed, ``ScalarDemo.trace, ``ScalarDemo.accepted, ``ScalarDemo.lowering,
       ``ScalarDemo.ir_init, ``ScalarDemo.ir_safe, ``ScalarDemo.ir_events, ``ScalarDemo.ir_stream,
       ``ScalarDemo.ir_next, ``ScalarDemo.source_next, ``ScalarDemo.bridge, ``ScalarDemo.Bridge.edge,
-      ``ScalarDemo.violation, ``ScalarDemo.control] do
+      ``ScalarDemo.violation, ``ScalarDemo.control,
+      ``ScalarDemo.Export.exact_program, ``ScalarDemo.Export.checked, ``ScalarDemo.Export.reset, ``ScalarDemo.Export.safe,
+      ``ScalarDemo.Export.stream, ``ScalarDemo.Export.transport, ``ScalarDemo.Export.Transport.edge,
+      ``ScalarDemo.Export.Run.reach, ``ScalarDemo.Export.Run.expansion, ``ScalarDemo.Export.Run.named,
+      ``ScalarDemo.Export.violation, ``ScalarDemo.Export.control, ``ScalarDemo.Export.decoded, ``ScalarDemo.Export.unique] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1470,6 +1475,76 @@ private def scalarReplay : IO Unit := do
         Pipeline.refuteCB m 16 == (q == 2) && Pipeline.verifyCK m 16 == (q == 1) do
       throw (IO.userError s!"wrong scalar replay for {q}")
 
+/-- capture__demo.json from #273 at 35d1704b. The two compact exports differ
+only at byte 457, the shadowing literal. -/
+private def scalarBytes (q : Int) : String :=
+  r#"{"actions":[{"body":{"Yield":{"kind":{"Struct":[1,[{"kind":{"Int":0},"span":{"file":0,"hi":80,"lo":79},"# ++
+  r#""ty":1}]]},"span":{"file":0,"hi":82,"lo":72},"ty":2}},"locals":[],"name":"S::start","params":0,"# ++
+  r#""span":{"file":0,"hi":84,"lo":50}},{"body":{"Let":{"local":1,"then":{"Let":{"local":2,"# ++
+  r#""then":{"Yield":{"kind":{"Struct":[1,[{"kind":{"Local":2},"span":{"file":0,"hi":176,"lo":175},"ty":1}]]},"# ++
+  r#""span":{"file":0,"hi":178,"lo":168},"ty":2}},"value":{"kind":{"Int":"# ++
+  toString q ++
+  r#"},"span":{"file":0,"hi":154,"lo":153},"ty":1}}},"value":{"kind":{"Binary":["Add","# ++
+  r#"{"kind":{"Binary":["Add",{"kind":{"Field":[{"kind":{"Local":0},"span":{"file":0,"hi":132,"lo":128},"# ++
+  r#""ty":2},0]},"span":{"file":0,"hi":134,"lo":128},"ty":1},{"kind":{"Int":1},"span":{"file":0,"hi":138,"# ++
+  r#""lo":137},"ty":1}]},"span":{"file":0,"hi":138,"lo":128},"ty":1},{"kind":{"Int":1},"span":{"file":0,"# ++
+  r#""hi":142,"lo":141},"ty":1}]},"span":{"file":0,"hi":142,"lo":128},"ty":1}}},"locals":[{"name":"self","# ++
+  r#""span":{"file":0,"hi":105,"lo":101},"ty":2},{"name":"x","span":{"file":0,"hi":123,"lo":122},"ty":1},"# ++
+  r#"{"name":"x","span":{"file":0,"hi":150,"lo":149},"ty":1}],"name":"S::step","params":1,"span":{"file":0,"# ++
+  r#""hi":233,"lo":89}}],"consts":[],"files":["capture.spock"],"fns":[{"body":{"kind":{"Bool":true},"# ++
+  r#""span":{"file":0,"hi":269,"lo":265},"ty":0},"locals":[{"name":"self","span":{"file":0,"hi":253,"lo":249},"# ++
+  r#""ty":2}],"name":"S::allowed","params":1,"recursive":false,"ret":0,"span":{"file":0,"hi":271,"lo":238}},"# ++
+  r#"{"body":{"kind":{"Binary":["Lt",{"kind":{"Field":[{"kind":{"Local":0},"span":{"file":0,"hi":304,"# ++
+  r#""lo":300},"ty":2},0]},"span":{"file":0,"hi":306,"lo":300},"ty":1},{"kind":{"Int":2},"span":{"file":0,"# ++
+  r#""hi":310,"lo":309},"ty":1}]},"span":{"file":0,"hi":310,"lo":300},"ty":0},"locals":[{"name":"self","# ++
+  r#""span":{"file":0,"hi":288,"lo":284},"ty":2}],"name":"S::safe","params":1,"recursive":false,"ret":0,"# ++
+  r#""span":{"file":0,"hi":312,"lo":276}}],"model":{"assumptions":[],"constraints":[0],"deadlock":true,"# ++
+  r#""fairness":[],"init":0,"invariants":[1],"name":"demo","next":1,"properties":[],"span":{"file":0,"hi":482,"# ++
+  r#""lo":366},"step_constraints":[],"step_properties":[],"symmetry":[],"view":null},"state":1,"# ++
+  r#""types":[{"kind":{"Variant":[{"fields":[],"name":"A","span":{"file":0,"hi":12,"lo":11}},{"fields":[],"# ++
+  r#""name":"B","span":{"file":0,"hi":16,"lo":15}}]},"name":"E","span":{"file":0,"hi":16,"lo":0}},"# ++
+  r#"{"kind":{"Struct":[{"name":"n","span":{"file":0,"hi":34,"lo":28},"ty":1}]},"name":"S","span":{"file":0,"# ++
+  r#""hi":36,"lo":17}}],"tys":["Bool","Int",{"Def":1}]}"#
+
+private def scalarExport : IO Unit := do
+  for (q,g,other) in [((2 : Int),letGraph true,1),(1,ScalarDemo.request 1,2)] do
+    let bytes := scalarBytes q
+    unless ScalarDemo.Export.check bytes == some q do
+      throw (IO.userError "scalar export differs from the recognized program")
+    let p ← IO.ofExcept (ScalarDemo.Export.decode bytes)
+    let .ok c := SpockIR.Ctx.load p | throw (IO.userError "export refused")
+    let s := ScalarDemo.Export.state
+    unless c.initStates.toOption == some [s 0] && p.model.constraints == [0] &&
+        p.model.invariants == [1] && p.fns.toList.map (·.name) == ["S::allowed","S::safe"] do
+      throw (IO.userError "export reset or named predicates changed")
+    for n in [0,q] do
+      let _ ← check "struct export" g n [q] false (report := false)
+      unless (c.stateIn (s n)).toOption == some true && (c.inModel (s n) (s q)).toOption == some true &&
+          (c.predicate 1 (s n)).toOption == some (decide (n < 2)) &&
+          (c.successors (s n)).toOption == some [s q] do
+        throw (IO.userError s!"wrong struct expansion or predicate at {n} for {q}")
+    for n in [SpockIR.i64max - 1,SpockIR.i64max] do
+      let .error (.undefined reason) := c.successors (s n)
+        | throw (IO.userError "export skipped the shadowed initializer")
+      unless reason == "integer overflow: 9223372036854775808" do
+        throw (IO.userError "wrong export overflow")
+    let _ ← check "other graph" (ScalarDemo.request other) 0 [other] false (report := false)
+    if ScalarDemo.Export.check bytes == some other || (c.successors (s 0)).toOption == some [s other] then
+      throw (IO.userError "swapped graph matched this export")
+    let plain := bytes.replace r#""constraints":[0]"# r#""constraints":[]"#
+    let dropped ← IO.ofExcept (ScalarDemo.Export.decode plain)
+    unless dropped.model.constraints.isEmpty && (ScalarDemo.Export.literal dropped).isNone do
+      throw (IO.userError "export without allowed passed the constrained check")
+    let wrong := bytes.replace r#""ty":2},0]}"# r#""ty":2},1]}"#
+    let bad ← IO.ofExcept (ScalarDemo.Export.decode wrong)
+    let .ok d := SpockIR.Ctx.load bad | throw (IO.userError "wrong-field export refused at load")
+    unless (ScalarDemo.Export.literal bad).isNone && d.initStates.toOption == some [s 0] do
+      throw (IO.userError "wrong field escaped recognition or changed reset")
+    let .error (.unsupported "no field 1") := d.predicate 1 (s 0)
+      | throw (IO.userError "wrong field did not fail in safe")
+    let .error (.unsupported "no field 1") := d.successors (s 0)
+      | throw (IO.userError "wrong field did not fail in step")
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1554,6 +1629,7 @@ private def replayOrigins : IO Unit := do
   receiverOrders
   receiverTraversal
   scalarReplay
+  scalarExport
   prefixBounds
   blockRoom
   siblingOrder
