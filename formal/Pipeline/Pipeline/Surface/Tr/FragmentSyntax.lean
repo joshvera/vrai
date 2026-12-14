@@ -909,3 +909,22 @@ theorem Located.suffix {outer ss e b sp}
     exact ⟨d,⟨b.lo,q.hi⟩,⟨inside.1,len,Nat.le_of_lt lt⟩,lt,q,_,tail,visit,Nat.le_refl _⟩
 
 end Pipeline.Surface.Tr.Fragment.Syntax
+
+namespace Pipeline.Surface.Tr.Fragment.Syntax
+open _root_.Surface
+
+/-- A guard finishes before every remaining statement and the tail. -/
+theorem SuffixAt.require {d p k v sp ss e}
+    (ok : SuffixAt d p (.require (.mk k v) sp :: ss) e) :
+    Located p (.mk k v) ∧ ∃ r, Inside p r ∧ v.hi ≤ r.lo ∧ SuffixAt d r ss e := by
+  obtain ⟨q,hi,tail,ord,last⟩ := ok
+  obtain ⟨t,hit,start,len,rest⟩ := ordered_cons ord
+  change withinSpan sp [expression d (.mk k v)] = some t at hit
+  obtain ⟨u,got,sub⟩ := child hit (.head _)
+  have strict : t.hi < hi := (ordered_last rest).1
+  have inside : Inside p t := ⟨start,len,by omega⟩
+  refine ⟨⟨d,u,got,inside.trans sub⟩,⟨t.hi,hi⟩,⟨by dsimp; omega,strict,last⟩,?_,q,hi,tail,rest,Nat.le_refl _⟩
+  rw [← child_span got] at sub
+  exact sub.2.2
+
+end Pipeline.Surface.Tr.Fragment.Syntax

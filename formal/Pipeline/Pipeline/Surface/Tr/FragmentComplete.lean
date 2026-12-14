@@ -12,6 +12,7 @@ import Pipeline.Surface.Tr.FragmentBranchOrder
 import Pipeline.Surface.Tr.FragmentIntScopeOrder
 import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
+import Pipeline.Surface.Tr.FragmentGuardWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -1429,4 +1430,39 @@ theorem complete (rev : Bool) :
   exact ⟨src,st,t,v,run,full,accepted,typed,retained,plan,final⟩
 
 end Witness.Derived
+
+/-- Guard syntax and independent validity suffice. All postconditions
+refer to the state used for translation and request retention. -/
+theorem Guarded.complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : Guarded.Coverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧ NamedLt.Plain st ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Guarded.Post src.layout h st := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,r,_,bodies,_,reads⟩ := Guarded.terms v cases
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  refine ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,r.plain,?_⟩
+  rw [r.prepared.file]
+  exact List.forall_mem_singleton.mpr reads
+
+namespace Witness.FuelCases
+
+theorem complete (late : Bool) :
+    ∃ src st t, Valid (graph late) "demo" src ∧ Front.run (graph late) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph late) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Guarded.Recorded src.layout (item late 1) (order late) ⟨180,184⟩ st ∧
+      ∃ x y z, Fuel.Exact (Fuel.stepAt st t.model.S src.next) (if late then 7 else 6) x ∧
+        Fuel.Exact (Fuel.predAt st t.model.S src.constraint) 3 y ∧
+        Fuel.Exact (Fuel.predAt st t.model.S src.invariant) 7 z ∧
+        stepActOf st t.model.S src.next.resolved (Model.selfTy t.model.S) true = .ok x ∧
+        statePredFn st t.model.S (fun _ => none) src.constraint.resolved = .ok y ∧
+        statePredFn st t.model.S (fun _ => none) src.invariant.resolved = .ok z := by
+  obtain ⟨src,v,_,a,c,i⟩ := inputs late
+  obtain ⟨st,t,run,full,accepted,typed,retained,plain,post⟩ := Guarded.complete v (coverage late)
+  obtain ⟨_,_,_,_,body,trace,read⟩ :=
+    (post _ (.head _) (item late 1) (.tail _ (.head _))).2 (outside late)
+  obtain ⟨rfl,rfl⟩ := positions body trace
+  obtain ⟨_,_,_,exactCosts⟩ := Fuel.selected v plain t.model.S a c i
+  exact ⟨src,st,t,v,run,full,accepted,typed,retained,read,exactCosts⟩
+
+end Witness.FuelCases
 end Pipeline.Surface.Tr.Fragment
