@@ -27,6 +27,7 @@ import Pipeline.Surface.Tr.Preservation.PureSafety
 import Pipeline.Surface.Tr.Preservation.PureMove
 import Pipeline.Surface.Tr.Preservation.PureActionMove
 import Pipeline.Surface.Tr.Preservation.PureReturnMove
+import Pipeline.Surface.Tr.Preservation.PureExtent
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -385,7 +386,22 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.safe_at,
       ``LexicalGuard.Returns.unsafe_at,
       ``LexicalGuard.Returns.valid_pair,
-      ``LexicalGuard.Returns.overlaps] do
+      ``LexicalGuard.Returns.overlaps,
+      ``LexicalGuard.Returns.enclosed,
+      ``LexicalGuard.Returns.Enclosed.init_room,
+      ``LexicalGuard.Returns.Enclosed.room,
+      ``LexicalGuard.Returns.Enclosed.ranges,
+      ``LexicalGuard.Returns.Placed.enclosed,
+      ``LexicalGuard.composeChoice,
+      ``LexicalGuard.Returns.Enclosed.branches,
+      ``LexicalGuard.Returns.Enclosed.traversal,
+      ``LexicalGuard.Returns.accepted_at,
+      ``LexicalGuard.ChoiceAgreement.two_steps,
+      ``LexicalGuard.Returns.raw_at,
+      ``LexicalGuard.Returns.safe_choice,
+      ``LexicalGuard.Returns.unsafe_choice,
+      ``LexicalGuard.Returns.valid_extents,
+      ``LexicalGuard.Returns.invalid_extents] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2983,6 +2999,45 @@ private def variedReturns : IO Unit := do
       throw (IO.userError "invalid return placement admitted")
   IO.println "wide returns six invalid placements rejected = true"
 
+open LexicalGuard.Returns (wide narrow early late) in
+private def movedChoice : IO Unit := do
+  let good := wide.atSpan ⟨140,232⟩ early (-1) 1 4
+  let bad := wide.atSpan ⟨140,232⟩ early 0 1 4
+  let loop := narrow.atSpan ⟨145,225⟩ late (-1) 1 4
+  let fail := narrow.atSpan ⟨145,225⟩ late 0 1 4
+  let _ ← check "early choice reset" good 0 [1,0,0] false
+  let _ ← check "early choice restored" good 1 [1,1,1] false
+  let _ ← check "early choice violation" bad 1 [1,2,2] false
+  let _ ← check "early choice disabled" bad 2 [1,3] false
+  let _ ← check "late choice restored" loop 1 [1,1,1] false
+  let _ ← check "late choice violation" fail 1 [1,2,2] false
+  let _ ← check "late choice MAX" loop i64max [] true
+  let t ← check "late choice overflow" (narrow.atSpan ⟨145,225⟩ late 1 (i64max-2) 2) 1 [1,3] true
+  unless decide (LexicalGuard.after t.cfg 1 t.next =
+      some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "late choice misplaced error")
+  IO.println "late choice error between survivors = true"
+  checkEnd "early choice loop" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "late choice witness" fail [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  let .ok st := Pipeline.Surface.Front.run good "demo" | throw (IO.userError "early choice refused")
+  let cx := Fragment.Capture.stepCx st
+  let some (.def_ owner) := cx.tyAtRec 0 ⟨123,127⟩ | throw (IO.userError "early choice missing self")
+  for (lo,hi) in [(141,153),(196,231)] do
+    let some (.def_ id) := cx.tyAtRec 0 ⟨lo,hi⟩ | throw (IO.userError "early choice missing record")
+    unless id == owner do throw (IO.userError "early choice wrong owner")
+    let stale := (st.tyAt.erase (0,lo,hi)).insert (0,142,230) (.def_ owner)
+    let .error _ := trFull {st with tyAt := stale} | throw (IO.userError "accepted stale choice key")
+  let .ok last := Pipeline.Surface.Front.run loop "demo" | throw (IO.userError "late choice refused")
+  for (lo,hi) in [(123,144),(130,144)] do
+    let some .int := (Fragment.Capture.stepCx last).tyAtRec 0 ⟨lo,hi⟩
+      | throw (IO.userError "late choice missing initializer")
+  IO.println "choice records past old boundaries = true"
+  for g in [wide.atSpan ⟨139,232⟩ early 0 1 4, wide.atSpan ⟨141,232⟩ early 0 1 4,
+      wide.atSpan ⟨140,231⟩ early 0 1 4, wide.atSpan ⟨140,233⟩ early 0 1 4,
+      wide.model early 0 1 4, narrow.model late 0 1 4] do
+    unless (Fragment.bounded g "demo").isNone do throw (IO.userError "invalid choice span admitted")
+  IO.println "choice six invalid extents rejected = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3486,6 +3541,7 @@ private def deadlockControls : IO Unit := do
   movedOperand
   movedAction
   variedReturns
+  movedChoice
   namedEquivalence
   namedForward
   invariantMove

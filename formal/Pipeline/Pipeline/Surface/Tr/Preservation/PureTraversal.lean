@@ -115,8 +115,8 @@ theorem GuardSites.original_placed (g : GuardSites) (c : Int)
     ⟨5,⟨128,142⟩,by rfl,by unfold Syntax.Inside; decide⟩),Nat.le_refl _,Nat.le_refl _,loc,
     by change 195 < 197; decide,by change 197 ≤ 198; decide,by change 208 < 230; decide⟩
 
-theorem Returns.Placed.branches {r : Returns} {p : ActionSites} {c : Int}
-    (a : r.Placed p c q b) : Visits (r.arms p q b) (r.writes p) := by
+theorem Returns.Enclosed.branches {z : Span} {r : Returns} {p : ActionSites} {c : Int}
+    (a : r.Enclosed p z c q b) : Visits (r.arms p q b) (r.writes p) := by
   have last : Visits [r.last.read p.last r.sibling] (r.last.localWrites p.last r.sibling) := by
     refine cons (u := r.last.localWrites p.last r.sibling) _ ?_ (w := ⟨[],[]⟩) ?_
     · intro s h id st slots live
@@ -135,6 +135,10 @@ theorem Returns.Placed.branches {r : Returns} {p : ActionSites} {c : Int}
     exact checked_record (d := 99968) a.middle (p.test.block_test q b) a.condition
       (by simp [GuardSites.marks]) (by decide) slots live
 
+theorem Returns.Placed.branches {r : Returns} {p : ActionSites} {c : Int}
+    (a : r.Placed p c q b) : Visits (r.arms p q b) (r.writes p) :=
+  a.enclosed.branches
+
 theorem ActionSites.Placed.branches {p : ActionSites} {c : Int} (a : p.Placed c q b) :
     Visits (p.arms q b) p.writes :=
   (Returns.fixed a).branches
@@ -146,9 +150,9 @@ theorem GuardSites.branches (p : GuardSites) (q b : Int)
 theorem branches (q b : Int) : Visits (pureArms q b) pureWrites :=
   GuardSites.standard.branches q b (GuardSites.standard_loc q b)
 
-private theorem Visits.choice {es w} (all : Visits es w)
+private theorem Visits.choice (z : Span) {es w} (all : Visits es w)
     (a : Recording.Slots s h id st w.types) (live : Nested.Available ["x"] [] st) :
-    (stepAt (99968+31) (choiceOf es) (.def_ id)).run st =
+    (stepAt (99968+31) (anyAt z es) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st w.types w.names) := by
   have run := all.run a.pushScope live.enter
   rw [Recording.write_scope] at run
@@ -158,7 +162,7 @@ private theorem Visits.choice {es w} (all : Visits es w)
     simp only [List.forIn_nil,StateT.run_pure,pure_bind]
     rfl
   rw [stepAt]
-  simp only [choiceOf,Expr.k]
+  simp only [anyAt,Expr.k]
   rw [arm_scope]
   unfold ChoiceList.visitAt at run
   unfold inScope at run empty
@@ -171,11 +175,11 @@ def adjustedModel (c q b : Int) :=
   graph [bindAt (adjusted c)] (choiceOf (pureArms q b))
 
 namespace Returns
-variable {r : Returns} {p : ActionSites} {c : Int}
+variable {z : Span} {r : Returns} {p : ActionSites} {c : Int}
 
 /-- The flattened chain records the total and both operands. The
 intermediate sum still needs dispatch during translation. -/
-private theorem Placed.init_run (a : r.Placed p c q b) (self : h.2.selfParam.isSome = true)
+private theorem Enclosed.init_run (a : r.Enclosed p z c q b) (self : h.2.selfParam.isSome = true)
     (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h (p.init c) p.totals [] 4 := by
   have first : Mixed.ArithFlat s h p.part p.flat.tail [] 3 :=
     Recording.field_add_flat p.base p.projection p.inner (Witness.ident "n" p.field)
@@ -185,10 +189,10 @@ private theorem Placed.init_run (a : r.Placed p c q b) (self : h.2.selfParam.isS
     (Mixed.more_flat (op := .add) p.total (.inl rfl) rfl first (Mixed.number c p.offset))
     slots fuel context
 
-private theorem Placed.choice {es w} (order : r.Placed p c q b) (seen : Visits es w)
+private theorem Enclosed.choice {es w} (order : r.Enclosed p z c q b) (seen : Visits es w)
     (a : Recording.Slots s h id st (w.types ++ p.totals))
     (self : h.2.selfParam.isSome = true) :
-    (stepBlockAt (99968+32) (.mk [p.binding c] (choiceOf es)
+    (stepBlockAt (99968+32) (.mk [p.binding c] (anyAt z es)
       ⟨112,233⟩) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st (w.types ++ p.totals) w.names) := by
   obtain ⟨before,after⟩ := a.split
@@ -197,7 +201,7 @@ private theorem Placed.choice {es w} (order : r.Placed p c q b) (seen : Visits e
     Recording.bind_int (Witness.ident "x" p.binder) ⟨p.binder,p.binder+1⟩
       ⟨p.binder,p.binder+1⟩ p.stmt [] (99968+27) (p.shape c)
       (order.init_run self a.fields) before (by decide)
-  have last := seen.choice (after.withFrame [("x",.int,.none)]) (by
+  have last := seen.choice z (after.withFrame [("x",.int,.none)]) (by
     intro x mem
     obtain rfl := List.mem_singleton.mp mem
     rfl)
@@ -209,13 +213,18 @@ private theorem Placed.choice {es w} (order : r.Placed p c q b) (seen : Visits e
     Recording.ok_bind,pure_bind,last]
   rfl
 
-theorem Placed.traversal (order : r.Placed p c q b) :
-    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (choiceOf (r.arms p q b))
+theorem Enclosed.traversal (order : r.Enclosed p z c q b) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (anyAt z (r.arms p q b))
       ((r.writes p).types ++ p.totals) (r.writes p).names := by
   obtain ⟨positions,paths⟩ := order.ranges
   refine ⟨positions,paths,?_⟩
   intro s id st a
   exact order.choice order.branches a rfl
+
+theorem Placed.traversal (order : r.Placed p c q b) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (choiceOf (r.arms p q b))
+      ((r.writes p).types ++ p.totals) (r.writes p).names :=
+  order.enclosed.traversal
 
 end Returns
 

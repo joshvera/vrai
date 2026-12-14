@@ -23,7 +23,7 @@ private theorem pack {ss e d k Δ cx p}
   simp only [trA.eq_def]
   exact tr
 
-private theorem arms {r : Returns} {p : ActionSites} {c : Int} (a : r.Placed p c q b)
+private theorem arms {z : Span} {r : Returns} {p : ActionSites} {c : Int} (a : r.Enclosed p z c q b)
     (hits : Mixed.Reads id (Capture.stepCx st) (r.writes p).types)
     (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) (r.writes p).names)
     (layout : Layout s id (Capture.stepCx st) "n") :
@@ -82,34 +82,47 @@ theorem SiteAgreement.original {e es w t}
     (a : SiteAgreement 122 ⟨118,142⟩ sumWrites e es w src t) : BoundAgreement e es w src t :=
   ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
 
-private theorem close {x stmt ps e es} {w : LocalTail.Writes} (v : Valid (graph [bindSite x stmt e] (choiceOf es)) "demo" src)
-    (walk : BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindSite x stmt e] (choiceOf es)
+/-- Checker, translation and reachability all refer to the supplied choice span. -/
+structure ChoiceAgreement (z : Span) (x : Nat) (stmt : Span) (ps : TypeWrites) (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
+    (src : Source) (t : TFull) : Prop where
+  names : ∃ last, Front.run (graph [bindSite x stmt e] (anyAt z es)) "demo" = .ok last ∧
+    Mixed.Names (Capture.stepCx last) w.names
+  accepted : Corresponds (graph [bindSite x stmt e] (anyAt z es)) src (w.types ++ ps) t
+  ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
+  global : t.model.M.GlobalC
+  paths : ReachTransport src t.model.M
+  safety : SourceSafe src ↔ Pipeline.SafeC t.model.M
+  label : t.invNames = ["safe"]
+  exactModel : ∃ next, t.model.M = Capture.target next
+
+private theorem close {z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (graph [bindSite x stmt e] (anyAt z es)) "demo" src)
+    (walk : BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindSite x stmt e] (anyAt z es)
       (w.types ++ ps) w.names)
     (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ ps) →
       Dispatch st → Mixed.Names (Capture.stepCx st) w.names →
       Layout src.layout id (Capture.stepCx st) "n" →
-      ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt e] (choiceOf es) = .ok next ∧
-        (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindSite x stmt e] (choiceOf es))
+      ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt e] (anyAt z es) = .ok next ∧
+        (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindSite x stmt e] (anyAt z es))
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ OrderedFrom e src.layout es elabCfg next.a) :
-    ∃ t, SiteAgreement x stmt ps e es w src t := by
+    ∃ t, ChoiceAgreement z x stmt ps e es w src t := by
   obtain ⟨t,next,c,label,exactModel,ordered,resolved⟩ := BlockAt.MethodSites.realize_file
     (d := .standard) (o := 42) (p := .standard) walk v
     (cert := fun a => OrderedFrom e src.layout es elabCfg a.a) make
-  have corr : Corresponds (graph [bindSite x stmt e] (choiceOf es)) src (w.types ++ ps) t := c
+  have corr : Corresponds (graph [bindSite x stmt e] (anyAt z es)) src (w.types ++ ps) t := c
   obtain ⟨global,paths,safe⟩ := corr.scalar_safety (ss := [bindSite x stmt e])
-    (e := choiceOf es) v exactModel
+    (e := anyAt z es) v exactModel
   refine ⟨t,resolved,corr,?_,global,paths,safe,label,next,exactModel⟩
   rw [exactModel]
   exact ordered
 
-theorem Returns.accepted {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.model p c q b) "demo" src) :
-    ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
-  have a := Returns.placed v
+theorem Returns.accepted_at {z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atSpan z p c q b) "demo" src) :
+    ∃ t, ChoiceAgreement z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  have a := Returns.enclosed v
   apply close v a.traversal
   intro id st hits dispatch names layout
   obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
   have base := start (p.base,.state) (by simp [ActionSites.totals,ActionSites.flat])
-  have sub : Syntax.Inside ⟨89,233⟩ ⟨89,142⟩ := by unfold Syntax.Inside; decide
+  have sub := a.init_room
   have first := a.start.binary.1
   have init : ∃ t, Number id (Capture.stepCx st) "n" Γ 16 997 (p.init c) t := by
     exact ⟨_,.op _ true (.op _ true (.field (Δ := Γ) (Witness.ident "n" p.field) rfl rfl base)
@@ -118,7 +131,12 @@ theorem Returns.accepted {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r
       (.lit c (dispatch _ (sub.trans a.start.binary.2.1.span)))
       (dispatch _ (sub.trans first.span)) (dispatch _ (sub.trans a.start.binary.2.1.span))⟩
   obtain ⟨_,form⟩ := init
-  exact composeAt p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+  exact composeChoice z p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+
+theorem Returns.accepted {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.model p c q b) "demo" src) :
+    ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  obtain ⟨t,a⟩ := Returns.accepted_at (z := ⟨142,230⟩) (r := r) (p := p) (c := c) (q := q) (b := b) v
+  exact ⟨t,a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
 
 theorem ActionSites.accepted {p : ActionSites} {c : Int} (v : Valid (p.model c q b) "demo" src) :
     ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (p.arms q b) p.writes src t :=

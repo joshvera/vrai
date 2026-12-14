@@ -65,12 +65,12 @@ abbrev localEnv (st : Check.St) := Γ.extend ((Capture.stepCx st).name "x") .int
 
 /-- Any arm proof yielding the actual translation and evaluation can
 participate, including an arm outside the original Body grammar. -/
-theorem composeAt (x : Nat) (stmt : Span) {v : SExpr} {st : Check.St} {t}
+theorem composeChoice (z : Span) (x : Nat) (stmt : Span) {v : SExpr} {st : Check.St} {t}
     (layout : Layout s id (Capture.stepCx st) "n")
     (init : Number id (Capture.stepCx st) "n" Γ 16 997 v t)
     (arms : ∀ e ∈ es, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e) :
-    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt v] (choiceOf es) = .ok a ∧
-      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindSite x stmt v] (choiceOf es))
+    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt v] (anyAt z es) = .ok a ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindSite x stmt v] (anyAt z es))
         (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedFrom v s es elabCfg a.a := by
   obtain ⟨ts,steps,each⟩ := siblings (k := 995) arms
   obtain ⟨us,also,all⟩ := alternatives (k := 995) es arms
@@ -79,7 +79,7 @@ theorem composeAt (x : Nat) (stmt : Span) {v : SExpr} {st : Check.St} {t}
   have dst : (Capture.stepCx st).name (Witness.ident "x" x).text ≠ "self" := by
     change "step.x" ≠ "self"; decide
   refine ⟨_,Order.translate_bind init layout (a := Ta.any ts) ?_,?_,?_⟩
-  · unfold blockTr choiceOf
+  · unfold blockTr anyAt
     rw [trBlockA.eq_def]
     simp only [trA.eq_def,trAny.eq_def]
     unfold stepTr at steps
@@ -95,6 +95,15 @@ theorem composeAt (x : Nat) (stmt : Span) {v : SExpr} {st : Check.St} {t}
     exact ⟨_,rfl,.cons ⟨[],rfl,rfl,rfl⟩ .nil⟩
   · simp only [after,beforeFrom,Ta.letAct,Ta.any,yes,ok]
     exact ⟨_,rfl,each (env.extend src dst i)⟩
+
+theorem composeAt (x : Nat) (stmt : Span) {v : SExpr} {st : Check.St} {t}
+    (layout : Layout s id (Capture.stepCx st) "n")
+    (init : Number id (Capture.stepCx st) "n" Γ 16 997 v t)
+    (arms : ∀ e ∈ es, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e) :
+    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt v] (choiceOf es) = .ok a ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindSite x stmt v] (choiceOf es))
+        (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedFrom v s es elabCfg a.a :=
+  composeChoice ⟨142,230⟩ x stmt layout init arms
 
 theorem composeFrom {v : SExpr} {st : Check.St} {t}
     (layout : Layout s id (Capture.stepCx st) "n")
