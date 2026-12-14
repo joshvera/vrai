@@ -566,3 +566,49 @@ model broken { type P = {a, b}; init = State::init; next = State::next; }
 "#;
     check_rejected_measurement(source, "division by zero", "error", "10");
 }
+
+#[test]
+fn symmetry_advice_counts_only_the_added_type_even_when_the_product_overflows() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("combined.spock");
+    let atoms = |prefix: &str, n: usize| {
+        (0..n).map(|i| format!("{prefix}{i}")).collect::<Vec<_>>().join(", ")
+    };
+    // 20! * 3! fits in u64, 20! * 4! does not. The extra symmetry is still P alone.
+    for (p, q) in [(20, 3), (20, 4), (21, 4)] {
+        let source = format!(
+            "type P; type Q;
+             struct State {{ owner: Option<P>, other: Option<Q> }}
+             impl State {{
+                 action init() -> State {{ State {{ owner: None, other: None }} }}
+                 action next(self) -> State {{ any x: P {{ Self {{ ..self, owner: Some(x) }} }} }}
+             }}
+             model combined {{
+                 type P = {{{}}}; type Q = {{{}}};
+                 init = State::init; next = State::next; symmetry = [Q];
+             }}",
+            atoms("p", p),
+            atoms("q", q)
+        );
+        std::fs::write(&spec, source).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_spock"))
+            .args(["lint", "--no-search", "--json"])
+            .arg(&spec)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{p}, {q}: {}", String::from_utf8_lossy(&out.stderr));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let findings = report["lints"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{report}");
+        let finding = &findings[0];
+        assert_eq!(finding["code"], "symmetry-undeclared");
+        assert!(finding["fix"].as_str().unwrap().contains("symmetry = [Q, P]"));
+        let message = finding["message"].as_str().unwrap();
+        if p == 20 {
+            assert!(message.ends_with("at most 2432902008176640000x fewer states"), "{message}");
+        } else {
+            assert!(message.contains("21! permutations of P"), "{message}");
+            assert!(!message.contains("x fewer states"), "{message}");
+        }
+    }
+}

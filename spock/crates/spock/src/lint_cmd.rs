@@ -403,7 +403,13 @@ fn undeclared(program: &Program, candidate: &symmetry::Candidate, measure: Optio
     let def = program.def(candidate.ty);
     let ty = &def.name;
     let model = &program.model.name;
-    let factor: u64 = (1..=candidate.atoms as u64).product();
+    // Only the added type contributes to this bound. Keep n! symbolic if it exceeds u64.
+    let bound = match (1..=candidate.atoms as u64).try_fold(1u64, u64::checked_mul) {
+        Some(factor) => format!("at most {factor}x fewer states"),
+        None => {
+            format!("with {}! permutations of {ty} (more than u64 can represent)", candidate.atoms)
+        }
+    };
     let mut declared = program.model.symmetry.clone();
     declared.push(candidate.ty);
     let names: Vec<&str> = declared.iter().map(|id| program.def(*id).name.as_str()).collect();
@@ -436,7 +442,7 @@ fn undeclared(program: &Program, candidate: &symmetry::Candidate, measure: Optio
         message: format!(
             "{ty}'s {} atoms are interchangeable in the code the search runs, but the model \
              doesn't declare a symmetry over {ty}; one would count each state and its \
-             renamings once, at most {factor}x fewer states",
+             renamings once, {bound}",
             candidate.atoms
         ),
         location: None,
