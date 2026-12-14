@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.FragmentSeriesRun
-import Pipeline.Surface.Tr.FragmentLocalGuardStep
+import Pipeline.Surface.Tr.FragmentGuardScan
 
 /-! # Experimental F0019 / #248, charging visits against independent nodes -/
 
@@ -29,33 +28,6 @@ inductive Plan (sp : Span) : List SStmt → Writes → Prop where
   | guard {c q a ss w} (ok : inspect c = some a) (tail : Plan sp ss w) :
       Plan sp (.require c q :: ss) (a.marks.thenWrite w)
 
-theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
-    (size : Budget s h) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
-    (forms : Conditions ss) :
-    h.2.selfParam.isSome = true ∧ cost ss ≤ 256 ∧ ∃ w, Plan sp ss w := by
-  refine CompareGuards.scan placed sig input size shape Conditions (fun xs => ∃ w, Plan sp xs w)
-    cost forms rfl ⟨_,.done⟩ ?_ ?_
-  · intro _ _ ok
-    obtain ⟨first,rest⟩ := List.forall_mem_cons.mp ok
-    obtain ⟨_,_,_,rfl,_⟩ := first
-    exact ⟨_,_,rfl,rest⟩
-  · intro c q tail v ok _ val ih
-    obtain ⟨_,_,_,eq,run⟩ := (List.forall_mem_cons.mp ok).1
-    cases eq
-    obtain ⟨_,rest⟩ := ih
-    have len := (inspect_sound run).size val
-    exact ⟨by simp [cost,run]; omega,_,.guard run rest⟩
-
-include s h in
-theorem Plan.range (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w := by
-  induction plan generalizing p with
-  | done => exact ⟨⟨List.forall_mem_singleton.mpr loc.nil.span,List.pairwise_singleton _ _⟩,
-      by simp [LocalRange]⟩
-  | @guard c _ _ _ _ ok _ ih =>
-    cases c
-    obtain ⟨here,_,sub,sep,later⟩ := SuffixAt.require loc
-    exact ((inspect_sound ok).range (s := s) (h := h) here).concat (ih later) here.span sub sep
-
 theorem Guard.consume {q c ty outer} (ok : Guard c a) (small : a.height ≤ 256)
     (loc : Located p c) (ready : Ready s h id st a.marks.types) (has : h.2.selfParam.isSome = true) :
     (stepBlockAt checkDepth (.mk (.require c q :: ss) e outer) ty).run st =
@@ -79,23 +51,6 @@ theorem Guard.consume {q c ty outer} (ok : Guard c a) (small : a.height ≤ 256)
   refine ⟨out,?_⟩
   simp only [cons,Writes.thenWrite,write_append]
   exact FlagTail.visitFlag b init run
-
-theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
-    (has : h.2.selfParam.isSome = true) (slots : Ready s h id st w.types) (small : cost ss ≤ 256) :
-    (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
-      .ok ((),write id (headerKey h) st w.types w.names) := by
-  unfold Check.stepBlock
-  induction plan generalizing st p with
-  | done => exact step_block_state_ok 99994 outer (slots.self has) (slots.fresh _ (.head _))
-  | @guard c _ a _ v ok _ ih =>
-    cases c
-    obtain ⟨here,_,_,_,later⟩ := SuffixAt.require loc
-    have fresh : Ready s h id st (v.types ++ a.marks.types) := slots
-    simp only [cost,ok,Option.map_some,Option.getD_some] at small
-    rw [(inspect_sound ok).consume (by omega) here fresh.append.1 has,
-        ih (st := write id (headerKey h) st a.marks.types a.marks.names) later
-          ((fresh.locals a.marks.names).append.2) (by omega)]
-    simp only [Writes.thenWrite,write_append]
 
 theorem Guard.render (ok : Guard e a) (loc : Located p e)
     (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
@@ -128,54 +83,67 @@ theorem Guard.render (ok : Guard e a) (loc : Located p e)
   simp only [Binding.stmt,trLetValue,init,show b.binder = x from rfl,Bind.bind,Except.bind,run]
   rfl
 
+def scanner : Scanner where
+  inspect := inspect
+  size := fun _ _ {_ _} ok => (inspect_sound ok).size
+  range := fun s h {_ _ _} ok => (inspect_sound ok).range (s := s) (h := h)
+  consume := fun ok => (inspect_sound ok).consume
+  render := fun ok loc has plain scalar safe seen room =>
+    (inspect_sound ok).render loc has plain scalar safe seen room
+
+theorem Plan.shared (plan : Plan sp ss w) : Scanner.Plan scanner sp ss w := by
+  induction plan with
+  | done => exact .done
+  | guard ok _ ih => exact .guard ok ih
+
+theorem same_cost (ss : List SStmt) : scanner.cost ss = cost ss := by
+  induction ss with
+  | nil => rfl
+  | cons st ss ih =>
+    cases st <;> try rfl
+    simp only [Scanner.cost,cost,ih]
+    rfl
+
+theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
+    (size : Budget s h) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
+    (forms : Conditions ss) :
+    h.2.selfParam.isSome = true ∧ cost ss ≤ 256 ∧ ∃ w, Plan sp ss w := by
+  obtain ⟨has,lim,w,plan⟩ := scanner.derive placed sig input size shape forms
+  refine ⟨has,(same_cost ss) ▸ lim,w,?_⟩
+  clear forms shape lim
+  induction plan with
+  | done => exact .done
+  | guard ok _ ih => exact .guard ok ih
+
+include s h in
+theorem Plan.range (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w := by
+  exact plan.shared.range (s := s) (h := h) loc
+
+theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (slots : Ready s h id st w.types) (small : cost ss ≤ 256) :
+    (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st w.types w.names) := by
+  exact plan.shared.run loc has slots (by rwa [same_cost])
+
 theorem Plan.render (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
     (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
     (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h last) q = none)
     (seen : Seen id (NamedLt.bound h last) w) {k : Nat} (room : budget ss ≤ k) :
     ∃ t, atFuel h last ss sp k = .ok t := by
-  unfold budget at room
-  induction plan generalizing p k with
-  | done =>
-    simp only [cost] at room
-    have no : NamedLt.Plain (NamedLt.bound h last).st := by
-      rw [show (NamedLt.bound h last).st = last from (Witness.Action.context_frame true h last).1]
-      exact plain
-    have self : (NamedLt.bound h last).self = some "self" := by
-      obtain ⟨_,eq⟩ := Option.isSome_iff_exists.mp has
-      simp [NamedLt.bound,Cx.bindState,eq]
-    exact ⟨_,(Fuel.self_run (p := sp) (Γ := Model.selfTy .int) (S := .int) .empty
-      no self rfl).enough (by omega)⟩
-  | @guard c _ a _ v ok _ ih =>
-    cases c
-    obtain ⟨here,_,sub,_,later⟩ := SuffixAt.require loc
-    simp only [cost,ok,Option.map_some,Option.getD_some] at room
-    obtain ⟨d,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-    obtain ⟨x,guardTerm⟩ := (inspect_sound ok).render here has plain scalar safe seen.seq.1 (d := d) (by omega)
-    obtain ⟨y,suffix⟩ := ih later (fun q i => safe q (sub.trans i)) seen.seq.2 (k := d+1) (by omega)
-    refine ⟨(Alg.act .empty .int).req x y,?_⟩
-    unfold atFuel at suffix ⊢
-    rw [trBlockA.eq_def]
-    simp only [BoolTree.atBool guardTerm,suffix]
-    rfl
-
+  exact plan.shared.render loc has plain scalar safe seen (by rwa [Scanner.budget,same_cost])
 
 theorem Plan.advance {outer} (plan : Plan sp ss w) (small : cost ss ≤ 256)
     (has : h.2.selfParam.isSome = true) (act : h.2.kind = .action)
     (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
     Variant.Advance s h (TypedChain.After h (Recorded s h w)) :=
-  LocalGuards.advanceRecorded has act shape (plan.range (s := s) (h := h))
-    (fun loc slots => plan.run loc has slots small)
+  plan.shared.advance (by rwa [same_cost]) has act shape
 
 theorem Plan.finish {outer} (plan : Plan sp ss w) (recorded : Recorded s h w last)
     (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
     (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last)
     (scalar : Scalar s id last) (owner : last.names.get? s.state = some (.def_ id))
     {k} (room : budget ss ≤ k) : ∃ t, atFuel h last ss sp k = .ok t := by
-  obtain ⟨j,st,hs,ready,name,_,_,body,range,seen,_⟩ := recorded
-  cases name.symm.trans owner
-  obtain ⟨_,sub,loc⟩ := (ready.inputs _ (.head _)).1.suffix shape
-  exact plan.render loc has plain scalar
-    (fun q i => written_no_bv range.1 ready body plain scalar (sub.trans i)) seen room
+  exact plan.shared.finish recorded shape has plain scalar owner (by rwa [Scanner.budget,same_cost])
 
 def family : LocalGuards.Measured cost budget 772 where
   upper := by decide

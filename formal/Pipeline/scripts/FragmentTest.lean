@@ -988,7 +988,29 @@ open Surface
             ``Witness.SeriesGuard.cover, ``Witness.SeriesGuard.valid,
             ``Witness.SeriesGuard.order, ``Witness.SeriesGuard.missed,
             ``Witness.SeriesGuard.rejected, ``Witness.SeriesGuard.finish,
-            ``Witness.SeriesGuard.complete] do
+            ``Witness.SeriesGuard.complete,
+            ``Series.Scanner.derive, ``Series.Scanner.Plan.range,
+            ``Series.Scanner.Plan.run, ``Series.Scanner.Plan.render,
+            ``Series.Scanner.Plan.advance, ``Series.Scanner.Plan.finish,
+            ``Series.Scanner.conditions, ``Series.Scanner.Plan.exact,
+            ``Series.Plan.shared, ``Series.same_cost,
+            ``Sorted.Value.flag, ``Sorted.choose_sound,
+            ``Sorted.walk_sound, ``Sorted.Line.range,
+            ``Sorted.push_access, ``Sorted.Line.visit,
+            ``Sorted.Line.translate, ``Sorted.Line.size,
+            ``Sorted.Numeric.direct, ``Sorted.Numeric.probe,
+            ``Sorted.Numeric.old, ``Sorted.group_runs,
+            ``Sorted.Line.enclosed, ``Sorted.Numeric.block,
+            ``Sorted.Numeric.group, ``Sorted.Numeric.pair,
+            ``Sorted.number_sound, ``Sorted.comparison,
+            ``Sorted.result, ``Sorted.finish_sound,
+            ``Sorted.inspect_sound, ``Sorted.Guard.size,
+            ``Sorted.Guard.range, ``Sorted.Guard.consume,
+            ``Sorted.Guard.render, ``Witness.SortedGuard.cover,
+            ``Witness.SortedGuard.valid, ``Witness.SortedGuard.missed,
+            ``Witness.SortedGuard.outside, ``Witness.SortedGuard.order,
+            ``Witness.SortedGuard.rejected, ``Witness.SortedGuard.finish,
+            ``Witness.SortedGuard.complete, ``Witness.SeriesGuard.same_analysis] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

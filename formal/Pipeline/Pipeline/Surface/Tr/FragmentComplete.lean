@@ -13,7 +13,7 @@ import Pipeline.Surface.Tr.FragmentIntScopeOrder
 import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
 import Pipeline.Surface.Tr.FragmentGuardWitness
-import Pipeline.Surface.Tr.FragmentSeriesWitness
+import Pipeline.Surface.Tr.FragmentSortedWitness
 import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
@@ -1854,29 +1854,29 @@ theorem complete (k : Bool) :
 
 end Witness.InnerGuard
 
-namespace Witness.SeriesGuard
+namespace Witness.SortedGuard
 open LocalGuards (Recorded)
-open Fragment.Series (budget analyze)
+open Sorted (scanner)
 open CompareGuards (atFuel)
 
-theorem finish {ss : List SStmt} {w : LocalTail.Writes}
+theorem finish {F : Fragment.Series.Scanner} {ss : List SStmt} {w : LocalTail.Writes}
     (input : ∃ src, Valid (Compare.graphWith ss) "demo" src)
-    (ok : analyze ⟨180,184⟩ ss = some w) (ne : ss ≠ []) :
+    (ok : F.analyze ⟨180,184⟩ ss = some w) (ne : ss ≠ []) :
     ∃ src st t, Valid (Compare.graphWith ss) "demo" src ∧ Front.run (Compare.graphWith ss) "demo" = .ok st ∧
       trFull st = .ok t ∧ accept (Compare.graphWith ss) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith ss) w st ∧
-      budget ss ≤ 772 ∧ (∀ k, budget ss ≤ k → ∃ u, atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      F.budget ss ≤ 772 ∧ (∀ k, F.budget ss ≤ k → ∃ u, atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
       stepActOf st .int src.next.resolved (Model.selfTy .int) true =
         atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ 1000 := by
   obtain ⟨src,v⟩ := input
-  obtain ⟨st,t,run,full,accepted,typed,retained,state,_,post⟩ := Fragment.Series.family.complete v (cover ok)
+  obtain ⟨st,t,run,full,accepted,typed,retained,state,_,post⟩ := F.family.complete v (cover ok)
   have active : ¬ Guarded.Prior (Compare.stepWith ss) := by
     have shape : (Compare.stepWith ss).2.body =
         .mk ss (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ := rfl
     cases ss with
     | nil => contradiction
     | cons st ss =>
-      obtain ⟨_,_,_,rfl,_⟩ := Fragment.Series.conditions ok st (.head _)
+      obtain ⟨_,_,_,rfl,_⟩ := Fragment.Series.Scanner.conditions ok st (.head _)
       exact Guarded.outside rfl shape
   obtain ⟨stmts,sp,⟨outer,ps,body,_,_,bound,⟨_,plan⟩,read⟩,fuel,entry⟩ :=
     (post (Compare.fileWith ss) (.head _) (Compare.stepWith ss) (.tail _ (.head _))).2 active
@@ -1887,6 +1887,44 @@ theorem finish {ss : List SStmt} {w : LocalTail.Writes}
     Compare.selectedWith v
   rw [← eq] at entry
   exact ⟨src,st,t,v,run,full,accepted,typed,retained,state,read,bound,fuel,entry⟩
+
+theorem complete (k : Bool) :
+    ∃ src st t, Valid (graph k) "demo" src ∧ Front.run (graph k) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph k) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith (guards k)) (marks k) st ∧
+      scanner.budget (guards k) ≤ 772 ∧
+      (∀ fuel, scanner.budget (guards k) ≤ fuel → ∃ u, atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ fuel = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ 1000 :=
+  finish (valid k) (order k) (by cases k <;> intro bad <;> contradiction)
+
+end Witness.SortedGuard
+
+namespace Witness.SeriesGuard
+open LocalGuards (Recorded)
+open Fragment.Series (budget analyze)
+open CompareGuards (atFuel)
+
+theorem same_analysis (ss : List SStmt) :
+    Fragment.Series.scanner.analyze ⟨180,184⟩ ss = analyze ⟨180,184⟩ ss := by
+  induction ss with
+  | nil => rfl
+  | cons st ss ih =>
+    cases st <;> try rfl
+    simp only [Fragment.Series.Scanner.analyze,analyze,ih]
+    rfl
+
+theorem finish {ss : List SStmt} {w : LocalTail.Writes}
+    (input : ∃ src, Valid (Compare.graphWith ss) "demo" src)
+    (ok : analyze ⟨180,184⟩ ss = some w) (ne : ss ≠ []) :
+    ∃ src st t, Valid (Compare.graphWith ss) "demo" src ∧ Front.run (Compare.graphWith ss) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (Compare.graphWith ss) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith ss) w st ∧
+      budget ss ≤ 772 ∧ (∀ k, budget ss ≤ k → ∃ u, atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  have run := SortedGuard.finish input ((same_analysis ss).trans ok) ne
+  simpa only [Fragment.Series.Scanner.budget,Fragment.Series.same_cost,budget] using run
 
 theorem complete (k : Bool) :
     ∃ src st t, Valid (graph k) "demo" src ∧ Front.run (graph k) "demo" = .ok st ∧
