@@ -1523,7 +1523,13 @@ open Surface
             ``Witness.ActionField.fieldChain_schedule,
             ``Witness.ActionField.fieldChain_wrong,
             ``Witness.ActionField.fieldChain_valid,
-            ``Witness.ActionField.fieldChain_complete]] do
+            ``Witness.ActionField.fieldChain_complete,
+            ``ActionScope.keep_nestedFields,
+            ``Witness.ActionField.fieldLet_gain,
+            ``Witness.ActionField.fieldLet_schedule,
+            ``Witness.ActionField.fieldLet_wrong,
+            ``Witness.ActionField.fieldLet_valid,
+            ``Witness.ActionField.fieldLet_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1881,7 +1887,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (directGuard : Option Bool := none) (projection := false)
     (adjacent : Option Bool := none) (literalAlias := false) (double := false)
     (withLets := false) (withCopies := false) (groupedPath := false) (sumCopy := false) (bareSum := false)
-    (fieldSum := false) (fieldChain : Option Bool := none) : IO Unit := do
+    (fieldSum := false) (fieldChain : Option Bool := none) (nestedChain := false) : IO Unit := do
   let projection := projection || adjacent.isSome
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
@@ -1893,7 +1899,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if fieldChain.isSome then Witness.ActionField.fieldChainMarks shadow rev
+        if nestedChain then Witness.ActionField.fieldLetMarks shadow rev
+        else if fieldChain.isSome then Witness.ActionField.fieldChainMarks shadow rev
         else if fieldSum then Witness.ActionField.fieldSumMarks shadow
         else if bareSum then Witness.ActionField.bareSumMarks shadow
         else if sumCopy then Witness.ActionField.sumCopyMarks shadow
@@ -1938,7 +1945,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
         let x := TypedTLA.Expr.var "step.x"
         let self := TypedTLA.Expr.var "self"
         let pair := if rev then op x self else op self x
-        .letIn "step.x" (op pair (.intLit 1)) self
+        let rhs := op pair (.intLit 1)
+        .letIn "step.x" (if nestedChain then .letIn "step.t" (.intLit 1) rhs else rhs) self
       else if fieldSum then
         .letIn "step.t" (.add (.var "self") (.intLit 1)) (.var "self")
       else if sumCopy || bareSum then
@@ -2032,7 +2040,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
     else if let some sub := fieldChain then
-      if sub then (if receiverOrder == some true then 20 else 19) else 21
+      let base := if sub then (if receiverOrder == some true then 20 else 19) else 21
+      if nestedChain then base+1 else base
     else if fieldSum || bareSum then 16
     else if sumCopy then 18
     else if groupedPath then 15
@@ -2055,7 +2064,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
   let probes : List Nat :=
-    if fieldChain.isSome then [short+1,29]
+    if nestedChain then [short+1,32]
+    else if fieldChain.isSome then [short+1,29]
     else if fieldSum then [short+1,23]
     else if bareSum then [short+1,22]
     else if sumCopy then [short+1,25]
@@ -2123,7 +2133,11 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
       else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
     let bare : List Span :=
-      if fieldChain.isSome then
+      if nestedChain then
+        [⟨131,132⟩,⟨136,137⟩,⟨137,138⟩,⟨138,139⟩,⟨137,149⟩,⟨139,146⟩,⟨147,148⟩,⟨139,148⟩,
+         ⟨149,153⟩,⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩] ++
+          (if rev then [⟨140,144⟩,⟨140,146⟩,⟨145,146⟩] else [⟨139,143⟩,⟨139,145⟩,⟨144,145⟩])
+      else if fieldChain.isSome then
         [⟨131,132⟩,⟨136,137⟩,⟨137,149⟩,⟨138,146⟩,⟨147,148⟩,⟨138,148⟩,⟨149,153⟩,
          ⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩] ++
           (if rev then [⟨140,144⟩,⟨140,146⟩,⟨145,146⟩] else [⟨138,142⟩,⟨138,144⟩,⟨143,144⟩])
@@ -2151,9 +2165,10 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       refused (Fuel.stepAt changed .int src.next 1000) reason
       refused (trFull changed) reason
     if fieldChain.isSome then
-      ensure (cx.tyAtRec 0 ⟨138,146⟩).isNone s!"{label} unexpected flattened pair"
+      let pair := if nestedChain then 139 else 138
+      ensure (cx.tyAtRec 0 ⟨pair,146⟩).isNone s!"{label} unexpected flattened pair"
     if fieldSum || fieldChain.isSome then
-      let start := if fieldSum || rev then 140 else 138
+      let start := if fieldSum || rev then 140 else if nestedChain then 139 else 138
       let innerBase := (0,start,start+4)
       for (changed,reason) in [
           ({st with tyAt := st.tyAt.erase innerBase}, s!"translator: no type at {start}-{start+4}"),
@@ -2501,26 +2516,29 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
       let g := Witness.Compare.graphWith bad
       ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
         s!"{tag} admitted invalid receiver arithmetic"
-  for annotated in [false,true] do
-    for sub in [false,true] do
-      for rev in [false,true] do
-        let binding := @Witness.ActionField.fieldChain shadow annotated sub rev
-        let tag := s!"{label} grouped receiver chain annotated={annotated} sub={sub} localFirst={rev}"
-        let spans := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
-        let ss := binding "n" "x" none "n"
-        checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some rev)
-          (adjacent := some false) (fieldChain := some sub)
-        let unknown := binding "z" "x" none "z"
-        ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty unknown).map Prod.snd == some 29)
-          s!"{tag} missing independent field check"
-        let invalid := [binding "n" "t" none "n",binding "z" "x" none "n",
-          binding "n" "x" none "z",binding "n" "x" (some "t") "n"]
-        for bad in invalid do
-          ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid field or name"
-        for bad in unknown :: invalid do
-          let g := Witness.Compare.graphWith bad
-          ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
-            s!"{tag} admitted invalid receiver chain"
+  for nested in [false,true] do
+    for annotated in [false,true] do
+      for sub in [false,true] do
+        for rev in [false,true] do
+          let binding (label name : String) (last : Option String) (outer : String) :=
+            if nested then Witness.ActionField.fieldLet shadow annotated sub rev label name last outer
+            else Witness.ActionField.fieldChain shadow annotated sub rev label name last outer
+          let tag := s!"{label} grouped receiver chain nested={nested} annotated={annotated} sub={sub} localFirst={rev}"
+          let spans := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+          let ss := binding "n" "x" none "n"
+          checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some rev)
+            (adjacent := some false) (fieldChain := some sub) (nestedChain := nested)
+          let unknown := binding "z" "x" none "z"
+          ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty unknown).map Prod.snd == some (if nested then 32 else 29))
+            s!"{tag} missing independent field check"
+          let invalid := [binding "n" (if nested then "u" else "t") none "n",binding "z" "x" none "n",
+            binding "n" "x" none "z",binding "n" "x" (some "t") "n"]
+          for bad in invalid do
+            ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid field or name"
+          for bad in unknown :: invalid do
+            let g := Witness.Compare.graphWith bad
+            ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+              s!"{tag} admitted invalid receiver chain"
   let grouped := @Witness.ActionField.groupedInt shadow
   let tag := s!"{label} annotated grouped projection"
   let ss := grouped "n" none "Int"

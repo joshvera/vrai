@@ -1718,12 +1718,12 @@ private def groupedArithmetic : SExpr → Bool
 
 /-- Earlier root filters remain available for exact schedule comparisons. -/
 private inductive ArithmeticRoots where
-  | leaves | grouped | trees | fields | enclosed
+  | leaves | grouped | trees | fields | enclosed | bindings
 
 private def permits : ArithmeticRoots → SExpr → Bool
   | .leaves, e => copyShape 16 e
   | .grouped, e => copyShape 16 e || groupedArithmetic e
-  | .enclosed, e | .fields, e | .trees, e => arithmeticShape 16 e
+  | .bindings, e | .enclosed, e | .fields, e | .trees, e => arithmeticShape 16 e
 
 private theorem copy_tree {n : Nat} {e : SExpr} (h : copyShape n e) : arithmeticShape n e := by
   induction n generalizing e with
@@ -1739,7 +1739,7 @@ private theorem copy_tree {n : Nat} {e : SExpr} (h : copyShape n e) : arithmetic
 private theorem permits_tree {ops : ArithmeticRoots} {e : SExpr} (hit : permits ops e) :
     permits .trees e := by
   cases ops with
-  | enclosed | fields | trees => exact hit
+  | bindings | enclosed | fields | trees => exact hit
   | leaves => exact copy_tree hit
   | grouped =>
     rcases Bool.or_eq_true_iff.mp hit with leaf | group
@@ -1765,25 +1765,33 @@ private def prefixPick : Option Ident → Annotated.Picker
     | none => if sameFields f.text 16 e then (numbers (ρ .num) 16 e).map (Prod.mk .num) else none
 
 /-- Stop at a numeric subtree whenever its field labels already agree.
-Only the empty group and the two arithmetic branches consume another
-layer of structural fuel. Keep the first pair and flattened visits. -/
-private def enclosed (f : Ident) : Nat → Series.Parse
+Groups and arithmetic consume a layer of structural fuel. The binding
+walk uses this same smaller budget for each initializer and the tail. -/
+private def enclosed (bindings : Bool) (f : Ident) : Nat → Series.Parse
   | 0 => fun _ _ => none
   | d+1 => fun ρ e =>
     if sameFields f.text 16 e then numbers (ρ .num) (d+1) e
     else match e with
-      | .mk (.block (.mk [] t _)) sp => (enclosed f d ρ t).map (Series.enclose sp)
+      | .mk (.block (.mk [] t _)) sp => (enclosed bindings f d ρ t).map (Series.enclose sp)
+      | .mk (.block (.mk (b::ss) t _)) sp =>
+        if bindings && (b::ss).all keepsSelf then
+          (innerWalk (enclosed bindings f d) ρ (b::ss) t).map (Series.enclose sp)
+        else none
       | .mk (.binary .add l r) sp => do
-        return Series.combine d .add sp l r (← enclosed f d ρ l) (← enclosed f d ρ r)
+        return Series.combine d .add sp l r (← enclosed bindings f d ρ l) (← enclosed bindings f d ρ r)
       | .mk (.binary .sub l r) sp => do
-        return Series.combine d .sub sp l r (← enclosed f d ρ l) (← enclosed f d ρ r)
+        return Series.combine d .sub sp l r (← enclosed bindings f d ρ l) (← enclosed bindings f d ρ r)
       | _ => none
 
-private def scopedPick : Bool → Option Ident → Annotated.Picker
+private def ArithmeticRoots.bind : ArithmeticRoots → Bool
+  | .bindings => true
+  | _ => false
+
+private def scopedPick (ops : ArithmeticRoots) : Bool → Option Ident → Annotated.Picker
   | true, some f => fun ρ e =>
     match prefixPick (some f) ρ e with
     | some t => some t
-    | none => (enclosed f 16 ρ e).map (Prod.mk .num)
+    | none => (enclosed ops.bind f 16 ρ e).map (Prod.mk .num)
   | _, label => prefixPick label
 
 private def eligiblePrefix (ops : ArithmeticRoots) (field : Option Ident) (ρ : Context)
@@ -1798,7 +1806,7 @@ private def scanGroups (ops : ArithmeticRoots) (wrap : Bool) (field : Option Ide
   | _, [] => some (⟨[(base,.state)],[]⟩,0)
   | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) ann e _ :: rest => do
     if x.text ≠ "self" ∧ Annotated.agrees .num ann then
-      let some (.num,u) := scopedPick wrap field ρ e | none
+      let some (.num,u) := scopedPick ops wrap field ρ e | none
       if u.height ≤ 1 ∨ (u.height ≤ 16 ∧ eligiblePrefix ops field ρ e wrap) then
         let (v,n) ← scanGroups ops wrap field base (push ρ x.text .num) rest
         return (u.marks.thenWrite v,max (3*(u.height-1)) n)
@@ -1810,7 +1818,7 @@ def receiverGroups (base : Span) : Context → List SStmt → Option (Writes × 
   scanGroups .trees false none base
 
 def receiverNumbers (f : Ident) (base : Span) : Context → List SStmt → Option (Writes × Nat) :=
-  scanGroups .trees true (some f) base
+  scanGroups .bindings true (some f) base
 
 def copyMarks (group : Span) (u : Writes) (proj : Span) : Writes :=
   (u.mark group .state).mark proj .number
@@ -3348,11 +3356,50 @@ private theorem extend_groups {ops base extra} (ok : scanGroups ops false none b
     have wider : u.height ≤ 1 ∨ (u.height ≤ 16 ∧ permits .trees rhs) :=
       small.imp_right fun h => ⟨h.1,permits_tree h.2⟩
     rw [scanGroups]
+    change scopedPick .trees false none _ _ = _ at pick
     simp only [eligiblePrefix,ite_true,pick,Option.any,Bool.or_false,wider,ih rest]
     rw [ite_eq_left good]
     rfl
 
-private theorem enclosed_keep {base extra} (f : Ident) (ok : scanGroups .trees false (some f) base ρ ss = some (w,extra)) :
+/-- Turning on the binding walk keeps the exact old arithmetic tree,
+including its flattened visits. -/
+private theorem enclosed_extend {d f} (hit : enclosed false f d ρ e = some a) :
+    enclosed true f d ρ e = some a := by
+  induction d generalizing e a with
+  | zero => contradiction
+  | succ d ih =>
+    rw [enclosed] at hit ⊢
+    dsimp only at hit ⊢
+    by_cases labels : sameFields f.text 16 e = true
+    · simpa only [ite_eq_left labels] using hit
+    rw [ite_eq_right labels] at hit ⊢
+    split at hit <;> try contradiction
+    · obtain ⟨_,sub,rfl⟩ := Option.map_eq_some_iff.mp hit
+      exact Option.map_eq_some_iff.mpr ⟨_,ih sub,rfl⟩
+    all_goals
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit ⊢
+      obtain ⟨u,l,v,r,rfl⟩ := hit
+      exact ⟨u,ih l,v,ih r,rfl⟩
+
+private theorem scoped_extend {f wrap}
+    (hit : scopedPick .trees wrap (some f) ρ e = some (.num,a)) :
+    scopedPick .bindings true (some f) ρ e = some (.num,a) := by
+  cases wrap
+  · simp only [scopedPick] at hit ⊢
+    rw [hit]
+  · simp only [scopedPick] at hit ⊢
+    split at hit
+    · exact hit
+    obtain ⟨_,sub,eq⟩ := Option.map_eq_some_iff.mp hit
+    exact Option.map_eq_some_iff.mpr ⟨_,enclosed_extend sub,eq⟩
+
+private theorem eligible_extend {f wrap} (hit : eligiblePrefix .trees (some f) ρ e wrap) :
+    eligiblePrefix .bindings (some f) ρ e true := by
+  cases wrap
+  · exact Bool.or_eq_true_iff.mpr (.inl hit)
+  · exact hit
+
+private theorem enclosed_keep {base extra wrap} (f : Ident) (ok : scanGroups .trees wrap (some f) base ρ ss = some (w,extra)) :
     receiverNumbers f base ρ ss = some (w,extra) := by
   unfold receiverNumbers
   induction ss generalizing ρ w extra with
@@ -3372,18 +3419,16 @@ private theorem enclosed_keep {base extra} (f : Ident) (ok : scanGroups .trees f
     obtain ⟨⟨_,_⟩,rest,eq⟩ := ok
     cases eq
     rename_i u _ _
-    change prefixPick (some f) _ _ = _ at pick
+    have wider := small.imp_right fun h => And.intro h.1 (eligible_extend h.2)
     rw [scanGroups]
-    simp only [scopedPick,pick,eligiblePrefix,Option.isNone_some,
-      Bool.or_false,ih rest]
-    simp only [eligiblePrefix] at small
-    rw [ite_eq_left good,ite_eq_left small]
+    simp only [scoped_extend pick,ih rest]
+    rw [ite_eq_left good,ite_eq_left wider]
     rfl
 
 private theorem field_keep {base extra} (f : Ident) (ok : receiverGroups base ρ ss = some (w,extra)) :
     receiverNumbers f base ρ ss = some (w,extra) := by
   unfold receiverGroups at ok
-  apply enclosed_keep
+  apply enclosed_keep (wrap := false)
   induction ss generalizing ρ w extra with
   | nil => exact ok
   | cons st ss ih =>
@@ -3578,9 +3623,80 @@ private theorem Enclosed.group {f d body} (child : Enclosed f d ρ e a) :
       ⟨by simp [Series.enclose],by simp [Series.enclose,Distinct]⟩,by simp [Series.enclose,LocalRange]⟩
   resolve ok := (child.resolve ok).group
 
-private theorem enclosed_sound {f d} (lim : d ≤ 16) (hit : enclosed f d ρ e = some a) :
+/-- Statements add to the source size and the translation charge. Siblings
+share the same expression budget. Resolve the receiver once, after the
+source-only size and span checks, to obtain the executable binding walk. -/
+private structure EnclosedLine (f : Ident) (ρ : Context) (ss : List SStmt)
+    (e : SExpr) (a : Series.Info) : Prop where
+  size : ∀ {s m depth env want sizes i},
+    scanAt depth s m env false want sizes ss e = some i →
+      a.height + (sizes.map (·.nodes)).sum ≤ i.size.nodes
+  ranges : ∀ {level p}, Syntax.SuffixAt level p ss e → Fits p a.marks
+  resolve : ∀ {s h δ base proj u}, Resolved s h δ (receiverField base f proj) .num u →
+    LineAt s h .num ρ ss e a
+
+private theorem enclosed_line {f d} {pick : Series.Parse}
+    (child : ∀ {ρ e a}, pick ρ e = some a → Enclosed f d ρ e a)
+    (ok : innerWalk pick ρ ss e = some a) : EnclosedLine f ρ ss e a := by
+  induction ss generalizing ρ a with
+  | nil =>
+    have tail := child (ρ := ρ) (e := e) ok
+    refine ⟨?_,fun loc => widen (tail.ranges loc.nil).1 (within loc.nil),
+      fun field => .done (.num (tail.resolve field))⟩
+    intro s m depth env want sizes i run
+    simp only [scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+      Option.bind_eq_some_iff,Option.some.injEq] at run
+    obtain ⟨_,val,rfl⟩ := run
+    have bound := tail.size val
+    simp [node]
+    omega
+  | cons st ss ih =>
+    simp only [innerWalk] at ok
+    split at ok <;> try contradiction
+    rename_i x path pat ann rhs pos
+    simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+    obtain ⟨_,check,u,l,v,r,rfl⟩ := ok
+    have ag : Annotated.agrees .num ann := by
+      by_cases h : Annotated.agrees .num ann = true
+      · exact h
+      · simp [guard,h] at check
+    let b : Sequential.Binding := ⟨x,path,pat,rhs,pos⟩
+    have head := child l
+    have tail := ih r
+    refine ⟨?_,?_,fun field => .step b ag (.num (head.resolve field)) (tail.resolve field)⟩
+    · intro s m depth env want sizes i run
+      obtain ⟨_,_,val,next⟩ := Annotated.scan_step b run
+      have left := head.size val
+      have right := tail.size next
+      simp only [Series.cons]
+      cases ann <;> simp [node,leaf] at right <;> omega
+    · intro level p loc
+      obtain ⟨lpos,_,rpos,sep,rest⟩ := Annotated.location (b := b) loc
+      exact (head.ranges lpos).1.concat (tail.ranges rest) (within lpos) rpos sep
+
+private theorem EnclosedLine.block {f d b body} (line : EnclosedLine f ρ (b::ss) e a) :
+    Enclosed f (d+1) ρ (.mk (.block (.mk (b::ss) e body)) sp) (Series.enclose sp a) where
+  size := by
+    intro s m depth env want i val
+    cases depth with
+    | zero => contradiction
+    | succ =>
+      rw [expr] at val
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at val
+      obtain ⟨_,scan,rfl⟩ := val
+      have bound := line.size (sizes := []) scan
+      simp [Series.enclose,node] at bound ⊢
+      omega
+  ranges := by
+    intro p loc
+    obtain ⟨_,_,sub,lt,child⟩ := loc.suffix
+    exact ⟨Nested.enclose (line.ranges child) sub lt,
+      ⟨by simp [Series.enclose],by simp [Series.enclose,Distinct]⟩,by simp [Series.enclose,LocalRange]⟩
+  resolve ok := (line.resolve ok).block
+
+private theorem enclosed_sound {f d} (lim : d ≤ 16) (hit : enclosed true f d ρ e = some a) :
     Enclosed f d ρ e a := by
-  induction d generalizing e a with
+  induction d generalizing ρ e a with
   | zero => contradiction
   | succ d ih =>
     have down : d ≤ 16 := by omega
@@ -3596,13 +3712,16 @@ private theorem enclosed_sound {f d} (lim : d ≤ 16) (hit : enclosed f d ρ e =
     split at hit <;> try contradiction
     · obtain ⟨_,sub,rfl⟩ := Option.map_eq_some_iff.mp hit
       exact (ih down sub).group
+    · split at hit <;> try contradiction
+      obtain ⟨_,walk,rfl⟩ := Option.map_eq_some_iff.mp hit
+      exact (enclosed_line (fun child => ih down child) walk).block
     all_goals
       simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
       obtain ⟨_,left,_,right,rfl⟩ := hit
       apply Enclosed.pair down _ (ih down left) (ih down right)
       simp
 
-private theorem scoped_value {f} (pick : scopedPick true (some f) ρ e = some (.num,a)) :
+private theorem scoped_value {f} (pick : scopedPick .bindings true (some f) ρ e = some (.num,a)) :
     PrefixValue f ρ e a := by
   simp only [scopedPick] at pick
   split at pick
@@ -4059,7 +4178,8 @@ private def receiverPrefix (copies groups : Bool) (ops : ArithmeticRoots) (f : I
     Option (Writes × Nat) :=
   if groups then
     match ops with
-    | .enclosed => receiverNumbers f base ρ ss
+    | .bindings => receiverNumbers f base ρ ss
+    | .enclosed => scanGroups .trees true (some f) base ρ ss
     | .fields => scanGroups .trees false (some f) base ρ ss
     | .trees => receiverGroups base ρ ss
     | _ => scanGroups ops false none base ρ ss
@@ -4073,6 +4193,7 @@ private theorem receiverPrefix_sound {copies groups ops f base extra}
   split at hit
   · split at hit
     · exact hit
+    · exact enclosed_keep f hit
     · exact enclosed_keep f hit
     · exact field_keep f hit
     · exact field_keep f (extend_groups hit)
@@ -4137,7 +4258,7 @@ private def scanRoots (extended equality flipped ascribed recursive bindings cop
   | _, _ => none
 
 abbrev scanUsing (test pick : Annotated.Picker) (sp : Span) :=
-  scanRoots true true true true true true true true .enclosed ordinary test pick sp
+  scanRoots true true true true true true true true .bindings ordinary test pick sp
 
 /-- Freeze the previous root filter with the same guard and binding pickers. -/
 def beforeProjection (pick : Annotated.Picker) :=
@@ -4182,6 +4303,9 @@ def beforeFieldArithmetic (pick : Annotated.Picker) :=
 
 def beforeEnclosedFields (pick : Annotated.Picker) :=
   scanRoots true true true true true true true true .fields ordinary (extendPick (Annotated.typedPick 16) pick) pick
+
+def beforeNestedFields (pick : Annotated.Picker) :=
+  scanRoots true true true true true true true true .enclosed ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 abbrev analyzeWith (pick : Annotated.Picker) :=
   scanUsing (extendPick (Annotated.typedPick 16) pick) pick
@@ -4398,6 +4522,11 @@ theorem keep_fieldArithmetic {pick : Annotated.Picker}
 
 theorem keep_enclosedFields {pick : Annotated.Picker}
     (hit : beforeEnclosedFields pick sp ρ ss = some (w,k)) :
+    analyzeWith pick sp ρ ss = some (w,k) :=
+  Steps.analyzed (scan_sound ordinary_root (fun ok => guard_iff.mp ok) hit)
+
+theorem keep_nestedFields {pick : Annotated.Picker}
+    (hit : beforeNestedFields pick sp ρ ss = some (w,k)) :
     analyzeWith pick sp ρ ss = some (w,k) :=
   Steps.analyzed (scan_sound ordinary_root (fun ok => guard_iff.mp ok) hit)
 
@@ -8485,6 +8614,83 @@ theorem fieldChain_complete (shadow annotated sub rev : Bool) :
       (file := fileWith (fieldChain shadow annotated sub rev))
       (outer := ⟨112,233⟩) (fieldChain_schedule shadow annotated sub rev) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (fieldChain shadow annotated sub rev))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- The inner t is local to the initializer. Its tail reads the incoming
+x before rebinding x. Only the outer binding survives in the action. -/
+def fieldLet (shadow annotated sub rev : Bool) (label := "n") (name := "x")
+    (last : Option String := none) (outer := "n") : List SStmt :=
+  match letGroup shadow annotated outer last with
+  | [a,c,.let_ p ann _ _,.require test _] =>
+    let op := if sub then _root_.Surface.BinaryOp.sub else _root_.Surface.BinaryOp.add
+    let x := ident "x" 136
+    let b := if rev then 140 else 139
+    let field := Expr.mk (.field (.mk .selfValue ⟨b,b+4⟩) (ident label (b+5))) ⟨b,b+6⟩
+    let l := if rev then ref name 139 else field
+    let r := if rev then field else ref name 145
+    let sum := Expr.mk (.binary op l r) ⟨139,146⟩
+    let rhs := Expr.mk (.binary op sum (.mk (.int 1) ⟨147,148⟩)) ⟨139,148⟩
+    let t := ident "t" 137
+    let st := Annotated.stmt ⟨t,t.span,t.span,.mk (.int 1) ⟨138,139⟩,⟨137,139⟩⟩ none
+    let value := Expr.mk (.block (.mk [st] rhs ⟨137,149⟩)) ⟨137,149⟩
+    let q := Annotated.stmt ⟨x,x.span,x.span,value,⟨136,149⟩⟩ none
+    let recv := Expr.mk (.block (.mk [q] (.mk .selfValue ⟨149,153⟩) ⟨135,154⟩)) ⟨135,154⟩
+    let proj := Expr.mk (.field recv (ident outer 155)) ⟨135,156⟩
+    [a,c,.let_ p ann proj ⟨131,156⟩,.require test ⟨156,166⟩]
+  | _ => []
+
+def fieldLetMarks (shadow rev : Bool) : Writes :=
+  let firstPair : TypeWrites := if rev then
+      [(⟨139,140⟩,.number),(⟨140,144⟩,.state),(⟨140,146⟩,.number)]
+    else [(⟨139,143⟩,.state),(⟨139,145⟩,.number),(⟨145,146⟩,.number)]
+  let path : Span := if rev then ⟨139,140⟩ else ⟨145,146⟩
+  let types : TypeWrites :=
+    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag)] ++
+    [(⟨138,139⟩,.number)] ++ firstPair ++ [(⟨147,148⟩,.number),(⟨139,148⟩,.number),(⟨137,149⟩,.number),
+     (⟨149,153⟩,.state),(⟨135,154⟩,.state),(⟨135,156⟩,.number),
+     (⟨158,159⟩,.number),(⟨162,163⟩,.number),(⟨158,163⟩,.flag),(⟨180,184⟩,.state)]
+  ⟨types.reverse,[(⟨158,159⟩,ActionLocals.localName shadow),(path,"x"),(⟨122,123⟩,"x")]⟩
+
+theorem fieldLet_gain (shadow annotated sub rev : Bool) :
+    ActionScope.beforeNestedFields ActionScope.initializer ⟨180,184⟩ DualTail.empty
+      (fieldLet shadow annotated sub rev) = none := by
+  cases shadow <;> cases annotated <;> cases sub <;> cases rev <;> rfl
+
+theorem fieldLet_schedule (shadow annotated sub rev : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (fieldLet shadow annotated sub rev) =
+      some (fieldLetMarks shadow rev,32) := by
+  cases shadow <;> cases annotated <;> cases sub <;> cases rev <;> rfl
+
+theorem fieldLet_wrong (shadow annotated sub rev : Bool) :
+    let bad := fieldLet shadow annotated sub rev "z"
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty bad = none ∧
+      (read (graphWith bad) "demo").isNone := by
+  cases shadow <;> cases annotated <;> cases sub <;> cases rev <;> exact ⟨rfl,by decide +kernel⟩
+
+theorem fieldLet_valid (shadow annotated sub rev : Bool) :
+    ∃ src, Valid (graphWith (fieldLet shadow annotated sub rev)) "demo" src ∧ src.size = ⟨if annotated then 78 else 77,15⟩ := by
+  suffices h : (bounded (graphWith (fieldLet shadow annotated sub rev)) "demo").map Source.size = some ⟨if annotated then 78 else 77,15⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases shadow <;> cases annotated <;> cases sub <;> cases rev <;> decide +kernel
+
+theorem fieldLet_complete (shadow annotated sub rev : Bool) :
+    let ss := fieldLet shadow annotated sub rev
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (fieldLetMarks shadow rev) st ∧
+      (∀ k, 32 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := fieldLet_valid shadow annotated sub rev
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (fieldLet shadow annotated sub rev))
+      (file := fileWith (fieldLet shadow annotated sub rev))
+      (outer := ⟨112,233⟩) (fieldLet_schedule shadow annotated sub rev) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (fieldLet shadow annotated sub rev))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
