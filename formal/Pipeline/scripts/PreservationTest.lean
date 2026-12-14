@@ -44,6 +44,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes
 import Pipeline.Surface.Tr.Preservation.ScalarIRFirst
 import Pipeline.Surface.Tr.Preservation.ScalarIRScan
 import Pipeline.Surface.Tr.Preservation.ScalarIRWitness
+import Pipeline.Surface.Tr.Preservation.ScalarIRConverse
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -631,7 +632,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.Scan.earlier_local,
       ``LexicalGuard.ThreeArm.File.Scan.ordinary_first,
       ``LexicalGuard.ThreeArm.File.Scan.miss_replay,
-      ``LexicalGuard.ThreeArm.File.Scan.witness] do
+      ``LexicalGuard.ThreeArm.File.Scan.witness,
+      ``LexicalGuard.ThreeArm.File.Scan.from_replay,
+      ``LexicalGuard.ThreeArm.File.Scan.least_replay,
+      ``LexicalGuard.ThreeArm.File.Scan.replay_exists] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -4099,6 +4103,44 @@ private def unaryWitness : IO Unit := do
   checkWitness "expansion only" i64max [.int (1-i64max),.int 0] none true true
   checkWitness "reset" 0 [.int 0] none false false
 
+/- Enumerate replayable prefixes longest first, independently of the
+chronological scan. Every indexed witness must contain the same first cut. -/
+open LexicalGuard.ThreeArm in
+private def checkConverse (label : String) (k : Int) (tr : List Val)
+    (lengths : List Nat) (last : Bool) : IO Unit := do
+  let some src := Fragment.bounded (File.family k) "demo" | throw (IO.userError "converse validity")
+  let .ok t := accept (File.family k) "demo" | throw (IO.userError "converse acceptance")
+  let m := t.model.M
+  let c := Dump.Unary.run k
+  unless clean m tr && isTraceCB m tr && (sourceEndpoint src tr).isSome &&
+      (irEndpoint c tr).isSome && Pipeline.replayC m tr == last do
+    throw (IO.userError s!"converse {label} admission")
+  let visits := (List.range tr.length).map fun j => tr.drop j
+  let named := fun p => replayNamedInvC m p 0
+  let source := fun p => sourceHit src p 0
+  let ir := File.Scan.irHit c
+  let hits := visits.filter named
+  unless hits.map List.length == lengths && visits.filter source == hits &&
+      visits.filter ir == hits && !visits.any (fun p => replayNamedInvC m p 1) do
+    throw (IO.userError s!"converse {label} witnesses")
+  let cut := hits.getLast?
+  let same := fun p => File.Scan.scan p source == cut && File.Scan.scan p named == cut &&
+    File.Scan.scan p ir == cut
+  unless same tr do throw (IO.userError s!"converse {label} full scan")
+  for p in hits do
+    unless cut.any (fun first => first.isSuffixOf p) && same p do
+      throw (IO.userError s!"converse {label} least prefix")
+  IO.println s!"unary converse {label} lengths={repr lengths} found={cut.isSome} last={last}"
+
+private def unaryConverse : IO Unit := do
+  let hit := [Val.int 2,.int 1,.int 0]
+  checkConverse "same endpoint" 0 (.int 2 :: .int 1 :: hit) [5,3] true
+  checkConverse "consecutive" 0 (.int 4 :: .int 3 :: hit) [5,4,3] true
+  checkConverse "recovered" 0 ([1,4,3,2,1,3,2,1,1,0].map Val.int) [9,8,7,5,4] false
+  checkConverse "only final" 0 hit [3] true
+  checkConverse "stutter" 1 [.int 1,.int 1,.int 1,.int 0] [] false
+  checkConverse "only fault" i64max [.int (2-i64max),.int 1,.int 0] [] true
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4624,6 +4666,7 @@ private def deadlockControls : IO Unit := do
   unaryPrefixes
   unaryFirst
   unaryWitness
+  unaryConverse
   namedEquivalence
   namedForward
   invariantMove
