@@ -105,7 +105,7 @@ theorem Supported.accepted {es w room src}
     (v : Valid (model es) "demo" src) :
     room ∧ Arms 143 es w ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
       Resolved (model es) src (w.types ++ sumWrites) w.names := by
-  obtain ⟨bounds,_,alt⟩ := tree.atRoot v
-  exact ⟨bounds,(alt rfl).accepted v⟩
+  obtain ⟨bounds,arms,min,max,step⟩ := tree.trace v
+  exact ⟨bounds,arms rfl,min,max,step.resolved v⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

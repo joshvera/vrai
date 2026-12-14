@@ -148,7 +148,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.Supported.returnX, ``ChoiceList.Supported.accepted,
       ``ChoiceList.gate_at, ``ChoiceList.guarded_tail_at, ``ChoiceList.choice_literal_control,
       ``ChoiceList.Supported.ofSyntax, ``ChoiceList.choice_form_control, ``ChoiceList.choice_scope_control,
-      ``ChoiceList.choice_name_control, ``ChoiceList.choice_enum_control] do
+      ``ChoiceList.choice_name_control, ``ChoiceList.choice_enum_control,
+      ``ChoiceList.Supported.trace, ``ChoiceList.Supported.enclosed,
+      ``ChoiceList.Supported.realize, ``ChoiceList.direct_guarded_at,
+      ``ChoiceList.late_sites_at, ``ChoiceList.enclosed_guard_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -808,6 +811,15 @@ private def staleModel (st : Check.St) (fromPos toPos : Nat) : IO Pipeline.Model
   let .ok t := trFull bad | throw (IO.userError "stale local was not visible")
   pure t.model.M
 
+private def enclosedGuards : IO Unit := do
+  -- Change only the second threshold. The source and target must preserve
+  -- the surviving siblings and distinguish disabled from overflow.
+  for (limit,err) in [(5,false),(6,true)] do
+    let direct := ChoiceList.directAt [] 5 1 limit 9223372036854775804
+    let late := ChoiceList.lateAt [⟨144,228⟩] 5 1 limit 9223372036854775804
+    let _ ← check "guard under a shift" (ChoiceList.model direct) 1 [4,3,3] err (report := false)
+    let _ ← check "guard after a literal" (ChoiceList.model late) 2 [14,4,4] err (report := false)
+
 private def siteMutations : IO Unit := do
   let max : Int := 9223372036854775807
   let g := ChoiceList.model ChoiceList.twoSites
@@ -1209,6 +1221,7 @@ private def blockRoom : IO Unit := do
   returnMutations
   outerMutations
   tailMutations
+  enclosedGuards
   siteMutations
   leafMutations
   directMutations

@@ -85,14 +85,25 @@ theorem Supported.atRoot {src} (tree : Supported src.layout legacy [("x",.int),(
     (fun e mem => (root_placed v e mem).1)
   exact ⟨bounds,branches,fun h => alt h rfl⟩
 
-theorem Supported.resolved {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
+/-- Recover the step trace from the same scoped traversal in both modes.
+The extra root witness is available only for the legacy grammar. -/
+theorem Supported.trace {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
     (v : Valid (model es) "demo" src) :
-    room ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧ Resolved (model es) src (w.types ++ sumWrites) w.names := by
-  obtain ⟨bounds,branches,_⟩ := tree.atRoot v
+    room ∧ (legacy = true → Arms 143 es w) ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
+      Trace [lexicalLet] (choiceOf es) (w.types ++ sumWrites) w.names := by
+  obtain ⟨bounds,branches,alt⟩ := tree.atRoot v
   obtain ⟨enums,min,max,each⟩ := inputs v
   have field : src.layout.fields.lookup "n" = some .int := by
     rw [(Witness.select_methods v).fields]
     rfl
-  exact ⟨bounds,min,max,((branches.place (root_ranges v)).atRoot enums field each).trace.resolved v⟩
+  have ranges := root_ranges v
+  exact ⟨bounds,fun h => (alt h).place ranges,min,max,
+    ((branches.place ranges).atRoot enums field each).trace⟩
+
+theorem Supported.resolved {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
+    (v : Valid (model es) "demo" src) :
+    room ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧ Resolved (model es) src (w.types ++ sumWrites) w.names := by
+  obtain ⟨bounds,_,min,max,step⟩ := tree.trace v
+  exact ⟨bounds,min,max,step.resolved v⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

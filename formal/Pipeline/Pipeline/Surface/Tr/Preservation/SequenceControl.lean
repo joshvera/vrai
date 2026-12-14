@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.ChoiceSyntax
-import Pipeline.Surface.Tr.Preservation.ReturnControl
+import Pipeline.Surface.Tr.Preservation.Enclosed
 
 /-!
 # Experimental #249, one more strict binding changes the error
@@ -565,18 +564,18 @@ def guardedChildren := [nestedAt 150 interleaved [1],readX 198]
 def directGuarded :=
   [anyAt ⟨143,212⟩ [anyAt ⟨144,210⟩ [anyAt ⟨145,209⟩ guardedChildren]],readX 213]
 
+private theorem direct_guarded_seen : observed
+    (model (directAt [⟨144,210⟩,⟨145,209⟩] 5 1 5 9223372036854775804))
+    (-1) ([9223372036854775807,2,1,1].map (row "n"),false) := by
+  rw [observed_iff]; decide +kernel
+
 theorem direct_guarded_arms : ∃ w, Arms 143 directGuarded w ∧ w.names =
     [(⟨220,221⟩,"x"),(⟨205,206⟩,"x"),(⟨192,193⟩,"x"),(⟨175,176⟩,"x"),
       (⟨166,167⟩,"x"),(⟨161,162⟩,"x"),(⟨159,160⟩,"x"),(⟨156,157⟩,"y"),
       (⟨155,156⟩,"x"),(⟨151,152⟩,"x")] := by
-  obtain ⟨w,shape,names⟩ := interleaved_shape
-  refine ⟨_,.cons (.direct ⟨143,212⟩ (.fork ⟨144,210⟩ (.fork ⟨145,209⟩
-    (.cons (.levels 150 [1] shape) ?_ ?_ (.cons (.read 198) ?_ ?_ (.nil _ _)))
-    ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _))) ?_ (.cons (.read 213) ?_ (.nil _)),?_⟩
-  all_goals try unfold Syntax.Inside
-  all_goals try decide
-  simp only [Levels.marks,Levels.arms,Writes.thenWrite,names]
-  rfl
+  obtain ⟨_,v,_⟩ := direct_guarded_seen
+  obtain ⟨w,proof,names⟩ := direct_guarded_at v
+  exact ⟨w,proof.arms,names⟩
 
 theorem direct_guarded_control :
     ∃ w, Arms 143 directGuarded w ∧ ∃ src t, Valid (model directGuarded) "demo" src ∧
@@ -585,13 +584,10 @@ theorem direct_guarded_control :
         ([.int 9223372036854775807,.int 2,.int 1,.int 1],false) ∧
       t.model.M.evA (targetEnv 0) t.model.M.next = ([.int 3,.int 2,.int 2],true) ∧
       t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 4,.int 3,.int 3],false) := by
-  obtain ⟨w,a,_⟩ := direct_guarded_arms
-  have good : observed (model directGuarded) (-1)
-      ([9223372036854775807,2,1,1].map (row "n"),false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,hit⟩ := good
-  obtain ⟨t,c⟩ := (accepted a v).2.2.2
-  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 0 [3,2,2] true ?_,
+  obtain ⟨src,v,hit⟩ := direct_guarded_seen
+  obtain ⟨w,proof,_⟩ := direct_guarded_at v
+  obtain ⟨t,c⟩ := proof.resolved.2
+  refine ⟨w,proof.arms,src,t,v,c,c.outcome hit,atInput v c 0 [3,2,2] true ?_,
     atInput v c 1 [4,3,3] false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
@@ -724,33 +720,17 @@ def lateSites :=
   [anyAt ⟨143,229⟩ [anyAt ⟨144,228⟩ [anyAt ⟨145,227⟩ [anyAt ⟨146,226⟩
     [anyAt ⟨147,225⟩ [anyAt ⟨148,224⟩ lateChildren]]]]]]
 
+private theorem late_sites_seen : observed
+    (model (lateAt [⟨144,228⟩,⟨145,227⟩,⟨146,226⟩,⟨147,225⟩,⟨148,224⟩] 5 1 5 9223372036854775804))
+    0 ([14,2,9223372036854775807,2].map (row "n"),false) := by
+  rw [observed_iff]; decide +kernel
+
 theorem late_sites_arms : ∃ w, Arms 143 lateSites w ∧ w.names =
     [(⟨220,221⟩,"x"),(⟨209,210⟩,"x"),(⟨200,201⟩,"x"),(⟨195,196⟩,"x"),
       (⟨193,194⟩,"x"),(⟨190,191⟩,"y"),(⟨189,190⟩,"x"),(⟨166,167⟩,"x")] := by
-  have last := shiftThen (pos := 202) (lo := 197) "x" 199 9223372036854775804 (by decide)
-    ⟨2,⟨200,202⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish (by decide))
-  have inner := StatementsAt.check (pos := 202) (lo := 195) (stmt := ⟨195,197⟩)
-    (.compare ⟨195,197⟩ (.inl rfl) (.use (readAt "x" 195)) (.lit 5 ⟨196,197⟩))
-    ⟨2,⟨195,197⟩,rfl,by unfold Syntax.Inside; decide⟩ last
-  have shadow := shiftThen (pos := 202) (lo := 192) "x" 192 1 (by decide)
-    ⟨2,⟨193,195⟩,rfl,by unfold Syntax.Inside; decide⟩ inner
-  have outer := StatementsAt.check (pos := 202) (lo := 190) (stmt := ⟨190,192⟩)
-    (.compare ⟨190,192⟩ (.inl rfl) (.use (readAt "y" 190)) (.lit 5 ⟨191,192⟩))
-    ⟨2,⟨190,192⟩,rfl,by unfold Syntax.Inside; decide⟩ shadow
-  have bare : Unambiguous (Witness.ref "x" 189) := by
-    rintro ⟨u,p,s⟩ eq
-    cases eq
-    decide
-  have start := StatementsAt.bind (pos := 202) (lo := 188) (p := ⟨188,189⟩) (pat := ⟨188,189⟩)
-    (stmt := ⟨188,190⟩) (Witness.ident "y" 188) (by decide) (.use (readAt "x" 189))
-    bare ⟨1,⟨189,190⟩,rfl,by unfold Syntax.Inside; decide⟩ outer
-  refine ⟨_,.cons (.direct ⟨143,229⟩ (.fork ⟨144,228⟩ (.fork ⟨145,227⟩ (.fork ⟨146,226⟩
-    (.fork ⟨147,225⟩ (.fork ⟨148,224⟩ (.cons (.literal 149 14) ?_ ?_ (.cons (.read 159) ?_ ?_
-      (.cons (.sequence start ?_) ?_ ?_ (.cons (.read 213) ?_ ?_ (.nil _ _)))))
-    ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)))
-    ?_ (.nil _),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
+  obtain ⟨_,v,_⟩ := late_sites_seen
+  obtain ⟨w,proof,names⟩ := late_sites_at v
+  exact ⟨w,proof.arms,names⟩
 
 theorem late_sites_control :
     ∃ w, Arms 143 lateSites w ∧ ∃ src t, Valid (model lateSites) "demo" src ∧
@@ -759,12 +739,10 @@ theorem late_sites_control :
         ([.int 14,.int 2,.int 9223372036854775807,.int 2],false) ∧
       t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 14,.int 3,.int 3],true) ∧
       t.model.M.evA (targetEnv 2) t.model.M.next = ([.int 14,.int 4,.int 4],false) := by
-  obtain ⟨w,a,_⟩ := late_sites_arms
-  have good : observed (model lateSites) 0 ([14,2,9223372036854775807,2].map (row "n"),false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,hit⟩ := good
-  obtain ⟨t,c⟩ := (accepted a v).2.2.2
-  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 1 [14,3,3] true ?_,
+  obtain ⟨src,v,hit⟩ := late_sites_seen
+  obtain ⟨w,proof,_⟩ := late_sites_at v
+  obtain ⟨t,c⟩ := proof.resolved.2
+  refine ⟨w,proof.arms,src,t,v,c,c.outcome hit,atInput v c 1 [14,3,3] true ?_,
     atInput v c 2 [14,4,4] false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
