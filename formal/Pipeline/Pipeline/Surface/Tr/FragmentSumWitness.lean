@@ -96,8 +96,10 @@ theorem order (k : Shape) :
 
 def marks (k : Shape) := withMarks (ordered k) (stop k) 178
 
-theorem coverage (k : Shape) : Coverage (graph k) :=
-  SideGuard.coverTest (stop := stop k) (close := 178) (order k)
+theorem coverage (k : Shape) : Coverage (graph k) := by
+  apply LeafGuard.coverNumbers (bs := [BlendGuard.second "y"]) (l := lhs "y" k) (r := rhs "y" k)
+    (Seq.useAt "x" 153) ⟨155,stop k⟩ ⟨153,stop k⟩ ⟨125,178⟩ ⟨125,178⟩ ⟨116,179⟩
+  cases k <;> rfl
 
 theorem positions {s h k w} (plan : Plan s h ⟨180,184⟩ (guards k) w) :
     w = marks k :=

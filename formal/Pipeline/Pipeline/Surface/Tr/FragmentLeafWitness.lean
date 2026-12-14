@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.FragmentBlendWitness
+import Pipeline.Surface.Tr.FragmentNumericPrefix
 
 /-! # Experimental F0019 / #248, mixed formula leaves and repeated reads -/
 
@@ -73,6 +74,20 @@ theorem cover {ss} (ok : Conditions ss) : Coverage (graphWith ss) := by
     prev _ (.tail _ (.tail _ (.head _))),prev _ (.tail _ (.tail _ (.tail _ (.head _)))),
     fun _ bad => bad.elim⟩
 
+/-- Instantiate the source-only prefix test without specifying any
+recordings or the resulting local context. -/
+theorem coverNumbers {bs : List Sequential.Binding} {l r : SExpr}
+    (x : LocalRef) (cmp root body sp st : Span)
+    (ok : Fusion.testAfter (DualTail.push DualTail.empty "x" .flag) bs x.use.text l r) :
+    Coverage (graphWith [.require (.mk (.block (.mk
+      (literal.stmt :: bs.map Sequential.Binding.stmt)
+      (.mk (.binary .and x.name (.mk (.binary .lt l r) cmp)) root) body)) sp) st]) := by
+  obtain ⟨_,more⟩ := Fusion.Chain.of_testAfter x cmp root ok
+  apply cover
+  simp only [Conditions,List.forall_mem_cons,List.not_mem_nil]
+  exact ⟨⟨_,_,rfl,.block _ _ (.mixed
+    (.step literal (.flag (.lit _ _)) trivial more))⟩,fun _ bad => bad.elim⟩
+
 theorem coverage (chain : Bool) : Coverage (graph chain) := cover (forms chain)
 
 theorem fresh (chain : Bool) : ¬ Guarded.Prior (stepHeader chain) := by
@@ -126,7 +141,7 @@ theorem groupedInput (rev : Bool) :
       (.step other (.num (.lit _ _)) trivial
         (.done (.flag (equalityOrder rev)) trivial))))⟩,fun _ bad => bad.elim⟩
 
-private theorem oldPrefix {ss e w}
+theorem oldPrefix {ss e w}
     (tree : LinkTail.Tree [] (literal.stmt :: (second "y").stmt :: ss) e w) : False := by
   generalize eq : literal.stmt = st at tree
   cases tree with
@@ -201,7 +216,7 @@ def marks : Bool → Writes
       (⟨160,161⟩,.number),(⟨158,159⟩,.flag),(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],
       [(⟨171,172⟩,"x"),(⟨167,168⟩,"y"),(⟨165,166⟩,"x"),(⟨160,161⟩,"y"),(⟨158,159⟩,"x")]⟩
 
-private theorem split {ρ ss e w} {b : Sequential.Binding}
+theorem split {ρ ss e w} {b : Sequential.Binding}
     (tree : Fusion.Chain (fun _ => True) ρ (b.stmt :: ss) e w) :
     ∃ k u v n, Fusion.Value ρ k b.value u n ∧
       Fusion.Chain (fun _ => True) (DualTail.push ρ b.binder.text k) ss e v ∧ w = u.thenWrite v := by
@@ -218,7 +233,7 @@ private theorem localMark {rule use path sp w flat n}
   case use r _ => cases r; cases eq; rfl
   all_goals cases eq
 
-private theorem pathMark {xs use path sp w f n}
+theorem pathMark {xs use path sp w f n}
     (tree : Fusion.Formula xs (.mk (.path ⟨[use],path⟩) sp) w f n) :
     w = ⟨[(sp,.flag)],[(path,use.text)]⟩ ∧ f = w := by
   generalize eq : _root_.Surface.Expr.mk (.path ⟨[use],path⟩) sp = e at tree
@@ -242,7 +257,7 @@ private theorem pairMark {ρ a w f n} (tree : Fusion.Formula ρ (pair a "x" "y")
       rw [localMark l]
       exact ⟨rfl,rfl⟩
 
-private theorem prefixMarks {ss e b sp w s h}
+theorem prefixMarks {ss e b sp w s h}
     (guard : Guard s h (.mk (.block (.mk (literal.stmt :: (second "y").stmt :: ss) e b)) sp) w)
     (exclude : ∀ u, DualTail.Tree (literal.stmt :: (second "y").stmt :: ss) e u → False) :
     ∃ ρ v, Fusion.Chain (fun _ => True) ρ ss e v ∧
@@ -255,9 +270,11 @@ private theorem prefixMarks {ss e b sp w s h}
     | mixed chain =>
       obtain ⟨_,_,_,_,init,more,rfl⟩ := split (b := literal) chain
       cases init <;> rename_i a <;> cases a
+      case wrapped.number => contradiction
       case flag.test cmp => cases cmp
       obtain ⟨_,_,_,_,init,last,rfl⟩ := split (b := second "y") more
       cases init <;> rename_i a <;> cases a
+      case wrapped.number => contradiction
       case flag.test cmp => cases cmp
       exact ⟨_,_,last,by simp [Writes.thenWrite,Writes.mark,List.append_assoc]⟩
 
@@ -278,6 +295,7 @@ theorem positions {s h chain w} (plan : Plan s h ⟨180,184⟩ (guards chain) w)
     obtain ⟨_,_,more,rfl⟩ := prefixMarks head (fun _ => oldTail (chain := true))
     obtain ⟨_,_,_,_,init,last,rfl⟩ := split (b := shadow) more
     cases init with
+    | wrapped bad => contradiction
     | num bad => cases bad <;> rename_i op _ _ _ <;> rcases op with bad | bad <;> contradiction
     | flag t =>
       obtain ⟨rfl,rfl⟩ := pairMark (a := 158) t

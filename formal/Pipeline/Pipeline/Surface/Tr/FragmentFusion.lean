@@ -55,6 +55,7 @@ inductive Formula (ρ : Context) : SExpr → Writes → Writes → Nat → Prop 
 
 inductive Value (ρ : Context) : Kind → SExpr → Writes → Nat → Prop where
   | num {e w f n} (tree : Scope.Number (rule ρ) e w f n) : Value ρ .num e w n
+  | wrapped {e w f n} (has : grouped e) (tree : Side ρ 16 e w f n) : Value ρ .num e w n
   | flag {e w f n} (tree : Formula ρ e w f n) : Value ρ .flag e w n
 
 /-- The RHS always sees the old context. The suffix sees the new one. -/
@@ -195,6 +196,27 @@ theorem Side.rangesBoth {i} (tree : Side ρ i e w f n) (loc : Syntax.Located p e
 theorem Side.ranges {i} (tree : Side ρ i e w f n) (loc : Syntax.Located p e) : Fits e.sp w :=
   (tree.rangesBoth loc).1
 
+/-- Recover the ungrouped constructor when no subtree is a group. -/
+theorem Side.plain {i} (tree : Side ρ i e w f n) (plain : grouped e = false) :
+    Scope.Number (rule ρ) e w f n := by
+  cases tree with
+  | number a => exact a
+  | group => contradiction
+  | arith _ _ has => exact Bool.noConfusion (has.symm.trans plain)
+
+/-- Integer initializers take the full probe depth. An operand of a
+comparison reserves one step for the comparison instead. -/
+theorem Value.numeric : Value ρ .num e w n ↔ ∃ flat, Side ρ 16 e w flat n := by
+  constructor
+  · intro v
+    cases v with
+    | num a => exact ⟨_,.number a⟩
+    | wrapped _ a => exact ⟨_,a⟩
+  · rintro ⟨_,tree⟩
+    cases has : grouped e with
+    | false => exact .num (tree.plain has)
+    | true => exact .wrapped has tree
+
 theorem Formula.lift (tree : LinkTail.Formula (ρ .flag) e w f n) : Formula ρ e w f n := by
   induction tree with
   | path r hit => exact .path r hit
@@ -256,6 +278,7 @@ theorem Value.depth (tree : Value ρ k e w n) {d action want t env self}
     (run : expr s self d env action want e = some t) : n ≤ d := by
   cases tree with
   | num a => exact DualTail.number_depth a run
+  | wrapped _ a => exact a.depth run
   | flag a => exact a.depth run
 
 theorem Chain.derive (tree : Chain (fun _ => True) ρ ss e w) {d action want sizes t env self}
@@ -325,6 +348,7 @@ theorem Formula.ranges (tree : Formula ρ e w f n) (loc : Syntax.Located p e) :
 theorem Value.ranges (tree : Value ρ k e w n) (loc : Syntax.Located p e) : Fits e.sp w := by
   cases tree with
   | num a => exact (a.ranges loc).1
+  | wrapped _ a => exact a.ranges loc
   | flag a => exact (a.ranges loc).1
 
 theorem Chain.ranges {level limit} (tree : Chain limit ρ ss e w)

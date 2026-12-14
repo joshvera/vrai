@@ -37,7 +37,7 @@ theorem Live.numbers (live : Live ρ sc st) : Scope.Live (view h) id (ρ .num) s
 end DualTail
 
 namespace Fusion
-open DualTail (Live empty number)
+open DualTail (Live empty)
 
 theorem Value.boolean (tree : Value ρ .flag e w n) (small : n ≤ 16) (loc : Syntax.Located p e)
     (live : Live ρ sc st) (ready : Ready s (view h) id st w.types) (fuel : 6 * 16 ≤ d)
@@ -70,8 +70,8 @@ theorem Chain.visit {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
     cases k with
     | flag => exact FlagTail.visitFlag b (init.boolean small l live fresh.append.1 fuel (.inl rfl)) rest
     | num =>
-      cases init with | num tree =>
-      obtain ⟨_,_,run,_⟩ := ((number tree).runs l).1 (live.numbers.slots fresh.append.1)
+      obtain ⟨_,tree⟩ := Value.numeric.mp init
+      obtain ⟨_,_,run,_⟩ := (tree.trace.runs (by decide) l).1 (live.numbers.slots fresh.append.1)
         (d := d) (by omega) (.inl rfl)
       rw [write_under] at run
       exact visitAt_cons b run rest

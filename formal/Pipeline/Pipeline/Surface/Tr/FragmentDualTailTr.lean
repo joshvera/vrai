@@ -44,7 +44,7 @@ theorem Env.numbers (a : Env h ρ Γ cx) : VisibleAt (view h) (ρ .num) Γ cx :=
 end DualTail
 
 namespace Fusion
-open DualTail (empty number target)
+open DualTail (empty target)
 open BoolTail (atBool)
 
 /-- In a flattened left child the translator still descends through
@@ -109,9 +109,13 @@ theorem Value.translate (a : Value ρ k e w n) (env : DualTail.Env h ρ Γ cx)
     (loc : Syntax.Located outer e) (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none)
     (saved : Seen id cx w) (fuel : Nat) (depth : 3 * n ≤ fuel) :
     ∃ t : Tm .empty Γ (target k), tr fuel .empty Γ cx e = .ok ⟨target k,t⟩ := by
-  cases a with
-  | num v => exact (number v).translate env.numbers plain scalar loc safe (.inl saved) fuel depth
-  | flag v => exact v.translate env plain scalar loc safe (.inl saved) fuel depth
+  cases k with
+  | num =>
+    obtain ⟨_,tree⟩ := Value.numeric.mp a
+    exact tree.trace.translate env.numbers plain scalar loc safe (.inl saved) fuel depth
+  | flag =>
+    cases a with | flag v =>
+    exact v.translate env plain scalar loc safe (.inl saved) fuel depth
 
 theorem Chain.translate {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
     (env : DualTail.Env h ρ Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
