@@ -60,12 +60,15 @@ private theorem covered_tables (c : CoveredBody h) (id : Nat) (st : St) :
 
 /-- Strengthen the Inventory.Step traversal with an invariant supplied
 by declaration installation and a postcondition on the final reads. -/
-def Visit (s : Schema) (h : Header) (site : Site) : Prop :=
+def VisitWith (s : Schema) (h : Header) (post : St → Prop) : Prop :=
   ∀ {id st hs}, LoopReady s id (h :: hs) st → Scalar s id st → Basis s st → ∀ ds : List Check.Diag,
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
       LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
       (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Unchanged st mid ∧ Saved s id h mid ∧
-      ∀ last, Positions.BodyAt h mid last → Result h last site
+      ∀ last, Positions.BodyAt h mid last → post last
+
+def Visit (s : Schema) (h : Header) (site : Site) : Prop :=
+  VisitWith s h (fun last => Result h last site)
 
 theorem covered (c : CoveredBody h) : Visit s h none := by
   intro id st hs ready scalar _ ds
@@ -122,14 +125,14 @@ theorem visit {label site} (v : Valid g m src) (hf : g.files = [f])
 
 variable {sites : Header → Site}
 
-theorem loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+theorem loop_with {post : Header → St → Prop} (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (basis : Basis s st)
-    (forms : ∀ h ∈ hs, Visit s h (sites h)) (ds : List Check.Diag) :
+    (forms : ∀ h ∈ hs, VisitWith s h (post h)) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds,checked) ∧
       Basis s checked ∧ Unchanged st checked ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
       ∀ h ∈ hs, ∃ t, Earlier h.2.span.hi t checked ∧ Saved s id h t ∧
-        ∀ last, Positions.BodyAt h t last → Result h last (sites h) := by
+        ∀ last, Positions.BodyAt h t last → post h last := by
   induction hs generalizing st with
   | nil =>
     exact ⟨st,bodyLoop_nil _ _ ready.pending,basis,⟨rfl,rfl,rfl⟩,ordinary,rfl,
@@ -149,13 +152,23 @@ theorem loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid,frame _ (List.pairwise_cons.mp ready.ordered).1,saved,read⟩,remaining⟩
 
-theorem terms_of_visits {label} (v : Valid g m src) (hf : g.files = [f])
+theorem loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (basis : Basis s st)
+    (forms : ∀ h ∈ hs, Visit s h (sites h)) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds,checked) ∧
+      Basis s checked ∧ Unchanged st checked ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ t, Earlier h.2.span.hi t checked ∧ Saved s id h t ∧
+        ∀ last, Positions.BodyAt h t last → Result h last (sites h) :=
+  loop_with (post := fun h last => Result h last (sites h)) ready scalar ordinary basis forms ds
+
+theorem terms_with {post : Header → St → Prop} {label} (v : Valid g m src) (hf : g.files = [f])
     (fields : src.layout.fields = [(label,.int)])
-    (source : ∀ h ∈ f.ast.items.flatMap headers, Visit src.layout h (sites h)) :
+    (source : ∀ h ∈ f.ast.items.flatMap headers, VisitWith src.layout h (post h)) :
     ∃ mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
-      ∀ h ∈ f.ast.items.flatMap headers, Result h last (sites h) := by
+      ∀ h ∈ f.ast.items.flatMap headers, post h last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have eq := List.singleton_inj.mp (hf.symm.trans p.file)
@@ -169,7 +182,7 @@ theorem terms_of_visits {label} (v : Valid g m src) (hf : g.files = [f])
     rw [p.decl,Except.ok.injEq,Prod.mk.injEq] at decl
     exact decl.2.symm ▸ b
   have scalar := p.scalar label fields
-  obtain ⟨checked,run,b,tables,mode,table,frame,results⟩ := loop (sites := sites) ready scalar
+  obtain ⟨checked,run,b,tables,mode,table,frame,results⟩ := loop_with (post := post) ready scalar
     p.start.fresh.synthetic basis source []
   have bodies : Check.defineCallables.run st = .ok ([],checked) := by
     rw [p.start.traversal,run]
@@ -182,7 +195,7 @@ theorem terms_of_visits {label} (v : Valid g m src) (hf : g.files = [f])
     obtain ⟨lt,_⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot fields)
     rw [units,declaration_units v p.file p.models p.decl,Array.getElem?_replicate,ite_eq_left lt]
   have both (h) (mem : h ∈ f.ast.items.flatMap headers) :
-      Translated h id last ∧ Result h last (sites h) := by
+      Translated h id last ∧ post h last := by
     obtain ⟨t,earlier,saved,read⟩ := results h mem
     have body := body_at mem earlier r.lower.stable r.lower.reads
     exact ⟨saved last body r.plain layout,read last body⟩
@@ -191,6 +204,15 @@ theorem terms_of_visits {label} (v : Valid g m src) (hf : g.files = [f])
   have all : Translations f id last := fun h mem => (both h mem).1
   exact ⟨mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all,
     tables.trans lower,fun h mem => (both h mem).2⟩
+
+theorem terms_of_visits {label} (v : Valid g m src) (hf : g.files = [f])
+    (fields : src.layout.fields = [(label,.int)])
+    (source : ∀ h ∈ f.ast.items.flatMap headers, Visit src.layout h (sites h)) :
+    ∃ mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Result h last (sites h) :=
+  terms_with (post := fun h last => Result h last (sites h)) v hf fields source
 
 theorem terms {label} (v : Valid g m src) (hf : g.files = [f])
     (fields : src.layout.fields = [(label,.int)])

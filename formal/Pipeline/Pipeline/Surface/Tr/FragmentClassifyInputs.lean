@@ -37,18 +37,23 @@ theorem marked {owner l r} (prior : Deep.SourceCase s h (some (owner,l,r))) :
   rw [site,kind,covered,shape]
   simp only [List.isEmpty_nil,↓reduceIte,pick,tag]
 
-theorem fields (v : Valid g m src) (cases : Coverage g) :
+theorem fields_of_actions (v : Valid g m src)
+    (cases : ∀ file ∈ g.files, ∀ k ∈ file.ast.items.flatMap headers,
+      k.2.kind = .action → Nonempty (CoveredBody k)) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨file,_,_,_,_,_,id,st,p⟩ := prepare v
   have t := p.plan.targets
   obtain ⟨o,mem,_⟩ := t.init.header
-  rcases cases file (by rw [p.file]; simp) _ mem with old | ⟨fn,_⟩
-  · obtain ⟨c⟩ := old
-    have arity := t.init.arity id
-    rw [ite_eq_left (beq_self_eq_true _)] at arity
-    exact Positions.init_fields c ((header_ranges v.2.1 p.file).1 _ mem)
-      (body_inputs v p.file _ mem) ((signature_inputs v p.file).typed _ mem) t.kinds.init arity st
-  · cases fn.symm.trans t.kinds.init
+  obtain ⟨c⟩ := cases file (by rw [p.file]; simp) _ mem t.kinds.init
+  have arity := t.init.arity id
+  rw [ite_eq_left (beq_self_eq_true _)] at arity
+  exact Positions.init_fields c ((header_ranges v.2.1 p.file).1 _ mem)
+    (body_inputs v p.file _ mem) ((signature_inputs v p.file).typed _ mem) t.kinds.init arity st
+
+theorem fields (v : Valid g m src) (cases : Coverage g) :
+    ∃ label, src.layout.fields = [(label,.int)] :=
+  fields_of_actions v fun file hf k mem act =>
+    (cases file hf k mem).resolve_right (fun fn => by cases fn.1.symm.trans act)
 
 theorem source {label} (v : Valid g m src) (hf : g.files = [f])
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)

@@ -599,7 +599,22 @@ open Surface
             ``Classify.source, ``Classify.cases_iff, ``Witness.Lexical.valid,
             ``Witness.Lexical.coverage, ``Witness.Lexical.falsifier, ``Witness.Lexical.selected,
             ``Witness.Lexical.mixed_refused, ``Witness.Lexical.outside, ``Witness.Lexical.missing_producer,
-            ``Classify.complete, ``Witness.Lexical.complete] do
+            ``Classify.complete, ``Witness.Lexical.complete,
+            ``Variant.pair_def_rhs, ``Variant.loop_with,
+            ``Variant.terms_with, ``Classify.fields_of_actions,
+            ``TagLet.Shape.unique, ``TagLet.Shape.excludes,
+            ``TagLet.local_sort, ``TagLet.derive,
+            ``TagLet.ReadsLocal.move, ``TagLet.probe,
+            ``TagLet.one, ``TagLet.compare,
+            ``TagLet.ReadsLocal.excludes, ``TagLet.ReadsLocal.lookup,
+            ``TagLet.ReadsLocal.no_bv, ``TagLet.render,
+            ``TagLet.block, ``TagLet.visit,
+            ``TagLet.previous, ``TagLet.cover,
+            ``TagLet.visits, ``Witness.TagCopies.copyB,
+            ``Witness.TagCopies.valid, ``Witness.TagCopies.shape,
+            ``Witness.TagCopies.gain, ``Witness.TagCopies.later,
+            ``Witness.TagCopies.refused, ``Witness.TagCopies.reverse_boundary,
+            ``TagLet.complete, ``Witness.TagCopies.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

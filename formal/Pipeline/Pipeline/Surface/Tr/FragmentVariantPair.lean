@@ -238,7 +238,7 @@ private theorem two (left : Side s h ns owner id false l a L)
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
-private theorem rhs (inner : (exprInnerAt (d+6) r (some (.def_ eid))).run st =
+theorem pair_def_rhs (inner : (exprInnerAt (d+6) r (some (.def_ eid))).run st =
     .ok ({ty := .def_ eid},t)) :
     (pairRhsAt (d+7) {ty := .def_ eid} r).run st =
       .ok (({ty := .def_ eid},{ty := .def_ eid}),t) := by
@@ -276,7 +276,7 @@ theorem pair_of_sides (left : Side s h ns owner id (rhsFirst 15 l r) l a L)
     obtain ⟨_,z,eid,run,_,inner,keep⟩ := two left right x y lr rl input fuel
     refine ⟨z,eid,?_,keep⟩
     unfold rhsFirst at dir
-    simp only [dir,Bool.false_eq_true,↓reduceIte,StateT.run_bind,run,ok_bind,rhs inner]
+    simp only [dir,Bool.false_eq_true,↓reduceIte,StateT.run_bind,run,ok_bind,pair_def_rhs inner]
   · rw [dir] at left right
     obtain ⟨_,z,eid,run,outer,_,named,f,basis,hr,hl,root⟩ :=
       two right left y x rl lr input (d := d) (by omega)

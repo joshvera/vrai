@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.FragmentVariantWitness
 import Pipeline.Surface.Tr.FragmentVariantLoop
 import Pipeline.Surface.Tr.FragmentVariantNested
 import Pipeline.Surface.Tr.FragmentClassifyWitness
+import Pipeline.Surface.Tr.FragmentTagLetWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -1193,4 +1194,44 @@ theorem complete (u : Sample) :
   exact ⟨src,st,t,v,front,full,accepted,typed,retained,early,last⟩
 
 end Witness.Lexical
+end Pipeline.Surface.Tr.Fragment
+
+namespace Pipeline.Surface.Tr.Fragment
+
+/-- Keep all prior focused reads. For variant copies, the initializer
+and both local resolutions share one definition ID at the final state. -/
+theorem TagLet.complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : TagLet.Coverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, TagLet.Post src.layout h st := by
+  obtain ⟨f,_,hf,fields,visits⟩ := TagLet.visits v cases
+  obtain ⟨_,_,_,_,_,_,_,_,_,r,_,bodies,_,reads⟩ :=
+    Variant.terms_with (post := TagLet.Post src.layout) v hf fields visits
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  refine ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,?_⟩
+  rw [hf]
+  exact List.forall_mem_singleton.mpr reads
+
+namespace Witness.TagCopies
+open Variant
+
+theorem complete (u : Sample) :
+    ∃ src st t, Valid (graph u) "tiny" src ∧ Front.run (graph u) "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ TagLet.Final (first u) (sample u) st ∧
+      Result Lexical.later st (Deep.focus (some ("E",Tags.Nested.left true,Tags.Nested.right true))) ∧
+      ∀ owner eid, ¬ Recorded (first u) st owner eid (sample u).left.name ∧
+        ¬ Recorded (first u) st owner eid (sample u).right.name := by
+  obtain ⟨src,v⟩ := valid u
+  obtain ⟨st,t,front,full,accepted,typed,retained,reads⟩ := TagLet.complete v (gain u).1
+  have both := reads (file u) (.head _)
+  have early := (both (first u) (.tail _ (.tail _ (.head _)))).2 _ (shape u)
+  have last := (both Lexical.later (.tail _ (.tail _ (.tail _ (.head _))))).1
+  rw [later u v] at last
+  refine ⟨src,st,t,v,front,full,accepted,typed,retained,early,last,?_⟩
+  obtain ⟨_,_,_,_,l,r⟩ := early
+  exact fun owner eid => ⟨l.excludes owner eid,r.excludes owner eid⟩
+
+end Witness.TagCopies
 end Pipeline.Surface.Tr.Fragment
