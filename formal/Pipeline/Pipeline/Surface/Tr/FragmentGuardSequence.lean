@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.FragmentReceiverConjunction
 
-/-! # Experimental F0019 / #248, sequences of mixed conjunction guards -/
+/-! # Experimental F0019 / #248, require sequences and action locals -/
 
 namespace Pipeline.Surface.Tr.Fragment.ReceiverConjunction
 open _root_.Surface _root_.Surface.Check TypedTLA Mixed LocalTail Sequential CoveredBody
@@ -142,25 +142,27 @@ theorem Sequence.visit (seq : Sequence sp ss w k) (inputs : Inputs s h ss)
 
 open Variant Inventory TypedChain
 
-/-- A nonempty require sequence in one action. The syntax index gives
-the exact marks and a sufficient budget. Validity supplies the aggregate
-height bound and the guard inputs. GuardTree retains its leaf bounds. -/
-theorem Sequence.complete {b} (seq : Sequence sp (.require e q :: ss) w b)
+/-- The callable loop and final selection are independent of the action
+grammar. Both callers below derive the visits from their syntax. -/
+private theorem finish_action {b}
     (v : Valid g m src) (hf : g.files = [file]) (mem : h ∈ file.ast.items.flatMap headers)
     (act : h.2.kind = .action)
-    (shape : h.2.body = .mk (.require e q :: ss) (.mk .selfValue sp) outer)
-    (others : ∀ j ∈ file.ast.items.flatMap headers, Guarded.Prior j ∨ j = h) :
-    b ≤ 770 ∧ ∃ last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
+    (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
+    (others : ∀ j ∈ file.ast.items.flatMap headers, Guarded.Prior j ∨ j = h)
+    (has : h.2.selfParam.isSome = true) (active : ¬ Guarded.Prior h) (bound : b ≤ 770)
+    (visit : ∀ {p}, Suffix p ss (.mk .selfValue sp) → Fits p w ∧
+      (∀ {st id outer}, Ready src.layout h id st w.types → PlainScope st →
+        (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
+          .ok ((),write id (headerKey h) st w.types w.names)) ∧
+      (∀ {last id fuel}, PlainScope last → NamedLt.Plain last → Scalar src.layout id last →
+        (∀ q, Inside p q → bvAt (NamedLt.bound h last) q = none) →
+        Seen id (NamedLt.bound h last) w → b ≤ fuel → ∃ t, atFuel h last ss sp fuel = .ok t)) :
+    ∃ last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
       Recorded src.layout h w last ∧
-      (∀ k, b ≤ k → ∃ u, atFuel h last (.require e q :: ss) sp k = .ok u) ∧
+      (∀ k, b ≤ k → ∃ u, atFuel h last ss sp k = .ok u) ∧
       stepActOf last .int (h.2,0,headerKey h) (Model.selfTy .int) true =
-        atFuel h last (.require e q :: ss) sp 1000 := by
-  have active := Guarded.outside act shape
-  obtain ⟨has,small,inputs⟩ := seq.derive v hf mem shape
-  have placed := (header_ranges v.2.1 hf).1 h mem
-  have bound := seq.bound inputs
-  refine ⟨by omega,?_⟩
+        atFuel h last ss sp 1000 := by
   have fields : ∃ label, src.layout.fields = [(label,.int)] := by
     apply CompareGuards.fields_of v
     intro file' eq j hj
@@ -185,8 +187,8 @@ theorem Sequence.complete {b} (seq : Sequence sp (.require e q :: ss) w b)
         ⟨(read last body unchanged).1,fun eq => (active (eq ▸ old)).elim⟩),saved⟩
     · subst j
       have next : Advance src.layout h (After h (Recorded src.layout h w)) :=
-        LocalGuards.advanceScoped has act shape (fun loc => (seq.visit inputs small placed loc has).1)
-          (fun loc slots scope => (seq.visit inputs small placed loc has).2.1 slots scope)
+        LocalGuards.advanceScoped has act shape (fun loc => (visit loc).1)
+          (fun loc slots scope => (visit loc).2.1 slots scope)
       obtain ⟨mid,loop,tail,mode,units,keep,tables,read⟩ := next ready scalar basis ds
       exact ⟨mid,loop,tail,mode,units,keep,tables,(fun last body unchanged =>
         ⟨fun old => (active old).elim,fun _ => read last body unchanged⟩),
@@ -199,12 +201,12 @@ theorem Sequence.complete {b} (seq : Sequence sp (.require e q :: ss) w b)
   have owner : last.names.get? src.layout.state = some (.def_ id) := by
     rw [tables.names,r.prepared.start.owner.hit]
   have recorded := (read h mem).1.2 rfl
-  have run : ∀ k, b ≤ k → ∃ u, atFuel h last (.require e q :: ss) sp k = .ok u := by
+  have run : ∀ k, b ≤ k → ∃ u, atFuel h last ss sp k = .ok u := by
     obtain ⟨j,st,hs,ready,name,_,_,body,range,seen,_⟩ := recorded
     cases name.symm.trans owner
     obtain ⟨_,sub,loc⟩ := (ready.inputs _ (.head _)).1.suffix shape
     intro k room
-    exact (seq.visit inputs small placed loc has).2.2 scope r.plain scalar
+    exact (visit loc).2.2 scope r.plain scalar
       (fun q i => written_no_bv range.1 ready body r.plain scalar (sub.trans i)) seen room
   have entry := CompareGuards.entry shape r.plain
   have all : Translations file id last := by
@@ -226,6 +228,28 @@ theorem Sequence.complete {b} (seq : Sequence sp (.require e q :: ss) w b)
     have slot := (r.lower.result.full_layout full names).1
     exact (Prod.mk.inj (Except.ok.inj (slot.symm.trans (r.state_of scalar)))).2
   exact ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,state,recorded,run,entry⟩
+
+/-- A nonempty require sequence in one action. The syntax index gives
+the exact marks and a sufficient budget. Validity supplies the aggregate
+height bound and the guard inputs. GuardTree retains its leaf bounds. -/
+theorem Sequence.complete {b} (seq : Sequence sp (.require e q :: ss) w b)
+    (v : Valid g m src) (hf : g.files = [file]) (mem : h ∈ file.ast.items.flatMap headers)
+    (act : h.2.kind = .action)
+    (shape : h.2.body = .mk (.require e q :: ss) (.mk .selfValue sp) outer)
+    (others : ∀ j ∈ file.ast.items.flatMap headers, Guarded.Prior j ∨ j = h) :
+    b ≤ 770 ∧ ∃ last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
+      Recorded src.layout h w last ∧
+      (∀ k, b ≤ k → ∃ u, atFuel h last (.require e q :: ss) sp k = .ok u) ∧
+      stepActOf last .int (h.2,0,headerKey h) (Model.selfTy .int) true =
+        atFuel h last (.require e q :: ss) sp 1000 := by
+  have active := Guarded.outside act shape
+  obtain ⟨has,small,inputs⟩ := seq.derive v hf mem shape
+  have placed := (header_ranges v.2.1 hf).1 h mem
+  have bound := seq.bound inputs
+  have room : b ≤ 770 := by omega
+  exact ⟨room,finish_action v hf mem act shape others has active room
+    (fun loc => seq.visit inputs small placed loc has)⟩
 
 end Pipeline.Surface.Tr.Fragment.ReceiverConjunction
 
@@ -436,3 +460,473 @@ theorem complete (rev : Bool) :
   exact entry
 
 end Pipeline.Surface.Tr.Fragment.Witness.GuardBinding
+
+namespace Pipeline.Surface.Tr.Fragment.ActionScope
+open _root_.Surface _root_.Surface.Check TypedTLA Mixed LocalTail Sequential CoveredBody
+open IntLet (inScope under write_under)
+open DualTail (Context empty push checkTy target)
+open CompareGuards (view atFuel)
+open Scope (Seen)
+open Syntax (Suffix SuffixAt Inside)
+
+variable {s : Schema} {h : Header} {ρ : Context} {ss : List SStmt} {e : SExpr}
+  {w : Writes} {a : Series.Info} {p q sp outer : Span} {st : St} {id k : Nat}
+  {cx : Cx} {Γ : TyEnv} {sc : List (String × Check.Ty × Check.Opaque)}
+  {g : Graph} {m : String} {src : Source} {file : SourceFile}
+
+/-- These initializer roots take the ordinary value route in both action
+dispatchers. Nested operations are handled by the typed scanner. -/
+inductive ValueRoot : SExpr → Prop where
+  | flag {v sp : _} : ValueRoot (.mk (.bool v) sp)
+  | number {v sp : _} : ValueRoot (.mk (.int v) sp)
+  | path {p sp : _} : ValueRoot (.mk (.path p) sp)
+  | unary {op v sp : _} : ValueRoot (.mk (.unary op v) sp)
+  | binary {op l r sp : _} : ValueRoot (.mk (.binary op l r) sp)
+  | block {b sp : _} : ValueRoot (.mk (.block b) sp)
+
+/-- One action scope. Guards retain it. A binding extends it only for
+the suffix, and the ordinary action let pays two calls before recursion. -/
+inductive Plan (sp : Span) : Context → List SStmt → Writes → Nat → Prop where
+  | done {ρ : _} : Plan sp ρ [] ⟨[(sp,.state)],[]⟩ 3
+  | guard {ρ c q ss a w k : _} (ok : Annotated.typedPick 16 ρ c = some (.flag,a))
+      (rest : Plan sp ρ ss w k) :
+      Plan sp ρ (.require c q :: ss) (a.marks.thenWrite w) (max (3*a.height+2) (k+1))
+  | bind (b : Sequential.Binding) {ρ j ss a w k : _}
+      (name : b.binder.text ≠ "self") (root : ValueRoot b.value)
+      (ok : Annotated.typedPick 16 ρ b.value = some (j,a))
+      (rest : Plan sp (push ρ b.binder.text j) ss w k) :
+      Plan sp ρ (b.stmt :: ss) (a.marks.thenWrite w) (max (3*a.height+3) (k+2))
+
+private theorem value {j} (ok : Annotated.typedPick 16 ρ e = some (j,a)) :
+    Annotated.ScopedValue j ρ e a :=
+  Annotated.typedPick_sound ⟨"S",[],[("n",.int)]⟩ (Witness.Compare.stepWith []) 16 ok
+
+/-- Independent inference charges the initializer in the old environment.
+Only the dedicated receiver spelling has to survive extension. -/
+theorem Plan.derive (plan : Plan sp empty ss w k) (placed : Syntax.Placed h.2)
+    (sig : Signature s h) (input : BodyInput s h) (size : Budget s h)
+    (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
+    h.2.selfParam.isSome = true ∧ k ≤ 768 := by
+  obtain ⟨t,run,_⟩ := input
+  have cap := size t run
+  rw [shape] at run
+  have scan : scanAt 16 s h.1.isSome (Sequential.locals h []) (h.2.kind == .action)
+      (some (resultSort h.2)) [] ss (.mk .selfValue sp) = some t := run
+  suffices h.2.selfParam.isSome = true ∧ k + 3 * (([] : List Size).map (·.nodes)).sum ≤
+      3 * t.size.nodes by exact ⟨this.1,by omega⟩
+  refine scan_induction (fun env sizes tail => ∀ {ρ marks budget},
+    Plan sp ρ tail marks budget → env.lookup "self" = (Sequential.locals h []).lookup "self" →
+    h.2.selfParam.isSome = true ∧ budget + 3 * (sizes.map (·.nodes)).sum ≤ 3 * t.size.nodes)
+    scan ?_ ?_ plan rfl
+  · rintro env zs v last eq _ _ _ tree same
+    cases tree
+    refine ⟨?_,by simp [eq,node]; omega⟩
+    rw [expr] at last
+    simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at last
+    obtain ⟨_,hit,rfl⟩ := last
+    rw [same] at hit
+    have params := sig.2.2
+    unfold Params at params
+    split at params
+    · rename_i absent none
+      simp [Sequential.locals,formalNames,absent,none] at hit
+    · rename_i present _
+      simp [present]
+    · rename_i x ty pos absent one
+      have ne := placed.param_name (x := x) (t := ty) (sp := pos) (by simp [one])
+      simp [Sequential.locals,formalNames,absent,one,List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm ne)] at hit
+    · contradiction
+  · intro env zs stmt tail init cond ρ marks budget tree same
+    cases tree with
+    | @guard _ c q _ _ _ _ ok rest =>
+      obtain ⟨_,v,val,_,ih⟩ := cond c q rfl
+      obtain ⟨has,len⟩ := ih rest same
+      have cost := (value ok).size val
+      simp [node] at len
+      exact ⟨has,by omega⟩
+    | bind b name _ ok rest =>
+      obtain ⟨v,_,val,ih⟩ := init b rfl
+      obtain ⟨has,len⟩ := ih rest (by simp [List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm name),same])
+      have cost := (value ok).size val
+      simp [node,leaf] at len
+      exact ⟨has,by omega⟩
+
+theorem Plan.range (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w := by
+  induction plan generalizing p with
+  | done => exact ⟨⟨List.forall_mem_singleton.mpr loc.nil.span,List.pairwise_singleton _ _⟩,
+      by simp [LocalRange]⟩
+  | @guard _ c _ _ _ _ _ ok _ ih =>
+    cases c
+    obtain ⟨l,_,sub,sep,r⟩ := SuffixAt.require loc
+    exact ((value ok).range l).concat (ih r) l.span sub sep
+  | bind b _ _ ok _ ih =>
+    obtain ⟨l,_,sub,sep,r⟩ := Annotated.location (b := b) (ann := none) loc
+    exact ((value ok).range l).concat (ih r) (within l) sub sep
+
+private def ordinary : SExpr → Bool
+  | .mk (.bool _) _ | .mk (.int _) _ | .mk (.path _) _ | .mk (.unary ..) _
+  | .mk (.binary ..) _ | .mk (.block _) _ => true
+  | _ => false
+
+private theorem ordinary_root (ok : ordinary e) : ValueRoot e := by
+  unfold ordinary at ok
+  split at ok <;> first | constructor | contradiction
+
+/-- Syntax alone determines the recording schedule and fuel. No
+checker state, successful translation or supplied local table is read. -/
+def analyze (sp : Span) : Context → List SStmt → Option (Writes × Nat)
+  | _, [] => some (⟨[(sp,.state)],[]⟩,3)
+  | ρ, .require c _ :: ss => do
+    let some (.flag,a) := Annotated.typedPick 16 ρ c | none
+    let (w,k) ← analyze sp ρ ss
+    return (a.marks.thenWrite w,max (3*a.height+2) (k+1))
+  | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) none v _ :: ss => do
+    if x.text = "self" then none
+    else if ordinary v then
+      let (j,a) ← Annotated.typedPick 16 ρ v
+      let (w,k) ← analyze sp (push ρ x.text j) ss
+      return (a.marks.thenWrite w,max (3*a.height+3) (k+2))
+    else none
+  | _, _ => none
+
+theorem analyze_sound (hit : analyze sp ρ ss = some (w,k)) : Plan sp ρ ss w k := by
+  induction ss generalizing ρ w k with
+  | nil =>
+    simp [analyze] at hit
+    obtain ⟨rfl,rfl⟩ := hit
+    exact .done
+  | cons stmt ss ih =>
+    rw [analyze.eq_def] at hit
+    split at hit
+    · contradiction
+    · rename_i eq
+      cases eq
+      split at hit <;> try contradiction
+      rename_i ok
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
+      obtain ⟨⟨_,_⟩,tail,eq⟩ := hit
+      cases eq
+      exact .guard ok (ih tail)
+    · rename_i x lhs pat v pos _ eq
+      cases eq
+      split at hit <;> try contradiction
+      split at hit <;> try contradiction
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
+      obtain ⟨⟨_,_⟩,ok,⟨_,_⟩,rest,eq⟩ := hit
+      cases eq
+      exact .bind ⟨x,lhs,pat,v,pos⟩ (by assumption) (ordinary_root (by assumption)) ok (ih rest)
+    · contradiction
+
+private theorem outside {stmt} (act : h.2.kind = .action)
+    (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
+  intro old
+  obtain ⟨form⟩ := Guarded.prior_action old act
+  cases form with
+  | visit v =>
+    cases v with
+    | predicate fn => cases fn.symm.trans act
+    | receiver _ _ eq | parameter _ eq => rw [eq] at body; cases body
+  | comparison _ u => cases u.fn.symm.trans act
+  | literal _ _ eq | binding _ _ eq | copy _ _ _ eq => rw [eq] at body; cases body
+
+private theorem ok_bind {α β : Type} {x : α} {f : α → Except Check.Diag β} :
+    (Except.ok x >>= f) = f x := rfl
+
+private theorem bind_step (b : Sequential.Binding) {t ty lit negLit d}
+    (ordinary : ValueRoot b.value)
+    (run : (exprAt (d+1) b.value none).run (inScope sc st) =
+      .ok ({ty,lit,negLit},inScope sc t)) :
+    (stepStmtAt (d+2) b.stmt).run (inScope sc st) =
+      .ok ((),inScope ((b.binder.text,ty,.none) :: sc) t) := by
+  rcases b with ⟨x,l,p,v,q⟩
+  change ValueRoot v at ordinary
+  change (exprAt (d+1) v none).run _ = _ at run
+  cases ordinary <;> unfold Sequential.Binding.stmt <;> rw [stepStmtAt] <;>
+    simp only [Expr.k,Option.mapM_none,StateT.run_bind,pure_bind] <;>
+    rw [actionCallAt] <;>
+    simp only [Expr.k,StateT.run_pure,pure_bind,StateT.run_bind,run,ok_bind] <;>
+    rw [letPatternAt] <;> simp [pathText,Check.bind,StateT.run_modify] <;> rfl
+
+/-- The terminal self read is made with the accumulated action scope
+still on the stack. Only the enclosing stepBlock pops that scope. -/
+private theorem self_step {key d} (leaf : StateLeaf st id key .selfValue st)
+    (fr : FreshType st key sp) :
+    (stepAt (d+5) (.mk .selfValue sp) (.def_ id)).run st =
+      .ok ((),saveType st key sp (.def_ id)) := by
+  have run : (exprAt (d+4) (.mk .selfValue sp) (some (.def_ id))).run st =
+      .ok ({ty := .def_ id},saveType st key sp (.def_ id)) := by
+    rw [exprAt,StateT.run_bind,state_inner d leaf fr,ok_bind]
+    have no : needsCoerce (.def_ id) (.def_ id) = false := by
+      rw [needsCoerce.eq_def,ite_eq_left (record_refl id).1]
+    simp [expectedV,Expr.k,expectTy,compatible_self,no,coerce,StateT.run_bind,
+      StateT.run_get,pure_bind]
+    split <;> first | rfl | split <;> first | rfl | split <;> rfl
+  rw [stepAt]
+  simp only [Expr.k]
+  rw [actionCallAt]
+  simp only [Expr.k,StateT.run_bind,StateT.run_pure,pure_bind,run]
+  rfl
+
+private def walk (id : Nat) (ss : List SStmt) (sp : Span) : Check.M Unit := do
+  for stmt in ss do stepStmtAt 99999 stmt
+  stepAt 99999 (.mk .selfValue sp) (.def_ id)
+
+private theorem walk_cons {sc' t u stmt}
+    (visit : (stepStmtAt 99999 stmt).run (inScope sc st) = .ok ((),inScope sc' t))
+    (rest : (walk id ss sp).run (inScope sc' t) = .ok ((),u)) :
+    (walk id (stmt :: ss) sp).run (inScope sc st) = .ok ((),u) := by
+  simp only [walk,List.forIn_cons,StateT.run_bind,visit,ok_bind,StateT.run_pure,pure_bind] at rest ⊢
+  exact rest
+
+private theorem Plan.walk_ok (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+    (small : k ≤ 768) (plain : PlainScope st)
+    (ready : Ready s (view h) id st w.types)
+    (reads : Lookup.Present (Fusion.access h ρ) id (inScope sc st) w) :
+    ∃ out, (walk id ss sp).run (inScope sc st) =
+      .ok ((),inScope out (write id (headerKey (view h)) st w.types w.names)) := by
+  have inner {t : St} (scope : PlainScope t) (xs) : PlainScope (inScope xs t) :=
+    ⟨scope.cur,scope.root,scope.subs,scope.structs,scope.types⟩
+  have splitSlots {ρ st sc} {u v : Writes} (ready : Ready s (view h) id st (v.types ++ u.types))
+      (reads : Lookup.Present (Fusion.access h ρ) id (inScope sc st) (u.thenWrite v)) :=
+    Lookup.Slots.seq (s := s) (h := view h) (req := Fusion.access h ρ) (u := u) (v := v)
+      (id := id) (st := inScope sc st) ⟨under ready _,reads⟩
+  induction plan generalizing p st sc with
+  | done =>
+    refine ⟨sc,?_⟩
+    rw [← write_under]
+    simp only [walk,List.forIn_nil,pure_bind]
+    have slots := under ready sc
+    exact self_step (d := 99994) (slots.self rfl) (slots.fresh _ (.head _))
+  | @guard _ c q _ a _ _ ok _ ih =>
+    obtain ⟨kind,pos⟩ := c
+    obtain ⟨l,_,_,_,r⟩ := SuffixAt.require loc
+    obtain ⟨before,after⟩ := splitSlots ready reads
+    obtain ⟨_,_,run⟩ := (value ok).run l (inner plain sc) before
+      (d := 99995) (want := some .bool) (by omega) (.inr rfl)
+    rw [write_under] at run after
+    have stmt : (stepStmtAt (99998+1) (.require (.mk kind pos) q)).run (inScope sc st) =
+        .ok ((),inScope sc (write id (headerKey (view h)) st a.marks.types a.marks.names)) := by
+      rw [stepStmtAt]
+      simp only [StateT.run_bind,run]
+      rfl
+    have fresh : Ready s (view h) id st (_ ++ a.marks.types) := ready
+    obtain ⟨out,rest⟩ := ih r (by omega) (Annotated.scope_write plain _ _ _ _)
+      ((fresh.locals a.marks.names).append.2) after.2
+    refine ⟨out,?_⟩
+    simp only [Writes.thenWrite,write_append]
+    exact walk_cons stmt rest
+  | @bind b _ j _ a _ _ _ ordinary ok _ ih =>
+    obtain ⟨l,_,_,_,r⟩ := Annotated.location (b := b) (ann := none) loc
+    obtain ⟨before,after⟩ := splitSlots ready reads
+    obtain ⟨_,_,run⟩ := (value ok).run l (inner plain sc) before
+      (d := 99995) (want := none) (by omega) (.inl rfl)
+    rw [write_under] at run after
+    have stmt := bind_step b (d := 99997) ordinary run
+    have fresh : Ready s (view h) id st (_ ++ a.marks.types) := ready
+    obtain ⟨out,rest⟩ := ih r (by omega) (Annotated.scope_write plain _ _ _ _)
+      ((fresh.locals a.marks.names).append.2)
+      (sc := (b.binder.text,checkTy j,.none) :: sc)
+      (fun x m => Sorted.push_access (after.2 x m))
+    refine ⟨out,?_⟩
+    simp only [Writes.thenWrite,write_append]
+    exact walk_cons stmt rest
+
+theorem Plan.check (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (small : k ≤ 768)
+    (ready : Ready s h id st w.types) (plain : PlainScope st) :
+    (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st w.types w.names) := by
+  have shifted : Ready s (view h) id st w.types := by
+    refine ⟨ready.scalar,?_,ready.distinct,?_⟩
+    · rw [CompareGuards.key]
+      exact fun _ => ready.self has
+    · rw [CompareGuards.key]
+      exact ready.fresh
+  obtain ⟨sc,run⟩ := plan.walk_ok loc small plain shifted (sc := [])
+    (fun _ _ => ⟨by simp [LinkTail.access,empty],by simp [empty],fun _ bad => by contradiction⟩)
+  rw [CompareGuards.key] at run
+  change (Check.scope (walk id ss sp)).run st = _
+  rw [arm_scope]
+  unfold inScope at run
+  rw [run]
+  rfl
+
+private def renderAt (Γ : TyEnv) (cx : Cx) (ss : List SStmt) (sp : Span) (fuel : Nat) :=
+  trBlockA fuel .empty Γ cx _ (Alg.act .empty .int) (Out.top .int) ss (.mk .selfValue sp)
+
+private theorem render_bind (b : Sequential.Binding) {j d}
+    (ordinary : ValueRoot b.value) (scope : PlainScope cx.st) (unit : cx.unit = 0)
+    {x : Tm .empty Γ (target j)} {t}
+    (init : tr d .empty Γ cx b.value = .ok ⟨target j,x⟩)
+    (rest : renderAt (Γ.extend (cx.name b.binder.text) (target j)) (cx.bind b.binder.text)
+      ss sp (d+1) = .ok t) :
+    ∃ y, renderAt Γ cx (b.stmt :: ss) sp (d+3) = .ok y := by
+  refine ⟨(Alg.act .empty .int).letAct (cx.name b.binder.text) x t,?_⟩
+  have term := (Annotated.let_value (k := j) (ann := none) scope unit rfl d Γ b.value).trans init
+  unfold renderAt at rest ⊢
+  rcases b with ⟨name,l,p,v,q⟩
+  dsimp only at ordinary term rest ⊢
+  cases ordinary <;> unfold Sequential.Binding.stmt <;> rw [trBlockA.eq_def] <;>
+    simp only [trLet,calledAction,term,Bind.bind,Except.bind,rest] <;> rfl
+
+/-- Γ and cx both extend after a let. Guard evaluation reads the same
+final tables and continues under the unmodified action environment. -/
+private theorem Plan.render_aux (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+    (env : DualTail.Env h ρ Γ cx) (scope : PlainScope cx.st) (unit : cx.unit = 0)
+    (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (safe : ∀ q, Inside p q → bvAt cx q = none)
+    (seen : Seen id cx w) {fuel : Nat} (room : k ≤ fuel) :
+    ∃ t, renderAt Γ cx ss sp fuel = .ok t := by
+  induction plan generalizing p Γ cx fuel with
+  | done =>
+    exact ⟨_,(Fuel.self_run (p := sp) .empty plain (env.base.receiver rfl) env.base.state).enough room⟩
+  | @guard _ c q _ a _ _ ok _ ih =>
+    cases c
+    obtain ⟨l,_,sub,_,r⟩ := SuffixAt.require loc
+    obtain ⟨d,rfl⟩ : ∃ d, fuel = d+2 := ⟨fuel-2,by omega⟩
+    obtain ⟨x,run⟩ := (value ok).translate env scope unit plain scalar l safe seen.seq.1 d (by omega)
+    obtain ⟨y,rest⟩ := ih r env scope unit plain scalar (fun q i => safe q (sub.trans i))
+      seen.seq.2 (fuel := d+1) (by omega)
+    refine ⟨(Alg.act .empty .int).req x y,?_⟩
+    unfold renderAt at rest ⊢
+    rw [trBlockA.eq_def]
+    simp only [BoolTail.atBool run,rest]
+    rfl
+  | @bind b _ j _ a _ _ _ ordinary ok _ ih =>
+    obtain ⟨l,_,sub,_,r⟩ := Annotated.location (b := b) (ann := none) loc
+    obtain ⟨d,rfl⟩ : ∃ d, fuel = d+3 := ⟨fuel-3,by omega⟩
+    obtain ⟨x,run⟩ := (value ok).translate env scope unit plain scalar l safe seen.seq.1 d (by omega)
+    obtain ⟨y,rest⟩ := ih r (env.push b.binder.text j) scope unit plain scalar
+      (fun q i => safe q (sub.trans i)) seen.seq.2 (fuel := d+1) (by omega)
+    exact render_bind b ordinary scope unit run rest
+
+theorem Plan.render (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (scope : PlainScope st) (plain : NamedLt.Plain st)
+    (scalar : Scalar s id st) (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h st) q = none)
+    (seen : Seen id (NamedLt.bound h st) w) {fuel} (room : k ≤ fuel) :
+    ∃ t, atFuel h st ss sp fuel = .ok t := by
+  have visible := Scope.origin (view h) st
+  rw [CompareGuards.context has] at visible
+  have env : DualTail.Env h empty (Model.selfTy .int) (NamedLt.bound h st) :=
+    ⟨visible,by simp [empty]⟩
+  have state : (NamedLt.bound h st).st = st := (Witness.Action.context_frame true h st).1
+  have unit := (Witness.Action.context_frame true h st).2
+  exact plan.render_aux (s := s) loc env (state.symm ▸ scope) unit (by rw [state]; exact plain)
+    (by rw [state]; exact scalar) safe seen room
+
+open LocalGuards (Recorded)
+
+/-- The coverage premise is the source walk at the empty action scope.
+All checker inputs, writes, and sufficient fuel follow from that walk
+and independent validity. -/
+theorem complete {stmt b}
+    (hit : analyze sp empty (stmt :: ss) = some (w,b))
+    (v : Valid g m src) (hf : g.files = [file]) (mem : h ∈ file.ast.items.flatMap headers)
+    (act : h.2.kind = .action)
+    (shape : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer)
+    (others : ∀ j ∈ file.ast.items.flatMap headers, Guarded.Prior j ∨ j = h) :
+    b ≤ 768 ∧ ∃ last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
+      Recorded src.layout h w last ∧
+      (∀ k, b ≤ k → ∃ u, atFuel h last (stmt :: ss) sp k = .ok u) ∧
+      stepActOf last .int (h.2,0,headerKey h) (Model.selfTy .int) true =
+        atFuel h last (stmt :: ss) sp 1000 := by
+  have plan := analyze_sound hit
+  have placed := (header_ranges v.2.1 hf).1 h mem
+  obtain ⟨has,room⟩ := plan.derive placed ((signature_inputs v hf).typed h mem)
+    (body_inputs v hf h mem) (Sequential.budgets v hf h mem) shape
+  refine ⟨room,ReceiverConjunction.finish_action v hf mem act shape others has
+    (outside act shape) (by omega) ?_⟩
+  intro p loc
+  exact ⟨plan.range loc,fun ready plain => plan.check loc has room ready plain,
+    fun scope plain scalar safe seen fuel => plan.render loc has scope plain scalar safe seen fuel⟩
+
+end Pipeline.Surface.Tr.Fragment.ActionScope
+
+namespace Pipeline.Surface.Tr.Fragment.Witness.ActionLocals
+open _root_.Surface LocalTail
+open ActionScope (analyze)
+open Compare (graphWith fileWith stepWith)
+open LocalGuards (Recorded)
+open CompareGuards (atFuel)
+
+def localName (shadow : Bool) := if shadow then "x" else "y"
+
+def binding (name : String) (lo : Nat) (e : SExpr) : SStmt :=
+  let p := Span.mk lo (lo+1)
+  Sequential.Binding.stmt ⟨ident name lo,p,p,e,⟨lo,e.sp.hi⟩⟩
+
+def test (name : String) (lo : Nat) (rev : Bool) : SExpr :=
+  let lit := fun i => Expr.mk (.int 2) ⟨i,i+1⟩
+  let pair := if rev then (lit lo,ref name (lo+4)) else (ref name lo,lit (lo+4))
+  .mk (.binary .lt pair.1 pair.2) ⟨lo,lo+5⟩
+
+/-- The second initializer reads the initial integer after a guard.
+Its Boolean result is shadowed by an integer in the next guard's block,
+then read again after that block pops. -/
+def guards (shadow : Bool) (initial := "x") (last : Option String := none) : List SStmt :=
+  let x := localName shadow
+  let inner := binding x 151 (.mk (.int 1) ⟨155,156⟩)
+  let nested := Expr.mk (.block (.mk [inner] (test x 158 false) ⟨150,165⟩)) ⟨150,165⟩
+  [binding "x" 114 (.mk (.int 1) ⟨118,119⟩),
+   .require (test "x" 122 false) ⟨120,128⟩,
+   binding x 131 (test initial 135 shadow),
+   .require nested ⟨148,166⟩,
+   .require (ref (last.getD x) 171) ⟨167,173⟩]
+
+def graph (shadow : Bool) := graphWith (guards shadow)
+
+def marks (shadow : Bool) : Writes :=
+  let x := localName shadow
+  let pair : TypeWrites := if shadow then [(⟨139,140⟩,.number),(⟨135,136⟩,.number)]
+    else [(⟨135,136⟩,.number),(⟨139,140⟩,.number)]
+  let types : TypeWrites :=
+    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag)] ++ pair ++
+    [(⟨135,140⟩,.flag),(⟨155,156⟩,.number),(⟨158,159⟩,.number),(⟨162,163⟩,.number),
+     (⟨158,163⟩,.flag),(⟨150,165⟩,.flag),(⟨171,172⟩,.flag),(⟨180,184⟩,.state)]
+  ⟨types.reverse,[(⟨171,172⟩,x),(⟨158,159⟩,x),
+    (if shadow then ⟨139,140⟩ else ⟨135,136⟩,"x"),(⟨122,123⟩,"x")]⟩
+
+theorem schedule (shadow : Bool) :
+    analyze ⟨180,184⟩ DualTail.empty (guards shadow) = some (marks shadow,19) := by
+  cases shadow <;> rfl
+
+theorem valid (shadow : Bool) :
+    ∃ src, Valid (graph shadow) "demo" src ∧ src.size = ⟨69,9⟩ := by
+  suffices h : (bounded (graph shadow) "demo").map Source.size = some ⟨69,9⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases shadow <;> decide +kernel
+
+theorem outside (shadow : Bool) {w k} :
+    ¬ Fragment.ReceiverConjunction.Sequence ⟨180,184⟩ (guards shadow) w k := by
+  intro plan
+  cases plan
+
+/-- y does not exist before its own declaration. The old x remains
+numeric in the distinct-name case, and cannot serve as the flag. -/
+theorem rejected :
+    ∀ ss ∈ [guards false "y", guards false "x" (some "x"), guards true "x" (some "y")],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone ∧
+      (analyze ⟨180,184⟩ DualTail.empty ss).isNone := by
+  simp only [List.forall_mem_cons]
+  decide +kernel
+
+theorem complete (shadow : Bool) :
+    ∃ src st t, Valid (graph shadow) "demo" src ∧ Front.run (graph shadow) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph shadow) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧
+      Recorded src.layout (stepWith (guards shadow)) (marks shadow) st ∧
+      (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith (guards shadow)) st (guards shadow) ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith (guards shadow)) st (guards shadow) ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := valid shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (guards shadow)) (file := fileWith (guards shadow))
+      (outer := ⟨112,233⟩) (schedule shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (guards shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+end Pipeline.Surface.Tr.Fragment.Witness.ActionLocals

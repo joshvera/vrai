@@ -1242,7 +1242,18 @@ open Surface
             ``Witness.GuardBinding.valid,
             ``Witness.GuardBinding.outside,
             ``Witness.GuardBinding.rejected,
-            ``Witness.GuardBinding.complete] do
+            ``Witness.GuardBinding.complete,
+            ``ActionScope.Plan.derive,
+            ``ActionScope.Plan.range,
+            ``ActionScope.analyze_sound,
+            ``ActionScope.Plan.check,
+            ``ActionScope.Plan.render,
+            ``ActionScope.complete,
+            ``Witness.ActionLocals.schedule,
+            ``Witness.ActionLocals.valid,
+            ``Witness.ActionLocals.outside,
+            ``Witness.ActionLocals.rejected,
+            ``Witness.ActionLocals.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -1559,6 +1570,65 @@ private def bindingRecordings (rev : Bool) : IO Unit := do
 
 end
 
+section
+open Witness.ActionLocals
+
+-- Distinguish the inferred operand from its source position. The last
+-- guard must see the Boolean after the inner integer scope has popped.
+example : (marks false).types.reverse[4]? = some (⟨135,136⟩,.number) := rfl
+example : (marks true).types.reverse[4]? = some (⟨139,140⟩,.number) := rfl
+example : (marks true).types.reverse[8]? = some (⟨158,159⟩,.number) := rfl
+example : (marks true).types.reverse[12]? = some (⟨171,172⟩,.flag) := rfl
+example : (marks false).names =
+    [(⟨171,172⟩,"y"),(⟨158,159⟩,"y"),(⟨135,136⟩,"x"),(⟨122,123⟩,"x")] := rfl
+example : (marks true).names =
+    [(⟨171,172⟩,"x"),(⟨158,159⟩,"x"),(⟨139,140⟩,"x"),(⟨122,123⟩,"x")] := rfl
+
+private def actionRecordings (shadow : Bool) : IO Unit := do
+  let g := graph shadow
+  let label := s!"action locals shadow={shadow}"
+  let some src := bounded g "demo" | throw (IO.userError label)
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
+  let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
+  let cx := Fuel.context st src.next
+  let writes := marks shadow
+  let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
+  let expected := writes.types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
+  ensure (rows == expected) s!"{label} type order"
+  for (_,p,t) in expected do
+    ensure (cx.tyAtRec 0 p == some t) s!"{label} wrong type at {p.lo}"
+  let key := "step." ++ localName shadow
+  let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
+  let init := if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
+  let inner := TypedTLA.Expr.letIn key (.intLit 1) (.lt (.var key) (.intLit 2))
+  let target : TypedTLA.Action := .letAct "step.x" (.intLit 1)
+    (.req first (.letAct key init (.req inner (.req (.var key) (.ret (.var "self"))))))
+  let accepted ← IO.ofExcept (accept g "demo")
+  ensure (decide (accepted.model.M.next = target)) s!"{label} accepted action"
+  let .error "translator: out of fuel" := Fuel.stepAt st .int src.next 14
+    | throw (IO.userError s!"{label} fuel 14")
+  for k in [15,19] do
+    let step ← IO.ofExcept (Fuel.stepAt st .int src.next k)
+    ensure (decide (step.a = target)) s!"{label} fuel {k}"
+  let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
+    let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
+    ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
+  for (p,x) in writes.names do
+    let some (.local_ name) := cx.resAtRec 0 p | throw (IO.userError s!"{label} local at {p.lo}")
+    ensure (name == x && (cx.locals.lookup x).isNone) s!"{label} local scope at {p.lo}"
+    let slot := (0,p.lo,p.hi)
+    for (changed,reason) in [
+        ({st with resAt := st.resAt.erase slot}, s!"translator: no resolution at {p.lo}-{p.hi}"),
+        ({st with resAt := st.resAt.insert slot (.local_ "absent")}, "translator: no local absent")] do
+      refused (Fuel.stepAt changed .int src.next 1000) reason
+      refused (trFull changed) reason
+  for ss in [guards false "y", guards false "x" (some "x"), guards true "x" (some "y")] do
+    let bad := Witness.Compare.graphWith ss
+    ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+      s!"{label} invalid local use"
+
+end
+
 private def parsed (exporter file : String) : IO Graph := do
   let out ← IO.Process.output { cmd := exporter, args := #[file] }
   ensure (out.exitCode == 0) out.stderr
@@ -1599,6 +1669,7 @@ private def controls (g limit : Graph) : IO Unit := do
   for late in [false,true] do sequenceRecordings late
   sequenceScope
   for rev in [false,true] do bindingRecordings rev
+  for rev in [false,true] do actionRecordings rev
   let extra := body limit "allowed" neg
   let deep := body g "safe" fun e => Nat.repeat neg 10 e
   ensure ((read extra "demo").map (·.size) == some ⟨257,16⟩) "wrong node neighbor"
