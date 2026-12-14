@@ -348,14 +348,32 @@ experimental-scalar-report artifacts *selection:
         if manifest != snapshot(directory, files):
             sys.exit("Noncanonical scalar manifest")
         # Allow a new commit on the reviewed tree, with the same proof pins.
-        status("subject.revision", f"{revision}\n8cad2078fbeb907b8ef9879741cb21c4d2f6079c\n".encode())
-        status("fragment.revision", b"95c930e0e6d4810eddba72b5884674cbed7fc082\n1455d438613e4442bddc67095e4dbd2dbd5c1510\n")
-        status("preservation.revision", b"fce6adf6fb4ec73cd5c75ffff827b9088b6e1aaf\n0df55a7392bf9152a1afd291ed1361f4da80ae35\n")
+        lanes = [
+            ("subject", revision, "8cad2078fbeb907b8ef9879741cb21c4d2f6079c"),
+            ("fragment", "95c930e0e6d4810eddba72b5884674cbed7fc082", "1455d438613e4442bddc67095e4dbd2dbd5c1510"),
+            ("preservation", "fce6adf6fb4ec73cd5c75ffff827b9088b6e1aaf", "0df55a7392bf9152a1afd291ed1361f4da80ae35"),
+        ]
+        expected_build = []
+        for lane, commit, tree in lanes:
+            status(f"{lane}.revision", f"{commit}\n{tree}\n".encode())
+            repo = "." if lane == "subject" else f"/home/runner/work/vrai/vrai/{lane}"
+            extra = " justfile research/same-model-demo spock tools/spock" if lane == "subject" else ""
+            expected_build.extend([
+                f"+ snapshot {lane} {repo} {commit}{extra}".encode(),
+                f"+ local slot={lane} repo={repo} sha={commit}".encode(),
+                f"+ test {commit} = {commit}".encode(),
+                f"+ git -C {repo} archive {commit} formal{extra}".encode(),
+            ])
         status("controls.log", b"rejected one/verdict\nrejected two/fault\n")
         build = read(evidence / "build.log").splitlines()
         invocation = b"+ printf '%s\\n' " + b" ".join(identity.encode().splitlines())
         if [line for line in build if line.startswith(b"+ printf '%s\\n' joshvera/vrai ")] != [invocation]:
             sys.exit("Build log does not match selected run")
+        # Select by command, never by expected SHA. A second, contradictory
+        # record must fail even when the expected record is present.
+        revision_line = re.compile(rb"\++\s+(?:snapshot\b|local\s+slot=|test\s+[0-9a-f]{40}\s+=|git\s+-C\s+\S+\s+archive\b)")
+        if [line for line in build if revision_line.match(line)] != expected_build:
+            sys.exit("Unexpected scalar build revision records")
         roots = [line[7:] for line in build if line.startswith(b"+ work=")]
         if len(roots) != 1 or not re.fullmatch(rb"/home/runner/work/_temp/scalar-build\.[A-Za-z0-9]{8}", roots[0]):
             sys.exit("Unexpected scalar build directory")
@@ -369,26 +387,36 @@ experimental-scalar-report artifacts *selection:
         versions = read(evidence / "versions")
         if sha256(versions).hexdigest() != "c48279c0c83528d2865194f400f05a2864db8519c64bcd5e5e0ba22afcd377e4":
             sys.exit("Changed scalar tool versions")
-        records = {}
-        for label in ("tools", "imports"):
+
+        def inventory_rows(label):
+            rows = {}
             for row in read(evidence / (label + ".sha256")).decode().splitlines():
                 value, _, path = row.partition("  ")
-                if not path or path in records or not re.fullmatch("[0-9a-f]{64}", value):
+                if not path or path in rows or not re.fullmatch("[0-9a-f]{64}", value):
                     sys.exit(f"Invalid scalar {label} inventory")
-                records[path] = value
-        paths = [row[66:] for row in inputs.splitlines()] + [p.encode() for p in records]
+                rows[path] = value
+            return rows
+
+        # The recheck transcript concatenates the two lists and cannot
+        # establish which inventory supplied a row. Check membership first.
+        executables = inventory_rows("tools")
+        imports = inventory_rows("imports")
+        selected = json.loads(files["tools.json"])
+        if executables != {p: h for p, h in selected["hashes"].items() if not p.endswith(".olean")}:
+            sys.exit("Unexpected scalar tools inventory")
+        if not imports or any(not p.startswith(("fragment/", "preservation/")) for p in imports):
+            sys.exit("Unexpected scalar imports inventory")
+        paths = [row[66:] for row in inputs.splitlines()] + [p.encode() for p in (*executables, *imports)]
         recheck = b"".join(p + b": OK\n" for p in paths)
         status("recheck.log", recheck)
         path_digest = "c69f03e1a5f1592be8e18e72cbcd6a598d38c859e4a672091c9ced80e6417ece"
         if sha256(recheck.replace(work, b"WORK")).hexdigest() != path_digest:
             sys.exit("Changed scalar tool or import names")
-        selected = json.loads(files["tools.json"])
         if json.dumps(selected, sort_keys=True).encode() != files["tools.json"]:
             sys.exit("Noncanonical scalar tools")
         for path, value in selected["hashes"].items():
-            key = path.removeprefix(work.decode() + "/") if path.endswith(".olean") else path
-            if records.get(key) != value:
-                sys.exit(f"Unmatched recorded tool {path}")
+            if path.endswith(".olean") and imports.get(path.removeprefix(work.decode() + "/")) != value:
+                sys.exit(f"Unmatched recorded import {path}")
             if path.startswith(work.decode() + "/"):
                 selected["hashes"][path] = "BUILD"
 
