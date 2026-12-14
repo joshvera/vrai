@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.ChoiceSyntax
+import Pipeline.Surface.Tr.Preservation.PureOperand
 import Pipeline.Surface.Tr.Preservation.LexicalGuard
 
 /-! # Experimental #249, ordered action events after a strict receiver let
@@ -227,28 +227,45 @@ initializer at 156 and the return at 192 both read the outer x. Only
 the path at 179 reads the local declared inside the comparison. -/
 def innerNames : LocalWrites := [(⟨192,193⟩,"x"),(⟨179,180⟩,"x"),(⟨156,157⟩,"x")]
 
+theorem GuardSites.block_arm (p : GuardSites) (q b : Int) {st : Check.St}
+    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b))
+    (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
+    (names : Mixed.Names (Capture.stepCx st) (xNames 185 ++ p.marks.names))
+    (record : (Capture.stepCx st).tyAtRec 0 ⟨185,195⟩ = some (.def_ id)) :
+    Preserves s 14 994 (localEnv st) (localCx st) "n"
+      [.require (p.condition q b) p.req] (readX 185) := by
+  have ext : Layout s id (localCx st) "n" :=
+    ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
+  have localHits : Mixed.Names (localCx st) (xNames 185 ++ p.marks.names) := names
+  have placed := Sequential.widen (p.fits loc) (outer := ⟨89,233⟩)
+    (by unfold Syntax.Inside; decide)
+  have num (sp : Span) (mem : (sp,TypeMark.number) ∈ p.marks.types) :=
+    disp sp (placed.1.inside _ mem)
+  have init : ∃ t, Operand id (localCx st) (localEnv st) 12 986 (p.sum q) t := by
+    refine ⟨_,.base (.op _ true
+      (.read (Witness.ident "x" p.old) (localHits _ (.tail _ (.tail _ (.head _)))) rfl ?_)
+      (.lit q ?_) ?_ ?_)⟩
+    · rfl
+    all_goals apply num; simp [GuardSites.marks,Expr.sp,Witness.ref,Witness.ident,
+      show "x".utf8ByteSize = 1 from rfl]
+  obtain ⟨_,a⟩ := init
+  obtain ⟨_,left⟩ := shadow a (Witness.ident "x" p.binder)
+    ⟨p.binder,p.binder+1⟩ ⟨p.binder,p.binder+1⟩ p.stmt
+    p.operand p.operand ⟨p.inner,p.inner+1⟩ ⟨p.inner,p.inner+1⟩
+    (by simp [one,Witness.ident,short]; rfl) (by change "x" ≠ "self"; decide)
+    (by change "step.x" ≠ "self"; decide)
+    (Witness.ident "x" p.inner) rfl (localHits _ (.tail _ (.head _)))
+  refine require_scope p.cmp _ left (.base (.lit b ?_)) ?_ ?_ ext
+    (.ret _ _ rfl record (.read (Witness.ident "x" 192) (localHits _ (.head _)) rfl rfl))
+  all_goals apply num; simp [GuardSites.marks,Expr.sp,blockAt]
+
 theorem block_arm (q b : Int) {st : Check.St}
     (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
     (names : Mixed.Names (Capture.stepCx st) innerNames)
     (record : (Capture.stepCx st).tyAtRec 0 ⟨185,195⟩ = some (.def_ id)) :
     Preserves s 14 994 (localEnv st) (localCx st) "n"
-      [.require (blockGuard q b) ⟨154,184⟩] (readX 185) := by
-  have ext : Layout s id (localCx st) "n" :=
-    ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
-  have localHits : Mixed.Names (localCx st) innerNames := names
-  have init : ∃ t, Operand id (localCx st) (localEnv st) 12 986 (sum q) t := by
-    refine ⟨_,.base (.op _ true
-      (.read (Witness.ident "x" 156) (localHits _ (.tail _ (.tail _ (.head _)))) rfl ?_)
-      (.lit q ?_) ?_ ?_)⟩
-    · rfl
-    all_goals apply disp; simp [Syntax.Inside,Expr.sp,Witness.ref,Witness.ident] <;> decide
-  obtain ⟨_,a⟩ := init
-  obtain ⟨_,left⟩ := shadow a (Witness.ident "x" 155) ⟨155,156⟩ ⟨155,156⟩ ⟨155,177⟩
-    ⟨154,181⟩ ⟨154,181⟩ ⟨179,180⟩ ⟨179,180⟩ rfl (by decide) (by change "step.x" ≠ "self"; decide)
-    (Witness.ident "x" 179) rfl (localHits _ (.tail _ (.head _)))
-  refine require_scope ⟨154,183⟩ _ left (.base (.lit b ?_)) ?_ ?_ ext
-    (.ret _ _ rfl record (.read (Witness.ident "x" 192) (localHits _ (.head _)) rfl rfl))
-  all_goals apply disp; simp [Syntax.Inside,Expr.sp,blockAt]
+      [.require (blockGuard q b) ⟨154,184⟩] (readX 185) :=
+  GuardSites.standard.block_arm q b (GuardSites.standard_loc q b) layout disp names record
 
 private theorem unique {a b c} (u : Paired a b) (v : Paired a c) : b = c := by
   induction u generalizing c with

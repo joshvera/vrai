@@ -23,25 +23,26 @@ private theorem pack {ss e d k Δ cx p}
   simp only [trA.eq_def]
   exact tr
 
-private theorem arms (q b : Int)
-    (hits : Mixed.Reads id (Capture.stepCx st) pureWrites.types)
-    (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) pureWrites.names)
+private theorem arms (p : GuardSites) (q b : Int)
+    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b))
+    (hits : Mixed.Reads id (Capture.stepCx st) p.writes.types)
+    (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) p.writes.names)
     (layout : Layout s id (Capture.stepCx st) "n") :
-    ∀ e ∈ pureArms q b, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e := by
+    ∀ e ∈ p.arms q b, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e := by
   have ext : Layout s id (localCx st) "n" :=
     ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
   have first : Body id "n" (localCx st) (localEnv st) 15 996 [] (result 143 1) :=
     .ret _ _ rfl (hits (⟨143,153⟩,.state) (by
-      simp [pureWrites,LocalTail.Writes.thenWrite,returned]))
+      simp [GuardSites.writes,GuardSites.marks,LocalTail.Writes.thenWrite,returned]))
       (.lit 1 (dispatch _ (by unfold Syntax.Inside; decide)))
-  have localHits : Mixed.Names (localCx st) pureWrites.names := names
+  have localHits : Mixed.Names (localCx st) p.writes.names := names
   have last : Body id "n" (localCx st) (localEnv st) 15 996 [] (readX 198) :=
     .ret _ _ rfl (hits _ (.head _)) (.read (Witness.ident "x" 205) (localHits _ (.head _)) rfl rfl)
   intro e mem
-  simp only [pureArms,List.mem_cons,List.not_mem_nil,or_false] at mem
+  simp only [GuardSites.arms,List.mem_cons,List.not_mem_nil,or_false] at mem
   rcases mem with rfl | rfl | rfl
   · exact first.preserves ext
-  · exact pack (block_arm q b layout dispatch
+  · exact pack (p.block_arm q b loc layout dispatch
       (fun p hp => names p (.tail _ hp)) (hits _ (.tail _ (.tail _ (.head _)))))
   · exact last.preserves ext
 
@@ -82,11 +83,11 @@ private theorem close {e es} {w : LocalTail.Writes} (v : Valid (graph [bindAt e]
   rw [exactModel]
   exact ordered
 
-/-- Vary only the final literal of the outer sum. At c = 1 this
-specializes to the original three-arm request. -/
-theorem adjusted_accepted {c : Int} (v : Valid (adjustedModel c q b) "demo" src) :
-    ∃ t, BoundAgreement (adjusted c) (pureArms q b) pureWrites src t := by
-  apply close v (adjusted_traversal c q b)
+/-- No placement or checker premise beyond independent validity. -/
+theorem GuardSites.accepted {p : GuardSites} {c : Int} (v : Valid (p.model c q b) "demo" src) :
+    ∃ t, BoundAgreement (adjusted c) (p.arms q b) p.writes src t := by
+  have loc := GuardSites.location v
+  apply close v (p.traversal c q b loc)
   intro id st hits dispatch names layout
   obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
   have base := start (⟨128,132⟩,.state) (by simp [sumWrites,flatWrites])
@@ -95,7 +96,13 @@ theorem adjusted_accepted {c : Int} (v : Valid (adjustedModel c q b) "demo" src)
       (.lit 1 ?_) ?_ ?_) (.lit c ?_) ?_ ?_⟩
     all_goals apply dispatch; simp [Syntax.Inside,Expr.sp,Witness.field] <;> decide
   obtain ⟨_,form⟩ := init
-  exact composeFrom layout form (arms q b reads dispatch names layout)
+  exact composeFrom layout form (LexicalGuard.arms p q b loc reads dispatch names layout)
+
+/-- Vary only the final literal of the outer sum. At c = 1 this
+specializes to the original three-arm request. -/
+theorem adjusted_accepted {c : Int} (v : Valid (adjustedModel c q b) "demo" src) :
+    ∃ t, BoundAgreement (adjusted c) (pureArms q b) pureWrites src t :=
+  GuardSites.accepted (p := .standard) (c := c) (q := q) (b := b) v
 
 /-- Both literals are symbolic. The fixed sites give the required
 placement and depth, and Valid enforces the source limits. All checker

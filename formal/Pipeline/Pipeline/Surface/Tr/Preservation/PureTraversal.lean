@@ -25,23 +25,14 @@ def pureWrites : Writes :=
     ((testWrites.thenWrite (localResult 185)).thenWrite (localResult 198))
 
 theorem block_test (q b : Int) :
-    Many.Test ["x"] (Scope.resolved s h) (blockGuard q b) testWrites 5 := by
-  let bind : Sequential.Binding :=
-    ⟨Witness.ident "x" 155,⟨155,156⟩,⟨155,156⟩,sum q,⟨155,177⟩⟩
-  let x : LocalRef := ⟨Witness.ident "x" 156,⟨156,157⟩,⟨156,157⟩⟩
-  let y : LocalRef := ⟨Witness.ident "x" 179,⟨179,180⟩,⟨179,180⟩⟩
-  refine Many.Test.compare (op := .lt) (rule := Scope.resolved s h) (ns := ["x"]) ⟨154,183⟩ (.inl rfl)
-    (.block ⟨154,181⟩ ⟨154,181⟩ (.step bind (by trivial)
-      (.pair ⟨156,177⟩ (.inl rfl) rfl (.base (.base (.use x (List.Mem.head _))))
-        (.base (.base (.lit q ⟨158,177⟩))))
-      (.last (e := y.name) (List.Mem.head _) (.base (.base (.use y (List.Mem.head _)))))))
-    (.base (.base (.lit b ⟨182,183⟩)))
+    Many.Test ["x"] (Scope.resolved s h) (blockGuard q b) testWrites 5 :=
+  GuardSites.standard.block_test q b
 
 open _root_.Surface.Check in
 /-- Lifting a checked #248 comparison into a require leaves the old
 frame live for the local return. The checker keeps both kinds of writes. -/
-theorem checked_return {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt : Span}
-    (shape : Many.Test ["x"] (Scope.resolved s h) e w n) (loc : Syntax.Located stmt e)
+theorem checked_return_in {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt region : Span}
+    (shape : Many.Test ["x"] (Scope.resolved s h) e w n) (loc : Syntax.Located region e)
     (bound : ∀ p ∈ w.names, p.2 = "x") (fuel : 6*n ≤ d+24)
     (slots : Recording.Slots s h id st (returned pos ++ w.types))
     (live : Nested.Available ["x"] [] st) :
@@ -65,6 +56,16 @@ theorem checked_return {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt : Sp
   simp only [readX,List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,
     req,Recording.ok_bind,pure_bind,tail]
   rfl
+
+open _root_.Surface.Check in
+theorem checked_return {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt : Span}
+    (shape : Many.Test ["x"] (Scope.resolved s h) e w n) (loc : Syntax.Located stmt e)
+    (bound : ∀ p ∈ w.names, p.2 = "x") (fuel : 6*n ≤ d+24)
+    (slots : Recording.Slots s h id st (returned pos ++ w.types))
+    (live : Nested.Available ["x"] [] st) :
+    (stepBlockAt (d+29) (.mk [.require e stmt] (readX pos) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (returned pos ++ w.types) (xNames pos ++ w.names)) :=
+  checked_return_in shape loc bound fuel slots live
 
 theorem guard_site (q b : Int) : Syntax.Located ⟨154,184⟩ (blockGuard q b) :=
   ⟨6,⟨154,183⟩,rfl,by unfold Syntax.Inside; decide⟩
@@ -93,7 +94,8 @@ private theorem cons {es w} {u : Writes} (e : SExpr)
   simp only [List.forIn_cons,StateT.run_bind,head,Recording.ok_bind]
   exact tail
 
-theorem branches (q b : Int) : Visits (pureArms q b) pureWrites := by
+theorem GuardSites.branches (p : GuardSites) (q b : Int)
+    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) : Visits (p.arms q b) p.writes := by
   let z := localResult 198
   have last : Visits [readX 198] z := by
     have read := ScopedArm.read (m := 99968) (d := 15) (k := 996) 198 Aligned.start
@@ -102,14 +104,17 @@ theorem branches (q b : Int) : Visits (pureArms q b) pureWrites := by
     exact (ScopedList.cons (lo := 198) (hi := 230) read (by unfold Syntax.Inside; decide)
       (by decide) .nil).run
   refine cons (u := ⟨returned 143,[]⟩) (result 143 1) ?_
-    (cons (u := testWrites.thenWrite (localResult 185)) _ ?_ last)
+    (cons (u := p.marks.thenWrite (localResult 185)) _ ?_ last)
   · intro s h id st slots _
     rw [stepBranchAt]
     exact Recording.result_step (99968+21) 143 1 slots
   · intro s h id st slots live
     rw [stepBranchAt]
-    exact checked_return (d := 99968) (pos := 185) (block_test q b) (guard_site q b)
-      (by simp [testWrites]) (by decide) slots live
+    exact checked_return_in (d := 99968) (pos := 185) (p.block_test q b) loc
+      (by simp [GuardSites.marks]) (by decide) slots live
+
+theorem branches (q b : Int) : Visits (pureArms q b) pureWrites :=
+  GuardSites.standard.branches q b (GuardSites.standard_loc q b)
 
 private theorem Visits.choice {es w} (all : Visits es w)
     (a : Recording.Slots s h id st w.types) (live : Nested.Available ["x"] [] st) :
@@ -150,42 +155,93 @@ private theorem adjusted_run (c : Int) (self : h.2.selfParam.isSome = true)
   exact Mixed.longer ⟨128,142⟩ (.inl rfl) rfl
     (Mixed.more_flat (op := .add) ⟨128,142⟩ (.inl rfl) rfl first (Mixed.number c ⟨141,142⟩)) slots fuel context
 
-private theorem adjusted_choice (c q b : Int)
-    (a : Recording.Slots s h id st (pureWrites.types ++ sumWrites))
+private theorem adjusted_choice {es w} (c : Int) (seen : Visits es w)
+    (a : Recording.Slots s h id st (w.types ++ sumWrites))
     (self : h.2.selfParam.isSome = true) :
-    (stepBlockAt (99968+32) (.mk [bindAt (adjusted c)] (choiceOf (pureArms q b))
+    (stepBlockAt (99968+32) (.mk [bindAt (adjusted c)] (choiceOf es)
       ⟨112,233⟩) (.def_ id)).run st =
-      .ok ((),write id (headerKey h) st (pureWrites.types ++ sumWrites) pureWrites.names) := by
+      .ok ((),write id (headerKey h) st (w.types ++ sumWrites) w.names) := by
   obtain ⟨before,after⟩ := a.split
   have first : (stepStmtAt (99968+31) (bindAt (adjusted c))).run (inScope [] st) =
       .ok ((),inScope [("x",.int,.none)] (Mixed.save id (headerKey h) st sumWrites)) :=
     Recording.bind_int (Witness.ident "x" 122) ⟨122,123⟩ ⟨122,123⟩ ⟨118,142⟩ [] (99968+27)
       (.more _ (.inl rfl) rfl (.pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit 1 _))
         (.lit c _)) (adjusted_run c self a.fields) before (by decide)
-  have last := (branches q b).choice (after.withFrame [("x",.int,.none)]) (by
+  have last := seen.choice (after.withFrame [("x",.int,.none)]) (by
     intro x mem
     obtain rfl := List.mem_singleton.mp mem
     rfl)
   rw [Recording.write_scope] at last
-  rw [show pureWrites.names = pureWrites.names ++ [] by simp,Mixed.write_append]
+  rw [show w.names = w.names ++ [] by simp,Mixed.write_append]
   rw [stepBlockAt,arm_scope]
   unfold inScope at first last
   simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,first,
     Recording.ok_bind,pure_bind,last]
   rfl
 
+namespace GuardSites
+
+def model (p : GuardSites) (c q b : Int) :=
+  graph [bindAt (adjusted c)] (choiceOf (p.arms q b))
+
+/-- Statement order places the entire test before the restored return. -/
+theorem location {p : GuardSites} {src c} (v : Valid (p.model c q b) "demo" src) :
+    Syntax.Located ⟨153,185⟩ (p.condition q b) := by
+  let ss := [bindAt (adjusted c)]
+  let es := p.arms q b
+  have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation ss (choiceOf es))) rfl).1
+    (stepHeader ss (choiceOf es)) (.tail _ (.head _))
+  have ranges := choice_ranges (p := ⟨142,230⟩) (es := es)
+    (placed.tail (stmts := ss) (b := ⟨112,233⟩) rfl)
+  have middle := (ranges.1 _ (.tail _ (.head _))).1
+  exact (prefix_sites (p := ⟨153,197⟩) (ss := [.require (p.condition q b) p.req])
+    (e := readX 185) middle).check.1
+
+variable (p : GuardSites)
+
+/-- Only the containing intervals are fixed. The operand's internal
+disjointness comes from the syntax walk, including touching endpoints. -/
+theorem ranges (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) :
+    Fits ⟨89,233⟩ ⟨p.writes.types ++ sumWrites,p.writes.names⟩ := by
+  have init : Fits ⟨89,143⟩ ⟨sumWrites,[]⟩ := by
+    constructor
+    · constructor <;> simp [sumWrites,flatWrites,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
+    · simp [Mixed.LocalRange]
+  have first : Fits ⟨143,153⟩ ⟨returned 143,[]⟩ := by
+    constructor
+    · constructor <;> simp [returned,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
+    · simp [Mixed.LocalRange]
+  have mid : Fits ⟨185,198⟩ (localResult 185) := by
+    constructor
+    · constructor <;> simp [localResult,returned,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
+    · simp [Mixed.LocalRange,localResult,xNames,Syntax.Inside]
+  have last : Fits ⟨198,233⟩ (localResult 198) := by
+    constructor
+    · constructor <;> simp [localResult,returned,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
+    · simp [Mixed.LocalRange,localResult,xNames,Syntax.Inside]
+  have combine := (p.fits loc).concat mid (outer := ⟨153,198⟩)
+    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
+  have both := combine.concat last (outer := ⟨153,233⟩)
+    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
+  have all := first.concat both (outer := ⟨143,233⟩)
+    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
+  exact init.concat all (outer := ⟨89,233⟩)
+    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
+
+theorem traversal (c q b : Int) (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindAt (adjusted c)] (choiceOf (p.arms q b))
+      (p.writes.types ++ sumWrites) p.writes.names := by
+  obtain ⟨positions,paths⟩ := p.ranges loc
+  refine ⟨positions,paths,?_⟩
+  intro s id st a
+  exact adjusted_choice c (p.branches q b loc) a rfl
+
+end GuardSites
+
 theorem adjusted_traversal (c q b : Int) :
     BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindAt (adjusted c)] (choiceOf (pureArms q b))
-      (pureWrites.types ++ sumWrites) pureWrites.names := by
-  constructor
-  · constructor <;>
-      simp [BlockAt.MethodSites.standard,pureWrites,testWrites,localResult,Writes.thenWrite,returned,sumWrites,
-        flatWrites,Mixed.Distinct,List.pairwise_cons,Syntax.Inside,Span.mk.injEq]
-  · constructor <;>
-      simp [BlockAt.MethodSites.standard,pureWrites,testWrites,localResult,xNames,Writes.thenWrite,List.pairwise_cons,
-        Syntax.Inside,Span.mk.injEq]
-  · intro s id st a
-    exact adjusted_choice c q b a rfl
+      (pureWrites.types ++ sumWrites) pureWrites.names :=
+  GuardSites.standard.traversal c q b (GuardSites.standard_loc q b)
 
 theorem traversal (q b : Int) :
     BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [lexicalLet] (choiceOf (pureArms q b))

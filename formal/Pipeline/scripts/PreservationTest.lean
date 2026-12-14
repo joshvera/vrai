@@ -24,6 +24,7 @@ import Pipeline.Surface.Tr.Preservation.RecursiveControl
 import Pipeline.Surface.Tr.Preservation.LexicalEvents
 import Pipeline.Surface.Tr.Preservation.PureGuard
 import Pipeline.Surface.Tr.Preservation.PureSafety
+import Pipeline.Surface.Tr.Preservation.PureMove
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -331,7 +332,21 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.composeFrom, ``LexicalGuard.OrderedFrom.snapshot,
       ``LexicalGuard.adjusted_traversal, ``LexicalGuard.adjusted_accepted,
       ``LexicalGuard.BoundAgreement.two_steps, ``LexicalGuard.safe_pure,
-      ``LexicalGuard.unsafe_pure] do
+      ``LexicalGuard.unsafe_pure,
+      ``LexicalGuard.GuardSites.block_test,
+      ``LexicalGuard.GuardSites.fits,
+      ``LexicalGuard.GuardSites.block_arm,
+      ``LexicalGuard.GuardSites.branches,
+      ``LexicalGuard.GuardSites.location,
+      ``LexicalGuard.GuardSites.ranges,
+      ``LexicalGuard.GuardSites.traversal,
+      ``LexicalGuard.GuardSites.accepted,
+      ``LexicalGuard.GuardSites.raw,
+      ``LexicalGuard.GuardSites.events,
+      ``LexicalGuard.GuardSites.safe_at,
+      ``LexicalGuard.GuardSites.unsafe_at,
+      ``LexicalGuard.GuardSites.touching,
+      ``LexicalGuard.GuardSites.overlaps] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2804,6 +2819,42 @@ private def pureSafety : IO Unit := do
     throw (IO.userError "restoring enabled events or reachable checks changed")
   IO.println "restoring both reachable origins complete with enabled middle arm = true"
 
+open LexicalGuard.GuardSites (moved) in
+private def movedOperand : IO Unit := do
+  let safe := moved.model (-1) 1 4
+  let bad := moved.model 0 1 4
+  let fail := moved.model 1 (i64max-2) 2
+  let _ ← check "moved shadow reset" safe 0 [1,0,0] false
+  let _ ← check "moved shadow loop" safe 1 [1,1,1] false
+  let _ ← check "moved shadow neighbor" bad 1 [1,2,2] false
+  let _ ← check "moved shadow disabled" bad 2 [1,3] false
+  let t ← check "moved shadow overflow" fail 1 [1,3] true
+  checkEnd "moved shadow loop" safe [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "moved shadow violation" bad [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  unless decide (LexicalGuard.after t.cfg 1 t.next =
+      some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "moved shadow lost error position")
+  IO.println "moved shadow ordered error = true"
+  let .ok st := Pipeline.Surface.Front.run safe "demo" | throw (IO.userError "moved shadow refused")
+  let cx := Fragment.Capture.stepCx st
+  let some .bool := cx.tyAtRec 0 ⟨155,181⟩ | throw (IO.userError "moved comparison missing")
+  for (lo,hi) in [(160,161),(161,169),(160,169),(174,175),(155,177),(177,181)] do
+    let some .int := cx.tyAtRec 0 ⟨lo,hi⟩ | throw (IO.userError s!"missing moved type {lo} {hi}")
+  for (lo,hi) in [(156,157),(158,177),(156,177),(179,180),(154,181),(182,183),(154,183)] do
+    unless (cx.tyAtRec 0 ⟨lo,hi⟩).isNone do throw (IO.userError "stale moved type")
+  for (pos,old) in [(160,156),(174,179)] do
+    let some (.local_ "x") := cx.resAtRec 0 ⟨pos,pos+1⟩ | throw (IO.userError "moved lookup missing")
+    unless (cx.resAtRec 0 ⟨old,old+1⟩).isNone do throw (IO.userError "stale moved lookup")
+    let erased := st.resAt.erase (0,pos,pos+1)
+    let stale := {st with resAt := erased.insert (0,old,old+1) (.local_ "x")}
+    let .error _ := trFull stale | throw (IO.userError "stale moved resolution translated")
+  IO.println "moved shadow seven types and two resolutions relocated = true"
+  for p in [{moved with addend := ⟨160,169⟩},{moved with bound := ⟨176,181⟩},
+      {moved with req := ⟨155,186⟩}] do
+    unless (Fragment.bounded (p.model (-1) 1 4) "demo").isNone do
+      throw (IO.userError "overlap passed independent validity")
+  IO.println "moved shadow rejected three overlapping layouts = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3304,6 +3355,7 @@ private def deadlockControls : IO Unit := do
   lexicalGuards
   pureGuards
   pureSafety
+  movedOperand
   namedEquivalence
   namedForward
   invariantMove
