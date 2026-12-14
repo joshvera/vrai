@@ -212,6 +212,13 @@ experimental-preservation:
     Cases.ScalarDemo.Sites.Preserved.verdict Cases.ScalarDemo.Sites.Preserved.endpoint
     Cases.ScalarDemo.Sites.Preserved.named_results Cases.ScalarDemo.Sites.relocate
     Cases.ScalarDemo.Sites.layouts Cases.ScalarDemo.Sites.invalid
+    Cases.BlockAt.fixed_selection Cases.BlockAt.placed Cases.BlockAt.accepted
+    Cases.ScalarDemo.Sites.contain Cases.ScalarDemo.Sites.places_at Cases.ScalarDemo.Sites.fits_at
+    Cases.ScalarDemo.Sites.valid_at Cases.ScalarDemo.Sites.trace_at Cases.ScalarDemo.Sites.accepted_at
+    Cases.ScalarDemo.Sites.fixed_at Cases.ScalarDemo.Sites.preserve_at Cases.ScalarDemo.Sites.PreservedAt.edges
+    Cases.ScalarDemo.Sites.PreservedAt.source Cases.ScalarDemo.Sites.PreservedAt.verdict Cases.ScalarDemo.Sites.PreservedAt.endpoint
+    Cases.ScalarDemo.Sites.PreservedAt.named_results Cases.ScalarDemo.Sites.relocate_at Cases.ScalarDemo.Sites.blocks
+    Cases.ScalarDemo.Sites.neighbors
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -233,7 +240,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 600 or len(set(observations)) != 18:
+    if len(set(audits)) != 619 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

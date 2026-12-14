@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.ScalarVerdict
+import Pipeline.Surface.Tr.Preservation.BlockAt
 
 /-! # Experimental #249, scalar action locations
 
@@ -46,6 +46,8 @@ def result : SExpr :=
   .mk (.struct (Witness.path "S" a.owner) []
     [(Witness.ident "n" a.label,some (Witness.ref "x" a.useAt))] none) a.record
 
+def atBlock (b : Span) (q : Int) := BlockAt.input b (a.body q) a.result
+
 def input (q : Int) := graph (a.body q) a.result
 
 def readSpan : Span := ⟨a.useAt,a.useAt+1⟩
@@ -70,10 +72,8 @@ variable {a} {q : Int} {src : Source}
 
 /-- The three regions, including their order, follow from the file walk.
 The flattened intermediate has no type write but still needs dispatch. -/
-theorem places (wf : wellFormed (a.input q)) : a.Places := by
-  have placed := (header_ranges wf (f := Witness.fileOf (implementation (a.body q) a.result)) rfl).1
-    (stepHeader (a.body q) a.result) (.tail _ (.head _))
-  obtain ⟨p,sub,seq⟩ := placed.suffix (ss := a.body q) (e := a.result) (b := ⟨112,233⟩) rfl
+theorem contain {p : Span} {d : Nat} (sub : Syntax.Inside ⟨89,233⟩ p)
+    (seq : Syntax.SuffixAt d p (a.body q) a.result) : a.Places ∧ Syntax.Inside p a.record := by
   unfold body plus at seq
   obtain ⟨first,r,mid,h₁,seq⟩ := seq.cons
   obtain ⟨lit,t,last,h₂,seq⟩ := seq.cons
@@ -86,10 +86,21 @@ theorem places (wf : wellFormed (a.input q)) : a.Places := by
     lit.span (last.trans ret.span) (Nat.le_trans h₂ ret.span.1)).2
   have all := (Mixed.join .number (Mixed.operand_positions a.shape first).1 tail first.span mid h₁).2
   obtain ⟨d,u,hit,contained⟩ := first
+  refine ⟨?_,mid.trans (last.trans ret.span)⟩
   exact ⟨⟨d,u,hit,sub.trans contained⟩,sub.trans (mid.trans lit.span),sep,
     ⟨fun w mem => sub.trans (all.inside w mem),all.unique⟩,
     List.forall_mem_singleton.mpr (sub.trans (mid.trans (last.trans ret.one_field.1))),
     List.pairwise_singleton _ _⟩
+
+theorem places_at {b} (wf : wellFormed (a.atBlock b q)) :
+    a.Places ∧ 111 ≤ b.lo ∧ Syntax.Inside ⟨89,233⟩ b ∧
+    Syntax.Inside b a.record ∧ a.record.hi < b.hi := by
+  obtain ⟨start,sub,_,_,_,inside,strict,seq⟩ := BlockAt.placed wf
+  obtain ⟨ok,ret⟩ := contain (sub.trans inside) seq
+  exact ⟨ok,start,sub,inside.trans ret,Nat.lt_of_le_of_lt ret.2.2 strict⟩
+
+theorem places (wf : wellFormed (a.input q)) : a.Places :=
+  (places_at (a := a) (b := ⟨112,233⟩) (q := q) wf).1
 
 open _root_.Surface.Check
 open Mixed (write save)

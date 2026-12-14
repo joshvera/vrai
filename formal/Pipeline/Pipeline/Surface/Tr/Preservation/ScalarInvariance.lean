@@ -8,12 +8,13 @@ IR is the mathematical fixture, with no claim about an export.
 -/
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo
+open _root_.Surface
 open Pipeline (SafeC isTraceCB)
 open Pipeline.Witness (clean replayNamedInvC)
 open SpockIR (i64max)
 
 namespace Sites
-variable {a : Sites} {q : Int} {src : Source} {t : TFull}
+variable {outer : Span} {a : Sites} {q : Int} {src : Source} {t : TFull}
 
 /-- Recover the complete list and error bit from preservation. This
 uses injectivity of integer values, without assuming determinism. -/
@@ -24,9 +25,26 @@ private theorem unique {x y : Raw} {z} (u : Same "n" x z) (v : Same "n" y z) : x
   subst ys
   exact Prod.ext (rx.trans ry.symm) (ex.trans ey.symm)
 
-structure Preserved (a : Sites) (q : Int) (src : Source) (t : TFull) : Prop where
-  valid : Valid (a.input q) "demo" src
-  translated : Corresponds (a.input q) src a.writes t
+theorem fixed_at {ss e} (v : Valid (BlockAt.input outer ss e) "demo" src) :
+    initial src = ([row "n" 0], false) ∧ src.constraint.path = ["S","allowed"] ∧
+    src.invariant.path = ["S","safe"] ∧ ∀ n,
+      predicate src.layout src.constraint (row "n" n) = some true ∧
+      predicate src.layout src.invariant (row "n" n) = some (decide (n < 2)) := by
+  obtain ⟨i,c,p,_⟩ := BlockAt.fixed_selection v
+  unfold initial
+  rw [i,c,p]
+  refine ⟨?_,rfl,rfl,fun _ => ⟨rfl,rfl⟩⟩
+  change (match buildRecord src.layout (value src.layout true 15) []
+      [(Witness.ident "n" 76,some (.mk (.int 0) ⟨79,80⟩))] with
+    | some (.state r) => ([r],false)
+    | _ => ([],true)) = _
+  unfold buildRecord
+  rw [(Witness.select_methods (i := BlockAt.impl outer ss e) v).fields]
+  rfl
+
+structure PreservedAt (a : Sites) (outer : Span) (q : Int) (src : Source) (t : TFull) : Prop where
+  valid : Valid (a.atBlock outer q) "demo" src
+  translated : Corresponds (a.atBlock outer q) src a.writes t
   named : src.constraint.path = ["S","allowed"] ∧ src.invariant.path = ["S","safe"] ∧
     t.invNames = ["safe"]
   exactModel : t.model.M = Capture.target (step q)
@@ -35,10 +53,10 @@ structure Preserved (a : Sites) (q : Int) (src : Source) (t : TFull) : Prop wher
     t.model.M.evA (fun _ => none) t.model.M.init = ([.int 0],false)
   all : ∀ n, Reading q src t.model.M n
 
-theorem preserve (v : Valid (a.input q) "demo" src) : ∃ t, Preserved a q src t := by
-  obtain ⟨t,c,names,model,_⟩ := accepted v
-  obtain ⟨reset,allow,safe,preds⟩ := fixed (ss := a.body q) (e := a.result) v
-  obtain ⟨other,u,fam⟩ := (supported q).mpr (fits v)
+theorem preserve_at (v : Valid (a.atBlock outer q) "demo" src) : ∃ t, PreservedAt a outer q src t := by
+  obtain ⟨t,c,names,model,_⟩ := accepted_at v
+  obtain ⟨reset,allow,safe,preds⟩ := fixed_at (ss := a.body q) (e := a.result) v
+  obtain ⟨other,u,fam⟩ := (supported q).mpr (fits_at v)
   have b := fam.link.scalar
   have eq := model.trans b.exactModel.symm
   refine ⟨t,v,c,⟨allow,safe,names⟩,model,eq.symm ▸ b.lowered,⟨reset,by rw [eq,b.typedStart]⟩,?_⟩
@@ -50,15 +68,15 @@ theorem preserve (v : Valid (a.input q) "demo" src) : ∃ t, Preserved a q src t
   exact ⟨(preds n).1,keep,inside,(preds n).2,predicate,ir,
     (unique (run n) (prior n)).trans raw,next,stream,out⟩
 
-namespace Preserved
-variable (h : Preserved a q src t)
+namespace PreservedAt
+variable (h : PreservedAt a outer q src t)
 include h
 
 /-- Compare only the carrier used by evaluation, never the two front ends. -/
 private theorem reference :
     ∃ s u, Family (Export.fixture q) q s u ∧ t.model.M = u.model.M ∧
       ∀ n, successors src (row "n" n) = successors s (row "n" n) := by
-  obtain ⟨s,u,f⟩ := (supported q).mpr (fits h.valid)
+  obtain ⟨s,u,f⟩ := (supported q).mpr (fits_at h.valid)
   exact ⟨s,u,f,h.exactModel.trans f.link.scalar.exactModel.symm,
     fun n => (h.all n).2.2.2.2.2.2.1.trans (f.link.scalar.all n).2.2.2.2.2.2.1.symm⟩
 
@@ -131,10 +149,73 @@ theorem named_results :
   rw [eq]
   exact f.named.2
 
-end Preserved
+end PreservedAt
 
 /-- Two independently checked inputs agree on every integer row, even
 when the first initializer fails. No correspondence of their tables is needed. -/
+theorem relocate_at {b : Sites} {otherBlock : Span} {other : Source}
+    (left : Valid (a.atBlock outer q) "demo" src) (right : Valid (b.atBlock otherBlock q) "demo" other) :
+    ∃ t u, PreservedAt a outer q src t ∧ PreservedAt b otherBlock q other u ∧ t.model.M = u.model.M ∧
+      ∀ n, successors src (row "n" n) = successors other (row "n" n) := by
+  obtain ⟨t,h⟩ := preserve_at left
+  obtain ⟨u,k⟩ := preserve_at right
+  refine ⟨t,u,h,k,h.exactModel.trans k.exactModel.symm,fun n => ?_⟩
+  exact (h.all n).2.2.2.2.2.2.1.trans (k.all n).2.2.2.2.2.2.1.symm
+
+/- The original fixed-block statements specialize the same proof. -/
+structure Preserved (a : Sites) (q : Int) (src : Source) (t : TFull) : Prop where
+  valid : Valid (a.input q) "demo" src
+  translated : Corresponds (a.input q) src a.writes t
+  named : src.constraint.path = ["S","allowed"] ∧ src.invariant.path = ["S","safe"] ∧
+    t.invNames = ["safe"]
+  exactModel : t.model.M = Capture.target (step q)
+  lowered : Lowered q t.model.M
+  reset : initial src = ([row "n" 0],false) ∧
+    t.model.M.evA (fun _ => none) t.model.M.init = ([.int 0],false)
+  all : ∀ n, Reading q src t.model.M n
+
+theorem preserve (v : Valid (a.input q) "demo" src) : ∃ t, Preserved a q src t := by
+  obtain ⟨t,h⟩ := preserve_at (outer := ⟨112,233⟩) (a := a) (q := q) v
+  exact ⟨t,v,h.translated,h.named,h.exactModel,h.lowered,h.reset,h.all⟩
+
+namespace Preserved
+variable (h : Preserved a q src t)
+include h
+
+private theorem at_standard : PreservedAt a ⟨112,233⟩ q src t :=
+  ⟨h.valid,h.translated,h.named,h.exactModel,h.lowered,h.reset,h.all⟩
+
+theorem edges {n : Int} (origin : n = 0 ∨ n = q) :
+    (∀ r, admitted src (successors src (row "n" n)) r ↔ n ≤ i64max-2 ∧ r = row "n" q) ∧
+    (∀ s, t.model.M.NextC (.int n) s ↔ n ≤ i64max-2 ∧ s = .int q) :=
+  h.at_standard.edges origin
+
+theorem source (r : Record) : sourceReach src r ↔ r = row "n" 0 ∨ r = row "n" q :=
+  h.at_standard.source r
+
+theorem verdict :
+    ((∀ r, sourceReach src r → predicate src.layout src.invariant r = some true) ↔ q < 2) ∧
+    (SafeC t.model.M ↔ q < 2) ∧
+    clean t.model.M [.int q,.int 0] = true ∧ isTraceCB t.model.M [.int q,.int 0] = true ∧
+    replayNamedInvC t.model.M [.int q,.int 0] 0 = decide (¬ q < 2) :=
+  h.at_standard.verdict
+
+theorem endpoint :
+    (expansion (successors src (row "n" q)) = some [row "n" q] ↔ q ≤ i64max-2) ∧
+    (¬ q ≤ i64max-2 → Failed (Export.fixture q) q src t) ∧
+    clean t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) ∧
+    isTraceCB t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) :=
+  h.at_standard.endpoint
+
+theorem named_results :
+    ((∀ s, typedReach t.model.M s → t.model.M.allOf (Pipeline.Model.env s) t.model.M.invs =
+      some true) ↔ q < 2) ∧
+    ((∀ s, (Export.context (Export.fixture q)).Reach s →
+      (Export.context (Export.fixture q)).predicate 1 s = .ok true) ↔ q < 2) :=
+  h.at_standard.named_results
+
+end Preserved
+
 theorem relocate {b : Sites} {other : Source}
     (left : Valid (a.input q) "demo" src) (right : Valid (b.input q) "demo" other) :
     ∃ t u, Preserved a q src t ∧ Preserved b q other u ∧ t.model.M = u.model.M ∧
@@ -174,6 +255,34 @@ theorem invalid (q : Int) :
     unfold bounded
     cases read (b.input q) "demo" <;> simp [wf,fail,Option.filter]
   exact ⟨bad _ (by decide +kernel),bad _ (by decide +kernel)⟩
+
+/-- Both boundaries are tight in the first tree. In the second,
+the block meets the signature and ends at the method boundary. -/
+theorem blocks (q : Int) :
+    original.atBlock ⟨118,179⟩ q ≠ moved.atBlock ⟨111,233⟩ q ∧
+    ((∃ src, Valid (original.atBlock ⟨118,179⟩ q) "demo" src) ↔ i64 q = true) ∧
+    ((∃ src, Valid (moved.atBlock ⟨111,233⟩ q) "demo" src) ↔ i64 q = true) := by
+  have first : wellFormed (original.atBlock ⟨118,179⟩ q) := by
+    change wellFormed (original.atBlock ⟨118,179⟩ 0)
+    decide +kernel
+  have second : wellFormed (moved.atBlock ⟨111,233⟩ q) := by
+    change wellFormed (moved.atBlock ⟨111,233⟩ 0)
+    decide +kernel
+  exact ⟨(fun eq => by cases eq),(valid_at _ _ _).trans (and_iff_right first),
+    (valid_at _ _ _).trans (and_iff_right second)⟩
+
+theorem neighbors (q : Int) :
+    bounded (original.atBlock ⟨119,179⟩ q) "demo" = none ∧
+    bounded (original.atBlock ⟨118,178⟩ q) "demo" = none ∧
+    bounded (moved.atBlock ⟨110,233⟩ q) "demo" = none ∧
+    bounded (moved.atBlock ⟨111,234⟩ q) "demo" = none := by
+  have bad (a : Sites) (b : Span) (fail : wellFormed (a.atBlock b 0) = false) :
+      bounded (a.atBlock b q) "demo" = none := by
+    have wf : wellFormed (a.atBlock b q) = wellFormed (a.atBlock b 0) := rfl
+    unfold bounded
+    cases read (a.atBlock b q) "demo" <;> simp [wf,fail,Option.filter]
+  exact ⟨bad _ _ (by decide +kernel),bad _ _ (by decide +kernel),
+    bad _ _ (by decide +kernel),bad _ _ (by decide +kernel)⟩
 
 end Sites
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo

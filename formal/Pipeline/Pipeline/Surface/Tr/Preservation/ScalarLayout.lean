@@ -9,13 +9,24 @@ use the final tables for this graph, including the relocated local read.
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo.Sites
 open _root_.Surface TypedTLA
 
-variable {a : Sites} {q : Int} {src : Source}
+variable {b : Span} {a : Sites} {q : Int} {src : Source}
 
-theorem fits (v : Valid (a.input q) "demo" src) : i64 q = true := by
-  obtain ⟨_,t,run,_⟩ := step_size (ss := a.body q) (e := a.result) v
-  simp only [block,body,List.forIn_cons,Option.mapM_none,Option.bind_eq_bind,
+theorem fits_at (v : Valid (a.atBlock b q) "demo" src) : i64 q = true := by
+  obtain ⟨run,_⟩ := v
+  unfold atBlock BlockAt.input Witness.withMethods read at run
+  simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
     Option.bind_eq_some_iff,pure,Option.some.injEq] at run
-  obtain ⟨_,⟨_,⟨_,_,_,rfl,_,_,_,_,rfl⟩,rest⟩,_⟩ := run
+  obtain ⟨_,_,s,_,_,_,_,_,_,parts,rfl⟩ := run
+  obtain ⟨_,impl,_⟩ := sized_member parts (.impl (BlockAt.impl b (a.body q) a.result)) (.tail _ (.tail _ (.head _)))
+  simp only [Option.bind_eq_some_iff,Option.some.injEq] at impl
+  obtain ⟨_,_,_,methods,rfl⟩ := impl
+  obtain ⟨_,step,_⟩ := sized_member methods (BlockAt.header b (a.body q) a.result).2 (.tail _ (.head _))
+  simp only [functionSize,BlockAt.header,Witness.step,Witness.receiver,Option.bind_eq_bind,Option.bind_eq_some_iff,
+    pure,Option.some.injEq] at step
+  obtain ⟨_,_,_,_,_,_,_,rfl,_,_,t,loop,_,_,rfl⟩ := step
+  simp only [block,body,List.forIn_cons,Option.mapM_none,Option.bind_eq_bind,
+    Option.bind_eq_some_iff,pure,Option.some.injEq] at loop
+  obtain ⟨_,⟨_,⟨_,_,_,rfl,_,_,_,_,rfl⟩,rest⟩,_⟩ := loop
   simp only [Option.bind_eq_some_iff, Option.some.injEq] at rest
   obtain ⟨_,⟨_,_,_,rfl,u,hit,_⟩,_⟩ := rest
   rw [expr] at hit
@@ -25,8 +36,11 @@ theorem fits (v : Valid (a.input q) "demo" src) : i64 q = true := by
     contradiction
   · rfl
 
-private theorem size_eq (a : Sites) (q : Int) (fit : i64 q = true) (s : Schema) (r : Requests) :
-    functionSize s r true (stepHeader (a.body q) a.result).2 =
+theorem fits (v : Valid (a.input q) "demo" src) : i64 q = true :=
+  fits_at (a := a) (b := ⟨112,233⟩) (q := q) v
+
+private theorem size_eq (b : Span) (a : Sites) (q : Int) (fit : i64 q = true) (s : Schema) (r : Requests) :
+    functionSize s r true (BlockAt.header b (a.body q) a.result).2 =
       functionSize s r true (stepHeader (stmts 0) useX).2 := by
   have lit (env : Env) (want : Option SortTy) :
       expr s true 16 env false want (.mk (.int q) a.literal) =
@@ -35,30 +49,35 @@ private theorem size_eq (a : Sites) (q : Int) (fit : i64 q = true) (s : Schema) 
     change (do guard (i64 q); return ⟨.int,leaf⟩ : Option Typed) = _
     rw [fit]
     rfl
-  simp only [functionSize,stepHeader,Witness.step,Witness.receiver,block,body,stmts,
+  simp only [functionSize,BlockAt.header,stepHeader,Witness.step,Witness.receiver,block,body,stmts,
     List.forIn_cons,List.forIn_nil,lit]
   rfl
 
-theorem valid_iff (a : Sites) (q : Int) :
-    (∃ src, Valid (a.input q) "demo" src) ↔ wellFormed (a.input q) ∧ i64 q = true := by
+theorem valid_at (a : Sites) (b : Span) (q : Int) :
+    (∃ src, Valid (a.atBlock b q) "demo" src) ↔ wellFormed (a.atBlock b q) ∧ i64 q = true := by
   constructor
   · rintro ⟨src,v⟩
-    exact ⟨v.2.1,fits v⟩
+    exact ⟨v.2.1,fits_at v⟩
   · rintro ⟨wf,fit⟩
-    have wf' : wellFormed (a.input q) = wellFormed (request 0) :=
+    have wf' : wellFormed (a.atBlock b q) = wellFormed (request 0) :=
       Eq.trans wf (by decide +kernel)
-    have ok : (bounded (a.input q) "demo").isSome = (bounded (request 0) "demo").isSome := by
-      have methods (ss e) : (implementation ss e).items =
-          [(Capture.start "val").2,(stepHeader ss e).2,Capture.allowed.2,Capture.safe.2] := rfl
+    have ok : (bounded (a.atBlock b q) "demo").isSome = (bounded (request 0) "demo").isSome := by
+      have methods (b ss e) : (BlockAt.impl b ss e).items =
+          [(Capture.start "val").2,(BlockAt.header b ss e).2,Capture.allowed.2,Capture.safe.2] := rfl
+      change _ = (bounded (BlockAt.input ⟨112,233⟩ (stmts 0) useX) "demo").isSome
       unfold bounded
       rw [wf']
-      unfold input request graph Witness.withMethods read
+      unfold atBlock BlockAt.input Witness.withMethods read
       simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
-        List.mapM_cons,List.mapM_nil,Option.bind_some,pure,methods,size_eq a q fit,
+        List.mapM_cons,List.mapM_nil,Option.bind_some,pure,methods,size_eq b a q fit,
         Option.isSome_filter,Option.any_bind,Function.comp_def,Option.any_some]
       rfl
     obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp (ok.trans (by decide +kernel))
     exact ⟨src,bounded_iff.mp hit⟩
+
+theorem valid_iff (a : Sites) (q : Int) :
+    (∃ src, Valid (a.input q) "demo" src) ↔ wellFormed (a.input q) ∧ i64 q = true :=
+  valid_at a ⟨112,233⟩ q
 
 private theorem forms (loc : a.Places) (q : Int) {id st}
     (hits : Mixed.Reads id (Capture.stepCx st) a.writes)
@@ -100,40 +119,31 @@ private theorem forms (loc : a.Places) (q : Int) {id st}
         (Witness.Action.return_field 990 (Witness.path "S" a.owner) (field := Witness.ident "n" a.label)
           r.target rfl record (lastRead.term r)))
 
-theorem trace (wf : wellFormed (a.input q)) :
+theorem trace_at (wf : wellFormed (a.atBlock b q)) :
     Trace (a.body q) a.result a.writes a.paths := by
-  have loc := places wf
+  have loc := (places_at wf).1
   exact ⟨loc.types,loc.names,fun slots => recordings loc 99971 _ slots rfl,
     fun hits dispatch names => (forms loc q hits dispatch names).1⟩
+
+theorem trace (wf : wellFormed (a.input q)) :
+    Trace (a.body q) a.result a.writes a.paths :=
+  trace_at (b := ⟨112,233⟩) wf
+
+theorem accepted_at (v : Valid (a.atBlock b q) "demo" src) :
+    ∃ t, Corresponds (a.atBlock b q) src a.writes t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target (step q) ∧
+      ∃ last, Front.run (a.atBlock b q) "demo" = .ok last ∧
+        (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") := by
+  obtain ⟨t,c,names,model,last,front,locals⟩ :=
+    BlockAt.accepted (trace_at v.2.1) v (next := step q)
+      (fun hits dispatch names => (forms (places_at v.2.1).1 q hits dispatch names).2)
+  exact ⟨t,c,names,model,last,front,locals _ (.head _)⟩
 
 theorem accepted (v : Valid (a.input q) "demo" src) :
     ∃ t, Corresponds (a.input q) src a.writes t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target (step q) ∧
       ∃ last, Front.run (a.input q) "demo" = .ok last ∧
-        (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") := by
-  have proof := trace v.2.1
-  obtain ⟨t,built,c,names,model⟩ := proof.replay_model v
-  obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := proof.front v
-  have sel := Witness.select_methods (i := implementation (a.body q) a.result) v
-  have l : Layout src.layout id (Capture.stepCx last) "n" := by
-    refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
-    rw [sel.state]
-    exact layout.slot
-  have decl := next_decl (ss := a.body q) (e := a.result) v
-  have exactStep := (selected_block (st := last) (i := implementation (a.body q) a.result)
-    (ss := a.body q) (e := a.result) (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl])
-    layout.plain.effects).trans ((forms (places v.2.1) q reads.1 dispatch locals).2 l)
-  refine ⟨t,c,names,?_,last,front,locals _ (.head _)⟩
-  obtain ⟨other,_,run,_,_,_,_,_,_,kept,ty,_⟩ := c
-  obtain rfl := Except.ok.inj (front.symm.trans run)
-  obtain ⟨_,b,_,_,_,next,_,_,body,_⟩ := kept
-  have eq : t.model.M.next = b.a := by rw [body]
-  clear body
-  generalize t.model.S = S at ty b next
-  subst S
-  obtain rfl := Except.ok.inj (next.symm.trans exactStep)
-  rw [model] at eq ⊢
-  change built.a = _ at eq
-  exact congrArg (fun act => { Capture.target built with next := act }) eq
+        (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") :=
+  accepted_at (a := a) (q := q) (b := ⟨112,233⟩) v
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo.Sites

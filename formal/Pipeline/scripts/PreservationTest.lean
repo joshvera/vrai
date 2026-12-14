@@ -206,7 +206,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.preserve, ``ScalarDemo.Sites.Preserved.edges, ``ScalarDemo.Sites.Preserved.source,
       ``ScalarDemo.Sites.Preserved.verdict, ``ScalarDemo.Sites.Preserved.endpoint,
       ``ScalarDemo.Sites.Preserved.named_results, ``ScalarDemo.Sites.relocate,
-      ``ScalarDemo.Sites.layouts, ``ScalarDemo.Sites.invalid] do
+      ``ScalarDemo.Sites.layouts, ``ScalarDemo.Sites.invalid,
+      ``BlockAt.fixed_selection, ``BlockAt.placed, ``BlockAt.accepted,
+      ``ScalarDemo.Sites.contain, ``ScalarDemo.Sites.places_at, ``ScalarDemo.Sites.fits_at,
+      ``ScalarDemo.Sites.valid_at, ``ScalarDemo.Sites.trace_at, ``ScalarDemo.Sites.accepted_at,
+      ``ScalarDemo.Sites.fixed_at, ``ScalarDemo.Sites.preserve_at, ``ScalarDemo.Sites.PreservedAt.edges,
+      ``ScalarDemo.Sites.PreservedAt.source, ``ScalarDemo.Sites.PreservedAt.verdict, ``ScalarDemo.Sites.PreservedAt.endpoint,
+      ``ScalarDemo.Sites.PreservedAt.named_results, ``ScalarDemo.Sites.relocate_at, ``ScalarDemo.Sites.blocks,
+      ``ScalarDemo.Sites.neighbors] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1617,23 +1624,31 @@ private def scalarLayouts : IO Unit := do
   let .error _ := trFull stale | throw (IO.userError "stale return key accepted")
   let broken := {st with tyAt := st.tyAt.insert (0,a.base.lo,a.base.hi) .int}
   let .error _ := trFull broken | throw (IO.userError "wrong relocated receiver accepted")
-  let top := SpockIR.i64max
-  for q in [SpockIR.i64min-1,top+1] do
-    if (Fragment.bounded (a.input q) "demo").isSome then
-      throw (IO.userError "relocation admitted an out-of-range literal")
-  for (q,safe,complete) in [(SpockIR.i64min,true,true),(0,true,true),(1,true,true),
-      (2,false,true),(top-2,false,true),(top-1,false,false),(top,false,false)] do
-    let g := a.input q
-    let m ← check "relocated scalar reset" g 0 [q] false (report := false)
-    let _ ← check "relocated scalar endpoint" g q (if complete then [q] else []) (!complete)
-      (report := false)
-    let _ ← check "relocated scalar shadow" g 7 [q] false (report := false)
-    let path := [TypedTLA.Val.int q,.int 0]
-    let longer := TypedTLA.Val.int q :: path
-    unless Pipeline.Witness.clean m path && Pipeline.isTraceCB m path &&
-        Pipeline.Witness.replayNamedInvC m path 0 == !safe &&
-        Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete do
-      throw (IO.userError s!"wrong relocated scalar witness for {q}")
+  -- Each neighbor still passes the independent type walk. It must
+  -- fail specifically at the structural walk for this graph.
+  for (sites,b) in [(old,(⟨119,179⟩ : Span)),(old,⟨118,178⟩),(a,⟨110,233⟩),(a,⟨111,234⟩)] do
+    let g := sites.atBlock b 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError s!"expected block rejection at [{b.lo},{b.hi})")
+  for (a,b) in [(a,(⟨112,233⟩ : Span)),(old,⟨118,179⟩),(a,⟨111,233⟩)] do
+    let top := SpockIR.i64max
+    for q in [SpockIR.i64min-1,top+1] do
+      if (Fragment.bounded (a.atBlock b q) "demo").isSome then
+        throw (IO.userError "relocation admitted an out-of-range literal")
+    for (q,safe,complete) in [(SpockIR.i64min,true,true),(0,true,true),(1,true,true),
+        (2,false,true),(top-2,false,true),(top-1,false,false),(top,false,false)] do
+      let g := a.atBlock b q
+      let m ← check "relocated scalar reset" g 0 [q] false (report := false)
+      let _ ← check "relocated scalar endpoint" g q (if complete then [q] else []) (!complete)
+        (report := false)
+      let _ ← check "relocated scalar shadow" g 7 [q] false (report := false)
+      let path := [TypedTLA.Val.int q,.int 0]
+      let longer := TypedTLA.Val.int q :: path
+      unless Pipeline.Witness.clean m path && Pipeline.isTraceCB m path &&
+          Pipeline.Witness.replayNamedInvC m path 0 == !safe &&
+          Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete do
+        throw (IO.userError s!"wrong relocated scalar witness for {q}")
 
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
