@@ -178,7 +178,7 @@ def marks : Bool → Writes
       [(⟨167,168⟩,"x"),(⟨165,166⟩,"x"),(⟨163,164⟩,"x"),(⟨160,161⟩,"x"),
        (⟨158,159⟩,"x"),(⟨146,147⟩,"x")]⟩
 
-private theorem unstep {ns ss w l r sp} {b : Sequential.Binding}
+theorem unstep {ns ss w l r sp} {b : Sequential.Binding}
     (tree : LinkTail.Tree ns (b.stmt :: ss) (.mk (.binary .and l (LocalRef.name r)) sp) w) :
     ∃ u v flat n, w = u.thenWrite v ∧
       ((Scope.Number Scope.syntaxRule b.value u flat n ∧
@@ -211,7 +211,7 @@ private theorem pathMark {xs use path sp w f n}
   case path r _ => cases r; cases eq; exact ⟨rfl,rfl⟩
   all_goals cases eq
 
-private theorem pairMark {xs a w f n} (tree : LinkTail.Formula xs (both a) w f n) :
+theorem pairMark {xs a w f n} (tree : LinkTail.Formula xs (both a) w f n) :
     f = ⟨[(⟨a+2,a+3⟩,.flag),(⟨a,a+1⟩,.flag)],[(⟨a+2,a+3⟩,"x"),(⟨a,a+1⟩,"x")]⟩ ∧
     w = f.mark ⟨a,a+3⟩ .flag := by
   cases tree with

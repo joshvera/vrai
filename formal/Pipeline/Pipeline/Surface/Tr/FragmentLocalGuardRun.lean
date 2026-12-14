@@ -9,7 +9,7 @@ open CompareGuards (view context atFuel)
 variable {s : Schema} {h : Header} {ss : List SStmt} {sp p : Span} {w : Writes}
   {last : St} {id : Nat} {c : SExpr}
 
-namespace Links
+namespace Blend
 
 theorem Guard.render (guard : Guard s h c w) (loc : Located p c)
     (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
@@ -63,6 +63,27 @@ theorem Plan.render (plan : Plan s h sp ss w) (loc : Suffix p ss (.mk .selfValue
     rw [trBlockA.eq_def]
     simp only [BoolTree.atBool guardTerm,suffix]
     rfl
+
+end Blend
+
+namespace Links
+
+theorem Guard.render (guard : Guard s h c w) (loc : Located p c)
+    (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h last) q = none)
+    (seen : Seen id (NamedLt.bound h last) w) {d : Nat} (room : bindings c + 51 ≤ d) :
+    ∃ t : Tm .empty (Model.selfTy .int) .bool,
+      tr d .empty (Model.selfTy .int) (NamedLt.bound h last) c = .ok ⟨.bool,t⟩ :=
+  (Blend.liftGuard guard).render loc has plain scalar safe seen room
+
+/-- Each sibling starts in the action context. Only the inner translation
+extends it. Both the current guard and the suffix use the remaining fuel. -/
+theorem Plan.render (plan : Plan s h sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h last) q = none)
+    (seen : Seen id (NamedLt.bound h last) w) {k : Nat} (room : budget ss ≤ k) :
+    ∃ t, atFuel h last ss sp k = .ok t :=
+  (Blend.liftPlan plan).render loc has plain scalar safe seen room
 
 end Links
 
@@ -139,7 +160,7 @@ def Recorded (s : Schema) (h : Header) (w : Writes) (last : St) :=
     (∀ q, Inside h.2.span q → (∀ z ∈ w.types, q ≠ z.1) → cx.tyAtRec cx.unit q = none) ∧
     ∀ q, Inside h.2.span q → (∀ z ∈ w.names, q ≠ z.1) → cx.resAtRec cx.unit q = none
 
-theorem Recorded.renderLinks (recorded : Recorded s h w last) (plan : Links.Plan s h sp ss w)
+theorem Recorded.renderBlend (recorded : Recorded s h w last) (plan : Blend.Plan s h sp ss w)
     {outer} (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
     (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last)
     (scalar : Scalar s id last) (owner : last.names.get? s.state = some (.def_ id))
@@ -149,6 +170,13 @@ theorem Recorded.renderLinks (recorded : Recorded s h w last) (plan : Links.Plan
   obtain ⟨_,sub,loc⟩ := (ready.inputs _ (.head _)).1.suffix shape
   exact plan.render loc has plain scalar
     (fun q i => written_no_bv range.1 ready body plain scalar (sub.trans i)) seen room
+
+theorem Recorded.renderLinks (recorded : Recorded s h w last) (plan : Links.Plan s h sp ss w)
+    {outer} (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
+    (has : h.2.selfParam.isSome = true) (plain : NamedLt.Plain last)
+    (scalar : Scalar s id last) (owner : last.names.get? s.state = some (.def_ id))
+    {k} (room : budget ss ≤ k) : ∃ t, atFuel h last ss sp k = .ok t :=
+  recorded.renderBlend (Blend.liftPlan plan) shape has plain scalar owner room
 
 theorem Recorded.renderFlags (recorded : Recorded s h w last) (plan : Flags.Plan s h sp ss w)
     {outer} (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)

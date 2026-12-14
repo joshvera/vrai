@@ -13,7 +13,7 @@ import Pipeline.Surface.Tr.FragmentIntScopeOrder
 import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
 import Pipeline.Surface.Tr.FragmentGuardWitness
-import Pipeline.Surface.Tr.FragmentLinkWitness
+import Pipeline.Surface.Tr.FragmentBlendWitness
 import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
@@ -1534,7 +1534,7 @@ end Witness.Compare
 
 /-- All requested entries are translated on the same state that retains
 the popped blocks' path resolutions and type marks. -/
-theorem LocalGuards.Driver.complete (F : LocalGuards.Driver)
+theorem LocalGuards.Execution.complete (F : LocalGuards.Execution)
     {g : _root_.Surface.Graph} {m : String} {src : Source}
     (v : Valid g m src) (cases : F.Coverage g) :
     ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
@@ -1549,6 +1549,14 @@ theorem LocalGuards.Driver.complete (F : LocalGuards.Driver)
   refine ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,state,r.plain,?_⟩
   rw [r.prepared.file]
   exact List.forall_mem_singleton.mpr reads
+
+theorem LocalGuards.Driver.complete (F : LocalGuards.Driver)
+    {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : F.Coverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧ t.model.S = .int ∧ NamedLt.Plain st ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, F.Final src.layout h st :=
+  F.execution.complete v cases
 
 theorem LocalGuards.Engine.complete (F : LocalGuards.Engine)
     {g : _root_.Surface.Graph} {m : String} {src : Source}
@@ -1597,6 +1605,14 @@ theorem LocalGuards.Links.complete {g : _root_.Surface.Graph} {m : String} {src 
       t.model.M.Typed t.model.S ∧ Retains src st t ∧ t.model.S = .int ∧ NamedLt.Plain st ∧
       ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, LocalGuards.Links.Final src.layout h st :=
   LocalGuards.Links.family.complete v cases
+
+/-- Mixed local sorts may alternate through the entire guard block. -/
+theorem LocalGuards.Blend.complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : LocalGuards.Blend.Coverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧ t.model.S = .int ∧ NamedLt.Plain st ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, LocalGuards.Blend.Final src.layout h st :=
+  LocalGuards.Blend.family.complete v cases
 
 namespace Witness.LocalGuard
 open LocalGuards (Recorded budget)
@@ -1697,4 +1713,29 @@ theorem complete (chain : Bool) :
   exact ⟨src,st,t,v,run,full,accepted,typed,retained,state,read,fuel,entry⟩
 
 end Witness.LinkGuard
+
+namespace Witness.BlendGuard
+open LocalGuards (Recorded budget)
+open CompareGuards (atFuel)
+
+theorem complete (chain : Bool) :
+    ∃ src st t, Valid (graph chain) "demo" src ∧ Front.run (graph chain) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph chain) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepHeader chain) (marks chain) st ∧
+      (∀ k, budget (guards chain) ≤ k → ∃ u, atFuel (stepHeader chain) st (guards chain) ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepHeader chain) st (guards chain) ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v⟩ := valid chain
+  obtain ⟨st,t,run,full,accepted,typed,retained,state,_,post⟩ := LocalGuards.Blend.complete v (coverage chain)
+  obtain ⟨ss,sp,⟨outer,ps,body,_,_,_,plan,read⟩,fuel,entry⟩ :=
+    (post (Compare.fileWith (guards chain)) (.head _) (stepHeader chain) (.tail _ (.head _))).2 (fresh chain)
+  change _root_.Surface.Block.mk (guards chain) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ = _ at body
+  cases body
+  rw [positions plan] at read
+  have eq : src.next.resolved = ((stepHeader chain).2,0,headerKey (stepHeader chain)) :=
+    Compare.selectedWith v
+  rw [← eq] at entry
+  exact ⟨src,st,t,v,run,full,accepted,typed,retained,state,read,fuel,entry⟩
+
+end Witness.BlendGuard
 end Pipeline.Surface.Tr.Fragment
