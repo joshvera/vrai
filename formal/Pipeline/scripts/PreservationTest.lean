@@ -36,6 +36,7 @@ import Pipeline.Surface.Tr.Preservation.PureCrossing
 import Pipeline.Surface.Tr.Preservation.ScalarLift
 import Pipeline.Surface.Tr.Preservation.ScalarCapture
 import Pipeline.Surface.Tr.Preservation.ScalarGraph
+import Pipeline.Surface.Tr.Preservation.ScalarIRTrace
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -578,7 +579,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.max_excluded,
       ``LexicalGuard.ThreeArm.File.typed_iff,
       ``LexicalGuard.ThreeArm.File.reachable,
-      ``LexicalGuard.ThreeArm.File.zero_boundary] do
+      ``LexicalGuard.ThreeArm.File.zero_boundary,
+      ``LexicalGuard.ThreeArm.File.line_iff,
+      ``LexicalGuard.ThreeArm.File.steps_iff,
+      ``LexicalGuard.ThreeArm.File.end_iff,
+      ``LexicalGuard.ThreeArm.File.finite,
+      ``LexicalGuard.ThreeArm.File.failed_end,
+      ``LexicalGuard.ThreeArm.File.finite_ir,
+      ``LexicalGuard.ThreeArm.File.zero_escape] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3794,6 +3802,58 @@ private def reflectChecks : IO Unit := do
           typedEdge == ns.contains j do throw (IO.userError "reflection edge mismatch")
   IO.println "reflection MAX-1 shared, MAX typed only with no raw successor = true"
 
+open ScalarDemo.Export (state) in
+private def irEndpoint (c : SpockIR.Ctx) (tr : List Val) : Option Int := Id.run do
+  let .int 0 :: labels := tr.reverse | return none
+  let .ok xs := c.initStates | return none
+  unless xs.any (fun x => decide (x = state 0)) &&
+      (c.stateIn (state 0)).toOption == some true do return none
+  let mut n := (0 : Int)
+  for label in labels do
+    let .int j := label | return none
+    let .ok ys := c.successors (state n) | return none
+    unless ys.any (fun y => decide (y = state j)) &&
+        (c.inModel (state n) (state j)).toOption == some true do return none
+    n := j
+  return some n
+
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def checkUnaryTrace (label : String) (k : Int) (tr : List Val)
+    (expected : Option Int) (failed := false) : IO Unit := do
+  let g := File.family k
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "trace validity")
+  let .ok t := accept g "demo" | throw (IO.userError "trace acceptance")
+  let m := t.model.M
+  let .ok c := SpockIR.Ctx.load (Dump.Unary.program k) | throw (IO.userError "trace load")
+  let typed := if clean m tr && isTraceCB m tr then tr.head? else none
+  unless sourceEndpoint src tr == expected.map (row "n") &&
+      irEndpoint c tr == expected && typed == expected.map Val.int do
+    throw (IO.userError s!"unary trace {label} path mismatch")
+  if let some n := expected then
+    let srcErr := (expansion (successors src (row "n" n))).isNone
+    let typedErr := (m.evA (targetEnv n) m.next).2
+    let irErr ← match c.successors (state n) with
+      | .ok _ => pure false
+      | .error (.undefined _) => pure true
+      | _ => throw (IO.userError "trace unexpected IR error")
+    unless srcErr == failed && typedErr == failed && irErr == failed do
+      throw (IO.userError s!"unary trace {label} failure mismatch")
+  IO.println s!"unary trace {label} endpoint={repr expected} admitted={expected.isSome} failure={repr (expected.map fun _ => failed)}"
+
+private def unaryTraces : IO Unit := do
+  checkUnaryTrace "reset" 0 [.int 0] (some 0)
+  checkUnaryTrace "repeat" 1 [.int 1,.int 1,.int 0] (some 1)
+  checkUnaryTrace "ordered" 3 [.int 1,.int (-4),.int (-2),.int 0] (some 1)
+  checkUnaryTrace "skipped" 3 [.int 1,.int (-4),.int 0] none
+  checkUnaryTrace "false repeat" 3 [.int 0,.int 0] none
+  checkUnaryTrace "malformed" 0 [.int 1,.bool true,.int 0] none
+  checkUnaryTrace "backwards" 0 [.int 0,.int 1] none
+  checkUnaryTrace "empty" 1 [] none
+  checkUnaryTrace "final overflow" i64max [.int (1-i64max),.int 0] (some (1-i64max)) true
+  checkUnaryTrace "blocked" i64max [.int 1,.int (1-i64max),.int 0] none
+  checkUnaryTrace "alternate" i64max [.int 1,.int 0] (some 1)
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4312,6 +4372,7 @@ private def deadlockControls : IO Unit := do
   descentChecks
   parameterChecks
   reflectChecks
+  unaryTraces
   namedEquivalence
   namedForward
   invariantMove
