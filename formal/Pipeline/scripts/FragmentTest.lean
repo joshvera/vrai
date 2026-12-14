@@ -548,7 +548,20 @@ open Surface
             ``Inventory.complete_inferred, ``Witness.Trial.valid, ``Witness.Trial.numeric,
             ``Witness.Trial.constructors, ``Witness.Trial.limits, ``Witness.Trial.inputs,
             ``Witness.Trial.split_inputs, ``Witness.Trial.family, ``Witness.Trial.complete,
-            ``Witness.Trial.split] do
+            ``Witness.Trial.split,
+            ``Variant.tables, ``Variant.Aligned.choose, ``Variant.Bare.select,
+            ``Variant.of_expr, ``Variant.enter, ``Variant.Tables.transfer,
+            ``Variant.start, ``Variant.record, ``Variant.Trace.runs,
+            ``Variant.reads, ``Variant.Reads.transfer, ``Variant.inject,
+            ``Variant.Reads.translate, ``Variant.of_scan, ``Variant.Basis.scope,
+            ``Variant.Basis.write, ``Variant.Agrees.push, ``Variant.write_names,
+            ``Variant.Tail.visit,
+            ``Variant.Tail.bounds, ``Variant.preserved, ``Variant.Tail.block,
+            ``Variant.outer_fresh, ``Variant.Reads.enclose, ``Variant.of_operand,
+            ``Variant.of_equality, ``Variant.of_valid, ``Variant.emit_names,
+            ``Variant.Operand.runs,
+            ``Witness.Tags.valid, ``Witness.Tags.direction, ``Witness.Tags.traces,
+            ``Witness.Tags.erasure, ``Witness.Tags.shadow] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

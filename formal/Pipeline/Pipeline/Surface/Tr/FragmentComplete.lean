@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.FragmentInferenceWitness
+import Pipeline.Surface.Tr.FragmentVariantWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
