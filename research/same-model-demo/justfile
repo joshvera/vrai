@@ -1,0 +1,12 @@
+set positional-arguments
+
+default:
+    @just --list
+
+# Offline experiment. Supply a fresh scratch directory and four prebuilt executables.
+experimental-demo out ast_dump ir_dump pipeline drive_kvs:
+    python3 -BO demo.py --experimental "$@"
+
+# Additional D0 check with matching Surface imports and the pinned Lean toolchain.
+experimental-d0 out lean surface_imports:
+    LEAN_PATH="$3" LEAN_NUM_THREADS=1 "$2" --run ../../formal/Surface/Main.lean d0 "$1/kvs/graph.json" 1

@@ -1,0 +1,72 @@
+type Key;
+
+type Val;
+
+type TxId;
+
+struct State {
+    // None is TLA+'s NoVal.
+    store: Map<Key, Option<Val>>,
+    // The open transactions.
+    tx: Set<TxId>,
+    snapshot_store: Map<TxId, Map<Key, Option<Val>>>,
+    // The keys each transaction wrote, and those it missed others writing.
+    written: Map<TxId, Set<Key>>,
+    missed: Map<TxId, Set<Key>>,
+}
+
+fn empty_store() -> Map<Key, Option<Val>> {
+    { k -> None for k: Key }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            store: empty_store(),
+            tx: {},
+            snapshot_store: { t -> empty_store() for t: TxId },
+            written: { t -> {} for t: TxId },
+            missed: { t -> {} for t: TxId },
+        }
+    }
+
+    action open_tx(self, t: TxId) -> State {
+        require !(t in self.tx);
+        Self {
+            ..self,
+            tx: self.tx | {t},
+            snapshot_store: self.snapshot_store.update(t, self.store),
+        }
+    }
+
+    // Close a transaction without merging its writes.
+    action rollback_tx(self, t: TxId) -> State {
+        Self {
+            ..self,
+            tx: self.tx - {t},
+            snapshot_store: self.snapshot_store.update(t, empty_store()),
+            written: self.written.update(t, {}),
+            missed: self.missed.update(t, {}),
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any t: TxId { self.open_tx(t) },
+            any t in self.tx { self.rollback_tx(t) },
+        }
+    }
+
+    fn one_tx_only(self, next: State) -> Bool {
+        ((self.tx - next.tx) | (next.tx - self.tx)).len() == 1 && self.store == next.store
+    }
+}
+
+model small {
+    type Key = {k1, k2};
+    type Val = {v1, v2};
+    type TxId = {t1, t2, t3};
+    init = State::init;
+    next = State::next;
+    step_properties = [State::one_tx_only];
+}
