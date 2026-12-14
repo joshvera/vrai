@@ -483,6 +483,7 @@ inductive ValueRoot : SExpr → Prop where
   | unary {op v sp : _} : ValueRoot (.mk (.unary op v) sp)
   | binary {op l r sp : _} : ValueRoot (.mk (.binary op l r) sp)
   | block {b sp : _} : ValueRoot (.mk (.block b) sp)
+  | projection {base f sp : _} : ValueRoot (.mk (.field (.mk .selfValue base) f) sp)
 
 /-- Receiver comparisons add four writes and no path resolutions. -/
 def fieldInfo (r : FieldLt) : Series.Info :=
@@ -3046,50 +3047,70 @@ private theorem ranges (plan : Proposed sp ρ ss w k) (loc : Suffix p ss (.mk .s
 theorem Plan.range (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w :=
   ranges (Plan.extend plan) loc
 
-private def ordinary : SExpr → Bool
+private def priorRoot : SExpr → Bool
   | .mk (.bool _) _ | .mk (.int _) _ | .mk (.path _) _ | .mk (.unary ..) _
   | .mk (.binary ..) _ | .mk (.block _) _ => true
   | _ => false
 
+private theorem prior_root (ok : priorRoot e) : ValueRoot e := by
+  unfold priorRoot at ok
+  split at ok <;> first | constructor | contradiction
+
+/-- Only a projection on the receiver is added. The expression picker
+already handles its marks. Independent inference resolves the field. -/
+private def ordinary : SExpr → Bool
+  | .mk (.field (.mk .selfValue _) _) _ => true
+  | e => priorRoot e
+
 private theorem ordinary_root (ok : ordinary e) : ValueRoot e := by
   unfold ordinary at ok
-  split at ok <;> first | constructor | contradiction
+  split at ok
+  · exact .projection
+  · exact prior_root ok
 
 /-- Syntax alone determines the recording schedule and fuel. No
 checker state, successful translation or supplied local table is read. -/
-def scanUsing (test pick : Annotated.Picker) (sp : Span) : Context → List SStmt → Option (Writes × Nat)
+private def scanRoots (eligible : SExpr → Bool) (test pick : Annotated.Picker) (sp : Span) : Context → List SStmt → Option (Writes × Nat)
   | _, [] => some (⟨[(sp,.state)],[]⟩,3)
   | ρ, .require c _ :: ss => do
     let some (.flag,a) := test ρ c | none
-    let (w,k) ← scanUsing test pick sp ρ ss
+    let (w,k) ← scanRoots eligible test pick sp ρ ss
     return (a.marks.thenWrite w,max (3*a.height+2) (k+1))
   | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) ann v _ :: ss => do
     if x.text = "self" then none
-    else if ordinary v then
+    else if eligible v then
       let (j,a) ← pick ρ v
       if Annotated.agrees j ann then
-        let (w,k) ← scanUsing test pick sp (push ρ x.text j) ss
+        let (w,k) ← scanRoots eligible test pick sp (push ρ x.text j) ss
         return (a.marks.thenWrite w,max (3*a.height+3) (k+2))
       else none
     else none
   | _, _ => none
+
+abbrev scanUsing (test pick : Annotated.Picker) (sp : Span) :=
+  scanRoots ordinary test pick sp
+
+/-- Freeze the previous root filter with the same guard and binding pickers. -/
+def beforeProjection (pick : Annotated.Picker) :=
+  scanRoots priorRoot (extendPick (Annotated.typedPick 16) pick) pick
 
 abbrev analyzeWith (pick : Annotated.Picker) :=
   scanUsing (extendPick (Annotated.typedPick 16) pick) pick
 
 abbrev analyze := analyzeWith initializer
 
-private theorem scan_sound {test pick : Annotated.Picker}
+private theorem scan_sound {eligible : SExpr → Bool} {test pick : Annotated.Picker}
+    (root : ∀ {e}, eligible e → ValueRoot e)
     (acceptTest : ∀ {ρ c a}, test ρ c = some (.flag,a) → GuardHit (Hit pick) ρ c a)
-    (hit : scanUsing test pick sp ρ ss = some (w,k)) :
+    (hit : scanRoots eligible test pick sp ρ ss = some (w,k)) :
     Steps (Hit pick) sp ρ ss w k := by
   induction ss generalizing ρ w k with
   | nil =>
-    simp [scanUsing] at hit
+    simp [scanRoots] at hit
     obtain ⟨rfl,rfl⟩ := hit
     exact .done
   | cons stmt ss ih =>
-    rw [scanUsing.eq_def] at hit
+    rw [scanRoots.eq_def] at hit
     split at hit
     · contradiction
     · rename_i eq
@@ -3111,7 +3132,7 @@ private theorem scan_sound {test pick : Annotated.Picker}
       obtain ⟨⟨_,_⟩,rest,eq⟩ := tail
       cases eq
       exact .letStep ⟨x,lhs,pat,v,pos⟩ (by assumption) (by assumption)
-        (ordinary_root (by assumption)) ok (ih rest)
+        (root (by assumption)) ok (ih rest)
     · contradiction
 
 private theorem guard_iff {pick : Annotated.Picker} :
@@ -3123,7 +3144,7 @@ private theorem guard_iff {pick : Annotated.Picker} :
 theorem analyze_sound {pick : Annotated.Picker}
     (hit : analyzeWith pick sp ρ ss = some (w,k)) :
     Steps (Hit pick) sp ρ ss w k :=
-  scan_sound (fun ok => guard_iff.mp ok) hit
+  scan_sound ordinary_root (fun ok => guard_iff.mp ok) hit
 
 /-- A plan determines the same schedule and budget as the executable
 source scan, including when inferred and annotated steps alternate. -/
@@ -3133,22 +3154,43 @@ theorem Steps.analyzed {pick : Annotated.Picker}
   induction plan with
   | done => rfl
   | requireStep ok _ ih =>
-    unfold analyzeWith at ih ⊢
-    simp [scanUsing,guard_iff.mpr ok,ih]
+    unfold analyzeWith scanUsing at ih ⊢
+    simp [scanRoots,guard_iff.mpr ok,ih]
   | letStep b agree name root ok _ ih =>
     unfold Hit at ok
     have plain : ordinary b.value := by
       generalize b.value = e at root ⊢
       cases root <;> rfl
-    unfold analyzeWith at ih ⊢
-    simp [Annotated.stmt,scanUsing,name,plain,ok,agree,ih]
+    unfold analyzeWith scanUsing at ih ⊢
+    simp [Annotated.stmt,scanRoots,name,plain,ok,agree,ih]
+
+/-- A newly eligible root cannot replace an earlier successful schedule. -/
+theorem keep_roots {pick : Annotated.Picker}
+    (hit : beforeProjection pick sp ρ ss = some (w,k)) :
+    analyzeWith pick sp ρ ss = some (w,k) :=
+  Steps.analyzed (scan_sound prior_root (fun ok => guard_iff.mp ok) hit)
+
+/-- Every receiver field gets the same structural schedule regardless
+of spelling. Validity must still justify the schema lookup. The suffix
+sees the integer binder, including when it hides an earlier local. -/
+theorem analyze_projection (b : Sequential.Binding) {base proj f ann}
+    (field : b.value = .mk (.field (.mk .selfValue base) f) proj)
+    (name : b.binder.text ≠ "self") (agree : Annotated.agrees .num ann)
+    (rest : analyze sp (push ρ b.binder.text .num) ss = some (w,k)) :
+    analyze sp ρ (Annotated.stmt b ann :: ss) =
+      some ((Writes.mk [(proj,.number),(base,.state)] []).thenWrite w,max 9 (k+2)) := by
+  have hit : Hit initializer ρ b.value .num
+      ⟨⟨[(proj,.number),(base,.state)],[]⟩,⟨[],[]⟩,2⟩ := by
+    rw [field]
+    rfl
+  exact Steps.analyzed (.letStep b agree name (field.symm ▸ ValueRoot.projection) hit (analyze_sound rest))
 
 /-- The frozen action scan used typedPick for all guards. Any
 initializer picker preserves that schedule, including the full one. -/
 theorem keep_guards {pick : Annotated.Picker}
     (hit : scanUsing (Annotated.typedPick 16) pick sp ρ ss = some (w,k)) :
     analyzeWith pick sp ρ ss = some (w,k) :=
-  Steps.analyzed (scan_sound (fun ok => .inl ok) hit)
+  Steps.analyzed (scan_sound ordinary_root (fun ok => .inl ok) hit)
 
 theorem Plan.analyzed (plan : Plan sp ρ ss w k) : analyze sp ρ ss = some (w,k) :=
   Steps.analyzed (Plan.extend plan)
@@ -5696,6 +5738,71 @@ theorem directGuard_complete (shadow later : Bool) :
       (file := fileWith (directGuard shadow later))
       (outer := ⟨112,233⟩) (directGuard_schedule shadow later) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (directGuard shadow later))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- A plain or explicitly typed field binding between two guards. -/
+def projected (shadow : Bool) (f := "n") (ann : Option String := none)
+    (last : Option String := none) : List SStmt :=
+  match ActionTypes.body shadow false with
+  | a :: c :: _ =>
+    let name := ActionLocals.localName shadow
+    let p := Pattern.mk (.path (path name 131)) ⟨131,132⟩
+    [a,c,.let_ p (ann.map fun x => ty x 132) (ReceiverGuard.projection f 136) ⟨131,142⟩,
+      .require (ActionLocals.test (last.getD name) 158 false) ⟨150,166⟩]
+  | _ => []
+
+def projectionBody (shadow annotated : Bool) (f := "n") :=
+  projected shadow f (if annotated then some "Int" else none)
+
+def projectionMarks (shadow : Bool) : Writes :=
+  let types : TypeWrites :=
+    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag),
+     (⟨136,140⟩,.state),(⟨136,142⟩,.number),(⟨158,159⟩,.number),(⟨162,163⟩,.number),
+     (⟨158,163⟩,.flag),(⟨180,184⟩,.state)]
+  ⟨types.reverse,[(⟨158,159⟩,ActionLocals.localName shadow),(⟨122,123⟩,"x")]⟩
+
+def projectionSize (annotated : Bool) : Size := if annotated then ⟨63,8⟩ else ⟨62,8⟩
+
+theorem projection_gain (shadow annotated : Bool) :
+    ActionScope.beforeProjection ActionScope.initializer ⟨180,184⟩ DualTail.empty
+      (projectionBody shadow annotated) = none := by
+  cases shadow <;> cases annotated <;> rfl
+
+theorem projection_schedule (shadow annotated : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (projectionBody shadow annotated) =
+      some (projectionMarks shadow,13) := by
+  cases shadow <;> cases annotated <;> rfl
+
+theorem projection_wrong (shadow annotated : Bool) :
+    let bad := projectionBody shadow annotated "z"
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty bad = some (projectionMarks shadow,13) ∧
+      (read (graphWith bad) "demo").isNone := by
+  cases shadow <;> cases annotated <;> exact ⟨rfl,by decide +kernel⟩
+
+theorem projection_valid (shadow annotated : Bool) :
+    ∃ src, Valid (graphWith (projectionBody shadow annotated)) "demo" src ∧ src.size = projectionSize annotated := by
+  suffices h : (bounded (graphWith (projectionBody shadow annotated)) "demo").map Source.size = some (projectionSize annotated) by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases shadow <;> cases annotated <;> decide +kernel
+
+theorem projection_complete (shadow annotated : Bool) :
+    let ss := projectionBody shadow annotated
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (projectionMarks shadow) st ∧
+      (∀ k, 13 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := projection_valid shadow annotated
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (projectionBody shadow annotated))
+      (file := fileWith (projectionBody shadow annotated))
+      (outer := ⟨112,233⟩) (projection_schedule shadow annotated) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (projectionBody shadow annotated))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
