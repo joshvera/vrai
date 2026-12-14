@@ -198,6 +198,27 @@ theorem Tree.derive (more : Tree ns ss e w) {want sizes t label}
     refine ⟨_,.step b (build (ty anchor)) tail,?_⟩
     exact charge small bound
 
+/-- At entry there are no integer locals. Independent typing fixes the
+kind even before the scalar layout is known. The whole body, including
+its first initializer, shares the same node budget. -/
+theorem Tree.entry (tree : Tree [] ss e w) (shape : h.2.body = .mk ss e outer)
+    (input : BodyInput s h) (placed : Syntax.Placed h.2) (sig : Signature s h) :
+    h.2.kind = .fn ∧ ∀ label, s.fields = [(label,.int)] →
+      ∃ n, Checked s h [] ss e w n ∧ (Budget s h → n ≤ 272) := by
+  obtain ⟨t,run,ty⟩ := input
+  have lim := fun lim : Budget s h => lim t run
+  rw [shape] at run
+  change scanAt 16 s h.1.isSome (Sequential.locals h []) (h.2.kind == .action)
+    (some (resultSort h.2)) [] ss e = some t at run
+  have bool := result tree run
+  have kind : h.2.kind = .fn := by
+    simp only [bool,resultSort] at ty
+    cases k : h.2.kind <;> simp [k] at ty ⊢ <;> contradiction
+  refine ⟨kind,fun _ fields => ?_⟩
+  rw [kind] at run
+  obtain ⟨n,ok,bound⟩ := tree.derive placed sig kind fields run
+  exact ⟨n,ok,fun b => by have := lim b; omega⟩
+
 variable (f : Sequential.Form)
 
 theorem inputs (tree : BlockMath.Tree f.first.value ps qs xs i)
