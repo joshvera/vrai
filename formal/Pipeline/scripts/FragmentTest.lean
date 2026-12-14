@@ -1412,7 +1412,13 @@ open Surface
             ``Witness.ActionField.wrapped_schedule,
             ``Witness.ActionField.wrapped_valid,
             ``Witness.ActionField.wrapped_hidden,
-            ``Witness.ActionField.wrapped_complete]] do
+            ``Witness.ActionField.wrapped_complete,
+            ``ActionScope.keep_operator,
+            ``Witness.ActionField.numericBlock_gain,
+            ``Witness.ActionField.numericBlock_schedule,
+            ``Witness.ActionField.numericBlock_valid,
+            ``Witness.ActionField.numericBlock_hidden,
+            ``Witness.ActionField.numericBlock_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1764,7 +1770,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (pathOperand := false) (sumOperand := false) (bothSums := false) (grouped := false)
     (innerInt := false) (mixedInner := false) (nestedTest := false) (negatedTest := false)
     (joinedTest := false) (equalTest := false) (groupTest := false) (localBlock := false)
-    (mixedLeaf := false) (wrapper : Option Witness.ActionField.Wrapper := none) : IO Unit := do
+    (mixedLeaf := false) (wrapper : Option Witness.ActionField.Wrapper := none)
+    (numericBlock : Option Bool := none) : IO Unit := do
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
@@ -1775,7 +1782,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if let some op := wrapper then Witness.ActionField.wrappedMarks op shadow
+        if let some copy := numericBlock then Witness.ActionField.numericBlockMarks copy shadow
+        else if let some op := wrapper then Witness.ActionField.wrappedMarks op shadow
         else if mixedLeaf then Witness.ActionField.leafTestMarks rev shadow
         else if localBlock then Witness.ActionField.localTestMarks rev shadow
         else if groupTest then Witness.ActionField.groupTestMarks rev shadow
@@ -1800,7 +1808,13 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
-      if let some op := wrapper then
+      if let some copy := numericBlock then
+        let x := TypedTLA.Expr.var "step.x"
+        let t := TypedTLA.Expr.var "step.t"
+        let rhs := if copy then TypedTLA.Expr.letIn "step.x" t x else t
+        let body := TypedTLA.Expr.letIn "step.t" x (.lt (.var "self") rhs)
+        .lt (.letIn "step.b" (if copy then body else .not body) x) x
+      else if let some op := wrapper then
         let x := TypedTLA.Expr.var "step.x"
         let rhs := TypedTLA.Expr.letIn "step.t" x (.lt (.var "self") (.var "step.t"))
         let value := match op with
@@ -1862,6 +1876,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
+    else if let some copy := numericBlock then (if copy then 22 else 23)
     else if let some op := wrapper then (match op with | .neg => 22 | _ => 23)
     else if mixedLeaf then (if equality && receiverOrder == some true then 22 else 23)
     else if localBlock then (if equality && receiverOrder == some false then 19 else 20)
@@ -1870,7 +1885,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     else if innerInt then (if equality then 15 else 16) else if grouped then 16 else 14
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
-  let probes := if mixedLeaf || wrapper.isSome then [short+1,33]
+  let probes := if mixedLeaf || wrapper.isSome || numericBlock.isSome then [short+1,33]
     else if localBlock then [short+1,30]
     else if negatedTest || paired || groupTest then [short+1,27]
     else if nestedTest then [short+1,24] else if mixedInner then [15,21] else if innerInt then [short+1,24] else if grouped then [17,21] else [15,19]
@@ -1881,7 +1896,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
     ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
   if let some rev := receiverOrder then
-    let lo := if wrapper.isSome then 137
+    let lo := if numericBlock.isSome then 135
+      else if wrapper.isSome then 137
       else if mixedLeaf then (if rev then 134 else 137)
       else if paired then (if rev then 138 else 139)
       else if negatedTest || groupTest || localBlock then (if rev then 139 else 138)
@@ -1889,7 +1905,10 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let base := (0,lo,lo+4)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
     let roots : List Span :=
-      if wrapper.isSome then [⟨129,130⟩,⟨130,131⟩,⟨131,132⟩,⟨137,144⟩,
+      if let some copy := numericBlock then
+        [⟨129,130⟩,⟨131,132⟩,⟨130,146⟩,⟨129,149⟩,⟨129,150⟩] ++
+          (if copy then [⟨141,142⟩,⟨141,145⟩,⟨135,145⟩] else [⟨141,144⟩,⟨135,144⟩,⟨131,146⟩])
+      else if wrapper.isSome then [⟨129,130⟩,⟨130,131⟩,⟨131,132⟩,⟨137,144⟩,
         ⟨131,146⟩,⟨130,146⟩,⟨129,149⟩,⟨129,150⟩]
       else if mixedLeaf then [⟨129,130⟩,⟨130,131⟩,⟨131,132⟩,⟨lo+6,lo+7⟩,⟨lo,lo+7⟩,
         ⟨134,145⟩,⟨130,146⟩,⟨129,149⟩,⟨129,150⟩]
@@ -1909,7 +1928,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let bare : List Span := ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
     let noNames := if sumOperand then
         if rev then ⟨137,138⟩ :: ⟨135,138⟩ :: bare else ⟨144,145⟩ :: ⟨142,145⟩ :: bare
-      else if pathOperand || innerInt || mixedInner || nestedTest || negatedTest || paired || groupTest || localBlock || mixedLeaf || wrapper.isSome then bare else other :: bare
+      else if pathOperand || innerInt || mixedInner || nestedTest || negatedTest || paired || groupTest || localBlock || mixedLeaf || wrapper.isSome || numericBlock.isSome then bare else other :: bare
     for p in noNames do
       ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
     for (changed,reason) in [
@@ -2081,6 +2100,20 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
       let bad := Witness.Compare.graphWith ss
       ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
         s!"{label} admitted invalid scoped operand"
+  for copy in [false,true] do
+    let block b last other fieldName initial wrong useName :=
+      Witness.ActionField.numericBlock copy shadow b last other fieldName initial wrong useName
+    let tag := s!"{label} scoped numeric operand copy={copy}"
+    checkActionLocals shadow (Witness.Compare.graphWith (block "b" "x" "x" "n" "x" false "t"))
+      tag [⟨115,118⟩] (some false) (numericBlock := some copy)
+    for ss in [block "x" "x" "x" "n" "x" false "t",block "b" "b" "x" "n" "x" false "t",
+        block "b" "x" "b" "n" "x" false "t",block "b" "x" "x" "x" "x" false "t",
+        block "b" "x" "x" "n" "t" false "t",block "b" "t" "x" "n" "x" false "t",
+        block "b" "x" "t" "n" "x" false "t",block "b" "x" "x" "n" "x" true "t",
+        block "b" "x" "x" "n" "x" false "b"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{tag} admitted invalid numeric operand"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
