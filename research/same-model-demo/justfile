@@ -90,3 +90,15 @@ experimental-hosted evidence:
     for log in kvs/{healthy,fault,replay}.err stutter/healthy.err; do test -s "$log"; done
     sha256sum -c "$out/tools.sha256"
     sha256sum -c "$out/imports.sha256"
+
+# Link one small adapter against an existing spock_trace build with check enabled.
+experimental-scalar-build out trace_rlib:
+    rustc +1.97 --edition=2024 scalar/drive.rs -L "dependency=$(dirname "$2")" --extern "spock_trace=$2" -o "$1"
+
+# Capture both scalar runs. Retain the printed digest separately.
+experimental-scalar out ast ir pipeline driver lean fragment preservation:
+    python3 -BO scalar.py --experimental "$@"
+
+# Replay from independent inputs, including the externally retained digest.
+experimental-scalar-check receipt out ast ir pipeline driver lean fragment preservation:
+    python3 -BO scalar.py --experimental --verify "$@"
