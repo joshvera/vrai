@@ -35,10 +35,13 @@ private theorem siblings (forms : ∀ e ∈ es, Preserves s d (k+1) Δ cx "n" []
 
 /-- On an outer initializer failure there is one error before any arm.
 An empty arm result and a failed arm remain distinct inside the list. -/
-def before (s : Schema) (es : List SExpr) (n : Int) : List Raw :=
-  match value s true 16 (receiver "n" n) none outerSum with
+def beforeFrom (v : SExpr) (s : Schema) (es : List SExpr) (n : Int) : List Raw :=
+  match value s true 16 (receiver "n" n) none v with
   | some v => es.map (action s true 15 (("x",v)::receiver "n" n))
   | none => [([],true)]
+
+def before (s : Schema) (es : List SExpr) (n : Int) : List Raw :=
+  beforeFrom outerSum s es n
 
 def after (cfg : Cfg) (n : Int) : TypedTLA.Action → Option (List (List Val × Bool))
   | .letAct x init (.any as) =>
@@ -47,22 +50,28 @@ def after (cfg : Cfg) (n : Int) : TypedTLA.Action → Option (List (List Val × 
     | .err => some [([],true)]
   | _ => none
 
-def OrderedAt (s : Schema) (es : List SExpr) (cfg : Cfg) (step : TypedTLA.Action) :=
+def OrderedFrom (v : SExpr) (s : Schema) (es : List SExpr) (cfg : Cfg) (step : TypedTLA.Action) :=
   ∀ n, ∃ events, after cfg n step = some events ∧
-    Paired (before s es n) events
+    Paired (beforeFrom v s es n) events
+
+def OrderedAt (s : Schema) (es : List SExpr) (cfg : Cfg) (step : TypedTLA.Action) :=
+  OrderedFrom outerSum s es cfg step
+
+def bindAt (v : SExpr) : SStmt :=
+  .let_ (.mk (.path (Witness.path "x" 122)) ⟨122,123⟩) none v ⟨118,142⟩
 
 abbrev localCx (st : Check.St) := (Capture.stepCx st).bind "x"
 abbrev localEnv (st : Check.St) := Γ.extend ((Capture.stepCx st).name "x") .int
 
 /-- Any arm proof yielding the actual translation and evaluation can
 participate, including an arm outside the original Body grammar. -/
-theorem compose {st : Check.St} {t}
+theorem composeFrom {v : SExpr} {st : Check.St} {t}
     (layout : Layout s id (Capture.stepCx st) "n")
-    (init : Number id (Capture.stepCx st) "n" Γ 16 997 outerSum t)
+    (init : Number id (Capture.stepCx st) "n" Γ 16 997 v t)
     (arms : ∀ e ∈ es, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e) :
-    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [lexicalLet] (choiceOf es) = .ok a ∧
-      (∀ n, Same "n" (execute s 16 (receiver "n" n) [lexicalLet] (choiceOf es))
-        (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedAt s es elabCfg a.a := by
+    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [bindAt v] (choiceOf es) = .ok a ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindAt v] (choiceOf es))
+        (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedFrom v s es elabCfg a.a := by
   obtain ⟨ts,steps,each⟩ := siblings (k := 995) arms
   obtain ⟨us,also,all⟩ := alternatives (k := 995) es arms
   obtain rfl := Except.ok.inj (steps.symm.trans also)
@@ -82,10 +91,19 @@ theorem compose {st : Check.St} {t}
   intro n
   have env := RelatedEnv.start "n" n st
   rcases (init.evaluate s env none).casesOf with ⟨no,err⟩ | ⟨i,yes,ok⟩
-  · simp only [after,before,Ta.letAct,Ta.any,no,err]
+  · simp only [after,beforeFrom,Ta.letAct,Ta.any,no,err]
     exact ⟨_,rfl,.cons ⟨[],rfl,rfl,rfl⟩ .nil⟩
-  · simp only [after,before,Ta.letAct,Ta.any,yes,ok]
+  · simp only [after,beforeFrom,Ta.letAct,Ta.any,yes,ok]
     exact ⟨_,rfl,each (env.extend src dst i)⟩
+
+theorem compose {st : Check.St} {t}
+    (layout : Layout s id (Capture.stepCx st) "n")
+    (init : Number id (Capture.stepCx st) "n" Γ 16 997 outerSum t)
+    (arms : ∀ e ∈ es, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e) :
+    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [lexicalLet] (choiceOf es) = .ok a ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [lexicalLet] (choiceOf es))
+        (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedAt s es elabCfg a.a :=
+  composeFrom layout init arms
 
 private theorem build {st : Check.St}
     (layout : Layout s id (Capture.stepCx st) "n")
@@ -243,11 +261,16 @@ private theorem unique {a b c} (u : Paired a b) (v : Paired a c) : b = c := by
       obtain rfl := (List.map_inj_right (f := row "n") (by simp [row])).mp (h.symm.trans g)
       exact congr (congrArg List.cons (Prod.ext (l.trans r.symm) (i.symm.trans j))) (ih tail)
 
+theorem OrderedFrom.snapshot {v s cfg step n events} (a : OrderedFrom v s es cfg step)
+    (expected : Paired (beforeFrom v s es n) events) :
+    after cfg n step = some events := by
+  obtain ⟨_,eq,h⟩ := a n
+  exact eq.trans (congrArg some (unique h expected))
+
 theorem snapshot {es w t n events} (a : Agreement src es w t)
     (expected : Paired (before src.layout es n) events) :
-    after t.model.M.cfg n t.model.M.next = some events := by
-  obtain ⟨_,eq,h⟩ := a.ordered n
-  exact eq.trans (congrArg some (unique h expected))
+    after t.model.M.cfg n t.model.M.next = some events :=
+  OrderedFrom.snapshot a.ordered expected
 
 private theorem layout {q b : Int} (v : Valid (model (actionArms q b)) "demo" src) :
     src.layout.fields = [("n",.int)] :=

@@ -23,6 +23,7 @@ import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.RecursiveControl
 import Pipeline.Surface.Tr.Preservation.LexicalEvents
 import Pipeline.Surface.Tr.Preservation.PureGuard
+import Pipeline.Surface.Tr.Preservation.PureSafety
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -326,7 +327,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.compose, ``LexicalGuard.snapshot, ``LexicalGuard.block_test,
       ``LexicalGuard.checked_return, ``LexicalGuard.guard_site, ``LexicalGuard.branches,
       ``LexicalGuard.traversal, ``LexicalGuard.pure_accepted, ``LexicalGuard.restored,
-      ``LexicalGuard.pure_failed] do
+      ``LexicalGuard.pure_failed,
+      ``LexicalGuard.composeFrom, ``LexicalGuard.OrderedFrom.snapshot,
+      ``LexicalGuard.adjusted_traversal, ``LexicalGuard.adjusted_accepted,
+      ``LexicalGuard.BoundAgreement.two_steps, ``LexicalGuard.safe_pure,
+      ``LexicalGuard.unsafe_pure] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2768,6 +2773,37 @@ private def pureGuards : IO Unit := do
     let .error _ := trFull corrupt | throw (IO.userError s!"pure missing record translated {lo}")
   IO.println "pure receiver and all return hits required = true"
 
+open LexicalGuard (adjustedModel) in
+private def pureSafety : IO Unit := do
+  let good := adjustedModel (-1) 1 4
+  let bad := adjustedModel 0 1 4
+  let _ ← check "restoring reset" good 0 [1,0,0] false
+  let m ← check "restoring loop" good 1 [1,1,1] false
+  let _ ← check "restoring unreachable MAX" good i64max [] true
+  let _ ← check "neighbor reset" bad 0 [1,1,1] false
+  let _ ← check "neighbor step" bad 1 [1,2,2] false
+  let u ← check "neighbor violation" bad 2 [1,3] false
+  checkEnd "restoring loop" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "restoring excluded" good [.int 2,.int 1,.int 0] false true false none
+  checkEnd "neighbor violation" bad [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  let .letAct x init (.any [l,.req (.lt (.letIn y rhs read) limit) ret,r]) := m.next
+    | throw (IO.userError "restoring shape changed")
+  let lifted := {m with next := .letAct x init (.any [l,.letAct y rhs (.req (.lt read limit) ret),r])}
+  let tr := [Val.int 2,.int 1,.int 0]
+  unless decide (lifted.evA (targetEnv 1) lifted.next = ([.int 1,.int 2,.int 1],false)) &&
+      !replayNamedInvC m tr 0 && replayNamedInvC lifted tr 0 && replayNamedInvC u tr 0 &&
+      !replayNamedInvC u tr 1 do
+    throw (IO.userError "restoration failed to discriminate named replay")
+  IO.println "restoring lifted let introduces named violation = true"
+  unless Pipeline.localCB m (.int 0) && Pipeline.localCB m (.int 1) &&
+      !Pipeline.localCB m (.int i64max) && !Pipeline.localCB u (.int 2) &&
+      decide (LexicalGuard.after m.cfg 0 m.next =
+        some [([.int 1],false),([.int 0],false),([.int 0],false)]) &&
+      decide (LexicalGuard.after m.cfg 1 m.next =
+        some [([.int 1],false),([.int 1],false),([.int 1],false)]) do
+    throw (IO.userError "restoring enabled events or reachable checks changed")
+  IO.println "restoring both reachable origins complete with enabled middle arm = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3267,6 +3303,7 @@ private def deadlockControls : IO Unit := do
   nestedCalculations
   lexicalGuards
   pureGuards
+  pureSafety
   namedEquivalence
   namedForward
   invariantMove

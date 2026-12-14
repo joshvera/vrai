@@ -45,25 +45,57 @@ private theorem arms (q b : Int)
       (fun p hp => names p (.tail _ hp)) (hits _ (.tail _ (.tail _ (.head _)))))
   · exact last.preserves ext
 
-private theorem close {es} {w : LocalTail.Writes} (v : Valid (model es) "demo" src)
-    (walk : BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [lexicalLet] (choiceOf es)
+def SourceSafe (src : Source) : Prop :=
+  ∀ r, sourceReach src r → predicate src.layout src.invariant r = some true ∧
+    ∃ rows, expansion (successors src r) = some rows ∧ rows ≠ []
+
+/-- All observations concern the very model returned for this initializer. -/
+structure BoundAgreement (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
+    (src : Source) (t : TFull) : Prop where
+  names : ∃ last, Front.run (graph [bindAt e] (choiceOf es)) "demo" = .ok last ∧
+    Mixed.Names (Capture.stepCx last) w.names
+  accepted : Corresponds (graph [bindAt e] (choiceOf es)) src (w.types ++ sumWrites) t
+  ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
+  global : t.model.M.GlobalC
+  paths : ReachTransport src t.model.M
+  safety : SourceSafe src ↔ Pipeline.SafeC t.model.M
+  label : t.invNames = ["safe"]
+  exactModel : ∃ next, t.model.M = Capture.target next
+
+private theorem close {e es} {w : LocalTail.Writes} (v : Valid (graph [bindAt e] (choiceOf es)) "demo" src)
+    (walk : BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindAt e] (choiceOf es)
       (w.types ++ sumWrites) w.names)
     (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ sumWrites) →
       Dispatch st → Mixed.Names (Capture.stepCx st) w.names →
       Layout src.layout id (Capture.stepCx st) "n" →
-      ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [lexicalLet] (choiceOf es) = .ok next ∧
-        (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [lexicalLet] (choiceOf es))
-          (evalActionM elabCfg (targetEnv n) next.a)) ∧ OrderedAt src.layout es elabCfg next.a) :
-    ∃ t, Agreement src es w t ∧ t.invNames = ["safe"] ∧ ∃ next, t.model.M = Capture.target next := by
+      ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindAt e] (choiceOf es) = .ok next ∧
+        (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindAt e] (choiceOf es))
+          (evalActionM elabCfg (targetEnv n) next.a)) ∧ OrderedFrom e src.layout es elabCfg next.a) :
+    ∃ t, BoundAgreement e es w src t := by
   obtain ⟨t,next,c,label,exactModel,ordered,resolved⟩ := BlockAt.MethodSites.realize_file
     (d := .standard) (o := 42) (p := .standard) walk v
-    (cert := fun a => OrderedAt src.layout es elabCfg a.a) make
-  have corr : Corresponds (model es) src (w.types ++ sumWrites) t := c
-  obtain ⟨global,paths,safe⟩ := corr.scalar_safety (ss := [lexicalLet])
+    (cert := fun a => OrderedFrom e src.layout es elabCfg a.a) make
+  have corr : Corresponds (graph [bindAt e] (choiceOf es)) src (w.types ++ sumWrites) t := c
+  obtain ⟨global,paths,safe⟩ := corr.scalar_safety (ss := [bindAt e])
     (e := choiceOf es) v exactModel
-  refine ⟨t,⟨resolved,corr,?_,global,paths,safe⟩,label,next,exactModel⟩
+  refine ⟨t,resolved,corr,?_,global,paths,safe,label,next,exactModel⟩
   rw [exactModel]
   exact ordered
+
+/-- Vary only the final literal of the outer sum. At c = 1 this
+specializes to the original three-arm request. -/
+theorem adjusted_accepted {c : Int} (v : Valid (adjustedModel c q b) "demo" src) :
+    ∃ t, BoundAgreement (adjusted c) (pureArms q b) pureWrites src t := by
+  apply close v (adjusted_traversal c q b)
+  intro id st hits dispatch names layout
+  obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
+  have base := start (⟨128,132⟩,.state) (by simp [sumWrites,flatWrites])
+  have init : ∃ t, Number id (Capture.stepCx st) "n" Γ 16 997 (adjusted c) t := by
+    refine ⟨_,.op _ true (.op _ true (.field (Δ := Γ) (Witness.ident "n" 133) rfl rfl base)
+      (.lit 1 ?_) ?_ ?_) (.lit c ?_) ?_ ?_⟩
+    all_goals apply dispatch; simp [Syntax.Inside,Expr.sp,Witness.field] <;> decide
+  obtain ⟨_,form⟩ := init
+  exact composeFrom layout form (arms q b reads dispatch names layout)
 
 /-- Both literals are symbolic. The fixed sites give the required
 placement and depth, and Valid enforces the source limits. All checker
@@ -71,12 +103,8 @@ tables and the retained step are obtained from the request itself. -/
 theorem pure_accepted (v : Valid (model (pureArms q b)) "demo" src) :
     ∃ t, Agreement src (pureArms q b) pureWrites t ∧ t.invNames = ["safe"] ∧
       ∃ next, t.model.M = Capture.target next := by
-  apply close v (traversal q b)
-  intro id st hits dispatch names layout
-  obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
-  obtain ⟨_,init⟩ := sum_form 12 988 (id := id) (start (⟨128,132⟩,.state)
-    (by simp [sumWrites,flatWrites])) dispatch
-  exact compose layout init (arms q b reads dispatch names layout)
+  obtain ⟨t,a⟩ := adjusted_accepted (c := 1) (q := q) (b := b) v
+  exact ⟨t,⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety⟩,a.label,a.exactModel⟩
 
 private theorem fields {es} (v : Valid (model es) "demo" src) :
     src.layout.fields = [("n",.int)] :=

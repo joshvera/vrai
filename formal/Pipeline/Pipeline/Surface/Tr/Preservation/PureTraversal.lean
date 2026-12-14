@@ -132,8 +132,50 @@ private theorem Visits.choice {es w} (all : Visits es w)
   rw [run]
   rfl
 
-theorem traversal (q b : Int) :
-    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [lexicalLet] (choiceOf (pureArms q b))
+def adjusted (c : Int) : SExpr :=
+  .mk (.binary .add firstSum (.mk (.int c) ⟨141,142⟩)) ⟨128,142⟩
+
+def adjustedModel (c q b : Int) :=
+  graph [bindAt (adjusted c)] (choiceOf (pureArms q b))
+
+/-- The checker flattens the two additions. The second literal changes
+the result but leaves the visit order and the sites unchanged. -/
+private theorem adjusted_run (c : Int) (self : h.2.selfParam.isSome = true)
+    (fields : s.fields = [("n",.int)]) :
+    Mixed.IntegerRun s h (adjusted c) sumWrites [] 4 := by
+  have first : Mixed.ArithFlat s h firstSum flatWrites.tail [] 3 :=
+    Recording.field_add_flat ⟨128,132⟩ ⟨128,134⟩ ⟨128,138⟩ (Witness.ident "n" 133)
+      self fields (by decide) (Mixed.number 1 ⟨137,138⟩)
+  intro t i d want slots fuel context
+  exact Mixed.longer ⟨128,142⟩ (.inl rfl) rfl
+    (Mixed.more_flat (op := .add) ⟨128,142⟩ (.inl rfl) rfl first (Mixed.number c ⟨141,142⟩)) slots fuel context
+
+private theorem adjusted_choice (c q b : Int)
+    (a : Recording.Slots s h id st (pureWrites.types ++ sumWrites))
+    (self : h.2.selfParam.isSome = true) :
+    (stepBlockAt (99968+32) (.mk [bindAt (adjusted c)] (choiceOf (pureArms q b))
+      ⟨112,233⟩) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (pureWrites.types ++ sumWrites) pureWrites.names) := by
+  obtain ⟨before,after⟩ := a.split
+  have first : (stepStmtAt (99968+31) (bindAt (adjusted c))).run (inScope [] st) =
+      .ok ((),inScope [("x",.int,.none)] (Mixed.save id (headerKey h) st sumWrites)) :=
+    Recording.bind_int (Witness.ident "x" 122) ⟨122,123⟩ ⟨122,123⟩ ⟨118,142⟩ [] (99968+27)
+      (.more _ (.inl rfl) rfl (.pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit 1 _))
+        (.lit c _)) (adjusted_run c self a.fields) before (by decide)
+  have last := (branches q b).choice (after.withFrame [("x",.int,.none)]) (by
+    intro x mem
+    obtain rfl := List.mem_singleton.mp mem
+    rfl)
+  rw [Recording.write_scope] at last
+  rw [show pureWrites.names = pureWrites.names ++ [] by simp,Mixed.write_append]
+  rw [stepBlockAt,arm_scope]
+  unfold inScope at first last
+  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,first,
+    Recording.ok_bind,pure_bind,last]
+  rfl
+
+theorem adjusted_traversal (c q b : Int) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindAt (adjusted c)] (choiceOf (pureArms q b))
       (pureWrites.types ++ sumWrites) pureWrites.names := by
   constructor
   · constructor <;>
@@ -143,7 +185,11 @@ theorem traversal (q b : Int) :
       simp [BlockAt.MethodSites.standard,pureWrites,testWrites,localResult,xNames,Writes.thenWrite,List.pairwise_cons,
         Syntax.Inside,Span.mk.injEq]
   · intro s id st a
-    exact Recording.outer_run (d := 99968) (ps := pureWrites.types)
-      (fun slots live => (branches q b).choice slots live) a rfl
+    exact adjusted_choice c q b a rfl
+
+theorem traversal (q b : Int) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [lexicalLet] (choiceOf (pureArms q b))
+      (pureWrites.types ++ sumWrites) pureWrites.names :=
+  adjusted_traversal 1 q b
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard
