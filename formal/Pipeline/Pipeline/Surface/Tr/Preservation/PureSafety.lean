@@ -26,13 +26,13 @@ structure RestoredPath (src : Source) (t : TFull) (k : Int) : Prop where
   complete : clean t.model.M [.int k,.int 1,.int 0] = true
   named : replayNamedInvC t.model.M [.int k,.int 1,.int 0] 0 = decide (¬ k < 2)
 
-theorem BoundAgreement.two_steps {e es w j k}
-    (a : BoundAgreement e es w src t)
-    (v : Valid (graph [bindAt e] (ChoiceList.choiceOf es)) "demo" src)
+theorem SiteAgreement.two_steps {x stmt ps e es w j k}
+    (a : SiteAgreement x stmt ps e es w src t)
+    (v : Valid (graph [bindSite x stmt e] (ChoiceList.choiceOf es)) "demo" src)
     (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
     (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
     RestoredPath src t k := by
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := [bindAt e]) (e := ChoiceList.choiceOf es) v
+  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := [bindSite x stmt e]) (e := ChoiceList.choiceOf es) v
   have start : sourceReach src (row "n" 0) := by
     apply TypedTLA.Reachable.init
     rw [reset]
@@ -66,26 +66,49 @@ theorem BoundAgreement.two_steps {e es w j k}
   simp only [decide_not]
   cases decide (k < 2) <;> rfl
 
+theorem BoundAgreement.two_steps {e es w j k}
+    (a : BoundAgreement e es w src t)
+    (v : Valid (graph [bindAt e] (ChoiceList.choiceOf es)) "demo" src)
+    (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
+    (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
+    RestoredPath src t k := by
+  have u : SiteAgreement 122 ⟨118,142⟩ sumWrites e es w src t :=
+    ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
+  exact u.two_steps v zero one
+
 /-- Only source evaluation erases the positions. The checker must
 record the actual sites of the supplied request. -/
-theorem GuardSites.raw {p : GuardSites} {c q b : Int} (v : Valid (p.model c q b) "demo" src)
+theorem ActionSites.raw {p : ActionSites} {c q b : Int} (v : Valid (p.model c q b) "demo" src)
     (n : Int) : successors src (row "n" n) =
       execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
         (ChoiceList.choiceOf (pureArms q b)) := by
-  have sel := Witness.select_methods (i := implementation [bindAt (adjusted c)]
+  have sel := Witness.select_methods (i := implementation [p.binding c]
     (ChoiceList.choiceOf (p.arms q b))) v
   have method : (src.next.path.length == 2) = true := by rw [sel.roles.next.path]; rfl
-  have decl := next_decl (ss := [bindAt (adjusted c)]) (e := ChoiceList.choiceOf (p.arms q b)) v
+  have decl := next_decl (ss := [p.binding c]) (e := ChoiceList.choiceOf (p.arms q b)) v
   rw [successors,run,method,decl,← sel.fields]
   rfl
 
-theorem GuardSites.events (p : GuardSites) (s : Schema) (c q b n : Int) :
-    beforeFrom (adjusted c) s (p.arms q b) n = beforeFrom (adjusted c) s (pureArms q b) n := by
+theorem GuardSites.raw {p : GuardSites} {c q b : Int} (v : Valid (p.model c q b) "demo" src)
+    (n : Int) : successors src (row "n" n) =
+      execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
+        (ChoiceList.choiceOf (pureArms q b)) :=
+  ActionSites.raw (p := .original p) (c := c) (q := q) (b := b) v n
+
+theorem ActionSites.events (p : ActionSites) (s : Schema) (c q b n : Int) :
+    beforeFrom (p.init c) s (p.arms q b) n = beforeFrom (adjusted c) s (pureArms q b) n := by
+  have start : value s true 16 (receiver "n" n) none (p.init c) =
+      value s true 16 (receiver "n" n) none (adjusted c) := by rfl
   unfold beforeFrom
+  rw [start]
   split
   · simp only [arms,pureArms,List.map_cons,List.map_nil]
     rfl
   · rfl
+
+theorem GuardSites.events (p : GuardSites) (s : Schema) (c q b n : Int) :
+    beforeFrom (adjusted c) s (p.arms q b) n = beforeFrom (adjusted c) s (pureArms q b) n :=
+  ActionSites.events (.original p) s c q b n
 
 private theorem closed (reset : initial src = ([row "n" 0],false))
     (zero : successors src (row "n" 0) = ([1,0,0].map (row "n"),false))
@@ -113,9 +136,9 @@ private theorem closed (reset : initial src = ([row "n" 0],false))
 
 /-- The reachable cover closes. The intermediate addition can still
 fail at MAX, so reflection must use completeness on reachable states. -/
-theorem GuardSites.safe_at {p : GuardSites} (v : Valid (p.model (-1) 1 4) "demo" src) :
+theorem ActionSites.safe_at {p : ActionSites} (v : Valid (p.model (-1) 1 4) "demo" src) :
     ∃ t,
-      BoundAgreement (adjusted (-1)) (p.arms 1 4) p.writes src t ∧
+      SiteAgreement p.binder p.stmt p.totals (p.init (-1)) (p.arms 1 4) p.writes src t ∧
       RestoredPath src t 1 ∧
       after t.model.M.cfg 0 t.model.M.next =
         some [([.int 1],false),([.int 0],false),([.int 0],false)] ∧
@@ -124,19 +147,19 @@ theorem GuardSites.safe_at {p : GuardSites} (v : Valid (p.model (-1) 1 4) "demo"
       (∀ r, sourceReach src r → r = row "n" 0 ∨ r = row "n" 1) ∧
       expansion (successors src (row "n" SpockIR.i64max)) = none ∧
       ¬ typedReach t.model.M (.int 2) ∧ SourceSafe src ∧ SafeC t.model.M := by
-  have f := (Witness.select_methods (i := implementation [bindAt (adjusted (-1))]
+  have f := (Witness.select_methods (i := implementation [p.binding (-1)]
     (ChoiceList.choiceOf (p.arms 1 4))) v).fields
   have zero : successors src (row "n" 0) = ([1,0,0].map (row "n"),false) := by
-    rw [GuardSites.raw v]
+    rw [ActionSites.raw v]
     rfl
   have one : successors src (row "n" 1) = ([1,1,1].map (row "n"),false) := by
-    rw [GuardSites.raw v]
+    rw [ActionSites.raw v]
     rfl
   have limit : successors src (row "n" SpockIR.i64max) = ([],true) := by
-    rw [GuardSites.raw v]
+    rw [ActionSites.raw v]
     rfl
-  obtain ⟨t,a⟩ := GuardSites.accepted v
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := [bindAt (adjusted (-1))])
+  obtain ⟨t,a⟩ := ActionSites.accepted v
+  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := [p.binding (-1)])
     (e := ChoiceList.choiceOf (p.arms 1 4)) v
   have cover := closed reset zero one
   have safe : SourceSafe src := by
@@ -157,13 +180,27 @@ theorem GuardSites.safe_at {p : GuardSites} (v : Valid (p.model (-1) 1 4) "demo"
   refine ⟨t,a,a.two_steps v zero one,a.ordered.snapshot ?_,a.ordered.snapshot ?_,
     cover,by rw [limit]; rfl,exclude,safe,a.safety.mp safe⟩
   all_goals
-    rw [GuardSites.events]
+    rw [ActionSites.events]
     generalize src.layout = s at f ⊢
     obtain ⟨_,_,fs⟩ := s
     change fs = _ at f
     subst fs
   · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ .nil))
   · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ .nil))
+
+theorem GuardSites.safe_at {p : GuardSites} (v : Valid (p.model (-1) 1 4) "demo" src) :
+    ∃ t,
+      BoundAgreement (adjusted (-1)) (p.arms 1 4) p.writes src t ∧
+      RestoredPath src t 1 ∧
+      after t.model.M.cfg 0 t.model.M.next =
+        some [([.int 1],false),([.int 0],false),([.int 0],false)] ∧
+      after t.model.M.cfg 1 t.model.M.next =
+        some [([.int 1],false),([.int 1],false),([.int 1],false)] ∧
+      (∀ r, sourceReach src r → r = row "n" 0 ∨ r = row "n" 1) ∧
+      expansion (successors src (row "n" SpockIR.i64max)) = none ∧
+      ¬ typedReach t.model.M (.int 2) ∧ SourceSafe src ∧ SafeC t.model.M := by
+  obtain ⟨t,a,h⟩ := ActionSites.safe_at (p := .original p) v
+  exact ⟨t,a.original,h⟩
 
 theorem safe_pure :
     ∃ src t, Valid (adjustedModel (-1) 1 4) "demo" src ∧
@@ -184,24 +221,24 @@ theorem safe_pure :
 
 /-- Changing just the final outer addend from -1 to 0 gives a clean
 two-edge violation. Even the endpoint has a complete nonempty expansion. -/
-theorem GuardSites.unsafe_at {p : GuardSites} (v : Valid (p.model 0 1 4) "demo" src) :
+theorem ActionSites.unsafe_at {p : ActionSites} (v : Valid (p.model 0 1 4) "demo" src) :
     ∃ t,
-      BoundAgreement (adjusted 0) (p.arms 1 4) p.writes src t ∧
+      SiteAgreement p.binder p.stmt p.totals (p.init 0) (p.arms 1 4) p.writes src t ∧
       RestoredPath src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some false ∧
       expansion (successors src (row "n" 2)) = some ([1,3].map (row "n")) ∧
       ¬ SourceSafe src ∧ ¬ SafeC t.model.M := by
   have zero : successors src (row "n" 0) = ([1,1,1].map (row "n"),false) := by
-    rw [GuardSites.raw v]
+    rw [ActionSites.raw v]
     rfl
   have one : successors src (row "n" 1) = ([1,2,2].map (row "n"),false) := by
-    rw [GuardSites.raw v]
+    rw [ActionSites.raw v]
     rfl
   have two : successors src (row "n" 2) = ([1,3].map (row "n"),false) := by
-    rw [GuardSites.raw v]
+    rw [ActionSites.raw v]
     rfl
-  obtain ⟨t,a⟩ := GuardSites.accepted v
+  obtain ⟨t,a⟩ := ActionSites.accepted v
   have path := a.two_steps v zero one
-  obtain ⟨_,_,_,preds⟩ := ScalarDemo.fixed (ss := [bindAt (adjusted 0)])
+  obtain ⟨_,_,_,preds⟩ := ScalarDemo.fixed (ss := [p.binding 0])
     (e := ChoiceList.choiceOf (p.arms 1 4)) v
   have bad : predicate src.layout src.invariant (row "n" 2) = some false := (preds 2).2
   have unsafeSrc : ¬ SourceSafe src := by
@@ -210,6 +247,15 @@ theorem GuardSites.unsafe_at {p : GuardSites} (v : Valid (p.model 0 1 4) "demo" 
     rw [bad] at good
     contradiction
   exact ⟨t,a,path,bad,by rw [two]; rfl,unsafeSrc,fun ok => unsafeSrc (a.safety.mpr ok)⟩
+
+theorem GuardSites.unsafe_at {p : GuardSites} (v : Valid (p.model 0 1 4) "demo" src) :
+    ∃ t,
+      BoundAgreement (adjusted 0) (p.arms 1 4) p.writes src t ∧
+      RestoredPath src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some false ∧
+      expansion (successors src (row "n" 2)) = some ([1,3].map (row "n")) ∧
+      ¬ SourceSafe src ∧ ¬ SafeC t.model.M := by
+  obtain ⟨t,a,h⟩ := ActionSites.unsafe_at (p := .original p) v
+  exact ⟨t,a.original,h⟩
 
 theorem unsafe_pure :
     ∃ src t, Valid (adjustedModel 0 1 4) "demo" src ∧

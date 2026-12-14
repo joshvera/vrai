@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.ReceiverSafety
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.ReceiverSafety
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -336,6 +336,22 @@ experimental-preservation:
     Cases.LexicalGuard.GuardSites.unsafe_at
     Cases.LexicalGuard.GuardSites.touching
     Cases.LexicalGuard.GuardSites.overlaps
+    Cases.LexicalGuard.composeAt
+    Cases.LexicalGuard.GuardSites.block_at
+    Cases.LexicalGuard.ActionSites.shape
+    Cases.LexicalGuard.ActionSites.placed
+    Cases.LexicalGuard.ActionSites.Placed.room
+    Cases.LexicalGuard.ActionSites.Placed.ranges
+    Cases.LexicalGuard.ActionSites.Placed.branches
+    Cases.LexicalGuard.ActionSites.Placed.traversal
+    Cases.LexicalGuard.ActionSites.accepted
+    Cases.LexicalGuard.SiteAgreement.two_steps
+    Cases.LexicalGuard.ActionSites.raw
+    Cases.LexicalGuard.ActionSites.events
+    Cases.LexicalGuard.ActionSites.safe_at
+    Cases.LexicalGuard.ActionSites.unsafe_at
+    Cases.LexicalGuard.ActionSites.valid_pair
+    Cases.LexicalGuard.ActionSites.overlaps
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -747,10 +763,23 @@ experimental-preservation:
     endpoint moved shadow violation some (false, false, true) member=true clean=true replay=true
     moved shadow ordered error = true
     moved shadow seven types and two resolutions relocated = true
-    moved shadow rejected three overlapping layouts = true""".splitlines()
+    moved shadow rejected three overlapping layouts = true
+    action sites reset n=0 -> [1, 0, 0], error=false
+    action sites restored n=1 -> [1, 1, 1], error=false
+    action sites outer overflow n=9223372036854775807 -> [], error=true
+    action sites witness n=1 -> [1, 2, 2], error=false
+    action sites disabled n=2 -> [1, 3], error=false
+    action sites inner overflow n=1 -> [1, 3], error=true
+    action sites error between surviving returns = true
+    endpoint action sites loop some (false, false, false) member=true clean=true replay=false
+    endpoint action sites violation some (false, false, true) member=true clean=true replay=true
+    action sites tight loop n=1 -> [1, 1, 1], error=false
+    action sites tight violation n=1 -> [1, 2, 2], error=false
+    action sites flattened sum and three return recordings = true
+    action sites five invalid boundaries rejected = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 863 or len(set(observations)) != 411:
+    if len(set(audits)) != 879 or len(set(observations)) != 424:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

@@ -94,24 +94,39 @@ private theorem cons {es w} {u : Writes} (e : SExpr)
   simp only [List.forIn_cons,StateT.run_bind,head,Recording.ok_bind]
   exact tail
 
-theorem GuardSites.branches (p : GuardSites) (q b : Int)
-    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) : Visits (p.arms q b) p.writes := by
-  let z := localResult 198
-  have last : Visits [readX 198] z := by
-    have read := ScopedArm.read (m := 99968) (d := 15) (k := 996) 198 Aligned.start
+def adjusted (c : Int) : SExpr :=
+  .mk (.binary .add firstSum (.mk (.int c) ⟨141,142⟩)) ⟨128,142⟩
+
+theorem GuardSites.original_placed (g : GuardSites) (c : Int)
+    (loc : Syntax.Located ⟨153,185⟩ (g.condition q b)) :
+    (ActionSites.original g).Placed c q b :=
+  ⟨(show Syntax.Located ⟨89,142⟩ (adjusted c) from
+    ⟨5,⟨128,142⟩,by rfl,by unfold Syntax.Inside; decide⟩),Nat.le_refl _,Nat.le_refl _,loc,
+    by change 195 < 197; decide,by change 197 ≤ 198; decide,by change 208 < 230; decide⟩
+
+theorem ActionSites.Placed.branches {p : ActionSites} {c : Int} (a : p.Placed c q b) :
+    Visits (p.arms q b) p.writes := by
+  let z := localResult p.last
+  have last : Visits [readX p.last] z := by
+    have read := ScopedArm.read (m := 99968) (d := 15) (k := 996) p.last Aligned.start
       (by decide) (by decide)
+    have hi := a.right
     constructor
-    exact (ScopedList.cons (lo := 198) (hi := 230) read (by unfold Syntax.Inside; decide)
-      (by decide) .nil).run
-  refine cons (u := ⟨returned 143,[]⟩) (result 143 1) ?_
-    (cons (u := p.marks.thenWrite (localResult 185)) _ ?_ last)
+    exact (ScopedList.cons (lo := p.last) (hi := 230) read
+      (by simp [Syntax.Inside,readX,Witness.ret,Expr.sp]; omega) (by exact hi) .nil).run
+  refine cons (u := ⟨returned p.first,[]⟩) (result p.first 1) ?_
+    (cons (u := p.test.marks.thenWrite (localResult p.restored)) _ ?_ last)
   · intro s h id st slots _
     rw [stepBranchAt]
-    exact Recording.result_step (99968+21) 143 1 slots
+    exact Recording.result_step (99968+21) p.first 1 slots
   · intro s h id st slots live
     rw [stepBranchAt]
-    exact checked_return_in (d := 99968) (pos := 185) (p.block_test q b) loc
+    exact checked_return_in (d := 99968) (pos := p.restored) (p.test.block_test q b) a.condition
       (by simp [GuardSites.marks]) (by decide) slots live
+
+theorem GuardSites.branches (p : GuardSites) (q b : Int)
+    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) : Visits (p.arms q b) p.writes :=
+  (p.original_placed 1 loc).branches
 
 theorem branches (q b : Int) : Visits (pureArms q b) pureWrites :=
   GuardSites.standard.branches q b (GuardSites.standard_loc q b)
@@ -137,36 +152,36 @@ private theorem Visits.choice {es w} (all : Visits es w)
   rw [run]
   rfl
 
-def adjusted (c : Int) : SExpr :=
-  .mk (.binary .add firstSum (.mk (.int c) ⟨141,142⟩)) ⟨128,142⟩
-
 def adjustedModel (c q b : Int) :=
   graph [bindAt (adjusted c)] (choiceOf (pureArms q b))
 
-/-- The checker flattens the two additions. The second literal changes
-the result but leaves the visit order and the sites unchanged. -/
-private theorem adjusted_run (c : Int) (self : h.2.selfParam.isSome = true)
-    (fields : s.fields = [("n",.int)]) :
-    Mixed.IntegerRun s h (adjusted c) sumWrites [] 4 := by
-  have first : Mixed.ArithFlat s h firstSum flatWrites.tail [] 3 :=
-    Recording.field_add_flat ⟨128,132⟩ ⟨128,134⟩ ⟨128,138⟩ (Witness.ident "n" 133)
-      self fields (by decide) (Mixed.number 1 ⟨137,138⟩)
-  intro t i d want slots fuel context
-  exact Mixed.longer ⟨128,142⟩ (.inl rfl) rfl
-    (Mixed.more_flat (op := .add) ⟨128,142⟩ (.inl rfl) rfl first (Mixed.number c ⟨141,142⟩)) slots fuel context
+namespace ActionSites
+variable {p : ActionSites} {c : Int}
 
-private theorem adjusted_choice {es w} (c : Int) (seen : Visits es w)
-    (a : Recording.Slots s h id st (w.types ++ sumWrites))
+/-- The flattened chain records the total and both operands. The
+intermediate sum still needs dispatch during translation. -/
+private theorem Placed.init_run (a : p.Placed c q b) (self : h.2.selfParam.isSome = true)
+    (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h (p.init c) p.totals [] 4 := by
+  have first : Mixed.ArithFlat s h p.part p.flat.tail [] 3 :=
+    Recording.field_add_flat p.base p.projection p.inner (Witness.ident "n" p.field)
+      self fields a.start.binary.1.binary.1.projection.2 (Mixed.number 1 p.one)
+  intro t i d want slots fuel context
+  exact Mixed.longer p.total (.inl rfl) rfl
+    (Mixed.more_flat (op := .add) p.total (.inl rfl) rfl first (Mixed.number c p.offset))
+    slots fuel context
+
+private theorem Placed.choice {es w} (order : p.Placed c q b) (seen : Visits es w)
+    (a : Recording.Slots s h id st (w.types ++ p.totals))
     (self : h.2.selfParam.isSome = true) :
-    (stepBlockAt (99968+32) (.mk [bindAt (adjusted c)] (choiceOf es)
+    (stepBlockAt (99968+32) (.mk [p.binding c] (choiceOf es)
       ⟨112,233⟩) (.def_ id)).run st =
-      .ok ((),write id (headerKey h) st (w.types ++ sumWrites) w.names) := by
+      .ok ((),write id (headerKey h) st (w.types ++ p.totals) w.names) := by
   obtain ⟨before,after⟩ := a.split
-  have first : (stepStmtAt (99968+31) (bindAt (adjusted c))).run (inScope [] st) =
-      .ok ((),inScope [("x",.int,.none)] (Mixed.save id (headerKey h) st sumWrites)) :=
-    Recording.bind_int (Witness.ident "x" 122) ⟨122,123⟩ ⟨122,123⟩ ⟨118,142⟩ [] (99968+27)
-      (.more _ (.inl rfl) rfl (.pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit 1 _))
-        (.lit c _)) (adjusted_run c self a.fields) before (by decide)
+  have first : (stepStmtAt (99968+31) (p.binding c)).run (inScope [] st) =
+      .ok ((),inScope [("x",.int,.none)] (Mixed.save id (headerKey h) st p.totals)) :=
+    Recording.bind_int (Witness.ident "x" p.binder) ⟨p.binder,p.binder+1⟩
+      ⟨p.binder,p.binder+1⟩ p.stmt [] (99968+27) (p.shape c)
+      (order.init_run self a.fields) before (by decide)
   have last := seen.choice (after.withFrame [("x",.int,.none)]) (by
     intro x mem
     obtain rfl := List.mem_singleton.mp mem
@@ -179,6 +194,16 @@ private theorem adjusted_choice {es w} (c : Int) (seen : Visits es w)
     Recording.ok_bind,pure_bind,last]
   rfl
 
+theorem Placed.traversal (order : p.Placed c q b) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (choiceOf (p.arms q b))
+      (p.writes.types ++ p.totals) p.writes.names := by
+  obtain ⟨positions,paths⟩ := order.ranges
+  refine ⟨positions,paths,?_⟩
+  intro s id st a
+  exact order.choice order.branches a rfl
+
+end ActionSites
+
 namespace GuardSites
 
 def model (p : GuardSites) (c q b : Int) :=
@@ -186,55 +211,19 @@ def model (p : GuardSites) (c q b : Int) :=
 
 /-- Statement order places the entire test before the restored return. -/
 theorem location {p : GuardSites} {src c} (v : Valid (p.model c q b) "demo" src) :
-    Syntax.Located ⟨153,185⟩ (p.condition q b) := by
-  let ss := [bindAt (adjusted c)]
-  let es := p.arms q b
-  have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation ss (choiceOf es))) rfl).1
-    (stepHeader ss (choiceOf es)) (.tail _ (.head _))
-  have ranges := choice_ranges (p := ⟨142,230⟩) (es := es)
-    (placed.tail (stmts := ss) (b := ⟨112,233⟩) rfl)
-  have middle := (ranges.1 _ (.tail _ (.head _))).1
-  exact (prefix_sites (p := ⟨153,197⟩) (ss := [.require (p.condition q b) p.req])
-    (e := readX 185) middle).check.1
+    Syntax.Located ⟨153,185⟩ (p.condition q b) :=
+  (ActionSites.placed (p := .original p) (c := c) (q := q) (b := b) v).condition
 
 variable (p : GuardSites)
 
-/-- Only the containing intervals are fixed. The operand's internal
-disjointness comes from the syntax walk, including touching endpoints. -/
 theorem ranges (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) :
-    Fits ⟨89,233⟩ ⟨p.writes.types ++ sumWrites,p.writes.names⟩ := by
-  have init : Fits ⟨89,143⟩ ⟨sumWrites,[]⟩ := by
-    constructor
-    · constructor <;> simp [sumWrites,flatWrites,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
-    · simp [Mixed.LocalRange]
-  have first : Fits ⟨143,153⟩ ⟨returned 143,[]⟩ := by
-    constructor
-    · constructor <;> simp [returned,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
-    · simp [Mixed.LocalRange]
-  have mid : Fits ⟨185,198⟩ (localResult 185) := by
-    constructor
-    · constructor <;> simp [localResult,returned,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
-    · simp [Mixed.LocalRange,localResult,xNames,Syntax.Inside]
-  have last : Fits ⟨198,233⟩ (localResult 198) := by
-    constructor
-    · constructor <;> simp [localResult,returned,Mixed.Distinct,List.pairwise_cons,Syntax.Inside]
-    · simp [Mixed.LocalRange,localResult,xNames,Syntax.Inside]
-  have combine := (p.fits loc).concat mid (outer := ⟨153,198⟩)
-    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
-  have both := combine.concat last (outer := ⟨153,233⟩)
-    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
-  have all := first.concat both (outer := ⟨143,233⟩)
-    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
-  exact init.concat all (outer := ⟨89,233⟩)
-    (by unfold Syntax.Inside; decide) (by unfold Syntax.Inside; decide) (by decide)
+    Fits ⟨89,233⟩ ⟨p.writes.types ++ sumWrites,p.writes.names⟩ :=
+  (p.original_placed 1 loc).ranges
 
 theorem traversal (c q b : Int) (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) :
     BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindAt (adjusted c)] (choiceOf (p.arms q b))
-      (p.writes.types ++ sumWrites) p.writes.names := by
-  obtain ⟨positions,paths⟩ := p.ranges loc
-  refine ⟨positions,paths,?_⟩
-  intro s id st a
-  exact adjusted_choice c (p.branches q b loc) a rfl
+      (p.writes.types ++ sumWrites) p.writes.names :=
+  (p.original_placed c loc).traversal
 
 end GuardSites
 

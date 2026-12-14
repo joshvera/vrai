@@ -23,26 +23,32 @@ private theorem pack {ss e d k Δ cx p}
   simp only [trA.eq_def]
   exact tr
 
-private theorem arms (p : GuardSites) (q b : Int)
-    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b))
+private theorem arms {p : ActionSites} {c : Int} (a : p.Placed c q b)
     (hits : Mixed.Reads id (Capture.stepCx st) p.writes.types)
     (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) p.writes.names)
     (layout : Layout s id (Capture.stepCx st) "n") :
     ∀ e ∈ p.arms q b, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e := by
   have ext : Layout s id (localCx st) "n" :=
     ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
-  have first : Body id "n" (localCx st) (localEnv st) 15 996 [] (result 143 1) :=
-    .ret _ _ rfl (hits (⟨143,153⟩,.state) (by
-      simp [GuardSites.writes,GuardSites.marks,LocalTail.Writes.thenWrite,returned]))
-      (.lit 1 (dispatch _ (by unfold Syntax.Inside; decide)))
+  have lower := a.left
+  have upper := a.right
+  have middle := a.before
+  have order := a.within
+  have next := a.next
+  have room := a.room
+  simp only [Syntax.Inside] at room
+  have first : Body id "n" (localCx st) (localEnv st) 15 996 [] (result p.first 1) :=
+    .ret _ _ rfl (hits (⟨p.first,p.first+10⟩,.state) (by
+      simp [ActionSites.writes,GuardSites.marks,LocalTail.Writes.thenWrite,returned]))
+      (.lit 1 (dispatch _ (by simp only [Syntax.Inside]; omega)))
   have localHits : Mixed.Names (localCx st) p.writes.names := names
-  have last : Body id "n" (localCx st) (localEnv st) 15 996 [] (readX 198) :=
-    .ret _ _ rfl (hits _ (.head _)) (.read (Witness.ident "x" 205) (localHits _ (.head _)) rfl rfl)
+  have last : Body id "n" (localCx st) (localEnv st) 15 996 [] (readX p.last) :=
+    .ret _ _ rfl (hits _ (.head _)) (.read (Witness.ident "x" (p.last+7)) (localHits _ (.head _)) rfl rfl)
   intro e mem
-  simp only [GuardSites.arms,List.mem_cons,List.not_mem_nil,or_false] at mem
+  simp only [ActionSites.arms,List.mem_cons,List.not_mem_nil,or_false] at mem
   rcases mem with rfl | rfl | rfl
   · exact first.preserves ext
-  · exact pack (p.block_arm q b loc layout dispatch
+  · exact pack (p.test.block_at p.arm.lo p.restored q b a.condition a.room layout dispatch
       (fun p hp => names p (.tail _ hp)) (hits _ (.tail _ (.tail _ (.head _)))))
   · exact last.preserves ext
 
@@ -63,40 +69,67 @@ structure BoundAgreement (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
   label : t.invNames = ["safe"]
   exactModel : ∃ next, t.model.M = Capture.target next
 
-private theorem close {e es} {w : LocalTail.Writes} (v : Valid (graph [bindAt e] (choiceOf es)) "demo" src)
-    (walk : BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindAt e] (choiceOf es)
-      (w.types ++ sumWrites) w.names)
-    (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ sumWrites) →
+/-- Retain the actual binding site and initializer writes along with
+the ordered choice. The site arguments specialize to the old contract. -/
+structure SiteAgreement (x : Nat) (stmt : Span) (ps : TypeWrites) (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
+    (src : Source) (t : TFull) : Prop where
+  names : ∃ last, Front.run (graph [bindSite x stmt e] (choiceOf es)) "demo" = .ok last ∧
+    Mixed.Names (Capture.stepCx last) w.names
+  accepted : Corresponds (graph [bindSite x stmt e] (choiceOf es)) src (w.types ++ ps) t
+  ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
+  global : t.model.M.GlobalC
+  paths : ReachTransport src t.model.M
+  safety : SourceSafe src ↔ Pipeline.SafeC t.model.M
+  label : t.invNames = ["safe"]
+  exactModel : ∃ next, t.model.M = Capture.target next
+
+theorem SiteAgreement.original {e es w t}
+    (a : SiteAgreement 122 ⟨118,142⟩ sumWrites e es w src t) : BoundAgreement e es w src t :=
+  ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
+
+private theorem close {x stmt ps e es} {w : LocalTail.Writes} (v : Valid (graph [bindSite x stmt e] (choiceOf es)) "demo" src)
+    (walk : BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindSite x stmt e] (choiceOf es)
+      (w.types ++ ps) w.names)
+    (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ ps) →
       Dispatch st → Mixed.Names (Capture.stepCx st) w.names →
       Layout src.layout id (Capture.stepCx st) "n" →
-      ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindAt e] (choiceOf es) = .ok next ∧
-        (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindAt e] (choiceOf es))
+      ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt e] (choiceOf es) = .ok next ∧
+        (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindSite x stmt e] (choiceOf es))
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ OrderedFrom e src.layout es elabCfg next.a) :
-    ∃ t, BoundAgreement e es w src t := by
+    ∃ t, SiteAgreement x stmt ps e es w src t := by
   obtain ⟨t,next,c,label,exactModel,ordered,resolved⟩ := BlockAt.MethodSites.realize_file
     (d := .standard) (o := 42) (p := .standard) walk v
     (cert := fun a => OrderedFrom e src.layout es elabCfg a.a) make
-  have corr : Corresponds (graph [bindAt e] (choiceOf es)) src (w.types ++ sumWrites) t := c
-  obtain ⟨global,paths,safe⟩ := corr.scalar_safety (ss := [bindAt e])
+  have corr : Corresponds (graph [bindSite x stmt e] (choiceOf es)) src (w.types ++ ps) t := c
+  obtain ⟨global,paths,safe⟩ := corr.scalar_safety (ss := [bindSite x stmt e])
     (e := choiceOf es) v exactModel
   refine ⟨t,resolved,corr,?_,global,paths,safe,label,next,exactModel⟩
   rw [exactModel]
   exact ordered
 
+theorem ActionSites.accepted {p : ActionSites} {c : Int} (v : Valid (p.model c q b) "demo" src) :
+    ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (p.arms q b) p.writes src t := by
+  have a := ActionSites.placed v
+  apply close v a.traversal
+  intro id st hits dispatch names layout
+  obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
+  have base := start (p.base,.state) (by simp [ActionSites.totals,ActionSites.flat])
+  have sub : Syntax.Inside ⟨89,233⟩ ⟨89,142⟩ := by unfold Syntax.Inside; decide
+  have first := a.start.binary.1
+  have init : ∃ t, Number id (Capture.stepCx st) "n" Γ 16 997 (p.init c) t := by
+    exact ⟨_,.op _ true (.op _ true (.field (Δ := Γ) (Witness.ident "n" p.field) rfl rfl base)
+      (.lit 1 (dispatch _ (sub.trans first.binary.2.1.span)))
+      (dispatch _ (sub.trans first.binary.1.span)) (dispatch _ (sub.trans first.binary.2.1.span)))
+      (.lit c (dispatch _ (sub.trans a.start.binary.2.1.span)))
+      (dispatch _ (sub.trans first.span)) (dispatch _ (sub.trans a.start.binary.2.1.span))⟩
+  obtain ⟨_,form⟩ := init
+  exact composeAt p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+
 /-- No placement or checker premise beyond independent validity. -/
 theorem GuardSites.accepted {p : GuardSites} {c : Int} (v : Valid (p.model c q b) "demo" src) :
     ∃ t, BoundAgreement (adjusted c) (p.arms q b) p.writes src t := by
-  have loc := GuardSites.location v
-  apply close v (p.traversal c q b loc)
-  intro id st hits dispatch names layout
-  obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
-  have base := start (⟨128,132⟩,.state) (by simp [sumWrites,flatWrites])
-  have init : ∃ t, Number id (Capture.stepCx st) "n" Γ 16 997 (adjusted c) t := by
-    refine ⟨_,.op _ true (.op _ true (.field (Δ := Γ) (Witness.ident "n" 133) rfl rfl base)
-      (.lit 1 ?_) ?_ ?_) (.lit c ?_) ?_ ?_⟩
-    all_goals apply dispatch; simp [Syntax.Inside,Expr.sp,Witness.field] <;> decide
-  obtain ⟨_,form⟩ := init
-  exact composeFrom layout form (LexicalGuard.arms p q b loc reads dispatch names layout)
+  obtain ⟨t,a⟩ := ActionSites.accepted (p := .original p) (c := c) (q := q) (b := b) v
+  exact ⟨t,a.original⟩
 
 /-- Vary only the final literal of the outer sum. At c = 1 this
 specializes to the original three-arm request. -/

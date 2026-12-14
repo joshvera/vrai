@@ -25,6 +25,7 @@ import Pipeline.Surface.Tr.Preservation.LexicalEvents
 import Pipeline.Surface.Tr.Preservation.PureGuard
 import Pipeline.Surface.Tr.Preservation.PureSafety
 import Pipeline.Surface.Tr.Preservation.PureMove
+import Pipeline.Surface.Tr.Preservation.PureActionMove
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -346,7 +347,23 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.GuardSites.safe_at,
       ``LexicalGuard.GuardSites.unsafe_at,
       ``LexicalGuard.GuardSites.touching,
-      ``LexicalGuard.GuardSites.overlaps] do
+      ``LexicalGuard.GuardSites.overlaps,
+      ``LexicalGuard.composeAt,
+      ``LexicalGuard.GuardSites.block_at,
+      ``LexicalGuard.ActionSites.shape,
+      ``LexicalGuard.ActionSites.placed,
+      ``LexicalGuard.ActionSites.Placed.room,
+      ``LexicalGuard.ActionSites.Placed.ranges,
+      ``LexicalGuard.ActionSites.Placed.branches,
+      ``LexicalGuard.ActionSites.Placed.traversal,
+      ``LexicalGuard.ActionSites.accepted,
+      ``LexicalGuard.SiteAgreement.two_steps,
+      ``LexicalGuard.ActionSites.raw,
+      ``LexicalGuard.ActionSites.events,
+      ``LexicalGuard.ActionSites.safe_at,
+      ``LexicalGuard.ActionSites.unsafe_at,
+      ``LexicalGuard.ActionSites.valid_pair,
+      ``LexicalGuard.ActionSites.overlaps] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2855,6 +2872,50 @@ private def movedOperand : IO Unit := do
       throw (IO.userError "overlap passed independent validity")
   IO.println "moved shadow rejected three overlapping layouts = true"
 
+open LexicalGuard.ActionSites (relocated tight) in
+private def movedAction : IO Unit := do
+  let good := relocated.model (-1) 1 4
+  let bad := relocated.model 0 1 4
+  let _ ← check "action sites reset" good 0 [1,0,0] false
+  let _ ← check "action sites restored" good 1 [1,1,1] false
+  let _ ← check "action sites outer overflow" good i64max [] true
+  let _ ← check "action sites witness" bad 1 [1,2,2] false
+  let _ ← check "action sites disabled" bad 2 [1,3] false
+  let t ← check "action sites inner overflow" (relocated.model 1 (i64max-2) 2) 1 [1,3] true
+  unless decide (LexicalGuard.after t.cfg 1 t.next =
+      some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "action sites error out of order")
+  IO.println "action sites error between surviving returns = true"
+  checkEnd "action sites loop" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "action sites violation" bad [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  let _ ← check "action sites tight loop" (tight.model (-1) 1 4) 1 [1,1,1] false
+  let _ ← check "action sites tight violation" (tight.model 0 1 4) 1 [1,2,2] false
+  let .ok st := Pipeline.Surface.Front.run good "demo" | throw (IO.userError "action sites refused")
+  let cx := Fragment.Capture.stepCx st
+  let some (.def_ owner) := cx.tyAtRec 0 ⟨123,127⟩ | throw (IO.userError "action sites missing self")
+  for (lo,hi) in [(144,154),(184,194),(196,206)] do
+    let some (.def_ id) := cx.tyAtRec 0 ⟨lo,hi⟩ | throw (IO.userError "action sites missing record")
+    unless id == owner do throw (IO.userError "action sites wrong record owner")
+    let .error _ := trFull {st with tyAt := st.tyAt.erase (0,lo,hi)}
+      | throw (IO.userError "action sites skipped record")
+  for (lo,hi) in [(123,129),(129,130),(130,139),(123,139),(151,152),(191,192),(203,204)] do
+    let some .int := cx.tyAtRec 0 ⟨lo,hi⟩ | throw (IO.userError s!"action sites missing integer {lo}")
+  for (lo,hi) in [(123,130),(128,132),(128,134),(137,138),(141,142),(128,142),
+      (143,153),(150,151),(185,195),(192,193),(198,208),(205,206)] do
+    unless (cx.tyAtRec 0 ⟨lo,hi⟩).isNone do throw (IO.userError "action sites unexpected type")
+  for (pos,old) in [(191,192),(203,205)] do
+    let some (.local_ "x") := cx.resAtRec 0 ⟨pos,pos+1⟩ | throw (IO.userError "action sites lost x")
+    unless (cx.resAtRec 0 ⟨old,old+1⟩).isNone do throw (IO.userError "action sites stale lookup")
+    let erased := st.resAt.erase (0,pos,pos+1)
+    let stale := {st with resAt := erased.insert (0,old,old+1) (.local_ "x")}
+    let .error _ := trFull stale | throw (IO.userError "action sites accepted stale return")
+  IO.println "action sites flattened sum and three return recordings = true"
+  for p in [{relocated with offset := ⟨129,139⟩},{relocated with first := 145},
+      {tight with restored := 182},{relocated with last := 195},{tight with last := 220}] do
+    unless (Fragment.bounded (p.model (-1) 1 4) "demo").isNone do
+      throw (IO.userError "action sites invalid boundary admitted")
+  IO.println "action sites five invalid boundaries rejected = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3356,6 +3417,7 @@ private def deadlockControls : IO Unit := do
   pureGuards
   pureSafety
   movedOperand
+  movedAction
   namedEquivalence
   namedForward
   invariantMove

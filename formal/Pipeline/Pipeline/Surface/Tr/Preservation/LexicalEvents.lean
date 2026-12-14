@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.PureOperand
+import Pipeline.Surface.Tr.Preservation.PureSites
 import Pipeline.Surface.Tr.Preservation.LexicalGuard
 
 /-! # Experimental #249, ordered action events after a strict receiver let
@@ -65,18 +65,18 @@ abbrev localEnv (st : Check.St) := Γ.extend ((Capture.stepCx st).name "x") .int
 
 /-- Any arm proof yielding the actual translation and evaluation can
 participate, including an arm outside the original Body grammar. -/
-theorem composeFrom {v : SExpr} {st : Check.St} {t}
+theorem composeAt (x : Nat) (stmt : Span) {v : SExpr} {st : Check.St} {t}
     (layout : Layout s id (Capture.stepCx st) "n")
     (init : Number id (Capture.stepCx st) "n" Γ 16 997 v t)
     (arms : ∀ e ∈ es, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e) :
-    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [bindAt v] (choiceOf es) = .ok a ∧
-      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindAt v] (choiceOf es))
+    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt v] (choiceOf es) = .ok a ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindSite x stmt v] (choiceOf es))
         (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedFrom v s es elabCfg a.a := by
   obtain ⟨ts,steps,each⟩ := siblings (k := 995) arms
   obtain ⟨us,also,all⟩ := alternatives (k := 995) es arms
   obtain rfl := Except.ok.inj (steps.symm.trans also)
-  have src : (Witness.ident "x" 122).text ≠ "self" := by decide
-  have dst : (Capture.stepCx st).name (Witness.ident "x" 122).text ≠ "self" := by
+  have src : (Witness.ident "x" x).text ≠ "self" := by change "x" ≠ "self"; decide
+  have dst : (Capture.stepCx st).name (Witness.ident "x" x).text ≠ "self" := by
     change "step.x" ≠ "self"; decide
   refine ⟨_,Order.translate_bind init layout (a := Ta.any ts) ?_,?_,?_⟩
   · unfold blockTr choiceOf
@@ -87,7 +87,7 @@ theorem composeFrom {v : SExpr} {st : Check.St} {t}
     rfl
   · intro n
     have env := RelatedEnv.start "n" n st
-    exact strictLet env rfl src dst (init.evaluate s env none) (fun _ ext => all ext)
+    exact strictLet env (by simp [one,Witness.ident,short]; rfl) src dst (init.evaluate s env none) (fun _ ext => all ext)
   intro n
   have env := RelatedEnv.start "n" n st
   rcases (init.evaluate s env none).casesOf with ⟨no,err⟩ | ⟨i,yes,ok⟩
@@ -95,6 +95,15 @@ theorem composeFrom {v : SExpr} {st : Check.St} {t}
     exact ⟨_,rfl,.cons ⟨[],rfl,rfl,rfl⟩ .nil⟩
   · simp only [after,beforeFrom,Ta.letAct,Ta.any,yes,ok]
     exact ⟨_,rfl,each (env.extend src dst i)⟩
+
+theorem composeFrom {v : SExpr} {st : Check.St} {t}
+    (layout : Layout s id (Capture.stepCx st) "n")
+    (init : Number id (Capture.stepCx st) "n" Γ 16 997 v t)
+    (arms : ∀ e ∈ es, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e) :
+    ∃ a : Step, blockTr Γ (Capture.stepCx st) 1000 [bindAt v] (choiceOf es) = .ok a ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindAt v] (choiceOf es))
+        (evalActionM elabCfg (targetEnv n) a.a)) ∧ OrderedFrom v s es elabCfg a.a :=
+  composeAt 122 ⟨118,142⟩ layout init arms
 
 theorem compose {st : Check.St} {t}
     (layout : Layout s id (Capture.stepCx st) "n")
@@ -227,18 +236,18 @@ initializer at 156 and the return at 192 both read the outer x. Only
 the path at 179 reads the local declared inside the comparison. -/
 def innerNames : LocalWrites := [(⟨192,193⟩,"x"),(⟨179,180⟩,"x"),(⟨156,157⟩,"x")]
 
-theorem GuardSites.block_arm (p : GuardSites) (q b : Int) {st : Check.St}
-    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b))
+theorem GuardSites.block_at (p : GuardSites) (lo pos : Nat) (q b : Int) {st : Check.St}
+    (loc : Syntax.Located ⟨lo,pos⟩ (p.condition q b))
+    (inside : Syntax.Inside ⟨89,233⟩ ⟨lo,pos⟩)
     (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
-    (names : Mixed.Names (Capture.stepCx st) (xNames 185 ++ p.marks.names))
-    (record : (Capture.stepCx st).tyAtRec 0 ⟨185,195⟩ = some (.def_ id)) :
+    (names : Mixed.Names (Capture.stepCx st) (xNames pos ++ p.marks.names))
+    (record : (Capture.stepCx st).tyAtRec 0 ⟨pos,pos+10⟩ = some (.def_ id)) :
     Preserves s 14 994 (localEnv st) (localCx st) "n"
-      [.require (p.condition q b) p.req] (readX 185) := by
+      [.require (p.condition q b) p.req] (readX pos) := by
   have ext : Layout s id (localCx st) "n" :=
     ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
-  have localHits : Mixed.Names (localCx st) (xNames 185 ++ p.marks.names) := names
-  have placed := Sequential.widen (p.fits loc) (outer := ⟨89,233⟩)
-    (by unfold Syntax.Inside; decide)
+  have localHits : Mixed.Names (localCx st) (xNames pos ++ p.marks.names) := names
+  have placed := Sequential.widen (p.fits loc) inside
   have num (sp : Span) (mem : (sp,TypeMark.number) ∈ p.marks.types) :=
     disp sp (placed.1.inside _ mem)
   have init : ∃ t, Operand id (localCx st) (localEnv st) 12 986 (p.sum q) t := by
@@ -256,8 +265,17 @@ theorem GuardSites.block_arm (p : GuardSites) (q b : Int) {st : Check.St}
     (by change "step.x" ≠ "self"; decide)
     (Witness.ident "x" p.inner) rfl (localHits _ (.tail _ (.head _)))
   refine require_scope p.cmp _ left (.base (.lit b ?_)) ?_ ?_ ext
-    (.ret _ _ rfl record (.read (Witness.ident "x" 192) (localHits _ (.head _)) rfl rfl))
+    (.ret _ _ rfl record (.read (Witness.ident "x" (pos+7)) (localHits _ (.head _)) rfl rfl))
   all_goals apply num; simp [GuardSites.marks,Expr.sp,blockAt]
+
+theorem GuardSites.block_arm (p : GuardSites) (q b : Int) {st : Check.St}
+    (loc : Syntax.Located ⟨153,185⟩ (p.condition q b))
+    (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
+    (names : Mixed.Names (Capture.stepCx st) (xNames 185 ++ p.marks.names))
+    (record : (Capture.stepCx st).tyAtRec 0 ⟨185,195⟩ = some (.def_ id)) :
+    Preserves s 14 994 (localEnv st) (localCx st) "n"
+      [.require (p.condition q b) p.req] (readX 185) :=
+  p.block_at 153 185 q b loc (by unfold Syntax.Inside; decide) layout disp names record
 
 theorem block_arm (q b : Int) {st : Check.St}
     (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
