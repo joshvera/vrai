@@ -34,6 +34,8 @@ inductive Mark where
   | ctor (owner : String) (path : _root_.Surface.Path) (sp : Span)
   | use (owner : String) (r : LocalRef)
   | root (owner : String) (sp : Span)
+  | number (sp : Span)
+  | copy (r : LocalRef)
 
 inductive Atom (s : Schema) (ρ : Env) (sel : Bool) : SExpr → String → Mark → Prop where
   | ctor {owner path sp} (hit : Trace s ρ owner sel path) :
@@ -85,9 +87,11 @@ theorem Matches.push (a : Matches h ns ρ) (x o : String) :
     obtain ⟨ne,no⟩ := not_or.mp (mt List.mem_cons.mpr miss)
     simp [List.lookup_cons,beq_eq_false_iff_ne.mpr ne,a.other _ no]
 
-/-- Only use the old constructor inversion after a miss or qualification.
-A lexical hit records a local even when its spelling names a constructor. -/
-theorem Matches.atom {want sel} (a : Matches h ns ρ) (path : PathEnd h ns e)
+/-- Separate the single-name lexical test from constructor inversion.
+The miss case also excludes a state formal. -/
+theorem path_atom {want sel} (path : ∃ p sp, e = .mk (.path p) sp ∧
+    ∀ x, p.segments = [x] → (∃ o, ρ.lookup x.text = some (.tag o)) ∨
+      (ρ.lookup x.text = none ∧ (Sequential.locals h []).lookup x.text = none))
     (run : expr s h.1.isSome d ρ false want e = some t)
     (ctx : want = expect sel t.ty) :
     ∃ o p, t.ty = .tag o ∧ Atom s ρ sel e o p := by
@@ -101,18 +105,11 @@ theorem Matches.atom {want sel} (a : Matches h ns ρ) (path : PathEnd h ns e)
     | cons x xs =>
       cases xs with
       | nil =>
-        by_cases mem : x.text ∈ ns
-        · obtain ⟨o,hit⟩ := a.bound x.text mem
-          refine ⟨o,_,?_,.use ⟨x,q,sp⟩ hit⟩
+        rcases allowed x rfl with ⟨o,hit⟩ | ⟨free,miss⟩
+        · refine ⟨o,_,?_,.use ⟨x,q,sp⟩ hit⟩
           rw [expr] at run
           simp [resolveValue,hit] at run
           cases run; rfl
-        have miss : (Sequential.locals h []).lookup x.text = none := by
-          have no := (allowed x rfl).resolve_left mem
-          apply List.lookup_eq_none_iff.mpr
-          simp [Sequential.locals]
-          grind
-        have free := (a.other x.text mem).trans miss
         rw [expr] at run
         simp only [resolveValue,free,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
         obtain ⟨_,ctor,rfl⟩ := run
@@ -139,6 +136,25 @@ theorem Matches.atom {want sel} (a : Matches h ns ρ) (path : PathEnd h ns e)
             rfl
           cases old with
           | qualified name mem => exact ⟨o,_,rfl,.ctor (.qualified name mem)⟩
+
+/-- Only use the old constructor inversion after a miss or qualification.
+A lexical hit records a local even when its spelling names a constructor. -/
+theorem Matches.atom {want sel} (a : Matches h ns ρ) (path : PathEnd h ns e)
+    (run : expr s h.1.isSome d ρ false want e = some t)
+    (ctx : want = expect sel t.ty) :
+    ∃ o p, t.ty = .tag o ∧ Atom s ρ sel e o p := by
+  apply path_atom (h := h) _ run ctx
+  obtain ⟨p,sp,rfl,allowed⟩ := path
+  refine ⟨p,sp,rfl,?_⟩
+  intro x hx
+  by_cases mem : x.text ∈ ns
+  · exact .inl (a.bound _ mem)
+  have no := (allowed x hx).resolve_left mem
+  have miss : (Sequential.locals h []).lookup x.text = none := by
+    apply List.lookup_eq_none_iff.mpr
+    simp [Sequential.locals]
+    grind
+  exact .inr ⟨(a.other _ mem).trans miss,miss⟩
 
 /-- One pass over the successful source loop for both kinds of terminal.
 The terminal determines the owner. No caller supplies that owner, a list

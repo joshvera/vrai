@@ -44,9 +44,9 @@ theorem framed (base h) : Framed (replay base h) := by
     cases m <;> cases syn : st.synthetic <;>
       simp [put,TagLet.write,written,note,saveLocal,saveType,syn]
 
-theorem visit_cons {ty out} (b : Sequential.Binding)
+theorem visit_literal_cons {ty out lit negLit} (b : Sequential.Binding)
     (init : (exprAt (d+3) b.value none).run (inScope sc st) =
-      .ok ({ty},inScope sc t))
+      .ok ({ty,lit,negLit},inScope sc t))
     (rest : (visitAt (d+3) want ss e).run (inScope ((b.binder.text,ty,.none) :: sc) t) =
       .ok ({ty := result},out)) :
     (visitAt (d+3) want (b.stmt :: ss) e).run (inScope sc st) = .ok ({ty := result},out) := by
@@ -58,6 +58,14 @@ theorem visit_cons {ty out} (b : Sequential.Binding)
   simp only [List.length_singleton,beq_self_eq_true,↓reduceIte,pathText,List.map_cons,
     List.map_nil,String.intercalate_singleton,Check.bind,StateT.run_modify,pure_bind]
   exact rest
+
+theorem visit_cons {ty out} (b : Sequential.Binding)
+    (init : (exprAt (d+3) b.value none).run (inScope sc st) =
+      .ok ({ty},inScope sc t))
+    (rest : (visitAt (d+3) want ss e).run (inScope ((b.binder.text,ty,.none) :: sc) t) =
+      .ok ({ty := result},out)) :
+    (visitAt (d+3) want (b.stmt :: ss) e).run (inScope sc st) = .ok ({ty := result},out) :=
+  visit_literal_cons b init rest
 
 /-- The initializer runs before extending the nearest scope. The active
 scope is factored out of the exact state replay at every induction step. -/

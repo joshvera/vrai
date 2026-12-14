@@ -9,6 +9,7 @@ import Pipeline.Surface.Tr.FragmentTypedChecked
 import Pipeline.Surface.Tr.FragmentTypedTerms
 import Pipeline.Surface.Tr.FragmentNestedCopies
 import Pipeline.Surface.Tr.FragmentBranchOrder
+import Pipeline.Surface.Tr.FragmentInterleaveOrder
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -1328,4 +1329,42 @@ theorem complete (site : Site) :
   exact ⟨src,st,t,ps,ws,v,run,full,accepted,typed,retained,plan,final⟩
 
 end Witness.Initializers
+
+/-- Variant equality with interleaved integer literals and copies.
+All lexical and recording obligations follow from the source hypotheses. -/
+theorem TypedChain.Branch.mixed_complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : TypedChain.Branch.MixedCoverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, TypedChain.Branch.MixedPost src.layout h st := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,r,_,bodies,_,reads⟩ := TypedChain.Branch.mixed_terms v cases
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  refine ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,?_⟩
+  rw [r.prepared.file]
+  exact List.forall_mem_singleton.mpr reads
+
+namespace Witness.Interleave
+open TypedChain
+
+theorem complete (rev : Bool) :
+    ∃ src st t ps ws, Valid (graph rev) "tiny" src ∧ Front.run (graph rev) "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph rev) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Branch.Schedule src.layout (head rev) ps ws ∧
+      Final (head rev) ps st ∧ Final (head rev) ws st := by
+  obtain ⟨src,v⟩ := valid rev
+  obtain ⟨st,t,run,full,accepted,typed,retained,post⟩ := Branch.mixed_complete v (coverage rev)
+  obtain ⟨ps,ws,plan,final⟩ :=
+    (post _ (.head _) (head rev) (.tail _ (.tail _ (.head _)))).2 (outside rev)
+  exact ⟨src,st,t,ps,ws,v,run,full,accepted,typed,retained,plan,final⟩
+
+theorem restored :
+    ∃ src st t, Valid (graph true) "tiny" src ∧ Front.run (graph true) "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph true) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Branch.Schedule src.layout (head true) sourceOrder checkOrder ∧
+      Final (head true) sourceOrder st ∧ Final (head true) checkOrder st := by
+  obtain ⟨src,st,t,ps,ws,v,r,f,a,ty,keep,plan,x,y⟩ := complete true
+  obtain ⟨rfl,rfl⟩ := order plan
+  exact ⟨src,st,t,v,r,f,a,ty,keep,plan,x,y⟩
+
+end Witness.Interleave
 end Pipeline.Surface.Tr.Fragment

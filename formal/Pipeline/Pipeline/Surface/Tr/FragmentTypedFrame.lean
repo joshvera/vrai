@@ -29,6 +29,8 @@ def put (base : St) (h : Header) (st : St) : Mark → St
   | .ctor o path sp =>
     written st (headerKey h) path.span sp (eid base o) (index base o (spelling path))
   | .use o r => TagLet.write h (eid base o) r st
+  | .copy r => saveType (saveLocal st (headerKey h) r.path r.use.text) (headerKey h) r.ref .int
+  | .number sp => saveType st (headerKey h) sp .int
   | .root o sp => saveType st (headerKey h) sp (.def_ (eid base o))
 
 def replay (base : St) (h : Header) (ps : List Mark) (st : St) :=
@@ -38,6 +40,11 @@ def Read (base : St) (h : Header) (last : St) : Mark → Prop
   | .ctor o path sp => Owner base o ∧
     Reads last (headerKey h) o path sp (eid base o) (index base o (spelling path))
   | .use o r => Owner base o ∧ TagLet.ReadsLocal h last (eid base o) r
+  | .copy r => ∀ cx : Cx, cx.key = headerKey h →
+    {cx with st := last}.resAtRec 0 r.path = some (.local_ r.use.text) ∧
+    {cx with st := last}.tyAtRec 0 r.ref = some .int
+  | .number sp => ∀ cx : Cx, cx.key = headerKey h →
+    {cx with st := last}.tyAtRec 0 sp = some .int
   | .root o sp => Owner base o ∧ ∀ cx : Cx, cx.key = headerKey h →
     {cx with st := last}.tyAtRec 0 sp = some (.def_ (eid base o))
 

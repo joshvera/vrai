@@ -57,37 +57,101 @@ theorem Plan.translated {ps ws last id} (kind : h.2.kind = .fn) (sig : Signature
   obtain ⟨t,run⟩ := render_body (sp := sp) chain seen plain (k := 999) (by omega)
   exact ⟨t,Deep.predicate sig shape plain arity run⟩
 
-theorem terms (v : Valid g m src) (cases : Coverage g) :
+def Covered (h : Header) := Prior h ∨ Shape h
+
+def MixedCoverage (g : Graph) : Prop :=
+  ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Covered h ∨ Interleaved h
+
+theorem include_previous (cases : Coverage g) : MixedCoverage g :=
+  fun f hf h mem => .inl (cases f hf h mem)
+
+def MixedPost (s : Schema) (h : Header) (last : St) :=
+  (Covered h → Post s h last) ∧
+  (¬ Covered h → ∃ ps ws, Schedule s h ps ws ∧ Final h ps last ∧ Final h ws last)
+
+theorem mixed_step {f label} (v : Valid g m src) (hf : g.files = [f])
+    (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
+    (form : Covered h ∨ Interleaved h) :
+    Advance src.layout h (fun id mid =>
+      After h (MixedPost src.layout h) id mid ∧
+      (¬ (Scoped.Shape h ∨ ¬ Prior h) → Saved src.layout id h mid)) := by
+  intro id st hs ready scalar basis ds
+  by_cases earlier : Covered h
+  · obtain ⟨mid,run,tail,mode,units,keep,tables,read,saved⟩ :=
+      step v hf layout mem earlier ready scalar basis ds
+    exact ⟨mid,run,tail,mode,units,keep,tables,(fun last body unchanged =>
+      ⟨fun _ => read last body unchanged,fun miss => (miss earlier).elim⟩),saved⟩
+  have shape := form.resolve_left earlier
+  obtain ⟨ps,ws,plan⟩ := schedule v hf mem shape
+  have checked : Advance src.layout h (After h (Final h ps)) := by
+    obtain ⟨_,_,_,_,_,_,_,body,line,lim⟩ := plan
+    exact advance_line shape.1 body line lim
+  obtain ⟨mid,run,tail,mode,units,keep,tables,read⟩ :=
+    checked ready scalar basis ds
+  exact ⟨mid,run,tail,mode,units,keep,tables,(fun last body unchanged =>
+    ⟨fun yes => (earlier yes).elim,fun _ => by
+      have final := read last body unchanged
+      exact ⟨ps,ws,plan,final,final.1,fun m mem => final.2 m (plan.perm.mem_iff.mpr mem)⟩⟩),
+    fun miss => (miss (.inr (fun old => earlier (.inl old)))).elim⟩
+
+theorem Schedule.translated {ps ws last id} (kind : h.2.kind = .fn) (sig : Signature s h)
+    (plan : Schedule s h ps ws) (seen : Final h ps last) (plain : NamedLt.Plain last) :
+    Translated h id last := by
+  obtain ⟨ss,l,r,sp,outer,o,n,shape,chain,lim⟩ := plan
+  constructor
+  · intro _ act
+    cases act.act.symm.trans kind
+  intro _ arity
+  have room : n+18 ≤ 290 := by omega
+  obtain ⟨t,run⟩ := render_line (sp := sp) chain seen plain (k := 999) (by omega)
+  exact ⟨t,Deep.predicate sig shape plain arity run⟩
+
+theorem mixed_terms (v : Valid g m src) (cases : MixedCoverage g) :
     ∃ f mo sp xs ys paths id st checked last,
       Checked g m f src mo sp xs ys paths id st checked last ∧
       Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
-      ∀ h ∈ f.ast.items.flatMap headers, Post src.layout h last := by
+      ∀ h ∈ f.ast.items.flatMap headers, MixedPost src.layout h last := by
   have fields : ∃ label, src.layout.fields = [(label,.int)] := by
     apply Classify.fields_of_actions v
     intro file hf k mem act
-    rcases cases file hf k mem with (((old | ⟨fn,_⟩) | ⟨_,u⟩) | ⟨fn,_⟩) | ⟨fn,_⟩
+    rcases cases file hf k mem with ((((old | ⟨fn,_⟩) | ⟨_,u⟩) | ⟨fn,_⟩) | ⟨fn,_⟩) | ⟨fn,_⟩
     · exact old
     · cases fn.symm.trans act
     · cases u.kind.symm.trans act
     · cases fn.symm.trans act
     · cases fn.symm.trans act
+    · cases fn.symm.trans act
   obtain ⟨_,layout⟩ := fields
   obtain ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,tables,scalar,unit,post⟩ :=
-    produced_for (test := fun h => Scoped.Shape h ∨ ¬ Prior h) (reads := Post src.layout) v layout
-      (fun hf h mem => step v hf layout mem (cases _ (by rw [hf]; simp) h mem))
+    produced_for (test := fun h => Scoped.Shape h ∨ ¬ Prior h) (reads := MixedPost src.layout) v layout
+      (fun hf h mem => mixed_step v hf layout mem (cases _ (by rw [hf]; simp) h mem))
   have all : Translations f id last := by
     intro h mem
     obtain ⟨read,saved⟩ := post h mem
     have sig := (signature_inputs v r.prepared.file).typed h mem
-    by_cases prior : Prior h
-    · by_cases old : Scoped.Shape h
-      · obtain ⟨_,plan,final⟩ := (read.1 prior).1 old
-        exact plan.translated old.1 sig final r.plain
-      exact saved (fun bad => bad.elim old (fun no => no prior))
-    obtain ⟨_,_,plan,final,_⟩ := read.2 prior
-    have shape := (cases f (by rw [r.prepared.file]; simp) h mem).resolve_left prior
-    exact plan.translated shape.1 sig final r.plain
+    have form := cases f (by rw [r.prepared.file]; simp) h mem
+    by_cases earlier : Covered h
+    · have prev := read.1 earlier
+      by_cases prior : Prior h
+      · by_cases old : Scoped.Shape h
+        · obtain ⟨_,plan,final⟩ := (prev.1 prior).1 old
+          exact plan.translated old.1 sig final r.plain
+        exact saved (fun bad => bad.elim old (fun no => no prior))
+      obtain ⟨_,_,plan,final,_⟩ := prev.2 prior
+      exact plan.translated (Or.resolve_left earlier prior).1 sig final r.plain
+    obtain ⟨_,_,plan,final,_⟩ := read.2 earlier
+    exact plan.translated (form.resolve_left earlier).1 sig final r.plain
   exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,r.selected_terms scalar unit all,
     tables,fun h mem => (post h mem).1⟩
+
+theorem terms (v : Valid g m src) (cases : Coverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Post src.layout h last := by
+  obtain ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,bodies,tables,post⟩ :=
+    mixed_terms v (include_previous cases)
+  exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,bodies,tables,
+    fun h mem => (post h mem).1 (cases _ (by rw [r.prepared.file]; simp) h mem)⟩
 
 end Pipeline.Surface.Tr.Fragment.TypedChain.Branch
