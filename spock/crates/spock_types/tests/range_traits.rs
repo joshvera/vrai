@@ -592,3 +592,325 @@ fn a_trait_method_cannot_silently_drop_its_type_parameters() {
     let error = load("ranges.spock", &src, Some("m[Cell<0..=2>=Bit]")).unwrap_err();
     assert_eq!(error.message, "unsupported generic trait methods");
 }
+
+fn reference_query(body: &str) -> Result<(), String> {
+    let src = with_methods().replace(
+        "impl S {",
+        &format!(
+            "
+        fn project(s: S) -> any Cell<0..3> {{ s.a }}
+        fn inspect(x: any Cell<0..3>) -> Bool {{ x.read() }}
+        fn concrete(x: Bit) -> Bool {{ x.v }}
+        fn make(s: S) -> Bit {{ Bit {{ v: false }} }}
+        impl S {{ fn probe(&self) -> Bool {{ {body} }}"
+        ),
+    );
+    load_single(&src)
+}
+
+fn assert_opacity(result: Result<(), String>, diagnostic: &str) {
+    let message = result.unwrap_err();
+    assert!(message.contains("opaque") && message.contains(diagnostic), "{message}");
+}
+
+#[test]
+fn function_values_preserve_interface_returns() {
+    for body in [
+        "project(self).v",
+        "let f = project; f(self).v",
+        "let f = project; match f(self) { Bit { v } => v }",
+        "let f = project; let (x, _) = (f(self), true); x.v",
+    ] {
+        assert_opacity(reference_query(body), "fields cannot be");
+    }
+}
+
+#[test]
+fn function_values_accept_only_the_declared_interface() {
+    reference_query("inspect(self.a)").unwrap();
+    reference_query("let f = inspect; f(self.a)").unwrap();
+    reference_query("let p = project; let f = inspect; f(p(self))").unwrap();
+    assert_opacity(reference_query("let f = inspect; f(Bit { v: true })"), "argument");
+    assert_opacity(reference_query("let f = concrete; f(self.a)"), "argument");
+}
+
+#[test]
+fn concrete_and_interface_dispatchers_are_distinct_in_either_order() {
+    for bindings in [
+        "let f = inspect; let g = concrete; let p = project; let q = make;",
+        "let g = concrete; let f = inspect; let q = make; let p = project;",
+    ] {
+        reference_query(&format!("{bindings} f(p(self)) && g(q(self)) && q(self).v")).unwrap();
+        assert_opacity(reference_query(&format!("{bindings} p(self).v")), "fields cannot be");
+        assert_opacity(reference_query(&format!("{bindings} f(q(self))")), "argument");
+    }
+}
+
+#[test]
+fn typed_closure_parameters_and_results_preserve_opacity() {
+    assert_opacity(
+        query("let f = fn(x: any Cell<0..3>) -> Bool { x.v }; true"),
+        "fields cannot be",
+    );
+    query("let f = fn(x: any Cell<0..3>) -> Bool { x.read() }; f(self.a)").unwrap();
+    query("let f: fn(any Cell<0..3>) -> Bool = fn(x) { x.read() }; f(self.a)").unwrap();
+    assert_opacity(query("let f = fn() -> any Cell<0..3> { self.a }; f().v"), "fields cannot be");
+    query("let f = fn() -> any Cell<0..3> { self.a }; f().read()").unwrap();
+}
+
+fn action_result(declaration: &str, init: &str) -> Result<(), String> {
+    let src = with_methods()
+        .replace("impl S {", &format!("{declaration} impl S {{"))
+        .replace("let a = Cell::<0..3>::new(); S { a }", init);
+    load_single(&src)
+}
+
+#[test]
+fn action_yields_cannot_expose_a_cell_as_concrete() {
+    let init = "let a = Cell::<0..3>::new(); let bit = reveal(a);
+                require bit.v; let a = Cell::<0..3>::new(); S { a }";
+    for body in ["x", "if true { x } else { x }", "match true { true => x, false => x }"] {
+        let decl = format!("action reveal(x: any Cell<0..3>) -> Bit {{ {body} }}");
+        assert_opacity(action_result(&decl, init), "return");
+    }
+}
+
+#[test]
+fn ordinary_actions_preserve_declared_results_through_tail_calls() {
+    let decl = "action pass(x: any Cell<0..3>) -> any Cell<0..3> { x }
+                action relay(x: any Cell<0..3>) -> any Cell<0..3> { pass(x) }";
+    action_result(
+        decl,
+        "let a = Cell::<0..3>::new(); let b = relay(a); require b.read(); S { a: b }",
+    )
+    .unwrap();
+    assert_opacity(
+        action_result(
+            decl,
+            "let a = Cell::<0..3>::new(); let b = relay(a);
+        require b.v; S { a: b }",
+        ),
+        "fields cannot be",
+    );
+    assert_opacity(
+        action_result(
+            "action fake() -> any Cell<0..3> { Bit { v: true } }",
+            "let a = fake(); S { a }",
+        ),
+        "return",
+    );
+    action_result(
+        "action pass(x: Bit) -> Bit { x }",
+        "let bit = pass(Bit { v: true });
+        require bit.v; let a = Cell::<0..3>::new(); S { a }",
+    )
+    .unwrap();
+}
+
+#[test]
+fn inline_callbacks_cannot_smuggle_an_interface_into_an_option() {
+    for body in [
+        "match Some(true).map(fn(x: Bool) { self.a }) { Some(cell) => cell.v, None => false }",
+        "match Some(true).map(fn(x: Bool) { (x, (self.a, true)) }) { Some((_, (cell, _))) => cell.v, None => false }",
+        "match Some(true).map(fn(x: Bool) { if x { self.a } else { Bit { v: true } } }) { Some(cell) => cell.v, None => false }",
+    ] {
+        assert_opacity(query(body), "callback");
+    }
+    query("match Some(true).map(fn(x: Bool) { Bit { v: x } }) { Some(cell) => cell.v, None => false }").unwrap();
+}
+
+#[test]
+fn named_and_generated_callbacks_enforce_the_same_boundary() {
+    for body in [
+        "match Some(self).map(project) { Some(cell) => cell.v, None => false }",
+        "let f = project; [self].map(f)[0].v",
+        "let f = inspect; [Bit { v: true }].map(f)[0]",
+        "Some(Bit { v: true }).map(inspect).unwrap_or(false)",
+    ] {
+        assert_opacity(reference_query(body), "callback");
+    }
+    reference_query("[Bit { v: true }].map(concrete)[0]").unwrap();
+    reference_query("let f = make; Some(self).map(f).unwrap_or(Bit { v: false }).v").unwrap();
+}
+
+#[test]
+fn map_lookup_cannot_compare_opaque_keys() {
+    let map = "let yes = Bit { v: true }; let no = Bit { v: false };
+               let lookup = { yes -> true, no -> false };";
+    for key in ["self.a", "if true { yes } else { self.a }"] {
+        assert_opacity(query(&format!("{map} lookup[{key}]")), "compared");
+    }
+    assert_opacity(
+        query(
+            "let lookup = { (true, Bit { v: true }) -> true };
+        lookup[(true, self.a)]",
+        ),
+        "compared",
+    );
+    query(&format!("{map} lookup[yes]")).unwrap();
+}
+
+#[test]
+fn membership_cannot_compare_opaque_elements() {
+    assert_opacity(query("self.a in {Bit { v: true }}"), "compared");
+    query("Bit { v: true } in {Bit { v: true }}").unwrap();
+}
+
+#[test]
+fn declared_callback_types_and_nested_calls_preserve_interfaces() {
+    let src = with_methods().replace(
+        "impl S {",
+        "
+        fn project(s: S) -> any Cell<0..3> { s.a }
+        fn inspect(x: any Cell<0..3>) -> Bool { x.read() }
+        fn use_cell(s: S, p: fn(S) -> any Cell<0..3>, f: fn(any Cell<0..3>) -> Bool) -> Bool {
+            f(p(s))
+        }
+        impl S { fn probe(&self) -> Bool { use_cell(self, project, inspect) }",
+    );
+    load_single(&src).unwrap();
+    load_single(&src.replace("project, inspect", "fn(s) { s.a }, fn(x) { x.read() }")).unwrap();
+    assert_opacity(load_single(&src.replace("f(p(s))", "p(s).v")), "fields cannot be");
+    for body in [
+        "let f: fn(S) -> Bit = project; f(self).v",
+        "let f: fn(Bit) -> Bool = inspect; f(Bit { v: false })",
+        "let f = if true { project } else { make }; f(self).v",
+        "let f = if true { make } else { project }; f(self).v",
+    ] {
+        let error = reference_query(body).unwrap_err();
+        assert!(error.contains("expected"), "{error}");
+    }
+}
+
+#[test]
+fn generic_callback_inference_preserves_declared_interfaces() {
+    let src = with_methods().replace(
+        "impl S {",
+        "
+        fn apply<T>(x: any Cell<0..3>, f: fn(any Cell<0..3>) -> T) -> T { f(x) }
+        impl S { fn probe(&self) -> Bool { apply(self.a, fn(x) { x.v }) }",
+    );
+    if !cfg!(feature = "experimental-upstream") {
+        assert_eq!(load_single(&src).unwrap_err(), "unsupported generic functions");
+        return;
+    }
+    assert_opacity(load_single(&src), "fields cannot be");
+    load_single(&src.replace("x.v", "x.read()")).unwrap();
+}
+
+#[test]
+fn action_result_provenance_is_per_component() {
+    let decl = "action pair(x: any Cell<0..3>) -> (any Cell<0..3>, Bit) {
+                    (x, Bit { v: false })
+                }";
+    let init = "let a = Cell::<0..3>::new(); let (cell, bit) = pair(a);
+                require cell.read() && bit.v; S { a: cell }";
+    assert_opacity(action_result(decl, &init.replace("cell.read()", "cell.v")), "fields cannot be");
+    action_result(decl, init).unwrap();
+    assert_opacity(
+        action_result(&decl.replace("(any Cell<0..3>, Bit)", "(Bit, Bit)"), init),
+        "return",
+    );
+}
+
+#[test]
+fn generated_callback_inputs_are_concrete_but_captures_keep_their_interfaces() {
+    assert_opacity(
+        query("Some(Bit { v: false }).map(fn(x: any Cell<0..3>) { x.v }).unwrap_or(false)"),
+        "callback",
+    );
+    assert_opacity(query("[true].fold(self.a, fn(cell, x) { cell }).v"), "accumulator");
+    query("[true].fold(Bit { v: true }, fn(cell, x) { cell }).v").unwrap();
+    query("Some(true).map(fn(x) { self.a.read() }).unwrap_or(false)").unwrap();
+    assert_opacity(
+        query("true in {true}.map(fn(x) { self.a }).map(fn(cell) { cell.v })"),
+        "callback",
+    );
+    assert_opacity(query("{true -> true}.map_values(fn(x) { self.a })[true].v"), "callback");
+}
+
+#[test]
+fn lookup_like_operations_preserve_the_comparison_boundary() {
+    let prefix = "let bit = Bit { v: true }; let edges = {(bit, bit)};";
+    assert_opacity(query(&format!("{prefix} bit in edges.reachable(self.a)")), "compared");
+    query(&format!("{prefix} bit in edges.reachable(bit)")).unwrap();
+    for method in
+        ["contains_key(self.a)", "remove(self.a).is_empty()", "update(self.a, false)[bit]"]
+    {
+        let src = format!("{prefix} let m = {{bit -> true}}; m.{method}");
+        assert_opacity(query(&src), "argument");
+        query(&src.replace("self.a", "bit")).unwrap();
+    }
+}
+
+#[test]
+fn action_target_equality_cannot_probe_interface_values() {
+    assert_opacity(query("steps_to(self.a.tick(), Bit { v: true })"), "compared");
+    assert_opacity(query("steps_to(self.a.tick(), self.a)"), "compared");
+    query("steps_to(self.next(), self)").unwrap();
+}
+
+#[test]
+fn generated_try_success_locals_retain_the_interface_on_each_path() {
+    let src = with_methods().replace(
+        "impl S {",
+        "
+        impl S { fn probe(&self, flag: Option<Bool>) -> Option<Bool> {
+            let cell = if flag? { self.a } else { self.a }; Some(cell.v)
+        }",
+    );
+    assert_opacity(load_single(&src), "fields cannot be");
+    let valid = src.replace("cell.v", "cell.read()");
+    load_single(&valid).unwrap();
+    assert_opacity(
+        load_single(&valid.replace("else { self.a }", "else { Bit { v: true } }")),
+        "no definite",
+    );
+    load_single(&src.replace("self.a", "Bit { v: true }")).unwrap();
+}
+
+#[test]
+fn concrete_trait_method_aliases_use_the_implementation_signature() {
+    let src = with_methods()
+        .replace("trait Cell<T> {", "trait Cell<T> { fn seen(&self, other: any Cell<0..3>) -> Bool;")
+        .replace("fn read(&self) -> Bool {", "fn seen(&self, other: any Cell<0..3>) -> Bool { other.read() } fn read(&self) -> Bool {")
+        .replace("impl S {", "impl S { fn probe(&self) -> Bool { let b = Bit { v: false }; b.seen(self.a) }");
+    load_single(&src).unwrap();
+    assert_opacity(load_single(&src.replace("b.seen(self.a)", "b.seen(b)")), "argument");
+}
+
+#[test]
+fn model_state_cannot_turn_an_interface_result_into_a_concrete_receiver() {
+    let src = with_methods().replace(
+        "model m { init = S::init; next = S::next; }",
+        "
+        action initial() -> any Cell<0..3> { Cell::<0..3>::new() }
+        action advance(x: Bit) -> Bit { require x.v; x }
+        model m { init = initial; next = advance; }",
+    );
+    assert_opacity(load_single(&src), "state");
+    load_single(
+        &src.replace("-> any Cell<0..3> { Cell::<0..3>::new() }", "-> Bit { Bit { v: true } }"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn generated_state_calls_require_concrete_inputs() {
+    for setting in ["invariants = [probe];", "properties = [check];"] {
+        let src = with_methods().replace(
+            "model m { init = S::init; next = S::next; }",
+            &format!(
+                "
+            action initial() -> Bit {{ Bit {{ v: true }} }}
+            action advance(x: Bit) -> Bit {{ x }}
+            fn probe(x: any Cell<0..3>) -> Bool {{ x.read() }}
+            fn check() -> Temporal {{ always(fn(x: any Cell<0..3>) {{ x.v }}) }}
+            model m {{ init = initial; next = advance; {setting} }}"
+            ),
+        );
+        assert_opacity(load_single(&src), "callback argument");
+        load_single(&src.replace("x: any Cell<0..3>", "x: Bit").replace("x.read()", "x.v"))
+            .unwrap();
+    }
+}

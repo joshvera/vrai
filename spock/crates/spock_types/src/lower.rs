@@ -1212,6 +1212,26 @@ enum Ctx {
     Formula,
 }
 
+/// Look up annotations on the resolved declaration, even for a method alias.
+enum Arguments<'a> {
+    Concrete,
+    Function(FnId),
+    Action(ActionId),
+    Indirect(&'a [Opaque]),
+}
+
+impl Arguments<'_> {
+    fn shapes<'a>(&'a self, lowerer: &'a Lowerer<'_>) -> &'a [Opaque] {
+        let key = match self {
+            Self::Concrete => return &[],
+            Self::Indirect(shapes) => return shapes,
+            Self::Function(id) => &lowerer.program.fns[id.index()].name,
+            Self::Action(id) => &lowerer.program.actions[id.index()].name,
+        };
+        lowerer.param_opaque.get(key).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// A call of an action, lowered: `self.step(p)`, `State::step(s, p)`.
 struct ActionCall {
     action: ActionId,
@@ -1252,6 +1272,7 @@ struct Body {
     file: u32,
     /// Opacity shape of any local holding `any Trait` or a tuple containing one.
     local_opaque: HashMap<LocalId, Opaque>,
+    action_return: Opaque,
     /// Span of the first trait constructor (`Net::init()`) called in this body, if any.
     trait_ctor_span: Option<ir::Span>,
 }
@@ -1431,6 +1452,7 @@ impl<'a> Lowerer<'a> {
             ctx,
             file: self.unit().index,
             local_opaque: HashMap::new(),
+            action_return: Opaque::None,
             trait_ctor_span: None,
         }
     }
@@ -2008,9 +2030,10 @@ impl<'a> Lowerer<'a> {
                 Ok(self.intern(Type::Range { lo, hi }))
             }
             TypeExprKind::Fn { params, ret } => {
+                let opacity = self.fn_opacity(params, ret);
                 let params = params.iter().map(|p| self.ty(p)).collect::<R<Vec<_>>>()?;
                 let ret = self.ty(ret)?;
-                Ok(self.intern_fn_type(params, ret, t.span))
+                Ok(self.intern_fn_type(params, ret, opacity, t.span))
             }
             TypeExprKind::Path(path, args) => {
                 let (unit, rest) = self.resolve_path(path);
@@ -2941,6 +2964,7 @@ impl<'a> Lowerer<'a> {
                 Ok(())
             }
             Callable::Action { id, ret, .. } => {
+                body.action_return = self.action_result_opaque(id);
                 let step = self.step_block(&mut body, &f.body, ret)?;
                 if let Some(span) = body.trait_ctor_span {
                     self.trait_ctor_actions.insert(id, span);
@@ -3328,6 +3352,7 @@ impl<'a> Lowerer<'a> {
                 match self.program.ty(base.ty).clone() {
                     Type::Map(k, v) => {
                         let index = self.expr(b, index, Some(k))?;
+                        self.check_comparison(b, &index, span)?;
                         Ok(self.mk(K::Index(Box::new(base), Box::new(index)), v, span))
                     }
                     Type::Seq(t) => {
@@ -4148,7 +4173,7 @@ impl<'a> Lowerer<'a> {
         name: &str,
         span: Span,
     ) -> R<Vec<ir::Expr>> {
-        self.checked_args(b, args, params, name, span, None)
+        self.checked_args(b, args, params, name, span, Arguments::Concrete)
     }
 
     fn checked_args(
@@ -4158,7 +4183,7 @@ impl<'a> Lowerer<'a> {
         params: &[Ty],
         name: &str,
         span: Span,
-        key: Option<&str>,
+        signature: Arguments<'_>,
     ) -> R<Vec<ir::Expr>> {
         self.positional(args)?;
         if args.len() != params.len() {
@@ -4174,12 +4199,11 @@ impl<'a> Lowerer<'a> {
                 let arg = self.expr(b, &a.value, Some(*p))?;
                 // Associated syntax passes the receiver explicitly. The signature
                 // records only the trailing parameters shared by both call forms.
-                let expected = key
-                    .and_then(|key| self.param_opaque.get(key))
-                    .and_then(|shapes| {
-                        let receivers = params.len().saturating_sub(shapes.len());
-                        shapes.get(index.checked_sub(receivers)?)
-                    })
+                let shapes = signature.shapes(self);
+                let receivers = params.len().saturating_sub(shapes.len());
+                let expected = index
+                    .checked_sub(receivers)
+                    .and_then(|i| shapes.get(i))
                     .unwrap_or(&Opaque::None);
                 self.check_binding(b, &arg, expected, "argument")?;
                 Ok(arg)
@@ -4264,7 +4288,7 @@ impl<'a> Lowerer<'a> {
                         b.trait_ctor_span = Some(self.sp(span));
                     }
                     let lowered =
-                        self.checked_args(b, args, &params, &label, span, Some(&sig.impl_key))?;
+                        self.checked_args(b, args, &params, &label, span, Arguments::Function(id))?;
                     return Ok(self.mk(K::Call(id, lowered), ret, span));
                 }
                 return Ok(self.mk(K::Bool(false), sig.ret, span));
@@ -4283,8 +4307,14 @@ impl<'a> Lowerer<'a> {
                 };
                 return match callable {
                     Some(Callable::Fn { id, params, ret }) => {
-                        let lowered =
-                            self.checked_args(b, args, &params, &label, span, Some(&key))?;
+                        let lowered = self.checked_args(
+                            b,
+                            args,
+                            &params,
+                            &label,
+                            span,
+                            Arguments::Function(id),
+                        )?;
                         Ok(self.mk(K::Call(id, lowered), ret, span))
                     }
                     Some(Callable::Action { .. }) => {
@@ -4472,6 +4502,8 @@ impl<'a> Lowerer<'a> {
                 let target_span = target.value.span;
                 let target = self.expr(b, &target.value, Some(call.state))?;
                 self.expect_ty(target.ty, call.state, target_span)?;
+                self.check_comparison(b, &target, target_span)?;
+                self.check_comparable(&call.opaque, span)?;
                 let taken =
                     make::Taken { action: call.action, params: call.params, state: call.state };
                 let make = make::Make { bool_ty: self.bool_ty(), at: self.sp(span) };
@@ -4541,8 +4573,14 @@ impl<'a> Lowerer<'a> {
                         if b.trait_ctor_span.is_none() && sig.ret_opaque.is_opaque() {
                             b.trait_ctor_span = Some(self.sp(span));
                         }
-                        let args =
-                            self.checked_args(b, args, &params, &text, span, Some(&sig.impl_key))?;
+                        let args = self.checked_args(
+                            b,
+                            args,
+                            &params,
+                            &text,
+                            span,
+                            Arguments::Function(id),
+                        )?;
                         return Ok(self.mk(K::Call(id, args), ret, span));
                     }
                 }
@@ -4574,7 +4612,8 @@ impl<'a> Lowerer<'a> {
         };
         match callable {
             Some(Callable::Fn { id, params, ret }) => {
-                let args = self.checked_args(b, args, &params, &text, span, Some(&key))?;
+                let args =
+                    self.checked_args(b, args, &params, &text, span, Arguments::Function(id))?;
                 Ok(self.mk(K::Call(id, args), ret, span))
             }
             Some(Callable::Action { .. }) => {
@@ -4642,7 +4681,7 @@ impl<'a> Lowerer<'a> {
                     &params[1..],
                     name,
                     span,
-                    Some(&sig.impl_key),
+                    Arguments::Function(id),
                 )?);
                 return Ok(self.mk(K::Call(id, lowered), ret, span));
             }
@@ -4669,7 +4708,7 @@ impl<'a> Lowerer<'a> {
                         &params[1..],
                         &key,
                         span,
-                        Some(&key),
+                        Arguments::Function(id),
                     )?);
                     return Ok(self.mk(K::Call(id, lowered), ret, span));
                 }
@@ -5192,6 +5231,7 @@ impl<'a> Lowerer<'a> {
                     let probe = self.probe_ty(elem);
                     (self.expr(b, lhs, Some(probe))?, r)
                 };
+                self.check_comparison(b, &l, span)?;
                 Ok(mk(self, O::In, l, r, bool_ty))
             }
             _ => {
@@ -5212,15 +5252,25 @@ impl<'a> Lowerer<'a> {
                 } else {
                     self.pair(b, lhs, rhs)?
                 };
-                if self.expr_opaque(b, &l).is_opaque() || self.expr_opaque(b, &r).is_opaque() {
-                    return err(
-                        span,
-                        "opaque `any Trait` values cannot be compared or combined with operators",
-                    );
-                }
+                self.check_comparison(b, &l, span)?;
+                self.check_comparison(b, &r, span)?;
                 self.binary_values(op, l, r, span)
             }
         }
+    }
+
+    fn check_comparison(&self, b: &Body, value: &ir::Expr, span: Span) -> R<()> {
+        self.check_comparable(&self.expr_opaque(b, value), span)
+    }
+
+    fn check_comparable(&self, shape: &Opaque, span: Span) -> R<()> {
+        if shape.is_opaque() {
+            return err(
+                span,
+                "opaque `any Trait` values cannot be compared or combined with operators",
+            );
+        }
+        Ok(())
     }
 
     /// Lowers a left-associated `-`/`|`/`&`/`++` chain iteratively so long chains use O(1)
@@ -6760,6 +6810,7 @@ impl<'a> Lowerer<'a> {
                     let local = b.bind("(step)", call.state, e.span);
                     b.record_opacity(local, call.opaque);
                     let yielded = self.mk(ir::ExprKind::Local(local), call.state, e.span);
+                    self.check_binding(b, &yielded, &b.action_return, "action return value")?;
                     return Ok(ir::Step::Bind {
                         local,
                         action: call.action,
@@ -6767,7 +6818,9 @@ impl<'a> Lowerer<'a> {
                         then: Box::new(ir::Step::Yield(yielded)),
                     });
                 }
-                Ok(ir::Step::Yield(self.expr(b, e, Some(state))?))
+                let yielded = self.expr(b, e, Some(state))?;
+                self.check_binding(b, &yielded, &b.action_return, "action return value")?;
+                Ok(ir::Step::Yield(yielded))
             }
         }
     }
@@ -6833,7 +6886,7 @@ impl<'a> Lowerer<'a> {
                         &params[1..],
                         &format!("{trait_key}::{}", method.text),
                         e.span,
-                        Some(&sig.impl_key),
+                        Arguments::Action(id),
                     )?);
                     return Ok(Some(ActionCall {
                         action: id,
@@ -6867,14 +6920,14 @@ impl<'a> Lowerer<'a> {
                     &params[1..],
                     &key,
                     e.span,
-                    Some(&key),
+                    Arguments::Action(id),
                 )?);
                 Ok(Some(ActionCall {
                     action: id,
                     args: lowered,
                     params,
                     state: ret,
-                    opaque: Opaque::None,
+                    opaque: self.action_result_opaque(id),
                 }))
             }
             ExprKind::Call { callee, args } => {
@@ -6916,7 +6969,7 @@ impl<'a> Lowerer<'a> {
                                     &params,
                                     &label,
                                     e.span,
-                                    Some(&sig.impl_key),
+                                    Arguments::Action(id),
                                 )?;
                                 return Ok(Some(ActionCall {
                                     action: id,
@@ -6945,14 +6998,20 @@ impl<'a> Lowerer<'a> {
                         let Some(Callable::Action { id, params, ret }) = callable else {
                             return Ok(None);
                         };
-                        let lowered =
-                            self.checked_args(b, args, &params, &label, e.span, Some(&key))?;
+                        let lowered = self.checked_args(
+                            b,
+                            args,
+                            &params,
+                            &label,
+                            e.span,
+                            Arguments::Action(id),
+                        )?;
                         return Ok(Some(ActionCall {
                             action: id,
                             args: lowered,
                             params,
                             state: ret,
-                            opaque: Opaque::None,
+                            opaque: self.action_result_opaque(id),
                         }));
                     }
                     return Ok(None);
@@ -7003,7 +7062,7 @@ impl<'a> Lowerer<'a> {
                                     &params,
                                     &path.text(),
                                     e.span,
-                                    Some(&sig.impl_key),
+                                    Arguments::Action(id),
                                 )?;
                                 return Ok(Some(ActionCall {
                                     action: id,
@@ -7033,14 +7092,29 @@ impl<'a> Lowerer<'a> {
                 let Some(Callable::Action { id, params, ret }) = callable else {
                     return Ok(None);
                 };
-                let args = self.checked_args(b, args, &params, &key, e.span, Some(&key))?;
-                Ok(Some(ActionCall { action: id, args, params, state: ret, opaque: Opaque::None }))
+                let args =
+                    self.checked_args(b, args, &params, &key, e.span, Arguments::Action(id))?;
+                Ok(Some(ActionCall {
+                    action: id,
+                    args,
+                    params,
+                    state: ret,
+                    opaque: self.action_result_opaque(id),
+                }))
             }
             _ => Ok(None),
         }
     }
 
     // The model.
+
+    fn state_callback(&mut self, e: &Expr, what: &str) -> R<(String, Callable<'a>)> {
+        let (name, callable) = self.callable(e, what)?;
+        if let Callable::Fn { id, .. } = &callable {
+            self.check_concrete_args(Arguments::Function(*id).shapes(self), e.span)?;
+        }
+        Ok((name, callable))
+    }
 
     fn callable(&mut self, e: &Expr, what: &str) -> R<(String, Callable<'a>)> {
         if let ExprKind::GenericPath { path, type_args, member: Some(member) } = &e.kind {
@@ -7116,6 +7190,11 @@ impl<'a> Lowerer<'a> {
         Ok(settings)
     }
 
+    fn check_state_action(&self, id: ActionId, span: Span) -> R<()> {
+        self.check_concrete_args(Arguments::Action(id).shapes(self), span)?;
+        self.check_shape(&self.action_result_opaque(id), &Opaque::None, span, "resulting state")
+    }
+
     /// The initial states and the next-state relation `settings` give, in the current unit,
     /// and the state type; `owner` is the model or spec, for errors.
     fn behavior(
@@ -7151,6 +7230,15 @@ impl<'a> Lowerer<'a> {
                 format!("{key} must take only `self` and return the state init returns"),
             );
         }
+        // Model actions exchange a concrete state without passing through
+        // an expression call or a source-level binding.
+        self.check_shape(
+            &self.action_result_opaque(init_id),
+            &Opaque::None,
+            init.span,
+            "initial state",
+        )?;
+        self.check_state_action(next_id, next.span)?;
         Ok((init_id, next_id, ret))
     }
 
@@ -7532,7 +7620,7 @@ impl<'a> Lowerer<'a> {
             let Some(value) = settings.get(key) else { return Ok(Vec::new()) };
             let mut ids = Vec::new();
             for e in this.list(value) {
-                let (name, callable) = this.callable(e, key)?;
+                let (name, callable) = this.state_callback(e, key)?;
                 match callable {
                     Callable::Fn { id, params, .. }
                         if params.len() == states && params.iter().all(|p| *p == ret) =>
@@ -7560,7 +7648,7 @@ impl<'a> Lowerer<'a> {
         m.step_properties = predicates(self, "step_properties", 2)?;
         m.step_constraints = predicates(self, "step_constraints", 2)?;
         if let Some(view) = settings.get("view") {
-            let (name, callable) = self.callable(view, "view")?;
+            let (name, callable) = self.state_callback(view, "view")?;
             match callable {
                 Callable::Fn { id, params, .. } if params == [ret] => m.view = Some(id),
                 _ => return err(view.span, format!("{name} must be fn(self) -> T to be the view")),
@@ -7595,7 +7683,7 @@ impl<'a> Lowerer<'a> {
                 );
             }
             let bool_ty = self.program.intern(Type::Bool);
-            let (name, callable) = self.callable(value, "terminal")?;
+            let (name, callable) = self.state_callback(value, "terminal")?;
             match callable {
                 Callable::Fn { id, params, ret: fn_ret }
                     if params == [ret] && fn_ret == bool_ty =>
@@ -8057,6 +8145,7 @@ impl<'a> Lowerer<'a> {
                     if self.program.ty(ret) == &Type::Bool
                         && params.iter().all(|p| *p == state) =>
                 {
+                    self.check_concrete_args(Arguments::Function(id).shapes(self), e.span)?;
                     match params.len() {
                         1 => Ok(T::State(id, Vec::new())),
                         2 => {
@@ -8133,6 +8222,8 @@ impl<'a> Lowerer<'a> {
                 Some(ann) => {
                     let t = self.ty(ann)?;
                     self.expect_ty(t, state, ann.span)?;
+                    let expected = self.type_expr_opaque(ann, None);
+                    self.check_shape(&Opaque::None, &expected, ann.span, "callback argument")?;
                     t
                 }
                 None => state,
@@ -8260,6 +8351,7 @@ impl<'a> Lowerer<'a> {
                         Some(Callable::Action { id, params, ret })
                             if params == [state] && ret == state =>
                         {
+                            self.check_state_action(id, action_arg.span)?;
                             (id, Vec::new())
                         }
                         _ => {
@@ -8338,6 +8430,8 @@ impl<'a> Lowerer<'a> {
             Some(ann) => {
                 let t = self.ty(ann)?;
                 self.expect_ty(t, state, ann.span)?;
+                let expected = self.type_expr_opaque(ann, None);
+                self.check_shape(&Opaque::None, &expected, ann.span, "callback argument")?;
                 t
             }
             None => state,

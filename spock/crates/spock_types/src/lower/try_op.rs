@@ -10,7 +10,7 @@
 //!   `Result<T, E>` (or `Option<T>`), where `Ok(v)` / `Some(v)` is normal completion and `Err(e)` /
 //!   `None` is a short-circuiting `?`.
 
-use super::{Body, Lowerer, R, err, with_lets};
+use super::{Body, Lowerer, Opaque, R, err, with_lets};
 use spock_ir::{self as ir, ExprKind as K, LocalId, Ty, Type, TypeId};
 use spock_syntax::Span;
 use spock_syntax::ast::{self, BinaryOp, Expr, ExprKind, Stmt};
@@ -141,6 +141,35 @@ impl<'a> Lowerer<'a> {
     ) -> R<ir::Expr> {
         let kind = self.try_kind_for(ret_ty, body.span)?;
         self.lower_try_tail(b, body, kind)
+    }
+
+    // A private wrapper around a fallible expression can carry a value that
+    // could never be stored in a user Option or Result. Only successful paths
+    // reach the generated binding. Explicit failure contributes no alternative.
+    fn try_success_shape(&self, b: &Body, e: &ir::Expr, kind: TryKind) -> Option<Opaque> {
+        crate::grow_stack(|| match &e.kind {
+            K::Ctor(_, index, fields) => {
+                let success = match kind {
+                    TryKind::Option { .. } => 1,
+                    TryKind::Result { .. } => 0,
+                };
+                if *index != success {
+                    return None;
+                }
+                fields.first().map(|v| self.expr_opaque(b, v))
+            }
+            K::Let { body, .. } => self.try_success_shape(b, body, kind),
+            K::If { then, otherwise, .. } => [then, otherwise]
+                .into_iter()
+                .filter_map(|arm| self.try_success_shape(b, arm, kind))
+                .reduce(Opaque::join),
+            K::Match { arms, .. } => arms
+                .iter()
+                .filter_map(|(_, arm)| self.try_success_shape(b, arm, kind))
+                .reduce(Opaque::join),
+            // A source-level Option/Result has already passed its payload checks.
+            _ => Some(Opaque::None),
+        })
     }
 
     /// Wraps a normal value `val: T` into `Result<T, E>` (`Ok(val)`) or `Option<T>` (`Some(val)`).
@@ -360,6 +389,9 @@ impl<'a> Lowerer<'a> {
                 let wrapped = self.lower_try_value(b, value, want, kind)?;
                 let (val_ty, scr_id) = self.unpack_try_operand(wrapped.ty, kind, value.span)?;
                 let ok_local = b.fresh("__try_val", val_ty, *span);
+                if let Some(shape) = self.try_success_shape(b, &wrapped, kind) {
+                    b.record_opacity(ok_local, shape);
+                }
                 let ok_expr = self.mk(K::Local(ok_local), val_ty, *span);
                 let lets = self.let_pattern(b, pattern, ok_expr, *span)?;
                 let body = self.lower_try_stmts_tail(b, rest, tail, kind)?;
@@ -591,6 +623,9 @@ impl<'a> Lowerer<'a> {
                 let wrapped = self.lower_try_value(b, value, want_v, kind)?;
                 let (val_ty, scr_id) = self.unpack_try_operand(wrapped.ty, kind, value.span)?;
                 let ok_local = b.fresh("__try_val", val_ty, *span);
+                if let Some(shape) = self.try_success_shape(b, &wrapped, kind) {
+                    b.record_opacity(ok_local, shape);
+                }
                 let ok_expr = self.mk(K::Local(ok_local), val_ty, *span);
                 let lets = self.let_pattern(b, pattern, ok_expr, *span)?;
                 let body = self.lower_try_stmts_value(b, rest, tail, want, kind)?;
@@ -635,6 +670,9 @@ impl<'a> Lowerer<'a> {
         let (val_ty, scr_id) = self.unpack_try_operand(wrapped.ty, kind, first.expr.span)?;
         b.enter();
         let ok_local = b.bind(&first.ident.text, val_ty, first.ident.span);
+        if let Some(shape) = self.try_success_shape(b, &wrapped, kind) {
+            b.record_opacity(ok_local, shape);
+        }
         let on_ok = self.lower_hoisted_chain(b, rest, rewritten, want, kind);
         b.leave();
         let on_ok = on_ok?;
@@ -677,6 +715,9 @@ impl<'a> Lowerer<'a> {
         let Type::Def(out_id) = *self.program.ty(out_ty) else { unreachable!() };
         let (_, scr_id) = self.unpack_try_operand(expr.ty, kind, span)?;
         let ok_local = b.fresh("__try_coerce", from_ok, span);
+        if let Some(shape) = self.try_success_shape(b, &expr, kind) {
+            b.record_opacity(ok_local, shape);
+        }
         let ok_val = self.mk(K::Local(ok_local), from_ok, span);
         let coerced = self.coerce_expr(b, ok_val, to_ok);
         let on_ok = self.wrap_ok(coerced, kind, span);

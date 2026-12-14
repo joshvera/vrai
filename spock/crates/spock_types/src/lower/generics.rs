@@ -1000,6 +1000,7 @@ impl<'a> Lowerer<'a> {
                             Ok(())
                         }
                         Callable::Action { id, ret, .. } => {
+                            body.action_return = this.action_result_opaque(id);
                             let step = this.step_block(&mut body, &mb.item.body, ret)?;
                             if let Some(span) = body.trait_ctor_span {
                                 this.trait_ctor_actions.insert(id, span);
@@ -1129,9 +1130,14 @@ impl<'a> Lowerer<'a> {
                     format!("{} is a `spec fn` and cannot be called in an action", item.name.text),
                 );
             }
-            let name = self.program.fns[id.index()].name.clone();
-            let lowered =
-                self.checked_args(b, args, &params, &item.name.text, span, Some(&name))?;
+            let lowered = self.checked_args(
+                b,
+                args,
+                &params,
+                &item.name.text,
+                span,
+                super::Arguments::Function(id),
+            )?;
             return Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span));
         }
 
@@ -1173,71 +1179,51 @@ impl<'a> Lowerer<'a> {
                     continue;
                 }
                 // Try resolving the parameter's expected type (or fn-parameter hints) from `inferred`.
-                let expr_ir = if let TypeExprKind::Fn { params: fp, ret: fr } = &param.ty.kind
-                    && let ast::ExprKind::Closure { style, params: cp, ret: cr, body: cb } =
+                let expr_ir = if let TypeExprKind::Fn { params: fp, ret: fr } = &param.ty.kind {
+                    let param_hints: Option<Vec<Ty>> = self
+                        .in_unit(unit, |this| {
+                            this.with_subst(inferred.clone(), |this| {
+                                fp.iter()
+                                    .map(|pt| {
+                                        if type_expr_has_unbound(pt, &tparams, &inferred) {
+                                            Ok(None)
+                                        } else {
+                                            this.ty(pt).map(Some)
+                                        }
+                                    })
+                                    .collect::<R<Vec<_>>>()
+                            })
+                        })?
+                        .into_iter()
+                        .collect();
+                    let ret_hint = if type_expr_has_unbound(fr, &tparams, &inferred) {
+                        None
+                    } else {
+                        Some(self.in_unit(unit, |this| {
+                            this.with_subst(inferred.clone(), |this| this.ty(fr))
+                        })?)
+                    };
+                    let opacity = self.in_unit(unit, |this| {
+                        this.with_subst(inferred.clone(), |this| Ok(this.fn_opacity(fp, fr)))
+                    })?;
+                    if let ast::ExprKind::Closure { style, params: cp, ret: cr, body: cb } =
                         &arg.value.kind
-                {
-                    if *style == ast::ClosureStyle::Pipe {
-                        return err(arg.value.span, super::PIPE_CLOSURE_ERR);
-                    }
-                    let param_hints: Option<Vec<Ty>> = self
-                        .in_unit(unit, |this| {
-                            this.with_subst(inferred.clone(), |this| {
-                                fp.iter()
-                                    .map(|pt| {
-                                        if type_expr_has_unbound(pt, &tparams, &inferred) {
-                                            Ok(None)
-                                        } else {
-                                            this.ty(pt).map(Some)
-                                        }
-                                    })
-                                    .collect::<R<Vec<_>>>()
-                            })
-                        })?
-                        .into_iter()
-                        .collect();
-                    let ret_hint = if type_expr_has_unbound(fr, &tparams, &inferred) {
-                        None
-                    } else {
-                        Some(self.in_unit(unit, |this| {
-                            this.with_subst(inferred.clone(), |this| this.ty(fr))
-                        })?)
-                    };
-                    self.lower_closure_expr_hints(
-                        b,
-                        cp,
-                        cr.as_ref(),
-                        cb,
-                        param_hints.as_deref(),
-                        ret_hint,
-                        arg.value.span,
-                    )?
-                } else if let TypeExprKind::Fn { params: fp, ret: fr } = &param.ty.kind {
-                    let param_hints: Option<Vec<Ty>> = self
-                        .in_unit(unit, |this| {
-                            this.with_subst(inferred.clone(), |this| {
-                                fp.iter()
-                                    .map(|pt| {
-                                        if type_expr_has_unbound(pt, &tparams, &inferred) {
-                                            Ok(None)
-                                        } else {
-                                            this.ty(pt).map(Some)
-                                        }
-                                    })
-                                    .collect::<R<Vec<_>>>()
-                            })
-                        })?
-                        .into_iter()
-                        .collect();
-                    let ret_hint = if type_expr_has_unbound(fr, &tparams, &inferred) {
-                        None
-                    } else {
-                        Some(self.in_unit(unit, |this| {
-                            this.with_subst(inferred.clone(), |this| this.ty(fr))
-                        })?)
-                    };
-                    if let Some(ph) = param_hints {
-                        self.lower_callable_arg(b, &arg.value, &ph, ret_hint)?.0
+                    {
+                        if *style == ast::ClosureStyle::Pipe {
+                            return err(arg.value.span, super::PIPE_CLOSURE_ERR);
+                        }
+                        self.lower_closure_expr_hints(
+                            b,
+                            cp,
+                            cr.as_ref(),
+                            cb,
+                            param_hints.as_deref(),
+                            ret_hint,
+                            Some(&opacity),
+                            arg.value.span,
+                        )?
+                    } else if let Some(ph) = param_hints {
+                        self.lower_callable_arg(b, &arg.value, &ph, ret_hint, Some(&opacity))?.0
                     } else {
                         self.expr(b, &arg.value, None)?
                     }

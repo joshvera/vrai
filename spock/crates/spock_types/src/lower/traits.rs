@@ -17,7 +17,7 @@ use spock_syntax::{
 use super::{ActiveImpls, Body, Callable, IntoSyntax, Lowerer, R, TypeName, Unit, err};
 
 /// Abstract opacity shape of a lowered expression or local.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Opaque {
     None,
     /// An opaque `any Trait` value (keyed by qualified trait name, e.g. `"Net"`).
@@ -31,7 +31,7 @@ pub(super) enum Opaque {
 impl Opaque {
     /// Join actual alternatives. A public branch weakens every private component
     /// of its sibling, even when the public tuple has no recorded shape.
-    fn join(self, other: Self) -> Self {
+    pub(super) fn join(self, other: Self) -> Self {
         crate::grow_stack(|| match (self, other) {
             (Self::None, Self::None) => Self::None,
             (Self::Trait(a), Self::Trait(b)) if a == b => Self::Trait(a),
@@ -1242,11 +1242,9 @@ impl<'a> Lowerer<'a> {
         if shapes.iter().any(Opaque::is_opaque) {
             self.param_opaque.insert(key.to_owned(), shapes);
         }
-        if f.kind == FnKind::Fn {
-            let shape = self.type_expr_opaque(&f.ret, None);
-            if shape.is_opaque() {
-                self.return_opaque.insert(key.to_owned(), shape);
-            }
+        let shape = self.type_expr_opaque(&f.ret, None);
+        if shape.is_opaque() {
+            self.return_opaque.insert(key.to_owned(), shape);
         }
     }
 
@@ -1262,11 +1260,40 @@ impl<'a> Lowerer<'a> {
         at: &str,
     ) -> R<()> {
         let got = self.expr_opaque(b, value);
-        if got != *expected && (got.needs_interface(self) || expected.needs_interface(self)) {
-            return err(
-                value.span.into_syntax(),
-                format!("{at} does not match the declared opaque interface"),
-            );
+        self.check_shape(&got, expected, value.span.into_syntax(), at)
+    }
+
+    pub(super) fn check_shape(
+        &self,
+        got: &Opaque,
+        expected: &Opaque,
+        span: Span,
+        at: &str,
+    ) -> R<()> {
+        if got != expected && (got.needs_interface(self) || expected.needs_interface(self)) {
+            return err(span, format!("{at} does not match the declared opaque interface"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn fn_result_opaque(&self, id: FnId) -> Opaque {
+        self.fn_ret_opaque
+            .get(&id)
+            .or_else(|| self.return_opaque.get(&self.program.fns[id.index()].name))
+            .cloned()
+            .unwrap_or(Opaque::None)
+    }
+
+    pub(super) fn action_result_opaque(&self, id: ActionId) -> Opaque {
+        self.return_opaque
+            .get(&self.program.actions[id.index()].name)
+            .cloned()
+            .unwrap_or(Opaque::None)
+    }
+
+    pub(super) fn check_concrete_args(&self, params: &[Opaque], span: Span) -> R<()> {
+        for expected in params {
+            self.check_shape(&Opaque::None, expected, span, "callback argument")?;
         }
         Ok(())
     }
@@ -1310,12 +1337,7 @@ impl<'a> Lowerer<'a> {
                     Opaque::None
                 }
             }
-            ir::ExprKind::Call(fn_id, _) => self
-                .fn_ret_opaque
-                .get(fn_id)
-                .or_else(|| self.return_opaque.get(&self.program.fns[fn_id.index()].name))
-                .cloned()
-                .unwrap_or(Opaque::None),
+            ir::ExprKind::Call(fn_id, _) => self.fn_result_opaque(*fn_id),
             ir::ExprKind::Let { body, .. } => self.expr_opaque(b, body),
             ir::ExprKind::If { then, otherwise, .. } => {
                 self.expr_opaque(b, then).join(self.expr_opaque(b, otherwise))

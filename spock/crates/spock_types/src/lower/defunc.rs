@@ -21,13 +21,21 @@ use spock_syntax::{
     ast::{self, Expr},
 };
 
-use super::{Body, Ctx, Lowerer, R, err};
+use super::{Arguments, Body, Ctx, Lowerer, Opaque, R, err};
 
 /// Canonical key for a function type `fn(params..) -> ret`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct FnSig {
     pub(super) params: Vec<Ty>,
     pub(super) ret: Ty,
+    // Concrete IR types alone would merge dispatchers for distinct interfaces.
+    pub(super) opacity: FnOpacity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct FnOpacity {
+    pub(super) params: Vec<Opaque>,
+    pub(super) ret: Opaque,
 }
 
 /// One closure or named-function arm lowered into a defunctionalized `__Fn_N` variant.
@@ -51,10 +59,28 @@ pub(super) struct FnTypeEntry {
 }
 
 impl<'a> Lowerer<'a> {
+    pub(super) fn fn_opacity(
+        &mut self,
+        params: &[ast::TypeExpr],
+        ret: &ast::TypeExpr,
+    ) -> FnOpacity {
+        FnOpacity {
+            params: params.iter().map(|p| self.type_expr_opaque(p, None)).collect(),
+            ret: self.type_expr_opaque(ret, None),
+        }
+    }
+
     /// Interns a defunctionalized `fn(params..) -> ret` type, allocating its synthetic variant
     /// `__Fn_N` and placeholder dispatch function `__apply_N` if not yet seen.
-    pub(super) fn intern_fn_type(&mut self, params: Vec<Ty>, ret: Ty, span: Span) -> Ty {
-        let sig = FnSig { params: params.clone(), ret };
+    pub(super) fn intern_fn_type(
+        &mut self,
+        params: Vec<Ty>,
+        ret: Ty,
+        opacity: FnOpacity,
+        span: Span,
+    ) -> Ty {
+        let sig = FnSig { params, ret, opacity };
+        let params = &sig.params;
         if let Some(&idx) = self.fn_type_by_sig.get(&sig) {
             return self.fn_types[idx].ty;
         }
@@ -87,6 +113,9 @@ impl<'a> Lowerer<'a> {
             span: ir_span,
         });
 
+        if sig.opacity.ret.is_opaque() {
+            self.fn_ret_opaque.insert(apply_fn, sig.opacity.ret.clone());
+        }
         self.fn_types.push(FnTypeEntry {
             sig: sig.clone(),
             type_id,
@@ -149,7 +178,16 @@ impl<'a> Lowerer<'a> {
             want.and_then(|w| self.fn_type_index(w)).map(|i| self.fn_types[i].sig.clone());
         let param_hints = want_sig.as_ref().map(|s| s.params.as_slice());
         let ret_hint = want_sig.as_ref().map(|s| s.ret);
-        self.lower_closure_expr_hints(b, params, ret, body, param_hints, ret_hint, span)
+        self.lower_closure_expr_hints(
+            b,
+            params,
+            ret,
+            body,
+            param_hints,
+            ret_hint,
+            want_sig.as_ref().map(|s| &s.opacity),
+            span,
+        )
     }
 
     /// Lowers a closure with optional parameter-type hints (even when the return type is not yet
@@ -163,6 +201,7 @@ impl<'a> Lowerer<'a> {
         body: &Expr,
         param_hints: Option<&[Ty]>,
         ret_hint: Option<Ty>,
+        opacity_hint: Option<&FnOpacity>,
         span: Span,
     ) -> R<ir::Expr> {
         if let Some(hints) = param_hints
@@ -230,13 +269,21 @@ impl<'a> Lowerer<'a> {
         let mut inner = self.body(Ctx::Fn);
         inner.owner = b.owner;
         let mut destructure_params: Vec<(usize, LocalId, Ty)> = Vec::new();
+        let mut param_shapes = Vec::with_capacity(params.len());
         for (i, (p, &pty)) in params.iter().zip(&param_tys).enumerate() {
-            if let Some(id) = p.as_ident() {
-                inner.bind(&id.text, pty, id.span);
+            let local = if let Some(id) = p.as_ident() {
+                inner.bind(&id.text, pty, id.span)
             } else {
                 let raw = inner.fresh(&format!("__arg_{i}"), pty, p.span);
                 destructure_params.push((i, raw, pty));
-            }
+                raw
+            };
+            let shape = match &p.ty {
+                Some(t) => self.type_expr_opaque(t, None),
+                None => opacity_hint.and_then(|s| s.params.get(i)).cloned().unwrap_or(Opaque::None),
+            };
+            inner.record_opacity(local, shape.clone());
+            param_shapes.push(shape);
         }
         let mut capture_tys = Vec::with_capacity(raw_captures.len());
         let mut capture_args = Vec::with_capacity(raw_captures.len());
@@ -282,7 +329,11 @@ impl<'a> Lowerer<'a> {
             self.expr(&mut inner, body, want_ret)?
         };
         let mut lowered_body = super::with_lets(param_lets, lowered_body);
-        self.check_provenance(&inner, &lowered_body, "closure return value")?;
+        let ret_shape = match ret {
+            Some(t) => self.type_expr_opaque(t, None),
+            None => opacity_hint.map(|s| s.ret.clone()).unwrap_or(Opaque::None),
+        };
+        self.check_binding(&inner, &lowered_body, &ret_shape, "closure return value")?;
         let ret_ty = match want_ret {
             Some(expected) => {
                 self.expect_ty(lowered_body.ty, expected, body.span)?;
@@ -323,7 +374,8 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        let fn_ty = self.intern_fn_type(param_tys, ret_ty, span);
+        let opacity = FnOpacity { params: param_shapes, ret: ret_shape };
+        let fn_ty = self.intern_fn_type(param_tys, ret_ty, opacity, span);
         let idx = self.fn_type_index(fn_ty).expect("interned fn type");
         let type_id = self.fn_types[idx].type_id;
         let ctor_idx = self.fn_types[idx].arms.len() as u32;
@@ -364,7 +416,14 @@ impl<'a> Lowerer<'a> {
         ret: Ty,
         span: Span,
     ) -> ir::Expr {
-        let fn_ty = self.intern_fn_type(params.clone(), ret, span);
+        let fn_name = self.program.fns[fn_id.index()].name.clone();
+        let signature = Arguments::Function(fn_id);
+        let declared = signature.shapes(self);
+        // An associated function may also take a leading concrete receiver.
+        let mut shapes = vec![Opaque::None; params.len().saturating_sub(declared.len())];
+        shapes.extend_from_slice(declared);
+        let opacity = FnOpacity { params: shapes, ret: self.fn_result_opaque(fn_id) };
+        let fn_ty = self.intern_fn_type(params.clone(), ret, opacity, span);
         let idx = self.fn_type_index(fn_ty).expect("interned fn type");
         let type_id = self.fn_types[idx].type_id;
 
@@ -374,7 +433,6 @@ impl<'a> Lowerer<'a> {
 
         let ctor_idx = self.fn_types[idx].arms.len() as u32;
         let ir_span = self.sp(span);
-        let fn_name = self.program.fns[fn_id.index()].name.clone();
 
         let TypeDefKind::Variant(ctors) = &mut self.program.types[type_id.index()].kind else {
             unreachable!("fn type is a variant");
@@ -419,14 +477,19 @@ impl<'a> Lowerer<'a> {
         let Some(idx) = self.fn_type_index(callee_ir.ty) else {
             return err(span, "only a function can be called");
         };
-        let (apply_fn, params, ret) = {
-            let entry = &self.fn_types[idx];
-            (entry.apply_fn, entry.sig.params.clone(), entry.sig.ret)
-        };
+        let apply_fn = self.fn_types[idx].apply_fn;
+        let sig = self.fn_types[idx].sig.clone();
         let mut lowered = Vec::with_capacity(1 + args.len());
         lowered.push(callee_ir);
-        lowered.extend(self.call_args(b, args, &params, "function value", span)?);
-        Ok(self.mk(ir::ExprKind::Call(apply_fn, lowered), ret, span))
+        lowered.extend(self.checked_args(
+            b,
+            args,
+            &sig.params,
+            "function value",
+            span,
+            Arguments::Indirect(&sig.opacity.params),
+        )?);
+        Ok(self.mk(ir::ExprKind::Call(apply_fn, lowered), sig.ret, span))
     }
 
     /// Emits `Call(__apply_N, [callee_ir, arg_irs..])` for already-lowered IR arguments.
@@ -447,15 +510,23 @@ impl<'a> Lowerer<'a> {
     /// Lowers a callable argument (a closure `fn(x) { ... }` / `|x| ...`, a named function
     /// `double`, a monomorphized generic function `id::<Int>`, or a local/field of function type)
     /// given expected parameter types `param_tys` and optional return type `ret_hint`.
-    /// Returns `(fn_value_expr, return_ty)`.
+    /// Returns the function value and its full signature.
     pub(super) fn lower_callable_arg(
         &mut self,
         b: &mut Body,
         arg: &Expr,
         param_tys: &[Ty],
         ret_hint: Option<Ty>,
-    ) -> R<(ir::Expr, Ty)> {
+        opacity_hint: Option<&FnOpacity>,
+    ) -> R<(ir::Expr, FnSig)> {
         let span = arg.span;
+        let hinted_type = |this: &mut Self, ret| {
+            let opacity = opacity_hint.cloned().unwrap_or_else(|| FnOpacity {
+                params: vec![Opaque::None; param_tys.len()],
+                ret: Opaque::None,
+            });
+            this.intern_fn_type(param_tys.to_vec(), ret, opacity, span)
+        };
         let lowered = match &arg.kind {
             ast::ExprKind::Closure { style, params, ret, body } => {
                 if *style == ast::ClosureStyle::Pipe {
@@ -468,6 +539,7 @@ impl<'a> Lowerer<'a> {
                     body,
                     Some(param_tys),
                     ret_hint,
+                    opacity_hint,
                     span,
                 )?
             }
@@ -489,14 +561,13 @@ impl<'a> Lowerer<'a> {
                         // Try to instantiate generic `fn` from `param_tys` + `ret_hint`!
                         self.instantiate_generic_fn_as_value(&key, param_tys, ret_hint, span)?
                     } else {
-                        let want =
-                            ret_hint.map(|r| self.intern_fn_type(param_tys.to_vec(), r, span));
+                        let want = ret_hint.map(|r| hinted_type(self, r));
                         self.expr(b, arg, want)?
                     }
                 }
             }
             _ => {
-                let want = ret_hint.map(|r| self.intern_fn_type(param_tys.to_vec(), r, span));
+                let want = ret_hint.map(|r| hinted_type(self, r));
                 self.expr(b, arg, want)?
             }
         };
@@ -520,7 +591,7 @@ impl<'a> Lowerer<'a> {
         if let Some(rh) = ret_hint {
             self.expect_ty(sig.ret, rh, span)?;
         }
-        Ok((lowered, sig.ret))
+        Ok((lowered, sig))
     }
 
     /// Populates every synthetic `__apply_N` function body with a `match` over all lowered

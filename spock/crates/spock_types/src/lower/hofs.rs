@@ -11,7 +11,7 @@ use spock_ir::{
 };
 use spock_syntax::{Span, ast};
 
-use super::{Body, Ctx, Lowerer, R, err};
+use super::{Body, Ctx, Lowerer, Opaque, R, err};
 
 /// Result of lowering a HOF callback application.
 ///
@@ -26,6 +26,21 @@ struct HofCall {
 }
 
 impl<'a> Lowerer<'a> {
+    // Generated helpers receive concrete elements and store concrete payloads.
+    // Check before building their raw IR calls, including recursive Seq helpers.
+    fn collection_callback(
+        &mut self,
+        b: &mut Body,
+        callee: &ast::Expr,
+        params: &[Ty],
+        ret_hint: Option<Ty>,
+    ) -> R<(ir::Expr, Ty)> {
+        let (value, sig) = self.lower_callable_arg(b, callee, params, ret_hint, None)?;
+        self.check_concrete_args(&sig.opacity.params, callee.span)?;
+        self.check_shape(&sig.opacity.ret, &Opaque::None, callee.span, "callback result")?;
+        Ok((value, sig.ret))
+    }
+
     /// Applies a HOF callback AST expression `callee` to already-lowered IR arguments `arg_irs`.
     ///
     /// **Beta-reduction optimization**: literal `fn(...) { body }` closures (without `?` inside
@@ -66,10 +81,17 @@ impl<'a> Lowerer<'a> {
                     if let Some(t) = &p.ty {
                         let got = self.ty(t)?;
                         self.expect_ty(got, want_ty, p.span)?;
+                        let expected = self.type_expr_opaque(t, None);
+                        self.check_shape(&Opaque::None, &expected, p.span, "callback argument")?;
                     }
                 }
                 let explicit_ret = match ret {
-                    Some(r) => Some(self.ty(r)?),
+                    Some(r) => {
+                        let ty = self.ty(r)?;
+                        let shape = self.type_expr_opaque(r, None);
+                        self.check_shape(&shape, &Opaque::None, r.span, "callback result")?;
+                        Some(ty)
+                    }
                     None => None,
                 };
                 let want_ret = match (explicit_ret, ret_hint) {
@@ -101,6 +123,7 @@ impl<'a> Lowerer<'a> {
                         None => lowered_body.ty,
                     };
                     let coerced = self.coerce_expr(b, lowered_body, ret_ty);
+                    self.check_provenance(b, &coerced, "callback result")?;
                     Ok((coerced, ret_ty))
                 })();
                 b.ctx = saved_ctx;
@@ -110,7 +133,7 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        let (f_val, ret_ty) = self.lower_callable_arg(b, callee, param_tys, ret_hint)?;
+        let (f_val, ret_ty) = self.collection_callback(b, callee, param_tys, ret_hint)?;
         let f_local = b.fresh("__hof_f", f_val.ty, span);
         let applied =
             self.lower_fn_value_call_ir(self.mk(K::Local(f_local), f_val.ty, span), arg_irs, span);
@@ -892,6 +915,7 @@ impl<'a> Lowerer<'a> {
                     matches!(&arg.value.kind, ast::ExprKind::Set(xs) if xs.is_empty())
                         .then_some(set_a);
                 let start_ir = self.expr(b, &arg.value, expected_start)?;
+                self.check_comparison(b, &start_ir, span)?;
                 let frontier = if self.compatible(start_ir.ty, set_a) {
                     self.coerce_expr(b, start_ir, set_a)
                 } else {
@@ -922,7 +946,7 @@ impl<'a> Lowerer<'a> {
             "map" => {
                 self.positional(args)?;
                 let [arg] = args else { return err(span, "`map` takes one function argument") };
-                let (f_val, out_elem) = self.lower_callable_arg(b, &arg.value, &[elem], None)?;
+                let (f_val, out_elem) = self.collection_callback(b, &arg.value, &[elem], None)?;
                 let out_seq = self.intern(Type::Seq(out_elem));
                 let helper = self.intern_seq_map_fn(recv.ty, elem, out_seq, f_val.ty, span);
                 let xs_local = b.fresh("__seq_xs", recv.ty, span);
@@ -941,7 +965,7 @@ impl<'a> Lowerer<'a> {
             "filter" => {
                 self.positional(args)?;
                 let [arg] = args else { return err(span, "`filter` takes one predicate argument") };
-                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
+                let (pred, _) = self.collection_callback(b, &arg.value, &[elem], Some(bool_ty))?;
                 let seq_ty = recv.ty;
                 let helper = self.intern_seq_filter_fn(seq_ty, elem, pred.ty, span);
                 let xs_local = b.fresh("__seq_xs", seq_ty, span);
@@ -963,10 +987,11 @@ impl<'a> Lowerer<'a> {
                     return err(span, "`fold` takes two arguments: `(init, fn(acc, x) { ... })`");
                 };
                 let init_ir = self.expr(b, &init_arg.value, None)?;
+                self.check_provenance(b, &init_ir, "fold accumulator")?;
                 let acc_ty = self.sibling_ty(init_ir.ty);
                 let init_ir = self.coerce_expr(b, init_ir, acc_ty);
                 let (f_val, _) =
-                    self.lower_callable_arg(b, &f_arg.value, &[acc_ty, elem], Some(acc_ty))?;
+                    self.collection_callback(b, &f_arg.value, &[acc_ty, elem], Some(acc_ty))?;
                 let helper = self.intern_seq_fold_fn(recv.ty, elem, acc_ty, f_val.ty, span);
                 let xs_local = b.fresh("__seq_xs", recv.ty, span);
                 let xs_ref = self.mk(K::Local(xs_local), recv.ty, span);
@@ -985,7 +1010,7 @@ impl<'a> Lowerer<'a> {
                 let [arg] = args else {
                     return err(span, "`flat_map` takes one function argument");
                 };
-                let (f_val, out_seq) = self.lower_callable_arg(b, &arg.value, &[elem], None)?;
+                let (f_val, out_seq) = self.collection_callback(b, &arg.value, &[elem], None)?;
                 if !matches!(self.program.ty(out_seq), Type::Seq(_)) {
                     return err(
                         arg.value.span,
@@ -1012,7 +1037,7 @@ impl<'a> Lowerer<'a> {
             "find" => {
                 self.positional(args)?;
                 let [arg] = args else { return err(span, "`find` takes one predicate argument") };
-                let (pred, _) = self.lower_callable_arg(b, &arg.value, &[elem], Some(bool_ty))?;
+                let (pred, _) = self.collection_callback(b, &arg.value, &[elem], Some(bool_ty))?;
                 let opt_ty = self.option(elem);
                 let helper = self.intern_seq_find_fn(recv.ty, elem, opt_ty, pred.ty, span);
                 let xs_local = b.fresh("__seq_xs", recv.ty, span);
