@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarPinned Pipeline.Surface.Tr.Preservation.ScalarIRCapture Pipeline.Surface.Tr.Preservation.ScalarPair Pipeline.Surface.Tr.Preservation.ScalarReport
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarPinned Pipeline.Surface.Tr.Preservation.ScalarIRCapture Pipeline.Surface.Tr.Preservation.ScalarPair Pipeline.Surface.Tr.Preservation.ScalarReport Pipeline.Surface.Tr.Preservation.ScalarInvariance
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -215,6 +215,29 @@ experimental-preservation:
     Cases.ScalarDemo.BytePair.sound Cases.ScalarDemo.BytePair.captures
     Cases.ScalarDemo.Report.read_iff Cases.ScalarDemo.Report.check_iff Cases.ScalarDemo.Report.sound
     Cases.ScalarDemo.Report.read_sample Cases.ScalarDemo.Report.samples
+    Cases.ScalarDemo.Sites.shape Cases.ScalarDemo.Sites.places Cases.ScalarDemo.Sites.recordings
+    Cases.ScalarDemo.Sites.fits Cases.ScalarDemo.Sites.valid_iff Cases.ScalarDemo.Sites.trace Cases.ScalarDemo.Sites.accepted
+    Cases.ScalarDemo.Sites.preserve Cases.ScalarDemo.Sites.Preserved.edges Cases.ScalarDemo.Sites.Preserved.source
+    Cases.ScalarDemo.Sites.Preserved.verdict Cases.ScalarDemo.Sites.Preserved.endpoint
+    Cases.ScalarDemo.Sites.Preserved.named_results Cases.ScalarDemo.Sites.relocate
+    Cases.ScalarDemo.Sites.layouts Cases.ScalarDemo.Sites.invalid
+    Cases.BlockAt.fixed_selection Cases.BlockAt.placed Cases.BlockAt.accepted
+    Cases.ScalarDemo.Sites.contain Cases.ScalarDemo.Sites.places_at Cases.ScalarDemo.Sites.fits_at
+    Cases.ScalarDemo.Sites.valid_at Cases.ScalarDemo.Sites.trace_at Cases.ScalarDemo.Sites.accepted_at
+    Cases.ScalarDemo.Sites.fixed_at Cases.ScalarDemo.Sites.preserve_at Cases.ScalarDemo.Sites.PreservedAt.edges
+    Cases.ScalarDemo.Sites.PreservedAt.source Cases.ScalarDemo.Sites.PreservedAt.verdict Cases.ScalarDemo.Sites.PreservedAt.endpoint
+    Cases.ScalarDemo.Sites.PreservedAt.named_results Cases.ScalarDemo.Sites.relocate_at Cases.ScalarDemo.Sites.blocks
+    Cases.ScalarDemo.Sites.neighbors
+    Cases.BlockAt.MethodSites.fixed_selection Cases.BlockAt.MethodSites.placed
+    Cases.BlockAt.MethodSites.accepted Cases.ScalarDemo.Sites.contain_in
+    Cases.ScalarDemo.Sites.places_method Cases.ScalarDemo.Sites.recordings_in
+    Cases.ScalarDemo.Sites.fits_method Cases.ScalarDemo.Sites.valid_method
+    Cases.ScalarDemo.Sites.trace_method Cases.ScalarDemo.Sites.accepted_method
+    Cases.ScalarDemo.Sites.fixed_method Cases.ScalarDemo.Sites.preserve_method
+    Cases.ScalarDemo.Sites.PreservedMethod.edges Cases.ScalarDemo.Sites.PreservedMethod.source
+    Cases.ScalarDemo.Sites.PreservedMethod.verdict Cases.ScalarDemo.Sites.PreservedMethod.endpoint
+    Cases.ScalarDemo.Sites.PreservedMethod.named_results Cases.ScalarDemo.Sites.relocate_method
+    Cases.ScalarDemo.Sites.methods Cases.ScalarDemo.Sites.method_neighbors
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -236,7 +259,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 606 or len(set(observations)) != 18:
+    if len(set(audits)) != 661 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -256,8 +279,8 @@ experimental-preservation:
         seen[line] += 1
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
+    print(f"Verified {len(audits)} preservation audits, {len(observations)} observations and the guard mutation")
     '
-    echo "Verified 606 preservation audits, 18 observations and the guard mutation"
 
 # Private #249/#273 replay in a matching prebuilt Lean environment.
 # Pass the directory containing both extracted artifacts. Recorded adapter

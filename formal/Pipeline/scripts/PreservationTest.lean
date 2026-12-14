@@ -16,6 +16,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarPinned
 import Pipeline.Surface.Tr.Preservation.ScalarIRCapture
 import Pipeline.Surface.Tr.Preservation.ScalarPair
 import Pipeline.Surface.Tr.Preservation.ScalarReport
+import Pipeline.Surface.Tr.Preservation.ScalarInvariance
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -212,7 +213,30 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.BytePair.exact_source, ``ScalarDemo.BytePair.check_iff,
       ``ScalarDemo.BytePair.sound, ``ScalarDemo.BytePair.captures,
       ``ScalarDemo.Report.read_iff, ``ScalarDemo.Report.check_iff, ``ScalarDemo.Report.sound,
-      ``ScalarDemo.Report.read_sample, ``ScalarDemo.Report.samples] do
+      ``ScalarDemo.Report.read_sample, ``ScalarDemo.Report.samples,
+      ``ScalarDemo.Sites.shape, ``ScalarDemo.Sites.places, ``ScalarDemo.Sites.recordings,
+      ``ScalarDemo.Sites.fits, ``ScalarDemo.Sites.valid_iff, ``ScalarDemo.Sites.trace, ``ScalarDemo.Sites.accepted,
+      ``ScalarDemo.Sites.preserve, ``ScalarDemo.Sites.Preserved.edges, ``ScalarDemo.Sites.Preserved.source,
+      ``ScalarDemo.Sites.Preserved.verdict, ``ScalarDemo.Sites.Preserved.endpoint,
+      ``ScalarDemo.Sites.Preserved.named_results, ``ScalarDemo.Sites.relocate,
+      ``ScalarDemo.Sites.layouts, ``ScalarDemo.Sites.invalid,
+      ``BlockAt.fixed_selection, ``BlockAt.placed, ``BlockAt.accepted,
+      ``ScalarDemo.Sites.contain, ``ScalarDemo.Sites.places_at, ``ScalarDemo.Sites.fits_at,
+      ``ScalarDemo.Sites.valid_at, ``ScalarDemo.Sites.trace_at, ``ScalarDemo.Sites.accepted_at,
+      ``ScalarDemo.Sites.fixed_at, ``ScalarDemo.Sites.preserve_at, ``ScalarDemo.Sites.PreservedAt.edges,
+      ``ScalarDemo.Sites.PreservedAt.source, ``ScalarDemo.Sites.PreservedAt.verdict, ``ScalarDemo.Sites.PreservedAt.endpoint,
+      ``ScalarDemo.Sites.PreservedAt.named_results, ``ScalarDemo.Sites.relocate_at, ``ScalarDemo.Sites.blocks,
+      ``ScalarDemo.Sites.neighbors,
+      ``BlockAt.MethodSites.fixed_selection, ``BlockAt.MethodSites.placed,
+      ``BlockAt.MethodSites.accepted, ``ScalarDemo.Sites.contain_in,
+      ``ScalarDemo.Sites.places_method, ``ScalarDemo.Sites.recordings_in,
+      ``ScalarDemo.Sites.fits_method, ``ScalarDemo.Sites.valid_method,
+      ``ScalarDemo.Sites.trace_method, ``ScalarDemo.Sites.accepted_method,
+      ``ScalarDemo.Sites.fixed_method, ``ScalarDemo.Sites.preserve_method,
+      ``ScalarDemo.Sites.PreservedMethod.edges, ``ScalarDemo.Sites.PreservedMethod.source,
+      ``ScalarDemo.Sites.PreservedMethod.verdict, ``ScalarDemo.Sites.PreservedMethod.endpoint,
+      ``ScalarDemo.Sites.PreservedMethod.named_results, ``ScalarDemo.Sites.relocate_method,
+      ``ScalarDemo.Sites.methods, ``ScalarDemo.Sites.method_neighbors] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1799,6 +1823,84 @@ private def scalarReports (inputs : Bool → ScalarInputs) (hosted : Bool) : IO 
       throw (IO.userError "altered report passed the byte binding")
     IO.println "hosted scalar altered counts still safe, byte binding refused"
 
+private def scalarAt (input : Int → Graph) : IO Unit := do
+  let top := SpockIR.i64max
+  for q in [SpockIR.i64min-1,top+1] do
+    if (Fragment.bounded (input q) "demo").isSome then
+      throw (IO.userError "relocation admitted an out-of-range literal")
+  for (q,safe,complete) in [(SpockIR.i64min,true,true),(0,true,true),(1,true,true),
+      (2,false,true),(top-2,false,true),(top-1,false,false),(top,false,false)] do
+    let g := input q
+    let m ← check "relocated scalar reset" g 0 [q] false (report := false)
+    let _ ← check "relocated scalar endpoint" g q (if complete then [q] else []) (!complete)
+      (report := false)
+    let _ ← check "relocated scalar shadow" g 7 [q] false (report := false)
+    let path := [TypedTLA.Val.int q,.int 0]
+    let longer := TypedTLA.Val.int q :: path
+    unless Pipeline.Witness.clean m path && Pipeline.isTraceCB m path &&
+        Pipeline.Witness.replayNamedInvC m path 0 == !safe &&
+        Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete do
+      throw (IO.userError s!"wrong relocated scalar witness for {q}")
+
+/-- Move the step without changing its meaning. The old local key
+lies inside the new literal. It cannot replace the new return key. -/
+private def scalarLayouts : IO Unit := do
+  let a := ScalarDemo.Sites.moved
+  let old := ScalarDemo.Sites.original
+  for bad in [{a with second := ⟨150,186⟩}, {a with record := ⟨206,233⟩}] do
+    let g := bad.input 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "expected scalar placement rejection")
+  let .ok st := Pipeline.Surface.Front.run (a.input 2) "demo"
+    | throw (IO.userError "relocated scalar front failed")
+  let cx := Fragment.Capture.stepCx st
+  localReads st [(a.useAt,"x")]
+  let some (.def_ id) := cx.tyAtRec 0 a.base | throw (IO.userError "missing relocated self")
+  let some (.def_ owner) := cx.tyAtRec 0 a.record | throw (IO.userError "missing relocated record")
+  let some .int := cx.tyAtRec 0 a.literal | throw (IO.userError "missing relocated literal")
+  unless id == owner && (cx.tyAtRec 0 a.inner).isNone && (cx.resAtRec 0 old.readSpan).isNone do
+    throw (IO.userError "unexpected scalar span hits")
+  let erased := st.resAt.erase (0,a.readSpan.lo,a.readSpan.hi)
+  let stale := {st with resAt := erased.insert (0,old.readSpan.lo,old.readSpan.hi) (.local_ "x")}
+  let .error _ := trFull stale | throw (IO.userError "stale return key accepted")
+  let broken := {st with tyAt := st.tyAt.insert (0,a.base.lo,a.base.hi) .int}
+  let .error _ := trFull broken | throw (IO.userError "wrong relocated receiver accepted")
+  -- Each neighbor still passes the independent type walk. It must
+  -- fail specifically at the structural walk for this graph.
+  for (sites,b) in [(old,(⟨119,179⟩ : Span)),(old,⟨118,178⟩),(a,⟨110,233⟩),(a,⟨111,234⟩)] do
+    let g := sites.atBlock b 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError s!"expected block rejection at [{b.lo},{b.hi})")
+  for (a,b) in [(a,(⟨112,233⟩ : Span)),(old,⟨118,179⟩),(a,⟨111,233⟩)] do
+    scalarAt (a.atBlock b)
+
+/-- The old [89,233) recording range cannot cover the wide method. -/
+private def scalarMethods : IO Unit := do
+  let a := ScalarDemo.Sites.beyond
+  let wide := ScalarDemo.Sites.wide
+  let b : Span := ⟨93,238⟩
+  for bad in [{wide with extent := ⟨83,238⟩}, {wide with extent := ⟨84,239⟩},
+      {wide with name := 83}, {wide with receiver := 87}, {wide with result := 91},
+      {wide with result := 93}, {wide with extent := ⟨84,237⟩}] do
+    let g := a.atMethod bad b 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "expected method placement rejection")
+  let .ok st := Pipeline.Surface.Front.run (a.atMethod wide b 2) "demo"
+    | throw (IO.userError "wide scalar front failed")
+  localReads st [(235,"x")]
+  let cx := Fragment.Capture.stepCx st
+  let some .int := cx.tyAtRec 0 ⟨235,236⟩ | throw (IO.userError "missing wide return type")
+  unless (cx.resAtRec 0 ScalarDemo.Sites.moved.readSpan).isNone do
+    throw (IO.userError "stale resolution inside the former extent")
+  let erased := st.resAt.erase (0,235,236)
+  let stale := {st with resAt := erased.insert (0,225,226) (.local_ "x")}
+  let .error _ := trFull stale | throw (IO.userError "stale wide return key accepted")
+  scalarAt (a.atMethod wide b)
+  scalarAt (ScalarDemo.Sites.original.atMethod ScalarDemo.Sites.tight ⟨118,179⟩)
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1889,6 +1991,8 @@ private def replayOrigins : IO Unit := do
   scalarIRCaptures
   scalarPairs
   scalarReports scalarSample false
+  scalarLayouts
+  scalarMethods
   prefixBounds
   blockRoom
   siblingOrder
