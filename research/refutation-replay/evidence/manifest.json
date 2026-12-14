@@ -1,0 +1,9 @@
+{
+  "request_sha256": "eb13b886d09a14930352a726ebd5c9f180fff5c83c8457fb05508e98ed6d4322",
+  "source_sha256": "2f11e4225bdd3f02bafd34dd57225aaaeb83380e0fa2f6cbcb98a6bc6d5a2b58",
+  "graph_sha256": "81544c9baf7894dfded3ed4780760a4c5eb5e86f931d5e36bb540164cde2c5a2",
+  "ir_sha256": "579a4af9b346b5584400f6c44a2d4307c9e9f759ac0886d904e5972e172e516f",
+  "stdout_sha256": "807cacdb0a69d7f745696214f2a90c30d8875fd45eda38ad2e17ca572336be7b",
+  "stderr": "",
+  "exit": 13
+}
