@@ -3962,9 +3962,28 @@ mod scalar_panel_two {
         word::Word,
     };
 
+    fn assert_panel_two_ir(program: &spock_ir::Program) {
+        use spock_ir::ActionId;
+
+        // Panel two is the retained Lean input. Only the shadowing literal differs in panel one.
+        const TWO: &[u8; 2476] = include_bytes!("../tests/scalar_panel_two/two.json");
+        const ONE: &[u8; 2476] = include_bytes!("../tests/scalar_panel_two/one.json");
+
+        // Match tools/spock/ir_dump.rs, including its JSON object key order.
+        let value = serde_json::to_value(program).unwrap();
+        let exported = serde_json::to_string(&value).unwrap();
+        let matches_ir = |expected: &[u8]| exported.as_bytes() == expected;
+        assert!(matches_ir(TWO), "loaded program differs from panel two IR");
+        assert!(!matches_ir(ONE), "crossed panel one IR matched");
+
+        // Serde skips total_actions. The two bodies are Yield and Let → Let → Yield.
+        assert_eq!(program.total_actions, [ActionId(0), ActionId(1)]);
+    }
+
     fn raw_step_at_witness(backend: Backend) {
         let source = include_str!("../../../../research/same-model-demo/scalar/capture.spock");
         let program = spock_types::load_all("capture.spock", source, Some("demo")).unwrap();
+        assert_panel_two_ir(&program);
         let next = program.model.next;
         assert_eq!(program.actions[next.index()].name, "S::step");
         assert_eq!(program.actions[next.index()].params, 1);
