@@ -1800,3 +1800,175 @@ fn aliases_preserve_carrier_fields_and_nested_constant_shapes() {
     load_single(&tuple).unwrap();
     assert_opacity(load_single(&tuple.replace("c.read()", "c.v")), "fields cannot be read");
 }
+
+fn updated_keys(operation: &str, map: &str) -> String {
+    stored_operation(operation, &format!("exists f in {map}.keys() {{ f(true) }}"))
+        .replace("impl S {", "const EMPTY: Map<fn(Bool) -> Bool, Bool> = {}; impl S {")
+}
+
+#[test]
+fn stored_closures_remain_visible_in_updated_map_keys() {
+    let map = "EMPTY.update(self.op, true)";
+    load_single(&updated_keys("CLEAN", map)).unwrap();
+    assert_init_only(&updated_keys("F", map));
+}
+
+#[test]
+fn nested_updates_preserve_stored_key_identities() {
+    let src = updated_keys("F", "OUTER.update(true, EMPTY.update(self.op, true))[true]")
+        .replace("impl S {", "const OUTER: Map<Bool, Map<fn(Bool) -> Bool, Bool>> = {}; impl S {");
+    load_single(&src.replace("op: F", "op: CLEAN")).unwrap();
+    assert_init_only(&src);
+}
+
+fn generic_pair(value: &str, body: &str) -> String {
+    constant_query(
+        &format!(
+            "type Hidden<T> = (any Cell<0..3>, T);
+        const P: Hidden<Bool> = ({value}, true);"
+        ),
+        &format!("let (x, flag) = P; {body} && flag"),
+    )
+}
+
+#[test]
+fn generic_alias_constants_check_the_instantiated_interface() {
+    let src = generic_pair("Bit::new()", "x.v");
+    load_single(&src.replace("any Cell<0..3>, T", "Bit, T")).unwrap();
+    assert_opacity(load_single(&src), "constant initializer");
+}
+
+#[test]
+fn generic_alias_constants_keep_valid_dispatch() {
+    let src = generic_pair("Cell::<0..3>::new()", "x.read()");
+    load_single(&src).unwrap();
+    assert_opacity(load_single(&src.replace("x.read()", "x.v")), "fields cannot be read");
+}
+
+#[test]
+fn generic_alias_domains_preserve_opaque_components() {
+    let src = constant_query(
+        "type Hidden<T> = (any Cell<0..3>, T);",
+        "exists (x, flag): Hidden<Bool> { x.v && flag }",
+    );
+    load_single(&src.replace("any Cell<0..3>, T", "Bit, T")).unwrap();
+    assert_opacity(load_single(&src), "enumerate");
+}
+
+fn alias_carrier(alias: &str, ty: &str) -> String {
+    with_methods()
+        .replace("impl Cell<0..4>", "impl Cell<0..3>")
+        .replace("struct S { a: any Cell<0..3> }", &format!("{alias} struct S {{ a: {ty} }}"))
+}
+
+#[test]
+fn model_discovery_follows_carrier_aliases_and_loads_each_implementation() {
+    let expected = ["m[Cell<0..=2>=Bit]", "m[Cell<0..=2>=Other]"];
+    enumerate(&alias_carrier("", "any Cell<0..3>"), &expected, false);
+    enumerate(&alias_carrier("type Hidden = any Cell<0..3>;", "Hidden"), &expected, false);
+    enumerate(
+        &alias_carrier("type Hidden = any Cell<0..3>; type More = Hidden;", "More"),
+        &expected,
+        false,
+    );
+}
+
+#[test]
+fn generic_carrier_aliases_enumerate_the_substituted_interface() {
+    enumerate(
+        &alias_carrier("type Hidden<T> = any Cell<T>;", "Hidden<0..3>"),
+        &["m[Cell<0..=2>=Bit]", "m[Cell<0..=2>=Other]"],
+        false,
+    );
+}
+
+fn forwarded_operation(helpers: &str) -> String {
+    stored_operation("pass(F)", "self.safe(true)")
+        .replace("struct S {", &format!("{helpers} struct S {{ safe: fn(Bool) -> Bool,"))
+        .replace("S { a, op:", "S { a, safe: pass(CLEAN), op:")
+}
+
+#[test]
+fn relay_calls_keep_independent_stored_results_separate() {
+    let src = forwarded_operation(
+        "fn relay(f: fn(Bool) -> Bool) -> fn(Bool) -> Bool { f }
+        fn pass(f: fn(Bool) -> Bool) -> fn(Bool) -> Bool { relay(f) }",
+    );
+    load_single(&src).unwrap();
+    assert_init_only(&src.replace("self.safe(true)", "self.op(true)"));
+}
+
+#[test]
+fn flattened_nested_map_updates_do_not_modify_the_original_keys() {
+    let src = updated_keys("F", "OUTER.update(true, OUTER[true].update(self.op, true))[true]")
+        .replace(
+            "impl S {",
+            "const OUTER: Map<Bool, Map<fn(Bool) -> Bool, Bool>> = {true -> EMPTY}; impl S {",
+        );
+    load_single(&src.replace("op: F", "op: CLEAN")).unwrap();
+    let original = src.replace(
+        "require exists f in OUTER.update(true, OUTER[true].update(self.op, true))[true].keys()",
+        "let changed = OUTER.update(true, OUTER[true].update(self.op, true));
+         require exists f in OUTER[true].keys()",
+    );
+    load_single(&original).unwrap();
+    assert_init_only(&src);
+}
+
+#[test]
+fn repeated_and_recursive_relays_keep_clean_siblings_separate() {
+    let src = forwarded_operation(
+        "fn bounce(f: fn(Bool) -> Bool, done: Bool) -> fn(Bool) -> Bool {
+           if done { f } else { bounce(f, true) }
+        }
+        fn relay(f: fn(Bool) -> Bool) -> fn(Bool) -> Bool { bounce(f, false) }
+        fn pass(f: fn(Bool) -> Bool) -> fn(Bool) -> Bool { relay(f) }",
+    );
+    load_single(&src).unwrap();
+    assert_init_only(&src.replace("self.safe(true)", "self.op(true)"));
+}
+
+#[test]
+fn opaque_and_public_aliases_can_share_a_concrete_ir_type() {
+    let src = constant_query(
+        "type Pair<T> = (Bit, T);
+        type Hidden<T> = (any Cell<0..3>, T);
+        type Chain<T> = Hidden<T>;
+        const PRIVATE: Chain<Bool> = (Cell::<0..3>::new(), false);
+        const PUBLIC: Pair<Bool> = (Bit::new(), true);",
+        "let (x, _) = PRIVATE; let (y, _) = PUBLIC; x.read() && y.v",
+    );
+    load_single(&src).unwrap();
+    assert_opacity(load_single(&src.replace("x.read()", "x.v")), "fields cannot be read");
+}
+
+#[test]
+fn discovery_respects_pins_and_effect_opt_in_through_aliases() {
+    let src = alias_carrier("type Hidden = any Cell<0..3>;", "Hidden");
+    enumerate(&src.replace("model m {", "model m { type Cell<0..3> = Bit;"), &["m"], false);
+    let effect = src.replace("trait Cell", "effect Cell");
+    assert_eq!(models(&spock_syntax::parse(&effect).unwrap()), ["m"]);
+    enumerate(
+        &effect.replace("model m {", "model m { type Cell<0..3> = any Cell<0..3>;"),
+        &["m[Cell<0..=2>=Bit]", "m[Cell<0..=2>=Other]"],
+        true,
+    );
+}
+
+#[test]
+fn captured_values_from_initialization_are_distinct_from_later_factory_calls() {
+    let src = stored_operation("wrap(F)", "self.op(true)")
+        .replace(
+            "impl S {",
+            "fn wrap(f: fn(Bool) -> Bool) -> fn(Bool) -> Bool {
+                fn(x: Bool) -> Bool { f(x) }
+            }
+            impl S {",
+        )
+        .replace(
+            "require self.op(true); self",
+            "require self.a.read(); let clean = wrap(CLEAN); require clean(true); self",
+        );
+    load_single(&src).unwrap();
+    assert_init_only(&src.replace("require clean(true)", "require self.op(true)"));
+}

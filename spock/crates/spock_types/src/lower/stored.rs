@@ -10,7 +10,7 @@ use spock_ir::{Builtin, Domain, Expr, ExprKind as K, LocalId, PathStep, Pattern,
 use crate::lower::{Lowerer, dependencies::Dependency as Def};
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
-struct Frame(Def, Span);
+struct Frame(Def, usize);
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct Site {
@@ -29,21 +29,25 @@ struct Flow {
     fields: HashMap<Site, HashMap<u32, Values>>,
     locals: HashMap<(Frame, LocalId), Values>,
     results: HashMap<Frame, Values>,
-    active: HashMap<Def, HashSet<Span>>,
+    active: HashMap<Def, HashSet<usize>>,
+    calls: HashMap<(Frame, Def, Span), Frame>,
+    parents: HashMap<Frame, Frame>,
     changed: bool,
 }
 
 impl Lowerer<'_> {
     pub(super) fn stored_calls(&self) -> HashSet<Def> {
         let model = &self.program.model;
-        let init = Frame(Def::Action(model.init), self.program.actions[model.init.index()].span);
-        let next = Frame(Def::Action(model.next), self.program.actions[model.next.index()].span);
+        let init = Frame(Def::Action(model.init), 0);
+        let next = Frame(Def::Action(model.next), 0);
         let mut flow = Flow::default();
         flow.run(self, init, Values::new());
         // Retain the stored objects, but calls made during initialization
         // must not contribute arguments or invocation edges to next.
         let initial = flow.results.remove(&init).unwrap_or_default();
-        let mut steps = Flow { fields: flow.fields, ..Flow::default() };
+        // Keep the frame IDs allocated to captured values so a later
+        // invocation of the same factory cannot reuse an init site.
+        let mut steps = Flow { fields: flow.fields, parents: flow.parents, ..Flow::default() };
         steps.run(self, next, initial);
         steps.active.into_keys().collect()
     }
@@ -55,20 +59,18 @@ impl Flow {
         self.bind(root, LocalId(0), initial);
         loop {
             self.changed = false;
-            // One frame per call site keeps independent factory results
-            // separate without unrolling recursive call chains.
             let active = self.active.clone();
             lower.visit_definitions(|def, body| {
-                for &span in active.get(&def).into_iter().flatten() {
-                    let owner = Frame(def, span);
+                for &id in active.get(&def).into_iter().flatten() {
+                    let owner = Frame(def, id);
                     let result = self.expr(lower, owner, body);
                     self.changed |= merge(self.results.entry(owner).or_default(), result);
                 }
             });
             for (idx, action_def) in lower.program.actions.iter().enumerate() {
                 let def = Def::Action(spock_ir::ActionId(idx as u32));
-                for &span in active.get(&def).into_iter().flatten() {
-                    let owner = Frame(def, span);
+                for &id in active.get(&def).into_iter().flatten() {
+                    let owner = Frame(def, id);
                     self.action(
                         lower,
                         owner,
@@ -108,10 +110,12 @@ impl Flow {
                 }
                 Step::Bind { local, action, args, .. } => {
                     let values = self.args(lower, owner, args);
-                    let result = self.call(
-                        Frame(Def::Action(*action), action_def.locals[local.index()].span),
-                        &values,
+                    let callee = self.frame(
+                        owner,
+                        Def::Action(*action),
+                        action_def.locals[local.index()].span,
                     );
+                    let result = self.call(callee, &values);
                     self.bind(owner, *local, result);
                 }
                 Step::Match { scrutinee, arms } => {
@@ -133,12 +137,47 @@ impl Flow {
         self.changed |= merge(self.locals.entry((owner, local)).or_default(), values);
     }
 
+    /// Distinguish calls made at the same source location by different
+    /// callers. A recursive edge feeds the active ancestor's fixed point
+    /// instead of allocating an unbounded chain of invocation contexts.
+    fn frame(&mut self, caller: Frame, target: Def, span: Span) -> Frame {
+        let key = (caller, target, span);
+        if let Some(&frame) = self.calls.get(&key) {
+            return frame;
+        }
+        let mut ancestor = caller;
+        loop {
+            if ancestor.0 == target {
+                self.calls.insert(key, ancestor);
+                return ancestor;
+            }
+            let Some(&parent) = self.parents.get(&ancestor) else { break };
+            ancestor = parent;
+        }
+        let frame = Frame(target, self.parents.len() + 1);
+        self.parents.insert(frame, caller);
+        self.calls.insert(key, frame);
+        frame
+    }
+
     fn call(&mut self, callee: Frame, args: &[Values]) -> Values {
         self.changed |= self.active.entry(callee.0).or_default().insert(callee.1);
         for (i, values) in args.iter().enumerate() {
             self.bind(callee, LocalId(i as u32), values.clone());
         }
         self.results.get(&callee).cloned().unwrap_or_default()
+    }
+
+    fn children(&self, sites: &Values) -> HashMap<u32, Values> {
+        let mut fields = HashMap::<u32, Values>::new();
+        for site in sites {
+            if let Some(children) = self.fields.get(site) {
+                for (&idx, values) in children {
+                    fields.entry(idx).or_default().extend(values);
+                }
+            }
+        }
+        fields
     }
 
     fn field(&self, sites: &Values, index: u32) -> Values {
@@ -196,11 +235,12 @@ impl Flow {
         let site = Site { owner, span: e.span, ty: e.ty, tag: Def::reference(e) };
         match &e.kind {
             K::Local(id) => self.locals.get(&(owner, *id)).cloned().unwrap_or_default(),
-            K::Const(id) => self.call(Frame(Def::Constant(*id), Span::default()), &[]),
+            K::Const(id) => self.call(Frame(Def::Constant(*id), 0), &[]),
             K::Call(id, args) => {
                 let args = self.args(lower, owner, args);
                 let Some(dispatcher) = lower.dispatcher_results.get(id) else {
-                    return self.call(Frame(Def::Function(*id), e.span), &args);
+                    let callee = self.frame(owner, Def::Function(*id), e.span);
+                    return self.call(callee, &args);
                 };
                 let mut results = Values::new();
                 let body = &lower.program.fns[id.index()].body;
@@ -214,10 +254,11 @@ impl Flow {
                         .copied()
                         .collect();
                     if !receivers.is_empty() {
+                        let callee = self.frame(owner, arm, e.span);
                         if let Some(pat) = pat {
-                            self.pattern(Frame(arm, e.span), pat, &receivers);
+                            self.pattern(callee, pat, &receivers);
                         }
-                        results.extend(self.call(Frame(arm, e.span), &args));
+                        results.extend(self.call(callee, &args));
                     }
                 });
                 results
@@ -254,39 +295,47 @@ impl Flow {
             }
             K::Update { base, updates } => {
                 let sources = self.expr(lower, owner, base);
-                let mut fields = HashMap::<u32, Values>::new();
-                for source in sources {
-                    if let Some(children) = self.fields.get(&source) {
-                        for (&idx, values) in children {
-                            fields.entry(idx).or_default().extend(values);
-                        }
-                    }
-                }
+                let mut fields = self.children(&sources);
                 for (path, value) in updates {
-                    let values = self.expr(lower, owner, value);
-                    let mut parents = Values::new();
+                    // Lowering flattens nested updates. Rebuild each changed
+                    // container inside-out so the original retains its keys.
+                    let mut trail = Vec::new();
                     for (pos, part) in path.iter().enumerate() {
-                        let i = match part {
-                            PathStep::Field(i) | PathStep::Component(i) => *i,
+                        let (index, indexed) = match part {
+                            PathStep::Field(i) | PathStep::Component(i) => (*i, false),
                             PathStep::Index(key) => {
-                                self.expr(lower, owner, key);
-                                0
+                                let keys = self.expr(lower, owner, key);
+                                fields.entry(1).or_default().extend(keys);
+                                (0, true)
                             }
                         };
-                        if pos + 1 < path.len() {
-                            parents = if pos == 0 {
-                                fields.entry(i).or_default().clone()
-                            } else {
-                                self.field(&parents, i)
-                            };
-                        } else if pos > 0 {
-                            for &parent in &parents {
-                                self.store(parent, i, values.clone());
-                            }
-                        } else if matches!(part, PathStep::Index(_)) {
-                            fields.entry(i).or_default().extend(&values);
+                        let children = if pos + 1 < path.len() {
+                            self.children(fields.entry(index).or_default())
                         } else {
-                            fields.insert(i, values.clone());
+                            HashMap::new()
+                        };
+                        trail.push((fields, index, indexed));
+                        fields = children;
+                    }
+                    let mut changed = self.expr(lower, owner, value);
+                    while let Some((mut parent, index, indexed)) = trail.pop() {
+                        if indexed {
+                            parent.entry(index).or_default().extend(changed);
+                        } else {
+                            parent.insert(index, changed);
+                        }
+                        fields = parent;
+                        changed = Values::new();
+                        if let Some((outer, slot, _)) = trail.last()
+                            && let Some(sources) = outer.get(slot)
+                        {
+                            for source in sources {
+                                let copy = Site { owner, span: value.span, ..*source };
+                                for (&i, values) in &fields {
+                                    self.store(copy, i, values.clone());
+                                }
+                                changed.insert(copy);
+                            }
                         }
                     }
                 }

@@ -1145,8 +1145,9 @@ struct Lowerer<'a> {
     mono_fns: HashMap<(String, Vec<Ty>), String>,
     /// Cached synthetic IR helpers (`__seq_map_*`, `__rel_closure_*`, etc.).
     helper_fns: HashMap<String, FnId>,
-    /// Memoized monomorphized types: `(base_qname, arg_tys) -> Ty`.
-    mono_types: HashMap<(String, Vec<Ty>), Ty>,
+    /// Alias instances keep their declared interface independently of
+    /// the concrete IR type shared by other instantiations.
+    mono_types: HashMap<(String, Vec<Ty>), (Ty, Opaque)>,
     /// Cycle guard while instantiating generic types/structs.
     mono_type_stack: HashSet<(String, Vec<Ty>)>,
     /// Reverse map from monomorphized `TypeId` back to `(base_qname, arg_tys)`.

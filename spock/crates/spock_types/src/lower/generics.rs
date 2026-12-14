@@ -61,6 +61,15 @@ impl<'a> Lowerer<'a> {
         args: &[TypeExpr],
         span: Span,
     ) -> R<Ty> {
+        self.generic_type_instance(key, args, span).map(|(ty, _)| ty)
+    }
+
+    pub(super) fn generic_type_instance(
+        &mut self,
+        key: &str,
+        args: &[TypeExpr],
+        span: Span,
+    ) -> R<(Ty, Opaque)> {
         let &(item, unit) = self.generic_types.get(key).expect("generic type exists");
         if args.len() != item.type_params.len() {
             return err(
@@ -142,10 +151,10 @@ impl<'a> Lowerer<'a> {
         span: Span,
         item: &'a ast::TypeItem,
         unit: usize,
-    ) -> R<Ty> {
+    ) -> R<(Ty, Opaque)> {
         let cache_key = (key.to_owned(), arg_tys.to_vec());
-        if let Some(&ty) = self.mono_types.get(&cache_key) {
-            return Ok(ty);
+        if let Some(instance) = self.mono_types.get(&cache_key) {
+            return Ok(instance.clone());
         }
         self.check_mono_limits(&item.name.text, key, arg_tys, true, span)?;
         if !self.mono_type_stack.insert(cache_key.clone()) {
@@ -159,7 +168,10 @@ impl<'a> Lowerer<'a> {
             .collect();
         let res = self.in_unit(unit, |this| {
             this.with_subst(subst, |this| match &item.def {
-                ast::TypeDef::Alias(target) => this.ty(target),
+                ast::TypeDef::Alias(target) => {
+                    let ty = this.ty(target)?;
+                    Ok((ty, this.type_expr_opaque(target, None)))
+                }
                 ast::TypeDef::Variant(decls) => {
                     let id = TypeId(this.program.types.len() as u32);
                     let mangled = this.mangle(key, arg_tys);
@@ -169,7 +181,7 @@ impl<'a> Lowerer<'a> {
                         span: this.sp(item.span),
                     });
                     let ty = this.intern(Type::Def(id));
-                    this.mono_types.insert(cache_key.clone(), ty);
+                    this.mono_types.insert(cache_key.clone(), (ty, Opaque::None));
                     this.mono_origin.insert(id, (key.to_owned(), arg_tys.to_vec()));
                     let mut ctors = Vec::new();
                     for decl in decls {
@@ -211,15 +223,15 @@ impl<'a> Lowerer<'a> {
                         });
                     }
                     this.program.types[id.index()].kind = TypeDefKind::Variant(ctors);
-                    Ok(ty)
+                    Ok((ty, Opaque::None))
                 }
                 ast::TypeDef::Atoms => err(item.span, "abstract types cannot have type parameters"),
             })
         });
         self.mono_type_stack.remove(&cache_key);
-        let ty = res?;
-        self.mono_types.insert(cache_key, ty);
-        Ok(ty)
+        let instance = res?;
+        self.mono_types.insert(cache_key, instance.clone());
+        Ok(instance)
     }
 
     /// Instantiates a generic `struct` (`struct Bag<Node, Msg> { .. }`).
@@ -258,7 +270,7 @@ impl<'a> Lowerer<'a> {
         unit: usize,
     ) -> R<Ty> {
         let cache_key = (key.to_owned(), arg_tys.to_vec());
-        if let Some(&ty) = self.mono_types.get(&cache_key) {
+        if let Some(&(ty, _)) = self.mono_types.get(&cache_key) {
             return Ok(ty);
         }
         self.check_mono_limits(&item.name.text, key, arg_tys, true, span)?;
@@ -281,7 +293,7 @@ impl<'a> Lowerer<'a> {
                     span: this.sp(item.span),
                 });
                 let ty = this.intern(Type::Def(id));
-                this.mono_types.insert(cache_key.clone(), ty);
+                this.mono_types.insert(cache_key.clone(), (ty, Opaque::None));
                 this.mono_origin.insert(id, (key.to_owned(), arg_tys.to_vec()));
                 let fields = this.fields(&item.fields)?;
                 for (idx, decl) in item.fields.iter().enumerate() {
