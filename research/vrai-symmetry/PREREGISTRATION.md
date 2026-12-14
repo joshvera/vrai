@@ -99,14 +99,18 @@ is empty for K and L.
 | BothBad | Q → KB fails, discard that failure, P → KA fails afresh | P → KA fails, still admit 9 | (3, KA, P, violates), trace P → KA |
 | BothGood | Q → KB passes, P → KA checked afresh | P → KA passes first | (3, KA, P, holds), no witness |
 
-**Domain separation.** Drop and Find are view controls. Project ordinary
-states (key, tag) onto key and test the tag on targets only. A view can
-discard that distinction. Never treat these predicates as legal symmetry
-evidence. For pure symmetry, invariant truth is constant within an orbit.
-BothBad and BothGood require different concrete states and parents even
-then. A legal construction uses two interchangeable atoms, distinct parent
-kinds P(x), Q(x), and target K(x). Retain the same first atom x in each
-parent class, let P emit K(x) and Q emit K(y) for the unique y unequal to x.
+**Required candidate key regimes.** Drop and Find are view-only controls.
+Project ordinary states (key, tag) onto key and test the tag on targets only.
+BothBad and BothGood each require pure symmetry in **both** orders (9,3
+and 3,9). Enable a nontrivial atom permutation group with no view. This
+applies to every clean and mutated run of these cases. The reference model
+itself remains unreduced.
+
+Invariant truth is constant within an orbit. BothBad and BothGood require
+distinct concrete states and parents. A legal construction uses two
+interchangeable atoms, distinct parent kinds P(x), Q(x), and target K(x).
+Retain the same first atom x in each parent class. Let P emit K(x) and Q
+emit K(y) for the unique y unequal to x.
 Fail on target kind in BothBad. No predicate names an atom. The table
 describes the projected boundary. A full search can have other yields.
 
@@ -180,6 +184,19 @@ For V1 require both orders of all six pairs. Start with BothBad 9,3 and
   ordered yields, keys, pair positions, submitting worker and actual arrival
   order. Demonstrate that the intended real paths ran. Distinguish controlled
   delivery from an uncontrolled race.
+* For each BothBad and BothGood run, bind the evidence to its fixture,
+  candidate binary and delivery order. Record the effective symmetry types
+  and group and the absence of a view. For each discovery show that the
+  production symmetry key function ran and record its concrete input and
+  the key actually used for lookup. Exhibit an allowed permutation mapping
+  the entire KA state to the distinct KB state to establish their shared
+  orbit. Independently check that both observed keys equal the least
+  renaming of that orbit in Spock order. A fixture declaration or matching
+  keys alone cannot establish which key function ran.
+* Reject the run and award no coverage or detection credit if this evidence
+  is missing or the regime is wrong. In particular, projecting (kind, tag)
+  onto kind fails BothBad and BothGood even with identical published rows,
+  verdicts and traces. Combining symmetry with a view also fails.
 * Capture insertion state and predicate evaluation, any lower competing
   discovery, the barrier's stored state and position, the changed winner's
   own evaluation and disposition of the old result where applicable. For
@@ -193,7 +210,8 @@ For V1 require both orders of all six pairs. Start with BothBad 9,3 and
   successor batch. For Drop and Find use a legal view. If this boundary is
   unavailable, record the missing capability and stop. Do not silently
   substitute a symmetry-breaking fixture.
-* Introduce development fault M2 alone on BothBad. Require a replayable
+* Introduce development fault M2 alone on BothBad under pure symmetry.
+  Require the same regime and orbit evidence in both orders and a replayable
   drive rejection for an incorrect or missing concrete representative on
   9,3 with the lower position reached. Preserve the first differing field
   and shortest input trace. Require 3,9 to stay clean. A failing mark-only
@@ -233,6 +251,11 @@ distinct and generated counts, concrete states, actions, arguments and parent
 chain. Ignore only timing and execution metadata. Record the whole barrier
 separately from reported counts up to a problem. Fail on a field mismatch
 even between two successful exits.
+
+Apply the V1 regime and orbit evidence rules to the development panel.
+For M2 and M6 separately, require BothBad under pure symmetry in both
+orders. Require the indicated failure on 9,3 and a clean 3,9 control.
+A view substitute earns no detection credit.
 
 | Development change, applied alone | Required discrepancy |
 |---|---|
