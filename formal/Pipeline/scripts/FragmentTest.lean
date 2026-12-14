@@ -758,7 +758,20 @@ open Surface
             ``Witness.Derived.first_kind, ``Witness.Derived.excluded,
             ``Witness.Derived.gain, ``Witness.Derived.bareMark,
             ``Witness.Derived.number_order, ``Witness.Derived.order,
-            ``TypedChain.Branch.structural_complete, ``Witness.Derived.complete] do
+            ``TypedChain.Branch.structural_complete, ``Witness.Derived.complete,
+            ``Fuel.nest, ``Fuel.descent,
+            ``Fuel.suffix, ``Fuel.predicate_bound,
+            ``Fuel.step_inputs, ``Fuel.Exact.enough,
+            ``Fuel.Exact.short, ``Fuel.at_bool,
+            ``Fuel.translate, ``Fuel.pred_run,
+            ``Fuel.prepend, ``Fuel.self_run,
+            ``Fuel.step_run, ``Fuel.context_plain,
+            ``Fuel.pred_exact, ``Fuel.step_exact,
+            ``Fuel.selected_pred, ``Fuel.selected_step,
+            ``Fuel.selected, ``Witness.FuelCases.depth,
+            ``Witness.FuelCases.length, ``Witness.FuelCases.shallow,
+            ``Witness.FuelCases.deep, ``Witness.FuelCases.cutoffs,
+            ``Witness.FuelCases.inputs, ``Witness.FuelCases.boundaries] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

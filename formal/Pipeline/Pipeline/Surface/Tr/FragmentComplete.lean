@@ -11,6 +11,7 @@ import Pipeline.Surface.Tr.FragmentNestedCopies
 import Pipeline.Surface.Tr.FragmentBranchOrder
 import Pipeline.Surface.Tr.FragmentIntScopeOrder
 import Pipeline.Surface.Tr.FragmentDerivedOrder
+import Pipeline.Surface.Tr.FragmentFuelWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
