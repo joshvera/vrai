@@ -845,23 +845,28 @@ def bothPick : Annotated.Picker := fun ρ e =>
   | some t => some t
   | none => both ρ e
 
-private theorem routes {j} (ok : bothPick ρ e = some (j,a)) :
-    arithmeticPick ρ e = some (j,a) ∨ ∃ w n, j = .flag ∧ a = ⟨w,w,n⟩ ∧
+private theorem both_sound {j} (ok : both ρ e = some (j,a)) :
+    ∃ w n, j = .flag ∧ a = ⟨w,w,n⟩ ∧
       Scope.Test (ρ .num) (available (ρ .num)) e w n := by
-  unfold bothPick at ok
-  split at ok
-  · rename_i old; exact .inl (old.trans ok)
   unfold both at ok
   split at ok <;> try contradiction
-  rename_i op l r sp _
+  rename_i op l r sp
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
   obtain ⟨_,check,u,left,v,right,eq⟩ := ok
   have cmp : op = .lt ∨ op = .eq := by
     cases op <;> simp [comparisonOp,guard] at check ⊢
   cases eq
   have lhs := numbers_sound left
-  exact .inr ⟨_,_,rfl,rfl,.compare sp (cmp.imp_right fun eq => ⟨eq,.inl (anchor lhs)⟩)
+  exact ⟨_,_,rfl,rfl,.compare sp (cmp.imp_right fun eq => ⟨eq,.inl (anchor lhs)⟩)
     lhs (numbers_sound right)⟩
+
+private theorem routes {j} (ok : bothPick ρ e = some (j,a)) :
+    arithmeticPick ρ e = some (j,a) ∨ ∃ w n, j = .flag ∧ a = ⟨w,w,n⟩ ∧
+      Scope.Test (ρ .num) (available (ρ .num)) e w n := by
+  unfold bothPick at ok
+  split at ok
+  · rename_i old; exact .inl (old.trans ok)
+  exact .inr (both_sound ok)
 
 /-- A local may shadow other integers. Keep the receiver available
 through every initializer and suffix in a grouped operand. -/
@@ -894,16 +899,37 @@ private def mixedValue (pick : Series.Parse) : Annotated.Picker := fun ρ e =>
     | some (.flag,a) => some (.flag,a)
     | _ => none
 
+/-- Keep the established sort and writes when the local-only picker
+succeeds. Only a comparison can add a Boolean result here. -/
+private def lineValue (fields : Bool) (pick : Series.Parse) : Annotated.Picker :=
+  if fields then fun ρ e =>
+    match mixedValue pick ρ e with
+    | some t => some t
+    | none => both ρ e
+  else mixedValue pick
+
+private theorem line_cases {fields j} {pick : Series.Parse}
+    (ok : lineValue fields pick ρ e = some (j,a)) :
+    mixedValue pick ρ e = some (j,a) ∨ ∃ w n, j = .flag ∧ a = ⟨w,w,n⟩ ∧
+      Scope.Test (ρ .num) (available (ρ .num)) e w n := by
+  cases fields with
+  | false => exact .inl ok
+  | true =>
+    simp only [lineValue,↓reduceIte] at ok
+    split at ok
+    · rename_i old; exact .inl (old.trans ok)
+    · exact .inr (both_sound ok)
+
 /-- Reuse the annotated prefix traversal. The result of an arithmetic
 operand must still be numeric even when a binding is Boolean. -/
-private def mixedWalk : Walk := fun pick ρ ss e =>
-  match Annotated.scan (mixedValue pick) ρ ss e with
+private def mixedWalk (fields : Bool) : Walk := fun pick ρ ss e =>
+  match Annotated.scan (lineValue fields pick) ρ ss e with
   | some (.num,a) => some a
   | _ => none
 
-private theorem mixed_hit {pick : Series.Parse} :
-    mixedWalk pick ρ ss e = some a ↔
-      Annotated.scan (mixedValue pick) ρ ss e = some (.num,a) := by
+private theorem mixed_hit {fields} {pick : Series.Parse} :
+    mixedWalk fields pick ρ ss e = some a ↔
+      Annotated.scan (lineValue fields pick) ρ ss e = some (.num,a) := by
   unfold mixedWalk
   constructor
   · intro ok
@@ -917,6 +943,12 @@ private theorem numeric_hit {pick : Series.Parse} :
   unfold mixedValue
   cases pick ρ e <;> simp
   split <;> simp
+
+private theorem line_num {fields} {pick : Series.Parse}
+    (ok : lineValue fields pick ρ e = some (.num,a)) : pick ρ e = some a := by
+  rcases line_cases ok with old | ⟨_,_,bad,_⟩
+  · exact numeric_hit.mp old
+  · contradiction
 
 private def bareWalk : Walk := fun pick => Series.walk pick pick
 
@@ -953,11 +985,27 @@ def innerPick : Annotated.Picker := fun ρ e =>
   | some t => some t
   | none => groups innerWalk ρ e
 
-/-- Probe through blocks only after all established schedules miss. -/
+/-- Previous mixed prefixes without receiver tests in Boolean initializers. -/
+def mixedPick : Annotated.Picker := fun ρ e =>
+  match bothPick ρ e with
+  | some t => some t
+  | none => groups (mixedWalk false) ρ e
+
+/-- Keep the exact earlier selection before extending nested prefixes. -/
 def initializer : Annotated.Picker := fun ρ e =>
   match bothPick ρ e with
   | some t => some t
-  | none => groups mixedWalk ρ e
+  | none => match groups (mixedWalk false) ρ e with
+    | some t => some t
+    | none => groups (mixedWalk true) ρ e
+
+private theorem keep_pick {j} (hit : mixedPick ρ e = some (j,a)) :
+    initializer ρ e = some (j,a) := by
+  unfold mixedPick at hit
+  unfold initializer
+  split at hit
+  · exact hit
+  · rw [hit]
 
 private def Extends (prev next : Walk) : Prop :=
   ∀ {old new : Series.Parse}, (∀ {ρ e a}, old ρ e = some a → new ρ e = some a) →
@@ -976,9 +1024,10 @@ private theorem inner_keep : Extends bareWalk innerWalk := by
     simp only [Annotated.agrees,guard,↓reduceIte,Option.bind_eq_bind,pure,Option.bind_some,
       keep l,ih r]
 
-private theorem mixed_keep : Extends innerWalk mixedWalk := by
+private theorem mixed_keep : Extends innerWalk (mixedWalk false) := by
   intro old new keep ρ ss e a hit
   apply mixed_hit.mpr
+  change Annotated.scan (mixedValue new) ρ ss e = some (.num,a)
   induction ss generalizing ρ a with
   | nil => exact numeric_hit.mpr (keep hit)
   | cons st ss ih =>
@@ -1028,12 +1077,19 @@ private theorem picker_keep {prev next j} (ext : Extends prev next)
   exact ⟨z,ok,u,grouped_keep ext l,v,grouped_keep ext r,eq⟩
 
 private theorem choices {j} (ok : initializer ρ e = some (j,a)) :
-    bothPick ρ e = some (j,a) ∨ ∃ (op : _root_.Surface.BinaryOp) (l r sp u v : _),
+    bothPick ρ e = some (j,a) ∨ ∃ (fields : Bool) (op : _root_.Surface.BinaryOp) (l r sp u v : _),
       (op = .lt ∨ op = .eq) ∧ e = .mk (.binary op l r) sp ∧ j = .flag ∧
-      a = Series.test sp l r u v ∧ grouped mixedWalk 15 ρ l = some u ∧ grouped mixedWalk 15 ρ r = some v := by
+      a = Series.test sp l r u v ∧ grouped (mixedWalk fields) 15 ρ l = some u ∧
+      grouped (mixedWalk fields) 15 ρ r = some v := by
   unfold initializer at ok
   split at ok
   · rename_i old; exact .inl (old.trans ok)
+  have chosen : ∃ fields, groups (mixedWalk fields) ρ e = some (j,a) := by
+    split at ok
+    · rename_i hit; exact ⟨false,hit.trans ok⟩
+    · exact ⟨true,ok⟩
+  clear ok
+  obtain ⟨fields,ok⟩ := chosen
   unfold groups at ok
   split at ok <;> try contradiction
   rename_i op l r sp _
@@ -1042,7 +1098,7 @@ private theorem choices {j} (ok : initializer ρ e = some (j,a)) :
   have cmp : op = .lt ∨ op = .eq := by
     cases op <;> simp [comparisonOp,guard] at check ⊢
   cases eq
-  exact .inr ⟨op,l,r,sp,u,v,cmp,rfl,rfl,rfl,left,right⟩
+  exact .inr ⟨fields,op,l,r,sp,u,v,cmp,rfl,rfl,rfl,left,right⟩
 
 abbrev Rule := Context → SExpr → DualTail.Kind → Series.Info → Prop
 abbrev Hit (pick : Annotated.Picker) : Rule := fun ρ e j a => pick ρ e = some (j,a)
@@ -1297,6 +1353,24 @@ private theorem resolveNumbers {ns flat n d env want i}
       refine ⟨?_,by omega,by simp [size,node]; omega⟩
       first | exact .pair sp arith chain left right | exact .more sp arith chain left right
 
+/-- Resolve a comparison at the depth actually supplied by its parent.
+Only independent inference can discharge the receiver field lookup. -/
+private theorem resolveTest {ns n d env want i}
+    (tree : Scope.Test ns (available ns) e w n)
+    (placed : Syntax.Placed h.2) (sig : Signature s h) (has : h.2.selfParam.isSome = true)
+    (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
+    (val : expr s h.1.isSome d env false want e = some i) :
+    Scope.Test ns (Scope.resolved s (view h) ns) e w n ∧ n ≤ d ∧ n ≤ i.size.nodes := by
+  cases tree with
+  | compare sp cmp left right =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      obtain ⟨_,_,_,_,l,r,_,size,_⟩ := Operands.sizes_of val
+      obtain ⟨x,dx,sx⟩ := resolveNumbers left placed sig has same l
+      obtain ⟨y,dy,sy⟩ := resolveNumbers right placed sig has same r
+      exact ⟨.compare sp cmp x y,by omega,by simp [size,node]; omega⟩
+
 private theorem ArithmeticAt.trace {d} (lim : d ≤ 16)
     (t : Grouped.Trace s (view h) .operand (ρ .num) d e a.marks a.flat a.height) :
     ArithmeticAt s h d ρ e a where
@@ -1395,6 +1469,8 @@ private inductive InitAt (s : Schema) (h : Header) (depth : Nat) (ρ : Context)
     (e : SExpr) (a : Series.Info) : DualTail.Kind → Prop where
   | num (tree : ArithmeticAt s h depth ρ e a) : InitAt s h depth ρ e a .num
   | flag (tree : Annotated.ScopedValue .flag ρ e a) : InitAt s h depth ρ e a .flag
+  | test (tree : Scope.Test (ρ .num) (Scope.resolved s (view h) (ρ .num)) e a.marks a.height)
+      (small : a.height ≤ 16) : InitAt s h depth ρ e a .flag
 
 private theorem InitAt.run {j d depth want} (ok : InitAt s h depth ρ e a j)
     (loc : Syntax.Located p e) (scope : PlainScope st)
@@ -1407,6 +1483,9 @@ private theorem InitAt.run {j d depth want} (ok : InitAt s h depth ρ e a j)
     obtain ⟨l,n,run,_⟩ := (t.runs loc).1 slots scope room ctx
     exact ⟨l,n,run⟩
   | flag t => exact t.run loc scope slots room ctx
+  | test tree small =>
+    have run := (BoolTail.Formula.test tree).runs small loc
+    exact ⟨none,none,(run.1 ⟨slots.1,fun z m => (slots.2 z m).2⟩ room ctx).1⟩
 
 private theorem InitAt.translate {j depth} (ok : InitAt s h depth ρ e a j)
     (env : DualTail.Env h ρ Γ cx) (scope : PlainScope cx.st) (unit : cx.unit = 0)
@@ -1417,6 +1496,7 @@ private theorem InitAt.translate {j depth} (ok : InitAt s h depth ρ e a j)
   cases ok with
   | num t => exact t.translate env scope unit plain scalar loc safe (.inl seen) fuel room
   | flag t => exact t.translate env scope unit plain scalar loc safe seen fuel room
+  | test tree _ => exact tree.translate env.numbers plain scalar loc safe seen fuel room
 
 /-- A resolved line retains the initializer in its incoming context.
 Only the suffix can use the new binder, including a shadowing copy. -/
@@ -1550,15 +1630,20 @@ private theorem GroupTree.pair {d l r u v} (lim : d ≤ 16) {op : _root_.Surface
     obtain ⟨rhs,sr⟩ := right.derive placed sig has same y
     exact ⟨.pair kind lim lhs rhs,by simp [Series.combine,size,node]; omega⟩
 
-private theorem mixed_input {d j} {pick : Series.Parse}
+private theorem mixed_input {fields d j} {pick : Series.Parse} (lim : d ≤ 16)
     (ih : ∀ {ρ e a}, pick ρ e = some a → GroupTree d ρ e a)
-    (ok : mixedValue pick ρ e = some (j,a)) :
+    (ok : lineValue fields pick ρ e = some (j,a)) :
     (∀ {p}, Syntax.Located p e → Fits e.sp a.marks) ∧
     ∀ {s : Schema} {h : Header} {env : Env} {want i},
       Syntax.Placed h.2 → Signature s h → h.2.selfParam.isSome = true →
       env.lookup "self" = (Sequential.locals h []).lookup "self" →
       expr s h.1.isSome d env false want e = some i →
       InitAt s h d ρ e a j ∧ a.height ≤ i.size.nodes := by
+  rcases (line_cases ok).symm with ⟨_,_,rfl,rfl,test⟩ | ok
+  · refine ⟨fun loc => test.ranges loc,?_⟩
+    intro s h env want i placed sig has same val
+    obtain ⟨tree,small,size⟩ := resolveTest test placed sig has same val
+    exact ⟨.test tree (Nat.le_trans small lim),size⟩
   cases j with
   | num =>
     have tree := ih (numeric_hit.mp ok)
@@ -1578,9 +1663,9 @@ private theorem mixed_input {d j} {pick : Series.Parse}
 
 /-- The walk uses one depth for every sibling. Its length contributes
 to the syntax charge and to the trace, never to the expression depth. -/
-private theorem walk_groups {d} {pick : Series.Parse}
+private theorem walk_groups {fields d} {pick : Series.Parse} (lim : d ≤ 16)
     (ih : ∀ {ρ e a}, pick ρ e = some a → GroupTree d ρ e a)
-    (safe : ss.all keepsSelf = true) (ok : Annotated.scan (mixedValue pick) ρ ss e = some (.num,a)) :
+    (safe : ss.all keepsSelf = true) (ok : Annotated.scan (lineValue fields pick) ρ ss e = some (.num,a)) :
     (∀ {level p}, Syntax.SuffixAt level p ss e → Fits p a.marks) ∧
     ∀ {s : Schema} {h : Header} {env : Env} {want i sizes},
       Syntax.Placed h.2 → Signature s h → h.2.selfParam.isSome = true →
@@ -1590,7 +1675,7 @@ private theorem walk_groups {d} {pick : Series.Parse}
         a.height + (sizes.map (·.nodes)).sum ≤ i.size.nodes := by
   induction ss generalizing ρ a with
   | nil =>
-    have tree := ih (numeric_hit.mp ok)
+    have tree := ih (line_num ok)
     refine ⟨fun loc => widen (tree.ranges loc.nil).1 (within loc.nil),?_⟩
     intro s h env want i sizes placed sig has same run
     simp only [scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
@@ -1609,7 +1694,7 @@ private theorem walk_groups {d} {pick : Series.Parse}
     simp only [Option.bind_eq_some_iff,Option.some.injEq] at r
     obtain ⟨⟨_,_⟩,next,eq⟩ := r
     cases eq
-    obtain ⟨ranges,derive⟩ := mixed_input ih l
+    obtain ⟨ranges,derive⟩ := mixed_input lim ih l
     simp only [List.all_cons,Bool.and_eq_true] at safe
     have ne : x.text ≠ "self" := by simpa [keepsSelf] using safe.1
     let b : Sequential.Binding := ⟨x,path,pat,rhs,stmt⟩
@@ -1628,7 +1713,8 @@ private theorem walk_groups {d} {pick : Series.Parse}
       simp only [Series.cons]
       cases ann <;> simp [node,leaf] at sr <;> omega
 
-private theorem grouped_sound {d} (lim : d ≤ 16) (ok : grouped mixedWalk d ρ e = some a) : GroupTree d ρ e a := by
+private theorem grouped_sound {fields d} (lim : d ≤ 16)
+    (ok : grouped (mixedWalk fields) d ρ e = some a) : GroupTree d ρ e a := by
   induction d generalizing ρ e a with
   | zero => contradiction
   | succ d ih =>
@@ -1652,7 +1738,7 @@ private theorem grouped_sound {d} (lim : d ≤ 16) (ok : grouped mixedWalk d ρ 
         · exact b
         · simp [guard,b] at check
       have scan := mixed_hit.mp hit
-      obtain ⟨fits,derive⟩ := walk_groups (fun hit => ih down hit) safe scan
+      obtain ⟨fits,derive⟩ := walk_groups down (fun hit => ih down hit) safe scan
       constructor
       · intro p loc
         obtain ⟨_,_,sub,lt,child⟩ := loc.suffix
@@ -1662,7 +1748,7 @@ private theorem grouped_sound {d} (lim : d ≤ 16) (ok : grouped mixedWalk d ρ 
         cases ss with
         | nil =>
           obtain ⟨_,sub,_,size⟩ := Copy.group_input val
-          obtain ⟨tree,bound⟩ := (ih down (numeric_hit.mp scan)).derive placed sig has same sub
+          obtain ⟨tree,bound⟩ := (ih down (line_num scan)).derive placed sig has same sub
           exact ⟨tree.group,by simp [Series.enclose]; omega⟩
         | cons st ss =>
           rw [expr] at val
@@ -1858,18 +1944,14 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
     (val : expr s h.1.isSome 16 env false want e = some i) :
     Resolved s h ρ e j a ∧ a.height ≤ i.size.nodes := by
-  rcases (choices ok).symm with ⟨op,l,r,sp,u,v,cmp,rfl,rfl,rfl,x,y⟩ | ok
+  rcases (choices ok).symm with ⟨_,op,l,r,sp,u,v,cmp,rfl,rfl,rfl,x,y⟩ | ok
   · obtain ⟨_,_,_,_,lhs,rhs,_,size,_⟩ := Operands.sizes_of val
     obtain ⟨left,sl⟩ := (grouped_sound (by decide) x).derive placed sig has same lhs
     obtain ⟨right,sr⟩ := (grouped_sound (by decide) y).derive placed sig has same rhs
     exact ⟨.innerPair cmp left right,by simp [Series.test,size,node]; omega⟩
   rcases (routes ok).symm with ⟨_,_,rfl,rfl,test⟩ | ok
-  · cases test with
-    | compare sp cmp left right =>
-      obtain ⟨_,_,_,_,l,r,_,size,_⟩ := Operands.sizes_of val
-      obtain ⟨x,dx,sx⟩ := resolveNumbers left placed sig has same l
-      obtain ⟨y,dy,sy⟩ := resolveNumbers right placed sig has same r
-      exact ⟨.calculated (.compare sp cmp x y) (by omega),by simp [size,node]; omega⟩
+  · obtain ⟨tree,small,size⟩ := resolveTest test placed sig has same val
+    exact ⟨.calculated tree small,size⟩
   rcases (selected ok).symm with ⟨r,u,op,num,rfl,cmp,⟨rfl,rfl⟩ | ⟨rfl,rfl⟩⟩ | old
   · unfold Computed.arithmeticTerm at val
     obtain ⟨_,_,_,_,l,rhs,_,size,_⟩ := Operands.sizes_of val
@@ -1897,7 +1979,7 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
 
 private theorem initial_range {j} (ok : initializer ρ e = some (j,a))
     (loc : Syntax.Located p e) : Fits e.sp a.marks := by
-  rcases (choices ok).symm with ⟨op,l,r,sp,u,v,cmp,rfl,rfl,rfl,x,y⟩ | ok
+  rcases (choices ok).symm with ⟨_,op,l,r,sp,u,v,cmp,rfl,rfl,rfl,x,y⟩ | ok
   · obtain ⟨a,b⟩ := operands loc
     exact (Wrapped.fits_order (depth := 15) loc ((grouped_sound (by decide) x).ranges a).1
       ((grouped_sound (by decide) y).ranges b).1 .flag).1
@@ -2195,6 +2277,7 @@ theorem keep_groups (hit : analyzeWith groupPick sp ρ ss = some (w,k)) :
   apply Steps.analyzed
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
+  apply keep_pick (ρ := ρ) (e := e) (j := j) (a := a)
   exact picker_keep (ρ := ρ) (e := e) (j := j) (a := a) mixed_keep
     (picker_keep (ρ := ρ) (e := e) (j := j) (a := a) inner_keep ok)
 
@@ -2204,7 +2287,15 @@ theorem keep_inner (hit : analyzeWith innerPick sp ρ ss = some (w,k)) :
   apply Steps.analyzed
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
+  apply keep_pick (ρ := ρ) (e := e) (j := j) (a := a)
   exact picker_keep (ρ := ρ) (e := e) (j := j) (a := a) mixed_keep ok
+
+/-- The new fallback preserves all successful mixed scans exactly. -/
+theorem keep_mixed (hit : analyzeWith mixedPick sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) := by
+  apply Steps.analyzed
+  apply Steps.map (analyze_sound hit)
+  exact fun ok => keep_pick ok
 
 private theorem outside {stmt} (act : h.2.kind = .action)
     (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
@@ -3461,6 +3552,96 @@ theorem mixedInner_complete {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ o
       (file := fileWith (mixedInner op shadow))
       (outer := ⟨112,233⟩) (mixedInner_schedule cmp shadow) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (mixedInner op shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- Compare a receiver field inside a Boolean initializer. The following
+integer copy reads the incoming x, then shadows it until the block exits. -/
+def nestedTest (op : _root_.Surface.BinaryOp) (rev shadow : Bool)
+    (binder := "b") (last := "x") (other := "x") (fieldName := "n") : List SStmt :=
+  match ActionTypes.body shadow false with
+  | a :: c :: .let_ p ann _ _ :: .require inner _ :: rest =>
+    let proj := ReceiverGuard.projection fieldName (if rev then 134 else 133)
+    let i := if rev then 133 else 139
+    let lit := Expr.mk (.int 2) ⟨i,i+1⟩
+    let pair := if rev then (lit,proj) else (proj,lit)
+    let test := Expr.mk (.binary op pair.1 pair.2) ⟨133,140⟩
+    let stmts := [ActionLocals.binding binder 132 test,ActionLocals.binding "x" 140 (ref "x" 141)]
+    let block := Expr.mk (.block (.mk stmts (ref last 146) ⟨132,148⟩)) ⟨132,148⟩
+    let e := Expr.mk (.binary .lt block (ref other 148)) ⟨132,149⟩
+    a :: c :: .let_ p ann e ⟨131,149⟩ :: .require inner ⟨149,166⟩ :: rest
+  | _ => []
+
+def nestedTestMarks (rev shadow : Bool) : Writes :=
+  let f := if rev then 134 else 133
+  let i := if rev then 133 else 139
+  actionMarks shadow [(⟨f,f+4⟩,.state),(⟨f,f+6⟩,.number),(⟨i,i+1⟩,.number),
+    (⟨133,140⟩,.flag),(⟨141,142⟩,.number),(⟨146,147⟩,.number),
+    (⟨132,148⟩,.number),(⟨148,149⟩,.number)]
+    [(⟨148,149⟩,"x"),(⟨146,147⟩,"x"),(⟨141,142⟩,"x")] ⟨132,149⟩
+
+theorem nestedTest_gain {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ActionScope.analyzeWith ActionScope.mixedPick ⟨180,184⟩ DualTail.empty
+      (nestedTest op rev shadow) = none := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> rfl
+
+theorem nestedTest_schedule {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (nestedTest op rev shadow) =
+      some (nestedTestMarks rev shadow,24) := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> rfl
+
+theorem nestedTest_valid {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ∃ src, Valid (graphWith (nestedTest op rev shadow)) "demo" src ∧ src.size = ⟨81,12⟩ := by
+  suffices h : (bounded (graphWith (nestedTest op rev shadow)) "demo").map Source.size = some ⟨81,12⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> decide +kernel
+
+theorem nestedTest_rejected {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let missing := nestedTest op rev shadow "b" "x" "x" "x"
+    let hidden := nestedTest op rev shadow "x"
+    let wrong := nestedTest op rev shadow "b" "b"
+    let leak := nestedTest op rev shadow "b" "x" "b"
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty missing = some (nestedTestMarks rev shadow,24) ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty hidden = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty leak = none ∧
+    ∀ ss ∈ [missing,hidden,wrong,leak],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
+  intro missing hidden wrong leak
+  simp only [List.forall_mem_cons]
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> exact ⟨rfl,rfl,rfl,rfl,by decide +kernel⟩
+
+theorem nestedTest_hidden {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let incoming := DualTail.push DualTail.empty "x" .num
+    let hidden := DualTail.push incoming "x" .flag
+    let suffix := (nestedTest op rev shadow).drop 2
+    (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> exact ⟨rfl,rfl⟩
+
+theorem nestedTest_complete {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let ss := nestedTest op rev shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (nestedTestMarks rev shadow) st ∧
+      (∀ k, 24 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := nestedTest_valid cmp rev shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (nestedTest op rev shadow))
+      (file := fileWith (nestedTest op rev shadow))
+      (outer := ⟨112,233⟩) (nestedTest_schedule cmp rev shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (nestedTest op rev shadow))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
