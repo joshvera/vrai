@@ -116,7 +116,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.shadow_return_arms, ``ChoiceList.shadow_return_control,
       ``ChoiceList.long_return_arms, ``ChoiceList.long_return_control, ``ChoiceList.unbound_return_rejected,
       ``ChoiceList.enum_return_arms, ``ChoiceList.enum_return_control,
-      ``ChoiceList.constructor_fallback, ``ChoiceList.enum_return_rejected, ``ChoiceList.return_boundaries] do
+      ``ChoiceList.constructor_fallback, ``ChoiceList.enum_return_rejected, ``ChoiceList.return_boundaries,
+      ``ChoiceList.Prefix.inScope, ``ChoiceList.PrefixIn.room, ``ChoiceList.Direct.inScope, ``ChoiceList.DirectIn.width,
+      ``ChoiceList.Earlier.start, ``ChoiceList.Earlier.push, ``ChoiceList.Initializer.integer, ``ChoiceList.PrefixIn.derive,
+      ``ChoiceList.ScopedArm.afterIn, ``ChoiceList.ScopedArm.namedIn, ``ChoiceList.DirectIn.scoped,
+      ``ChoiceList.guarded_copy_arms, ``ChoiceList.guarded_copy_control,
+      ``ChoiceList.inherited_copy_arms, ``ChoiceList.inherited_copy_control, ``ChoiceList.bare_fallback] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -964,7 +969,41 @@ private def enumMutations : IO Unit := do
       throw (IO.userError s!"expected integer field rejection after leaving {a}'s scope")
     let .error _ := accept bad "demo" | throw (IO.userError s!"accepted unbound constructor {a}")
 
+private def bareMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.guardedCopy
+  for (n,ns,err) in [(0,[2,3,2],false),(2,[4,4],false),(max-3,[max-1,max-1],false),
+      (max-2,[max,max],true),(max,[],true)] do
+    let _ ← check "guarded copy" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "guarded copy refused")
+  localReads st [(150,"x"),(154,"x"),(156,"A"),(159,"A"),(161,"x"),(170,"B"),(181,"x")]
+  let stale ← staleModel st 154 159
+  unless decide (stale.evA (targetEnv 0) stale.next = ([.int 2,.int 2,.int 2],false)) do
+    throw (IO.userError "stale x did not replace A in B's initializer")
+  let h := ChoiceList.model ChoiceList.inheritedCopy
+  for (n,ns,err) in [(7,[11,11,10,12,9,9],false),(max-4,[max,max,max-1,12,max-2,max-2],false),
+      (max-3,[max-1,max-1],true),(max,[],true)] do
+    let _ ← check "inherited copy" h n ns err (report := false)
+  let .ok nested := Pipeline.Surface.Front.run h "demo" | throw (IO.userError "inherited copy refused")
+  localReads nested [(145,"x"),(148,"x"),(158,"B"),(162,"B"),(171,"A"),(182,"A"),(204,"x"),(215,"x")]
+  let wrong ← staleModel nested 145 162
+  unless decide (wrong.evA (targetEnv 0) wrong.next =
+      ([.int 4,.int 2,.int 3,.int 12,.int 2,.int 2],false)) do
+    throw (IO.userError "stale x did not replace inherited B")
+  let leaked ← staleModel nested 158 182
+  unless decide (leaked.evA (targetEnv 7) leaked.next =
+      ([.int 11,.int 11,.int 11,.int 12,.int 9,.int 9],false)) do
+    throw (IO.userError "stale B did not replace restored A")
+  let unused := ChoiceList.model (ChoiceList.unusedTag "x")
+  let _ ← check "unused constructor" unused 7 [9] false (report := false)
+  let .ok tag := Pipeline.Surface.Front.run unused "demo" | throw (IO.userError "unused tag refused")
+  let some (.ctor (.def_ 0) 0) := (Fragment.Capture.stepCx tag).resAtRec 0 ⟨144,145⟩
+    | throw (IO.userError "unbound A must resolve to the constructor before binding")
+  let bad := ChoiceList.model (ChoiceList.unusedTag "A")
+  let .error _ := accept bad "demo" | throw (IO.userError "accepted tag in an integer field")
+
 #eval show IO Unit from do
+  bareMutations
   enumMutations
   namedMutations
   returnMutations

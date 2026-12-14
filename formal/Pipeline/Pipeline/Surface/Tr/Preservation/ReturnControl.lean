@@ -306,5 +306,127 @@ theorem return_boundaries :
   · exact (bare (readAt "A" 162) rfl).2.1 rfl
   · exact (bare (readAt "B" 162) rfl).2.2 rfl
 
+def guardedCopy := [readX 143,blockAt ⟨153,174⟩
+  ([setInt "A" 153 156 (Levels.shift 153 1),belowFive "A" 156,
+    setInt "B" 158 160 (Witness.ref "A" 159),setInt "A" 160 163 (Levels.shift 160 5)],readName "B" 163),readX 174]
+
+def inheritedCopy := [anyAt ⟨143,208⟩ [blockAt ⟨144,197⟩
+  ([setInt "A" 144 147 (Levels.shift 144 1),setInt "B" 147 150 (Levels.shift 147 2)],
+    anyAt ⟨150,196⟩ [readName "B" 151,blockAt ⟨161,175⟩
+      ([setInt "A" 161 164 (Witness.ref "B" 162)],readName "A" 164),
+      readName "A" 175,result 185 12]),readX 197],readX 208]
+
+def unusedTag (z : String) := [blockAt ⟨143,156⟩
+  ([setInt "A" 143 145 (Witness.ref "A" 144)],readName z 145)]
+
+private theorem bindShift {ns ns' pos u ss w} (x : String) (lo : Nat) (q : Int)
+    (src : x ≠ "self") (loc : Syntax.Located ⟨lo,pos⟩ (Levels.shift lo q))
+    (rest : PrefixIn pos u (x::ns) ns' ss (lo+3) w) :
+    PrefixIn pos u ns ns' (setInt x lo (lo+3) (Levels.shift lo q)::ss) lo
+      ((Levels.shiftWrites lo).thenWrite w) := by
+  obtain ⟨_,tree⟩ := Levels.shift_tree lo q
+  exact .bind (Witness.ident x lo) src tree (.inl (by intro r h; cases h)) loc rest
+
+private theorem bindCopy {ns ns' pos u ss w} (x y : String) (lo hi : Nat)
+    (src : x ≠ "self") (ne : y ≠ "self") (mem : y ∈ ns)
+    (loc : Syntax.Located ⟨lo,pos⟩ (Witness.ref y (lo+1)))
+    (rest : PrefixIn pos u (x::ns) ns' ss (lo+1+y.utf8ByteSize) w) :
+    PrefixIn pos u ns ns' (setInt x lo hi (Witness.ref y (lo+1))::ss) lo
+      ((Writes.mk [((readAt y (lo+1)).ref,.number)] (readAt y (lo+1)).names).thenWrite w) :=
+  .bind (Witness.ident x lo) src (.use (readAt y (lo+1)))
+    (.inr ⟨readAt y (lo+1),rfl,ne,mem⟩) loc rest
+
+theorem guarded_copy_arms : ∃ w, Arms 143 guardedCopy w ∧ w.names =
+    [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
+      (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
+  refine ⟨_,.cons (.read 143) ?_ (.cons (.lexical (lo := 153) (pos := 163) (hi := 174)
+    "B" (oneByte rfl) (bindShift "A" 153 1 (by decide) ⟨2,⟨154,156⟩,rfl,?_⟩
+      (.check (stmt := ⟨156,158⟩) (.compare ⟨156,158⟩ (.inl rfl)
+        (.use (readAt "A" 156)) (.lit 5 ⟨157,158⟩)) ⟨2,⟨156,158⟩,rfl,?_⟩
+      (bindCopy "B" "A" 158 160 (by decide) (by decide) (by decide) ⟨1,⟨159,160⟩,rfl,?_⟩
+      (bindShift "A" 160 5 (by decide) ⟨2,⟨161,163⟩,rfl,?_⟩ (.finish ?_))))) ?_)
+    ?_ (.cons (.read 174) ?_ (.nil _))),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem inherited_copy_arms : ∃ w, Arms 143 inheritedCopy w ∧ w.names =
+    [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),
+      (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
+  refine ⟨_,.cons (.localChoice ⟨143,208⟩ (.after (start := 144) (stop := 197) ⟨150,196⟩
+    (bindShift "A" 144 1 (by decide) ⟨2,⟨145,147⟩,rfl,?_⟩
+      (bindShift "B" 147 2 (by decide) ⟨2,⟨148,150⟩,rfl,?_⟩ (.finish ?_)))
+    (.cons (.localRead "B" 151 (oneByte rfl)) ?_ ?_
+      (.named (start := 161) (stop := 175) (pos := 164) "A" (oneByte rfl)
+        (bindCopy "A" "B" 161 164 (by decide) (by decide) (by decide)
+          ⟨1,⟨162,163⟩,rfl,?_⟩ (.finish ?_)) ?_ ?_ ?_
+        (.cons (.localRead "A" 175 (oneByte rfl)) ?_ ?_
+          (.cons (.literal 185 12) ?_ ?_ (.nil _ _))))) ?_ ?_ ?_
+    (.cons (.read 197) ?_ ?_ (.nil _ _)))) ?_ (.cons (.read 208) ?_ (.nil _)),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+/-- The name being declared cannot justify its own initializer.
+An unused constructor is valid, but returning it as an integer is not. -/
+theorem bare_fallback :
+    ¬ Initializer ["x"] (Witness.ref "A" 144) ∧
+    ¬ Initializer ["self"] (Witness.ref "self" 144) ∧
+    resolveValue ⟨"S",[("E",["A","B"])],[("n",.int)]⟩ [("x",.int),("self",.state)]
+      (Witness.path "A" 144) none = some (.tag "E") ∧
+    observed (model (unusedTag "x")) 7 ([row "n" 9],false) ∧
+    wellFormed (model (unusedTag "A")) = true ∧
+    ¬ ∃ src, Valid (model (unusedTag "A")) "demo" src := by
+  refine ⟨?_,?_,by decide +kernel,by rw [observed_iff]; decide +kernel,by decide +kernel,?_⟩
+  · rintro (old | ⟨⟨id,p,q⟩,eq,_,mem⟩)
+    · exact (old (readAt "A" 144) rfl).2.1 rfl
+    · cases eq
+      change "A" ∈ ["x"] at mem
+      simp at mem
+  · rintro (old | ⟨⟨id,p,q⟩,eq,ne,_⟩)
+    · exact (old (readAt "self" 144) rfl).1 rfl
+    · cases eq
+      exact ne rfl
+  · rintro ⟨src,v⟩
+    have bad : Fragment.read (model (unusedTag "A")) "demo" = none := by decide +kernel
+    have ok := v.1
+    rw [bad] at ok
+    contradiction
+
+/-- Copy before the second A shadows the first. At MAX−3 the guard
+disables the suffix, at MAX−2 the first shift itself fails. -/
+theorem guarded_copy_control :
+    ∃ w, Arms 143 guardedCopy w ∧ ∃ src t, Valid (model guardedCopy) "demo" src ∧
+      Corresponds (model guardedCopy) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 0) t.model.M.next = ([.int 2,.int 3,.int 2],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next =
+        ([.int 9223372036854775806,.int 9223372036854775806],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 9223372036854775807,.int 9223372036854775807],true) := by
+  obtain ⟨w,a,_⟩ := guarded_copy_arms
+  have good : observed (model guardedCopy) 0 ([2,3,2].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,
+    atInput v c 9223372036854775804 [9223372036854775806,9223372036854775806] false ?_,
+    atInput v c 9223372036854775805 [9223372036854775807,9223372036854775807] true ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
+/-- The nested A copies B. Its sibling sees the enclosing A again.
+Failure while computing B removes only the enclosing block. -/
+theorem inherited_copy_control :
+    ∃ w, Arms 143 inheritedCopy w ∧ ∃ src t, Valid (model inheritedCopy) "demo" src ∧
+      Corresponds (model inheritedCopy) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 11,.int 11,.int 10,.int 12,.int 9,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next =
+        ([.int 9223372036854775806,.int 9223372036854775806],true) := by
+  obtain ⟨w,a,_⟩ := inherited_copy_arms
+  have good : observed (model inheritedCopy) 7 ([11,11,10,12,9,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,
+    atInput v c 9223372036854775804 [9223372036854775806,9223372036854775806] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

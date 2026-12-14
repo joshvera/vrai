@@ -76,13 +76,52 @@ inductive Prefix (pos : Nat) (endWrites : Writes) : List SStmt → Nat → Write
   | shift {lo ss v} (q : Int) (rest : Prefix pos endWrites ss (lo+3) v) :
       Prefix pos endWrites (Levels.shadow lo q :: ss) lo ((Levels.shiftWrites lo).thenWrite v)
 
-theorem Prefix.room {pos u ss lo w} (a : Prefix pos u ss lo w) : lo ≤ pos := by
+/-- The extra case describes only syntax. The referenced name must
+already occur in the prefix or its enclosing blocks, before this let. -/
+def Initializer (ns : List String) (e : SExpr) :=
+  Unambiguous e ∨ ∃ r : LocalRef, e = r.name ∧ r.use.text ≠ "self" ∧ r.use.text ∈ ns
+
+/-- Index the same statement grammar by incoming and outgoing names.
+The checker and the source environment do not occur in these indices. -/
+inductive PrefixIn (pos : Nat) (endWrites : Writes) :
+    List String → List String → List SStmt → Nat → Writes → Prop where
+  | finish {ns lo} (room : lo ≤ pos) : PrefixIn pos endWrites ns ns [] lo endWrites
+  | check {ns ns' lo stmt l r sp w n ss v} (tree : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp))
+      (rest : PrefixIn pos endWrites ns ns' ss sp.hi v) :
+      PrefixIn pos endWrites ns ns' (.require (.mk (.binary .lt l r) sp) stmt :: ss) lo (w.thenWrite v)
+  | bind {ns ns' lo p pat stmt e w flat n ss v} (x : Ident) (src : x.text ≠ "self")
+      (tree : Operand e w flat n) (bare : Initializer ns e) (loc : Syntax.Located ⟨lo,pos⟩ e)
+      (rest : PrefixIn pos endWrites (x.text :: ns) ns' ss e.sp.hi v) :
+      PrefixIn pos endWrites ns ns' (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) lo (w.thenWrite v)
+  | shift {ns ns' lo ss v} (q : Int) (rest : PrefixIn pos endWrites ("x" :: ns) ns' ss (lo+3) v) :
+      PrefixIn pos endWrites ns ns' (Levels.shadow lo q :: ss) lo ((Levels.shiftWrites lo).thenWrite v)
+
+theorem Prefix.inScope {pos u ss lo w} (a : Prefix pos u ss lo w) (ns : List String) :
+    ∃ ns', PrefixIn pos u ns ns' ss lo w := by
+  induction a generalizing ns with
+  | finish room => exact ⟨_,.finish room⟩
+  | check tree loc _ ih =>
+    obtain ⟨_,rest⟩ := ih ns
+    exact ⟨_,.check tree loc rest⟩
+  | bind x src tree bare loc _ ih =>
+    obtain ⟨_,rest⟩ := ih (x.text :: ns)
+    exact ⟨_,.bind x src tree (.inl bare) loc rest⟩
+  | shift q _ ih =>
+    obtain ⟨_,rest⟩ := ih ("x" :: ns)
+    exact ⟨_,.shift q rest⟩
+
+theorem PrefixIn.room {ns ns' pos u ss lo w} (a : PrefixIn pos u ns ns' ss lo w) : lo ≤ pos := by
   induction a with
   | finish room => exact room
   | check _ loc _ _ | bind _ _ _ _ loc _ _ =>
     obtain ⟨l,h,r⟩ := Mixed.within loc
     exact Nat.le_trans l (Nat.le_trans (Nat.le_of_lt h) r)
   | shift _ _ _ => omega
+
+theorem Prefix.room {pos u ss lo w} (a : Prefix pos u ss lo w) : lo ≤ pos := by
+  obtain ⟨_,shape⟩ := a.inScope []
+  exact shape.room
 
 theorem StatementsAt.toPrefix {pos g ss lo w} (a : StatementsAt pos g ss lo w) :
     Prefix pos (localResult pos) ss lo w := by
@@ -208,15 +247,52 @@ theorem Leaf.width {e w} (a : Leaf e w) : e.sp.lo + 10 ≤ e.sp.hi := by
     unfold Levels.stop
     omega
 
-theorem Direct.width {lo hi es w} (a : Direct lo hi es w) (ne : es ≠ []) : lo + 10 < hi := by
+/-- Only children of a block see its new names. The remaining siblings
+always take the same incoming list as the head. -/
+inductive DirectIn : List String → Nat → Nat → List SExpr → Writes → Prop where
+  | nil {ns} (lo hi) : DirectIn ns lo hi [] ⟨[],[]⟩
+  | cons {ns lo hi e u es w} (leaf : Leaf e u) (left : lo ≤ e.sp.lo) (right : e.sp.hi < hi)
+      (rest : DirectIn ns e.sp.hi hi es w) : DirectIn ns lo hi (e::es) (u.thenWrite w)
+  | named {ns ns' lo hi start stop pos ss u es w} (z : String) (ok : LocalName z)
+      (pre : PrefixIn pos (nameResult z pos) ns ns' ss start u)
+      (left : lo ≤ start) (room : nameEnd z pos < stop) (right : stop < hi)
+      (rest : DirectIn ns stop hi es w) :
+      DirectIn ns lo hi (blockAt ⟨start,stop⟩ (ss,readName z pos) :: es) (u.thenWrite w)
+  | fork {ns lo hi a as u es w} (p : Span) (inner : DirectIn ns (p.lo+1) p.hi (a::as) u)
+      (left : lo ≤ p.lo) (right : p.hi < hi) (rest : DirectIn ns p.hi hi es w) :
+      DirectIn ns lo hi (anyAt p (a::as)::es) (u.thenWrite w)
+  | after {ns ns' lo hi start stop ss a as u v es w} (p : Span)
+      (pre : PrefixIn p.lo u ns ns' ss start v) (inner : DirectIn ns' (p.lo+1) p.hi (a::as) u)
+      (left : lo ≤ start) (endpt : p.hi < stop) (right : stop < hi)
+      (rest : DirectIn ns stop hi es w) :
+      DirectIn ns lo hi (blockAt ⟨start,stop⟩ (ss,anyAt p (a::as)) :: es) (v.thenWrite w)
+
+theorem Direct.inScope {lo hi es w} (a : Direct lo hi es w) (ns : List String) :
+    DirectIn ns lo hi es w := by
+  induction a generalizing ns with
+  | nil => exact .nil _ _
+  | cons leaf left right _ ih => exact .cons leaf left right (ih ns)
+  | fork p _ left right _ inner rest => exact .fork p (inner ns) left right (rest ns)
+  | after p _ pre left room right _ inner rest =>
+    obtain ⟨ns',shape⟩ := pre.inScope ns
+    exact .after p shape (inner ns') left room right (rest ns)
+
+theorem DirectIn.width {ns lo hi es w} (a : DirectIn ns lo hi es w) (ne : es ≠ []) : lo + 10 < hi := by
   induction a with
   | nil => contradiction
   | cons leaf left right => have := leaf.width; omega
   | fork p _ left right _ inner _ => have := inner (by simp); omega
-  | after p _ pre left endpt right _ inner _ =>
+  | named _ _ pre left room right _ _ =>
+    have := pre.room
+    unfold nameEnd at room
+    omega
+  | after p pre _ left endpt right _ inner _ =>
     have := inner (by simp)
     have := pre.room
     omega
+
+theorem Direct.width {lo hi es w} (a : Direct lo hi es w) (ne : es ≠ []) : lo + 10 < hi := by
+  exact (a.inScope []).width ne
 
 inductive Arm : SExpr → Writes → Prop where
   | read (pos : Nat) : Arm (readX pos) (localResult pos)
@@ -247,6 +323,11 @@ inductive Arm : SExpr → Writes → Prop where
   | named {lo pos hi ss w} (z : String) (ok : LocalName z)
       (pre : Prefix pos (nameResult z pos) ss lo w) (room : nameEnd z pos < hi) :
       Arm (blockAt ⟨lo,hi⟩ (ss,readName z pos)) w
+  | lexical {lo pos hi ss w ns} (z : String) (ok : LocalName z)
+      (pre : PrefixIn pos (nameResult z pos) ["x"] ns ss lo w) (room : nameEnd z pos < hi) :
+      Arm (blockAt ⟨lo,hi⟩ (ss,readName z pos)) w
+  | localChoice (p : Span) {a as w} (inner : DirectIn ["x"] (p.lo+1) p.hi (a::as) w) :
+      Arm (anyAt p (a::as)) w
   | prefixed {lo ss w} (shape : Guarded ss lo w) : Arm (blockAt ⟨lo,181⟩ (ss,useX)) w
 
 /-- With a nonempty series, the first initializer is already located

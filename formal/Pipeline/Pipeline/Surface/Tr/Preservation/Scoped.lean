@@ -146,6 +146,11 @@ def Children (s : Schema) (lo hi : Nat) (es : List SExpr) (w : Writes) :=
     (∀ e ∈ es, InputIn s env j d e) → 15 ≤ d+j → d ≤ 15 → 2*d+72 ≤ m →
     2*(230-lo)+4*d+60 ≤ k → ScopedList sc m d k lo hi es w
 
+def ChildrenIn (ns : List String) (s : Schema) (lo hi : Nat) (es : List SExpr) (w : Writes) :=
+  ∀ {env sc j m d k}, Aligned env sc → Earlier ns env → 143 ≤ lo → hi ≤ 230 →
+    (∀ e ∈ es, InputIn s env j d e) → 15 ≤ d+j → d ≤ 15 → 2*d+72 ≤ m →
+    2*(230-lo)+4*d+60 ≤ k → ScopedList sc m d k lo hi es w
+
 theorem ScopedList.finish {b} (p : Span) (all : ScopedList sc m d (b+1) (p.lo+1) p.hi es w) :
     Recording.FramedTail (anyAt p es) (m+3) sc [] w.types w.names ∧
     ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
@@ -161,9 +166,9 @@ theorem ScopedList.finish {b} (p : Span) (all : ScopedList sc m d (b+1) (p.lo+1)
   · intro id cx Δ visible fn hits disp names
     exact .any p es (all.form visible fn hits disp names)
 
-theorem ScopedArm.after {ss u} (p : Span) (pre : Prefix p.lo u ss lo w)
-    (wide : p.lo+1 < p.hi) (room : p.hi < hi) (inner : Children s (p.lo+1) p.hi es u)
-    (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc)
+theorem ScopedArm.afterIn {ns ns' ss u} (p : Span) (pre : PrefixIn p.lo u ns ns' ss lo w)
+    (wide : p.lo+1 < p.hi) (room : p.hi < hi) (inner : ChildrenIn ns' s (p.lo+1) p.hi es u)
+    (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc) (prior : Earlier ns env)
     (left : 143 ≤ lo) (right : hi ≤ 230)
     (input : InputIn s env j d (blockAt ⟨lo,hi⟩ (ss,anyAt p es)))
     (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
@@ -178,18 +183,18 @@ theorem ScopedArm.after {ss u} (p : Span) (pre : Prefix p.lo u ss lo w)
   have children := (InputIn.children (j := j+2) (p := p) (es := es)
     (s := s) (env := final.1) (d := d) ⟨t,ret,by omega⟩).2.2
   have start := pre.room
-  have last : ∀ {sc b}, Aligned final.1 sc → 2*(230-p.lo)+4*d+62 ≤ b →
+  have last : ∀ {sc b}, Aligned final.1 sc → Earlier ns' final.1 → 2*(230-p.lo)+4*d+62 ≤ b →
       Fits p u ∧ Recording.FramedTail (anyAt p es) (m+3) sc [] u.types u.names ∧
       ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx u.types →
         NumericSites cx → Mixed.Names cx u.names →
           Preservation.Body id "n" cx Δ (d+1) b [] (anyAt p es) := by
-    intro sc b aligned enough
+    intro sc b aligned localNames enough
     obtain ⟨b,rfl⟩ : ∃ a, b = a+3 := ⟨b-3,by omega⟩
-    have all := inner (m := m) (k := b+1) aligned (by omega) (by omega) children
+    have all := inner (m := m) (k := b+1) aligned localNames (by omega) (by omega) children
       (by omega) (by omega) (by omega) (by omega)
     exact ⟨Sequential.widen all.fit ⟨Nat.le_succ _,wide,Nat.le_refl _⟩,all.finish p⟩
   obtain ⟨_,fit,frames,form⟩ := pre.derive (m := m+3) (k := k) (stop := p.hi)
-    (endExpr := anyAt p es) (reserve := 2*(230-p.lo)+4*d+62) enums step req ctx loop
+    (endExpr := anyAt p es) (reserve := 2*(230-p.lo)+4*d+62) enums step req ctx prior loop
     (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega)) left (by omega)
     (by omega) (by omega) (by omega) (by omega) (by omega) last
   refine ⟨Sequential.widen fit (by change Syntax.Inside ⟨lo,hi⟩ _; unfold Syntax.Inside; dsimp; omega),
@@ -197,6 +202,19 @@ theorem ScopedArm.after {ss u} (p : Span) (pre : Prefix p.lo u ss lo w)
   intro s h id st slots live
   rw [Check.stepBranchAt]
   exact frames.block _ slots live
+
+theorem ScopedArm.after {ss u} (p : Span) (pre : Prefix p.lo u ss lo w)
+    (wide : p.lo+1 < p.hi) (room : p.hi < hi) (inner : Children s (p.lo+1) p.hi es u)
+    (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc)
+    (left : 143 ≤ lo) (right : hi ≤ 230)
+    (input : InputIn s env j d (blockAt ⟨lo,hi⟩ (ss,anyAt p es)))
+    (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
+    (fuel : 2*(230-lo)+4*d+60 ≤ k) :
+    ScopedArm sc m d k (blockAt ⟨lo,hi⟩ (ss,anyAt p es)) w := by
+  obtain ⟨_,indexed⟩ := pre.inScope []
+  refine ScopedArm.afterIn p indexed wide room ?_ enums ctx (by simp [Earlier]) left right input depth cap check fuel
+  intro env sc j m d k aligned _
+  exact inner aligned
 
 /-- An unbound constructor can resolve even with an integer expectation.
 Invert the record's equality check to rule out this tag-valued fallback. -/
@@ -250,9 +268,9 @@ theorem ScopedArm.read (pos : Nat) (ctx : Aligned env sc) (depth : 2 ≤ d) (fue
 
 /-- Legacy sequences already carry x in every aligned scope. For any
 other name use the selected field in the final source environment. -/
-theorem ScopedArm.named {z pos ss} (ok : LocalName z) (pre : Prefix pos (nameResult z pos) ss lo w)
+theorem ScopedArm.namedIn {ns ns' z pos ss} (ok : LocalName z) (pre : PrefixIn pos (nameResult z pos) ns ns' ss lo w)
     (room : nameEnd z pos < hi) (enums : s.enums = [("E",["A","B"])])
-    (field : z = "x" ∨ s.fields.lookup "n" = some .int) (ctx : Aligned env sc)
+    (field : z = "x" ∨ s.fields.lookup "n" = some .int) (ctx : Aligned env sc) (prior : Earlier ns env)
     (left : 143 ≤ lo) (right : hi ≤ 230)
     (input : InputIn s env j d (blockAt ⟨lo,hi⟩ (ss,readName z pos)))
     (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
@@ -266,10 +284,10 @@ theorem ScopedArm.named {z pos ss} (ok : LocalName z) (pre : Prefix pos (nameRes
   have span := pre.room
   have wide : pos < nameEnd z pos := by unfold nameEnd; omega
   obtain ⟨_,fit,frames,form⟩ := pre.derive (m := m) (k := k) (reserve := 48)
-    (endExpr := readName z pos) enums step req ctx loop
+    (endExpr := readName z pos) enums step req ctx prior loop
     (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega)) left (by omega)
     (by omega) (by omega) (by omega) (by omega) wide (by
-      intro sc b aligned enough
+      intro sc b aligned _ enough
       have found : sc.lookup z = some .int := by
         rcases field with rfl | h
         · exact aligned.returnX
@@ -281,6 +299,17 @@ theorem ScopedArm.named {z pos ss} (ok : LocalName z) (pre : Prefix pos (nameRes
   intro s h id st slots live
   rw [Check.stepBranchAt]
   exact frames.block _ slots live
+
+theorem ScopedArm.named {z pos ss} (ok : LocalName z) (pre : Prefix pos (nameResult z pos) ss lo w)
+    (room : nameEnd z pos < hi) (enums : s.enums = [("E",["A","B"])])
+    (field : z = "x" ∨ s.fields.lookup "n" = some .int) (ctx : Aligned env sc)
+    (left : 143 ≤ lo) (right : hi ≤ 230)
+    (input : InputIn s env j d (blockAt ⟨lo,hi⟩ (ss,readName z pos)))
+    (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
+    (fuel : 2*(230-lo)+4*d+60 ≤ k) :
+    ScopedArm sc m d k (blockAt ⟨lo,hi⟩ (ss,readName z pos)) w := by
+  obtain ⟨_,indexed⟩ := pre.inScope []
+  exact .namedIn ok indexed room enums field ctx (by simp [Earlier]) left right input depth cap check fuel
 
 theorem ScopedArm.sequence {pos g ss} (shape : StatementsAt pos g ss lo w)
     (room : pos+10 < hi) (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc)
@@ -367,37 +396,51 @@ theorem Leaf.scoped {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
   | levels start qs shape =>
     exact .levels (qs := qs) (start := start) shape enums ctx inside.1 inside.2.2 input depth cap check fuel
 
-theorem Direct.scoped (tree : Direct lo hi es w) (enums : s.enums = [("E",["A","B"])])
-    (field : s.fields.lookup "n" = some .int) : Children s lo hi es w := by
+theorem DirectIn.scoped {ns} (tree : DirectIn ns lo hi es w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int) : ChildrenIn ns s lo hi es w := by
   induction tree with
-  | nil => intro env sc j m d k ctx lower upper each depth cap check fuel; exact .nil
+  | nil => intro env sc j m d k ctx prior lower upper each depth cap check fuel; exact .nil
   | cons leaf left right _ ih =>
-    intro env sc j m d k ctx lower upper each depth cap check fuel
+    intro env sc j m d k ctx prior lower upper each depth cap check fuel
     have width := leaf.width
     exact .cons (leaf.scoped enums field ctx ⟨Nat.le_trans lower left,by omega,Nat.le_trans (Nat.le_of_lt right) upper⟩
       (each _ (.head _)) depth cap check (by omega))
       ⟨left,by omega,Nat.le_of_lt right⟩ right
-      (ih ctx (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))
+      (ih ctx prior (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))
+  | named z ok pre left room right _ ih =>
+    intro env sc j m d k ctx prior lower upper each depth cap check fuel
+    have start := pre.room
+    have width := room
+    unfold nameEnd at width
+    exact .cons (.namedIn ok pre room enums (.inr field) ctx prior (by omega) (by omega)
+      (each _ (.head _)) depth cap check (by omega))
+      ⟨left,by simp only [Expr.sp,blockAt]; omega,Nat.le_of_lt right⟩ right
+      (ih ctx prior (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))
   | fork p inner left right _ children tail =>
-    intro env sc j m d k ctx lower upper each depth cap check fuel
+    intro env sc j m d k ctx prior lower upper each depth cap check fuel
     have wide := inner.width (by simp)
     have first := each _ (.head _)
     have bound : j ≤ 11 := by obtain ⟨_,_,h⟩ := first; omega
     obtain ⟨d,rfl⟩ : ∃ a, d = a+1 := ⟨d-1,by omega⟩
     obtain ⟨m,rfl⟩ : ∃ a, m = a+2 := ⟨m-2,by omega⟩
     obtain ⟨k,rfl⟩ : ∃ a, k = a+3 := ⟨k-3,by omega⟩
-    have body := children (m := m) (k := k+1) ctx (by omega) (by omega)
+    have body := children (m := m) (k := k+1) ctx prior (by omega) (by omega)
       first.children.2.2 (by omega) (by omega) (by omega) (by omega)
     exact .cons (body.choice (p := p) (by omega))
       (show Syntax.Inside _ p from ⟨left,by omega,Nat.le_of_lt right⟩) right
-      (tail ctx (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))
-  | after p inner pre left endpt right _ children tail =>
-    intro env sc j m d k ctx lower upper each depth cap check fuel
+      (tail ctx prior (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))
+  | after p pre inner left endpt right _ children tail =>
+    intro env sc j m d k ctx prior lower upper each depth cap check fuel
     have wide := inner.width (by simp)
     have start := pre.room
-    exact .cons (.after p pre (by omega) endpt children enums ctx (by omega) (by omega)
+    exact .cons (.afterIn p pre (by omega) endpt children enums ctx prior (by omega) (by omega)
       (each _ (.head _)) depth cap check (by omega))
       ⟨left,by simp only [Expr.sp,blockAt]; omega,Nat.le_of_lt right⟩ right
-      (tail ctx (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))
+      (tail ctx prior (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))
+
+theorem Direct.scoped (tree : Direct lo hi es w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int) : Children s lo hi es w := by
+  intro env sc j m d k ctx
+  exact (tree.inScope []).scoped enums field ctx (by simp [Earlier])
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

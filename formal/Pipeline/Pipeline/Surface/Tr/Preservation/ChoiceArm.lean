@@ -74,6 +74,20 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
     exact .ofAt ((Leaf.read pos).checked (j := 0) enums field inside input rfl rfl rfl)
   | literal pos n =>
     exact .ofAt ((Leaf.literal pos n).checked (j := 0) enums field inside input rfl rfl rfl)
+  | localChoice p inner =>
+    have wide := inner.width (by simp)
+    change Syntax.Inside ⟨143,230⟩ p at inside
+    have first := InputAt.children (j := 0) (d := 14) (p := p) (s := s) input
+    have arms := inner.scoped (j := 1) (d := 14) (m := 99966) (k := 994) enums field
+      Aligned.start Earlier.start (Nat.le_trans inside.1 (Nat.le_succ _)) inside.2.2
+      first.2.2 (by decide) (by decide) (by decide) (by omega)
+    have arm := arms.choice (p := p) (by omega)
+    exact ⟨arm.fit,arm.run,arm.form⟩
+  | lexical z ok pre room =>
+    have arm := ScopedArm.namedIn (j := 0) (m := 99968) (d := 15) (k := 996) ok pre room
+      enums (.inr field) Aligned.start Earlier.start inside.1 inside.2.2 input
+      (by decide) (by decide) (by decide) (by omega)
+    exact ⟨arm.fit,arm.run,arm.form⟩
   | direct p inner =>
     have wide := inner.width (by simp)
     change Syntax.Inside ⟨143,230⟩ p at inside

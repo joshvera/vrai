@@ -53,19 +53,59 @@ theorem Input.guard_loop (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
   obtain ⟨_,f,final,step,req,loop,limit⟩ := statement_loop run
   exact ⟨f,final,step,req,loop,fun z mem => Nat.lt_of_lt_of_le (limit z mem) size⟩
 
+/-- Existence alone suffices. Alignment determines the sort and the
+checker slot. At the outer choice the only earlier local is x. -/
+def Earlier (ns : List String) (env : Env) :=
+  ∀ z ∈ ns, ∃ t, env.lookup z = some t
+
+theorem Earlier.start : Earlier ["x"] [("x",.int),("self",.state)] := by
+  intro z mem
+  obtain rfl := List.mem_singleton.mp mem
+  exact ⟨.int,rfl⟩
+
+theorem Earlier.push {ns} (a : Earlier ns env) (x : String) :
+    Earlier (x :: ns) ((x,.int) :: env) := by
+  intro z mem
+  simp only [List.lookup_cons]
+  split
+  · exact ⟨_,rfl⟩
+  · rename_i ne
+    rcases List.mem_cons.mp mem with rfl | old
+    · simp at ne
+    · exact a z old
+
+/-- A constructor spelling only counts as a copy when the initializer
+finds a local in the environment before the declaration. -/
+theorem Initializer.integer {ns e flat n d t} (bare : Initializer ns e)
+    (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc) (prior : Earlier ns env)
+    (tree : Operand e w flat n) (run : expr s true d env false none e = some t) :
+    t.ty = .int := by
+  rcases bare with old | ⟨r,rfl,ne,mem⟩
+  · exact series_int enums ctx tree old run
+  obtain ⟨ty,found⟩ := prior _ mem
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    unfold LocalRef.name at run
+    rw [expr] at run
+    simp only [resolveValue,found,Option.bind_eq_bind,Option.bind_some,pure,Option.some.injEq] at run
+    subst t
+    exact ctx.sorts _ _ ne found
+
 /-- Reserve the fuel for the tail at the end of the independent loop.
 Each statement consumes positive span, at most two units of translation
 fuel, and extends the lexical scope only after checking its initializer. -/
-theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes final} (shape : Prefix pos u ss lo w)
+theorem PrefixIn.derive {ns ns' pos stop reserve u endExpr d m} {f : BlockStep} {sizes final} (shape : PrefixIn pos u ns ns' ss lo w)
     (enums : s.enums = [("E",["A","B"])]) (step : LetStep s d f)
     (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
       ∃ t, expr s true d env false (some .bool) e = some t ∧
         out = .yield (env,node [t.size] :: sizes))
-    (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
+    (ctx : Aligned env sc) (prior : Earlier ns env)
+    (loop : forIn ss (env,sizes) f = some final)
     (depth : ∀ z ∈ final.2, z.depth < d) (lower : 143 ≤ lo) (upper : pos ≤ 233)
     (small : 2 ≤ d ∧ d ≤ 14) (checker : 72 ≤ m) (base : 48 ≤ reserve)
     (fuel : 2*(pos-lo) + reserve ≤ k) (width : pos < stop)
-    (finish : ∀ {sc b}, Aligned final.1 sc → reserve ≤ b →
+    (finish : ∀ {sc b}, Aligned final.1 sc → Earlier ns' final.1 → reserve ≤ b →
       Fits ⟨pos,stop⟩ u ∧ Recording.FramedTail endExpr m sc [] u.types u.names ∧
       ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx u.types →
         NumericSites cx → Mixed.Names cx u.names → Preservation.Body id "n" cx Δ d b [] endExpr) :
@@ -74,12 +114,12 @@ theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes fi
     ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
       NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ d k ss endExpr := by
   induction shape generalizing env sc sizes k with
-  | @finish lo room =>
+  | @finish ns lo room =>
     simp only [List.forIn_nil,pure,Option.some.injEq] at loop
     subst final
-    obtain ⟨fits,done⟩ := finish (b := k) ctx (by omega)
+    obtain ⟨fits,done⟩ := finish (b := k) ctx prior (by omega)
     exact ⟨depth,Sequential.widen fits ⟨room,width,Nat.le_refl _⟩,done⟩
-  | @check lo stmt l r sp w n ss v tree loc rest ih =>
+  | @check ns ns' lo stmt l r sp w n ss v tree loc rest ih =>
     simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
     obtain ⟨out,first,tail⟩ := loop
     obtain ⟨t,run,rfl⟩ := req _ _ _ _ _ first
@@ -88,7 +128,8 @@ theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes fi
     change lo ≤ sp.lo at left
     change sp.hi ≤ pos at right
     obtain ⟨b,rfl⟩ : ∃ b, k = b+5 := ⟨k-5,by omega⟩
-    obtain ⟨before,fit,frames,form⟩ := ih (k := b+4) ctx tail (by omega) (by omega)
+    obtain ⟨before,fit,frames,form⟩ := ih (k := b+4) ctx prior
+      tail (by omega) (by omega) finish
     have size := before _ (.head _)
     have child := child_depth (x := t.size) (.head [])
     have wide : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp) := by
@@ -113,17 +154,18 @@ theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes fi
       obtain ⟨later,uses⟩ := List.forall_mem_append.mp names
       obtain ⟨_,cond⟩ := guard (id := id) visible disp uses
       exact .require _ cond (form visible fn (List.forall_mem_append.mp hits).1 disp later)
-  | @bind lo p pat stmt e w flat n ss v x src tree bare loc rest ih =>
+  | @bind ns ns' lo p pat stmt e w flat n ss v x src tree bare loc rest ih =>
     simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
     obtain ⟨out,first,tail⟩ := loop
     obtain ⟨name,t,run,rfl⟩ := step _ _ _ _ _ _ _ _ first
-    have ty := series_int enums ctx tree bare run
+    have ty := bare.integer enums ctx prior tree run
     rw [ty] at tail
     obtain ⟨left,width,right⟩ := Mixed.within loc
     change lo ≤ e.sp.lo at left
     change e.sp.hi ≤ pos at right
     obtain ⟨b,rfl⟩ : ∃ b, k = b+3 := ⟨k-3,by omega⟩
-    obtain ⟨before,fit,frames,form⟩ := ih (k := b+1) (ctx.push x.text) tail (by omega) (by omega)
+    obtain ⟨before,fit,frames,form⟩ := ih (k := b+1) (ctx.push x.text) (prior.push x.text)
+      tail (by omega) (by omega) finish
     have size := before _ (.head _)
     have child := child_depth (x := t.size) (.tail leaf (.head []))
     have height := operand_depth tree run
@@ -152,7 +194,7 @@ theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes fi
       exact .bind x p pat stmt name src dst value
         (form (visible.push x.text) fn (List.forall_mem_append.mp hits).1 disp later)
 
-  | @shift lo ss v q rest ih =>
+  | @shift ns ns' lo ss v q rest ih =>
     simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
     obtain ⟨out,first,tail⟩ := loop
     obtain ⟨_,tree⟩ := Levels.shift_tree lo q
@@ -161,7 +203,8 @@ theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes fi
     rw [ty] at tail
     have room := rest.room
     obtain ⟨b,rfl⟩ : ∃ b, k = b+8 := ⟨k-8,by omega⟩
-    obtain ⟨before,fit,frames,form⟩ := ih (k := b+6) (ctx.push "x") tail (by omega) (by omega)
+    obtain ⟨before,fit,frames,form⟩ := ih (k := b+6) (ctx.push "x") (prior.push "x")
+      tail (by omega) (by omega) finish
     have left : Fits ⟨lo,lo+3⟩ (Levels.shiftWrites lo) := by
       constructor <;> constructor <;> simp [Levels.shiftWrites,Syntax.Inside,Mixed.Distinct,Span.mk.injEq]
     refine ⟨fun z mem => before z (.tail _ mem),left.concat fit ?_ ?_ (Nat.le_refl _),
@@ -182,6 +225,27 @@ theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes fi
       exact .bind (Witness.ident "x" lo) _ _ _ name (by change "x" ≠ "self"; decide) dst
         (.op _ true (.read (Witness.ident "x" (lo+1)) (uses _ (.head _)) seen typed)
           (.lit q r) l r) (form (visible.push "x") fn (List.forall_mem_append.mp hits).1 disp later)
+
+theorem Prefix.derive {pos stop reserve u endExpr d m} {f : BlockStep} {sizes final} (shape : Prefix pos u ss lo w)
+    (enums : s.enums = [("E",["A","B"])]) (step : LetStep s d f)
+    (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+      ∃ t, expr s true d env false (some .bool) e = some t ∧
+        out = .yield (env,node [t.size] :: sizes))
+    (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
+    (depth : ∀ z ∈ final.2, z.depth < d) (lower : 143 ≤ lo) (upper : pos ≤ 233)
+    (small : 2 ≤ d ∧ d ≤ 14) (checker : 72 ≤ m) (base : 48 ≤ reserve)
+    (fuel : 2*(pos-lo) + reserve ≤ k) (width : pos < stop)
+    (finish : ∀ {sc b}, Aligned final.1 sc → reserve ≤ b →
+      Fits ⟨pos,stop⟩ u ∧ Recording.FramedTail endExpr m sc [] u.types u.names ∧
+      ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx u.types →
+        NumericSites cx → Mixed.Names cx u.names → Preservation.Body id "n" cx Δ d b [] endExpr) :
+    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,stop⟩ w ∧
+    Recording.FramedTail endExpr m sc ss w.types w.names ∧
+    ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
+      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ d k ss endExpr := by
+  obtain ⟨_,pre⟩ := shape.inScope []
+  exact pre.derive (reserve := reserve) enums step req ctx (by simp [Earlier]) loop depth
+    lower upper small checker base fuel width (fun aligned _ enough => finish aligned enough)
 
 theorem StatementsAt.derive {pos g d m} {f : BlockStep} {sizes final} (shape : StatementsAt pos g ss lo w)
     (enums : s.enums = [("E",["A","B"])]) (step : LetStep s d f)

@@ -21,7 +21,12 @@ theorem Arm.width {e w} (a : Arm e w) : e.sp.lo + 10 ≤ e.sp.hi := by
     omega
   | named z ok pre room => exact (Leaf.named z ok pre room).width
   | sequence shape room => exact (Leaf.sequence shape room).width
-  | direct p inner =>
+  | @lexical lo pos hi _ _ _ z _ pre room =>
+    have := pre.room
+    change lo + 10 ≤ hi
+    unfold nameEnd at room
+    omega
+  | direct p inner | localChoice p inner =>
     have wide := inner.width (by simp)
     change p.lo + 10 ≤ p.hi
     omega
@@ -155,7 +160,14 @@ theorem Arm.nestedBounds {s start ss qs w} (arm : Arm (nestedAt start ss qs) w)
   have left : start = e.sp.lo := congrArg (fun x : SExpr => x.sp.lo) eq
   have right : Levels.stop qs.length = e.sp.hi := congrArg (fun x : SExpr => x.sp.hi) eq
   cases arm with
-  | read | literal | direct => cases eq
+  | read | literal | direct | localChoice => cases eq
+  | lexical _ _ pre _ =>
+    have room := pre.room
+    have eq := eq.symm
+    cases qs <;> simp [nestedAt,blockAt,Levels.body,readName,useX,Witness.ret,Witness.ref,
+      Witness.path,Witness.ident,Levels.choiceAt,branchX] at eq
+    simp only [List.length_nil]
+    omega
   | named z ok pre room => exact leaf_room (.named z ok pre room) eq.symm
   | sequence shape room => exact leaf_room (.sequence shape room) eq.symm
   | bind tree bare loc => exact leaf_room (.bind tree bare loc) eq.symm
