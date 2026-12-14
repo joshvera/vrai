@@ -8,6 +8,7 @@ import Pipeline.Surface.Tr.Preservation.OrderedControl
 import Pipeline.Surface.Tr.Preservation.GuardControl
 import Pipeline.Surface.Tr.Preservation.OrderLocalControl
 import Pipeline.Surface.Tr.Preservation.OrderFieldControl
+import Pipeline.Surface.Tr.Preservation.ReceiverControl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -177,7 +178,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Ordered.compute_none, ``Ordered.lower_at, ``Ordered.test_none, ``Ordered.lower_test_at,
       ``Order.walk_none, ``Order.body_at, ``Order.branches_at, ``Trace.ordered_at,
       ``Order.NextAt.program, ``Trace.receiver_program,
-      ``Order.field_trace, ``Order.field_shape, ``Order.field_control, ``Order.field_controls] do
+      ``Order.field_trace, ``Order.field_shape, ``Order.field_control, ``Order.field_controls,
+      ``Order.tail_frame, ``Order.tail_form, ``Receiver.read_field, ``Receiver.Operand.binary,
+      ``Receiver.operand, ``Receiver.condition, ``Receiver.finish, ``Receiver.prepend,
+      ``Receiver.derive, ``Receiver.Traversal.trace, ``Receiver.trace, ``Receiver.program,
+      ``Receiver.chain, ``Receiver.controls] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1376,6 +1381,49 @@ private def receiverOrders : IO Unit := do
       unless vs == [2,4,1,2].map SpockIR.Val.int && vs != live.map SpockIR.Val.int do
         throw (IO.userError "local read failed to distinguish receiver")
 
+/-- The second statement may start exactly where the first ends.
+A one-byte overlap still scans but cannot supply a valid traversal. -/
+private def receiverTraversal : IO Unit := do
+  let overlap := Receiver.arms [(Receiver.below 119,⟨117,133⟩),(Receiver.increment 135,⟨132,150⟩)]
+  unless (Fragment.bounded (graph [] (choice overlap)) "demo").isNone &&
+      overlap.mapM (Order.walkAt (some 1) 15 2 [] []) == some (Receiver.labels (some 4)) do
+    throw (IO.userError "receiver overlap failed to distinguish validity from scanning")
+  let eq := Surface.Expr.mk (.binary .eq (Fragment.Witness.field 135)
+    (.mk (.int 2) ⟨143,144⟩)) ⟨135,144⟩
+  let unsupported := Receiver.arms [(.mk (.bool false) ⟨119,124⟩,⟨117,133⟩),(eq,⟨133,150⟩)]
+  unless (Fragment.bounded (graph [] (choice unsupported)) "demo").isSome &&
+      (unsupported.mapM (Order.walkAt (some 1) 15 2 [] [])).isNone do
+    throw (IO.userError "disabled receiver equality failed to distinguish scan coverage")
+  let below := fun (p : Nat) => [(p,p+4),(p,p+6),(p+8,p+9),(p,p+9)]
+  -- A literal left operand is deferred until the right operand has a type.
+  let increment := fun (p : Nat) =>
+    [(p+3,p+7),(p+3,p+9),(p+11,p+12),(p+3,p+12),(p,p+1),(p,p+12)]
+  for (gs,marks,bases,cases) in [
+      (Receiver.upperFirst,below 119 ++ increment 135,[119,138],
+        [("upper enabled",1,some 4),("upper disabled",SpockIR.i64max,none)]),
+      (Receiver.sumFirst,increment 119 ++ below 135,[122,135],
+        [("sum boundary",0,none),("sum overflow",SpockIR.i64max,some (SpockIR.i64max+1))])] do
+    let es := Receiver.arms gs
+    let g := graph [] (choice es)
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "guard prefix refused")
+    let rows := st.typed.toList.filterMap fun (_,p,_) =>
+      if 117 ≤ p.lo && p.hi ≤ 150 then some (p.lo,p.hi) else none
+    unless rows == marks do throw (IO.userError s!"wrong guard write order {repr rows}")
+    for lo in bases do
+      let erased := {st with tyAt := st.tyAt.erase (0,lo,lo+4)}
+      let .error _ := trFull erased | throw (IO.userError s!"receiver at {lo} was optional")
+    localReads st [(161,"x"),(175,"x")]
+    for (label,n,o) in cases do
+      let expected := Receiver.labels o
+      let ns := (Order.live expected).filter Fragment.i64
+      let err := o.any fun i => !Fragment.i64 i
+      unless es.mapM (Order.walkAt (some n) 15 2 [] []) == some expected &&
+          (es.mapM (Order.walkAt (some n) 15 1 [] [])).isNone do
+        throw (IO.userError s!"{label}: wrong receiver prefix or frame bound")
+      let m ← check label g n ns err (report := false)
+      let parts := expected.map fun x => (x.toList.filter Fragment.i64,x.any fun i => !Fragment.i64 i)
+      checkLowered label 3 m parts err n
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1458,6 +1506,7 @@ private def replayOrigins : IO Unit := do
 #eval show IO Unit from do
   replayOrigins
   receiverOrders
+  receiverTraversal
   prefixBounds
   blockRoom
   siblingOrder

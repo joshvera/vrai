@@ -26,7 +26,7 @@ def tailWrites : Writes :=
 
 def fieldWrites := siblings ++ (tailWrites.types ++ guardWrites)
 
-private theorem tail_frame : Recording.FramedAt 168 99968 [] fieldTail tailWrites.types tailWrites.names := by
+theorem tail_frame : Recording.FramedAt 168 99968 [] fieldTail tailWrites.types tailWrites.names := by
   obtain ⟨_,tree⟩ := Levels.shift_tree 160 1
   intro s h id st f a live
   exact Recording.FramedAt.cons (sc := []) (Witness.ident "x" 151)
@@ -54,6 +54,26 @@ private theorem field_frame {s h id st}
   erw [last]
   rfl
 
+theorem tail_form {id st k} (fuel : 12 ≤ k)
+    (hits : Mixed.Reads id (Capture.stepCx st) tailWrites.types)
+    (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) tailWrites.names) :
+    Preservation.Body id "n" (Capture.stepCx st) Γ 14 k fieldTail useX := by
+  obtain ⟨k,rfl⟩ : ∃ j, k = j+12 := ⟨k-12,by omega⟩
+  let cx := Capture.stepCx st
+  have dst : cx.name "x" ≠ "self" := by simp [cx,Cx.name,Capture.stepCx]
+  refine .bind (Witness.ident "x" 151) _ _ _ rfl (by decide) dst (.lit 3 ?_)
+      (.bind (Witness.ident "x" 160) _ _ _ rfl (by decide) dst
+        (.op _ true (.read (cx := cx.bind "x") (Witness.ident "x" 161)
+          (names _ (.tail _ (.head _))) rfl rfl) (.lit 1 ?_) ?_ ?_)
+        (.ret _ (Witness.ident "n" 172) rfl (hits (⟨168,178⟩,.state) (by
+          simp [tailWrites,Writes.thenWrite,localResult,returned]))
+          (.read (cx := (cx.bind "x").bind "x") (Witness.ident "x" 175)
+            (names _ (.head _)) rfl rfl)))
+  all_goals
+    apply dispatch
+    unfold Syntax.Inside
+    dsimp [Expr.sp,Witness.ref,Witness.ident,Ident.span] <;> decide
+
 theorem field_trace : Trace [] (choice fieldArms) fieldWrites tailWrites.names := by
   constructor
   · constructor <;> simp [fieldWrites,siblings,tailWrites,Writes.thenWrite,Levels.shiftWrites,
@@ -68,21 +88,10 @@ theorem field_trace : Trace [] (choice fieldArms) fieldWrites tailWrites.names :
     have base := hits (⟨128,132⟩,.state) (by
       simp [fieldWrites,guardWrites,sumWrites,flatWrites])
     obtain ⟨_,sum⟩ := sum_form 9 982 (id := id) base dispatch
-    let cx := Capture.stepCx st
-    have dst : cx.name "x" ≠ "self" := by simp [cx,Cx.name,Capture.stepCx]
+    obtain ⟨_,rest⟩ := List.forall_mem_append.mp hits
     refine .require _ (.lt _ sum (.lit 0 ?_) ?_ ?_)
-      (.bind (Witness.ident "x" 151) _ _ _ rfl (by decide) dst (.lit 3 ?_)
-        (.bind (Witness.ident "x" 160) _ _ _ rfl (by decide) dst
-          (.op _ true (.read (cx := cx.bind "x") (Witness.ident "x" 161)
-            (names _ (.tail _ (.head _))) rfl rfl) (.lit 1 ?_) ?_ ?_)
-          (.ret _ (Witness.ident "n" 172) rfl (hits (⟨168,178⟩,.state) (by
-            simp [fieldWrites,tailWrites,Writes.thenWrite,localResult,returned]))
-            (.read (cx := (cx.bind "x").bind "x") (Witness.ident "x" 175)
-              (names _ (.head _)) rfl rfl))))
-    all_goals
-      apply dispatch
-      unfold Syntax.Inside
-      dsimp [Expr.sp,Witness.ref,Witness.ident,Ident.span] <;> decide
+      (tail_form (by decide) (List.forall_mem_append.mp rest).1 dispatch names)
+    all_goals apply dispatch; unfold Syntax.Inside; decide
 
 def fieldLabels (n : Int) : List (Option Int) :=
   [gate (Ordered.compareInt (Ordered.combineInt true (Ordered.combineInt true n 1) 1) 0) (some 4),
