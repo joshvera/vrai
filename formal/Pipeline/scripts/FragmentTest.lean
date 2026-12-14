@@ -1444,7 +1444,13 @@ open Surface
             ``Witness.ActionField.projection_schedule,
             ``Witness.ActionField.projection_wrong,
             ``Witness.ActionField.projection_valid,
-            ``Witness.ActionField.projection_complete]] do
+            ``Witness.ActionField.projection_complete,
+            ``ActionScope.keep_receivers,
+            ``Witness.ActionField.adjacent_gain,
+            ``Witness.ActionField.adjacent_schedule,
+            ``Witness.ActionField.adjacent_wrong,
+            ``Witness.ActionField.adjacent_valid,
+            ``Witness.ActionField.adjacent_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1799,7 +1805,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (mixedLeaf := false) (wrapper : Option Witness.ActionField.Wrapper := none)
     (numericBlock : Option Bool := none)
     (numericInit : Option Bool := none) (directInit : Option Bool := none)
-    (directGuard : Option Bool := none) (projection := false) : IO Unit := do
+    (directGuard : Option Bool := none) (projection := false)
+    (adjacent : Option Bool := none) : IO Unit := do
+  let projection := projection || adjacent.isSome
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
@@ -1810,7 +1818,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if projection then Witness.ActionField.projectionMarks shadow
+        if let some aliasState := adjacent then Witness.ActionField.adjacentMarks shadow aliasState
+        else if projection then Witness.ActionField.projectionMarks shadow
         else if let some later := directGuard then Witness.ActionField.directGuardMarks shadow later
         else if let some copy := directInit then Witness.ActionField.directInitMarks copy shadow
         else if let some copy := numericInit then Witness.ActionField.numericInitMarks copy shadow
@@ -1923,6 +1932,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
+    else if adjacent == some true then 13
     else if projection then 11
     else if directGuard.isSome then 15
     else if directInit.isSome then 16
@@ -1936,7 +1946,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     else if innerInt then (if equality then 15 else 16) else if grouped then 16 else 14
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
-  let probes : List Nat := if projection then [short+1,13]
+  let probes : List Nat :=
+    if let some aliasState := adjacent then [short+1,Witness.ActionField.adjacentBudget aliasState]
+    else if projection then [short+1,13]
     else if directGuard.isSome then [short+1,23]
     else if directInit.isSome then [short+1,24]
     else if let some copy := numericInit then [short+1,Witness.ActionField.numericInitBudget copy]
@@ -1951,14 +1963,16 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
     ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
   if let some rev := receiverOrder then
-    let lo := if projection || directGuard.isSome || directInit.isSome || numericInit.isSome then 136
+    let lo := if let some aliasState := adjacent then (if aliasState then 158 else 135)
+      else if projection || directGuard.isSome || directInit.isSome || numericInit.isSome then 136
       else if numericBlock.isSome then 135
       else if wrapper.isSome then 137
       else if mixedLeaf then (if rev then 134 else 137)
       else if paired then (if rev then 138 else 139)
       else if negatedTest || groupTest || localBlock then (if rev then 139 else 138)
       else if nestedTest then (if rev then 134 else 133) else if rev then 139 else 135
-    let base := (0,lo,lo+4)
+    let hi := if let some aliasState := adjacent then (if aliasState then 159 else 141) else lo + 4
+    let base := (0,lo,hi)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
     let roots : List Span :=
       if projection then [⟨131,132⟩,⟨158,163⟩]
@@ -1991,14 +2005,18 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if innerInt then [⟨135,136⟩,⟨135,147⟩,⟨135,148⟩,⟨135,149⟩]
       else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
       else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
-    let bare : List Span := ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
+    let bare : List Span :=
+      if let some aliasState := adjacent then
+        [⟨131,132⟩,⟨136,140⟩] ++ (if aliasState then [⟨158,161⟩,⟨160,161⟩,⟨158,164⟩]
+          else [⟨135,141⟩,⟨135,143⟩,⟨142,143⟩,⟨158,163⟩])
+      else ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
     let noNames := if sumOperand then
         if rev then ⟨137,138⟩ :: ⟨135,138⟩ :: bare else ⟨144,145⟩ :: ⟨142,145⟩ :: bare
       else if pathOperand || innerInt || mixedInner || nestedTest || negatedTest || paired || groupTest || localBlock || mixedLeaf || wrapper.isSome || numericBlock.isSome || numericInit.isSome || directInit.isSome || directGuard.isSome || projection then bare else other :: bare
     for p in noNames do
       ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
     for (changed,reason) in [
-        ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{lo+4}"),
+        ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{hi}"),
         ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct")] do
       refused (Fuel.stepAt changed .int src.next 1000) reason
       refused (trFull changed) reason
@@ -2236,6 +2254,21 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
   ensure (wellFormed g && (ActionScope.analyze ⟨180,184⟩ DualTail.empty mismatch).isNone &&
     (read g "demo").isNone && (accept g "demo" matches .error _))
     s!"{label} admitted Boolean annotation on integer field"
+  for aliasState in [false,true] do
+    let tag := s!"{label} receiver alias={aliasState}"
+    let ss := Witness.ActionField.adjacent shadow aliasState
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag [⟨115,118⟩] (some false)
+      (adjacent := some aliasState)
+    let wrong := Witness.ActionField.adjacent shadow aliasState "z"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd ==
+      some (Witness.ActionField.adjacentBudget aliasState)) s!"{tag} skipped field resolution"
+    let missing := Witness.ActionField.adjacent shadow aliasState "n" (some "z")
+    let stale := Witness.ActionField.adjacent shadow aliasState "n"
+      (some (Witness.ActionLocals.localName (!shadow)))
+    for bad in (if aliasState then [wrong,missing,stale] else [wrong,missing]) do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted wrong field, missing local or non-state receiver"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
