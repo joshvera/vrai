@@ -1336,7 +1336,14 @@ open Surface
             ``Witness.ActionField.sums_valid,
             ``Witness.ActionField.sums_rejected,
             ``Witness.ActionField.sums_hidden,
-            ``Witness.ActionField.sums_complete]] do
+            ``Witness.ActionField.sums_complete,
+            ``ActionScope.keep_both,
+            ``Witness.ActionField.groups_gain,
+            ``Witness.ActionField.groups_schedule,
+            ``Witness.ActionField.groups_valid,
+            ``Witness.ActionField.groups_rejected,
+            ``Witness.ActionField.groups_hidden,
+            ``Witness.ActionField.groups_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1685,7 +1692,7 @@ private def receiverComparison (equality rev : Bool) : TypedTLA.Expr :=
 
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (annotations : List Span) (receiverOrder : Option Bool := none) (equality := false)
-    (pathOperand := false) (sumOperand := false) (bothSums := false) : IO Unit := do
+    (pathOperand := false) (sumOperand := false) (bothSums := false) (grouped := false) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
@@ -1695,7 +1702,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if bothSums then Witness.ActionField.sumsMarks shadow
+        if grouped then Witness.ActionField.groupsMarks shadow
+        else if bothSums then Witness.ActionField.sumsMarks shadow
         else if sumOperand then
           if rev then Witness.ActionField.sumMarks shadow else Witness.ActionField.receiverMarks shadow
         else if pathOperand then Witness.ActionField.pathMarks rev shadow
@@ -1724,9 +1732,10 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (.req first (.letAct key init (.req inner (.req (.var key) (.ret (.var "self"))))))
   let accepted ← IO.ofExcept (accept g "demo")
   ensure (decide (accepted.model.M.next = target)) s!"{label} accepted action"
-  let .error "translator: out of fuel" := Fuel.stepAt st .int src.next 14
-    | throw (IO.userError s!"{label} fuel 14")
-  for k in [15,19] do
+  let short := if grouped then 16 else 14
+  let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
+    | throw (IO.userError s!"{label} fuel {short}")
+  for k in (if grouped then [17,21] else [15,19]) do
     let step ← IO.ofExcept (Fuel.stepAt st .int src.next k)
     ensure (decide (step.a = target)) s!"{label} fuel {k}"
   let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
@@ -1736,7 +1745,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let lo := if rev then 139 else 135
     let base := (0,lo,lo+4)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
-    let roots : List Span := if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
+    let roots : List Span :=
+      if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
+      else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
     let bare : List Span := ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
     let noNames := if sumOperand then
         if rev then ⟨137,138⟩ :: ⟨135,138⟩ :: bare else ⟨144,145⟩ :: ⟨142,145⟩ :: bare
@@ -1803,6 +1814,15 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
       let bad := Witness.Compare.graphWith ss
       ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
         s!"{label} invalid two-sum initializer equality={equality}"
+  for equality in [false,true] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
+    let groups (field ann name : String) := Witness.ActionField.groups op shadow field ann name
+    checkActionLocals shadow (Witness.Compare.graphWith (groups "n" "Bool" "x"))
+      s!"{label} grouped sum equality={equality}" [⟨115,118⟩,⟨131,135⟩] (some true) equality true true true true
+    for ss in [groups "x" "Bool" "x",groups "n" "Int" "x",groups "n" "Bool" "y"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid grouped initializer equality={equality}"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
