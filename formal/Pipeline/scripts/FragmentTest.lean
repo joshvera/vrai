@@ -835,7 +835,28 @@ open Surface
             ``Witness.BoolGuard.forms, ``Witness.BoolGuard.coverage,
             ``Witness.BoolGuard.fresh, ``Witness.BoolGuard.outside,
             ``Witness.BoolGuard.positions, ``LocalGuards.Family.complete,
-            ``LocalGuards.Boolean.complete, ``Witness.BoolGuard.complete] do
+            ``LocalGuards.Boolean.complete, ``Witness.BoolGuard.complete,
+            ``FlagTail.Use.depth, ``FlagTail.Suffix.derive,
+            ``FlagTail.Tree.derive, ``FlagTail.Use.ranges,
+            ``FlagTail.Suffix.ranges, ``FlagTail.Tree.ranges,
+            ``FlagTail.Live.push, ``FlagTail.Use.run,
+            ``FlagTail.Suffix.visit, ``FlagTail.Checked.visitDepth,
+            ``FlagTail.Flags.push, ``FlagTail.Use.translate,
+            ``FlagTail.Suffix.translate, ``FlagTail.Checked.translateAt,
+            ``LocalGuards.Flags.previous, ``LocalGuards.Flags.liftGuard,
+            ``LocalGuards.Flags.liftPlan, ``LocalGuards.Flags.Condition.check,
+            ``LocalGuards.Flags.derive, ``LocalGuards.Flags.Guard.range,
+            ``LocalGuards.Flags.Plan.range, ``LocalGuards.Flags.block_run,
+            ``LocalGuards.Flags.Guard.consume, ``LocalGuards.Flags.Plan.run,
+            ``LocalGuards.Flags.Guard.render, ``LocalGuards.Flags.Plan.render,
+            ``LocalGuards.Recorded.renderFlags, ``LocalGuards.Flags.Plan.advance,
+            ``LocalGuards.Engine.advance, ``LocalGuards.Engine.terms,
+            ``LocalGuards.Flags.terms, ``Witness.FlagGuard.direct,
+            ``Witness.FlagGuard.valid, ``Witness.FlagGuard.sorts,
+            ``Witness.FlagGuard.forms, ``Witness.FlagGuard.coverage,
+            ``Witness.FlagGuard.fresh, ``Witness.FlagGuard.outside,
+            ``Witness.FlagGuard.positions, ``LocalGuards.Engine.complete,
+            ``LocalGuards.Flags.complete, ``Witness.FlagGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
