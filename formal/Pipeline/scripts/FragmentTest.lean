@@ -668,7 +668,32 @@ open Surface
             ``Witness.NestedCopies.shape, ``Witness.NestedCopies.valid,
             ``Witness.NestedCopies.boundary, ``Witness.NestedCopies.coverage,
             ``Witness.NestedCopies.endpoint, ``Witness.NestedCopies.gain,
-            ``TypedChain.Scoped.complete, ``Witness.NestedCopies.complete] do
+            ``TypedChain.Scoped.complete, ``Witness.NestedCopies.complete,
+            ``TypedChain.Scoped.Tree.prepared, ``TypedChain.Scoped.two_ready,
+            ``TypedChain.Scoped.pair_ready, ``TypedChain.Scoped.compare_ready,
+            ``TypedChain.advance_block, ``TypedChain.Branch.scan,
+            ``TypedChain.Branch.Form.derive, ``TypedChain.Branch.equality,
+            ``TypedChain.Branch.derive, ``TypedChain.Branch.Spine.perm,
+            ``TypedChain.Branch.Value.perm, ``TypedChain.Branch.Plan.perm,
+            ``TypedChain.Branch.replay_append, ``TypedChain.Branch.Spine.visit,
+            ``TypedChain.Branch.Spine.block, ``TypedChain.Branch.Value.probe,
+            ``TypedChain.Branch.Value.run, ``TypedChain.Branch.Value.prepared,
+            ``TypedChain.Branch.framed_close, ``TypedChain.Branch.compared,
+            ``TypedChain.Branch.advance, ``TypedChain.Branch.Spine.render,
+            ``TypedChain.Branch.term, ``TypedChain.Branch.Value.root,
+            ``TypedChain.Branch.Value.render, ``TypedChain.Branch.render_pair,
+            ``TypedChain.Branch.render_body, ``TypedChain.Branch.previous,
+            ``TypedChain.Branch.step, ``TypedChain.Branch.Plan.translated,
+            ``TypedChain.Branch.terms, ``Witness.Initializers.key_form,
+            ``Witness.Initializers.shape, ``Witness.Initializers.valid,
+            ``Witness.Initializers.boundary, ``Witness.Initializers.coverage,
+            ``Witness.Initializers.path_first, ``Witness.Initializers.outside,
+            ``Witness.Initializers.gain, ``Witness.Initializers.split_init,
+            ``Witness.Initializers.terminal, ``Witness.Initializers.inside,
+            ``Witness.Initializers.path, ``Witness.Initializers.localMark,
+            ``Witness.Initializers.qualified, ``Witness.Initializers.key_order,
+            ``Witness.Initializers.order, ``Witness.Initializers.order_of_plan,
+            ``TypedChain.Branch.complete, ``Witness.Initializers.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

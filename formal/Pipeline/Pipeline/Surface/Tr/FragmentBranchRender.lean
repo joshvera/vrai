@@ -1,0 +1,119 @@
+import Pipeline.Surface.Tr.FragmentBranchTree
+import Pipeline.Surface.Tr.FragmentTypedCompare
+
+/-! # Experimental F0019 / #248, a translation budget for both prefix consumers -/
+
+namespace Pipeline.Surface.Tr.Fragment.TypedChain.Branch
+open _root_.Surface _root_.Surface.Check Variant TypedTLA
+
+variable {last : St} {h : Header} {s : Schema} {ρ : Env} {Γ : TyEnv} {cx : Cx}
+  {o : String} {e : SExpr} {sel : Bool} {ps ws : List Mark} {n k d : Nat}
+
+def Renders (h : Header) (last : St) (K : TraceEnd) (e : SExpr)
+    (Q : TypedTLA.Ty → Prop) (c : Nat) :=
+  ∀ {ρ ps ws n Γ cx k}, K ρ ps ws n → (∀ m ∈ ps, Read last h last m) →
+    Visible last ρ Γ cx → AtHeader h last cx → n + c ≤ k →
+    ∃ τ, Q τ ∧ ∃ t : Tm .empty Γ τ, tr k .empty Γ cx e = .ok ⟨τ,t⟩
+
+/-- Each initializer takes two of the available units before its
+translation, the suffix takes one. Their budgets use the same maximum. -/
+theorem Spine.render {I K ss c} {Q : TypedTLA.Ty → Prop}
+    (chain : Spine I K ρ ss ps ws n) (seen : ∀ m ∈ ps, Read last h last m)
+    (env : Visible last ρ Γ cx) (ctx : AtHeader h last cx)
+    (initial : ∀ w u, Renders h last (I w u) u (AsTag last w) d)
+    (tail : Renders h last K e Q c) (depth : d ≤ c) (fuel : n+c+1 ≤ k) :
+    ∃ τ, Q τ ∧ ∃ t : Tm .empty Γ τ, trBlock k .empty Γ cx ss e = .ok ⟨τ,t⟩ := by
+  induction chain generalizing Γ cx k with
+  | done endpoint =>
+    obtain ⟨j,rfl⟩ : ∃ j, k = j+1 := ⟨k-1,by omega⟩
+    rw [trBlock.eq_def]
+    exact tail endpoint seen env ctx (by omega)
+  | @step b ρ n w xs us ps ws ss i name init rest ih =>
+    obtain ⟨here,later⟩ := List.forall_mem_append.mp seen
+    obtain ⟨j,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
+    obtain ⟨_,tag,v,value⟩ := initial w b.value init here env ctx (k := j) (by omega)
+    obtain ⟨_,sort,t,run⟩ := ih later (env.push tag b.binder.text)
+      ⟨ctx.state,ctx.unit,ctx.key,ctx.plain⟩ (k := j+1) (by omega)
+    refine ⟨_,sort,Tm.letIn (cx.name b.binder.text) v t,?_⟩
+    rw [trBlock.eq_def]
+    simp only [Sequential.Binding.stmt,trLetValue,value,Bind.bind,Except.bind,run]
+    rfl
+
+theorem term (h last s d sel o e) :
+    Renders h last (Value s d sel o e) e (AsTag last o) d := by
+  induction d generalizing e o sel with
+  | zero => intro _ _ _ _ _ _ _ bad; contradiction
+  | succ d ih =>
+    intro ρ ps ws n Γ cx k tree seen env ctx fuel
+    rcases tree with ⟨_,a,rfl,_,rfl⟩ | ⟨ss,e,_,_,ps,ws,n,rfl,chain,rfl,_,rfl⟩
+    · exact a.render (seen _ (.head _)) env ctx (by omega)
+    obtain ⟨j,rfl⟩ : ∃ j, k = j+1 := ⟨k-1,by omega⟩
+    obtain ⟨_,tag,t,run⟩ := chain.render (List.forall_mem_cons.mp seen).2 env ctx
+      (ih false) (ih sel o e) (Nat.le_refl _) (k := j) (by omega)
+    refine ⟨_,tag,t,?_⟩
+    rw [tr,ctx.plain.want]
+    exact run
+
+theorem Value.root (tree : Value s d sel o e ρ ps ws n)
+    (seen : ∀ m ∈ ps, Read last h last m) :
+    Root h e.sp (.def_ (eid last o)) last := by
+  cases d with
+  | zero => contradiction
+  | succ =>
+    rcases tree with ⟨_,a,rfl,_,_⟩ | ⟨_,_,_,_,_,_,_,rfl,_,rfl,_,_⟩
+    · cases a with
+      | ctor => exact (seen _ (.head _)).2.ty
+      | use => exact fun cx key => ((seen _ (.head _)).2 cx key).2
+    exact (seen _ (.head _)).2
+
+theorem Value.render (tree : Value s d sel o e ρ ps ws n)
+    (seen : ∀ m ∈ ps, Read last h last m)
+    (env : Visible last ρ Γ cx) (ctx : AtHeader h last cx) (fuel : n+d ≤ k) :
+    bvAt cx e.sp = none ∧ ∃ τ, AsTag last o τ ∧
+      ∃ t : Tm .empty Γ τ, tr k .empty Γ cx e = .ok ⟨τ,t⟩ := by
+  have root := tree.root seen cx ctx.key
+  rw [← ctx.state] at root
+  have translated := term _ _ _ _ _ _ _ tree seen env ctx fuel
+  refine ⟨?_,translated⟩
+  obtain ⟨_,⟨_,ds,slot,_⟩,_⟩ := translated
+  rw [← ctx.state] at slot
+  apply variant_not_bv slot ctx.plain.clear
+  rw [ctx.unit]
+  exact root
+
+theorem render_pair (h last s l r o sp) :
+    Renders h last (Equal s l r o) (.mk (.binary .eq l r) sp) (· = .bool) 17 := by
+  rintro ρ ps ws n Γ cx k ⟨xs,us,ys,vs,a,b,left,right,rfl,_,rfl⟩ seen env ctx fuel
+  obtain ⟨j,rfl⟩ : ∃ j, k = j+3 := ⟨k-3,by omega⟩
+  obtain ⟨ll,rr⟩ := List.forall_mem_append.mp seen
+  obtain ⟨x,τ,u,i,lhs⟩ := left.render ll env ctx (k := j+1) (by omega)
+  obtain ⟨y,υ,v,t,rhs⟩ := right.render rr env ctx (k := j) (by omega)
+  obtain rfl := u.unique v
+  obtain ⟨_,ds,_,rfl⟩ := u
+  refine ⟨_,rfl,Tm.eq i t,?_⟩
+  rw [tr,ctx.plain.want]
+  change trBinary (j+2) .empty Γ cx .eq l r = _
+  rw [trBinary]
+  simp only [x,y,lhs,Bind.bind,Except.bind,at_sum rhs]
+  rfl
+
+theorem render_body {ss sp o l r}
+    (chain : Spine (Value s 16 false) (Equal s l r o) (Sequential.locals h []) ss ps ws n)
+    (seen : Final h ps last) (plain : NamedLt.Plain last) (fuel : n+18 ≤ k) :
+    ∃ t : Tm .empty (Pipeline.Model.selfTy .int) .bool,
+      trBlock k .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) ss
+        (.mk (.binary .eq l r) sp) = .ok ⟨.bool,t⟩ := by
+  have env : Visible last (Sequential.locals h []) (Pipeline.Model.selfTy .int) (NamedLt.bound h last) := by
+    intro x w hit
+    obtain ⟨_,_,eq,_⟩ := List.lookup_eq_some_iff.mp hit
+    have mem : (x,SortTy.tag w) ∈ Sequential.locals h [] := by rw [eq]; simp
+    simp [Sequential.locals] at mem
+  have state : (NamedLt.bound h last).st = last := (Witness.Action.context_frame true h last).1
+  have ctx : AtHeader h last (NamedLt.bound h last) :=
+    ⟨state,(Witness.Action.context_frame true h last).2,Inventory.context_key true h last,
+      by rw [state]; exact plain⟩
+  obtain ⟨_,rfl,t,run⟩ := chain.render seen.2 env ctx
+    (term h last s 16 false) (render_pair h last s l r o sp) (by decide) fuel
+  exact ⟨t,run⟩
+
+end Pipeline.Surface.Tr.Fragment.TypedChain.Branch

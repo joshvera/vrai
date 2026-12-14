@@ -34,29 +34,29 @@ def Final (h : Header) (ps : List Mark) (last : St) :=
 def After (h : Header) (post : St → Prop) (_ : Nat) (mid : St) :=
   ∀ last, Positions.BodyAt h mid last → Unchanged mid last → post last
 
-/-- No successful implementation run is a premise. The stem is charged
-at the actual block depth and both active scopes are discharged by block. -/
-theorem advance_chain {ss e outer o n K} (kind : h.2.kind = .fn)
-    (shape : h.2.body = .mk ss e outer)
-    (chain : Chain s K (Sequential.locals h []) ss ps n) (lim : n ≤ 272)
-    (finish : St → Finish) (laws : ∀ st, Framed (finish st))
-    (endpoint : ∀ st, Terminal st s h o K e (some .bool) .bool (finish st)) :
+/-- Lift a uniform block proof through the real callable traversal. Each
+prefix induction discharges the block obligation at the checker depth. -/
+theorem advance_block {ss e outer} (kind : h.2.kind = .fn)
+    (shape : h.2.body = .mk ss e outer) (write : St → St → St)
+    (checked : ∀ {base k p st}, SuffixAt k p ss e →
+      Context base s h (Sequential.locals h []) p st →
+      (blockAt checkDepth (.mk ss e outer) (some .bool)).run st =
+        .ok ({ty := .bool},write base st) ∧
+      Root h e.sp .bool (write base st) ∧ Output base s h p st (write base st) ps) :
     Advance s h (After h (Final h ps)) := by
   cases e
   intro id st hs ready scalar basis ds
   obtain ⟨placed,_,sig,hit,_⟩ := ready.inputs h (.head _)
   obtain ⟨p,sub,loc⟩ := placed.suffix shape
   have a := Context.enter kind sub ready scalar basis
-  obtain ⟨run,_,root,out⟩ := chain.block loc a (d := 99992) (by omega)
-    (laws st) (endpoint st) outer
-  let t := applyPrefix st h (finish st) ss ps (enterBody id h st)
+  obtain ⟨run,root,out⟩ := checked loc a
+  let t := write st (enterBody id h st)
   let mid := {leaveBody st t with cur := 0}
   have frame := out.frame.widen sub
   obtain ⟨next,prior⟩ := Deep.suffix frame ready out.basis.plain
   refine ⟨mid,?_,next,rfl,frame.typeUnits,prior,⟨frame.names,frame.ctors,frame.consts⟩,?_⟩
   · rw [bodyLoop_cons ready.scope sig hit]
     simp only [checkBody,kind,Check.block,shape,StateT.run_bind]
-    change (blockAt checkDepth _ (some .bool)).run _ = _ at run
     rw [run]
     rfl
   intro last body unchanged
@@ -69,6 +69,18 @@ theorem advance_chain {ss e outer o n K} (kind : h.2.kind = .fn)
   · intro m mem
     exact (out.kept keep m mem).rebase (unchanged.names.trans frame.names)
       (body.keep.types.trans frame.types)
+
+theorem advance_chain {ss e outer o n K} (kind : h.2.kind = .fn)
+    (shape : h.2.body = .mk ss e outer)
+    (chain : Chain s K (Sequential.locals h []) ss ps n) (lim : n ≤ 272)
+    (finish : St → Finish) (laws : ∀ st, Framed (finish st))
+    (endpoint : ∀ st, Terminal st s h o K e (some .bool) .bool (finish st)) :
+    Advance s h (After h (Final h ps)) := by
+  apply advance_block kind shape (fun st => applyPrefix st h (finish st) ss ps)
+  intro base k p st loc a
+  obtain ⟨run,_,root,out⟩ := chain.block loc a (d := 99992) (by omega)
+    (laws base) (endpoint base) outer
+  exact ⟨run,root,out⟩
 
 theorem advance (kind : h.2.kind = .fn) (plan : Plan s h ps) :
     Advance s h (After h (Final h ps)) := by
