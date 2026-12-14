@@ -20,7 +20,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use spock_engine::trace::{Enablement, Holds, InputSpec, Options, Outcome, Session};
+use spock_engine::trace::{Enablement, Holds, InputSpec, Options, Outcome, Session, unchecked};
 use spock_ir::{Event, Program, Seen};
 use spock_report::{Sources, TraceFile, json::TraceCoverage};
 use spock_types::{CoverageMode, DriveStrategy, ResolvedTest, TestExpect, TestMode};
@@ -776,7 +776,7 @@ fn run_dst_mode(
                     None
                 } else {
                     let tf = TraceFile { path: &trace_name, text: &ndjson, trace: &trace };
-                    Some(spock_report::trace(&sources, &tf, &report))
+                    Some(spock_report::trace(&sources, &tf, &report, &unchecked(program)))
                 };
                 return finish_result(
                     spec_str.to_owned(),
@@ -809,7 +809,7 @@ fn run_dst_mode(
                     None
                 } else {
                     let tf = TraceFile { path: &trace_name, text: &ndjson, trace: &trace };
-                    Some(spock_report::trace(&sources, &tf, &report))
+                    Some(spock_report::trace(&sources, &tf, &report, &unchecked(program)))
                 };
                 return finish_result(
                     spec_str.to_owned(),
@@ -842,7 +842,7 @@ fn run_dst_mode(
                     None
                 } else {
                     let tf = TraceFile { path: &trace_name, text: &ndjson, trace: &trace };
-                    Some(spock_report::trace(&sources, &tf, &report))
+                    Some(spock_report::trace(&sources, &tf, &report, &unchecked(program)))
                 };
                 return finish_result(
                     spec_str.to_owned(),
@@ -1837,7 +1837,7 @@ fn handle_drive_failure(
         None
     } else if let Ok(trace) = spock_types::trace(sources.program, trace_name, ndjson) {
         let tf = TraceFile { path: trace_name, text: ndjson, trace: &trace };
-        Some(spock_report::trace(sources, &tf, report))
+        Some(spock_report::trace(sources, &tf, report, &unchecked(sources.program)))
     } else {
         Some(format!("failed with `{actual}` on seed {seed}"))
     };
