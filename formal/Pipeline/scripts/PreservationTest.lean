@@ -305,7 +305,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Gated.traversalAt, ``ReceiverSafety.Flat.Gated.partsAt, ``ReceiverSafety.Flat.Gated.rawAt,
       ``ReceiverSafety.Flat.Gated.retainedAt, ``ReceiverSafety.Flat.Gated.safetyAt, ``ReceiverSafety.Flat.Gated.twins_control,
       ``ReceiverSafety.Flat.Recursive.traversal, ``ReceiverSafety.Flat.Recursive.raw, ``ReceiverSafety.Flat.Recursive.retained,
-      ``ReceiverSafety.Flat.Recursive.safety, ``ReceiverSafety.Flat.Recursive.enabled, ``ReceiverSafety.Flat.Recursive.disabled] do
+      ``ReceiverSafety.Flat.Recursive.safety, ``ReceiverSafety.Flat.Recursive.enabled, ``ReceiverSafety.Flat.Recursive.disabled,
+      ``ReceiverSafety.Flat.Recursive.checked_traversal, ``ReceiverSafety.Flat.Recursive.checked_raw, ``ReceiverSafety.Flat.Recursive.checked_retained,
+      ``ReceiverSafety.Flat.Recursive.checked_safety, ``ReceiverSafety.Flat.Recursive.guard_overflow, ``ReceiverSafety.Flat.Recursive.guard_false] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2453,6 +2455,70 @@ private def recursiveGuards : IO Unit := do
     throw (IO.userError "recursive placement, depth or literal boundary missed")
   IO.println "recursive recordings, receiver hits, placement, depth and range checked = true"
 
+open ReceiverSafety.Flat.Recursive (nest guardedAt arithmeticGraph arithmeticArms sourceEvents targetEvents) in
+private def arithmeticGuards : IO Unit := do
+  let high := SpockIR.i64max
+  let low := SpockIR.i64min
+  let bad := arithmeticGraph high
+  let good := arithmeticGraph (high-1)
+  let m ← check "guard reset" bad 0 [1,1,1] false
+  let _ ← check "guard overflow" bad 1 [1,1,1] true
+  let safe ← check "guard fits" good 1 [1,1,1] false
+  let _ ← check "guard outer blocks overflow" bad 2 [1,1] false
+  let live ← check "guard takes body" (arithmeticGraph (-1)) 0 [1,1,2,3,1] false
+  let _ ← check "guard equality" (arithmeticGraph (-1)) 1 [1,1,1] false
+  let under ← check "guard underflow" (arithmeticGraph low) (-1) [1,1,1] true
+  let events := fun (b n : Int) (t : Pipeline.Model) (values : List Int) => do
+    let some src := Fragment.bounded (arithmeticGraph b) "demo" | throw (IO.userError "arithmetic refusal")
+    let .any arms := t.next | throw (IO.userError "arithmetic choice lost")
+    let before := sourceEvents src.layout n 15 (arithmeticArms b)
+    let after := targetEvents t.cfg n 15 arms
+    unless decide (before = values.map Order.raw) && decide (after = values.map Order.typed) do
+      throw (IO.userError s!"arithmetic event mismatch at {b}, {n}")
+    IO.println s!"arithmetic b={b} n={n} errors={after.map Prod.snd} matched=true"
+  events high 0 m [1,1,1]
+  events high 1 m [1,1,high+1,1]
+  events high 2 m [1,1]
+  events (high-1) 1 safe [1,1,1]
+  events (-1) 0 live [1,1,2,3,1]
+  events low (-1) under [1,1,low-1,1]
+  checkEnd "guard failed at first successor" bad [.int 1,.int 0] true true true (some (false,true,false))
+  checkEnd "guard dirty survivor" bad [.int 1,.int 1,.int 0] true false true none
+  checkEnd "guard clean survivor" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "guard named violation" (arithmeticGraph (-1)) [.int 2,.int 0] true true true
+    (some (false,false,true))
+  let .any [l,.req outer (.any [x,.req (.lt p q) body]),r] := live.next
+    | throw (IO.userError "arithmetic nesting lost")
+  let changed := live.evA (targetEnv 1) (.any [l,.req outer (.any [x,.req (.le p q) body]),r])
+  unless decide (changed = ([1,1,2,3,1].map Val.int,false)) do
+    throw (IO.userError "arithmetic strict mutation missed")
+  IO.println "arithmetic equality mutation enables both children = true"
+  for (label,t,ok) in [("fits",safe,true),("overflow",m,false),("live",live,false)] do
+    let verified := Pipeline.verifyCK t 16
+    let refuted := Pipeline.refuteCB t 16
+    unless verified == ok && refuted == !ok do
+      throw (IO.userError s!"{label} arithmetic verdict mismatch")
+    IO.println s!"arithmetic {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run bad "demo" | throw (IO.userError "arithmetic front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(122,123),(115,125),(127,131),(127,133),(136,138),
+      (127,138),(148,149),(141,151),(158,162),(158,164),(167,187),(158,187),(190,191),
+      (158,191),(201,202),(194,204),(211,212),(204,214),(226,227),(219,229),(265,269),
+      (300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"arithmetic recordings mismatch {writes}")
+  for p in [127,158] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing arithmetic receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt arithmetic receiver translated")
+  let overlap := graph [] (choice [result 115 1,nest 125 218 2 [result 141 1,
+    guardedAt 151 217 (.add high 0) [result 194 2,result 204 3]],result 219 1])
+  unless (Fragment.read overlap "demo").isSome && !Fragment.wellFormed overlap &&
+      Fragment.wellFormed (arithmeticGraph (high+1)) &&
+      [overlap,arithmeticGraph (high+1)].all (fun g => (Fragment.bounded g "demo").isNone) do
+    throw (IO.userError "arithmetic placement or offset boundary missed")
+  IO.println "arithmetic recordings, receiver hits, placement and offset range checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2947,6 +3013,7 @@ private def deadlockControls : IO Unit := do
   gatedForest
   twinShifts
   recursiveGuards
+  arithmeticGuards
   namedEquivalence
   namedForward
   invariantMove

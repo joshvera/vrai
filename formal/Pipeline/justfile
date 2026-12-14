@@ -303,6 +303,8 @@ experimental-preservation:
     Cases.ReceiverSafety.Flat.Gated.retainedAt Cases.ReceiverSafety.Flat.Gated.safetyAt Cases.ReceiverSafety.Flat.Gated.twins_control
     Cases.ReceiverSafety.Flat.Recursive.traversal Cases.ReceiverSafety.Flat.Recursive.raw Cases.ReceiverSafety.Flat.Recursive.retained
     Cases.ReceiverSafety.Flat.Recursive.safety Cases.ReceiverSafety.Flat.Recursive.enabled Cases.ReceiverSafety.Flat.Recursive.disabled
+    Cases.ReceiverSafety.Flat.Recursive.checked_traversal Cases.ReceiverSafety.Flat.Recursive.checked_raw Cases.ReceiverSafety.Flat.Recursive.checked_retained
+    Cases.ReceiverSafety.Flat.Recursive.checked_safety Cases.ReceiverSafety.Flat.Recursive.guard_overflow Cases.ReceiverSafety.Flat.Recursive.guard_false
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -596,10 +598,32 @@ experimental-preservation:
     recursive deadlock verify=false refute=true
     recursive deep verify=false refute=true
     recursive nested depth=15 third depth=17
-    recursive recordings, receiver hits, placement, depth and range checked = true""".splitlines()
+    recursive recordings, receiver hits, placement, depth and range checked = true
+    guard reset n=0 -> [1, 1, 1], error=false
+    guard overflow n=1 -> [1, 1, 1], error=true
+    guard fits n=1 -> [1, 1, 1], error=false
+    guard outer blocks overflow n=2 -> [1, 1], error=false
+    guard takes body n=0 -> [1, 1, 2, 3, 1], error=false
+    guard equality n=1 -> [1, 1, 1], error=false
+    guard underflow n=-1 -> [1, 1, 1], error=true
+    arithmetic b=9223372036854775807 n=0 errors=[false, false, false] matched=true
+    arithmetic b=9223372036854775807 n=1 errors=[false, false, true, false] matched=true
+    arithmetic b=9223372036854775807 n=2 errors=[false, false] matched=true
+    arithmetic b=9223372036854775806 n=1 errors=[false, false, false] matched=true
+    arithmetic b=-1 n=0 errors=[false, false, false, false, false] matched=true
+    arithmetic b=-9223372036854775808 n=-1 errors=[false, false, true, false] matched=true
+    endpoint guard failed at first successor some (false, true, false) member=true clean=true replay=true
+    endpoint guard dirty survivor none member=true clean=false replay=true
+    endpoint guard clean survivor some (false, false, false) member=true clean=true replay=false
+    endpoint guard named violation some (false, false, true) member=true clean=true replay=true
+    arithmetic equality mutation enables both children = true
+    arithmetic fits verify=true refute=false
+    arithmetic overflow verify=false refute=true
+    arithmetic live verify=false refute=true
+    arithmetic recordings, receiver hits, placement and offset range checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 801 or len(set(observations)) != 293:
+    if len(set(audits)) != 807 or len(set(observations)) != 315:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
