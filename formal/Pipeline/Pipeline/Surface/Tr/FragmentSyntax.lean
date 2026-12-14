@@ -928,3 +928,35 @@ theorem SuffixAt.require {d p k v sp ss e}
   exact sub.2.2
 
 end Pipeline.Surface.Tr.Fragment.Syntax
+
+namespace Pipeline.Surface.Tr.Fragment.Syntax
+open _root_.Surface
+
+/-- The expression lemmas for predicates take a placed Boolean method
+as a parameter. Only its owner, name and receiver enter the expression
+environment. Supply the other fields after the original name span.
+This parameter is never installed or checked as a declaration. -/
+def guardSignature (x : Ident) : FnItem :=
+  let a := x.span.hi
+  let t : Span := ⟨a+4,a+8⟩
+  ⟨false,.fn,x,some ⟨.move,a,a+4⟩,[],
+    .mk (.path ⟨[⟨"Bool",t⟩],t⟩ []) t,
+    .mk [] (.mk (.bool true) ⟨a+8,a+12⟩) ⟨a+8,a+13⟩,⟨x.span.lo,a+13⟩⟩
+
+theorem Placed.guardSignature {f : FnItem} (ok : Placed f) :
+    Placed (Syntax.guardSignature f.name) := by
+  unfold Placed function at ok
+  obtain ⟨p,hit,_,lt,_⟩ := child ok (x := name f.name) (by simp)
+  have eq : f.name.span = p := by
+    unfold name at hit
+    simp only [guard] at hit
+    split at hit <;> first | exact Option.some.inj hit | contradiction
+  subst p
+  have b : name ⟨"Bool",f.name.span.hi+4,f.name.span.hi+8⟩ =
+      some ⟨f.name.span.hi+4,f.name.span.hi+8⟩ := by
+    simp [name,show identifier "Bool" = true by decide,show "Bool".utf8ByteSize = 4 by decide,guard]
+  have len : f.name.span.lo < f.name.span.hi+13 := by omega
+  simp [Placed,function,Syntax.guardSignature,block,expression,ty,path,b,hit,withinSpan,
+    ordered,guard,len,lt]
+
+end Pipeline.Surface.Tr.Fragment.Syntax

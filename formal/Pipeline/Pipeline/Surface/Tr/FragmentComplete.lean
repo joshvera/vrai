@@ -13,6 +13,7 @@ import Pipeline.Surface.Tr.FragmentIntScopeOrder
 import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
 import Pipeline.Surface.Tr.FragmentGuardWitness
+import Pipeline.Surface.Tr.FragmentCompareWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -1465,4 +1466,64 @@ theorem complete (late : Bool) :
   exact ⟨src,st,t,v,run,full,accepted,typed,retained,read,exactCosts⟩
 
 end Witness.FuelCases
+
+/-- A comparison guard uses the same action state for body recordings,
+parameterized translation and the model retained at production fuel. -/
+theorem CompareGuards.complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : CompareGuards.Coverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧ t.model.S = .int ∧ NamedLt.Plain st ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, CompareGuards.Final src.layout h st := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,r,_,bodies,_,layout,reads⟩ := CompareGuards.terms v cases
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  have state : t.model.S = .int := by
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,names,_⟩ := retained
+    have slot := (r.lower.result.full_layout full names).1
+    exact (Prod.mk.inj (Except.ok.inj (slot.symm.trans layout))).2
+  refine ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,state,r.plain,?_⟩
+  rw [r.prepared.file]
+  exact List.forall_mem_singleton.mpr reads
+
+namespace Witness.Compare
+open CompareGuards (Recorded budget atFuel)
+
+theorem selected {c : Case} {src : Source} (v : Valid (graph c) "demo" src) :
+    src.next.resolved = ((stepHeader c).2,0,headerKey (stepHeader c)) := by
+  obtain ⟨f,_,_,_,_,_,id,_,p⟩ := Inventory.prepare v
+  have t := p.plan.targets
+  obtain ⟨o,mem,path⟩ := t.next.header
+  have arity := t.next.arity id
+  rw [ite_eq_right (mt beq_iff_eq.mp t.kinds.distinct)] at arity
+  have only : ∀ h ∈ [FuelCases.item false 0,stepHeader c,FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .action → parameterTypes id h.2 = [.def_ id] → h = stepHeader c := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ bad => by contradiction,fun _ _ => True.intro,fun bad => by contradiction,
+      fun bad => by contradiction,fun _ bad => bad.elim⟩
+  have eq : file c = f := List.singleton_inj.mp p.file
+  subst f
+  have chosen := only (o,src.next.decl) mem t.kinds.next arity
+  unfold Binding.resolved
+  rw [← path,chosen]
+  have key : "::".intercalate (headerPath (stepHeader c)) = headerKey (stepHeader c) := rfl
+  rw [key]
+  exact congrArg (fun d => (d,0,headerKey (stepHeader c))) (congrArg Prod.snd chosen)
+
+theorem complete (c : Case) :
+    ∃ src st t, Valid (graph c) "demo" src ∧ Front.run (graph c) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph c) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepHeader c) (order c).reverse st ∧
+      (∀ k, budget (guards c) ≤ k → ∃ u, atFuel (stepHeader c) st (guards c) ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepHeader c) st (guards c) ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v⟩ := valid c
+  obtain ⟨st,t,run,full,accepted,typed,retained,state,_,post⟩ := CompareGuards.complete v (coverage c)
+  obtain ⟨ss,sp,⟨outer,ps,body,_,_,_,plan,read⟩,fuel,entry⟩ :=
+    (post (file c) (.head _) (stepHeader c) (.tail _ (.head _))).2 (fresh c)
+  change _root_.Surface.Block.mk (guards c) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ = _ at body
+  cases body
+  rw [positions plan] at read
+  rw [← selected v] at entry
+  exact ⟨src,st,t,v,run,full,accepted,typed,retained,state,read,fuel,entry⟩
+
+end Witness.Compare
 end Pipeline.Surface.Tr.Fragment

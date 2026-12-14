@@ -113,6 +113,23 @@ theorem Form.translated (form : Form h) (v : Valid g m src) (hf : g.files = [f])
   · intro fn
     cases fn.symm.trans act
 
+/-- Shared dispatch for previously covered headers on a mixed traversal. -/
+theorem Prior.translated (old : Prior h) (sig : Signature s h) (plain : NamedLt.Plain last)
+    (seen : Branch.MixedPost s h last)
+    (saved : ¬ (Scoped.Shape h ∨ ¬ Branch.Prior h) → Translated h id last) :
+    Translated h id last := by
+  by_cases earlier : Branch.Covered h
+  · have prev := seen.1 earlier
+    by_cases prior : Branch.Prior h
+    · by_cases inScope : Scoped.Shape h
+      · obtain ⟨_,plan,final⟩ := (prev.1 prior).1 inScope
+        exact plan.translated inScope.1 sig final plain
+      exact saved (fun bad => bad.elim inScope (fun no => no prior))
+    obtain ⟨_,_,plan,final,_⟩ := prev.2 prior
+    exact plan.translated (Or.resolve_left earlier prior).1 sig final plain
+  obtain ⟨_,_,plan,final,_⟩ := seen.2 earlier
+  exact plan.translated (Branch.recognized_series (old.resolve_left earlier)).1 sig final plain
+
 /-- Preserve every previous translation route and its postcondition.
 A guarded body uses its own fuel bound at the very same lowered state. -/
 theorem terms (v : Valid g m src) (cases : Coverage g) :
@@ -129,19 +146,7 @@ theorem terms (v : Valid g m src) (cases : Coverage g) :
     have form := cases f (by rw [r.prepared.file]; simp) h mem
     rcases form with old | guarded
     · obtain ⟨read,saved⟩ := post h mem
-      have seen := read.1 old
-      have sig := (signature_inputs v r.prepared.file).typed h mem
-      by_cases earlier : Branch.Covered h
-      · have prev := seen.1 earlier
-        by_cases prior : Branch.Prior h
-        · by_cases inScope : Scoped.Shape h
-          · obtain ⟨_,plan,final⟩ := (prev.1 prior).1 inScope
-            exact plan.translated inScope.1 sig final r.plain
-          exact saved (fun bad => bad.elim inScope (fun no => no prior))
-        obtain ⟨_,_,plan,final,_⟩ := prev.2 prior
-        exact plan.translated (Or.resolve_left earlier prior).1 sig final r.plain
-      obtain ⟨_,_,plan,final,_⟩ := seen.2 earlier
-      exact plan.translated (Branch.recognized_series (old.resolve_left earlier)).1 sig final r.plain
+      exact old.translated ((signature_inputs v r.prepared.file).typed h mem) r.plain (read.1 old) saved
     exact guarded.translated v r.prepared.file mem r.plain
   exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,r.selected_terms scalar unit all,
     tables,fun h mem => (post h mem).1⟩

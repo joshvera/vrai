@@ -783,7 +783,22 @@ open Surface
             ``Guarded.advance, ``Guarded.Form.translated,
             ``Guarded.terms, ``Witness.FuelCases.coverage,
             ``Witness.FuelCases.outside, ``Witness.FuelCases.positions,
-            ``Guarded.complete, ``Witness.FuelCases.complete] do
+            ``Guarded.complete, ``Witness.FuelCases.complete,
+            ``Syntax.Placed.guardSignature, ``Guarded.Prior.translated,
+            ``CompareGuards.previous, ``CompareGuards.key,
+            ``CompareGuards.context, ``CompareGuards.derive,
+            ``CompareGuards.Plan.range, ``CompareGuards.ordered,
+            ``CompareGuards.push, ``CompareGuards.consume,
+            ``CompareGuards.Plan.run, ``CompareGuards.Plan.render,
+            ``CompareGuards.entry, ``CompareGuards.Recorded.render,
+            ``CompareGuards.preserve, ``CompareGuards.Plan.advance,
+            ``CompareGuards.fields, ``CompareGuards.advance,
+            ``CompareGuards.Post.finish, ``CompareGuards.Final.translated,
+            ``CompareGuards.terms, ``Witness.Compare.valid,
+            ``Witness.Compare.forms, ``Witness.Compare.coverage,
+            ``Witness.Compare.fresh, ``Witness.Compare.outside,
+            ``Witness.Compare.positions, ``CompareGuards.complete,
+            ``Witness.Compare.selected, ``Witness.Compare.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
