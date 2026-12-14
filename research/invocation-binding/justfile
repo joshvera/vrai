@@ -1,0 +1,13 @@
+default:
+    @just --list
+
+# Experimental only. Keep the collector receipt outside the capture.
+capture build spock ast out receipt:
+    @python3 -B binding.py --experimental capture request.json {{quote(build)}} {{quote(spock)}} {{quote(ast)}} {{quote(out)}} {{quote(receipt)}}
+
+verify build spock ast out receipt:
+    @python3 -B binding.py --experimental verify request.json {{quote(build)}} {{quote(spock)}} {{quote(ast)}} {{quote(out)}} {{quote(receipt)}}
+
+# Experimental integration tests. Scratch must be a new private directory.
+test build spock ast scratch:
+    @python3 -B -OO test_binding.py --experimental {{quote(build)}} {{quote(spock)}} {{quote(ast)}} {{quote(scratch)}}
