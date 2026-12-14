@@ -232,7 +232,18 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.PreservedIn.edges, ``ScalarDemo.Sites.PreservedIn.source,
       ``ScalarDemo.Sites.PreservedIn.verdict, ``ScalarDemo.Sites.PreservedIn.endpoint,
       ``ScalarDemo.Sites.PreservedIn.named_results, ``ScalarDemo.Sites.relocate_in,
-      ``ScalarDemo.Sites.surroundings, ``ScalarDemo.Sites.surrounding_neighbors] do
+      ``ScalarDemo.Sites.surroundings, ``ScalarDemo.Sites.surrounding_neighbors,
+      ``BlockAt.MethodSites.read_owner, ``BlockAt.MethodSites.owner_placement,
+      ``BlockAt.MethodSites.move_owner, ``BlockAt.MethodSites.selection_owned,
+      ``BlockAt.MethodSites.placed_owned, ``BlockAt.MethodSites.accepted_owned,
+      ``ScalarDemo.Sites.places_owned, ``ScalarDemo.Sites.fits_owned,
+      ``ScalarDemo.Sites.valid_owned, ``ScalarDemo.Sites.owner_window,
+      ``ScalarDemo.Sites.trace_owned, ``ScalarDemo.Sites.accepted_owned,
+      ``ScalarDemo.Sites.fixed_owned, ``ScalarDemo.Sites.preserve_owned,
+      ``ScalarDemo.Sites.PreservedOwned.edges, ``ScalarDemo.Sites.PreservedOwned.source,
+      ``ScalarDemo.Sites.PreservedOwned.verdict, ``ScalarDemo.Sites.PreservedOwned.endpoint,
+      ``ScalarDemo.Sites.PreservedOwned.named_results, ``ScalarDemo.Sites.relocate_owned,
+      ``ScalarDemo.Sites.move_iff, ``ScalarDemo.Sites.owner_windows] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1733,6 +1744,43 @@ private def scalarSurroundings : IO Unit := do
   scalarAt (a.atSites p m b)
   scalarAt (ScalarDemo.Sites.original.atSites ScalarDemo.Sites.packed ScalarDemo.Sites.tight ⟨118,179⟩)
 
+/-- Read the relocated token back from the checked unit. All four
+headers must carry it while their callable keys stay unchanged. -/
+private def scalarOwners : IO Unit := do
+  let a := ScalarDemo.Sites.outside
+  let m := ScalarDemo.Sites.across
+  let b : Span := ⟨73,250⟩
+  let p := ScalarDemo.Sites.spread
+  let single := {ScalarDemo.Sites.packed with extent := ⟨74,236⟩}
+  let narrow := fun o => ScalarDemo.Sites.original.atOwner o single ScalarDemo.Sites.tight ⟨118,179⟩
+  for g in [a.atOwner 35 p m b 2, a.atOwner 43 p m b 2, narrow 73 2, narrow 75 2,
+      narrow 42 2, a.atOwner 36 {p with extent := ⟨37,315⟩} m b 2,
+      a.atOwner 36 {p with extent := ⟨36,314⟩} m b 2] do
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "expected implementation placement rejection")
+  -- Replacing S with E keeps the span and breaks the semantic owner.
+  let decl := m.ownedDecl 36 p b (a.body 2) a.result
+  let wrong := Fragment.Witness.withMethods {decl with ty := Fragment.Witness.ident "E" 36}
+  unless Fragment.wellFormed wrong && (Fragment.read wrong "demo").isNone &&
+      (Fragment.bounded wrong "demo").isNone && (accept wrong "demo").toOption.isNone do
+    throw (IO.userError "wrong implementation owner accepted")
+  for o in [36,37,38,39,40,41,42,74] do
+    let input := if o == 74 then narrow o else a.atOwner o p m b
+    let .ok st := Pipeline.Surface.Front.run (input 2) "demo"
+      | throw (IO.userError s!"owner front failed at {o}")
+    let some root := st.units[0]? | throw (IO.userError "missing root unit")
+    let hs := root.file.items.flatMap Fragment.headers
+    unless hs.map Fragment.headerKey == ["S::start","S::step","S::allowed","S::safe"] do
+      throw (IO.userError "unexpected callable keys")
+    for h in hs do
+      let some owner := h.1 | throw (IO.userError "missing implementation owner")
+      unless owner.text == "S" && owner.span.lo == o && owner.span.hi == o+1 &&
+          (st.callables.get? (Fragment.headerKey h)).isSome do
+        throw (IO.userError s!"wrong checked header at {o}")
+    localReads st [(if o == 74 then 175 else 247,"x")]
+    if o == 36 || o == 74 then scalarAt input
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1822,6 +1870,7 @@ private def replayOrigins : IO Unit := do
   scalarLayouts
   scalarMethods
   scalarSurroundings
+  scalarOwners
   prefixBounds
   blockRoom
   siblingOrder

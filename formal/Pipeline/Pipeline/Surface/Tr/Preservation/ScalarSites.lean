@@ -47,6 +47,9 @@ def result : SExpr :=
   .mk (.struct (Witness.path "S" a.owner) []
     [(Witness.ident "n" a.label,some (Witness.ref "x" a.useAt))] none) a.record
 
+def atOwner (o : Nat) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :=
+  m.owned o p b (a.body q) a.result
+
 def atSites (p : Surround) (m : MethodSites) (b : Span) (q : Int) :=
   m.surrounded p b (a.body q) a.result
 
@@ -105,11 +108,15 @@ theorem contain_in {p : Span} {d : Nat} (sub : Syntax.Inside region p)
     List.forall_mem_singleton.mpr (sub.trans (mid.trans (last.trans ret.one_field.1))),
     List.pairwise_singleton _ _⟩
 
-theorem places_in {p m b} (wf : wellFormed (a.atSites p m b q)) :
+theorem places_owned {o p m b} (wf : wellFormed (a.atOwner o p m b q)) :
     a.InRegion m.extent ∧ m.Between p b ∧ Syntax.Inside b a.record ∧ a.record.hi < b.hi := by
-  obtain ⟨order,_,_,_,inside,strict,seq⟩ := MethodSites.placed_in wf
+  obtain ⟨order,_,_,_,inside,strict,seq⟩ := MethodSites.placed_owned wf
   obtain ⟨ok,ret⟩ := contain_in (order.inside.trans inside) seq
   exact ⟨ok,order,inside.trans ret,Nat.lt_of_le_of_lt ret.2.2 strict⟩
+
+theorem places_in {p m b} (wf : wellFormed (a.atSites p m b q)) :
+    a.InRegion m.extent ∧ m.Between p b ∧ Syntax.Inside b a.record ∧ a.record.hi < b.hi :=
+  places_owned (o := 42) (a := a) (m := m) (p := p) (b := b) (q := q) wf
 
 theorem places_method {m b} (wf : wellFormed (a.atMethod m b q)) :
     a.InRegion m.extent ∧ m.Ordered b ∧ Syntax.Inside b a.record ∧ a.record.hi < b.hi := by

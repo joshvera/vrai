@@ -10,15 +10,15 @@ namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo.Sites
 open _root_.Surface TypedTLA
 open BlockAt (MethodSites Surround)
 
-variable {p : Surround} {m : MethodSites} {b : Span} {a : Sites} {q : Int} {src : Source}
+variable {o : Nat} {p : Surround} {m : MethodSites} {b : Span} {a : Sites} {q : Int} {src : Source}
 
-theorem fits_in (v : Valid (a.atSites p m b q) "demo" src) : i64 q = true := by
+theorem fits_owned (v : Valid (a.atOwner o p m b q) "demo" src) : i64 q = true := by
   obtain ⟨run,_⟩ := v
-  unfold atSites MethodSites.surrounded Witness.withMethods read at run
+  unfold atOwner MethodSites.owned Witness.withMethods read at run
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
     Option.bind_eq_some_iff,pure,Option.some.injEq] at run
   obtain ⟨_,_,s,_,_,_,_,_,_,parts,rfl⟩ := run
-  obtain ⟨_,impl,_⟩ := sized_member parts (.impl (m.declarations p b (a.body q) a.result)) (.tail _ (.tail _ (.head _)))
+  obtain ⟨_,impl,_⟩ := sized_member parts (.impl (m.ownedDecl o p b (a.body q) a.result)) (.tail _ (.tail _ (.head _)))
   simp only [Option.bind_eq_some_iff,Option.some.injEq] at impl
   obtain ⟨_,_,_,methods,rfl⟩ := impl
   obtain ⟨_,step,_⟩ := sized_member methods (m.header b (a.body q) a.result).2 (.tail _ (.head _))
@@ -36,6 +36,9 @@ theorem fits_in (v : Valid (a.atSites p m b q) "demo" src) : i64 q = true := by
   · rw [hq] at hit
     contradiction
   · rfl
+
+theorem fits_in (v : Valid (a.atSites p m b q) "demo" src) : i64 q = true :=
+  fits_owned (o := 42) (p := p) (a := a) (m := m) (b := b) (q := q) v
 
 theorem fits_method (v : Valid (a.atMethod m b q) "demo" src) : i64 q = true :=
   fits_in (p := .standard) (a := a) (m := m) (b := b) (q := q) v
@@ -60,27 +63,41 @@ private theorem size_eq (m : MethodSites) (b : Span) (a : Sites) (q : Int) (fit 
     List.forIn_cons,List.forIn_nil,lit]
   rfl
 
-theorem valid_in (a : Sites) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :
-    (∃ src, Valid (a.atSites p m b q) "demo" src) ↔ wellFormed (a.atSites p m b q) ∧ i64 q = true := by
+theorem valid_owned (a : Sites) (o : Nat) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :
+    (∃ src, Valid (a.atOwner o p m b q) "demo" src) ↔ wellFormed (a.atOwner o p m b q) ∧ i64 q = true := by
   constructor
   · rintro ⟨src,v⟩
-    exact ⟨v.2.1,fits_in v⟩
+    exact ⟨v.2.1,fits_owned v⟩
   · rintro ⟨wf,fit⟩
-    have wf' : wellFormed (a.atSites p m b q) = wellFormed (request 0) :=
+    have wf' : wellFormed (a.atOwner o p m b q) = wellFormed (request 0) :=
       Eq.trans wf (by decide +kernel)
-    have ok : (bounded (a.atSites p m b q) "demo").isSome = (bounded (request 0) "demo").isSome := by
-      have methods (p : Surround) (m : MethodSites) (b ss e) : (m.declarations p b ss e).items =
+    have ok : (bounded (a.atOwner o p m b q) "demo").isSome = (bounded (request 0) "demo").isSome := by
+      have methods (o : Nat) (p : Surround) (m : MethodSites) (b ss e) : (m.ownedDecl o p b ss e).items =
           [p.start.2,(m.header b ss e).2,p.allowed.2,p.safe.2] := rfl
-      change _ = (bounded (MethodSites.standard.surrounded .standard ⟨112,233⟩ (stmts 0) useX) "demo").isSome
+      change _ = (bounded (MethodSites.standard.owned 42 .standard ⟨112,233⟩ (stmts 0) useX) "demo").isSome
       unfold bounded
       rw [wf']
-      unfold atSites MethodSites.surrounded Witness.withMethods read
+      unfold atOwner MethodSites.owned Witness.withMethods read
       simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
         List.mapM_cons,List.mapM_nil,Option.bind_some,pure,methods,size_eq m b a q fit,
         Option.isSome_filter,Option.any_bind,Function.comp_def,Option.any_some]
       rfl
     obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp (ok.trans (by decide +kernel))
     exact ⟨src,bounded_iff.mp hit⟩
+
+/-- Reuse one successful structural walk for every integer literal and
+every enclosing position. The overwritten initializer stays strict. -/
+theorem owner_window (wf : wellFormed (a.atOwner o p m b 0)) (o' : Nat) (t : Span) (q : Int) :
+    (∃ src, Valid (a.atOwner o' {p with extent := t} m b q) "demo" src) ↔
+      i64 q = true ∧ MethodSites.Fits p o' t := by
+  rw [valid_owned, and_comm]
+  have same : wellFormed (a.atOwner o p m b q) := wf
+  exact and_congr_right fun _ => MethodSites.owner_placement
+    (o := o) (p := p) (m := m) (b := b) (ss := a.body q) (e := a.result) same o' t
+
+theorem valid_in (a : Sites) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :
+    (∃ src, Valid (a.atSites p m b q) "demo" src) ↔ wellFormed (a.atSites p m b q) ∧ i64 q = true :=
+  valid_owned a 42 p m b q
 
 theorem valid_method (a : Sites) (m : MethodSites) (b : Span) (q : Int) :
     (∃ src, Valid (a.atMethod m b q) "demo" src) ↔ wellFormed (a.atMethod m b q) ∧ i64 q = true :=
@@ -134,11 +151,15 @@ private theorem forms {region : Span} (loc : a.InRegion region) (q : Int) {id st
         (Witness.Action.return_field 990 (Witness.path "S" a.owner) (field := Witness.ident "n" a.label)
           r.target rfl record (lastRead.term r)))
 
-theorem trace_in (wf : wellFormed (a.atSites p m b q)) :
+theorem trace_owned (wf : wellFormed (a.atOwner o p m b q)) :
     MethodSites.TraceIn m b (a.body q) a.result a.writes a.paths := by
-  have loc := (places_in wf).1
+  have loc := (places_owned wf).1
   exact ⟨loc.types,loc.names,fun slots => recordings_in loc 99971 _ slots rfl,
     fun hits dispatch names => (forms loc q hits dispatch names).1⟩
+
+theorem trace_in (wf : wellFormed (a.atSites p m b q)) :
+    MethodSites.TraceIn m b (a.body q) a.result a.writes a.paths :=
+  trace_owned (o := 42) (p := p) (a := a) (m := m) (b := b) (q := q) wf
 
 theorem trace_method (wf : wellFormed (a.atMethod m b q)) :
     MethodSites.TraceIn m b (a.body q) a.result a.writes a.paths :=
@@ -154,15 +175,22 @@ theorem trace (wf : wellFormed (a.input q)) :
     Trace (a.body q) a.result a.writes a.paths :=
   trace_at (b := ⟨112,233⟩) wf
 
+theorem accepted_owned (v : Valid (a.atOwner o p m b q) "demo" src) :
+    ∃ t, MethodSites.CorrespondsIn m.extent (a.atOwner o p m b q) src a.writes t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target (step q) ∧
+      ∃ last, Front.run (a.atOwner o p m b q) "demo" = .ok last ∧
+        (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") := by
+  obtain ⟨t,c,names,model,last,front,locals⟩ :=
+    MethodSites.accepted_owned (trace_owned v.2.1) v (next := step q)
+      (fun hits dispatch names => (forms (places_owned v.2.1).1 q hits dispatch names).2)
+  exact ⟨t,c,names,model,last,front,locals _ (.head _)⟩
+
 theorem accepted_in (v : Valid (a.atSites p m b q) "demo" src) :
     ∃ t, MethodSites.CorrespondsIn m.extent (a.atSites p m b q) src a.writes t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target (step q) ∧
       ∃ last, Front.run (a.atSites p m b q) "demo" = .ok last ∧
-        (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") := by
-  obtain ⟨t,c,names,model,last,front,locals⟩ :=
-    MethodSites.accepted_in (trace_in v.2.1) v (next := step q)
-      (fun hits dispatch names => (forms (places_in v.2.1).1 q hits dispatch names).2)
-  exact ⟨t,c,names,model,last,front,locals _ (.head _)⟩
+        (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") :=
+  accepted_owned (o := 42) (p := p) (a := a) (m := m) (b := b) (q := q) v
 
 theorem accepted_method (v : Valid (a.atMethod m b q) "demo" src) :
     ∃ t, MethodSites.CorrespondsIn m.extent (a.atMethod m b q) src a.writes t ∧ t.invNames = ["safe"] ∧

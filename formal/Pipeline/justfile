@@ -238,6 +238,17 @@ experimental-preservation:
     Cases.ScalarDemo.Sites.PreservedIn.verdict Cases.ScalarDemo.Sites.PreservedIn.endpoint
     Cases.ScalarDemo.Sites.PreservedIn.named_results Cases.ScalarDemo.Sites.relocate_in
     Cases.ScalarDemo.Sites.surroundings Cases.ScalarDemo.Sites.surrounding_neighbors
+    Cases.BlockAt.MethodSites.read_owner Cases.BlockAt.MethodSites.owner_placement
+    Cases.BlockAt.MethodSites.move_owner Cases.BlockAt.MethodSites.selection_owned
+    Cases.BlockAt.MethodSites.placed_owned Cases.BlockAt.MethodSites.accepted_owned
+    Cases.ScalarDemo.Sites.places_owned Cases.ScalarDemo.Sites.fits_owned
+    Cases.ScalarDemo.Sites.valid_owned Cases.ScalarDemo.Sites.owner_window
+    Cases.ScalarDemo.Sites.trace_owned Cases.ScalarDemo.Sites.accepted_owned
+    Cases.ScalarDemo.Sites.fixed_owned Cases.ScalarDemo.Sites.preserve_owned
+    Cases.ScalarDemo.Sites.PreservedOwned.edges Cases.ScalarDemo.Sites.PreservedOwned.source
+    Cases.ScalarDemo.Sites.PreservedOwned.verdict Cases.ScalarDemo.Sites.PreservedOwned.endpoint
+    Cases.ScalarDemo.Sites.PreservedOwned.named_results Cases.ScalarDemo.Sites.relocate_owned
+    Cases.ScalarDemo.Sites.move_iff Cases.ScalarDemo.Sites.owner_windows
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -259,7 +270,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 657 or len(set(observations)) != 18:
+    if len(set(audits)) != 679 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
