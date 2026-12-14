@@ -76,7 +76,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.suffix_arms, ``ChoiceList.suffix_control,
       ``ChoiceList.Guarded.room, ``Recording.Slots.advance, ``ChoiceList.aligned_lt,
       ``ChoiceList.require_visible, ``ChoiceList.require_framed, ``ChoiceList.Input.guard_loop,
-      ``ChoiceList.Guarded.derive, ``ChoiceList.Guarded.layer, ``ChoiceList.pre_arms, ``ChoiceList.pre_control] do
+      ``ChoiceList.Guarded.derive, ``ChoiceList.Guarded.layer, ``ChoiceList.pre_arms, ``ChoiceList.pre_control,
+      ``ChoiceList.Statements.of_series, ``ChoiceList.Guarded.test, ``ChoiceList.Guarded.bind,
+      ``ChoiceList.Statements.derive, ``ChoiceList.interleaved_arms, ``ChoiceList.interleaved_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -555,7 +557,39 @@ private def prefixMutations : IO Unit := do
   unless Fragment.wellFormed missing && (Fragment.read missing "demo").isNone do
     throw (IO.userError "guard must not resolve y without its prefix")
 
+private def interleavedMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.interleavedSiblings
+  for (n,ns,err) in [(0,[14,max,2,14],false),(1,[14,3,14],true),(2,[14,4,14],false),
+      (max-2,[14,max,14],false),(max-1,[],true)] do
+    let _ ← check "interleaved guards" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "interleaved guards refused")
+  localReads st [(155,"x"),(156,"y"),(159,"x"),(161,"x"),(166,"x"),(175,"x"),(189,"x")]
+  let .ok t := trFull st | throw (IO.userError "interleaved translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [first,.letAct y b (.req outer (.letAct z c (.req inner tail))),
+      next,last]) := m.next | throw (IO.userError "missing interleaved guards")
+  -- Both reorderings keep the same siblings and change only the error bit.
+  let earlyGuard := TypedTLA.Action.letAct x a (.any [first,
+    .letAct y b (.req outer (.req inner (.letAct z c tail))),next,last])
+  unless decide (m.evA (targetEnv 2) earlyGuard = ([.int 14,.int 4,.int 14],true)) do
+    throw (IO.userError "second guard failed to distinguish the pre-shadow x")
+  let earlyBind := TypedTLA.Action.letAct x a (.any [first,
+    .letAct y b (.letAct z c (.req outer (.req inner tail))),next,last])
+  unless decide (m.evA (targetEnv (max-2)) earlyBind = ([.int 14,.int max,.int 14],true)) do
+    throw (IO.userError "first guard failed to suppress the overflowing binding")
+  -- Adjacent guards, with no bindings after the final comparison at 168.
+  let risky : SStmt := .require (.mk (.binary .lt (Levels.shift 163 max)
+    (.mk (.int 5) ⟨167,168⟩)) ⟨164,168⟩) ⟨163,168⟩
+  let body := [ChoiceList.belowFive "x" 154,ChoiceList.belowFive "x" 156,risky]
+  let pair := ChoiceList.model [ChoiceList.blockAt ⟨154,181⟩ (body,useX),readX 182]
+  let _ ← check "reached failing guard" pair 2 [4] true (report := false)
+  let _ ← check "skipped failing guard" pair 3 [5] false (report := false)
+  let .ok two := Pipeline.Surface.Front.run pair "demo" | throw (IO.userError "adjacent guards refused")
+  localReads two ([154,156,164,175,189].map fun lo => (lo,"x"))
+
 #eval show IO Unit from do
+  interleavedMutations
   prefixMutations
   suffixMutations
   guardedReadMutations

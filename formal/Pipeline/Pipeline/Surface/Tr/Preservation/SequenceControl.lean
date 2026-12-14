@@ -432,5 +432,65 @@ theorem pre_control :
     atInput v c 9223372036854775800 [14,9223372036854775802,14] true ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+def belowFive (x : String) (lo : Nat) : SStmt :=
+  .require (.mk (.binary .lt (Witness.ref x lo) (.mk (.int 5) ⟨lo+1,lo+2⟩)) ⟨lo,lo+2⟩) ⟨lo,lo+2⟩
+
+/-- The first guard can skip an overflowing shadow. The second sees the
+shadow and can skip a different overflow in the final binding. -/
+def interleaved := [setInt "y" 154 156 (Witness.ref "x" 155),belowFive "y" 156,
+  Levels.shadow 158 1,belowFive "x" 161,Levels.shadow 165 9223372036854775804]
+
+def interleavedSiblings := [result 143 14,blockAt ⟨154,181⟩ (interleaved,useX),
+  readX 182,result 193 14]
+
+theorem interleaved_arms : ∃ w, Arms 143 interleavedSiblings w ∧ w.names =
+    [(⟨189,190⟩,"x"),(⟨175,176⟩,"x"),(⟨166,167⟩,"x"),(⟨161,162⟩,"x"),
+      (⟨159,160⟩,"x"),(⟨156,157⟩,"y"),(⟨155,156⟩,"x")] := by
+  have done := Statements.finish (lo := 168) (by decide)
+  obtain ⟨_,post⟩ := Levels.shift_tree 165 9223372036854775804
+  have last := Statements.bind (lo := 163) (p := ⟨165,166⟩) (pat := ⟨165,166⟩)
+    (stmt := ⟨165,168⟩) (Witness.ident "x" 165) (by decide) post (by intro r h; cases h)
+    ⟨2,⟨166,168⟩,rfl,by unfold Syntax.Inside; decide⟩ done
+  have inner := Statements.check (lo := 161) (stmt := ⟨161,163⟩)
+    (.compare ⟨161,163⟩ (.inl rfl) (.use (readAt "x" 161)) (.lit 5 ⟨162,163⟩))
+    ⟨2,⟨161,163⟩,rfl,by unfold Syntax.Inside; decide⟩ last
+  obtain ⟨_,pre⟩ := Levels.shift_tree 158 1
+  have shadow := Statements.bind (lo := 158) (p := ⟨158,159⟩) (pat := ⟨158,159⟩)
+    (stmt := ⟨158,161⟩) (Witness.ident "x" 158) (by decide) pre (by intro r h; cases h)
+    ⟨2,⟨159,161⟩,rfl,by unfold Syntax.Inside; decide⟩ inner
+  have outer := Statements.check (lo := 156) (stmt := ⟨156,158⟩)
+    (.compare ⟨156,158⟩ (.inl rfl) (.use (readAt "y" 156)) (.lit 5 ⟨157,158⟩))
+    ⟨2,⟨156,158⟩,rfl,by unfold Syntax.Inside; decide⟩ shadow
+  have bare : Unambiguous (Witness.ref "x" 155) := by
+    rintro ⟨u,p,s⟩ eq
+    cases eq
+    decide
+  have start := Statements.bind (lo := 154) (p := ⟨154,155⟩) (pat := ⟨154,155⟩)
+    (stmt := ⟨154,156⟩) (Witness.ident "y" 154) (by decide) (.use (readAt "x" 155))
+    bare ⟨1,⟨155,156⟩,rfl,by unfold Syntax.Inside; decide⟩ outer
+  refine ⟨_,.cons (.literal 143 14) ?_ (.cons (.prefixed start) ?_ (.cons (.read 182) ?_
+    (.cons (.literal 193 14) ?_ (.nil _)))),rfl⟩
+  all_goals unfold Syntax.Inside; decide
+
+theorem interleaved_control :
+    ∃ w, Arms 143 interleavedSiblings w ∧ ∃ src t, Valid (model interleavedSiblings) "demo" src ∧
+      Corresponds (model interleavedSiblings) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 0) t.model.M.next =
+        ([.int 14,.int 9223372036854775807,.int 2,.int 14],false) ∧
+      t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 14,.int 3,.int 14],true) ∧
+      t.model.M.evA (targetEnv 2) t.model.M.next = ([.int 14,.int 4,.int 14],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 14,.int 9223372036854775807,.int 14],false) := by
+  obtain ⟨w,a,_⟩ := interleaved_arms
+  have good : observed (model interleavedSiblings) 0
+      ([14,9223372036854775807,2,14].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 1 [14,3,14] true ?_,
+    atInput v c 2 [14,4,14] false ?_,
+    atInput v c 9223372036854775805 [14,9223372036854775807,14] false ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

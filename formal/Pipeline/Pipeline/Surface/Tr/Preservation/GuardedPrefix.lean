@@ -3,8 +3,8 @@ import Pipeline.Surface.Tr.Preservation.GuardedRead
 /-!
 # Experimental #249, lexical bindings on both sides of a guard
 
-Each prefix let consumes two units of translation fuel. Its initializer
-uses the prior scope. The guard and suffix use the extended scope.
+Each let consumes two units of translation fuel and extends the scope
+after its initializer. Each guard consumes one and keeps the same scope.
 The checker visits every statement even if evaluation would stop early.
 -/
 
@@ -52,9 +52,9 @@ theorem Input.guard_loop (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
   · intro z mem
     exact Nat.lt_of_lt_of_le (child_depth (x := z) (.tail out.size mem)) size
 
-/-- The bound is on the initializers and comparison still to visit.
+/-- The bound is on the initializers and comparisons still to visit.
 Their spans are disjoint and nonempty, ending by the return at 168. -/
-theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
+theorem Statements.derive {g} {f : BlockStep} {sizes final} (shape : Statements g ss lo w)
     (enums : s.enums = [("E",["A","B"])]) (step : LetStep s 14 f)
     (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
       ∃ t, expr s true 14 env false (some .bool) e = some t ∧
@@ -67,7 +67,15 @@ theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
     ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
       NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ 14 k ss useX := by
   induction shape generalizing env sc sizes k with
-  | @test lo stmt l r sp w n ss v tree loc rest =>
+  | @finish lo room =>
+    simp only [List.forIn_nil,pure,Option.some.injEq] at loop
+    subst final
+    obtain ⟨b,rfl⟩ : ∃ b, k = b+8 := ⟨k-8,by omega⟩
+    refine ⟨depth,⟨?_,?_⟩,Recording.Framed.finish 99968 ctx.returnX,
+      (Suffix.finish 99968 12 b sc ctx.returnX).form⟩
+    · constructor <;> simp [returned,Mixed.Distinct,Syntax.Inside,Span.mk.injEq] <;> omega
+    · constructor <;> simp [letNames,Syntax.Inside] <;> omega
+  | @check g lo stmt l r sp w n ss v tree loc rest ih =>
     simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
     obtain ⟨out,first,tail⟩ := loop
     obtain ⟨t,run,rfl⟩ := req _ _ _ _ _ first
@@ -76,8 +84,7 @@ theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
     change lo ≤ sp.lo at left
     change sp.hi ≤ 168 at right
     obtain ⟨b,rfl⟩ : ∃ b, k = b+5 := ⟨k-5,by omega⟩
-    obtain ⟨before,fit,seq,frames⟩ := rest.framed (m := 99968) (k := b+4) enums step
-      ctx tail depth (by omega) right (by decide) (by decide) (by omega)
+    obtain ⟨before,fit,frames,form⟩ := ih (k := b+4) ctx tail (by omega) (by omega)
     have size := before _ (.head _)
     have child := child_depth (x := t.size) (.head [])
     have wide : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp) := by
@@ -100,8 +107,8 @@ theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
       simp only [Writes.thenWrite] at hits names
       obtain ⟨later,uses⟩ := List.forall_mem_append.mp names
       obtain ⟨_,cond⟩ := guard (id := id) visible disp uses
-      exact .require _ cond (seq.form visible fn (List.forall_mem_append.mp hits).1 disp later)
-  | @bind lo p pat stmt e w flat n ss v x src tree bare loc rest ih =>
+      exact .require _ cond (form visible fn (List.forall_mem_append.mp hits).1 disp later)
+  | @bind g lo p pat stmt e w flat n ss v x src tree bare loc rest ih =>
     simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
     obtain ⟨out,first,tail⟩ := loop
     obtain ⟨name,t,run,rfl⟩ := step _ _ _ _ _ _ _ _ first
@@ -139,6 +146,20 @@ theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
         omega
       exact .bind x p pat stmt name src dst value
         (form (visible.push x.text) fn (List.forall_mem_append.mp hits).1 disp later)
+
+theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
+    (enums : s.enums = [("E",["A","B"])]) (step : LetStep s 14 f)
+    (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+      ∃ t, expr s true 14 env false (some .bool) e = some t ∧
+        out = .yield (env,node [t.size] :: sizes))
+    (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
+    (depth : ∀ z ∈ final.2, z.depth < 14) (lower : 143 ≤ lo)
+    (fuel : 2*(168-lo) + 48 ≤ k) :
+    (∀ z ∈ sizes, z.depth < 14) ∧ Fits ⟨lo,181⟩ w ∧
+    Recording.Framed 99968 sc ss w.types w.names ∧
+    ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
+      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ 14 k ss useX := by
+  exact Statements.derive shape enums step req ctx loop depth lower fuel
 
 theorem Guarded.layer (shape : Guarded ss lo w) (enums : s.enums = [("E",["A","B"])])
     (lower : 143 ≤ lo) (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
