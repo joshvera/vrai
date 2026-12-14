@@ -15,20 +15,24 @@ open Capture (at_int)
 variable {s : Schema} {h : Header} {ρ : Context} {ss : List SStmt} {st : St}
   {e l r : SExpr} {a u v : Info} {p sp outer : Span} {id : Nat}
 
-def finish : Parse := fun ρ e => match e with
+def Initializers.finish (I : Initializers) : Parse := fun ρ e => match e with
   | .mk (.binary .and (.mk (.path ⟨[x],path⟩) ref) (.mk (.binary .lt l r) sp)) root =>
     if x.text ∈ ρ .flag then do
-      return both ⟨x,path,ref⟩ root (test sp l r (← number 15 ρ l) (← number 15 ρ r))
+      return both ⟨x,path,ref⟩ root (test sp l r (← I.number 15 ρ l) (← I.number 15 ρ r))
     else none
   | _ => none
+
+def finish := basic.finish
 
 def guardInfo (root : Span) (a : Info) : Info :=
   ⟨a.marks.mark root .flag,⟨[],[]⟩,a.height+1⟩
 
-def inspect : SExpr → Option Info
+def Initializers.inspect (I : Initializers) : SExpr → Option Info
   | .mk (.block (.mk (stmt :: ss) e _)) sp =>
-    (walk (number 16) finish empty (stmt :: ss) e).map (guardInfo sp)
+    (I.walk (I.number 16) I.finish empty (stmt :: ss) e).map (guardInfo sp)
   | _ => none
+
+def inspect := basic.inspect
 
 inductive Guard : SExpr → Info → Prop where
   | block {stmt ss e a} (body sp : Span) (tree : Line .flag empty (stmt :: ss) e a) :
@@ -110,24 +114,32 @@ theorem result (x : LocalRef) (root sp : Span) (hit : x.use.text ∈ ρ .flag)
     rfl
 
 include s h in
-theorem finish_sound (run : finish ρ e = some a) : Value .flag ρ e a := by
-  unfold finish at run
+theorem Initializers.finish_sound {I : Initializers} (run : I.finish ρ e = some a) : Value .flag ρ e a := by
+  unfold Initializers.finish at run
   split at run <;> try contradiction
   rename_i x path ref l r sp root
   split at run <;> try contradiction
   rename_i hit
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
   obtain ⟨_,left,_,right,rfl⟩ := run
-  exact result ⟨x,path,ref⟩ root sp hit (number_sound (s := s) (h := h) (by decide) left)
-    (number_sound (s := s) (h := h) (by decide) right)
+  exact result ⟨x,path,ref⟩ root sp hit (Initializers.number_sound (I := I) (s := s) (h := h) (by decide) left)
+    (Initializers.number_sound (I := I) (s := s) (h := h) (by decide) right)
+
+include s h in
+theorem Initializers.inspect_sound {I : Initializers} (run : I.inspect e = some a) : Guard e a := by
+  rw [Initializers.inspect.eq_def] at run
+  split at run <;> try contradiction
+  obtain ⟨_,t,rfl⟩ := Option.map_eq_some_iff.mp run
+  exact .block _ _ (Initializers.walk_sound (fun ok => (Initializers.number_sound (I := I) (s := s) (h := h) (by decide) ok).direct)
+    (Initializers.finish_sound (I := I) (s := s) (h := h)) t)
+
+include s h in
+theorem finish_sound (run : finish ρ e = some a) : Value .flag ρ e a := by
+  exact Initializers.finish_sound (s := s) (h := h) (I := basic) run
 
 include s h in
 theorem inspect_sound (run : inspect e = some a) : Guard e a := by
-  rw [inspect.eq_def] at run
-  split at run <;> try contradiction
-  obtain ⟨_,t,rfl⟩ := Option.map_eq_some_iff.mp run
-  exact .block _ _ (walk_sound (fun ok => (number_sound (s := s) (h := h) (by decide) ok).direct)
-    (finish_sound (s := s) (h := h)) t)
+  exact Initializers.inspect_sound (s := s) (h := h) (I := basic) run
 
 theorem Guard.size (ok : Guard e a) : FitsSize e a := by
   cases ok with | block _ _ tree =>
@@ -180,15 +192,17 @@ theorem Guard.render (ok : Guard e a) (loc : Syntax.Located p e)
   rw [tr,no.want]
   exact run
 
-def scanner : Series.Scanner where
-  inspect := inspect
-  size := fun s h {_ _} ok => (inspect_sound (s := s) (h := h) ok).size
-  range := fun s h {_ _ _} ok => (inspect_sound (s := s) (h := h) ok).range
+def Initializers.scanner (I : Initializers) : Series.Scanner where
+  inspect := I.inspect
+  size := fun s h {_ _} ok => (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).size
+  range := fun s h {_ _ _} ok => (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).range
   consume := by
     intro q c ty outer a p s h id st ss e ok
-    exact (inspect_sound (s := s) (h := h) ok).consume
+    exact (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).consume
   render := by
     intro e a p h last s id d ok loc has plain scalar safe seen room
-    exact (inspect_sound (s := s) (h := h) ok).render loc has plain scalar safe seen room
+    exact (Initializers.inspect_sound (I := I) (s := s) (h := h) ok).render loc has plain scalar safe seen room
+
+def scanner := basic.scanner
 
 end Pipeline.Surface.Tr.Fragment.Sorted

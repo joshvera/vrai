@@ -21,16 +21,6 @@ def choose (num : Parse) (ρ : Context) (e : SExpr) : Option (Kind × Info) :=
     else (num ρ e).map (Prod.mk .num)
   | _ => (num ρ e).map (Prod.mk .num)
 
-def walk (num exit : Parse) (ρ : Context) : List SStmt → SExpr → Option Info
-  | [], e => exit ρ e
-  | st :: ss, e =>
-    match st with
-    | .let_ (.mk (.path ⟨[x],_⟩) _) none a _ => do
-      let (k,u) ← choose num ρ a
-      let v ← walk num exit (push ρ x.text k) ss e
-      return cons u v
-    | _ => none
-
 /-- A continuation needs the direct visit only. Integer operands also
 carry contextual probes and a flattened visit in the arithmetic proof. -/
 structure Value (k : Kind) (ρ : Context) (e : SExpr) (a : Info) : Prop where
@@ -102,20 +92,48 @@ theorem choose_sound {num : Parse}
     cases eq
     exact nums t
 
-theorem walk_sound {num exit : Parse}
+/-- Both initializer languages use the same suffix and operand recursion.
+The initializer is recognized before extending the incoming scope. -/
+structure Initializers where
+  pick : Parse → Context → SExpr → Option (Kind × Info)
+  sound : ∀ {num : Parse} {ρ e j a},
+    (∀ {σ x b}, num σ x = some b → Value .num σ x b) →
+    pick num ρ e = some (j,a) → Value j ρ e a
+
+def basic : Initializers := ⟨choose,fun nums ok => choose_sound nums ok⟩
+
+def Initializers.walk (I : Initializers) (num exit : Parse) (ρ : Context) : List SStmt → SExpr → Option Info
+  | [], e => exit ρ e
+  | st :: ss, e =>
+    match st with
+    | .let_ (.mk (.path ⟨[x],_⟩) _) none a _ => do
+      let (k,u) ← I.pick num ρ a
+      let v ← I.walk num exit (push ρ x.text k) ss e
+      return cons u v
+    | _ => none
+
+theorem Initializers.walk_sound {I : Initializers} {num exit : Parse}
     (nums : ∀ {ρ e a}, num ρ e = some a → Value .num ρ e a)
     (last : ∀ {ρ e a}, exit ρ e = some a → Value k ρ e a)
-    (ok : walk num exit ρ ss e = some a) : Line k ρ ss e a := by
+    (ok : I.walk num exit ρ ss e = some a) : Line k ρ ss e a := by
   induction ss generalizing ρ a with
   | nil => exact .done (last ok)
   | cons st ss ih =>
-    simp only [walk] at ok
+    simp only [Initializers.walk] at ok
     split at ok
     · rename_i x path pat value stmt
       simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
       obtain ⟨⟨_,_⟩,l,_,r,rfl⟩ := ok
-      exact .step ⟨x,path,pat,value,stmt⟩ (choose_sound nums l) (ih r)
+      exact .step ⟨x,path,pat,value,stmt⟩ (I.sound nums l) (ih r)
     · contradiction
+
+def walk := basic.walk
+
+theorem walk_sound {num exit : Parse}
+    (nums : ∀ {ρ e a}, num ρ e = some a → Value .num ρ e a)
+    (last : ∀ {ρ e a}, exit ρ e = some a → Value k ρ e a)
+    (ok : walk num exit ρ ss e = some a) : Line k ρ ss e a := by
+  exact Initializers.walk_sound (I := basic) nums last ok
 
 theorem Line.range (ok : Line k ρ ss e a)
     {level} (loc : Syntax.SuffixAt level p ss e) : Fits p a.marks := by

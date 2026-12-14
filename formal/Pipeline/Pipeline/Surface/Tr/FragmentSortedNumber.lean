@@ -13,15 +13,17 @@ open Capture (at_int)
 
 /-- Atoms use the existing numeric syntax. Descend through addition,
 subtraction and blocks, including all initializer positions. -/
-def number : Nat → Parse
+def Initializers.number (I : Initializers) : Nat → Parse
   | 0 => fun _ _ => none
   | d+1 => fun ρ e => match e with
-    | .mk (.block (.mk ss e _)) sp => (walk (number d) (number d) ρ ss e).map (Series.enclose sp)
+    | .mk (.block (.mk ss e _)) sp => (I.walk (I.number d) (I.number d) ρ ss e).map (Series.enclose sp)
     | .mk (.binary .add l r) sp => do
-      return combine d .add sp l r (← number d ρ l) (← number d ρ r)
+      return combine d .add sp l r (← I.number d ρ l) (← I.number d ρ r)
     | .mk (.binary .sub l r) sp => do
-      return combine d .sub sp l r (← number d ρ l) (← number d ρ r)
+      return combine d .sub sp l r (← I.number d ρ l) (← I.number d ρ r)
     | _ => Series.number (d+1) ρ e
+
+def number := basic.number
 
 structure Numeric (d : Nat) (ρ : Context) (e : SExpr) (a : Info) : Prop where
   size : FitsSize e a
@@ -231,20 +233,20 @@ theorem Numeric.pair {op : _root_.Surface.BinaryOp} (sp : Span)
       rfl
 
 include s h in
-theorem number_sound (lim : d ≤ 16) (run : number d ρ e = some a) : Numeric d ρ e a := by
+theorem Initializers.number_sound {I : Initializers} (lim : d ≤ 16) (run : I.number d ρ e = some a) : Numeric d ρ e a := by
   induction d generalizing ρ e a with
   | zero => contradiction
   | succ d ih =>
     have small : d ≤ 16 := by omega
-    have direct {ρ e a} (ok : number d ρ e = some a) := (ih small ok).direct
-    rw [number] at run
+    have direct {ρ e a} (ok : I.number d ρ e = some a) := (ih small ok).direct
+    rw [Initializers.number] at run
     dsimp only at run
     split at run
     · rename_i ss e body sp
       obtain ⟨_,sub,rfl⟩ := Option.map_eq_some_iff.mp run
       cases ss with
       | nil => exact (ih small sub).group
-      | cons => exact Numeric.block (walk_sound direct direct sub)
+      | cons => exact Numeric.block (Initializers.walk_sound direct direct sub)
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
       obtain ⟨_,l,_,r,rfl⟩ := run
       exact Numeric.pair _ (.inl rfl) small (ih small l) (ih small r)
@@ -252,5 +254,9 @@ theorem number_sound (lim : d ≤ 16) (run : number d ρ e = some a) : Numeric d
       obtain ⟨_,l,_,r,rfl⟩ := run
       exact Numeric.pair _ (.inr rfl) small (ih small l) (ih small r)
     · exact Numeric.old (s := s) (h := h) (Series.number_sound run) lim
+
+include s h in
+theorem number_sound (lim : d ≤ 16) (run : number d ρ e = some a) : Numeric d ρ e a := by
+  exact Initializers.number_sound (s := s) (h := h) (I := basic) lim run
 
 end Pipeline.Surface.Tr.Fragment.Sorted
