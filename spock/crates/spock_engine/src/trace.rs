@@ -510,20 +510,22 @@ fn naming_ids(program: &Program, include_outer: bool) -> Vec<ActionId> {
                     }
                     let callee = &program.actions[action.index()];
                     let has_self = callee.locals.first().is_some_and(|l| l.name == "self");
-                    let on_self = if has_self {
-                        args.first().is_some_and(
-                            |e| matches!(e.kind, ExprKind::Local(l) if self_locals.contains(&l)),
-                        )
-                    } else {
-                        true
-                    };
+                    // bind_value preserves the current state at every argument
+                    // position. A forwarded parameter may itself become a receiver.
+                    let callee_self: Vec<_> = args
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, arg)| {
+                            matches!(arg.kind, ExprKind::Local(l) if self_locals.contains(&l))
+                                .then_some(LocalId(i as u32))
+                        })
+                        .collect();
+                    let on_self = !has_self || callee_self.contains(&LocalId(0));
                     let callee_names = on_self && cur_names;
                     let next_namer = if callee_names { *action } else { namer };
                     let key = (*action, next_namer, callee_names);
                     if !visiting.contains(&key) {
                         visiting.push(key);
-                        let callee_self: Vec<LocalId> =
-                            if has_self && on_self { vec![LocalId(0)] } else { Vec::new() };
                         walk(
                             program,
                             &callee.body,
@@ -627,12 +629,13 @@ fn matched(trace: &Trace, model: &mut Model, progress: &mut Progress, started: I
     // whatever comes before it.
     for (i, event) in trace.events.iter().enumerate() {
         if let Err(message) = progress.read(model, &mut machines.heap, event) {
+            progress.discard_unmatched();
             return error(message, Some(i));
         }
     }
     for _ in 0..trace.events.len() {
-        if let Err(outcome) = progress.advance(model, &mut machines) {
-            return progress.report(started, outcome);
+        if let Err(report) = progress.advance(model, &mut machines, started) {
+            return report;
         }
     }
     progress.finish(model, &mut machines, started)
@@ -1216,21 +1219,22 @@ impl Session {
     /// producing the same verdict as [`crate::validate`] while reusing compiled code across
     /// runs.
     pub fn validate(&mut self, trace: &Trace) -> Report {
-        self.reset();
         let started = Instant::now();
-        if trace.events.is_empty() {
-            return failure(
-                started,
-                Outcome::Error {
-                    message: "the trace has no events".into(),
-                    span: None,
-                    at: None,
-                    behavior: Vec::new(),
-                },
-            );
-        }
-        let Session { model, progress, .. } = self;
-        match threads::on_session_stack(|| matched(trace, model, progress, started)) {
+        match threads::on_session_stack(|| {
+            self.reset();
+            if trace.events.is_empty() {
+                return failure(
+                    started,
+                    Outcome::Error {
+                        message: "the trace has no events".into(),
+                        span: None,
+                        at: None,
+                        behavior: Vec::new(),
+                    },
+                );
+            }
+            matched(trace, &mut self.model, &mut self.progress, started)
+        }) {
             Ok(report) => report,
             Err(no) => failure(started, no_stack(no, None)),
         }
@@ -1420,9 +1424,22 @@ impl Model {
                         return Ok(false);
                     }
                 }
-                args_of(site, emitted.regs, &mut args);
-                // Only the innermost action's arguments belong to its generation key.
-                args.truncate(site.args.len());
+                // A generation key outlives this frame. Intern unbuilt states as
+                // the same tuples a register would hold. Trace matching can use
+                // placeholders because it also has the current and next states.
+                args.clear();
+                for arg in &site.args {
+                    let slots = match arg {
+                        Arg::Reg(reg) => {
+                            args.push(emitted.regs[*reg as usize]);
+                            continue;
+                        }
+                        Arg::Cur => cur,
+                        Arg::Next => succ,
+                    };
+                    let state = Value::Struct(self.program.state, m.fields(slots));
+                    args.push(encode(heap, &state).map_err(Error::new)?);
+                }
                 out.push(RawSucc {
                     site: emitted.site,
                     action: site.action,
@@ -1800,16 +1817,21 @@ impl Progress {
         limit: usize,
     ) -> Result<Vec<ClassifiedStep>, Outcome> {
         let mut machines = Machines::new(model);
-        let frontier: Vec<Vec<Word>> = if self.states.is_empty() {
-            model.initial_slots(&mut machines, limit.min(64))?
+        // Look one past each bound so an exact fit still permits All.
+        let (frontier, mut complete) = if self.states.is_empty() {
+            let cap = limit.min(64);
+            let mut initial = model.initial_slots(&mut machines, cap + 1)?;
+            let complete = initial.len() <= cap;
+            initial.truncate(cap);
+            (initial, complete)
         } else {
-            self.states.iter().take(64).map(|&id| self.nodes.slots(id).to_vec()).collect()
+            let states =
+                self.states.iter().take(64).map(|&id| self.nodes.slots(id).to_vec()).collect();
+            (states, self.states.len() <= 64)
         };
         if frontier.is_empty() {
             return Ok(Vec::new());
         }
-        // Only treat an input as `All` when we inspected the entire frontier (not truncated).
-        let complete_frontier = self.states.len() <= 64;
         let frontier_len = frontier.len();
         type InputKey = (u32, Vec<Word>);
         type FirstStep = (u32, Vec<Word>, Vec<Word>);
@@ -1817,8 +1839,11 @@ impl Progress {
         let mut first_step: FxHashMap<InputKey, FirstStep> = FxHashMap::default();
         let mut order: Vec<InputKey> = Vec::new();
 
+        let cap = limit.max(64);
         for cur in &frontier {
-            let succs = model.next_succs(&mut machines, cur, limit.max(64), false)?;
+            let mut succs = model.next_succs(&mut machines, cur, cap.saturating_add(1), false)?;
+            complete &= succs.len() <= cap;
+            succs.truncate(cap);
             let mut seen_in_cur: FxHashSet<(u32, Vec<Word>)> = FxHashSet::default();
             for s in succs {
                 let key = (s.action, s.args.clone());
@@ -1835,11 +1860,8 @@ impl Progress {
         let mut out = Vec::with_capacity(order.len().min(limit));
         for key in order.into_iter().take(limit) {
             let count = per_input_states.get(&key).copied().unwrap_or(0);
-            let enablement = if complete_frontier && count == frontier_len {
-                Enablement::All
-            } else {
-                Enablement::Some
-            };
+            let enablement =
+                if complete && count == frontier_len { Enablement::All } else { Enablement::Some };
             let (site, next_slots, from_cur) = first_step.remove(&key).expect("step");
             let next_state = model.decode_state(&next_slots, Some((site, &key.1, &from_cur)));
             let action_name = model
@@ -1867,25 +1889,21 @@ impl Progress {
         machines: &mut Machines<'m>,
         event: &Event,
     ) -> Result<usize, Report> {
-        let before = (self.events.len(), self.nodes.len(), self.generated, self.most);
-        let at = before.0;
+        let at = self.events.len();
         if let Err(message) = self.read(model, &mut machines.heap, event) {
             let outcome =
                 Outcome::Error { message, span: None, at: Some(at), behavior: Vec::new() };
             return Err(self.report(Instant::now(), outcome));
         }
-        match self.advance(model, machines) {
-            Ok(()) => Ok(self.states.len()),
-            Err(outcome) => {
-                let report = self.report(Instant::now(), outcome);
-                let (events, nodes, generated, most) = before;
-                self.events.truncate(events);
-                self.lines.truncate(events);
-                self.nodes.truncate(nodes);
-                (self.generated, self.most) = (generated, most);
-                Err(report)
-            }
-        }
+        self.advance(model, machines, Instant::now())?;
+        Ok(self.states.len())
+    }
+
+    /// A whole trace reads ahead. Only matched events belong to the session
+    /// when a read or step fails, even if more lines were already parsed.
+    fn discard_unmatched(&mut self) {
+        self.events.truncate(self.matched);
+        self.lines.truncate(self.matched);
     }
 
     /// Reads `event`, the next of the trace, interning the values it saw, or says why it
@@ -1917,11 +1935,14 @@ impl Progress {
 
     /// Matches the first event read and not matched yet: the states the run could be in
     /// after it, or why no behavior matches it.
+    #[allow(clippy::result_large_err)]
     fn advance<'m>(
         &mut self,
         model: &'m Model,
         machines: &mut Machines<'m>,
-    ) -> Result<(), Outcome> {
+        started: Instant,
+    ) -> Result<(), Report> {
+        let before = (self.nodes.len(), self.generated, self.most);
         let i = self.matched;
         let Machines { heap, vm, checks } = machines;
         let states = std::mem::take(&mut self.states);
@@ -1949,7 +1970,11 @@ impl Progress {
             }
             Err(outcome) => {
                 self.states = states;
-                Err(outcome)
+                let report = self.report(started, outcome);
+                self.discard_unmatched();
+                self.nodes.truncate(before.0);
+                (self.generated, self.most) = (before.1, before.2);
+                Err(report)
             }
         }
     }
@@ -4195,5 +4220,232 @@ mod naming_tests {
             actual.dedup();
             assert_eq!(names, actual, "{body}");
         }
+    }
+}
+
+#[cfg(test)]
+mod trace_regressions {
+    use super::{Enablement, Holds, Options, Outcome, Session, step_actions, step_naming_ids};
+    use crate::{Backend, code::Inst};
+    use spock_ir::{ActionId, Event, Program, Seen, Trace, Value};
+
+    fn model(init: &str, take: &str, next: &str) -> Program {
+        let source = format!(
+            "struct S {{ n: Bool }}
+             impl S {{
+                action init() -> S {{ {init} }}
+                action inner(self) -> S {{ S {{ n: true }} }}
+                action take(self, {take}
+                action next(self) -> S {{ {next} }}
+             }}
+             model m {{ init = S::init; next = S::next; inputs = [S::take]; }}"
+        );
+        let p = spock_types::load("session.spock", &source, Some("m")).unwrap();
+        p.validate().unwrap();
+        p
+    }
+
+    const ONE: &str = "S { n: false }";
+    const BOTH: &str = "any { S { n: false }, S { n: true } }";
+    const DIRECT: &str = "x: Bool) -> S { S { n: true } }";
+
+    fn open(p: &Program) -> Session {
+        Session::open_on(p, &Options::default(), Backend::Vm).unwrap()
+    }
+
+    fn initial() -> Event {
+        Event {
+            line: 1,
+            action: None,
+            state: Seen::Unknown,
+            derived: Seen::Unknown,
+            stutter: false,
+            ops: None,
+        }
+    }
+
+    fn input(p: &Program, x: bool) -> Event {
+        let id = p.model.inputs.as_ref().unwrap()[0];
+        Event { line: 2, action: Some((id, vec![Seen::Is(Value::Bool(x))])), ..initial() }
+    }
+
+    fn forwarded(next: &str, leaf: &str, eligible: bool) {
+        let p = model(
+            ONE,
+            "x: Bool) -> S { self.inner() }
+            action relay(self, other: S) -> S { other.take(true) }",
+            next,
+        );
+        let names = step_naming_ids(&p);
+        let leaves = step_actions(&p);
+        let session = open(&p);
+        let compiled = &session.model.compiled;
+        let code = &compiled.code;
+        let start = code.labels[compiled.next.at.0 as usize] as usize;
+        let mut actual = Vec::new();
+        for inst in &code.insts[start..] {
+            if let Inst::Emit { site, .. } = inst {
+                actual.extend(code.sites[*site as usize].names().map(|(id, ..)| ActionId(id)));
+            }
+        }
+        actual.sort_unstable_by_key(|id| id.0);
+        actual.dedup();
+        assert_eq!(actual.contains(&p.model.inputs.as_ref().unwrap()[0]), eligible);
+        assert_eq!(names, actual, "{next} leaves {leaves:?}");
+        assert_eq!(leaves, [leaf]);
+    }
+
+    #[test]
+    fn forwarded_current() {
+        forwarded("self.relay(self)", "S::inner", true);
+        forwarded("let a = self; self.relay(a)", "S::inner", true);
+    }
+
+    #[test]
+    fn forwarded_fresh() {
+        forwarded("self.relay(S { n: false })", "S::relay", false);
+    }
+
+    fn diverged() -> (Session, Event) {
+        let p = model(ONE, DIRECT, "self.take(true)");
+        let mut session = open(&p);
+        let trace = Trace {
+            events: vec![initial(), input(&p, false), input(&p, false)],
+            ..Trace::default()
+        };
+        let report = session.validate(&trace);
+        assert!(matches!(report.outcome, Outcome::Diverges { at: 1, .. }));
+        assert_eq!((report.matched, session.matched()), (1, 1));
+        (session, input(&p, true))
+    }
+
+    #[test]
+    fn query_after_divergence() {
+        let (mut session, valid) = diverged();
+        assert_eq!(session.enabled(&valid).unwrap().holds, Holds::All);
+    }
+
+    #[test]
+    fn push_after_divergence() {
+        let (mut session, valid) = diverged();
+        let p = model(ONE, DIRECT, "self.take(true)");
+        let mut fresh = open(&p);
+        fresh.push(&initial()).unwrap();
+        assert_eq!(session.push(&valid), Ok(1));
+        fresh.push(&valid).unwrap();
+        assert_eq!(session.behavior(), fresh.behavior());
+        assert_eq!(session.finish().generated, fresh.finish().generated);
+    }
+
+    #[test]
+    fn read_error_forgets_unmatched_lines() {
+        let p = model(ONE, DIRECT, "self.take(true)");
+        let mut session = open(&p);
+        let mut invalid = input(&p, true);
+        invalid.action.as_mut().unwrap().1.clear();
+        let trace =
+            Trace { events: vec![initial(), input(&p, false), invalid], ..Trace::default() };
+        let report = session.validate(&trace);
+        assert!(matches!(report.outcome, Outcome::Error { at: Some(2), .. }));
+        assert_eq!(session.matched(), 0);
+        session.push(&initial()).unwrap();
+        assert_eq!(session.push(&input(&p, true)), Ok(1));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn validate_without_stack_preserves_session() {
+        use crate::threads::tests::NO_STACK;
+        let p = model(ONE, DIRECT, "self.take(true)");
+        let mut session = open(&p);
+        session.push(&initial()).unwrap();
+        let before = session.behavior().unwrap();
+        let trace = Trace { events: vec![initial(), input(&p, true)], ..Trace::default() };
+        NO_STACK.set(true);
+        let failed = session.validate(&trace);
+        NO_STACK.set(false);
+        assert!(
+            matches!(failed.outcome, Outcome::Error { at:None, ref message,.. } if message.contains("can't map"))
+        );
+        assert_eq!(session.matched(), 1, "stack failure reset the accepted prefix");
+        assert_eq!(session.behavior().unwrap(), before);
+        assert_eq!(session.push(&input(&p, true)), Ok(1));
+    }
+
+    #[test]
+    fn initial_truncation() {
+        let p = model(BOTH, DIRECT, "self.take(self.n)");
+        let mut session = open(&p);
+        let steps = session.enabled_steps_classified(1).unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].enablement, Enablement::Some, "opposite initial inputs");
+        let both = session.enabled_steps_classified(2).unwrap();
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().all(|s| s.enablement == Enablement::Some));
+    }
+
+    #[test]
+    fn successor_truncation() {
+        let p = model(ONE, "x: Int) -> S { self }", "any i in 0..=64 { self.take(i) }");
+        let mut session = open(&p);
+        assert_eq!(session.input_catalog(1).unwrap().len(), 65);
+        let steps = session.enabled_steps_classified(1).unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].enablement, Enablement::Some, "successor scan was incomplete");
+        let all = session.enabled_steps_classified(65).unwrap();
+        assert_eq!(all.len(), 65);
+        assert!(all.iter().all(|s| s.enablement == Enablement::All));
+    }
+
+    #[test]
+    fn complete_frontier() {
+        let p = model(BOTH, DIRECT, "self.take(true)");
+        let mut session = open(&p);
+        let steps = session.enabled_steps_classified(2).unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].enablement, Enablement::All);
+        let p = model(ONE, "x: Int) -> S { self }", "any i in 0..=63 { self.take(i) }");
+        let steps = open(&p).enabled_steps_classified(1).unwrap();
+        assert_eq!(steps[0].enablement, Enablement::All);
+    }
+
+    fn two_states(p: &Program, args: Vec<Vec<Value>>) {
+        assert_eq!(args.len(), 2, "concrete inputs {args:?}");
+        for n in [false, true] {
+            assert!(args.contains(&vec![Value::Struct(p.state, vec![Value::Bool(n)])]));
+        }
+    }
+
+    #[test]
+    fn classified_state_arguments() {
+        let p = model(BOTH, "x: S) -> S { self }", "self.take(self)");
+        let mut session = open(&p);
+        assert_eq!(session.push(&initial()), Ok(2));
+        let found = session.enabled_steps_classified(8).unwrap();
+        assert!(found.iter().all(|s| s.enablement == Enablement::Some), "{found:?}");
+        two_states(&p, found.into_iter().map(|s| s.args).collect());
+    }
+
+    #[test]
+    fn catalog_state_arguments() {
+        let p = model(BOTH, "x: S) -> S { self }", "self.take(self)");
+        let found = open(&p).input_catalog(8).unwrap();
+        two_states(&p, found.into_iter().map(|s| s.args).collect());
+    }
+
+    #[test]
+    fn plain_same_successor() {
+        let p = model(BOTH, "x: S) -> S { S { n: true } }", "self.take(self)");
+        let found = open(&p).enabled_steps(8).unwrap();
+        two_states(&p, found.into_iter().map(|s| s.args).collect());
+    }
+
+    #[test]
+    fn equal_state_from_register_and_receiver() {
+        let p =
+            model(ONE, "x: S) -> S { self }", "any { self.take(self), self.take(S { n: false }) }");
+        let mut session = open(&p);
+        assert_eq!(session.enabled_steps_classified(8).unwrap().len(), 1);
+        assert_eq!(session.input_catalog(8).unwrap().len(), 1);
     }
 }
