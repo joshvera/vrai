@@ -40,17 +40,29 @@ inductive Guard : SExpr → Info → Prop where
   | block {stmt ss e a} (body sp : Span) (tree : Line .flag empty (stmt :: ss) e a) :
       Guard (.mk (.block (.mk (stmt :: ss) e body)) sp) (guardInfo sp a)
 
-theorem compareAt {op : _root_.Surface.BinaryOp} (kind : op = .lt ∨ op = .eq)
-    (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
+/-- Pair checking only needs the context probe and the two direct
+checker entries. An operand need not support arithmetic flattening. -/
+structure ComparisonInput (P : St → Prop) (ρ : Context) (e : SExpr) (a : Info) : Prop where
+  probe : ∀ {h}, Wrapped.Probe (Fusion.access h ρ) 15 e a.marks
+  runs : ∀ {p s h}, Syntax.Located p e →
+    Wrapped.RunIf P (Fusion.access h ρ) s (view h) e a.marks a.height
+
+theorem Numeric.input (n : Numeric 15 ρ e a) (P : St → Prop) : ComparisonInput P ρ e a where
+  probe := n.probe (by decide)
+  runs loc := fun slots _ => (n.runs loc).1 slots
+
+theorem compareAtIf {P : St → Prop} (frame : BoolTail.ByLookup.KeptByWrite P)
+    {op : _root_.Surface.BinaryOp} (kind : op = .lt ∨ op = .eq)
+    (left : ComparisonInput P ρ l u) (right : ComparisonInput P ρ r v)
     (loc : Syntax.Located p (.mk (.binary op l r) sp)) :
-    Direct s (view h) (Fusion.access h ρ) (.mk (.binary op l r) sp)
+    BoolTail.ByLookup.DirectIf P s (view h) (Fusion.access h ρ) (.mk (.binary op l r) sp)
       (test sp l r u v).marks (test sp l r u v).height := by
-  intro st id d want slots fuel ctx
+  intro st id d want slots inv fuel ctx
   simp only [test] at fuel
   obtain ⟨a,b⟩ := operands loc
   obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
-  obtain ⟨_,_,_,_,pair⟩ := Wrapped.check_pair (d := d) (left.probe (by decide))
-    (right.probe (by decide)) (left.runs a).1 (right.runs b).1 slots.mark.2 (by omega)
+  obtain ⟨_,_,_,_,pair⟩ := Wrapped.check_pairIf (d := d) frame left.probe
+    right.probe (left.runs a) (right.runs b) slots.mark.2 inv (by omega)
   apply fresh_bool_step slots.mark.1 (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
   simp only [Expr.k]
@@ -62,11 +74,51 @@ theorem compareAt {op : _root_.Surface.BinaryOp} (kind : op = .lt ∨ op = .eq)
     rw [binaryValuesAt]
     rfl
 
+theorem compareAt {op : _root_.Surface.BinaryOp} (kind : op = .lt ∨ op = .eq)
+    (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
+    (loc : Syntax.Located p (.mk (.binary op l r) sp)) :
+    Direct s (view h) (Fusion.access h ρ) (.mk (.binary op l r) sp)
+      (test sp l r u v).marks (test sp l r u v).height :=
+  fun slots => compareAtIf (P := fun _ => True) (fun _ _ _ _ _ => trivial)
+    kind (left.input _) (right.input _) loc slots trivial
+
 theorem comparison (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
     (loc : Syntax.Located p (.mk (.binary .lt l r) sp)) :
     Direct s (view h) (Fusion.access h ρ) (.mk (.binary .lt l r) sp)
       (test sp l r u v).marks (test sp l r u v).height :=
   compareAt (.inl rfl) left right loc
+
+/-- Checker reversal affects the split of the saved reads. Translation
+itself uses source order, with one extra level for the left of equality. -/
+theorem translateComparison {Γ : TyEnv} {cx : Cx} {op : _root_.Surface.BinaryOp}
+    (kind : op = .lt ∨ op = .eq) (plain : NamedLt.Plain cx.st)
+    (loc : Syntax.Located outer (.mk (.binary op l r) sp))
+    (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none)
+    (left : ∀ fuel, 3 * u.height ≤ fuel → ∃ m : Tm .empty Γ .int,
+      tr fuel .empty Γ cx l = .ok ⟨.int,m⟩)
+    (right : ∀ fuel, 3 * v.height ≤ fuel → ∃ n : Tm .empty Γ .int,
+      tr fuel .empty Γ cx r = .ok ⟨.int,n⟩)
+    (fuel : Nat) (depth : 3 * (test sp l r u v).height ≤ fuel) :
+    ∃ t : Tm .empty Γ .bool, tr fuel .empty Γ cx (.mk (.binary op l r) sp) = .ok ⟨.bool,t⟩ := by
+  simp only [test] at depth
+  obtain ⟨a,b⟩ := operands loc
+  obtain ⟨j,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
+  obtain ⟨n,nrun⟩ := right j (by omega)
+  rcases kind with rfl | rfl
+  · obtain ⟨m,mrun⟩ := left j (by omega)
+    refine ⟨Tm.lt m n,?_⟩
+    rw [tr,plain.want]
+    change trBinary (j+2) .empty Γ cx .lt l r = _
+    rw [trBinary]
+    simp only [safe _ (within a),safe _ (within b),at_int j mrun,at_int j nrun]
+    rfl
+  · obtain ⟨m,mrun⟩ := left (j+1) (by omega)
+    refine ⟨Tm.eq m n,?_⟩
+    rw [tr,plain.want]
+    change trBinary (j+2) .empty Γ cx .eq l r = _
+    rw [trBinary]
+    simp only [safe _ (within a),safe _ (within b),mrun,Bind.bind,Except.bind,at_int j nrun]
+    rfl
 
 /-- The same comparison is checked directly as an initializer and as
 the right operand of a guard. Both use the recorded pair order but
@@ -90,26 +142,11 @@ theorem compareValue {op : _root_.Surface.BinaryOp} (sp : Span) (kind : op = .lt
   run := fun loc slots fuel ctx => ⟨none,none,(compareAt kind left right loc slots fuel ctx).1⟩
   translate := by
     intro s h id Γ cx outer env plain scalar loc safe saved fuel depth
-    simp only [test] at depth
     obtain ⟨a,b⟩ := operands loc
     obtain ⟨hl,hr⟩ := Wrapped.seen_order saved.tail
-    obtain ⟨j,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
-    obtain ⟨n,nrun⟩ := right.direct.translate env plain scalar b safe hr j (by omega)
-    rcases kind with rfl | rfl
-    · obtain ⟨m,mrun⟩ := left.direct.translate env plain scalar a safe hl j (by omega)
-      refine ⟨Tm.lt m n,?_⟩
-      rw [tr,plain.want]
-      change trBinary (j+2) .empty Γ cx .lt l r = _
-      rw [trBinary]
-      simp only [safe _ (within a),safe _ (within b),at_int j mrun,at_int j nrun]
-      rfl
-    · obtain ⟨m,mrun⟩ := left.direct.translate env plain scalar a safe hl (j+1) (by omega)
-      refine ⟨Tm.eq m n,?_⟩
-      rw [tr,plain.want]
-      change trBinary (j+2) .empty Γ cx .eq l r = _
-      rw [trBinary]
-      simp only [safe _ (within a),safe _ (within b),mrun,Bind.bind,Except.bind,DualTail.target,at_int j nrun]
-      rfl
+    exact translateComparison (u := u) (v := v) kind plain loc safe
+      (left.direct.translate env plain scalar a safe hl)
+      (right.direct.translate env plain scalar b safe hr) fuel depth
 
 theorem lessThan (sp : Span) (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
     Value .flag ρ (.mk (.binary .lt l r) sp) (test sp l r u v) :=

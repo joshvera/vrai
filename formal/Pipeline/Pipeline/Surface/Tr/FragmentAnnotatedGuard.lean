@@ -169,8 +169,36 @@ def analyze (sp : Span) : List SStmt → Option Writes
 
 end Blocks
 
-/-- The cost charges the same heights as the unannotated scanner.
-Source sizes additionally count the annotation nodes. -/
+/-- Keep the entire recording of a previously recognized guard.
+Only a miss starts the extended comparison walk. -/
+def inspectCompare (e : SExpr) : Option Info :=
+  match inspectFormula e with
+  | some a => some a
+  | none =>
+    match e with
+    | .mk (.block (.mk (b :: ss) t _)) sp =>
+      match scan (comparisonPick 16) empty (b :: ss) t with
+      | some (.flag,u) => some (guardInfo sp u)
+      | _ => none
+    | _ => none
+
+include s h in
+theorem compare_guard (ok : inspectCompare e = some a) : ScopedGuard e a := by
+  unfold inspectCompare at ok
+  split at ok
+  · cases ok
+    exact formula_guard (s := s) (h := h) (by assumption)
+  · split at ok <;> try contradiction
+    split at ok <;> try contradiction
+    cases ok
+    exact .block _ _ (scan_sound (comparison_sound s h 16) (by assumption))
+
+theorem compare_keep (old : inspectFormula e = some a) : inspectCompare e = some a := by
+  simp only [inspectCompare,old]
+
+/- Reference policy before integer operands gained annotated blocks. -/
+namespace Operators
+
 def Conditions (ss : List SStmt) := ∀ stmt ∈ ss, ∃ c q a, stmt = .require c q ∧ inspectFormula c = some a
 
 def cost : List SStmt → Nat
@@ -179,11 +207,30 @@ def cost : List SStmt → Nat
 
 def budget (ss : List SStmt) := 3 * cost ss + 4
 
+def analyze (sp : Span) : List SStmt → Option Writes
+  | [] => some ⟨[(sp,.state)],[]⟩
+  | .require c _ :: ss => do
+    let a ← inspectFormula c
+    return a.marks.thenWrite (← analyze sp ss)
+  | _ => none
+
+end Operators
+
+/-- The cost charges the same heights as the unannotated scanner.
+Source sizes additionally count the annotation nodes. -/
+def Conditions (ss : List SStmt) := ∀ stmt ∈ ss, ∃ c q a, stmt = .require c q ∧ inspectCompare c = some a
+
+def cost : List SStmt → Nat
+  | .require c _ :: tail => 1 + ((inspectCompare c).map Info.height).getD 0 + cost tail
+  | _ => 0
+
+def budget (ss : List SStmt) := 3 * cost ss + 4
+
 /-- Unlike Series.Scanner, this traversal passes PlainScope to the
 checker at each guard and to the translator at the final state. -/
 inductive Plan (sp : Span) : List SStmt → Writes → Prop where
   | done : Plan sp [] ⟨[(sp,.state)],[]⟩
-  | guard {c q a ss w} (ok : inspectFormula c = some a) (tail : Plan sp ss w) :
+  | guard {c q a ss w} (ok : inspectCompare c = some a) (tail : Plan sp ss w) :
       Plan sp (.require c q :: ss) (a.marks.thenWrite w)
 
 theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
@@ -200,7 +247,7 @@ theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : Body
     obtain ⟨_,_,_,eq,run⟩ := (List.forall_mem_cons.mp ok).1
     cases eq
     obtain ⟨_,rest⟩ := ih
-    have len := (formula_guard (s := s) (h := h) run).size val
+    have len := (compare_guard (s := s) (h := h) run).size val
     exact ⟨by simp [cost,run]; omega,_,.guard run rest⟩
 
 include s h in
@@ -211,7 +258,7 @@ theorem Plan.range (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
   | @guard c _ _ _ _ ok _ ih =>
     cases c
     obtain ⟨here,_,sub,sep,later⟩ := SuffixAt.require loc
-    exact ((formula_guard (s := s) (h := h) ok).range here).concat (ih later) here.span sub sep
+    exact ((compare_guard (s := s) (h := h) ok).range here).concat (ih later) here.span sub sep
 
 theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
     (scope : PlainScope st) (has : h.2.selfParam.isSome = true)
@@ -226,7 +273,7 @@ theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValu
     obtain ⟨here,_,_,_,later⟩ := SuffixAt.require loc
     have fresh : Ready s h id st (v.types ++ a.marks.types) := slots
     simp only [cost,ok,Option.map_some,Option.getD_some] at small
-    rw [(formula_guard (s := s) (h := h) ok).consume (by omega) scope here fresh.append.1 has,
+    rw [(compare_guard (s := s) (h := h) ok).consume (by omega) scope here fresh.append.1 has,
         ih (st := write id (headerKey h) st a.marks.types a.marks.names) later (scope_write scope _ _ _ _)
           ((fresh.locals a.marks.names).append.2) (by omega)]
     simp only [Writes.thenWrite,write_append]
@@ -254,7 +301,7 @@ theorem Plan.render (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp)
     obtain ⟨here,_,sub,_,later⟩ := SuffixAt.require loc
     simp only [cost,ok,Option.map_some,Option.getD_some] at room
     obtain ⟨d,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-    obtain ⟨x,guardTerm⟩ := (formula_guard (s := s) (h := h) ok).render scope here has plain scalar
+    obtain ⟨x,guardTerm⟩ := (compare_guard (s := s) (h := h) ok).render scope here has plain scalar
       safe seen.seq.1 (d := d) (by omega)
     obtain ⟨y,suffix⟩ := ih later (fun q i => safe q (sub.trans i)) seen.seq.2 (k := d+1) (by omega)
     refine ⟨(Alg.act .empty .int).req x y,?_⟩
@@ -286,7 +333,7 @@ theorem Plan.finish {outer} (plan : Plan sp ss w) (recorded : Recorded s h w las
 def analyze (sp : Span) : List SStmt → Option Writes
   | [] => some ⟨[(sp,.state)],[]⟩
   | .require c _ :: ss => do
-    let a ← inspectFormula c
+    let a ← inspectCompare c
     return a.marks.thenWrite (← analyze sp ss)
   | _ => none
 

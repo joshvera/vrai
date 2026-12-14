@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentAnnotatedBlock
+import Pipeline.Surface.Tr.FragmentAnnotatedCompare
 
 /-! # Experimental F0019 / #248, Boolean operators over annotated scopes -/
 
@@ -19,6 +19,10 @@ inductive Formula (ρ : Context) : SExpr → Writes → Writes → Nat → Nat �
   | block {stmt ss e a} (sp body : Span) (line : Chain .flag ρ (stmt :: ss) e a) :
       Formula ρ (.mk (.block (.mk (stmt :: ss) e body)) sp)
         (a.marks.mark sp .flag) (a.marks.mark sp .flag) (a.height+1) 1
+  | numeric {op : _root_.Surface.BinaryOp} {l r u v} (sp : Span) (kind : op = .lt ∨ op = .eq)
+      (left : Operand ρ l u) (right : Operand ρ r v) :
+      Formula ρ (.mk (.binary op l r) sp) (Series.test sp l r u v).marks
+        (Series.test sp l r u v).marks (Series.test sp l r u v).height 1
   | neg {e w f n d} (sp : Span) (inner : Formula ρ e w f n d) :
       Formula ρ (.mk (.unary .not e) sp) (w.mark sp .flag) (w.mark sp .flag) (n+1) (d+1)
   | group {e w f n d} (sp body : Span) (inner : Formula ρ e w f n d) :
@@ -41,6 +45,7 @@ theorem Formula.nodes (tree : Formula ρ e w f n d)
   induction tree generalizing depth want t with
   | prior tree => exact tree.nodes run
   | block _ _ line => exact line.block.size run
+  | numeric sp kind left right => exact (compareValue sp kind left right).size run
   | neg _ _ ih =>
     cases depth with
     | zero => contradiction
@@ -74,6 +79,9 @@ theorem Formula.ranges (tree : Formula ρ e w f n d) (loc : Syntax.Located p e) 
   induction tree generalizing p with
   | prior tree => exact tree.ranges loc
   | block _ _ line => exact ⟨line.block.range loc,line.block.range loc⟩
+  | numeric sp kind left right =>
+    have fit := (compareValue sp kind left right).range loc
+    exact ⟨fit,fit⟩
   | @neg e _ _ _ _ sp _ ih =>
     cases e
     have a := (ih loc.unary).1
@@ -117,6 +125,10 @@ theorem Formula.runs (tree : Formula ρ e w f n d) (small : d ≤ 16) (loc : Syn
     exact ⟨direct.restrict PlainScope,flat.restrict PlainScope⟩
   | block _ _ line =>
     exact stopIf (by intro tail; rw [chain.go.eq_def] <;> rfl) (line.flagBlock loc)
+  | numeric sp kind left right =>
+    apply stopIf
+    · rcases kind with rfl | rfl <;> intro tail <;> rw [chain.go.eq_def] <;> rfl
+    exact Sorted.compareAtIf scope_write kind left.input right.input loc
   | neg sp _ ih => exact LinkTail.negIf sp (ih (by omega) loc.unary).1
   | group sp body _ ih =>
     exact LinkTail.groupIf (fun z => ⟨z.cur,z.root,z.subs,z.structs,z.types⟩) sp body
@@ -140,6 +152,9 @@ theorem Formula.translate (tree : Formula ρ e w f n d)
   | prior tree => exact tree.translate env plain scalar ok safe saved fuel depth
   | block _ _ line =>
     exact line.block.translate env scope unit plain scalar ok safe (or_self_iff.mp saved) fuel depth
+  | numeric sp kind left right =>
+    exact (compareValue sp kind left right).translate env scope unit plain scalar ok safe
+      (or_self_iff.mp saved) fuel depth
   | neg _ _ ih =>
     obtain ⟨d,rfl⟩ : ∃ j, fuel = j+2 := ⟨fuel-2,by omega⟩
     obtain ⟨t,term⟩ := ih ok.unary (.inl (or_self_iff.mp saved).tail) d (by omega)

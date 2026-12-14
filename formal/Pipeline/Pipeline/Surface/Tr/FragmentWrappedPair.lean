@@ -54,12 +54,24 @@ theorem Trace.probe (tree : Trace s h ns depth e w lf n) (enough : depth ≤ 16)
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
+def RunIf (P : St → Prop) (req : Lookup.Requirement) (s : Schema) (h : Header)
+    (e : SExpr) (w : Writes) (n : Nat) :=
+  ∀ {st id d want}, Slots req s h id st w → P st → 6 * n ≤ d →
+    (want = none ∨ want = some Check.Ty.int) → ∃ lit negLit,
+      (exprAt (d+3) e want).run st =
+        .ok ({ty := .int, lit, negLit},write id (headerKey h) st w.types w.names) ∧
+      (exprInnerAt (d+2) e want).run st =
+        .ok ({ty := .int, lit, negLit},write id (headerKey h) st w.types w.names)
+
 /-- Both context probes see the incoming scopes. Deferral infers both
 operands, reversal checks the left against the right, and the forward
 case delegates to pairRhsAt. Every branch returns source order. -/
-theorem check_pair (left : Probe req depth l u) (right : Probe req depth r v)
-    (il : Run req s h l u a) (ir : Run req s h r v b) (slots : Slots req s h id st (order depth l r u v))
-    (fuel : 6 * max a b ≤ d) :
+theorem check_pairIf {P : St → Prop}
+    (frame : ∀ {st}, P st → ∀ id key ps xs, P (write id key st ps xs))
+    (left : Probe req depth l u) (right : Probe req depth r v)
+    (il : RunIf P req s h l u a) (ir : RunIf P req s h r v b)
+    (slots : Slots req s h id st (order depth l r u v))
+    (inv : P st) (fuel : 6 * max a b ≤ d) :
     let w := order depth l r u v
     ∃ i j k m, (pairAt (d+4) l r).run st =
       .ok (({ty := .int,lit := i,negLit := j},{ty := .int,lit := k,negLit := m}),
@@ -79,28 +91,38 @@ theorem check_pair (left : Probe req depth l u) (right : Probe req depth r v)
   by_cases flip : (literalForm l && !literalForm r && !Fragment.needsContext depth r) = true
   · simp only [flip,Bool.true_or,↓reduceIte] at slots ⊢
     obtain ⟨sr,sl⟩ := slots.seq
-    obtain ⟨k,m,rhs,_⟩ := ir (d := d) sr (by omega) (.inl rfl)
-    obtain ⟨i,j,lhs,_⟩ := il (d := d) sl (by omega) (.inl rfl)
+    obtain ⟨k,m,rhs,_⟩ := ir (d := d) sr inv (by omega) (.inl rfl)
+    obtain ⟨i,j,lhs,_⟩ := il (d := d) sl (frame inv _ _ _ _) (by omega) (.inl rfl)
     exact ⟨i,j,k,m,by simp only [StateT.run_bind,rhs,ok_bind,isBv,Bool.false_eq_true,
       ↓reduceIte,lhs,Mixed.checked,Writes.thenWrite,write_append]⟩
   simp only [flip,Bool.false_or,Bool.false_eq_true,↓reduceIte,StateT.run_bind,lc,rc,ok_bind] at slots ⊢
   by_cases rev : (Fragment.needsContext depth l && !Fragment.needsContext depth r) = true
   · simp only [rev,↓reduceIte] at slots ⊢
     obtain ⟨sr,sl⟩ := slots.seq
-    obtain ⟨k,m,rhs,_⟩ := ir (d := d) sr (by omega) (.inl rfl)
-    obtain ⟨i,j,lhs,_⟩ := il (d := d) sl (by omega) (.inr rfl)
+    obtain ⟨k,m,rhs,_⟩ := ir (d := d) sr inv (by omega) (.inl rfl)
+    obtain ⟨i,j,lhs,_⟩ := il (d := d) sl (frame inv _ _ _ _) (by omega) (.inr rfl)
     refine ⟨i,j,k,m,?_⟩
     simp only [StateT.run_bind,rhs,ok_bind,lhs,Writes.thenWrite,write_append]
     rfl
   · simp only [rev,Bool.false_eq_true,↓reduceIte] at slots ⊢
     obtain ⟨sl,sr⟩ := slots.seq
-    obtain ⟨i,j,lhs,_⟩ := il (d := d) sl (by omega) (.inl rfl)
-    obtain ⟨k,m,_,rhs⟩ := ir (d := d) sr (by omega) (.inr rfl)
+    obtain ⟨i,j,lhs,_⟩ := il (d := d) sl inv (by omega) (.inl rfl)
+    obtain ⟨k,m,_,rhs⟩ := ir (d := d) sr (frame inv _ _ _ _) (by omega) (.inr rfl)
     refine ⟨i,j,k,m,?_⟩
     simp only [StateT.run_bind,lhs,ok_bind]
     rw [pairRhsAt]
     have sib : siblingTy .int = .int := by rw [siblingTy.eq_def]
     simp only [sib,StateT.run_bind,rhs,ok_bind,Mixed.checked,Writes.thenWrite,write_append]
+
+theorem check_pair (left : Probe req depth l u) (right : Probe req depth r v)
+    (il : Run req s h l u a) (ir : Run req s h r v b) (slots : Slots req s h id st (order depth l r u v))
+    (fuel : 6 * max a b ≤ d) :
+    let w := order depth l r u v
+    ∃ i j k m, (pairAt (d+4) l r).run st =
+      .ok (({ty := .int,lit := i,negLit := j},{ty := .int,lit := k,negLit := m}),
+        write id (headerKey h) st w.types w.names) :=
+  check_pairIf (P := fun _ => True) (fun _ _ _ _ _ => trivial) left right
+    (fun slots _ => il slots) (fun slots _ => ir slots) slots trivial fuel
 
 theorem arithmetic {op : _root_.Surface.BinaryOp} (sp : Span)
     (arith : op = .add ∨ op = .sub) (single : leftChain op l = false)

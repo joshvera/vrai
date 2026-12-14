@@ -28,6 +28,19 @@ theorem Chain.flagBlock {p s h stmt ss sp body} (line : Chain .flag ρ (stmt :: 
   simp only [Expr.k]
   exact Nested.pop visited
 
+/-- A contextual right operand uses the inner entry after the left
+operand writes. Both entries pop to the same incoming lexical scopes. -/
+theorem Chain.numBlock {p s h b sp body} (ok : Chain .num ρ (b :: ss) e a)
+    (loc : Syntax.Located p (.mk (.block (.mk (b :: ss) e body)) sp)) :
+    Wrapped.RunIf PlainScope (Fusion.access h ρ) s (CompareGuards.view h)
+      (.mk (.block (.mk (b :: ss) e body)) sp) (a.marks.mark sp .number) (a.height+1) := by
+  intro st id fuel want slots plain room ctx
+  obtain ⟨_,_,_,_,inside⟩ := loc.suffix
+  obtain ⟨j,rfl⟩ : ∃ j, fuel = j+4 := ⟨fuel-4,by omega⟩
+  obtain ⟨here,fresh⟩ := slots.mark
+  obtain ⟨_,visited⟩ := ok.visit inside (sc := []) fresh.2 plain fresh.1 (d := j) (by omega) ctx
+  exact ⟨none,none,(Nested.block_runs (b := body) here ctx visited).1⟩
+
 /-- A nonempty block pops its lexical scope and clears literal flags.
 The root type is recorded after all the inner writes. -/
 theorem Chain.block {b body sp} (ok : Chain k ρ (b :: ss) e a) :
@@ -48,12 +61,8 @@ theorem Chain.block {b body sp} (ok : Chain k ρ (b :: ss) e a) :
     cases k with
     | flag => exact ⟨none,none,(ok.flagBlock loc slots plain room ctx).1⟩
     | num =>
-      obtain ⟨_,_,_,_,inside⟩ := loc.suffix
-      simp only [enclose] at room
-      obtain ⟨j,rfl⟩ : ∃ j, fuel = j+4 := ⟨fuel-4,by omega⟩
-      obtain ⟨here,fresh⟩ := slots.mark
-      obtain ⟨_,visited⟩ := ok.visit inside (sc := []) fresh.2 plain fresh.1 (d := j) (by omega) ctx
-      exact ⟨none,none,(Nested.block_runs (b := body) here ctx visited).1.1⟩
+      obtain ⟨_,_,run,_⟩ := ok.numBlock loc slots plain room ctx
+      exact ⟨_,_,run⟩
   translate := by
     intro s h id Γ cx outer env scope unit plain scalar loc safe seen fuel room
     obtain ⟨_,_,sub,_,inside⟩ := loc.suffix

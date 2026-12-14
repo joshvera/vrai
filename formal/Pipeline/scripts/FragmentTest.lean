@@ -1124,7 +1124,17 @@ open Surface
             ``Annotated.analyze_blocks, ``Annotated.coverage_blocks,
             ``Witness.AnnOps.valid, ``Witness.AnnOps.missed,
             ``Witness.AnnOps.outside, ``Witness.AnnOps.order,
-            ``Witness.AnnOps.rejected, ``Witness.AnnOps.complete] do
+            ``Witness.AnnOps.rejected, ``Witness.AnnOps.complete,
+            ``Wrapped.check_pairIf, ``Sorted.Numeric.input,
+            ``Sorted.compareAtIf, ``Sorted.translateComparison,
+            ``Annotated.Chain.numBlock, ``Annotated.numberAt_sound,
+            ``Annotated.compareValue, ``Annotated.numericPair_sound,
+            ``Annotated.operatorsWith_sound, ``Annotated.comparison_sound,
+            ``Annotated.compare_guard, ``Annotated.compare_keep,
+            ``Annotated.analyze_operators, ``Annotated.coverage_operators,
+            ``Witness.AnnCmp.valid, ``Witness.AnnCmp.missed,
+            ``Witness.AnnCmp.outside, ``Witness.AnnCmp.order,
+            ``Witness.AnnCmp.rejected, ``Witness.AnnCmp.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
