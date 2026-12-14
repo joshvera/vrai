@@ -1343,7 +1343,14 @@ open Surface
             ``Witness.ActionField.groups_valid,
             ``Witness.ActionField.groups_rejected,
             ``Witness.ActionField.groups_hidden,
-            ``Witness.ActionField.groups_complete]] do
+            ``Witness.ActionField.groups_complete,
+            ``ActionScope.keep_groups,
+            ``Witness.ActionField.innerInt_gain,
+            ``Witness.ActionField.innerInt_schedule,
+            ``Witness.ActionField.innerInt_valid,
+            ``Witness.ActionField.innerInt_rejected,
+            ``Witness.ActionField.innerInt_hidden,
+            ``Witness.ActionField.innerInt_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1692,7 +1699,8 @@ private def receiverComparison (equality rev : Bool) : TypedTLA.Expr :=
 
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (annotations : List Span) (receiverOrder : Option Bool := none) (equality := false)
-    (pathOperand := false) (sumOperand := false) (bothSums := false) (grouped := false) : IO Unit := do
+    (pathOperand := false) (sumOperand := false) (bothSums := false) (grouped := false)
+    (innerInt := false) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
@@ -1702,7 +1710,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if grouped then Witness.ActionField.groupsMarks shadow
+        if innerInt then Witness.ActionField.innerIntMarks shadow
+        else if grouped then Witness.ActionField.groupsMarks shadow
         else if bothSums then Witness.ActionField.sumsMarks shadow
         else if sumOperand then
           if rev then Witness.ActionField.sumMarks shadow else Witness.ActionField.receiverMarks shadow
@@ -1718,7 +1727,12 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
-      if pathOperand then
+      if innerInt then
+        let x := TypedTLA.Expr.var "step.x"
+        let nested := TypedTLA.Expr.letIn "step.x" (.var "self") x
+        let lhs := TypedTLA.Expr.sub nested x
+        if equality then .eq lhs x else .lt lhs x
+      else if pathOperand then
         let x := TypedTLA.Expr.var "step.x"
         let operand := if sumOperand then TypedTLA.Expr.add x (.intLit 1) else x
         let state := TypedTLA.Expr.var "self"
@@ -1732,10 +1746,10 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (.req first (.letAct key init (.req inner (.req (.var key) (.ret (.var "self"))))))
   let accepted ← IO.ofExcept (accept g "demo")
   ensure (decide (accepted.model.M.next = target)) s!"{label} accepted action"
-  let short := if grouped then 16 else 14
+  let short := if innerInt then (if equality then 15 else 16) else if grouped then 16 else 14
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
-  for k in (if grouped then [17,21] else [15,19]) do
+  for k in (if innerInt then [short+1,24] else if grouped then [17,21] else [15,19]) do
     let step ← IO.ofExcept (Fuel.stepAt st .int src.next k)
     ensure (decide (step.a = target)) s!"{label} fuel {k}"
   let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
@@ -1746,12 +1760,13 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let base := (0,lo,lo+4)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
     let roots : List Span :=
-      if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
+      if innerInt then [⟨135,136⟩,⟨135,147⟩,⟨135,148⟩,⟨135,149⟩]
+      else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
       else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
     let bare : List Span := ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
     let noNames := if sumOperand then
         if rev then ⟨137,138⟩ :: ⟨135,138⟩ :: bare else ⟨144,145⟩ :: ⟨142,145⟩ :: bare
-      else if pathOperand then bare else other :: bare
+      else if pathOperand || innerInt then bare else other :: bare
     for p in noNames do
       ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
     for (changed,reason) in [
@@ -1823,6 +1838,16 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
       let bad := Witness.Compare.graphWith ss
       ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
         s!"{label} invalid grouped initializer equality={equality}"
+    let localBlock := Witness.ActionField.innerInt op shadow
+    checkActionLocals shadow (Witness.Compare.graphWith localBlock)
+      s!"{label} nested Int equality={equality}" [⟨115,118⟩,⟨131,135⟩,⟨136,139⟩]
+      (some true) equality (innerInt := true)
+    for ss in [Witness.ActionField.innerInt op shadow "x" "x" "Int" "x",
+        Witness.ActionField.innerInt op shadow "x" "x" "Bool",
+        Witness.ActionField.innerInt op shadow "t" "t"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid nested Int equality={equality}"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
