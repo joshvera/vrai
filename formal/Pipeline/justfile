@@ -468,6 +468,19 @@ experimental-preservation:
     Cases.LexicalGuard.Returns.offset_top
     Cases.LexicalGuard.Returns.offset_invariant
     Cases.LexicalGuard.Returns.offset_global
+    Cases.LexicalGuard.bounded_stride
+    Cases.LexicalGuard.Returns.adjusted_fits
+    Cases.LexicalGuard.Returns.adjusted_rows
+    Cases.LexicalGuard.Returns.adjusted_complete
+    Cases.LexicalGuard.Returns.adjusted_edge
+    Cases.LexicalGuard.Returns.adjusted_stationary
+    Cases.LexicalGuard.Returns.stationary_pair
+    Cases.LexicalGuard.Returns.adjusted_clean
+    Cases.LexicalGuard.Returns.adjusted_safe
+    Cases.LexicalGuard.Returns.adjusted_typed_edge
+    Cases.LexicalGuard.Returns.stationary_typed
+    Cases.LexicalGuard.Returns.adjusted_failure
+    Cases.LexicalGuard.Returns.adjusted_global
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -996,10 +1009,28 @@ experimental-preservation:
     offset overflow n=0 -> [1, 1], error=true
     offset error between duplicates = true
     offset signed endpoints = true
-    offset invalid neighbors rejected = true""".splitlines()
+    offset invalid neighbors rejected = true
+    endpoint stride repeated some (false, false, false) member=true clean=true replay=false
+    endpoint stride named some (false, false, true) member=true clean=true replay=true
+    endpoint stride neighbor some (false, false, false) member=true clean=true replay=false
+    endpoint stride guard some (false, true, false) member=true clean=true replay=true
+    endpoint stride dirty none member=true clean=false replay=true
+    endpoint stride descend some (false, true, false) member=true clean=true replay=true
+    endpoint stride ascend some (false, true, true) member=true clean=true replay=true
+    endpoint stride gap none member=false clean=true replay=false
+    stride restored n=0 -> [1, 0, 0], error=false
+    stride disabled n=1 -> [1, 1], error=false
+    stride overflow n=1 -> [1, 1], error=true
+    stride intermediate n=9223372036854775807 -> [], error=true
+    stride negative n=0 -> [1, -1, -1], error=false
+    stride minimum n=-9223372036854775807 -> [], error=true
+    stride maximum n=0 -> [], error=true
+    stride underflow n=0 -> [1, -1], error=true
+    stride underflow preserves typed candidates = true
+    stride invalid neighbors rejected = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 995 or len(set(observations)) != 528:
+    if len(set(audits)) != 1008 or len(set(observations)) != 546:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

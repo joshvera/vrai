@@ -486,7 +486,20 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.offset_typed,
       ``LexicalGuard.Returns.offset_top,
       ``LexicalGuard.Returns.offset_invariant,
-      ``LexicalGuard.Returns.offset_global] do
+      ``LexicalGuard.Returns.offset_global,
+      ``LexicalGuard.bounded_stride,
+      ``LexicalGuard.Returns.adjusted_fits,
+      ``LexicalGuard.Returns.adjusted_rows,
+      ``LexicalGuard.Returns.adjusted_complete,
+      ``LexicalGuard.Returns.adjusted_edge,
+      ``LexicalGuard.Returns.adjusted_stationary,
+      ``LexicalGuard.Returns.stationary_pair,
+      ``LexicalGuard.Returns.adjusted_clean,
+      ``LexicalGuard.Returns.adjusted_safe,
+      ``LexicalGuard.Returns.adjusted_typed_edge,
+      ``LexicalGuard.Returns.stationary_typed,
+      ``LexicalGuard.Returns.adjusted_failure,
+      ``LexicalGuard.Returns.adjusted_global] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3331,6 +3344,43 @@ private def offsetChecks : IO Unit := do
       throw (IO.userError "offset invalid literal admitted")
   IO.println "offset invalid neighbors rejected = true"
 
+open LexicalGuard.Returns (near beyond) in
+private def strideChecks : IO Unit := do
+  let g := fun k c q b => beyond.atThreshold k .standard 42 ScalarDemo.Sites.spread
+    ScalarDemo.Sites.across ⟨73,250⟩ ⟨140,249⟩ near c q b
+  let low := SpockIR.i64min
+  let stable := g 2 (-1) 0 1
+  let hot := g 2 (-1) i64max 0
+  let down := g 2 low 0 0
+  let up := g 2 (i64max-1) 0 0
+  let splitGuard := g 2 (-2) low 0
+  let edge := [Val.int 1,.int 0]
+  checkEnd "stride repeated" stable (.int 1 :: edge) true true false (some (false,false,false))
+  checkEnd "stride named" (g 1 (-1) 0 1) edge true true true (some (false,false,true))
+  checkEnd "stride neighbor" (g 2 (-1) (i64max-1) 0) edge true true false (some (false,false,false))
+  checkEnd "stride guard" hot edge true true true (some (false,true,false))
+  checkEnd "stride dirty" hot (.int 1 :: edge) true false true none
+  checkEnd "stride descend" down [.int (low+1),.int 0] true true true (some (false,true,false))
+  checkEnd "stride ascend" up [.int i64max,.int 0] true true true (some (false,true,true))
+  checkEnd "stride gap" up [.int 2,.int 0] false true false none
+  let _ ← check "stride restored" stable 0 [1,0,0] false
+  let _ ← check "stride disabled" stable 1 [1,1] false
+  let _ ← check "stride overflow" hot 1 [1,1] true
+  let _ ← check "stride intermediate" stable i64max [] true
+  let _ ← check "stride negative" (g 2 (-2) 0 0) 0 [1,-1,-1] false
+  let _ ← check "stride minimum" down (low+1) [] true
+  let _ ← check "stride maximum" (g 2 i64max 0 0) 0 [] true
+  let m ← check "stride underflow" splitGuard 0 [1,-1] true
+  unless decide (LexicalGuard.after m.cfg 0 m.next =
+      some [([.int 1],false),([],true),([.int (-1)],false)]) &&
+      decide (Pipeline.succsC m (.int 0) = [.int 1,.int (-1)]) && !Pipeline.localCB m (.int 0) do
+    throw (IO.userError "stride ordered guard underflow changed")
+  IO.println "stride underflow preserves typed candidates = true"
+  for c in [low-1,i64max+1] do
+    if (Fragment.bounded (g 2 c 0 0) "demo").isSome then
+      throw (IO.userError "stride invalid initializer admitted")
+  IO.println "stride invalid neighbors rejected = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3841,6 +3891,7 @@ private def deadlockControls : IO Unit := do
   thresholdChecks
   crossingChecks
   offsetChecks
+  strideChecks
   namedEquivalence
   namedForward
   invariantMove

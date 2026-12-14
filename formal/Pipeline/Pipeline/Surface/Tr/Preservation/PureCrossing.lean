@@ -1,11 +1,11 @@
 import Pipeline.Surface.Tr.Preservation.PureThreshold
 
-/-! # Experimental #249, exact reachability for the advancing pure block
+/-! # Experimental #249, checked strides in the scalar pure block
 
-The last sibling advances by one even when the middle guard is disabled.
-Positive offsets can make the guard fail before the outer increment.
-Admission requires a complete expansion,
-whereas NextC tests the surviving candidates and LocalC checks the error.
+The last sibling returns (n+1)+c even when the guard is disabled. A
+nonzero stride cannot keep advancing inside Int64 indefinitely. Source
+admission needs complete expansion. NextC tests surviving candidates
+and LocalC checks the error.
 -/
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard
@@ -44,83 +44,22 @@ theorem interval_reach {α : Type} {I : α → Prop} {N : α → α → Prop}
       exact .step (ih (by omega)) (.inl ((edges k (by omega) (by omega) _).mpr
         ⟨by omega,.inr (by simp)⟩))
 
+/-- A relation containing zero cannot close under a nonzero fixed
+stride with every destination inside a bounded interval. -/
+theorem bounded_stride {R : Int → Prop} {lo hi step : Int}
+    (start : R 0) (advance : ∀ n, R n → R (n + step) ∧ lo ≤ n + step ∧ n + step ≤ hi) :
+    step = 0 := by
+  have far (k : Nat) : ∃ n, R n ∧ (0 < step → (k : Int) ≤ n) ∧ (step < 0 → n ≤ -(k : Int)) := by
+    induction k with
+    | zero => exact ⟨0,start,by simp,by simp⟩
+    | succ k ih =>
+      obtain ⟨n,reach,pos,neg⟩ := ih
+      exact ⟨_,(advance n reach).1,by omega,by omega⟩
+  obtain ⟨n,reach,pos,neg⟩ := far (lo.natAbs + hi.natAbs)
+  obtain ⟨_,lower,upper⟩ := advance n reach
+  omega
+
 namespace Returns
-
-/-- First origin where evaluation fails. For nonpositive offsets the
-outer increment fails first, so we never need to negate MIN. -/
-def firstFailure (q : Int) : Int := i64max - max q 0
-
-private theorem advance (s : Schema) (q b n : Int) (fq : i64 q = true) (fb : i64 b = true)
-    (lo : 0 ≤ n) (hi : n < i64max) :
-    execute {s with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted 0)]
-      (choiceOf (pureArms q b)) =
-    ((if n+1+q < b then [1,n+1,n+1] else [1,n+1]).map (row "n"),decide (firstFailure q ≤ n)) := by
-  have fit (a : Int) (l : 0 ≤ a) (h : a ≤ i64max) :
-      checked a = some (.scalar (.int a)) := by
-    unfold i64max at h
-    simp [checked,i64]
-    omega
-  let env := ("x",Value.scalar (.int (n+1))) :: receiver "n" n
-  let layout := {s with fields := [("n",.int)]}
-  have init : value layout true 16 (receiver "n" n) none (adjusted 0) =
-      some (.scalar (.int (n+1))) := by
-    change (do
-      let .scalar x ← checked (n+1) | none
-      applyBinary .add x (.int 0) : Option Value) = _
-    rw [fit (n+1) (by omega) (by omega)]
-    change checked (n+1+0) = _
-    rw [Int.add_zero,fit (n+1) (by omega) (by omega)]
-  have cond : value layout true 14 env (some .bool) (blockGuard q b) =
-      if firstFailure q ≤ n then none else some (.scalar (.bool (decide (n+1+q < b)))) := by
-    let inner := value layout true 13 env none (blockAt ⟨154,181⟩ ([bindX q],Witness.ref "x" 179))
-    change (do
-      let .scalar x ← inner | none
-      let .scalar y ← checked b | none
-      applyBinary .lt x y : Option Value) = _
-    have shadow : inner = checked (n+1+q) := by
-      have lit : value layout true 12 env none (sum q) = checked (n+1+q) := by
-        change (do
-          let .scalar y ← checked q | none
-          applyBinary .add (.int (n+1)) y : Option Value) = _
-        rw [show checked q = some (.scalar (.int q)) by simp [checked,fq]]
-        rfl
-      unfold inner blockAt bindX
-      rw [value]
-      simp only [pureBlock,List.foldlM_cons,List.foldlM_nil,bindLocal,Option.mapM_none,
-        Option.bind_eq_bind,Option.bind_some,pure,lit]
-      cases checked (n+1+q) <;> rfl
-    rw [shadow,show checked b = some (.scalar (.int b)) by simp [checked,fb]]
-    have ok : i64 (n+1+q) = true ↔ ¬ firstFailure q ≤ n := by
-      simp [i64,firstFailure,i64max] at fq hi ⊢
-      omega
-    unfold checked
-    split <;> rename_i h
-    · rw [ite_eq_right (ok.mp h)]
-      rfl
-    · have bad : firstFailure q ≤ n := Int.not_lt.mp (fun lt => h (ok.mpr (Int.not_le.mpr lt)))
-      rw [ite_eq_left bad]
-      rfl
-  change execute layout 16 (receiver "n" n) [bindAt (adjusted 0)] (choiceOf (pureArms q b)) = _
-  unfold execute bindAt
-  rw [statements]
-  simp only [bindLocal,Option.mapM_none,Option.bind_eq_bind,Option.bind_some,pure,init]
-  change action layout true 16 env (choiceOf (pureArms q b)) = _
-  change combine ([row "n" 1],false) (combine
-    (match value layout true 14 env (some .bool) (blockGuard q b) with
-      | some (.scalar (.bool true)) => ([row "n" (n+1)],false)
-      | some (.scalar (.bool false)) => ([],false)
-      | _ => ([],true)) ([row "n" (n+1)],false)) = _
-  rw [cond]
-  by_cases bad : firstFailure q ≤ n
-  · have off : ¬ n+1+q < b := by
-      simp [i64,firstFailure,i64max] at fb bad hi
-      omega
-    rw [ite_eq_left bad,ite_eq_right off,decide_eq_true bad]
-    rfl
-  · rw [ite_eq_right bad,decide_eq_false bad]
-    by_cases lt : n+1+q < b
-    · rw [ite_eq_left lt,decide_eq_true lt]; rfl
-    · rw [ite_eq_right lt,decide_eq_false lt]; rfl
 
 open _root_.Surface in
 private theorem fit_lit {s d env want k sp t}
@@ -135,37 +74,39 @@ private theorem fit_lit {s d env want k sp t}
       contradiction
     · rfl
 
-section Offset
-
+section Adjustment
 
 variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround} {m : BlockAt.MethodSites}
-  {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites} {limit q b : Int} {src : Source} {t : TFull}
-  (v : Valid (r.atThreshold limit d o h m u z p 0 q b) "demo" src)
+  {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites} {limit c q b : Int} {src : Source} {t : TFull}
+  (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src)
 
 include v
 
 open _root_.Surface BlockAt in
-/-- Both guard literals passed the independent reader, even when the
+/-- The initializer and guard literals passed the independent reader, even when the
 comparison never succeeds. -/
-theorem guard_fits : i64 q = true ∧ i64 b = true := by
-  have run : read (Witness.withMethods (m.threshold limit o h u [p.binding 0] (anyAt z (r.arms p q b)))) "demo" = some src :=
+theorem adjusted_fits : i64 c = true ∧ i64 q = true ∧ i64 b = true := by
+  have run : read (Witness.withMethods (m.threshold limit o h u [p.binding c] (anyAt z (r.arms p q b)))) "demo" = some src :=
     (d.read_eq _).symm.trans v.1
   unfold Witness.withMethods read at run
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
     Option.bind_eq_some_iff,pure,Option.some.injEq] at run
   obtain ⟨_,_,s,_,_,_,_,_,_,parts,rfl⟩ := run
-  obtain ⟨_,impl,_⟩ := sized_member parts (.impl (m.threshold limit o h u [p.binding 0] (anyAt z (r.arms p q b))))
+  obtain ⟨_,impl,_⟩ := sized_member parts (.impl (m.threshold limit o h u [p.binding c] (anyAt z (r.arms p q b))))
     (.tail _ (.tail _ (.head _)))
   simp only [Option.bind_eq_some_iff,Option.some.injEq] at impl
   obtain ⟨_,_,_,methods,rfl⟩ := impl
-  obtain ⟨_,step,_⟩ := sized_member methods (m.header u [p.binding 0] (anyAt z (r.arms p q b))).2
+  obtain ⟨_,step,_⟩ := sized_member methods (m.header u [p.binding c] (anyAt z (r.arms p q b))).2
     (.tail _ (.head _))
   simp only [functionSize,MethodSites.header,Witness.step,Witness.receiver,Option.bind_eq_bind,
     Option.bind_eq_some_iff,pure,Option.some.injEq] at step
   obtain ⟨_,_,_,_,_,_,_,rfl,_,_,t,loop,_,_,rfl⟩ := step
   simp only [block,ActionSites.binding,bindSite,List.forIn_cons,List.forIn_nil,
     Option.mapM_none,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at loop
-  obtain ⟨_,_,_,arms,rfl⟩ := loop
+  obtain ⟨_,⟨_,⟨_,_,_,rfl,_,init,_,_,rfl⟩,_⟩,_,arms,rfl⟩ := loop
+  unfold ActionSites.init at init
+  obtain ⟨_,_,_,_,_,addend,_⟩ := sum_input (.inl rfl) init
+  refine ⟨fit_lit addend,?_⟩
   unfold anyAt Returns.arms at arms
   rw [expr] at arms
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at arms
@@ -198,6 +139,296 @@ theorem guard_fits : i64 q = true ∧ i64 b = true := by
   obtain ⟨_,_,_,_,_,arg,_⟩ := sum_input (.inl rfl) sum
   exact fit_lit arg
 
+/-- Keep both initializer checks. Even a zero net stride cannot recover
+from overflow of n+1. Only a guard error preserves sibling results. -/
+theorem adjusted_rows (n : Int) :
+    successors src (row "n" n) =
+      if i64 (n+1) && i64 (n+1+c) then
+        if i64 (n+1+c+q) then
+          ((if n+1+c+q < b then [1,n+1+c,n+1+c] else [1,n+1+c]).map (row "n"),false)
+        else ([1,n+1+c].map (row "n"),true)
+      else ([],true) := by
+  obtain ⟨fc,fq,fb⟩ := adjusted_fits v
+  rw [raw_threshold v]
+  let layout := {src.layout with fields := [("n",.int)]}
+  have init : value layout true 16 (receiver "n" n) none (adjusted c) =
+      if i64 (n+1) then checked (n+1+c) else none := by
+    change (do
+      let .scalar x ← checked (n+1) | none
+      let .scalar y ← checked c | none
+      applyBinary .add x y : Option Value) = _
+    rw [show checked c = some (.scalar (.int c)) by simp [checked,fc]]
+    unfold checked
+    cases i64 (n+1) <;> rfl
+  change execute layout 16 (receiver "n" n) [bindAt (adjusted c)] (choiceOf (pureArms q b)) = _
+  unfold execute bindAt
+  rw [statements]
+  simp only [bindLocal,Option.mapM_none,Option.bind_eq_bind,Option.bind_some,pure,init]
+  cases h : i64 (n+1)
+  · rfl
+  simp only [ite_true,checked,Bool.true_and]
+  cases hc : i64 (n+1+c)
+  · rfl
+  let env := ("x",Value.scalar (.int (n+1+c))) :: receiver "n" n
+  have cond : value layout true 14 env (some .bool) (blockGuard q b) =
+      if i64 (n+1+c+q) then some (.scalar (.bool (decide (n+1+c+q < b)))) else none := by
+    let inner := value layout true 13 env none (blockAt ⟨154,181⟩ ([bindX q],Witness.ref "x" 179))
+    change (do
+      let .scalar x ← inner | none
+      let .scalar y ← checked b | none
+      applyBinary .lt x y : Option Value) = _
+    have shadow : inner = checked (n+1+c+q) := by
+      have lit : value layout true 12 env none (sum q) = checked (n+1+c+q) := by
+        change (do
+          let .scalar y ← checked q | none
+          applyBinary .add (.int (n+1+c)) y : Option Value) = _
+        rw [show checked q = some (.scalar (.int q)) by simp [checked,fq]]
+        rfl
+      unfold inner blockAt bindX
+      rw [value]
+      simp only [pureBlock,List.foldlM_cons,List.foldlM_nil,bindLocal,Option.mapM_none,
+        Option.bind_eq_bind,Option.bind_some,pure,lit]
+      cases checked (n+1+c+q) <;> rfl
+    rw [shadow,show checked b = some (.scalar (.int b)) by simp [checked,fb]]
+    unfold checked
+    cases i64 (n+1+c+q) <;> rfl
+  simp only [ite_true]
+  change action layout true 16 env (choiceOf (pureArms q b)) = _
+  change combine ([row "n" 1],false) (combine
+    (match value layout true 14 env (some .bool) (blockGuard q b) with
+      | some (.scalar (.bool true)) => ([row "n" (n+1+c)],false)
+      | some (.scalar (.bool false)) => ([],false)
+      | _ => ([],true)) ([row "n" (n+1+c)],false)) = _
+  rw [cond]
+  cases i64 (n+1+c+q)
+  · rfl
+  by_cases lt : n+1+c+q < b
+  · rw [ite_eq_left lt,decide_eq_true lt]; rfl
+  · rw [ite_eq_right lt,decide_eq_false lt]; rfl
+
+/-- Reachability uses a complete expansion. The comparison can remove
+a duplicate but cannot change this check or the two possible destinations. -/
+theorem adjusted_complete (n : Int) :
+    expansion (successors src (row "n" n)) ≠ none ↔
+      i64 (n+1) = true ∧ i64 (n+1+c) = true ∧ i64 (n+1+c+q) = true := by
+  rw [adjusted_rows v]
+  cases i64 (n+1) <;> cases i64 (n+1+c) <;> cases i64 (n+1+c+q) <;> simp [expansion]
+
+theorem adjusted_edge (n : Int) (s : Record) :
+    admitted src (successors src (row "n" n)) s ↔
+      expansion (successors src (row "n" n)) ≠ none ∧ (s = row "n" 1 ∨ s = row "n" (n+1+c)) := by
+  obtain ⟨_,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed v
+  have mem : (∃ rows, expansion (successors src (row "n" n)) = some rows ∧ s ∈ rows) ↔
+      expansion (successors src (row "n" n)) ≠ none ∧ (s = row "n" 1 ∨ s = row "n" (n+1+c)) := by
+    rw [adjusted_rows v]
+    split
+    · split
+      · split <;> simp [expansion]
+      · simp [expansion]
+    · simp [expansion]
+  rw [admitted,mem]
+  refine ⟨And.left,fun h => ⟨h,?_⟩⟩
+  rcases h.2 with rfl | rfl
+  · exact (preds 1).1
+  · exact (preds (n+1+c)).1
+
+private theorem adjusted_start : sourceReach src (row "n" 0) := by
+  obtain ⟨reset,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed v
+  apply Reachable.init
+  rw [reset]
+  exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+
+/-- If every reachable expansion succeeds, the last arm always supplies
+a bounded next value. Both positive and negative strides contradict this. -/
+theorem adjusted_stationary
+    (clean : ∀ n, sourceReach src (row "n" n) → expansion (successors src (row "n" n)) ≠ none) :
+    c = -1 := by
+  have zero : 1 + c = 0 := by
+    apply bounded_stride (lo := SpockIR.i64min) (hi := i64max)
+      (R := fun n => sourceReach src (row "n" n)) (adjusted_start v)
+    intro n path
+    have done := clean n path
+    have fit := ((adjusted_complete v n).mp done).2.1
+    rw [← Int.add_assoc]
+    exact ⟨.step path (.inl ((adjusted_edge v n _).mpr ⟨done,.inr rfl⟩)),by simpa [i64,SpockIR.i64min,i64max] using fit⟩
+  omega
+
+/-- The restored arm stutters, but the first arm still reaches 1.
+Even q = MAX leaves reset clean and fails only at the second state. -/
+theorem stationary_pair (eq : c = -1) (s : Record) :
+    sourceReach src s ↔ s = row "n" 0 ∨ s = row "n" 1 := by
+  subst c
+  constructor
+  · intro path
+    induction path with
+    | init h =>
+      obtain ⟨reset,_,_,_⟩ := BlockAt.MethodSites.threshold_fixed v
+      obtain ⟨⟨_,done,mem⟩,_⟩ := h
+      rw [reset] at done
+      cases done
+      exact .inl (List.mem_singleton.mp mem)
+    | step _ edge ih =>
+      rcases edge with h | rfl
+      · rcases ih with rfl | rfl
+        · exact ((adjusted_edge v 0 _).mp h).2.symm
+        · rcases ((adjusted_edge v 1 _).mp h).2 with rfl | rfl <;> exact .inr rfl
+      · exact ih
+  · rintro (rfl | rfl)
+    · exact adjusted_start v
+    · have done := (adjusted_complete v 0).mpr
+        ⟨by decide,by decide,by simpa using (adjusted_fits v).2.1⟩
+      exact .step (adjusted_start v) (.inl ((adjusted_edge v 0 _).mpr ⟨done,.inl rfl⟩))
+
+theorem adjusted_clean :
+    (∀ s, sourceReach src s → expansion (successors src s) ≠ none) ↔
+      c = -1 ∧ q < i64max := by
+  have fq := (adjusted_fits v).2.1
+  constructor
+  · intro clean
+    have eq := adjusted_stationary v (fun _ => clean _)
+    have one := (stationary_pair v eq _).mpr (.inr rfl)
+    have fit := ((adjusted_complete v 1).mp (clean _ one)).2.2
+    simp [i64] at fit
+    exact ⟨eq,by unfold i64max; omega⟩
+  · rintro ⟨eq,lt⟩ s path
+    simp [i64] at fq
+    unfold i64max at lt
+    rcases (stationary_pair v eq s).mp path with rfl | rfl <;>
+      rw [adjusted_complete v] <;> simp [i64] <;> omega
+
+theorem adjusted_safe :
+    SourceSafe src ↔ c = -1 ∧ q < i64max ∧ 1 < limit := by
+  obtain ⟨_,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed v
+  constructor
+  · intro safe
+    obtain ⟨eq,lt⟩ := (adjusted_clean v).mp (by
+      intro s path
+      obtain ⟨_,done,_⟩ := (safe s path).2
+      rw [done]
+      simp)
+    have hit := (safe _ ((stationary_pair v eq _).mpr (.inr rfl))).1
+    rw [(preds 1).2] at hit
+    exact ⟨eq,lt,by simpa using hit⟩
+  · rintro ⟨eq,lt,bound⟩ s path
+    have done := (adjusted_clean v).mpr ⟨eq,lt⟩ s path
+    have good (n : Int) (hi : n ≤ 1) (ok : expansion (successors src (row "n" n)) ≠ none) :
+        predicate src.layout src.invariant (row "n" n) = some true ∧
+        ∃ rows, expansion (successors src (row "n" n)) = some rows ∧ rows ≠ [] := by
+      obtain ⟨⟨rows,complete,mem⟩,_⟩ := (adjusted_edge v n _).mpr ⟨ok,.inl rfl⟩
+      exact ⟨by rw [(preds n).2,decide_eq_true (by omega)],rows,complete,List.ne_nil_of_mem mem⟩
+    rcases (stationary_pair v eq s).mp path with rfl | rfl <;> exact good _ (by decide) done
+
+variable (a : ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init c)
+    (r.arms p q b) (r.writes p) src t)
+
+include a
+
+/-- NextC keeps the two candidates on a guard failure, but there are
+none on either initializer failure. LocalC separately tests the flag. -/
+theorem adjusted_typed_edge (n : Int) (s : Val) :
+    t.model.M.NextC (.int n) s ↔
+      (i64 (n+1) = true ∧ i64 (n+1+c) = true) ∧ (s = .int 1 ∨ s = .int (n+1+c)) := by
+  obtain ⟨next,model⟩ := a.exactModel
+  have raw := adjusted_rows v n
+  simp only [Bool.and_eq_true] at raw
+  unfold Pipeline.Model.NextC Pipeline.Model.Next
+  by_cases init : i64 (n+1) = true ∧ i64 (n+1+c) = true
+  · rw [and_iff_right init]
+    rw [ite_eq_left init] at raw
+    have mem : s ∈ (t.model.M.evA (targetEnv n) t.model.M.next).1 ↔
+        s = .int 1 ∨ s = .int (n+1+c) := by
+      split at raw
+      · rw [a.outcome raw]
+        split <;> simp
+      · rw [a.outcome raw]
+        simp
+    unfold targetEnv at mem
+    rw [mem]
+    refine ⟨And.left,fun edge => ⟨edge,?_⟩⟩
+    rw [model]
+    rcases edge with rfl | rfl <;> rfl
+  · rw [ite_eq_right init] at raw
+    have empty := a.outcome (ns := []) raw
+    unfold targetEnv at empty
+    simp [empty,init]
+
+theorem stationary_typed (eq : c = -1) (s : Val) :
+    typedReach t.model.M s ↔ s = .int 0 ∨ s = .int 1 := by
+  subst c
+  constructor
+  · intro path
+    induction path with
+    | init h =>
+      obtain ⟨next,model⟩ := a.exactModel
+      rw [model] at h
+      exact .inl (List.mem_singleton.mp h.1)
+    | step _ edge ih =>
+      rcases edge with h | rfl
+      · rcases ih with rfl | rfl
+        · exact ((adjusted_typed_edge v a 0 _).mp h).2.symm
+        · rcases ((adjusted_typed_edge v a 1 _).mp h).2 with rfl | rfl <;> exact .inr rfl
+      · exact ih
+  · have zero : typedReach t.model.M (.int 0) := by
+      obtain ⟨next,model⟩ := a.exactModel
+      rw [model]
+      exact .init ⟨.head _,rfl⟩
+    rintro (rfl | rfl)
+    · exact zero
+    · exact .step zero (.inl ((adjusted_typed_edge v a 0 _).mpr ⟨by decide,.inl rfl⟩))
+
+/-- The witness is reached by complete source steps. No hypothesis of
+total expansion, or reflection of arbitrary typed paths, is needed. -/
+theorem adjusted_failure :
+    (∃ n, sourceReach src (row "n" n) ∧ typedReach t.model.M (.int n) ∧
+      expansion (successors src (row "n" n)) = none ∧
+      (t.model.M.evA (targetEnv n) t.model.M.next).2 = true) ↔ c ≠ -1 ∨ q = i64max := by
+  have fq := (adjusted_fits v).2.1
+  have hi : q ≤ i64max := by simp [i64] at fq; exact fq.2
+  constructor
+  · rintro ⟨n,path,_,failed,_⟩
+    have bad : ¬ (c = -1 ∧ q < i64max) :=
+      fun h => (adjusted_clean v).mpr h _ path failed
+    omega
+  · intro bad
+    have witness : ∃ s, sourceReach src s ∧ expansion (successors src s) = none := by
+      apply Classical.byContradiction
+      intro no
+      have clean := (adjusted_clean v).mp (fun s path fail => no ⟨s,path,fail⟩)
+      omega
+    obtain ⟨s,path,fail⟩ := witness
+    obtain ⟨n,rfl,target⟩ := a.paths.forward s path
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,same⟩ := a.accepted
+    obtain ⟨_,_,_,flag⟩ := same n
+    refine ⟨n,path,target,fail,?_⟩
+    rw [← flag]
+    simpa [expansion] using fail
+
+omit a in
+theorem adjusted_global :
+    ∃ t, ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init c)
+        (r.arms p q b) (r.writes p) src t ∧
+      (SourceSafe src ↔ c = -1 ∧ q < i64max ∧ 1 < limit) ∧
+      (Pipeline.SafeC t.model.M ↔ c = -1 ∧ q < i64max ∧ 1 < limit) := by
+  obtain ⟨t,agree⟩ := accepted_threshold v
+  exact ⟨t,agree,adjusted_safe v,agree.safety.symm.trans (adjusted_safe v)⟩
+
+end Adjustment
+
+/-- First origin where evaluation fails. For nonpositive offsets the
+outer increment fails first, so we never need to negate MIN. -/
+def firstFailure (q : Int) : Int := i64max - max q 0
+
+section Offset
+
+variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround} {m : BlockAt.MethodSites}
+  {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites} {limit q b : Int} {src : Source} {t : TFull}
+  (v : Valid (r.atThreshold limit d o h m u z p 0 q b) "demo" src)
+
+include v
+
+theorem guard_fits : i64 q = true ∧ i64 b = true :=
+  (adjusted_fits v).2
+
 theorem failure_window : 0 ≤ firstFailure q ∧ firstFailure q ≤ i64max := by
   have fit := (guard_fits v).1
   simp [i64,firstFailure,i64max] at fit ⊢
@@ -208,8 +439,22 @@ rows. The comparison controls duplication, the offset controls failure. -/
 theorem offset_rows (n : Int) (lo : 0 ≤ n) (hi : n < i64max) :
     successors src (row "n" n) =
       ((if n+1+q < b then [1,n+1,n+1] else [1,n+1]).map (row "n"),decide (firstFailure q ≤ n)) := by
-  rw [raw_threshold v]
-  exact advance _ q b n (guard_fits v).1 (guard_fits v).2 lo hi
+  obtain ⟨fq,fb⟩ := guard_fits v
+  have fit : i64 (n+1) = true := by
+    simp [i64]
+    unfold i64max at hi
+    omega
+  have ok : i64 (n+1+q) = true ↔ ¬ firstFailure q ≤ n := by
+    simp [i64,firstFailure,i64max] at fq hi ⊢
+    omega
+  rw [adjusted_rows v]
+  simp only [Int.add_zero,fit,Bool.true_and,ite_true,ok]
+  by_cases bad : firstFailure q ≤ n
+  · have off : ¬ n+1+q < b := by
+      simp [i64,firstFailure,i64max] at fb bad hi
+      omega
+    simp [bad,off]
+  · simp [bad]
 
 theorem offset_end : successors src (row "n" i64max) = ([].map (row "n"),true) := by
   rw [raw_threshold v]
@@ -223,11 +468,6 @@ theorem offset_expansion (n : Int) (lo : 0 ≤ n) (hi : n ≤ i64max) :
   · rw [offset_rows v n lo lt]
     simp [expansion]
 
-omit v in
-private theorem candidates {q b : Int} {α : Type} (f : Int → α) (n : Int) (s : α) :
-    s ∈ (if n+1+q < b then [1,n+1,n+1] else [1,n+1]).map f ↔ s = f 1 ∨ s = f (n+1) := by
-  split <;> simp
-
 theorem offset_source (s : Record) :
     sourceReach src s ↔ ∃ n, 0 ≤ n ∧ n ≤ firstFailure q ∧ s = row "n" n := by
   obtain ⟨reset,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed v
@@ -239,17 +479,9 @@ theorem offset_source (s : Record) :
       Option.some.injEq,exists_eq_left',List.mem_singleton]
     exact ⟨And.left,by rintro rfl; exact ⟨rfl,(preds 0).1⟩⟩
   · intro n lo hi y
-    have top := (failure_window v).2
-    rcases (Int.lt_or_eq_of_le hi).symm with rfl | lt
-    · rw [admitted,(offset_expansion v _ lo top).mpr (by omega)]
-      simp
-    · rw [offset_rows v n lo (by omega),decide_eq_false (Int.not_le.mpr lt),and_iff_right lt]
-      simp only [admitted,expansion,Bool.false_eq_true,ite_false,Option.some.injEq,
-        exists_eq_left',candidates]
-      refine ⟨And.left,fun edge => ⟨edge,?_⟩⟩
-      rcases edge with rfl | rfl
-      · exact (preds 1).1
-      · exact (preds (n+1)).1
+    have bound := Int.le_trans hi (failure_window v).2
+    rw [adjusted_edge v]
+    simp only [ne_eq,offset_expansion v n lo bound,Int.not_le,Int.add_zero]
 
 variable (a : ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init 0)
     (r.arms p q b) (r.writes p) src t)
@@ -266,19 +498,11 @@ theorem offset_typed (s : Val) :
     rw [List.mem_singleton]
     exact ⟨And.left,by rintro rfl; exact ⟨rfl,rfl⟩⟩
   · intro n lo hi y
-    unfold Pipeline.Model.NextC Pipeline.Model.Next
-    rcases (Int.lt_or_eq_of_le hi).symm with rfl | lt
-    · have last := a.outcome (offset_end v)
-      unfold targetEnv at last
-      simp [last]
-    · have raw := a.outcome (offset_rows v n lo lt)
-      unfold targetEnv at raw
-      rw [raw,and_iff_right lt]
-      change (y ∈ _ ∧ _) ↔ _
-      rw [candidates]
-      refine ⟨And.left,fun edge => ⟨edge,?_⟩⟩
-      rw [model]
-      rcases edge with rfl | rfl <;> rfl
+    have fit : i64 (n+1) = true ↔ n < i64max := by
+      simp [i64,i64max]
+      omega
+    rw [adjusted_typed_edge v a]
+    simp only [Int.add_zero,fit,and_self]
 
 /-- Candidate membership can reach MAX even through failed expansions.
 No representable strict bound holds at that state. -/
