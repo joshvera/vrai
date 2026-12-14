@@ -742,7 +742,23 @@ open Surface
             ``Witness.IntScope.no_group, ``Witness.IntScope.gain,
             ``Witness.IntScope.endpoint, ``Witness.IntScope.intBlock,
             ``Witness.IntScope.intGroup, ``Witness.IntScope.order,
-            ``TypedChain.Branch.blocks_complete, ``Witness.IntScope.complete] do
+            ``TypedChain.Branch.blocks_complete, ``Witness.IntScope.complete,
+            ``TypedChain.Branch.number_block, ``TypedChain.Branch.path_tags,
+            ``TypedChain.Branch.tag_block, ``TypedChain.Branch.equalityBy,
+            ``TypedChain.Branch.scheduleBy, ``TypedChain.Branch.prefix_series,
+            ``TypedChain.Branch.recognized_series, ``TypedChain.Branch.class_cases,
+            ``TypedChain.Branch.prefix_binding, ``TypedChain.Branch.Numeric.classified,
+            ``TypedChain.Branch.Series.classified, ``TypedChain.Branch.Side.classified,
+            ``TypedChain.Branch.BlockShape.recognized, ``TypedChain.Branch.classified_traces,
+            ``TypedChain.Branch.schedule_recognized, ``TypedChain.Branch.include_blocks,
+            ``TypedChain.Branch.structural_step, ``TypedChain.Branch.structural_terms,
+            ``Witness.Derived.shape, ``Witness.Derived.valid,
+            ``Witness.Derived.selection, ``Witness.Derived.boundary,
+            ``Witness.Derived.coverage, ``Witness.Derived.outside,
+            ``Witness.Derived.first_kind, ``Witness.Derived.excluded,
+            ``Witness.Derived.gain, ``Witness.Derived.bareMark,
+            ``Witness.Derived.number_order, ``Witness.Derived.order,
+            ``TypedChain.Branch.structural_complete, ``Witness.Derived.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

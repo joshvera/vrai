@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.FragmentBranchDerive
 import Pipeline.Surface.Tr.FragmentBranchAdvance
 import Pipeline.Surface.Tr.FragmentBranchRender
 import Pipeline.Surface.Tr.FragmentScopeTerms
@@ -75,9 +76,15 @@ def BlockCoverage (g : Graph) : Prop :=
 theorem include_mixed (cases : MixedCoverage g) : BlockCoverage g :=
   fun f hf h mem => (cases f hf h mem).imp_right Interleaved.blocks
 
-theorem block_step {f label} (v : Valid g m src) (hf : g.files = [f])
+def StructuralCoverage (g : Graph) : Prop :=
+  ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Covered h ∨ recognized h = true
+
+theorem include_blocks (cases : BlockCoverage g) : StructuralCoverage g :=
+  fun f hf h mem => (cases f hf h mem).imp_right BlockShape.recognized
+
+theorem structural_step {f label} (v : Valid g m src) (hf : g.files = [f])
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
-    (form : Covered h ∨ BlockShape h) :
+    (form : Covered h ∨ recognized h = true) :
     Advance src.layout h (fun id mid =>
       After h (MixedPost src.layout h) id mid ∧
       (¬ (Scoped.Shape h ∨ ¬ Prior h) → Saved src.layout id h mid)) := by
@@ -88,10 +95,10 @@ theorem block_step {f label} (v : Valid g m src) (hf : g.files = [f])
     exact ⟨mid,run,tail,mode,units,keep,tables,(fun last body unchanged =>
       ⟨fun _ => read last body unchanged,fun miss => (miss earlier).elim⟩),saved⟩
   have shape := form.resolve_left earlier
-  obtain ⟨ps,ws,plan⟩ := scheduleWith numeric v hf mem shape
+  obtain ⟨ps,ws,plan⟩ := schedule_recognized v hf mem shape
   have checked : Advance src.layout h (After h (Final h ps)) := by
     obtain ⟨_,_,_,_,_,_,_,body,line,lim⟩ := plan
-    exact advance_line shape.1 body line lim
+    exact advance_line (recognized_series shape).1 body line lim
   obtain ⟨mid,run,tail,mode,units,keep,tables,read⟩ :=
     checked ready scalar basis ds
   exact ⟨mid,run,tail,mode,units,keep,tables,(fun last body unchanged =>
@@ -99,6 +106,14 @@ theorem block_step {f label} (v : Valid g m src) (hf : g.files = [f])
       have final := read last body unchanged
       exact ⟨ps,ws,plan,final,final.1,fun m mem => final.2 m (plan.perm.mem_iff.mpr mem)⟩⟩),
     fun miss => (miss (.inr (fun old => earlier (.inl old)))).elim⟩
+
+theorem block_step {f label} (v : Valid g m src) (hf : g.files = [f])
+    (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
+    (form : Covered h ∨ BlockShape h) :
+    Advance src.layout h (fun id mid =>
+      After h (MixedPost src.layout h) id mid ∧
+      (¬ (Scoped.Shape h ∨ ¬ Prior h) → Saved src.layout id h mid)) :=
+  structural_step v hf layout mem (form.imp_right BlockShape.recognized)
 
 theorem mixed_step {f label} (v : Valid g m src) (hf : g.files = [f])
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
@@ -120,7 +135,7 @@ theorem Schedule.translated {ps ws last id} (kind : h.2.kind = .fn) (sig : Signa
   obtain ⟨t,run⟩ := render_line (sp := sp) chain seen plain (k := 999) (by omega)
   exact ⟨t,Deep.predicate sig shape plain arity run⟩
 
-theorem block_terms (v : Valid g m src) (cases : BlockCoverage g) :
+theorem structural_terms (v : Valid g m src) (cases : StructuralCoverage g) :
     ∃ f mo sp xs ys paths id st checked last,
       Checked g m f src mo sp xs ys paths id st checked last ∧
       Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
@@ -128,17 +143,17 @@ theorem block_terms (v : Valid g m src) (cases : BlockCoverage g) :
   have fields : ∃ label, src.layout.fields = [(label,.int)] := by
     apply Classify.fields_of_actions v
     intro file hf k mem act
-    rcases cases file hf k mem with ((((old | ⟨fn,_⟩) | ⟨_,u⟩) | ⟨fn,_⟩) | ⟨fn,_⟩) | ⟨fn,_⟩
+    rcases cases file hf k mem with ((((old | ⟨fn,_⟩) | ⟨_,u⟩) | ⟨fn,_⟩) | ⟨fn,_⟩) | ok
     · exact old
     · cases fn.symm.trans act
     · cases u.kind.symm.trans act
     · cases fn.symm.trans act
     · cases fn.symm.trans act
-    · cases fn.symm.trans act
+    · cases (recognized_series ok).1.symm.trans act
   obtain ⟨_,layout⟩ := fields
   obtain ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,tables,scalar,unit,post⟩ :=
     produced_for (test := fun h => Scoped.Shape h ∨ ¬ Prior h) (reads := MixedPost src.layout) v layout
-      (fun hf h mem => block_step v hf layout mem (cases _ (by rw [hf]; simp) h mem))
+      (fun hf h mem => structural_step v hf layout mem (cases _ (by rw [hf]; simp) h mem))
   have all : Translations f id last := by
     intro h mem
     obtain ⟨read,saved⟩ := post h mem
@@ -154,9 +169,16 @@ theorem block_terms (v : Valid g m src) (cases : BlockCoverage g) :
       obtain ⟨_,_,plan,final,_⟩ := prev.2 prior
       exact plan.translated (Or.resolve_left earlier prior).1 sig final r.plain
     obtain ⟨_,_,plan,final,_⟩ := read.2 earlier
-    exact plan.translated (form.resolve_left earlier).1 sig final r.plain
+    exact plan.translated (recognized_series (form.resolve_left earlier)).1 sig final r.plain
   exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,r.selected_terms scalar unit all,
     tables,fun h mem => (post h mem).1⟩
+
+theorem block_terms (v : Valid g m src) (cases : BlockCoverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      ∀ h ∈ f.ast.items.flatMap headers, MixedPost src.layout h last :=
+  structural_terms v (include_blocks cases)
 
 theorem mixed_terms (v : Valid g m src) (cases : MixedCoverage g) :
     ∃ f mo sp xs ys paths id st checked last,
