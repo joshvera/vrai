@@ -121,7 +121,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.Earlier.start, ``ChoiceList.Earlier.push, ``ChoiceList.Initializer.integer, ``ChoiceList.PrefixIn.derive,
       ``ChoiceList.ScopedArm.afterIn, ``ChoiceList.ScopedArm.namedIn, ``ChoiceList.DirectIn.scoped,
       ``ChoiceList.guarded_copy_arms, ``ChoiceList.guarded_copy_control,
-      ``ChoiceList.inherited_copy_arms, ``ChoiceList.inherited_copy_control, ``ChoiceList.bare_fallback] do
+      ``ChoiceList.inherited_copy_arms, ``ChoiceList.inherited_copy_control, ``ChoiceList.bare_fallback,
+      ``ChoiceList.choice_children, ``ChoiceList.Arm.casesIn, ``ChoiceList.Arm.prepend,
+      ``ChoiceList.choice_placed, ``ChoiceList.root_placed, ``ChoiceList.Arms.directIn, ``ChoiceList.DirectIn.atRoot,
+      ``ChoiceList.endpoint_control, ``ChoiceList.choice_depth_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1002,7 +1005,42 @@ private def bareMutations : IO Unit := do
   let bad := ChoiceList.model (ChoiceList.unusedTag "A")
   let .error _ := accept bad "demo" | throw (IO.userError "accepted tag in an integer field")
 
+/-- Compact records leave room for a ninth arm. Check the arity
+guard independently of the ten-byte minimum in the Arm grammar. -/
+private def compactArms (n : Nat) := (List.range n).map fun i =>
+  let lo := 144+9*i
+  Fragment.Witness.ret lo (lo+9) (.mk (.int (Int.ofNat i)) ⟨lo+7,lo+8⟩)
+
+private def choiceBoundaries : IO Unit := do
+  for nested in [false,true] do
+    let build := fun n =>
+      let es := compactArms n
+      ChoiceList.model (if nested then [ChoiceList.anyAt ⟨143,229⟩ es] else es)
+    let _ ← check "eight compact arms" (build 8) 7 [0,1,2,3,4,5,6,7] false (report := false)
+    for n in [0,9] do
+      let g := build n
+      unless Fragment.wellFormed g && (Fragment.read g "demo").isNone do
+        throw (IO.userError s!"arity rejection failed for {n} arms, nested={nested}")
+  let exactEnd := ChoiceList.model [readX 220]
+  unless (Fragment.read exactEnd "demo").isSome && !Fragment.wellFormed exactEnd &&
+      (Fragment.bounded exactEnd "demo").isNone do
+    throw (IO.userError "missing closing byte did not isolate placement failure")
+  let _ ← check "last legal read" (ChoiceList.model [readX 219]) 7 [9] false (report := false)
+  let env : Fragment.Env := [("x",.int),("self",.state)]
+  for i in [9,10] do
+    let child := ChoiceList.tower i
+    let g := ChoiceList.model [child]
+    let some src := Fragment.read g "demo" | throw (IO.userError "unreadable depth control")
+    let run := fun d e => Fragment.expr src.layout true d env true (some .state) e
+    unless Fragment.wellFormed g && src.size.nodes == 56+i && src.size.depth == 7+i &&
+        ((run 16 (ChoiceList.choiceOf [child])).map (·.size.depth)) == some (3+i) &&
+        ((run 15 child).map (·.size.depth)) == some (2+i) &&
+        (Fragment.bounded g "demo").isSome == (i == 9) do
+      throw (IO.userError s!"wrong root or child depth for {i} wrappers")
+  let _ ← check "full depth choice" (ChoiceList.model [ChoiceList.tower 9]) 7 [9] false (report := false)
+
 #eval show IO Unit from do
+  choiceBoundaries
   bareMutations
   enumMutations
   namedMutations

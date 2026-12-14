@@ -350,42 +350,44 @@ def Input (s : Schema) (e : SExpr) :=
   ∃ t, expr s true 15 [("x",.int),("self",.state)] true (some .state) e = some t ∧
     t.size.depth ≤ 11
 
-theorem inputs {es src} (v : Valid (model es) "demo" src) :
-    src.layout.enums = [("E",["A","B"])] ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
-    ∀ e ∈ es, Input src.layout e := by
-  obtain ⟨enums,_,run,depth⟩ := step_depth v
-  simp only [block,lexicalLet,List.forIn_cons,List.forIn_nil,Option.mapM_none,Option.bind_eq_bind,
-    Option.bind_eq_some_iff,pure,Option.some.injEq] at run
-  obtain ⟨_,⟨_,⟨_,name,_,rfl,a,init,_,_,rfl⟩,rest⟩,_,arms,rfl⟩ := run
-  rw [show one (Witness.path "x" 122) = some "x" by rfl] at name
-  cases name
-  cases rest
-  rw [(sum_input (Or.inl rfl) (l := firstSum) init).1] at arms
-  unfold choiceOf at arms
-  rw [expr] at arms
-  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at arms
-  obtain ⟨_,guarded,sizes,branches,rfl⟩ := arms
+/-- The child offset r is zero for the outer choice. In an inner
+choice it includes the size of the parent. Keep the actual arity guard
+separate from how many alternatives happen to fit in the byte range. -/
+theorem choice_children {s env d p es t r}
+    (run : expr s true (d+1) env true (some .state) (anyAt p es) = some t)
+    (size : t.size.depth + r ≤ 12) :
+    1 ≤ es.length ∧ es.length ≤ 8 ∧ ∀ e ∈ es, ∃ u,
+      expr s true d env true (some .state) e = some u ∧ u.size.depth + r ≤ 11 := by
+  unfold anyAt at run
+  rw [expr] at run
+  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+  obtain ⟨_,guarded,sizes,branches,rfl⟩ := run
   unfold guard at guarded
   split at guarded <;> try contradiction
   rename_i ok
   simp at ok
-  refine ⟨enums,?_,ok.2,?_⟩
-  · exact List.length_pos_iff.mpr ok.1
+  refine ⟨List.length_pos_iff.mpr ok.1,ok.2,?_⟩
   intro e mem
   obtain ⟨_,hit,small⟩ := sized_member branches e mem
   simp only [Option.bind_eq_some_iff,Option.some.injEq] at hit
   obtain ⟨t,check,_,_,rfl⟩ := hit
-  have lower := child_depth (x := node sizes) (.head [node [leaf,a.size]])
   refine ⟨t,check,?_⟩
-  change (node [node sizes,node [leaf,a.size]]).depth + 3 ≤ 16 at depth
+  change (node sizes).depth + r ≤ 12 at size
   omega
 
-def InputAt (s : Schema) (j d : Nat) (e : SExpr) :=
-  ∃ t, expr s true d [("x",.int),("self",.state)] true (some .state) e = some t ∧
-    t.size.depth + j ≤ 11
+section
+variable {env : Env} {d j : Nat} {p : Span} {es : List SExpr} {s : Schema}
 
-theorem InputAt.block {d j p s b} (input : InputAt s j (d+1) (blockAt p b)) :
-    ∃ t, Fragment.block s true (expr s true d) [("x",.int),("self",.state)] true (some .state)
+def InputIn (s : Schema) (env : Env) (j d : Nat) (e : SExpr) :=
+  ∃ t, expr s true d env true (some .state) e = some t ∧ t.size.depth + j ≤ 11
+
+theorem InputIn.children (input : InputIn s env j (d+1) (anyAt p es)) :
+    1 ≤ es.length ∧ es.length ≤ 8 ∧ ∀ e ∈ es, InputIn s env (j+1) d e := by
+  obtain ⟨_,run,size⟩ := input
+  exact choice_children (r := j+1) run (by omega)
+
+theorem InputIn.block {b} (input : InputIn s env j (d+1) (blockAt p b)) :
+    ∃ t, Fragment.block s true (expr s true d) env true (some .state)
       (.mk b.1 b.2 p) = some t ∧ t.size.depth + j ≤ 10 := by
   obtain ⟨_,hit,size⟩ := input
   unfold blockAt at hit
@@ -396,6 +398,32 @@ theorem InputAt.block {d j p s b} (input : InputAt s j (d+1) (blockAt p b)) :
   refine ⟨v,ok,?_⟩
   change (node [v.size]).depth + j ≤ 11 at size
   omega
+
+end
+
+theorem inputs {es src} (v : Valid (model es) "demo" src) :
+    src.layout.enums = [("E",["A","B"])] ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
+    ∀ e ∈ es, Input src.layout e := by
+  obtain ⟨enums,_,run,depth⟩ := step_depth v
+  simp only [block,lexicalLet,List.forIn_cons,List.forIn_nil,Option.mapM_none,Option.bind_eq_bind,
+    Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+  obtain ⟨_,⟨_,⟨_,name,_,rfl,a,init,_,_,rfl⟩,rest⟩,t,arms,rfl⟩ := run
+  rw [show one (Witness.path "x" 122) = some "x" by rfl] at name
+  cases name
+  cases rest
+  rw [(sum_input (Or.inl rfl) (l := firstSum) init).1] at arms
+  have lower := child_depth (x := t.size) (.head [node [leaf,a.size]])
+  change (node [t.size,node [leaf,a.size]]).depth + 3 ≤ 16 at depth
+  exact ⟨enums,choice_children (p := ⟨142,230⟩) (es := es) (r := 0) arms (by omega)⟩
+
+def InputAt (s : Schema) (j d : Nat) (e : SExpr) :=
+  ∃ t, expr s true d [("x",.int),("self",.state)] true (some .state) e = some t ∧
+    t.size.depth + j ≤ 11
+
+theorem InputAt.block {d j p s b} (input : InputAt s j (d+1) (blockAt p b)) :
+    ∃ t, Fragment.block s true (expr s true d) [("x",.int),("self",.state)] true (some .state)
+      (.mk b.1 b.2 p) = some t ∧ t.size.depth + j ≤ 10 := by
+  exact InputIn.block (j := j) (env := [("x",.int),("self",.state)]) input
 
 theorem InputAt.initializer {s j d lo pos e} (a : InputAt s j (d+1) (compute lo pos e)) :
     ∃ t, expr s true d [("x",.int),("self",.state)] false none e = some t ∧

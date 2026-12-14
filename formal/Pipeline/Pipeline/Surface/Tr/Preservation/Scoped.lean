@@ -102,42 +102,6 @@ theorem localResult_fit (pos : Nat) : Fits ⟨pos,pos+10⟩ (localResult pos) :=
   constructor <;> constructor <;>
     simp [localResult,returned,xNames,Syntax.Inside,Mixed.Distinct,Span.mk.injEq]
 
-def InputIn (s : Schema) (env : Env) (j d : Nat) (e : SExpr) :=
-  ∃ t, expr s true d env true (some .state) e = some t ∧ t.size.depth + j ≤ 11
-
-theorem InputIn.children (input : InputIn s env j (d+1) (anyAt p es)) :
-    1 ≤ es.length ∧ es.length ≤ 8 ∧ ∀ e ∈ es, InputIn s env (j+1) d e := by
-  obtain ⟨_,run,size⟩ := input
-  unfold anyAt at run
-  rw [expr] at run
-  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
-  obtain ⟨_,guarded,sizes,branches,rfl⟩ := run
-  unfold guard at guarded
-  split at guarded <;> try contradiction
-  rename_i ok
-  simp at ok
-  refine ⟨List.length_pos_iff.mpr ok.1,ok.2,?_⟩
-  intro e mem
-  obtain ⟨_,hit,small⟩ := sized_member branches e mem
-  simp only [Option.bind_eq_some_iff,Option.some.injEq] at hit
-  obtain ⟨t,check,_,_,rfl⟩ := hit
-  refine ⟨t,check,?_⟩
-  change (node sizes).depth + j ≤ 11 at size
-  omega
-
-theorem InputIn.block {b} (input : InputIn s env j (d+1) (blockAt p b)) :
-    ∃ t, Fragment.block s true (expr s true d) env true (some .state)
-      (.mk b.1 b.2 p) = some t ∧ t.size.depth + j ≤ 10 := by
-  obtain ⟨_,hit,size⟩ := input
-  unfold blockAt at hit
-  rw [expr] at hit
-  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
-  obtain ⟨v,ok,rfl⟩ := hit
-  have smaller := child_depth (x := v.size) (.head [])
-  refine ⟨v,ok,?_⟩
-  change (node [v.size]).depth + j ≤ 11 at size
-  omega
-
 /-- The span bounds the cost of bindings and guards. The depth pays for
 entering blocks and choices. Each child is checked at the actual residual
 fuel, so its siblings can independently spend that same amount. -/

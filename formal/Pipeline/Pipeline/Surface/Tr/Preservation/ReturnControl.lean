@@ -428,5 +428,54 @@ theorem inherited_copy_control :
     atInput v c 9223372036854775804 [9223372036854775806,9223372036854775806] true ?_⟩
   rw [observed_iff]; decide +kernel
 
+/-- The endpoint at 230 passes the legacy shape and source typing
+checks. The parent still needs a closing byte after the last arm. -/
+theorem endpoint_control :
+    (∃ w, Arms 143 [readX 220] w) ∧
+    (Fragment.read (model [readX 220]) "demo").isSome = true ∧
+    (¬ ∃ src, Valid (model [readX 220]) "demo" src) ∧
+    (∃ (w : Writes) (src : Source), Valid (model [readX 219]) "demo" src ∧
+      Resolved (model [readX 219]) src (w.types ++ sumWrites) w.names) := by
+  refine ⟨⟨_,.cons (.read 220) (by unfold Syntax.Inside; decide) (.nil _)⟩,by decide +kernel,?_,?_⟩
+  · rintro ⟨src,v⟩
+    have strict : 230 < 230 := (root_placed v _ (.head _)).2.2
+    exact Nat.lt_irrefl _ strict
+  · have good : observed (model [readX 219]) 7 ([row "n" 9],false) := by
+      rw [observed_iff]; decide +kernel
+    obtain ⟨src,v,_⟩ := good
+    have shape := Arms.cons (lo := 143) (.read 219) (by unfold Syntax.Inside; decide) (.nil _)
+    exact ⟨_,src,v,(accepted shape v).2.2⟩
+
+def tower : Nat → SExpr
+  | 0 => readX 160
+  | n+1 => anyAt ⟨159-n,171+n⟩ [tower n]
+
+private theorem tower_direct (n lo hi : Nat) (left : lo ≤ 160-n) (cap : n ≤ 10)
+    (right : 170+n < hi) : DirectIn ["x"] lo hi [tower n]
+      ((localResult 160).thenWrite ⟨[],[]⟩) := by
+  induction n generalizing lo hi with
+  | zero => exact .cons (.read 160) left right (.nil _ _)
+  | succ n ih =>
+    have inner := ih (159-n+1) (171+n) (by omega) (by omega) (by omega)
+    simpa [tower,Writes.thenWrite] using DirectIn.fork (lo := lo) (hi := hi)
+      ⟨159-n,171+n⟩ inner (by dsimp; omega) (by dsimp; omega) (.nil _ _)
+
+/-- The root can have depth twelve. One extra wrapper remains
+well-formed and readable but exceeds the independent file depth. -/
+theorem choice_depth_control :
+    (∃ (w : Writes) (src : Source), Arms 143 [tower 9] w ∧ Valid (model [tower 9]) "demo" src ∧
+      Resolved (model [tower 9]) src (w.types ++ sumWrites) w.names) ∧
+    wellFormed (model [tower 10]) = true ∧
+    ((Fragment.read (model [tower 10]) "demo").map (·.size.depth)) = some 17 ∧
+    (bounded (model [tower 10]) "demo").isNone = true := by
+  refine ⟨?_,by decide +kernel,by decide +kernel,by decide +kernel⟩
+  have good : observed (model [tower 9]) 7 ([row "n" 9],false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,_⟩ := good
+  have shape := Arms.cons (lo := 143) (.localChoice ⟨151,179⟩
+    (tower_direct 8 152 179 (by decide) (by decide) (by decide)))
+    (by unfold Syntax.Inside; decide) (.nil _)
+  exact ⟨_,src,shape,v,(accepted shape v).2.2⟩
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases
