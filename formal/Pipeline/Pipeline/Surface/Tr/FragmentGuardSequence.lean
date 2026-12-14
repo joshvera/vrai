@@ -1364,12 +1364,30 @@ def comparisonPick : Annotated.Picker :=
 
 /-- Allow the same grouped arithmetic in a nested binding initializer
 as in a comparison operand, after preserving earlier schedules. -/
-def initializer : Annotated.Picker :=
+def nestedPick : Annotated.Picker :=
   extendPick comparisonPick (groups (mixedWalk (.operators .initializers 16)))
+
+/-- Apply the same typed traversal at an action binding root that we
+use for a binding within a Boolean block. Both start in the old scope. -/
+def directPick : Annotated.Picker :=
+  operatorValue .initializers 16 OperatorMode.initializers.number
+
+def initializer : Annotated.Picker := extendPick nestedPick directPick
+
+private theorem initial_cases {j} (ok : initializer ρ e = some (j,a)) :
+    nestedPick ρ e = some (j,a) ∨ nestedPick ρ e = none ∧ directPick ρ e = some (j,a) := by
+  unfold initializer extendPick at ok
+  split at ok
+  · rename_i old; exact .inl (old.trans ok)
+  · exact .inr ⟨by assumption,ok⟩
+
+private theorem keep_nested_pick {j} (hit : nestedPick ρ e = some (j,a)) :
+    initializer ρ e = some (j,a) :=
+  extendPick_keep hit
 
 private theorem keep_comparison_pick {j} (hit : comparisonPick ρ e = some (j,a)) :
     initializer ρ e = some (j,a) :=
-  extendPick_keep hit
+  keep_nested_pick (extendPick_keep hit)
 
 private theorem keep_operator_pick {j} (hit : operatorPick ρ e = some (j,a)) :
     initializer ρ e = some (j,a) :=
@@ -1483,14 +1501,14 @@ private theorem picker_keep {prev next j} (ext : Extends prev next)
   obtain ⟨z,ok,u,l,v,r,eq⟩ := hit
   exact ⟨z,ok,u,grouped_keep ext l,v,grouped_keep ext r,eq⟩
 
-private theorem choices {j} (ok : initializer ρ e = some (j,a)) :
+private theorem choices {j} (ok : nestedPick ρ e = some (j,a)) :
     bothPick ρ e = some (j,a) ∨ ∃ (fields : Tests) (op : _root_.Surface.BinaryOp) (l r sp u v : _),
       (op = .lt ∨ op = .eq) ∧ e = .mk (.binary op l r) sp ∧ j = .flag ∧
       a = Series.test sp l r u v ∧ grouped (mixedWalk fields) 15 ρ l = some u ∧
       grouped (mixedWalk fields) 15 ρ r = some v := by
   have chosen : bothPick ρ e = some (j,a) ∨
       ∃ fields, groups (mixedWalk fields) ρ e = some (j,a) := by
-    unfold initializer extendPick at ok
+    unfold nestedPick extendPick at ok
     split at ok
     case h_2 => exact .inr ⟨.operators .initializers 16,ok⟩
     rename_i comparison
@@ -1605,6 +1623,15 @@ inductive Resolved (s : Schema) (h : Header) : Rule where
       (cmp : op = .lt ∨ op = .eq) (left : ArithmeticAt s h 15 ρ l u)
       (right : ArithmeticAt s h 15 ρ r v) :
       Resolved s h ρ (.mk (.binary op l r) sp) .flag (Series.test sp l r u v)
+
+  /-- A new root is selected only on a miss of the earlier routes.
+  Its receiver evidence comes from independent source inference. -/
+  | direct {ρ e j a : _} {env : Env} {want i}
+      (miss : nestedPick ρ e = none) (hit : directPick ρ e = some (j,a))
+      (placed : Syntax.Placed h.2) (sig : Signature s h) (has : h.2.selfParam.isSome = true)
+      (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
+      (val : expr s h.1.isSome 16 env false want e = some i) :
+      Resolved s h ρ e j a
 
 /-- One action scope. Guards retain it. A binding extends it only for
 the suffix, and the ordinary action let pays two calls before recursion. -/
@@ -2703,6 +2730,13 @@ private theorem operator_input {mode n d j} {pick : Series.Parse} (lim : d ≤ 1
     cases eq
     exact rest small (mode.numbersAt small) hit
 
+/-- Reuse the nested induction at the root. This gives both mark
+placement and the inferred size bound for the unchanged action charge. -/
+private theorem direct_input {j} (hit : directPick ρ e = some (j,a)) :
+    InputAt 16 ρ e j a :=
+  operator_input (mode := .initializers) (n := 16) (Nat.le_refl _)
+    (OperatorMode.initializers.numbersAt (Nat.le_refl _)) hit
+
 private theorem mixed_input {fields d j} {pick : Series.Parse} (lim : d ≤ 16)
     (ih : NumbersAt d pick)
     (ok : lineValue fields pick ρ e = some (j,a)) : InputAt d ρ e j a := by
@@ -2757,6 +2791,8 @@ private theorem Resolved.run {j d want} (ok : Resolved s h ρ e j a) (loc : Synt
       write id (headerKey (view h)) st a.marks.types a.marks.names) := by
   cases ok with
   | prior old => exact (value old).run loc scope slots room ctx
+  | direct _ hit placed sig has same val =>
+    exact ((direct_input hit).2 placed sig has same val).1.run loc scope slots room ctx
   | field cmp rev r input =>
     have run := Mixed.numeric_runs (field_tree cmp rev r) (by decide) loc input
     exact ⟨none,none,(run.1 ⟨slots.1,by simp⟩ room ctx).1⟩
@@ -2805,6 +2841,8 @@ private theorem Resolved.translate {j} (ok : Resolved s h ρ e j a)
     ∃ t : Tm .empty Γ (target j), tr fuel .empty Γ cx e = .ok ⟨target j,t⟩ := by
   cases ok with
   | prior old => exact (value old).translate env scope unit plain scalar loc safe seen fuel room
+  | direct _ hit placed sig has same val =>
+    exact ((direct_input hit).2 placed sig has same val).1.translate env scope unit plain scalar loc safe seen fuel room
   | field cmp _ _ input =>
     exact (field_test cmp input).translate env.base plain scalar loc safe seen fuel room
   | pair test =>
@@ -2835,6 +2873,8 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
     (val : expr s h.1.isSome 16 env false want e = some i) :
     Resolved s h ρ e j a ∧ a.height ≤ i.size.nodes := by
+  rcases (initial_cases ok).symm with ⟨miss,hit⟩ | ok
+  · exact ⟨.direct miss hit placed sig has same val,((direct_input hit).2 placed sig has same val).2⟩
   rcases (choices ok).symm with ⟨_,op,l,r,sp,u,v,cmp,rfl,rfl,rfl,x,y⟩ | ok
   · obtain ⟨_,_,_,_,lhs,rhs,_,size,_⟩ := Operands.sizes_of val
     obtain ⟨left,sl⟩ := (grouped_sound (by decide) x).derive (Nat.le_refl 15) placed sig has same lhs
@@ -2870,6 +2910,8 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
 
 private theorem initial_range {j} (ok : initializer ρ e = some (j,a))
     (loc : Syntax.Located p e) : Fits e.sp a.marks := by
+  rcases (initial_cases ok).symm with ⟨_,hit⟩ | ok
+  · exact (direct_input hit).1 loc
   rcases (choices ok).symm with ⟨_,op,l,r,sp,u,v,cmp,rfl,rfl,rfl,x,y⟩ | ok
   · obtain ⟨a,b⟩ := operands loc
     exact (Wrapped.fits_order (depth := 15) loc ((grouped_sound (by decide) x).ranges a).1
@@ -3255,6 +3297,12 @@ theorem keep_comparison (hit : analyzeWith comparisonPick sp ρ ss = some (w,k))
   apply Steps.analyzed
   apply Steps.map (analyze_sound hit)
   exact fun ok => keep_comparison_pick ok
+
+theorem keep_nested (hit : analyzeWith nestedPick sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) := by
+  apply Steps.analyzed
+  apply Steps.map (analyze_sound hit)
+  exact fun ok => keep_nested_pick ok
 
 private theorem outside {stmt} (act : h.2.kind = .action)
     (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
@@ -5446,6 +5494,86 @@ theorem numericInit_complete (copy shadow : Bool) :
       (file := fileWith (numericInit copy shadow))
       (outer := ⟨112,233⟩) (numericInit_schedule copy shadow) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (numericInit copy shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- A direct action let reads the old integer before binding the Boolean.
+The optional inner copy must disappear when the grouped value returns. -/
+def directInit (copy shadow : Bool) (fieldName := "n") (initial := "x")
+    (wrong := false) (useName := "t")
+    (last : Option String := none) : List SStmt :=
+  match ActionTypes.body shadow false with
+  | a :: c :: .let_ _ _ _ _ :: .require inner _ :: .require _ pos :: rest =>
+    let name := ActionLocals.localName shadow
+    let p := Pattern.mk (.path (path name 128)) ⟨128,129⟩
+    let value := if wrong then Expr.mk (.bool true) ⟨133,134⟩ else ref initial 133
+    let (ss,tail,stop) := if copy then
+        ([_root_.Surface.Stmt.let_ (.mk (.path (path "u" 132)) ⟨132,133⟩)
+          none value ⟨132,134⟩],ref "u" 134,136)
+      else ([],value,135)
+    let init := Expr.mk (.block (.mk ss tail ⟨132,stop⟩)) ⟨132,stop⟩
+    let first := _root_.Surface.Stmt.let_ (.mk (.path (path "t" 131)) ⟨131,132⟩)
+      none init ⟨131,stop⟩
+    let test := Expr.mk (.binary .lt (ReceiverGuard.projection fieldName 136) (ref useName 142)) ⟨136,143⟩
+    let body := Expr.mk (.block (.mk [first] test ⟨131,146⟩)) ⟨131,146⟩
+    let e := Expr.mk (.unary .not body) ⟨130,146⟩
+    a :: c :: .let_ p none e ⟨128,150⟩ ::
+      .require inner ⟨150,166⟩ :: .require (ref (last.getD name) 171) pos :: rest
+  | _ => []
+
+def directInitMarks (copy shadow : Bool) : Writes :=
+  let init : TypeWrites := if copy then [(⟨134,135⟩,.number),(⟨132,136⟩,.number)]
+    else [(⟨132,135⟩,.number)]
+  let useU : LocalWrites := if copy then [(⟨134,135⟩,"u")] else []
+  actionMarks shadow
+    ([(⟨133,134⟩,.number)] ++ init ++
+     [(⟨136,140⟩,.state),(⟨136,142⟩,.number),(⟨142,143⟩,.number),(⟨136,143⟩,.flag),
+      (⟨131,146⟩,.flag)])
+    ([(⟨142,143⟩,"t")] ++ useU ++ [(⟨133,134⟩,"x")]) ⟨130,146⟩
+
+def directInitSize (copy : Bool) : Size := if copy then ⟨82,13⟩ else ⟨79,12⟩
+
+theorem directInit_gain (copy shadow : Bool) :
+    ActionScope.analyzeWith ActionScope.nestedPick ⟨180,184⟩ DualTail.empty
+      (directInit copy shadow) = none := by
+  cases copy <;> cases shadow <;> rfl
+
+theorem directInit_schedule (copy shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (directInit copy shadow) =
+      some (directInitMarks copy shadow,24) := by
+  cases copy <;> cases shadow <;> rfl
+
+theorem directInit_valid (copy shadow : Bool) :
+    ∃ src, Valid (graphWith (directInit copy shadow)) "demo" src ∧ src.size = directInitSize copy := by
+  suffices h : (bounded (graphWith (directInit copy shadow)) "demo").map Source.size = some (directInitSize copy) by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases copy <;> cases shadow <;> decide +kernel
+
+theorem directInit_hidden (copy shadow : Bool) :
+    let incoming := DualTail.push DualTail.empty "x" .num
+    let hidden := DualTail.push incoming "x" .flag
+    let suffix := (directInit copy shadow).drop 2
+    (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
+  cases copy <;> cases shadow <;> exact ⟨rfl,rfl⟩
+
+theorem directInit_complete (copy shadow : Bool) :
+    let ss := directInit copy shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (directInitMarks copy shadow) st ∧
+      (∀ k, 24 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := directInit_valid copy shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (directInit copy shadow))
+      (file := fileWith (directInit copy shadow))
+      (outer := ⟨112,233⟩) (directInit_schedule copy shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (directInit copy shadow))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
