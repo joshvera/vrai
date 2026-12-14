@@ -245,10 +245,10 @@ initializer at 156 and the return at 192 both read the outer x. Only
 the path at 179 reads the local declared inside the comparison. -/
 def innerNames : LocalWrites := [(⟨192,193⟩,"x"),(⟨179,180⟩,"x"),(⟨156,157⟩,"x")]
 
-theorem GuardSites.block_read (p : GuardSites) (r : RecordSite) (lo pos key : Nat) (q b : Int) {st : Check.St}
+theorem GuardSites.block_read_in {region : Span} (p : GuardSites) (r : RecordSite) (lo pos key : Nat) (q b : Int) {st : Check.St}
     (loc : Syntax.Located ⟨lo,pos⟩ (p.condition q b))
-    (inside : Syntax.Inside ⟨89,233⟩ ⟨lo,pos⟩)
-    (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
+    (inside : Syntax.Inside region ⟨lo,pos⟩)
+    (layout : Layout s id (Capture.stepCx st) "n") (disp : BlockAt.MethodSites.DispatchIn region st)
     (names : Mixed.Names (Capture.stepCx st) ([(⟨key,key+1⟩,"x")] ++ p.marks.names))
     (record : (Capture.stepCx st).tyAtRec 0 ⟨pos,r.hi⟩ = some (.def_ id)) :
     Preserves s 14 994 (localEnv st) (localCx st) "n"
@@ -276,6 +276,16 @@ theorem GuardSites.block_read (p : GuardSites) (r : RecordSite) (lo pos key : Na
   refine require_scope p.cmp _ left (.base (.lit b ?_)) ?_ ?_ ext
     (.ret _ _ rfl record (.read (Witness.ident "x" key) (localHits _ (.head _)) rfl rfl))
   all_goals apply num; simp [GuardSites.marks,Expr.sp,blockAt]
+
+theorem GuardSites.block_read (p : GuardSites) (r : RecordSite) (lo pos key : Nat) (q b : Int) {st : Check.St}
+    (loc : Syntax.Located ⟨lo,pos⟩ (p.condition q b))
+    (inside : Syntax.Inside ⟨89,233⟩ ⟨lo,pos⟩)
+    (layout : Layout s id (Capture.stepCx st) "n") (disp : Dispatch st)
+    (names : Mixed.Names (Capture.stepCx st) ([(⟨key,key+1⟩,"x")] ++ p.marks.names))
+    (record : (Capture.stepCx st).tyAtRec 0 ⟨pos,r.hi⟩ = some (.def_ id)) :
+    Preserves s 14 994 (localEnv st) (localCx st) "n"
+      [.require (p.condition q b) p.req] (r.read pos key) :=
+  p.block_read_in (region := ⟨89,233⟩) r lo pos key q b loc inside layout disp names record
 
 theorem GuardSites.block_at (p : GuardSites) (lo pos : Nat) (q b : Int) {st : Check.St}
     (loc : Syntax.Located ⟨lo,pos⟩ (p.condition q b))

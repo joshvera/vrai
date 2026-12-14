@@ -29,6 +29,7 @@ import Pipeline.Surface.Tr.Preservation.PureActionMove
 import Pipeline.Surface.Tr.Preservation.PureReturnMove
 import Pipeline.Surface.Tr.Preservation.PureExtent
 import Pipeline.Surface.Tr.Preservation.PureBody
+import Pipeline.Surface.Tr.Preservation.PureDecl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -413,7 +414,23 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.safe_body,
       ``LexicalGuard.Returns.unsafe_body,
       ``LexicalGuard.Returns.valid_bodies,
-      ``LexicalGuard.Returns.invalid_bodies] do
+      ``LexicalGuard.Returns.invalid_bodies,
+      ``LexicalGuard.Returns.decl_room,
+      ``LexicalGuard.Returns.Enclosed.in_standard,
+      ``LexicalGuard.Returns.Within.init_room,
+      ``LexicalGuard.Returns.Within.room,
+      ``LexicalGuard.Returns.Within.ranges,
+      ``LexicalGuard.GuardSites.block_read_in,
+      ``LexicalGuard.Returns.Within.branches,
+      ``LexicalGuard.Returns.Within.traverse_decl,
+      ``LexicalGuard.Returns.accepted_decl,
+      ``LexicalGuard.MethodAgreement.outcome,
+      ``LexicalGuard.MethodAgreement.two_steps,
+      ``LexicalGuard.Returns.raw_decl,
+      ``LexicalGuard.Returns.safe_decl,
+      ``LexicalGuard.Returns.unsafe_decl,
+      ``LexicalGuard.Returns.valid_decls,
+      ``LexicalGuard.Returns.invalid_decls] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3084,6 +3101,44 @@ private def movedBody : IO Unit := do
     unless (Fragment.bounded g "demo").isNone do throw (IO.userError "invalid method body admitted")
   IO.println "six invalid method bodies rejected = true"
 
+open LexicalGuard.Returns (near extended stretched late narrow snug) in
+private def movedDecl : IO Unit := do
+  let long := fun c q b => extended.atDecl stretched ⟨93,238⟩ ⟨140,237⟩ near c q b
+  let good := long (-1) 1 4
+  let bad := long 0 1 4
+  let loop := narrow.atDecl snug ⟨115,226⟩ ⟨145,225⟩ late (-1) 1 4
+  let fail := narrow.atDecl snug ⟨115,226⟩ ⟨145,225⟩ late 0 1 4
+  let _ ← check "wide method reset" good 0 [1,0,0] false
+  let _ ← check "wide method restored" good 1 [1,1,1] false
+  let _ ← check "wide method violation" bad 1 [1,2,2] false
+  let _ ← check "tight method restored" loop 1 [1,1,1] false
+  let _ ← check "tight method violation" fail 1 [1,2,2] false
+  let _ ← check "wide method disabled" bad 2 [1,3] false
+  let _ ← check "wide method MAX" good i64max [] true
+  let dirty := long 1 (i64max-2) 2
+  let t ← check "wide method overflow" dirty 1 [1,3] true
+  unless decide (LexicalGuard.after t.cfg 1 t.next =
+      some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "wide method misplaced error")
+  IO.println "wide method ordered error = true"
+  checkEnd "tight method loop" loop [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "wide method witness" bad [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  let .ok st := Pipeline.Surface.Front.run good "demo" | throw (IO.userError "wide method refused")
+  let cx := Fragment.Capture.stepCx st
+  for pos in [193,234] do
+    let some (.local_ "x") := cx.resAtRec 0 ⟨pos,pos+1⟩ | throw (IO.userError "wide method missing x")
+    let stale := (st.resAt.erase (0,pos,pos+1)).insert (0,222,223) (.local_ "x")
+    let .error _ := trFull {st with resAt := stale} | throw (IO.userError "accepted stale method lookup")
+  IO.println "wide method both return lookups required = true"
+  for m in [{stretched with extent.lo := 83}, {stretched with extent.hi := 239},
+      {stretched with receiver := 87}, {stretched with result := 91}, {stretched with result := 93}] do
+    let g := extended.atDecl m ⟨93,238⟩ ⟨140,237⟩ near 0 1 4
+    unless (Fragment.bounded g "demo").isNone do throw (IO.userError "invalid wide method admitted")
+  for m in [{snug with extent.lo := 97}, {snug with extent.hi := 225}] do
+    let g := narrow.atDecl m ⟨115,226⟩ ⟨145,225⟩ late 0 1 4
+    unless (Fragment.bounded g "demo").isNone do throw (IO.userError "invalid tight method admitted")
+  IO.println "seven invalid declarations rejected = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3589,6 +3644,7 @@ private def deadlockControls : IO Unit := do
   variedReturns
   movedChoice
   movedBody
+  movedDecl
   namedEquivalence
   namedForward
   invariantMove

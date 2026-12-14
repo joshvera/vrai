@@ -115,8 +115,8 @@ theorem GuardSites.original_placed (g : GuardSites) (c : Int)
     ⟨5,⟨128,142⟩,by rfl,by unfold Syntax.Inside; decide⟩),Nat.le_refl _,Nat.le_refl _,loc,
     by change 195 < 197; decide,by change 197 ≤ 198; decide,by change 208 < 230; decide⟩
 
-theorem Returns.Enclosed.branches {z : Span} {r : Returns} {p : ActionSites} {c : Int}
-    (a : r.Enclosed p z c q b) : Visits (r.arms p q b) (r.writes p) := by
+theorem Returns.Within.branches {region z : Span} {r : Returns} {p : ActionSites} {c : Int}
+    (a : r.Within p region z c q b) : Visits (r.arms p q b) (r.writes p) := by
   have last : Visits [r.last.read p.last r.sibling] (r.last.localWrites p.last r.sibling) := by
     refine cons (u := r.last.localWrites p.last r.sibling) _ ?_ (w := ⟨[],[]⟩) ?_
     · intro s h id st slots live
@@ -134,6 +134,10 @@ theorem Returns.Enclosed.branches {z : Span} {r : Returns} {p : ActionSites} {c 
     rw [stepBranchAt]
     exact checked_record (d := 99968) a.middle (p.test.block_test q b) a.condition
       (by simp [GuardSites.marks]) (by decide) slots live
+
+theorem Returns.Enclosed.branches {z : Span} {r : Returns} {p : ActionSites} {c : Int}
+    (a : r.Enclosed p z c q b) : Visits (r.arms p q b) (r.writes p) :=
+  a.in_standard.branches
 
 theorem Returns.Placed.branches {r : Returns} {p : ActionSites} {c : Int}
     (a : r.Placed p c q b) : Visits (r.arms p q b) (r.writes p) :=
@@ -175,11 +179,11 @@ def adjustedModel (c q b : Int) :=
   graph [bindAt (adjusted c)] (choiceOf (pureArms q b))
 
 namespace Returns
-variable {z : Span} {r : Returns} {p : ActionSites} {c : Int}
+variable {region z : Span} {r : Returns} {p : ActionSites} {c : Int}
 
 /-- The flattened chain records the total and both operands. The
 intermediate sum still needs dispatch during translation. -/
-private theorem Enclosed.init_run (a : r.Enclosed p z c q b) (self : h.2.selfParam.isSome = true)
+private theorem Within.init_run (a : r.Within p region z c q b) (self : h.2.selfParam.isSome = true)
     (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h (p.init c) p.totals [] 4 := by
   have first : Mixed.ArithFlat s h p.part p.flat.tail [] 3 :=
     Recording.field_add_flat p.base p.projection p.inner (Witness.ident "n" p.field)
@@ -189,7 +193,7 @@ private theorem Enclosed.init_run (a : r.Enclosed p z c q b) (self : h.2.selfPar
     (Mixed.more_flat (op := .add) p.total (.inl rfl) rfl first (Mixed.number c p.offset))
     slots fuel context
 
-private theorem Enclosed.choice (u : Span) {es w} (order : r.Enclosed p z c q b) (seen : Visits es w)
+private theorem Within.choice (u : Span) {es w} (order : r.Within p region z c q b) (seen : Visits es w)
     (a : Recording.Slots s h id st (w.types ++ p.totals))
     (self : h.2.selfParam.isSome = true) :
     (stepBlockAt (99968+32) (.mk [p.binding c] (anyAt z es) u) (.def_ id)).run st =
@@ -214,13 +218,18 @@ private theorem Enclosed.choice (u : Span) {es w} (order : r.Enclosed p z c q b)
 
 /-- stepBlock reads the same statements and choice at every supplied
 extent. The traversal still uses the header of that exact block. -/
-theorem Enclosed.traverse_body (u : Span) (order : r.Enclosed p z c q b) :
-    BlockAt.MethodSites.Traversal .standard u [p.binding c] (anyAt z (r.arms p q b))
+theorem Within.traverse_decl {m : BlockAt.MethodSites} (u : Span) (order : r.Within p m.extent z c q b) :
+    BlockAt.MethodSites.Traversal m u [p.binding c] (anyAt z (r.arms p q b))
       ((r.writes p).types ++ p.totals) (r.writes p).names := by
   obtain ⟨positions,paths⟩ := order.ranges
   refine ⟨positions,paths,?_⟩
   intro s id st a
   exact order.choice u order.branches a rfl
+
+theorem Enclosed.traverse_body (u : Span) (order : r.Enclosed p z c q b) :
+    BlockAt.MethodSites.Traversal .standard u [p.binding c] (anyAt z (r.arms p q b))
+      ((r.writes p).types ++ p.totals) (r.writes p).names :=
+  order.in_standard.traverse_decl (m := .standard) u
 
 theorem Enclosed.traversal (order : r.Enclosed p z c q b) :
     BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (anyAt z (r.arms p q b))

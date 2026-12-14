@@ -26,13 +26,23 @@ structure RestoredPath (src : Source) (t : TFull) (k : Int) : Prop where
   complete : clean t.model.M [.int k,.int 1,.int 0] = true
   named : replayNamedInvC t.model.M [.int k,.int 1,.int 0] 0 = decide (¬ k < 2)
 
-theorem BodyAgreement.two_steps {u z x stmt ps e es w j k}
-    (a : BodyAgreement u z x stmt ps e es w src t)
-    (v : Valid (BlockAt.input u [bindSite x stmt e] (ChoiceList.anyAt z es)) "demo" src)
+theorem MethodAgreement.outcome {m u z x stmt ps e es w n ns err}
+    (a : MethodAgreement m u z x stmt ps e es w src t)
+    (source : successors src (row "n" n) = (List.map (row "n") ns,err)) :
+    t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,agree⟩ := a.accepted
+  obtain ⟨xs,rows,values,errors⟩ := agree n
+  rw [source] at rows errors
+  have eq : ns = xs := (List.map_inj_right (f := row "n") (by simp [row])).mp rows
+  exact Prod.ext (eq.symm ▸ values) errors.symm
+
+theorem MethodAgreement.two_steps {m : BlockAt.MethodSites} {u z x stmt ps e es w j k}
+    (a : MethodAgreement m u z x stmt ps e es w src t)
+    (v : Valid (m.input u [bindSite x stmt e] (ChoiceList.anyAt z es)) "demo" src)
     (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
     (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
     RestoredPath src t k := by
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_at (outer := u) (ss := [bindSite x stmt e]) (e := ChoiceList.anyAt z es) v
+  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_method (m := m) (outer := u) (ss := [bindSite x stmt e]) (e := ChoiceList.anyAt z es) v
   have start : sourceReach src (row "n" 0) := by
     apply TypedTLA.Reachable.init
     rw [reset]
@@ -48,8 +58,8 @@ theorem BodyAgreement.two_steps {u z x stmt ps e es w j k}
   have same : n = k := by simpa [row,eq_comm] using eq
   subst n
   obtain ⟨next,model⟩ := a.exactModel
-  have atZero := a.accepted.outcome zero
-  have atOne := a.accepted.outcome one
+  have atZero := a.outcome zero
+  have atOne := a.outcome one
   unfold targetEnv at atZero atOne
   have path : isTraceCB t.model.M [.int k,.int 1,.int 0] = true := by
     rw [isTraceCB,isTraceCB,Pipeline.succsC,Pipeline.succsC,atZero,atOne,model,Bool.and_eq_true]
@@ -65,6 +75,16 @@ theorem BodyAgreement.two_steps {u z x stmt ps e es w j k}
     | _ => false) = _
   simp only [decide_not]
   cases decide (k < 2) <;> rfl
+
+theorem BodyAgreement.two_steps {u z x stmt ps e es w j k}
+    (a : BodyAgreement u z x stmt ps e es w src t)
+    (v : Valid (BlockAt.input u [bindSite x stmt e] (ChoiceList.anyAt z es)) "demo" src)
+    (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
+    (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
+    RestoredPath src t k := by
+  have h : MethodAgreement .standard u z x stmt ps e es w src t :=
+    ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
+  exact h.two_steps v zero one
 
 theorem ChoiceAgreement.two_steps {z x stmt ps e es w j k}
     (a : ChoiceAgreement z x stmt ps e es w src t)
@@ -98,18 +118,25 @@ theorem BoundAgreement.two_steps {e es w j k}
 
 /-- Only source evaluation erases the positions. The checker must
 record the actual sites of the supplied request. -/
+theorem Returns.raw_decl {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    {c q b : Int} (v : Valid (r.atDecl m u z p c q b) "demo" src)
+    (n : Int) : successors src (row "n" n) =
+      execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
+        (ChoiceList.choiceOf (pureArms q b)) := by
+  have sel := Witness.select_methods (i := m.impl u [p.binding c]
+    (ChoiceList.anyAt z (r.arms p q b))) v
+  have method : (src.next.path.length == 2) = true := by rw [sel.roles.next.path]; rfl
+  obtain ⟨_,_,_,decl⟩ := BlockAt.MethodSites.fixed_selection (m := m) (b := u) (ss := [p.binding c])
+    (e := ChoiceList.anyAt z (r.arms p q b)) v
+  rw [successors,run,method,decl,← sel.fields]
+  rfl
+
 theorem Returns.raw_body {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     {c q b : Int} (v : Valid (r.atBody u z p c q b) "demo" src)
     (n : Int) : successors src (row "n" n) =
       execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
-        (ChoiceList.choiceOf (pureArms q b)) := by
-  have sel := Witness.select_methods (i := BlockAt.impl u [p.binding c]
-    (ChoiceList.anyAt z (r.arms p q b))) v
-  have method : (src.next.path.length == 2) = true := by rw [sel.roles.next.path]; rfl
-  obtain ⟨_,_,_,decl⟩ := BlockAt.fixed_selection (b := u) (ss := [p.binding c])
-    (e := ChoiceList.anyAt z (r.arms p q b)) v
-  rw [successors,run,method,decl,← sel.fields]
-  rfl
+        (ChoiceList.choiceOf (pureArms q b)) :=
+  Returns.raw_decl (m := .standard) (u := u) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v n
 
 theorem Returns.raw_at {z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     {c q b : Int} (v : Valid (r.atSpan z p c q b) "demo" src)
@@ -181,10 +208,10 @@ private theorem closed (reset : initial src = ([row "n" 0],false))
 
 /-- The reachable cover closes. The intermediate addition can still
 fail at MAX, so reflection must use completeness on reachable states. -/
-theorem Returns.safe_body {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    (v : Valid (r.atBody u z p (-1) 1 4) "demo" src) :
+theorem Returns.safe_decl {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    (v : Valid (r.atDecl m u z p (-1) 1 4) "demo" src) :
     ∃ t,
-      BodyAgreement u z p.binder p.stmt p.totals (p.init (-1)) (r.arms p 1 4) (r.writes p) src t ∧
+      MethodAgreement m u z p.binder p.stmt p.totals (p.init (-1)) (r.arms p 1 4) (r.writes p) src t ∧
       RestoredPath src t 1 ∧
       after t.model.M.cfg 0 t.model.M.next =
         some [([.int 1],false),([.int 0],false),([.int 0],false)] ∧
@@ -193,19 +220,19 @@ theorem Returns.safe_body {u z : _root_.Surface.Span} {r : Returns} {p : ActionS
       (∀ r, sourceReach src r → r = row "n" 0 ∨ r = row "n" 1) ∧
       expansion (successors src (row "n" SpockIR.i64max)) = none ∧
       ¬ typedReach t.model.M (.int 2) ∧ SourceSafe src ∧ SafeC t.model.M := by
-  have f := (Witness.select_methods (i := BlockAt.impl u [p.binding (-1)]
+  have f := (Witness.select_methods (i := m.impl u [p.binding (-1)]
     (ChoiceList.anyAt z (r.arms p 1 4))) v).fields
   have zero : successors src (row "n" 0) = ([1,0,0].map (row "n"),false) := by
-    rw [Returns.raw_body v]
+    rw [Returns.raw_decl v]
     rfl
   have one : successors src (row "n" 1) = ([1,1,1].map (row "n"),false) := by
-    rw [Returns.raw_body v]
+    rw [Returns.raw_decl v]
     rfl
   have limit : successors src (row "n" SpockIR.i64max) = ([],true) := by
-    rw [Returns.raw_body v]
+    rw [Returns.raw_decl v]
     rfl
-  obtain ⟨t,a⟩ := Returns.accepted_body v
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_at (outer := u) (ss := [p.binding (-1)])
+  obtain ⟨t,a⟩ := Returns.accepted_decl v
+  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_method (m := m) (outer := u) (ss := [p.binding (-1)])
     (e := ChoiceList.anyAt z (r.arms p 1 4)) v
   have cover := closed reset zero one
   have safe : SourceSafe src := by
@@ -233,6 +260,21 @@ theorem Returns.safe_body {u z : _root_.Surface.Span} {r : Returns} {p : ActionS
     subst fs
   · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ .nil))
   · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ .nil))
+
+theorem Returns.safe_body {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    (v : Valid (r.atBody u z p (-1) 1 4) "demo" src) :
+    ∃ t,
+      BodyAgreement u z p.binder p.stmt p.totals (p.init (-1)) (r.arms p 1 4) (r.writes p) src t ∧
+      RestoredPath src t 1 ∧
+      after t.model.M.cfg 0 t.model.M.next =
+        some [([.int 1],false),([.int 0],false),([.int 0],false)] ∧
+      after t.model.M.cfg 1 t.model.M.next =
+        some [([.int 1],false),([.int 1],false),([.int 1],false)] ∧
+      (∀ r, sourceReach src r → r = row "n" 0 ∨ r = row "n" 1) ∧
+      expansion (successors src (row "n" SpockIR.i64max)) = none ∧
+      ¬ typedReach t.model.M (.int 2) ∧ SourceSafe src ∧ SafeC t.model.M := by
+  obtain ⟨t,a,rest⟩ := Returns.safe_decl (m := .standard) (u := u) (z := z) (r := r) (p := p) v
+  exact ⟨t,⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩,rest⟩
 
 theorem Returns.safe_choice {z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     (v : Valid (r.atSpan z p (-1) 1 4) "demo" src) :
@@ -309,25 +351,25 @@ theorem safe_pure :
 
 /-- Changing just the final outer addend from -1 to 0 gives a clean
 two-edge violation. Even the endpoint has a complete nonempty expansion. -/
-theorem Returns.unsafe_body {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
-    (v : Valid (r.atBody u z p 0 1 4) "demo" src) :
+theorem Returns.unsafe_decl {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    (v : Valid (r.atDecl m u z p 0 1 4) "demo" src) :
     ∃ t,
-      BodyAgreement u z p.binder p.stmt p.totals (p.init 0) (r.arms p 1 4) (r.writes p) src t ∧
+      MethodAgreement m u z p.binder p.stmt p.totals (p.init 0) (r.arms p 1 4) (r.writes p) src t ∧
       RestoredPath src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some false ∧
       expansion (successors src (row "n" 2)) = some ([1,3].map (row "n")) ∧
       ¬ SourceSafe src ∧ ¬ SafeC t.model.M := by
   have zero : successors src (row "n" 0) = ([1,1,1].map (row "n"),false) := by
-    rw [Returns.raw_body v]
+    rw [Returns.raw_decl v]
     rfl
   have one : successors src (row "n" 1) = ([1,2,2].map (row "n"),false) := by
-    rw [Returns.raw_body v]
+    rw [Returns.raw_decl v]
     rfl
   have two : successors src (row "n" 2) = ([1,3].map (row "n"),false) := by
-    rw [Returns.raw_body v]
+    rw [Returns.raw_decl v]
     rfl
-  obtain ⟨t,a⟩ := Returns.accepted_body v
+  obtain ⟨t,a⟩ := Returns.accepted_decl v
   have path := a.two_steps v zero one
-  obtain ⟨_,_,_,preds⟩ := ScalarDemo.Sites.fixed_at (outer := u) (ss := [p.binding 0])
+  obtain ⟨_,_,_,preds⟩ := ScalarDemo.Sites.fixed_method (m := m) (outer := u) (ss := [p.binding 0])
     (e := ChoiceList.anyAt z (r.arms p 1 4)) v
   have bad : predicate src.layout src.invariant (row "n" 2) = some false := (preds 2).2
   have unsafeSrc : ¬ SourceSafe src := by
@@ -336,6 +378,16 @@ theorem Returns.unsafe_body {u z : _root_.Surface.Span} {r : Returns} {p : Actio
     rw [bad] at good
     contradiction
   exact ⟨t,a,path,bad,by rw [two]; rfl,unsafeSrc,fun ok => unsafeSrc (a.safety.mpr ok)⟩
+
+theorem Returns.unsafe_body {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    (v : Valid (r.atBody u z p 0 1 4) "demo" src) :
+    ∃ t,
+      BodyAgreement u z p.binder p.stmt p.totals (p.init 0) (r.arms p 1 4) (r.writes p) src t ∧
+      RestoredPath src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some false ∧
+      expansion (successors src (row "n" 2)) = some ([1,3].map (row "n")) ∧
+      ¬ SourceSafe src ∧ ¬ SafeC t.model.M := by
+  obtain ⟨t,a,rest⟩ := Returns.unsafe_decl (m := .standard) (u := u) (z := z) (r := r) (p := p) v
+  exact ⟨t,⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩,rest⟩
 
 theorem Returns.unsafe_choice {z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     (v : Valid (r.atSpan z p 0 1 4) "demo" src) :
