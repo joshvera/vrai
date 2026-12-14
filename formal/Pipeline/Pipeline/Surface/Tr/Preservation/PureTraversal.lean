@@ -31,13 +31,14 @@ theorem block_test (q b : Int) :
 open _root_.Surface.Check in
 /-- Lifting a checked #248 comparison into a require leaves the old
 frame live for the local return. The checker keeps both kinds of writes. -/
-theorem checked_return_in {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt region : Span}
+theorem checked_record {r : RecordSite} {w : Writes} {n d pos key : Nat}
+    (room : r.Room pos ⟨key,key+1⟩) {e : SExpr} {outer stmt region : Span}
     (shape : Many.Test ["x"] (Scope.resolved s h) e w n) (loc : Syntax.Located region e)
     (bound : ∀ p ∈ w.names, p.2 = "x") (fuel : 6*n ≤ d+24)
-    (slots : Recording.Slots s h id st (returned pos ++ w.types))
+    (slots : Recording.Slots s h id st (r.types pos ⟨key,key+1⟩ ++ w.types))
     (live : Nested.Available ["x"] [] st) :
-    (stepBlockAt (d+29) (.mk [.require e stmt] (readX pos) outer) (.def_ id)).run st =
-      .ok ((),write id (headerKey h) st (returned pos ++ w.types) (xNames pos ++ w.names)) := by
+    (stepBlockAt (d+29) (.mk [.require e stmt] (r.read pos key) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (r.types pos ⟨key,key+1⟩ ++ w.types) ([(⟨key,key+1⟩,"x")] ++ w.names)) := by
   obtain ⟨first,next,seen⟩ := slots.advance w live
   have ready : Lookup.Slots (Scope.access h ["x"]) s h id (inScope [] st) w := by
     refine ⟨first.pushScope.ready,fun p mem => ?_⟩
@@ -49,13 +50,23 @@ theorem checked_return_in {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt r
     rw [stepStmtAt]
     simp only [StateT.run_bind,run,Recording.write_scope]
     rfl
-  have tail := Recording.return_local (d+19) pos (by exact seen "x" (.head _)) next.pushScope
+  have tail := room.read_step (d+19) (by exact seen "x" (.head _)) next.pushScope
   rw [Recording.write_scope] at tail
   rw [Mixed.write_append,stepBlockAt,arm_scope]
   unfold inScope at req tail
-  simp only [readX,List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,
+  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,
     req,Recording.ok_bind,pure_bind,tail]
   rfl
+
+open _root_.Surface.Check in
+theorem checked_return_in {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt region : Span}
+    (shape : Many.Test ["x"] (Scope.resolved s h) e w n) (loc : Syntax.Located region e)
+    (bound : ∀ p ∈ w.names, p.2 = "x") (fuel : 6*n ≤ d+24)
+    (slots : Recording.Slots s h id st (returned pos ++ w.types))
+    (live : Nested.Available ["x"] [] st) :
+    (stepBlockAt (d+29) (.mk [.require e stmt] (readX pos) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (returned pos ++ w.types) (xNames pos ++ w.names)) :=
+  checked_record (RecordSite.standard_room pos) shape loc bound fuel slots live
 
 open _root_.Surface.Check in
 theorem checked_return {w : Writes} {n d pos : Nat} {e : SExpr} {outer stmt : Span}
@@ -104,25 +115,29 @@ theorem GuardSites.original_placed (g : GuardSites) (c : Int)
     ⟨5,⟨128,142⟩,by rfl,by unfold Syntax.Inside; decide⟩),Nat.le_refl _,Nat.le_refl _,loc,
     by change 195 < 197; decide,by change 197 ≤ 198; decide,by change 208 < 230; decide⟩
 
-theorem ActionSites.Placed.branches {p : ActionSites} {c : Int} (a : p.Placed c q b) :
-    Visits (p.arms q b) p.writes := by
-  let z := localResult p.last
-  have last : Visits [readX p.last] z := by
-    have read := ScopedArm.read (m := 99968) (d := 15) (k := 996) p.last Aligned.start
-      (by decide) (by decide)
-    have hi := a.right
-    constructor
-    exact (ScopedList.cons (lo := p.last) (hi := 230) read
-      (by simp [Syntax.Inside,readX,Witness.ret,Expr.sp]; omega) (by exact hi) .nil).run
-  refine cons (u := ⟨returned p.first,[]⟩) (result p.first 1) ?_
-    (cons (u := p.test.marks.thenWrite (localResult p.restored)) _ ?_ last)
+theorem Returns.Placed.branches {r : Returns} {p : ActionSites} {c : Int}
+    (a : r.Placed p c q b) : Visits (r.arms p q b) (r.writes p) := by
+  have last : Visits [r.last.read p.last r.sibling] (r.last.localWrites p.last r.sibling) := by
+    refine cons (u := r.last.localWrites p.last r.sibling) _ ?_ (w := ⟨[],[]⟩) ?_
+    · intro s h id st slots live
+      rw [stepBranchAt]
+      exact a.last.read_step (99968+20) (live "x" (.head _)) slots
+    · constructor
+      intro s h id st _ _
+      rfl
+  refine cons (u := ⟨r.first.types p.first r.literal,[]⟩) _ ?_
+    (cons (u := p.test.marks.thenWrite (r.middle.localWrites p.restored r.restored)) _ ?_ last)
   · intro s h id st slots _
     rw [stepBranchAt]
-    exact Recording.result_step (99968+21) p.first 1 slots
+    exact a.first.literal_step (99968+21) slots
   · intro s h id st slots live
     rw [stepBranchAt]
-    exact checked_return_in (d := 99968) (pos := p.restored) (p.test.block_test q b) a.condition
+    exact checked_record (d := 99968) a.middle (p.test.block_test q b) a.condition
       (by simp [GuardSites.marks]) (by decide) slots live
+
+theorem ActionSites.Placed.branches {p : ActionSites} {c : Int} (a : p.Placed c q b) :
+    Visits (p.arms q b) p.writes :=
+  (Returns.fixed a).branches
 
 theorem GuardSites.branches (p : GuardSites) (q b : Int)
     (loc : Syntax.Located ⟨153,185⟩ (p.condition q b)) : Visits (p.arms q b) p.writes :=
@@ -155,12 +170,12 @@ private theorem Visits.choice {es w} (all : Visits es w)
 def adjustedModel (c q b : Int) :=
   graph [bindAt (adjusted c)] (choiceOf (pureArms q b))
 
-namespace ActionSites
-variable {p : ActionSites} {c : Int}
+namespace Returns
+variable {r : Returns} {p : ActionSites} {c : Int}
 
 /-- The flattened chain records the total and both operands. The
 intermediate sum still needs dispatch during translation. -/
-private theorem Placed.init_run (a : p.Placed c q b) (self : h.2.selfParam.isSome = true)
+private theorem Placed.init_run (a : r.Placed p c q b) (self : h.2.selfParam.isSome = true)
     (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h (p.init c) p.totals [] 4 := by
   have first : Mixed.ArithFlat s h p.part p.flat.tail [] 3 :=
     Recording.field_add_flat p.base p.projection p.inner (Witness.ident "n" p.field)
@@ -170,7 +185,7 @@ private theorem Placed.init_run (a : p.Placed c q b) (self : h.2.selfParam.isSom
     (Mixed.more_flat (op := .add) p.total (.inl rfl) rfl first (Mixed.number c p.offset))
     slots fuel context
 
-private theorem Placed.choice {es w} (order : p.Placed c q b) (seen : Visits es w)
+private theorem Placed.choice {es w} (order : r.Placed p c q b) (seen : Visits es w)
     (a : Recording.Slots s h id st (w.types ++ p.totals))
     (self : h.2.selfParam.isSome = true) :
     (stepBlockAt (99968+32) (.mk [p.binding c] (choiceOf es)
@@ -194,13 +209,23 @@ private theorem Placed.choice {es w} (order : p.Placed c q b) (seen : Visits es 
     Recording.ok_bind,pure_bind,last]
   rfl
 
-theorem Placed.traversal (order : p.Placed c q b) :
-    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (choiceOf (p.arms q b))
-      (p.writes.types ++ p.totals) p.writes.names := by
+theorem Placed.traversal (order : r.Placed p c q b) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (choiceOf (r.arms p q b))
+      ((r.writes p).types ++ p.totals) (r.writes p).names := by
   obtain ⟨positions,paths⟩ := order.ranges
   refine ⟨positions,paths,?_⟩
   intro s id st a
   exact order.choice order.branches a rfl
+
+end Returns
+
+namespace ActionSites
+variable {p : ActionSites} {c : Int}
+
+theorem Placed.traversal (order : p.Placed c q b) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (choiceOf (p.arms q b))
+      (p.writes.types ++ p.totals) p.writes.names :=
+  (Returns.fixed order).traversal
 
 end ActionSites
 

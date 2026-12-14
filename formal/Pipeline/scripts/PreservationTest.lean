@@ -26,6 +26,7 @@ import Pipeline.Surface.Tr.Preservation.PureGuard
 import Pipeline.Surface.Tr.Preservation.PureSafety
 import Pipeline.Surface.Tr.Preservation.PureMove
 import Pipeline.Surface.Tr.Preservation.PureActionMove
+import Pipeline.Surface.Tr.Preservation.PureReturnMove
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -363,7 +364,28 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ActionSites.safe_at,
       ``LexicalGuard.ActionSites.unsafe_at,
       ``LexicalGuard.ActionSites.valid_pair,
-      ``LexicalGuard.ActionSites.overlaps] do
+      ``LexicalGuard.ActionSites.overlaps,
+      ``LexicalGuard.RecordSite.room,
+      ``LexicalGuard.RecordSite.Room.width,
+      ``LexicalGuard.RecordSite.Room.range,
+      ``LexicalGuard.RecordSite.Room.local_fit,
+      ``LexicalGuard.RecordSite.Room.literal_step,
+      ``LexicalGuard.RecordSite.Room.read_step,
+      ``LexicalGuard.Returns.fixed,
+      ``LexicalGuard.Returns.placed,
+      ``LexicalGuard.Returns.Placed.room,
+      ``LexicalGuard.Returns.Placed.ranges,
+      ``LexicalGuard.GuardSites.block_read,
+      ``LexicalGuard.checked_record,
+      ``LexicalGuard.Returns.Placed.branches,
+      ``LexicalGuard.Returns.Placed.traversal,
+      ``LexicalGuard.Returns.accepted,
+      ``LexicalGuard.Returns.raw,
+      ``LexicalGuard.Returns.events,
+      ``LexicalGuard.Returns.safe_at,
+      ``LexicalGuard.Returns.unsafe_at,
+      ``LexicalGuard.Returns.valid_pair,
+      ``LexicalGuard.Returns.overlaps] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2916,6 +2938,51 @@ private def movedAction : IO Unit := do
       throw (IO.userError "action sites invalid boundary admitted")
   IO.println "action sites five invalid boundaries rejected = true"
 
+open LexicalGuard.Returns (spread compact) in
+private def variedReturns : IO Unit := do
+  let good := spread.model .relocated (-1) 1 4
+  let bad := spread.model .relocated 0 1 4
+  let _ ← check "wide returns reset" good 0 [1,0,0] false
+  let _ ← check "wide returns restored" good 1 [1,1,1] false
+  let _ ← check "wide returns witness" bad 1 [1,2,2] false
+  let _ ← check "wide returns disabled" bad 2 [1,3] false
+  let t ← check "wide returns overflow" (spread.model .relocated 1 (i64max-2) 2) 1 [1,3] true
+  unless decide (LexicalGuard.after t.cfg 1 t.next =
+      some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "wide returns error out of order")
+  IO.println "wide returns error between surviving records = true"
+  checkEnd "wide returns loop" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "wide returns violation" bad [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  let _ ← check "compact returns loop" (compact.model .tight (-1) 1 4) 1 [1,1,1] false
+  let _ ← check "compact returns witness" (compact.model .tight 0 1 4) 1 [1,2,2] false
+  let _ ← check "compact returns MAX" (compact.model .tight (-1) 1 4) i64max [] true
+  let .ok st := Pipeline.Surface.Front.run good "demo" | throw (IO.userError "wide returns refused")
+  let cx := Fragment.Capture.stepCx st
+  let some (.def_ owner) := cx.tyAtRec 0 ⟨123,127⟩ | throw (IO.userError "wide returns missing self")
+  for (lo,hi) in [(144,153),(184,195),(196,229)] do
+    let some (.def_ id) := cx.tyAtRec 0 ⟨lo,hi⟩ | throw (IO.userError "wide returns missing record")
+    unless id == owner && (cx.tyAtRec 0 ⟨lo,lo+10⟩).isNone do
+      throw (IO.userError "wide returns wrong record or stale type")
+    let stale := (st.tyAt.erase (0,lo,hi)).insert (0,lo,lo+10) (.def_ owner)
+    let .error _ := trFull {st with tyAt := stale} | throw (IO.userError "accepted stale record")
+  for (lo,hi) in [(148,152),(193,194),(222,223)] do
+    let some .int := cx.tyAtRec 0 ⟨lo,hi⟩ | throw (IO.userError s!"missing return value {lo}")
+  for old in [151,191,203] do
+    unless (cx.tyAtRec 0 ⟨old,old+1⟩).isNone do throw (IO.userError "stale return value")
+  for (pos,old) in [(193,191),(222,203)] do
+    let some (.local_ "x") := cx.resAtRec 0 ⟨pos,pos+1⟩ | throw (IO.userError "missing return x")
+    unless (cx.resAtRec 0 ⟨old,old+1⟩).isNone do throw (IO.userError "stale return lookup")
+    let erased := st.resAt.erase (0,pos,pos+1)
+    let stale := {st with resAt := erased.insert (0,old,old+1) (.local_ "x")}
+    let .error _ := trFull stale | throw (IO.userError "accepted stale return path")
+  IO.println "wide returns relocated all records and both local reads = true"
+  for r in [{spread with literal := ⟨147,152⟩},{spread with restored := 188},
+      {spread with sibling := 205},{spread with first.hi := 155},
+      {spread with middle.hi := 196},{spread with last.hi := 230}] do
+    unless (Fragment.bounded (r.model .relocated (-1) 1 4) "demo").isNone do
+      throw (IO.userError "invalid return placement admitted")
+  IO.println "wide returns six invalid placements rejected = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3418,6 +3485,7 @@ private def deadlockControls : IO Unit := do
   pureSafety
   movedOperand
   movedAction
+  variedReturns
   namedEquivalence
   namedForward
   invariantMove

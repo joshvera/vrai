@@ -23,32 +23,27 @@ private theorem pack {ss e d k Δ cx p}
   simp only [trA.eq_def]
   exact tr
 
-private theorem arms {p : ActionSites} {c : Int} (a : p.Placed c q b)
-    (hits : Mixed.Reads id (Capture.stepCx st) p.writes.types)
-    (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) p.writes.names)
+private theorem arms {r : Returns} {p : ActionSites} {c : Int} (a : r.Placed p c q b)
+    (hits : Mixed.Reads id (Capture.stepCx st) (r.writes p).types)
+    (dispatch : Dispatch st) (names : Mixed.Names (Capture.stepCx st) (r.writes p).names)
     (layout : Layout s id (Capture.stepCx st) "n") :
-    ∀ e ∈ p.arms q b, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e := by
+    ∀ e ∈ r.arms p q b, Preserves s 15 996 (localEnv st) (localCx st) "n" [] e := by
   have ext : Layout s id (localCx st) "n" :=
     ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
-  have lower := a.left
-  have upper := a.right
-  have middle := a.before
-  have order := a.within
-  have next := a.next
-  have room := a.room
-  simp only [Syntax.Inside] at room
-  have first : Body id "n" (localCx st) (localEnv st) 15 996 [] (result p.first 1) :=
-    .ret _ _ rfl (hits (⟨p.first,p.first+10⟩,.state) (by
-      simp [ActionSites.writes,GuardSites.marks,LocalTail.Writes.thenWrite,returned]))
-      (.lit 1 (dispatch _ (by simp only [Syntax.Inside]; omega)))
-  have localHits : Mixed.Names (localCx st) p.writes.names := names
-  have last : Body id "n" (localCx st) (localEnv st) 15 996 [] (readX p.last) :=
-    .ret _ _ rfl (hits _ (.head _)) (.read (Witness.ident "x" (p.last+7)) (localHits _ (.head _)) rfl rfl)
+  have first : Body id "n" (localCx st) (localEnv st) 15 996 [] (r.first.literal p.first r.literal) := by
+    have lit := a.ranges.1.inside (r.literal,.number) (by
+      simp [Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types])
+    exact .ret _ _ rfl (hits (⟨p.first,r.first.hi⟩,.state) (by
+      simp [Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types])) (.lit 1 (dispatch _ lit))
+  have localHits : Mixed.Names (localCx st) (r.writes p).names := names
+  have last : Body id "n" (localCx st) (localEnv st) 15 996 [] (r.last.read p.last r.sibling) :=
+    .ret _ _ rfl (hits _ (.head _)) (.read (Witness.ident "x" r.sibling) (localHits _ (.head _)) rfl rfl)
   intro e mem
-  simp only [ActionSites.arms,List.mem_cons,List.not_mem_nil,or_false] at mem
+  simp only [Returns.arms,List.mem_cons,List.not_mem_nil,or_false] at mem
   rcases mem with rfl | rfl | rfl
   · exact first.preserves ext
-  · exact pack (p.test.block_at p.arm.lo p.restored q b a.condition a.room layout dispatch
+  · exact pack (p.test.block_read r.middle p.arm.lo p.restored r.restored q b
+      a.condition a.room layout dispatch
       (fun p hp => names p (.tail _ hp)) (hits _ (.tail _ (.tail _ (.head _)))))
   · exact last.preserves ext
 
@@ -107,9 +102,9 @@ private theorem close {x stmt ps e es} {w : LocalTail.Writes} (v : Valid (graph 
   rw [exactModel]
   exact ordered
 
-theorem ActionSites.accepted {p : ActionSites} {c : Int} (v : Valid (p.model c q b) "demo" src) :
-    ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (p.arms q b) p.writes src t := by
-  have a := ActionSites.placed v
+theorem Returns.accepted {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.model p c q b) "demo" src) :
+    ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  have a := Returns.placed v
   apply close v a.traversal
   intro id st hits dispatch names layout
   obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
@@ -124,6 +119,10 @@ theorem ActionSites.accepted {p : ActionSites} {c : Int} (v : Valid (p.model c q
       (dispatch _ (sub.trans first.span)) (dispatch _ (sub.trans a.start.binary.2.1.span))⟩
   obtain ⟨_,form⟩ := init
   exact composeAt p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+
+theorem ActionSites.accepted {p : ActionSites} {c : Int} (v : Valid (p.model c q b) "demo" src) :
+    ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (p.arms q b) p.writes src t :=
+  Returns.accepted (r := .standard p) (p := p) (c := c) (q := q) (b := b) v
 
 /-- No placement or checker premise beyond independent validity. -/
 theorem GuardSites.accepted {p : GuardSites} {c : Int} (v : Valid (p.model c q b) "demo" src) :
