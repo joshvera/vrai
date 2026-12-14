@@ -38,6 +38,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarCapture
 import Pipeline.Surface.Tr.Preservation.ScalarGraph
 import Pipeline.Surface.Tr.Preservation.ScalarIRTrace
 import Pipeline.Surface.Tr.Preservation.ScalarIRNamed
+import Pipeline.Surface.Tr.Preservation.ScalarIREnd
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -591,7 +592,13 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.named_results,
       ``LexicalGuard.ThreeArm.File.named_iff,
       ``LexicalGuard.ThreeArm.File.named_cases,
-      ``LexicalGuard.ThreeArm.File.named_overlap] do
+      ``LexicalGuard.ThreeArm.File.named_overlap,
+      ``LexicalGuard.ThreeArm.File.local_ir,
+      ``LexicalGuard.ThreeArm.File.end_replay,
+      ``LexicalGuard.ThreeArm.File.first_return,
+      ``LexicalGuard.ThreeArm.File.end_expansion,
+      ``LexicalGuard.ThreeArm.File.fault_replay,
+      ``LexicalGuard.ThreeArm.File.raw_endpoints] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3907,6 +3914,52 @@ private def unaryNamed : IO Unit := do
   checkUnaryNamed "overflow" i64max [.int (1-i64max),.int 0] (some (true,true))
   checkUnaryNamed "escape" i64max [.int 2,.int (1-i64max),.int 0] none
 
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def checkUnaryEnd (label : String) (k : Int) (tr : List Val)
+    (member complete bare : Bool) (expected : Option (Bool × Bool × Bool)) : IO Unit := do
+  let .ok c := SpockIR.Ctx.load (Dump.Unary.program k) | throw (IO.userError "end load")
+  unless c.prog.model.deadlock && c.prog.model.terminal.isNone do
+    throw (IO.userError "unary end policy")
+  let observed ← match irEndpoint c tr with
+    | none => pure none
+    | some n => do
+      let .ok holds := c.predicate 1 (state n) | throw (IO.userError "end predicate")
+      match c.successors (state n) with
+      | .ok xs =>
+        unless (c.inModel (state n) (state 1)).toOption == some true &&
+            decide (xs.head? = some (state 1)) do throw (IO.userError "unary end first return")
+        pure (some (xs.isEmpty,false,!holds))
+      | .error (.undefined _) => pure (some (false,true,!holds))
+      | _ => throw (IO.userError "unexpected end failure")
+  unless observed == expected do throw (IO.userError s!"unary end {label} IR mismatch")
+  checkEnd ("unary " ++ label) (File.family k) tr member complete bare expected
+
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def unaryEnds : IO Unit := do
+  checkUnaryEnd "live" 1 [.int 1,.int 0] true true false (some (false,false,false))
+  checkUnaryEnd "violating" 0 [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  checkUnaryEnd "failed" i64max [.int (1-i64max),.int 0] true true true (some (false,true,false))
+  checkUnaryEnd "blocked" i64max [.int 1,.int (1-i64max),.int 0] false false false none
+  checkUnaryEnd "crossed" 1 [.int 2,.int 1,.int 0] false true false none
+  -- Evaluate the long-prefix endpoints directly. File.raw_endpoints proves reachability.
+  for (k,n,ns,outside) in [(0,i64max-1,[1,i64max],i64max+1),
+      (2,SpockIR.i64min,[],SpockIR.i64min-1)] do
+    let g := File.family k
+    let some src := Fragment.bounded g "demo" | throw (IO.userError "raw end validity")
+    let .ok t := accept g "demo" | throw (IO.userError "raw end acceptance")
+    let m := t.model.M
+    let c := Dump.Unary.run k
+    let raw := successors src (row "n" n)
+    let vals := m.evA (targetEnv n) m.next
+    let .error (.undefined msg) := c.successors (state n) | throw (IO.userError "raw end IR")
+    unless raw == (ns.map (row "n"),true) && vals == (ns.map Val.int,true) &&
+        (expansion raw).isNone && !(Pipeline.localCB m (.int n)) &&
+        msg == s!"integer overflow: {outside}" do
+      throw (IO.userError s!"raw end mismatch at {n}")
+    IO.println s!"unary end n={n} raw={repr ns} error={vals.2} deadlock={!vals.2 && vals.1.isEmpty}"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4427,6 +4480,7 @@ private def deadlockControls : IO Unit := do
   reflectChecks
   unaryTraces
   unaryNamed
+  unaryEnds
   namedEquivalence
   namedForward
   invariantMove
