@@ -251,6 +251,185 @@ theorem recognized {s} (ok : recognize s = some .lt) :
   exact ⟨_,_,src,t,exact_decode.mp ok,loaded .lt,v,a,label,pass,rest⟩
 
 
+/-! Vary only the operand in the strict program term. No decoding or
+export claim is made for the parameterized family. -/
+namespace Unary
+
+def program (k : Int) := frame (branchesAt k (test .lt))
+def run (k : Int) := context (program k)
+variable {k : Int}
+
+
+theorem loaded (k : Int) : SpockIR.Ctx.load (program k) = .ok (run k) := rfl
+
+/-- The lift uses 0 - k while the accepted model has a literal -k.
+Checked constant evaluation compares them after checking k itself. -/
+theorem compared (fit : i64 k = true) :
+    checkLowering (run k) (targetAt (-k)) = true := by
+  let receiver : TypedTLA.Expr := .add (.var "self") (.intLit 1)
+  let sub : TypedTLA.Expr := .sub (.intLit 0) (.intLit k)
+  let lit : TypedTLA.Expr := .intLit (-k)
+  change (((ceq cfgE sub lit || ceq cfgE (.add receiver sub) (.add receiver lit)) &&
+    true || false || false) && true && true && true && true && true) = true
+  suffices h : ceq cfgE sub lit = true by rw [h]; rfl
+  unfold ceq
+  change decide (TypedTLA.evalM cfgE .empty (fun _ => none) sub =
+    TypedTLA.evalM cfgE .empty (fun _ => none) lit) = true
+  apply decide_eq_true
+  simp [sub,lit,TypedTLA.evalM,cfgE,Pipeline.Surface.elabCfg,TypedTLA.IntMode.chk,
+    show TypedTLA.inI64b 0 = true by decide, show TypedTLA.inI64b k = true from fit]
+
+open SpockIR (stepD sem semAt evalF budget maxDepth)
+private def env (n : Int) := (SpockIR.Env.new 3).put 0 (state n)
+
+private def yieldN (n : Int) : Option (Composed.Out SpockIR.Val SpockIR.Err Unit) :=
+  some (.ok () (state n))
+
+private def fault (n : Int) : Option (Composed.Out SpockIR.Val SpockIR.Err Unit) :=
+  some (.err (Ordered.overflow n) default)
+
+/-- The failed initializer preempts the choice. A failed guard instead
+leaves one successful outcome on each side of the error. -/
+def events (k n : Int) : SpockIR.Outs :=
+  let x := n+1 + -k
+  if i64 (n+1) then
+    if i64 x then
+      if i64 (x+1) then
+        if x+1 < 2 then [yieldN 1, yieldN x, yieldN x] else [yieldN 1, yieldN x]
+      else [yieldN 1, fault (x+1), yieldN x]
+    else [fault x]
+  else [fault (n+1)]
+
+private theorem init_eval (fit : i64 k = true) (neg : i64 (-k) = true) (n : Int) :
+    (sem (run k) maxDepth).eval (env n) (init k) =
+      if i64 (n+1) then SpockIR.chk (n+1 + -k) else .error (Ordered.overflow (n+1)) := by
+  simp only [init,int,self,sem,show budget - 1 = (budget-5)+4 from rfl,semAt,evalF]
+  change (do
+    let a ← SpockIR.chk (n+1)
+    let b ← (do SpockIR.chk (-(← (← SpockIR.chk k).asInt)))
+    SpockIR.binaryVals .add a b) = _
+  rw [Ordered.checked_ir k,ite_eq_left fit,Ordered.checked_ir (n+1)]
+  split
+  · change (do SpockIR.binaryVals .add (.int (n+1)) (← SpockIR.chk (-k))) = _
+    rw [Ordered.checked_ir (-k),ite_eq_left neg]
+    rfl
+  · rfl
+
+private theorem guard_eval (k n m : Int) :
+    (sem (run k) maxDepth).eval ((env n).put 1 (.int m)) (test .lt) =
+      if i64 (m+1) then .ok (.bool (decide (m+1 < 2))) else .error (Ordered.overflow (m+1)) := by
+  simp only [test,int,x,sem,show budget - 1 = (budget-5)+4 from rfl,semAt,evalF]
+  change (do
+    let i ← ((do
+      let z ← SpockIR.chk (m+1)
+      match (((env n).put 1 (.int m)).put 2 z)[2]? with
+      | some v => pure v
+      | none => SpockIR.unsup "no local 2") : SpockIR.M SpockIR.Val)
+    SpockIR.binaryVals .lt i (.int 2)) = _
+  rw [Ordered.checked_ir]
+  split <;> rfl
+
+theorem stream (fit : i64 k = true) (neg : i64 (-k) = true) (n : Int) :
+    SpockIR.outs (SpockIR.actionProg (run k) maxDepth (program k).model.next [state n]) =
+      events k n := by
+  change SpockIR.outs (stepD (sem (run k) maxDepth) (env n) (branchesAt k (test .lt))) = _
+  rw [branchesAt,stepD,init_eval fit neg,events]
+  split
+  · rw [Ordered.checked_ir]
+    split
+    · rw [SpockIR.Prog.lift]
+      simp only [stepD,SpockIR.anyD,guard_eval]
+      simp only [sem,show budget - 1 = (budget-4)+3 from rfl,semAt,evalF,SpockIR.evalsF,
+        int,x,List.mapM_nil,List.mapM_cons]
+      split
+      · by_cases h : n+1 + -k + 1 < 2 <;>
+          simp only [h,↓reduceIte,decide_true,decide_false] <;> rfl
+      · rfl
+    · rfl
+  · rfl
+
+theorem successors (fit : i64 k = true) (neg : i64 (-k) = true) (n : Int) :
+    (run k).successors (state n) =
+      if i64 (n+1) then
+        if i64 (n+1 + -k) then
+          if i64 (n+1 + -k + 1) then
+            .ok ((if n+1 + -k + 1 < 2 then [1,n+1 + -k,n+1 + -k] else [1,n+1 + -k]).map state)
+          else .error (Ordered.overflow (n+1 + -k + 1))
+        else .error (Ordered.overflow (n+1 + -k))
+      else .error (Ordered.overflow (n+1)) := by
+  change SpockIR.collect (SpockIR.outs
+    (SpockIR.actionProg (run k) maxDepth (program k).model.next [state n])) = _
+  rw [stream fit neg,events]
+  repeat' first | rfl | split
+
+theorem permit (k : Int) (v : SpockIR.Val) : (run k).stateIn v = .ok true := by
+  have pass : (run k).predicate 0 v = .ok true := by
+    unfold SpockIR.Ctx.predicate SpockIR.eval
+    rw [show budget = (budget-1)+1 from rfl]
+    simp [run,context,program,frame,evalF]
+    rfl
+  change SpockIR.holdAll _ [0] = _
+  rw [SpockIR.holdAll,pass]
+  rfl
+
+theorem start (k : Int) : (run k).initStates = .ok [state 0] := by
+  change SpockIR.collect (SpockIR.outs (stepD (sem (run k) maxDepth)
+    (SpockIR.Env.new 0) (ScalarDemo.Export.record (int 0)))) = _
+  simp only [int,stepD,sem,show budget - 1 = (budget-4)+3 from rfl,semAt,evalF,
+    SpockIR.evalsF,List.mapM_cons,List.mapM_nil]
+  rfl
+
+theorem predicate (k n : Int) : (run k).predicate 1 (state n) = .ok (decide (n < 2)) := by
+  unfold SpockIR.Ctx.predicate SpockIR.eval
+  rw [show budget = (budget-3)+3 from rfl]
+  simp [run,context,program,frame,self,int,evalF]
+  rfl
+
+/-- With no adjustment, the two complete steps 0 → 1 → 2 already break
+the named invariant. This is independent of the later expansion error. -/
+theorem zero : IRReach (run 0) (state 2) ∧ (run 0).predicate 1 (state 2) = .ok false := by
+  have a : (run 0).successors (state 0) = .ok [state 1,state 1] :=
+    successors (by decide) (by decide) 0
+  have b : (run 0).successors (state 1) = .ok [state 1,state 2] :=
+    successors (by decide) (by decide) 1
+  have edge (n m) : (run 0).inModel (state n) (state m) = .ok true := by
+    rw [SpockIR.Ctx.inModel,permit]; rfl
+  exact ⟨.step (.step (.init (start 0) (.head _) (permit _ _)) a (.head _) (edge 0 1))
+    b (.tail _ (.head _)) (edge 1 2),predicate 0 2⟩
+
+/-- A positive operand bounds every admitted successor above by one.
+This says nothing about the existence of a complete next expansion. -/
+theorem invariant (lo : 0 ≤ k) (fit : i64 k = true) (neg : i64 (-k) = true) :
+    (∀ s, IRReach (run k) s → (run k).predicate 1 s = .ok true) ↔ 0 < k := by
+  constructor
+  · intro ok
+    apply Classical.byContradiction
+    intro h
+    obtain rfl : k = 0 := by omega
+    have bad := ok _ zero.1
+    rw [zero.2] at bad
+    cases bad
+  intro pos s path
+  have cover : ∃ n, s = state n ∧ n ≤ 1 := by
+    induction path with
+    | init eq mem _ =>
+      obtain rfl := Except.ok.inj (eq.symm.trans (start k))
+      exact ⟨0,List.mem_singleton.mp mem,by decide⟩
+    | step _ eq mem _ ih =>
+      obtain ⟨n,rfl,hi⟩ := ih
+      rw [successors fit neg] at eq
+      repeat' first | contradiction | split at eq
+      all_goals
+        cases eq
+        simp only [List.map_cons,List.map_nil,List.mem_cons,List.not_mem_nil,or_false,or_self] at mem
+        rcases mem with rfl | rfl
+        · exact ⟨1,rfl,by decide⟩
+        · exact ⟨n+1 + -k,rfl,by omega⟩
+  obtain ⟨n,rfl,hi⟩ := cover
+  rw [predicate,decide_eq_true (by omega : n < 2)]
+
+end Unary
+
 /-! The strict k = 2 capture changes just the integer under unary negation.
 Reuse the complete program frame and both lexical slots. -/
 namespace Descent
@@ -283,11 +462,7 @@ theorem loaded : SpockIR.Ctx.load program = .ok c := rfl
 theorem pairs :
     checkLowering (ctx .lt) target = true ∧ checkLowering c (targetAt (-2)) = true ∧
     checkLowering c target = false ∧ checkLowering (ctx .lt) (targetAt (-2)) = false :=
-  ⟨compared,by decide +kernel,by decide +kernel,by decide +kernel⟩
-
-open SpockIR (stepD sem semAt evalF budget maxDepth)
-
-private def env (n : Int) := (SpockIR.Env.new 3).put 0 (state n)
+  ⟨compared,Unary.compared (by decide),by decide +kernel,by decide +kernel⟩
 
 /-- Both additions are checked before the choice. The inner x is n and the
 two returns read the outer x, so both copies of n - 1 survive in order. -/
@@ -297,48 +472,13 @@ theorem descent (n : Int) (lo : SpockIR.i64min < n) (hi : n ≤ 1) :
   have a : i64 (n+1) = true := by simp [i64]; omega
   have b : i64 (n-1) = true := by simp [i64]; omega
   have d : i64 n = true := by simp [i64]; omega
-  have first : (sem c maxDepth).eval (env n) (init 2) = .ok (.int (n-1)) := by
-    simp only [init,int,self,sem,show budget - 1 = (budget-5)+4 from rfl,semAt,evalF]
-    change (do SpockIR.binaryVals .add (← SpockIR.chk (n+1)) (.int (-2))) = _
-    rw [Ordered.checked_ir,ite_eq_left a]
-    change SpockIR.chk (n+1 + -2) = _
-    rw [show n+1 + -2 = n-1 by omega,Ordered.checked_ir,ite_eq_left b]
-  have second : (sem c maxDepth).eval ((env n).put 1 (.int (n-1))) (test .lt) =
-      .ok (.bool true) := by
-    simp only [test,int,x,sem,show budget - 1 = (budget-5)+4 from rfl,semAt,evalF]
-    have mid : SpockIR.binaryVals .add (.int (n-1)) (.int 1) = .ok (.int n) := by
-      change SpockIR.chk (n-1+1) = _
-      rw [show n-1+1 = n by omega,Ordered.checked_ir,ite_eq_left d]
-    change (do
-      let i ← ((do
-        let z ← SpockIR.binaryVals .add (.int (n-1)) (.int 1)
-        match (((env n).put 1 (.int (n-1))).put 2 z)[2]? with
-        | some v => pure v
-        | none => SpockIR.unsup "no local 2") : SpockIR.M SpockIR.Val)
-      SpockIR.binaryVals .lt i (.int 2)) = _
-    rw [mid]
-    change Except.ok (SpockIR.Val.bool (decide (n < 2))) = _
-    rw [decide_eq_true (by omega : n < 2)]
-  change SpockIR.collect (SpockIR.outs (stepD (sem c maxDepth) (env n) (branchesAt 2 (test .lt)))) = _
-  rw [branchesAt,stepD,first,SpockIR.Prog.lift]
-  simp only [stepD,SpockIR.anyD,second]
-  simp only [sem,show budget - 1 = (budget-4)+3 from rfl,semAt,evalF,SpockIR.evalsF,
-    int,x,List.mapM_nil,List.mapM_cons]
-  rfl
+  change (Unary.run 2).successors (state n) = _
+  rw [Unary.successors (by decide) (by decide)]
+  simp [a,show n+1 + -2 = n-1 by omega,b,d,show n < 2 by omega]
 
-private theorem permit (v : SpockIR.Val) : c.stateIn v = .ok true := by
-  have pass : c.predicate 0 v = .ok true := by
-    unfold SpockIR.Ctx.predicate SpockIR.eval
-    rw [show budget = (budget-1)+1 from rfl]
-    simp [c,context,program,frame,evalF]
-    rfl
-  change SpockIR.holdAll _ [0] = _
-  rw [SpockIR.holdAll,pass]
-  rfl
+private theorem permit (v : SpockIR.Val) : c.stateIn v = .ok true := Unary.permit 2 v
 
-private theorem start : c.initStates = .ok [state 0] := by
-  have eq : c.initStates.toOption = some [state 0] := by decide +kernel
-  cases h : c.initStates <;> simp [h,Except.toOption] at eq <;> simp [eq]
+private theorem start : c.initStates = .ok [state 0] := Unary.start 2
 
 /-- Follow the second arm from reset for 2^63 admitted edges. -/
 theorem hit : IRReach c (state SpockIR.i64min) := by
@@ -370,27 +510,7 @@ theorem direct : ¬ IRSafe c := by
 
 /-- The named invariant at function 1 holds even at the failing origin. -/
 theorem invariant {v} (h : IRReach c v) : c.predicate 1 v = .ok true := by
-  have cover : ∃ n, v = state n ∧ SpockIR.i64min ≤ n ∧ n ≤ 1 := by
-    induction h with
-    | init eq mem _ =>
-      obtain rfl := Except.ok.inj (eq.symm.trans start)
-      exact ⟨0,List.mem_singleton.mp mem,by decide,by decide⟩
-    | step _ eq mem _ ih =>
-      obtain ⟨n,rfl,lo,hi⟩ := ih
-      rcases (show n = SpockIR.i64min ∨ SpockIR.i64min < n by omega) with rfl | lt
-      · rw [failed] at eq; contradiction
-      obtain rfl := Except.ok.inj (eq.symm.trans (descent n lt hi))
-      simp only [List.mem_cons,List.not_mem_nil,or_false,or_self] at mem
-      rcases mem with rfl | rfl
-      · exact ⟨1,rfl,by decide,by decide⟩
-      · exact ⟨n-1,rfl,by omega,by omega⟩
-  obtain ⟨n,rfl,_,hi⟩ := cover
-  have pred : c.predicate 1 (state n) = .ok (decide (n < 2)) := by
-    unfold SpockIR.Ctx.predicate SpockIR.eval
-    rw [show budget = (budget-3)+3 from rfl]
-    simp [c,context,program,frame,self,int,evalF]
-    rfl
-  rw [pred,decide_eq_true (by omega : n < 2)]
+  exact (Unary.invariant (k := 2) (by decide) (by decide) (by decide)).mpr (by decide) v h
 
 end Descent
 

@@ -539,6 +539,18 @@ experimental-preservation:
     Cases.LexicalGuard.ThreeArm.Dump.Descent.invariant
     Cases.LexicalGuard.ThreeArm.File.descend
     Cases.LexicalGuard.ThreeArm.File.underflow
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.loaded
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.compared
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.stream
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.successors
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.permit
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.start
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.predicate
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.zero
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.invariant
+    Cases.LexicalGuard.ThreeArm.File.expansions
+    Cases.LexicalGuard.ThreeArm.File.ir_path
+    Cases.LexicalGuard.ThreeArm.File.classified_ir
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -1116,10 +1128,18 @@ experimental-preservation:
     descent n=1 -> [1, 0, 0], error=false
     descent n=-9223372036854775807 -> [1, -9223372036854775808, -9223372036854775808], error=false
     descent n=-9223372036854775808 -> [], error=true
-    descent IR underflow at MIN with invariant true, false at 2 = true""".splitlines()
+    descent IR underflow at MIN with invariant true, false at 2 = true
+    parameter five aligned, twenty crossed = true
+    parameter 0 n=0 -> [1, 1], error=false
+    parameter 0 n=1 -> [1, 2], error=false
+    parameter 3 n=0 -> [1, -2, -2], error=false
+    parameter 9223372036854775807 n=0 -> [1, -9223372036854775806, -9223372036854775806], error=false
+    parameter mixed n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    parameter initializer n=-9223372036854775806 -> [], error=true
+    parameter zero violates at 2, MAX underflows with invariant true = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 1066 or len(set(observations)) != 577:
+    if len(set(audits)) != 1078 or len(set(observations)) != 585:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

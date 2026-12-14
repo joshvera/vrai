@@ -560,7 +560,19 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.Dump.Descent.direct,
       ``LexicalGuard.ThreeArm.Dump.Descent.invariant,
       ``LexicalGuard.ThreeArm.File.descend,
-      ``LexicalGuard.ThreeArm.File.underflow] do
+      ``LexicalGuard.ThreeArm.File.underflow,
+      ``LexicalGuard.ThreeArm.Dump.Unary.loaded,
+      ``LexicalGuard.ThreeArm.Dump.Unary.compared,
+      ``LexicalGuard.ThreeArm.Dump.Unary.stream,
+      ``LexicalGuard.ThreeArm.Dump.Unary.successors,
+      ``LexicalGuard.ThreeArm.Dump.Unary.permit,
+      ``LexicalGuard.ThreeArm.Dump.Unary.start,
+      ``LexicalGuard.ThreeArm.Dump.Unary.predicate,
+      ``LexicalGuard.ThreeArm.Dump.Unary.zero,
+      ``LexicalGuard.ThreeArm.Dump.Unary.invariant,
+      ``LexicalGuard.ThreeArm.File.expansions,
+      ``LexicalGuard.ThreeArm.File.ir_path,
+      ``LexicalGuard.ThreeArm.File.classified_ir] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3703,6 +3715,48 @@ private def descentChecks : IO Unit := do
     throw (IO.userError "descent boundary or invariant")
   IO.println "descent IR underflow at MIN with invariant true, false at 2 = true"
 
+/- Parameterized IR terms, independent of the two byte fixtures above.
+A false guard skips one return. An overflowing guard still emits an
+ordered error between two returns and prevents a complete expansion. -/
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+open Pipeline.Lowering in
+private def parameterChecks : IO Unit := do
+  let top := SpockIR.i64max
+  let operands := [0,1,2,3,top]
+  for k in operands do
+    let .ok c := SpockIR.Ctx.load (Dump.Unary.program k) | throw (IO.userError "parameter load")
+    for j in operands do
+      let .ok t := accept (File.family j) "demo" | throw (IO.userError "parameter acceptance")
+      unless t.invNames == ["safe"] && checkLowering c t.model.M == (j == k) do
+        throw (IO.userError "parameter lowering matrix")
+  IO.println "parameter five aligned, twenty crossed = true"
+  for (k,n,ns) in [(0,0,[1,1]),(0,1,[1,2]),(3,0,[1,-2,-2]),(top,0,[1,1-top,1-top])] do
+    let _ ← check s!"parameter {k}" (File.family k) n ns false
+    let c := Dump.Unary.run k
+    let .ok xs := c.successors (state n) | throw (IO.userError "parameter step")
+    unless decide (xs = ns.map state) && xs.all (fun v =>
+        (c.inModel (state n) v).toOption == some true) do throw (IO.userError "parameter outcomes")
+  let z := Dump.Unary.run 0
+  unless (z.predicate 1 (state 2)).toOption == some false do
+    throw (IO.userError "parameter violation")
+  let _ ← check "parameter mixed" (File.family 0) (top-1) [1,top] true
+  let [some (.ok () a),some (.err (.undefined msg) _),some (.ok () b)] :=
+    SpockIR.outs (SpockIR.actionProg z SpockIR.maxDepth z.prog.model.next [state (top-1)])
+    | throw (IO.userError "parameter mixed stream")
+  let .error (.undefined guardMsg) := z.successors (state (top-1))
+    | throw (IO.userError "parameter mixed collection")
+  unless decide (a = state 1 ∧ b = state top) && msg == "integer overflow: 9223372036854775808" &&
+      guardMsg == msg do throw (IO.userError "parameter mixed order or error")
+  let _ ← check "parameter initializer" (File.family top) (1-top) [] true
+  let c := Dump.Unary.run top
+  let .error (.undefined initMsg) := c.successors (state (1-top))
+    | throw (IO.userError "parameter initializer failure")
+  unless initMsg == s!"integer overflow: {2-top-top}" &&
+      (c.predicate 1 (state (1-top))).toOption == some true do
+    throw (IO.userError "parameter initializer or predicate")
+  IO.println "parameter zero violates at 2, MAX underflows with invariant true = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4219,6 +4273,7 @@ private def deadlockControls : IO Unit := do
   graphChecks
   unaryChecks
   descentChecks
+  parameterChecks
   namedEquivalence
   namedForward
   invariantMove

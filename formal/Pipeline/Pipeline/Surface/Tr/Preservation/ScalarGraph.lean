@@ -445,4 +445,91 @@ theorem underflow :
     Dump.Descent.hit,Dump.Descent.failed,fun h => ne (safe.mp h),fun h => ne (typed.mp h),
     Dump.Descent.direct⟩
 
+
+/-- Collection preserves the full ordered list when clean. A source error
+corresponds to an actual checked overflow, even with surviving returns. -/
+theorem expansions (v : Valid (family k) "demo" src) (n : Int) :
+    (∃ ns : List Int, expansion (successors src (row "n" n)) = some (ns.map (row "n")) ∧
+      (Dump.Unary.run k).successors (state n) = .ok (ns.map state)) ∨
+    (expansion (successors src (row "n" n)) = none ∧
+      ∃ i, i64 i = false ∧ (Dump.Unary.run k).successors (state n) = .error (Ordered.overflow i)) := by
+  obtain ⟨_,fit,neg⟩ := operand_bounds v
+  rw [rows_at v,Dump.Unary.successors fit neg]
+  cases a : i64 (n+1)
+  · exact .inr ⟨rfl,_,a,rfl⟩
+  cases b : i64 (n+1 + -k)
+  · exact .inr ⟨rfl,_,b,rfl⟩
+  cases d : i64 (n+1 + -k + 1)
+  · exact .inr ⟨rfl,_,d,rfl⟩
+  exact .inl ⟨if n+1 + -k + 1 < 2 then [1,n+1 + -k,n+1 + -k] else [1,n+1 + -k],rfl,rfl⟩
+
+/-- Only complete source expansions advance the path. The actual IR
+constraint admits every destination and source stuttering adds no edge. -/
+theorem ir_path (v : Valid (family k) "demo" src) {n : Int}
+    (path : sourceReach src (row "n" n)) : IRReach (Dump.Unary.run k) (state n) := by
+  have v2 := v
+  unfold family at v2
+  obtain ⟨reset,_,_,_⟩ := MethodSites.threshold_fixed v2
+  suffices cover : ∀ r, sourceReach src r →
+      ∃ m, r = row "n" m ∧ IRReach (Dump.Unary.run k) (state m) by
+    obtain ⟨m,eq,hit⟩ := cover _ path
+    have same : n = m := by simpa [row] using eq
+    exact same.symm ▸ hit
+  intro r h
+  induction h with
+  | init init =>
+    obtain ⟨⟨rows,done,mem⟩,_⟩ := init
+    rw [reset] at done
+    obtain rfl := Option.some.inj done.symm
+    exact ⟨0,List.mem_singleton.mp mem,.init (Dump.Unary.start k) (.head _) (Dump.Unary.permit _ _)⟩
+  | step _ edge ih =>
+    rcases edge with next | rfl
+    · obtain ⟨m,rfl,hit⟩ := ih
+      obtain ⟨⟨rows,done,mem⟩,_⟩ := next
+      rcases expansions v m with ⟨ns,clean,eq⟩ | ⟨err,_⟩
+      · obtain rfl := Option.some.inj (done.symm.trans clean)
+        obtain ⟨j,hj,rfl⟩ := List.mem_map.mp mem
+        refine ⟨j,rfl,.step hit eq (List.mem_map.mpr ⟨j,hj,rfl⟩) ?_⟩
+        rw [SpockIR.Ctx.inModel,Dump.Unary.permit]
+        rfl
+      · rw [err] at done; contradiction
+    · exact ih
+
+/-- Exact classification for the independently valid unary family. The
+named invariant alone misses all the expansion failures at k > 1.
+Only the k = 1 direction uses a positive IR safety proof. -/
+theorem classified_ir (v : Valid (family k) "demo" src) :
+    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+      t.model.M = targetAt (-k) ∧
+      SpockIR.Ctx.load (Dump.Unary.program k) = .ok (Dump.Unary.run k) ∧
+      checkLowering (Dump.Unary.run k) t.model.M = true ∧
+      (Dump.Unary.run k).prog.model.invariants = [1] ∧
+      (Dump.Unary.run k).prog.fns.toList.map (·.name) = ["S::allowed","S::safe"] ∧
+      (SourceSafe src ↔ k = 1) ∧ (Pipeline.SafeC t.model.M ↔ k = 1) ∧
+      (IRSafe (Dump.Unary.run k) ↔ k = 1) ∧
+      ((∀ s, IRReach (Dump.Unary.run k) s → (Dump.Unary.run k).predicate 1 s = .ok true) ↔ 0 < k) ∧
+      ((∃ n i, sourceReach src (row "n" n) ∧ typedReach t.model.M (.int n) ∧
+        IRReach (Dump.Unary.run k) (state n) ∧ expansion (successors src (row "n" n)) = none ∧
+        (t.model.M.evA (targetEnv n) t.model.M.next).2 = true ∧
+        i64 i = false ∧ (Dump.Unary.run k).successors (state n) = .error (Ordered.overflow i)) ↔
+          k ≠ 1) := by
+  obtain ⟨lo,fit,neg⟩ := operand_bounds v
+  obtain ⟨t,a,eq,safe,typed,fail⟩ := classified v
+  obtain ⟨_,_,_,_,_,_,_,ok,_⟩ := a.accepted
+  have pass : checkLowering (Dump.Unary.run k) t.model.M = true := eq.symm ▸ Dump.Unary.compared fit
+  refine ⟨t,ok,a.label,eq,Dump.Unary.loaded k,pass,rfl,rfl,safe,typed,?_,
+    Dump.Unary.invariant lo fit neg,?_⟩
+  · constructor
+    · exact fun good => typed.mp (checkLowering_sound pass good)
+    · rintro rfl
+      exact Dump.safe_ir
+  · constructor
+    · rintro ⟨n,_,path,tr,_,err,flag,_⟩
+      exact fail.mp ⟨n,path,tr,err,flag⟩
+    · intro ne
+      obtain ⟨n,path,tr,err,flag⟩ := fail.mpr ne
+      rcases expansions v n with ⟨_,done,_⟩ | ⟨_,i,out,fault⟩
+      · rw [err] at done; contradiction
+      · exact ⟨n,i,path,tr,ir_path v path,err,flag,out,fault⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard.ThreeArm.File
