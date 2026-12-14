@@ -5,9 +5,6 @@ import Pipeline.Surface.Tr.Preservation.Sequence
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
 open _root_.Surface LocalTail
 
-def readX (lo : Nat) := Witness.ret lo (lo+10) (Witness.ref "x" (lo+7))
-def xNames (lo : Nat) : LocalWrites := [(⟨lo+7,lo+8⟩,"x")]
-
 def branchX (ss : List SStmt) (e : SExpr) (p : Span) (lo : Nat) (sp : Span) : SExpr :=
   .mk (.any [] (.arms [.mk (.block (.mk ss e p)) p,readX lo])) sp
 

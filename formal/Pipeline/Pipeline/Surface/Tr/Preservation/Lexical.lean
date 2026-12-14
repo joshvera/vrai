@@ -26,8 +26,8 @@ variable {s : Schema} {ss : List SStmt} {w : Writes} {src : Source}
 
 /-- A single independent block check supplies both statement rules,
 including when the return is under a shadowing outer scope. -/
-theorem statement_loop {d env p v}
-    (hit : block s true (expr s true d) env true (some .state) (.mk ss useX p) = some v) :
+theorem statement_loop_at {pos d env p v}
+    (hit : block s true (expr s true d) env true (some .state) (.mk ss (readX pos) p) = some v) :
     2 ≤ v.size.depth ∧ ∃ (f : BlockStep) (final : Env × List Size), LetStep s d f ∧
       (∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
         ∃ t, expr s true d env false (some .bool) e = some t ∧
@@ -41,7 +41,7 @@ theorem statement_loop {d env p v}
     cases d with
     | zero => contradiction
     | succ d =>
-      unfold useX Witness.ret at ret
+      unfold readX Witness.ret at ret
       rw [expr] at ret
       simp only [record,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ret
       obtain ⟨_,_,_,_,_,_,_,_,rfl⟩ := ret
@@ -58,6 +58,15 @@ theorem statement_loop {d env p v}
     exact ⟨u,check,rfl⟩
   · intro z mem
     exact child_depth (x := z) (.tail t.size mem)
+
+theorem statement_loop {d env p v}
+    (hit : block s true (expr s true d) env true (some .state) (.mk ss useX p) = some v) :
+    2 ≤ v.size.depth ∧ ∃ (f : BlockStep) (final : Env × List Size), LetStep s d f ∧
+      (∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+        ∃ t, expr s true d env false (some .bool) e = some t ∧
+          out = .yield (env,node [t.size] :: sizes)) ∧
+      forIn ss (env,[]) f = some final ∧ ∀ z ∈ final.2, z.depth < v.size.depth :=
+  statement_loop_at (pos := 168) hit
 
 theorem series_loop {d env p v}
     (hit : block s true (expr s true d) env true (some .state) (.mk ss useX p) = some v) :

@@ -183,55 +183,37 @@ theorem guarded_checked_at {lo pos l r sp n} (test : Test "x" (.mk (.binary .lt 
     exact .require _ cond (.ret _ _ rfl ((List.forall_mem_append.mp hits).1 _ (.head _))
       (.read (Witness.ident "x" (pos+7)) (later _ (.head _)) seen typed))
 
-open _root_.Surface.Check in
-/-- The new x is available only to the return. Its initializer must use
-the preexisting scope, even when another arm has already shadowed x. -/
+/-- After the final statement, the block returns the nearest x at pos.
+The independent loop supplies both statement rules and the depth bound.
+Every direct sibling starts with the original frame. -/
+theorem sequence_checked_at {pos g ss} (shape : StatementsAt pos g ss lo w)
+    (room : pos+10 < hi) (inside : Syntax.Inside ⟨143,230⟩ ⟨lo,hi⟩)
+    (enums : s.enums = [("E",["A","B"])])
+    (input : InputAt s j d (blockAt ⟨lo,hi⟩ (ss,readX pos)))
+    (depth : d+j = 15) (check : m+2*j = 99968) (fuel : k+2*j = 996) :
+    CheckedAt m d k (blockAt ⟨lo,hi⟩ (ss,readX pos)) w := by
+  obtain ⟨d,k,rfl,rfl⟩ := input.room depth fuel
+  obtain ⟨_,hit,size⟩ := input.block
+  obtain ⟨_,_,_,step,req,loop,limit⟩ := statement_loop_at hit
+  obtain ⟨left,_,right⟩ := inside
+  change 143 ≤ lo at left
+  change hi ≤ 230 at right
+  obtain ⟨_,fit,frames,form⟩ := shape.derive (m := m) (k := k+10) enums step req Aligned.start
+    loop (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega))
+    left (by omega) (by omega) (by omega) (by omega)
+  have span := shape.room
+  exact CheckedAt.block (Sequential.widen fit (by unfold Syntax.Inside; dsimp; omega))
+    ⟨fun p a live => frames.block p a live,form⟩
+
 theorem bind_checked_at {lo pos flat n e} (tree : Operand e w flat n) (bare : Unambiguous e)
     (loc : Syntax.Located ⟨lo,pos⟩ e) (inside : Syntax.Inside ⟨143,230⟩ (compute lo pos e).sp)
     (enums : s.enums = [("E",["A","B"])]) (input : InputAt s j d (compute lo pos e))
     (depth : d+j = 15) (check : m+2*j = 99968) (fuel : k+2*j = 996) :
     CheckedAt m d k (compute lo pos e) (w.thenWrite (localResult pos)) := by
-  obtain ⟨d,k,rfl,rfl⟩ := input.room depth fuel
-  obtain ⟨t,init,size⟩ := input.initializer
-  have ty := series_int enums Aligned.start tree bare init
-  have height := operand_depth tree init
-  obtain ⟨wide,fit⟩ := read_layout loc inside (tree.ranges loc).1
-  obtain ⟨bound,num⟩ := operand_number (d := d+2) (k := k+7) tree wide init ty
-    Aligned.start.integers (by omega) (by omega)
-  apply CheckedAt.block fit
-  constructor
-  · intro s h id st p a live
-    obtain ⟨before,next,_⟩ := Recording.Slots.advance (ps := returned pos) w a live
-    have first : (stepStmtAt (m+28) (.let_ (.mk (.path (Witness.path "x" lo)) ⟨lo,lo+1⟩)
-        none e ⟨lo,pos⟩)).run (inScope [] st) = .ok ((),inScope [("x",.int,.none)]
-          (write id (headerKey h) st w.types w.names)) :=
-      Recording.bind_local (Witness.ident "x" lo) ⟨lo,lo+1⟩ ⟨lo,lo+1⟩
-        ⟨lo,pos⟩ [] (m+24) tree before (by
-        intro u mem
-        have hit := bound u mem
-        simp only [List.lookup_cons] at hit
-        split at hit <;> try contradiction
-        have eq : u.2 = "x" := eq_of_beq (by assumption)
-        exact live u.2 (by simp [eq])) (by omega)
-    have last := Recording.return_local (m+19) pos (by rfl)
-      (next.withFrame [("x",.int,.none)])
-    rw [Recording.write_scope] at last
-    simp only [Writes.thenWrite]
-    rw [Mixed.write_append,stepBlockAt,arm_scope]
-    unfold inScope at first last
-    simp only [readX,List.forIn_cons,List.forIn_nil,StateT.run_bind,
-      StateT.run_pure,first,Recording.ok_bind,pure_bind,last]
-    rfl
-  · intro id cx Δ visible fn hits disp names
-    simp only [Writes.thenWrite] at hits names
-    obtain ⟨later,uses⟩ := List.forall_mem_append.mp names
-    obtain ⟨_,value⟩ := num (id := id) visible disp uses
-    have name : one (Witness.path "x" lo) = some "x" := by simp [one,Witness.path,Witness.ident,short]; rfl
-    have dst : cx.name "x" ≠ "self" := by simp [Cx.name,fn]
-    obtain ⟨seen,typed⟩ := visible.push "x" "x" rfl
-    exact .bind (Witness.ident "x" lo) _ _ _ name (by change "x" ≠ "self"; decide) dst value
-      (.ret _ _ rfl ((List.forall_mem_append.mp hits).1 _ (.head _))
-        (.read (cx := cx.bind "x") (Witness.ident "x" (pos+7)) (later _ (.head _)) seen typed))
+  have shape := StatementsAt.bind (p := ⟨lo,lo+1⟩) (pat := ⟨lo,lo+1⟩) (stmt := ⟨lo,pos⟩)
+    (Witness.ident "x" lo) (by change "x" ≠ "self"; decide) tree bare loc
+    (.finish (Mixed.within loc).2.2)
+  exact sequence_checked_at shape (Nat.lt_succ_self _) inside enums input depth check fuel
 
 theorem Leaf.checked {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
     (inside : Syntax.Inside ⟨143,230⟩ e.sp) (input : InputAt s j d e)
@@ -265,6 +247,7 @@ theorem Leaf.checked {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
         omega)))
   | bind tree bare loc => exact bind_checked_at tree bare loc inside enums input depth check fuel
   | requireLt test loc => exact guarded_checked_at test loc inside input depth check fuel
+  | sequence shape room => exact sequence_checked_at shape room inside enums input depth check fuel
   | levels start qs shape =>
     unfold nestedAt at input
     obtain ⟨_,hit,size⟩ := input.block

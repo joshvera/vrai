@@ -43,6 +43,32 @@ inductive Statements : Bool → List SStmt → Nat → Writes → Prop where
       (rest : Statements g ss e.sp.hi v) :
       Statements g (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) lo (w.thenWrite v)
 
+/-- Direct blocks may return at any site. Keep the original Statements
+inductive and its recursor for clients using the fixed layout. -/
+inductive StatementsAt (pos : Nat) : Bool → List SStmt → Nat → Writes → Prop where
+  | finish {lo} (room : lo ≤ pos) : StatementsAt pos false [] lo (localResult pos)
+  | check {g lo stmt l r sp w n ss v} (tree : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp)) (rest : StatementsAt pos g ss sp.hi v) :
+      StatementsAt pos true (.require (.mk (.binary .lt l r) sp) stmt :: ss) lo (w.thenWrite v)
+  | bind {g lo p pat stmt e w flat n ss v} (x : Ident) (src : x.text ≠ "self")
+      (tree : Operand e w flat n) (bare : Unambiguous e) (loc : Syntax.Located ⟨lo,pos⟩ e)
+      (rest : StatementsAt pos g ss e.sp.hi v) :
+      StatementsAt pos g (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) lo (w.thenWrite v)
+
+theorem StatementsAt.room {pos g ss lo w} (shape : StatementsAt pos g ss lo w) : lo ≤ pos := by
+  cases shape with
+  | finish room => exact room
+  | check _ loc _ | bind _ _ _ _ loc _ =>
+    obtain ⟨l,h,r⟩ := Mixed.within loc
+    exact Nat.le_trans l (Nat.le_trans (Nat.le_of_lt h) r)
+
+theorem Statements.atReturn {g ss lo w} (a : Statements g ss lo w) :
+    StatementsAt 168 g ss lo w := by
+  induction a with
+  | finish room => exact .finish room
+  | check tree loc _ ih => exact .check tree loc ih
+  | bind x src tree bare loc _ ih => exact .bind x src tree bare loc ih
+
 /-- Preserve the existing let-only suffix syntax without assuming room
 at an arbitrary empty Series. The preceding expression supplies it. -/
 theorem Statements.of_series {ss lo w} (a : Series ss lo w) (room : lo ≤ 168) :
@@ -89,6 +115,8 @@ inductive Leaf : SExpr → Writes → Prop where
   | requireLt {lo pos l r sp w n} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
       (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp)) :
       Leaf (guardedRead lo pos (.mk (.binary .lt l r) sp)) (w.thenWrite (localResult pos))
+  | sequence {lo pos hi g ss w} (shape : StatementsAt pos g ss lo w) (room : pos+10 < hi) :
+      Leaf (blockAt ⟨lo,hi⟩ (ss,readX pos)) w
   | levels (start : Nat) (qs : List Int) {g ss w}
       (shape : Statements g ss (start+4*qs.length) w) :
       Leaf (nestedAt start ss qs) (Levels.marks start w qs)
@@ -103,12 +131,8 @@ inductive Direct : Nat → Nat → List SExpr → Writes → Prop where
       (left : lo ≤ p.lo) (right : p.hi < hi) (rest : Direct p.hi hi es w) :
       Direct lo hi (anyAt p (a::as)::es) (u.thenWrite w)
 
-theorem Statements.room {g ss lo w} (shape : Statements g ss lo w) : lo ≤ 168 := by
-  cases shape with
-  | finish room => exact room
-  | check _ loc _ | bind _ _ _ _ loc _ =>
-    obtain ⟨l,h,r⟩ := Mixed.within loc
-    exact Nat.le_trans l (Nat.le_trans (Nat.le_of_lt h) r)
+theorem Statements.room {g ss lo w} (shape : Statements g ss lo w) : lo ≤ 168 :=
+  shape.atReturn.room
 
 theorem Leaf.width {e w} (a : Leaf e w) : e.sp.lo + 10 ≤ e.sp.hi := by
   cases a with
@@ -117,6 +141,10 @@ theorem Leaf.width {e w} (a : Leaf e w) : e.sp.lo + 10 ≤ e.sp.hi := by
     obtain ⟨l,h,r⟩ := Mixed.within loc
     change lo + 10 ≤ pos + 11
     dsimp at l r
+    omega
+  | @sequence lo pos hi _ _ _ shape room =>
+    have left := shape.room
+    change lo + 10 ≤ hi
     omega
   | levels start qs shape =>
     have room := shape.room

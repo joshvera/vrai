@@ -1,4 +1,4 @@
-import Lean
+import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
@@ -91,7 +91,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.direct_guarded_arms, ``ChoiceList.direct_guarded_control,
       ``ChoiceList.InputAt.initializer, ``ChoiceList.InputAt.condition, ``ChoiceList.checked_lt_at,
       ``ChoiceList.guarded_checked_at, ``ChoiceList.bind_checked_at,
-      ``ChoiceList.compute_arms, ``ChoiceList.compute_control, ``ChoiceList.gate_arms, ``ChoiceList.gate_control] do
+      ``ChoiceList.compute_arms, ``ChoiceList.compute_control, ``ChoiceList.gate_arms, ``ChoiceList.gate_control,
+      ``Recording.FramedAt.finish, ``Recording.FramedAt.cons, ``Recording.FramedAt.block, ``statement_loop_at,
+      ``ChoiceList.StatementsAt.room, ``ChoiceList.Statements.atReturn, ``ChoiceList.require_framed_at,
+      ``ChoiceList.StatementsAt.derive, ``ChoiceList.sequence_checked_at,
+      ``ChoiceList.two_sites_arms, ``ChoiceList.two_sites_control,
+      ``ChoiceList.late_sites_arms, ``ChoiceList.late_sites_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -742,7 +747,52 @@ private def leafMutations : IO Unit := do
       (Fragment.bounded over "demo").isNone do
     throw (IO.userError "expected guard depth rejection")
 
+private def staleModel (st : Check.St) (fromPos toPos : Nat) : IO Pipeline.Model := do
+  let some old := (Fragment.Capture.stepCx st).resAtRec 0 ⟨fromPos,fromPos+1⟩
+    | throw (IO.userError "missing stale resolution")
+  let bad := {st with resAt := st.resAt.insert (0,toPos,toPos+1) old}
+  let .ok t := trFull bad | throw (IO.userError "stale local was not visible")
+  pure t.model.M
+
+private def siteMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.twoSites
+  for (n,ns,err) in [(7,[14,9,12,9],false),(max-7,[max,max-5,max-2,max-5],false),
+      (max-6,[max-4,max-1,max-4],true),(max-5,[max-3,max,max-3],true),
+      (max-4,[max-2,max-2],true)] do
+    let _ ← check "two return sites" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "two sites refused")
+  localReads st [(145,"x"),(148,"x"),(157,"x"),(168,"x"),(172,"x"),(175,"y"),(184,"x"),(203,"x")]
+  -- Replay the actual resolution at the old fixed return site. Both
+  -- bindings remain in scope and trFull still succeeds.
+  let wrong ← staleModel st 175 184
+  unless decide (wrong.evA (targetEnv 7) wrong.next = ([.int 14,.int 9,.int 10,.int 9],false)) do
+    throw (IO.userError "old return site did not select y")
+  let deep := ChoiceList.model ChoiceList.lateSites
+  let some src := Fragment.bounded deep "demo" | throw (IO.userError "invalid late block")
+  unless src.size.nodes == 91 && src.size.depth == 16 do
+    throw (IO.userError "expected full depth after six choices")
+  for (n,ns,err) in [(0,[14,2,max,2],false),(1,[14,3,3],true),(2,[14,4,4],false),
+      (max-2,[14,max,max],false)] do
+    let _ ← check "late interleaving" deep n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run deep "demo" | throw (IO.userError "late block refused")
+  localReads st [(166,"x"),(189,"x"),(190,"y"),(193,"x"),(195,"x"),(200,"x"),(209,"x"),(220,"x")]
+  -- At 2, y < 5 succeeds while the shadowed x < 5 disables the arm.
+  -- The stale lookup exposes an overflow without changing the raw list.
+  let guard ← staleModel st 190 195
+  unless decide (guard.evA (targetEnv 2) guard.next = ([.int 14,.int 4,.int 4],true)) do
+    throw (IO.userError "stale guard did not expose the skipped overflow")
+  let over := ChoiceList.model [ChoiceList.anyAt ⟨143,229⟩ [ChoiceList.anyAt ⟨144,228⟩
+    [ChoiceList.anyAt ⟨145,227⟩ [ChoiceList.anyAt ⟨146,226⟩ [ChoiceList.anyAt ⟨147,225⟩
+      [ChoiceList.anyAt ⟨148,224⟩ [ChoiceList.anyAt ⟨149,223⟩
+        [ChoiceList.blockAt ⟨188,213⟩ (ChoiceList.lateBody,readX 202)]]]]]]]]
+  let some raw := Fragment.read over "demo" | throw (IO.userError "unreadable seventh choice")
+  unless raw.size.depth == 17 && raw.size.nodes ≤ 256 && Fragment.wellFormed over &&
+      (Fragment.bounded over "demo").isNone do
+    throw (IO.userError "expected depth rejection with seven enclosing choices")
+
 #eval show IO Unit from do
+  siteMutations
   leafMutations
   directMutations
   nestedGuardMutations

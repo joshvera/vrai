@@ -13,19 +13,26 @@ open _root_.Surface LocalTail
 
 variable {s : Schema} {ss : List SStmt} {w : Writes} {lo k : Nat} {env : Env} {sc : Scope}
 
-theorem require_framed {d ps xs e n} (stmt : Span) (test : Test "x" e w n)
+theorem require_framed_at {pos d ps xs e n} (stmt : Span) (test : Test "x" e w n)
     (fuel : 6*n ≤ d+24) (bound : ∀ p ∈ w.names, p.2 ∈ sc.map Prod.fst)
-    (rest : Recording.Framed d sc ss ps xs) :
-    Recording.Framed d sc (.require e stmt :: ss)
+    (rest : Recording.FramedAt pos d sc ss ps xs) :
+    Recording.FramedAt pos d sc (.require e stmt :: ss)
       (ps ++ w.types) (xs ++ w.names) := by
   intro s h id st frame slots live
   obtain ⟨req,next,seen⟩ := require_visible d stmt test fuel bound slots live
   obtain ⟨out,last⟩ := rest next seen
   refine ⟨out,?_⟩
   rw [Mixed.write_append]
-  unfold Recording.visit at last ⊢
+  unfold Recording.visitEnding at last ⊢
   simp only [List.forIn_cons,StateT.run_bind,req,Recording.ok_bind]
   exact last
+
+theorem require_framed {d ps xs e n} (stmt : Span) (test : Test "x" e w n)
+    (fuel : 6*n ≤ d+24) (bound : ∀ p ∈ w.names, p.2 ∈ sc.map Prod.fst)
+    (rest : Recording.Framed d sc ss ps xs) :
+    Recording.Framed d sc (.require e stmt :: ss)
+      (ps ++ w.types) (xs ++ w.names) :=
+  require_framed_at (pos := 168) stmt test fuel bound rest
 
 /-- Extract the two statement rules from the very same source loop. -/
 theorem Input.guard_loop (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
@@ -40,37 +47,40 @@ theorem Input.guard_loop (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
   exact ⟨f,final,step,req,loop,fun z mem => Nat.lt_of_lt_of_le (limit z mem) size⟩
 
 /-- The bound is on the initializers and comparisons still to visit.
-Their spans are disjoint and nonempty, ending by the return at 168. -/
-theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : Statements g ss lo w)
+Their spans are disjoint and nonempty, ending by the return at pos. -/
+theorem StatementsAt.derive {pos g d m} {f : BlockStep} {sizes final} (shape : StatementsAt pos g ss lo w)
     (enums : s.enums = [("E",["A","B"])]) (step : LetStep s d f)
     (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
       ∃ t, expr s true d env false (some .bool) e = some t ∧
         out = .yield (env,node [t.size] :: sizes))
     (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
-    (depth : ∀ z ∈ final.2, z.depth < d) (lower : 143 ≤ lo)
-    (small : 2 ≤ d ∧ d ≤ 14) (checker : 72 ≤ m) (fuel : 2*(168-lo) + 48 ≤ k) :
-    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,181⟩ w ∧
-    Recording.Framed m sc ss w.types w.names ∧
+    (depth : ∀ z ∈ final.2, z.depth < d) (lower : 143 ≤ lo) (upper : pos ≤ 233)
+    (small : 2 ≤ d ∧ d ≤ 14) (checker : 72 ≤ m) (fuel : 2*(pos-lo) + 48 ≤ k) :
+    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,pos+10⟩ w ∧
+    Recording.FramedAt pos m sc ss w.types w.names ∧
     ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
-      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ d k ss useX := by
+      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ d k ss (readX pos) := by
   induction shape generalizing env sc sizes k with
   | @finish lo room =>
     simp only [List.forIn_nil,pure,Option.some.injEq] at loop
     subst final
     obtain ⟨b,rfl⟩ : ∃ b, k = b+8 := ⟨k-8,by omega⟩
     obtain ⟨j,rfl⟩ : ∃ j, d = j+2 := ⟨d-2,by omega⟩
-    refine ⟨depth,⟨?_,?_⟩,Recording.Framed.finish m ctx.returnX,
-      (Suffix.finish m j b sc ctx.returnX).form⟩
-    · constructor <;> simp [returned,Mixed.Distinct,Syntax.Inside,Span.mk.injEq] <;> omega
-    · constructor <;> simp [letNames,Syntax.Inside] <;> omega
+    refine ⟨depth,⟨?_,?_⟩,Recording.FramedAt.finish pos m ctx.returnX,?_⟩
+    · constructor <;> simp [localResult,returned,Mixed.Distinct,Syntax.Inside,Span.mk.injEq] <;> omega
+    · constructor <;> simp [localResult,xNames,Syntax.Inside] <;> omega
+    · intro id cx Δ visible _ hits _ names
+      obtain ⟨seen,typed⟩ := visible "x" ctx.returnX
+      exact .ret _ _ rfl (hits _ (.head _))
+        (.read (Witness.ident "x" (pos+7)) (names _ (.head _)) seen typed)
   | @check g lo stmt l r sp w n ss v tree loc rest ih =>
     simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
     obtain ⟨out,first,tail⟩ := loop
     obtain ⟨t,run,rfl⟩ := req _ _ _ _ _ first
-    have part : Syntax.Inside ⟨lo,168⟩ sp := Mixed.within loc
+    have part : Syntax.Inside ⟨lo,pos⟩ sp := Mixed.within loc
     obtain ⟨left,width,right⟩ := part
     change lo ≤ sp.lo at left
-    change sp.hi ≤ 168 at right
+    change sp.hi ≤ pos at right
     obtain ⟨b,rfl⟩ : ∃ b, k = b+5 := ⟨k-5,by omega⟩
     obtain ⟨before,fit,frames,form⟩ := ih (k := b+4) ctx tail (by omega) (by omega)
     have size := before _ (.head _)
@@ -82,7 +92,7 @@ theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : State
       (by omega) small.2
     refine ⟨fun z mem => before z (.tail _ mem),
       (tree.ranges loc).concat fit ?_ ?_ (Nat.le_refl _),?_,?_⟩
-    · exact ⟨left,width,by change sp.hi ≤ 181; omega⟩
+    · exact ⟨left,width,by change sp.hi ≤ pos+10; omega⟩
     · unfold Syntax.Inside
       dsimp
       omega
@@ -91,7 +101,7 @@ theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : State
         obtain ⟨_,_,eq,_⟩ := List.lookup_eq_some_iff.mp (bound p mem)
         simp [eq]
       intro s h id st frame slots live
-      exact require_framed stmt tree (by omega) names frames slots live
+      exact require_framed_at stmt tree (by omega) names frames slots live
     · intro id cx Δ visible fn hits disp names
       simp only [Writes.thenWrite] at hits names
       obtain ⟨later,uses⟩ := List.forall_mem_append.mp names
@@ -105,7 +115,7 @@ theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : State
     rw [ty] at tail
     obtain ⟨left,width,right⟩ := Mixed.within loc
     change lo ≤ e.sp.lo at left
-    change e.sp.hi ≤ 168 at right
+    change e.sp.hi ≤ pos at right
     obtain ⟨b,rfl⟩ : ∃ b, k = b+3 := ⟨k-3,by omega⟩
     obtain ⟨before,fit,frames,form⟩ := ih (k := b+1) (ctx.push x.text) tail (by omega) (by omega)
     have size := before _ (.head _)
@@ -118,8 +128,8 @@ theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : State
       (by omega) (by omega)
     refine ⟨fun z mem => before z (.tail _ mem),
       (tree.ranges loc).1.concat fit ?_ ?_ (Nat.le_refl _),
-      Recording.Framed.cons x p pat stmt tree (by omega) bound frames,?_⟩
-    · exact ⟨left,width,by change e.sp.hi ≤ 181; omega⟩
+      Recording.FramedAt.cons x p pat stmt tree (by omega) bound frames,?_⟩
+    · exact ⟨left,width,by change e.sp.hi ≤ pos+10; omega⟩
     · unfold Syntax.Inside
       dsimp
       omega
@@ -135,6 +145,23 @@ theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : State
         omega
       exact .bind x p pat stmt name src dst value
         (form (visible.push x.text) fn (List.forall_mem_append.mp hits).1 disp later)
+
+theorem Statements.deriveAt {g d m} {f : BlockStep} {sizes final} (shape : Statements g ss lo w)
+    (enums : s.enums = [("E",["A","B"])]) (step : LetStep s d f)
+    (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+      ∃ t, expr s true d env false (some .bool) e = some t ∧
+        out = .yield (env,node [t.size] :: sizes))
+    (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
+    (depth : ∀ z ∈ final.2, z.depth < d) (lower : 143 ≤ lo)
+    (small : 2 ≤ d ∧ d ≤ 14) (checker : 72 ≤ m) (fuel : 2*(168-lo) + 48 ≤ k) :
+    (∀ z ∈ sizes, z.depth < d) ∧ Fits ⟨lo,181⟩ w ∧
+    Recording.Framed m sc ss w.types w.names ∧
+    ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
+      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ d k ss useX := by
+  obtain ⟨before,fit,frames,form⟩ := shape.atReturn.derive enums step req ctx loop depth
+    lower (by decide) small checker fuel
+  have room := shape.room
+  exact ⟨before,Sequential.widen fit (by unfold Syntax.Inside; dsimp; omega),frames,form⟩
 
 theorem Statements.derive {g} {f : BlockStep} {sizes final} (shape : Statements g ss lo w)
     (enums : s.enums = [("E",["A","B"])]) (step : LetStep s 14 f)

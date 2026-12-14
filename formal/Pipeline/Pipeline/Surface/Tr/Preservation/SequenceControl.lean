@@ -687,5 +687,107 @@ theorem gate_control :
     atInput v c 9223372036854775805 [12,5,9223372036854775807,9223372036854775807] true ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+/-- The legacy resolution site 175 now reads y in the second initializer.
+The two blocks return x at sites 157 and 184 respectively. -/
+def twoSites :=
+  [anyAt ⟨143,196⟩ [blockAt ⟨144,161⟩ ([Levels.shadow 144 4,Levels.shadow 147 1],readX 150),
+    readX 161,blockAt ⟨171,188⟩ ([setInt "y" 171 174 (Levels.shift 171 1),
+      setInt "x" 174 177 (.mk (.binary .add (Witness.ref "y" 175) (.mk (.int 2) ⟨176,177⟩))
+        ⟨175,177⟩)],readX 177)],readX 196]
+
+private theorem shiftThen {pos g ss w lo} (x : String) (start : Nat) (q : Int)
+    (src : x ≠ "self") (loc : Syntax.Located ⟨lo,pos⟩ (Levels.shift start q))
+    (rest : StatementsAt pos g ss (start+3) w) :
+    StatementsAt pos g (setInt x start (start+3) (Levels.shift start q) :: ss) lo
+      ((Levels.shiftWrites start).thenWrite w) := by
+  obtain ⟨_,tree⟩ := Levels.shift_tree start q
+  exact .bind (Witness.ident x start) src tree (by intro r h; cases h) loc rest
+
+theorem two_sites_arms : ∃ w, Arms 143 twoSites w ∧ w.names =
+    [(⟨203,204⟩,"x"),(⟨184,185⟩,"x"),(⟨175,176⟩,"y"),(⟨172,173⟩,"x"),
+      (⟨168,169⟩,"x"),(⟨157,158⟩,"x"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
+  have left := shiftThen (pos := 150) (lo := 144) "x" 144 4 (by decide)
+    ⟨2,⟨145,147⟩,rfl,by unfold Syntax.Inside; decide⟩
+    (shiftThen "x" 147 1 (by decide)
+      ⟨2,⟨148,150⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish (by decide)))
+  have last := StatementsAt.bind (pos := 177) (lo := 174) (p := ⟨174,175⟩) (pat := ⟨174,175⟩)
+    (stmt := ⟨174,177⟩) (Witness.ident "x" 174) (by decide)
+    (.pair ⟨175,177⟩ (.inl rfl) rfl (.use (readAt "y" 175)) (.lit 2 ⟨176,177⟩))
+    (by intro r h; cases h) ⟨2,⟨175,177⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish (by decide))
+  have right := shiftThen (pos := 177) (lo := 171) "y" 171 1 (by decide)
+    ⟨2,⟨172,174⟩,rfl,by unfold Syntax.Inside; decide⟩ last
+  refine ⟨_,.cons (.direct ⟨143,196⟩ (.cons (.sequence left ?_) ?_ ?_ (.cons (.read 161) ?_ ?_
+    (.cons (.sequence right ?_) ?_ ?_ (.nil _ _))))) ?_ (.cons (.read 196) ?_ (.nil _)),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem two_sites_control :
+    ∃ w, Arms 143 twoSites w ∧ ∃ src t, Valid (model twoSites) "demo" src ∧
+      Corresponds (model twoSites) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 14,.int 9,.int 12,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775801) t.model.M.next =
+        ([.int 9223372036854775803,.int 9223372036854775806,.int 9223372036854775803],true) := by
+  obtain ⟨w,a,_⟩ := two_sites_arms
+  have good : observed (model twoSites) 7 ([14,9,12,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775801
+    [9223372036854775803,9223372036854775806,9223372036854775803] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
+/-- Shift the interleaved statements by 34 and exhaust the direct depth budget.
+The second guard can suppress overflow in the last shadow. -/
+def lateBody := [setInt "y" 188 190 (Witness.ref "x" 189),belowFive "y" 190,
+  Levels.shadow 192 1,belowFive "x" 195,Levels.shadow 199 9223372036854775804]
+def lateChildren := [result 149 14,readX 159,blockAt ⟨188,213⟩ (lateBody,readX 202),readX 213]
+def lateSites :=
+  [anyAt ⟨143,229⟩ [anyAt ⟨144,228⟩ [anyAt ⟨145,227⟩ [anyAt ⟨146,226⟩
+    [anyAt ⟨147,225⟩ [anyAt ⟨148,224⟩ lateChildren]]]]]]
+
+theorem late_sites_arms : ∃ w, Arms 143 lateSites w ∧ w.names =
+    [(⟨220,221⟩,"x"),(⟨209,210⟩,"x"),(⟨200,201⟩,"x"),(⟨195,196⟩,"x"),
+      (⟨193,194⟩,"x"),(⟨190,191⟩,"y"),(⟨189,190⟩,"x"),(⟨166,167⟩,"x")] := by
+  have last := shiftThen (pos := 202) (lo := 197) "x" 199 9223372036854775804 (by decide)
+    ⟨2,⟨200,202⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish (by decide))
+  have inner := StatementsAt.check (pos := 202) (lo := 195) (stmt := ⟨195,197⟩)
+    (.compare ⟨195,197⟩ (.inl rfl) (.use (readAt "x" 195)) (.lit 5 ⟨196,197⟩))
+    ⟨2,⟨195,197⟩,rfl,by unfold Syntax.Inside; decide⟩ last
+  have shadow := shiftThen (pos := 202) (lo := 192) "x" 192 1 (by decide)
+    ⟨2,⟨193,195⟩,rfl,by unfold Syntax.Inside; decide⟩ inner
+  have outer := StatementsAt.check (pos := 202) (lo := 190) (stmt := ⟨190,192⟩)
+    (.compare ⟨190,192⟩ (.inl rfl) (.use (readAt "y" 190)) (.lit 5 ⟨191,192⟩))
+    ⟨2,⟨190,192⟩,rfl,by unfold Syntax.Inside; decide⟩ shadow
+  have bare : Unambiguous (Witness.ref "x" 189) := by
+    rintro ⟨u,p,s⟩ eq
+    cases eq
+    decide
+  have start := StatementsAt.bind (pos := 202) (lo := 188) (p := ⟨188,189⟩) (pat := ⟨188,189⟩)
+    (stmt := ⟨188,190⟩) (Witness.ident "y" 188) (by decide) (.use (readAt "x" 189))
+    bare ⟨1,⟨189,190⟩,rfl,by unfold Syntax.Inside; decide⟩ outer
+  refine ⟨_,.cons (.direct ⟨143,229⟩ (.fork ⟨144,228⟩ (.fork ⟨145,227⟩ (.fork ⟨146,226⟩
+    (.fork ⟨147,225⟩ (.fork ⟨148,224⟩ (.cons (.literal 149 14) ?_ ?_ (.cons (.read 159) ?_ ?_
+      (.cons (.sequence start ?_) ?_ ?_ (.cons (.read 213) ?_ ?_ (.nil _ _)))))
+    ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)))
+    ?_ (.nil _),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem late_sites_control :
+    ∃ w, Arms 143 lateSites w ∧ ∃ src t, Valid (model lateSites) "demo" src ∧
+      Corresponds (model lateSites) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 0) t.model.M.next =
+        ([.int 14,.int 2,.int 9223372036854775807,.int 2],false) ∧
+      t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 14,.int 3,.int 3],true) ∧
+      t.model.M.evA (targetEnv 2) t.model.M.next = ([.int 14,.int 4,.int 4],false) := by
+  obtain ⟨w,a,_⟩ := late_sites_arms
+  have good : observed (model lateSites) 0 ([14,2,9223372036854775807,2].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 1 [14,3,3] true ?_,
+    atInput v c 2 [14,4,4] false ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases
