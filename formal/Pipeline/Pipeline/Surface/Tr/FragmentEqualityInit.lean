@@ -22,11 +22,12 @@ def equalities := equalityLayers 16
 Preserving both means the integer fallback cannot change their order. -/
 theorem logic_preserved (sub : Preserves (I.number 15) (J.number 15)) :
     Preserves (logicWith false I d) (logicWith true J d) := by
+  unfold logicWith
   induction d with
   | zero => intro _ _ _ ok; contradiction
   | succ d ih =>
     intro ρ e a ok
-    rw [logicWith] at ok ⊢
+    rw [logicAt] at ok ⊢
     dsimp only at ok ⊢
     split at ok
     · simp only [numericPair,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
@@ -38,6 +39,7 @@ theorem logic_preserved (sub : Preserves (I.number 15) (J.number 15)) :
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
       obtain ⟨_,run,rfl⟩ := ok
       simp only [ih run,Option.bind_eq_bind,Option.bind_some,pure]
+    · contradiction
     · split at ok <;> try contradiction
       rename_i l r
       rw [ih l,ih r]
@@ -57,6 +59,7 @@ theorem Logic.numbers {w f n i} (tree : Logic ρ e w f n i) :
     cases d with
     | zero => rfl
     | succ d => simp only [Initializers.number,Initializers.walk,ih (d := d)]
+  | scopedBlock => contradiction
   | _ => cases d <;> rfl
 
 theorem equality_pick {pair}

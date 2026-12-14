@@ -14,33 +14,41 @@ def numericPair (I : Initializers) (ρ : Context) (sp : Span) (l r : SExpr) : Op
   return flagInfo a.marks a.height
 
 /-- Numeric operands use the enclosing comparison policy. A comparison
-is a leaf only for Boolean traversal, not for the execution budget. -/
-def logicWith (intEq : Bool) (I : Initializers) : Nat → Parse
+and a nonempty block each stop context probing. A block passes the
+smaller Boolean depth to its tail and charges its full statement walk. -/
+def logicAt (blocks intEq : Bool) (I : Initializers) : Nat → Parse
   | 0 => fun _ _ => none
   | d+1 => fun ρ e => match e with
     | .mk (.binary .lt l r) sp => numericPair I ρ sp l r
     | .mk (.unary .not e) sp | .mk (.block (.mk [] e _)) sp => do
-      let a ← logicWith intEq I d ρ e
+      let a ← logicAt blocks intEq I d ρ e
       return flagInfo (a.marks.mark sp .flag) (a.height+1)
+    | .mk (.block (.mk (stmt :: ss) e _)) sp =>
+      if blocks then do
+        let a ← I.walk (I.number 16) (logicAt blocks intEq I d) ρ (stmt :: ss) e
+        return flagInfo (a.marks.mark sp .flag) (a.height+1)
+      else none
     | .mk (.binary .eq l r) sp =>
       -- Preserve the Boolean choice, including its distinct probe depth.
-      match logicWith intEq I d ρ l, logicWith intEq I d ρ r with
+      match logicAt blocks intEq I d ρ l, logicAt blocks intEq I d ρ r with
       | some a, some b =>
         some (flagInfo ((Wrapped.order 16 l r a.marks b.marks).mark sp .flag) (max a.height b.height+1))
       | _, _ => if intEq then numericPair I ρ sp l r else none
     | .mk (.binary .and l r) sp => do
-      let a ← logicWith intEq I d ρ l
-      let b ← logicWith intEq I d ρ r
+      let a ← logicAt blocks intEq I d ρ l
+      let b ← logicAt blocks intEq I d ρ r
       let chain := a.flat.thenWrite b.marks
       return ⟨chain.mark sp .flag,chain,max a.height b.height+1⟩
     | _ => formula 1 ρ e
 
-theorem logicWith_sound {intEq} (run : logicWith intEq I d ρ e = some a) :
-    ∃ i, Logic ρ e a.marks a.flat a.height i ∧ i ≤ d := by
-  induction d generalizing e a with
+theorem logicAt_sound {blocks intEq} (bound : blocks = true → d ≤ 16)
+    (run : logicAt blocks intEq I d ρ e = some a) :
+    ∃ i, LogicTree blocks ρ e a.marks a.flat a.height i ∧ i ≤ d := by
+  induction d generalizing ρ e a with
   | zero => contradiction
   | succ d ih =>
-    rw [logicWith] at run
+    have down : blocks = true → d ≤ 16 := fun enabled => Nat.le_of_succ_le (bound enabled)
+    rw [logicAt] at run
     dsimp only at run
     split at run
     · simp only [numericPair,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
@@ -48,17 +56,28 @@ theorem logicWith_sound {intEq} (run : logicWith intEq I d ρ e = some a) :
       exact ⟨1,.cmp _ (operand15 l) (operand15 r),by omega⟩
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
       obtain ⟨_,sub,rfl⟩ := run
-      obtain ⟨_,inner,small⟩ := ih sub
+      obtain ⟨_,inner,small⟩ := ih down sub
       exact ⟨_,.neg _ inner,Nat.succ_le_succ small⟩
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
       obtain ⟨_,sub,rfl⟩ := run
-      obtain ⟨_,inner,small⟩ := ih sub
+      obtain ⟨_,inner,small⟩ := ih down sub
       exact ⟨_,.group _ _ inner,Nat.succ_le_succ small⟩
+    · split at run <;> try contradiction
+      rename_i enabled
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+      obtain ⟨_,walk,rfl⟩ := run
+      have last {σ x b} (hit : logicAt blocks intEq I d σ x = some b) : Value .flag σ x b := by
+        obtain ⟨_,tree,small⟩ := ih down hit
+        exact tree.value (Nat.le_trans small (down enabled))
+      have nums {σ x b} (hit : I.number 16 σ x = some b) : Value .num σ x b :=
+        (Initializers.number_sound (I := I) (s := ⟨"",[],[]⟩) (h := (none,Witness.step "x"))
+          (by decide) hit).direct
+      exact ⟨1,.scopedBlock enabled _ _ (Initializers.walk_sound nums last walk),by omega⟩
     · split at run
       · rename_i l r
         cases run
-        obtain ⟨_,left,il⟩ := ih l
-        obtain ⟨_,right,ir⟩ := ih r
+        obtain ⟨_,left,il⟩ := ih down l
+        obtain ⟨_,right,ir⟩ := ih down r
         exact ⟨_,.equal _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
       · split at run <;> try contradiction
         simp only [numericPair,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
@@ -66,11 +85,17 @@ theorem logicWith_sound {intEq} (run : logicWith intEq I d ρ e = some a) :
         exact ⟨1,.intEq _ (operand15 l) (operand15 r),by omega⟩
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
       obtain ⟨_,l,_,r,rfl⟩ := run
-      obtain ⟨_,left,il⟩ := ih l
-      obtain ⟨_,right,ir⟩ := ih r
+      obtain ⟨_,left,il⟩ := ih down l
+      obtain ⟨_,right,ir⟩ := ih down r
       exact ⟨_,.conj _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
     · obtain ⟨base,small⟩ := formula_sound run
       exact ⟨_,.base base,by omega⟩
+
+def logicWith := logicAt false
+
+theorem logicWith_sound {intEq} (run : logicWith intEq I d ρ e = some a) :
+    ∃ i, Logic ρ e a.marks a.flat a.height i ∧ i ≤ d :=
+  logicAt_sound (blocks := false) (by intro h; contradiction) run
 
 def logic := logicWith false
 

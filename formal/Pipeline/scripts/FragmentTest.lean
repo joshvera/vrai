@@ -1060,7 +1060,16 @@ open Surface
             ``Sorted.Initializers.final_coverage, ``Witness.FinalGuard.valid,
             ``Witness.FinalGuard.missed, ``Witness.FinalGuard.outside,
             ``Witness.FinalGuard.order, ``Witness.FinalGuard.rejected,
-            ``Witness.FinalGuard.complete] do
+            ``Witness.FinalGuard.complete,
+            ``Sorted.Line.flagBlock, ``Sorted.LogicTree.nodes,
+            ``Sorted.LogicTree.ranges, ``Sorted.LogicTree.probes,
+            ``Sorted.LogicTree.runs, ``Sorted.LogicTree.translate,
+            ``Sorted.LogicTree.value, ``Sorted.logicAt_sound,
+            ``Sorted.Initializers.scopedFlag_sound, ``Sorted.Initializers.scoped_inspect,
+            ``Sorted.Initializers.scoped_analysis, ``Sorted.Initializers.scoped_coverage,
+            ``Witness.ScopedFlag.valid, ``Witness.ScopedFlag.missed,
+            ``Witness.ScopedFlag.outside, ``Witness.ScopedFlag.order,
+            ``Witness.ScopedFlag.rejected, ``Witness.ScopedFlag.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
