@@ -1633,11 +1633,17 @@ inductive Resolved (s : Schema) (h : Header) : Rule where
       (val : expr s h.1.isSome 16 env false want e = some i) :
       Resolved s h ρ e j a
 
+/-- A guard keeps every earlier local selection. Only a miss can
+consult the same rule as a binding, and the result must be Boolean. -/
+def GuardHit (rule : Rule) (ρ : Context) (c : SExpr) (a : Series.Info) : Prop :=
+  Annotated.typedPick 16 ρ c = some (.flag,a) ∨
+    Annotated.typedPick 16 ρ c = none ∧ rule ρ c .flag a
+
 /-- One action scope. Guards retain it. A binding extends it only for
 the suffix, and the ordinary action let pays two calls before recursion. -/
 inductive Steps (rule : Rule) (sp : Span) : Context → List SStmt → Writes → Nat → Prop where
   | done {ρ : _} : Steps rule sp ρ [] ⟨[(sp,.state)],[]⟩ 3
-  | guard {ρ c q ss a w k : _} (ok : Annotated.typedPick 16 ρ c = some (.flag,a))
+  | requireStep {ρ c q ss a w k : _} (ok : GuardHit rule ρ c a)
       (rest : Steps rule sp ρ ss w k) :
       Steps rule sp ρ (.require c q :: ss) (a.marks.thenWrite w) (max (3*a.height+2) (k+1))
   | letStep (b : Sequential.Binding) {ρ j ss a w k ann : _}
@@ -1646,6 +1652,12 @@ inductive Steps (rule : Rule) (sp : Span) : Context → List SStmt → Writes �
       (ok : rule ρ b.value j a)
       (rest : Steps rule sp (push ρ b.binder.text j) ss w k) :
       Steps rule sp ρ (Annotated.stmt b ann :: ss) (a.marks.thenWrite w) (max (3*a.height+3) (k+2))
+
+/-- Original constructor interface for local guards. -/
+theorem Steps.guard {rule : Rule} {sp : Span} {ρ c q ss a w k : _}
+    (ok : Annotated.typedPick 16 ρ c = some (.flag,a)) (rest : Steps rule sp ρ ss w k) :
+    Steps rule sp ρ (.require c q :: ss) (a.marks.thenWrite w) (max (3*a.height+2) (k+1)) :=
+  .requireStep (.inl ok) rest
 
 /-- Original local-only plans remain the schema-independent specialization. -/
 abbrev Plan := Steps (Hit (Annotated.typedPick 16))
@@ -1656,15 +1668,25 @@ private theorem Steps.map {P Q : Rule} (plan : Steps P sp ρ ss w k)
     (lift : ∀ {ρ e j a}, P ρ e j a → Q ρ e j a) : Steps Q sp ρ ss w k := by
   induction plan with
   | done => exact .done
-  | guard ok _ ih => exact .guard ok ih
+  | requireStep ok _ ih =>
+    exact .requireStep (ok.imp_right fun ⟨miss,more⟩ => ⟨miss,lift more⟩) ih
   | letStep b ag name root ok _ ih => exact .letStep b ag name root (lift ok) ih
 
-private theorem Plan.extend (plan : Plan sp ρ ss w k) : Proposed sp ρ ss w k := by
-  apply Steps.map plan
-  intro ρ e j a ok
-  unfold Hit at ok ⊢
+private theorem local_hit {j} (ok : Annotated.typedPick 16 ρ e = some (j,a)) :
+    initializer ρ e = some (j,a) := by
   apply keep_field_pick
   rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,forward,ok]
+
+private theorem Plan.extend (plan : Plan sp ρ ss w k) : Proposed sp ρ ss w k :=
+  Steps.map plan fun ok => local_hit ok
+
+private theorem guard_input (ok : GuardHit (Hit initializer) ρ e a) :
+    initializer ρ e = some (.flag,a) :=
+  ok.elim local_hit fun more => more.2
+
+private theorem guard_resolved (ok : GuardHit (Resolved s h) ρ e a) :
+    Resolved s h ρ e .flag a :=
+  ok.elim Resolved.prior fun more => more.2
 
 /-- The inferred binding rule remains a specialization with no annotation. -/
 theorem Plan.bind (b : Sequential.Binding) {ρ j ss a w k}
@@ -2933,9 +2955,8 @@ private theorem initial_range {j} (ok : initializer ρ e = some (j,a))
   · exact (value old).range loc
   exact ⟨(Mixed.numeric_positions (field_tree cmp rev r) loc).1,by simp [fieldInfo,LocalRange]⟩
 
-/-- Keep the actual action flag and running size accumulator. The
-expression-block inversion fixes the action flag to false and the
-unannotated sequence inversion fixes each initializer demand to none. -/
+/-- Resolve both placements from independent inference in the incoming
+scope. A guard leaves that scope unchanged for the remaining statements. -/
 private theorem charge {env zs t} (tree : Proposed sp ρ ss w k) (placed : Syntax.Placed h.2)
     (sig : Signature s h)
     (check : scanAt 16 s h.1.isSome env (h.2.kind == .action) (some (resultSort h.2)) zs
@@ -2964,16 +2985,16 @@ private theorem charge {env zs t} (tree : Proposed sp ρ ss w k) (placed : Synta
       have ne := placed.param_name (x := x) (t := ty) (sp := pos) (by simp [one])
       simp [Sequential.locals,formalNames,absent,one,List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm ne)] at hit
     · contradiction
-  | guard ok _ ih =>
+  | requireStep ok _ ih =>
     simp only [scanAt,List.forIn_cons,pure,Option.bind_eq_bind,
       Option.bind_eq_some_iff,Option.some.injEq] at check
     obtain ⟨_,⟨_,⟨_,_,i,val,_,_,rfl⟩,after⟩,_,last,eq⟩ := check
-    have cost := (value ok).size val
     obtain ⟨has,len,rest⟩ := ih (env := env) (zs := node [i.size] :: zs) (by
       simp only [scanAt,pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq]
       exact ⟨_,after,_,last,eq⟩) same
+    obtain ⟨valid,cost⟩ := resolve (guard_input ok) placed sig has same val
     simp [node] at len
-    exact ⟨has,by omega,.guard ok rest⟩
+    exact ⟨has,by omega,.requireStep (ok.imp_right fun pair => ⟨pair.1,valid⟩) rest⟩
   | @letStep b _ _ _ _ _ _ ann agree name root ok _ ih =>
     simp only [scanAt,Annotated.stmt,List.forIn_cons,pure,Option.bind_eq_bind,
       Option.bind_eq_some_iff,Option.some.injEq] at check
@@ -3014,10 +3035,10 @@ private theorem ranges (plan : Proposed sp ρ ss w k) (loc : Suffix p ss (.mk .s
   induction plan generalizing p with
   | done => exact ⟨⟨List.forall_mem_singleton.mpr loc.nil.span,List.pairwise_singleton _ _⟩,
       by simp [LocalRange]⟩
-  | @guard _ c _ _ _ _ _ ok _ ih =>
+  | @requireStep _ c _ _ _ _ _ ok _ ih =>
     cases c
     obtain ⟨l,_,sub,sep,r⟩ := SuffixAt.require loc
-    exact ((value ok).range l).concat (ih r) l.span sub sep
+    exact (initial_range (guard_input ok) l).concat (ih r) l.span sub sep
   | letStep b _ _ _ ok _ ih =>
     obtain ⟨l,_,sub,sep,r⟩ := Annotated.location (b := b) loc
     exact (initial_range ok l).concat (ih r) (within l) sub sep
@@ -3036,35 +3057,39 @@ private theorem ordinary_root (ok : ordinary e) : ValueRoot e := by
 
 /-- Syntax alone determines the recording schedule and fuel. No
 checker state, successful translation or supplied local table is read. -/
-def analyzeWith (pick : Annotated.Picker) (sp : Span) : Context → List SStmt → Option (Writes × Nat)
+def scanUsing (test pick : Annotated.Picker) (sp : Span) : Context → List SStmt → Option (Writes × Nat)
   | _, [] => some (⟨[(sp,.state)],[]⟩,3)
   | ρ, .require c _ :: ss => do
-    let some (.flag,a) := Annotated.typedPick 16 ρ c | none
-    let (w,k) ← analyzeWith pick sp ρ ss
+    let some (.flag,a) := test ρ c | none
+    let (w,k) ← scanUsing test pick sp ρ ss
     return (a.marks.thenWrite w,max (3*a.height+2) (k+1))
   | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) ann v _ :: ss => do
     if x.text = "self" then none
     else if ordinary v then
       let (j,a) ← pick ρ v
       if Annotated.agrees j ann then
-        let (w,k) ← analyzeWith pick sp (push ρ x.text j) ss
+        let (w,k) ← scanUsing test pick sp (push ρ x.text j) ss
         return (a.marks.thenWrite w,max (3*a.height+3) (k+2))
       else none
     else none
   | _, _ => none
 
+abbrev analyzeWith (pick : Annotated.Picker) :=
+  scanUsing (extendPick (Annotated.typedPick 16) pick) pick
+
 abbrev analyze := analyzeWith initializer
 
-theorem analyze_sound {pick : Annotated.Picker}
-    (hit : analyzeWith pick sp ρ ss = some (w,k)) :
+private theorem scan_sound {test pick : Annotated.Picker}
+    (acceptTest : ∀ {ρ c a}, test ρ c = some (.flag,a) → GuardHit (Hit pick) ρ c a)
+    (hit : scanUsing test pick sp ρ ss = some (w,k)) :
     Steps (Hit pick) sp ρ ss w k := by
   induction ss generalizing ρ w k with
   | nil =>
-    simp [analyzeWith] at hit
+    simp [scanUsing] at hit
     obtain ⟨rfl,rfl⟩ := hit
     exact .done
   | cons stmt ss ih =>
-    rw [analyzeWith.eq_def] at hit
+    rw [scanUsing.eq_def] at hit
     split at hit
     · contradiction
     · rename_i eq
@@ -3074,7 +3099,7 @@ theorem analyze_sound {pick : Annotated.Picker}
       simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
       obtain ⟨⟨_,_⟩,tail,eq⟩ := hit
       cases eq
-      exact .guard ok (ih tail)
+      exact .requireStep (acceptTest ok) (ih tail)
     · rename_i x lhs pat ann v pos _ eq
       cases eq
       split at hit <;> try contradiction
@@ -3089,6 +3114,17 @@ theorem analyze_sound {pick : Annotated.Picker}
         (ordinary_root (by assumption)) ok (ih rest)
     · contradiction
 
+private theorem guard_iff {pick : Annotated.Picker} :
+    extendPick (Annotated.typedPick 16) pick ρ e = some (.flag,a) ↔
+      GuardHit (Hit pick) ρ e a := by
+  unfold GuardHit Hit extendPick
+  cases h : Annotated.typedPick 16 ρ e <;> simp
+
+theorem analyze_sound {pick : Annotated.Picker}
+    (hit : analyzeWith pick sp ρ ss = some (w,k)) :
+    Steps (Hit pick) sp ρ ss w k :=
+  scan_sound (fun ok => guard_iff.mp ok) hit
+
 /-- A plan determines the same schedule and budget as the executable
 source scan, including when inferred and annotated steps alternate. -/
 theorem Steps.analyzed {pick : Annotated.Picker}
@@ -3096,13 +3132,23 @@ theorem Steps.analyzed {pick : Annotated.Picker}
     analyzeWith pick sp ρ ss = some (w,k) := by
   induction plan with
   | done => rfl
-  | guard ok _ ih => simp [analyzeWith,ok,ih]
+  | requireStep ok _ ih =>
+    unfold analyzeWith at ih ⊢
+    simp [scanUsing,guard_iff.mpr ok,ih]
   | letStep b agree name root ok _ ih =>
     unfold Hit at ok
     have plain : ordinary b.value := by
       generalize b.value = e at root ⊢
       cases root <;> rfl
-    simp [Annotated.stmt,analyzeWith,name,plain,ok,agree,ih]
+    unfold analyzeWith at ih ⊢
+    simp [Annotated.stmt,scanUsing,name,plain,ok,agree,ih]
+
+/-- The frozen action scan used typedPick for all guards. Any
+initializer picker preserves that schedule, including the full one. -/
+theorem keep_guards {pick : Annotated.Picker}
+    (hit : scanUsing (Annotated.typedPick 16) pick sp ρ ss = some (w,k)) :
+    analyzeWith pick sp ρ ss = some (w,k) :=
+  Steps.analyzed (scan_sound (fun ok => .inl ok) hit)
 
 theorem Plan.analyzed (plan : Plan sp ρ ss w k) : analyze sp ρ ss = some (w,k) :=
   Steps.analyzed (Plan.extend plan)
@@ -3391,11 +3437,11 @@ private theorem walk_ok (plan : Steps (Resolved s h) sp ρ ss w k) (loc : Suffix
     simp only [walk,List.forIn_nil,pure_bind]
     have slots := under ready sc
     exact self_step (d := 99994) (slots.self rfl) (slots.fresh _ (.head _))
-  | @guard _ c q _ a _ _ ok _ ih =>
+  | @requireStep _ c q _ a _ _ ok _ ih =>
     obtain ⟨kind,pos⟩ := c
     obtain ⟨l,_,_,_,r⟩ := SuffixAt.require loc
     obtain ⟨before,after⟩ := splitSlots ready reads
-    obtain ⟨_,_,run⟩ := (value ok).run l (inner plain sc) before
+    obtain ⟨_,_,run⟩ := (guard_resolved ok).run l (inner plain sc) before
       (d := 99995) (want := some .bool) (by omega) (.inr rfl)
     rw [write_under] at run after
     have stmt : (stepStmtAt (99998+1) (.require (.mk kind pos) q)).run (inScope sc st) =
@@ -3482,11 +3528,11 @@ private theorem render_aux (plan : Steps (Resolved s h) sp ρ ss w k) (loc : Suf
   induction plan generalizing p Γ cx fuel with
   | done =>
     exact ⟨_,(Fuel.self_run (p := sp) .empty plain (env.base.receiver rfl) env.base.state).enough room⟩
-  | @guard _ c q _ a _ _ ok _ ih =>
+  | @requireStep _ c q _ a _ _ ok _ ih =>
     cases c
     obtain ⟨l,_,sub,_,r⟩ := SuffixAt.require loc
     obtain ⟨d,rfl⟩ : ∃ d, fuel = d+2 := ⟨fuel-2,by omega⟩
-    obtain ⟨x,run⟩ := (value ok).translate env scope unit plain scalar l safe seen.seq.1 d (by omega)
+    obtain ⟨x,run⟩ := (guard_resolved ok).translate env scope unit plain scalar l safe seen.seq.1 d (by omega)
     obtain ⟨y,rest⟩ := ih r env scope unit plain scalar (fun q i => safe q (sub.trans i))
       seen.seq.2 (fuel := d+1) (by omega)
     refine ⟨(Alg.act .empty .int).req x y,?_⟩
@@ -5574,6 +5620,82 @@ theorem directInit_complete (copy shadow : Bool) :
       (file := fileWith (directInit copy shadow))
       (outer := ⟨112,233⟩) (directInit_schedule copy shadow) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (directInit copy shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- Direct require in the action scope. The inner binder may shadow
+the incoming integer. A following guard can only see the outer x. -/
+def directGuard (shadow later : Bool) (fieldName := "n") (initial := "x")
+    (wrong := false) (useName last : Option String := none) : List SStmt :=
+  match ActionTypes.body shadow false with
+  | a :: c :: _ =>
+    let name := if shadow then "x" else "t"
+    let value := if wrong then Expr.mk (.bool true) ⟨133,134⟩ else ref initial 133
+    let init := Expr.mk (.block (.mk [] value ⟨132,135⟩)) ⟨132,135⟩
+    let first := ActionLocals.binding name 131 init
+    let test := Expr.mk (.binary .lt (ReceiverGuard.projection fieldName 136)
+      (ref (useName.getD name) 142)) ⟨136,143⟩
+    let body := Expr.mk (.block (.mk [first] test ⟨131,146⟩)) ⟨131,146⟩
+    let e := Expr.mk (.unary .not body) ⟨130,146⟩
+    let next := _root_.Surface.Stmt.require (ActionLocals.test (last.getD "x") 158 false) ⟨150,166⟩
+    a :: c :: .require e ⟨128,150⟩ :: (if later then [next] else [])
+  | _ => []
+
+def directGuardMarks (shadow later : Bool) : Writes :=
+  let name := if shadow then "x" else "t"
+  let extra : TypeWrites := if later then
+      [(⟨158,159⟩,.number),(⟨162,163⟩,.number),(⟨158,163⟩,.flag)] else []
+  let reads : LocalWrites := if later then [(⟨158,159⟩,"x")] else []
+  let types : TypeWrites :=
+    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag),
+     (⟨133,134⟩,.number),(⟨132,135⟩,.number),(⟨136,140⟩,.state),(⟨136,142⟩,.number),
+     (⟨142,143⟩,.number),(⟨136,143⟩,.flag),(⟨131,146⟩,.flag),(⟨130,146⟩,.flag)] ++
+    extra ++ [(⟨180,184⟩,.state)]
+  ⟨types.reverse,reads ++ [(⟨142,143⟩,name),(⟨133,134⟩,"x"),(⟨122,123⟩,"x")]⟩
+
+def directGuardSize (later : Bool) : Size := if later then ⟨71,12⟩ else ⟨67,12⟩
+
+theorem directGuard_gain (shadow later : Bool) :
+    ActionScope.scanUsing (Annotated.typedPick 16) ActionScope.initializer ⟨180,184⟩ DualTail.empty
+      (directGuard shadow later) = none := by
+  cases shadow <;> cases later <;> rfl
+
+theorem directGuard_schedule (shadow later : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (directGuard shadow later) =
+      some (directGuardMarks shadow later,23) := by
+  cases shadow <;> cases later <;> rfl
+
+theorem directGuard_valid (shadow later : Bool) :
+    ∃ src, Valid (graphWith (directGuard shadow later)) "demo" src ∧ src.size = directGuardSize later := by
+  suffices h : (bounded (graphWith (directGuard shadow later)) "demo").map Source.size = some (directGuardSize later) by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases shadow <;> cases later <;> decide +kernel
+
+theorem directGuard_hidden (shadow later : Bool) :
+    let incoming := DualTail.push DualTail.empty "x" .num
+    let hidden := DualTail.push incoming "x" .flag
+    let suffix := (directGuard shadow later).drop 2
+    (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
+  cases shadow <;> cases later <;> exact ⟨rfl,rfl⟩
+
+theorem directGuard_complete (shadow later : Bool) :
+    let ss := directGuard shadow later
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (directGuardMarks shadow later) st ∧
+      (∀ k, 23 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := directGuard_valid shadow later
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (directGuard shadow later))
+      (file := fileWith (directGuard shadow later))
+      (outer := ⟨112,233⟩) (directGuard_schedule shadow later) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (directGuard shadow later))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
