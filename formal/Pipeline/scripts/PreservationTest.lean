@@ -296,7 +296,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.traversal, ``ReceiverSafety.Flat.fits, ``ReceiverSafety.Flat.parts,
       ``ReceiverSafety.Flat.raw, ``ReceiverSafety.Flat.safety, ``ReceiverSafety.Flat.control,
       ``ReceiverSafety.Flat.Forest.traversal, ``ReceiverSafety.Flat.Forest.fits, ``ReceiverSafety.Flat.Forest.parts,
-      ``ReceiverSafety.Flat.Forest.raw, ``ReceiverSafety.Flat.Forest.safety, ``ReceiverSafety.Flat.Forest.control] do
+      ``ReceiverSafety.Flat.Forest.raw, ``ReceiverSafety.Flat.Forest.safety, ``ReceiverSafety.Flat.Forest.control,
+      ``ReceiverSafety.GuardedShift.traversal, ``ReceiverSafety.GuardedShift.fits, ``ReceiverSafety.GuardedShift.parts,
+      ``ReceiverSafety.GuardedShift.raw, ``ReceiverSafety.GuardedShift.safety, ``ReceiverSafety.GuardedShift.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2186,6 +2188,53 @@ private def nestedReceiver : IO Unit := do
     throw (IO.userError "nested strict containment lost")
   IO.println "nested recordings, receiver hits, depth, arity and containment checked = true"
 
+open ReceiverSafety.GuardedShift (modelOf steps) in
+private def guardedShift : IO Unit := do
+  let g := modelOf SpockIR.i64min
+  let low ← check "guarded reset" g 0 [-3,1] false
+  let _ ← check "guarded reached underflow" g (-3) [-3,1] true
+  let _ ← check "guarded second addition" g (i64max-1) [-3,1] true
+  let _ ← check "guarded first addition" g i64max [-3,1] true
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "guarded source refused")
+  let .any [a,b,c] := low.next | throw (IO.userError "guarded arms lost")
+  for (n,err) in [(0,false),(-3,true),(i64max-1,true),(i64max,true)] do
+    let pre := (steps SpockIR.i64min).map (action src.layout true 15 (receiver "n" n))
+    let post := [a,b,c].map (low.evA (targetEnv n))
+    unless decide (pre = [([row "n" (-3)],false),([],err),([row "n" 1],false)]) &&
+        decide (post = [([.int (-3)],false),([],err),([.int 1],false)]) do
+      throw (IO.userError "guarded disabled or error arm displaced")
+    IO.println s!"guarded n={n} errors={post.map Prod.snd}"
+  checkEnd "guarded underflow" g [.int (-3),.int 0] true true true (some (false,true,false))
+  checkEnd "guarded dirty survivor" g [.int 1,.int (-3),.int 0] true false false none
+  let edge ← check "guarded safe duplicate" (modelOf 4) (-3) [-3,1,1] false
+  let _ ← check "guarded false suppresses overflow" (modelOf i64max) 1 [-3,1] false
+  let strict ← check "guarded strict equality" (modelOf 1) (-2) [-3,1] false
+  checkEnd "guarded enabled then disabled" (modelOf 1) [.int (-2),.int (-3),.int 0]
+    true true false (some (false,false,false))
+  let bad ← check "guarded unsafe shift" (modelOf 5) (-3) [-3,2,1] false
+  checkEnd "guarded named violation" (modelOf 5) [.int 2,.int (-3),.int 0]
+    true true true (some (false,false,true))
+  checkEnd "guarded no shortcut" (modelOf 5) [.int 2,.int 0] false true false none
+  for (label,m,safe) in [("strict",strict,true),("upper",edge,true),
+      ("violation",bad,false),("underflow",low,false)] do
+    let verified := Pipeline.verifyCK m 16
+    let refuted := Pipeline.refuteCB m 16
+    unless verified == safe && refuted == !safe do
+      throw (IO.userError s!"{label} guarded verdict mismatch")
+    IO.println s!"guarded {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "guarded front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(122,123),(115,125),(128,132),(128,134),(137,138),
+      (141,142),(128,142),(145,146),(128,146),(160,164),(160,166),(169,189),(160,189),
+      (153,191),(201,202),(194,204),(265,269),(300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"guarded recording order mismatch {writes}")
+  for p in [128,160] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing guarded receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt guarded receiver translated")
+  IO.println "guarded recordings and both receiver hits checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2676,6 +2725,7 @@ private def deadlockControls : IO Unit := do
   orderedReceiver
   flatReceiver
   nestedReceiver
+  guardedShift
   namedEquivalence
   namedForward
   invariantMove

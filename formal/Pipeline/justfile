@@ -295,6 +295,8 @@ experimental-preservation:
     Cases.ReceiverSafety.Flat.raw Cases.ReceiverSafety.Flat.safety Cases.ReceiverSafety.Flat.control
     Cases.ReceiverSafety.Flat.Forest.traversal Cases.ReceiverSafety.Flat.Forest.fits Cases.ReceiverSafety.Flat.Forest.parts
     Cases.ReceiverSafety.Flat.Forest.raw Cases.ReceiverSafety.Flat.Forest.safety Cases.ReceiverSafety.Flat.Forest.control
+    Cases.ReceiverSafety.GuardedShift.traversal Cases.ReceiverSafety.GuardedShift.fits Cases.ReceiverSafety.GuardedShift.parts
+    Cases.ReceiverSafety.GuardedShift.raw Cases.ReceiverSafety.GuardedShift.safety Cases.ReceiverSafety.GuardedShift.control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -494,10 +496,32 @@ experimental-preservation:
     nested underflow verify=false refute=true
     nested depth verify=true refute=false
     nested eighth arm n=0 -> [0, 0, 0, 0, 0, 0, 0, 0], error=false
-    nested recordings, receiver hits, depth, arity and containment checked = true""".splitlines()
+    nested recordings, receiver hits, depth, arity and containment checked = true
+    guarded reset n=0 -> [-3, 1], error=false
+    guarded reached underflow n=-3 -> [-3, 1], error=true
+    guarded second addition n=9223372036854775806 -> [-3, 1], error=true
+    guarded first addition n=9223372036854775807 -> [-3, 1], error=true
+    guarded n=0 errors=[false, false, false]
+    guarded n=-3 errors=[false, true, false]
+    guarded n=9223372036854775806 errors=[false, true, false]
+    guarded n=9223372036854775807 errors=[false, true, false]
+    endpoint guarded underflow some (false, true, false) member=true clean=true replay=true
+    endpoint guarded dirty survivor none member=true clean=false replay=false
+    guarded safe duplicate n=-3 -> [-3, 1, 1], error=false
+    guarded false suppresses overflow n=1 -> [-3, 1], error=false
+    guarded strict equality n=-2 -> [-3, 1], error=false
+    endpoint guarded enabled then disabled some (false, false, false) member=true clean=true replay=false
+    guarded unsafe shift n=-3 -> [-3, 2, 1], error=false
+    endpoint guarded named violation some (false, false, true) member=true clean=true replay=true
+    endpoint guarded no shortcut none member=false clean=true replay=false
+    guarded strict verify=true refute=false
+    guarded upper verify=true refute=false
+    guarded violation verify=false refute=true
+    guarded underflow verify=false refute=true
+    guarded recordings and both receiver hits checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 777 or len(set(observations)) != 199:
+    if len(set(audits)) != 783 or len(set(observations)) != 221:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
