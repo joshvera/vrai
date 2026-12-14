@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ReceiverSafety
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ReceiverSafety
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -610,6 +610,11 @@ experimental-preservation:
     Cases.LexicalGuard.ThreeArm.File.Scan.cover_iff
     Cases.LexicalGuard.ThreeArm.File.Scan.cycle
     Cases.LexicalGuard.ThreeArm.File.Scan.positive
+    Cases.LexicalGuard.ThreeArm.File.Scan.descent_fault
+    Cases.LexicalGuard.ThreeArm.File.Scan.counter_budget
+    Cases.LexicalGuard.ThreeArm.File.Scan.counter_sound
+    Cases.LexicalGuard.ThreeArm.File.Scan.exclusive
+    Cases.LexicalGuard.ThreeArm.File.Scan.alternatives
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -1302,10 +1307,20 @@ experimental-preservation:
     unary cover bad edge admitted=false miss=true expanded=true holds=true closed=true pass=false
     unary cover same sample admitted=true miss=true expanded=true holds=true closed=false pass=false
     unary cover named admitted=true miss=false expanded=true holds=false closed=false pass=false
-    unary cover fault admitted=true miss=true expanded=false holds=true closed=false pass=false""".splitlines()
+    unary cover fault admitted=true miss=true expanded=false holds=true closed=false pass=false
+    unary dual safe edges=0 budget=0 cover=true witness=false
+    unary dual safe incomplete edges=0 budget=3 cover=false witness=false
+    unary dual named short edges=2 budget=1 cover=false witness=false
+    unary dual named exact edges=2 budget=2 cover=false witness=true
+    unary dual symbolic bound edges=9223372036854775808 budget=3 cover=false witness=false
+    unary dual MAX edges=1 budget=1 cover=false witness=true
+    unary dual MIN short edges=2 budget=1 cover=false witness=false
+    unary dual MIN exact edges=2 budget=2 cover=false witness=true
+    unary dual past MIN edges=1 budget=2 cover=false witness=true
+    unary dual remainder edges=3 budget=4 cover=false witness=true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 1137 or len(set(observations)) != 692:
+    if len(set(audits)) != 1142 or len(set(observations)) != 702:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

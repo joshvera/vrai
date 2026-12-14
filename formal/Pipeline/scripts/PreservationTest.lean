@@ -46,6 +46,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRScan
 import Pipeline.Surface.Tr.Preservation.ScalarIRWitness
 import Pipeline.Surface.Tr.Preservation.ScalarIRConverse
 import Pipeline.Surface.Tr.Preservation.ScalarIRCover
+import Pipeline.Surface.Tr.Preservation.ScalarIRDual
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -641,7 +642,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.Scan.closed_sound,
       ``LexicalGuard.ThreeArm.File.Scan.cover_iff,
       ``LexicalGuard.ThreeArm.File.Scan.cycle,
-      ``LexicalGuard.ThreeArm.File.Scan.positive] do
+      ``LexicalGuard.ThreeArm.File.Scan.positive,
+      ``LexicalGuard.ThreeArm.File.Scan.descent_fault,
+      ``LexicalGuard.ThreeArm.File.Scan.counter_budget,
+      ``LexicalGuard.ThreeArm.File.Scan.counter_sound,
+      ``LexicalGuard.ThreeArm.File.Scan.exclusive,
+      ``LexicalGuard.ThreeArm.File.Scan.alternatives] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -4187,6 +4193,50 @@ private def unaryCover : IO Unit := do
   checkCoverCase "fault" i64max [start,next,.int (1-i64max) :: start,.int (2-i64max) :: next]
     (true,true,false,true,false,false)
 
+/- Check the budget before any large allocation. Missing evidence occurs
+on both sides of the safety boundary. All returned traces are replayed. -/
+open LexicalGuard.ThreeArm in
+private def checkDual (label : String) (k : Int) (budget count : Nat)
+    (full covered : Bool) (expected : Option (List Int)) : IO Unit := do
+  let some src := Fragment.bounded (File.family k) "demo" | throw (IO.userError "dual validity")
+  let .ok t := accept (File.family k) "demo" | throw (IO.userError "dual acceptance")
+  let m := t.model.M
+  let c := Dump.Unary.run k
+  let paths : List (List Val) := if full then [[.int 0],[.int 1,.int 0]] else [[.int 0]]
+  let cert := File.Scan.checkCover src m k paths
+  let edges := File.Scan.edgeCount k
+  let out := File.Scan.counterPath k budget
+  unless cert == covered && edges == count && out == expected.map (List.map Val.int) &&
+      !(cert && out.isSome) do throw (IO.userError s!"dual {label} selection")
+  if let some tr := out then
+    let some (.int n) := tr.head? | throw (IO.userError "dual head")
+    let named := k == 0
+    let fault := decide (1 < k)
+    let ir := ScalarDemo.Export.state n
+    unless tr.length == count + 1 && count ≤ budget && clean m tr && isTraceCB m tr &&
+        Pipeline.replayC m tr && replayNamedInvC m tr 0 == named &&
+        !replayNamedInvC m tr 1 && sourceHit src tr 0 == named && File.Scan.irHit c tr == named &&
+        sourceEndpoint src tr == some (row "n" n) && irEndpoint c tr == some n &&
+        (expansion (successors src (row "n" n))).isNone == fault &&
+        (m.evA (Pipeline.Model.env (.int n)) m.next).2 == fault &&
+        (c.successors ir).toOption.isNone == fault do
+      throw (IO.userError s!"dual {label} replay")
+  IO.println s!"unary dual {label} edges={edges} budget={budget} cover={cert} witness={out.isSome}"
+
+private def unaryDual : IO Unit := do
+  checkDual "safe" 1 0 0 true true none
+  checkDual "safe incomplete" 1 3 0 false false none
+  checkDual "named short" 0 1 2 true false none
+  checkDual "named exact" 0 2 2 true false (some [2,1,0])
+  checkDual "symbolic bound" 2 3 9223372036854775808 true false none
+  checkDual "MAX" i64max 1 1 true false (some [1-i64max,0])
+  let d : Int := 4611686018427387904
+  checkDual "MIN short" (d+1) 1 2 true false none
+  checkDual "MIN exact" (d+1) 2 2 true false (some [SpockIR.i64min,-d,0])
+  checkDual "past MIN" (d+2) 2 1 true false (some [-d-1,0])
+  let r : Int := 3074457345618258602
+  checkDual "remainder" (r+1) 4 3 true false (some [-3*r,-2*r,-r,0])
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4714,6 +4764,7 @@ private def deadlockControls : IO Unit := do
   unaryWitness
   unaryConverse
   unaryCover
+  unaryDual
   namedEquivalence
   namedForward
   invariantMove
