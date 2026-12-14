@@ -1,0 +1,179 @@
+import Pipeline.Surface.Tr.Preservation.ScalarLayout
+
+/-! # Experimental #249, scalar replay across AST layouts
+
+Use equality of the *translated models* to reuse the range proof.
+Source selections and recording tables may differ. The shared struct
+IR is the mathematical fixture, with no claim about an export.
+-/
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo
+open Pipeline (SafeC isTraceCB)
+open Pipeline.Witness (clean replayNamedInvC)
+open SpockIR (i64max)
+
+namespace Sites
+variable {a : Sites} {q : Int} {src : Source} {t : TFull}
+
+/-- Recover the complete list and error bit from preservation. This
+uses injectivity of integer values, without assuming determinism. -/
+private theorem unique {x y : Raw} {z} (u : Same "n" x z) (v : Same "n" y z) : x = y := by
+  obtain ⟨xs,rx,tx,ex⟩ := u
+  obtain ⟨ys,ry,ty,ey⟩ := v
+  have eq := (List.map_inj_right (f := TypedTLA.Val.int) (by simp)).mp (tx.symm.trans ty)
+  subst ys
+  exact Prod.ext (rx.trans ry.symm) (ex.trans ey.symm)
+
+structure Preserved (a : Sites) (q : Int) (src : Source) (t : TFull) : Prop where
+  valid : Valid (a.input q) "demo" src
+  translated : Corresponds (a.input q) src a.writes t
+  named : src.constraint.path = ["S","allowed"] ∧ src.invariant.path = ["S","safe"] ∧
+    t.invNames = ["safe"]
+  exactModel : t.model.M = Capture.target (step q)
+  lowered : Lowered q t.model.M
+  reset : initial src = ([row "n" 0],false) ∧
+    t.model.M.evA (fun _ => none) t.model.M.init = ([.int 0],false)
+  all : ∀ n, Reading q src t.model.M n
+
+theorem preserve (v : Valid (a.input q) "demo" src) : ∃ t, Preserved a q src t := by
+  obtain ⟨t,c,names,model,_⟩ := accepted v
+  obtain ⟨reset,allow,safe,preds⟩ := fixed (ss := a.body q) (e := a.result) v
+  obtain ⟨other,u,fam⟩ := (supported q).mpr (fits v)
+  have b := fam.link.scalar
+  have eq := model.trans b.exactModel.symm
+  refine ⟨t,v,c,⟨allow,safe,names⟩,model,eq.symm ▸ b.lowered,⟨reset,by rw [eq,b.typedStart]⟩,?_⟩
+  intro n
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,run⟩ := c
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,prior⟩ := b.accepted
+  rw [eq] at run ⊢
+  obtain ⟨_,keep,inside,_,predicate,ir,raw,next,stream,out⟩ := b.all n
+  exact ⟨(preds n).1,keep,inside,(preds n).2,predicate,ir,
+    (unique (run n) (prior n)).trans raw,next,stream,out⟩
+
+namespace Preserved
+variable (h : Preserved a q src t)
+include h
+
+/-- Compare only the carrier used by evaluation, never the two front ends. -/
+private theorem reference :
+    ∃ s u, Family (Export.fixture q) q s u ∧ t.model.M = u.model.M ∧
+      ∀ n, successors src (row "n" n) = successors s (row "n" n) := by
+  obtain ⟨s,u,f⟩ := (supported q).mpr (fits h.valid)
+  exact ⟨s,u,f,h.exactModel.trans f.link.scalar.exactModel.symm,
+    fun n => (h.all n).2.2.2.2.2.2.1.trans (f.link.scalar.all n).2.2.2.2.2.2.1.symm⟩
+
+theorem edges {n : Int} (origin : n = 0 ∨ n = q) :
+    (∀ r, admitted src (successors src (row "n" n)) r ↔ n ≤ i64max-2 ∧ r = row "n" q) ∧
+    (∀ s, t.model.M.NextC (.int n) s ↔ n ≤ i64max-2 ∧ s = .int q) := by
+  obtain ⟨s,u,f,eq,next⟩ := h.reference
+  refine ⟨fun r => ?_,by rw [eq]; exact (f.steps origin).2.1⟩
+  by_cases room : n ≤ i64max-2
+  · have raw : expansion (successors s (row "n" n)) = some [row "n" q] := by
+      rcases origin with rfl | rfl
+      · exact f.first.1.2.2.2.2.1
+      · exact f.complete.1.mpr room
+    simp only [admitted,next,raw,room,true_and,Option.some.injEq,exists_eq_left',List.mem_singleton]
+    exact ⟨And.left,by rintro rfl; exact ⟨rfl,(h.all q).1⟩⟩
+  · obtain rfl := origin.resolve_left (by rintro rfl; exact room (by decide))
+    simp [admitted,next,(f.failed room).2.1,room]
+
+theorem source (r : Record) : sourceReach src r ↔ r = row "n" 0 ∨ r = row "n" q := by
+  have init (x : Record) : admitted src (initial src) x ↔ x = row "n" 0 := by
+    have start : expansion (initial src) = some [row "n" 0] := by rw [h.reset.1]; rfl
+    simp only [admitted,start,Option.some.injEq,exists_eq_left',List.mem_singleton]
+    exact ⟨And.left,by rintro rfl; exact ⟨rfl,(h.all 0).1⟩⟩
+  constructor
+  · intro reach
+    induction reach with
+    | init ok => exact .inl ((init _).mp ok)
+    | step _ step ih =>
+      rcases step with edge | rfl
+      · right
+        rcases ih with rfl | rfl
+        · exact (((h.edges (.inl rfl)).1 _).mp edge).2
+        · exact (((h.edges (.inr rfl)).1 _).mp edge).2
+      · exact ih
+  · have start : sourceReach src (row "n" 0) := .init ((init _).mpr rfl)
+    rintro (rfl | rfl)
+    · exact start
+    · exact .step start (.inl (((h.edges (.inl rfl)).1 _).mpr ⟨by decide,rfl⟩))
+
+theorem verdict :
+    ((∀ r, sourceReach src r → predicate src.layout src.invariant r = some true) ↔ q < 2) ∧
+    (SafeC t.model.M ↔ q < 2) ∧
+    clean t.model.M [.int q,.int 0] = true ∧ isTraceCB t.model.M [.int q,.int 0] = true ∧
+    replayNamedInvC t.model.M [.int q,.int 0] 0 = decide (¬ q < 2) := by
+  obtain ⟨_,_,f,eq,_⟩ := h.reference
+  rw [eq]
+  refine ⟨⟨fun all => ?_,fun small r reach => ?_⟩,f.safe,f.replay⟩
+  · have hit := all _ ((h.source _).mpr (.inr rfl))
+    exact of_decide_eq_true (Option.some.inj ((h.all q).2.2.2.1.symm.trans hit))
+  · rcases (h.source r).mp reach with rfl | rfl
+    · exact (h.all 0).2.2.2.1
+    · exact (h.all q).2.2.2.1.trans (by rw [decide_eq_true small])
+
+theorem endpoint :
+    (expansion (successors src (row "n" q)) = some [row "n" q] ↔ q ≤ i64max-2) ∧
+    (¬ q ≤ i64max-2 → Failed (Export.fixture q) q src t) ∧
+    clean t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) ∧
+    isTraceCB t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) := by
+  obtain ⟨s,u,f,eq,next⟩ := h.reference
+  unfold Failed
+  rw [next,eq]
+  exact ⟨f.complete.1,f.failed,f.extended⟩
+
+theorem named_results :
+    ((∀ s, typedReach t.model.M s → t.model.M.allOf (Pipeline.Model.env s) t.model.M.invs =
+      some true) ↔ q < 2) ∧
+    ((∀ s, (Export.context (Export.fixture q)).Reach s →
+      (Export.context (Export.fixture q)).predicate 1 s = .ok true) ↔ q < 2) := by
+  obtain ⟨_,_,f,eq,_⟩ := h.reference
+  rw [eq]
+  exact f.named.2
+
+end Preserved
+
+/-- Two independently checked inputs agree on every integer row, even
+when the first initializer fails. No correspondence of their tables is needed. -/
+theorem relocate {b : Sites} {other : Source}
+    (left : Valid (a.input q) "demo" src) (right : Valid (b.input q) "demo" other) :
+    ∃ t u, Preserved a q src t ∧ Preserved b q other u ∧ t.model.M = u.model.M ∧
+      ∀ n, successors src (row "n" n) = successors other (row "n" n) := by
+  obtain ⟨t,h⟩ := preserve left
+  obtain ⟨u,k⟩ := preserve right
+  refine ⟨t,u,h,k,h.exactModel.trans k.exactModel.symm,fun n => ?_⟩
+  exact (h.all n).2.2.2.2.2.2.1.trans (k.all n).2.2.2.2.2.2.1.symm
+
+def original : Sites :=
+  ⟨⟨118,143⟩,122,⟨128,132⟩,133,⟨128,134⟩,⟨137,138⟩,⟨128,138⟩,⟨141,142⟩,
+    ⟨128,142⟩,⟨145,155⟩,149,⟨153,154⟩,⟨168,178⟩,168,172,175⟩
+
+/-- Adjacent let statements, room for a wider literal, and the last
+permitted return endpoint. These positions describe a synthetic tree. -/
+def moved : Sites :=
+  ⟨⟨114,151⟩,119,⟨126,130⟩,132,⟨126,134⟩,⟨139,140⟩,⟨126,140⟩,⟨148,149⟩,
+    ⟨126,149⟩,⟨151,186⟩,156,⟨163,183⟩,⟨206,232⟩,206,214,225⟩
+
+theorem layouts (q : Int) :
+    original.input q = request q ∧ moved.input q ≠ request q ∧
+    wellFormed (original.input q) ∧ wellFormed (moved.input q) ∧
+    ((∃ src, Valid (moved.input q) "demo" src) ↔ i64 q = true) := by
+  have wf : wellFormed (moved.input q) = wellFormed (moved.input 0) := rfl
+  have ok : wellFormed (moved.input q) := wf.trans (by decide +kernel)
+  refine ⟨rfl,fun eq => ?_,?_,ok,(valid_iff moved q).trans (and_iff_right ok)⟩
+  · cases eq
+  · change wellFormed (request 0)
+    decide +kernel
+
+theorem invalid (q : Int) :
+    bounded (({moved with second := ⟨150,186⟩} : Sites).input q) "demo" = none ∧
+    bounded (({moved with record := ⟨206,233⟩} : Sites).input q) "demo" = none := by
+  have bad (b : Sites) (fail : wellFormed (b.input 0) = false) :
+      bounded (b.input q) "demo" = none := by
+    have wf : wellFormed (b.input q) = wellFormed (b.input 0) := rfl
+    unfold bounded
+    cases read (b.input q) "demo" <;> simp [wf,fail,Option.filter]
+  exact ⟨bad _ (by decide +kernel),bad _ (by decide +kernel)⟩
+
+end Sites
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo
