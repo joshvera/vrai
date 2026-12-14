@@ -262,35 +262,57 @@ experimental-preservation:
 # Private #249/#273 replay in a matching prebuilt Lean environment.
 # Pass the directory containing both extracted artifacts. Recorded adapter
 # observations do not establish provenance or Rust correctness.
+# With no selection use the original pin. Otherwise supply the independently
+# obtained subject SHA, run ID, attempt and raw receipt digest as one tuple.
 [private]
 [positional-arguments]
-experimental-scalar-report artifacts:
+experimental-scalar-report artifacts *selection:
     #!/usr/bin/env python3
     from hashlib import sha256
     import json
     from pathlib import Path
+    import re
     import subprocess
     import sys
 
     root = Path(sys.argv[1])
-    revision = "25dcfb2f9ddcc374bd0ec6d19b89020c1d0e21e4"
-    run = "49228528088"
-    tag = f"{revision}-{run}-1"
+    pinned = ("25dcfb2f9ddcc374bd0ec6d19b89020c1d0e21e4", "49228528088", "1",
+              "66ca30974e223cbaed5f2791a23163df2e618ddbe88864250628ce996c0687e6")
+    supplied = sys.argv[2:]
+    if supplied and len(supplied) != 4:
+        sys.exit("Supply subject SHA, run ID, attempt and receipt SHA-256 together")
+    revision, run, attempt, digest = supplied or pinned
+    if not (re.fullmatch("[0-9a-f]{40}", revision) and re.fullmatch("[0-9a-f]{64}", digest)
+            and all(re.fullmatch("[1-9][0-9]*", n) for n in (run, attempt))):
+        sys.exit("Invalid scalar selection")
+    if ((run == pinned[1] and revision != pinned[0]) or
+            ((run, attempt) == pinned[1:3]) != (digest == pinned[3])):
+        sys.exit("Selection contradicts the reviewed run")
+    tag = f"{revision}-{run}-{attempt}"
     evidence = root / f"scalar-evidence-{tag}"
     receipt = root / f"scalar-receipt-{tag}" / "scalar-receipt"
-    digest = "66ca30974e223cbaed5f2791a23163df2e618ddbe88864250628ce996c0687e6"
-    identity = f"joshvera/vrai\nrefs/heads/codex/scalar-demo\n{revision}\n{run}\n1\n"
-    if (evidence / "run-id").read_bytes() != identity.encode():
+    identity = f"joshvera/vrai\nrefs/heads/codex/scalar-demo\n{revision}\n{run}\n{attempt}\n"
+
+    def read(path):
+        if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+            sys.exit(f"Missing or linked scalar record {path}")
+        return path.read_bytes()
+
+    if read(evidence / "run-id") != identity.encode():
         sys.exit("Unexpected scalar run identity")
-    if receipt.read_bytes() != (digest + "\n").encode():
+    if read(receipt) != (digest + "\n").encode():
         sys.exit("Unexpected scalar receipt")
     directory = evidence / "run"
-    manifest = (directory / "manifest.json").read_bytes()
+    manifest = read(directory / "manifest.json")
     if sha256(manifest).hexdigest() != digest:
         sys.exit("Scalar manifest differs from receipt")
-    version, _, hashes = json.loads(manifest)
-    if version != "scalar-v1":
-        sys.exit("Unexpected scalar manifest version")
+    version, nonce, hashes = json.loads(manifest)
+    if version != "scalar-v1" or not re.fullmatch("[0-9a-f]{32}", nonce):
+        sys.exit("Unexpected scalar manifest format")
+    # Freeze the 83 relative names before using any path from a new manifest.
+    inventory = "ef3cd8427d6706a2723a68d8069b06342d8a08908f7a8189d9ea87eab1ce6e40"
+    if sha256(json.dumps(sorted(hashes)).encode()).hexdigest() != inventory:
+        sys.exit("Unexpected scalar inventory")
 
     # Check the complete receipt before replay. Never execute a recorded command.
     files = {}
@@ -306,8 +328,102 @@ experimental-scalar-report artifacts:
     # These job status files sit outside the receipt.
     for name, expected_status in (("hosted.exit", b"0\n"), ("replay.log", b"scalar replay matched\n")):
         path = evidence / name
-        if not path.is_file() or path.read_bytes() != expected_status:
+        if read(path) != expected_status:
             sys.exit(f"Missing or unexpected {name}")
+
+    # The collector seals run/ only. Check ancillary records against the
+    # external selection and the build paths in that same sealed payload.
+    if supplied:
+        def status(name, expected):
+            if read(evidence / name) != expected:
+                sys.exit(f"Unexpected scalar status {name}")
+
+        def snapshot(folder, payload):
+            entries = {str(p.relative_to(folder)) for p in folder.rglob("*") if not p.is_dir() or p.is_symlink()}
+            if entries != set(payload) | {"manifest.json"}:
+                sys.exit(f"Unexpected inventory in {folder.name}")
+            table = {k: sha256(v).hexdigest() for k, v in payload.items()}
+            return json.dumps([version, nonce, table], sort_keys=True, separators=(",", ":")).encode()
+
+        if manifest != snapshot(directory, files):
+            sys.exit("Noncanonical scalar manifest")
+        # Allow a new commit on the reviewed tree, with the same proof pins.
+        status("subject.revision", f"{revision}\n8cad2078fbeb907b8ef9879741cb21c4d2f6079c\n".encode())
+        status("fragment.revision", b"95c930e0e6d4810eddba72b5884674cbed7fc082\n1455d438613e4442bddc67095e4dbd2dbd5c1510\n")
+        status("preservation.revision", b"fce6adf6fb4ec73cd5c75ffff827b9088b6e1aaf\n0df55a7392bf9152a1afd291ed1361f4da80ae35\n")
+        status("controls.log", b"rejected one/verdict\nrejected two/fault\n")
+        build = read(evidence / "build.log").splitlines()
+        invocation = b"+ printf '%s\\n' " + b" ".join(identity.encode().splitlines())
+        if [line for line in build if line.startswith(b"+ printf '%s\\n' joshvera/vrai ")] != [invocation]:
+            sys.exit("Build log does not match selected run")
+        roots = [line[7:] for line in build if line.startswith(b"+ work=")]
+        if len(roots) != 1 or not re.fullmatch(rb"/home/runner/work/_temp/scalar-build\.[A-Za-z0-9]{8}", roots[0]):
+            sys.exit("Unexpected scalar build directory")
+        work = roots[0]
+
+        # The raw receipt still covers all timings, paths and tool hashes.
+        # Cross-check the build products before comparing stable content.
+        inputs = read(evidence / "inputs.sha256")
+        if sha256(inputs).hexdigest() != "65e6ee44177af6e894aeb082520380af0367aef9f2c7e4204296df78ab511808":
+            sys.exit("Changed scalar build inputs")
+        versions = read(evidence / "versions")
+        if sha256(versions).hexdigest() != "c48279c0c83528d2865194f400f05a2864db8519c64bcd5e5e0ba22afcd377e4":
+            sys.exit("Changed scalar tool versions")
+        records = {}
+        for label in ("tools", "imports"):
+            for row in read(evidence / (label + ".sha256")).decode().splitlines():
+                value, _, path = row.partition("  ")
+                if not path or path in records or not re.fullmatch("[0-9a-f]{64}", value):
+                    sys.exit(f"Invalid scalar {label} inventory")
+                records[path] = value
+        paths = [row[66:] for row in inputs.splitlines()] + [p.encode() for p in records]
+        recheck = b"".join(p + b": OK\n" for p in paths)
+        status("recheck.log", recheck)
+        path_digest = "c69f03e1a5f1592be8e18e72cbcd6a598d38c859e4a672091c9ced80e6417ece"
+        if sha256(recheck.replace(work, b"WORK")).hexdigest() != path_digest:
+            sys.exit("Changed scalar tool or import names")
+        selected = json.loads(files["tools.json"])
+        if json.dumps(selected, sort_keys=True).encode() != files["tools.json"]:
+            sys.exit("Noncanonical scalar tools")
+        for path, value in selected["hashes"].items():
+            key = path.removeprefix(work.decode() + "/") if path.endswith(".olean") else path
+            if records.get(key) != value:
+                sys.exit(f"Unmatched recorded tool {path}")
+            if path.startswith(work.decode() + "/"):
+                selected["hashes"][path] = "BUILD"
+
+        # Reference from 49228528088. Only the work directory, build hashes
+        # and the collector's three lowercheck timings vary in this comparison.
+        stable = {}
+        for key, data in files.items():
+            if key == "tools.json":
+                data = json.dumps(selected, sort_keys=True).encode()
+            if key.endswith(".argv") or key == "tools.json":
+                if b"WORK" in data:
+                    sys.exit("Unexpected build path placeholder")
+                data = data.replace(work, b"WORK")
+            if key.endswith("/lowercheck"):
+                data = re.sub(rb'("(?:check|elab|load)_ms":)(?:0|[1-9][0-9]*)', rb'\g<1>0', data)
+            stable[key] = sha256(data).hexdigest()
+        reference = "5b35e22b5000d3796798a1881827e48eb8a0ed5057f1806dde1193c3266410bd"
+        if sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest() != reference:
+            sys.exit("Scalar payload differs from the reviewed version")
+
+        for name, mismatch in (("swap", "one/verdict"), ("divergence", "two/fault")):
+            folder = evidence / name
+            changed = files.copy()
+            if name == "swap":
+                changed["one/verdict"], changed["two/verdict"] = files["two/verdict"], files["one/verdict"]
+            else:
+                changed["two/fault"] = changed["two/reset"] = files["two/drive"]
+            status(f"{name}.exit", b"1\n")
+            log = read(evidence / (name + ".log")).splitlines()
+            reason = f"ValueError: independent replay differs at {mismatch}".encode()
+            if [line for line in log if line.startswith(b"ValueError:")] != [reason] or not any(work in line for line in log):
+                sys.exit(f"Unexpected {name} rejection")
+            if (read(folder / "manifest.json") != snapshot(folder, changed) or
+                    any(read(folder / key) != value for key, value in changed.items())):
+                sys.exit(f"Wrong {name} challenge")
 
     tools = json.loads(files["tools.json"])
     # The pinned drive.rs selects capture.spock / demo and seed 273.
@@ -357,7 +473,7 @@ experimental-scalar-report artifacts:
     # Pass exactly the bytes hashed, without reopening any artifact.
     result = subprocess.run(
         ["lean", "-j1", "-M", "1536", "--run", "scripts/PreservationTest.lean",
-         "--experimental-scalar-report", run],
+         "--experimental-scalar-report", *(supplied or [run])],
         input=b"".join(parts), stdout=subprocess.PIPE)
     if result.returncode:
         sys.stderr.buffer.write(result.stdout)
@@ -367,7 +483,7 @@ experimental-scalar-report artifacts:
     audit = "Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo.Report.sound: "
     if sum(line.startswith(audit) for line in lines) != 1:
         sys.exit("Missing or repeated Report.sound audit")
-    expected = []
+    expected = [f"hosted scalar selection {tag} {digest}"] if supplied else []
     for graph in (1, 2):
         for ir in (1, 2):
             for report in (1, 2):
@@ -379,6 +495,8 @@ experimental-scalar-report artifacts:
     actual = [line for line in lines if line.startswith("hosted scalar ")]
     if actual != expected:
         sys.exit(f"Missing or unexpected scalar comparisons {actual}")
+    if supplied:
+        print(f"Selected subject {revision} run {run} attempt {attempt}, separate job records checked")
     print(f"Run {run} matched {len(files)} files against receipt {digest}")
     print("Lean checks for demo / S::safe in graph/IR/report order")
     print(*actual, sep="\n")

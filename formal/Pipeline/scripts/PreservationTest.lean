@@ -1950,12 +1950,18 @@ private def replayOrigins : IO Unit := do
 /-- Private replay for the experimental recipe. Read the full verified
 stream before running the same comparisons as the embedded tests. -/
 def main (args : List String) : IO Unit := do
-  unless args == ["--experimental-scalar-report", "49228528088"] do
-    throw (IO.userError "expected the pinned experimental scalar replay")
+  -- The recipe validates identity and the receipt. Echo the explicit
+  -- selection only after checking the same six byte sequences as before.
+  let selection ← match args with
+    | ["--experimental-scalar-report", "49228528088"] => pure none
+    | ["--experimental-scalar-report", subject, run, attempt, digest] =>
+      pure (some s!"{subject}-{run}-{attempt} {digest}")
+    | _ => throw (IO.userError "expected the pinned replay or a full scalar selection")
   let bytes ← (← IO.getStdin).readBinToEnd
   let some (one,rest) := (takeScalar false).run bytes
     | throw (IO.userError "hosted scalar one differs from sample")
   let some (two,tail) := (takeScalar true).run rest
     | throw (IO.userError "hosted scalar two differs from sample")
   unless tail.isEmpty do throw (IO.userError "trailing hosted scalar bytes")
+  if let some label := selection then IO.println s!"hosted scalar selection {label}"
   scalarReports (fun primary => if primary then two else one) true
