@@ -179,8 +179,7 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
                 && matches!(
                     path.last().text.as_str(),
                     "Bool" | "Int" | "Nat" | "Set" | "Seq" | "Option" | "Map"
-                )
-            {
+                ) {
                 path.last().text.clone()
             } else {
                 qualify_in_units(units, unit, path)
@@ -204,8 +203,7 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
             }
         }
         TypeExprKind::Tuple(items) => {
-            let inner: Vec<String> =
-                items.iter().map(|a| ast_type_label(units, unit, a)).collect();
+            let inner: Vec<String> = items.iter().map(|a| ast_type_label(units, unit, a)).collect();
             format!("({})", inner.join(", "))
         }
         TypeExprKind::Range { lo, hi, inclusive } => {
@@ -215,6 +213,10 @@ pub(super) fn ast_type_label(units: &[Unit<'_>], unit: usize, t: &TypeExpr) -> S
             let lo = crate::lower::bound_text(lo, None, &qualify);
             let hi = crate::lower::bound_text(hi, (!inclusive).then_some(1), &qualify);
             format!("{lo}..={hi}")
+        }
+        TypeExprKind::Fn { params, ret } => {
+            let ps: Vec<String> = params.iter().map(|p| ast_type_label(units, unit, p)).collect();
+            format!("fn({}) -> {}", ps.join(", "), ast_type_label(units, unit, ret))
         }
     }
 }
@@ -371,9 +373,7 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
                     .get(&base)
                     .map(|list| {
                         list.iter()
-                            .filter(|(iu, imp, _)| {
-                                impl_matches_ast(units, *iu, imp, &arg_labels)
-                            })
+                            .filter(|(iu, imp, _)| impl_matches_ast(units, *iu, imp, &arg_labels))
                             .map(|(_, _, ty_key)| ty_key.clone())
                             .collect()
                     })
@@ -552,6 +552,12 @@ fn collect_type_traits<'a>(
             }
         }
         TypeExprKind::Range { .. } => {}
+        TypeExprKind::Fn { params, ret } => {
+            for p in params {
+                collect_type_traits(units, unit, p, structs, seen, out);
+            }
+            collect_type_traits(units, unit, ret, structs, seen, out);
+        }
     }
 }
 
@@ -748,10 +754,7 @@ impl<'a> Lowerer<'a> {
                 let Some(found) = def.impls.iter().find(|i| i.ty_id == ty_id) else {
                     return err(
                         span,
-                        format!(
-                            "{} does not implement trait {key}",
-                            self.program.def(ty_id).name
-                        ),
+                        format!("{} does not implement trait {key}", self.program.def(ty_id).name),
                     );
                 };
                 def.bound = Some(ty_id);
@@ -834,8 +837,7 @@ impl<'a> Lowerer<'a> {
         if active.is_empty() {
             return err(span, format!("trait {} has no implementations in scope", path.text()));
         }
-        let choices: Vec<String> =
-            active.iter().map(|i| format!("{key}={}", i.ty_key)).collect();
+        let choices: Vec<String> = active.iter().map(|i| format!("{key}={}", i.ty_key)).collect();
         let model_name = self.model.as_ref().map(|m| m.name.text.as_str()).unwrap_or("model");
         err(
             span,
@@ -848,17 +850,12 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Computes the abstract `Opaque` shape of a `TypeExpr`, treating `Self` as `self_opaque`.
-    pub(super) fn type_expr_opaque(
-        &mut self,
-        t: &TypeExpr,
-        self_opaque: Option<&str>,
-    ) -> Opaque {
+    pub(super) fn type_expr_opaque(&mut self, t: &TypeExpr, self_opaque: Option<&str>) -> Opaque {
         match &t.kind {
             TypeExprKind::AnyTrait(path, args) => {
                 if args.is_empty() {
                     Opaque::Trait(self.qualify(path))
-                } else if let Ok((inst_key, _)) =
-                    self.instantiate_generic_trait(path, args, t.span)
+                } else if let Ok((inst_key, _)) = self.instantiate_generic_trait(path, args, t.span)
                 {
                     Opaque::Trait(inst_key)
                 } else {
@@ -866,9 +863,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
             TypeExprKind::Path(path, args)
-                if path.segments.len() == 1
-                    && args.is_empty()
-                    && path.last().text == "Self" =>
+                if path.segments.len() == 1 && args.is_empty() && path.last().text == "Self" =>
             {
                 match self_opaque {
                     Some(tr) => Opaque::Trait(tr.to_owned()),
@@ -943,6 +938,10 @@ impl<'a> Lowerer<'a> {
                     stack.extend(args.iter());
                 }
                 TypeExprKind::Range { .. } => {}
+                TypeExprKind::Fn { params, ret } => {
+                    stack.extend(params.iter());
+                    stack.push(ret);
+                }
             }
         }
         Ok(())
@@ -1208,9 +1207,7 @@ impl<'a> Lowerer<'a> {
             return Opaque::None;
         }
         crate::grow_stack(|| match &e.kind {
-            ir::ExprKind::Local(id) => {
-                b.local_opaque.get(id).cloned().unwrap_or(Opaque::None)
-            }
+            ir::ExprKind::Local(id) => b.local_opaque.get(id).cloned().unwrap_or(Opaque::None),
             ir::ExprKind::Field(base, field_idx) => {
                 if let Type::Def(struct_id) = *self.program.ty(base.ty)
                     && let Some(tr) = self.field_opaque.get(&(struct_id, *field_idx))
@@ -1226,8 +1223,7 @@ impl<'a> Lowerer<'a> {
                 _ => Opaque::None,
             },
             ir::ExprKind::Tuple(items) => {
-                let parts: Vec<Opaque> =
-                    items.iter().map(|i| self.expr_opaque(b, i)).collect();
+                let parts: Vec<Opaque> = items.iter().map(|i| self.expr_opaque(b, i)).collect();
                 if parts.iter().any(Opaque::is_opaque) {
                     Opaque::Tuple(parts)
                 } else {
@@ -1245,27 +1241,64 @@ impl<'a> Lowerer<'a> {
         })
     }
 
-    /// Propagates `spec fn` usage across the function call graph and rejects any `action`
-    /// that calls a `spec fn` (directly or through helper `fn`s).
+    /// Propagates `spec fn` usage across the function call graph (including defunctionalized
+    /// closure and fn-ref arms) and rejects any `action` that calls or constructs one.
     pub(super) fn check_spec_fn_isolation(&self) -> R<()> {
         if self.spec_fns.is_empty() {
             return Ok(());
         }
         let mut reaches_spec = self.spec_fns.clone();
+        let mut spec_ctors: HashSet<(TypeId, u32)> = HashSet::new();
         loop {
             let mut changed = false;
             for (idx, f) in self.program.fns.iter().enumerate() {
                 let id = FnId(idx as u32);
+                if f.name.starts_with("__apply_") {
+                    let mut check_arm = |tid: TypeId, ci: u32, arm_body: &ir::Expr| {
+                        if spec_ctors.contains(&(tid, ci)) {
+                            return;
+                        }
+                        let mut uses_spec = false;
+                        arm_body.visit(&mut |e| match e.kind {
+                            ir::ExprKind::Call(callee, _) if reaches_spec.contains(&callee) => {
+                                uses_spec = true;
+                            }
+                            ir::ExprKind::Ctor(t, c, _) if spec_ctors.contains(&(t, c)) => {
+                                uses_spec = true;
+                            }
+                            _ => {}
+                        });
+                        if uses_spec {
+                            spec_ctors.insert((tid, ci));
+                            changed = true;
+                        }
+                    };
+                    if let ir::ExprKind::Match { arms, .. } = &f.body.kind {
+                        for (pat, arm_body) in arms {
+                            if let ir::Pattern::Ctor(tid, ci, _) = pat {
+                                check_arm(*tid, *ci, arm_body);
+                            }
+                        }
+                    } else if let Some(fn_param) = f.locals.first()
+                        && let Type::Def(tid) = *self.program.ty(fn_param.ty)
+                    {
+                        // Single-arm 0-capture collapsed `__apply_N`: its lone constructor is `(tid, 0)`.
+                        check_arm(tid, 0, &f.body);
+                    }
+                    continue;
+                }
                 if reaches_spec.contains(&id) {
                     continue;
                 }
                 let mut calls_spec = false;
-                f.body.visit(&mut |e| {
-                    if let ir::ExprKind::Call(callee, _) = e.kind
-                        && reaches_spec.contains(&callee)
-                    {
+                f.body.visit(&mut |e| match e.kind {
+                    ir::ExprKind::Call(callee, _) if reaches_spec.contains(&callee) => {
                         calls_spec = true;
                     }
+                    ir::ExprKind::Ctor(t, c, _) if spec_ctors.contains(&(t, c)) => {
+                        calls_spec = true;
+                    }
+                    _ => {}
                 });
                 if calls_spec {
                     reaches_spec.insert(id);
@@ -1277,29 +1310,40 @@ impl<'a> Lowerer<'a> {
             }
         }
         for action in &self.program.actions {
-            let mut violation: Option<(ir::Span, FnId)> = None;
+            let mut violation: Option<(ir::Span, String)> = None;
             action.body.visit(
                 &mut |e| {
-                    if violation.is_none()
-                        && let ir::ExprKind::Call(callee, _) = e.kind
-                        && reaches_spec.contains(&callee)
-                    {
-                        violation = Some((e.span, callee));
+                    if violation.is_some() {
+                        return;
+                    }
+                    match e.kind {
+                        ir::ExprKind::Call(callee, _) if reaches_spec.contains(&callee) => {
+                            let fname = &self.program.fns[callee.index()].name;
+                            violation = Some((
+                                e.span,
+                                format!(
+                                    "`{fname}` uses a `spec fn` and cannot be called in action `{}`",
+                                    action.name
+                                ),
+                            ));
+                        }
+                        ir::ExprKind::Ctor(t, c, _) if spec_ctors.contains(&(t, c)) => {
+                            violation = Some((
+                                e.span,
+                                format!(
+                                    "a closure or function value that calls a `spec fn` cannot be used in action `{}`",
+                                    action.name
+                                ),
+                            ));
+                        }
+                        _ => {}
                     }
                 },
                 &mut |_| {},
             );
-            if let Some((span, callee)) = violation {
-                let fname = &self.program.fns[callee.index()].name;
+            if let Some((span, msg)) = violation {
                 let file = &self.program.files[span.file as usize];
-                return Err(Diagnostic::new(
-                    Span { lo: span.lo, hi: span.hi },
-                    format!(
-                        "`{fname}` uses a `spec fn` and cannot be called in action `{}`",
-                        action.name
-                    ),
-                )
-                .in_file(file));
+                return Err(Diagnostic::new(Span { lo: span.lo, hi: span.hi }, msg).in_file(file));
             }
         }
         Ok(())
@@ -1518,13 +1562,7 @@ impl<'a> Lowerer<'a> {
         // 3. Walk every action body and reject any potentially-failing step after commit.
         for (i, action) in self.program.actions.iter().enumerate() {
             let caller = ActionId(i as u32);
-            self.check_commit_step(
-                caller,
-                &action.body,
-                None,
-                &performs_effect,
-                &can_stop,
-            )?;
+            self.check_commit_step(caller, &action.body, None, &performs_effect, &can_stop)?;
         }
         Ok(())
     }
@@ -1729,11 +1767,8 @@ impl<'a> Lowerer<'a> {
                 self.check_step_lin(action_id, action_name, body, then, state)
             }
             Step::Bind { local, action, args, then } => {
-                let recv_mode = self
-                    .action_self_mode
-                    .get(action)
-                    .copied()
-                    .unwrap_or(SelfMode::Move);
+                let recv_mode =
+                    self.action_self_mode.get(action).copied().unwrap_or(SelfMode::Move);
                 let commits = self.trait_actions.contains(action)
                     && recv_mode == SelfMode::Move
                     && args.first().is_some_and(|a| self.expr_opaque(body, a).is_opaque());
@@ -1813,10 +1848,7 @@ impl<'a> Lowerer<'a> {
             LinUse::Borrow => Ok(()),
             LinUse::Move => {
                 if state.borrowed.contains_key(&key) {
-                    return err(
-                        syn_span,
-                        format!("cannot move `{label}`: borrowed via `&self`"),
-                    );
+                    return err(syn_span, format!("cannot move `{label}`: borrowed via `&self`"));
                 }
                 if state.live.remove(&key).is_some() {
                     state.moved.insert(key, span);
@@ -1919,11 +1951,7 @@ impl<'a> Lowerer<'a> {
                 self.check_expr_lin(body, base, mode, state)
             }
             K::Call(fn_id, args) => {
-                let recv_mode = self
-                    .fn_self_mode
-                    .get(fn_id)
-                    .copied()
-                    .unwrap_or(SelfMode::Borrow);
+                let recv_mode = self.fn_self_mode.get(fn_id).copied().unwrap_or(SelfMode::Borrow);
                 for (i, arg) in args.iter().enumerate() {
                     let arg_mode = if i == 0 && recv_mode == SelfMode::Move {
                         LinUse::Move
@@ -2065,7 +2093,15 @@ impl<'a> Lowerer<'a> {
                 self.check_domain_lin(body, domain, state)?;
                 self.check_expr_lin(body, pred, LinUse::Borrow, state)
             }
-            K::Bool(_) | K::Int(_) | K::BitVec(_) | K::Atom(_, _) | K::Const(_) => Ok(()),
+            K::Bool(_)
+            | K::Int(_)
+            | K::BitVec(_)
+            | K::Float(_)
+            | K::Rational(_)
+            | K::Char(_)
+            | K::Str(_)
+            | K::Atom(_, _)
+            | K::Const(_) => Ok(()),
         }
     }
 

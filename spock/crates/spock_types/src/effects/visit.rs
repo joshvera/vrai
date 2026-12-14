@@ -15,6 +15,9 @@ pub(super) fn visit_expr<'f>(e: &'f Expr, f: &mut impl FnMut(&'f Expr)) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Path(_)
         | ExprKind::GenericPath { .. }
         | ExprKind::SelfValue
@@ -63,7 +66,7 @@ pub(super) fn visit_expr<'f>(e: &'f Expr, f: &mut impl FnMut(&'f Expr)) {
             visit_expr(base, f);
             visit_expr(index, f);
         }
-        ExprKind::Unary { operand, .. } => visit_expr(operand, f),
+        ExprKind::Try(operand) | ExprKind::Unary { operand, .. } => visit_expr(operand, f),
         ExprKind::Binary { lhs, rhs, .. } => {
             visit_expr(lhs, f);
             visit_expr(rhs, f);
@@ -81,7 +84,12 @@ pub(super) fn visit_expr<'f>(e: &'f Expr, f: &mut impl FnMut(&'f Expr)) {
         }
         ExprKind::Match { scrutinee, arms } => {
             visit_expr(scrutinee, f);
-            arms.iter().for_each(|a| visit_expr(&a.body, f));
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    visit_expr(guard, f);
+                }
+                visit_expr(&arm.body, f);
+            }
         }
         ExprKind::Block(b) | ExprKind::Within { body: b, .. } => visit_block(b, f),
         ExprKind::Quant { binders, body, .. } => {
@@ -153,7 +161,12 @@ impl Subst<'_> {
             }
             Item::Fn(f) => self.func(f),
             Item::Const(c) => self.ty(&mut c.ty),
-            Item::Type(_) | Item::Use(_) | Item::Spec(_) | Item::Model(_) | Item::Interface(_) => {}
+            Item::Type(_)
+            | Item::Use(_)
+            | Item::Spec(_)
+            | Item::Model(_)
+            | Item::Interface(_)
+            | Item::Test(_) => {}
         }
     }
 
@@ -186,6 +199,9 @@ impl Subst<'_> {
             // A trait is not an interface: only its arguments can name one.
             TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
                 ts.iter_mut().for_each(|a| self.ty(a))
+            }
+            TypeExprKind::Fn { params, ret } => {
+                params.iter_mut().chain([ret.as_mut()]).for_each(|a| self.ty(a))
             }
             TypeExprKind::Range { .. } => {}
         }
@@ -234,6 +250,9 @@ impl Subst<'_> {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Path(_)
             | ExprKind::SelfValue
             | ExprKind::Hole => {}
@@ -282,7 +301,7 @@ impl Subst<'_> {
                 self.expr(base);
                 self.expr(index);
             }
-            ExprKind::Unary { operand, .. } => self.expr(operand),
+            ExprKind::Try(operand) | ExprKind::Unary { operand, .. } => self.expr(operand),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
                 self.expr(rhs);
@@ -300,7 +319,12 @@ impl Subst<'_> {
             }
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee);
-                arms.iter_mut().for_each(|a| self.expr(&mut a.body));
+                for arm in arms {
+                    if let Some(guard) = &mut arm.guard {
+                        self.expr(guard);
+                    }
+                    self.expr(&mut arm.body);
+                }
             }
             ExprKind::Block(b) | ExprKind::Within { body: b, .. } => self.block(b),
             ExprKind::Quant { binders, body, .. } => {
@@ -318,8 +342,12 @@ impl Subst<'_> {
                 self.expr(set);
                 self.block(outcome);
             }
-            ExprKind::Closure { params, body } => {
-                params.iter_mut().for_each(|p| self.ty(&mut p.ty));
+            ExprKind::Closure { params, ret, body, .. } => {
+                params
+                    .iter_mut()
+                    .filter_map(|p| p.ty.as_mut())
+                    .chain(ret)
+                    .for_each(|ty| self.ty(ty));
                 self.expr(body);
             }
         }

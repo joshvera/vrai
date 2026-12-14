@@ -5,8 +5,8 @@ use super::{
 use crate::lexer::{
     Keyword,
     Punct::{
-        AndAnd, Colon, ColonColon, Comma, Dot, DotDot, DotDotEq, Gt, Implies, LParen, OrOr, RBrace,
-        RBracket, RParen, Semi,
+        AndAnd, Colon, ColonColon, Comma, Dot, DotDot, DotDotEq, Gt, Hash, Implies, LParen, OrOr,
+        Question, RBrace, RBracket, RParen, Semi,
     },
     Tok,
 };
@@ -342,11 +342,14 @@ impl<'a> Printer<'a> {
         {
             return Gap::Space;
         }
+        if matches!(b, Tok::Punct(Question)) || matches!(a, Tok::Punct(Hash)) {
+            return Gap::Tight;
+        }
         if matches!(b, Tok::Punct(LParen)) {
             return if matches!(
                 a,
                 Tok::Ident(_)
-                    | Tok::Keyword(Keyword::SelfValue)
+                    | Tok::Keyword(Keyword::SelfValue | Keyword::Fn)
                     | Tok::Punct(RParen | RBracket | RBrace | Gt)
             ) {
                 Gap::Tight

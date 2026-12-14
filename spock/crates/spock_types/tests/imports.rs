@@ -246,10 +246,7 @@ fn module_paths_are_names_under_the_root() {
         error("use lib::a.spock;"),
         "a module path separates its names with `::` and leaves out `.spock`: write `use lib::a;`"
     );
-    assert_eq!(
-        error("use lib::model;"),
-        "expected a name after `::`, found the keyword `model`"
-    );
+    assert_eq!(error("use lib::model;"), "expected a name after `::`, found the keyword `model`");
     let Ok(file) = spock_syntax::parse("use lib::net::a as x;") else { panic!("parses") };
     let Some(spock_syntax::ast::Item::Use(u)) = file.items.first() else { panic!("a use") };
     assert_eq!(u.module.text(), "lib::net::a");
@@ -506,4 +503,21 @@ model m {
     let mem5 = Memory::new(&[("spec/app.spock", &bad_item), ("spec/base/net.spock", net_src)]);
     let err = first_error(load("spec/app.spock", &root, &mem5));
     assert_eq!(err.message, "module base::net has no item `Nope`");
+}
+
+#[cfg(not(feature = "experimental-upstream"))]
+#[test]
+fn an_unused_import_cannot_hide_an_excluded_declaration() {
+    for (decl, message) in [
+        ("fn bad<T>(x: T) -> Bool { missing }", "unsupported generic functions"),
+        ("struct Log { #history: Int }", "unsupported ghost fields"),
+    ] {
+        let entry = "mem/spec/main.spock";
+        let module = "mem/spec/lib.spock";
+        let source = format!("use lib;\n{MODEL}");
+        let files = Memory::new(&[(entry, &source), (module, decl)]);
+        let error = first_error(load(entry, &SourceRoot::infer(entry), &files));
+        assert_eq!(error.message, message);
+        assert_eq!(error.file.as_deref(), Some(module));
+    }
 }

@@ -171,6 +171,21 @@ pub(crate) fn read_trace(
     Err(errors.into_iter().map(|d| d.in_file(path)).collect())
 }
 
+/// Reads a single JSON trace event line in explicit initial (`initial == true`) or step
+/// (`initial == false`) context for live/streaming sessions (e.g. `spockd` `session.push`).
+pub fn trace_json_event(
+    program: &Program,
+    path: &str,
+    text: &str,
+    line_number: u32,
+    initial: bool,
+) -> Result<Event, Diagnostic> {
+    let trimmed = text.trim();
+    let line = Line { text: trimmed, at: 0, number: line_number };
+    let reader = Reader::new(program, false);
+    reader.json_line(&line, initial).map_err(|d| d.in_file(path))
+}
+
 /// A line of a trace, trimmed, and where it is.
 pub(crate) struct Line<'t> {
     pub(crate) text: &'t str,
@@ -613,6 +628,47 @@ impl<'p> Reader<'p> {
                 }
                 whole(Value::BitVec(bits))
             }
+            (ExprKind::Char(c), Type::Char) => whole(Value::Char(*c)),
+            (ExprKind::Str(s), Type::String) => whole(Value::String(s.clone())),
+            (_, Type::Rational) => {
+                let r = parse_text_rational(e).ok_or_else(|| expected("a Rational"))?;
+                whole(Value::Rational(r))
+            }
+            (ExprKind::Float(raw), Type::Float(ft)) => {
+                let v = spock_ir::float::parse_literal(raw, *ft)
+                    .map_err(|err| at.error(e.span, err))?;
+                if v.ty != *ft {
+                    return Err(expected(&format!("`{raw}` of type {}", v.ty)));
+                }
+                whole(Value::Float(v))
+            }
+            (ExprKind::Path(p), Type::Float(ft)) if p.segments.len() == 1 => {
+                let name = &p.last().text;
+                match parse_text_special_float(name, *ft, false) {
+                    Some(v) => whole(Value::Float(v)),
+                    None => Err(expected(&format!("`{name}`"))),
+                }
+            }
+            (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Float(ft)) => {
+                match &operand.kind {
+                    ExprKind::Float(raw) => {
+                        let v = spock_ir::float::parse_literal(raw, *ft)
+                            .map_err(|err| at.error(operand.span, err))?;
+                        if v.ty != *ft {
+                            return Err(expected(&format!("`{raw}` of type {}", v.ty)));
+                        }
+                        whole(Value::Float(v.negate()))
+                    }
+                    ExprKind::Path(p) if p.segments.len() == 1 => {
+                        let name = &p.last().text;
+                        match parse_text_special_float(name, *ft, true) {
+                            Some(v) => whole(Value::Float(v)),
+                            None => Err(expected(&format!("`-{name}`"))),
+                        }
+                    }
+                    _ => Err(expected("an expression")),
+                }
+            }
             (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Int | Type::Range { .. }) => {
                 match operand.kind {
                     ExprKind::Int(n) => whole(Value::Int(-n)),
@@ -786,7 +842,9 @@ impl<'p> Reader<'p> {
     fn text_of(&self, e: &Expr) -> String {
         match &e.kind {
             ExprKind::Int(n) => n.to_string(),
-            ExprKind::BitVec(raw) => raw.clone(),
+            ExprKind::BitVec(raw) | ExprKind::Float(raw) => raw.clone(),
+            ExprKind::Char(c) => format!("{c:?}"),
+            ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Path(p) => p.last().text.clone(),
             ExprKind::Set(_) | ExprKind::Map(_) => "a set or a map".to_owned(),
@@ -1117,6 +1175,55 @@ impl<'p> Reader<'p> {
                 whole(Value::BitVec(bits))
             }
             (J::Bool(b), Type::Bool) => whole(Value::Bool(*b)),
+            (J::Number(n), Type::Float(ft)) => {
+                match spock_ir::float::parse_literal(&n.to_string(), *ft) {
+                    Ok(v) => whole(Value::Float(v)),
+                    Err(_) => Err(format!("{path}: expected {ft}, found {n}")),
+                }
+            }
+            (J::String(s), Type::Float(ft)) => match s.as_str() {
+                "NaN" => whole(Value::Float(spock_ir::float::FloatVal::nan(*ft))),
+                "Infinity" | "Inf" => {
+                    if *ft == spock_ir::float::FloatType::F8 {
+                        return Err(format!(
+                            "{path}: f8 (OCP E4M3FN) has no infinity representation"
+                        ));
+                    }
+                    whole(Value::Float(spock_ir::float::FloatVal::inf(*ft)))
+                }
+                "-Infinity" | "-Inf" => {
+                    if *ft == spock_ir::float::FloatType::F8 {
+                        return Err(format!(
+                            "{path}: f8 (OCP E4M3FN) has no infinity representation"
+                        ));
+                    }
+                    whole(Value::Float(spock_ir::float::FloatVal::neg_inf(*ft)))
+                }
+                _ => Err(format!("{path}: expected {ft}, found {s:?}")),
+            },
+            (J::String(s), Type::String) => whole(Value::String(s.clone())),
+            (J::String(s), Type::Rational) => {
+                let r = spock_ir::Rational::parse_decimal(s).ok_or_else(|| {
+                    format!("{path}: expected Rational (e.g. \"1/3\" or \"0.25\"), found {s:?}")
+                })?;
+                whole(Value::Rational(r))
+            }
+            (J::Number(n), Type::Rational) => {
+                let r = if let Some(i) = n.as_i64() {
+                    spock_ir::Rational::from_i64(i)
+                } else {
+                    spock_ir::Rational::parse_decimal(&n.to_string())
+                        .ok_or_else(|| format!("{path}: expected Rational, found {n}"))?
+                };
+                whole(Value::Rational(r))
+            }
+            (J::String(s), Type::Char) => {
+                let mut chars = s.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => whole(Value::Char(c)),
+                    _ => Err(format!("{path}: expected a single Unicode scalar Char, found {s:?}")),
+                }
+            }
             (J::Number(n), Type::Int | Type::Range { .. }) => match n.as_i64() {
                 Some(n) => whole(Value::Int(n)),
                 None => Err(expected()),
@@ -1357,6 +1464,37 @@ fn list_or(items: &[&str]) -> String {
     joined(items, "or")
 }
 
+fn parse_text_special_float(
+    name: &str,
+    ft: spock_ir::float::FloatType,
+    neg: bool,
+) -> Option<spock_ir::float::FloatVal> {
+    use spock_ir::float::{FloatType as FT, FloatVal};
+    let (kind, suffix) = if let Some(rest) = name.strip_prefix("NaN") {
+        ("NaN", rest)
+    } else if let Some(rest) = name.strip_prefix("Inf") {
+        ("Inf", rest)
+    } else {
+        ("Inf", name.strip_prefix("Infinity")?)
+    };
+    let parsed_ty = match suffix {
+        "" => ft,
+        "f8" => FT::F8,
+        "f16" => FT::F16,
+        "f32" => FT::F32,
+        "f64" => FT::F64,
+        _ => return None,
+    };
+    if parsed_ty != ft {
+        return None;
+    }
+    match kind {
+        "NaN" if !neg => Some(FloatVal::nan(ft)),
+        "Inf" if ft != FT::F8 => Some(if neg { FloatVal::neg_inf(ft) } else { FloatVal::inf(ft) }),
+        _ => None,
+    }
+}
+
 fn joined(items: &[&str], last: &str) -> String {
     let mut out = String::new();
     for (i, item) in items.iter().enumerate() {
@@ -1438,4 +1576,31 @@ pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Parses a Spock text-trace expression as a `Rational` (`1/3`, `-1/3`, `-0.5`, `-2`, `0.25`, `42`).
+fn parse_text_rational(e: &Expr) -> Option<spock_ir::Rational> {
+    use spock_syntax::ast::BinaryOp;
+    fn parse_signed_int(e: &Expr) -> Option<i128> {
+        match &e.kind {
+            ExprKind::Int(n) => Some(*n as i128),
+            ExprKind::Unary { op: UnaryOp::Neg, operand } => {
+                parse_signed_int(operand)?.checked_neg()
+            }
+            _ => None,
+        }
+    }
+    match &e.kind {
+        ExprKind::Int(n) => Some(spock_ir::Rational::from_i64(*n)),
+        ExprKind::Float(raw) => spock_ir::Rational::parse_decimal(raw),
+        ExprKind::Unary { op: UnaryOp::Neg, operand } => {
+            parse_text_rational(operand)?.checked_neg()
+        }
+        ExprKind::Binary { op: BinaryOp::Div, lhs, rhs } => {
+            let num = parse_signed_int(lhs)?;
+            let den = parse_signed_int(rhs)?;
+            spock_ir::Rational::new(num, den)
+        }
+        _ => None,
+    }
 }
