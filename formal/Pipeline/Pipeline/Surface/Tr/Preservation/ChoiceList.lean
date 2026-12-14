@@ -88,20 +88,120 @@ private theorem head_span {x : Option Span} {xs : List (Option Span)}
   | none => rw [fail] at hit; contradiction
   | some q => exact ⟨q,rfl,hit⟩
 
-/-- Skip each successfully visited statement, retaining the right
-bound of the suffix. This uses the same ordered walk for guards and
-bindings and leaves the depth of the tail visit unchanged. -/
-theorem suffix_end {d p ss e} (ok : Syntax.SuffixAt d p ss e) : e.sp.hi ≤ p.hi := by
+/-- Invert a successful nonempty suffix without having to repeat the
+private visitor's handling of patterns, annotations and guards. -/
+private theorem suffix_step {d p s ss e} (ok : Syntax.SuffixAt d p (s :: ss) e) :
+    ∃ sp, p.lo ≤ sp.lo ∧ sp.lo < sp.hi ∧ Syntax.SuffixAt d ⟨sp.hi,p.hi⟩ ss e ∧
+      (∀ v stmt, s = .require v stmt → stmt = sp ∧ Syntax.Located sp v) := by
+  obtain ⟨q,last,hit,order,bound⟩ := ok
+  rw [List.map_cons,List.cons_append] at order
+  obtain ⟨sp,run,order⟩ := head_span order rfl
+  conv at order => lhs; whnf
+  split at order
+  · contradiction
+  rename_i check
+  unfold guard at check
+  split at check <;> try contradiction
+  rename_i good
+  simp at good
+  refine ⟨sp,good.1,good.2,⟨q,last,hit,order,bound⟩,?_⟩
+  rintro v stmt rfl
+  conv at run => lhs; whnf
+  split at run
+  · contradiction
+  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff] at run
+  obtain ⟨endpt,walk,_,check,eq⟩ := run
+  cases eq
+  unfold guard at check
+  split at check <;> try contradiction
+  rename_i le
+  obtain ⟨q',visit,walk⟩ := head_span walk rfl
+  exact ⟨rfl,Syntax.SuffixAt.nil (d := d) ⟨q',endpt,visit,walk,le⟩⟩
+
+theorem suffix_inside {d p ss e} (ok : Syntax.SuffixAt d p ss e) : Syntax.Inside p e.sp := by
   induction ss generalizing p with
-  | nil => exact (Mixed.within ok.nil).2.2
+  | nil => exact Mixed.within ok.nil
   | cons s ss ih =>
-    obtain ⟨q,last,hit,order,bound⟩ := ok
-    rw [List.map_cons,List.cons_append] at order
-    obtain ⟨sp,_,order⟩ := head_span order rfl
-    conv at order => lhs; whnf
-    split at order
-    · contradiction
-    exact ih (p := ⟨sp.hi,p.hi⟩) ⟨q,last,hit,order,bound⟩
+    obtain ⟨_,start,len,rest,_⟩ := suffix_step ok
+    obtain ⟨l,h,r⟩ := ih rest
+    exact ⟨Nat.le_trans start (Nat.le_trans (Nat.le_of_lt len) l),h,r⟩
+
+theorem suffix_end {d p ss e} (ok : Syntax.SuffixAt d p ss e) : e.sp.hi ≤ p.hi :=
+  (suffix_inside ok).2.2
+
+/-- The checker proof advances to the previous operand's end. The
+syntax walk advances to the statement's end, which can be later. -/
+def PrefixSites (lo pos : Nat) (ss : List SStmt) : Prop :=
+  ∃ (d : Nat) (p : Span) (e : SExpr), lo ≤ p.lo ∧ e.sp.lo = pos ∧ Syntax.SuffixAt d p ss e
+
+theorem prefix_sites {outer p ss e} (loc : Syntax.Located outer (blockAt p (ss,e))) :
+    PrefixSites p.lo e.sp.lo ss := by
+  obtain ⟨d,r,sub,_,body⟩ := loc.suffix
+  exact ⟨d,r,e,sub.1,rfl,body⟩
+
+theorem PrefixSites.room {lo pos ss} (sites : PrefixSites lo pos ss) : lo ≤ pos := by
+  obtain ⟨_,_,_,lower,rfl,run⟩ := sites
+  exact Nat.le_trans lower (suffix_inside run).1
+
+private theorem operand_site {v p lo pos ss} (loc : Syntax.Located p v) (lower : lo ≤ p.lo)
+    (rest : PrefixSites v.sp.hi pos ss) : Syntax.Located ⟨lo,pos⟩ v := by
+  cases v with
+  | mk k q =>
+    obtain ⟨d,sp,visit,sub⟩ := loc.tight
+    exact ⟨d,sp,visit,Syntax.Inside.trans (b := q)
+      ⟨Nat.le_trans lower loc.span.1,loc.span.2.1,rest.room⟩ sub⟩
+
+theorem PrefixSites.bind {lo pos a v sp ss}
+    (sites : PrefixSites lo pos (.let_ a none v sp :: ss)) :
+    Syntax.Located ⟨lo,pos⟩ v ∧ PrefixSites v.sp.hi pos ss := by
+  obtain ⟨d,p,e,lower,rfl,run⟩ := sites
+  cases v with
+  | mk k q =>
+    obtain ⟨loc,r,_,next,run⟩ := run.cons
+    have rest : PrefixSites q.hi e.sp.lo ss := ⟨d,r,e,next,rfl,run⟩
+    exact ⟨operand_site loc lower rest,rest⟩
+
+theorem PrefixSites.check {lo pos v sp ss}
+    (sites : PrefixSites lo pos (.require v sp :: ss)) :
+    Syntax.Located ⟨lo,pos⟩ v ∧ PrefixSites v.sp.hi pos ss := by
+  obtain ⟨d,p,e,lower,rfl,run⟩ := sites
+  obtain ⟨s,start,_,run,guardLoc⟩ := suffix_step run
+  obtain ⟨_,loc⟩ := guardLoc _ _ rfl
+  have rest : PrefixSites v.sp.hi e.sp.lo ss :=
+    ⟨d,⟨s.hi,p.hi⟩,e,(Mixed.within loc).2.2,rfl,run⟩
+  exact ⟨operand_site loc (Nat.le_trans lower start) rest,rest⟩
+
+theorem compute_loc {outer lo pos e} (loc : Syntax.Located outer (compute lo pos e)) :
+    Syntax.Located ⟨lo,pos⟩ e :=
+  (prefix_sites loc).bind.1
+
+theorem guarded_loc {outer lo pos e} (loc : Syntax.Located outer (guardedRead lo pos e)) :
+    Syntax.Located ⟨lo,pos⟩ e :=
+  (prefix_sites loc).check.1
+
+/-- Lexical requirements without placement arguments. A binding can
+read only the incoming names. Its continuation sees the new name. -/
+inductive PrefixShape (endWrites : Writes) :
+    List String → List String → List SStmt → Writes → Prop where
+  | finish {ns} : PrefixShape endWrites ns ns [] endWrites
+  | check {ns ns' stmt l r sp w n ss v} (tree : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (rest : PrefixShape endWrites ns ns' ss v) :
+      PrefixShape endWrites ns ns' (.require (.mk (.binary .lt l r) sp) stmt :: ss) (w.thenWrite v)
+  | bind {ns ns' p pat stmt e w flat n ss v} (x : Ident) (src : x.text ≠ "self")
+      (tree : Operand e w flat n) (bare : Initializer ns e)
+      (rest : PrefixShape endWrites (x.text :: ns) ns' ss v) :
+      PrefixShape endWrites ns ns' (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) (w.thenWrite v)
+
+theorem PrefixShape.place {u ns ns' ss pos} (shape : PrefixShape u ns ns' ss w)
+    (sites : PrefixSites lo pos ss) : PrefixIn pos u ns ns' ss lo w := by
+  induction shape generalizing lo with
+  | finish => exact .finish sites.room
+  | check tree _ ih =>
+    obtain ⟨loc,tail⟩ := sites.check
+    exact .check tree loc (ih tail)
+  | bind x src tree bare _ ih =>
+    obtain ⟨loc,tail⟩ := sites.bind
+    exact .bind x src tree bare loc (ih tail)
 
 /-- The block reserves a closing byte even after a nonempty prefix. -/
 theorem block_room {outer p ss e} (loc : Syntax.Located outer (blockAt p (ss,e))) :

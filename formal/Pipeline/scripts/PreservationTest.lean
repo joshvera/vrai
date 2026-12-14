@@ -130,7 +130,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.guarded_copy_shape, ``ChoiceList.inherited_copy_shape,
       ``ChoiceList.read_pair_order, ``ChoiceList.read_pair_control,
       ``ChoiceList.suffix_end, ``ChoiceList.block_room, ``ChoiceList.OrderedIn.block,
-      ``ChoiceList.guarded_copy_at, ``ChoiceList.inherited_copy_at, ``ChoiceList.copy_room_control] do
+      ``ChoiceList.guarded_copy_at, ``ChoiceList.inherited_copy_at, ``ChoiceList.copy_room_control,
+      ``ChoiceList.suffix_inside, ``ChoiceList.prefix_sites, ``ChoiceList.PrefixSites.room,
+      ``ChoiceList.PrefixSites.bind, ``ChoiceList.PrefixSites.check, ``ChoiceList.compute_loc,
+      ``ChoiceList.guarded_loc, ``ChoiceList.PrefixShape.place, ``ChoiceList.nested_room] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1059,18 +1062,45 @@ private def siblingOrder : IO Unit := do
           (Fragment.bounded g "demo").isNone do
         throw (IO.userError s!"expected sibling order failure at {a}, {b}, nested={nested}")
 
+private def invalidPlacement (label : String) (es : List SExpr) (nodes depth : Nat) : IO Unit := do
+  let g := ChoiceList.model es
+  let some raw := Fragment.read g "demo" | throw (IO.userError s!"{label} failed source typing")
+  unless raw.size.nodes == nodes && raw.size.depth == depth &&
+      !Fragment.wellFormed g && (Fragment.bounded g "demo").isNone do
+    throw (IO.userError s!"{label} did not isolate the placement failure")
+
+private def prefixBounds : IO Unit := do
+  let init := fun pos => [ChoiceList.compute 154 pos (Levels.shift 154 1),readX 168]
+  let gate := fun pos => [ChoiceList.guardedRead 154 pos
+    (.mk (.binary .lt (Fragment.Witness.ref "x" 154) (.mk (.int 5) ⟨155,156⟩)) ⟨154,156⟩),readX 168]
+  let _ ← check "tight initializer" (ChoiceList.model (init 157)) 0 [3,2] false (report := false)
+  let _ ← check "tight guard" (ChoiceList.model (gate 156)) 0 [2,2] false (report := false)
+  invalidPlacement "initializer past return" (init 156) 65 10
+  invalidPlacement "guard past return" (gate 155) 64 10
+  -- outerMutations checks the last valid start, 160, for these same siblings.
+  invalidPlacement "empty series past useX" [readX 143,ChoiceList.nestedAt 161 [] [1,2],readX 213] 82 15
+  let max : Int := 9223372036854775807
+  for nested in [false,true] do
+    let arms := fun a b pos =>
+      let ss := [setInt "y" 154 157 (Levels.shift 154 1),ChoiceList.belowFive "y" a,Levels.shadow b 2]
+      let es := [ChoiceList.blockAt ⟨154,180⟩ (ss,readX pos),readX 180]
+      [readX 143] ++ (if nested then [ChoiceList.anyAt ⟨153,191⟩ es] else es) ++ [readX 191]
+    let tight := ChoiceList.model (arms 157 159 162)
+    let some src := Fragment.bounded tight "demo" | throw (IO.userError "tight prefix refused")
+    for (a,b,pos) in [(156,159,162),(157,158,162),(157,159,161)] do
+      invalidPlacement s!"prefix {a}/{b}/{pos} nested={nested}" (arms a b pos) src.size.nodes src.size.depth
+    for (n,ns,err) in [(0,[2,4,2,2],false),(2,[4,4,4],false),
+        (max-3,[max-1,max-1,max-1],false),(max-2,[max,max,max],true)] do
+      let _ ← check "adjacent prefix" tight n ns err (report := false)
+    let .ok st := Pipeline.Surface.Front.run tight "demo" | throw (IO.userError "prefix check failed")
+    localReads st [(150,"x"),(155,"x"),(157,"y"),(160,"x"),(169,"x"),(187,"x"),(198,"x")]
+
 /-- Leave all inner spans fixed. Removing just the closing byte
 preserves source typing and size but invalidates the span walk. -/
 private def blockRoom : IO Unit := do
-  let short := fun label es nodes depth => do
-    let g := ChoiceList.model es
-    let some raw := Fragment.read g "demo" | throw (IO.userError s!"{label} failed source typing")
-    unless raw.size.nodes == nodes && raw.size.depth == depth &&
-        !Fragment.wellFormed g && (Fragment.bounded g "demo").isNone do
-      throw (IO.userError s!"{label} did not isolate the missing closing byte")
-  short "guarded return" (ChoiceList.guardedCopyAt 173) 79 10
-  short "choice tail" (ChoiceList.inheritedCopyAt 196 175) 85 13
-  short "inner return" (ChoiceList.inheritedCopyAt 197 174) 85 13
+  invalidPlacement "guarded return" (ChoiceList.guardedCopyAt 173) 79 10
+  invalidPlacement "choice tail" (ChoiceList.inheritedCopyAt 196 175) 85 13
+  invalidPlacement "inner return" (ChoiceList.inheritedCopyAt 197 174) 85 13
   let max : Int := 9223372036854775807
   for nested in [false,true] do
     let arms := fun stop =>
@@ -1079,7 +1109,7 @@ private def blockRoom : IO Unit := do
       [readX 143] ++ (if nested then [ChoiceList.anyAt ⟨153,196⟩ es] else es) ++ [readX 196]
     let tight := ChoiceList.model (arms 185)
     let some src := Fragment.bounded tight "demo" | throw (IO.userError "tight block refused")
-    short s!"interleaved prefix nested={nested}" (arms 184) src.size.nodes src.size.depth
+    invalidPlacement s!"interleaved prefix nested={nested}" (arms 184) src.size.nodes src.size.depth
     for (n,ns,err) in [(0,[2,4,3,2,2],false),(2,[4,4,4],false),
         (max-3,[max-1,max-1,max-1],false),(max-2,[max,max,max],true)] do
       let _ ← check "tight block" tight n ns err (report := false)
@@ -1087,6 +1117,7 @@ private def blockRoom : IO Unit := do
     localReads st [(150,"x"),(155,"x"),(157,"y"),(160,"x"),(170,"x"),(180,"y"),(192,"x"),(203,"x")]
 
 #eval show IO Unit from do
+  prefixBounds
   blockRoom
   siblingOrder
   choiceBoundaries

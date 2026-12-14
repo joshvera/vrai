@@ -192,6 +192,19 @@ theorem Arm.nestedBounds {s start ss qs w} (arm : Arm (nestedAt start ss qs) w)
     simp only [nestedAt,blockAt,Expr.sp,Levels.stop] at left right
     omega
 
+/-- Every enclosing shift moves the first child four bytes to the
+right. At the bottom even an empty series must start by useX. -/
+theorem nested_room {outer start ss qs} (loc : Syntax.Located outer (nestedAt start ss qs)) :
+    start + 4*qs.length ≤ 168 := by
+  induction qs generalizing outer start with
+  | nil => exact (prefix_sites (ss := ss) (e := useX) loc).room
+  | cons q qs ih =>
+    have child := (choice_ranges (p := ⟨start+3,Levels.site qs.length+11⟩)
+      (es := [nestedAt (start+4) ss qs,readX (Levels.site qs.length)]) loc.group).cons.1
+    have := ih child
+    simp only [List.length_cons]
+    omega
+
 /-- At most two siblings can precede the nested arm. If it uses both
 shifts, at most one can precede it. Neither limit is a caller premise. -/
 theorem placement {pre post start ss qs w src}
@@ -200,10 +213,11 @@ theorem placement {pre post start ss qs w src}
     143 + 10*pre.length ≤ start ∧ start + 4*qs.length ≤ 168 ∧
     qs.length ≤ 2 ∧ pre.length ≤ 2 ∧ (qs.length = 2 → pre.length ≤ 1) := by
   obtain ⟨_,_,_,each⟩ := inputs v
-  obtain ⟨left,_,arm⟩ := shape.before
+  obtain ⟨left,_,_⟩ := shape.before
   change 143 + 10*pre.length ≤ start at left
   have hit := each (nestedAt start ss qs) (by simp)
-  obtain ⟨depth,space⟩ := arm.nestedBounds hit
+  have depth := hit.nestedDepth
+  have space := nested_room ((root_ranges v).1 (nestedAt start ss qs) (by simp)).1
   omega
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

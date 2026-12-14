@@ -146,6 +146,9 @@ experimental-preservation:
     Cases.ChoiceList.read_pair_order Cases.ChoiceList.read_pair_control
     Cases.ChoiceList.suffix_end Cases.ChoiceList.block_room Cases.ChoiceList.OrderedIn.block
     Cases.ChoiceList.guarded_copy_at Cases.ChoiceList.inherited_copy_at Cases.ChoiceList.copy_room_control
+    Cases.ChoiceList.suffix_inside Cases.ChoiceList.prefix_sites Cases.ChoiceList.PrefixSites.room
+    Cases.ChoiceList.PrefixSites.bind Cases.ChoiceList.PrefixSites.check Cases.ChoiceList.compute_loc
+    Cases.ChoiceList.guarded_loc Cases.ChoiceList.PrefixShape.place Cases.ChoiceList.nested_room
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -167,7 +170,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 400 or len(set(observations)) != 18:
+    if len(set(audits)) != 409 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -188,4 +191,4 @@ experimental-preservation:
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
-    echo "Verified 400 preservation audits, 18 observations and the guard mutation"
+    echo "Verified 409 preservation audits, 18 observations and the guard mutation"

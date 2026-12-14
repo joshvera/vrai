@@ -298,20 +298,20 @@ theorem guarded_control :
       t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 12,.int 9,.int 12],false) ∧
       t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
         ([.int 12,.int 9223372036854775807,.int 12],true) := by
-  have first := Arm.bind (lo := 143) (pos := 146) (.lit 12 ⟨144,145⟩)
-    (by intro r h; cases h) ⟨1,⟨144,145⟩,rfl,by unfold Syntax.Inside; decide⟩
-  obtain ⟨_,tree⟩ := Levels.shift_tree 159 1
-  have gate := Arm.requireLt (lo := 158) (pos := 170)
-    (.compare ⟨160,166⟩ (.inl rfl) tree (.lit 10 ⟨164,166⟩))
-    ⟨3,⟨160,166⟩,rfl,by unfold Syntax.Inside; decide⟩
-  have arms : ∃ w, Arms 143 guardedSiblings w := by
-    refine ⟨_,.cons first ?_ (.cons gate ?_ (.cons (.read 182) ?_ (.cons (.literal 193 12) ?_ (.nil _))))⟩
-    all_goals unfold Syntax.Inside; decide
-  obtain ⟨w,a⟩ := arms
   have good : observed (model guardedSiblings) 6 ([12,8,8,12].map (row "n"),false) := by
     rw [observed_iff]; decide +kernel
   obtain ⟨src,v,hit⟩ := good
-  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  have root := root_ranges v
+  have first := Arm.bind (lo := 143) (pos := 146) (.lit 12 ⟨144,145⟩)
+    (by intro r h; cases h) (compute_loc (root.1 _ (.head _)).1)
+  obtain ⟨_,tree⟩ := Levels.shift_tree 159 1
+  have gate := Arm.requireLt (lo := 158) (pos := 170)
+    (.compare ⟨160,166⟩ (.inl rfl) tree (.lit 10 ⟨164,166⟩))
+    (guarded_loc (root.1 _ (.tail _ (.head _))).1)
+  have arms : ∃ w, Alternatives guardedSiblings w :=
+    ⟨_,.cons first (.cons gate (.cons (.read 182) (.cons (.literal 193 12) .nil)))⟩
+  obtain ⟨w,shape⟩ := arms
+  obtain ⟨a,_,_,_,t,c⟩ := shape.accepted v
   refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 7 [12,9,12] false ?_,
     atInput v c 9223372036854775805 [12,9223372036854775807,12] true ?_⟩
   all_goals rw [observed_iff]; decide +kernel
@@ -638,20 +638,28 @@ def gateContext (child : SExpr) :=
 def leafGuards :=
   gateContext (anyAt ⟨178,202⟩ [anyAt ⟨179,201⟩ [anyAt ⟨180,200⟩ [leafGate]]])
 
+private theorem gate_seen : observed (model leafGuards) 6 ([12,5,8,8,8].map (row "n"),false) := by
+  rw [observed_iff]; decide +kernel
+
 theorem gate_arms : ∃ w, Arms 143 leafGuards w ∧ w.names =
     [(⟨223,224⟩,"x"),(⟨211,212⟩,"x"),(⟨194,195⟩,"x"),(⟨182,183⟩,"x"),(⟨161,162⟩,"x")] := by
+  obtain ⟨_,v,_⟩ := gate_seen
+  have root := root_ranges v
+  have top := choice_ranges (root.1 _ (.head _)).1
+  have pair := choice_ranges (top.1 _ (.tail _ (.head _))).1
+  have outer := choice_ranges (pair.1 _ (.tail _ (.head _))).1
+  have middle := choice_ranges outer.cons.1
+  have inner := choice_ranges middle.cons.1
   have shadow := Leaf.bind (lo := 151) (pos := 154) (.lit 12 ⟨152,154⟩)
-    (by intro r h; cases h) ⟨1,⟨152,154⟩,rfl,by unfold Syntax.Inside; decide⟩
+    (by intro r h; cases h) (compute_loc top.cons.1)
   obtain ⟨_,tree⟩ := Levels.shift_tree 181 1
   have gate := Leaf.requireLt (lo := 181) (pos := 187)
     (.compare ⟨182,186⟩ (.inl rfl) tree (.lit 10 ⟨184,186⟩))
-    ⟨3,⟨182,186⟩,rfl,by unfold Syntax.Inside; decide⟩
-  refine ⟨_,.cons (.direct ⟨143,215⟩ (.cons shadow ?_ ?_ (.fork ⟨166,203⟩
-    (.cons (.literal 167 5) ?_ ?_ (.fork ⟨178,202⟩ (.fork ⟨179,201⟩ (.fork ⟨180,200⟩
-      (.cons gate ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)))
-    ?_ ?_ (.cons (.read 204) ?_ ?_ (.nil _ _))))) ?_ (.cons (.read 216) ?_ (.nil _)),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
+    (guarded_loc inner.cons.1)
+  have shape := Alternatives.choice ⟨143,215⟩ (.cons shadow (.fork ⟨166,203⟩
+    (.cons (.literal 167 5) (.fork ⟨178,202⟩ (.fork ⟨179,201⟩ (.fork ⟨180,200⟩
+      (.cons gate .nil) .nil) .nil) .nil)) (.cons (.read 204) .nil))) (.cons (.read 216) .nil)
+  exact ⟨_,shape.place root,rfl⟩
 
 theorem gate_control :
     ∃ w, Arms 143 leafGuards w ∧ ∃ src t, Valid (model leafGuards) "demo" src ∧
@@ -663,9 +671,7 @@ theorem gate_control :
       t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
         ([.int 12,.int 5,.int 9223372036854775807,.int 9223372036854775807],true) := by
   obtain ⟨w,a,_⟩ := gate_arms
-  have good : observed (model leafGuards) 6 ([12,5,8,8,8].map (row "n"),false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨src,v,hit⟩ := gate_seen
   obtain ⟨t,c⟩ := (accepted a v).2.2.2
   refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 7 [12,5,9,9] false ?_,
     atInput v c 9223372036854775805 [12,5,9223372036854775807,9223372036854775807] true ?_⟩

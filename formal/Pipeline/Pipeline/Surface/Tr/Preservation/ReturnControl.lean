@@ -323,22 +323,21 @@ def inheritedCopy := inheritedCopyAt 197 175
 def unusedTag (z : String) := [blockAt ⟨143,156⟩
   ([setInt "A" 143 145 (Witness.ref "A" 144)],readName z 145)]
 
-private theorem bindShift {ns ns' pos u ss w} (x : String) (lo : Nat) (q : Int)
-    (src : x ≠ "self") (loc : Syntax.Located ⟨lo,pos⟩ (Levels.shift lo q))
-    (rest : PrefixIn pos u (x::ns) ns' ss (lo+3) w) :
-    PrefixIn pos u ns ns' (setInt x lo (lo+3) (Levels.shift lo q)::ss) lo
+private theorem bindShift {ns ns' u ss w} (x : String) (lo : Nat) (q : Int)
+    (src : x ≠ "self")
+    (rest : PrefixShape u (x::ns) ns' ss w) :
+    PrefixShape u ns ns' (setInt x lo (lo+3) (Levels.shift lo q)::ss)
       ((Levels.shiftWrites lo).thenWrite w) := by
   obtain ⟨_,tree⟩ := Levels.shift_tree lo q
-  exact .bind (Witness.ident x lo) src tree (.inl (by intro r h; cases h)) loc rest
+  exact .bind (Witness.ident x lo) src tree (.inl (by intro r h; cases h)) rest
 
-private theorem bindCopy {ns ns' pos u ss w} (x y : String) (lo hi : Nat)
+private theorem bindCopy {ns ns' u ss w} (x y : String) (lo hi : Nat)
     (src : x ≠ "self") (ne : y ≠ "self") (mem : y ∈ ns)
-    (loc : Syntax.Located ⟨lo,pos⟩ (Witness.ref y (lo+1)))
-    (rest : PrefixIn pos u (x::ns) ns' ss (lo+1+y.utf8ByteSize) w) :
-    PrefixIn pos u ns ns' (setInt x lo hi (Witness.ref y (lo+1))::ss) lo
+    (rest : PrefixShape u (x::ns) ns' ss w) :
+    PrefixShape u ns ns' (setInt x lo hi (Witness.ref y (lo+1))::ss)
       ((Writes.mk [((readAt y (lo+1)).ref,.number)] (readAt y (lo+1)).names).thenWrite w) :=
   .bind (Witness.ident x lo) src (.use (readAt y (lo+1)))
-    (.inr ⟨readAt y (lo+1),rfl,ne,mem⟩) loc rest
+    (.inr ⟨readAt y (lo+1),rfl,ne,mem⟩) rest
 
 /-- The closing bytes are conclusions of source validity. Keep the
 same lexical evidence and exact name writes at every admissible stop. -/
@@ -346,16 +345,14 @@ theorem guarded_copy_at {stop src} (v : Valid (model (guardedCopyAt stop)) "demo
     173 < stop ∧ ∃ w, Alternatives (guardedCopyAt stop) w ∧ w.names =
     [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
       (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
-  have room : 173 < stop := ((root_ranges v).block (.tail _ (.head _))).2
-  refine ⟨room,_,.cons (.read 143) (.cons (.lexical (lo := 153) (pos := 163) (hi := stop)
-    "B" (oneByte rfl) (bindShift "A" 153 1 (by decide) ⟨2,⟨154,156⟩,rfl,?_⟩
+  have loc := ((root_ranges v).1 _ (.tail _ (.head _))).1
+  refine ⟨block_room loc,_,.cons (.read 143) (.cons (.lexical (lo := 153) (pos := 163) (hi := stop)
+    "B" (oneByte rfl) (PrefixShape.place (bindShift "A" 153 1 (by decide)
       (.check (stmt := ⟨156,158⟩) (.compare ⟨156,158⟩ (.inl rfl)
-        (.use (readAt "A" 156)) (.lit 5 ⟨157,158⟩)) ⟨2,⟨156,158⟩,rfl,?_⟩
-      (bindCopy "B" "A" 158 160 (by decide) (by decide) (by decide) ⟨1,⟨159,160⟩,rfl,?_⟩
-      (bindShift "A" 160 5 (by decide) ⟨2,⟨161,163⟩,rfl,?_⟩ (.finish ?_))))) room)
+        (.use (readAt "A" 156)) (.lit 5 ⟨157,158⟩))
+      (bindCopy "B" "A" 158 160 (by decide) (by decide) (by decide)
+      (bindShift "A" 160 5 (by decide) .finish)))) (prefix_sites loc)) (block_room loc))
     (.cons (.read 174) .nil)),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
 
 theorem inherited_copy_at {outer inner src}
     (v : Valid (model (inheritedCopyAt outer inner)) "demo" src) :
@@ -364,19 +361,17 @@ theorem inherited_copy_at {outer inner src}
       (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
   have top := choice_ranges ((root_ranges v).1 _ (.head _)).1
   obtain ⟨tail,room⟩ := top.block (.head _)
-  have child : 174 < inner := ((choice_ranges tail).block (.tail _ (.head _))).2
-  refine ⟨room,child,_,.choice ⟨143,208⟩ (.after (start := 144) (stop := outer) ⟨150,196⟩
-    (bindShift "A" 144 1 (by decide) ⟨2,⟨145,147⟩,rfl,?_⟩
-      (bindShift "B" 147 2 (by decide) ⟨2,⟨148,150⟩,rfl,?_⟩ (.finish ?_)))
+  have child := ((choice_ranges tail).1 _ (.tail _ (.head _))).1
+  refine ⟨room,block_room child,_,.choice ⟨143,208⟩ (.after (start := 144) (stop := outer) ⟨150,196⟩
+    (PrefixShape.place (bindShift "A" 144 1 (by decide)
+      (bindShift "B" 147 2 (by decide) .finish)) (prefix_sites (top.1 _ (.head _)).1))
     (.cons (.localRead "B" 151 (oneByte rfl))
       (.named (start := 161) (stop := inner) (pos := 164) "A" (oneByte rfl)
-        (bindCopy "A" "B" 161 164 (by decide) (by decide) (by decide)
-          ⟨1,⟨162,163⟩,rfl,?_⟩ (.finish ?_)) child
+        (PrefixShape.place (bindCopy "A" "B" 161 164 (by decide) (by decide) (by decide) .finish)
+          (prefix_sites child)) (block_room child)
         (.cons (.localRead "A" 175 (oneByte rfl))
           (.cons (.literal 185 12) .nil)))) room
     (.cons (.read 197) .nil)) (.cons (.read 208) .nil),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
 
 theorem copy_room_control :
     (¬ ∃ src, Valid (model (guardedCopyAt 173)) "demo" src) ∧
