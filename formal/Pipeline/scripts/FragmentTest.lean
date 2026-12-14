@@ -614,7 +614,13 @@ open Surface
             ``Witness.TagCopies.valid, ``Witness.TagCopies.shape,
             ``Witness.TagCopies.gain, ``Witness.TagCopies.later,
             ``Witness.TagCopies.refused, ``Witness.TagCopies.reverse_boundary,
-            ``TagLet.complete, ``Witness.TagCopies.complete] do
+            ``TagLet.complete, ``Witness.TagCopies.complete,
+            ``Sequential.scan_induction, ``TypedChain.Matches.push,
+            ``TypedChain.Matches.atom, ``TypedChain.derivePrefix,
+            ``TypedChain.Side.derive, ``TypedChain.equality,
+            ``TypedChain.derive, ``Witness.TypedCopies.shape,
+            ``Witness.TypedCopies.planned, ``Witness.TypedCopies.selection,
+            ``Witness.TypedCopies.boundary] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

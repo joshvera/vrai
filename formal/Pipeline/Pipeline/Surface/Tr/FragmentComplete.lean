@@ -4,6 +4,7 @@ import Pipeline.Surface.Tr.FragmentVariantLoop
 import Pipeline.Surface.Tr.FragmentVariantNested
 import Pipeline.Surface.Tr.FragmentClassifyWitness
 import Pipeline.Surface.Tr.FragmentTagLetWitness
+import Pipeline.Surface.Tr.FragmentTypedChainWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
