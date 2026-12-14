@@ -1,6 +1,7 @@
 import Lean
 import Surface.Json
 import Pipeline.Surface.Tr.FragmentComplete
+import Pipeline.Surface.Tr.FragmentReceiverWitness
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1183,7 +1184,30 @@ open Surface
             ``Witness.ArithmeticLimit.located,
             ``Witness.ArithmeticLimit.operand,
             ``Witness.ArithmeticLimit.recognized,
-            ``Witness.ArithmeticLimit.controls] do
+            ``Witness.ArithmeticLimit.controls,
+            ``ReceiverGuards.annotated,
+            ``ReceiverGuards.comparisons,
+            ``ReceiverGuards.budget_bound,
+            ``ReceiverGuards.budget_annotated,
+            ``ReceiverGuards.Head.exact,
+            ``ReceiverGuards.Plan.exact,
+            ``ReceiverGuards.derive,
+            ``ReceiverGuards.Head.range,
+            ``ReceiverGuards.Head.consume,
+            ``ReceiverGuards.Head.render,
+            ``ReceiverGuards.Plan.visit,
+            ``ReceiverGuards.Plan.advance,
+            ``ReceiverGuards.Plan.finish,
+            ``ReceiverGuards.advance,
+            ``ReceiverGuards.complete,
+            ``Witness.ReceiverGuard.valid,
+            ``Witness.ReceiverGuard.forms,
+            ``Witness.ReceiverGuard.coverage,
+            ``Witness.ReceiverGuard.active,
+            ``Witness.ReceiverGuard.outside,
+            ``Witness.ReceiverGuard.order,
+            ``Witness.ReceiverGuard.rejected,
+            ``Witness.ReceiverGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -1290,6 +1314,65 @@ example : (Check.Ty.tuple [.tuple [], .option (.bv false 32)] ==
 private def ensure (ok : Bool) (msg : String) : IO Unit := do
   unless ok do throw (IO.userError msg)
 
+section
+open Witness.ReceiverGuard
+
+-- Pin chronological order separately from the plan. Even in 2 < self.n
+-- the checker must record the receiver and field before the literal.
+example : (marks false).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨119,139⟩,.flag),
+     (⟨150,154⟩,.state), (⟨150,156⟩,.number), (⟨160,161⟩,.number),
+     (⟨150,161⟩,.flag), (⟨173,178⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (marks true).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨119,139⟩,.flag),
+     (⟨155,159⟩,.state), (⟨155,161⟩,.number), (⟨150,151⟩,.number),
+     (⟨150,161⟩,.flag), (⟨173,178⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (marks false).names = [(⟨133,134⟩,"x")] := rfl
+example : (marks true).names = [(⟨133,134⟩,"x")] := rfl
+example : ReceiverGuards.budget (guards false) = 51 := rfl
+example : ReceiverGuards.budget (guards true) = 51 := rfl
+
+-- Test the actual final recording, then perturb only the receiver type
+-- or the scoped reference. Both translation entry points must notice.
+private def receiverRecordings (rev : Bool) : IO Unit := do
+  let g := graph rev
+  let label := if rev then "2 < self.n" else "self.n < 2"
+  let some src := bounded g "demo" | throw (IO.userError s!"invalid guard {label}")
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
+  let some (.def_ id) := st.names.get? "S" | throw (IO.userError s!"missing S for {label}")
+  let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
+  let expected := (marks rev).types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
+  ensure (rows == expected) s!"wrong guard recording order for {label}"
+  let cx := Fuel.context st src.next
+  let some (.local_ "x") := cx.resAtRec 0 ⟨133,134⟩
+    | throw (IO.userError s!"missing guard local for {label}")
+  ensure (cx.locals.lookup "x").isNone s!"guard local escaped for {label}"
+  let step := fun s => Fuel.stepAt s .int src.next 1000
+  let action ← IO.ofExcept (Fuel.stepAt st .int src.next (ReceiverGuards.budget (guards rev)))
+  let accepted ← IO.ofExcept (accept g "demo")
+  let test : TypedTLA.Expr :=
+    if rev then .lt (.intLit 2) (.var "self") else .lt (.var "self") (.intLit 2)
+  let localTest := TypedTLA.Expr.letIn "step.x" (.boolLit true) (.var "step.x")
+  let target : TypedTLA.Action :=
+    .req (.not localTest) (.req test (.req (.boolLit false) (.ret (.var "self"))))
+  ensure (decide (accepted.model.M.next = target ∧ action.a = target))
+    s!"wrong translated guard order for {label}"
+  let lo := if rev then 155 else 150
+  let base := (0,lo,lo+4)
+  let useX := (0,133,134)
+  let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
+    let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
+    ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
+  for (changed,reason) in [
+      ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{lo+4}"),
+      ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct"),
+      ({st with resAt := st.resAt.erase useX}, "translator: no resolution at 133-134"),
+      ({st with resAt := st.resAt.insert useX (.local_ "absent")}, "translator: no local absent")] do
+    refused (step changed) reason
+    refused (trFull changed) reason
+
+end
+
 private def parsed (exporter file : String) : IO Graph := do
   let out ← IO.Process.output { cmd := exporter, args := #[file] }
   ensure (out.exitCode == 0) out.stderr
@@ -1324,6 +1407,7 @@ private def invalid (name : String) (g : Graph) : IO Unit := do
   IO.println s!"rejected {name}"
 
 private def controls (g limit : Graph) : IO Unit := do
+  for rev in [false, true] do receiverRecordings rev
   let extra := body limit "allowed" neg
   let deep := body g "safe" fun e => Nat.repeat neg 10 e
   ensure ((read extra "demo").map (·.size) == some ⟨257,16⟩) "wrong node neighbor"
