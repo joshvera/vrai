@@ -15,6 +15,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarVerdict
 import Pipeline.Surface.Tr.Preservation.ScalarPinned
 import Pipeline.Surface.Tr.Preservation.ScalarIRCapture
 import Pipeline.Surface.Tr.Preservation.ScalarPair
+import Pipeline.Surface.Tr.Preservation.ScalarReport
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -209,7 +210,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.IRCapture.primary_read, ``ScalarDemo.IRCapture.control_read, ``ScalarDemo.IRCapture.exact_bytes,
       ``ScalarDemo.IRCapture.recognized, ``ScalarDemo.IRCapture.both, ``ScalarDemo.IRCapture.paired_iff,
       ``ScalarDemo.BytePair.exact_source, ``ScalarDemo.BytePair.check_iff,
-      ``ScalarDemo.BytePair.sound, ``ScalarDemo.BytePair.captures] do
+      ``ScalarDemo.BytePair.sound, ``ScalarDemo.BytePair.captures,
+      ``ScalarDemo.Report.read_iff, ``ScalarDemo.Report.check_iff, ``ScalarDemo.Report.sound,
+      ``ScalarDemo.Report.read_sample, ``ScalarDemo.Report.samples] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1723,6 +1726,48 @@ private def scalarPairs : IO Unit := do
       ((base.dropEnd 1).toString.toUTF8,ir.toUTF8),(base.toUTF8,(ir ++ "x").toUTF8)] do
     unless (run g p).isNone do throw (IO.userError "malformed byte pair accepted")
 
+/-- Compare the restricted report against an independently checked pair.
+A well-spelled report with the opposite verdict must also be refused. -/
+private def scalarReports : IO Unit := do
+  let read := ScalarDemo.Report.read
+  let run := ScalarDemo.Report.check
+  let sample := ScalarDemo.Report.sample
+  for (primary,q) in [(true,(2 : Int)),(false,1)] do
+    let g := Fragment.ScalarExport.bytes primary
+    let ir := ScalarDemo.IRCapture.bytes primary
+    let report := sample primary
+    unless read report == some (!primary) && read (sample (!primary)) == some primary do
+      throw (IO.userError "scalar report polarity changed")
+    for other in [false,true] do
+      for claim in [false,true] do
+        let expected := if primary == other && primary == claim then
+          some (ScalarDemo.BytePair.Verdict.mk q (!primary)) else none
+        unless run g (ScalarDemo.IRCapture.bytes other) (sample claim) == expected do
+          throw (IO.userError s!"wrong scalar comparison for {primary}/{other}/{claim}")
+    let some text := String.fromUTF8? report | throw (IO.userError "invalid sample encoding")
+    for (label,bad) in [
+        ("wrong model",text.replace "demo" "other"),
+        ("ignored property",text.replace "[]" "[\"S::safe\"]"),
+        ("duplicate model",text.replace "\"demo\"" "\"other\",\"model\":\"demo\""),
+        ("conflicting verdict",text.replace "\"verdict\"" (if primary then
+          "\"verdict\":\"safe\",\"verdict\"" else "\"verdict\":\"unsafe\",\"verdict\"")),
+        ("unknown key",text.replace "{" "{\"extra\":0,"),
+        ("unknown verdict",text.replace "safe" "certain"),
+        ("truncated",(text.dropEnd 1).toString),("second report",text ++ text)] do
+      unless (read bad.toUTF8).isNone && (run g ir bad.toUTF8).isNone do
+        throw (IO.userError s!"accepted {label}")
+    unless (read (report.push 255)).isNone && (run g ir (report.push 255)).isNone do
+      throw (IO.userError "accepted invalid report UTF-8")
+  let some good := String.fromUTF8? (sample false) | throw (IO.userError "missing safe report")
+  for ds in ["","-1","02","1.0","1e2","null","2,\"depth\":2"] do
+    unless (read (good.replace "\"depth\":2" ("\"depth\":" ++ ds)).toUTF8).isNone do
+      throw (IO.userError s!"accepted malformed count {ds}")
+  -- Changing ancillary numbers cannot change the checked verdict.
+  let changed := ((good.replace ":2" ":0").replace ":3" ":1042").toUTF8
+  unless changed != sample false && run (Fragment.ScalarExport.bytes false)
+      (ScalarDemo.IRCapture.bytes false) changed == some ⟨1,true⟩ do
+    throw (IO.userError "comparison depended on ancillary count values")
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1812,6 +1857,7 @@ private def replayOrigins : IO Unit := do
   scalarPinned
   scalarIRCaptures
   scalarPairs
+  scalarReports
   prefixBounds
   blockRoom
   siblingOrder
