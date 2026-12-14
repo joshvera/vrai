@@ -40,6 +40,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRTrace
 import Pipeline.Surface.Tr.Preservation.ScalarIRNamed
 import Pipeline.Surface.Tr.Preservation.ScalarIREnd
 import Pipeline.Surface.Tr.Preservation.ScalarIRFaults
+import Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -603,7 +604,13 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.fault_origin,
       ``LexicalGuard.ThreeArm.File.fault_named,
       ``LexicalGuard.ThreeArm.File.finite_fault,
-      ``LexicalGuard.ThreeArm.File.fault_cases] do
+      ``LexicalGuard.ThreeArm.File.fault_cases,
+      ``LexicalGuard.ThreeArm.File.ir_cut,
+      ``LexicalGuard.ThreeArm.File.positive_prefixes,
+      ``LexicalGuard.ThreeArm.File.zero_predecessor,
+      ``LexicalGuard.ThreeArm.File.prefix_iff,
+      ``LexicalGuard.ThreeArm.File.fault_prefixes,
+      ``LexicalGuard.ThreeArm.File.first_fault] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3983,6 +3990,40 @@ private def unaryFaults : IO Unit := do
   checkUnaryEnd "reset repeat" 1 [.int 0,.int 0] true true false live
   checkUnaryEnd "named only" 0 [.int 3,.int 2,.int 1,.int 0] true true true (some (false,false,true))
 
+/-- Check every nonempty chronological prefix with the same three
+evaluators as the final endpoint. Expected pairs are (holds, error). -/
+private def checkPrefixes (label : String) (k : Int) (tr : List Val)
+    (earlier : List (Bool × Bool)) (last : Option (Bool × Bool)) : IO Unit := do
+  unless tr.length == earlier.length + 1 do throw (IO.userError "prefix count")
+  for i in [:earlier.length] do
+    let pre := tr.drop (tr.length - (i+1))
+    checkUnaryNamed s!"{label} prefix {i+1}" k pre earlier[i]?
+  checkUnaryNamed s!"{label} final" k tr last
+
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def unaryPrefixes : IO Unit := do
+  let good := (true,false)
+  let bad := (false,false)
+  let err := (true,true)
+  let d : Int := 4611686018427387904
+  let path := [Val.int SpockIR.i64min,.int (-d),.int 0]
+  checkPrefixes "through MIN" (d+1) path [good,good] (some err)
+  checkPrefixes "blocked after MIN" (d+1) (.int 1 :: path) [good,good,err] none
+  checkPrefixes "overlap precursor" 0 [.int 3,.int 2,.int 1,.int 0] [good,good,bad] (some bad)
+  checkPrefixes "returned twice" 0 [.int 1,.int 1,.int 2,.int 1,.int 0]
+    [good,good,bad,good] (some good)
+  checkPrefixes "loop" 1 [.int 0,.int 0] [good] (some good)
+  -- Check the last edge directly. File.zero_predecessor handles the long prefix.
+  let c := Dump.Unary.run 0
+  let prev := state (i64max-2)
+  let dst := state (i64max-1)
+  let .ok xs := c.successors prev | throw (IO.userError "predecessor failed")
+  let .error (.undefined _) := c.successors dst | throw (IO.userError "expected guard error")
+  unless (c.predicate 1 prev).toOption == some false && xs.any (fun s => decide (s = dst)) &&
+      (c.inModel prev dst).toOption == some true do throw (IO.userError "missing earlier violation")
+  IO.println "unary prefix MAX-2 violates safe before the guard error at MAX-1"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4505,6 +4546,7 @@ private def deadlockControls : IO Unit := do
   unaryNamed
   unaryEnds
   unaryFaults
+  unaryPrefixes
   namedEquivalence
   namedForward
   invariantMove

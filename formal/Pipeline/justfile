@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ReceiverSafety
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ReceiverSafety
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -578,6 +578,12 @@ experimental-preservation:
     Cases.LexicalGuard.ThreeArm.File.fault_named
     Cases.LexicalGuard.ThreeArm.File.finite_fault
     Cases.LexicalGuard.ThreeArm.File.fault_cases
+    Cases.LexicalGuard.ThreeArm.File.ir_cut
+    Cases.LexicalGuard.ThreeArm.File.positive_prefixes
+    Cases.LexicalGuard.ThreeArm.File.zero_predecessor
+    Cases.LexicalGuard.ThreeArm.File.prefix_iff
+    Cases.LexicalGuard.ThreeArm.File.fault_prefixes
+    Cases.LexicalGuard.ThreeArm.File.first_fault
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -1201,10 +1207,29 @@ experimental-preservation:
     endpoint unary past failure none member=false clean=false replay=false
     endpoint unary other arm some (false, false, false) member=true clean=true replay=false
     endpoint unary reset repeat some (false, false, false) member=true clean=true replay=false
-    endpoint unary named only some (false, false, true) member=true clean=true replay=true""".splitlines()
+    endpoint unary named only some (false, false, true) member=true clean=true replay=true
+    unary named through MIN prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named through MIN prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named through MIN final (holds, error)=some (true, true) witness=false wrongIndex=false
+    unary named blocked after MIN prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named blocked after MIN prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named blocked after MIN prefix 3 (holds, error)=some (true, true) witness=false wrongIndex=false
+    unary named blocked after MIN final (holds, error)=none witness=false wrongIndex=false
+    unary named overlap precursor prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named overlap precursor prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named overlap precursor prefix 3 (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named overlap precursor final (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named returned twice prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named returned twice prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named returned twice prefix 3 (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named returned twice prefix 4 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named returned twice final (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named loop prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named loop final (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary prefix MAX-2 violates safe before the guard error at MAX-1""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 1105 or len(set(observations)) != 623:
+    if len(set(audits)) != 1111 or len(set(observations)) != 642:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
