@@ -300,7 +300,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.GuardedShift.traversal, ``ReceiverSafety.GuardedShift.fits, ``ReceiverSafety.GuardedShift.parts,
       ``ReceiverSafety.GuardedShift.raw, ``ReceiverSafety.GuardedShift.safety, ``ReceiverSafety.GuardedShift.control,
       ``ReceiverSafety.Flat.Gated.traversal, ``ReceiverSafety.Flat.Gated.parts, ``ReceiverSafety.Flat.Gated.raw,
-      ``ReceiverSafety.Flat.Gated.retained, ``ReceiverSafety.Flat.Gated.safety, ``ReceiverSafety.Flat.Gated.control] do
+      ``ReceiverSafety.Flat.Gated.retained, ``ReceiverSafety.Flat.Gated.safety, ``ReceiverSafety.Flat.Gated.control,
+      ``ReceiverSafety.Flat.Gated.traversalAt, ``ReceiverSafety.Flat.Gated.partsAt, ``ReceiverSafety.Flat.Gated.rawAt,
+      ``ReceiverSafety.Flat.Gated.retainedAt, ``ReceiverSafety.Flat.Gated.safetyAt, ``ReceiverSafety.Flat.Gated.twins_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2304,6 +2306,77 @@ private def gatedForest : IO Unit := do
       throw (IO.userError "gated overlap or endpoint admitted")
   IO.println "gated recordings, both receivers, overlap and strict containment checked = true"
 
+open ReceiverSafety.Flat.Gated (modelOf twins sourceEvents targetEvents) in
+open ReceiverSafety (shifted shiftSite) in
+private def twinShifts : IO Unit := do
+  let low := SpockIR.i64min
+  let g := modelOf (twins low)
+  let m ← check "twins reset" g 0 [-3,1] false
+  let _ ← check "twins underflow" g (-3) [-3,1,1] true
+  let _ ← check "twins second sum" g (i64max-1) [-3,1] true
+  let _ ← check "twins first sum" g i64max [-3,1] true
+  let events := fun (es : List Expr) (t : Pipeline.Model) (n : Int) (values : List Int) => do
+    let some src := Fragment.bounded (modelOf es) "demo" | throw (IO.userError "twins source refused")
+    let .any [_,.req guard (.any arms),_] := t.next | throw (IO.userError "twins guard lost")
+    let leaves := match arms with
+      | [x,.any [y]] => [x,y]
+      | _ => arms
+    let before := sourceEvents src.layout es n
+    let after := targetEvents t.cfg guard leaves n
+    unless decide (before = values.map Order.raw) && decide (after = values.map Order.typed) do
+      throw (IO.userError s!"twins event mismatch at {n}")
+    IO.println s!"twins n={n} events={after.length} errors={after.map Prod.snd} matched=true"
+  let .any [_,.req _ (.any [_,.any [_]]),_] := m.next | throw (IO.userError "twins nesting lost")
+  events (twins low) m 0 []
+  events (twins low) m (-3) [1,low-3]
+  events (twins low) m (i64max-1) [i64max+1]
+  let reverseOrder := [shifted 152 low,shiftSite 190 0 4]
+  let rev ← check "twins reversed" (modelOf reverseOrder) (-3) [-3,1,1] true
+  events reverseOrder rev (-3) [low-3,1]
+  let three := [shiftSite 152 1 (-1),shiftSite 172 1 (-2),shiftSite 192 0 4]
+  let many ← check "twins two failures" (modelOf three) low [-3,low+4,1] true
+  events three many low [low-1,low-2,low+4]
+  checkEnd "twins failure" g [.int (-3),.int 0] true true true (some (false,true,false))
+  checkEnd "twins dirty survivor" g [.int 1,.int (-3),.int 0] true false false none
+  let safe ← check "twins duplicates" (modelOf (twins 4)) (-3) [-3,1,1,1] false
+  let strict := modelOf (twins 1)
+  let edge ← check "twins equality" strict (-2) [-3,1] false
+  checkEnd "twins boundary" strict [.int (-2),.int (-3),.int 0] true true false
+    (some (false,false,false))
+  let .any [l,.req (.lt p q) body,r] := edge.next | throw (IO.userError "twins comparison lost")
+  let changed := edge.evA (targetEnv (-2)) (.any [l,.req (.le p q) body,r])
+  unless decide (changed = ([-3,2,-1,1].map Val.int,false)) do
+    throw (IO.userError "twins comparison mutation missed")
+  IO.println "twins non-strict mutation adds [2,-1] at -2 = true"
+  let bad := modelOf (twins 5)
+  let high ← check "twins violation" bad (-3) [-3,1,2,1] false
+  checkEnd "twins named violation" bad [.int 2,.int (-3),.int 0] true true true
+    (some (false,false,true))
+  for (label,t,ok) in [("upper",safe,true),("shift",high,false),("error",m,false)] do
+    let verified := Pipeline.verifyCK t 16
+    let refuted := Pipeline.refuteCB t 16
+    unless verified == ok && refuted == !ok do
+      throw (IO.userError s!"{label} twins verdict mismatch")
+    IO.println s!"twins {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "twins front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(122,123),(115,125),(128,132),(128,134),(137,138),
+      (141,142),(128,142),(145,146),(128,146),(159,163),(159,165),(168,169),(159,169),
+      (152,171),(179,183),(179,185),(188,208),(179,208),(172,210),(226,227),(219,229),
+      (265,269),(300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"twins recordings mismatch {writes}")
+  for p in [128,159,179] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing twins receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt twins receiver translated")
+  for invalid in [modelOf [shifted 152 low,shiftSite 189 0 4],
+      modelOf [shifted 152 low,shifted 190 4]] do
+    unless (Fragment.read invalid "demo").isSome && !Fragment.wellFormed invalid &&
+        (Fragment.bounded invalid "demo").isNone do
+      throw (IO.userError "twins overlap or fixed widths admitted")
+  IO.println "twins recordings, three receivers, overlap and fixed widths checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2796,6 +2869,7 @@ private def deadlockControls : IO Unit := do
   nestedReceiver
   guardedShift
   gatedForest
+  twinShifts
   namedEquivalence
   namedForward
   invariantMove

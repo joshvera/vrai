@@ -299,6 +299,8 @@ experimental-preservation:
     Cases.ReceiverSafety.GuardedShift.raw Cases.ReceiverSafety.GuardedShift.safety Cases.ReceiverSafety.GuardedShift.control
     Cases.ReceiverSafety.Flat.Gated.traversal Cases.ReceiverSafety.Flat.Gated.parts Cases.ReceiverSafety.Flat.Gated.raw
     Cases.ReceiverSafety.Flat.Gated.retained Cases.ReceiverSafety.Flat.Gated.safety Cases.ReceiverSafety.Flat.Gated.control
+    Cases.ReceiverSafety.Flat.Gated.traversalAt Cases.ReceiverSafety.Flat.Gated.partsAt Cases.ReceiverSafety.Flat.Gated.rawAt
+    Cases.ReceiverSafety.Flat.Gated.retainedAt Cases.ReceiverSafety.Flat.Gated.safetyAt Cases.ReceiverSafety.Flat.Gated.twins_control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -545,10 +547,33 @@ experimental-preservation:
     gated literal verify=false refute=true
     gated shift verify=false refute=true
     gated error verify=false refute=true
-    gated recordings, both receivers, overlap and strict containment checked = true""".splitlines()
+    gated recordings, both receivers, overlap and strict containment checked = true
+    twins reset n=0 -> [-3, 1], error=false
+    twins underflow n=-3 -> [-3, 1, 1], error=true
+    twins second sum n=9223372036854775806 -> [-3, 1], error=true
+    twins first sum n=9223372036854775807 -> [-3, 1], error=true
+    twins n=0 events=0 errors=[] matched=true
+    twins n=-3 events=2 errors=[false, true] matched=true
+    twins n=9223372036854775806 events=1 errors=[true] matched=true
+    twins reversed n=-3 -> [-3, 1, 1], error=true
+    twins n=-3 events=2 errors=[true, false] matched=true
+    twins two failures n=-9223372036854775808 -> [-3, -9223372036854775804, 1], error=true
+    twins n=-9223372036854775808 events=3 errors=[true, true, false] matched=true
+    endpoint twins failure some (false, true, false) member=true clean=true replay=true
+    endpoint twins dirty survivor none member=true clean=false replay=false
+    twins duplicates n=-3 -> [-3, 1, 1, 1], error=false
+    twins equality n=-2 -> [-3, 1], error=false
+    endpoint twins boundary some (false, false, false) member=true clean=true replay=false
+    twins non-strict mutation adds [2,-1] at -2 = true
+    twins violation n=-3 -> [-3, 1, 2, 1], error=false
+    endpoint twins named violation some (false, false, true) member=true clean=true replay=true
+    twins upper verify=true refute=false
+    twins shift verify=false refute=true
+    twins error verify=false refute=true
+    twins recordings, three receivers, overlap and fixed widths checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 789 or len(set(observations)) != 246:
+    if len(set(audits)) != 795 or len(set(observations)) != 269:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
