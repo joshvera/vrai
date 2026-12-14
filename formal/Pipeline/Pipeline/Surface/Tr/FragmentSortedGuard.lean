@@ -58,6 +58,40 @@ theorem comparison (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
   rw [binaryValuesAt]
   rfl
 
+/-- The same comparison is checked directly as an initializer and as
+the right operand of a guard. Both use the recorded pair order but
+translate the operands in source order. -/
+theorem lessThan (sp : Span) (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
+    Value .flag ρ (.mk (.binary .lt l r) sp) (test sp l r u v) where
+  size := by
+    intro s m depth env want t run
+    cases depth with
+    | zero => contradiction
+    | succ =>
+      obtain ⟨_,_,_,_,a,b,_,eq,_⟩ := Operands.sizes_of run
+      have i := left.size a
+      have j := right.size b
+      simp [test,eq,node]; omega
+  range := by
+    intro p loc
+    obtain ⟨a,b⟩ := operands loc
+    exact (Wrapped.fits_order (depth := 15) loc (left.ranges a).1 (right.ranges b).1 .flag).1
+  run := fun loc slots fuel ctx => ⟨none,none,(comparison left right loc slots fuel ctx).1⟩
+  translate := by
+    intro s h id Γ cx outer env plain scalar loc safe saved fuel depth
+    simp only [test] at depth
+    obtain ⟨a,b⟩ := operands loc
+    obtain ⟨hl,hr⟩ := Wrapped.seen_order saved.tail
+    obtain ⟨j,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
+    obtain ⟨m,mrun⟩ := left.direct.translate env plain scalar a safe hl j (by omega)
+    obtain ⟨n,nrun⟩ := right.direct.translate env plain scalar b safe hr j (by omega)
+    refine ⟨Tm.lt m n,?_⟩
+    rw [tr,plain.want]
+    change trBinary (j+2) .empty Γ cx .lt l r = _
+    rw [trBinary]
+    simp only [safe _ (within a),safe _ (within b),at_int j mrun,at_int j nrun]
+    rfl
+
 theorem result (x : LocalRef) (root sp : Span) (hit : x.use.text ∈ ρ .flag)
     (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
     Value .flag ρ (.mk (.binary .and x.name (.mk (.binary .lt l r) sp)) root)
@@ -68,19 +102,14 @@ theorem result (x : LocalRef) (root sp : Span) (hit : x.use.text ∈ ρ .flag)
     | zero => contradiction
     | succ depth =>
       obtain ⟨_,_,_,_,_,more,_,size,_⟩ := Operands.sizes_of run
-      cases depth with
-      | zero => contradiction
-      | succ =>
-        obtain ⟨_,_,_,_,l,r,_,eq,_⟩ := Operands.sizes_of more
-        have i := left.size l
-        have j := right.size r
-        simp [Series.both,test,size,eq,node]; omega
+      have sub := (lessThan sp left right).size more
+      simp [Series.both,test,size,node] at sub ⊢
+      omega
   range := by
     intro p loc
     obtain ⟨path,cmp⟩ := operands loc
-    obtain ⟨a,b⟩ := operands cmp
     have lhs := ((Fusion.Formula.path x hit).ranges path).2
-    have rhs := (Wrapped.fits_order (depth := 15) cmp (left.ranges a).1 (right.ranges b).1 .flag).1
+    have rhs := (lessThan sp left right).range cmp
     exact (pair_fit loc lhs rhs .flag).2
   run := by
     intro p s h st id d want loc slots fuel ctx
@@ -95,20 +124,11 @@ theorem result (x : LocalRef) (root sp : Span) (hit : x.use.text ∈ ρ .flag)
     obtain ⟨path,cmp⟩ := operands loc
     obtain ⟨sl,sr⟩ := saved.tail.seq
     obtain ⟨i,lhs⟩ := (FlagTail.Use.path x hit).translate (env.locals .flag) plain sl d (by omega)
-    obtain ⟨a,b⟩ := operands cmp
-    obtain ⟨hl,hr⟩ := Wrapped.seen_order sr.tail
-    obtain ⟨j,rfl⟩ : ∃ j, d = j+3 := ⟨d-3,by omega⟩
-    obtain ⟨m,mrun⟩ := left.direct.translate env plain scalar a safe hl j (by omega)
-    obtain ⟨n,nrun⟩ := right.direct.translate env plain scalar b safe hr j (by omega)
-    have rhs : tr (j+3) .empty Γ cx (.mk (.binary .lt l r) sp) = .ok ⟨.bool,Tm.lt m n⟩ := by
-      rw [tr,plain.want]
-      change trBinary (j+2) .empty Γ cx .lt l r = _
-      rw [trBinary]
-      simp only [safe _ (within a),safe _ (within b),at_int j mrun,at_int j nrun]
-      rfl
-    refine ⟨Tm.and i (Tm.lt m n),?_⟩
+    obtain ⟨t,rhs⟩ := (lessThan sp left right).translate env plain scalar cmp safe sr d (by
+      simp only [test]; omega)
+    refine ⟨Tm.and i t,?_⟩
     rw [tr,plain.want]
-    change trBinary (j+5) .empty Γ cx .and x.name (.mk (.binary .lt l r) sp) = _
+    change trBinary (d+2) .empty Γ cx .and x.name (.mk (.binary .lt l r) sp) = _
     rw [trBinary]
     simp only [safe _ (within path),safe _ (within cmp),BoolTail.atBool lhs,BoolTail.atBool rhs]
     rfl

@@ -1022,7 +1022,17 @@ open Surface
             ``Sorted.keep_coverage, ``Witness.FormulaGuard.valid,
             ``Witness.FormulaGuard.missed, ``Witness.FormulaGuard.outside,
             ``Witness.FormulaGuard.order, ``Witness.FormulaGuard.rejected,
-            ``Witness.FormulaGuard.complete] do
+            ``Witness.FormulaGuard.complete,
+            ``Sorted.lessThan, ``Sorted.walk_of,
+            ``Sorted.number_of, ``Sorted.finish_of,
+            ``Sorted.inspect_of, ``Sorted.comparisonInit_sound,
+            ``Sorted.pickComparison_sound, ``Sorted.formula_numbers,
+            ``Sorted.formula_pick_kept, ``Sorted.layer_pick_kept,
+            ``Sorted.comparison_inspect, ``Sorted.comparison_analysis,
+            ``Sorted.comparison_coverage, ``Witness.CompareInit.valid,
+            ``Witness.CompareInit.missed, ``Witness.CompareInit.outside,
+            ``Witness.CompareInit.order, ``Witness.CompareInit.second_layer,
+            ``Witness.CompareInit.rejected, ``Witness.CompareInit.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

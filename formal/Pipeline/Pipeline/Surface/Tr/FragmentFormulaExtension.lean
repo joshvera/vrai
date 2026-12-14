@@ -33,8 +33,12 @@ theorem keep_pick {u v : Parse} {pair} (keep : Preserves u v)
   change pickFormula v ρ e = _
   rw [pickFormula,hit]
 
-theorem keep_walk {u v l r : Parse} (keep : Preserves u v) (last : Preserves l r)
-    (ok : basic.walk u l ρ ss e = some a) : formulas.walk v r ρ ss e = some a := by
+/-- Lift preservation of individual choices through any statement suffix.
+Only the tail parser is independent of the initializer policy. -/
+theorem walk_of {I J : Initializers} {u v l r : Parse}
+    (step : ∀ {ρ e pair}, I.pick u ρ e = some pair → J.pick v ρ e = some pair)
+    (last : Preserves l r)
+    (ok : I.walk u l ρ ss e = some a) : J.walk v r ρ ss e = some a := by
   induction ss generalizing ρ a with
   | nil => exact last ok
   | cons st ss ih =>
@@ -42,9 +46,15 @@ theorem keep_walk {u v l r : Parse} (keep : Preserves u v) (last : Preserves l r
     split at ok <;> try contradiction
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
     obtain ⟨⟨_,_⟩,init,_,tail,rfl⟩ := ok
-    simp only [keep_pick keep init,Option.bind_eq_bind,Option.bind_some,ih tail,pure]
+    simp only [step init,Option.bind_eq_bind,Option.bind_some,ih tail,pure]
 
-theorem keep_number (d : Nat) : Preserves (basic.number d) (formulas.number d) := by
+section
+variable {I J : Initializers}
+  (step : ∀ {d}, Preserves (I.number d) (J.number d) →
+    ∀ {ρ e pair}, I.pick (I.number d) ρ e = some pair → J.pick (J.number d) ρ e = some pair)
+include step
+
+theorem number_of (d : Nat) : Preserves (I.number d) (J.number d) := by
   induction d with
   | zero => intro _ _ _ ok; contradiction
   | succ d ih =>
@@ -53,7 +63,7 @@ theorem keep_number (d : Nat) : Preserves (basic.number d) (formulas.number d) :
     dsimp only at ok ⊢
     split at ok
     · obtain ⟨_,run,rfl⟩ := Option.map_eq_some_iff.mp ok
-      rw [keep_walk ih ih run]
+      rw [walk_of (step ih) ih run]
       rfl
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
       obtain ⟨_,l,_,r,rfl⟩ := ok
@@ -63,7 +73,7 @@ theorem keep_number (d : Nat) : Preserves (basic.number d) (formulas.number d) :
       simp only [ih l,ih r,Option.bind_eq_bind,Option.bind_some,pure]
     · exact ok
 
-theorem keep_finish : Preserves basic.finish formulas.finish := by
+theorem finish_of : Preserves I.finish J.finish := by
   intro ρ e a ok
   unfold Initializers.finish at ok ⊢
   split at ok <;> try contradiction
@@ -71,16 +81,31 @@ theorem keep_finish : Preserves basic.finish formulas.finish := by
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
   obtain ⟨_,l,_,r,rfl⟩ := ok
   rw [ite_eq_left (by assumption)]
-  simp only [keep_number 15 l,keep_number 15 r,Option.bind_eq_bind,Option.bind_some,pure]
+  simp only [number_of step 15 l,number_of step 15 r,Option.bind_eq_bind,Option.bind_some,pure]
 
-theorem keep_inspect (ok : scanner.inspect e = some a) : formulas.scanner.inspect e = some a := by
-  change basic.inspect e = _ at ok
-  change formulas.inspect e = _
+theorem inspect_of (ok : I.scanner.inspect e = some a) : J.scanner.inspect e = some a := by
+  change I.inspect e = _ at ok
+  change J.inspect e = _
   rw [Initializers.inspect.eq_def] at ok ⊢
   split at ok <;> try contradiction
   obtain ⟨_,run,rfl⟩ := Option.map_eq_some_iff.mp ok
-  rw [keep_walk (keep_number 16) keep_finish run]
+  rw [walk_of (step (number_of step 16)) (finish_of step) run]
   rfl
+
+end
+
+theorem keep_walk {u v l r : Parse} (keep : Preserves u v) (last : Preserves l r)
+    (ok : basic.walk u l ρ ss e = some a) : formulas.walk v r ρ ss e = some a := by
+  exact walk_of (I := basic) (J := formulas) (keep_pick keep) last ok
+
+theorem keep_number (d : Nat) : Preserves (basic.number d) (formulas.number d) :=
+  number_of (fun keep => keep_pick keep) d
+
+theorem keep_finish : Preserves basic.finish formulas.finish :=
+  finish_of (fun keep => keep_pick keep)
+
+theorem keep_inspect (ok : scanner.inspect e = some a) : formulas.scanner.inspect e = some a :=
+  inspect_of (I := basic) (J := formulas) (fun keep => keep_pick keep) ok
 
 section
 variable {F G : Series.Scanner} (keep : ∀ {x b}, F.inspect x = some b → G.inspect x = some b)
