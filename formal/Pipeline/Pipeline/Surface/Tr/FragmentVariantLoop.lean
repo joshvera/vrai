@@ -125,21 +125,28 @@ theorem visit {label site} (v : Valid g m src) (hf : g.files = [f])
 
 variable {sites : Header → Site}
 
-theorem loop_with {post : Header → St → Prop} (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+/-- A checker step with a consumer-specific observation at body exit.
+The existing translation traversal instantiates it with Saved and reads. -/
+def Advance (s : Schema) (h : Header) (post : Nat → St → Prop) : Prop :=
+  ∀ {id st hs}, LoopReady s id (h :: hs) st → Scalar s id st → Basis s st → ∀ ds : List Check.Diag,
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Unchanged st mid ∧ post id mid
+
+theorem advance_loop {post : Header → Nat → St → Prop} (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (basis : Basis s st)
-    (forms : ∀ h ∈ hs, VisitWith s h (post h)) (ds : List Check.Diag) :
+    (forms : ∀ h ∈ hs, Advance s h (post h)) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds,checked) ∧
       Basis s checked ∧ Unchanged st checked ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
-      ∀ h ∈ hs, ∃ t, Earlier h.2.span.hi t checked ∧ Saved s id h t ∧
-        ∀ last, Positions.BodyAt h t last → post h last := by
+      ∀ h ∈ hs, ∃ t, Earlier h.2.span.hi t checked ∧ Unchanged t checked ∧ post h id t := by
   induction hs generalizing st with
   | nil =>
     exact ⟨st,bodyLoop_nil _ _ ready.pending,basis,⟨rfl,rfl,rfl⟩,ordinary,rfl,
       fun cut _ => Earlier.refl cut st,by simp⟩
   | cons h hs ih =>
     obtain ⟨head,rest⟩ := List.forall_mem_cons.mp forms
-    obtain ⟨mid,step,tail,mode,units,keep,b,saved,read⟩ := head ready scalar basis ds
+    obtain ⟨mid,step,tail,mode,units,keep,b,obs⟩ := head ready scalar basis ds
     have stable := (keep 0 (Nat.zero_le _)).toStable
     have next : Basis s mid := ⟨basis.tables.transfer stable.types b.names b.ctors,
       tail.scope.plain,by rw [stable.units,basis.uses],b.consts.trans basis.empty⟩
@@ -150,7 +157,23 @@ theorem loop_with {post : Header → St → Prop} (ready : LoopReady s id hs st)
       obtain ⟨first,later⟩ := List.forall_mem_cons.mp late
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
-        ⟨⟨mid,frame _ (List.pairwise_cons.mp ready.ordered).1,saved,read⟩,remaining⟩
+        ⟨⟨mid,frame _ (List.pairwise_cons.mp ready.ordered).1,tables,obs⟩,remaining⟩
+
+theorem loop_with {post : Header → St → Prop} (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (basis : Basis s st)
+    (forms : ∀ h ∈ hs, VisitWith s h (post h)) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds,checked) ∧
+      Basis s checked ∧ Unchanged st checked ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ t, Earlier h.2.span.hi t checked ∧ Saved s id h t ∧
+        ∀ last, Positions.BodyAt h t last → post h last := by
+  obtain ⟨checked,run,b,u,mode,units,early,atExit⟩ :=
+    advance_loop (post := fun h i t => Saved s i h t ∧ ∀ last, Positions.BodyAt h t last → post h last)
+      ready scalar ordinary basis forms ds
+  refine ⟨checked,run,b,u,mode,units,early,?_⟩
+  intro h mem
+  obtain ⟨t,keep,_,obs⟩ := atExit h mem
+  exact ⟨t,keep,obs⟩
 
 theorem loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (basis : Basis s st)

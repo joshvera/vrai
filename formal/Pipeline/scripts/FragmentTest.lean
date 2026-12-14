@@ -620,7 +620,26 @@ open Surface
             ``TypedChain.Side.derive, ``TypedChain.equality,
             ``TypedChain.derive, ``Witness.TypedCopies.shape,
             ``Witness.TypedCopies.planned, ``Witness.TypedCopies.selection,
-            ``Witness.TypedCopies.boundary] do
+            ``Witness.TypedCopies.boundary,
+            ``Variant.advance_loop, ``TypedChain.replay_scope,
+            ``TypedChain.Preserves.restrict, ``TypedChain.Preserves.before,
+            ``TypedChain.Output.widen, ``TypedChain.Output.join,
+            ``TypedChain.Output.strip, ``TypedChain.Context.restrict,
+            ``TypedChain.Context.slot, ``TypedChain.Context.after,
+            ``TypedChain.Context.scope, ``TypedChain.Context.push,
+            ``TypedChain.local_run, ``TypedChain.Atom.run,
+            ``TypedChain.Atom.probe, ``TypedChain.framed,
+            ``TypedChain.visit_cons, ``TypedChain.Chain.visit,
+            ``TypedChain.Chain.block, ``TypedChain.Operand.length,
+            ``TypedChain.Operand.probe, ``TypedChain.returned,
+            ``TypedChain.Operand.run, ``TypedChain.framed_close,
+            ``TypedChain.order_split, ``TypedChain.two,
+            ``TypedChain.pair, ``TypedChain.compared,
+            ``TypedChain.Context.enter, ``TypedChain.Read.rebase,
+            ``TypedChain.advance, ``TypedChain.previous,
+            ``TypedChain.fields, ``TypedChain.step,
+            ``TypedChain.front, ``Witness.TypedCopies.coverage,
+            ``Witness.TypedCopies.checked] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
