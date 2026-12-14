@@ -1,0 +1,29 @@
+# Experimental Spock parity fixtures (#319)
+
+Run `just experimental-verify /absolute/path/to/spock` here with a prebuilt
+candidate. The recipe runs each model with one worker, ordinary settings
+and then `--exact`, without cache or config. Repeat with `SPOCK_VM=1` for
+the VM. It checks one identified JSON report, raw exit and outcome, no
+unchecked requests, distinct and generated counts, depth and the trace of
+`x`. Expectation grading is disabled.
+
+By default the candidate must explicitly refuse action guards and predicate
+patterns before exploration. The error must name the excluded feature.
+Add `--guards` or `--patterns` to require the corresponding behavior instead,
+including the invalid cases. Use both for the unrestricted development
+comparison. These switches select fixture expectations only.
+
+| Cases | What distinguishes them |
+| --- | --- |
+| `ordered`, `first`, `fallthrough` | At zero both leading guards match. The first wins. At one the second wins. The counterexamples must visit 0, 1 and 0, 1, 2 respectively. Evaluating the third guard eagerly would divide by zero. |
+| `guard_error`, `guard_type` | Moving the division first must expose the error at zero. An unreachable integer guard still fails type checking. |
+| `bounded`, `changed` | Canonical state predicates accept a Boolean return annotation. The false `always` property produces a named invariant counterexample. |
+| `annotation`, `arity` | Reject a Boolean body annotated as Int and a three-state predicate, even when extra arguments are unused. |
+| `pair`, `changed_pair`, `tuple_arity` | Destructuring a pair binds locals inside a one-state predicate. Reject a three-component pattern on that pair. Internal errors fail the check. |
+| `exact` | An independent spare bit doubles the state space. Both runs must report 4 distinct states, 9 generated and depth 3. |
+
+The comparison target is leostera/spock
+`fdb414a41f8aa5566b05e8f2e563a3902ef4b191`. These probes can fail on that
+source. They exercise the Rust side of the [F0019](../../docs/F0019-surface-semantics.md)
+questions about arm order and predicate binding. They establish no Lean
+agreement or feature admission.

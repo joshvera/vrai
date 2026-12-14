@@ -1,0 +1,8 @@
+set positional-arguments
+
+default:
+    @just --list
+
+# Experimental. Use a prebuilt CLI. Optional --guards and --patterns require support.
+experimental-verify spock *flags:
+    @python3 -BO verify.py --experimental "$@"
