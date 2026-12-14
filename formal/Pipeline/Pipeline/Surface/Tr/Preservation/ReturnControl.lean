@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Supported
+import Pipeline.Surface.Tr.Preservation.PrefixSyntax
 import Pipeline.Surface.Tr.Preservation.Placement
 
 /-! # Experimental #249, local returns at fixed and variable sites -/
@@ -330,13 +330,6 @@ def inheritedCopy := inheritedCopyAt 197 175
 def unusedTag (z : String) := [blockAt ⟨143,156⟩
   ([setInt "A" 143 145 (Witness.ref "A" 144)],readName z 145)]
 
-private theorem prefixShift {s d env out ss f} (x : String) (lo : Nat) (q : Int)
-    (src : x ≠ "self") (rest : IntegerPrefix s d ((x,.int)::env) out ss f) :
-    IntegerPrefix s d env out (setInt x lo (lo+3) (Levels.shift lo q)::ss)
-      (fun u => (Levels.shiftWrites lo).thenWrite (f u)) := by
-  obtain ⟨_,tree⟩ := Levels.shift_tree lo q
-  exact .bind (Witness.ident x lo) src tree (fun _ run => (sum_input (.inl rfl) run).1) rest
-
 private theorem copy_inputs {es src} (v : Valid (model es) "demo" src) :
     ∀ e ∈ es, InputIn src.layout [("x",.int),("self",.state)] 0 15 e :=
   (inputs v).2.2.2
@@ -359,16 +352,39 @@ theorem inherited_site {outer inner pos ss src out f}
   obtain ⟨⟨⟨room,⟨child,_⟩,_⟩,_⟩,_,alt⟩ := Supported.atRoot
     (.fork ⟨143,pos+44⟩
       (.after ⟨150,pos+32⟩
-        (prefixShift "A" 144 1 (by decide) (prefixShift "B" 147 2 (by decide) .finish))
+        (.ofSyntax rfl)
         (.leaf (.localRead "B" 151 (oneByte rfl))
           (.named "A" (oneByte rfl) pre
             (.leaf (.localRead "A" (pos+11) (oneByte rfl))
               (.leaf (.literal (pos+21) 12) .nil))))
         (.leaf (.read (pos+33)) .nil)) (.read (pos+44) .nil)) v
   refine ⟨room,child,_,alt rfl,?_⟩
-  simp only [Writes.thenWrite,Levels.shiftWrites,localResult,xNames,nameResult,nameSpan,id,
+  simp only [Writes.thenWrite,localResult,xNames,nameResult,nameSpan,id,
     List.nil_append,List.cons_append,List.append_assoc]
   <;> rfl
+
+/-- The callers supply only the recognized syntax and independent validity.
+The two sites start with different scopes and consume different depth budgets. -/
+theorem guarded_syntax {stop ss src out f} (v : Valid (model (guardedSite stop ss)) "demo" src)
+    (ok : prefixTrace [("x",.int),("self",.state)] ss = some (out,f)) :
+    173 < stop ∧ ∃ w, Arms 143 (guardedSite stop ss) w ∧ w.names =
+      [(⟨181,182⟩,"x")] ++ (f (nameResult "B" 163)).names ++ [(⟨150,151⟩,"x")] ∧
+      Resolved (model (guardedSite stop ss)) src (w.types ++ sumWrites) w.names := by
+  obtain ⟨room,w,shape,names⟩ := guarded_site v (.ofSyntax ok)
+  obtain ⟨arms,_,_,res⟩ := shape.accepted v
+  exact ⟨room,w,arms,names,res⟩
+
+theorem inherited_syntax {outer inner pos ss src out f}
+    (v : Valid (model (inheritedSite outer inner pos ss)) "demo" src)
+    (ok : prefixTrace [("B",.int),("A",.int),("x",.int),("self",.state)] ss = some (out,f)) :
+    pos+32 < outer ∧ nameEnd "A" pos < inner ∧
+      ∃ w, Arms 143 (inheritedSite outer inner pos ss) w ∧ w.names =
+        [(nameSpan "x" (pos+44),"x"),(nameSpan "x" (pos+33),"x"),(nameSpan "A" (pos+11),"A")] ++
+        (f (nameResult "A" pos)).names ++ [(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] ∧
+        Resolved (model (inheritedSite outer inner pos ss)) src (w.types ++ sumWrites) w.names := by
+  obtain ⟨room,child,w,shape,names⟩ := inherited_site v (.ofSyntax ok)
+  obtain ⟨arms,_,_,res⟩ := shape.accepted v
+  exact ⟨room,child,w,arms,names,res⟩
 
 /-- The child reads the new x. The following sibling reads the incoming
 x even when the shift overflows before the choice is reached. -/
@@ -382,8 +398,7 @@ theorem fork_copies {src} (v : Valid (model (forkCopies "A")) "demo" src) :
       [(⟨168,169⟩,"x"),(⟨156,157⟩,"x"),(⟨147,148⟩,"A"),(⟨144,145⟩,"x")] := by
   obtain ⟨_,_,_,res⟩ := Supported.resolved
     (.after ⟨148,160⟩
-      (prefixShift "A" 143 1 (by decide)
-        (.copy (Witness.ident "x" 146) (by decide) (readAt "A" 147) rfl .finish))
+      (.ofSyntax rfl)
       (.leaf (.read 149) .nil) (.leaf (.read 161) .nil)) v
   exact res
 
@@ -409,17 +424,14 @@ theorem guarded_copy_at {stop src} (v : Valid (model (guardedCopyAt stop)) "demo
     173 < stop ∧ ∃ w, Alternatives (guardedCopyAt stop) w ∧ w.names =
     [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
       (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
-  exact guarded_site v (prefixShift "A" 153 1 (by decide)
-    (.check (.compare ⟨156,158⟩ (.inl rfl) (.use (readAt "A" 156)) (.lit 5 ⟨157,158⟩))
-      (.copy (Witness.ident "B" 158) (by decide) (readAt "A" 159) rfl
-        (prefixShift "A" 160 5 (by decide) .finish))))
+  exact guarded_site v (.ofSyntax rfl)
 
 theorem inherited_copy_at {outer inner src}
     (v : Valid (model (inheritedCopyAt outer inner)) "demo" src) :
     196 < outer ∧ 174 < inner ∧ ∃ w, Alternatives (inheritedCopyAt outer inner) w ∧ w.names =
     [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),
       (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
-  exact inherited_site v (.copy (Witness.ident "A" 161) (by decide) (readAt "B" 162) rfl .finish)
+  exact inherited_site v (.ofSyntax rfl)
 
 theorem copy_room_control :
     (¬ ∃ src, Valid (model (guardedCopyAt 173)) "demo" src) ∧
@@ -532,24 +544,14 @@ theorem guarded_copies {src} (v : Valid (model guardedCopies) "demo" src) :
       [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"B"),(⟨158,159⟩,"B"),
        (⟨157,158⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] ∧
       Resolved (model guardedCopies) src (w.types ++ sumWrites) w.names := by
-  obtain ⟨_,w,shape,names⟩ := guarded_site v (prefixShift "A" 153 1 (by decide)
-    (.copy (Witness.ident "B" 156) (by decide) (readAt "A" 157) rfl
-      (.check (.compare ⟨158,160⟩ (.inl rfl) (.use (readAt "B" 158)) (.lit 5 ⟨159,160⟩))
-        (.copy (Witness.ident "B" 160) (by decide) (readAt "B" 161) rfl .finish))))
-  obtain ⟨arms,_,_,res⟩ := shape.accepted v
-  exact ⟨w,arms,names,res⟩
+  exact (guarded_syntax v rfl).2
 
 theorem inherited_copies {src} (v : Valid (model inheritedCopies) "demo" src) :
     ∃ w, Arms 143 inheritedCopies w ∧ w.names =
       [(⟨218,219⟩,"x"),(⟨207,208⟩,"x"),(⟨185,186⟩,"A"),(⟨174,175⟩,"A"),(⟨166,167⟩,"A"),
        (⟨164,165⟩,"x"),(⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] ∧
       Resolved (model inheritedCopies) src (w.types ++ sumWrites) w.names := by
-  obtain ⟨_,_,w,shape,names⟩ := inherited_site v
-    (.copy (Witness.ident "A" 161) (by decide) (readAt "B" 162) rfl
-      (.copy (Witness.ident "B" 163) (by decide) (readAt "x" 164) rfl
-        (.copy (Witness.ident "A" 165) (by decide) (readAt "A" 166) rfl .finish)))
-  obtain ⟨arms,_,_,res⟩ := shape.accepted v
-  exact ⟨w,arms,names,res⟩
+  exact (inherited_syntax v rfl).2.2
 
 theorem copies_control :
     observed (model guardedCopies) 0 ([2,3,2].map (row "n"),false) ∧
@@ -572,6 +574,21 @@ theorem hidden_not_integer :
   obtain ⟨t,run,_⟩ := (copy_inputs v _ (.head _)).source_loop.bind
   cases pre with
   | bind _ _ _ integer _ => exact bad ⟨t,run,integer t run⟩
+
+/-- Keep the overwritten initializer fixed. Only a visible integer A
+justifies the copy. An older integer behind a tag must not count. -/
+theorem prefix_scope_control :
+    let env : Env := [("x",.int),("self",.state)]
+    let ss := [setInt "A" 143 145 (Witness.ref "A" 144),setInt "A" 145 148 (Levels.shift 145 1)]
+    (∃ src, Valid (model (hiddenCopy "A")) "demo" src ∧
+      successors src (row "n" 7) = ([10,9].map (row "n"),false)) ∧
+    prefixTrace env ss = none ∧
+    (prefixTrace (("A",.int)::env) ss).isSome = true ∧
+    prefixTrace (("A",.tag "E")::("A",.int)::env) ss = none ∧
+    prefixTrace env [setInt "A" 143 148 (Witness.ref "self" 144)] = none ∧
+    prefixTrace env [setInt "self" 143 148 (Witness.ref "x" 147)] = none := by
+  obtain ⟨src,v,seen,_⟩ := shadowed_fallback.2
+  exact ⟨⟨src,v,seen⟩,rfl,rfl,rfl,rfl,rfl⟩
 
 /-- Copy before the second A shadows the first. At MAX−3 the guard
 disables the suffix, at MAX−2 the first shift itself fails. -/
