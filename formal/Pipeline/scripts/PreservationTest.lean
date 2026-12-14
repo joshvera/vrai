@@ -19,7 +19,7 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
-import Pipeline.Surface.Tr.Preservation.Deadlock
+import Pipeline.Surface.Tr.Preservation.DeadTrace
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -282,7 +282,8 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ExpansionAgreement.deadlock, ``ExpansionAgreement.enabled,
       ``Trace.deadlock, ``Trace.reset_failure,
       ``strict_deadlock, ``mixed_failure,
-      ``ScalarDemo.Sites.PreservedFile.no_deadlock] do
+      ``ScalarDemo.Sites.PreservedFile.no_deadlock,
+      ``Trace.finite_deadlock, ``EndAgreement.refutes, ``one_edge_deadlock] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1781,19 +1782,63 @@ open SpockIR (i64max)
 open ScalarDemo (request)
 
 -- Evaluate the source side directly from arbitrary newest-first values.
-private def sourceHit (src : Fragment.Source) (tr : List Val) (i : Nat) : Bool := Id.run do
-  if i != 0 then return false
-  let .int 0 :: labels := tr.reverse | return false
+private def sourceEndpoint (src : Fragment.Source) (tr : List Val) : Option Record := Id.run do
+  let .int 0 :: labels := tr.reverse | return none
   let mut r := row "n" 0
   unless (expansion (initial src)).any (·.contains r) &&
-      predicate src.layout src.constraint r == some true do return false
+      predicate src.layout src.constraint r == some true do return none
   for label in labels do
-    let .int n := label | return false
+    let .int n := label | return none
     let dst := row "n" n
     unless (expansion (successors src r)).any (·.contains dst) &&
-        predicate src.layout src.constraint dst == some true do return false
+        predicate src.layout src.constraint dst == some true do return none
     r := dst
-  return predicate src.layout src.invariant r == some false
+  return some r
+
+private def sourceHit (src : Fragment.Source) (tr : List Val) (i : Nat) : Bool :=
+  i == 0 && (sourceEndpoint src tr).any fun r => predicate src.layout src.invariant r == some false
+
+/-- Keep bare membership and replay visible even when cleanliness rejects
+the path. On an admitted path compare deadlock, expansion error and the
+named violation separately, including simultaneous endpoint failures. -/
+private def checkEnd (label : String) (g : Graph) (tr : List Val)
+    (member complete bare : Bool) (expected : Option (Bool × Bool × Bool)) : IO Unit := do
+  let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label} invalid source")
+  let .ok t := accept g "demo" | throw (IO.userError s!"{label} translation refused")
+  let m := t.model.M
+  let observed := (sourceEndpoint src tr).map fun r =>
+    let out := expansion (successors src r)
+    (out == some [], out.isNone, predicate src.layout src.invariant r == some false)
+  let checked := if clean m tr && isTraceCB m tr then
+      tr.head?.map fun s =>
+        let out := m.evA (Pipeline.Model.env s) m.next
+        (!out.2 && out.1.isEmpty, out.2, replayNamedInvC m tr 0)
+    else none
+  let failure := observed.any fun (dead, err, bad) => dead || err || bad
+  unless m.deadlock && m.terminal.isNone && observed == expected && checked == expected &&
+      isTraceCB m tr == member && clean m tr == complete && Pipeline.replayC m tr == bare &&
+      (clean m tr && Pipeline.replayC m tr) == failure do
+    throw (IO.userError s!"{label} endpoint mismatch {repr observed}, {repr checked}")
+  IO.println s!"endpoint {label} {repr observed} member={member} clean={complete} replay={bare}"
+
+private def finiteDeadlock : IO Unit := do
+  let once := guarded untilOne
+  let dirty := graph [] (choice Origin.middle)
+  checkEnd "enabled" once [.int 0] true true false (some (false,false,false))
+  checkEnd "first dead" once [.int 1,.int 0] true true true (some (true,false,false))
+  checkEnd "false stutter" once [.int 1,.int 1,.int 0] false true false none
+  checkEnd "reversed" once [.int 0,.int 1] false true false none
+  checkEnd "empty" once [] false true false none
+  checkEnd "wrong head" once [.bool true,.int 0] false true false none
+  checkEnd "dirty endpoint" dirty [.int 0] true true true (some (false,true,false))
+  checkEnd "dirty origin" dirty [.int 2,.int 0] true false true none
+  checkEnd "dirty interior" dirty [.int 1,.int 2,.int 0] true false true none
+  checkEnd "repeat violation" (graph [] letChoice) [.int 2,.int 1,.int 1,.int 0]
+    true true true (some (false,false,true))
+  checkEnd "earlier violation" (graph [] letChoice) [.int 1,.int 2,.int 0]
+    true true false (some (false,false,false))
+  checkEnd "overflow" (request i64max) [.int i64max,.int 0] true true true (some (false,true,true))
+  checkEnd "past overflow" (request i64max) [.int i64max,.int i64max,.int 0] false false false none
 
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
@@ -2277,6 +2322,7 @@ private def deadlockControls : IO Unit := do
 
 #eval show IO Unit from do
   deadlockControls
+  finiteDeadlock
   namedEquivalence
   namedForward
   invariantMove
