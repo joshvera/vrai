@@ -3953,6 +3953,10 @@ fn expand_level<'s>(
 
 #[cfg(test)]
 mod scalar_panel_two {
+    use std::io::Write;
+
+    use serde_json::json;
+
     use crate::{
         Backend, Options, Outcome, Value,
         compile::{CompileOptions, compile},
@@ -3962,7 +3966,7 @@ mod scalar_panel_two {
         word::Word,
     };
 
-    fn assert_panel_two_ir(program: &spock_ir::Program) {
+    fn assert_panel_two_ir(program: &spock_ir::Program) -> String {
         use spock_ir::ActionId;
 
         // Panel two is the retained Lean input. Only the shadowing literal differs in panel one.
@@ -3978,12 +3982,44 @@ mod scalar_panel_two {
 
         // Serde skips total_actions. The two bodies are Yield and Let → Let → Yield.
         assert_eq!(program.total_actions, [ActionId(0), ActionId(1)]);
+        exported
+    }
+
+    // Open the running Linux image here, before starting the optional checksum utility.
+    // A missing digest leaves only the executable label and process context.
+    fn executable_sha256() -> Option<String> {
+        let image = std::fs::File::open("/proc/self/exe").ok()?;
+        let output = std::process::Command::new("sha256sum").stdin(image).output().ok()?;
+        let digest = std::str::from_utf8(&output.stdout).ok()?.strip_suffix("  -\n")?;
+        (output.status.success()
+            && digest.len() == 64
+            && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| digest.to_owned())
+    }
+
+    fn named_invocation() -> Option<serde_json::Value> {
+        // Only the focused invocation emits records. The broad quiet suite repeats both tests.
+        if !std::env::args_os().any(|arg| arg == "search::scalar_panel_two::") {
+            return None;
+        }
+        let env = |key: &str| std::env::var_os(key).map(|v| v.into_string().unwrap());
+        Some(json!({
+            "thread": std::thread::current().name(), "pid": std::process::id(),
+            "executable": std::env::current_exe().unwrap().file_name().unwrap().to_str().unwrap(),
+            "executable_sha256": executable_sha256(),
+            "args": std::env::args().skip(1).collect::<Vec<_>>(),
+            "sha": env("GITHUB_SHA"), "run": env("GITHUB_RUN_ID"),
+            "attempt": env("GITHUB_RUN_ATTEMPT"), "job": env("GITHUB_JOB"),
+            "SPOCK_SROA": env("SPOCK_SROA"), "SPOCK_FLAT": env("SPOCK_FLAT"),
+            "SPOCK_PACK": env("SPOCK_PACK"),
+        }))
     }
 
     fn raw_step_at_witness(backend: Backend) {
+        let invocation = named_invocation();
         let source = include_str!("../../../../research/same-model-demo/scalar/capture.spock");
         let program = spock_types::load_all("capture.spock", source, Some("demo")).unwrap();
-        assert_panel_two_ir(&program);
+        let exported = assert_panel_two_ir(&program);
         let next = program.model.next;
         assert_eq!(program.actions[next.index()].name, "S::step");
         assert_eq!(program.actions[next.index()].params, 1);
@@ -4003,9 +4039,13 @@ mod scalar_panel_two {
         assert_eq!(*n, 2);
 
         // Separate raw query on the same program, without extending the failed trace.
-        let store = Store::new(12, 1);
-        let mut heap = Heap::new(store.writer(0));
-        let compiled = compile(&program, &[], &[], &mut heap, backend, CompileOptions::default())
+        let (log2, writers, writer) = (12, 1, 0);
+        let store = Store::new(log2, writers);
+        let mut heap = Heap::new(store.writer(writer));
+        let opts = CompileOptions::default();
+        let initial = [];
+        let live = [];
+        let compiled = compile(&program, &initial, &live, &mut heap, backend, opts)
             .expect("compile panel two");
         assert_eq!(compiled.code.native.is_some(), backend == Backend::MachineCode);
         assert_eq!(compiled.vars, 1);
@@ -4015,8 +4055,10 @@ mod scalar_panel_two {
         let [safe] = compiled.invariants.as_slice() else { panic!("expected one invariant") };
         assert_eq!(allowed.name, "S::allowed");
         assert_eq!(safe.name, "S::safe");
-        assert!(vm.holds(&mut heap, &allowed.entry, &cur, None).unwrap());
-        assert!(!vm.holds(&mut heap, &safe.entry, &cur, None).unwrap());
+        let allowed_holds = vm.holds(&mut heap, &allowed.entry, &cur, None).unwrap();
+        assert!(allowed_holds);
+        let safe_holds = vm.holds(&mut heap, &safe.entry, &cur, None).unwrap();
+        assert!(!safe_holds);
 
         // Collect every emission in order, including stutters and duplicates.
         let mut emitted = Vec::new();
@@ -4026,13 +4068,19 @@ mod scalar_panel_two {
         });
         assert_eq!(complete, Ok(true), "raw next failed or stopped early");
         let mut actual = Vec::new();
-        for (site, overflow, words) in emitted {
+        let mut emissions = Vec::new();
+        for (id, overflow, words) in emitted {
             assert!(!overflow);
-            let site = &compiled.code.sites[site as usize];
+            let site = &compiled.code.sites[id as usize];
             assert_eq!(site.action, next.0);
             assert!(site.args.is_empty());
             let [word] = words.as_slice() else { panic!("expected one slot") };
-            actual.push(word.as_small().expect("scalar destination"));
+            let destination = word.as_small().expect("scalar destination");
+            actual.push(destination);
+            emissions.push(json!({
+                "site": id, "action": site.action, "args_len": site.args.len(),
+                "overflow": overflow, "n": destination,
+            }));
         }
         let claims: [(&[i64], bool); 4] =
             [(&[2], true), (&[1], false), (&[], false), (&[2, 2], false)];
@@ -4043,6 +4091,35 @@ mod scalar_panel_two {
                 "{backend:?} emitted {actual:?}, claim {claim:?}"
             );
         }
+
+        let Some(invocation) = invocation else { return };
+        let diagnostic = json!({
+            "witness": witness, "input_n": cur[0].as_small().unwrap(),
+            "store": { "log2": log2, "writers": writers, "writer": writer },
+            "compile": {
+                "initial": initial, "live": live, "arms": opts.arms, "gates": opts.gates,
+                "ops": opts.ops, "por": opts.por,
+            },
+            "native": compiled.code.native.is_some(), "vars": compiled.vars,
+            "constraint": { "name": allowed.name, "holds": allowed_holds },
+            "invariant": { "name": safe.name, "holds": safe_holds },
+            "complete": complete.unwrap(), "successors": actual, "emissions": emissions,
+        });
+        let record = json!({
+            "invocation": invocation, "backend": format!("{backend:?}"),
+            "loaded_ir": exported, "total_actions": program.total_actions,
+            "request": program.model,
+            "options": {
+                "workers": options.workers, "progress": options.progress,
+                "max_distinct": options.max_distinct, "expected_distinct": options.expected_distinct,
+                "coi": options.coi, "por": options.por,
+            },
+            "report": report, "raw_diagnostic": diagnostic,
+        });
+        // Direct, locked stderr keeps each line together outside libtest capture and the
+        // named gate's strict stdout parser. A failed write must fail this test.
+        let line = format!("scalar-panel-two-v1 {record}\n");
+        std::io::stderr().lock().write_all(line.as_bytes()).unwrap();
     }
 
     #[test]
