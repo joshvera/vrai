@@ -1,15 +1,17 @@
-import Pipeline.Surface.Tr.FragmentDualTail
+import Pipeline.Surface.Tr.FragmentFusionCheck
 
 /-! # Experimental F0019 / #248, one checker scope for both local sorts -/
 
-namespace Pipeline.Surface.Tr.Fragment.DualTail
+namespace Pipeline.Surface.Tr.Fragment
 open _root_.Surface _root_.Surface.Check Mixed LocalTail Sequential
 open IntLet (inScope write_under)
 open CompareGuards (view)
 
-variable {s : Schema} {h : Header} {ρ : Context} {ss : List SStmt} {e : SExpr}
-  {w : Writes} {n id d : Nat} {p : Span} {st : St}
+variable {s : Schema} {h : Header} {ρ : DualTail.Context} {ss : List SStmt} {e : SExpr}
+  {w f : Writes} {n id d : Nat} {p : Span} {st : St}
   {sc : List (String × Check.Ty × Check.Opaque)}
+
+namespace DualTail
 
 def checkTy : Kind → Check.Ty
   | .num => .int
@@ -32,17 +34,21 @@ theorem Live.push (live : Live ρ sc st) (x : String) (k : Kind) (key ps names) 
 theorem Live.numbers (live : Live ρ sc st) : Scope.Live (view h) id (ρ .num) sc st :=
   fun x => ⟨live .num x,fun _ bad => by contradiction⟩
 
+end DualTail
+
+namespace Fusion
+open DualTail (Live empty number)
+
 theorem Value.boolean (tree : Value ρ .flag e w n) (small : n ≤ 16) (loc : Syntax.Located p e)
     (live : Live ρ sc st) (ready : Ready s (view h) id st w.types) (fuel : 6 * 16 ≤ d)
     {want} (ctx : want = none ∨ want = some Check.Ty.bool) :
     (exprAt (d+3) e want).run (inScope sc st) =
       .ok ({ty := .bool},inScope sc (write id (headerKey (view h)) st w.types w.names)) := by
-  cases tree with
-  | flag a => exact a.run small (live .flag) ready fuel ctx
-  | test a =>
-    have run := (((DualTail.test a).runs small loc).1 (live.numbers.slots ready) (d := d) (by omega) ctx).1
-    rw [write_under] at run
-    exact run
+  cases tree with | flag a =>
+  have slots : Lookup.Slots (access h ρ) s (view h) id (inScope sc st) w :=
+    ⟨IntLet.under ready _,fun z _ => ⟨live .flag z.2,live.numbers z.2⟩⟩
+  rw [← write_under]
+  exact ((a.runs small loc).1 slots (by omega) ctx).1
 
 theorem Chain.visit {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
     (loc : Syntax.SuffixAt level p ss e) (live : Live ρ sc st)
@@ -70,6 +76,24 @@ theorem Chain.visit {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
       rw [write_under] at run
       exact visitAt_cons b run rest
 
+end Fusion
+
+namespace DualTail
+
+theorem Value.boolean (tree : Value ρ .flag e w n) (small : n ≤ 16) (loc : Syntax.Located p e)
+    (live : Live ρ sc st) (ready : Ready s (view h) id st w.types) (fuel : 6 * 16 ≤ d)
+    {want} (ctx : want = none ∨ want = some Check.Ty.bool) :
+    (exprAt (d+3) e want).run (inScope sc st) =
+      .ok ({ty := .bool},inScope sc (write id (headerKey (view h)) st w.types w.names)) :=
+  (Fusion.Value.lift tree).boolean small loc live ready fuel ctx
+
+theorem Chain.visit {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
+    (loc : Syntax.SuffixAt level p ss e) (live : Live ρ sc st)
+    (ready : Ready s (view h) id st w.types) (fuel : 6 * 16 ≤ d) :
+    ∃ out, (visitAt (d+3) (some .bool) ss e).run (inScope sc st) =
+      .ok ({ty := .bool},inScope out (write id (headerKey (view h)) st w.types w.names)) :=
+  (Fusion.Chain.lift ok).visit loc live ready fuel
+
 theorem Checked.visitDepth {level : Nat} (ok : Checked s (view h) ss e w)
     (loc : Syntax.SuffixAt level p ss e) (live : Scope.Live (view h) id [] sc st)
     (ready : Ready s (view h) id st w.types) (fuel : 6 * 16 ≤ d) :
@@ -79,4 +103,20 @@ theorem Checked.visitDepth {level : Nat} (ok : Checked s (view h) ss e w)
   | previous old => exact old.visitDepth loc live ready fuel
   | mixed chain => exact chain.visit loc (by simp [Live,empty]) ready fuel
 
-end Pipeline.Surface.Tr.Fragment.DualTail
+end DualTail
+
+namespace Fusion
+open DualTail (empty Live)
+
+theorem Checked.visitDepth {level : Nat} (ok : Checked s (view h) ss e w)
+    (loc : Syntax.SuffixAt level p ss e) (live : Scope.Live (view h) id [] sc st)
+    (ready : Ready s (view h) id st w.types) (fuel : 6 * 16 ≤ d) :
+    ∃ out, (visitAt (d+3) (some .bool) ss e).run (inScope sc st) =
+      .ok ({ty := .bool},inScope out (write id (headerKey (view h)) st w.types w.names)) := by
+  cases ok with
+  | previous old => exact old.visitDepth loc live ready fuel
+  | mixed chain => exact chain.visit loc (by simp [Live,empty]) ready fuel
+
+end Fusion
+
+end Pipeline.Surface.Tr.Fragment

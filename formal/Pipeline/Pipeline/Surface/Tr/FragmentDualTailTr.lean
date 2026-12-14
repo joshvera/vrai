@@ -2,13 +2,15 @@ import Pipeline.Surface.Tr.FragmentDualTailCheck
 
 /-! # Experimental F0019 / #248, typed translation under mixed shadowing -/
 
-namespace Pipeline.Surface.Tr.Fragment.DualTail
+namespace Pipeline.Surface.Tr.Fragment
 open _root_.Surface _root_.Surface.Check TypedTLA Mixed LocalTail Sequential CoveredBody
 open Scope (VisibleAt Seen)
 open CompareGuards (view)
 
-variable {s : Schema} {h : Header} {ρ : Context} {ss : List SStmt} {e : SExpr}
-  {w : Writes} {n id : Nat} {outer p : Span} {cx : Cx} {Γ : TyEnv} {k : Kind}
+variable {s : Schema} {h : Header} {ρ : DualTail.Context} {ss : List SStmt} {e : SExpr}
+  {w f : Writes} {n id : Nat} {outer p : Span} {cx : Cx} {Γ : TyEnv} {k : DualTail.Kind}
+
+namespace DualTail
 
 def target : Kind → TypedTLA.Ty
   | .num => .int
@@ -39,18 +41,77 @@ theorem Env.push (a : Env h ρ Γ cx) (x : String) (k : Kind) :
 theorem Env.numbers (a : Env h ρ Γ cx) : VisibleAt (view h) (ρ .num) Γ cx :=
   ⟨a.locals .num,a.base.state,a.base.receiver,fun _ _ bad => by contradiction⟩
 
-theorem Value.translate (a : Value ρ k e w n) (env : Env h ρ Γ cx)
+end DualTail
+
+namespace Fusion
+open DualTail (empty number target)
+open BoolTail (atBool)
+
+/-- In a flattened left child the translator still descends through
+the syntax, but the child's root need not have a type recording. -/
+theorem Formula.translate (tree : Formula ρ e w f n)
+    (env : DualTail.Env h ρ Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (ok : Syntax.Located outer e) (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none)
+    (saved : Seen id cx w ∨ Seen id cx f) (fuel : Nat) (depth : 3 * n ≤ fuel) :
+    ∃ t : Tm .empty Γ .bool, tr fuel .empty Γ cx e = .ok ⟨.bool,t⟩ := by
+  induction tree generalizing fuel with
+  | test cmp =>
+    exact (DualTail.test cmp).translate env.numbers plain scalar ok safe saved fuel depth
+  | path r hit =>
+    exact (FlagTail.Use.path r hit).translate (env.locals .flag) plain (or_self_iff.mp saved) fuel (by omega)
+  | lit b =>
+    cases fuel with
+    | zero => contradiction
+    | succ =>
+      refine ⟨Tm.boolLit b,?_⟩
+      rw [tr,plain.want]; rfl
+  | neg _ _ ih =>
+    obtain ⟨d,rfl⟩ : ∃ j, fuel = j+2 := ⟨fuel-2,by omega⟩
+    obtain ⟨t,term⟩ := ih ok.unary (.inl (or_self_iff.mp saved).tail) d (by omega)
+    refine ⟨Tm.not t,?_⟩
+    rw [tr,plain.want]; simp only [atBool term]; rfl
+  | group _ _ _ ih =>
+    obtain ⟨d,rfl⟩ : ∃ j, fuel = j+2 := ⟨fuel-2,by omega⟩
+    obtain ⟨t,term⟩ := ih ok.group (.inl (or_self_iff.mp saved).tail) d (by omega)
+    refine ⟨t,?_⟩
+    rw [tr,plain.want]
+    simp only [trBlock,term]
+  | @equal l r _ _ _ _ _ _ _ _ _ il ir =>
+    obtain ⟨d,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
+    obtain ⟨left,right⟩ := operands ok
+    obtain ⟨sl,sr⟩ := Wrapped.seen_order (or_self_iff.mp saved).tail
+    obtain ⟨x,lhs⟩ := il left (.inl sl) (d+1) (by omega)
+    obtain ⟨y,rhs⟩ := ir right (.inl sr) d (by omega)
+    refine ⟨Tm.eq x y,?_⟩
+    rw [tr,plain.want]
+    change trBinary (d+2) .empty Γ cx .eq l r = _
+    rw [trBinary]
+    simp only [safe _ (within left),safe _ (within right),lhs,Bind.bind,Except.bind,atBool rhs]
+    rfl
+  | @conj l r _ _ _ _ _ _ _ _ _ il ir =>
+    obtain ⟨d,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
+    obtain ⟨left,right⟩ := operands ok
+    obtain ⟨sl,sr⟩ := (saved.elim (fun r => r.tail) (fun r => r)).seq
+    obtain ⟨x,lhs⟩ := il left (.inr sl) d (by omega)
+    obtain ⟨y,rhs⟩ := ir right (.inl sr) d (by omega)
+    refine ⟨Tm.and x y,?_⟩
+    rw [tr,plain.want]
+    change trBinary (d+2) .empty Γ cx .and l r = _
+    rw [trBinary]
+    simp only [safe _ (within left),safe _ (within right),atBool lhs,atBool rhs]
+    rfl
+
+theorem Value.translate (a : Value ρ k e w n) (env : DualTail.Env h ρ Γ cx)
     (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
     (loc : Syntax.Located outer e) (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none)
     (saved : Seen id cx w) (fuel : Nat) (depth : 3 * n ≤ fuel) :
     ∃ t : Tm .empty Γ (target k), tr fuel .empty Γ cx e = .ok ⟨target k,t⟩ := by
   cases a with
   | num v => exact (number v).translate env.numbers plain scalar loc safe (.inl saved) fuel depth
-  | test v => exact (DualTail.test v).translate env.numbers plain scalar loc safe (.inl saved) fuel depth
-  | flag v => exact v.translate (env.locals .flag) plain loc safe (.inl saved) fuel depth
+  | flag v => exact v.translate env plain scalar loc safe (.inl saved) fuel depth
 
 theorem Chain.translate {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
-    (env : Env h ρ Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (env : DualTail.Env h ρ Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
     (sub : Syntax.Inside outer p) (loc : Syntax.SuffixAt level p ss e)
     (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none) (saved : Seen id cx w)
     (fuel : Nat) (depth : ss.length + 49 ≤ fuel) :
@@ -74,6 +135,25 @@ theorem Chain.translate {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
     simp only [Sequential.Binding.stmt,trLetValue,run,Bind.bind,Except.bind,tail]
     rfl
 
+end Fusion
+
+namespace DualTail
+
+theorem Value.translate (a : Value ρ k e w n) (env : Env h ρ Γ cx)
+    (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (loc : Syntax.Located outer e) (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none)
+    (saved : Seen id cx w) (fuel : Nat) (depth : 3 * n ≤ fuel) :
+    ∃ t : Tm .empty Γ (target k), tr fuel .empty Γ cx e = .ok ⟨target k,t⟩ :=
+  (Fusion.Value.lift a).translate env plain scalar loc safe saved fuel depth
+
+theorem Chain.translate {level : Nat} (ok : Chain (· ≤ 16) ρ ss e w)
+    (env : Env h ρ Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (sub : Syntax.Inside outer p) (loc : Syntax.SuffixAt level p ss e)
+    (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none) (saved : Seen id cx w)
+    (fuel : Nat) (depth : ss.length + 49 ≤ fuel) :
+    ∃ t : Tm .empty Γ .bool, trBlock fuel .empty Γ cx ss e = .ok ⟨.bool,t⟩ :=
+  (Fusion.Chain.lift ok).translate env plain scalar sub loc safe saved fuel depth
+
 theorem Checked.translateAt {level : Nat} (ok : Checked s (view h) ss e w)
     (env : VisibleAt (view h) [] Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
     (sub : Syntax.Inside outer p) (loc : Syntax.SuffixAt level p ss e)
@@ -85,4 +165,22 @@ theorem Checked.translateAt {level : Nat} (ok : Checked s (view h) ss e w)
   | mixed chain =>
     exact chain.translate ⟨env,by simp [empty]⟩ plain scalar sub loc safe saved fuel (by omega)
 
-end Pipeline.Surface.Tr.Fragment.DualTail
+end DualTail
+
+namespace Fusion
+open DualTail (empty)
+
+theorem Checked.translateAt {level : Nat} (ok : Checked s (view h) ss e w)
+    (env : VisibleAt (view h) [] Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (sub : Syntax.Inside outer p) (loc : Syntax.SuffixAt level p ss e)
+    (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none) (saved : Seen id cx w)
+    (fuel : Nat) (depth : ss.length + 50 ≤ fuel) :
+    ∃ t : Tm .empty Γ .bool, trBlock fuel .empty Γ cx ss e = .ok ⟨.bool,t⟩ := by
+  cases ok with
+  | previous old => exact old.translateAt env plain scalar sub loc safe saved fuel depth
+  | mixed chain =>
+    exact chain.translate ⟨env,by simp [empty]⟩ plain scalar sub loc safe saved fuel (by omega)
+
+end Fusion
+
+end Pipeline.Surface.Tr.Fragment

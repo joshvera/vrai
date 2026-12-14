@@ -9,7 +9,7 @@ open CompareGuards (atFuel)
 variable {s : Schema} {h : Header} {ss : List SStmt} {sp : Span} {w : Writes}
   {g : Graph} {src : Source} {m : String} {f : SourceFile}
 
-theorem Blend.Plan.advance {outer} (plan : Blend.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
+theorem Leaves.Plan.advance {outer} (plan : Leaves.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
     (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
     Advance s h (After h (Recorded s h w)) := by
   intro id st hs ready scalar _ ds
@@ -39,6 +39,11 @@ theorem Blend.Plan.advance {outer} (plan : Blend.Plan s h sp ss w) (has : h.2.se
   obtain ⟨reads,miss⟩ := written_types fit.1 ready body
   obtain ⟨names,absent⟩ := written_names fit.2 ready body
   exact ⟨id,st,hs,ready,owner,checked,loop,body,fit,⟨reads,names⟩,miss,absent⟩
+
+theorem Blend.Plan.advance {outer} (plan : Blend.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
+    (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
+    Advance s h (After h (Recorded s h w)) :=
+  (Leaves.liftPlan plan).advance has act shape
 
 theorem Links.Plan.advance {outer} (plan : Links.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
     (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
@@ -125,6 +130,9 @@ structure Execution where
     h.2.body = .mk ss (.mk .selfValue sp) outer → h.2.selfParam.isSome = true →
     NamedLt.Plain last → CoveredBody.Scalar s id last → last.names.get? s.state = some (.def_ id) →
     ∀ {k}, budget ss ≤ k → ∃ t, atFuel h last ss sp k = .ok t
+
+def Leaves.family : Execution :=
+  ⟨Leaves.Conditions,Leaves.Plan,Leaves.derive,fun p => p.advance,fun r p => r.renderLeaves p⟩
 
 def Blend.family : Execution :=
   ⟨Blend.Conditions,Blend.Plan,Blend.derive,fun p => p.advance,fun r p => r.renderBlend p⟩
@@ -430,5 +438,19 @@ theorem terms (v : Valid g m src) (cases : Coverage g) :
   family.terms v cases
 
 end Blend
+
+namespace Leaves
+
+def Final := family.Final
+
+theorem terms (v : Valid g m src) (cases : Coverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      stateOf last = .ok (.def_ id,.int) ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Final src.layout h last :=
+  family.terms v cases
+
+end Leaves
 
 end Pipeline.Surface.Tr.Fragment.LocalGuards

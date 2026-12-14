@@ -1,0 +1,289 @@
+import Pipeline.Surface.Tr.FragmentBlendWitness
+
+/-! # Experimental F0019 / #248, mixed formula leaves and repeated reads -/
+
+namespace Pipeline.Surface.Tr.Fragment.Witness.LeafGuard
+open _root_.Surface LocalTail
+open Compare (graphWith fileWith stepWith)
+open FlagGuard (literal)
+open BlendGuard (second)
+open LocalGuards.Leaves (Conditions Guard Plan Coverage)
+
+def pair (a : Nat) (x y : String) : SExpr :=
+  .mk (.binary .and (ref x a) (.mk (.binary .lt (ref y (a+2))
+    (.mk (.int 2) ⟨a+4,a+5⟩)) ⟨a+2,a+5⟩)) ⟨a,a+5⟩
+
+def shadow : Sequential.Binding :=
+  ⟨ident "x" 155,⟨155,156⟩,⟨155,156⟩,pair 158 "x" "y",⟨152,164⟩⟩
+
+def simple (x y : String) : List SStmt :=
+  [.require (.mk (.block (.mk [literal.stmt,(second "y").stmt]
+    (pair 153 x y) ⟨125,159⟩)) ⟨125,159⟩) ⟨116,160⟩]
+
+def guards : Bool → List SStmt
+  | false => simple "x" "y"
+  | true => [.require (.mk (.block (.mk [literal.stmt,(second "y").stmt,shadow.stmt]
+      (.mk (.binary .and (pair 165 "x" "y") (ref "x" 171)) ⟨165,172⟩)
+      ⟨125,175⟩)) ⟨125,175⟩) ⟨116,176⟩]
+
+def graph (chain : Bool) := graphWith (guards chain)
+def stepHeader (chain : Bool) := stepWith (guards chain)
+
+theorem valid (chain : Bool) : ∃ src, Valid (graph chain) "demo" src := by
+  simp only [← bounded_iff,← Option.isSome_iff_exists]
+  cases chain <;> decide +kernel
+
+/-- Each neighbor changes just one reference to a visible name of the other sort. -/
+def invalid (lhs : Bool) := graphWith (if lhs then simple "y" "y" else simple "x" "x")
+
+theorem rejected (lhs : Bool) :
+    wellFormed (invalid lhs) ∧ (read (invalid lhs) "demo").isNone := by
+  cases lhs <;> decide +kernel
+
+def leaves (a : Nat) : Writes :=
+  ⟨[(⟨a+2,a+5⟩,.flag),(⟨a+4,a+5⟩,.number),(⟨a+2,a+3⟩,.number),(⟨a,a+1⟩,.flag)],
+    [(⟨a+2,a+3⟩,"y"),(⟨a,a+1⟩,"x")]⟩
+
+theorem paired {ρ : DualTail.Context} (a) (x : "x" ∈ ρ .flag) (y : "y" ∈ ρ .num) :
+    Fusion.Formula ρ (pair a "x" "y") ((leaves a).mark ⟨a,a+5⟩ .flag) (leaves a) 3 :=
+  .conj _ (.path (Seq.useAt "x" a) x)
+    (.test (.compare _ (.inl rfl) (.use (Seq.useAt "y" (a+2)) y) (.lit _ _)))
+
+theorem forms (chain : Bool) : Conditions (guards chain) := by
+  cases chain <;> simp only [guards,simple,Conditions,List.forall_mem_cons,List.not_mem_nil]
+  · exact ⟨⟨_,_,rfl,.block _ _ (.mixed
+      (.step literal (.flag (.lit _ _)) trivial
+        (.step (second "y") (.num (.lit _ _)) trivial
+          (.done (.flag (paired 153 (by decide) (by decide))) trivial))))⟩,fun _ bad => bad.elim⟩
+  · exact ⟨⟨_,_,rfl,.block _ _ (.mixed
+      (.step literal (.flag (.lit _ _)) trivial
+        (.step (second "y") (.num (.lit _ _)) trivial
+          (.step shadow (.flag (paired 158 (by decide) (by decide))) trivial
+            (.done (.flag (.conj _ (paired 165 (by decide) (by decide))
+              (.path (Seq.useAt "x" 171) (.head _)))) trivial)))))⟩,fun _ bad => bad.elim⟩
+
+theorem cover {ss} (ok : Conditions ss) : Coverage (graphWith ss) := by
+  intro f mem
+  obtain rfl : f = fileWith ss := List.mem_singleton.mp mem
+  change ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3], _
+  simp only [List.forall_mem_cons,List.not_mem_nil]
+  have prev := LocalGuards.Leaves.previous (BlendGuard.coverage false)
+    (fileWith (BlendGuard.guards false)) (.head _)
+  exact ⟨prev _ (.head _),.inr ⟨rfl,ss,⟨180,184⟩,⟨112,233⟩,rfl,ok⟩,
+    prev _ (.tail _ (.tail _ (.head _))),prev _ (.tail _ (.tail _ (.tail _ (.head _)))),
+    fun _ bad => bad.elim⟩
+
+theorem coverage (chain : Bool) : Coverage (graph chain) := cover (forms chain)
+
+theorem fresh (chain : Bool) : ¬ Guarded.Prior (stepHeader chain) := by
+  have shape : (stepHeader chain).2.body =
+      .mk (guards chain) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ := rfl
+  cases chain <;> exact Guarded.outside rfl shape
+
+/-- With a Boolean local named None, equality visits the integer test
+first in either spelling. The translator still emits source order. -/
+def other : Sequential.Binding :=
+  ⟨ident "y" 147,⟨147,148⟩,⟨147,148⟩,.mk (.int 1) ⟨151,152⟩,⟨143,153⟩⟩
+
+def equalTail (rev : Bool) : SExpr :=
+  let group := fun p => Expr.mk (.block (.mk [] (ref "None" (p+1)) ⟨p,p+6⟩)) ⟨p,p+6⟩
+  let test := fun p => Expr.mk (.binary .eq (ref "y" p) (.mk (.int 2) ⟨p+2,p+3⟩)) ⟨p,p+3⟩
+  let l := if rev then group 155 else test 155
+  let r := if rev then test 163 else group 160
+  .mk (.unary .not (.mk (.binary .eq l r) ⟨155,166⟩)) ⟨154,166⟩
+
+def grouped (rev : Bool) : List SStmt :=
+  [.require (.mk (.block (.mk [LinkGuard.noneBinding.stmt,other.stmt] (equalTail rev)
+    ⟨125,169⟩)) ⟨125,169⟩) ⟨116,170⟩]
+
+def ordered (rev : Bool) : Writes :=
+  let a := if rev then 155 else 160
+  let b := if rev then 163 else 155
+  ⟨[(⟨154,166⟩,.flag),(⟨155,166⟩,.flag),(⟨a,a+6⟩,.flag),(⟨a+1,a+5⟩,.flag),
+    (⟨b,b+3⟩,.flag),(⟨b+2,b+3⟩,.number),(⟨b,b+1⟩,.number)],
+    [(⟨a+1,a+5⟩,"None"),(⟨b,b+1⟩,"y")]⟩
+
+def scope := DualTail.push (DualTail.push DualTail.empty "None" .flag) "y" .num
+
+theorem equalityOrder (rev : Bool) :
+    Fusion.Formula scope (equalTail rev) (ordered rev) (ordered rev) 4 := by
+  cases rev
+  · exact .neg _ (.equal _
+      (.test (.compare _ (.inr ⟨rfl,.inr (by trivial)⟩) (.use (Seq.useAt "y" 155) (by exact .head _)) (.lit _ _)))
+      (.group _ _ (.path (Seq.useAt "None" 161) (by decide))))
+  · exact .neg _ (.equal _ (.group _ _ (.path (Seq.useAt "None" 156) (by decide)))
+      (.test (.compare _ (.inr ⟨rfl,.inr (by trivial)⟩) (.use (Seq.useAt "y" 163) (by exact .head _)) (.lit _ _))))
+
+theorem groupedInput (rev : Bool) :
+    (∃ src, Valid (graphWith (grouped rev)) "demo" src) ∧ Coverage (graphWith (grouped rev)) := by
+  constructor
+  · simp only [← bounded_iff,← Option.isSome_iff_exists]
+    cases rev <;> decide +kernel
+  apply cover
+  simp only [grouped,Conditions,List.forall_mem_cons,List.not_mem_nil]
+  exact ⟨⟨_,_,rfl,.block _ _ (.mixed
+    (.step LinkGuard.noneBinding (.flag (.lit _ _)) trivial
+      (.step other (.num (.lit _ _)) trivial
+        (.done (.flag (equalityOrder rev)) trivial))))⟩,fun _ bad => bad.elim⟩
+
+private theorem oldPrefix {ss e w}
+    (tree : LinkTail.Tree [] (literal.stmt :: (second "y").stmt :: ss) e w) : False := by
+  generalize eq : literal.stmt = st at tree
+  cases tree with
+  | previous old =>
+    cases old with
+    | previous prev =>
+      cases prev with | step b _ init =>
+      cases b; unfold literal LocalGuard.first Sequential.Binding.stmt at eq; cases eq; cases init
+    | step b _ init =>
+      cases b; unfold literal LocalGuard.first Sequential.Binding.stmt at eq; cases eq; cases init
+    | start _ _ rest =>
+      generalize eq' : (second "y").stmt = st' at rest
+      cases rest with | step b init =>
+      cases b; unfold second Sequential.Binding.stmt at eq'; cases eq'; cases init
+  | step b _ init =>
+    cases b; unfold literal LocalGuard.first Sequential.Binding.stmt at eq; cases eq; cases init
+  | start _ _ rest =>
+    generalize eq' : (second "y").stmt = st' at rest
+    cases rest with | step b init =>
+    cases b; unfold second Sequential.Binding.stmt at eq'; cases eq'; cases init
+
+private theorem oldTail {chain : Bool} {w} (tree : DualTail.Tree
+    (literal.stmt :: (second "y").stmt :: (if chain then [shadow.stmt] else []))
+    (if chain then .mk (.binary .and (pair 165 "x" "y") (ref "x" 171)) ⟨165,172⟩
+     else pair 153 "x" "y") w) : False := by
+  cases tree with
+  | previous old => exact oldPrefix old
+  | mixed old =>
+    generalize eq : literal.stmt = st at old
+    cases old with | step _ _ _ more =>
+    generalize eq' : (second "y").stmt = st' at more
+    cases more with | step _ _ _ last =>
+    cases chain
+    · cases last with | done tail =>
+      cases tail with
+      | test t => cases t with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
+      | flag t => cases t with | conj _ _ r => cases r
+    · change DualTail.Chain _ _ [shadow.stmt] _ _ at last
+      generalize eq'' : shadow.stmt = st'' at last
+      cases last with | step _ _ _ final =>
+      cases final with | done tail =>
+      cases tail with
+      | test t => cases t with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
+      | flag t =>
+        cases t with | conj _ l _ =>
+        cases l with | conj _ _ r => cases r
+
+theorem outside (chain : Bool) : ¬ LocalGuards.Blend.Coverage (graph chain) := by
+  intro old
+  obtain ⟨_,ss,sp,b,body,conditions⟩ :=
+    (old _ (.head _) (stepHeader chain) (.tail _ (.head _))).resolve_left (fresh chain)
+  change _root_.Surface.Block.mk (guards chain) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ = _ at body
+  cases body
+  cases chain <;> obtain ⟨_,_,eq,form⟩ := conditions _ (.head _) <;> cases eq
+  · cases form with
+    | plain t => cases t
+    | block _ _ tree => exact oldTail (chain := false) tree
+  · cases form with
+    | plain t => cases t
+    | block _ _ tree => exact oldTail (chain := true) tree
+
+/-- Writes are in reverse visit order. The initializer at 158 has a
+root. The matching conjunction at 165 lies on a flattened left spine. -/
+def marks : Bool → Writes
+  | false => ⟨[(⟨180,184⟩,.state),(⟨125,159⟩,.flag),(⟨153,158⟩,.flag),
+      (⟨155,158⟩,.flag),(⟨157,158⟩,.number),(⟨155,156⟩,.number),
+      (⟨153,154⟩,.flag),(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],
+      [(⟨155,156⟩,"y"),(⟨153,154⟩,"x")]⟩
+  | true => ⟨[(⟨180,184⟩,.state),(⟨125,175⟩,.flag),(⟨165,172⟩,.flag),(⟨171,172⟩,.flag),
+      (⟨167,170⟩,.flag),(⟨169,170⟩,.number),(⟨167,168⟩,.number),(⟨165,166⟩,.flag),
+      (⟨158,163⟩,.flag),(⟨160,163⟩,.flag),(⟨162,163⟩,.number),
+      (⟨160,161⟩,.number),(⟨158,159⟩,.flag),(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],
+      [(⟨171,172⟩,"x"),(⟨167,168⟩,"y"),(⟨165,166⟩,"x"),(⟨160,161⟩,"y"),(⟨158,159⟩,"x")]⟩
+
+private theorem split {ρ ss e w} {b : Sequential.Binding}
+    (tree : Fusion.Chain (fun _ => True) ρ (b.stmt :: ss) e w) :
+    ∃ k u v n, Fusion.Value ρ k b.value u n ∧
+      Fusion.Chain (fun _ => True) (DualTail.push ρ b.binder.text k) ss e v ∧ w = u.thenWrite v := by
+  generalize eq : b.stmt = st at tree
+  cases tree with | step a init _ rest =>
+  cases b; cases a; cases eq
+  exact ⟨_,_,_,_,init,rest,rfl⟩
+
+private theorem localMark {rule use path sp w flat n}
+    (tree : Scope.Number rule (.mk (.path ⟨[use],path⟩) sp) w flat n) :
+    w = ⟨[(sp,.number)],[(path,use.text)]⟩ := by
+  generalize eq : _root_.Surface.Expr.mk (.path ⟨[use],path⟩) sp = e at tree
+  cases tree
+  case use r _ => cases r; cases eq; rfl
+  all_goals cases eq
+
+private theorem pathMark {xs use path sp w f n}
+    (tree : Fusion.Formula xs (.mk (.path ⟨[use],path⟩) sp) w f n) :
+    w = ⟨[(sp,.flag)],[(path,use.text)]⟩ ∧ f = w := by
+  generalize eq : _root_.Surface.Expr.mk (.path ⟨[use],path⟩) sp = e at tree
+  cases tree
+  case test cmp => cases eq; cases cmp
+  case path r _ => cases r; cases eq; exact ⟨rfl,rfl⟩
+  all_goals cases eq
+
+private theorem pairMark {ρ a w f n} (tree : Fusion.Formula ρ (pair a "x" "y") w f n) :
+    f = leaves a ∧ w = f.mark ⟨a,a+5⟩ .flag := by
+  cases tree with
+  | test t => cases t with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
+  | conj _ left right =>
+    obtain ⟨rfl,rfl⟩ := pathMark left
+    cases right with | test cmp =>
+    cases cmp with | compare _ _ l r =>
+    cases r
+    rw [localMark l]
+    exact ⟨rfl,rfl⟩
+
+private theorem prefixMarks {ss e b sp w s h}
+    (guard : Guard s h (.mk (.block (.mk (literal.stmt :: (second "y").stmt :: ss) e b)) sp) w)
+    (exclude : ∀ u, DualTail.Tree (literal.stmt :: (second "y").stmt :: ss) e u → False) :
+    ∃ ρ v, Fusion.Chain (fun _ => True) ρ ss e v ∧
+      w = (Writes.thenWrite ⟨[(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],[]⟩ v).mark sp .flag := by
+  cases guard with
+  | plain t => cases t
+  | block _ _ tree =>
+    cases tree with
+    | previous old => exact (exclude _ old).elim
+    | mixed chain =>
+      obtain ⟨_,_,_,_,init,more,rfl⟩ := split (b := literal) chain
+      cases init <;> rename_i a <;> cases a
+      case flag.test cmp => cases cmp
+      obtain ⟨_,_,_,_,init,last,rfl⟩ := split (b := second "y") more
+      cases init <;> rename_i a <;> cases a
+      case flag.test cmp => cases cmp
+      exact ⟨_,_,last,by simp [Writes.thenWrite,Writes.mark,List.append_assoc]⟩
+
+theorem positions {s h chain w} (plan : Plan s h ⟨180,184⟩ (guards chain) w) :
+    w = marks chain := by
+  cases chain with
+  | false =>
+    cases plan with | guard head tail =>
+    cases tail
+    obtain ⟨_,_,more,rfl⟩ := prefixMarks head (fun _ => oldTail (chain := false))
+    cases more with | done tail =>
+    cases tail with | flag t =>
+    obtain ⟨rfl,rfl⟩ := pairMark (a := 153) t
+    rfl
+  | true =>
+    cases plan with | guard head tail =>
+    cases tail
+    obtain ⟨_,_,more,rfl⟩ := prefixMarks head (fun _ => oldTail (chain := true))
+    obtain ⟨_,_,_,_,init,last,rfl⟩ := split (b := shadow) more
+    cases init with
+    | num bad => cases bad <;> rename_i op _ _ _ <;> rcases op with bad | bad <;> contradiction
+    | flag t =>
+      obtain ⟨rfl,rfl⟩ := pairMark (a := 158) t
+      cases last with | done tail =>
+      cases tail with | flag t =>
+      cases t with
+      | test cmp => cases cmp with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
+      | conj _ left right =>
+        rw [(pairMark (a := 165) left).1,(pathMark right).1]
+        rfl
+
+end Pipeline.Surface.Tr.Fragment.Witness.LeafGuard

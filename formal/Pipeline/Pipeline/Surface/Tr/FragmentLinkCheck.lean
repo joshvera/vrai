@@ -41,23 +41,30 @@ theorem Formula.probe (tree : Formula xs e w f n) {k}
     exact ⟨(ih seen (by omega) (by omega)).1,rfl,rfl⟩
   | _ => cases k <;> cases d <;> first | omega | exact ⟨rfl,rfl,rfl⟩
 
-theorem equality (sp : Span) {lf rf}
-    (left : Formula xs l u lf a) (right : Formula xs r v rf b)
+/-- Pair traversal depends on the operands' context probes and the
+read requirements. It need not know the grammar of Boolean leaves. -/
+def Probes (req : Lookup.Requirement) (e : SExpr) (w : Writes) (n : Nat) :=
+  ∀ {st id k d}, Lookup.Present req id st w → n ≤ k → k ≤ d →
+    (needsContextAt d e).run st = .ok (Fragment.needsContext k e,st) ∧
+      untypedLiteral e = false ∧ literalForm e = false
+
+theorem equalityBy (sp : Span) {req : Lookup.Requirement}
+    (left : Probes req l u a) (right : Probes req r v b)
     (small : max a b + 1 ≤ 16)
-    (il : Direct s h (access xs) l u a) (ir : Direct s h (access xs) r v b) :
-    Direct s h (access xs) (.mk (.binary .eq l r) sp)
+    (il : Direct s h req l u a) (ir : Direct s h req r v b) :
+    Direct s h req (.mk (.binary .eq l r) sp)
       ((Wrapped.order 16 l r u v).mark sp .flag) (max a b+1) := by
   intro st id d want slots fuel ctx
   obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
   obtain ⟨here,both⟩ := slots.mark
-  have pres : Lookup.Present (access xs) id st u ∧ Lookup.Present (access xs) id st v := by
+  have pres : Lookup.Present req id st u ∧ Lookup.Present req id st v := by
     have pr := both.2
     unfold Wrapped.order at pr
     split at pr
     · exact List.forall_mem_append.mp pr
     · exact (List.forall_mem_append.mp pr).symm
-  obtain ⟨lc,ll,lit⟩ := left.probe (d := checkDepth) (k := 16) pres.1 (by omega) (by decide)
-  have rc := (right.probe (d := checkDepth) (k := 16) pres.2 (by omega) (by decide)).1
+  obtain ⟨lc,ll,lit⟩ := left (d := checkDepth) (k := 16) pres.1 (by omega) (by decide)
+  have rc := (right (d := checkDepth) (k := 16) pres.2 (by omega) (by decide)).1
   apply fresh_bool_step here (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
   simp only [Expr.k]
@@ -90,6 +97,14 @@ theorem equality (sp : Span) {lf rf}
   simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
   rw [binaryValuesAt]
   rfl
+
+theorem equality (sp : Span) {lf rf}
+    (left : Formula xs l u lf a) (right : Formula xs r v rf b)
+    (small : max a b + 1 ≤ 16)
+    (il : Direct s h (access xs) l u a) (ir : Direct s h (access xs) r v b) :
+    Direct s h (access xs) (.mk (.binary .eq l r) sp)
+      ((Wrapped.order 16 l r u v).mark sp .flag) (max a b+1) :=
+  equalityBy sp (fun seen => left.probe seen) (fun seen => right.probe seen) small il ir
 
 theorem Formula.runs (tree : Formula xs e w f n) (small : n ≤ 16) :
     Direct s h (access xs) e w n ∧ Flat s h (access xs) e f n := by

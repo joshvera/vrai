@@ -914,7 +914,32 @@ open Surface
             ``Witness.BlendGuard.fresh, ``Witness.BlendGuard.reverseInput,
             ``Witness.BlendGuard.outside, ``Witness.BlendGuard.positions,
             ``LocalGuards.Execution.complete, ``LocalGuards.Blend.complete,
-            ``Witness.BlendGuard.complete] do
+            ``Witness.BlendGuard.complete,
+            ``LinkTail.equalityBy, ``Fusion.Formula.lift,
+            ``Fusion.Value.lift, ``Fusion.Chain.lift,
+            ``Fusion.Formula.depth, ``Fusion.Value.depth,
+            ``Fusion.Chain.derive, ``Fusion.Tree.derive,
+            ``Fusion.Formula.ranges, ``Fusion.Value.ranges,
+            ``Fusion.Chain.ranges, ``Fusion.Tree.ranges,
+            ``Fusion.Formula.probes, ``Fusion.Formula.runs,
+            ``Fusion.Value.boolean, ``Fusion.Chain.visit,
+            ``Fusion.Checked.visitDepth, ``Fusion.Formula.translate,
+            ``Fusion.Value.translate, ``Fusion.Chain.translate,
+            ``Fusion.Checked.translateAt, ``LocalGuards.Leaves.previous,
+            ``LocalGuards.Leaves.liftGuard, ``LocalGuards.Leaves.liftPlan,
+            ``LocalGuards.Leaves.Condition.check, ``LocalGuards.Leaves.derive,
+            ``LocalGuards.Leaves.Guard.range, ``LocalGuards.Leaves.Plan.range,
+            ``LocalGuards.Leaves.block_run, ``LocalGuards.Leaves.Guard.consume,
+            ``LocalGuards.Leaves.Plan.run, ``LocalGuards.Leaves.Guard.render,
+            ``LocalGuards.Leaves.Plan.render, ``LocalGuards.Recorded.renderLeaves,
+            ``LocalGuards.Leaves.Plan.advance, ``LocalGuards.Leaves.terms,
+            ``Witness.LeafGuard.valid, ``Witness.LeafGuard.rejected,
+            ``Witness.LeafGuard.paired, ``Witness.LeafGuard.forms,
+            ``Witness.LeafGuard.cover, ``Witness.LeafGuard.coverage,
+            ``Witness.LeafGuard.fresh, ``Witness.LeafGuard.equalityOrder,
+            ``Witness.LeafGuard.groupedInput, ``Witness.LeafGuard.outside,
+            ``Witness.LeafGuard.positions, ``LocalGuards.Leaves.complete,
+            ``Witness.LeafGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
