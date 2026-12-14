@@ -1751,24 +1751,52 @@ namespace Witness.LeafGuard
 open LocalGuards (Recorded budget)
 open CompareGuards (atFuel)
 
+theorem finish {ss : List SStmt} {w : LocalTail.Writes}
+    (input : ∃ src, Valid (Compare.graphWith ss) "demo" src)
+    (covered : LocalGuards.Leaves.Coverage (Compare.graphWith ss))
+    (active : ¬ Guarded.Prior (Compare.stepWith ss))
+    (unique : ∀ {s u}, LocalGuards.Leaves.Plan s (Compare.stepWith ss) ⟨180,184⟩ ss u → u = w) :
+    ∃ src st t, Valid (Compare.graphWith ss) "demo" src ∧ Front.run (Compare.graphWith ss) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (Compare.graphWith ss) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith ss) w st ∧
+      (∀ k, budget ss ≤ k → ∃ u, atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v⟩ := input
+  obtain ⟨st,t,run,full,accepted,typed,retained,state,_,post⟩ := LocalGuards.Leaves.complete v covered
+  obtain ⟨stmts,sp,⟨outer,ps,body,_,_,_,plan,read⟩,fuel,entry⟩ :=
+    (post (Compare.fileWith ss) (.head _) (Compare.stepWith ss) (.tail _ (.head _))).2 active
+  change _root_.Surface.Block.mk ss (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ = _ at body
+  cases body
+  rw [unique plan] at read
+  have eq : src.next.resolved = ((Compare.stepWith ss).2,0,headerKey (Compare.stepWith ss)) :=
+    Compare.selectedWith v
+  rw [← eq] at entry
+  exact ⟨src,st,t,v,run,full,accepted,typed,retained,state,read,fuel,entry⟩
+
 theorem complete (chain : Bool) :
     ∃ src st t, Valid (graph chain) "demo" src ∧ Front.run (graph chain) "demo" = .ok st ∧
       trFull st = .ok t ∧ accept (graph chain) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepHeader chain) (marks chain) st ∧
       (∀ k, budget (guards chain) ≤ k → ∃ u, atFuel (stepHeader chain) st (guards chain) ⟨180,184⟩ k = .ok u) ∧
       stepActOf st .int src.next.resolved (Model.selfTy .int) true =
-        atFuel (stepHeader chain) st (guards chain) ⟨180,184⟩ 1000 := by
-  obtain ⟨src,v⟩ := valid chain
-  obtain ⟨st,t,run,full,accepted,typed,retained,state,_,post⟩ := LocalGuards.Leaves.complete v (coverage chain)
-  obtain ⟨ss,sp,⟨outer,ps,body,_,_,_,plan,read⟩,fuel,entry⟩ :=
-    (post (Compare.fileWith (guards chain)) (.head _) (stepHeader chain) (.tail _ (.head _))).2 (fresh chain)
-  change _root_.Surface.Block.mk (guards chain) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ = _ at body
-  cases body
-  rw [positions plan] at read
-  have eq : src.next.resolved = ((stepHeader chain).2,0,headerKey (stepHeader chain)) :=
-    Compare.selectedWith v
-  rw [← eq] at entry
-  exact ⟨src,st,t,v,run,full,accepted,typed,retained,state,read,fuel,entry⟩
+        atFuel (stepHeader chain) st (guards chain) ⟨180,184⟩ 1000 :=
+  finish (valid chain) (coverage chain) (fresh chain) positions
 
 end Witness.LeafGuard
+
+namespace Witness.SideGuard
+open LocalGuards (Recorded budget)
+open CompareGuards (atFuel)
+
+theorem complete (rev : Bool) :
+    ∃ src st t, Valid (graph rev) "demo" src ∧ Front.run (graph rev) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph rev) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepHeader rev) (marks rev) st ∧
+      (∀ k, budget (guards rev) ≤ k → ∃ u, atFuel (stepHeader rev) st (guards rev) ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepHeader rev) st (guards rev) ⟨180,184⟩ 1000 :=
+  LeafGuard.finish (valid rev) (coverage rev) (fresh rev) positions
+
+end Witness.SideGuard
 end Pipeline.Surface.Tr.Fragment

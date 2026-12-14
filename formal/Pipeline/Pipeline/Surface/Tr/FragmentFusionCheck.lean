@@ -43,6 +43,24 @@ theorem Formula.probes (tree : Formula ρ e w f n) :
 theorem Formula.runs (tree : Formula ρ e w f n) (small : n ≤ 16) (loc : Syntax.Located p e) :
     Direct s (view h) (access h ρ) e w n ∧ Flat s (view h) (access h ρ) e f n := by
   induction tree generalizing p with
+  | wrapped sp op _ left right =>
+    obtain ⟨l,r⟩ := operands loc
+    apply stop (by intro tail; rcases op with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl)
+    intro st id d want slots fuel ctx
+    obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
+    have lhs := left.trace (s := s) (h := view h)
+    have rhs := right.trace (s := s) (h := view h)
+    obtain ⟨_,_,_,_,pair⟩ := Wrapped.check_pair (d := d) (lhs.probe (by decide)) (rhs.probe (by decide))
+      (lhs.runs (by decide) l).1 (rhs.runs (by decide) r).1
+      ⟨slots.mark.2.1,fun z m => (slots.mark.2.2 z m).2⟩ (by omega)
+    apply fresh_bool_step slots.mark.1 (by simp [Expr.k]) ctx
+    rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
+    simp only [Expr.k]
+    rcases op with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+    all_goals
+      simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
+      rw [binaryValuesAt]
+      rfl
   | test cmp =>
     obtain ⟨direct,flat⟩ := (DualTail.test (s := s) (h := view h) cmp).runs small loc
     exact ⟨fun slots => direct ⟨slots.1,fun z m => (slots.2 z m).2⟩,

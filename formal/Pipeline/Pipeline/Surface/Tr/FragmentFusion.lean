@@ -6,10 +6,27 @@ namespace Pipeline.Surface.Tr.Fragment.Fusion
 open _root_.Surface Mixed LocalTail Sequential
 open DualTail (Context Kind rule push empty)
 
+/-- Empty groups consume one probe step each. Only the innermost
+number supplies the integer evidence, including lexical hits. -/
+inductive Side (ρ : Context) : Nat → SExpr → Writes → Writes → Nat → Prop where
+  | number {d e w f n} (a : Scope.Number (rule ρ) e w f n) : Side ρ (d+1) e w f n
+  | group {d e w f n} (body sp) (inner : Side ρ d e w f n) :
+      Side ρ (d+1) (.mk (.block (.mk [] e body)) sp) (w.mark sp .number) ⟨[],[]⟩ (n+1)
+
+/-- Leave ungrouped comparisons to the existing test constructor. -/
+def grouped : SExpr → Bool
+  | .mk (.block (.mk [] _ _)) _ => true
+  | _ => false
+
 /-- Both sorts use the same incoming lexical scope. A comparison is
 a leaf for conjunction flattening, even when its operator is equality. -/
 inductive Formula (ρ : Context) : SExpr → Writes → Writes → Nat → Prop where
   | test {e w n} (cmp : Scope.Test (ρ .num) (rule ρ) e w n) : Formula ρ e w w n
+  | wrapped {l r u v lf rf a b} {op : _root_.Surface.BinaryOp} (sp : Span)
+      (cmp : op = .lt ∨ op = .eq) (has : grouped l || grouped r)
+      (left : Side ρ 15 l u lf a) (right : Side ρ 15 r v rf b) :
+      Formula ρ (.mk (.binary op l r) sp) ((Wrapped.order 15 l r u v).mark sp .flag)
+        ((Wrapped.order 15 l r u v).mark sp .flag) (max a b + 1)
   | path (r : LocalRef) (hit : r.use.text ∈ ρ .flag) :
       Formula ρ r.name ⟨[(r.ref,.flag)],r.names⟩ ⟨[(r.ref,.flag)],r.names⟩ 1
   | lit (b : Bool) (sp : Span) :
@@ -49,6 +66,35 @@ inductive Checked (s : Schema) (h : Header) : List SStmt → SExpr → Writes �
 variable {s : Schema} {h : Header} {ρ : Context} {ss : List SStmt} {e : SExpr}
   {w f : Writes} {n : Nat} {p : Span} {k : Kind}
 
+/-- The same recursive bridge supplies both checker probes and typed
+translation. Entry at 15 reserves one of the 16 levels for comparison. -/
+theorem Side.trace {i} (tree : Side ρ i e w f n) :
+    Wrapped.Trace s h (ρ .num) i e w f n := by
+  induction tree with
+  | number a => exact .base (.base (.base (.base (.base (DualTail.number a)))))
+  | group body sp _ ih => exact .group body sp ih
+
+theorem Side.depth {i} (tree : Side ρ i e w f n) {d action want t env self}
+    (run : expr s self d env action want e = some t) : n ≤ d := by
+  induction tree generalizing d action want t with
+  | number a => exact DualTail.number_depth a run
+  | group _ _ _ ih =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      rw [expr] at run
+      simp only [block,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+        Option.bind_eq_some_iff,Option.some.injEq] at run
+      obtain ⟨_,⟨_,sub,_⟩,_⟩ := run
+      exact Nat.succ_le_succ (ih sub)
+
+theorem Side.ranges {i} (tree : Side ρ i e w f n) (loc : Syntax.Located p e) : Fits e.sp w := by
+  induction tree generalizing p with
+  | number a => exact (a.ranges loc).1
+  | group _ _ _ ih =>
+    obtain ⟨_,_,sub,lt,child⟩ := loc.suffix
+    exact Nested.enclose (widen (ih child.nil) (within child.nil)) sub lt
+
 theorem Formula.lift (tree : LinkTail.Formula (ρ .flag) e w f n) : Formula ρ e w f n := by
   induction tree with
   | path r hit => exact .path r hit
@@ -73,6 +119,12 @@ theorem Formula.depth (tree : Formula ρ e w f n) {d action want t env self}
     (run : expr s self d env action want e = some t) : n ≤ d := by
   induction tree generalizing d action want t with
   | test a => exact (DualTail.Value.test a).depth run
+  | wrapped _ _ _ left right =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      obtain ⟨_,_,_,_,l,r,_⟩ := LocalTail.split run
+      exact Nat.succ_le_succ (Nat.max_le.mpr ⟨left.depth l,right.depth r⟩)
   | path | lit => cases d <;> first | contradiction | omega
   | neg _ _ ih =>
     cases d with
@@ -139,6 +191,10 @@ theorem Formula.ranges (tree : Formula ρ e w f n) (loc : Syntax.Located p e) :
     Fits e.sp w ∧ Fits e.sp f := by
   induction tree generalizing p with
   | test a => exact ⟨a.ranges loc,a.ranges loc⟩
+  | wrapped _ _ _ left right =>
+    obtain ⟨l,r⟩ := operands loc
+    have fit := (Wrapped.fits_order (depth := 15) loc (left.ranges l) (right.ranges r) .flag).1
+    exact ⟨fit,fit⟩
   | path r hit =>
     have a := (FlagTail.Use.path r hit).ranges loc
     exact ⟨a,a⟩

@@ -939,7 +939,13 @@ open Surface
             ``Witness.LeafGuard.fresh, ``Witness.LeafGuard.equalityOrder,
             ``Witness.LeafGuard.groupedInput, ``Witness.LeafGuard.outside,
             ``Witness.LeafGuard.positions, ``LocalGuards.Leaves.complete,
-            ``Witness.LeafGuard.complete] do
+            ``Witness.LeafGuard.complete,
+            ``Fusion.Side.trace, ``Fusion.Side.depth,
+            ``Fusion.Side.ranges, ``Witness.SideGuard.valid,
+            ``Witness.SideGuard.rejected, ``Witness.SideGuard.fresh,
+            ``Witness.SideGuard.coverage, ``Witness.SideGuard.positions,
+            ``Witness.SideGuard.equalityOrder, ``Witness.SideGuard.nestedInput,
+            ``Witness.LeafGuard.finish, ``Witness.SideGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

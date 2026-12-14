@@ -55,6 +55,9 @@ theorem Formula.translate (tree : Formula ρ e w f n)
     (saved : Seen id cx w ∨ Seen id cx f) (fuel : Nat) (depth : 3 * n ≤ fuel) :
     ∃ t : Tm .empty Γ .bool, tr fuel .empty Γ cx e = .ok ⟨.bool,t⟩ := by
   induction tree generalizing fuel with
+  | wrapped sp cmp _ left right =>
+    exact (Wrapped.Test.compare sp cmp left.trace right.trace).translate
+      env.numbers plain scalar ok safe (or_self_iff.mp saved) fuel depth
   | test cmp =>
     exact (DualTail.test cmp).translate env.numbers plain scalar ok safe saved fuel depth
   | path r hit =>
