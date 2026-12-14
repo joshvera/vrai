@@ -545,11 +545,6 @@ fn naming_ids(program: &Program, include_outer: bool) -> Vec<ActionId> {
 
     let next_id = program.model.next;
     let next_action = &program.actions[next_id.index()];
-    let init_self: Vec<LocalId> = if next_action.locals.first().is_some_and(|l| l.name == "self") {
-        vec![LocalId(0)]
-    } else {
-        Vec::new()
-    };
     let mut ids = Vec::new();
     let mut visiting = vec![(next_id, next_id, true)];
     walk(
@@ -557,7 +552,8 @@ fn naming_ids(program: &Program, include_outer: bool) -> Vec<ActionId> {
         &next_action.body,
         next_id,
         true,
-        &init_self,
+        // The compiler binds next's sole parameter to the current state by position.
+        &[LocalId(0)],
         &mut visiting,
         include_outer,
         &mut ids,
@@ -1817,8 +1813,8 @@ impl Progress {
         limit: usize,
     ) -> Result<Vec<ClassifiedStep>, Outcome> {
         let mut machines = Machines::new(model);
-        // Look one past each bound so an exact fit still permits All.
-        let (frontier, mut complete) = if self.states.is_empty() {
+        // Look one initial state past the bound to distinguish an exact fit.
+        let (frontier, complete_frontier) = if self.states.is_empty() {
             let cap = limit.min(64);
             let mut initial = model.initial_slots(&mut machines, cap + 1)?;
             let complete = initial.len() <= cap;
@@ -1839,11 +1835,10 @@ impl Progress {
         let mut first_step: FxHashMap<InputKey, FirstStep> = FxHashMap::default();
         let mut order: Vec<InputKey> = Vec::new();
 
-        let cap = limit.max(64);
+        // A bounded successor scan can miss inputs, but it cannot invalidate a
+        // witness for the same concrete input in every state of a complete frontier.
         for cur in &frontier {
-            let mut succs = model.next_succs(&mut machines, cur, cap.saturating_add(1), false)?;
-            complete &= succs.len() <= cap;
-            succs.truncate(cap);
+            let succs = model.next_succs(&mut machines, cur, limit.max(64), false)?;
             let mut seen_in_cur: FxHashSet<(u32, Vec<Word>)> = FxHashSet::default();
             for s in succs {
                 let key = (s.action, s.args.clone());
@@ -1860,8 +1855,11 @@ impl Progress {
         let mut out = Vec::with_capacity(order.len().min(limit));
         for key in order.into_iter().take(limit) {
             let count = per_input_states.get(&key).copied().unwrap_or(0);
-            let enablement =
-                if complete && count == frontier_len { Enablement::All } else { Enablement::Some };
+            let enablement = if complete_frontier && count == frontier_len {
+                Enablement::All
+            } else {
+                Enablement::Some
+            };
             let (site, next_slots, from_cur) = first_step.remove(&key).expect("step");
             let next_state = model.decode_state(&next_slots, Some((site, &key.1, &from_cur)));
             let action_name = model
@@ -4278,18 +4276,7 @@ mod trace_regressions {
         );
         let names = step_naming_ids(&p);
         let leaves = step_actions(&p);
-        let session = open(&p);
-        let compiled = &session.model.compiled;
-        let code = &compiled.code;
-        let start = code.labels[compiled.next.at.0 as usize] as usize;
-        let mut actual = Vec::new();
-        for inst in &code.insts[start..] {
-            if let Inst::Emit { site, .. } = inst {
-                actual.extend(code.sites[*site as usize].names().map(|(id, ..)| ActionId(id)));
-            }
-        }
-        actual.sort_unstable_by_key(|id| id.0);
-        actual.dedup();
+        let actual = compiled_names(&p);
         assert_eq!(actual.contains(&p.model.inputs.as_ref().unwrap()[0]), eligible);
         assert_eq!(names, actual, "{next} leaves {leaves:?}");
         assert_eq!(leaves, [leaf]);
@@ -4304,6 +4291,57 @@ mod trace_regressions {
     #[test]
     fn forwarded_fresh() {
         forwarded("self.relay(S { n: false })", "S::relay", false);
+    }
+
+    fn compiled_names(p: &Program) -> Vec<ActionId> {
+        let session = open(p);
+        let compiled = &session.model.compiled;
+        let code = &compiled.code;
+        let start = code.labels[compiled.next.at.0 as usize] as usize;
+        let mut actual = Vec::new();
+        for inst in &code.insts[start..] {
+            if let Inst::Emit { site, .. } = inst {
+                actual.extend(code.sites[*site as usize].names().map(|(id, ..)| ActionId(id)));
+            }
+        }
+        actual.sort_unstable_by_key(|id| id.0);
+        actual.dedup();
+        actual
+    }
+
+    fn named_entry(explicit: bool) {
+        let inputs = if explicit { "inputs = [S::take];" } else { "" };
+        let source = format!(
+            "struct S {{ n: Bool }}
+             impl S {{
+                action init() -> S {{ S {{ n: false }} }}
+                action take(self, x: Bool) -> S {{ S {{ n: true }} }}
+                action next(current: S) -> S {{ current.take(true) }}
+             }}
+             model m {{ init = S::init; next = S::next; {inputs} }}"
+        );
+        let p = spock_types::load("entry.spock", &source, Some("m")).unwrap();
+        p.validate().unwrap();
+        let actual = compiled_names(&p);
+        assert_eq!(actual.len(), 1);
+        assert_eq!(p.actions[actual[0].index()].name, "S::take");
+        if explicit {
+            assert_eq!(p.model.inputs.as_ref().unwrap(), &actual);
+            assert_eq!(step_naming_ids(&p), actual);
+        } else {
+            assert!(p.model.inputs.is_none());
+            assert_eq!(step_actions(&p), [p.actions[actual[0].index()].name.clone()]);
+        }
+    }
+
+    #[test]
+    fn named_entry_explicit() {
+        named_entry(true);
+    }
+
+    #[test]
+    fn named_entry_inferred() {
+        named_entry(false);
     }
 
     fn diverged() -> (Session, Event) {
@@ -4391,10 +4429,64 @@ mod trace_regressions {
         assert_eq!(session.input_catalog(1).unwrap().len(), 65);
         let steps = session.enabled_steps_classified(1).unwrap();
         assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].enablement, Enablement::Some, "successor scan was incomplete");
+        assert_eq!(steps[0].enablement, Enablement::All, "the sole state witnessed this input");
         let all = session.enabled_steps_classified(65).unwrap();
         assert_eq!(all.len(), 65);
         assert!(all.iter().all(|s| s.enablement == Enablement::All));
+    }
+
+    #[test]
+    fn universal_inputs_at_drive_bound() {
+        let p = model(ONE, "x: Int) -> S { self }", "any i in 0..=128 { self.take(i) }");
+        let mut session = open(&p);
+        assert_eq!(session.push(&initial()), Ok(1));
+        assert_eq!(session.input_catalog(1).unwrap().len(), 129);
+        let steps = session.enabled_steps_classified(128).unwrap();
+        assert_eq!(steps.len(), 128);
+        assert!(steps.iter().all(|s| s.enablement == Enablement::All));
+    }
+
+    #[test]
+    fn truncated_successors_keep_per_input_support() {
+        let p = model(
+            BOTH,
+            "x: Int) -> S { self }",
+            "if self.n { any i in 0..=128 { self.take(i) } } else { self.take(0) }",
+        );
+        let mut session = open(&p);
+        assert_eq!(session.push(&initial()), Ok(2));
+        let steps = session.enabled_steps_classified(128).unwrap();
+        assert_eq!(steps.len(), 128);
+        let shared = steps.iter().find(|s| s.args == [Value::Int(0)]).unwrap();
+        assert_eq!(shared.enablement, Enablement::All);
+        assert!(
+            steps
+                .iter()
+                .filter(|s| s.args != shared.args)
+                .all(|s| s.enablement == Enablement::Some)
+        );
+    }
+
+    #[test]
+    fn incomplete_frontier_cannot_prove_universal_support() {
+        let source = "struct S { n: Int }
+            impl S {
+                action init() -> S { any i in 0..=64 { S { n: i } } }
+                action take(self, x: Bool) -> S { self }
+                action next(self) -> S { self.take(true) }
+            }
+            model m { init = S::init; next = S::next; inputs = [S::take]; }";
+        let p = spock_types::load("frontier.spock", source, Some("m")).unwrap();
+        p.validate().unwrap();
+        let mut session = open(&p);
+        for pushed in [false, true] {
+            if pushed {
+                assert_eq!(session.push(&initial()), Ok(65));
+            }
+            let steps = session.enabled_steps_classified(128).unwrap();
+            assert_eq!(steps.len(), 1);
+            assert_eq!(steps[0].enablement, Enablement::Some);
+        }
     }
 
     #[test]
