@@ -19,7 +19,8 @@ open Surface
   IO.println s!"{n}: {axs.toList}"
 
 #eval show Lean.CoreM Unit from do
-  for n in [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
+  -- Compile the audit inventory in chunks, keeping one ordered traversal.
+  for n in [fun () => [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
             ``pure_read, ``no_lift, ``no_interfaces, ``resolve_plain, ``single_unit,
             ``front_plain, ``run_root, ``declare_types, ``declaration_passes, ``schema_fields,
             ``named_type, ``bool_type, ``int_type, ``check_fields, ``allocated_fields,
@@ -630,8 +631,8 @@ open Surface
             ``TypedChain.Side.derive, ``TypedChain.equality,
             ``TypedChain.derive, ``Witness.TypedCopies.shape,
             ``Witness.TypedCopies.planned, ``Witness.TypedCopies.selection,
-            ``Witness.TypedCopies.boundary,
-            ``Variant.advance_loop, ``TypedChain.replay_scope,
+            ``Witness.TypedCopies.boundary],
+            fun () => [``Variant.advance_loop, ``TypedChain.replay_scope,
             ``TypedChain.Preserves.restrict, ``TypedChain.Preserves.before,
             ``TypedChain.Output.widen, ``TypedChain.Output.join,
             ``TypedChain.Output.strip, ``TypedChain.Context.restrict,
@@ -1280,8 +1281,14 @@ open Surface
             ``Witness.ActionField.reverse_gain,
             ``Witness.ActionField.ordered_valid,
             ``Witness.ActionField.ordered_rejected,
-            ``Witness.ActionField.ordered_complete] do
-    auditOne n
+            ``Witness.ActionField.ordered_complete,
+            ``ActionScope.keep_less,
+            ``Witness.ActionField.comparison_schedule,
+            ``Witness.ActionField.equality_gain,
+            ``Witness.ActionField.comparison_valid,
+            ``Witness.ActionField.comparison_rejected,
+            ``Witness.ActionField.comparison_complete]] do
+    for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
 -- The mixed initializer has depth four before adding empty groups.
@@ -1622,8 +1629,13 @@ example : ((Witness.ActionField.orderedMarks true true).types.reverse.drop 4).ta
 example (shadow : Bool) : (Witness.ActionField.orderedMarks true shadow).names =
     (Witness.ActionField.marks shadow).names := rfl
 
+private def receiverComparison (equality rev : Bool) : TypedTLA.Expr :=
+  if equality then
+    if rev then .eq (.intLit 2) (.var "self") else .eq (.var "self") (.intLit 2)
+  else receiverTest rev
+
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
-    (annotations : List Span) (receiverOrder : Option Bool := none) : IO Unit := do
+    (annotations : List Span) (receiverOrder : Option Bool := none) (equality := false) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
@@ -1642,7 +1654,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let key := "step." ++ localName shadow
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init := match receiverOrder with
-    | some rev => receiverTest rev
+    | some rev => receiverComparison equality rev
     | none => if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
   let inner := TypedTLA.Expr.letIn key (.intLit 1) (.lt (.var key) (.intLit 2))
   let target : TypedTLA.Action := .letAct "step.x" (.intLit 1)
@@ -1685,14 +1697,17 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
     let ss := Witness.ActionTypes.body shadow both
     let spans : List Span := if both then [⟨115,118⟩,⟨131,135⟩] else [⟨115,118⟩]
     checkActionLocals shadow (Witness.Compare.graphWith ss) s!"{label} annotated both={both}" spans
-  for rev in [false,true] do
-    let field := Witness.Compare.graphWith (Witness.ActionField.orderedBody rev shadow)
-    checkActionLocals shadow field s!"{label} receiver rev={rev}" [⟨115,118⟩,⟨131,135⟩] (some rev)
-    for ss in [Witness.ActionField.orderedBody rev shadow "x",
-        Witness.ActionField.orderedBody rev shadow "n" "Int"] do
-      let bad := Witness.Compare.graphWith ss
-      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
-        s!"{label} invalid receiver initializer rev={rev}"
+  for equality in [false,true] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
+    for rev in [false,true] do
+      let body := @Witness.ActionField.comparisonBody op rev shadow
+      let field := Witness.Compare.graphWith (body "n" "Bool")
+      let context := s!"{label} receiver equality={equality} rev={rev}"
+      checkActionLocals shadow field context [⟨115,118⟩,⟨131,135⟩] (some rev) equality
+      for ss in [body "x" "Bool", body "n" "Int"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{context} invalid receiver initializer"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
