@@ -14,6 +14,7 @@ import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
 import Pipeline.Surface.Tr.FragmentGuardWitness
 import Pipeline.Surface.Tr.FragmentScopedInitWitness
+import Pipeline.Surface.Tr.FragmentAnnotatedWitness
 import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
@@ -2057,4 +2058,67 @@ theorem complete (k : Case) :
   SortedGuard.finish (valid k) (order k) (by cases k <;> intro bad <;> contradiction)
 
 end Witness.ScopedInit
+
+theorem Annotated.complete
+    {g : _root_.Surface.Graph} {m : String} {src : Source}
+    (v : Valid g m src) (cases : Annotated.Coverage g) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧ t.model.S = .int ∧ NamedLt.Plain st ∧ PlainScope st ∧
+      ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Annotated.Final src.layout h st := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,r,scope,_,bodies,_,layout,reads⟩ := Annotated.terms v cases
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  have state : t.model.S = .int := by
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,names,_⟩ := retained
+    have slot := (r.lower.result.full_layout full names).1
+    exact (Prod.mk.inj (Except.ok.inj (slot.symm.trans layout))).2
+  refine ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,state,r.plain,scope,?_⟩
+  rw [r.prepared.file]
+  exact List.forall_mem_singleton.mpr reads
+
+namespace Witness.AnnotatedGuard
+open LocalGuards (Recorded)
+open CompareGuards (atFuel)
+
+theorem finish {ss : List SStmt} {w : LocalTail.Writes}
+    (input : ∃ src, Valid (Compare.graphWith ss) "demo" src)
+    (ok : Annotated.analyze ⟨180,184⟩ ss = some w) (ne : ss ≠ []) :
+    ∃ src st t, Valid (Compare.graphWith ss) "demo" src ∧ Front.run (Compare.graphWith ss) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (Compare.graphWith ss) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith ss) w st ∧
+      Annotated.budget ss ≤ 772 ∧
+      (∀ k, Annotated.budget ss ≤ k → ∃ u, atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (Compare.stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v⟩ := input
+  obtain ⟨st,t,run,full,accepted,typed,retained,state,_,_,post⟩ := Annotated.complete v (cover ok)
+  have active : ¬ Guarded.Prior (Compare.stepWith ss) := by
+    have shape : (Compare.stepWith ss).2.body =
+        .mk ss (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ := rfl
+    cases ss with
+    | nil => contradiction
+    | cons st ss =>
+      obtain ⟨_,_,_,rfl,_⟩ := Annotated.conditions ok st (.head _)
+      exact Guarded.outside rfl shape
+  obtain ⟨stmts,sp,⟨outer,ps,body,_,_,bound,plan,read⟩,fuel,entry⟩ :=
+    (post (Compare.fileWith ss) (.head _) (Compare.stepWith ss) (.tail _ (.head _))).2 active
+  change _root_.Surface.Block.mk ss (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ = _ at body
+  cases body
+  rw [Option.some.inj (plan.exact.symm.trans ok)] at read
+  have eq : src.next.resolved = ((Compare.stepWith ss).2,0,headerKey (Compare.stepWith ss)) :=
+    Compare.selectedWith v
+  rw [← eq] at entry
+  exact ⟨src,st,t,v,run,full,accepted,typed,retained,state,read,bound,fuel,entry⟩
+
+theorem complete (k : Case) :
+    ∃ src st t, Valid (graph k) "demo" src ∧ Front.run (graph k) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph k) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith (guards k)) (marks k) st ∧
+      Annotated.budget (guards k) ≤ 772 ∧
+      (∀ fuel, Annotated.budget (guards k) ≤ fuel →
+        ∃ u, atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ fuel = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ 1000 :=
+  finish (valid k) (order k) (by cases k <;> intro bad <;> contradiction)
+
+end Witness.AnnotatedGuard
 end Pipeline.Surface.Tr.Fragment

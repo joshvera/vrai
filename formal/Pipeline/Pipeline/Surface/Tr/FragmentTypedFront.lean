@@ -71,13 +71,13 @@ theorem step (v : Valid g m src) (hf : g.files = [f])
 
 /-- Keep unit and layout evidence through lowering. All other bodies
 already supply a translation at this same final state. -/
-theorem produced_for (v : Valid g m src) {test : Header → Prop} {reads : Header → St → Prop}
+theorem produced_scoped (v : Valid g m src) {test : Header → Prop} {reads : Header → St → Prop}
     (layout : src.layout.fields = [(label,.int)])
     (steps : ∀ {f}, g.files = [f] → ∀ h ∈ f.ast.items.flatMap headers,
       Advance src.layout h (fun i t => After h (reads h) i t ∧
         (¬ test h → Saved src.layout i h t))) :
     ∃ f mo sp xs ys paths id st checked last,
-      Checked g m f src mo sp xs ys paths id st checked last ∧ Unchanged st last ∧
+      Checked g m f src mo sp xs ys paths id st checked last ∧ Unchanged st last ∧ PlainScope last ∧
       CoveredBody.Scalar src.layout id last ∧ last.typeUnits[id]? = some 0 ∧
       ∀ h ∈ f.ast.items.flatMap headers,
         reads h last ∧ (¬ test h → Translated h id last) := by
@@ -105,11 +105,31 @@ theorem produced_for (v : Valid g m src) {test : Header → Prop} {reads : Heade
       simp only [Paths.lowered,Paths.withState,Paths.actions,Paths.write,Capture.resolve,table]
     obtain ⟨lt,_⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot layout)
     rw [units,declaration_units v p.file p.models p.decl,Array.getElem?_replicate,ite_eq_left lt]
-  refine ⟨f,mo,sp,xs,ys,paths,id,st,checked,_,result,tables.trans lower,final,unit,?_⟩
+  have scope : PlainScope (paths.lowered id checked) := by
+    constructor <;> simp only [Paths.lowered,Paths.withState,Paths.actions,Paths.write,Capture.resolve]
+    · exact b.plain.cur
+    · exact b.plain.root
+    · exact b.plain.subs
+    · exact b.plain.structs
+    · exact b.plain.types
+  refine ⟨f,mo,sp,xs,ys,paths,id,st,checked,_,result,tables.trans lower,scope,final,unit,?_⟩
   intro h mem
   obtain ⟨mid,earlier,unchanged,read,saved⟩ := results h mem
   have body := body_at mem earlier result.lower.stable result.lower.reads
   exact ⟨read _ body (unchanged.trans lower),fun miss => saved miss _ body result.plain final⟩
+
+theorem produced_for (v : Valid g m src) {test : Header → Prop} {reads : Header → St → Prop}
+    (layout : src.layout.fields = [(label,.int)])
+    (steps : ∀ {f}, g.files = [f] → ∀ h ∈ f.ast.items.flatMap headers,
+      Advance src.layout h (fun i t => After h (reads h) i t ∧
+        (¬ test h → Saved src.layout i h t))) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧ Unchanged st last ∧
+      CoveredBody.Scalar src.layout id last ∧ last.typeUnits[id]? = some 0 ∧
+      ∀ h ∈ f.ast.items.flatMap headers,
+        reads h last ∧ (¬ test h → Translated h id last) := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,r,tables,_,rest⟩ := produced_scoped v layout steps
+  exact ⟨_,_,_,_,_,_,_,_,_,_,r,tables,rest⟩
 
 theorem produced (v : Valid g m src) (cases : Coverage g) :
     ∃ f mo sp xs ys paths id st checked last,

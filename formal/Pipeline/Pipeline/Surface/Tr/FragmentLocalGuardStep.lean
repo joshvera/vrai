@@ -11,10 +11,11 @@ variable {s : Schema} {h : Header} {ss : List SStmt} {sp : Span} {w : Writes}
 
 /-- A checked statement sequence enters the same callable loop regardless
 of the operand grammar or its accounting for fuel. -/
-theorem advanceRecorded {outer} (has : h.2.selfParam.isSome = true)
+theorem advanceScoped {outer} (has : h.2.selfParam.isSome = true)
     (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
     (fits : ∀ {p}, Syntax.Suffix p ss (.mk .selfValue sp) → Fits p w)
     (check : ∀ {p st id}, Syntax.Suffix p ss (.mk .selfValue sp) → Ready s h id st w.types →
+      PlainScope st →
       (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
         .ok ((),write id (headerKey h) st w.types w.names)) :
     Advance s h (After h (Recorded s h w)) := by
@@ -29,7 +30,8 @@ theorem advanceRecorded {outer} (has : h.2.selfParam.isSome = true)
   have checked : (checkBody id h.2).run start =
       .ok ((),write id (headerKey h) start w.types w.names) := by
     rw [checkBody,act,shape]
-    exact check loc slots
+    have plain := ready.scope.plain
+    exact check loc slots ⟨plain.cur,plain.root,plain.subs,plain.structs,plain.types⟩
   have loop (ds) : (bodyLoop (h :: hs) ds).run st =
       (bodyLoop hs ds).run (finishParams w.types w.names id h st) := by
     rw [bodyLoop_cons ready.scope sig hit,checked]
@@ -45,6 +47,15 @@ theorem advanceRecorded {outer} (has : h.2.selfParam.isSome = true)
   obtain ⟨reads,miss⟩ := written_types fit.1 ready body
   obtain ⟨names,absent⟩ := written_names fit.2 ready body
   exact ⟨id,st,hs,ready,owner,checked,loop,body,fit,⟨reads,names⟩,miss,absent⟩
+
+theorem advanceRecorded {outer} (has : h.2.selfParam.isSome = true)
+    (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
+    (fits : ∀ {p}, Syntax.Suffix p ss (.mk .selfValue sp) → Fits p w)
+    (check : ∀ {p st id}, Syntax.Suffix p ss (.mk .selfValue sp) → Ready s h id st w.types →
+      (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
+        .ok ((),write id (headerKey h) st w.types w.names)) :
+    Advance s h (After h (Recorded s h w)) :=
+  advanceScoped has act shape fits (fun loc slots _ => check loc slots)
 
 theorem Leaves.Plan.advance {outer} (plan : Leaves.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
     (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :

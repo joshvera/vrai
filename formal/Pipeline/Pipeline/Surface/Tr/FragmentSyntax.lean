@@ -844,13 +844,13 @@ theorem Placed.suffix {f : FnItem} (ok : Placed f) {ss e b} (shape : f.body = .m
   obtain ⟨rfl,hi,visit,last⟩ := within_ok ord
   exact ⟨_,inside,q,hi,tail,visit,last⟩
 
-theorem SuffixAt.cons {d p a k v sp ss e}
-    (ok : SuffixAt d p (.let_ a none (.mk k v) sp :: ss) e) :
+theorem SuffixAt.letCons {d p a ann k v sp ss e}
+    (ok : SuffixAt d p (.let_ a ann (.mk k v) sp :: ss) e) :
     Located p (.mk k v) ∧ ∃ r, Inside p r ∧ v.hi ≤ r.lo ∧ SuffixAt d r ss e := by
   obtain ⟨q,hi,tail,ord,last⟩ := ok
   obtain ⟨t,hit,start,len,rest⟩ := ordered_cons ord
-  change withinSpan sp [pat a, expression d (.mk k v)] = some t at hit
-  obtain ⟨u,got,sub⟩ := child hit (.tail _ (.head _))
+  change withinSpan sp ([pat a] ++ ann.toList.map ty ++ [expression d (.mk k v)]) = some t at hit
+  obtain ⟨u,got,sub⟩ := child hit (x := expression d (.mk k v)) (by simp)
   have stop := ordered_le rest
   have strict : t.hi < hi := by
     cases ss <;> obtain ⟨_,_,le,lt,more⟩ := ordered_cons rest <;>
@@ -859,6 +859,11 @@ theorem SuffixAt.cons {d p a k v sp ss e}
   refine ⟨⟨d,u,got,inside.trans sub⟩,⟨t.hi,hi⟩,⟨by dsimp; omega,strict,last⟩,?_,q,hi,tail,rest,Nat.le_refl _⟩
   rw [← child_span got] at sub
   exact sub.2.2
+
+theorem SuffixAt.cons {d p a k v sp ss e}
+    (ok : SuffixAt d p (.let_ a none (.mk k v) sp :: ss) e) :
+    Located p (.mk k v) ∧ ∃ r, Inside p r ∧ v.hi ≤ r.lo ∧ SuffixAt d r ss e :=
+  SuffixAt.letCons ok
 
 theorem SuffixAt.nil {d p e} (ok : SuffixAt d p [] e) : Located p e := by
   obtain ⟨q,hi,tail,ord,last⟩ := ok

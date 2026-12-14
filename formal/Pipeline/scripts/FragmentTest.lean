@@ -1076,7 +1076,29 @@ open Surface
             ``Sorted.binding_coverage, ``Witness.ScopedInit.valid,
             ``Witness.ScopedInit.missed, ``Witness.ScopedInit.outside,
             ``Witness.ScopedInit.order, ``Witness.ScopedInit.rejected,
-            ``Witness.ScopedInit.complete] do
+            ``Witness.ScopedInit.complete,
+            ``Syntax.SuffixAt.letCons, ``TypedChain.produced_scoped,
+            ``LocalGuards.advanceScoped, ``Annotated.shape,
+            ``Annotated.scope_write, ``Annotated.resolve,
+            ``Annotated.visit_cons, ``Annotated.let_value,
+            ``Annotated.location, ``Annotated.scan_step,
+            ``Annotated.Line.range, ``Annotated.Line.visit,
+            ``Annotated.Line.translate, ``Annotated.Line.size,
+            ``Annotated.Guard.size, ``Annotated.Guard.range,
+            ``Annotated.Guard.consume, ``Annotated.Guard.render,
+            ``Annotated.walk_sound, ``Annotated.sound,
+            ``Annotated.walk_keep, ``Annotated.inspect_keep,
+            ``Annotated.derive, ``Annotated.Plan.range,
+            ``Annotated.Plan.run, ``Annotated.Plan.render,
+            ``Annotated.Plan.advance, ``Annotated.Plan.finish,
+            ``Annotated.conditions, ``Annotated.Plan.exact,
+            ``Annotated.analyze_keep, ``Annotated.coverage_keep,
+            ``Annotated.advance, ``Annotated.terms,
+            ``Witness.AnnotatedGuard.valid, ``Witness.AnnotatedGuard.missed,
+            ``Witness.AnnotatedGuard.outside, ``Witness.AnnotatedGuard.order,
+            ``Witness.AnnotatedGuard.rejected, ``Witness.AnnotatedGuard.cover,
+            ``Annotated.complete, ``Witness.AnnotatedGuard.finish,
+            ``Witness.AnnotatedGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
