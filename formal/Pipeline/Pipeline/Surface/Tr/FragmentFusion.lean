@@ -6,21 +6,35 @@ namespace Pipeline.Surface.Tr.Fragment.Fusion
 open _root_.Surface Mixed LocalTail Sequential
 open DualTail (Context Kind rule push empty)
 
-/-- Detect an empty group anywhere in an arithmetic tree. Ungrouped
+/-- Detect a block anywhere in an arithmetic tree. Ungrouped
 subtrees use the existing number constructor. -/
 def grouped : SExpr → Bool
-  | .mk (.block (.mk [] _ _)) _ => true
+  | .mk (.block _) _ => true
   | .mk (.binary _ l r) _ => grouped l || grouped r
   | _ => false
+
+/-- The inner integer trace handles nonempty scopes. At each such
+boundary its arithmetic children must use the bare context probe.
+A nested binding checks its own children when introduced. -/
+def bare : SExpr → Bool
+  | .mk (.block (.mk [] _ _)) _ => false
+  | .mk (.binary _ l r) _ => bare l && bare r
+  | _ => true
 
 /-- Groups and arithmetic consume one probe step per descent. The
 direct and flattened writes are computed from the same children.
 Only a same-operator left child contributes its flattened writes. -/
-inductive Side (ρ : Context) : Nat → SExpr → Writes → Writes → Nat → Prop where
-  | number {d e w f n} (a : Scope.Number (rule ρ) e w f n) : Side ρ (d+1) e w f n
-  | group {d e w f n} (body sp) (inner : Side ρ d e w f n) :
+inductive Side : Context → Nat → SExpr → Writes → Writes → Nat → Prop where
+  | number {ρ d e w f n} (a : Scope.Number (rule ρ) e w f n) : Side ρ (d+1) e w f n
+  | group {ρ d e w f n} (body sp) (inner : Side ρ d e w f n) :
       Side ρ (d+1) (.mk (.block (.mk [] e body)) sp) (w.mark sp .number) ⟨[],[]⟩ (n+1)
-  | arith {d l r u v lf rf a b} {op : _root_.Surface.BinaryOp} (sp : Span)
+  | bind (b : Sequential.Binding) {ρ d e u v lf rf i j} (body sp : Span)
+      (plain : bare b.value && bare e)
+      (init : Side ρ d b.value u lf i)
+      (tail : Side (push ρ b.binder.text .num) d e v rf j) :
+      Side ρ (d+1) (.mk (.block (.mk [b.stmt] e body)) sp)
+        ((u.thenWrite v).mark sp .number) ⟨[],[]⟩ (max i j + 1)
+  | arith {ρ d l r u v lf rf a b} {op : _root_.Surface.BinaryOp} (sp : Span)
       (kind : op = .add ∨ op = .sub) (has : grouped l || grouped r)
       (left : Side ρ d l u lf a) (right : Side ρ d r v rf b) :
       Side ρ (d+1) (.mk (.binary op l r) sp)
@@ -103,16 +117,23 @@ private theorem number_unique {σ : Context} {u v m}
 and flattened recordings. No checker execution is needed for uniqueness. -/
 theorem Side.unique {i u v m} {σ : Context} (a : Side ρ i e w f n) (b : Side σ i e u v m) :
     w = u ∧ f = v := by
-  induction a generalizing u v m with
+  induction a generalizing σ u v m with
   | number num =>
     cases b with
     | number other => exact number_unique num other
-    | group => cases num
+    | group | bind => cases num
     | arith _ _ has => exact Bool.noConfusion (has.symm.trans (ungrouped num))
   | group _ _ _ ih =>
     cases b with
     | number num => cases num
     | group _ _ inner => rw [(ih inner).1]; exact ⟨rfl,rfl⟩
+  | bind binding _ _ _ _ _ il ir =>
+    cases binding
+    cases b with
+    | number num => cases num
+    | bind other _ _ _ init tail =>
+      rw [(il init).1,(ir tail).1]
+      exact ⟨rfl,rfl⟩
   | arith _ _ has _ _ il ir =>
     cases b with
     | number num => exact Bool.noConfusion (has.symm.trans (ungrouped num))
@@ -140,6 +161,40 @@ theorem Formula.lt_unique {l r sp u v m} {σ : Context}
       simp [ungrouped l,ungrouped r] at has
     | wrapped _ _ _ l r => rw [(left.unique l).1,(right.unique r).1]
 
+theorem Side.anchor {d} (tree : Side ρ d e w f n) : Scope.Anchor (ρ .num) e := by
+  cases tree with
+  | number a =>
+    cases a with
+    | use r hit => exact hit
+    | _ => trivial
+  | _ => trivial
+
+theorem Side.context {d} (tree : Side ρ d e w f n) (ok : bare e) :
+    needsContext d e = LocalTail.context e := by
+  cases tree with
+  | number a => cases a <;> rfl
+  | group => contradiction
+  | _ => rfl
+
+/-- Convert the part inside a nonempty scope to the existing integer
+block induction. Its initializer uses the old numeric view and only
+its tail sees the new integer. -/
+theorem Side.inner {d} (tree : Side ρ d e w f n) (ok : bare e) :
+    Inner.Number (Scope.resolved s h) (ρ .num) e w f n := by
+  induction tree with
+  | number a => exact .base (DualTail.number a)
+  | group => contradiction
+  | bind b body sp plain init tail il ir =>
+    obtain ⟨l,r⟩ := Bool.and_eq_true_iff.mp plain
+    exact .block b body sp init.anchor tail.anchor (il l) (ir r)
+  | @arith _ _ l r _ _ _ _ _ _ op sp kind _ left right il ir =>
+    obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok
+    cases same : leftChain op l with
+    | true => exact .more sp kind same (il a) (ir b)
+    | false =>
+      simp only [Bool.false_eq_true,↓reduceIte,Wrapped.start,Wrapped.order,left.context a,right.context b]
+      exact .pair sp kind same (il a) (ir b)
+
 /-- The same recursive bridge supplies both checker probes and typed
 translation. Entry at 15 reserves one of the 16 levels for comparison. -/
 theorem Side.trace {i} (tree : Side ρ i e w f n) :
@@ -147,14 +202,18 @@ theorem Side.trace {i} (tree : Side ρ i e w f n) :
   induction tree with
   | number a => exact .base (.base (.base (.base (.base (DualTail.number a)))))
   | group body sp _ ih => exact .group body sp ih
-  | @arith _ l _ _ _ _ _ _ _ op sp kind _ _ _ il ir =>
+  | bind b body sp plain init tail =>
+    obtain ⟨l,r⟩ := Bool.and_eq_true_iff.mp plain
+    exact .base (.base (.base (.base
+      (.block b body sp init.anchor tail.anchor (init.inner l) (tail.inner r)))))
+  | @arith _ _ l _ _ _ _ _ _ _ op sp kind _ _ _ il ir =>
     cases same : leftChain op l with
     | false => exact .pair sp kind same il ir
     | true => exact .more sp kind same il ir
 
 theorem Side.depth {i} (tree : Side ρ i e w f n) {d action want t env self}
     (run : expr s self d env action want e = some t) : n ≤ d := by
-  induction tree generalizing d action want t with
+  induction tree generalizing d action want t env with
   | number a => exact DualTail.number_depth a run
   | group _ _ _ ih =>
     cases d with
@@ -165,6 +224,19 @@ theorem Side.depth {i} (tree : Side ρ i e w f n) {d action want t env self}
         Option.bind_eq_some_iff,Option.some.injEq] at run
       obtain ⟨_,⟨_,sub,_⟩,_⟩ := run
       exact Nat.succ_le_succ (ih sub)
+  | bind b _ _ _ _ _ il ir =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      rw [expr] at run
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+      obtain ⟨t,scan,rfl⟩ := run
+      obtain ⟨_,init,rest⟩ := scanAt_step b (d := d) (s := s) (m := self) (env := env)
+        (action := action) (want := want) (sizes := []) (ss := []) (t := t) scan
+      simp only [scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+        Option.bind_eq_some_iff,Option.some.injEq] at rest
+      obtain ⟨_,tail,rfl⟩ := rest
+      exact Nat.succ_le_succ (Nat.max_le.mpr ⟨il init,ir tail⟩)
   | arith _ _ _ _ _ il ir =>
     cases d with
     | zero => contradiction
@@ -181,7 +253,13 @@ theorem Side.rangesBoth {i} (tree : Side ρ i e w f n) (loc : Syntax.Located p e
     obtain ⟨_,_,sub,lt,child⟩ := loc.suffix
     exact ⟨Nested.enclose (widen (ih child.nil).1 (within child.nil)) sub lt,
       ⟨by simp,by simp [Distinct]⟩,by simp [LocalRange]⟩
-  | @arith d l _ _ _ _ _ _ _ op _ _ _ _ _ il ir =>
+  | bind b _ _ _ _ _ il ir =>
+    obtain ⟨_,_,sub,lt,inside⟩ := loc.suffix
+    obtain ⟨l,_,r,sep,tail⟩ := binding_at (b := b) inside
+    have rest := widen (ir tail.nil).1 (within tail.nil)
+    exact ⟨Nested.enclose ((il l).1.concat rest (within l) r sep) sub lt,
+      ⟨by simp,by simp [Distinct]⟩,by simp [LocalRange]⟩
+  | @arith _ d l _ _ _ _ _ _ _ op _ _ _ _ _ il ir =>
     obtain ⟨a,b⟩ := operands loc
     cases leftChain op l with
     | false =>
@@ -201,7 +279,7 @@ theorem Side.plain {i} (tree : Side ρ i e w f n) (plain : grouped e = false) :
     Scope.Number (rule ρ) e w f n := by
   cases tree with
   | number a => exact a
-  | group => contradiction
+  | group | bind => contradiction
   | arith _ _ has => exact Bool.noConfusion (has.symm.trans plain)
 
 /-- Integer initializers take the full probe depth. An operand of a

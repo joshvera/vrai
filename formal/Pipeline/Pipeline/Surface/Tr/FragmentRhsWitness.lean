@@ -48,8 +48,8 @@ theorem fresh (shadow : Bool) : ¬ Guarded.Prior (stepHeader shadow) := by
       .mk (guards shadow) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ := rfl
   exact Guarded.outside rfl shape
 
-private theorem noDual {b : Sequential.Binding} {y w} (tree : DualTail.Tree
-    [literal.stmt,(second "y").stmt,b.stmt] (LeafGuard.pair 165 "x" y) w) : False := by
+private theorem noDual {b : Sequential.Binding} {a y w} (tree : DualTail.Tree
+    [literal.stmt,(second "y").stmt,b.stmt] (LeafGuard.pair a "x" y) w) : False := by
   cases tree with
   | previous old => exact LeafGuard.oldPrefix old
   | mixed old =>
@@ -90,21 +90,36 @@ def marks (shadow : Bool) : Writes :=
     [(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],
     [(⟨167,168⟩,name shadow),(⟨165,166⟩,"x")] ++ (first shadow).names⟩
 
-theorem positions {s h shadow w} (plan : Plan s h ⟨180,184⟩ (guards shadow) w) :
-    w = marks shadow := by
+def marksAt (a : Nat) (y : String) (u : Writes) : Writes :=
+  let p := (ident y (a+2)).span
+  let num := Expr.mk (.int 2) ⟨a+4,a+5⟩
+  let cmp := visits (ref y (a+2)) num ⟨[(p,.number)],[(p,y)]⟩ ⟨[(num.sp,.number)],[]⟩
+  ⟨[(⟨180,184⟩,.state),(⟨125,178⟩,.flag),(⟨a,a+5⟩,.flag),(⟨a+2,a+5⟩,.flag)] ++
+    cmp.types ++ [(⟨a,a+1⟩,.flag)] ++ u.types ++ [(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],
+    cmp.names ++ [(⟨a,a+1⟩,"x")] ++ u.names⟩
+
+/-- The same recording argument works for any supported arithmetic
+initializer followed by the mixed test of the newly bound variable. -/
+theorem arithmeticMarks {s h w u f n l r p} {op : _root_.Surface.BinaryOp}
+    (b : Sequential.Binding) (a : Nat) (kind : op = .add ∨ op = .sub)
+    (shape : b.value = .mk (.binary op l r) p)
+    (expected : Fusion.Side SideGuard.localsXY 16 b.value u f n)
+    (plan : Plan s h ⟨180,184⟩ [.require (.mk (.block (.mk [literal.stmt,(second "y").stmt,b.stmt]
+      (LeafGuard.pair a "x" b.binder.text) ⟨125,178⟩)) ⟨125,178⟩) ⟨116,179⟩] w) :
+    w = marksAt a b.binder.text u := by
   cases plan with | guard head last =>
   cases last
   obtain ⟨_,_,more,rfl⟩ := LeafGuard.prefixMarks head (fun _ => noDual)
-  obtain ⟨k,_,_,_,init,tail,rfl⟩ := LeafGuard.split (b := bindAt shadow "y") more
+  obtain ⟨k,_,_,_,init,tail,rfl⟩ := LeafGuard.split (b := b) more
   cases k with
   | flag =>
     cases init with | flag t =>
-    cases shadow <;> cases t with
+    rw [shape] at t
+    rcases kind with rfl | rfl <;> cases t with
     | wrapped _ op => rcases op with h | h <;> contradiction
     | test cmp => cases cmp with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
   | num =>
     obtain ⟨_,tree⟩ := Fusion.Value.numeric.mp init
-    obtain ⟨_,expected⟩ := order shadow
     rw [(tree.unique expected).1]
     cases tail with | done val =>
     cases val with | flag t =>
@@ -113,8 +128,16 @@ theorem positions {s h shadow w} (plan : Plan s h ⟨180,184⟩ (guards shadow) 
     | wrapped _ op => rcases op with h | h <;> contradiction
     | conj _ left right =>
       obtain ⟨rfl,rfl⟩ := LeafGuard.pathMark left
-      rw [right.lt_unique (σ := DualTail.push SideGuard.localsXY (name shadow) .num)
-        (.test (.compare _ (.inl rfl) (.use (Seq.useAt (name shadow) 167) (by exact .head _)) (.lit _ _)))]
-      cases shadow <;> rfl
+      rw [right.lt_unique (σ := DualTail.push SideGuard.localsXY b.binder.text .num)
+        (.test (.compare _ (.inl rfl) (.use (Seq.useAt b.binder.text (a+2)) (by exact .head _)) (.lit _ _)))]
+      simp [marksAt,Writes.mark,Writes.thenWrite]
+      exact ⟨rfl,rfl⟩
+
+theorem positions {s h shadow w} (plan : Plan s h ⟨180,184⟩ (guards shadow) w) :
+    w = marks shadow := by
+  obtain ⟨_,tree⟩ := order shadow
+  cases shadow
+  · exact arithmeticMarks (bindAt false "y") 165 (.inl rfl) rfl tree plan
+  · exact arithmeticMarks (bindAt true "y") 165 (.inr rfl) rfl tree plan
 
 end Pipeline.Surface.Tr.Fragment.Witness.RhsGuard

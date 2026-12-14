@@ -15,6 +15,8 @@ def arithmetic (ρ : Context) : Nat → SExpr → Bool
     | .mk (.unary .neg (.mk (.int _) _)) _ => true
     | .mk (.path ⟨[x],_⟩) _ => decide (x.text ∈ ρ .num)
     | .mk (.block (.mk [] e _)) _ => arithmetic ρ d e
+    | .mk (.block (.mk [.let_ (.mk (.path ⟨[x],_⟩) _) none a _] e _)) _ =>
+      (bare a && bare e) && arithmetic ρ d a && arithmetic (push ρ x.text .num) d e
     | .mk (.binary .add l r) _
     | .mk (.binary .sub l r) _ => arithmetic ρ d l && arithmetic ρ d r
     | _ => false
@@ -38,7 +40,7 @@ private theorem combine {op : _root_.Surface.BinaryOp} (sp : Span)
 /-- Recover both write orders without a supplied trace, height,
 grouping decision or choice of flattened traversal. -/
 theorem side_of_arithmetic (ok : arithmetic ρ d e) : ∃ w f n, Side ρ d e w f n := by
-  induction d generalizing e with
+  induction d generalizing ρ e with
   | zero => contradiction
   | succ d ih =>
     rw [arithmetic.eq_def] at ok
@@ -50,6 +52,12 @@ theorem side_of_arithmetic (ok : arithmetic ρ d e) : ∃ w f n, Side ρ d e w f
       exact ⟨_,_,_,.number (.use ⟨x,p,sp⟩ (show x.text ∈ ρ .num from of_decide_eq_true ok))⟩
     · obtain ⟨_,_,_,inner⟩ := ih ok
       exact ⟨_,_,_,.group _ _ inner⟩
+    · rename_i x path pat a stmt e body sp
+      obtain ⟨both,tail⟩ := Bool.and_eq_true_iff.mp ok
+      obtain ⟨plain,init⟩ := Bool.and_eq_true_iff.mp both
+      obtain ⟨_,_,_,left⟩ := ih init
+      obtain ⟨_,_,_,right⟩ := ih tail
+      exact ⟨_,_,_,.bind ⟨x,path,pat,a,stmt⟩ body sp plain left right⟩
     · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok
       exact combine _ (.inl rfl) (ih a) (ih b)
     · obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ok
