@@ -34,7 +34,7 @@ const BITVEC: u8 = 10;
 const REF: u8 = 11;
 
 /// Check the whole value before writing any bytes or interning even its first child.
-fn check_supported(v: &Value) -> Result<(), String> {
+pub fn check_supported(v: &Value) -> Result<(), String> {
     match v {
         Value::Bool(_) | Value::Int(_) | Value::Atom(..) | Value::BitVec(_) => Ok(()),
         Value::Struct(_, xs)

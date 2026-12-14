@@ -3252,7 +3252,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Field { base, field } => {
                 let base = self.expr(b, base, None)?;
                 // Effects allow property reads. Their action reads are checked on typed IR.
-                if let Opaque::Trait(tr) = self.expr_opaque(b, &base)
+                if let Opaque::Trait(tr) = self.expr_opaque(b, &base)?
                     && !self.is_effect(&tr)
                 {
                     return err(
@@ -3996,7 +3996,7 @@ impl<'a> Lowerer<'a> {
                 }
                 let val = value_of(self, b, field, value, decls[i].ty)?;
                 if let Some(expected_tr) = self.field_opaque.get(&(id, i as u32)) {
-                    let got = self.expr_opaque(b, &val);
+                    let got = self.expr_opaque(b, &val)?;
                     if got != Opaque::Trait(expected_tr.clone()) {
                         return err(
                             value.as_ref().map_or(field.span, |v| v.span),
@@ -4007,7 +4007,7 @@ impl<'a> Lowerer<'a> {
                             ),
                         );
                     }
-                } else if let Opaque::Trait(tr) = self.expr_opaque(b, &val) {
+                } else if let Opaque::Trait(tr) = self.expr_opaque(b, &val)? {
                     return err(
                         value.as_ref().map_or(field.span, |v| v.span),
                         format!(
@@ -4515,7 +4515,7 @@ impl<'a> Lowerer<'a> {
         let recv = self.expr(b, receiver, None)?;
         let name = method.text.as_str();
         // Opaque `any Trait` receiver: dispatch strictly through the trait's declared methods.
-        if let Opaque::Trait(trait_key) = self.expr_opaque(b, &recv) {
+        if let Opaque::Trait(trait_key) = self.expr_opaque(b, &recv)? {
             let Some(sig) =
                 self.traits.get(&trait_key).and_then(|tr| tr.methods.get(name)).cloned()
             else {
@@ -5109,7 +5109,7 @@ impl<'a> Lowerer<'a> {
                 } else {
                     self.pair(b, lhs, rhs)?
                 };
-                if self.expr_opaque(b, &l).is_opaque() || self.expr_opaque(b, &r).is_opaque() {
+                if self.expr_opaque(b, &l)?.is_opaque() || self.expr_opaque(b, &r)?.is_opaque() {
                     return err(
                         span,
                         "opaque `any Trait` values cannot be compared or combined with operators",
@@ -5514,7 +5514,7 @@ impl<'a> Lowerer<'a> {
         value: ir::Expr,
         span: Span,
     ) -> R<Vec<(LocalId, ir::Expr)>> {
-        let opaque = self.expr_opaque(b, &value);
+        let opaque = self.expr_opaque(b, &value)?;
         self.let_pattern_opaque(b, pattern, value, opaque, span)
     }
 
@@ -5904,7 +5904,7 @@ impl<'a> Lowerer<'a> {
         p: &ast::Pattern,
         value: &ir::Expr,
     ) -> R<ir::Pattern> {
-        let opaque = self.expr_opaque(b, value);
+        let opaque = self.expr_opaque(b, value)?;
         self.pattern(b, p, value.ty, &opaque, &mut None)
     }
 
@@ -6701,7 +6701,7 @@ impl<'a> Lowerer<'a> {
                 // Lower the receiver only if its type could have the action.
                 let recv = self.expr(b, receiver, None)?;
                 // Opaque `any Trait` receiver: dispatch strictly through the trait's declared actions.
-                if let Opaque::Trait(trait_key) = self.expr_opaque(b, &recv) {
+                if let Opaque::Trait(trait_key) = self.expr_opaque(b, &recv)? {
                     let Some(sig) = self
                         .traits
                         .get(&trait_key)

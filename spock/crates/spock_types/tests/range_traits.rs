@@ -151,13 +151,99 @@ fn matching_an_opaque_cell_cannot_reveal_its_fields() {
         "require let Bit { v } = self.a; require v; self",
         "match self.a { Bit { v } => { require v; self } }",
     ] {
-        let src = SOURCE.replace(
-            "action next(self) -> S { self }",
-            &format!("action next(self) -> S {{ {step} }}"),
-        );
-        let error = load("ranges.spock", &src, Some("m[Cell<0..=2>=Bit]")).expect_err(step);
-        assert!(error.message.contains("opaque"), "{step}: {}", error.message);
+        let error = check_step(step).expect_err(step);
+        assert!(error.contains("opaque"), "{step}: {error}");
     }
+}
+
+fn check_step(step: &str) -> Result<(), String> {
+    let src = SOURCE.replace(
+        "action next(self) -> S { self }",
+        &format!("action next(self) -> S {{ {step} }}"),
+    );
+    load("ranges.spock", &src, Some("m[Cell<0..=2>=Bit]"))
+        .map(|_| ())
+        .map_err(|error| error.message)
+}
+
+fn rejects_private_pattern(step: &str) {
+    let error = check_step(step).expect_err(step);
+    assert!(error.contains("is opaque; its fields cannot be matched"), "{step}: {error}");
+}
+
+#[test]
+fn opaque_cells_survive_block_bodies() {
+    rejects_private_pattern("require match { let dummy = true; self.a } { Bit { v } => v }; self");
+    rejects_private_pattern(
+        "require match { let x = self.a; { let y = x; y } } { Bit { v } => v }; self",
+    );
+}
+
+#[test]
+fn opacity_in_either_if_branch_prevents_destructuring() {
+    for expr in [
+        "if true { Bit { v: false } } else { self.a }",
+        "if true { self.a } else { Bit { v: false } }",
+    ] {
+        rejects_private_pattern(&format!("require match ({expr}) {{ Bit {{ v }} => v }}; self"));
+    }
+}
+
+#[test]
+fn opacity_in_any_match_arm_prevents_destructuring() {
+    for expr in [
+        "match true { true => Bit { v: false }, false => self.a }",
+        "match true { true => self.a, false => Bit { v: false } }",
+    ] {
+        rejects_private_pattern(&format!("require match ({expr}) {{ Bit {{ v }} => v }}; self"));
+    }
+}
+
+#[test]
+fn branches_cannot_select_an_arbitrary_interface_for_the_same_concrete_type() {
+    let src = SOURCE
+        .replace("struct S {", "struct S { b: any Cell<0..4>,")
+        .replace("S { a }", "let b = Cell::<0..4>::new(); S { a, b }")
+        .replace("for Other { action new() -> Self { Other", "for Bit { action new() -> Self { Bit")
+        .replace("next(self) -> S { self }", "next(self) -> S { require match (if true { self.a } else { self.b }) { _ => true }; self }");
+    let names = models(&spock_syntax::parse(&src).unwrap());
+    assert_eq!(names.len(), 1);
+    let error = load("ranges.spock", &src, Some(&names[0])).map(|_| ()).unwrap_err();
+    assert!(error.message.contains("incompatible opaque interfaces"), "{}", error.message);
+}
+
+// Consume one fresh cell along every branch, leaving the state initializer intact.
+fn match_tuple(expr: &str, pattern: &str) -> Result<(), String> {
+    let src = SOURCE.replace(
+        "let a =",
+        &format!(
+            "let cell = Cell::<0..3>::new(); require match ({expr}) {{ {pattern} => v }}; let a ="
+        ),
+    );
+    load("ranges.spock", &src, Some("m[Cell<0..=2>=Bit]"))
+        .map(|_| ())
+        .map_err(|error| error.message)
+}
+
+#[test]
+fn nested_tuple_opacity_combines_distinct_components_across_branches() {
+    let expr = "if true { (cell, (true, Bit { v: false })) } else {
+        match true { true => (cell, (true, Bit { v: true })),
+                     false => { let x = true; (Bit { v: false }, (x, cell)) } }
+    }";
+    for pat in ["(_, (_, Bit { v }))", "(Bit { v }, _)"] {
+        let error = match_tuple(expr, pat).expect_err(pat);
+        assert!(error.contains("is opaque; its fields cannot be matched"), "{pat}: {error}");
+    }
+}
+
+#[test]
+fn public_components_remain_matchable_beside_opaque_cells() {
+    let expr = "if true { (cell, Bit { v: true }) } else {
+        match true { true => (cell, Bit { v: false }),
+                     false => { let x = true; (cell, Bit { v: x }) } }
+    }";
+    match_tuple(expr, "(_, Bit { v })").unwrap();
 }
 
 #[test]

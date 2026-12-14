@@ -27,6 +27,25 @@ pub(super) enum Opaque {
 }
 
 impl Opaque {
+    /// A component is private if any branch can supply an opaque value there.
+    /// Equal concrete types do not imply interchangeable trait interfaces.
+    fn join(self, other: Self, span: ir::Span) -> R<Self> {
+        crate::grow_stack(|| match (self, other) {
+            (Self::None, shape) | (shape, Self::None) => Ok(shape),
+            (Self::Trait(a), Self::Trait(b)) if a == b => Ok(Self::Trait(a)),
+            (Self::Tuple(a), Self::Tuple(b)) if a.len() == b.len() => a
+                .into_iter()
+                .zip(b)
+                .map(|(left, right)| left.join(right, span))
+                .collect::<R<_>>()
+                .map(Self::Tuple),
+            _ => err(
+                Span { lo: span.lo, hi: span.hi },
+                "branches have incompatible opaque interfaces",
+            ),
+        })
+    }
+
     pub(super) fn is_opaque(&self) -> bool {
         match self {
             Opaque::None => false,
@@ -1199,45 +1218,53 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Computes the `Opaque` shape of a lowered expression in `b`.
-    pub(super) fn expr_opaque(&self, b: &Body, e: &ir::Expr) -> Opaque {
+    pub(super) fn expr_opaque(&self, b: &Body, e: &ir::Expr) -> R<Opaque> {
         if self.field_opaque.is_empty()
             && b.local_opaque.is_empty()
             && self.fn_ret_opaque.is_empty()
         {
-            return Opaque::None;
+            return Ok(Opaque::None);
         }
-        crate::grow_stack(|| match &e.kind {
-            ir::ExprKind::Local(id) => b.local_opaque.get(id).cloned().unwrap_or(Opaque::None),
-            ir::ExprKind::Field(base, field_idx) => {
-                if let Type::Def(struct_id) = *self.program.ty(base.ty)
-                    && let Some(tr) = self.field_opaque.get(&(struct_id, *field_idx))
-                {
-                    return Opaque::Trait(tr.clone());
-                }
-                Opaque::None
-            }
-            ir::ExprKind::Component(base, idx) => match self.expr_opaque(b, base) {
-                Opaque::Tuple(mut items) if (*idx as usize) < items.len() => {
-                    items.swap_remove(*idx as usize)
-                }
-                _ => Opaque::None,
-            },
-            ir::ExprKind::Tuple(items) => {
-                let parts: Vec<Opaque> = items.iter().map(|i| self.expr_opaque(b, i)).collect();
-                if parts.iter().any(Opaque::is_opaque) {
-                    Opaque::Tuple(parts)
-                } else {
+        crate::grow_stack(|| {
+            Ok(match &e.kind {
+                ir::ExprKind::Local(id) => b.local_opaque.get(id).cloned().unwrap_or(Opaque::None),
+                ir::ExprKind::Field(base, field_idx) => {
+                    if let Type::Def(struct_id) = *self.program.ty(base.ty)
+                        && let Some(tr) = self.field_opaque.get(&(struct_id, *field_idx))
+                    {
+                        return Ok(Opaque::Trait(tr.clone()));
+                    }
                     Opaque::None
                 }
-            }
-            ir::ExprKind::Call(fn_id, _) => {
-                self.fn_ret_opaque.get(fn_id).cloned().unwrap_or(Opaque::None)
-            }
-            ir::ExprKind::If { then, .. } => self.expr_opaque(b, then),
-            ir::ExprKind::Match { arms, .. } => {
-                arms.first().map(|(_, arm)| self.expr_opaque(b, arm)).unwrap_or(Opaque::None)
-            }
-            _ => Opaque::None,
+                ir::ExprKind::Component(base, idx) => match self.expr_opaque(b, base)? {
+                    Opaque::Tuple(mut items) if (*idx as usize) < items.len() => {
+                        items.swap_remove(*idx as usize)
+                    }
+                    _ => Opaque::None,
+                },
+                ir::ExprKind::Tuple(items) => {
+                    let parts: Vec<Opaque> =
+                        items.iter().map(|i| self.expr_opaque(b, i)).collect::<R<_>>()?;
+                    if parts.iter().any(Opaque::is_opaque) {
+                        Opaque::Tuple(parts)
+                    } else {
+                        Opaque::None
+                    }
+                }
+                ir::ExprKind::Call(fn_id, _) => {
+                    self.fn_ret_opaque.get(fn_id).cloned().unwrap_or(Opaque::None)
+                }
+                ir::ExprKind::Let { body, .. } => self.expr_opaque(b, body)?,
+                ir::ExprKind::If { then, otherwise, .. } => {
+                    self.expr_opaque(b, then)?.join(self.expr_opaque(b, otherwise)?, e.span)?
+                }
+                ir::ExprKind::Match { arms, .. } => {
+                    arms.iter().try_fold(Opaque::None, |shape, (_, arm)| {
+                        shape.join(self.expr_opaque(b, arm)?, arm.span)
+                    })?
+                }
+                _ => Opaque::None,
+            })
         })
     }
 
@@ -1771,7 +1798,11 @@ impl<'a> Lowerer<'a> {
                     self.action_self_mode.get(action).copied().unwrap_or(SelfMode::Move);
                 let commits = self.trait_actions.contains(action)
                     && recv_mode == SelfMode::Move
-                    && args.first().is_some_and(|a| self.expr_opaque(body, a).is_opaque());
+                    && args
+                        .first()
+                        .map(|a| self.expr_opaque(body, a))
+                        .transpose()?
+                        .is_some_and(|op| op.is_opaque());
                 let commit_span = args.first().map(|a| a.span).unwrap_or_default();
                 for (i, arg) in args.iter().enumerate() {
                     let mode = if i == 0 && recv_mode == SelfMode::Borrow {
