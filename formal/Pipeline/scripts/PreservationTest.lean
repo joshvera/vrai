@@ -11,6 +11,7 @@ import Pipeline.Surface.Tr.Preservation.OrderFieldControl
 import Pipeline.Surface.Tr.Preservation.ReceiverControl
 import Pipeline.Surface.Tr.Preservation.ScalarReplay
 import Pipeline.Surface.Tr.Preservation.ScalarTransport
+import Pipeline.Surface.Tr.Preservation.ScalarVerdict
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -193,7 +194,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Export.exact_program, ``ScalarDemo.Export.checked, ``ScalarDemo.Export.reset, ``ScalarDemo.Export.safe,
       ``ScalarDemo.Export.stream, ``ScalarDemo.Export.transport, ``ScalarDemo.Export.Transport.edge,
       ``ScalarDemo.Export.Run.reach, ``ScalarDemo.Export.Run.expansion, ``ScalarDemo.Export.Run.named,
-      ``ScalarDemo.Export.violation, ``ScalarDemo.Export.control, ``ScalarDemo.Export.decoded, ``ScalarDemo.Export.unique] do
+      ``ScalarDemo.Export.violation, ``ScalarDemo.Export.control, ``ScalarDemo.Export.decoded, ``ScalarDemo.Export.unique,
+      ``ScalarDemo.fits, ``ScalarDemo.valid_iff, ``ScalarDemo.room, ``ScalarDemo.excess,
+      ``ScalarDemo.family, ``ScalarDemo.supported, ``ScalarDemo.recognized, ``ScalarDemo.Family.complete,
+      ``ScalarDemo.Family.steps, ``ScalarDemo.Family.source, ``ScalarDemo.Family.typed, ``ScalarDemo.Family.exported,
+      ``ScalarDemo.Family.replay, ``ScalarDemo.Family.extended, ``ScalarDemo.Family.safe, ``ScalarDemo.Family.named,
+      ``ScalarDemo.boundary] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1545,6 +1551,41 @@ private def scalarExport : IO Unit := do
     let .error (.unsupported "no field 1") := d.successors (s 0)
       | throw (IO.userError "wrong field did not fail in step")
 
+/-- Only 1 and 2 come from captures. The other cases vary the literal
+in the Lean graph and IR test string, with the same fixed spans. -/
+private def scalarRange : IO Unit := do
+  let top := SpockIR.i64max
+  for q in [SpockIR.i64min-1,top+1] do
+    if (Fragment.bounded (ScalarDemo.request q) "demo").isSome then
+      throw (IO.userError s!"out-of-range request passed for {q}")
+  for (q,safe,complete) in [(SpockIR.i64min,true,true),(-1,true,true),(0,true,true),
+      (1,true,true),(2,false,true),(3,false,true),(top-2,false,true),
+      (top-1,false,false),(top,false,false)] do
+    let g := ScalarDemo.request q
+    let m ← check "first scalar edge" g 0 [q] false (report := false)
+    let _ ← check "endpoint scalar edge" g q (if complete then [q] else []) (!complete)
+      (report := false)
+    let path := [TypedTLA.Val.int q,.int 0]
+    let longer := TypedTLA.Val.int q :: path
+    unless Pipeline.Witness.clean m path && Pipeline.isTraceCB m path &&
+        Pipeline.Witness.replayNamedInvC m path 0 == !safe &&
+        Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete &&
+        Pipeline.verifyCK m 16 == safe && Pipeline.refuteCB m 16 == !safe do
+      throw (IO.userError s!"wrong scalar replay boundary for {q}")
+    let p ← IO.ofExcept (ScalarDemo.Export.decode (scalarBytes q))
+    let .ok c := SpockIR.Ctx.load p | throw (IO.userError "scalar boundary load failed")
+    let s := ScalarDemo.Export.state
+    unless ScalarDemo.Export.literal p == some q && c.initStates.toOption == some [s 0] &&
+        (c.successors (s 0)).toOption == some [s q] && (c.inModel (s 0) (s q)).toOption == some true &&
+        (c.predicate 1 (s q)).toOption == some safe do
+      throw (IO.userError s!"wrong scalar IR reset, first edge or named predicate for {q}")
+    if complete then
+      unless (c.successors (s q)).toOption == some [s q] && (c.inModel (s q) (s q)).toOption == some true do
+        throw (IO.userError s!"missing admitted scalar loop for {q}")
+    else
+      let .error (.undefined "integer overflow: 9223372036854775808") := c.successors (s q)
+        | throw (IO.userError s!"expected exact endpoint overflow for {q}")
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1630,6 +1671,7 @@ private def replayOrigins : IO Unit := do
   receiverTraversal
   scalarReplay
   scalarExport
+  scalarRange
   prefixBounds
   blockRoom
   siblingOrder
