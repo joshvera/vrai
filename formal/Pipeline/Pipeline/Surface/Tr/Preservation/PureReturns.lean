@@ -36,6 +36,10 @@ def atBody (u z : Span) (p : ActionSites) (c q b : Int) :=
 def atDecl (m : BlockAt.MethodSites) (u z : Span) (p : ActionSites) (c q b : Int) :=
   m.input u [p.binding c] (anyAt z (r.arms p q b))
 
+def atFile (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround) (m : BlockAt.MethodSites)
+    (u z : Span) (p : ActionSites) (c q b : Int) :=
+  d.graph (m.ownedDecl o h u [p.binding c] (anyAt z (r.arms p q b)))
+
 def writes : Writes :=
   (⟨r.first.types p.first r.literal,[]⟩ : Writes).thenWrite
     ((p.test.marks.thenWrite (r.middle.localWrites p.restored r.restored)).thenWrite
@@ -90,10 +94,12 @@ theorem fixed (a : p.Placed c q b) : (standard p).Placed p c q b :=
 
 /-- All ordered writes stay in the method. The final expression must
 also leave room for the closing delimiter of this particular block. -/
-theorem decl_room {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atDecl m u z p c q b) "demo" src) :
-    m.Ordered u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
+theorem file_room {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
+    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
+    m.Between h u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
       r.Within p m.extent z c q b := by
-  obtain ⟨order,seq,_,_,inner,strictEnd,body⟩ := BlockAt.MethodSites.placed (m := m) (b := u) (ss := [p.binding c])
+  obtain ⟨order,seq,_,_,inner,strictEnd,body⟩ := BlockAt.MethodSites.placed_file
+    (d := d) (o := o) (p := h) (m := m) (b := u) (ss := [p.binding c])
     (e := anyAt z (r.arms p q b)) v.2.1
   have sub := order.inside
   have choice : Syntax.Inside u z := inner.trans (suffix_inside body)
@@ -115,6 +121,14 @@ theorem decl_room {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atDec
     RecordSite.room one,arm.1,test,RecordSite.room loc.tight.group,block_room loc,last.1,
     RecordSite.room three,strict,sub.trans choice,Nat.lt_of_lt_of_le gap sub.2.2⟩
   exact Nat.le_trans inside.2.2 stop
+
+theorem decl_room {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atDecl m u z p c q b) "demo" src) :
+    m.Ordered u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
+      r.Within p m.extent z c q b := by
+  obtain ⟨order,rest⟩ := file_room (d := .standard) (o := 42) (h := .standard)
+    (m := m) (u := u) (z := z) (p := p) (r := r) (c := c) (q := q) (b := b) v
+  exact ⟨⟨order.afterStart,order.nameInside,order.receiverAfter,order.resultAfter,
+    order.blockAfter,order.inside,order.beforeAllowed⟩,rest⟩
 
 theorem body_room {u : Span} {src} (v : Valid (r.atBody u z p c q b) "demo" src) :
     111 ≤ u.lo ∧ Syntax.Inside ⟨89,233⟩ u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧

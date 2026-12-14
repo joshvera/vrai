@@ -30,6 +30,7 @@ import Pipeline.Surface.Tr.Preservation.PureReturnMove
 import Pipeline.Surface.Tr.Preservation.PureExtent
 import Pipeline.Surface.Tr.Preservation.PureBody
 import Pipeline.Surface.Tr.Preservation.PureDecl
+import Pipeline.Surface.Tr.Preservation.PureSurround
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -430,7 +431,23 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.safe_decl,
       ``LexicalGuard.Returns.unsafe_decl,
       ``LexicalGuard.Returns.valid_decls,
-      ``LexicalGuard.Returns.invalid_decls] do
+      ``LexicalGuard.Returns.invalid_decls,
+      ``BlockAt.MethodSites.CorrespondsIn.reach_file,
+      ``BlockAt.MethodSites.CorrespondsIn.safety_file,
+      ``LexicalGuard.Returns.file_room,
+      ``LexicalGuard.FileAgreement.standard,
+      ``LexicalGuard.Returns.accepted_file,
+      ``LexicalGuard.MethodAgreement.asFile,
+      ``LexicalGuard.FileAgreement.outcome,
+      ``LexicalGuard.FileAgreement.two_steps,
+      ``LexicalGuard.Returns.raw_file,
+      ``LexicalGuard.Returns.safe_file,
+      ``LexicalGuard.Returns.unsafe_file,
+      ``LexicalGuard.FileAgreement.compare,
+      ``LexicalGuard.Returns.move_file_iff,
+      ``LexicalGuard.Returns.valid_surround,
+      ``LexicalGuard.Returns.owner_window,
+      ``LexicalGuard.Returns.adjacent_overlaps] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3139,6 +3156,50 @@ private def movedDecl : IO Unit := do
     unless (Fragment.bounded g "demo").isNone do throw (IO.userError "invalid tight method admitted")
   IO.println "seven invalid declarations rejected = true"
 
+open LexicalGuard.Returns (near beyond) in
+private def movedSurround : IO Unit := do
+  let file := ScalarDemo.Sites.extended
+  let h := ScalarDemo.Sites.spread
+  let m := ScalarDemo.Sites.across
+  let graphAt := fun d o h m c q b => beyond.atFile d o h m ⟨73,250⟩ ⟨140,249⟩ near c q b
+  let moved := fun o => graphAt file o {h with extent := ⟨14,340⟩} m
+  let good := moved 14 (-1) 1 4
+  let bad := moved 14 0 1 4
+  let _ ← check "surround original restored" (graphAt .standard 42 h m (-1) 1 4) 1 [1,1,1] false
+  let _ ← check "surround original violation" (graphAt .standard 42 h m 0 1 4) 1 [1,2,2] false
+  let _ ← check "surround last owner" (moved 42 0 1 4) 1 [1,2,2] false
+  let _ ← check "surround reset" good 0 [1,0,0] false
+  let _ ← check "surround restored" good 1 [1,1,1] false
+  let _ ← check "surround disabled" bad 2 [1,3] false
+  let _ ← check "surround MAX" good i64max [] true
+  let t ← check "surround overflow" (moved 14 1 (i64max-2) 2) 1 [1,3] true
+  unless decide (LexicalGuard.after t.cfg 1 t.next =
+      some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "surround misplaced error")
+  IO.println "surround ordered error = true"
+  checkEnd "surround loop" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "surround witness" bad [.int 2,.int 1,.int 0] true true true (some (false,false,true))
+  let .ok st := Pipeline.Surface.Front.run good "demo" | throw (IO.userError "moved file refused")
+  let cx := Fragment.Capture.stepCx st
+  let some (.local_ "x") := cx.resAtRec 0 ⟨246,247⟩ | throw (IO.userError "lost final x")
+  let stale := (st.resAt.erase (0,246,247)).insert (0,234,235) (.local_ "x")
+  let .error _ := trFull {st with resAt := stale} | throw (IO.userError "stale final x accepted")
+  let some (.def_ id) := st.stateTy | throw (IO.userError "missing state type")
+  let old := BlockAt.Surround.standard
+  for (site,key) in [(h.record,old.record),(h.base,old.base)] do
+    let some (.def_ owner) := cx.tyAtRec 0 site | throw (IO.userError "missing surrounding type")
+    unless owner == id do throw (IO.userError "wrong surrounding owner")
+    let table := (st.tyAt.erase (0,site.lo,site.hi)).insert (0,key.lo,key.hi) (.def_ id)
+    let .error _ := trFull {st with tyAt := table} | throw (IO.userError "stale surrounding type accepted")
+  IO.println "surround reset, invariant and local recordings required = true"
+  for g in [moved 13 0 1 4, moved 43 0 1 4,
+      graphAt file 14 {h with extent := ⟨13,340⟩} m 0 1 4,
+      graphAt file 14 {h with extent := ⟨14,341⟩} m 0 1 4,
+      graphAt .standard 42 h {m with extent.lo := 63} 0 1 4,
+      graphAt .standard 42 h {m with extent.hi := 251} 0 1 4] do
+    unless (Fragment.bounded g "demo").isNone do throw (IO.userError "invalid surrounding layout admitted")
+  IO.println "surround six invalid boundaries rejected = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3645,6 +3706,7 @@ private def deadlockControls : IO Unit := do
   movedChoice
   movedBody
   movedDecl
+  movedSurround
   namedEquivalence
   namedForward
   invariantMove

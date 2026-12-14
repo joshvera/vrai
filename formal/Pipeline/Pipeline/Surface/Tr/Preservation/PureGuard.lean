@@ -122,7 +122,28 @@ structure MethodAgreement (m : BlockAt.MethodSites) (u z : Span) (x : Nat) (stmt
   label : t.invNames = ["safe"]
   exactModel : ∃ next, t.model.M = Capture.target next
 
-private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (m.input u [bindSite x stmt e] (anyAt z es)) "demo" src)
+/-- The checker and translator use the supplied file, owner and method sites. -/
+structure FileAgreement (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround)
+    (m : BlockAt.MethodSites) (u z : Span) (x : Nat) (stmt : Span) (ps : TypeWrites) (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
+    (src : Source) (t : TFull) : Prop where
+  names : ∃ last, Front.run (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) "demo" = .ok last ∧
+    Mixed.Names (Capture.stepCx last) w.names
+  accepted : BlockAt.MethodSites.CorrespondsIn m.extent (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) src (w.types ++ ps) t
+  ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
+  global : t.model.M.GlobalC
+  paths : ReachTransport src t.model.M
+  safety : SourceSafe src ↔ Pipeline.SafeC t.model.M
+  label : t.invNames = ["safe"]
+  exactModel : ∃ next, t.model.M = Capture.target next
+
+variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
+
+theorem FileAgreement.standard {m u z x stmt ps e es w t}
+    (a : FileAgreement .standard 42 .standard m u z x stmt ps e es w src t) :
+    MethodAgreement m u z x stmt ps e es w src t :=
+  ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
+
+private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) "demo" src)
     (walk : BlockAt.MethodSites.Traversal m u [bindSite x stmt e] (anyAt z es)
       (w.types ++ ps) w.names)
     (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ ps) →
@@ -131,20 +152,19 @@ private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalT
       ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt e] (anyAt z es) = .ok next ∧
         (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindSite x stmt e] (anyAt z es))
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ OrderedFrom e src.layout es elabCfg next.a) :
-    ∃ t, MethodAgreement m u z x stmt ps e es w src t := by
+    ∃ t, FileAgreement d o h m u z x stmt ps e es w src t := by
   obtain ⟨t,next,c,label,exactModel,ordered,resolved⟩ := BlockAt.MethodSites.realize_file
-    (d := .standard) (o := 42) (p := .standard) walk v
+    (d := d) (o := o) (p := h) walk v
     (cert := fun a => OrderedFrom e src.layout es elabCfg a.a) make
-  have corr : BlockAt.MethodSites.CorrespondsIn m.extent (m.input u [bindSite x stmt e] (anyAt z es)) src (w.types ++ ps) t := c
-  obtain ⟨global,paths,safe⟩ := BlockAt.MethodSites.CorrespondsIn.safety_body
+  obtain ⟨global,paths,safe⟩ := BlockAt.MethodSites.CorrespondsIn.safety_file
     (m := m) (b := u) (ss := [bindSite x stmt e]) (e := anyAt z es) c v exactModel
-  refine ⟨t,resolved,corr,?_,global,paths,safe,label,next,exactModel⟩
+  refine ⟨t,resolved,c,?_,global,paths,safe,label,next,exactModel⟩
   rw [exactModel]
   exact ordered
 
-theorem Returns.accepted_decl {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atDecl m u z p c q b) "demo" src) :
-    ∃ t, MethodAgreement m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
-  obtain ⟨_,_,_,a⟩ := Returns.decl_room v
+theorem Returns.accepted_file {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
+    ∃ t, FileAgreement d o h m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  obtain ⟨_,_,_,a⟩ := Returns.file_room v
   apply close v (a.traverse_decl (m := m) u)
   intro id st hits dispatch names layout
   obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
@@ -159,6 +179,12 @@ theorem Returns.accepted_decl {m : BlockAt.MethodSites} {u z : Span} {r : Return
       (dispatch _ (sub.trans first.span)) (dispatch _ (sub.trans a.start.binary.2.1.span))⟩
   obtain ⟨_,form⟩ := init
   exact composeChoice z p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+
+theorem Returns.accepted_decl {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atDecl m u z p c q b) "demo" src) :
+    ∃ t, MethodAgreement m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  obtain ⟨t,a⟩ := Returns.accepted_file (d := .standard) (o := 42) (h := .standard)
+    (m := m) (u := u) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v
+  exact ⟨t,a.standard⟩
 
 theorem Returns.accepted_body {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atBody u z p c q b) "demo" src) :
     ∃ t, BodyAgreement u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by

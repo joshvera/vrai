@@ -29,11 +29,13 @@ private theorem members {raw : Raw} {out : List Val × Bool} {rows}
     obtain ⟨k,hk,rfl⟩ := List.mem_map.mp h <;>
     exact ⟨k,rfl,List.mem_map_of_mem hk⟩
 
-theorem CorrespondsIn.reach_body
-    (c : CorrespondsIn m.extent (m.input b ss e) src ps t)
-    (v : Valid (m.input b ss e) "demo" src)
+variable {d : Outer} {o : Nat} {h : Surround}
+
+theorem CorrespondsIn.reach_file
+    (c : CorrespondsIn m.extent (d.graph (m.ownedDecl o h b ss e)) src ps t)
+    (v : Valid (d.graph (m.ownedDecl o h b ss e)) "demo" src)
     (model : t.model.M = Capture.target next) : ReachTransport src t.model.M := by
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_method v
+  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_file v
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,agree⟩ := c
   constructor
   · intro r reach
@@ -67,18 +69,25 @@ theorem CorrespondsIn.reach_body
         exact ⟨k,rfl,.step prev (.inl ⟨⟨_,done,hit⟩,(preds k).1⟩)⟩
       · exact ih
 
-/-- Safety uses only complete reachable expansions. A surviving raw
-successor at a failed origin does not discharge that obligation. -/
-theorem CorrespondsIn.safety_body
+theorem CorrespondsIn.reach_body
     (c : CorrespondsIn m.extent (m.input b ss e) src ps t)
     (v : Valid (m.input b ss e) "demo" src)
+    (model : t.model.M = Capture.target next) : ReachTransport src t.model.M :=
+  CorrespondsIn.reach_file (d := .standard) (o := 42) (h := .standard)
+    (m := m) (b := b) (ss := ss) (e := e) c v model
+
+/-- Safety uses only complete reachable expansions. A surviving raw
+successor at a failed origin does not discharge that obligation. -/
+theorem CorrespondsIn.safety_file
+    (c : CorrespondsIn m.extent (d.graph (m.ownedDecl o h b ss e)) src ps t)
+    (v : Valid (d.graph (m.ownedDecl o h b ss e)) "demo" src)
     (model : t.model.M = Capture.target next) :
     t.model.M.GlobalC ∧ ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →
         predicate src.layout src.invariant r = some true ∧
         ∃ rows, expansion (successors src r) = some rows ∧ rows ≠ []) ↔ SafeC t.model.M) := by
-  have paths := c.reach_body v model
-  obtain ⟨_,_,_,preds⟩ := ScalarDemo.Sites.fixed_method v
+  have paths := c.reach_file v model
+  obtain ⟨_,_,_,preds⟩ := ScalarDemo.Sites.fixed_file v
   have localAt (n : Int) : t.model.M.LocalC (.int n) ↔
       predicate src.layout src.invariant (row "n" n) = some true ∧
       ∃ rows, expansion (successors src (row "n" n)) = some rows ∧ rows ≠ [] := by
@@ -110,5 +119,16 @@ theorem CorrespondsIn.safety_body
   · intro safe r reach
     obtain ⟨n,rfl,typed⟩ := paths.forward r reach
     exact (localAt n).mp (safe.2 _ typed)
+
+theorem CorrespondsIn.safety_body
+    (c : CorrespondsIn m.extent (m.input b ss e) src ps t)
+    (v : Valid (m.input b ss e) "demo" src)
+    (model : t.model.M = Capture.target next) :
+    t.model.M.GlobalC ∧ ReachTransport src t.model.M ∧
+      ((∀ r, sourceReach src r →
+        predicate src.layout src.invariant r = some true ∧
+        ∃ rows, expansion (successors src r) = some rows ∧ rows ≠ []) ↔ SafeC t.model.M) :=
+  CorrespondsIn.safety_file (d := .standard) (o := 42) (h := .standard)
+    (m := m) (b := b) (ss := ss) (e := e) c v model
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.BlockAt.MethodSites
