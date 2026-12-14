@@ -1301,7 +1301,14 @@ open Surface
             ``Witness.ActionField.pair_valid,
             ``Witness.ActionField.pair_rejected,
             ``Witness.ActionField.pair_hidden,
-            ``Witness.ActionField.pair_complete]] do
+            ``Witness.ActionField.pair_complete,
+            ``ActionScope.keep_path,
+            ``Witness.ActionField.sum_gain,
+            ``Witness.ActionField.sum_schedule,
+            ``Witness.ActionField.sum_valid,
+            ``Witness.ActionField.sum_rejected,
+            ``Witness.ActionField.sum_hidden,
+            ``Witness.ActionField.sum_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1650,7 +1657,7 @@ private def receiverComparison (equality rev : Bool) : TypedTLA.Expr :=
 
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (annotations : List Span) (receiverOrder : Option Bool := none) (equality := false)
-    (pathOperand := false) : IO Unit := do
+    (pathOperand := false) (sumOperand := false) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
@@ -1659,7 +1666,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     ensure ((cx.tyAtRec 0 p).isNone && (cx.resAtRec 0 p).isNone)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
-    | some rev => if pathOperand then Witness.ActionField.pathMarks rev shadow
+    | some rev => if sumOperand then Witness.ActionField.sumMarks shadow
+        else if pathOperand then Witness.ActionField.pathMarks rev shadow
         else Witness.ActionField.orderedMarks rev shadow
     | none => marks shadow
   let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
@@ -1671,7 +1679,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
-      if pathOperand then
+      if sumOperand then .lt (.add (.var "step.x") (.intLit 1)) (.var "self")
+      else if pathOperand then
         let x := TypedTLA.Expr.var "step.x"
         let receiver := TypedTLA.Expr.var "self"
         let (lhs,rhs) := if rev then (x,receiver) else (receiver,x)
@@ -1696,7 +1705,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let base := (0,lo,lo+4)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
     let bare : List Span := [⟨lo,lo+4⟩,⟨lo,lo+6⟩,⟨135,145⟩]
-    for p in (if pathOperand then bare else other :: bare) do
+    let noNames := if sumOperand then ⟨137,138⟩ :: ⟨135,138⟩ :: bare
+      else if pathOperand then bare else other :: bare
+    for p in noNames do
       ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
     for (changed,reason) in [
         ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{lo+4}"),
@@ -1738,6 +1749,13 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
         let bad := Witness.Compare.graphWith ss
         ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
           s!"{context} invalid path initializer"
+  let sum := @Witness.ActionField.sumBody shadow
+  checkActionLocals shadow (Witness.Compare.graphWith (sum "n" "Bool" "x"))
+    s!"{label} sum before receiver" [⟨115,118⟩,⟨131,135⟩] (some true) false true true
+  for ss in [sum "x" "Bool" "x",sum "n" "Int" "x",sum "n" "Bool" "y"] do
+    let bad := Witness.Compare.graphWith ss
+    ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+      s!"{label} invalid sum initializer"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
