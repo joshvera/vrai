@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Preservation.ChoiceSyntax
 import Pipeline.Surface.Tr.Preservation.ReturnControl
 
 /-!
@@ -649,10 +650,7 @@ theorem gate_at {limit src} (v : Valid (model (gateAt limit)) "demo" src) :
     ∃ w, Arms 143 (gateAt limit) w ∧ w.names =
       [(⟨223,224⟩,"x"),(⟨211,212⟩,"x"),(⟨194,195⟩,"x"),(⟨182,183⟩,"x"),(⟨161,162⟩,"x")] ∧
       Resolved (model (gateAt limit)) src (w.types ++ sumWrites) w.names := by
-  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted
-    (.fork ⟨143,215⟩ (.returnX rfl (.fork ⟨166,203⟩
-      (.leaf (.literal 167 5) (.fork ⟨178,202⟩ (.fork ⟨179,201⟩ (.fork ⟨180,200⟩
-        (.returnX rfl .nil) .nil) .nil) .nil)) (.leaf (.read 204) .nil))) (.read 216 .nil)) v
+  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
   exact ⟨_,arms,rfl,res⟩
 
 theorem gate_arms : ∃ w, Arms 143 leafGuards w ∧ w.names =
@@ -832,11 +830,7 @@ theorem guarded_tail_at {delta src} (v : Valid (model (guardedTailAt delta)) "de
       [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨193,194⟩,"x"),(⟨182,183⟩,"x"),
         (⟨173,174⟩,"x"),(⟨169,170⟩,"x"),(⟨159,160⟩,"x"),(⟨157,158⟩,"x"),(⟨150,151⟩,"x")] ∧
       Resolved (model (guardedTailAt delta)) src (w.types ++ sumWrites) w.names := by
-  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted
-    (.read 143 (.fork ⟨153,229⟩ (.fork ⟨154,228⟩ (.fork ⟨155,227⟩
-      (.after ⟨161,202⟩ (.ofSyntax rfl)
-        (.leaf (.read 162) (.returnX rfl (.leaf (.read 186) .nil)))
-        (.returnX rfl .nil)) .nil) .nil) .nil)) v
+  obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
   exact ⟨_,arms,rfl,res⟩
 
 theorem guarded_tail_arms : ∃ w, Arms 143 guardedTail w ∧ w.names =
