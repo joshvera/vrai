@@ -260,8 +260,8 @@ experimental-preservation:
     echo "Verified 606 preservation audits, 18 observations and the guard mutation"
 
 # Private #249/#273 replay in a matching prebuilt Lean environment.
-# Pass the directory containing both extracted artifacts. The receipt binds
-# six input files here. It cannot establish provenance or Rust correctness.
+# Pass the directory containing both extracted artifacts. Recorded adapter
+# observations do not establish provenance or Rust correctness.
 [private]
 [positional-arguments]
 experimental-scalar-report artifacts:
@@ -292,15 +292,69 @@ experimental-scalar-report artifacts:
     if version != "scalar-v1":
         sys.exit("Unexpected scalar manifest version")
 
-    # Pass exactly the bytes hashed, without reopening any artifact.
+    # Check the complete receipt before replay. Never execute a recorded command.
+    files = {}
+    for key, expected_hash in hashes.items():
+        path = directory / key
+        if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
+            sys.exit(f"Missing scalar input {key} or unexpected link")
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != expected_hash:
+            sys.exit(f"Scalar input mismatch {key}")
+        files[key] = data
+
+    # These job status files sit outside the receipt.
+    for name, expected_status in (("hosted.exit", b"0\n"), ("replay.log", b"scalar replay matched\n")):
+        path = evidence / name
+        if not path.is_file() or path.read_bytes() != expected_status:
+            sys.exit(f"Missing or unexpected {name}")
+
+    tools = json.loads(files["tools.json"])
+    # The pinned drive.rs selects capture.spock / demo and seed 273.
+    adapter = "841b611a5ef3305e3065ac616d1709473434313fd6aa25fc4857b137938cf1b1"
+    if tools["adapter"] != adapter or tools["seed"] != 273:
+        sys.exit("Unexpected scalar adapter or seed")
+
+    def recorded(key, tool, *args):
+        executable, *argv = json.loads(files[key + ".argv"])
+        if (executable not in tools["hashes"] or Path(executable).name != tool or
+                argv != list(args) or files[key + ".exit"] != b"0\n" or files[key + ".err"]):
+            sys.exit(f"Unexpected command record {key}")
+        return files[key]
+
+    # Bind each mode to the same case directory as the Lean triple. The
+    # unsafe drive stops on the invariant. The two fault runs reject an edge.
+    def rejected(label, mode, end, reason):
+        raw = recorded("two/" + label, "scalar_drive", mode)
+        lines = raw.splitlines()
+        if (len(lines) != 5 or lines[2] != reason or
+                [json.loads(lines[i]) for i in (0, 1, 3, 4)] !=
+                [{"n": 0}, {"n": end}, {"state": {"n": 0}},
+                 {"action": "S::step", "args": [], "state": {"n": end}}]):
+            sys.exit(f"Unexpected adapter trace two/{label}")
+        return raw
+
+    source = files["two/capture.spock"]
+    if source[153:154] != b"2" or source[:153] + b"1" + source[154:] != files["one/capture.spock"]:
+        sys.exit("Unexpected scalar source control")
     parts = []
     for case in ("one", "two"):
-        for name in ("graph.json", "capture__demo.json", "verdict"):
-            key = f"{case}/{name}"
-            data = (directory / key).read_bytes()
-            if sha256(data).hexdigest() != hashes[key]:
-                sys.exit(f"Scalar input mismatch {key}")
-            parts.append(data)
+        graph = recorded(f"{case}/graph.json", "ast_dump", "--inventory", "capture.spock")
+        export = json.loads(recorded(f"{case}/export", "ir_dump", ".", "capture.spock"))
+        ir = files[f"{case}/capture__demo.json"]
+        verdict = recorded(f"{case}/verdict", "pipeline", "verdict", "graph.json", "demo")
+        if export["spec"] != "capture.spock" or export["model"] != "demo" or export["bytes"] != len(ir):
+            sys.exit(f"Unexpected export for {case}")
+        parts.extend((graph, ir, verdict))
+
+    if recorded("one/drive", "scalar_drive", "one") != b'{"n":0}\n{"n":1}\n{"n":1}\nmatched\n':
+        sys.exit("Unexpected adapter trace one/drive")
+    rejected("drive", "two", 2, b"invariant S::safe is violated at line 2")
+    mismatch = b"the spec's S::step gives n = 2, and the line says n = 1"
+    if rejected("fault", "off-by-one", 1, mismatch) != rejected("reset", "off-by-one", 1, mismatch):
+        sys.exit("Divergence did not repeat from reset")
+
+    # Pass exactly the bytes hashed, without reopening any artifact.
     result = subprocess.run(
         ["lean", "-j1", "-M", "1536", "--run", "scripts/PreservationTest.lean",
          "--experimental-scalar-report", run],
@@ -325,6 +379,10 @@ experimental-scalar-report artifacts:
     actual = [line for line in lines if line.startswith("hosted scalar ")]
     if actual != expected:
         sys.exit(f"Missing or unexpected scalar comparisons {actual}")
-    print(f"Run {run} matched six inputs against receipt {digest}")
-    print("Order is graph/IR/report")
+    print(f"Run {run} matched {len(files)} files against receipt {digest}")
+    print("Lean checks for demo / S::safe in graph/IR/report order")
     print(*actual, sep="\n")
+    print(f"Recorded Rust observations from reset, seed {tools['seed']}")
+    print("one matched 0 -> 1 -> 1")
+    print("two reached 0 -> 2 and violated S::safe")
+    print("two off-by-one repeated 0 -> 1 from reset, S::step expected 2")
