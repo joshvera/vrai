@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -270,6 +270,11 @@ experimental-preservation:
     Cases.ScalarDemo.repeat_endpoint Cases.ScalarDemo.finite_replay
     Cases.ScalarDemo.Sites.PreservedFile.finite_replay Cases.ScalarDemo.Sites.PreservedFile.replay_error
     Cases.sourceLine Cases.Trace.reflect_named
+    Cases.sourceHop Cases.Trace.forward_named
+    Cases.ScalarDemo.Sites.Comparison.placement Cases.ScalarDemo.Sites.Comparison.valid
+    Cases.ScalarDemo.Sites.Comparison.relocate Cases.ScalarDemo.Sites.Comparison.window
+    Cases.ScalarDemo.Sites.Comparison.atBytes_valid Cases.ScalarDemo.Sites.Comparison.overlap
+    Cases.ScalarDemo.Sites.Comparison.shifted
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -297,10 +302,30 @@ experimental-preservation:
     endpoint 9223372036854775806 (trace, clean, named) = (true, true, true)
     interior 9223372036854775806 (trace, clean, named) = (true, false, false)
     endpoint 9223372036854775807 (trace, clean, named) = (true, true, true)
-    interior 9223372036854775807 (trace, clean, named) = (true, false, false)""".splitlines()
+    interior 9223372036854775807 (trace, clean, named) = (true, false, false)
+    forward reset (true, false, true, true, false)
+    forward single (true, true, true, true, true)
+    forward repeat (true, true, true, true, true)
+    forward branch (true, true, true, true, true)
+    forward safe last (true, false, true, true, false)
+    forward past violation (true, true, true, true, true)
+    forward wrong index (true, true, true, true, false)
+    forward missing edge (false, true, false, true, false)
+    forward free stutter (false, true, false, true, false)
+    forward mixed first (false, true, true, false, false)
+    forward mixed last (false, true, true, false, false)
+    forward mixed middle (false, true, true, false, false)
+    forward overflow one (true, true, true, true, true)
+    forward overflow one extended (false, true, false, false, false)
+    forward overflow two (true, true, true, true, true)
+    forward overflow two extended (false, true, false, false, false)
+    forward last repeat (true, true, true, true, true)
+    invariant shift [301,311)
+    invariant touch [298,305)
+    invariant wide [298,311)""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 721 or len(set(observations)) != 27:
+    if len(set(audits)) != 730 or len(set(observations)) != 47:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

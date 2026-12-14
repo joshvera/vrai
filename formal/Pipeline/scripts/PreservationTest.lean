@@ -16,6 +16,8 @@ import Pipeline.Surface.Tr.Preservation.ScalarInvariance
 import Pipeline.Surface.Tr.Preservation.MethodMove
 import Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay
 import Pipeline.Surface.Tr.Preservation.NamedReflection
+import Pipeline.Surface.Tr.Preservation.NamedForward
+import Pipeline.Surface.Tr.Preservation.InvariantMove
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -267,7 +269,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.joint_neighbors, ``ScalarDemo.Sites.compact_move,
       ``ScalarDemo.repeat_endpoint, ``ScalarDemo.finite_replay,
       ``ScalarDemo.Sites.PreservedFile.finite_replay, ``ScalarDemo.Sites.PreservedFile.replay_error,
-      ``sourceLine, ``Trace.reflect_named] do
+      ``sourceLine, ``Trace.reflect_named,
+      ``sourceHop, ``Trace.forward_named,
+      ``ScalarDemo.Sites.Comparison.placement, ``ScalarDemo.Sites.Comparison.valid,
+      ``ScalarDemo.Sites.Comparison.relocate, ``ScalarDemo.Sites.Comparison.window,
+      ``ScalarDemo.Sites.Comparison.atBytes_valid, ``ScalarDemo.Sites.Comparison.overlap,
+      ``ScalarDemo.Sites.Comparison.shifted] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1758,6 +1765,96 @@ private def scalarAt (input : Int → Graph) : IO Unit := do
         Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete do
       throw (IO.userError s!"wrong relocated scalar witness for {q}")
 
+/-- Walk chronological source destinations, including duplicates. Check admission,
+endpoint failure, typed trace membership, cleanliness and named replay separately. -/
+private def forwardCase (label : String) (g : Graph) (ns : List Int) (i : Nat)
+    (expected : Bool × Bool × Bool × Bool × Bool) : IO Unit := do
+  let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label} invalid source")
+  let .ok t := accept g "demo" | throw (IO.userError s!"{label} refused")
+  unless t.invNames == ["safe"] && src.invariant.path == ["S","safe"] do
+    throw (IO.userError s!"{label} incorrect property")
+  let mut r := row "n" 0
+  unless expansion (initial src) == some [r] && predicate src.layout src.constraint r == some true do
+    throw (IO.userError s!"{label} incorrect reset")
+  let mut admitted := true
+  for n in ns do
+    let dst := row "n" n
+    let xs := expansion (successors src r)
+    admitted := admitted && xs.any (fun rows => rows.contains dst) &&
+      predicate src.layout src.constraint dst == some true
+    r := dst
+  let some holds := predicate src.layout src.invariant r | throw (IO.userError s!"{label} undefined invariant")
+  let tr := ((0 :: ns).map TypedTLA.Val.int).reverse
+  let m := t.model.M
+  let observed := (admitted, !holds, Pipeline.isTraceCB m tr,
+    Pipeline.Witness.clean m tr, Pipeline.Witness.replayNamedInvC m tr i)
+  unless observed == expected do throw (IO.userError s!"{label} unexpected {repr observed}")
+  IO.println s!"forward {label} {repr observed}"
+
+open ScalarDemo (request) in
+open SpockIR (i64max) in
+private def namedForward : IO Unit := do
+  let g := graph [] letChoice
+  let only := graph [] (choice Origin.onlyTwo)
+  forwardCase "reset" g [] 0 (true,false,true,true,false)
+  forwardCase "single" only [2] 0 (true,true,true,true,true)
+  forwardCase "repeat" only [2,2] 0 (true,true,true,true,true)
+  forwardCase "branch" g [1,1,2] 0 (true,true,true,true,true)
+  forwardCase "safe last" g [2,1,1] 0 (true,false,true,true,false)
+  forwardCase "past violation" g [2,1,2] 0 (true,true,true,true,true)
+  forwardCase "wrong index" g [1,1,2] 1 (true,true,true,true,false)
+  forwardCase "missing edge" g [3,2] 0 (false,true,false,true,false)
+  forwardCase "free stutter" only [0,2] 0 (false,true,false,true,false)
+  forwardCase "mixed first" (graph [] (choice Origin.overflowFirst)) [2] 0 (false,true,true,false,false)
+  forwardCase "mixed last" (graph [] (choice Origin.twoFirst)) [2] 0 (false,true,true,false,false)
+  forwardCase "mixed middle" (graph [] (choice Origin.middle)) [2] 0 (false,true,true,false,false)
+  forwardCase "overflow one" (request i64max) [i64max] 0 (true,true,true,true,true)
+  forwardCase "overflow one extended" (request i64max) [i64max,i64max] 0 (false,true,false,false,false)
+  forwardCase "overflow two" (request (i64max-1)) [i64max-1] 0 (true,true,true,true,true)
+  forwardCase "overflow two extended" (request (i64max-1)) [i64max-1,i64max-1] 0 (false,true,false,false,false)
+  forwardCase "last repeat" (request (i64max-2)) [i64max-2,i64max-2] 0 (true,true,true,true,true)
+
+open ScalarDemo.Sites ScalarDemo.Sites.Comparison in
+private def invariantMove : IO Unit := do
+  let build := fun (c : Comparison) => original.atFile .standard 42 (c.put .standard) .standard ⟨112,233⟩
+  let shift := atBytes 301 310
+  let touch := atBytes 298 304
+  let wide : Comparison := ⟨⟨300,303⟩,303,⟨299,305⟩,⟨305,307⟩,⟨298,311⟩⟩
+  for (label,c) in [("shift",shift),("touch",touch),("wide",wide)] do
+    let g := build c 2
+    let some s := Fragment.bounded g "demo" | throw (IO.userError "missing source")
+    unless invariantSpan s == c.root && s.invariant.path == ["S","safe"] do
+      throw (IO.userError "stale selected invariant")
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "front refused")
+    let cx := Fragment.Capture.predCx st "safe"
+    let some (.def_ id) := st.stateTy | throw (IO.userError "no state type")
+    let some (.def_ owner) := cx.tyAtRec 0 c.base | throw (IO.userError "no receiver")
+    let some .int := cx.tyAtRec 0 c.projection | throw (IO.userError "no field")
+    let some .int := cx.tyAtRec 0 c.two | throw (IO.userError "no literal")
+    let some .bool := cx.tyAtRec 0 c.root | throw (IO.userError "no lt")
+    unless id == owner do throw (IO.userError "wrong receiver")
+    for stale in [(⟨300,304⟩ : Span),⟨300,306⟩,⟨309,310⟩,⟨300,310⟩] do
+      unless (cx.tyAtRec 0 stale).isNone do throw (IO.userError "stale comparison key")
+    let .ok t := trFull st | throw (IO.userError "trFull failed")
+    unless t.invNames == ["safe"] do throw (IO.userError "wrong invariant")
+    let rest := st.tyAt.erase (0,c.base.lo,c.base.hi)
+    let .error _ := trFull {st with tyAt := rest.insert (0,300,304) (.def_ id)}
+      | throw (IO.userError "stale receiver key accepted")
+    let .error _ := trFull {st with tyAt := rest.insert (0,c.base.lo,c.base.hi) .int}
+      | throw (IO.userError "wrong receiver accepted")
+    scalarAt (build c)
+    let sp := invariantSpan s
+    IO.println s!"invariant {label} [{sp.lo},{sp.hi})"
+  for (label,c) in [("early",atBytes 297 304),("overlap",atBytes 301 306),("close",atBytes 301 311),
+      ("empty base",{shift with base := ⟨301,301⟩}),("field inside receiver",{shift with field := 304}),
+      ("short projection",{shift with projection := ⟨301,306⟩}),("empty literal",{shift with two := ⟨310,310⟩}),
+      ("short comparison",{shift with root := ⟨301,310⟩}),("late projection",{shift with projection := ⟨302,307⟩}),
+      ("late comparison",{shift with root := ⟨302,311⟩})] do
+    let g := build c 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError s!"{label} expected structural rejection")
+
 /-- Move the step without changing its meaning. The old local key
 lies inside the new literal. It cannot replace the new return key. -/
 private def scalarLayouts : IO Unit := do
@@ -2068,6 +2165,8 @@ private def replayOrigins : IO Unit := do
     checkReplay s!"{label} repeated" m [.int 2,.int 2,.int 2,.int 0] (true,!err,!err)
 
 #eval show IO Unit from do
+  namedForward
+  invariantMove
   namedReflection
   replayOrigins
   receiverOrders
