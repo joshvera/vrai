@@ -1,0 +1,1 @@
+{"version":1,"spec":"specs/lost_update.spock","model":"one_proc","outcome":{"kind":"ok"},"distinct":3,"generated":3,"depth":3,"seconds":0.000126083,"unchecked":[],"seen_set":"plain","distinct_by_depth":[1,2,3],"trace":[],"expected":"ok","expectation_matched":true,"passed":true,"warnings":[]}
