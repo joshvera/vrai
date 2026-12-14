@@ -28,6 +28,9 @@ pub struct Options {
     /// found: the seen set starts with room for them, instead of growing to it. Only a hint:
     /// it changes no answer.
     pub expected_distinct: Option<u64>,
+    /// Stop cleanly with `"Out of available memory"` if this process's physical footprint
+    /// exceeds this many bytes (in addition to the automatic host available-RAM safety floor).
+    pub max_memory_bytes: Option<u64>,
     /// Cone-of-influence dead-field projection for safety + deadlock models.
     /// Reduces distinct states while preserving exact safety/deadlock verdicts and replaying
     /// genuine concrete counterexamples on violation.
@@ -44,9 +47,17 @@ impl Default for Options {
             progress: false,
             max_distinct: None,
             expected_distinct: None,
+            max_memory_bytes: None,
             coi: false,
             por: false,
         }
+    }
+}
+
+impl Options {
+    /// Exact unreduced BFS (`coi: false, por: false`), for 1:1 TLC state-count parity.
+    pub fn exact() -> Self {
+        Self { coi: false, por: false, ..Self::default() }
     }
 }
 
@@ -68,6 +79,10 @@ pub struct Report {
     /// Examples for successful reachability queries, separate from a failure's trace.
     #[serde(default)]
     pub witnesses: Vec<Witness>,
+    /// Cumulative distinct states after each completed BFS level (used by `spock_lint` for
+    /// equal-depth comparisons when `--max-distinct` stops a search).
+    #[serde(default)]
+    pub distinct_by_depth: Vec<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,7 +131,8 @@ pub struct SearchStats {
     pub distinct_by_depth: Vec<u64>,
 }
 
-/// What a `--cover` search found for one goal: an action, a guard or a write (RFD0016). One type, so no criterion can call a goal unreachable after a
+/// What a `--cover` search found for one goal: an action, a guard, a write, a row of conditions or a
+/// MUMCUT point (RFD0016). One type, so no criterion can call a goal unreachable after a
 /// search the budget stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -245,6 +261,12 @@ impl Outcome {
         matches!(self, Outcome::Error { message, .. } if message.starts_with(ENGINE_FAILED))
     }
 
+    /// Whether the check stopped due to host or configured memory limits (never cached as a
+    /// model answer).
+    pub fn is_out_of_memory(&self) -> bool {
+        matches!(self, Outcome::Error { message, .. } if message == crate::memory::OUT_OF_MEMORY)
+    }
+
     pub fn trace(&self) -> &[State] {
         match self {
             Outcome::Ok | Outcome::AssumptionViolated { .. } => &[],
@@ -308,6 +330,10 @@ pub(crate) fn decode(program: &Program, store: &Store, w: Word, ty: Ty) -> Value
         Type::Bool => Value::Bool(w == Word::TRUE),
         Type::Int | Type::Nat | Type::Range { .. } => Value::Int(int_of(store, w)),
         Type::BitVec(_) => Value::BitVec(crate::bitvec::read(store, w)),
+        Type::Float(_) => Value::Float(crate::float::read(store, w)),
+        Type::Rational => Value::Rational(crate::rational::read(store, w)),
+        Type::Char => Value::Char(w.as_char()),
+        Type::String => Value::String(crate::text::read_str(store, w)),
         Type::Def(id) => match &program.def(*id).kind {
             TypeDefKind::Atoms(_) | TypeDefKind::Abstract => Value::Atom(*id, w.index()),
             TypeDefKind::Variant(ctors) => {
@@ -368,7 +394,7 @@ pub(crate) fn decode_overflowing(
 
 /// Field `i` of the layout of a state whose slots are `slots`, `overflow` as for
 /// [`decode_overflowing`].
-fn decode_field(
+pub(crate) fn decode_field(
     program: &Program,
     layout: &Layout,
     store: &Store,
@@ -381,7 +407,8 @@ fn decode_field(
         return decode(program, store, *map, at.ty);
     }
     if let (Some((first, n)), Type::Def(id)) = (at.parts, program.ty(at.ty)) {
-        let parts = (first..first + n).map(|j| decode_field(program, layout, store, slots, overflow, j as usize));
+        let parts = (first..first + n)
+            .map(|j| decode_field(program, layout, store, slots, overflow, j as usize));
         return Value::Struct(*id, parts.collect());
     }
     let (Some(keys), Type::Map(k, v)) = (at.keys, program.ty(at.ty)) else {

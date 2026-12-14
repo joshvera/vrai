@@ -184,6 +184,7 @@ impl Needs {
             Needs::Liveness if symmetry && renames => Some(Setting::Symmetry),
             Needs::Liveness | Needs::Probability => None,
             Needs::Branching if symmetry => Some(Setting::Symmetry),
+            Needs::Branching if model.view.is_some() => Some(Setting::View),
             Needs::Branching if fairness && unfair_paths => Some(Setting::Fairness),
             Needs::Branching if constraints => Some(Setting::Constraints),
             Needs::Branching => None,
@@ -198,24 +199,16 @@ impl Needs {
 
 /// `unchecked`'s [`CheckRefuses`]: `spock check` refuses the whole model for the first
 /// refusal it meets, so every property of the list is undecided then, not only the one named.
-/// It meets them in this order: past properties (`past::product::check_model`), any view
-/// (`compile`), then liveness and branching properties (the search). It names the first
-/// property of the refused kind, or for a view the first one listed.
+/// As in the search, past properties come first, then liveness, then branching.
+/// Name the first property of the refused kind.
 fn refused_by_check(unchecked: &mut [Unchecked], program: &Program) {
     let kind = |needs: Needs| {
         let setting = needs.check_refuses(program)?;
         let u = unchecked.iter().find(|u| u.needs == needs)?;
         Some(CheckRefuses { setting, property: u.name.clone() })
     };
-    let view = || {
-        program.model.view.as_ref()?;
-        let u = unchecked.first()?;
-        Some(CheckRefuses { setting: Setting::View, property: u.name.clone() })
-    };
-    let first = kind(Needs::Past)
-        .or_else(view)
-        .or_else(|| kind(Needs::Liveness))
-        .or_else(|| kind(Needs::Branching));
+    let first =
+        kind(Needs::Past).or_else(|| kind(Needs::Liveness)).or_else(|| kind(Needs::Branching));
     for u in unchecked {
         u.check_refuses = first.clone();
     }
@@ -891,6 +884,10 @@ fn shift(expr: &mut Expr, by: u32) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Rational(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Atom(..)
         | ExprKind::Const(_) => {}
         ExprKind::Local(l) => local(l),
@@ -977,13 +974,20 @@ fn shift_domain(domain: &mut Domain, by: u32) {
 fn shift_pattern(pattern: &mut Pattern, by: u32) {
     match pattern {
         Pattern::Bind(local) => local.0 += by,
-        Pattern::Ctor(_, _, patterns) | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+        Pattern::Ctor(_, _, patterns)
+        | Pattern::Struct(_, patterns)
+        | Pattern::Tuple(patterns)
+        | Pattern::Or(patterns) => {
             patterns.iter_mut().for_each(|pattern| shift_pattern(pattern, by));
         }
         Pattern::Wild
         | Pattern::Bool(_)
         | Pattern::Int(_)
         | Pattern::BitVec(_)
+        | Pattern::Float(_)
+        | Pattern::Rational(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_)
         | Pattern::Atom(..) => {}
     }
 }
