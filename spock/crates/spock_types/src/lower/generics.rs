@@ -14,6 +14,7 @@ use super::{
     Callable, Ctx, Lowerer, R, err,
     traits::{TraitDef, TraitImpl, TraitMethodSig, trait_impl_key},
 };
+use crate::lower::{defunc::FnOpacity, traits::Opaque};
 
 /// Upper bound on monomorphized instances of a single generic item (prevents infinite
 /// instantiation on polymorphic recursion).
@@ -755,9 +756,11 @@ impl<'a> Lowerer<'a> {
                     if let Some(sp) = f.self_param {
                         self.fn_self_mode.insert(id, sp.mode);
                     }
-                    let ret_op = self.type_expr_opaque(&f.ret, Some(tr_key));
-                    if ret_op.is_opaque() {
-                        self.fn_ret_opaque.insert(id, ret_op);
+                    if self.is_effect(tr_key) {
+                        let ret_op = self.type_expr_opaque(&f.ret, Some(tr_key));
+                        if ret_op.is_opaque() {
+                            self.fn_ret_opaque.insert(id, ret_op);
+                        }
                     }
                 }
                 Callable::Fn { id, params, ret }
@@ -781,7 +784,7 @@ impl<'a> Lowerer<'a> {
                 Callable::Action { id, params, ret }
             }
         };
-        self.record_signature(&key, f);
+        self.record_signature(&callable, f);
         self.callables.insert(key, callable);
         Ok(())
     }
@@ -801,6 +804,8 @@ impl<'a> Lowerer<'a> {
             self_mode: Option<SelfMode>,
             params: Vec<Ty>,
             ret: Ty,
+            explicit: FnOpacity,
+            result: Opaque,
         }
         let impl_ty = self.intern(Type::Def(imp.ty_id));
         let mut expected: HashMap<String, ExpectedMethod> = HashMap::new();
@@ -825,6 +830,8 @@ impl<'a> Lowerer<'a> {
                                 self_mode: m.self_param.map(|s| s.mode),
                                 params,
                                 ret,
+                                explicit: this.signature_opacity(&m.params, &m.ret),
+                                result: this.type_expr_opaque(&m.ret, Some(trait_key)),
                             },
                         );
                     }
@@ -889,9 +896,9 @@ impl<'a> Lowerer<'a> {
                     );
                 }
                 let key = trait_impl_key(&imp.ty_key, trait_key, mname);
-                let (got_params, got_ret) = match this.callables.get(&key) {
-                    Some(Callable::Fn { params, ret, .. })
-                    | Some(Callable::Action { params, ret, .. }) => (params.clone(), *ret),
+                let (got_params, got_ret, function, actual) = match this.callables.get(&key) {
+                    Some(Callable::Fn { id, params, ret }) => (params, *ret, Some(*id), this.fn_shapes.get(id)),
+                    Some(Callable::Action { id, params, ret }) => (params, *ret, None, this.action_shapes.get(id)),
                     _ => {
                         return err(
                             f.name.span,
@@ -931,6 +938,21 @@ impl<'a> Lowerer<'a> {
                             this.show(got_ret)
                         ),
                     );
+                }
+                if trait_item.keyword == ast::TraitKeyword::Trait {
+                    // Concrete type equality cannot distinguish explicit interfaces.
+                    // Inside the implementation Self is its implementing type. At
+                    // the call site only the declaration determines which results
+                    // (including tuple components) are Self.
+                    for (i, expected) in exp.explicit.params.iter().enumerate() {
+                        let got = actual.and_then(|s| s.params.get(i)).unwrap_or(&Opaque::None);
+                        this.check_shape(got, expected, f.name.span, "trait parameter")?;
+                    }
+                    let got = actual.map_or(&Opaque::None, |s| &s.ret);
+                    this.check_shape(got, &exp.explicit.ret, f.ret.span, "trait return value")?;
+                    if let Some(id) = function {
+                        this.fn_ret_opaque.insert(id, exp.result.clone());
+                    }
                 }
             }
             for m in &trait_item.items {
@@ -1064,15 +1086,14 @@ impl<'a> Lowerer<'a> {
             .zip(arg_tys.iter())
             .map(|(p, &t)| (p.text.clone(), t))
             .collect();
-        let (params, ret) = self.in_unit(unit, |this| {
+        let (params, ret, shape) = self.in_unit(unit, |this| {
             this.with_subst(subst.clone(), |this| {
                 let mut params = Vec::with_capacity(item.params.len());
                 for p in &item.params {
                     params.push(this.ty(&p.ty)?);
                 }
                 let ret = this.ty(&item.ret)?;
-                this.record_signature(&mangled, item);
-                Ok((params, ret))
+                Ok((params, ret, this.signature_opacity(&item.params, &item.ret)))
             })
         })?;
         let id = FnId(self.program.fns.len() as u32);
@@ -1085,6 +1106,9 @@ impl<'a> Lowerer<'a> {
             recursive: false,
             span: self.sp(item.span),
         });
+        if shape.has_interface() {
+            self.fn_shapes.insert(id, shape);
+        }
         if item.is_spec {
             self.spec_fns.insert(id);
         }
@@ -1271,9 +1295,9 @@ impl<'a> Lowerer<'a> {
             let ir_expr = opt_ir.expect("arg lowered");
             self.expect_ty(ir_expr.ty, expected, args[i].value.span)?;
             let expected_shape = self
-                .param_opaque
-                .get(&self.program.fns[id.index()].name)
-                .and_then(|parts| parts.get(i))
+                .fn_shapes
+                .get(&id)
+                .and_then(|s| s.params.get(i))
                 .unwrap_or(&super::traits::Opaque::None);
             self.check_binding(b, &ir_expr, expected_shape, "argument")?;
             final_args.push(self.coerce_expr(b, ir_expr, expected));

@@ -262,8 +262,9 @@ fn lower_prepared<'a>(
         action_self_mode: HashMap::new(),
         fn_self_mode: HashMap::new(),
         fn_ret_opaque: HashMap::new(),
-        param_opaque: HashMap::new(),
-        return_opaque: HashMap::new(),
+        dispatcher_results: HashMap::new(),
+        fn_shapes: HashMap::new(),
+        action_shapes: HashMap::new(),
         spec_fns: HashSet::new(),
         trait_actions: HashSet::new(),
         trait_ctor_actions: HashMap::new(),
@@ -1103,11 +1104,15 @@ struct Lowerer<'a> {
     action_self_mode: HashMap<ActionId, ast::SelfMode>,
     /// Receiver move/borrow mode for trait functions (non-trait fns default to Borrow).
     fn_self_mode: HashMap<FnId, ast::SelfMode>,
-    /// Return opacity of trait functions returning `Self` or `(Self, T)`.
+    /// Caller-visible trait results. A trait's Self is concrete inside its impl.
     fn_ret_opaque: HashMap<FnId, Opaque>,
-    /// Explicit `any` annotations keyed by qualified callable name, excluding receivers.
-    param_opaque: HashMap<String, Vec<Opaque>>,
-    return_opaque: HashMap<String, Opaque>,
+    /// Every generated dispatcher, including those returning concrete values.
+    /// Its display name can also be a user function's name.
+    dispatcher_results: HashMap<FnId, Opaque>,
+    /// Explicit interfaces on source declarations, excluding receivers. Synthetic
+    /// functions can have the same display name but never inherit these annotations.
+    fn_shapes: HashMap<FnId, defunc::FnOpacity>,
+    action_shapes: HashMap<ActionId, defunc::FnOpacity>,
     /// Functions marked `spec fn` (or calling one), forbidden in actions.
     spec_fns: HashSet<FnId>,
     /// Actions implementing trait methods (hidden from `enabled(..)` inside actions).
@@ -1222,13 +1227,13 @@ enum Arguments<'a> {
 
 impl Arguments<'_> {
     fn shapes<'a>(&'a self, lowerer: &'a Lowerer<'_>) -> &'a [Opaque] {
-        let key = match self {
+        let signature = match self {
             Self::Concrete => return &[],
             Self::Indirect(shapes) => return shapes,
-            Self::Function(id) => &lowerer.program.fns[id.index()].name,
-            Self::Action(id) => &lowerer.program.actions[id.index()].name,
+            Self::Function(id) => lowerer.fn_shapes.get(id),
+            Self::Action(id) => lowerer.action_shapes.get(id),
         };
-        lowerer.param_opaque.get(key).map_or(&[], Vec::as_slice)
+        signature.map_or(&[], |s| s.params.as_slice())
     }
 }
 
@@ -2863,9 +2868,11 @@ impl<'a> Lowerer<'a> {
                             self.fn_self_mode.insert(id, sp.mode);
                         }
                         let tr_key = self.qualify(tr);
-                        let ret_op = self.type_expr_opaque(&f.ret, Some(&tr_key));
-                        if ret_op.is_opaque() {
-                            self.fn_ret_opaque.insert(id, ret_op);
+                        if self.is_effect(&tr_key) {
+                            let ret_op = self.type_expr_opaque(&f.ret, Some(&tr_key));
+                            if ret_op.is_opaque() {
+                                self.fn_ret_opaque.insert(id, ret_op);
+                            }
                         }
                     }
                     Callable::Fn { id, params, ret }
@@ -2889,7 +2896,7 @@ impl<'a> Lowerer<'a> {
                     Callable::Action { id, params, ret }
                 }
             };
-            self.record_signature(&key, f);
+            self.record_signature(&callable, f);
             self.callables.insert(key, callable);
         }
         Ok(())
@@ -6810,7 +6817,7 @@ impl<'a> Lowerer<'a> {
                     let local = b.bind("(step)", call.state, e.span);
                     b.record_opacity(local, call.opaque);
                     let yielded = self.mk(ir::ExprKind::Local(local), call.state, e.span);
-                    self.check_binding(b, &yielded, &b.action_return, "action return value")?;
+                    self.check_action_return(b, &yielded)?;
                     return Ok(ir::Step::Bind {
                         local,
                         action: call.action,
@@ -6819,7 +6826,7 @@ impl<'a> Lowerer<'a> {
                     });
                 }
                 let yielded = self.expr(b, e, Some(state))?;
-                self.check_binding(b, &yielded, &b.action_return, "action return value")?;
+                self.check_action_return(b, &yielded)?;
                 Ok(ir::Step::Yield(yielded))
             }
         }
@@ -7108,10 +7115,15 @@ impl<'a> Lowerer<'a> {
 
     // The model.
 
+    fn check_state_function(&self, id: FnId, span: Span, result: &str) -> R<()> {
+        self.check_concrete_args(Arguments::Function(id).shapes(self), span)?;
+        self.check_shape(&self.fn_result_opaque(id), &Opaque::None, span, result)
+    }
+
     fn state_callback(&mut self, e: &Expr, what: &str) -> R<(String, Callable<'a>)> {
         let (name, callable) = self.callable(e, what)?;
         if let Callable::Fn { id, .. } = &callable {
-            self.check_concrete_args(Arguments::Function(*id).shapes(self), e.span)?;
+            self.check_state_function(*id, e.span, "state callback result")?;
         }
         Ok((name, callable))
     }
@@ -7339,6 +7351,7 @@ impl<'a> Lowerer<'a> {
         if let Some(message) = problem {
             return err(value.span, message);
         }
+        self.check_state_action(id, value.span)?;
         // Each call is a step of the line, so a path's calls form one chain: the first on
         // `self`, each one after on the state the call before it gave (RFD0008 slice 2,
         // phase B). A call on any other state would be a branch, not a step after the last.
@@ -8145,7 +8158,7 @@ impl<'a> Lowerer<'a> {
                     if self.program.ty(ret) == &Type::Bool
                         && params.iter().all(|p| *p == state) =>
                 {
-                    self.check_concrete_args(Arguments::Function(id).shapes(self), e.span)?;
+                    self.check_state_function(id, e.span, "temporal predicate result")?;
                     match params.len() {
                         1 => Ok(T::State(id, Vec::new())),
                         2 => {

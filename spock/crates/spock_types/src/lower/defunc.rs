@@ -38,6 +38,12 @@ pub(super) struct FnOpacity {
     pub(super) ret: Opaque,
 }
 
+impl FnOpacity {
+    pub(super) fn has_interface(&self) -> bool {
+        self.ret.is_opaque() || self.params.iter().any(Opaque::is_opaque)
+    }
+}
+
 /// One closure or named-function arm lowered into a defunctionalized `__Fn_N` variant.
 pub(super) struct ClosureArm {
     pub(super) ctor_idx: u32,
@@ -113,9 +119,7 @@ impl<'a> Lowerer<'a> {
             span: ir_span,
         });
 
-        if sig.opacity.ret.is_opaque() {
-            self.fn_ret_opaque.insert(apply_fn, sig.opacity.ret.clone());
-        }
+        self.dispatcher_results.insert(apply_fn, sig.opacity.ret.clone());
         self.fn_types.push(FnTypeEntry {
             sig: sig.clone(),
             type_id,

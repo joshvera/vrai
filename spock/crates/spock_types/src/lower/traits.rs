@@ -15,6 +15,7 @@ use spock_syntax::{
 };
 
 use super::{ActiveImpls, Body, Callable, IntoSyntax, Lowerer, R, TypeName, Unit, err};
+use crate::lower::defunc::FnOpacity;
 
 /// Abstract opacity shape of a lowered expression or local.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -998,162 +999,16 @@ impl<'a> Lowerer<'a> {
                 (def.unit, def.item, def.impls.clone(), def.bound, def.bound_key.clone())
             };
 
-            // Verify every `impl Trait for Concrete` against `trait_item`.
+            // Both trait paths must validate the same declared interfaces, including
+            // implementations other than the selected one.
             for imp in &impls {
-                let impl_ty = self.intern(Type::Def(imp.ty_id));
-                // Lower expected trait method signatures with `Self = impl_ty`.
-                struct ExpectedMethod {
-                    kind: FnKind,
-                    is_spec: bool,
-                    self_mode: Option<SelfMode>,
-                    params: Vec<Ty>,
-                    ret: Ty,
-                }
-                let mut expected: HashMap<String, ExpectedMethod> = HashMap::new();
-                self.in_unit(trait_unit, |this| {
-                    let prev_self = this.self_ty.replace(impl_ty);
-                    let res = (|| {
-                        for m in &trait_item.items {
-                            let mut params = Vec::new();
-                            if m.self_param.is_some() {
-                                params.push(impl_ty);
-                            }
-                            for p in &m.params {
-                                params.push(this.ty(&p.ty)?);
-                            }
-                            let ret = this.ty(&m.ret)?;
-                            expected.insert(
-                                m.name.text.clone(),
-                                ExpectedMethod {
-                                    kind: m.kind,
-                                    is_spec: m.is_spec,
-                                    self_mode: m.self_param.map(|s| s.mode),
-                                    params,
-                                    ret,
-                                },
-                            );
-                        }
-                        Ok(())
-                    })();
-                    this.self_ty = prev_self;
-                    res
-                })?;
-
-                let mut implemented = HashSet::new();
-                self.in_unit(imp.unit, |this| {
-                    for f in &imp.item.items {
-                        let mname = &f.name.text;
-                        let Some(exp) = expected.get(mname) else {
-                            if trait_item.keyword == ast::TraitKeyword::Trait {
-                                return err(
-                                    f.name.span,
-                                    format!("`{mname}` is not a member of trait `{trait_key}`"),
-                                );
-                            }
-                            // Effect handlers may have private helpers.
-                            continue;
-                        };
-                        implemented.insert(mname.clone());
-                        if f.kind != exp.kind {
-                            let want = if exp.kind == FnKind::Action { "action" } else { "fn" };
-                            return err(
-                                f.name.span,
-                                format!(
-                                    "`{mname}` in `impl {trait_key} for {}` must be `{want}`",
-                                    imp.ty_key
-                                ),
-                            );
-                        }
-                        if f.is_spec != exp.is_spec {
-                            let msg = if exp.is_spec {
-                                format!(
-                                    "`{mname}` in `impl {trait_key} for {}` must be `spec fn`",
-                                    imp.ty_key
-                                )
-                            } else {
-                                format!(
-                                    "`{mname}` is not a `spec fn` in trait `{trait_key}`"
-                                )
-                            };
-                            return err(f.name.span, msg);
-                        }
-                        let got_self = f.self_param.map(|s| s.mode);
-                        if got_self != exp.self_mode {
-                            let desc = |m: Option<SelfMode>| match m {
-                                None => "no `self`",
-                                Some(SelfMode::Move) => "`self`",
-                                Some(SelfMode::Borrow) => "`&self`",
-                            };
-                            return err(
-                                f.name.span,
-                                format!(
-                                    "`{mname}` in `impl {trait_key} for {}` expects {}, found {}",
-                                    imp.ty_key,
-                                    desc(exp.self_mode),
-                                    desc(got_self)
-                                ),
-                            );
-                        }
-                        let key = trait_impl_key(&imp.ty_key, &trait_key, mname);
-                        let (got_params, got_ret) = match this.callables.get(&key) {
-                            Some(Callable::Fn { params, ret, .. })
-                            | Some(Callable::Action { params, ret, .. }) => {
-                                (params.clone(), *ret)
-                            }
-                            _ => {
-                                return err(
-                                    f.name.span,
-                                    format!("`{mname}` in `impl {trait_key}` cannot return a formula"),
-                                );
-                            }
-                        };
-                        if got_params.len() != exp.params.len() {
-                            return err(
-                                f.name.span,
-                                format!(
-                                    "`{mname}` in `impl {trait_key} for {}` takes {} parameters, trait expects {}",
-                                    imp.ty_key,
-                                    got_params.len(),
-                                    exp.params.len()
-                                ),
-                            );
-                        }
-                        for (gp, ep) in got_params.iter().zip(exp.params.iter()) {
-                            if gp != ep {
-                                return err(
-                                    f.name.span,
-                                    format!(
-                                        "parameter type mismatch in `{mname}`: trait `{trait_key}` expects {}, found {}",
-                                        this.show(*ep),
-                                        this.show(*gp)
-                                    ),
-                                );
-                            }
-                        }
-                        if got_ret != exp.ret {
-                            return err(
-                                f.ret.span,
-                                format!(
-                                    "return type mismatch in `{mname}`: trait `{trait_key}` expects {}, found {}",
-                                    this.show(exp.ret),
-                                    this.show(got_ret)
-                                ),
-                            );
-                        }
-                    }
-                    for m in &trait_item.items {
-                        if !implemented.contains(&m.name.text) {
-                            return err(
-                                imp.item.span,
-                                format!(
-                                    "`impl {trait_key} for {}` is missing `{}`",
-                                    imp.ty_key, m.name.text
-                                ),
-                            );
-                        }
-                    }
-                    Ok(())
-                })?;
+                self.check_single_trait_impl(
+                    &trait_key,
+                    trait_unit,
+                    trait_item,
+                    &HashMap::new(),
+                    imp,
+                )?;
             }
 
             // Populate `methods` table for the bound implementation (used for dispatch & opacity).
@@ -1235,16 +1090,26 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    /// The concrete IR type cannot distinguish an implementation from its interface.
-    /// Record explicit annotations before lowering callers, including forward calls.
-    pub(super) fn record_signature(&mut self, key: &str, f: &ast::FnItem) {
-        let shapes: Vec<_> = f.params.iter().map(|p| self.type_expr_opaque(&p.ty, None)).collect();
-        if shapes.iter().any(Opaque::is_opaque) {
-            self.param_opaque.insert(key.to_owned(), shapes);
+    pub(super) fn signature_opacity(&mut self, params: &[ast::Param], ret: &TypeExpr) -> FnOpacity {
+        FnOpacity {
+            params: params.iter().map(|p| self.type_expr_opaque(&p.ty, None)).collect(),
+            ret: self.type_expr_opaque(ret, None),
         }
-        let shape = self.type_expr_opaque(&f.ret, None);
-        if shape.is_opaque() {
-            self.return_opaque.insert(key.to_owned(), shape);
+    }
+
+    pub(super) fn record_signature(&mut self, callable: &Callable<'_>, f: &ast::FnItem) {
+        let shape = self.signature_opacity(&f.params, &f.ret);
+        if !shape.has_interface() {
+            return;
+        }
+        match callable {
+            Callable::Fn { id, .. } => {
+                self.fn_shapes.insert(*id, shape);
+            }
+            Callable::Action { id, .. } => {
+                self.action_shapes.insert(*id, shape);
+            }
+            Callable::Formula { .. } => {}
         }
     }
 
@@ -1277,18 +1142,16 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(super) fn fn_result_opaque(&self, id: FnId) -> Opaque {
-        self.fn_ret_opaque
+        self.dispatcher_results
             .get(&id)
-            .or_else(|| self.return_opaque.get(&self.program.fns[id.index()].name))
+            .or_else(|| self.fn_ret_opaque.get(&id))
+            .or_else(|| self.fn_shapes.get(&id).map(|s| &s.ret))
             .cloned()
             .unwrap_or(Opaque::None)
     }
 
     pub(super) fn action_result_opaque(&self, id: ActionId) -> Opaque {
-        self.return_opaque
-            .get(&self.program.actions[id.index()].name)
-            .cloned()
-            .unwrap_or(Opaque::None)
+        self.action_shapes.get(&id).map_or(Opaque::None, |s| s.ret.clone())
     }
 
     pub(super) fn check_concrete_args(&self, params: &[Opaque], span: Span) -> R<()> {
@@ -1298,9 +1161,12 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
+    pub(super) fn check_action_return(&self, b: &Body, value: &ir::Expr) -> R<()> {
+        self.check_binding(b, value, &b.action_return, "action return value")
+    }
+
     pub(super) fn check_return(&self, b: &Body, id: FnId, value: &ir::Expr) -> R<()> {
-        let expected =
-            self.return_opaque.get(&self.program.fns[id.index()].name).unwrap_or(&Opaque::None);
+        let expected = self.fn_shapes.get(&id).map_or(&Opaque::None, |s| &s.ret);
         self.check_binding(b, value, expected, "return value")
     }
 
@@ -1309,7 +1175,8 @@ impl<'a> Lowerer<'a> {
         if self.field_opaque.is_empty()
             && b.local_opaque.is_empty()
             && self.fn_ret_opaque.is_empty()
-            && self.return_opaque.is_empty()
+            && self.dispatcher_results.is_empty()
+            && self.fn_shapes.is_empty()
         {
             return Opaque::None;
         }
@@ -1363,7 +1230,7 @@ impl<'a> Lowerer<'a> {
             let mut changed = false;
             for (idx, f) in self.program.fns.iter().enumerate() {
                 let id = FnId(idx as u32);
-                if f.name.starts_with("__apply_") {
+                if self.dispatcher_results.contains_key(&id) {
                     let mut check_arm = |tid: TypeId, ci: u32, arm_body: &ir::Expr| {
                         if spec_ctors.contains(&(tid, ci)) {
                             return;

@@ -11,7 +11,7 @@ use spock_syntax::{
     ast::{self, TypeExpr, TypeExprKind},
 };
 
-use super::{Body, Callable, Lowerer, R, generics::MonoBody};
+use super::{Arguments, Body, Callable, Lowerer, R, generics::MonoBody};
 
 /// Built-in type names an impl may name.
 const BUILTINS: [&str; 7] = ["Bool", "Int", "Nat", "Option", "Set", "Seq", "Map"];
@@ -62,7 +62,14 @@ impl<'a> Lowerer<'a> {
         match self.callables.get(&key).cloned() {
             Some(Callable::Fn { id, params, ret }) if params.first() == Some(&recv.ty) => {
                 let mut lowered = vec![recv];
-                lowered.extend(self.call_args(b, args, &params[1..], &key, span)?);
+                lowered.extend(self.checked_args(
+                    b,
+                    args,
+                    &params[1..],
+                    &key,
+                    span,
+                    Arguments::Function(id),
+                )?);
                 Ok(Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span)))
             }
             _ => Ok(Err((recv, None))),

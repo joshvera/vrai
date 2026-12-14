@@ -30,7 +30,7 @@ impl<'a> Lowerer<'a> {
             return Ok(());
         }
 
-        let ghost_info = compute_ghost_info(&self.program);
+        let ghost_info = compute_ghost_info(self);
         let steps_to_ids: HashSet<ActionId> = self.steps_to.values().copied().collect();
 
         for (idx, action) in self.program.actions.iter().enumerate() {
@@ -92,7 +92,7 @@ fn struct_fields_of(p: &Program, id: TypeId) -> Option<&[ir::Field]> {
 }
 
 struct GhostInfo {
-    /// Regular (non-`__apply_*`) functions whose bodies read a ghost field (transitively).
+    /// Functions other than generated dispatchers whose bodies read a ghost field (transitively).
     fn_reads_ghost: HashSet<FnId>,
     /// Defunctionalized closure / fn-ref constructors `(type_id, ctor_idx)` whose arm body in
     /// `__apply_*` reads a ghost field (transitively). Tracked per arm so a clean closure of
@@ -103,7 +103,8 @@ struct GhostInfo {
 type CtorKey = (TypeId, u32);
 type GhostEdges = (Vec<FnId>, Vec<CtorKey>);
 
-fn compute_ghost_info(p: &Program) -> GhostInfo {
+fn compute_ghost_info(lowerer: &Lowerer<'_>) -> GhostInfo {
+    let p = &lowerer.program;
     let mut fn_reads_ghost: HashSet<FnId> = HashSet::new();
     let mut ghost_ctors: HashSet<CtorKey> = HashSet::new();
     let mut fn_edges: HashMap<FnId, GhostEdges> = HashMap::new();
@@ -111,7 +112,7 @@ fn compute_ghost_info(p: &Program) -> GhostInfo {
 
     for (i, f) in p.fns.iter().enumerate() {
         let fid = FnId(i as u32);
-        if f.name.starts_with("__apply_") {
+        if lowerer.dispatcher_results.contains_key(&fid) {
             if let K::Match { arms, .. } = &f.body.kind {
                 for (pat, arm_body) in arms {
                     if let Pattern::Ctor(tid, ci, _) = pat {

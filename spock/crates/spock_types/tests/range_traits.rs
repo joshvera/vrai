@@ -914,3 +914,278 @@ fn generated_state_calls_require_concrete_inputs() {
             .unwrap();
     }
 }
+
+fn echo_model(result: &str, body: &str) -> String {
+    with_methods()
+        .replace("trait Cell<T> {", "trait Cell<T> { fn echo(&self) -> Self;")
+        .replace(
+            "impl Cell<0..3> for Bit {",
+            &format!("impl Cell<0..3> for Bit {{ fn echo(&self) -> {result} {{ self }}"),
+        )
+        .replace(
+            "impl Cell<0..4> for Other {",
+            "impl Cell<0..4> for Other { fn echo(&self) -> Self { self }",
+        )
+        .replace("impl S {", &format!("impl S {{ fn probe(&self) -> Bool {{ {body} }}"))
+}
+
+#[test]
+fn trait_declaration_controls_the_result_even_for_a_concrete_impl_spelling() {
+    for spelling in ["Bit", "Self"] {
+        assert_opacity(
+            load_single(&echo_model(spelling, "self.a.echo().v")),
+            "fields cannot be read",
+        );
+        load_single(&echo_model(spelling, "self.a.echo().read()")).unwrap();
+    }
+}
+
+#[test]
+fn nested_trait_results_preserve_only_the_declared_components() {
+    let src = echo_model("Bit", "let (_, (cell, _)) = self.a.echo(); cell.v")
+        .replace("echo(&self) -> Self;", "echo(&self) -> (Bool, (Self, Bit));")
+        .replace(
+            "echo(&self) -> Bit { self }",
+            "echo(&self) -> (Bool, (Bit, Bit)) { (true, (self, self)) }",
+        )
+        .replace(
+            "echo(&self) -> Self { self }",
+            "echo(&self) -> (Bool, (Self, Bit)) { (true, (self, Bit { v: true })) }",
+        );
+    assert_opacity(load_single(&src), "fields cannot be read");
+    load_single(
+        &src.replace("(cell, _)", "(cell, public)").replace("cell.v", "cell.read() && public.v"),
+    )
+    .unwrap();
+}
+
+fn random_model(outcome: &str) -> String {
+    with_methods().replace(
+        "impl S {",
+        &format!(
+            "
+        action reveal(x: any Cell<0..3>) -> Bit {{ random i in {{true}} {{ {outcome} }} }}
+        impl S {{ fn probe(&self) -> Bool {{ steps_to(reveal(self.a), Bit {{ v: true }}) }}"
+        ),
+    )
+}
+
+#[test]
+fn random_outcomes_obey_the_same_action_return_check_as_yields() {
+    for outcome in ["x", "let y = x; y", "if i { Bit { v: true } } else { x }"] {
+        assert_opacity(load_single(&random_model(outcome)), "action return value");
+    }
+    let concrete = random_model("x")
+        .replace("reveal(x: any Cell<0..3>)", "reveal(x: Bit)")
+        .replace("reveal(self.a)", "reveal(Bit { v: false })");
+    load_single(&concrete).unwrap();
+    let typed = random_model("x")
+        .replace("-> Bit { random", "-> any Cell<0..3> { random")
+        .replace("steps_to(reveal(self.a), Bit { v: true })", "enabled(reveal(self.a))");
+    load_single(&typed).unwrap();
+    assert_opacity(
+        load_single(&typed.replace("in {true} { x }", "in {true} { Bit { v: i } }")),
+        "action return value",
+    );
+}
+
+fn refinement_model(mapping: &str) -> String {
+    with_methods().replace(
+        "model m {",
+        &format!(
+            "
+        {mapping}
+        action start() -> Bit {{ Bit {{ v: true }} }}
+        action advance(x: Bit) -> Bit {{ require x.v; x }}
+        spec hi {{ init = start; next = advance; }}
+        model m {{ refines = [hi via project];"
+        ),
+    )
+}
+
+#[test]
+fn generated_refinement_calls_require_a_concrete_image() {
+    let src = refinement_model("fn project(s: S) -> any Cell<0..3> { s.a }");
+    assert_opacity(load_single(&src), "refinement");
+    load_single(&refinement_model("fn project(s: S) -> Bit { Bit { v: s.a.read() } }")).unwrap();
+}
+
+#[test]
+fn generated_refinement_calls_cannot_invent_an_interface_input() {
+    let src = refinement_model("fn project(s: any Cell<0..3>) -> Bit { Bit { v: s.read() } }")
+        .replace("init = S::init; next = S::next;", "init = start; next = advance;");
+    assert_opacity(load_single(&src), "callback argument");
+    load_single(&src.replace("s: any Cell<0..3>", "s: Bit").replace("s.read()", "s.v")).unwrap();
+}
+
+fn collision_model(body: &str) -> String {
+    with_methods().replace(
+        "impl S {",
+        &format!(
+            "
+        fn __apply_0(s: S) -> any Cell<0..3> {{ s.a }}
+        fn inspect(x: any Cell<0..3>) -> Bool {{ x.read() }}
+        fn concrete(x: Bit) -> Bool {{ x.v }}
+        fn make(s: S) -> Bit {{ Bit {{ v: false }} }}
+        impl S {{ fn probe(&self) -> Bool {{ {body} }}"
+        ),
+    )
+}
+
+#[test]
+fn a_user_function_cannot_lend_its_interface_to_a_concrete_dispatcher() {
+    load_single(&collision_model("let f = make; f(self).v")).unwrap();
+    assert_opacity(load_single(&collision_model("let f = make; inspect(f(self))")), "argument");
+    load_single(&collision_model("let f = make; concrete(f(self)) && __apply_0(self).read()"))
+        .unwrap();
+    assert_opacity(
+        load_single(&collision_model("let f = __apply_0; f(self).v")),
+        "fields cannot be read",
+    );
+}
+
+#[test]
+fn plain_and_instantiated_trait_results_use_the_same_rule() {
+    let src = echo_model("Bit", "self.a.echo().v")
+        .replace("Cell<T>", "Cell")
+        .replace("Cell<0..3>", "Cell")
+        .replace("Cell::<0..3>", "Cell")
+        .lines()
+        .filter(|line| !line.contains("Other"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_opacity(load_single(&src), "fields cannot be read");
+    load_single(&src.replace("echo().v", "echo().read()")).unwrap();
+}
+
+#[test]
+fn explicit_trait_parameters_and_results_must_agree_even_when_ir_types_match() {
+    let src = echo_model("Bit", "true")
+        .replace("echo(&self) -> Self;", "echo(&self, x: any Cell<0..3>) -> any Cell<0..3>;")
+        .replace(
+            "echo(&self) -> Bit { self }",
+            "echo(&self, x: any Cell<0..3>) -> any Cell<0..3> { x }",
+        )
+        .replace(
+            "echo(&self) -> Self { self }",
+            "echo(&self, x: any Cell<0..3>) -> any Cell<0..3> { x }",
+        );
+    load_single(&src).unwrap();
+    let bad_ret = src.replace("-> any Cell<0..3> { x }", "-> Bit { Bit { v: true } }");
+    assert_opacity(load_single(&bad_ret), "trait return");
+    let bad_arg = src
+        .replace("x: any Cell<0..3>) -> any Cell<0..3> { x }", "x: Bit) -> any Cell<0..3> { x }");
+    assert_opacity(load_single(&bad_arg), "trait parameter");
+}
+
+#[test]
+fn user_and_generated_function_names_are_independent_in_both_directions() {
+    let src = collision_model("let f = make; inspect(f(self))");
+    assert_opacity(load_single(&src), "argument");
+    let reversed = collision_model("let f = project; f(self).v")
+        .replace("fn __apply_0(", "fn project(")
+        .replace("fn make(", "fn __apply_0(");
+    assert_opacity(load_single(&reversed), "fields cannot be read");
+    load_single(&reversed.replace("f(self).v", "f(self).read() && __apply_0(self).v")).unwrap();
+}
+
+#[test]
+fn state_views_cannot_erase_an_explicit_interface() {
+    let src = with_methods().replace(
+        "model m {",
+        "
+        fn image(s: S) -> any Cell<0..3> { s.a }
+        model m { view = image;",
+    );
+    assert_opacity(load_single(&src), "state callback result");
+    load_single(&src.replace("-> any Cell<0..3> { s.a }", "-> Bool { s.a.read() }")).unwrap();
+}
+
+#[test]
+fn generated_ranking_calls_cannot_invent_an_interface_input() {
+    let src = with_methods().replace(
+        "model m { init = S::init; next = S::next; }",
+        "
+        action start() -> Bit { Bit { v: true } }
+        action advance(x: Bit) -> Bit { x }
+        fn done(x: Bit) -> Bool { x.v }
+        fn live() -> Temporal { eventually(done) }
+        fn rank(x: any Cell<0..3>) -> Int { if x.read() { 0 } else { 1 } }
+        model m { init = start; next = advance; properties = [live];
+                  rankings = [ranking(live, [(rank, none)])]; }",
+    );
+    assert_opacity(load_single(&src), "callback argument");
+    load_single(&src.replace("x: any Cell<0..3>", "x: Bit").replace("x.read()", "x.v")).unwrap();
+}
+
+#[test]
+fn a_dispatcher_prefix_does_not_exempt_user_functions_from_spec_isolation() {
+    let src = with_methods()
+        .replace(
+            "impl S {",
+            "
+            spec fn original(s: S) -> Bool { s.a.read() }
+            fn __apply_0(s: S) -> Bool { original(s) }
+            impl S {",
+        )
+        .replace("next(self) -> S { self }", "next(self) -> S { require __apply_0(self); self }");
+    for name in ["ordinary", "__apply_0"] {
+        let renamed = src.replace("__apply_0", name);
+        let error = load_single(&renamed).unwrap_err();
+        assert!(error.contains("uses a `spec fn`"), "{error}");
+        load_single(&renamed.replace("spec fn", "fn")).unwrap();
+    }
+}
+
+#[test]
+fn a_dispatcher_prefix_does_not_hide_ghost_reads() {
+    let src = "struct S { #h: Bool, v: Bool }
+        fn __apply_0(s: S) -> Bool { s.#h }
+        impl S {
+            action init() -> S { S { #h: true, v: true } }
+            action next(self) -> S { require __apply_0(self); self }
+        }
+        model m { init = S::init; next = S::next; }";
+    if !cfg!(feature = "experimental-upstream") {
+        assert_eq!(load_single(src).unwrap_err(), "unsupported ghost fields");
+        return;
+    }
+    for name in ["ordinary", "__apply_0"] {
+        let renamed = src.replace("__apply_0", name);
+        let error = load_single(&renamed).unwrap_err();
+        assert!(error.contains("cannot depend on a ghost"), "{error}");
+        load_single(&renamed.replace("s.#h", "s.v")).unwrap();
+    }
+}
+
+#[test]
+fn stamped_methods_use_the_declared_argument_interface() {
+    let src = with_methods().replace(
+        "impl S {",
+        "
+        impl Bool { fn test_cell(self, x: any Cell<0..3>) -> Bool { x.read() } }
+        impl S { fn probe(&self) -> Bool { true.test_cell(self.a) }",
+    );
+    load_single(&src).unwrap();
+    assert_opacity(
+        load_single(&src.replace("test_cell(self.a)", "test_cell(Bit { v: true })")),
+        "argument",
+    );
+}
+
+#[test]
+fn a_log_action_cannot_exchange_opaque_values_as_concrete_lines_or_states() {
+    let src = with_methods().replace(
+        "model m { init = S::init; next = S::next; }",
+        "
+        impl Bit {
+            action start() -> Bit { Bit { v: true } }
+            action advance(self) -> Bit { self }
+            action parse(self, line: any Cell<0..3>) -> any Cell<0..3> { line }
+        }
+        model m { init = Bit::start; next = Bit::advance; log = Bit::parse; }",
+    );
+    assert_opacity(load_single(&src), "callback argument");
+    load_single(&src.replace("line: any Cell<0..3>) -> any Cell<0..3>", "line: Bit) -> Bit"))
+        .unwrap();
+}
