@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentTypedVisit
+import Pipeline.Surface.Tr.FragmentScopeRun
 
 /-! # Experimental F0019 / #248, restoring an operand's scope and recording its root -/
 
@@ -26,19 +26,37 @@ theorem Operand.length (side : Operand s ρ o sel e ps n) : ps.length = width e 
     | done tail => obtain ⟨_,_,rfl,_⟩ := tail; rfl
     | step _ _ _ _ ih => simp [ih]
 
+/-- The original shallow operands are a special case with the same marks. -/
+theorem Operand.atDepth (d : Nat) (side : Operand s ρ o sel e ps n) :
+    Scoped.Tree s o sel (d+2) e ρ ps n := by
+  cases side with
+  | direct a => exact Or.inl ⟨_,a,rfl,rfl⟩
+  | @block ss e p sp ps n chain =>
+    refine Or.inr ⟨ss,e,p,sp,ps,n,rfl,?_,rfl,rfl⟩
+    induction chain with
+    | done tail => exact .done (Or.inl tail)
+    | step b name init _ ih => exact .step b name init ih
+
+theorem Operand.scoped (side : Operand s ρ o sel e ps n) :
+    Scoped.Tree s o sel 15 e ρ ps n := side.atDepth 13
+
+theorem Operand.writes_eq (side : Operand s ρ o sel e ps n) :
+    Scoped.writes ps = ordered ps := by
+  cases side with
+  | direct atom => cases atom <;> rfl
+  | @block ss e p sp ps n chain =>
+    change Scoped.writes ps ++ [.root o sp] = ps ++ [.root o sp]
+    suffices Scoped.writes ps = ps by rw [this]
+    induction chain with
+    | done endpt => obtain ⟨_,atom,rfl,_⟩ := endpt; cases atom <;> rfl
+    | step b _ atom _ ih =>
+      generalize b.value = value at atom
+      cases atom <;> simp [Scoped.writes,ih]
+
 theorem Operand.probe (side : Operand s ρ o sel e ps n) (a : Context base s h ρ p st) :
     (needsContextAt checkDepth e).run st = .ok (Fragment.needsContext 15 e,st) ∧
       untypedLiteral e = false := by
-  cases side with
-  | direct atom =>
-    refine ⟨atom.probe a 14 99999,?_⟩
-    cases atom <;> rfl
-  | block chain =>
-    cases chain with
-    | done tail =>
-      obtain ⟨_,atom,_⟩ := tail
-      exact ⟨atom.probe a 13 99998,rfl⟩
-    | step => exact ⟨rfl,rfl⟩
+  exact side.scoped.probe a (by decide)
 
 theorem returned (base s h o e sel) :
     Terminal base s h o (Return s sel e o) e (expect sel (.def_ (eid base o)))
@@ -56,34 +74,9 @@ theorem Operand.run (side : Operand s ρ o sel e ps n) (pos : Located p e)
     (a : Context base s h ρ e.sp st) (fuel : 6*n ≤ d) :
     let t := replay base h (ordered ps) st
     Entries sel d (eid base o) e st t ∧ Owner base o ∧ Output base s h e.sp st t ps := by
-  cases side with
-  | direct atom =>
-    have run := atom.run pos a d
-    cases atom <;> exact run
-  | @block ss e outer sp ps n chain =>
-    obtain ⟨j,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
-    obtain ⟨_,q,sub,lt,loc⟩ := pos.suffix
-    obtain ⟨run,own,_,out⟩ := chain.block loc (a.restrict sub) (d := j) (by omega)
-      (framed base h) (returned base s h o e sel) outer
-    have flat : applyPrefix base h (replay base h) ss ps st = replay base h ps st := by
-      simp only [applyPrefix,replay,← List.foldl_append,List.take_append_drop]
-    rw [flat] at run out
-    have here : Inside sp sp := pos.tight.span
-    have slot := a.slot here out.frame (out.frame.outside sp (fun bad => Nat.not_le_of_gt lt bad.2.2))
-    have both := Variant.record (d := j+9) (e := .mk (.block (.mk ss e outer)) sp)
-      (st := st) (selected := sel) (id := eid base o) slot (by simp [Expr.k]) (by
-        rw [exprBodyAt] <;> try solve | cases sel <;> simp [expect]
-        simp only [Expr.k]
-        exact run)
-    obtain ⟨basis,read⟩ := Deep.saved out.basis slot (.def_ (eid base o))
-    have f := type_frame (replay base h ps st) here (headerKey h) (.def_ (eid base o))
-    simp only [ordered,replay,List.foldl_append,List.foldl_cons,List.foldl_nil]
-    refine ⟨both,own,(out.frame.widen sub).trans f,basis,?_⟩
-    intro last l m mem
-    rcases List.mem_cons.mp mem with rfl | i
-    · exact ⟨own,fun cx k => (l.ty sp here cx).trans (read cx k)⟩
-    · apply out.kept _ m i
-      exact (l.restrict sub).before f.types (fun z inside =>
-        SameAt.type_other _ (by rintro rfl; exact Nat.not_le_of_gt lt inside.2.2) _ _)
+  obtain ⟨both,own,_,out⟩ := side.scoped.run pos a fuel
+  unfold Scoped.unwind at both out
+  rw [side.writes_eq] at both out
+  exact ⟨both,own,out⟩
 
 end Pipeline.Surface.Tr.Fragment.TypedChain

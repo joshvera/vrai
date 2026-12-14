@@ -647,7 +647,28 @@ open Surface
             ``TypedChain.Operand.render, ``TypedChain.AsTag.unique,
             ``TypedChain.render_equal, ``TypedChain.render_body,
             ``TypedChain.Plan.translated, ``TypedChain.terms,
-            ``TypedChain.complete, ``Witness.TypedCopies.complete] do
+            ``TypedChain.complete, ``Witness.TypedCopies.complete,
+            ``TypedChain.Operand.atDepth, ``TypedChain.Operand.scoped,
+            ``TypedChain.Operand.writes_eq, ``TypedChain.advance_chain,
+            ``TypedChain.produced_for, ``TypedChain.render_pair,
+            ``TypedChain.render_chain, ``TypedChain.Scoped.Form.derive,
+            ``TypedChain.Scoped.equality, ``TypedChain.Scoped.derive,
+            ``TypedChain.Scoped.prefix_length, ``TypedChain.Scoped.Tree.length,
+            ``TypedChain.Scoped.Tree.probe, ``TypedChain.Scoped.framed_unwind,
+            ``TypedChain.Scoped.flat, ``TypedChain.Scoped.Tree.run,
+            ``TypedChain.Scoped.framed_close, ``TypedChain.Scoped.order_split,
+            ``TypedChain.Scoped.two, ``TypedChain.Scoped.pair,
+            ``TypedChain.Scoped.compared, ``TypedChain.Scoped.Tree.root,
+            ``TypedChain.Scoped.Tree.positive, ``TypedChain.Scoped.inner_depth,
+            ``TypedChain.Scoped.Tree.term, ``TypedChain.Scoped.Tree.render,
+            ``TypedChain.Scoped.prefix_map, ``TypedChain.Scoped.of_side,
+            ``TypedChain.Scoped.lift_shape, ``TypedChain.Scoped.previous,
+            ``TypedChain.Scoped.advance, ``TypedChain.Scoped.step,
+            ``TypedChain.Scoped.Plan.translated, ``TypedChain.Scoped.terms,
+            ``Witness.NestedCopies.shape, ``Witness.NestedCopies.valid,
+            ``Witness.NestedCopies.boundary, ``Witness.NestedCopies.coverage,
+            ``Witness.NestedCopies.endpoint, ``Witness.NestedCopies.gain,
+            ``TypedChain.Scoped.complete, ``Witness.NestedCopies.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

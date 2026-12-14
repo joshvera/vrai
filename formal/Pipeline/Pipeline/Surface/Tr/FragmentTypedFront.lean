@@ -71,15 +71,18 @@ theorem step (v : Valid g m src) (hf : g.files = [f])
 
 /-- Keep unit and layout evidence through lowering. All other bodies
 already supply a translation at this same final state. -/
-theorem produced (v : Valid g m src) (cases : Coverage g) :
+theorem produced_for (v : Valid g m src) {test : Header → Prop} {reads : Header → St → Prop}
+    (layout : src.layout.fields = [(label,.int)])
+    (steps : ∀ {f}, g.files = [f] → ∀ h ∈ f.ast.items.flatMap headers,
+      Advance src.layout h (fun i t => After h (reads h) i t ∧
+        (¬ test h → Saved src.layout i h t))) :
     ∃ f mo sp xs ys paths id st checked last,
       Checked g m f src mo sp xs ys paths id st checked last ∧ Unchanged st last ∧
       CoveredBody.Scalar src.layout id last ∧ last.typeUnits[id]? = some 0 ∧
       ∀ h ∈ f.ast.items.flatMap headers,
-        Post src.layout h last ∧ (¬ Shape h → Translated h id last) := by
+        reads h last ∧ (¬ test h → Translated h id last) := by
   obtain ⟨f,mo,sp,xs,ys,paths,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
-  obtain ⟨label,layout⟩ := fields v cases
   have basis : Basis src.layout st := by
     obtain ⟨other,o,_,z,hg,models,decl,_,b⟩ := start v
     obtain rfl := List.singleton_inj.mp (hg.symm.trans p.file)
@@ -89,9 +92,9 @@ theorem produced (v : Valid g m src) (cases : Coverage g) :
   have scalar := p.scalar label layout
   obtain ⟨checked,run,b,tables,mode,table,frame,results⟩ :=
     advance_loop (post := fun h i t =>
-      After h (Post src.layout h) i t ∧ (¬ Shape h → Saved src.layout i h t))
+      After h (reads h) i t ∧ (¬ test h → Saved src.layout i h t))
       ready scalar p.start.fresh.synthetic basis
-      (fun h mem => step_with v p.file layout mem (cases f (by rw [p.file]; simp) h mem)) []
+      (steps p.file) []
   have bodies : Check.defineCallables.run st = .ok ([],checked) := by rw [p.start.traversal,run]
   have result := p.finish v bodies (frame 0 (fun _ _ => Nat.zero_le _)).toStable b.plain.cur mode
   have lower : Unchanged checked (paths.lowered id checked) := by
@@ -107,6 +110,16 @@ theorem produced (v : Valid g m src) (cases : Coverage g) :
   obtain ⟨mid,earlier,unchanged,read,saved⟩ := results h mem
   have body := body_at mem earlier result.lower.stable result.lower.reads
   exact ⟨read _ body (unchanged.trans lower),fun miss => saved miss _ body result.plain final⟩
+
+theorem produced (v : Valid g m src) (cases : Coverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧ Unchanged st last ∧
+      CoveredBody.Scalar src.layout id last ∧ last.typeUnits[id]? = some 0 ∧
+      ∀ h ∈ f.ast.items.flatMap headers,
+        Post src.layout h last ∧ (¬ Shape h → Translated h id last) := by
+  obtain ⟨_,layout⟩ := fields v cases
+  exact produced_for (test := Shape) (reads := Post src.layout) v layout
+    (fun hf h mem => step_with v hf layout mem (cases _ (by rw [hf]; simp) h mem))
 
 /-- From the independent input, with no caller-chosen schema, plan,
 checker state or success premise. Checked includes zero diagnostics,

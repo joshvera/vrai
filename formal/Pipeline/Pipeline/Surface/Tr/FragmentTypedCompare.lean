@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentTypedRender
+import Pipeline.Surface.Tr.FragmentScopeRender
 
 /-! # Experimental F0019 / #248, translate in source order after either checker order -/
 
@@ -18,37 +18,14 @@ theorem render_return (h last s sel e o) :
 theorem Operand.root (side : Operand s ρ o sel e ps n)
     (seen : ∀ m ∈ ps, Read last h last m) :
     Root h e.sp (.def_ (eid last o)) last := by
-  cases side with
-  | block => exact (seen _ (.head _)).2
-  | direct a =>
-    cases a with
-    | ctor => exact (seen _ (.head _)).2.ty
-    | use => exact fun cx key => ((seen _ (.head _)).2 cx key).2
+  exact side.scoped.root seen
 
 theorem Operand.render (side : Operand s ρ o sel e ps n)
     (seen : ∀ m ∈ ps, Read last h last m)
     (env : Visible last ρ Γ cx) (ctx : AtHeader h last cx) (fuel : n+2 ≤ k) :
     bvAt cx e.sp = none ∧ ∃ τ, AsTag last o τ ∧
       ∃ t : Tm .empty Γ τ, tr k .empty Γ cx e = .ok ⟨τ,t⟩ := by
-  have root := side.root seen cx ctx.key
-  rw [← ctx.state] at root
-  have translated : ∃ τ, AsTag last o τ ∧
-      ∃ t : Tm .empty Γ τ, tr k .empty Γ cx e = .ok ⟨τ,t⟩ := by
-    cases side with
-    | direct a => exact a.render (seen _ (.head _)) env ctx (by omega)
-    | block chain =>
-      obtain ⟨d,rfl⟩ : ∃ d, k = d+1 := ⟨k-1,by omega⟩
-      obtain ⟨_,tag,t,run⟩ := chain.render (List.forall_mem_cons.mp seen).2 env ctx
-        (render_return _ _ _ _ _ _) (k := d) (by omega)
-      refine ⟨_,tag,t,?_⟩
-      rw [tr,ctx.plain.want]
-      exact run
-  refine ⟨?_,translated⟩
-  obtain ⟨_,⟨_,ds,slot,_⟩,_⟩ := translated
-  rw [← ctx.state] at slot
-  apply variant_not_bv slot ctx.plain.clear
-  rw [ctx.unit]
-  exact root
+  exact (side.atDepth 0).render seen env ctx fuel
 
 /-- Both target types come from the very same nominal declaration.
 The source CtorDecls can differ in information erased by tagLayout. -/
@@ -62,9 +39,9 @@ theorem AsTag.unique {τ υ} (x : AsTag last o τ) (y : AsTag last o υ) : τ = 
 
 /-- trAt charges the right side one more unit, even when the checker
 visited it first. Both operands start in precisely the outer environment. -/
-theorem render_equal (h last s l r o sp) :
-    RendersEnd h last (Equal s l r o) (.mk (.binary .eq l r) sp) (· = .bool) 4 := by
-  refine ⟨by decide,fun _ => by omega,?_⟩
+theorem render_pair (d : Nat) (h last s l r o sp) :
+    RendersEnd h last (Scoped.Pair d s l r o) (.mk (.binary .eq l r) sp) (· = .bool) (d+2) := by
+  refine ⟨by omega,fun _ => by omega,?_⟩
   rintro ρ ps n Γ cx k ⟨xs,ys,a,b,left,right,rfl,rfl⟩ seen env ctx fuel
   obtain ⟨j,rfl⟩ : ∃ j, k = j+3 := ⟨k-3,by omega⟩
   obtain ⟨ll,rr⟩ := List.forall_mem_append.mp seen
@@ -79,9 +56,17 @@ theorem render_equal (h last s l r o sp) :
   simp only [x,y,lhs,Bind.bind,Except.bind,at_sum rhs]
   rfl
 
-theorem render_body {ss sp o}
-    (chain : Chain s (Equal s l r o) (Sequential.locals h []) ss ps n)
-    (seen : Final h ps last) (plain : NamedLt.Plain last) (fuel : n+5 ≤ k) :
+theorem render_equal (h last s l r o sp) :
+    RendersEnd h last (Equal s l r o) (.mk (.binary .eq l r) sp) (· = .bool) 4 := by
+  refine ⟨by decide,fun _ => by omega,?_⟩
+  rintro _ _ _ _ _ _ ⟨_,_,_,_,left,right,rfl,rfl⟩ seen env ctx fuel
+  exact (render_pair 2 h last s l r o sp).render
+    ⟨_,_,_,_,left.atDepth 0,right.atDepth 0,rfl,rfl⟩ seen env ctx fuel
+
+theorem render_chain {ss sp K c}
+    (chain : Chain s K (Sequential.locals h []) ss ps n)
+    (seen : Final h ps last) (plain : NamedLt.Plain last)
+    (tail : RendersEnd h last K (.mk (.binary .eq l r) sp) (· = .bool) c) (fuel : n+c+1 ≤ k) :
     ∃ t : Tm .empty (Pipeline.Model.selfTy .int) .bool,
       trBlock k .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) ss
         (.mk (.binary .eq l r) sp) = .ok ⟨.bool,t⟩ := by
@@ -94,7 +79,15 @@ theorem render_body {ss sp o}
   have ctx : AtHeader h last (NamedLt.bound h last) :=
     ⟨state,(Witness.Action.context_frame true h last).2,Inventory.context_key true h last,
       by rw [state]; exact plain⟩
-  obtain ⟨_,rfl,t,run⟩ := chain.render seen.2 env ctx (render_equal _ _ _ _ _ _ sp) fuel
+  obtain ⟨_,rfl,t,run⟩ := chain.render seen.2 env ctx tail fuel
   exact ⟨t,run⟩
+
+theorem render_body {ss sp o}
+    (chain : Chain s (Equal s l r o) (Sequential.locals h []) ss ps n)
+    (seen : Final h ps last) (plain : NamedLt.Plain last) (fuel : n+5 ≤ k) :
+    ∃ t : Tm .empty (Pipeline.Model.selfTy .int) .bool,
+      trBlock k .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) ss
+        (.mk (.binary .eq l r) sp) = .ok ⟨.bool,t⟩ := by
+  exact render_chain chain seen plain (render_equal _ _ _ _ _ _ sp) fuel
 
 end Pipeline.Surface.Tr.Fragment.TypedChain

@@ -36,16 +36,20 @@ def After (h : Header) (post : St → Prop) (_ : Nat) (mid : St) :=
 
 /-- No successful implementation run is a premise. The stem is charged
 at the actual block depth and both active scopes are discharged by block. -/
-theorem advance (kind : h.2.kind = .fn) (plan : Plan s h ps) :
+theorem advance_chain {ss e outer o n K} (kind : h.2.kind = .fn)
+    (shape : h.2.body = .mk ss e outer)
+    (chain : Chain s K (Sequential.locals h []) ss ps n) (lim : n ≤ 272)
+    (finish : St → Finish) (laws : ∀ st, Framed (finish st))
+    (endpoint : ∀ st, Terminal st s h o K e (some .bool) .bool (finish st)) :
     Advance s h (After h (Final h ps)) := by
-  obtain ⟨ss,l,r,sp,outer,o,n,shape,chain,lim⟩ := plan
+  cases e
   intro id st hs ready scalar basis ds
   obtain ⟨placed,_,sig,hit,_⟩ := ready.inputs h (.head _)
   obtain ⟨p,sub,loc⟩ := placed.suffix shape
   have a := Context.enter kind sub ready scalar basis
   obtain ⟨run,_,root,out⟩ := chain.block loc a (d := 99992) (by omega)
-    (framed_close st h l r sp) (compared st s h o l r sp) outer
-  let t := applyPrefix st h (close st h l r sp) ss ps (enterBody id h st)
+    (laws st) (endpoint st) outer
+  let t := applyPrefix st h (finish st) ss ps (enterBody id h st)
   let mid := {leaveBody st t with cur := 0}
   have frame := out.frame.widen sub
   obtain ⟨next,prior⟩ := Deep.suffix frame ready out.basis.plain
@@ -65,5 +69,11 @@ theorem advance (kind : h.2.kind = .fn) (plan : Plan s h ps) :
   · intro m mem
     exact (out.kept keep m mem).rebase (unchanged.names.trans frame.names)
       (body.keep.types.trans frame.types)
+
+theorem advance (kind : h.2.kind = .fn) (plan : Plan s h ps) :
+    Advance s h (After h (Final h ps)) := by
+  obtain ⟨ss,l,r,sp,outer,o,n,shape,chain,lim⟩ := plan
+  exact advance_chain (o := o) kind shape chain lim (fun st => close st h l r sp)
+    (fun st => framed_close st h l r sp) (fun st => compared st s h o l r sp)
 
 end Pipeline.Surface.Tr.Fragment.TypedChain
