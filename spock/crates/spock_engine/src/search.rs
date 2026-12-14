@@ -689,7 +689,11 @@ enum Mode<'r> {
     Replay(&'r crate::walk::Replay<'r>),
     /// [`Mode::Check`], then a certificate for one of the model's refinements (F0014),
     /// left in the request.
-    Certify(&'r crate::cert::Request),
+    Certify {
+        request: &'r crate::cert::Request,
+        #[cfg(test)]
+        stop_after_graph: bool,
+    },
 }
 
 /// [`crate::certify`]: the check, and if it passes, the certificate in `request.found`.
@@ -699,7 +703,12 @@ pub(crate) fn certify(
     backend: Backend,
     request: &crate::cert::Request,
 ) -> Report {
-    checked(program, options, backend, Mode::Certify(request), None, false).0
+    let mode = Mode::Certify {
+        request,
+        #[cfg(test)]
+        stop_after_graph: false,
+    };
+    checked(program, options, backend, mode, None, false).0
 }
 
 /// Whether the model takes each of `replay`'s inputs as the case expects.
@@ -969,6 +978,8 @@ fn unflatten_report(report: &mut Report, plan: &spock_ir::sroa::UnflattenPlan) {
     }
 }
 
+type CertificateResult = Result<crate::cert::Certificate, String>;
+
 fn checked_inner(
     program: &Program,
     options: &Options,
@@ -978,6 +989,9 @@ fn checked_inner(
     tiered: bool,
 ) -> (Report, Option<Coverage>) {
     let started = Instant::now();
+    // A graph check can finish before a late memory stop or a worker failure.
+    // Keep both certificates and refusal reasons private until the search has joined.
+    let mut pending = None;
     // Lowering the properties recurses over the spec too, so it runs on the big stack.
     let joined = threads::on_big_stack(|| {
         let lowered = match program
@@ -985,7 +999,7 @@ fn checked_inner(
             .map_err(|message| Error::new(message).at(program.model.span))
             .and_then(|_| {
                 let cert = match mode {
-                    Mode::Certify(request) => Some(request.refinement),
+                    Mode::Certify { request, .. } => Some(request.refinement),
                     _ => None,
                 };
                 let probe = matches!(mode, Mode::Walks(batch) if batch.probe);
@@ -1008,7 +1022,7 @@ fn checked_inner(
             }
         };
         let (mut report, reached_graph_checks, coverage) =
-            run(&lowered, options, backend, mode, arms, tiered);
+            run(&lowered, options, backend, mode, arms, tiered, &mut pending);
         if !reached_graph_checks {
             report.unchecked = lowered.unchecked_names();
         } else if lowered.past.plan.is_some() {
@@ -1020,7 +1034,7 @@ fn checked_inner(
         }
         (report, coverage)
     });
-    joined.unwrap_or_else(|panic| {
+    let (mut report, coverage) = joined.unwrap_or_else(|panic| {
         let report = Report {
             distinct: 0,
             generated: 0,
@@ -1033,7 +1047,19 @@ fn checked_inner(
             distinct_by_depth: Vec::new(),
         };
         (report, None)
-    })
+    });
+    if report.outcome == Outcome::Ok
+        && let Mode::Certify { request, .. } = mode
+        && let Some(made) = pending
+    {
+        match request.found.lock() {
+            Ok(mut found) => *found = Some(made),
+            Err(_) => {
+                report.outcome = internal(format!("{ENGINE_FAILED}: poisoned certificate lock"))
+            }
+        }
+    }
+    (report, coverage)
 }
 
 /// Result of [`crate::seed`]: evaluated constants and initial states, or a finished report
@@ -1612,6 +1638,7 @@ fn run(
     mode: Mode<'_>,
     arms: Option<&Arms>,
     tiered: bool,
+    pending: &mut Option<CertificateResult>,
 ) -> (Report, bool, Option<Coverage>) {
     let (program, initial, live, branch, past) =
         (&*lowered.program, &lowered.initial, &lowered.live, &lowered.branch, &lowered.past);
@@ -1883,12 +1910,16 @@ fn run(
                     return (outcome, depth, true, unchecked);
                 }
                 if shared.record {
-                    let cert = match mode {
-                        Mode::Certify(request) => lowered.cert.as_ref().map(|plan| (plan, request)),
-                        _ => None,
-                    };
+                    let cert = lowered.cert.as_ref().map(|plan| (plan, &mut *pending));
                     let (outcome, unchecked) =
                         search.temporal(live, branch, past, cert, &mut witnesses);
+                    #[cfg(test)]
+                    if matches!(mode, Mode::Certify { stop_after_graph: true, .. })
+                        && pending.is_some()
+                    {
+                        // Cancel only this search, without tripping the process-wide latch.
+                        shared.oom.store(true, Ordering::Release);
+                    }
                     return (outcome, depth, true, unchecked);
                 }
             }
@@ -1938,7 +1969,7 @@ fn run(
         // and exact TLC counts, while passing models keep the full POR speedup.
         let exact = Options { por: false, ..*options };
         let (mut exact_report, exact_live, exact_cov) =
-            run(lowered, &exact, backend, mode, None, tiered);
+            run(lowered, &exact, backend, mode, None, tiered, pending);
         exact_report.elapsed = started.elapsed();
         return (exact_report, exact_live, exact_cov);
     }
@@ -2071,7 +2102,7 @@ impl<'a> Search<'a, '_> {
         // Only a check needs a root. Walks and replays handle their own empty starts.
         // Keep the initial problems above first, even on states the constraints excluded.
         if new.is_empty()
-            && matches!(mode, Mode::Check | Mode::Cover | Mode::Certify(_))
+            && matches!(mode, Mode::Check | Mode::Cover | Mode::Certify { .. })
             && !shared.program.model.assumptions_only
         {
             let message = if self.generated == 0 {
@@ -2374,7 +2405,7 @@ impl<'a> Search<'a, '_> {
         live: &Live,
         branch: &branch::Properties<'_>,
         past: &past::Properties,
-        cert: Option<(&properties::CertPlan, &crate::cert::Request)>,
+        cert: Option<(&properties::CertPlan, &mut Option<CertificateResult>)>,
         witnesses: &mut Vec<Witness>,
     ) -> (Outcome, Vec<String>) {
         let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(|f| f.iter().copied()).collect();
@@ -2464,10 +2495,9 @@ impl<'a> Search<'a, '_> {
         }
         let (outcome, unchecked) = self.past_safety(past, &ids, graph.clone(), &initial);
         if outcome == Outcome::Ok
-            && let Some((plan, request)) = cert
+            && let Some((plan, result)) = cert
         {
-            let made = self.certificate(plan, &ids, &graph, initial.len());
-            *request.found.lock().expect("the certificate") = Some(made);
+            *result = Some(self.certificate(plan, &ids, &graph, initial.len()));
         }
         (outcome, unchecked)
     }
@@ -2479,7 +2509,7 @@ impl<'a> Search<'a, '_> {
         ids: &[StateId],
         graph: &live::Graph,
         initial: usize,
-    ) -> Result<crate::cert::Certificate, String> {
+    ) -> CertificateResult {
         let shared = self.shared;
         let program = shared.program;
         let model = &program.model;
@@ -4955,5 +4985,44 @@ mod tiered_tests {
             keys("7..=8", "7", nested, true);
             keys("(7..=8, Bool)", "(7, true)", nested, true);
         }
+    }
+
+    #[test]
+    fn certificate_publication_requires_final_success() {
+        let source = "struct State { x: Int }
+            impl State {
+                action init() -> State { any x in 0..=3 { State { x } } }
+                action next(self) -> State { require self.x < 4; State { x: self.x + 1 } }
+                fn identity(self) -> State { self }
+                fn allowed(self) -> Bool { self.x <= 4 }
+            }
+            spec target { init = State::init; next = State::next; }
+            model base { init = State::init; next = State::next; deadlock = false;
+                refines = [target via State::identity]; }";
+        let p = load(&format!("{source} model m {{ ..base; }}"));
+        let request = crate::cert::Request::new(0);
+        let report = crate::certify(&p, &options(), &request);
+        assert_eq!(report.outcome, Outcome::Ok);
+        assert_eq!(report.distinct, 5);
+        let found = request.found.into_inner().unwrap();
+        let cert = found.expect("certificate result").expect("identity refinement");
+        assert_eq!(cert.refinement, 0);
+        assert_eq!(cert.init, [0, 1, 2, 3]);
+
+        let request = crate::cert::Request::new(0);
+        let mode = super::Mode::Certify { request: &request, stop_after_graph: true };
+        let (stopped, _) = super::checked(&p, &options(), Backend::Vm, mode, None, false);
+        assert!(stopped.outcome.is_out_of_memory());
+        assert!(matches!(stopped.outcome, Outcome::Error { kind: ErrorKind::Limit, .. }));
+        assert!(request.found.into_inner().unwrap().is_none());
+
+        let constrained =
+            load(&format!("{source} model m {{ ..base; constraints = [State::allowed]; }}"));
+        let request = crate::cert::Request::new(0);
+        let report = crate::certify(&constrained, &options(), &request);
+        assert_eq!(report.outcome, Outcome::Ok);
+        let found = request.found.into_inner().unwrap();
+        let reason = found.expect("certificate result").expect_err("constrained model");
+        assert!(reason.contains("constraints"), "{reason}");
     }
 }
