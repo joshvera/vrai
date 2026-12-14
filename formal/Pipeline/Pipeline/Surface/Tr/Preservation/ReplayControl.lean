@@ -115,22 +115,22 @@ private theorem excess_arm : ScopedArm [] 99968 15 998 excess ⟨excessWrites,[]
       (.lit 1 ?_) ?_ ?_)
     all_goals apply dispatch; unfold Syntax.Inside; decide
 
-private theorem two (lo : Nat) (lower : 115 ≤ lo) (upper : lo + 10 < 230) :
-    ScopedArm [] 99968 15 998 (result lo 2) ⟨returned lo,[]⟩ := by
+private theorem literal_arm (lo : Nat) (n : Int) (lower : 115 ≤ lo) (upper : lo + 10 < 230) :
+    ScopedArm [] 99968 15 998 (result lo n) ⟨returned lo,[]⟩ := by
   refine ⟨⟨(localResult_fit lo).1, by simp [Mixed.LocalRange]⟩, ?_, ?_⟩
   · intro s h id st slots _
     rw [stepBranchAt]
-    exact Recording.result_step (99968+21) lo 2 slots
+    exact Recording.result_step (99968+21) lo n slots
   · intro id cx Δ _ _ hits dispatch _
-    exact .ret _ _ rfl (hits _ (.head _)) (.lit 2 (dispatch _ (by
+    exact .ret _ _ rfl (hits _ (.head _)) (.lit n (dispatch _ (by
       unfold Syntax.Inside; dsimp; omega)))
 
 theorem traces :
     Trace [] (choice twoFirst) (excessWrites ++ returned 119) ∧
     Trace [] (choice overflowFirst) (returned 185 ++ excessWrites) ∧
     Trace [] (choice onlyTwo) (returned 119) := by
-  have first := two 119 (by decide) (by decide)
-  have last := two 185 (by decide) (by decide)
+  have first := literal_arm 119 2 (by decide) (by decide)
+  have last := literal_arm 185 2 (by decide) (by decide)
   have a : ScopedList [] 99968 15 998 115 230 twoFirst ⟨excessWrites ++ returned 119,[]⟩ :=
     .cons first (by unfold Syntax.Inside; decide) (by decide)
       (.cons excess_arm (by unfold Syntax.Inside; decide) (by decide) .nil)
@@ -140,6 +140,20 @@ theorem traces :
   have c : ScopedList [] 99968 15 998 115 230 onlyTwo ⟨returned 119,[]⟩ :=
     .cons first (by unfold Syntax.Inside; decide) (by decide) .nil
   exact ⟨a.empty_scope, b.empty_scope, c.empty_scope⟩
+
+/-- The two equal candidates straddle both overflow and a distinct success. -/
+def middle := [result 119 2, excess, result 185 1, result 205 2]
+
+def middleWrites := returned 205 ++ returned 185 ++ excessWrites ++ returned 119
+
+theorem middle_trace : Trace [] (choice middle) middleWrites := by
+  have arms : ScopedList [] 99968 15 998 115 230 middle ⟨middleWrites,[]⟩ :=
+    .cons (literal_arm 119 2 (by decide) (by decide)) (by unfold Syntax.Inside; decide) (by decide)
+      (.cons excess_arm (by unfold Syntax.Inside; decide) (by decide)
+        (.cons (literal_arm 185 1 (by decide) (by decide)) (by unfold Syntax.Inside; decide) (by decide)
+          (.cons (literal_arm 205 2 (by decide) (by decide)) (by unfold Syntax.Inside; decide)
+            (by decide) .nil)))
+  exact arms.empty_scope
 
 /-- Observe the independent source before invoking the checker. -/
 structure SourceView where
