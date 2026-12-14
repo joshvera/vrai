@@ -900,25 +900,35 @@ private def mixedValue (pick : Series.Parse) : Annotated.Picker := fun ρ e =>
     | _ => none
 
 /-- Keep the full and flattened schedules separate. A conjunction visits
-its left chain without the intermediate roots and its right operand in full. -/
-private def prefixTest (joins : Bool) : Nat → Annotated.Picker
+its left chain without the intermediate roots and its right operand in full.
+Equality first tries the numeric schedule. Boolean equality visits both
+children in full and keeps its own root even under conjunction. -/
+private def prefixTest (joins equalities : Bool) : Nat → Annotated.Picker
   | 0 => both
-  | d+1 => fun ρ e => match joins,e with
-    | _,.mk (.unary .not child) sp => do
-      let result ← prefixTest joins d ρ child
+  | d+1 => fun ρ e => match joins,equalities,e with
+    | _,_,.mk (.unary .not child) sp => do
+      let result ← prefixTest joins equalities d ρ child
       let w := result.2.marks.mark sp .flag
       return (.flag,⟨w,w,result.2.height+1⟩)
-    | true,.mk (.bool _) sp => some (.flag,Sorted.flagInfo ⟨[(sp,.flag)],[]⟩ 1)
-    | true,.mk (.binary .and l r) sp => do
-      let (_,u) ← prefixTest true d ρ l
-      let (_,v) ← prefixTest true d ρ r
+    | true,_,.mk (.bool _) sp => some (.flag,Sorted.flagInfo ⟨[(sp,.flag)],[]⟩ 1)
+    | true,_,.mk (.binary .and l r) sp => do
+      let (_,u) ← prefixTest true equalities d ρ l
+      let (_,v) ← prefixTest true equalities d ρ r
       let flat := u.flat.thenWrite v.marks
       return (.flag,⟨flat.mark sp .flag,flat,max u.height v.height + 1⟩)
-    | _,_ => both ρ e
+    | true,true,.mk (.binary .eq l r) sp =>
+      match both ρ e with
+      | some t => some t
+      | none => do
+        let (_,u) ← prefixTest true true d ρ l
+        let (_,v) ← prefixTest true true d ρ r
+        let w := (u.marks.thenWrite v.marks).mark sp .flag
+        return (.flag,⟨w,w,max u.height v.height + 1⟩)
+    | _,_,_ => both ρ e
 
-private theorem prefix_sound {joins d j} (hit : prefixTest joins d ρ e = some (j,a)) :
+private theorem prefix_sound {joins equalities d j} (hit : prefixTest joins equalities d ρ e = some (j,a)) :
     j = .flag ∧ BoolTail.Formula (ρ .num) (available (ρ .num)) e a.marks a.flat a.height := by
-  induction d generalizing joins e j a with
+  induction d generalizing joins equalities e j a with
   | zero =>
     obtain ⟨_,_,rfl,rfl,tree⟩ := both_sound hit
     exact ⟨rfl,.test tree⟩
@@ -935,21 +945,29 @@ private theorem prefix_sound {joins d j} (hit : prefixTest joins d ρ e = some (
       obtain ⟨⟨_,_⟩,l,⟨_,_⟩,r,eq⟩ := hit
       cases eq
       exact ⟨rfl,.conj _ (ih l).2 (ih r).2⟩
+    · split at hit
+      · rename_i num
+        obtain ⟨_,_,rfl,rfl,tree⟩ := both_sound (num.trans hit)
+        exact ⟨rfl,.test tree⟩
+      · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
+        obtain ⟨⟨_,_⟩,l,⟨_,_⟩,r,eq⟩ := hit
+        cases eq
+        exact ⟨rfl,.equal _ (ih l).2 (ih r).2⟩
     · obtain ⟨_,_,rfl,rfl,tree⟩ := both_sound hit
       exact ⟨rfl,.test tree⟩
 
 /-- The local-only walk and each earlier field fallback remain selectable. -/
 private inductive Tests where
   | locals
-  | receiver (joins : Bool) (depth : Nat)
+  | receiver (joins equalities : Bool) (depth : Nat)
 
 private def lineValue (fields : Tests) (pick : Series.Parse) : Annotated.Picker :=
   match fields with
   | .locals => mixedValue pick
-  | .receiver joins d => fun ρ e =>
+  | .receiver joins equalities d => fun ρ e =>
     match mixedValue pick ρ e with
     | some t => some t
-    | none => prefixTest joins d ρ e
+    | none => prefixTest joins equalities d ρ e
 
 private theorem line_cases {fields j} {pick : Series.Parse}
     (ok : lineValue fields pick ρ e = some (j,a)) :
@@ -957,7 +975,7 @@ private theorem line_cases {fields j} {pick : Series.Parse}
       BoolTail.Formula (ρ .num) (available (ρ .num)) e a.marks a.flat a.height := by
   cases fields with
   | locals => exact .inl ok
-  | receiver joins d =>
+  | receiver joins equalities d =>
     simp only [lineValue] at ok
     split at ok
     · rename_i old; exact .inl (old.trans ok)
@@ -1040,23 +1058,41 @@ def fieldPick : Annotated.Picker := fun ρ e =>
   | some t => some t
   | none => match groups (mixedWalk .locals) ρ e with
     | some t => some t
-    | none => groups (mixedWalk (.receiver false 0)) ρ e
+    | none => groups (mixedWalk (.receiver false false 0)) ρ e
 
 /-- Only retry with the full negation depth after the earlier routes miss. -/
 def negPick : Annotated.Picker := fun ρ e =>
   match fieldPick ρ e with
   | some t => some t
-  | none => groups (mixedWalk (.receiver false 16)) ρ e
+  | none => groups (mixedWalk (.receiver false false 16)) ρ e
 
 /-- The conjunction route is tried only after the complete prior scan misses. -/
-def initializer : Annotated.Picker := fun ρ e =>
+def joinPick : Annotated.Picker := fun ρ e =>
   match negPick ρ e with
   | some t => some t
-  | none => groups (mixedWalk (.receiver true 16)) ρ e
+  | none => groups (mixedWalk (.receiver true false 16)) ρ e
+
+private def extendPick (prior extra : Annotated.Picker) : Annotated.Picker := fun ρ e =>
+  match prior ρ e with
+  | some t => some t
+  | none => extra ρ e
+
+private theorem extendPick_keep {prior extra : Annotated.Picker} {j}
+    (hit : prior ρ e = some (j,a)) : extendPick prior extra ρ e = some (j,a) := by
+  rw [extendPick,hit]
+
+/-- Boolean equality is a fallback for mixed bindings. -/
+def initializer : Annotated.Picker :=
+  extendPick joinPick (groups (mixedWalk (.receiver true true 16)))
+
+private theorem keep_join_pick {j} (hit : joinPick ρ e = some (j,a)) :
+    initializer ρ e = some (j,a) :=
+  extendPick_keep hit
 
 private theorem keep_neg_pick {j} (hit : negPick ρ e = some (j,a)) :
     initializer ρ e = some (j,a) := by
-  rw [initializer,hit]
+  apply keep_join_pick
+  rw [joinPick,hit]
 
 private theorem keep_field_pick {j} (hit : fieldPick ρ e = some (j,a)) :
     initializer ρ e = some (j,a) := by
@@ -1148,9 +1184,14 @@ private theorem choices {j} (ok : initializer ρ e = some (j,a)) :
       grouped (mixedWalk fields) 15 ρ r = some v := by
   have chosen : bothPick ρ e = some (j,a) ∨
       ∃ fields, groups (mixedWalk fields) ρ e = some (j,a) := by
-    unfold initializer at ok
+    unfold initializer extendPick at ok
     split at ok
-    case h_2 => exact .inr ⟨.receiver true 16,ok⟩
+    case h_2 => exact .inr ⟨.receiver true true 16,ok⟩
+    rename_i old
+    replace ok := old.trans ok
+    unfold joinPick at ok
+    split at ok
+    case h_2 => exact .inr ⟨.receiver true false 16,ok⟩
     rename_i prior
     replace ok := prior.trans ok
     unfold negPick at ok
@@ -1162,8 +1203,8 @@ private theorem choices {j} (ok : initializer ρ e = some (j,a)) :
       · rename_i hit; exact .inl (hit.trans prior)
       split at prior
       · rename_i hit; exact .inr ⟨.locals,hit.trans prior⟩
-      · exact .inr ⟨.receiver false 0,prior⟩
-    · exact .inr ⟨.receiver false 16,ok⟩
+      · exact .inr ⟨.receiver false false 0,prior⟩
+    · exact .inr ⟨.receiver false false 16,ok⟩
   clear ok
   rcases chosen with hit | chosen
   · exact .inl hit
@@ -1259,7 +1300,8 @@ private theorem Plan.extend (plan : Plan sp ρ ss w k) : Proposed sp ρ ss w k :
   apply Steps.map plan
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,forward,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,forward,ok]
 
 /-- The inferred binding rule remains a specialization with no annotation. -/
 theorem Plan.bind (b : Sequential.Binding) {ρ j ss a w k}
@@ -2314,7 +2356,8 @@ theorem keep_forward (hit : analyzeWith forward sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,ok]
 
 /-- Adding equality preserves all previous syntax schedules and budgets. -/
 theorem keep_less (hit : analyzeWith less sp ρ ss = some (w,k)) :
@@ -2323,7 +2366,8 @@ theorem keep_less (hit : analyzeWith less sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,ok]
 
 /-- Prior receiver and local-only schedules retain both tables and fuel. -/
 theorem keep_literal (hit : analyzeWith literalPick sp ρ ss = some (w,k)) :
@@ -2332,7 +2376,8 @@ theorem keep_literal (hit : analyzeWith literalPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,equalityPick,ok]
 
 /-- Exact schedule preservation includes the inferred fuel, even for
 suffixes with a nonempty incoming lexical environment. -/
@@ -2342,7 +2387,8 @@ theorem keep_equality (hit : analyzeWith equalityPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,pathPick,ok]
 
 /-- Every successful path/projection plan keeps its exact writes and fuel. -/
 theorem keep_path (hit : analyzeWith pathPick sp ρ ss = some (w,k)) :
@@ -2351,7 +2397,8 @@ theorem keep_path (hit : analyzeWith pathPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,sumPick,ok]
 
 /-- Receiver-first arithmetic preserves all prior schedules, including
 the computed-left route, for any incoming context. -/
@@ -2361,7 +2408,8 @@ theorem keep_sum (hit : analyzeWith sumPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,orderedPick,ok]
 
 /-- Every previous plan retains its schedule and fuel in any incoming scope. -/
 theorem keep_ordered (hit : analyzeWith orderedPick sp ρ ss = some (w,k)) :
@@ -2370,7 +2418,8 @@ theorem keep_ordered (hit : analyzeWith orderedPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,receiverPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,receiverPick,ok]
 
 /-- Arithmetic-first equality preserves every earlier successful scan exactly. -/
 theorem keep_receiver (hit : analyzeWith receiverPick sp ρ ss = some (w,k)) :
@@ -2379,7 +2428,8 @@ theorem keep_receiver (hit : analyzeWith receiverPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,arithmeticPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,arithmeticPick,ok]
 
 /-- The two-tree fallback leaves all previous successful plans unchanged. -/
 theorem keep_arithmetic (hit : analyzeWith arithmeticPick sp ρ ss = some (w,k)) :
@@ -2388,7 +2438,8 @@ theorem keep_arithmetic (hit : analyzeWith arithmeticPick sp ρ ss = some (w,k))
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,bothPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,bothPick,ok]
 
 /-- Preserve both the exact writes and the sufficient fuel of every previous scan. -/
 theorem keep_both (hit : analyzeWith bothPick sp ρ ss = some (w,k)) :
@@ -2397,7 +2448,8 @@ theorem keep_both (hit : analyzeWith bothPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,negPick,fieldPick,ok]
+  apply keep_field_pick
+  rw [fieldPick,ok]
 
 /-- Adding nested annotations preserves all previous writes and fuel. -/
 theorem keep_groups (hit : analyzeWith groupPick sp ρ ss = some (w,k)) :
@@ -2438,6 +2490,13 @@ theorem keep_neg (hit : analyzeWith negPick sp ρ ss = some (w,k)) :
   apply Steps.analyzed
   apply Steps.map (analyze_sound hit)
   exact fun ok => keep_neg_pick ok
+
+/-- Preserve every prior successful conjunction scan, including its budget. -/
+theorem keep_join (hit : analyzeWith joinPick sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) := by
+  apply Steps.analyzed
+  apply Steps.map (analyze_sound hit)
+  exact fun ok => keep_join_pick ok
 
 private theorem outside {stmt} (act : h.2.kind = .action)
     (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
@@ -3885,25 +3944,29 @@ theorem negatedTest_complete {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ 
 
 /-- Both placements of a Boolean literal alongside a field comparison.
 The operand block returns the outer integer after the annotated binding. -/
-def joinedTest (op : _root_.Surface.BinaryOp) (rev shadow : Bool)
-    (binder := "b") (last := "x") (other := "x") (fieldName := "n") (annName := "Bool") :
-    List SStmt :=
+private def pairedTest (outer op : _root_.Surface.BinaryOp) (rev shadow mixed : Bool)
+    (binder last other fieldName annName : String) : List SStmt :=
   match ActionTypes.body shadow false with
   | a :: c :: .let_ _ ann _ _ :: .require inner _ :: rest =>
     let p := Pattern.mk (.path (path (ActionLocals.localName shadow) 128)) ⟨128,129⟩
     let f := if rev then 138 else 139
     let i := if rev then 145 else 138
-    let lit := Expr.mk (.bool true) ⟨i,i+1⟩
+    let lit := if mixed then ref "x" i else Expr.mk (.bool true) ⟨i,i+1⟩
     let test := Expr.mk (.binary op (ReceiverGuard.projection fieldName f)
       (.mk (.int 2) ⟨f+6,f+7⟩)) ⟨f,f+7⟩
     let pair := if rev then (test,lit) else (lit,test)
-    let e := Expr.mk (.binary .and pair.1 pair.2) ⟨138,146⟩
+    let e := Expr.mk (.binary outer pair.1 pair.2) ⟨138,146⟩
     let flag := _root_.Surface.Stmt.let_ (.mk (.path (path binder 129)) ⟨129,130⟩)
       (some (ty annName 130)) e ⟨129,146⟩
     let block := Expr.mk (.block (.mk [flag] (ref last 147) ⟨129,149⟩)) ⟨129,149⟩
     let cmp := Expr.mk (.binary .lt block (ref other 149)) ⟨129,150⟩
     a :: c :: .let_ p ann cmp ⟨128,150⟩ :: .require inner ⟨150,166⟩ :: rest
   | _ => []
+
+def joinedTest (op : _root_.Surface.BinaryOp) (rev shadow : Bool)
+    (binder := "b") (last := "x") (other := "x") (fieldName := "n") (annName := "Bool") :
+    List SStmt :=
+  pairedTest .and op rev shadow false binder last other fieldName annName
 
 def joinedTestMarks (rev shadow : Bool) : Writes :=
   let f := if rev then 138 else 139
@@ -3979,6 +4042,83 @@ theorem joinedTest_complete {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ o
       (file := fileWith (joinedTest op rev shadow))
       (outer := ⟨112,233⟩) (joinedTest_schedule cmp rev shadow) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (joinedTest op rev shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- Equality has the same visits as conjunction for these two non-chain
+operands. The mixed-sort neighbor replaces true with the incoming integer. -/
+def equalTest (op : _root_.Surface.BinaryOp) (rev shadow : Bool)
+    (binder := "b") (last := "x") (other := "x") (fieldName := "n") (annName := "Bool")
+    (mixed := false) :
+    List SStmt :=
+  pairedTest .eq op rev shadow mixed binder last other fieldName annName
+
+theorem equalTest_gain {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ActionScope.analyzeWith ActionScope.joinPick ⟨180,184⟩ DualTail.empty
+      (equalTest op rev shadow) = none := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> rfl
+
+theorem equalTest_schedule {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (equalTest op rev shadow) =
+      some (joinedTestMarks rev shadow,27) := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> rfl
+
+theorem equalTest_valid {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    ∃ src, Valid (graphWith (equalTest op rev shadow)) "demo" src ∧ src.size = ⟨81,13⟩ := by
+  suffices h : (bounded (graphWith (equalTest op rev shadow)) "demo").map Source.size = some ⟨81,13⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> decide +kernel
+
+theorem equalTest_rejected {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let missing := equalTest op rev shadow "b" "x" "x" "x"
+    let mismatch := equalTest op rev shadow "b" "x" "x" "n" "Int"
+    let hidden := equalTest op rev shadow "x"
+    let wrong := equalTest op rev shadow "b" "b"
+    let leak := equalTest op rev shadow "b" "x" "b"
+    let mixed := equalTest op rev shadow (mixed := true)
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty mixed = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty missing = some (joinedTestMarks rev shadow,27) ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty mismatch = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty hidden = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty leak = none ∧
+    ∀ ss ∈ [missing,hidden,wrong,leak,mismatch,mixed],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
+  intro missing mismatch hidden wrong leak mixed
+  simp only [List.forall_mem_cons]
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,by decide +kernel⟩
+
+theorem equalTest_hidden {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let incoming := DualTail.push DualTail.empty "x" .num
+    let hidden := DualTail.push incoming "x" .flag
+    let suffix := (equalTest op rev shadow).drop 2
+    (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
+  rcases cmp with rfl | rfl <;> cases rev <;> cases shadow <;> exact ⟨rfl,rfl⟩
+
+theorem equalTest_complete {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (rev shadow : Bool) :
+    let ss := equalTest op rev shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (joinedTestMarks rev shadow) st ∧
+      (∀ k, 27 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := equalTest_valid cmp rev shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (equalTest op rev shadow))
+      (file := fileWith (equalTest op rev shadow))
+      (outer := ⟨112,233⟩) (equalTest_schedule cmp rev shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (equalTest op rev shadow))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
