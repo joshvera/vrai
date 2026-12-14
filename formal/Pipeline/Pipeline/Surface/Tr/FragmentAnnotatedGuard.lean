@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentAnnotatedOps
+import Pipeline.Surface.Tr.FragmentAnnotatedRoot
 
 /-! # Experimental F0019 / #248, annotated guard blocks and measured require lists -/
 
@@ -310,8 +310,32 @@ def analyze (sp : Span) : List SStmt → Option Writes
 
 end ArithmeticGuards
 
-/-- The cost charges the same heights as the unannotated scanner.
-Source sizes additionally count the annotation nodes. -/
+/-- Preserve the entire existing trace on a block hit. A direct
+require inspects its condition in the empty lexical environment. -/
+def inspectRoot (e : SExpr) : Option Info :=
+  match inspectTyped e with
+  | some a => some a
+  | none =>
+    match typedPick 16 empty e with
+    | some (.flag,a) => some a
+    | _ => none
+
+include s h in
+theorem root_guard (ok : inspectRoot e = some a) : ScopedValue .flag empty e a := by
+  unfold inspectRoot at ok
+  split at ok
+  · cases ok
+    exact (typed_guard (s := s) (h := h) (by assumption)).value
+  split at ok <;> try contradiction
+  cases ok
+  exact typedPick_sound s h 16 (by assumption)
+
+theorem root_keep (old : inspectTyped e = some a) : inspectRoot e = some a := by
+  simp only [inspectRoot,old]
+
+/- Reference policy for nonempty blocks at the require root. -/
+namespace TypedGuards
+
 def Conditions (ss : List SStmt) := ∀ stmt ∈ ss, ∃ c q a, stmt = .require c q ∧ inspectTyped c = some a
 
 def cost : List SStmt → Nat
@@ -320,11 +344,30 @@ def cost : List SStmt → Nat
 
 def budget (ss : List SStmt) := 3 * cost ss + 4
 
+def analyze (sp : Span) : List SStmt → Option Writes
+  | [] => some ⟨[(sp,.state)],[]⟩
+  | .require c _ :: ss => do
+    let a ← inspectTyped c
+    return a.marks.thenWrite (← analyze sp ss)
+  | _ => none
+
+end TypedGuards
+
+/-- The cost charges the same heights as the unannotated scanner.
+Source sizes additionally count the annotation nodes. -/
+def Conditions (ss : List SStmt) := ∀ stmt ∈ ss, ∃ c q a, stmt = .require c q ∧ inspectRoot c = some a
+
+def cost : List SStmt → Nat
+  | .require c _ :: tail => 1 + ((inspectRoot c).map Info.height).getD 0 + cost tail
+  | _ => 0
+
+def budget (ss : List SStmt) := 3 * cost ss + 4
+
 /-- Unlike Series.Scanner, this traversal passes PlainScope to the
 checker at each guard and to the translator at the final state. -/
 inductive Plan (sp : Span) : List SStmt → Writes → Prop where
   | done : Plan sp [] ⟨[(sp,.state)],[]⟩
-  | guard {c q a ss w} (ok : inspectTyped c = some a) (tail : Plan sp ss w) :
+  | guard {c q a ss w} (ok : inspectRoot c = some a) (tail : Plan sp ss w) :
       Plan sp (.require c q :: ss) (a.marks.thenWrite w)
 
 theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
@@ -341,7 +384,7 @@ theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : Body
     obtain ⟨_,_,_,eq,run⟩ := (List.forall_mem_cons.mp ok).1
     cases eq
     obtain ⟨_,rest⟩ := ih
-    have len := (typed_guard (s := s) (h := h) run).size val
+    have len := (root_guard (s := s) (h := h) run).size val
     exact ⟨by simp [cost,run]; omega,_,.guard run rest⟩
 
 include s h in
@@ -352,7 +395,7 @@ theorem Plan.range (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
   | @guard c _ _ _ _ ok _ ih =>
     cases c
     obtain ⟨here,_,sub,sep,later⟩ := SuffixAt.require loc
-    exact ((typed_guard (s := s) (h := h) ok).range here).concat (ih later) here.span sub sep
+    exact ((root_guard (s := s) (h := h) ok).range here).concat (ih later) here.span sub sep
 
 theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
     (scope : PlainScope st) (has : h.2.selfParam.isSome = true)
@@ -367,7 +410,7 @@ theorem Plan.run {outer} (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValu
     obtain ⟨here,_,_,_,later⟩ := SuffixAt.require loc
     have fresh : Ready s h id st (v.types ++ a.marks.types) := slots
     simp only [cost,ok,Option.map_some,Option.getD_some] at small
-    rw [(typed_guard (s := s) (h := h) ok).consume (by omega) scope here fresh.append.1 has,
+    rw [(root_guard (s := s) (h := h) ok).consume (by omega) scope here fresh.append.1 has,
         ih (st := write id (headerKey h) st a.marks.types a.marks.names) later (scope_write scope _ _ _ _)
           ((fresh.locals a.marks.names).append.2) (by omega)]
     simp only [Writes.thenWrite,write_append]
@@ -395,7 +438,7 @@ theorem Plan.render (plan : Plan sp ss w) (loc : Suffix p ss (.mk .selfValue sp)
     obtain ⟨here,_,sub,_,later⟩ := SuffixAt.require loc
     simp only [cost,ok,Option.map_some,Option.getD_some] at room
     obtain ⟨d,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
-    obtain ⟨x,guardTerm⟩ := (typed_guard (s := s) (h := h) ok).render scope here has plain scalar
+    obtain ⟨x,guardTerm⟩ := (root_guard (s := s) (h := h) ok).render scope here has plain scalar
       safe seen.seq.1 (d := d) (by omega)
     obtain ⟨y,suffix⟩ := ih later (fun q i => safe q (sub.trans i)) seen.seq.2 (k := d+1) (by omega)
     refine ⟨(Alg.act .empty .int).req x y,?_⟩
@@ -427,7 +470,7 @@ theorem Plan.finish {outer} (plan : Plan sp ss w) (recorded : Recorded s h w las
 def analyze (sp : Span) : List SStmt → Option Writes
   | [] => some ⟨[(sp,.state)],[]⟩
   | .require c _ :: ss => do
-    let a ← inspectTyped c
+    let a ← inspectRoot c
     return a.marks.thenWrite (← analyze sp ss)
   | _ => none
 
