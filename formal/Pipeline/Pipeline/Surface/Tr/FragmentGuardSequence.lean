@@ -484,19 +484,76 @@ inductive ValueRoot : SExpr → Prop where
   | binary {op l r sp : _} : ValueRoot (.mk (.binary op l r) sp)
   | block {b sp : _} : ValueRoot (.mk (.block b) sp)
 
+/-- Receiver comparisons add four writes and no path resolutions. -/
+def fieldInfo (r : FieldLt) : Series.Info :=
+  ⟨⟨r.marks,[]⟩,⟨r.marks,[]⟩,3⟩
+
+private def receiver : SExpr → Option FieldLt
+  | .mk (.binary .lt (.mk (.field (.mk .selfValue b) f) p) (.mk (.int v) q)) sp =>
+    some ⟨b,f,p,v,q,sp⟩
+  | _ => none
+
+/-- Keep every previous selection. This fallback recognizes syntax only,
+including misspelled fields. The independent source scan resolves them. -/
+def initializer : Annotated.Picker := fun ρ e =>
+  match Annotated.typedPick 16 ρ e with
+  | some t => some t
+  | none => (receiver e).map fun r => (.flag,fieldInfo r)
+
+private theorem chosen {j} (hit : initializer ρ e = some (j,a)) :
+    Annotated.typedPick 16 ρ e = some (j,a) ∨
+    ∃ r : FieldLt, e = r.term .selfValue ∧ j = .flag ∧ a = fieldInfo r := by
+  unfold initializer at hit
+  split at hit
+  · exact .inl (by rename_i eq; exact eq.trans hit)
+  obtain ⟨r,pick,eq⟩ := Option.map_eq_some_iff.mp hit
+  cases eq
+  refine .inr ⟨r,?_,rfl,rfl⟩
+  unfold receiver at pick
+  split at pick <;> cases pick
+  rfl
+
+abbrev Rule := Context → SExpr → DualTail.Kind → Series.Info → Prop
+abbrev Hit (pick : Annotated.Picker) : Rule := fun ρ e j a => pick ρ e = some (j,a)
+
+/-- At the checked stage a receiver leaf also carries its independent
+inference in the receiver-only environment. No checker state enters. -/
+inductive Resolved (s : Schema) (h : Header) : Rule where
+  | prior {ρ e j a : _} (ok : Annotated.typedPick 16 ρ e = some (j,a)) : Resolved s h ρ e j a
+  | field {ρ : Context} (r : FieldLt) (input : Input s (view h) (r.term .selfValue)) :
+      Resolved s h ρ (r.term .selfValue) .flag (fieldInfo r)
+
 /-- One action scope. Guards retain it. A binding extends it only for
 the suffix, and the ordinary action let pays two calls before recursion. -/
-inductive Plan (sp : Span) : Context → List SStmt → Writes → Nat → Prop where
-  | done {ρ : _} : Plan sp ρ [] ⟨[(sp,.state)],[]⟩ 3
+inductive Steps (rule : Rule) (sp : Span) : Context → List SStmt → Writes → Nat → Prop where
+  | done {ρ : _} : Steps rule sp ρ [] ⟨[(sp,.state)],[]⟩ 3
   | guard {ρ c q ss a w k : _} (ok : Annotated.typedPick 16 ρ c = some (.flag,a))
-      (rest : Plan sp ρ ss w k) :
-      Plan sp ρ (.require c q :: ss) (a.marks.thenWrite w) (max (3*a.height+2) (k+1))
+      (rest : Steps rule sp ρ ss w k) :
+      Steps rule sp ρ (.require c q :: ss) (a.marks.thenWrite w) (max (3*a.height+2) (k+1))
   | letStep (b : Sequential.Binding) {ρ j ss a w k ann : _}
       (agree : Annotated.agrees j ann)
       (name : b.binder.text ≠ "self") (root : ValueRoot b.value)
-      (ok : Annotated.typedPick 16 ρ b.value = some (j,a))
-      (rest : Plan sp (push ρ b.binder.text j) ss w k) :
-      Plan sp ρ (Annotated.stmt b ann :: ss) (a.marks.thenWrite w) (max (3*a.height+3) (k+2))
+      (ok : rule ρ b.value j a)
+      (rest : Steps rule sp (push ρ b.binder.text j) ss w k) :
+      Steps rule sp ρ (Annotated.stmt b ann :: ss) (a.marks.thenWrite w) (max (3*a.height+3) (k+2))
+
+/-- Original local-only plans remain the schema-independent specialization. -/
+abbrev Plan := Steps (Hit (Annotated.typedPick 16))
+/-- A syntactic plan still needs independent field resolution. -/
+abbrev Proposed := Steps (Hit initializer)
+
+private theorem Steps.map {P Q : Rule} (plan : Steps P sp ρ ss w k)
+    (lift : ∀ {ρ e j a}, P ρ e j a → Q ρ e j a) : Steps Q sp ρ ss w k := by
+  induction plan with
+  | done => exact .done
+  | guard ok _ ih => exact .guard ok ih
+  | letStep b ag name root ok _ ih => exact .letStep b ag name root (lift ok) ih
+
+private theorem Plan.extend (plan : Plan sp ρ ss w k) : Proposed sp ρ ss w k := by
+  apply Steps.map plan
+  intro ρ e j a ok
+  unfold Hit at ok ⊢
+  rw [initializer,ok]
 
 /-- The inferred binding rule remains a specialization with no annotation. -/
 theorem Plan.bind (b : Sequential.Binding) {ρ j ss a w k}
@@ -510,21 +567,100 @@ private theorem value {j} (ok : Annotated.typedPick 16 ρ e = some (j,a)) :
     Annotated.ScopedValue j ρ e a :=
   Annotated.typedPick_sound ⟨"S",[],[("n",.int)]⟩ (Witness.Compare.stepWith []) 16 ok
 
+/-- The receiver-only term observes exactly one lexical lookup.
+Earlier action locals can be of either sort and may shadow one another. -/
+private theorem field_input {env want i} {r : FieldLt} (placed : Syntax.Placed h.2)
+    (sig : Signature s h) (has : h.2.selfParam.isSome = true)
+    (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
+    (val : expr s h.1.isSome 16 env false want (r.term .selfValue) = some i) :
+    Input s (view h) (r.term .selfValue) ∧ 3 ≤ i.size.nodes := by
+  have method : h.1.isSome = true := by
+    have params := sig.2.2
+    unfold Params at params
+    split at params <;> first | assumption | contradiction | rename_i absent _; simp [absent] at has
+  have signature : Signature s (view h) := by
+    refine ⟨?_,?_,method⟩
+    · obtain ⟨_,present⟩ := Option.isSome_iff_exists.mp method
+      simpa only [view,present] using sig.1
+    · unfold Schema.resolve
+      have name : typeName (view h).2.ret = some "Bool" := by
+        simp [view,Syntax.guardSignature,typeName,one,show short "Bool" = true by decide,guard]
+      rw [name]
+      rfl
+  constructor
+  · refine ⟨placed.guardSignature,signature,rfl,16,false,want,i,?_⟩
+    simpa only [Mixed.infer,view,FieldLt.term,expr,needsContext,same,Sequential.locals,List.map_nil,
+      List.nil_append,formalNames,has,Syntax.guardSignature,Option.isSome_some,↓reduceIte] using val
+  · unfold FieldLt.term at val
+    obtain ⟨_,_,_,_,l,rhs,_,size,_⟩ := Operands.sizes_of val
+    rw [expr] at l rhs
+    simp only [pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq] at l rhs
+    obtain ⟨_,_,_,_,_,_,rfl⟩ := l
+    obtain ⟨_,_,rfl⟩ := rhs
+    rw [size]
+    simp [node,leaf]
+    omega
+
+private theorem Resolved.run {j d want} (ok : Resolved s h ρ e j a) (loc : Syntax.Located p e)
+    (scope : PlainScope st) (slots : Lookup.Slots (Fusion.access h ρ) s (view h) id st a.marks)
+    (room : 6 * a.height ≤ d) (ctx : want = none ∨ want = some (checkTy j)) :
+    ∃ lit negLit, (exprAt (d+3) e want).run st = .ok ({ty := checkTy j,lit,negLit},
+      write id (headerKey (view h)) st a.marks.types a.marks.names) := by
+  cases ok with
+  | prior old => exact (value old).run loc scope slots room ctx
+  | field r input =>
+    exact ⟨none,none,((Mixed.runs (.lt r) (by decide) loc input).1 slots.1 room ctx).1⟩
+
+private theorem Resolved.translate {j} (ok : Resolved s h ρ e j a)
+    (env : DualTail.Env h ρ Γ cx) (scope : PlainScope cx.st) (unit : cx.unit = 0)
+    (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (loc : Syntax.Located p e) (safe : ∀ q, Inside p q → bvAt cx q = none)
+    (seen : Seen id cx a.marks) (fuel : Nat) (room : 3 * a.height ≤ fuel) :
+    ∃ t : Tm .empty Γ (target j), tr fuel .empty Γ cx e = .ok ⟨target j,t⟩ := by
+  cases ok with
+  | prior old => exact (value old).translate env scope unit plain scalar loc safe seen fuel room
+  | field r input =>
+    have left := (input.split_pair (by intro d; cases d <;> rfl)).1
+    have test : Scope.Test [] (Scope.resolved s (view h) []) (r.term .selfValue)
+        (fieldInfo r).marks 3 :=
+      .compare (rule := Scope.resolved s (view h) []) r.root (.inl rfl)
+        (.field .receiver r.base r.field r.proj ⟨left,by simp [FieldCopy.Base.paths]⟩)
+        (.lit r.value r.rhs)
+    exact test.translate env.base plain scalar loc safe seen fuel room
+
+
+private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
+    (placed : Syntax.Placed h.2) (sig : Signature s h) (has : h.2.selfParam.isSome = true)
+    (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
+    (val : expr s h.1.isSome 16 env false want e = some i) :
+    Resolved s h ρ e j a ∧ a.height ≤ i.size.nodes := by
+  rcases chosen ok with old | ⟨r,rfl,rfl,rfl⟩
+  · exact ⟨.prior old,(value old).size val⟩
+  obtain ⟨inp,sz⟩ := field_input placed sig has same val
+  exact ⟨.field r inp,sz⟩
+
+private theorem initial_range {j} (ok : initializer ρ e = some (j,a))
+    (loc : Syntax.Located p e) : Fits e.sp a.marks := by
+  rcases chosen ok with old | ⟨r,rfl,rfl,rfl⟩
+  · exact (value old).range loc
+  exact ⟨(Mixed.positions (.lt r) loc).1,by simp [fieldInfo,LocalRange]⟩
+
 /-- Keep the actual action flag and running size accumulator. The
 expression-block inversion fixes the action flag to false and the
 unannotated sequence inversion fixes each initializer demand to none. -/
-private theorem Plan.charge {env zs t} (tree : Plan sp ρ ss w k) (placed : Syntax.Placed h.2)
+private theorem charge {env zs t} (tree : Proposed sp ρ ss w k) (placed : Syntax.Placed h.2)
     (sig : Signature s h)
     (check : scanAt 16 s h.1.isSome env (h.2.kind == .action) (some (resultSort h.2)) zs
       ss (.mk .selfValue sp) = some t)
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self") :
-    h.2.selfParam.isSome = true ∧ k + 3 * (zs.map (·.nodes)).sum ≤ 3 * t.size.nodes := by
+    h.2.selfParam.isSome = true ∧ k + 3 * (zs.map (·.nodes)).sum ≤ 3 * t.size.nodes ∧
+      Steps (Resolved s h) sp ρ ss w k := by
   induction tree generalizing env zs with
   | done =>
     simp only [scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
       Option.bind_eq_some_iff,Option.some.injEq] at check
     obtain ⟨v,last,eq⟩ := check
-    refine ⟨?_,by simp [← eq,node]; omega⟩
+    refine ⟨?_,by simp [← eq,node]; omega,.done⟩
     rw [expr] at last
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at last
     obtain ⟨_,hit,rfl⟩ := last
@@ -545,41 +681,48 @@ private theorem Plan.charge {env zs t} (tree : Plan sp ρ ss w k) (placed : Synt
       Option.bind_eq_some_iff,Option.some.injEq] at check
     obtain ⟨_,⟨_,⟨_,_,i,val,_,_,rfl⟩,after⟩,_,last,eq⟩ := check
     have cost := (value ok).size val
-    obtain ⟨has,len⟩ := ih (env := env) (zs := node [i.size] :: zs) (by
+    obtain ⟨has,len,rest⟩ := ih (env := env) (zs := node [i.size] :: zs) (by
       simp only [scanAt,pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq]
       exact ⟨_,after,_,last,eq⟩) same
     simp [node] at len
-    exact ⟨has,by omega⟩
-  | @letStep b _ _ _ _ _ _ ann _ name _ ok _ ih =>
+    exact ⟨has,by omega,.guard ok rest⟩
+  | @letStep b _ _ _ _ _ _ ann agree name root ok _ ih =>
     simp only [scanAt,Annotated.stmt,List.forIn_cons,pure,Option.bind_eq_bind,
       Option.bind_eq_some_iff,Option.some.injEq] at check
     obtain ⟨_,⟨_,⟨_,oneName,_,_,i,val,_,_,rfl⟩,after⟩,_,last,eq⟩ := check
     simp only [one,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at oneName
     obtain ⟨_,_,rfl⟩ := oneName
-    have cost := (value ok).size val
-    obtain ⟨has,len⟩ := ih (env := (b.binder.text,i.ty) :: env)
+    obtain ⟨has,len,rest⟩ := ih (env := (b.binder.text,i.ty) :: env)
       (zs := node ([leaf,i.size] ++ ann.toList.map (fun _ => leaf)) :: zs) (by
         simp only [scanAt,pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq]
         exact ⟨_,after,_,last,eq⟩)
       (by simp [List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm name),same])
-    refine ⟨has,?_⟩
+    obtain ⟨valid,cost⟩ := resolve ok placed sig has same val
+    refine ⟨has,?_,.letStep b agree name root valid rest⟩
     cases ann <;> simp [node,leaf] at len <;> omega
 
 /-- Independent inference charges the initializer in the old environment.
 Only the dedicated receiver spelling has to survive extension. -/
-theorem Plan.derive (plan : Plan sp empty ss w k) (placed : Syntax.Placed h.2)
+theorem derive (plan : Proposed sp empty ss w k) (placed : Syntax.Placed h.2)
     (sig : Signature s h) (input : BodyInput s h) (size : Budget s h)
     (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
-    h.2.selfParam.isSome = true ∧ k ≤ 768 := by
+    h.2.selfParam.isSome = true ∧ k ≤ 768 ∧ Steps (Resolved s h) sp empty ss w k := by
   obtain ⟨t,run,_⟩ := input
   have cap := size t run
   rw [shape] at run
   have scan : scanAt 16 s h.1.isSome (Sequential.locals h []) (h.2.kind == .action)
       (some (resultSort h.2)) [] ss (.mk .selfValue sp) = some t := run
-  obtain ⟨has,len⟩ := plan.charge placed sig scan rfl
-  exact ⟨has,by omega⟩
+  obtain ⟨has,len,resolved⟩ := charge plan placed sig scan rfl
+  exact ⟨has,by omega,resolved⟩
 
-theorem Plan.range (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w := by
+theorem Plan.derive (plan : Plan sp empty ss w k) (placed : Syntax.Placed h.2)
+    (sig : Signature s h) (input : BodyInput s h) (size : Budget s h)
+    (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
+    h.2.selfParam.isSome = true ∧ k ≤ 768 := by
+  obtain ⟨has,small,_⟩ := ActionScope.derive (Plan.extend plan) placed sig input size shape
+  exact ⟨has,small⟩
+
+private theorem ranges (plan : Proposed sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w := by
   induction plan generalizing p with
   | done => exact ⟨⟨List.forall_mem_singleton.mpr loc.nil.span,List.pairwise_singleton _ _⟩,
       by simp [LocalRange]⟩
@@ -589,7 +732,10 @@ theorem Plan.range (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue
     exact ((value ok).range l).concat (ih r) l.span sub sep
   | letStep b _ _ _ ok _ ih =>
     obtain ⟨l,_,sub,sep,r⟩ := Annotated.location (b := b) loc
-    exact ((value ok).range l).concat (ih r) (within l) sub sep
+    exact (initial_range ok l).concat (ih r) (within l) sub sep
+
+theorem Plan.range (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w :=
+  ranges (Plan.extend plan) loc
 
 private def ordinary : SExpr → Bool
   | .mk (.bool _) _ | .mk (.int _) _ | .mk (.path _) _ | .mk (.unary ..) _
@@ -602,31 +748,35 @@ private theorem ordinary_root (ok : ordinary e) : ValueRoot e := by
 
 /-- Syntax alone determines the recording schedule and fuel. No
 checker state, successful translation or supplied local table is read. -/
-def analyze (sp : Span) : Context → List SStmt → Option (Writes × Nat)
+def analyzeWith (pick : Annotated.Picker) (sp : Span) : Context → List SStmt → Option (Writes × Nat)
   | _, [] => some (⟨[(sp,.state)],[]⟩,3)
   | ρ, .require c _ :: ss => do
     let some (.flag,a) := Annotated.typedPick 16 ρ c | none
-    let (w,k) ← analyze sp ρ ss
+    let (w,k) ← analyzeWith pick sp ρ ss
     return (a.marks.thenWrite w,max (3*a.height+2) (k+1))
   | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) ann v _ :: ss => do
     if x.text = "self" then none
     else if ordinary v then
-      let (j,a) ← Annotated.typedPick 16 ρ v
+      let (j,a) ← pick ρ v
       if Annotated.agrees j ann then
-        let (w,k) ← analyze sp (push ρ x.text j) ss
+        let (w,k) ← analyzeWith pick sp (push ρ x.text j) ss
         return (a.marks.thenWrite w,max (3*a.height+3) (k+2))
       else none
     else none
   | _, _ => none
 
-theorem analyze_sound (hit : analyze sp ρ ss = some (w,k)) : Plan sp ρ ss w k := by
+abbrev analyze := analyzeWith initializer
+
+theorem analyze_sound {pick : Annotated.Picker}
+    (hit : analyzeWith pick sp ρ ss = some (w,k)) :
+    Steps (Hit pick) sp ρ ss w k := by
   induction ss generalizing ρ w k with
   | nil =>
-    simp [analyze] at hit
+    simp [analyzeWith] at hit
     obtain ⟨rfl,rfl⟩ := hit
     exact .done
   | cons stmt ss ih =>
-    rw [analyze.eq_def] at hit
+    rw [analyzeWith.eq_def] at hit
     split at hit
     · contradiction
     · rename_i eq
@@ -653,15 +803,26 @@ theorem analyze_sound (hit : analyze sp ρ ss = some (w,k)) : Plan sp ρ ss w k 
 
 /-- A plan determines the same schedule and budget as the executable
 source scan, including when inferred and annotated steps alternate. -/
-theorem Plan.analyzed (plan : Plan sp ρ ss w k) : analyze sp ρ ss = some (w,k) := by
+theorem Steps.analyzed {pick : Annotated.Picker}
+    (plan : Steps (Hit pick) sp ρ ss w k) :
+    analyzeWith pick sp ρ ss = some (w,k) := by
   induction plan with
   | done => rfl
-  | guard ok _ ih => simp [analyze,ok,ih]
+  | guard ok _ ih => simp [analyzeWith,ok,ih]
   | letStep b agree name root ok _ ih =>
+    unfold Hit at ok
     have plain : ordinary b.value := by
       generalize b.value = e at root ⊢
       cases root <;> rfl
-    simp [Annotated.stmt,analyze,name,plain,ok,agree,ih]
+    simp [Annotated.stmt,analyzeWith,name,plain,ok,agree,ih]
+
+theorem Plan.analyzed (plan : Plan sp ρ ss w k) : analyze sp ρ ss = some (w,k) :=
+  Steps.analyzed (Plan.extend plan)
+
+/-- Every successful local-only scan keeps its exact writes and fuel. -/
+theorem keep (hit : analyzeWith (Annotated.typedPick 16) sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) :=
+  Plan.analyzed (analyze_sound hit)
 
 private theorem outside {stmt} (act : h.2.kind = .action)
     (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
@@ -731,7 +892,7 @@ private theorem walk_cons {sc' t u stmt}
   simp only [walk,List.forIn_cons,StateT.run_bind,visit,ok_bind,StateT.run_pure,pure_bind] at rest ⊢
   exact rest
 
-private theorem Plan.walk_ok (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+private theorem walk_ok (plan : Steps (Resolved s h) sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp))
     (small : k ≤ 768) (plain : PlainScope st)
     (ready : Ready s (view h) id st w.types)
     (reads : Lookup.Present (Fusion.access h ρ) id (inScope sc st) w) :
@@ -773,7 +934,7 @@ private theorem Plan.walk_ok (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk 
     obtain ⟨before,after⟩ := splitSlots ready reads
     have arg : (ann.map fun _ => checkTy j) = none ∨
         (ann.map fun _ => checkTy j) = some (checkTy j) := by cases ann <;> simp
-    obtain ⟨_,_,run⟩ := (value ok).run l (inner plain sc) before (d := 99995) (by omega) arg
+    obtain ⟨_,_,run⟩ := ok.run l (inner plain sc) before (d := 99995) (by omega) arg
     rw [write_under] at run after
     have stmt := bind_step b (d := 99997) (inner plain sc) agree ordinary run
     have fresh : Ready s (view h) id st (_ ++ a.marks.types) := ready
@@ -785,7 +946,7 @@ private theorem Plan.walk_ok (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk 
     simp only [Writes.thenWrite,write_append]
     exact walk_cons stmt rest
 
-theorem Plan.check (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+private theorem checkResolved (plan : Steps (Resolved s h) sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
     (has : h.2.selfParam.isSome = true) (small : k ≤ 768)
     (ready : Ready s h id st w.types) (plain : PlainScope st) :
     (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
@@ -796,7 +957,7 @@ theorem Plan.check (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfVa
       exact fun _ => ready.self has
     · rw [CompareGuards.key]
       exact ready.fresh
-  obtain ⟨sc,run⟩ := plan.walk_ok loc small plain shifted (sc := [])
+  obtain ⟨sc,run⟩ := walk_ok plan loc small plain shifted (sc := [])
     (fun _ _ => ⟨by simp [LinkTail.access,empty],by simp [empty],fun _ bad => by contradiction⟩)
   rw [CompareGuards.key] at run
   change (Check.scope (walk id ss sp)).run st = _
@@ -804,6 +965,13 @@ theorem Plan.check (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfVa
   unfold inScope at run
   rw [run]
   rfl
+
+theorem Plan.check (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (small : k ≤ 768)
+    (ready : Ready s h id st w.types) (plain : PlainScope st) :
+    (Check.stepBlock (.mk ss (.mk .selfValue sp) outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st w.types w.names) :=
+  checkResolved (Steps.map plan fun ok => .prior ok) loc has small ready plain
 
 private def renderAt (Γ : TyEnv) (cx : Cx) (ss : List SStmt) (sp : Span) (fuel : Nat) :=
   trBlockA fuel .empty Γ cx _ (Alg.act .empty .int) (Out.top .int) ss (.mk .selfValue sp)
@@ -825,7 +993,7 @@ private theorem render_bind (b : Sequential.Binding) {j d ann} (agree : Annotate
 
 /-- Γ and cx both extend after a let. Guard evaluation reads the same
 final tables and continues under the unmodified action environment. -/
-private theorem Plan.render_aux (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+private theorem render_aux (plan : Steps (Resolved s h) sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp))
     (env : DualTail.Env h ρ Γ cx) (scope : PlainScope cx.st) (unit : cx.unit = 0)
     (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
     (safe : ∀ q, Inside p q → bvAt cx q = none)
@@ -849,12 +1017,12 @@ private theorem Plan.render_aux (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.
   | @letStep b _ j _ a _ _ ann agree _ ordinary ok _ ih =>
     obtain ⟨l,_,sub,_,r⟩ := Annotated.location (b := b) loc
     obtain ⟨d,rfl⟩ : ∃ d, fuel = d+3 := ⟨fuel-3,by omega⟩
-    obtain ⟨x,run⟩ := (value ok).translate env scope unit plain scalar l safe seen.seq.1 d (by omega)
+    obtain ⟨x,run⟩ := ok.translate env scope unit plain scalar l safe seen.seq.1 d (by omega)
     obtain ⟨y,rest⟩ := ih r (env.push b.binder.text j) scope unit plain scalar
       (fun q i => safe q (sub.trans i)) seen.seq.2 (fuel := d+1) (by omega)
     exact render_bind b agree ordinary scope unit run rest
 
-theorem Plan.render (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+private theorem renderResolved (plan : Steps (Resolved s h) sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
     (has : h.2.selfParam.isSome = true) (scope : PlainScope st) (plain : NamedLt.Plain st)
     (scalar : Scalar s id st) (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h st) q = none)
     (seen : Seen id (NamedLt.bound h st) w) {fuel} (room : k ≤ fuel) :
@@ -865,8 +1033,15 @@ theorem Plan.render (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfV
     ⟨visible,by simp [empty]⟩
   have state : (NamedLt.bound h st).st = st := (Witness.Action.context_frame true h st).1
   have unit := (Witness.Action.context_frame true h st).2
-  exact plan.render_aux (s := s) loc env (state.symm ▸ scope) unit (by rw [state]; exact plain)
+  exact render_aux plan loc env (state.symm ▸ scope) unit (by rw [state]; exact plain)
     (by rw [state]; exact scalar) safe seen room
+
+theorem Plan.render (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
+    (has : h.2.selfParam.isSome = true) (scope : PlainScope st) (plain : NamedLt.Plain st)
+    (scalar : Scalar s id st) (safe : ∀ q, Inside p q → bvAt (NamedLt.bound h st) q = none)
+    (seen : Seen id (NamedLt.bound h st) w) {fuel} (room : k ≤ fuel) :
+    ∃ t, atFuel h st ss sp fuel = .ok t :=
+  renderResolved (Steps.map plan fun ok => .prior ok) loc has scope plain scalar safe seen room
 
 open LocalGuards (Recorded)
 
@@ -885,15 +1060,15 @@ theorem complete {stmt b}
       (∀ k, b ≤ k → ∃ u, atFuel h last (stmt :: ss) sp k = .ok u) ∧
       stepActOf last .int (h.2,0,headerKey h) (Model.selfTy .int) true =
         atFuel h last (stmt :: ss) sp 1000 := by
-  have plan := analyze_sound hit
+  have plan : Proposed sp empty (stmt :: ss) w b := analyze_sound hit
   have placed := (header_ranges v.2.1 hf).1 h mem
-  obtain ⟨has,room⟩ := plan.derive placed ((signature_inputs v hf).typed h mem)
+  obtain ⟨has,room,resolved⟩ := derive plan placed ((signature_inputs v hf).typed h mem)
     (body_inputs v hf h mem) (Sequential.budgets v hf h mem) shape
   refine ⟨room,ReceiverConjunction.finish_action v hf mem act shape others has
     (outside act shape) (by omega) ?_⟩
   intro p loc
-  exact ⟨plan.range loc,fun ready plain => plan.check loc has room ready plain,
-    fun scope plain scalar safe seen fuel => plan.render loc has scope plain scalar safe seen fuel⟩
+  exact ⟨ranges plan loc,fun ready plain => checkResolved resolved loc has room ready plain,
+    fun scope plain scalar safe seen fuel => renderResolved resolved loc has scope plain scalar safe seen fuel⟩
 
 end Pipeline.Surface.Tr.Fragment.ActionScope
 
@@ -1049,3 +1224,75 @@ theorem complete (shadow both : Bool) :
   exact entry
 
 end Pipeline.Surface.Tr.Fragment.Witness.ActionTypes
+
+namespace Pipeline.Surface.Tr.Fragment.Witness.ActionField
+open _root_.Surface LocalTail
+open Compare (graphWith fileWith stepWith)
+open LocalGuards (Recorded)
+open CompareGuards (atFuel)
+
+/-- A receiver comparison after an earlier guard. The result either
+shadows the first integer or binds a distinct name. -/
+def body (shadow : Bool) (fieldName := "n") (annotation := "Bool") : List SStmt :=
+  match ActionTypes.statements shadow (some annotation) with
+  | a :: c :: .let_ p ann _ _ :: rest =>
+    let left := Expr.mk (.field (.mk .selfValue ⟨135,139⟩) (ident fieldName 140)) ⟨135,141⟩
+    let right := Expr.mk (.int 2) ⟨144,145⟩
+    let e := Expr.mk (.binary .lt left right) ⟨135,145⟩
+    a :: c :: .let_ p ann e ⟨130,145⟩ :: rest
+  | _ => []
+
+def marks (shadow : Bool) : Writes :=
+  let x := ActionLocals.localName shadow
+  let types : TypeWrites :=
+    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag),
+     (⟨135,139⟩,.state),(⟨135,141⟩,.number),(⟨144,145⟩,.number),(⟨135,145⟩,.flag),
+     (⟨155,156⟩,.number),(⟨158,159⟩,.number),(⟨162,163⟩,.number),(⟨158,163⟩,.flag),
+     (⟨150,165⟩,.flag),(⟨171,172⟩,.flag),(⟨180,184⟩,.state)]
+  ⟨types.reverse,[(⟨171,172⟩,x),(⟨158,159⟩,x),(⟨122,123⟩,"x")]⟩
+
+theorem schedule (shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow) = some (marks shadow,19) := by
+  cases shadow <;> rfl
+
+theorem gain (shadow : Bool) :
+    ActionScope.analyzeWith (Annotated.typedPick 16) ⟨180,184⟩ DualTail.empty (body shadow) =
+      none := by
+  cases shadow <;> rfl
+
+theorem valid (shadow : Bool) :
+    ∃ src, Valid (graphWith (body shadow)) "demo" src ∧ src.size = ⟨72,9⟩ := by
+  suffices h : (bounded (graphWith (body shadow)) "demo").map Source.size = some ⟨72,9⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases shadow <;> decide +kernel
+
+/-- The local x does not introduce a field x. The syntax scan cannot
+detect a missing field, but it does reject a wrong result annotation. -/
+theorem rejected (shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow "x") = some (marks shadow,19) ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow "n" "Int") = none ∧
+    ∀ ss ∈ [body shadow "x",body shadow "n" "Int"],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
+  simp only [List.forall_mem_cons]
+  cases shadow <;> exact ⟨rfl,rfl,by decide +kernel⟩
+
+theorem complete (shadow : Bool) :
+    let ss := body shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (marks shadow) st ∧
+      (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := valid shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (body shadow)) (file := fileWith (body shadow))
+      (outer := ⟨112,233⟩) (schedule shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (body shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+end Pipeline.Surface.Tr.Fragment.Witness.ActionField

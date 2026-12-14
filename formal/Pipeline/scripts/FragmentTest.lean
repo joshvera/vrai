@@ -10,8 +10,15 @@ import Pipeline.Surface.Tr.FragmentGuardSequence
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment
 open Surface
 
-#eval show Lean.CoreM Unit from do
+-- Keep the per-name check separate from the large literal to bound code generation.
+@[noinline] private def auditOne (n : Lean.Name) : Lean.CoreM Unit := do
   let std := [``propext, ``Classical.choice, ``Quot.sound]
+  let axs ← Lean.collectAxioms n
+  for a in axs do
+    unless std.contains a do throwError "{n} depends on {a}"
+  IO.println s!"{n}: {axs.toList}"
+
+#eval show Lean.CoreM Unit from do
   for n in [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
             ``pure_read, ``no_lift, ``no_interfaces, ``resolve_plain, ``single_unit,
             ``front_plain, ``run_root, ``declare_types, ``declaration_passes, ``schema_fields,
@@ -1259,11 +1266,16 @@ open Surface
             ``Witness.ActionTypes.schedule,
             ``Witness.ActionTypes.valid,
             ``Witness.ActionTypes.rejected,
-            ``Witness.ActionTypes.complete] do
-    let axs ← Lean.collectAxioms n
-    for a in axs do
-      unless std.contains a do throwError "{n} depends on {a}"
-    IO.println s!"{n}: {axs.toList}"
+            ``Witness.ActionTypes.complete,
+            ``ActionScope.derive,
+            ``ActionScope.Steps.analyzed,
+            ``ActionScope.keep,
+            ``Witness.ActionField.schedule,
+            ``Witness.ActionField.gain,
+            ``Witness.ActionField.valid,
+            ``Witness.ActionField.rejected,
+            ``Witness.ActionField.complete] do
+    auditOne n
 
 -- Exercise the actual picker at the two different arithmetic limits.
 -- The mixed initializer has depth four before adding empty groups.
@@ -1590,8 +1602,16 @@ example : (marks false).names =
 example : (marks true).names =
     [(⟨171,172⟩,"x"),(⟨158,159⟩,"x"),(⟨139,140⟩,"x"),(⟨122,123⟩,"x")] := rfl
 
+-- Projection, literal and comparison follow the receiver. None is a local.
+example : ((Witness.ActionField.marks true).types.reverse.drop 4).take 4 =
+    [(⟨135,139⟩,.state),(⟨135,141⟩,.number),(⟨144,145⟩,.number),(⟨135,145⟩,.flag)] := rfl
+example : (Witness.ActionField.marks false).names =
+    [(⟨171,172⟩,"y"),(⟨158,159⟩,"y"),(⟨122,123⟩,"x")] := rfl
+example : (Witness.ActionField.marks true).names =
+    [(⟨171,172⟩,"x"),(⟨158,159⟩,"x"),(⟨122,123⟩,"x")] := rfl
+
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
-    (annotations : List Span) : IO Unit := do
+    (annotations : List Span) (receiver := false) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
@@ -1599,7 +1619,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   for p in annotations do
     ensure ((cx.tyAtRec 0 p).isNone && (cx.resAtRec 0 p).isNone)
       s!"{label} unexpected annotation recording at {p.lo}"
-  let writes := marks shadow
+  let writes := if receiver then Witness.ActionField.marks shadow else marks shadow
   let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
   let expected := writes.types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
   ensure (rows == expected) s!"{label} type order"
@@ -1607,7 +1627,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     ensure (cx.tyAtRec 0 p == some t) s!"{label} wrong type at {p.lo}"
   let key := "step." ++ localName shadow
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
-  let init := if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
+  let init := if receiver then receiverTest false
+    else if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
   let inner := TypedTLA.Expr.letIn key (.intLit 1) (.lt (.var key) (.intLit 2))
   let target : TypedTLA.Action := .letAct "step.x" (.intLit 1)
     (.req first (.letAct key init (.req inner (.req (.var key) (.ret (.var "self"))))))
@@ -1621,6 +1642,15 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
     let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
     ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
+  if receiver then
+    let base := (0,135,139)
+    for p in ([⟨135,139⟩,⟨135,141⟩,⟨144,145⟩,⟨135,145⟩] : List Span) do
+      ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
+    for (changed,reason) in [
+        ({st with tyAt := st.tyAt.erase base}, "translator: no type at 135-139"),
+        ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct")] do
+      refused (Fuel.stepAt changed .int src.next 1000) reason
+      refused (trFull changed) reason
   for (p,x) in writes.names do
     let some (.local_ name) := cx.resAtRec 0 p | throw (IO.userError s!"{label} local at {p.lo}")
     ensure (name == x && (cx.locals.lookup x).isNone) s!"{label} local scope at {p.lo}"
@@ -1638,7 +1668,10 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
     let ss := Witness.ActionTypes.body shadow both
     let spans : List Span := if both then [⟨115,118⟩,⟨131,135⟩] else [⟨115,118⟩]
     checkActionLocals shadow (Witness.Compare.graphWith ss) s!"{label} annotated both={both}" spans
-  for ss in [Witness.ActionTypes.statements shadow (some "Int"),
+  let field := Witness.Compare.graphWith (Witness.ActionField.body shadow)
+  checkActionLocals shadow field s!"{label} receiver" [⟨115,118⟩,⟨131,135⟩] true
+  for ss in [Witness.ActionField.body shadow "x", Witness.ActionField.body shadow "n" "Int",
+      Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
     ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
