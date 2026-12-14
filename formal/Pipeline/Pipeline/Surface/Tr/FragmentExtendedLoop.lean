@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentGroupedRun
+import Pipeline.Surface.Tr.FragmentAnchored
 
 /-! # Experimental F0019 / #248, composing body cases in source order -/
 
@@ -629,7 +629,25 @@ theorem WithWrapped.grouped (form : WithWrapped s h) : WithGrouped s h :=
 theorem WrappedFuel.grouped (form : WrappedFuel s h) : GroupedFuel s h :=
   form.imp_right fun pair => ⟨pair.1.grouped,pair.2⟩
 
-theorem GroupedFuel.advance (form : GroupedFuel s h) (ready : LoopReady s id (h :: hs) st)
+def AnchoredForm (s : Schema) (h : Header) : Prop :=
+  ∃ ss e outer, h.2.body = .mk ss e outer ∧ Anchored.Body s h [] ss e
+
+def WithAnchored (s : Schema) (h : Header) := WithEntry h ∨ AnchoredForm s h
+
+def AnchoredFuel (s : Schema) (h : Header) :=
+  EntryFuel s h ∨ AnchoredForm s h ∧ Sequential.Budget s h
+
+theorem GroupedForm.anchored (form : GroupedForm s h) : AnchoredForm s h := by
+  obtain ⟨_,_,_,shape,old⟩ := form
+  exact ⟨_,_,_,shape,.old old⟩
+
+theorem WithGrouped.anchored (form : WithGrouped s h) : WithAnchored s h :=
+  form.imp_right GroupedForm.anchored
+
+theorem GroupedFuel.anchored (form : GroupedFuel s h) : AnchoredFuel s h :=
+  form.imp_right fun pair => ⟨pair.1.anchored,pair.2⟩
+
+theorem AnchoredFuel.advance (form : AnchoredFuel s h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
     ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
       LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
@@ -651,6 +669,13 @@ theorem GroupedFuel.advance (form : GroupedFuel s h) (ready : LoopReady s id (h 
   · intro next act
     cases act.act.symm.trans kind
   · exact fun _ arity => ok.predicate shape (lim budget) ready atBody plain layout arity
+
+theorem GroupedFuel.advance (form : GroupedFuel s h) (ready : LoopReady s id (h :: hs) st)
+    (scalar : Scalar s id st) (ds : List Check.Diag) :
+    ∃ mid, (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run mid ∧
+      LoopReady s id hs mid ∧ mid.synthetic = false ∧ mid.typeUnits = st.typeUnits ∧
+      (∀ cut, cut ≤ h.2.span.lo → Earlier cut st mid) ∧ Saved s id h mid := by
+  exact form.anchored.advance ready scalar ds
 
 theorem WrappedFuel.advance (form : WrappedFuel s h) (ready : LoopReady s id (h :: hs) st)
     (scalar : Scalar s id st) (ds : List Check.Diag) :
@@ -697,8 +722,8 @@ theorem CopyFuel.advance (form : CopyFuel s h) (ready : LoopReady s id (h :: hs)
 /-- Each exit state is preserved up to that declaration's end. Returning
 the frame for every earlier cutoff lets the induction reuse the very
 same suffix run for both the whole prefix and this declaration. -/
-theorem grouped_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
-    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, GroupedFuel s h) (ds : List Check.Diag) :
+theorem anchored_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, AnchoredFuel s h) (ds : List Check.Diag) :
     ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
       checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
       (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
@@ -718,6 +743,14 @@ theorem grouped_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
       exact (keep cut first).trans (frame cut later)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid, frame _ (List.pairwise_cons.mp ready.ordered).1, saved⟩, sites⟩
+
+theorem grouped_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
+    (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, GroupedFuel s h) (ds : List Check.Diag) :
+    ∃ checked, (bodyLoop hs ds).run st = .ok (ds, checked) ∧
+      checked.cur = 0 ∧ checked.synthetic = false ∧ checked.typeUnits = st.typeUnits ∧
+      (∀ cut, (∀ h ∈ hs, cut ≤ h.2.span.lo) → Earlier cut st checked) ∧
+      ∀ h ∈ hs, ∃ mid, Earlier h.2.span.hi mid checked ∧ Saved s id h mid := by
+  exact anchored_loop ready scalar ordinary (fun k mem => (forms k mem).anchored) ds
 
 theorem wrapped_loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     (ordinary : st.synthetic = false) (forms : ∀ h ∈ hs, WrappedFuel s h) (ds : List Check.Diag) :

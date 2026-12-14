@@ -61,8 +61,8 @@ theorem Targets.direct_fields (t : Targets f src sp mo)
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
   cases (Direct.inputs tree shape input placed sig).1.symm.trans t.kinds.init
 
-theorem Targets.grouped_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h)
+theorem Targets.anchored_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h)
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨_,mem,_⟩ := t.init.header
@@ -76,6 +76,12 @@ theorem Targets.grouped_fields (t : Targets f src sp mo)
   · obtain ⟨_,tree⟩ := body.traces shape input
     cases (tree.entry shape input placed sig).1.symm.trans t.kinds.init
   · cases (body.entry shape input placed sig).1.symm.trans t.kinds.init
+
+theorem Targets.grouped_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.anchored_fields (fun k mem => (forms k mem).anchored) ready
 
 theorem Targets.wrapped_fields (t : Targets f src sp mo)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithWrapped src.layout h)
@@ -292,6 +298,16 @@ private theorem entry_of_budget {h : Header} (form : WithEntry h)
     (input : BodyInput src.layout h) (sig : Signature src.layout h) : EntryFuel src.layout h :=
   form.imp (fun old => many_of_budget old budget placed input sig) (fun body => ⟨body,budget⟩)
 
+theorem anchored_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, AnchoredFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
 theorem grouped_fuel (v : Valid g m src) (hf : g.files = [f])
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h) :
@@ -427,18 +443,18 @@ theorem nested_fuel (v : Valid g m src) (hf : g.files = [f])
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem grouped_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h) :
+theorem anchored_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.grouped_fields cases ready
+  obtain ⟨label,fields⟩ := p.plan.targets.anchored_fields cases ready
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    grouped_loop ready scalar p.start.fresh.synthetic (grouped_fuel v p.file ready cases) []
+    anchored_loop ready scalar p.start.fresh.synthetic (anchored_fuel v p.file ready cases) []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -455,6 +471,13 @@ theorem grouped_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem grouped_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact anchored_terms v (fun f hf h mem => (forms f hf h mem).anchored)
 
 theorem wrapped_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithWrapped src.layout h) :

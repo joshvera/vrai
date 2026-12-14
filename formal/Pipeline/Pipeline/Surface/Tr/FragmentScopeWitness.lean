@@ -139,42 +139,40 @@ theorem valid : ∃ src, Valid (graph sample) "tiny" src := by
   simp only [← bounded_iff, ← Option.isSome_iff_exists]
   decide +kernel
 
-private def endsField : SExpr → Bool
-  | .mk (.binary _ _ (.mk (.field ..) _)) _ => true
+private def endsFieldOrBlock : SExpr → Bool
+  | .mk (.binary _ _ (.mk (.field ..) _)) _
+  | .mk (.binary _ _ (.mk (.block ..) _)) _ => true
   | _ => false
 
-private theorem local_test {x e w n} (t : Test x e w n) : endsField e = false := by
+private theorem local_test {x e w n} (t : Test x e w n) : endsFieldOrBlock e = false := by
   cases t with
   | compare _ _ _ right => cases right <;> rfl
 
-private theorem seq_test {ns ss e w} (t : Sequential.More ns ss e w) : endsField e = false := by
+private theorem seq_test {ns ss e w} (t : Sequential.More ns ss e w) : endsFieldOrBlock e = false := by
   induction t with
   | done _ test => exact local_test test
   | step _ _ _ _ _ ih => exact ih
 
 private theorem nested_test {pred ns ss e w n} (t : Nested.Tree pred ns ss e w n)
-    (flag : pred = true) : endsField e = false := by
+    (flag : pred = true) : endsFieldOrBlock e = false := by
   induction t with
   | test _ test => exact local_test test
   | value => contradiction
   | step _ _ _ _ _ ih | inner _ _ _ _ _ ih => exact ih flag
 
-/-- Two statements followed by a comparison ending in a projection
-cannot fit a direct body or any of the earlier local-only suffixes. -/
-theorem excludes_direct {h : Header} {a b : SStmt} {l base : SExpr} {field : Ident}
-    {op : _root_.Surface.BinaryOp} {p q r : Span} (kind : h.2.kind = .fn)
-    (body : h.2.body = .mk [a,b] (.mk (.binary op l (.mk (.field base field) p)) q) r) :
+private theorem excludes_suffix {h : Header} {a b : SStmt} {e : SExpr} {r : Span}
+    (kind : h.2.kind = .fn) (body : h.2.body = .mk [a,b] e r) (ends : endsFieldOrBlock e = true) :
     ¬ WithDirect h := by
   obtain ⟨owner,fn⟩ := h
   cases fn
   simp only at kind body
   subst_vars
-  let check := fun (b : _root_.Surface.Block) => match b with | .mk _ e _ => endsField e
+  let check := fun (b : _root_.Surface.Block) => match b with | .mk _ e _ => endsFieldOrBlock e
   rintro (((old | ⟨f,_,_,_,_,_,shape,_,test⟩) | ⟨f,_,_,_,_,_,_,shape,_,test⟩) | ⟨_,_,shape,_⟩)
   rotate_left
-  · have bad : true = false := (congrArg check shape).trans (seq_test test)
+  · have bad : true = false := ends.symm.trans <| (congrArg check shape).trans (seq_test test)
     contradiction
-  · have bad : true = false := (congrArg check shape).trans (nested_test test rfl)
+  · have bad : true = false := ends.symm.trans <| (congrArg check shape).trans (nested_test test rfl)
     contradiction
   · cases shape
   rcases old with ((prev | ⟨r,_,_,_,_,shape,_⟩) | ⟨r,_,_,_,_,_,_,shape,_⟩)
@@ -195,6 +193,20 @@ theorem excludes_direct {h : Header} {a b : SStmt} {l base : SExpr} {field : Ide
   · cases body
   · cases shape
   · cases shape
+
+/-- Two statements followed by a comparison ending in a projection
+cannot fit a direct body or any of the earlier local-only suffixes. -/
+theorem excludes_direct {h : Header} {a b : SStmt} {l base : SExpr} {field : Ident}
+    {op : _root_.Surface.BinaryOp} {p q r : Span} (kind : h.2.kind = .fn)
+    (body : h.2.body = .mk [a,b] (.mk (.binary op l (.mk (.field base field) p)) q) r) :
+    ¬ WithDirect h := by
+  exact excludes_suffix kind body rfl
+
+theorem excludes_block {h : Header} {a b : SStmt} {l : SExpr} {block : _root_.Surface.Block}
+    {op : _root_.Surface.BinaryOp} {p q r : Span} (kind : h.2.kind = .fn)
+    (body : h.2.body = .mk [a,b] (.mk (.binary op l (.mk (.block block) p)) q) r) :
+    ¬ WithDirect h := by
+  exact excludes_suffix kind body rfl
 
 theorem outside : ¬ WithDirect (some (impl sample).ty,allow sample) := by
   exact excludes_direct rfl rfl

@@ -529,7 +529,18 @@ open Surface
             ``Witness.Shadows.positions, ``Witness.Shadows.boundary, ``Witness.Shadows.timing,
             ``Witness.Shadows.outside, ``Witness.Shadows.arithmetic, ``Witness.Shadows.initializer,
             ``Witness.Shadows.enclosing, ``Witness.Shadows.invariant, ``Witness.Shadows.forms,
-            ``Witness.Shadows.family, ``Witness.Shadows.complete] do
+            ``Witness.Shadows.family, ``Witness.Shadows.complete,
+            ``Anchored.Fixed.integer, ``Anchored.equality, ``Anchored.Body.result,
+            ``Anchored.Body.derive, ``Anchored.Body.entry, ``Inventory.GroupedForm.anchored,
+            ``Inventory.WithGrouped.anchored, ``Inventory.GroupedFuel.anchored,
+            ``Inventory.AnchoredFuel.advance, ``Inventory.anchored_loop,
+            ``Inventory.Targets.anchored_fields, ``Inventory.anchored_fuel,
+            ``Inventory.anchored_terms, ``Inventory.anchored_reads, ``Inventory.complete_anchored,
+            ``Witness.Links.excludes_block, ``Witness.Pivots.valid, ``Witness.Pivots.positions,
+            ``Witness.Pivots.boundary, ``Witness.Pivots.selection, ``Witness.Pivots.enumTail,
+            ``Witness.Pivots.timing, ``Witness.Pivots.outside, ``Witness.Pivots.outer,
+            ``Witness.Pivots.localTail, ``Witness.Pivots.invariant, ``Witness.Pivots.forms,
+            ``Witness.Pivots.family, ``Witness.Pivots.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
