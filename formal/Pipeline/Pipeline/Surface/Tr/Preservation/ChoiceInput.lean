@@ -28,10 +28,9 @@ def guardedSeries (lo : Nat) (stmt : Span) (e : SExpr) (ss : List SStmt) :=
 
 def localResult (pos : Nat) : Writes := ⟨returned pos,xNames pos⟩
 
-/-- Like a bare initializer, a return path must be distinct from the
-receiver and the two possible constructors. Visibility is derived. -/
-def LocalName (z : String) :=
-  0 < z.utf8ByteSize ∧ z ≠ "self" ∧ z ≠ "A" ∧ z ≠ "B"
+/-- The return field supplies an integer expectation. Its local may
+shadow a constructor. The receiver still has dedicated syntax. -/
+def LocalName (z : String) := 0 < z.utf8ByteSize ∧ z ≠ "self"
 
 def nameResult (z : String) (pos : Nat) : Writes :=
   ⟨nameTypes z pos,[(nameSpan z pos,z)]⟩

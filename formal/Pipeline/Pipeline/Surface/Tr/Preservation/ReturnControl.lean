@@ -133,9 +133,15 @@ theorem final_return_rejected :
 def captureBody :=
   [setInt "y" 144 147 (Levels.shift 144 1),Levels.shadow 147 2]
 
-def shadowChildren := [readX 151,blockAt ⟨161,175⟩
-    ([setInt "y" 161 164 (.mk (.binary .add (Witness.ref "y" 162) (.mk (.int 4) ⟨163,164⟩)) ⟨162,164⟩)],
-      readName "y" 164),readName "y" 175,result 185 12]
+def enumChildren (a b : String) := [readName b 151,blockAt ⟨161,175⟩
+    ([setInt a 161 164 (.mk (.binary .add (Witness.ref a 162) (.mk (.int 4) ⟨163,164⟩)) ⟨162,164⟩)],
+      readName a 164),readName a 175,result 185 12]
+
+def enumReturn (a b last : String) := [anyAt ⟨143,208⟩ [blockAt ⟨144,197⟩
+  ([setInt a 144 147 (Levels.shift 144 1),setInt b 147 150 (Levels.shift 147 2)],
+    anyAt ⟨150,196⟩ (enumChildren a b)),readName last 197],readX 208]
+
+def shadowChildren := enumChildren "y" "x"
 def shadowReturn := [anyAt ⟨143,208⟩ [blockAt ⟨144,197⟩
   (captureBody,anyAt ⟨150,196⟩ shadowChildren),readX 197],readX 208]
 
@@ -143,27 +149,50 @@ def longReturn (z : String) := [readX 143,blockAt ⟨153,190⟩
   ([.let_ (.mk (.path (Witness.path "old" 153)) ⟨153,156⟩) none (Levels.shift 155 1) ⟨153,158⟩,
     Levels.shadow 158 4],readName z 177),readX 190]
 
+private theorem oneByte {z : String} (size : z.utf8ByteSize = 1) : LocalName z := by
+  refine ⟨by omega,?_⟩
+  rintro rfl
+  contradiction
+
+/-- Use the same shape for ordinary names, constructor shadows and the
+unbound sibling control. Arms alone does not imply visibility at 197. -/
+theorem enum_return_arms (a b last : String) (ha : a.utf8ByteSize = 1)
+    (hb : b.utf8ByteSize = 1) (hl : last.utf8ByteSize = 1)
+    (loc : Syntax.Located ⟨161,164⟩
+      (.mk (.binary .add (Witness.ref a 162) (.mk (.int 4) ⟨163,164⟩)) ⟨162,164⟩)) :
+    ∃ w, Arms 143 (enumReturn a b last) w ∧ w.names =
+      [(⟨215,216⟩,"x"),(nameSpan last 197,last),(nameSpan a 175,a),(nameSpan a 164,a),
+        (⟨162,162+a.utf8ByteSize⟩,a),(nameSpan b 151,b),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
+  have ok := oneByte ha
+  have shadow := Leaf.named (lo := 161) (pos := 164) (hi := 175) a ok
+    (.bind (p := ⟨161,161+a.utf8ByteSize⟩) (pat := ⟨161,162⟩) (stmt := ⟨161,164⟩)
+      (Witness.ident a 161) ok.2
+      (.pair ⟨162,164⟩ (.inl rfl) rfl (.use (readAt a 162)) (.lit 4 ⟨163,164⟩))
+      (by intro r h; cases h) loc (.finish (Nat.le_refl _))) (by unfold nameEnd; omega)
+  obtain ⟨_,tree⟩ := Levels.shift_tree 144 1
+  obtain ⟨_,other⟩ := Levels.shift_tree 147 2
+  refine ⟨_,.cons (.direct ⟨143,208⟩ (.after ⟨150,196⟩
+    (.cons (.localRead b 151 (oneByte hb)) ?_ ?_ (.cons shadow ?_ ?_
+      (.cons (.localRead a 175 ok) ?_ ?_ (.cons (.literal 185 12) ?_ ?_ (.nil _ _)))))
+    (.bind (p := ⟨144,144+a.utf8ByteSize⟩) (pat := ⟨144,145⟩) (stmt := ⟨144,147⟩)
+      (Witness.ident a 144) ok.2 tree (by intro r h; cases h)
+      ⟨2,⟨145,147⟩,rfl,by unfold Syntax.Inside; decide⟩
+      (.bind (p := ⟨147,147+b.utf8ByteSize⟩) (pat := ⟨147,148⟩) (stmt := ⟨147,150⟩)
+        (Witness.ident b 147) (oneByte hb).2 other (by intro r h; cases h)
+        ⟨2,⟨148,150⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish ?_)))
+    ?_ ?_ ?_ (.cons (.localRead last 197 (oneByte hl)) ?_ ?_ (.nil _ _))))
+    ?_ (.cons (.read 208) ?_ (.nil _)),by
+      simp [Writes.thenWrite,Writes.mark,visits,readAt,Witness.ident,LocalRef.name,LocalRef.names,ha]
+      split <;> rfl⟩
+  all_goals simp only [Syntax.Inside,blockAt,anyAt,readName,readX,Witness.ret,Expr.sp,nameEnd,
+    result,ha,hb,hl] <;> decide
+
 /-- The inner initializer reads the inherited y. Its result shadows y
 only until the next alternative. Both enclosing x values survive. -/
 theorem shadow_return_arms : ∃ w, Arms 143 shadowReturn w ∧ w.names =
     [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"y"),(⟨171,172⟩,"y"),
-      (⟨162,163⟩,"y"),(⟨158,159⟩,"x"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
-  have ok : LocalName "y" := by unfold LocalName; decide
-  have shadow := Leaf.named (lo := 161) (pos := 164) (hi := 175) "y" ok
-    (.bind (p := ⟨161,162⟩) (pat := ⟨161,162⟩) (stmt := ⟨161,164⟩) (Witness.ident "y" 161)
-      (by decide) (.pair ⟨162,164⟩ (.inl rfl) rfl (.use (readAt "y" 162)) (.lit 4 ⟨163,164⟩))
-      (by intro r h; cases h) ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩
-      (.finish (by decide))) (by decide)
-  obtain ⟨_,tree⟩ := Levels.shift_tree 144 1
-  refine ⟨_,.cons (.direct ⟨143,208⟩ (.after ⟨150,196⟩
-    (.cons (.read 151) ?_ ?_ (.cons shadow ?_ ?_ (.cons (.localRead "y" 175 ok) ?_ ?_
-      (.cons (.literal 185 12) ?_ ?_ (.nil _ _)))))
-    (.bind (p := ⟨144,145⟩) (pat := ⟨144,145⟩) (stmt := ⟨144,147⟩) (Witness.ident "y" 144)
-      (by decide) tree (by intro r h; cases h) ⟨2,⟨145,147⟩,rfl,by unfold Syntax.Inside; decide⟩
-      (.shift 2 (.finish ?_))) ?_ ?_ ?_ (.cons (.read 197) ?_ ?_ (.nil _ _))))
-    ?_ (.cons (.read 208) ?_ (.nil _)),rfl⟩
-  all_goals try unfold Syntax.Inside
-  all_goals decide
+      (⟨162,163⟩,"y"),(⟨158,159⟩,"x"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] :=
+  enum_return_arms "y" "x" "x" rfl rfl rfl ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩
 
 theorem shadow_return_control :
     ∃ w, Arms 143 shadowReturn w ∧ ∃ src t, Valid (model shadowReturn) "demo" src ∧
@@ -218,6 +247,64 @@ theorem unbound_return_rejected :
   have ok := bounded_iff.mpr v
   rw [bad] at ok
   contradiction
+
+/-- Both constructors occur as direct reads and as the shadowed return.
+At MAX−6 only the inner result disappears. The original local is
+still available to the next sibling. -/
+theorem enum_return_control {a b : String}
+    (pair : (a = "A" ∧ b = "B") ∨ (a = "B" ∧ b = "A")) :
+    ∃ w, Arms 143 (enumReturn a b "x") w ∧ ∃ src t, Valid (model (enumReturn a b "x")) "demo" src ∧
+      Corresponds (model (enumReturn a b "x")) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 11,.int 14,.int 10,.int 12,.int 9,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775801) t.model.M.next =
+        ([.int 9223372036854775805,.int 9223372036854775804,.int 12,.int 9223372036854775803,
+          .int 9223372036854775803],true) := by
+  obtain ⟨w,arms⟩ : ∃ w, Arms 143 (enumReturn a b "x") w := by
+    rcases pair with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩
+    · exact (enum_return_arms "A" "B" "x" rfl rfl rfl
+        ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩).imp (fun _ h => h.1)
+    · exact (enum_return_arms "B" "A" "x" rfl rfl rfl
+        ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩).imp (fun _ h => h.1)
+  have good : observed (model (enumReturn a b "x")) 7 ([11,14,10,12,9,9].map (row "n"),false) := by
+    rw [observed_iff]
+    rcases pair with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;> decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted arms v).2.2.2
+  refine ⟨w,arms,src,t,v,c,c.outcome hit,atInput v c 9223372036854775801
+    [9223372036854775805,9223372036854775804,12,9223372036854775803,9223372036854775803] true ?_⟩
+  rw [observed_iff]
+  rcases pair with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;> decide +kernel
+
+/-- The prefix has ended at 197. A is now a tag, even with an integer
+expectation. Changing just the field type admits that same expression. -/
+theorem constructor_fallback :
+    let env : Env := [("x",.int),("self",.state)]
+    let s : Schema := ⟨"S",[("E",["A","B"])],[("n",.int)]⟩
+    env.lookup "A" = none ∧
+    resolveValue s env (Witness.path "A" 204) (some .int) = some (.tag "E") ∧
+    (expr s true 2 env true (some .state) (readName "A" 197)).isSome = false ∧
+    (expr {s with fields := [("n",.tag "E")]} true 2 env true (some .state)
+      (readName "A" 197)).isSome = true := by decide +kernel
+
+theorem enum_return_rejected :
+    (∃ w, Arms 143 (enumReturn "A" "B" "A") w) ∧
+    wellFormed (model (enumReturn "A" "B" "A")) = true ∧
+    ¬ ∃ src, Valid (model (enumReturn "A" "B" "A")) "demo" src := by
+  obtain ⟨w,arms,_⟩ := enum_return_arms "A" "B" "A" rfl rfl rfl
+    ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩
+  refine ⟨⟨w,arms⟩,by decide +kernel,?_⟩
+  rintro ⟨src,v⟩
+  have bad : Fragment.read (model (enumReturn "A" "B" "A")) "demo" = none := by decide +kernel
+  have ok := v.1
+  rw [bad] at ok
+  contradiction
+
+theorem return_boundaries :
+    ¬ LocalName "self" ∧ ¬ Unambiguous (Witness.ref "A" 162) ∧
+      ¬ Unambiguous (Witness.ref "B" 162) := by
+  refine ⟨by unfold LocalName; decide,fun bare => ?_,fun bare => ?_⟩
+  · exact (bare (readAt "A" 162) rfl).2.1 rfl
+  · exact (bare (readAt "B" 162) rfl).2.2 rfl
 
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

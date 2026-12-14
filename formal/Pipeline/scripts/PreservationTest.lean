@@ -114,7 +114,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.LocalName.lookup, ``ChoiceList.LocalName.fit,
       ``ChoiceList.ScopedArm.localRead, ``ChoiceList.ScopedArm.named,
       ``ChoiceList.shadow_return_arms, ``ChoiceList.shadow_return_control,
-      ``ChoiceList.long_return_arms, ``ChoiceList.long_return_control, ``ChoiceList.unbound_return_rejected] do
+      ``ChoiceList.long_return_arms, ``ChoiceList.long_return_control, ``ChoiceList.unbound_return_rejected,
+      ``ChoiceList.enum_return_arms, ``ChoiceList.enum_return_control,
+      ``ChoiceList.constructor_fallback, ``ChoiceList.enum_return_rejected, ``ChoiceList.return_boundaries] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -939,7 +941,31 @@ private def namedMutations : IO Unit := do
   unless ((Fragment.Capture.stepCx st).resAtRec 0 ⟨184,185⟩).isNone do
     throw (IO.userError "truncated return span resolved")
 
+private def enumMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  for (a,b) in [("A","B"),("B","A")] do
+    let g := ChoiceList.model (ChoiceList.enumReturn a b "x")
+    for (n,ns,err) in [(7,[11,14,10,12,9,9],false),(max-7,[max-3,max,max-4,12,max-5,max-5],false),
+        (max-6,[max-2,max-3,12,max-4,max-4],true),(max-3,[max-1,max-1],true),(max,[],true)] do
+      let _ ← check s!"constructor shadows {a}/{b}" g n ns err (report := false)
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "constructor shadow refused")
+    localReads st [(145,"x"),(148,"x"),(158,b),(162,a),(171,a),(182,a),(204,"x"),(215,"x")]
+    let wrong ← staleModel st 158 182
+    unless decide (wrong.evA (targetEnv 7) wrong.next =
+        ([.int 11,.int 14,.int 11,.int 12,.int 9,.int 9],false)) do
+      throw (IO.userError s!"stale {b} did not replace restored {a}")
+    -- At MAX−7 only the stale initializer overflows. The sibling still reads a.
+    let init ← staleModel st 158 162
+    unless decide (init.evA (targetEnv (max-7)) init.next =
+        ([.int (max-3),.int (max-4),.int 12,.int (max-5),.int (max-5)],true)) do
+      throw (IO.userError s!"stale initializer for {a} did not overflow")
+    let bad := ChoiceList.model (ChoiceList.enumReturn a b a)
+    unless Fragment.wellFormed bad && (Fragment.read bad "demo").isNone do
+      throw (IO.userError s!"expected integer field rejection after leaving {a}'s scope")
+    let .error _ := accept bad "demo" | throw (IO.userError s!"accepted unbound constructor {a}")
+
 #eval show IO Unit from do
+  enumMutations
   namedMutations
   returnMutations
   outerMutations

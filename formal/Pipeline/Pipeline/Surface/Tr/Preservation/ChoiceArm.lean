@@ -67,29 +67,30 @@ theorem guarded_nested_checked {start ss qs} (shape : Guarded ss (start+4*qs.len
     (fun _ => Nat.le_of_lt shape.room) input
 
 theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int)
     (inside : Syntax.Inside ⟨143,230⟩ e.sp) (input : Input s e) : Checked e w := by
   cases shape with
   | read pos =>
-    exact .ofAt ((Leaf.read pos).checked (j := 0) enums inside input rfl rfl rfl)
+    exact .ofAt ((Leaf.read pos).checked (j := 0) enums field inside input rfl rfl rfl)
   | literal pos n =>
-    exact .ofAt ((Leaf.literal pos n).checked (j := 0) enums inside input rfl rfl rfl)
+    exact .ofAt ((Leaf.literal pos n).checked (j := 0) enums field inside input rfl rfl rfl)
   | direct p inner =>
     have wide := inner.width (by simp)
     change Syntax.Inside ⟨143,230⟩ p at inside
     have first := InputAt.children (j := 0) (d := 14) (p := p) (s := s) input
-    have arms := inner.checked (m := 99966) (k := 994) enums
+    have arms := inner.checked (m := 99966) (k := 994) enums field
       (Nat.le_trans inside.1 (Nat.le_succ _)) inside.2.2 first.2.2 rfl rfl rfl
     exact .ofAt (arms.choice (p := p) (by omega))
   | after p inner pre room =>
     have wide := inner.width (by simp)
     have arm := ScopedArm.after (j := 0) (m := 99968) (d := 15) (k := 996) p pre
-      (by omega) room (inner.scoped enums) enums Aligned.start inside.1 inside.2.2
+      (by omega) room (inner.scoped enums field) enums Aligned.start inside.1 inside.2.2
       input (by decide) (by decide) (by decide) (by omega)
     exact ⟨arm.fit,arm.run,arm.form⟩
   | named z ok pre room =>
-    exact .ofAt ((Leaf.named z ok pre room).checked (j := 0) enums inside input rfl rfl rfl)
+    exact .ofAt ((Leaf.named z ok pre room).checked (j := 0) enums field inside input rfl rfl rfl)
   | sequence shape room =>
-    exact .ofAt ((Leaf.sequence shape room).checked (j := 0) enums inside input rfl rfl rfl)
+    exact .ofAt ((Leaf.sequence shape room).checked (j := 0) enums field inside input rfl rfl rfl)
   | prefixed shape =>
     obtain ⟨fit,layer⟩ := shape.layer enums inside.1 input
     exact Checked.block fit layer

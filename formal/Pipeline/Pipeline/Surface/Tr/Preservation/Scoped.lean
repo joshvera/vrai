@@ -198,10 +198,9 @@ theorem ScopedArm.after {ss u} (p : Span) (pre : Prefix p.lo u ss lo w)
   rw [Check.stepBranchAt]
   exact frames.block _ slots live
 
-/-- Invert the actual record field check in the final source environment.
-The schema argument of the legacy arm rules fixes only enums, so use
-the same constructor exclusions as for an unannotated initializer. -/
-theorem LocalName.lookup {z pos t} (ok : LocalName z) (enums : s.enums = [("E",["A","B"])])
+/-- An unbound constructor can resolve even with an integer expectation.
+Invert the record's equality check to rule out this tag-valued fallback. -/
+theorem LocalName.lookup {z pos t} (field : s.fields.lookup "n" = some .int)
     (ctx : Aligned env sc) (depth : 2 ≤ d)
     (run : expr s true d env true (some .state) (readName z pos) = some t) :
     sc.lookup z = some .int := by
@@ -211,14 +210,13 @@ theorem LocalName.lookup {z pos t} (ok : LocalName z) (enums : s.enums = [("E",[
   simp only [record,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
   obtain ⟨_,_,_,_,_,_,_,fieldsOK,_⟩ := run
   obtain ⟨_,hit⟩ := each_success fieldsOK _ (.head _)
-  simp only [Option.bind_eq_some_iff] at hit
-  obtain ⟨_,_,_,read,_⟩ := hit
+  simp only [Witness.ident,field,Option.bind_some,Option.bind_eq_some_iff] at hit
+  obtain ⟨i,read,_,equal,_⟩ := hit
+  have ty : i.ty = .int := by
+    generalize i.ty = ty at equal ⊢
+    cases ty <;> first | rfl | contradiction
   let r : LocalRef := ⟨Witness.ident z (pos+7),nameSpan z pos,nameSpan z pos⟩
-  have bare : Unambiguous r.name := by
-    rintro ⟨u,p,q⟩ eq
-    cases eq
-    exact ok.2
-  exact ctx.integers z (integer_path r read (series_int_at enums ctx (.use r) bare read))
+  exact ctx.integers z (integer_path r read ty)
 
 theorem LocalName.fit {z} (ok : LocalName z) (pos : Nat) :
     Fits ⟨pos,nameEnd z pos⟩ (nameResult z pos) := by
@@ -250,8 +248,11 @@ theorem ScopedArm.read (pos : Nat) (ctx : Aligned env sc) (depth : 2 ≤ d) (fue
     ScopedArm sc m d k (readX pos) (localResult pos) :=
   .localRead pos (by unfold LocalName; decide) ctx.returnX depth fuel
 
+/-- Legacy sequences already carry x in every aligned scope. For any
+other name use the selected field in the final source environment. -/
 theorem ScopedArm.named {z pos ss} (ok : LocalName z) (pre : Prefix pos (nameResult z pos) ss lo w)
-    (room : nameEnd z pos < hi) (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc)
+    (room : nameEnd z pos < hi) (enums : s.enums = [("E",["A","B"])])
+    (field : z = "x" ∨ s.fields.lookup "n" = some .int) (ctx : Aligned env sc)
     (left : 143 ≤ lo) (right : hi ≤ 230)
     (input : InputIn s env j d (blockAt ⟨lo,hi⟩ (ss,readName z pos)))
     (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
@@ -269,7 +270,10 @@ theorem ScopedArm.named {z pos ss} (ok : LocalName z) (pre : Prefix pos (nameRes
     (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega)) left (by omega)
     (by omega) (by omega) (by omega) (by omega) wide (by
       intro sc b aligned enough
-      have found := ok.lookup enums aligned (by omega) ret
+      have found : sc.lookup z = some .int := by
+        rcases field with rfl | h
+        · exact aligned.returnX
+        · exact LocalName.lookup h aligned (by omega) ret
       exact ⟨ok.fit pos,Recording.FramedTail.finishName z pos m found,
         namedForm pos found (by omega) (by omega)⟩)
   refine ⟨Sequential.widen fit (by change Syntax.Inside ⟨lo,hi⟩ _; unfold Syntax.Inside; dsimp; omega),
@@ -285,8 +289,8 @@ theorem ScopedArm.sequence {pos g ss} (shape : StatementsAt pos g ss lo w)
     (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
     (fuel : 2*(230-lo)+4*d+60 ≤ k) :
     ScopedArm sc m d k (blockAt ⟨lo,hi⟩ (ss,readX pos)) w :=
-  .named (z := "x") (by unfold LocalName; decide) shape.toPrefix room enums ctx left right
-    input depth cap check fuel
+  .named (z := "x") (by unfold LocalName; decide) shape.toPrefix room enums (.inl rfl) ctx
+    left right input depth cap check fuel
 
 /-- A legacy Levels layer is one prefix shift and a choice between the
 inner block and a read. Its children also inherit earlier local names. -/
@@ -324,6 +328,7 @@ theorem ScopedArm.levels {start qs g ss v} (shape : Statements g ss (start+4*qs.
       child enums ctx left right input depth cap check fuel
 
 theorem Leaf.scoped {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int)
     (ctx : Aligned env sc) (inside : Syntax.Inside ⟨143,230⟩ e.sp)
     (input : InputIn s env j d e) (depth : 15 ≤ d+j) (cap : d ≤ 15)
     (check : 2*d+72 ≤ m) (fuel : 2*(230-e.sp.lo)+4*d+60 ≤ k) :
@@ -332,9 +337,9 @@ theorem Leaf.scoped {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
   cases leaf with
   | localRead z pos ok =>
     obtain ⟨_,run,_⟩ := input
-    exact .localRead pos ok (ok.lookup enums ctx (by omega) run) (by omega) (by omega)
+    exact .localRead pos ok (LocalName.lookup field ctx (by omega) run) (by omega) (by omega)
   | named _ ok pre room =>
-    exact .named ok pre room enums ctx inside.1 inside.2.2 input depth cap check fuel
+    exact .named ok pre room enums (.inr field) ctx inside.1 inside.2.2 input depth cap check fuel
   | read pos => exact .read pos ctx (by omega) (by omega)
   | literal pos n =>
     obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
@@ -362,14 +367,14 @@ theorem Leaf.scoped {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
   | levels start qs shape =>
     exact .levels (qs := qs) (start := start) shape enums ctx inside.1 inside.2.2 input depth cap check fuel
 
-theorem Direct.scoped (tree : Direct lo hi es w) (enums : s.enums = [("E",["A","B"])]) :
-    Children s lo hi es w := by
+theorem Direct.scoped (tree : Direct lo hi es w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int) : Children s lo hi es w := by
   induction tree with
   | nil => intro env sc j m d k ctx lower upper each depth cap check fuel; exact .nil
   | cons leaf left right _ ih =>
     intro env sc j m d k ctx lower upper each depth cap check fuel
     have width := leaf.width
-    exact .cons (leaf.scoped enums ctx ⟨Nat.le_trans lower left,by omega,Nat.le_trans (Nat.le_of_lt right) upper⟩
+    exact .cons (leaf.scoped enums field ctx ⟨Nat.le_trans lower left,by omega,Nat.le_trans (Nat.le_of_lt right) upper⟩
       (each _ (.head _)) depth cap check (by omega))
       ⟨left,by omega,Nat.le_of_lt right⟩ right
       (ih ctx (by omega) upper (fun e h => each e (.tail _ h)) depth cap check (by omega))

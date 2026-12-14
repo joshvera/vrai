@@ -38,6 +38,7 @@ theorem CheckedList.cons {e u} (first : Checked e u) (placed : Syntax.Inside ⟨
   exact ⟨all.fit,all.run,all.form⟩
 
 theorem Arms.checked (shape : Arms lo es w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int)
     (lower : 143 ≤ lo) (inputs : ∀ e ∈ es, Input s e) : CheckedList lo es w := by
   induction shape with
   | nil start =>
@@ -48,7 +49,7 @@ theorem Arms.checked (shape : Arms lo es w) (enums : s.enums = [("E",["A","B"])]
       unfold Syntax.Inside at placed ⊢
       dsimp at placed ⊢
       omega) placed
-    exact CheckedList.cons (arm.checked enums inside (inputs _ (.head _))) placed
+    exact CheckedList.cons (arm.checked enums field inside (inputs _ (.head _))) placed
       (ih (by unfold Syntax.Inside at placed; dsimp at placed; omega)
         (fun e mem => inputs e (.tail _ mem)))
 
@@ -82,6 +83,9 @@ theorem CheckedList.trace (all : CheckedList 143 es w) :
 theorem accepted {src} (shape : Arms 143 es w) (v : Valid (model es) "demo" src) :
     1 ≤ es.length ∧ es.length ≤ 8 ∧ Resolved (model es) src (w.types ++ sumWrites) w.names := by
   obtain ⟨enums,min,max,each⟩ := inputs v
-  exact ⟨min,max,(shape.checked enums (by decide) each).trace.resolved v⟩
+  have field : src.layout.fields.lookup "n" = some .int := by
+    rw [(Witness.select_methods v).fields]
+    rfl
+  exact ⟨min,max,(shape.checked enums field (by decide) each).trace.resolved v⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

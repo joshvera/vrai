@@ -147,20 +147,22 @@ theorem bind_checked_at {lo pos flat n e} (tree : Operand e w flat n) (bare : Un
   exact sequence_checked_at shape (Nat.lt_succ_self _) inside enums input depth check fuel
 
 theorem Leaf.checked {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int)
     (inside : Syntax.Inside ⟨143,230⟩ e.sp) (input : InputAt s j d e)
     (depth : d+j = 15) (check : m+2*j = 99968) (fuel : k+2*j = 996) :
     CheckedAt m d k e w := by
-  have all := leaf.scoped (j := j) (m := m) (d := d) (k := k) enums Aligned.start inside
+  have all := leaf.scoped (j := j) (m := m) (d := d) (k := k) enums field Aligned.start inside
     input (by omega) (by omega) (by omega) (by omega)
   exact ⟨all.fit,all.run,all.form⟩
 
 /-- Each recursive call receives a smaller source expression or the
 remaining siblings. The budget equations are invariant across siblings. -/
 theorem Direct.checked (tree : Direct lo hi es w) (enums : s.enums = [("E",["A","B"])])
+    (field : s.fields.lookup "n" = some .int)
     (lower : 143 ≤ lo) (upper : hi ≤ 230) (each : ∀ e ∈ es, InputAt s j d e)
     (depth : d+j = 15) (check : m+2*j = 99968) (fuel : k+2*j = 996) :
     CheckedListAt m d k lo hi es w := by
-  have all := tree.scoped (j := j) (m := m) (d := d) (k := k) enums Aligned.start lower
+  have all := tree.scoped (j := j) (m := m) (d := d) (k := k) enums field Aligned.start lower
     upper each (by omega) (by omega) (by omega) (by omega)
   exact ⟨all.fit,all.run,all.form⟩
 
