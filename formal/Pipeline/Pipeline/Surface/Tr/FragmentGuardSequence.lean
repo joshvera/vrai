@@ -15,7 +15,8 @@ variable {s : Schema} {h : Header} {e : SExpr} {w f : Writes} {n k : Nat}
 
 /-- Below a conjunction, a scoped leaf charges its full statement height
 to the inferred nodes. A grouped leaf already carries a bound of 16.
-Each enclosing conjunction consumes one level of the source depth. -/
+A binding charges the suffix to its scan and lowers depth for the
+initializer. Each conjunction also consumes one level of depth. -/
 theorem GuardTree.height (tree : GuardTree e w f n) {d env method want t}
     (typed : expr s method d env false want e = some t) :
     n ≤ max (16 + d) t.size.nodes := by
@@ -31,6 +32,13 @@ theorem GuardTree.height (tree : GuardTree e w f n) {d env method want t}
       have b := ir r
       simp [size,node]
       omega
+
+  | @binding b ann _ _ _ _ _ _ _ _ _ _ tail ih =>
+    obtain ⟨_,_,rfl,scan,_,size⟩ := Nested.inner_input_at typed
+    obtain ⟨_,_,val,rest⟩ := Annotated.scan_step b scan
+    have left := ih val
+    have right := (suffix_chain tail).size rest
+    cases ann <;> simp [node,leaf] at right <;> omega
 
 /-- Source syntax only. Index by the exact reverse write schedule and
 sufficient fuel. The condition costs two calls before tr, the suffix one.
@@ -301,6 +309,18 @@ theorem rejected (late : Bool) :
   refine ⟨sequence _ _,?_⟩
   cases late <;> decide +kernel
 
+theorem other_headers (ss : List SStmt) : ∀ j ∈ (fileWith ss).ast.items.flatMap headers,
+    Guarded.Prior j ∨ j = stepWith ss := by
+  change ∀ j ∈ [FuelCases.item false 0,stepWith ss,
+    FuelCases.item false 2,FuelCases.item false 3], _
+  simp only [List.forall_mem_cons,List.not_mem_nil]
+  have prev := FuelCases.coverage false (FuelCases.file false) (.head _)
+  exact ⟨.inl ((prev _ (.head _)).resolve_right (by rintro ⟨_,_,bad⟩; contradiction)),
+    .inr trivial,
+    .inl ((prev _ (.tail _ (.tail _ (.head _)))).resolve_right (by rintro ⟨bad,_⟩; contradiction)),
+    .inl ((prev _ (.tail _ (.tail _ (.tail _ (.head _))))).resolve_right
+      (by rintro ⟨bad,_⟩; contradiction)),fun _ bad => bad.elim⟩
+
 theorem complete (late : Bool) :
     ∃ src st t, Valid (graph late) "demo" src ∧ Front.run (graph late) "demo" = .ok st ∧
       trFull st = .ok t ∧ accept (graph late) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
@@ -310,17 +330,7 @@ theorem complete (late : Bool) :
       stepActOf st .int src.next.resolved (Model.selfTy .int) true =
         atFuel (stepWith (guards late)) st (guards late) ⟨180,184⟩ 1000 := by
   obtain ⟨src,v,_⟩ := valid late
-  have others : ∀ j ∈ (fileWith (guards late)).ast.items.flatMap headers,
-      Guarded.Prior j ∨ j = stepWith (guards late) := by
-    change ∀ j ∈ [FuelCases.item false 0,stepWith (guards late),
-      FuelCases.item false 2,FuelCases.item false 3], _
-    simp only [List.forall_mem_cons,List.not_mem_nil]
-    have prev := FuelCases.coverage false (FuelCases.file false) (.head _)
-    exact ⟨.inl ((prev _ (.head _)).resolve_right (by rintro ⟨_,_,bad⟩; contradiction)),
-      .inr trivial,
-      .inl ((prev _ (.tail _ (.tail _ (.head _)))).resolve_right (by rintro ⟨bad,_⟩; contradiction)),
-      .inl ((prev _ (.tail _ (.tail _ (.tail _ (.head _))))).resolve_right
-        (by rintro ⟨bad,_⟩; contradiction)),fun _ bad => bad.elim⟩
+  have others := other_headers (guards late)
   obtain ⟨e,q,ss,eq⟩ : ∃ e q ss, guards late = .require e q :: ss := by
     cases late <;> exact ⟨_,_,_,rfl⟩
   have seq := sequence late "n"
@@ -334,3 +344,95 @@ theorem complete (late : Bool) :
   exact entry
 
 end Pipeline.Surface.Tr.Fragment.Witness.GuardSequence
+
+namespace Pipeline.Surface.Tr.Fragment.Witness.GuardBinding
+open _root_.Surface LocalTail
+open Fragment.ReceiverConjunction (GuardTree Sequence)
+open Compare (graphWith fileWith stepWith)
+open LocalGuards (Recorded)
+open CompareGuards (atFuel)
+
+/-- The initializer uses its own x, before the enclosing x exists. Its
+receiver test survives the inner pop. The suffix reads the new x. -/
+def binder (rev : Bool) (field : String) : Sequential.Binding :=
+  ⟨ident "x" 114,⟨114,115⟩,⟨114,115⟩,ReceiverConjunction.condition false rev field,⟨114,171⟩⟩
+
+def guardExpr (rev : Bool) (field : String) (ann : Option _root_.Surface.TypeExpr) : SExpr :=
+  .mk (.block (.mk [Annotated.stmt (binder rev field) ann] (ref "x" 172) ⟨113,174⟩)) ⟨113,174⟩
+
+def guards (rev : Bool) (field := "n") (ann := some (ty "Bool" 115)) : List SStmt :=
+  [.require (guardExpr rev field ann) ⟨112,175⟩,
+   .require (.mk (.bool true) ⟨176,180⟩) ⟨175,180⟩]
+
+def graph (rev : Bool) := graphWith (guards rev)
+
+def marks (rev : Bool) : Writes :=
+  let lhs := ReceiverConjunction.marks false rev
+  let rhs : Writes := ⟨[(⟨172,173⟩,.flag)],[(⟨172,173⟩,"x")]⟩
+  ((lhs.thenWrite rhs).mark ⟨113,174⟩ .flag).thenWrite
+    ⟨[(⟨180,184⟩,.state),(⟨176,180⟩,.flag)],[]⟩
+
+theorem sequence (rev : Bool) (field : String) {ann} (ok : Annotated.agrees .flag ann) :
+    Sequence ⟨180,184⟩ (guards rev field ann) (marks rev) 20 := by
+  let a : Series.Info := Sorted.flagInfo ⟨[(⟨172,173⟩,.flag)],[(⟨172,173⟩,"x")]⟩ 1
+  exact .guard (.binding (binder rev field) (a := a) (ss := []) (e := ref "x" 172)
+      ⟨113,174⟩ ⟨113,174⟩ ok
+      (ReceiverConjunction.tree false rev field) rfl)
+    (.guard (.grouped (.lit true ⟨176,180⟩) (by decide)) .done)
+
+theorem valid (rev : Bool) :
+    ∃ src, Valid (graph rev) "demo" src ∧ src.size = ⟨69,14⟩ := by
+  suffices h : (bounded (graph rev) "demo").map Source.size = some ⟨69,14⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases rev <;> decide +kernel
+
+theorem outside (rev : Bool) : ¬ ReceiverGuards.Coverage (graph rev) := by
+  intro cov
+  have shape : (stepWith (guards rev)).2.body =
+      .mk (guards rev) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ := rfl
+  have active : ¬ Guarded.Prior (stepWith (guards rev)) := Guarded.outside rfl shape
+  obtain ⟨_,_,_,_,body,forms⟩ :=
+    (cov _ (.head _) (stepWith (guards rev)) (.tail _ (.head _))).resolve_left active
+  cases shape.symm.trans body
+  obtain ⟨_,_,eq,run⟩ := forms _ (.head _)
+  cases eq
+  have miss : (Annotated.inspectRoot (guardExpr rev "n" (some (ty "Bool" 115)))).isSome ≠ true := by
+    cases rev <;> decide +kernel
+  obtain ⟨_,_,_,t⟩ := run.resolve_left miss
+  generalize eq : ([] : LocalWrites) = paths at t
+  cases t
+
+/-- Both spellings of x are local. Neither can stand for a receiver field,
+and the second binding is out of scope by the next require. -/
+theorem rejected (rev : Bool) :
+    let collision := guards rev "x"
+    let leak : List SStmt := [.require (guardExpr rev "n" (some (ty "Bool" 115))) ⟨112,175⟩,
+      .require (ref "x" 176) ⟨175,180⟩]
+    Sequence ⟨180,184⟩ collision (marks rev) 20 ∧
+      ∀ ss ∈ [collision,leak,guards rev "n" (some (ty "Int" 115))],
+        wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
+  intro collision leak
+  refine ⟨sequence _ _ rfl,?_⟩
+  simp only [List.forall_mem_cons]
+  cases rev <;> decide +kernel
+
+theorem complete (rev : Bool) :
+    ∃ src st t, Valid (graph rev) "demo" src ∧ Front.run (graph rev) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph rev) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧
+      Recorded src.layout (stepWith (guards rev)) (marks rev) st ∧
+      (∀ k, 20 ≤ k → ∃ u, atFuel (stepWith (guards rev)) st (guards rev) ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith (guards rev)) st (guards rev) ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := valid rev
+  have others := GuardSequence.other_headers (guards rev)
+  have seq := sequence rev "n" (ann := some (ty "Bool" 115)) rfl
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    seq.complete (h := stepWith (guards rev)) (file := fileWith (guards rev))
+      (outer := ⟨112,233⟩) v rfl (.tail _ (.head _)) rfl rfl others
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+end Pipeline.Surface.Tr.Fragment.Witness.GuardBinding

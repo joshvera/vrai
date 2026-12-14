@@ -22,8 +22,25 @@ inductive GuardTree : SExpr → Writes → Writes → Nat → Prop where
       GuardTree (.mk (.binary .and l r) sp)
         ((lf.thenWrite v).mark sp .flag) (lf.thenWrite v) (max a b+1)
 
+  /-- Bind a mixed guard before scanning a local suffix. The initializer
+  sees the incoming environment. Its own blocks cannot export locals. -/
+  | binding (b : Sequential.Binding) {ann ss e u f n a : _} (body sp : Span)
+      (ok : Annotated.agrees .flag ann) (init : GuardTree b.value u f n)
+      (tail : Annotated.scan (Annotated.typedPick 16)
+        (DualTail.push empty b.binder.text .flag) ss e = some (.flag,a)) :
+      GuardTree (.mk (.block (.mk (Annotated.stmt b ann :: ss) e body)) sp)
+        ((u.thenWrite a.marks).mark sp .flag) ((u.thenWrite a.marks).mark sp .flag)
+        (max n a.height + 1)
+
 variable {s : Schema} {h : Header} {e : SExpr} {w f : Writes} {n id : Nat}
   {p q sp : Span} {st : St}
+
+/-- Scanner soundness is uniform in schema and header. Neither is an
+input of the scan or a premise of its resulting binding derivation. -/
+theorem suffix_chain {ρ ss e a} (run : Annotated.scan (Annotated.typedPick 16) ρ ss e =
+    some (.flag,a)) : Annotated.Chain .flag ρ ss e a :=
+  Annotated.scan_sound (Annotated.typedPick_sound ⟨"S",[],[("n",.int)]⟩
+    (Witness.Compare.stepWith []) 16) run
 
 theorem GuardTree.ranges (tree : GuardTree e w f n) (loc : Syntax.Located p e) :
     Fits e.sp w ∧ Fits e.sp f := by
@@ -37,6 +54,13 @@ theorem GuardTree.ranges (tree : GuardTree e w f n) (loc : Syntax.Located p e) :
     have fit := (pair_fit loc (il l).2 (ir r).1 .flag).2
     exact ⟨fit,LocalTail.drop fit⟩
 
+  | binding b _ _ _ _ tail ih =>
+    obtain ⟨_,_,sub,lt,inside⟩ := loc.suffix
+    obtain ⟨l,_,sub',sep,r⟩ := Annotated.location (b := b) inside
+    have a := (ih l).1.concat ((suffix_chain tail).range r) (within l) sub' sep
+    have fit := And.intro (Mixed.enclose (mark := .flag) a.1 sub (.inr lt)) (widen a sub).2
+    exact ⟨fit,fit⟩
+
 private theorem children {l r} (input : Input s h (.mk (.binary .and l r) sp)) :
     Input s h l ∧ Input s h r := by
   obtain ⟨a,b,c,d,_,_,_,hit⟩ := input
@@ -45,6 +69,23 @@ private theorem children {l r} (input : Input s h (.mk (.binary .and l r) sp)) :
   | succ d =>
     obtain ⟨_,_,_,_,left,right,_⟩ := Operands.sizes_of hit
     exact ⟨⟨a,b,c,d,_,_,_,left⟩,⟨a,b,c,d,_,_,_,right⟩⟩
+
+private theorem initial_input {ann ss e body} (b : Sequential.Binding)
+    (input : Input s h (.mk (.block (.mk (Annotated.stmt b ann :: ss) e body)) sp)) :
+    Input s h b.value := by
+  obtain ⟨a,b',c,d,act,w,t,hit⟩ := input
+  cases d with
+  | zero => contradiction
+  | succ d =>
+    unfold Mixed.infer at hit
+    rw [expr] at hit
+    obtain ⟨_,body,_⟩ := Option.bind_eq_some_iff.mp hit
+    simp only [Fragment.block,Annotated.stmt,List.forIn_cons,pure,Option.bind_eq_bind,
+      Option.bind_eq_some_iff,Option.some.injEq] at body
+    obtain ⟨_,⟨_,⟨_,_,_,_,i,init,_,_,rfl⟩,_⟩,_,_,rfl⟩ := body
+    exact ⟨a,b',c,d,false,_,_,init⟩
+
+open IntLet (inScope under write_under)
 
 theorem GuardTree.runs (tree : GuardTree e w f n) (input : Input s (view h) e) (loc : Syntax.Located p e) :
     DirectIf PlainScope s (view h) (Fusion.access h empty) e w n ∧
@@ -59,6 +100,35 @@ theorem GuardTree.runs (tree : GuardTree e w f n) (input : Input s (view h) e) (
     obtain ⟨l,r⟩ := operands loc
     obtain ⟨a,b⟩ := children input
     exact conjunctionIf Annotated.scope_write span (il a l).2 (ir b r).1
+
+  | @binding b ann ss e u f n a body sp ok _ tail ih =>
+    obtain ⟨_,_,_,_,inside⟩ := loc.suffix
+    obtain ⟨l,_,_,_,r⟩ := Annotated.location (b := b) inside
+    have head := ih (initial_input b input) l
+    apply BoolTail.ByLookup.stopIf (by intro rest; rw [chain.go.eq_def] <;> rfl)
+    intro st id fuel want slots plain room ctx
+    obtain ⟨j,rfl⟩ : ∃ j, fuel = j+4 := ⟨fuel-4,by omega⟩
+    obtain ⟨here,fresh⟩ := slots.mark
+    have inner : Lookup.Slots (Fusion.access h empty) s (view h) id (inScope [] st)
+        (u.thenWrite a.marks) :=
+      ⟨under fresh.1 [],fun _ _ => ⟨by simp [LinkTail.access,empty],by simp [empty],
+        fun _ bad => by contradiction⟩⟩
+    obtain ⟨before,after⟩ := inner.seq
+    have arg : (ann.map fun _ => Check.Ty.bool) = none ∨
+        (ann.map fun _ => Check.Ty.bool) = some .bool := by cases ann <;> simp
+    have run := (head.1 before ⟨plain.cur,plain.root,plain.subs,plain.structs,plain.types⟩
+      (d := j) (by omega) arg).1
+    rw [write_under] at run after
+    have ready : Ready s (view h) id st (a.marks.types ++ u.types) := fresh.1
+    obtain ⟨out,rest⟩ := (suffix_chain tail).visit (h := h) r
+      (sc := [(b.binder.text,.bool,.none)]) (fun x m => Sorted.push_access (after.2 x m))
+      (Annotated.scope_write plain _ _ _ _) ((ready.locals u.names).append.2) (d := j) (by omega) ctx
+    have full := Annotated.visit_cons b plain ok run rest
+    apply fresh_bool_step here (by simp [Expr.k]) ctx
+    rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
+    rw [← write_append] at full
+    simp only [Expr.k]
+    exact Nested.pop full
 
 theorem GuardTree.render (tree : GuardTree e w f n) (input : Input s (view h) e)
     (scope : PlainScope st) (loc : Syntax.Located p e) (has : h.2.selfParam.isSome = true)
@@ -98,7 +168,30 @@ theorem GuardTree.render (tree : GuardTree e w f n) (input : Input s (view h) e)
     simp only [safe _ (within left),safe _ (within right),BoolTail.atBool lhs,BoolTail.atBool rhs]
     rfl
 
-open IntLet (inScope under write_under)
+  | @binding b ann ss e u f n a body sp ok _ tail ih =>
+    have visible := Scope.origin (view h) st
+    rw [ctx] at visible
+    have env : DualTail.Env h empty (Model.selfTy .int) (NamedLt.bound h st) :=
+      ⟨visible,by simp [empty]⟩
+    obtain ⟨_,_,sub,_,inside⟩ := loc.suffix
+    obtain ⟨l,_,sub',_,r⟩ := Annotated.location (b := b) inside
+    obtain ⟨d,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
+    have part := loc.span.trans sub
+    obtain ⟨sl,sr⟩ := (or_self_iff.mp seen).tail.seq
+    obtain ⟨x,run⟩ := ih (initial_input b input) (raiseLoc part l) (.inl sl) d (by omega)
+    have scp : PlainScope (NamedLt.bound h st).st := state.symm ▸ scope
+    have unit := (Witness.Action.context_frame true h st).2
+    obtain ⟨y,rest⟩ := (suffix_chain tail).translate (env.push b.binder.text .flag) scp unit no
+      (show Scalar s id (NamedLt.bound h st).st by rw [state]; exact scalar) (part.trans sub') r safe sr (d+1) (by omega)
+    simp only [DualTail.target] at rest
+    refine ⟨Tm.letIn ((NamedLt.bound h st).name b.binder.text) x y,?_⟩
+    rw [tr,no.want]
+    change trBlock (d+2) .empty (Model.selfTy .int) (NamedLt.bound h st)
+      (Annotated.stmt b ann :: ss) e = _
+    rw [trBlock.eq_def]
+    simp only [Annotated.stmt,Annotated.let_value scp unit ok,run,Bind.bind,Except.bind,rest]
+    rfl
+
 open Syntax (Suffix SuffixAt Inside)
 
 theorem GuardTree.consume {c ty outer tail ss} (tree : GuardTree c w f n) (input : Input s (view h) c)

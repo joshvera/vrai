@@ -1235,7 +1235,14 @@ open Surface
             ``Witness.GuardSequence.valid,
             ``Witness.GuardSequence.outside,
             ``Witness.GuardSequence.rejected,
-            ``Witness.GuardSequence.complete] do
+            ``Witness.GuardSequence.complete,
+            ``ReceiverConjunction.suffix_chain,
+            ``Witness.GuardSequence.other_headers,
+            ``Witness.GuardBinding.sequence,
+            ``Witness.GuardBinding.valid,
+            ``Witness.GuardBinding.outside,
+            ``Witness.GuardBinding.rejected,
+            ``Witness.GuardBinding.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -1504,6 +1511,54 @@ private def sequenceScope : IO Unit := do
 
 end
 
+section
+open Witness.GuardBinding
+
+-- The initializer's inner block pops before the receiver is read. Then
+-- the enclosing x appears, and its block pops before the second guard.
+example (rev : Bool) : (marks rev).names.reverse = [(⟨133,134⟩,"x"),(⟨172,173⟩,"x")] := by
+  cases rev <;> rfl
+
+example (rev : Bool) : (marks rev).types.reverse =
+    [(⟨127,131⟩,.flag),(⟨133,134⟩,.flag),(⟨120,139⟩,.flag),(⟨141,145⟩,.flag)] ++
+    (if rev then [(⟨155,159⟩,.state),(⟨155,161⟩,.number),(⟨150,151⟩,.number)]
+     else [(⟨150,154⟩,.state),(⟨150,156⟩,.number),(⟨160,161⟩,.number)]) ++
+    [(⟨150,161⟩,.flag),(⟨120,170⟩,.flag),(⟨172,173⟩,.flag),(⟨113,174⟩,.flag),
+     (⟨176,180⟩,.flag),(⟨180,184⟩,.state)] := by
+  cases rev <;> rfl
+
+private def bindingRecordings (rev : Bool) : IO Unit := do
+  let value := TypedTLA.Expr.and (.and localTest (.boolLit true)) (receiverTest rev)
+  let target : TypedTLA.Action := .req (.letIn "step.x" value (.var "step.x"))
+    (.req (.boolLit true) (.ret (.var "self")))
+  let label := s!"scoped guard initializer rev={rev}"
+  let base := if rev then 155 else 150
+  let ann := some (Witness.ty "Bool" 115)
+  for a in [ann,none] do
+    let g := Witness.Compare.graphWith (guards rev "n" a)
+    for x in [133,172] do
+      checkReceiverRecordings label g (marks rev) base x 20 target
+        [⟨114,115⟩,⟨115,119⟩,⟨120,145⟩]
+    let some src := bounded g "demo" | throw (IO.userError label)
+    let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
+    let .error "translator: out of fuel" := Fuel.stepAt st .int src.next 15
+      | throw (IO.userError s!"{label} fuel 15")
+    let action ← IO.ofExcept (Fuel.stepAt st .int src.next 16)
+    ensure (decide (action.a = target)) s!"{label} fuel 16"
+  let leak : List SStmt := [.require (guardExpr rev "n" ann) ⟨112,175⟩,
+    .require (Witness.ref "x" 176) ⟨175,180⟩]
+  let early := {binder rev "n" with value := Witness.ref "x" 120}
+  let premature : SExpr := .mk (.block (.mk [Annotated.stmt early ann]
+    (Witness.ref "x" 172) ⟨113,174⟩)) ⟨113,174⟩
+  for (reason,ss) in [("field collision",guards rev "x"),("leak",leak),
+      ("annotation",guards rev "n" (some (Witness.ty "Int" 115))),
+      ("self reference",[.require premature ⟨112,175⟩,.require (.mk (.bool true) ⟨176,180⟩) ⟨175,180⟩])] do
+    let g := Witness.Compare.graphWith ss
+    ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+      s!"{label} {reason}"
+
+end
+
 private def parsed (exporter file : String) : IO Graph := do
   let out ← IO.Process.output { cmd := exporter, args := #[file] }
   ensure (out.exitCode == 0) out.stderr
@@ -1543,6 +1598,7 @@ private def controls (g limit : Graph) : IO Unit := do
     for rev in [false, true] do conjunctionRecordings swap rev
   for late in [false,true] do sequenceRecordings late
   sequenceScope
+  for rev in [false,true] do bindingRecordings rev
   let extra := body limit "allowed" neg
   let deep := body g "safe" fun e => Nat.repeat neg 10 e
   ensure ((read extra "demo").map (·.size) == some ⟨257,16⟩) "wrong node neighbor"
