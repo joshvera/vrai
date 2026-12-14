@@ -1702,19 +1702,36 @@ private def copyShape : Nat → SExpr → Bool
   | n+1, .mk (.block (.mk [] e _)) _ => copyShape n e
   | _, _ => false
 
+/-- Only add and subtract trees under an empty group extend the grammar.
+The picker checks every leaf before its binder enters scope. -/
+private def arithmeticShape : Nat → SExpr → Bool
+  | 0, _ => false
+  | _+1, .mk (.path _) _ | _+1, .mk (.int _) _ => true
+  | n+1, .mk (.block (.mk [] e _)) _ => arithmeticShape n e
+  | n+1, .mk (.binary .add l r) _ | n+1, .mk (.binary .sub l r) _ =>
+    arithmeticShape n l && arithmeticShape n r
+  | _, _ => false
+
+private def groupedArithmetic : SExpr → Bool
+  | .mk (.block (.mk [] e _)) _ => arithmeticShape 15 e
+  | _ => false
+
 /-- Siblings reuse initializer fuel. Reserve three units per additional
 level of the tallest initializer, with no surcharge on old schedules. -/
-def receiverGroups (base : Span) : Context → List SStmt → Option (Writes × Nat)
+private def scanGroups (ops : Bool) (base : Span) : Context → List SStmt → Option (Writes × Nat)
   | _, [] => some (⟨[(base,.state)],[]⟩,0)
   | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) ann e _ :: rest => do
     if x.text ≠ "self" ∧ Annotated.agrees .num ann then
       let some (.num,u) := Annotated.typedPick 16 ρ e | none
-      if u.height ≤ 1 ∨ (u.height ≤ 16 ∧ copyShape 16 e) then
-        let (v,n) ← receiverGroups base (push ρ x.text .num) rest
+      if u.height ≤ 1 ∨ (u.height ≤ 16 ∧ (copyShape 16 e || (ops && groupedArithmetic e))) then
+        let (v,n) ← scanGroups ops base (push ρ x.text .num) rest
         return (u.marks.thenWrite v,max (3*(u.height-1)) n)
       else none
     else none
   | _, _ => none
+
+def receiverGroups (base : Span) : Context → List SStmt → Option (Writes × Nat) :=
+  scanGroups true base
 
 def copyMarks (group : Span) (u : Writes) (proj : Span) : Writes :=
   (u.mark group .state).mark proj .number
@@ -3215,8 +3232,38 @@ private theorem group_keep {base} (ok : receiverCopies base ρ ss = some w) :
     rename_i small
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
     obtain ⟨_,rest,rfl⟩ := ok
-    rw [receiverGroups]
+    unfold receiverGroups at ih ⊢
+    rw [scanGroups]
     simp [good,pick,small,Nat.sub_eq_zero_of_le small,ih rest]
+
+private theorem extend_groups {ops base extra} (ok : scanGroups ops base ρ ss = some (w,extra)) :
+    receiverGroups base ρ ss = some (w,extra) := by
+  unfold receiverGroups
+  induction ss generalizing ρ w extra with
+  | nil => exact ok
+  | cons st ss ih =>
+    rw [scanGroups.eq_def] at ok
+    split at ok <;> try contradiction
+    rename_i x lhs pat ann rhs pos tail shape
+    cases shape
+    split at ok <;> try contradiction
+    rename_i good
+    split at ok <;> try contradiction
+    rename_i pick
+    split at ok <;> try contradiction
+    rename_i small
+    simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+    obtain ⟨⟨_,_⟩,rest,eq⟩ := ok
+    cases eq
+    rename_i u _ _
+    have wider : u.height ≤ 1 ∨ (u.height ≤ 16 ∧ (copyShape 16 rhs || (true && groupedArithmetic rhs))) := by
+      cases ops <;> simp at small ⊢
+      · exact small.imp_right fun h => ⟨h.1,.inl h.2⟩
+      · exact small
+    rw [scanGroups]
+    simp only [ite_true,pick,wider,ih rest]
+    rw [if_pos good]
+    rfl
 
 private inductive Prefix (base : Span) : Context → List SStmt → Writes → Nat → Prop
   | done {ρ : Context} : Prefix base ρ [] ⟨[(base,.state)],[]⟩ 0
@@ -3228,9 +3275,9 @@ private inductive Prefix (base : Span) : Context → List SStmt → Writes → N
 private theorem prefix_ok {base extra} (ok : receiverGroups base ρ ss = some (w,extra)) :
     Prefix base ρ ss w extra := by
   induction ss generalizing ρ w extra with
-  | nil => simp [receiverGroups] at ok; obtain ⟨rfl,rfl⟩ := ok; exact .done
+  | nil => simp [receiverGroups,scanGroups] at ok; obtain ⟨rfl,rfl⟩ := ok; exact .done
   | cons st ss ih =>
-    rw [receiverGroups.eq_def] at ok
+    rw [receiverGroups,scanGroups.eq_def] at ok
     split at ok <;> try contradiction
     rename_i x lhs pat ann rhs pos tail shape
     cases shape
@@ -3654,18 +3701,20 @@ private theorem peel_wrap (base : Span) {gs : Layers} {d : Nat} (lim : gs.length
 
 /-- The alias is scoped to a terminal field comparison. It never enters
 the numeric view. An integer projection can precede any scanned suffix. -/
-private def receiverPrefix (copies groups : Bool) (base : Span) (ρ : Context) (ss : List SStmt) :
+private def receiverPrefix (copies groups ops : Bool) (base : Span) (ρ : Context) (ss : List SStmt) :
     Option (Writes × Nat) :=
-  if groups then receiverGroups base ρ ss
+  if groups then (if ops then receiverGroups base ρ ss else scanGroups false base ρ ss)
   else if copies then (receiverCopies base ρ ss).map fun ps => (ps,0)
   else (receiverLocals base ss).map fun ps => (⟨ps,[]⟩,0)
 
-private theorem receiverPrefix_sound {copies groups base extra}
-    (hit : receiverPrefix copies groups base ρ ss = some (w,extra)) :
+private theorem receiverPrefix_sound {copies groups ops base extra}
+    (hit : receiverPrefix copies groups ops base ρ ss = some (w,extra)) :
     receiverGroups base ρ ss = some (w,extra) := by
   unfold receiverPrefix at hit
   split at hit
-  · exact hit
+  · split at hit
+    · exact hit
+    · exact extend_groups hit
   split at hit
   · obtain ⟨_,ok,h⟩ := Option.map_eq_some_iff.mp hit
     cases h
@@ -3674,7 +3723,7 @@ private theorem receiverPrefix_sound {copies groups base extra}
   cases h
   exact group_keep (copy_keep ok)
 
-private def receiverStep (equality flipped ascribed recursive bindings copies groups : Bool) (pick : Annotated.Picker) (sp : Span) (ρ : Context) (x : Ident)
+private def receiverStep (equality flipped ascribed recursive bindings copies groups ops : Bool) (pick : Annotated.Picker) (sp : Span) (ρ : Context) (x : Ident)
     (rest : Unit → Option (Writes × Nat)) :
     Option _root_.Surface.TypeExpr → SExpr → List SStmt → Option (Writes × Nat)
   | ann, .mk (.field (.mk (.block (.mk [] e _)) wrapSpan) f) proj, _ => do
@@ -3686,7 +3735,7 @@ private def receiverStep (equality flipped ascribed recursive bindings copies gr
     else none
   | ann, .mk (.field (.mk (.block (.mk (b::ls) (.mk .selfValue base) _)) recvSpan) f) proj, _ => do
     if bindings && Annotated.agrees .num ann then
-      let some (ps,extra) := receiverPrefix copies groups base ρ (b::ls) | none
+      let some (ps,extra) := receiverPrefix copies groups ops base ρ (b::ls) | none
       let some (.num,_) := pick ρ (receiverField base f proj) | none
       let (w,k) ← rest ()
       return ((copyMarks recvSpan ps proj).thenWrite w,max (2*(b::ls).length+extra+12) (k+2))
@@ -3707,69 +3756,72 @@ private def receiverStep (equality flipped ascribed recursive bindings copies gr
 
 /-- Syntax alone determines the recording schedule and fuel. No
 checker state, successful translation or supplied local table is read. -/
-private def scanRoots (extended equality flipped ascribed recursive bindings copies groups : Bool) (eligible : SExpr → Bool) (test pick : Annotated.Picker) (sp : Span) : Context → List SStmt → Option (Writes × Nat)
+private def scanRoots (extended equality flipped ascribed recursive bindings copies groups ops : Bool) (eligible : SExpr → Bool) (test pick : Annotated.Picker) (sp : Span) : Context → List SStmt → Option (Writes × Nat)
   | _, [] => some (⟨[(sp,.state)],[]⟩,3)
   | ρ, .require c _ :: ss => do
     let some (.flag,a) := test ρ c | none
-    let (w,k) ← scanRoots extended equality flipped ascribed recursive bindings copies groups eligible test pick sp ρ ss
+    let (w,k) ← scanRoots extended equality flipped ascribed recursive bindings copies groups ops eligible test pick sp ρ ss
     return (a.marks.thenWrite w,max (3*a.height+2) (k+1))
   | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) ann v _ :: ss => do
     if x.text = "self" then none
     else if eligible v then
       let (j,a) ← pick ρ v
       if Annotated.agrees j ann then
-        let (w,k) ← scanRoots extended equality flipped ascribed recursive bindings copies groups eligible test pick sp (push ρ x.text j) ss
+        let (w,k) ← scanRoots extended equality flipped ascribed recursive bindings copies groups ops eligible test pick sp (push ρ x.text j) ss
         return (a.marks.thenWrite w,max (3*a.height+3) (k+2))
       else none
     else if extended then
-      receiverStep equality flipped ascribed recursive bindings copies groups pick sp ρ x (fun _ => scanRoots extended equality flipped ascribed recursive bindings copies groups eligible test pick sp (push ρ x.text .num) ss) ann v ss
+      receiverStep equality flipped ascribed recursive bindings copies groups ops pick sp ρ x (fun _ => scanRoots extended equality flipped ascribed recursive bindings copies groups ops eligible test pick sp (push ρ x.text .num) ss) ann v ss
     else none
   | _, _ => none
 
 abbrev scanUsing (test pick : Annotated.Picker) (sp : Span) :=
-  scanRoots true true true true true true true true ordinary test pick sp
+  scanRoots true true true true true true true true true ordinary test pick sp
 
 /-- Freeze the previous root filter with the same guard and binding pickers. -/
 def beforeProjection (pick : Annotated.Picker) :=
-  scanRoots false false false false false false false false priorRoot (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots false false false false false false false false false priorRoot (extendPick (Annotated.typedPick 16) pick) pick
 
 def beforeReceivers (pick : Annotated.Picker) :=
-  scanRoots false false false false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots false false false false false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 /-- Earlier scans only recognized strict comparison on an alias. -/
 def beforeAliasEquality (pick : Annotated.Picker) :=
-  scanRoots true false false false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots true false false false false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 /-- Freeze the field-first scanner for preservation and strict-gain tests. -/
 def beforeLiteralAlias (pick : Annotated.Picker) :=
-  scanRoots true true false false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots true true false false false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 /-- The grouped receiver branch used to accept only an inferred binder. -/
 def beforeGroupedInt (pick : Annotated.Picker) :=
-  scanRoots true true true false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots true true true false false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 /-- Previous scan, allowing exactly one receiver group. -/
 def beforeWrapped (pick : Annotated.Picker) :=
-  scanRoots true true true true false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots true true true true false false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 def beforeLocals (pick : Annotated.Picker) :=
-  scanRoots true true true true true false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots true true true true true false false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 def beforeCopies (pick : Annotated.Picker) :=
-  scanRoots true true true true true true false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots true true true true true true false false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 def beforeCopyGroups (pick : Annotated.Picker) :=
-  scanRoots true true true true true true true false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+  scanRoots true true true true true true true false false ordinary (extendPick (Annotated.typedPick 16) pick) pick
+
+def beforeGroupedArithmetic (pick : Annotated.Picker) :=
+  scanRoots true true true true true true true true false ordinary (extendPick (Annotated.typedPick 16) pick) pick
 
 abbrev analyzeWith (pick : Annotated.Picker) :=
   scanUsing (extendPick (Annotated.typedPick 16) pick) pick
 
 abbrev analyze := analyzeWith initializer
 
-private theorem scan_sound {extended equality flipped ascribed recursive bindings copies groups : Bool} {eligible : SExpr → Bool} {test pick : Annotated.Picker}
+private theorem scan_sound {extended equality flipped ascribed recursive bindings copies groups ops : Bool} {eligible : SExpr → Bool} {test pick : Annotated.Picker}
     (root : ∀ {e}, eligible e → ValueRoot e)
     (acceptTest : ∀ {ρ c a}, test ρ c = some (.flag,a) → GuardHit (Hit pick) ρ c a)
-    (hit : scanRoots extended equality flipped ascribed recursive bindings copies groups eligible test pick sp ρ ss = some (w,k)) :
+    (hit : scanRoots extended equality flipped ascribed recursive bindings copies groups ops eligible test pick sp ρ ss = some (w,k)) :
     Steps (Hit pick) sp ρ ss w k := by
   induction ss generalizing ρ w k with
   | nil =>
@@ -3954,6 +4006,11 @@ theorem keep_copies {pick : Annotated.Picker}
 
 theorem keep_copyGroups {pick : Annotated.Picker}
     (hit : beforeCopyGroups pick sp ρ ss = some (w,k)) :
+    analyzeWith pick sp ρ ss = some (w,k) :=
+  Steps.analyzed (scan_sound ordinary_root (fun ok => guard_iff.mp ok) hit)
+
+theorem keep_groupedArithmetic {pick : Annotated.Picker}
+    (hit : beforeGroupedArithmetic pick sp ρ ss = some (w,k)) :
     analyzeWith pick sp ρ ss = some (w,k) :=
   Steps.analyzed (scan_sound ordinary_root (fun ok => guard_iff.mp ok) hit)
 
@@ -7761,6 +7818,73 @@ theorem groupedCopy_complete (shadow annotated : Bool) :
       (file := fileWith (groupedCopy shadow annotated))
       (outer := ⟨112,233⟩) (groupedCopy_schedule shadow annotated) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (groupedCopy shadow annotated))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- The grouped sum reads the inner x before binding t. The final guard
+sees the action scope after the receiver's bindings have been popped. -/
+def sumCopy (shadow annotated : Bool) (f := "n") (last : Option String := none)
+    (annotation := "Int") (useName := "x") : List SStmt :=
+  match letGroup shadow annotated f last with
+  | [a,c,.let_ p ann _ _,.require test _] =>
+    let x := ident "x" 136
+    let lit := Expr.mk (.int 5) ⟨141,142⟩
+    let b := Annotated.stmt ⟨x,x.span,x.span,lit,⟨136,142⟩⟩ (some (ty annotation 137))
+    let sum := Expr.mk (.binary .add (ref useName 145) (.mk (.int 1) ⟨147,148⟩)) ⟨145,148⟩
+    let grouped := Expr.mk (.block (.mk [] sum ⟨144,149⟩)) ⟨144,149⟩
+    let q := ActionLocals.binding "t" 143 grouped
+    let recv := Expr.mk (.block (.mk [b,q] (.mk .selfValue ⟨149,153⟩) ⟨135,154⟩)) ⟨135,154⟩
+    let value := Expr.mk (.field recv (ident f 155)) ⟨135,156⟩
+    [a,c,.let_ p ann value ⟨131,156⟩,.require test ⟨156,166⟩]
+  | _ => []
+
+def sumCopyMarks (shadow : Bool) : Writes :=
+  let types : TypeWrites :=
+    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag),
+     (⟨141,142⟩,.number),(⟨145,146⟩,.number),(⟨147,148⟩,.number),(⟨145,148⟩,.number),
+     (⟨144,149⟩,.number),(⟨149,153⟩,.state),(⟨135,154⟩,.state),(⟨135,156⟩,.number),
+     (⟨158,159⟩,.number),(⟨162,163⟩,.number),(⟨158,163⟩,.flag),(⟨180,184⟩,.state)]
+  ⟨types.reverse,[(⟨158,159⟩,ActionLocals.localName shadow),(⟨145,146⟩,"x"),(⟨122,123⟩,"x")]⟩
+
+theorem sumCopy_gain (shadow annotated : Bool) :
+    ActionScope.beforeGroupedArithmetic ActionScope.initializer ⟨180,184⟩ DualTail.empty
+      (sumCopy shadow annotated) = none := by
+  cases shadow <;> cases annotated <;> rfl
+
+theorem sumCopy_schedule (shadow annotated : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumCopy shadow annotated) =
+      some (sumCopyMarks shadow,25) := by
+  cases shadow <;> cases annotated <;> rfl
+
+theorem sumCopy_wrong (shadow annotated : Bool) :
+    let bad := sumCopy shadow annotated "z"
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty bad = some (sumCopyMarks shadow,25) ∧
+      (read (graphWith bad) "demo").isNone := by
+  cases shadow <;> cases annotated <;> exact ⟨rfl,by decide +kernel⟩
+
+theorem sumCopy_valid (shadow annotated : Bool) :
+    ∃ src, Valid (graphWith (sumCopy shadow annotated)) "demo" src ∧ src.size = ⟨if annotated then 76 else 75,13⟩ := by
+  suffices h : (bounded (graphWith (sumCopy shadow annotated)) "demo").map Source.size = some ⟨if annotated then 76 else 75,13⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases shadow <;> cases annotated <;> decide +kernel
+
+theorem sumCopy_complete (shadow annotated : Bool) :
+    let ss := sumCopy shadow annotated
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (sumCopyMarks shadow) st ∧
+      (∀ k, 25 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := sumCopy_valid shadow annotated
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (sumCopy shadow annotated))
+      (file := fileWith (sumCopy shadow annotated))
+      (outer := ⟨112,233⟩) (sumCopy_schedule shadow annotated) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (sumCopy shadow annotated))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
