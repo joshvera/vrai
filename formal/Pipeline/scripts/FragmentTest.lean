@@ -561,7 +561,22 @@ open Surface
             ``Variant.of_equality, ``Variant.of_valid, ``Variant.emit_names,
             ``Variant.Operand.runs,
             ``Witness.Tags.valid, ``Witness.Tags.direction, ``Witness.Tags.traces,
-            ``Witness.Tags.erasure, ``Witness.Tags.shadow] do
+            ``Witness.Tags.erasure, ``Witness.Tags.shadow,
+            ``Variant.SameAt.trans, ``Variant.Frame.trans, ``Variant.Frame.widen,
+            ``Variant.Frame.refl, ``Variant.Frame.earlier, ``Variant.type_frame,
+            ``Variant.write_frame, ``Variant.Operand.frame, ``Variant.SameAt.update,
+            ``Variant.SameAt.mark, ``Variant.SameAt.replay, ``Variant.SameAt.type_other,
+            ``Variant.SameAt.note_other, ``Variant.SameAt.resolved, ``Variant.SameAt.typed,
+            ``Variant.Operand.probe, ``Variant.Input.restrict, ``Variant.Input.after,
+            ``Variant.Tail.order, ``Variant.History.transfer, ``Variant.identical,
+            ``Variant.Operand.one, ``Variant.pair, ``Variant.Equality.input,
+            ``Variant.Frame.suffix, ``Variant.children, ``Variant.Unchanged.trans,
+            ``Variant.Equality.advance, ``Variant.Tail.before, ``Variant.Tail.prefix,
+            ``Variant.Tail.translate, ``Variant.variant_not_bv, ``Variant.Operand.translate,
+            ``Variant.Equality.saved, ``Variant.History.recorded, ``Variant.covered,
+            ``Variant.numeric, ``Variant.visit, ``Variant.loop,
+            ``Variant.terms, ``Variant.complete, ``Witness.Tags.inputs,
+            ``Witness.Tags.complete, ``Witness.Tags.Early.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

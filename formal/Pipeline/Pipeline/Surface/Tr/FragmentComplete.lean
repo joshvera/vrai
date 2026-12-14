@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.FragmentInferenceWitness
 import Pipeline.Surface.Tr.FragmentVariantWitness
+import Pipeline.Surface.Tr.FragmentVariantLoop
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -992,4 +993,106 @@ theorem Mono.complete :
   exact ⟨src,st,t,v,ok⟩
 
 end Witness
+end Pipeline.Surface.Tr.Fragment
+
+namespace Pipeline.Surface.Tr.Fragment
+
+/-- Source-side coverage selects the sites that must also expose their
+final constructor lookups. No checker or translator run is supplied. -/
+theorem Variant.complete {g : _root_.Surface.Graph} {m : String} {src : Source} {f : _root_.Surface.SourceFile} {label}
+    {sites : Header → Variant.Site}
+    (v : Valid g m src) (hf : g.files = [f]) (fields : src.layout.fields = [(label,.int)])
+    (source : ∀ h ∈ f.ast.items.flatMap headers, Variant.SourceCase src.layout h (sites h)) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Variant.Result h st (sites h) := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,r,_,bodies,_,reads⟩ := Variant.terms v hf fields source
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,reads⟩
+
+namespace Witness.Tags
+open Variant
+
+def sites (rev : Bool) (h : Header) : Variant.Site :=
+  if h.2.name.text = "plain" then some ("E",lhs rev,rhs rev) else none
+
+theorem inputs (rev : Bool) {src : Source} (v : Valid (graph rev) "tiny" src) :
+    src.layout.fields = [("count",.int)] ∧
+      ∀ h ∈ (file rev).ast.items.flatMap headers, SourceCase src.layout h (sites rev h) := by
+  have input : (bounded (graph rev) "tiny").map (fun s =>
+      (s.layout.fields,anchor s.layout (header rev) [] 15 (lhs rev) (rhs rev))) =
+      some ([("count",.int)],some (.tag "E")) := by cases rev <;> decide +kernel
+  rw [bounded_iff.mpr v,Option.map_some,Option.some.injEq,Prod.mk.injEq] at input
+  have list : (file rev).ast.items.flatMap headers =
+      [(none,Mono.reset),(none,Mono.advance),
+        (some (Trial.impl (body rev)).ty,Sums.allow Copies.sample),header rev] := by cases rev <;> rfl
+  rw [list]
+  simp only [List.forall_mem_cons,List.not_mem_nil]
+  exact ⟨input.1,.inl ⟨.binding Mono.binding rfl (sp := ⟨141,172⟩) rfl⟩,
+    .inl ⟨.copy Mono.copy Mono.param rfl (sp := ⟨211,254⟩) rfl⟩,
+    .inr ⟨rfl,rfl⟩,⟨if rev then ⟨399,453⟩ else ⟨400,424⟩,⟨386,497⟩,rfl,rfl,input.2,
+      (direction rev).2⟩,fun _ bad => bad.elim⟩
+
+theorem complete (rev : Bool) :
+    ∃ src st t eid, Valid (graph rev) "tiny" src ∧ Front.run (graph rev) "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph rev) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Recorded (header rev) st "E" eid (lhs rev) ∧
+      Recorded (header rev) st "E" eid (rhs rev) := by
+  obtain ⟨src,v⟩ := valid rev
+  obtain ⟨fields,forms⟩ := inputs rev v
+  obtain ⟨st,t,front,full,accepted,typed,retained,reads⟩ :=
+    Variant.complete (f := file rev) (sites := sites rev) v rfl fields forms
+  have mem : header rev ∈ (file rev).ast.items.flatMap headers := by
+    cases rev <;> exact .tail _ (.tail _ (.tail _ (.head _)))
+  have result : ∃ eid, Recorded (header rev) st "E" eid (lhs rev) ∧
+      Recorded (header rev) st "E" eid (rhs rev) := reads _ mem
+  obtain ⟨eid,both⟩ := result
+  exact ⟨src,st,t,eid,v,front,full,accepted,typed,retained,both⟩
+
+/-! Exercise the synthetic constraint before a second variant predicate.
+The later body uses the other traversal order and shadows None. -/
+namespace Early
+open _root_.Surface
+open _root_.Pipeline.Surface.Tr.Fragment.Witness.Seq (useAt)
+
+def l := (useAt "B" 307).name
+def r := (useAt "None" 312).name
+def guardFn := { Sums.allow Copies.sample with
+  body := .mk [] (.mk (.binary .eq l r) ⟨307,316⟩) ⟨295,349⟩ }
+def first : Header := (some (Trial.impl (body true)).ty,guardFn)
+def sourceFile : SourceFile :=
+  let f := file true
+  let impl := { Trial.impl (body true) with items := [guardFn,Trial.safe (body true)] }
+  {f with ast := ⟨f.ast.items.take 4 ++ [.impl impl] ++ f.ast.items.drop 5⟩}
+def both := {graph true with files := [sourceFile]}
+def marks (h : Header) : Variant.Site :=
+  if h.2.name.text = guardFn.name.text then some ("E",l,r) else sites true h
+
+theorem complete :
+    ∃ src st t, Valid both "tiny" src ∧ Front.run both "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept both "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Result first st (some ("E",l,r)) ∧
+      Result (header true) st (some ("E",lhs true,rhs true)) := by
+  have run : (bounded both "tiny").map (fun src =>
+      (src.layout.fields,anchor src.layout first [] 15 l r,
+        anchor src.layout (header true) [] 15 (lhs true) (rhs true))) =
+        some ([("count",.int)],some (.tag "E"),some (.tag "E")) := by decide +kernel
+  obtain ⟨src,v,eq⟩ := Option.map_eq_some_iff.mp run
+  simp only [Prod.mk.injEq] at eq
+  have source : ∀ h ∈ sourceFile.ast.items.flatMap headers, SourceCase src.layout h (marks h) := by
+    change ∀ h ∈ ([(none,Mono.reset),(none,Mono.advance),first,header true] : List Header), _
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨.inl ⟨.binding Mono.binding rfl (sp := ⟨141,172⟩) rfl⟩,
+      .inl ⟨.copy Mono.copy Mono.param rfl (sp := ⟨211,254⟩) rfl⟩,
+      ⟨⟨307,316⟩,⟨295,349⟩,rfl,rfl,eq.2.1,rfl⟩,
+      ⟨⟨399,453⟩,⟨386,497⟩,rfl,rfl,eq.2.2,rfl⟩,fun _ bad => bad.elim⟩
+  have valid := bounded_iff.mp v
+  obtain ⟨st,t,front,full,accepted,typed,retained,reads⟩ :=
+    Variant.complete (f := sourceFile) (sites := marks) valid rfl eq.1 source
+  exact ⟨src,st,t,valid,front,full,accepted,typed,retained,
+    reads first (.tail _ (.tail _ (.head _))),reads (header true) (.tail _ (.tail _ (.tail _ (.head _))))⟩
+
+end Early
+
+end Witness.Tags
 end Pipeline.Surface.Tr.Fragment
