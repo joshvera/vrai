@@ -6,17 +6,26 @@ namespace Pipeline.Surface.Tr.Fragment.Fusion
 open _root_.Surface Mixed LocalTail Sequential
 open DualTail (Context Kind rule push empty)
 
-/-- Empty groups consume one probe step each. Only the innermost
-number supplies the integer evidence, including lexical hits. -/
+/-- Detect an empty group anywhere in an arithmetic tree. Ungrouped
+subtrees use the existing number constructor. -/
+def grouped : SExpr → Bool
+  | .mk (.block (.mk [] _ _)) _ => true
+  | .mk (.binary _ l r) _ => grouped l || grouped r
+  | _ => false
+
+/-- Groups and arithmetic consume one probe step per descent. The
+direct and flattened writes are computed from the same children.
+Only a same-operator left child contributes its flattened writes. -/
 inductive Side (ρ : Context) : Nat → SExpr → Writes → Writes → Nat → Prop where
   | number {d e w f n} (a : Scope.Number (rule ρ) e w f n) : Side ρ (d+1) e w f n
   | group {d e w f n} (body sp) (inner : Side ρ d e w f n) :
       Side ρ (d+1) (.mk (.block (.mk [] e body)) sp) (w.mark sp .number) ⟨[],[]⟩ (n+1)
-
-/-- Leave ungrouped comparisons to the existing test constructor. -/
-def grouped : SExpr → Bool
-  | .mk (.block (.mk [] _ _)) _ => true
-  | _ => false
+  | arith {d l r u v lf rf a b} {op : _root_.Surface.BinaryOp} (sp : Span)
+      (kind : op = .add ∨ op = .sub) (has : grouped l || grouped r)
+      (left : Side ρ d l u lf a) (right : Side ρ d r v rf b) :
+      Side ρ (d+1) (.mk (.binary op l r) sp)
+        ((if leftChain op l then lf.thenWrite v else Wrapped.order d l r u v).mark sp .number)
+        (if leftChain op l then lf.thenWrite v else Wrapped.start d op l r u v) (max a b + 1)
 
 /-- Both sorts use the same incoming lexical scope. A comparison is
 a leaf for conjunction flattening, even when its operator is equality. -/
@@ -66,6 +75,70 @@ inductive Checked (s : Schema) (h : Header) : List SStmt → SExpr → Writes �
 variable {s : Schema} {h : Header} {ρ : Context} {ss : List SStmt} {e : SExpr}
   {w f : Writes} {n : Nat} {p : Span} {k : Kind}
 
+theorem ungrouped {rule} (tree : Scope.Number rule e w f n) : grouped e = false := by
+  induction tree with
+  | pair _ _ _ _ _ il ir | more _ _ _ _ _ il ir => simp only [grouped,il,ir,Bool.or_false]
+  | _ => rfl
+
+private theorem number_unique {σ : Context} {u v m}
+    (a : Scope.Number (rule ρ) e w f n) (b : Scope.Number (rule σ) e u v m) :
+    w = u ∧ f = v := by
+  induction a generalizing u v m with
+  | use r =>
+    cases r
+    cases b with | use => exact ⟨rfl,rfl⟩
+  | lit | negative => cases b; exact ⟨rfl,rfl⟩
+  | field _ _ _ _ bad => exact False.elim bad
+  | pair _ _ single _ _ il ir =>
+    cases b with
+    | pair _ _ _ l r => rw [(il l).1,(ir r).1]; exact ⟨rfl,rfl⟩
+    | more _ _ same => exact Bool.noConfusion (same.symm.trans single)
+  | more _ _ same _ _ il ir =>
+    cases b with
+    | pair _ _ single => exact Bool.noConfusion (same.symm.trans single)
+    | more _ _ _ l r => rw [(il l).2,(ir r).1]; exact ⟨rfl,rfl⟩
+
+/-- Different lexical derivations of one operand have identical direct
+and flattened recordings. No checker execution is needed for uniqueness. -/
+theorem Side.unique {i u v m} {σ : Context} (a : Side ρ i e w f n) (b : Side σ i e u v m) :
+    w = u ∧ f = v := by
+  induction a generalizing u v m with
+  | number num =>
+    cases b with
+    | number other => exact number_unique num other
+    | group => cases num
+    | arith _ _ has => exact Bool.noConfusion (has.symm.trans (ungrouped num))
+  | group _ _ _ ih =>
+    cases b with
+    | number num => cases num
+    | group _ _ inner => rw [(ih inner).1]; exact ⟨rfl,rfl⟩
+  | arith _ _ has _ _ il ir =>
+    cases b with
+    | number num => exact Bool.noConfusion (has.symm.trans (ungrouped num))
+    | arith _ _ _ l r =>
+      rw [(il l).1,(il l).2,(ir r).1]
+      exact ⟨rfl,rfl⟩
+
+/-- Invert a less-than leaf without requiring the caller to choose
+between grouped and ungrouped derivations. -/
+theorem Formula.lt_unique {l r sp u v m} {σ : Context}
+    (a : Formula ρ (.mk (.binary .lt l r) sp) w f n)
+    (b : Formula σ (.mk (.binary .lt l r) sp) u v m) : w = u := by
+  cases a with
+  | test cmp =>
+    cases cmp with | compare _ _ left right =>
+    cases b with
+    | test other =>
+      cases other with | compare _ _ l r =>
+      rw [(number_unique left l).1,(number_unique right r).1]
+    | wrapped _ _ has => simp [ungrouped left,ungrouped right] at has
+  | wrapped _ _ has left right =>
+    cases b with
+    | test other =>
+      cases other with | compare _ _ l r =>
+      simp [ungrouped l,ungrouped r] at has
+    | wrapped _ _ _ l r => rw [(left.unique l).1,(right.unique r).1]
+
 /-- The same recursive bridge supplies both checker probes and typed
 translation. Entry at 15 reserves one of the 16 levels for comparison. -/
 theorem Side.trace {i} (tree : Side ρ i e w f n) :
@@ -73,6 +146,10 @@ theorem Side.trace {i} (tree : Side ρ i e w f n) :
   induction tree with
   | number a => exact .base (.base (.base (.base (.base (DualTail.number a)))))
   | group body sp _ ih => exact .group body sp ih
+  | @arith _ l _ _ _ _ _ _ _ op sp kind _ _ _ il ir =>
+    cases same : leftChain op l with
+    | false => exact .pair sp kind same il ir
+    | true => exact .more sp kind same il ir
 
 theorem Side.depth {i} (tree : Side ρ i e w f n) {d action want t env self}
     (run : expr s self d env action want e = some t) : n ≤ d := by
@@ -87,13 +164,36 @@ theorem Side.depth {i} (tree : Side ρ i e w f n) {d action want t env self}
         Option.bind_eq_some_iff,Option.some.injEq] at run
       obtain ⟨_,⟨_,sub,_⟩,_⟩ := run
       exact Nat.succ_le_succ (ih sub)
+  | arith _ _ _ _ _ il ir =>
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      obtain ⟨_,_,_,_,l,r,_⟩ := LocalTail.split run
+      exact Nat.succ_le_succ (Nat.max_le.mpr ⟨il l,ir r⟩)
 
-theorem Side.ranges {i} (tree : Side ρ i e w f n) (loc : Syntax.Located p e) : Fits e.sp w := by
+/-- An enclosing arithmetic node may need either trace of its left child. -/
+theorem Side.rangesBoth {i} (tree : Side ρ i e w f n) (loc : Syntax.Located p e) :
+    Fits e.sp w ∧ Fits e.sp f := by
   induction tree generalizing p with
-  | number a => exact (a.ranges loc).1
+  | number a => exact a.ranges loc
   | group _ _ _ ih =>
     obtain ⟨_,_,sub,lt,child⟩ := loc.suffix
-    exact Nested.enclose (widen (ih child.nil) (within child.nil)) sub lt
+    exact ⟨Nested.enclose (widen (ih child.nil).1 (within child.nil)) sub lt,
+      ⟨by simp,by simp [Distinct]⟩,by simp [LocalRange]⟩
+  | @arith d l _ _ _ _ _ _ _ op _ _ _ _ _ il ir =>
+    obtain ⟨a,b⟩ := operands loc
+    cases leftChain op l with
+    | false =>
+      have both := Wrapped.fits_order (depth := d) loc (il a).1 (ir b).1 .number
+      refine ⟨both.1,?_⟩
+      simp only [Bool.false_eq_true,↓reduceIte,Wrapped.start]
+      split <;> first | exact LocalTail.drop both.2 | exact LocalTail.drop both.1
+    | true =>
+      have fit := (pair_fit loc (il a).2 (ir b).1 .number).2
+      exact ⟨fit,LocalTail.drop fit⟩
+
+theorem Side.ranges {i} (tree : Side ρ i e w f n) (loc : Syntax.Located p e) : Fits e.sp w :=
+  (tree.rangesBoth loc).1
 
 theorem Formula.lift (tree : LinkTail.Formula (ρ .flag) e w f n) : Formula ρ e w f n := by
   induction tree with

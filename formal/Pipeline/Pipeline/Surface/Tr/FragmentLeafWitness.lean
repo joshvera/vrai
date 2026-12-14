@@ -331,8 +331,29 @@ theorem fresh (rev : Bool) : ¬ Guarded.Prior (stepHeader rev) := by
       .mk (guards rev) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ := rfl
   cases rev <;> exact Guarded.outside rfl shape
 
-private theorem noDual {rev : Bool} {w} (tree : DualTail.Tree
-    [literal.stmt,(second "y").stmt] (tail rev "x" "y") w) : False := by
+/-- The same two local bindings and recording layout are used for
+a bare group and for a group nested in arithmetic. -/
+def withTest (x : String) (test : SExpr) (stop close : Nat) : List SStmt :=
+  [.require (.mk (.block (.mk [literal.stmt,(second "y").stmt]
+    (.mk (.binary .and (ref x 153) test) ⟨153,stop⟩)
+    ⟨125,close⟩)) ⟨125,close⟩) ⟨116,close+1⟩]
+
+def localsXY := DualTail.push (DualTail.push DualTail.empty "x" .flag) "y" .num
+
+theorem coverTest {test u f n stop close}
+    (t : Fusion.Formula localsXY test u f n) :
+    Coverage (graphWith (withTest "x" test stop close)) := by
+  apply LeafGuard.cover
+  simp only [withTest,Conditions,List.forall_mem_cons,List.not_mem_nil]
+  exact ⟨⟨_,_,rfl,.block _ _ (.mixed
+    (.step literal (.flag (.lit _ _)) trivial
+      (.step (second "y") (.num (.lit _ _)) trivial
+        (.done (.flag (.conj _ (.path (Seq.useAt "x" 153) (by decide)) t)) trivial))))⟩,
+    fun _ bad => bad.elim⟩
+
+private theorem noDual {l r sp stop w} (tree : DualTail.Tree
+    [literal.stmt,(second "y").stmt]
+      (.mk (.binary .and (ref "x" 153) (.mk (.binary .lt l r) sp)) ⟨153,stop⟩) w) : False := by
   cases tree with
   | previous old => exact LeafGuard.oldPrefix old
   | mixed old =>
@@ -345,23 +366,48 @@ private theorem noDual {rev : Bool} {w} (tree : DualTail.Tree
     | test t => cases t with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
     | flag t => cases t with | conj _ _ r => cases r
 
+def withMarks (u : Writes) (stop close : Nat) : Writes :=
+  ⟨[(⟨180,184⟩,.state),(⟨125,close⟩,.flag),(⟨153,stop⟩,.flag)] ++ u.types ++
+    [(⟨153,154⟩,.flag),(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],
+    u.names ++ [(⟨153,154⟩,"x")]⟩
+
+theorem ltMarks {s h l r sp u f n stop close w}
+    (t : Fusion.Formula localsXY (.mk (.binary .lt l r) sp) u f n)
+    (plan : Plan s h ⟨180,184⟩ (withTest "x" (.mk (.binary .lt l r) sp) stop close) w) :
+    w = withMarks u stop close := by
+  cases plan with | guard head last =>
+  cases last
+  obtain ⟨_,_,more,rfl⟩ := LeafGuard.prefixMarks head (fun _ => noDual)
+  cases more with | done val =>
+  cases val with | flag tree =>
+  cases tree with
+  | test cmp => cases cmp with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
+  | wrapped _ op => rcases op with h | h <;> contradiction
+  | conj _ left right =>
+    obtain ⟨rfl,rfl⟩ := LeafGuard.pathMark left
+    rw [right.lt_unique t]
+    simp [withMarks,Writes.mark,Writes.thenWrite]
+    exact ⟨rfl,rfl⟩
+
+private theorem simpleTest (rev : Bool) :
+    let a := if rev then 157 else 155
+    let b := if rev then 155 else 159
+    let name := wrap (ref "y" (a+1)) ⟨a,a+3⟩
+    let num := Expr.mk (.int 2) ⟨b,b+1⟩
+    let u : Writes := ⟨[(⟨155,160⟩,.flag),(⟨b,b+1⟩,.number),(⟨a,a+3⟩,.number),
+      (⟨a+1,a+2⟩,.number)],[(⟨a+1,a+2⟩,"y")]⟩
+    Fusion.Formula localsXY (.mk (.binary .lt (if rev then num else name)
+      (if rev then name else num)) ⟨155,160⟩) u u 3 := by
+  cases rev
+  · exact .wrapped _ (.inl rfl) rfl (.group _ _ (.number (.use (Seq.useAt "y" 156) (by exact .head _))))
+      (.number (.lit _ _))
+  · exact .wrapped _ (.inl rfl) rfl (.number (.lit _ _))
+      (.group _ _ (.number (.use (Seq.useAt "y" 158) (by exact .head _))))
+
 theorem coverage (rev : Bool) : Coverage (graph rev) := by
-  apply LeafGuard.cover
-  simp only [guards,block,Conditions,List.forall_mem_cons,List.not_mem_nil]
-  let ρ := DualTail.push (DualTail.push DualTail.empty "x" .flag) "y" .num
-  have sides : ∃ w f n, Fusion.Formula ρ (tail rev "x" "y") w f n := by
-    cases rev
-    · exact ⟨_,_,_,.conj _ (.path (Seq.useAt "x" 153) (by decide))
-        (.wrapped _ (.inl rfl) rfl (.group _ _ (.number (.use (Seq.useAt "y" 156) (by exact .head _))))
-          (.number (.lit _ _)))⟩
-    · exact ⟨_,_,_,.conj _ (.path (Seq.useAt "x" 153) (by decide))
-        (.wrapped _ (.inl rfl) rfl (.number (.lit _ _))
-          (.group _ _ (.number (.use (Seq.useAt "y" 158) (by exact .head _)))))⟩
-  obtain ⟨_,_,_,form⟩ := sides
-  exact ⟨⟨_,_,rfl,.block _ _ (.mixed
-    (.step literal (.flag (.lit _ _)) trivial
-      (.step (second "y") (.num (.lit _ _)) trivial
-        (.done (.flag form) trivial))))⟩,fun _ bad => bad.elim⟩
+  cases rev
+  · exact coverTest (stop := 160) (close := 162) (simpleTest false)
+  · exact coverTest (stop := 160) (close := 162) (simpleTest true)
 
 /-- In both orders the checker visits the grouped path before the bare
 literal. A group records its own span after the inner local read. -/
@@ -373,44 +419,11 @@ def marks (rev : Bool) : Writes :=
     (⟨153,154⟩,.flag),(⟨149,150⟩,.number),(⟨135,139⟩,.flag)],
     [(⟨a+1,a+2⟩,"y"),(⟨153,154⟩,"x")]⟩
 
-private theorem pathSide {ρ d use path sp outer w f n}
-    (side : Fusion.Side ρ d (wrap (.mk (.path ⟨[use],path⟩) sp) outer) w f n) :
-    w = ⟨[(outer,.number),(sp,.number)],[(path,use.text)]⟩ := by
-  cases side with
-  | number t => cases t
-  | group _ _ inner =>
-    cases inner with | number t =>
-    rw [LeafGuard.localMark t]
-    rfl
-
 theorem positions {s h rev w} (plan : Plan s h ⟨180,184⟩ (guards rev) w) :
     w = marks rev := by
-  cases plan with | guard head last =>
-  cases last
-  obtain ⟨_,_,more,rfl⟩ := LeafGuard.prefixMarks head (fun _ => noDual (rev := rev))
-  cases more with | done val =>
-  cases val with | flag t =>
-  cases t with
-  | test cmp => cases cmp with | compare _ bad => rcases bad with h | ⟨h,_⟩ <;> contradiction
-  | wrapped _ op => rcases op with h | h <;> contradiction
-  | conj _ l r =>
-    obtain ⟨rfl,rfl⟩ := LeafGuard.pathMark l
-    cases r with
-    | test cmp =>
-      cases cmp with | compare _ _ l r =>
-      cases rev
-      · cases l
-      · cases r
-    | wrapped _ _ _ l r =>
-      cases rev
-      · cases r with | number num =>
-        cases num
-        rw [pathSide l]
-        rfl
-      · cases l with | number num =>
-        cases num
-        rw [pathSide r]
-        rfl
+  cases rev
+  · exact ltMarks (stop := 160) (close := 162) (simpleTest false) plan
+  · exact ltMarks (stop := 160) (close := 162) (simpleTest true) plan
 
 /-- The context probe passes through two scopes to a numeric local
 called None. In either spelling the other group must run first. -/

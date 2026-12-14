@@ -13,7 +13,7 @@ import Pipeline.Surface.Tr.FragmentIntScopeOrder
 import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
 import Pipeline.Surface.Tr.FragmentGuardWitness
-import Pipeline.Surface.Tr.FragmentLeafWitness
+import Pipeline.Surface.Tr.FragmentSumWitness
 import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
@@ -1799,4 +1799,19 @@ theorem complete (rev : Bool) :
   LeafGuard.finish (valid rev) (coverage rev) (fresh rev) positions
 
 end Witness.SideGuard
+
+namespace Witness.SumGuard
+open LocalGuards (Recorded budget)
+open CompareGuards (atFuel)
+
+theorem complete (k : Shape) :
+    ∃ src st t, Valid (graph k) "demo" src ∧ Front.run (graph k) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph k) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepHeader k) (marks k) st ∧
+      (∀ fuel, budget (guards k) ≤ fuel → ∃ u, atFuel (stepHeader k) st (guards k) ⟨180,184⟩ fuel = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepHeader k) st (guards k) ⟨180,184⟩ 1000 :=
+  LeafGuard.finish (valid k) (coverage k) (fresh k) positions
+
+end Witness.SumGuard
 end Pipeline.Surface.Tr.Fragment
