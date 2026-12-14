@@ -30,6 +30,9 @@ def model (c q b : Int) := graph [p.binding c] (choiceOf (r.arms p q b))
 /-- The enclosing span is part of the input graph, independent of the three returns. -/
 def atSpan (z : Span) (p : ActionSites) (c q b : Int) := graph [p.binding c] (anyAt z (r.arms p q b))
 
+def atBody (u z : Span) (p : ActionSites) (c q b : Int) :=
+  BlockAt.input u [p.binding c] (anyAt z (r.arms p q b))
+
 def writes : Writes :=
   (⟨r.first.types p.first r.literal,[]⟩ : Writes).thenWrite
     ((p.test.marks.thenWrite (r.middle.localWrites p.restored r.restored)).thenWrite
@@ -67,26 +70,35 @@ theorem fixed (a : p.Placed c q b) : (standard p).Placed p c q b :=
   ⟨a.start,a.left,RecordSite.standard_room _,a.before,a.condition,
     RecordSite.standard_room _,a.within,a.next,RecordSite.standard_room _,a.right⟩
 
-theorem enclosed {src} (v : Valid (r.atSpan z p c q b) "demo" src) : r.Enclosed p z c q b := by
-  obtain ⟨_,sub,seq,_,_,inner,strictEnd,body⟩ := BlockAt.placed (b := ⟨112,233⟩) (ss := [p.binding c])
+/-- All ordered writes stay in the method. The final expression must
+also leave room for the closing delimiter of this particular block. -/
+theorem body_room {u : Span} {src} (v : Valid (r.atBody u z p c q b) "demo" src) :
+    111 ≤ u.lo ∧ Syntax.Inside ⟨89,233⟩ u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
+      r.Enclosed p z c q b := by
+  obtain ⟨after,sub,seq,_,_,inner,strictEnd,body⟩ := BlockAt.placed (b := u) (ss := [p.binding c])
     (e := anyAt z (r.arms p q b)) v.2.1
+  have choice : Syntax.Inside u z := inner.trans (suffix_inside body)
+  have gap : z.hi < u.hi := Nat.lt_of_le_of_lt (suffix_end body) strictEnd
+  refine ⟨after,sub,choice,gap,?_⟩
   unfold ActionSites.binding bindSite ActionSites.init at seq
   obtain ⟨start,region,_,sep,tail⟩ := seq.cons
   have root := tail.nil
   have stop : p.total.hi ≤ z.lo := Nat.le_trans sep root.span.1
   have contained := sub.trans start.span
-  obtain ⟨d,u,visit,inside⟩ := start.tight
+  obtain ⟨d,regionInit,visit,inside⟩ := start.tight
   have ranges := choice_ranges (p := z) (es := r.arms p q b) root
   obtain ⟨one,first,_,mid⟩ := ranges.cons
   obtain ⟨loc,arm,_,endAt⟩ := mid.cons
   obtain ⟨three,last,strict,_⟩ := endAt.cons
   have test := (prefix_sites (p := p.arm) (ss := [.require (p.test.condition q b) p.test.req])
     (e := r.middle.read p.restored r.restored) loc).check.1
-  refine ⟨⟨d,u,visit,Nat.le_trans contained.1 inside.1,inside.2.1,?_⟩,first.1,
+  refine ⟨⟨d,regionInit,visit,Nat.le_trans contained.1 inside.1,inside.2.1,?_⟩,first.1,
     RecordSite.room one,arm.1,test,RecordSite.room loc.tight.group,block_room loc,last.1,
-    RecordSite.room three,strict,sub.trans (inner.trans (suffix_inside body)),
-    Nat.lt_of_le_of_lt (suffix_end body) strictEnd⟩
+    RecordSite.room three,strict,sub.trans choice,Nat.lt_of_lt_of_le gap sub.2.2⟩
   exact Nat.le_trans inside.2.2 stop
+
+theorem enclosed {src} (v : Valid (r.atSpan z p c q b) "demo" src) : r.Enclosed p z c q b :=
+  (body_room (u := ⟨112,233⟩) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v).2.2.2.2
 
 theorem Enclosed.init_room (a : r.Enclosed p z c q b) :
     Syntax.Inside ⟨89,233⟩ ⟨89,z.lo⟩ := by

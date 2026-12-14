@@ -189,11 +189,10 @@ private theorem Enclosed.init_run (a : r.Enclosed p z c q b) (self : h.2.selfPar
     (Mixed.more_flat (op := .add) p.total (.inl rfl) rfl first (Mixed.number c p.offset))
     slots fuel context
 
-private theorem Enclosed.choice {es w} (order : r.Enclosed p z c q b) (seen : Visits es w)
+private theorem Enclosed.choice (u : Span) {es w} (order : r.Enclosed p z c q b) (seen : Visits es w)
     (a : Recording.Slots s h id st (w.types ++ p.totals))
     (self : h.2.selfParam.isSome = true) :
-    (stepBlockAt (99968+32) (.mk [p.binding c] (anyAt z es)
-      ⟨112,233⟩) (.def_ id)).run st =
+    (stepBlockAt (99968+32) (.mk [p.binding c] (anyAt z es) u) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st (w.types ++ p.totals) w.names) := by
   obtain ⟨before,after⟩ := a.split
   have first : (stepStmtAt (99968+31) (p.binding c)).run (inScope [] st) =
@@ -213,13 +212,20 @@ private theorem Enclosed.choice {es w} (order : r.Enclosed p z c q b) (seen : Vi
     Recording.ok_bind,pure_bind,last]
   rfl
 
-theorem Enclosed.traversal (order : r.Enclosed p z c q b) :
-    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (anyAt z (r.arms p q b))
+/-- stepBlock reads the same statements and choice at every supplied
+extent. The traversal still uses the header of that exact block. -/
+theorem Enclosed.traverse_body (u : Span) (order : r.Enclosed p z c q b) :
+    BlockAt.MethodSites.Traversal .standard u [p.binding c] (anyAt z (r.arms p q b))
       ((r.writes p).types ++ p.totals) (r.writes p).names := by
   obtain ⟨positions,paths⟩ := order.ranges
   refine ⟨positions,paths,?_⟩
   intro s id st a
-  exact order.choice order.branches a rfl
+  exact order.choice u order.branches a rfl
+
+theorem Enclosed.traversal (order : r.Enclosed p z c q b) :
+    BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (anyAt z (r.arms p q b))
+      ((r.writes p).types ++ p.totals) (r.writes p).names :=
+  order.traverse_body ⟨112,233⟩
 
 theorem Placed.traversal (order : r.Placed p c q b) :
     BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [p.binding c] (choiceOf (r.arms p q b))

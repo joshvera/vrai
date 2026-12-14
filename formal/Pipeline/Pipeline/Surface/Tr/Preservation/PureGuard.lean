@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Preservation.BlockSafety
 import Pipeline.Surface.Tr.Preservation.PureTraversal
 
 /-! # Experimental #249, whole-model preservation of a pure shadow
@@ -95,8 +96,21 @@ structure ChoiceAgreement (z : Span) (x : Nat) (stmt : Span) (ps : TypeWrites) (
   label : t.invNames = ["safe"]
   exactModel : ∃ next, t.model.M = Capture.target next
 
-private theorem close {z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (graph [bindSite x stmt e] (anyAt z es)) "demo" src)
-    (walk : BlockAt.MethodSites.Traversal .standard ⟨112,233⟩ [bindSite x stmt e] (anyAt z es)
+/-- All observations use the graph with the supplied method body and choice. -/
+structure BodyAgreement (u z : Span) (x : Nat) (stmt : Span) (ps : TypeWrites) (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
+    (src : Source) (t : TFull) : Prop where
+  names : ∃ last, Front.run (BlockAt.input u [bindSite x stmt e] (anyAt z es)) "demo" = .ok last ∧
+    Mixed.Names (Capture.stepCx last) w.names
+  accepted : Corresponds (BlockAt.input u [bindSite x stmt e] (anyAt z es)) src (w.types ++ ps) t
+  ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
+  global : t.model.M.GlobalC
+  paths : ReachTransport src t.model.M
+  safety : SourceSafe src ↔ Pipeline.SafeC t.model.M
+  label : t.invNames = ["safe"]
+  exactModel : ∃ next, t.model.M = Capture.target next
+
+private theorem close {u z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (BlockAt.input u [bindSite x stmt e] (anyAt z es)) "demo" src)
+    (walk : BlockAt.MethodSites.Traversal .standard u [bindSite x stmt e] (anyAt z es)
       (w.types ++ ps) w.names)
     (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ ps) →
       Dispatch st → Mixed.Names (Capture.stepCx st) w.names →
@@ -104,21 +118,21 @@ private theorem close {z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (grap
       ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt e] (anyAt z es) = .ok next ∧
         (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindSite x stmt e] (anyAt z es))
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ OrderedFrom e src.layout es elabCfg next.a) :
-    ∃ t, ChoiceAgreement z x stmt ps e es w src t := by
+    ∃ t, BodyAgreement u z x stmt ps e es w src t := by
   obtain ⟨t,next,c,label,exactModel,ordered,resolved⟩ := BlockAt.MethodSites.realize_file
     (d := .standard) (o := 42) (p := .standard) walk v
     (cert := fun a => OrderedFrom e src.layout es elabCfg a.a) make
-  have corr : Corresponds (graph [bindSite x stmt e] (anyAt z es)) src (w.types ++ ps) t := c
-  obtain ⟨global,paths,safe⟩ := corr.scalar_safety (ss := [bindSite x stmt e])
-    (e := anyAt z es) v exactModel
+  have corr : Corresponds (BlockAt.input u [bindSite x stmt e] (anyAt z es)) src (w.types ++ ps) t := c
+  obtain ⟨global,paths,safe⟩ := BlockAt.MethodSites.CorrespondsIn.safety_body
+    (m := .standard) (b := u) (ss := [bindSite x stmt e]) (e := anyAt z es) c v exactModel
   refine ⟨t,resolved,corr,?_,global,paths,safe,label,next,exactModel⟩
   rw [exactModel]
   exact ordered
 
-theorem Returns.accepted_at {z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atSpan z p c q b) "demo" src) :
-    ∃ t, ChoiceAgreement z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
-  have a := Returns.enclosed v
-  apply close v a.traversal
+theorem Returns.accepted_body {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atBody u z p c q b) "demo" src) :
+    ∃ t, BodyAgreement u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  obtain ⟨_,_,_,_,a⟩ := Returns.body_room v
+  apply close v (a.traverse_body u)
   intro id st hits dispatch names layout
   obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
   have base := start (p.base,.state) (by simp [ActionSites.totals,ActionSites.flat])
@@ -132,6 +146,12 @@ theorem Returns.accepted_at {z : Span} {r : Returns} {p : ActionSites} {c : Int}
       (dispatch _ (sub.trans first.span)) (dispatch _ (sub.trans a.start.binary.2.1.span))⟩
   obtain ⟨_,form⟩ := init
   exact composeChoice z p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+
+theorem Returns.accepted_at {z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atSpan z p c q b) "demo" src) :
+    ∃ t, ChoiceAgreement z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  obtain ⟨t,a⟩ := Returns.accepted_body (u := ⟨112,233⟩) (z := z)
+    (r := r) (p := p) (c := c) (q := q) (b := b) v
+  exact ⟨t,a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
 
 theorem Returns.accepted {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.model p c q b) "demo" src) :
     ∃ t, SiteAgreement p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
