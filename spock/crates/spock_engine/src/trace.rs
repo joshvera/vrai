@@ -12,7 +12,10 @@
 //! it starts, and two interned values are equal exactly when their words are, so a state
 //! matches an event without being decoded.
 
-use std::time::Duration;
+use std::{
+    collections::{BTreeSet, VecDeque},
+    time::Duration,
+};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -139,6 +142,99 @@ impl Holds {
         }
     }
 }
+
+/// A concrete enabled step from a trace session's current state(s).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnabledStep {
+    pub action: ActionId,
+    pub action_name: String,
+    pub args: Vec<Value>,
+    pub next_state: State,
+}
+
+/// Strategy used by [`Session::generate_traces`] to walk a compiled model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenerateStrategy {
+    /// Prioritize unvisited actions, unvisited `(action, args)`, and unvisited states.
+    Coverage,
+    /// Uniform seeded random walks from initial states.
+    Random,
+    /// Bounded breadth-first search emitting shortest traces reaching each distinct leaf action.
+    Bfs,
+}
+
+/// Options controlling [`Session::generate_traces`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenerateOptions {
+    pub strategy: GenerateStrategy,
+    pub count: usize,
+    pub steps: usize,
+    pub seed: u64,
+    pub max_states: usize,
+}
+
+impl Default for GenerateOptions {
+    fn default() -> Self {
+        Self {
+            strategy: GenerateStrategy::Coverage,
+            count: 5,
+            steps: 25,
+            seed: 1,
+            max_states: 100_000,
+        }
+    }
+}
+
+/// One generated execution trace: an initial state followed by concrete valid action steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GeneratedTrace {
+    pub states: Vec<State>,
+}
+
+/// Result of [`Session::generate_traces`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenerateReport {
+    pub traces: Vec<GeneratedTrace>,
+    pub covered_actions: Vec<String>,
+    pub total_leaf_actions: usize,
+    pub distinct_states: usize,
+    pub elapsed: Duration,
+}
+
+/// Three-valued enablement of an input across a [`Session`]'s current candidate frontier
+/// (inspired by F0022): `All` means every candidate state allows the action, `Some` means at
+/// least one candidate state allows it (partial observation), and `None` means no candidate
+/// state allows it (strictly disabled).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Enablement {
+    All,
+    Some,
+    None,
+}
+
+/// An enabled step from a [`Session`]'s frontier annotated with its [`Enablement`] across
+/// all current candidate states.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClassifiedStep {
+    pub action: ActionId,
+    pub action_name: String,
+    pub args: Vec<Value>,
+    pub next_state: State,
+    pub enablement: Enablement,
+}
+
+/// A concrete `(action, args)` input discovered in the compiled model's reachable transitions,
+/// used to pick strictly-disabled (`Enablement::None`) refusal probes in `mode = drive`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputSpec {
+    pub action: ActionId,
+    pub action_name: String,
+    pub args: Vec<Value>,
+}
+
+/// Upstream name for a session checkpoint. Both APIs restore the same frontier.
+pub type SessionMark = Mark;
 
 /// What checking a trace found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -329,10 +425,23 @@ const ROOT: u32 = u32::MAX;
 const NAMES_NO_STEP: &str = "names no step of next: spock names a step by the innermost \
                              action it calls on `self` in tail position";
 
-/// Returns the sorted, deduplicated names of every action that can name a step of
-/// `program.model.next` — matching the exact tail-call step sites (`compiled.code.sites`)
-/// that `spock trace` uses to label transitions and validate `hidden` / trace labels.
+/// Innermost names of steps of the model's next action, in action ID order.
+/// Inferred inputs and coverage use these leaves.
 pub fn step_actions(program: &Program) -> Vec<String> {
+    naming_ids(program, false)
+        .into_iter()
+        .map(|id| program.actions[id.index()].name.clone())
+        .collect()
+}
+
+/// Actions a trace may name on a step of next, including outer tail calls on the
+/// current state. Explicit inputs still require the input role and a compatible
+/// receiver. This projection needs no session and does not establish enablement.
+pub fn step_naming_ids(program: &Program) -> Vec<ActionId> {
+    naming_ids(program, true)
+}
+
+fn naming_ids(program: &Program, include_outer: bool) -> Vec<ActionId> {
     use spock_ir::{ActionId, Expr, ExprKind, LocalId, Step};
 
     #[allow(clippy::too_many_arguments)]
@@ -343,6 +452,7 @@ pub fn step_actions(program: &Program) -> Vec<String> {
         cur_names: bool,
         self_locals: &[LocalId],
         visiting: &mut Vec<(ActionId, ActionId, bool)>,
+        include_outer: bool,
         out: &mut Vec<ActionId>,
     ) {
         // The steps still to walk, each with the locals that hold `self` there, on a stack: a
@@ -352,6 +462,15 @@ pub fn step_actions(program: &Program) -> Vec<String> {
         while let Some((step, mut self_locals)) = todo.pop() {
             match step {
                 Step::Yield(_) | Step::Random { .. } => {
+                    if include_outer {
+                        // The entry frame is a fallback namer only. As in the compiler,
+                        // keep naming frames below it only on a path that yields.
+                        for &(action, _, names) in visiting.iter().skip(1) {
+                            if names && !out.contains(&action) {
+                                out.push(action);
+                            }
+                        }
+                    }
                     if !out.contains(&namer) {
                         out.push(namer);
                     }
@@ -412,6 +531,7 @@ pub fn step_actions(program: &Program) -> Vec<String> {
                             callee_names,
                             &callee_self,
                             visiting,
+                            include_outer,
                             out,
                         );
                         visiting.pop();
@@ -430,10 +550,19 @@ pub fn step_actions(program: &Program) -> Vec<String> {
     };
     let mut ids = Vec::new();
     let mut visiting = vec![(next_id, next_id, true)];
-    walk(program, &next_action.body, next_id, true, &init_self, &mut visiting, &mut ids);
+    walk(
+        program,
+        &next_action.body,
+        next_id,
+        true,
+        &init_self,
+        &mut visiting,
+        include_outer,
+        &mut ids,
+    );
     ids.sort_unstable_by_key(|id| id.0);
     ids.dedup();
-    ids.into_iter().map(|id| program.actions[id.index()].name.clone()).collect()
+    ids
 }
 
 /// The properties of `program`'s model a trace check doesn't decide, in the order the model
@@ -671,7 +800,12 @@ impl Model {
         generated: u64,
         most: usize,
     ) -> Check<'a, 's> {
-        let m = Matcher {
+        let m = self.matcher(events, lines);
+        Check { m, nodes, generated, most }
+    }
+
+    fn matcher<'a, 's: 'a>(&'s self, events: &'a [u32], lines: &'a [Line]) -> Matcher<'a, 's> {
+        Matcher {
             program: &self.program,
             compiled: &self.compiled,
             store: &self.store,
@@ -687,8 +821,7 @@ impl Model {
                 .derived
                 .as_ref()
                 .and_then(|d| self.compiled.params.get(&d.observe)),
-        };
-        Check { m, nodes, generated, most }
+        }
     }
 
     /// The environment's steps from `c` (F0010), with the obligations each state enables and
@@ -1066,12 +1199,506 @@ impl Session {
         self.progress.matched
     }
 
+    /// Whether the model declares any `hidden` actions.
+    pub fn has_hidden(&self) -> bool {
+        self.model.any_hidden
+    }
+
     /// A behavior that matches the events so far, from its initial state to the state after
     /// the last, hidden steps included. Empty before the first event. An error only where
     /// there was no stack to find it on.
     pub fn behavior(&mut self) -> Result<Vec<Matched>, Outcome> {
         let Session { model, progress, .. } = self;
         threads::on_session_stack(|| progress.behavior(model)).map_err(|no| no_stack(no, None))
+    }
+
+    /// Resets this session and checks an entire `trace` against the already-compiled model,
+    /// producing the same verdict as [`crate::validate`] while reusing compiled code across
+    /// runs.
+    pub fn validate(&mut self, trace: &Trace) -> Report {
+        self.reset();
+        let started = Instant::now();
+        if trace.events.is_empty() {
+            return failure(
+                started,
+                Outcome::Error {
+                    message: "the trace has no events".into(),
+                    span: None,
+                    at: None,
+                    behavior: Vec::new(),
+                },
+            );
+        }
+        let Session { model, progress, .. } = self;
+        match threads::on_session_stack(|| matched(trace, model, progress, started)) {
+            Ok(report) => report,
+            Err(no) => failure(started, no_stack(no, None)),
+        }
+    }
+
+    /// Enumerates up to `limit` valid initial states of the compiled model.
+    pub fn initial_states(&mut self, limit: usize) -> Result<Vec<State>, Outcome> {
+        let Session { model, .. } = self;
+        let limit = limit.max(1);
+        threads::on_session_stack(|| model.initial_states_inner(limit))
+            .map_err(|no| no_stack(no, None))?
+    }
+
+    /// Enumerates up to `limit` distinct enabled non-hidden steps from the session's current
+    /// candidate frontier (or from the initial states when no events have been pushed yet).
+    pub fn enabled_steps(&mut self, limit: usize) -> Result<Vec<EnabledStep>, Outcome> {
+        let Session { model, progress, .. } = self;
+        let limit = limit.max(1);
+        threads::on_session_stack(|| progress.enabled_steps(model, limit))
+            .map_err(|no| no_stack(no, None))?
+    }
+
+    /// Like [`Session::enabled_steps`], but classifies each `(action, args)` as [`Enablement::All`]
+    /// (enabled in EVERY current frontier state) or [`Enablement::Some`] (enabled in at least one
+    /// frontier state). When `has_hidden()` is false and a driver refuses an `All`-enabled input,
+    /// the driver has falsely rejected a legal operation (`RefusedEnabled`).
+    pub fn enabled_steps_classified(
+        &mut self,
+        limit: usize,
+    ) -> Result<Vec<ClassifiedStep>, Outcome> {
+        let Session { model, progress, .. } = self;
+        let limit = limit.max(1);
+        threads::on_session_stack(|| progress.enabled_steps_classified(model, limit))
+            .map_err(|no| no_stack(no, None))?
+    }
+
+    /// Performs a fast bounded BFS (up to `max_states`) on the compiled model to catalog concrete
+    /// `(action, args)` inputs from the model's domain. Used by `mode = drive` (`disabled_every`)
+    /// to pick genuine model-disabled (`Enablement::None`) refusal probes.
+    pub fn input_catalog(&mut self, max_states: usize) -> Result<Vec<InputSpec>, Outcome> {
+        let Session { model, .. } = self;
+        let max_states = max_states.clamp(1, 4096);
+        threads::on_session_stack(|| model.input_catalog_inner(max_states))
+            .map_err(|no| no_stack(no, None))?
+    }
+
+    /// Generates concrete, valid execution traces directly from this warm compiled model.
+    pub fn generate_traces(&mut self, opts: &GenerateOptions) -> Result<GenerateReport, Outcome> {
+        let Session { model, .. } = self;
+        threads::on_session_stack(|| model.generate_traces_inner(opts))
+            .map_err(|no| no_stack(no, None))?
+    }
+}
+
+/// Deterministic SplitMix64 PRNG for reproducible trace generation and driving.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn index(&mut self, len: usize) -> usize {
+        if len <= 1 { 0 } else { (self.next_u64() as usize) % len }
+    }
+}
+
+fn generation_error(err: Error) -> Outcome {
+    Outcome::Error { message: err.message, span: err.span, at: None, behavior: Vec::new() }
+}
+
+struct RawSucc {
+    site: u32,
+    action: u32,
+    args: Vec<Word>,
+    slots: Vec<Word>,
+}
+
+impl Model {
+    fn constraints_ok<'m>(
+        &'m self,
+        checks: &mut Vm<'m, 'm>,
+        heap: &mut Heap<'m>,
+        cur: Option<&[Word]>,
+        next: &[Word],
+    ) -> Result<bool, Error> {
+        for c in &self.compiled.constraints {
+            if !checks.holds(heap, &c.entry, next, None)? {
+                return Ok(false);
+            }
+        }
+        if let Some(prev) = cur {
+            for c in &self.compiled.step_constraints {
+                if !checks.holds(heap, &c.entry, prev, Some(next))? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn initial_slots<'a>(
+        &'a self,
+        machines: &mut Machines<'a>,
+        limit: usize,
+    ) -> Result<Vec<Vec<Word>>, Outcome> {
+        let mut seen = FxHashSet::<Box<[Word]>>::default();
+        let mut out = Vec::new();
+        let mut stop_err: Option<Error> = None;
+        let m = self.matcher(&[], &[]);
+        grow(&self.store).map_err(generation_error)?;
+        let run = machines.vm.run(
+            &mut machines.heap,
+            &self.compiled.init,
+            &[],
+            &mut |heap, state, emitted| {
+                if emitted.overflow.is_some() {
+                    return Ok(true);
+                }
+                if outside(&m, heap.store, state, None, None).is_some() {
+                    return Ok(true);
+                }
+                match self.constraints_ok(&mut machines.checks, heap, None, state) {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(true),
+                    Err(e) => {
+                        stop_err = Some(e);
+                        return Ok(false);
+                    }
+                }
+                if seen.insert(Box::from(state)) {
+                    out.push(state.to_vec());
+                    if out.len() >= limit {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            },
+        );
+        run.map_err(generation_error)?;
+        if let Some(err) = stop_err {
+            return Err(generation_error(err));
+        }
+        Ok(out)
+    }
+
+    fn next_succs<'a>(
+        &'a self,
+        machines: &mut Machines<'a>,
+        cur: &[Word],
+        limit: usize,
+        include_hidden: bool,
+    ) -> Result<Vec<RawSucc>, Outcome> {
+        let m = self.matcher(&[], &[]);
+        let mut out = Vec::new();
+        let mut args = Vec::new();
+        let mut stop_err: Option<Error> = None;
+        grow(&self.store).map_err(generation_error)?;
+        let run = machines.vm.run(
+            &mut machines.heap,
+            &self.compiled.next,
+            cur,
+            &mut |heap, succ, emitted| {
+                if emitted.overflow.is_some() {
+                    return Ok(true);
+                }
+                let site = m.site(emitted.site);
+                if !include_hidden && self.hidden[site.action as usize] {
+                    return Ok(true);
+                }
+                if outside(&m, heap.store, succ, Some(cur), None).is_some() {
+                    return Ok(true);
+                }
+                match self.constraints_ok(&mut machines.checks, heap, Some(cur), succ) {
+                    Ok(true) => {}
+                    Ok(false) => return Ok(true),
+                    Err(e) => {
+                        stop_err = Some(e);
+                        return Ok(false);
+                    }
+                }
+                args_of(site, emitted.regs, &mut args);
+                // Only the innermost action's arguments belong to its generation key.
+                args.truncate(site.args.len());
+                out.push(RawSucc {
+                    site: emitted.site,
+                    action: site.action,
+                    args: args.clone(),
+                    slots: succ.to_vec(),
+                });
+                Ok(out.len() < limit)
+            },
+        );
+        run.map_err(generation_error)?;
+        if let Some(err) = stop_err {
+            return Err(generation_error(err));
+        }
+        Ok(out)
+    }
+
+    fn decode_state(&self, slots: &[Word], step: Option<(u32, &[Word], &[Word])>) -> State {
+        let m = self.matcher(&[], &[]);
+        let (action, args) = match step {
+            None => (None, Vec::new()),
+            Some((site, raw_args, prev)) => {
+                let action_id = ActionId(m.site(site).action);
+                (Some(action_id), m.args(site, raw_args, prev, slots))
+            }
+        };
+        State { action, args, fields: m.fields(slots) }
+    }
+
+    fn initial_states_inner(&self, limit: usize) -> Result<Vec<State>, Outcome> {
+        let mut machines = Machines::new(self);
+        let inits = self.initial_slots(&mut machines, limit)?;
+        Ok(inits.iter().map(|s| self.decode_state(s, None)).collect())
+    }
+
+    fn generate_traces_inner(&self, opts: &GenerateOptions) -> Result<GenerateReport, Outcome> {
+        let started = Instant::now();
+        let mut machines = Machines::new(self);
+        let inits = self.initial_slots(&mut machines, opts.max_states.clamp(1, 1024))?;
+        // Generation counts the innermost site actions, not the extra names a trace accepts.
+        let leaf_total = self
+            .compiled
+            .code
+            .sites
+            .iter()
+            .map(|site| site.action)
+            .filter(|&id| !self.hidden[id as usize])
+            .collect::<FxHashSet<_>>()
+            .len();
+        if inits.is_empty() {
+            return Ok(GenerateReport {
+                traces: Vec::new(),
+                covered_actions: Vec::new(),
+                total_leaf_actions: leaf_total,
+                distinct_states: 0,
+                elapsed: started.elapsed(),
+            });
+        }
+        let mut rng = SplitMix64::new(opts.seed);
+        let mut covered_actions = BTreeSet::<u32>::new();
+        let mut seen_states = FxHashSet::<Box<[Word]>>::default();
+        let mut traces = Vec::new();
+
+        match opts.strategy {
+            GenerateStrategy::Bfs => {
+                // Bounded BFS: find shortest valid traces reaching every distinct leaf action
+                // (up to `opts.count` traces, max depth `opts.steps`, max `opts.max_states`).
+                struct BfsNode {
+                    slots: Vec<Word>,
+                    parent: Option<usize>,
+                    step: Option<(u32, u32, Vec<Word>)>, // (site, action, raw_args)
+                    depth: usize,
+                }
+                let mut arena: Vec<BfsNode> = Vec::new();
+                let mut queue: VecDeque<usize> = VecDeque::new();
+                let mut action_witness: FxHashMap<u32, usize> = FxHashMap::default();
+                for init in &inits {
+                    if seen_states.insert(Box::from(init.as_slice())) {
+                        let id = arena.len();
+                        arena.push(BfsNode {
+                            slots: init.clone(),
+                            parent: None,
+                            step: None,
+                            depth: 0,
+                        });
+                        queue.push_back(id);
+                    }
+                }
+                let mut deepest_id = 0usize;
+                while let Some(id) = queue.pop_front() {
+                    if arena[id].depth > arena[deepest_id].depth {
+                        deepest_id = id;
+                    }
+                    if arena[id].depth >= opts.steps {
+                        continue;
+                    }
+                    let cur = arena[id].slots.clone();
+                    let succs = self.next_succs(&mut machines, &cur, 256, false)?;
+                    for s in succs {
+                        let is_new_action = !action_witness.contains_key(&s.action);
+                        let is_new_state = seen_states.insert(Box::from(s.slots.as_slice()));
+                        if !is_new_state && !is_new_action {
+                            continue;
+                        }
+                        if arena.len() >= opts.max_states {
+                            break;
+                        }
+                        let child_id = arena.len();
+                        let act = s.action;
+                        arena.push(BfsNode {
+                            slots: s.slots,
+                            parent: Some(id),
+                            step: Some((s.site, act, s.args)),
+                            depth: arena[id].depth + 1,
+                        });
+                        if is_new_action {
+                            action_witness.insert(act, child_id);
+                            covered_actions.insert(act);
+                        }
+                        if is_new_state {
+                            queue.push_back(child_id);
+                        }
+                    }
+                    if leaf_total > 0 && action_witness.len() >= leaf_total {
+                        break;
+                    }
+                    if arena.len() >= opts.max_states {
+                        break;
+                    }
+                }
+                let mut witnesses: Vec<usize> = action_witness.values().copied().collect();
+                witnesses.sort_unstable();
+                witnesses.dedup();
+                if witnesses.is_empty() && !arena.is_empty() {
+                    witnesses.push(deepest_id);
+                }
+                let count = opts.count.max(1);
+                for wid in witnesses.into_iter().take(count) {
+                    let mut chain = Vec::new();
+                    let mut cur = wid;
+                    loop {
+                        chain.push(cur);
+                        match arena[cur].parent {
+                            Some(p) => cur = p,
+                            None => break,
+                        }
+                    }
+                    chain.reverse();
+                    let mut states = Vec::with_capacity(chain.len());
+                    for &nid in &chain {
+                        let node = &arena[nid];
+                        let st = match (&node.parent, &node.step) {
+                            (Some(p), Some((site, _, raw_args))) => self.decode_state(
+                                &node.slots,
+                                Some((*site, raw_args, &arena[*p].slots)),
+                            ),
+                            _ => self.decode_state(&node.slots, None),
+                        };
+                        states.push(st);
+                    }
+                    traces.push(GeneratedTrace { states });
+                }
+            }
+            GenerateStrategy::Coverage | GenerateStrategy::Random => {
+                let mut action_hits: FxHashMap<u32, usize> = FxHashMap::default();
+                let mut pair_hits: FxHashMap<(u32, Vec<Word>), usize> = FxHashMap::default();
+                let count = opts.count.max(1);
+                for _ in 0..count {
+                    let init_idx = rng.index(inits.len());
+                    let mut cur = inits[init_idx].clone();
+                    seen_states.insert(Box::from(cur.as_slice()));
+                    let mut states = vec![self.decode_state(&cur, None)];
+                    for _ in 0..opts.steps {
+                        let succs = self.next_succs(&mut machines, &cur, 256, false)?;
+                        if succs.is_empty() {
+                            break;
+                        }
+                        let chosen = match opts.strategy {
+                            GenerateStrategy::Random => rng.index(succs.len()),
+                            GenerateStrategy::Coverage => {
+                                // Score each candidate: strongly prefer unseen actions, then
+                                // unseen (action, args), then unseen states, then least-hit actions.
+                                let mut best_score = usize::MAX;
+                                let mut best_indices = Vec::new();
+                                for (i, s) in succs.iter().enumerate() {
+                                    let a_hits = action_hits.get(&s.action).copied().unwrap_or(0);
+                                    let p_hits = pair_hits
+                                        .get(&(s.action, s.args.clone()))
+                                        .copied()
+                                        .unwrap_or(0);
+                                    let state_pen = if seen_states.contains(s.slots.as_slice()) {
+                                        1
+                                    } else {
+                                        0
+                                    };
+                                    let score = a_hits.saturating_mul(10_000)
+                                        + p_hits.saturating_mul(100)
+                                        + state_pen * 10
+                                        + usize::from(s.slots == cur);
+                                    if score < best_score {
+                                        best_score = score;
+                                        best_indices.clear();
+                                        best_indices.push(i);
+                                    } else if score == best_score {
+                                        best_indices.push(i);
+                                    }
+                                }
+                                best_indices[rng.index(best_indices.len())]
+                            }
+                            GenerateStrategy::Bfs => unreachable!(),
+                        };
+                        let s = &succs[chosen];
+                        *action_hits.entry(s.action).or_insert(0) += 1;
+                        *pair_hits.entry((s.action, s.args.clone())).or_insert(0) += 1;
+                        covered_actions.insert(s.action);
+                        seen_states.insert(Box::from(s.slots.as_slice()));
+                        states.push(self.decode_state(&s.slots, Some((s.site, &s.args, &cur))));
+                        cur = s.slots.clone();
+                    }
+                    traces.push(GeneratedTrace { states });
+                }
+            }
+        }
+
+        let covered_names = covered_actions
+            .into_iter()
+            .filter_map(|id| self.program.actions.get(id as usize).map(|a| a.name.clone()))
+            .collect();
+        Ok(GenerateReport {
+            traces,
+            covered_actions: covered_names,
+            total_leaf_actions: leaf_total,
+            distinct_states: seen_states.len(),
+            elapsed: started.elapsed(),
+        })
+    }
+
+    fn input_catalog_inner(&self, max_states: usize) -> Result<Vec<InputSpec>, Outcome> {
+        let mut machines = Machines::new(self);
+        let inits = self.initial_slots(&mut machines, 64)?;
+        let mut seen_states: FxHashSet<Box<[Word]>> = FxHashSet::default();
+        let mut queue: VecDeque<Vec<Word>> = VecDeque::new();
+        for init in inits {
+            if seen_states.insert(Box::from(init.as_slice())) {
+                queue.push_back(init);
+            }
+        }
+        let mut seen_inputs: FxHashSet<(u32, Vec<Word>)> = FxHashSet::default();
+        let mut out = Vec::new();
+        while let Some(cur) = queue.pop_front() {
+            let succs = self.next_succs(&mut machines, &cur, 256, false)?;
+            for s in succs {
+                if seen_inputs.insert((s.action, s.args.clone())) {
+                    let decoded = self.decode_state(&s.slots, Some((s.site, &s.args, &cur)));
+                    let action_name = self
+                        .program
+                        .actions
+                        .get(s.action as usize)
+                        .map(|a| a.name.clone())
+                        .unwrap_or_else(|| format!("action_{}", s.action));
+                    out.push(InputSpec {
+                        action: ActionId(s.action),
+                        action_name,
+                        args: decoded.args,
+                    });
+                    if out.len() >= 256 {
+                        return Ok(out);
+                    }
+                }
+                if seen_states.len() < max_states
+                    && seen_states.insert(Box::from(s.slots.as_slice()))
+                {
+                    queue.push_back(s.slots);
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -1125,6 +1752,111 @@ impl Progress {
         (self.generated, self.most) = (generated, most);
         (self.states, self.matched) = (states, matched);
         Ok(after)
+    }
+
+    fn enabled_steps(&self, model: &Model, limit: usize) -> Result<Vec<EnabledStep>, Outcome> {
+        let mut machines = Machines::new(model);
+        let frontier: Vec<Vec<Word>> = if self.states.is_empty() {
+            model.initial_slots(&mut machines, limit.min(64))?
+        } else {
+            self.states.iter().take(64).map(|&id| self.nodes.slots(id).to_vec()).collect()
+        };
+        let mut out = Vec::new();
+        let mut dedup = FxHashSet::<(u32, Vec<Word>, Vec<Word>)>::default();
+        for cur in &frontier {
+            let rem = limit.saturating_sub(out.len());
+            if rem == 0 {
+                break;
+            }
+            let succs = model.next_succs(&mut machines, cur, rem.max(64), false)?;
+            for s in succs {
+                if !dedup.insert((s.action, s.args.clone(), s.slots.clone())) {
+                    continue;
+                }
+                let next_state = model.decode_state(&s.slots, Some((s.site, &s.args, cur)));
+                let action_name = model
+                    .program
+                    .actions
+                    .get(s.action as usize)
+                    .map(|a| a.name.clone())
+                    .unwrap_or_else(|| format!("action_{}", s.action));
+                out.push(EnabledStep {
+                    action: ActionId(s.action),
+                    action_name,
+                    args: next_state.args.clone(),
+                    next_state,
+                });
+                if out.len() >= limit {
+                    return Ok(out);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn enabled_steps_classified(
+        &self,
+        model: &Model,
+        limit: usize,
+    ) -> Result<Vec<ClassifiedStep>, Outcome> {
+        let mut machines = Machines::new(model);
+        let frontier: Vec<Vec<Word>> = if self.states.is_empty() {
+            model.initial_slots(&mut machines, limit.min(64))?
+        } else {
+            self.states.iter().take(64).map(|&id| self.nodes.slots(id).to_vec()).collect()
+        };
+        if frontier.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Only treat an input as `All` when we inspected the entire frontier (not truncated).
+        let complete_frontier = self.states.len() <= 64;
+        let frontier_len = frontier.len();
+        type InputKey = (u32, Vec<Word>);
+        type FirstStep = (u32, Vec<Word>, Vec<Word>);
+        let mut per_input_states: FxHashMap<InputKey, usize> = FxHashMap::default();
+        let mut first_step: FxHashMap<InputKey, FirstStep> = FxHashMap::default();
+        let mut order: Vec<InputKey> = Vec::new();
+
+        for cur in &frontier {
+            let succs = model.next_succs(&mut machines, cur, limit.max(64), false)?;
+            let mut seen_in_cur: FxHashSet<(u32, Vec<Word>)> = FxHashSet::default();
+            for s in succs {
+                let key = (s.action, s.args.clone());
+                if seen_in_cur.insert(key.clone()) {
+                    *per_input_states.entry(key.clone()).or_insert(0) += 1;
+                    if !first_step.contains_key(&key) {
+                        first_step.insert(key.clone(), (s.site, s.slots, cur.clone()));
+                        order.push(key);
+                    }
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(order.len().min(limit));
+        for key in order.into_iter().take(limit) {
+            let count = per_input_states.get(&key).copied().unwrap_or(0);
+            let enablement = if complete_frontier && count == frontier_len {
+                Enablement::All
+            } else {
+                Enablement::Some
+            };
+            let (site, next_slots, from_cur) = first_step.remove(&key).expect("step");
+            let next_state = model.decode_state(&next_slots, Some((site, &key.1, &from_cur)));
+            let action_name = model
+                .program
+                .actions
+                .get(key.0 as usize)
+                .map(|a| a.name.clone())
+                .unwrap_or_else(|| format!("action_{}", key.0));
+            out.push(ClassifiedStep {
+                action: ActionId(key.0),
+                action_name,
+                args: next_state.args.clone(),
+                next_state,
+                enablement,
+            });
+        }
+        Ok(out)
     }
 
     /// [`Session::push`].
@@ -1782,6 +2514,10 @@ fn fits(program: &Program, value: &Value, ty: Ty) -> bool {
         (Value::Int(_), Type::Int | Type::Range { .. }) => true,
         (Value::Int(n), Type::Nat) => *n >= 0,
         (Value::BitVec(v), Type::BitVec(ty)) => v.ty() == *ty,
+        (Value::Float(v), Type::Float(ty)) => v.ty == *ty,
+        (Value::Rational(_), Type::Rational) => true,
+        (Value::Char(_), Type::Char) => true,
+        (Value::String(_), Type::String) => true,
         (Value::Atom(of, i), Type::Def(id)) => {
             of == id
                 && match &program.def(*id).kind {
@@ -1822,6 +2558,10 @@ fn kind(value: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Int(n) => n.to_string(),
         Value::BitVec(v) => v.to_string(),
+        Value::Float(v) => v.to_string(),
+        Value::Rational(r) => r.to_string(),
+        Value::Char(c) => format!("{c:?}"),
+        Value::String(s) => format!("{s:?}"),
         Value::Atom(..) => "an atom".into(),
         Value::Struct(..) => "a struct".into(),
         Value::Ctor(..) => "a constructor".into(),
@@ -1863,6 +2603,10 @@ fn encode(heap: &mut Heap, value: &Value) -> Result<Word, String> {
         Value::Bool(b) => Word::bool(*b),
         Value::Int(n) => heap.int(*n),
         Value::BitVec(v) => heap.bitvec(*v),
+        Value::Float(v) => heap.float(*v),
+        Value::Rational(r) => heap.rational(*r),
+        Value::Char(c) => Word::char(*c),
+        Value::String(s) => heap.string(s),
         Value::Atom(ty, i) => Word::atom(ty.0, *i),
         Value::Ctor(ty, i, fields) if fields.is_empty() => Word::ctor(ty.0, *i),
         Value::Ctor(ty, i, fields) => {
@@ -3400,5 +4144,56 @@ fn field_name(program: &Program, i: u32) -> String {
     match &program.types[program.state.index()].kind {
         spock_ir::TypeDefKind::Struct(fields) => fields[i as usize].name.clone(),
         _ => i.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod naming_tests {
+    use super::{Options, Session, step_actions, step_naming_ids};
+    use crate::{Backend, code::Inst};
+    use spock_ir::ActionId;
+
+    #[test]
+    fn explicit_names_match_next_sites_and_inference_keeps_leaves() {
+        let cases: &[(&str, &[&str], bool)] = &[
+            ("self.take(true)", &["S::inner"], true),
+            ("let a = self; let b = a; b.take(true)", &["S::inner"], true),
+            ("self.wrap()", &["S::inner"], true),
+            ("S { n: false }.take(true)", &["S::next"], false),
+            ("let s = self.take(true); S { n: !s.n }", &["S::next"], false),
+            ("any { self.take(true), S { n: false }.take(false) }", &["S::inner", "S::next"], true),
+        ];
+        for &(body, leaves, eligible) in cases {
+            let source = "struct S { n: Bool }
+                impl S {
+                    action init() -> S { S { n: false } }
+                    action inner(self) -> S { S { n: true } }
+                    action take(self, x: Bool) -> S { self.inner() }
+                    action wrap(self) -> S { self.take(true) }
+                    action next(self) -> S { BODY }
+                }
+                model m { init = S::init; next = S::next; inputs = [S::take]; }"
+                .replace("BODY", body);
+            let p = spock_types::load("naming.spock", &source, Some("m")).expect("load");
+            let names = step_naming_ids(&p);
+            let take = p.model.inputs.as_ref().unwrap()[0];
+            assert_eq!(names.contains(&take), eligible, "{body}");
+            assert_eq!(step_actions(&p), leaves, "{body}");
+
+            // These fixtures compile init before next and have no separate log action.
+            let session = Session::open_on(&p, &Options::default(), Backend::Vm).expect("open");
+            let compiled = &session.model.compiled;
+            let code = &compiled.code;
+            let start = code.labels[compiled.next.at.0 as usize] as usize;
+            let mut actual = Vec::new();
+            for inst in &code.insts[start..] {
+                if let Inst::Emit { site, .. } = inst {
+                    actual.extend(code.sites[*site as usize].names().map(|(id, ..)| ActionId(id)));
+                }
+            }
+            actual.sort_unstable_by_key(|id| id.0);
+            actual.dedup();
+            assert_eq!(names, actual, "{body}");
+        }
     }
 }
