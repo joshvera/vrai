@@ -40,27 +40,36 @@ theorem Formula.probes (tree : Formula ρ e w f n) :
     intro st id k d seen small enough
     cases k <;> cases d <;> first | omega | exact ⟨rfl,rfl,rfl⟩
 
+theorem groupedPair {op : _root_.Surface.BinaryOp} {l r u v lf rf i j} (sp : Span)
+    (opKind : op = .lt ∨ op = .eq)
+    (lhs : Grouped.Trace s (view h) .operand (ρ .num) 15 l u lf i)
+    (rhs : Grouped.Trace s (view h) .operand (ρ .num) 15 r v rf j)
+    (loc : Syntax.Located p (.mk (.binary op l r) sp)) :
+    let out := (Wrapped.order 15 l r u v).mark sp .flag
+    Direct s (view h) (access h ρ) (.mk (.binary op l r) sp) out (max i j+1) ∧
+    Flat s (view h) (access h ρ) (.mk (.binary op l r) sp) out (max i j+1) := by
+  dsimp only
+  obtain ⟨l,r⟩ := operands loc
+  apply stop (by intro tail; rcases opKind with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl)
+  intro st id d want slots fuel ctx
+  obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
+  obtain ⟨_,_,_,_,pair⟩ := Wrapped.check_pair (d := d) (lhs.probe (by decide)) (rhs.probe (by decide))
+    (lhs.runs (by decide) l).1 (rhs.runs (by decide) r).1
+    ⟨slots.mark.2.1,fun z m => (slots.mark.2.2 z m).2⟩ (by omega)
+  apply fresh_bool_step slots.mark.1 (by simp [Expr.k]) ctx
+  rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
+  simp only [Expr.k]
+  rcases opKind with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  all_goals
+    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
+    rw [binaryValuesAt]
+    rfl
+
 theorem Formula.runs (tree : Formula ρ e w f n) (small : n ≤ 16) (loc : Syntax.Located p e) :
     Direct s (view h) (access h ρ) e w n ∧ Flat s (view h) (access h ρ) e f n := by
   induction tree generalizing p with
   | wrapped sp op _ left right =>
-    obtain ⟨l,r⟩ := operands loc
-    apply stop (by intro tail; rcases op with rfl | rfl <;> rw [chain.go.eq_def] <;> rfl)
-    intro st id d want slots fuel ctx
-    obtain ⟨d,rfl⟩ : ∃ j, d = j+6 := ⟨d-6,by omega⟩
-    have lhs := left.trace (s := s) (h := view h)
-    have rhs := right.trace (s := s) (h := view h)
-    obtain ⟨_,_,_,_,pair⟩ := Wrapped.check_pair (d := d) (lhs.probe (by decide)) (rhs.probe (by decide))
-      (lhs.runs (by decide) l).1 (rhs.runs (by decide) r).1
-      ⟨slots.mark.2.1,fun z m => (slots.mark.2.2 z m).2⟩ (by omega)
-    apply fresh_bool_step slots.mark.1 (by simp [Expr.k]) ctx
-    rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
-    simp only [Expr.k]
-    rcases op with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
-    all_goals
-      simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
-      rw [binaryValuesAt]
-      rfl
+    exact groupedPair sp op (.base left.trace) (.base right.trace) loc
   | test cmp =>
     obtain ⟨direct,flat⟩ := (DualTail.test (s := s) (h := view h) cmp).runs small loc
     exact ⟨fun slots => direct ⟨slots.1,fun z m => (slots.2 z m).2⟩,

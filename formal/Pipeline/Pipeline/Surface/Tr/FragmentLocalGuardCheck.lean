@@ -14,6 +14,36 @@ namespace Leaves
 
 /-- The initializer runs before the binder is visible. The block pops
 its entire scope, even when several binders have the same spelling. -/
+theorem popVisit {stmt e b} {d : Nat}
+    (visit : Ready s (view h) id st w.types →
+      ∃ out, (Sequential.visitAt (d+3) (some .bool) (stmt :: ss) e).run (inScope [] st) =
+        .ok ({ty := .bool},inScope out (write id (headerKey (view h)) st w.types w.names)))
+    (ready : Ready s h id st ((sp,.flag) :: w.types)) (has : h.2.selfParam.isSome = true) :
+    let after := write id (headerKey h) st ((sp,.flag) :: w.types) w.names
+    (exprAt (d+4+3) (.mk (.block (.mk (stmt :: ss) e b)) sp) (some .bool)).run st =
+      .ok ({ty := .bool},after) ∧ after.body = st.body ∧
+    ∀ x, (Check.lookup x).run after =
+      .ok (st.body.scopes.findSome? (fun names => names.lookup x),after) := by
+  have fresh : Ready s (view h) id st w.types := by
+    have slots := ready.cons.2
+    refine ⟨slots.scalar,?_,slots.distinct,?_⟩
+    · rw [key]
+      exact fun _ => slots.self has
+    · rw [key]
+      exact slots.fresh
+  obtain ⟨_,run⟩ := visit fresh
+  rw [key] at run
+  intro after
+  have same : after.body = st.body :=
+    (frame _ _ _ _).2.2.2.2.trans (local_frame _ _ _).2.2.1
+  refine ⟨?_,same,fun x => ?_⟩
+  · refine (fresh_bool_step (d := d+4) (ready.locals w.names).cons.1
+      (by simp [Expr.k]) (.inr rfl) ?_).1
+    rw [exprBodyAt] <;> try simp
+    exact Nested.pop run
+  · simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,same]
+    rfl
+
 theorem block_run {stmt e b} (ok : Fusion.Checked s (view h) (stmt :: ss) e w)
     (loc : Located p (.mk (.block (.mk (stmt :: ss) e b)) sp))
     (ready : Ready s h id st ((sp,.flag) :: w.types)) (has : h.2.selfParam.isSome = true)
@@ -27,25 +57,29 @@ theorem block_run {stmt e b} (ok : Fusion.Checked s (view h) (stmt :: ss) e w)
   have live : Scope.Live (view h) id [] [] st := by
     intro x
     exact ⟨by simp,fun _ bad => by contradiction⟩
-  have fresh : Ready s (view h) id st w.types := by
-    have slots := ready.cons.2
-    refine ⟨slots.scalar,?_,slots.distinct,?_⟩
-    · rw [key]
-      exact fun _ => slots.self has
-    · rw [key]
-      exact slots.fresh
-  obtain ⟨_,run⟩ := ok.visitDepth inside live fresh fuel
-  rw [key] at run
-  intro after
-  have same : after.body = st.body :=
-    (frame _ _ _ _).2.2.2.2.trans (local_frame _ _ _).2.2.1
-  refine ⟨?_,same,fun x => ?_⟩
-  · refine (fresh_bool_step (d := d+4) (ready.locals w.names).cons.1
-      (by simp [Expr.k]) (.inr rfl) ?_).1
-    rw [exprBodyAt] <;> try simp
-    exact Nested.pop run
-  · simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,same]
+  exact popVisit (fun fresh => ok.visitDepth inside live fresh fuel) ready has
+
+theorem consumeBlock {q e ty outer stmt rest tail b root}
+    (visit : (exprAt (99991+4+3) (.mk (.block (.mk (stmt :: rest) tail b)) root)
+      (some .bool)).run (inScope [] st) =
+      .ok ({ty := .bool},write id (headerKey h) (inScope [] st) ((root,.flag)::w.types) w.names)) :
+    (stepBlockAt checkDepth (.mk (.require (.mk (.block (.mk (stmt :: rest) tail b)) root) q :: ss)
+      e outer) ty).run st =
+      (stepBlockAt checkDepth (.mk ss e outer) ty).run
+        (write id (headerKey h) st ((root,.flag)::w.types) w.names) := by
+  rw [write_under] at visit
+  have stmtRun : (stepStmtAt (99998+1)
+      (.require (.mk (.block (.mk (stmt :: rest) tail b)) root) q)).run (inScope [] st) =
+      .ok ((),inScope [] (write id (headerKey h) st ((root,.flag) :: w.types) w.names)) := by
+    rw [stepStmtAt]
+    simp only [StateT.run_bind,visit]
     rfl
+  unfold inScope at stmtRun
+  have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
+      (Except.ok x >>= k) = k x := rfl
+  rw [show checkDepth = 99998 + 2 from rfl]
+  simp only [stepBlockAt,arm_scope,List.forIn_cons,StateT.run_bind,stmtRun,ok_bind,
+    StateT.run_pure,pure_bind]
 
 theorem Guard.consume {q e ty outer} (guard : Guard s h c w)
     (loc : Located p c) (ready : Ready s h id st w.types) (has : h.2.selfParam.isSome = true) :
@@ -55,19 +89,7 @@ theorem Guard.consume {q e ty outer} (guard : Guard s h c w)
   | plain tree small input => exact CompareGuards.consume tree small input loc ready has
   | @block stmt rest tail u b root _ ok =>
     have visit := (block_run ok loc (IntLet.under ready []) has (d := 99991) (by decide)).1
-    rw [write_under] at visit
-    have stmtRun : (stepStmtAt (99998+1)
-        (.require (.mk (.block (.mk (stmt :: rest) tail b)) root) q)).run (inScope [] st) =
-        .ok ((),inScope [] (write id (headerKey h) st ((root,.flag) :: u.types) u.names)) := by
-      rw [stepStmtAt]
-      simp only [StateT.run_bind,visit]
-      rfl
-    unfold inScope at stmtRun
-    have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
-        (Except.ok x >>= k) = k x := rfl
-    rw [show checkDepth = 99998 + 2 from rfl]
-    simp only [stepBlockAt,arm_scope,List.forIn_cons,StateT.run_bind,stmtRun,ok_bind,
-      StateT.run_pure,pure_bind,Writes.mark]
+    exact consumeBlock (w := u) visit
 
 theorem Plan.run {outer} (plan : Plan s h sp ss w) (loc : Suffix p ss (.mk .selfValue sp))
     (has : h.2.selfParam.isSome = true) (slots : Ready s h id st w.types) :

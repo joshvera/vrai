@@ -967,7 +967,28 @@ open Surface
             ``Witness.InnerGuard.valid, ``Witness.InnerGuard.fresh,
             ``Witness.InnerGuard.rejected, ``Witness.InnerGuard.coverage,
             ``Witness.InnerGuard.order, ``Witness.InnerGuard.positions,
-            ``Witness.InnerGuard.complete] do
+            ``Witness.InnerGuard.complete,
+            ``Fusion.groupedPair, ``LocalGuards.Leaves.popVisit,
+            ``LocalGuards.Leaves.consumeBlock, ``LocalGuards.advanceRecorded,
+            ``LocalGuards.Measured.advance, ``LocalGuards.Measured.terms,
+            ``LocalGuards.Measured.complete, ``Series.walk_sound,
+            ``Series.Spine.size, ``Series.Spine.trace,
+            ``Series.Operand.block, ``Series.Operand.pair,
+            ``Series.number_sound, ``Series.finish_sound,
+            ``Series.inspect_sound, ``Series.Result.size,
+            ``Series.Guard.size, ``Series.Result.range,
+            ``Series.Spine.range, ``Series.Guard.range,
+            ``Series.Result.run, ``Series.Spine.visit,
+            ``Series.Result.translate, ``Series.Spine.translate,
+            ``Series.derive, ``Series.Plan.range,
+            ``Series.Guard.consume, ``Series.Plan.run,
+            ``Series.Guard.render, ``Series.Plan.render,
+            ``Series.Plan.advance, ``Series.Plan.finish,
+            ``Series.conditions, ``Series.Plan.exact,
+            ``Witness.SeriesGuard.cover, ``Witness.SeriesGuard.valid,
+            ``Witness.SeriesGuard.order, ``Witness.SeriesGuard.missed,
+            ``Witness.SeriesGuard.rejected, ``Witness.SeriesGuard.finish,
+            ``Witness.SeriesGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
