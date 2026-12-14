@@ -41,9 +41,14 @@ private def localX : Tm .empty Δ .int := varTerm (x := "step.x") rfl
 private def guardX : Tm .empty Δ .bool :=
   Tm.lt (Tm.letIn "step.x" (Tm.add localX (Tm.intLit 1))
     (varTerm (x := "step.x") rfl)) (Tm.intLit 2)
-private def outer : Term .int := Tm.add (Tm.add Capture.selfTerm (Tm.intLit 1)) (Tm.intLit (-1))
-private def action : Step :=
-  Ta.letAct "step.x" outer (Ta.any [Ta.ret (Tm.intLit 1),Ta.req guardX (Ta.ret localX),Ta.ret localX])
+private def adjustedTerm (c : Int) : Term .int := Tm.add (Tm.add Capture.selfTerm (Tm.intLit 1)) (Tm.intLit c)
+private def adjustedAction (c : Int) : Step :=
+  Ta.letAct "step.x" (adjustedTerm c) (Ta.any [Ta.ret (Tm.intLit 1),Ta.req guardX (Ta.ret localX),Ta.ret localX])
+
+private def outer : Term .int := adjustedTerm (-1)
+private def action : Step := adjustedAction (-1)
+
+def targetAt (c : Int) := BlockAt.MethodSites.thresholdModel 2 (adjustedAction c)
 
 private abbrev sites := (beyond.writes near).types ++ near.totals
 
@@ -51,13 +56,13 @@ private abbrev sites := (beyond.writes near).types ++ near.totals
 different source spellings of the initializer. Require the exact typed
 initializer and the positive arm hits in each case. -/
 set_option maxHeartbeats 1000000 in
-theorem translate_choice {id st s} (p : ActionSites) (r : Returns) (z : Span) {e}
+theorem translate_adjusted {id st s} {c : Int} (p : ActionSites) (r : Returns) (z : Span) {e}
     (reads : Mixed.Reads id (stepCx st) (r.writes p).types)
     (names : Mixed.Names (stepCx st) (r.writes p).names)
     (l : Layout s id (stepCx st) "n")
-    (init : Number id (stepCx st) "n" Γ 16 997 e outer) :
+    (init : Number id (stepCx st) "n" Γ 16 997 e (adjustedTerm c)) :
     blockTr Γ (stepCx st) 1000 [bindSite p.binder p.stmt e]
-      (anyAt z (r.arms p 1 2)) = .ok action := by
+      (anyAt z (r.arms p 1 2)) = .ok (adjustedAction c) := by
   have num (sp : Span) (mem : (sp,TypeMark.number) ∈ (r.writes p).types) :
       bvAt (stepCx st) sp = none := by
     have hit := reads _ mem
@@ -135,6 +140,15 @@ theorem translate_choice {id st s} (p : ActionSites) (r : Returns) (z : Span) {e
   unfold stepTr at steps
   erw [steps]
   rfl
+
+theorem translate_choice {id st s} (p : ActionSites) (r : Returns) (z : Span) {e}
+    (reads : Mixed.Reads id (stepCx st) (r.writes p).types)
+    (names : Mixed.Names (stepCx st) (r.writes p).names)
+    (l : Layout s id (stepCx st) "n")
+    (init : Number id (stepCx st) "n" Γ 16 997 e outer) :
+    blockTr Γ (stepCx st) 1000 [bindSite p.binder p.stmt e]
+      (anyAt z (r.arms p 1 2)) = .ok action := by
+  exact translate_adjusted (c := -1) p r z reads names l init
 
 set_option maxHeartbeats 1000000 in
 private theorem translate {id st s}

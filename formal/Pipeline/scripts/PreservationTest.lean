@@ -539,7 +539,18 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.traversal,
       ``LexicalGuard.ThreeArm.File.agreement,
       ``LexicalGuard.ThreeArm.File.checked,
-      ``LexicalGuard.ThreeArm.File.recognized] do
+      ``LexicalGuard.ThreeArm.File.recognized,
+      ``LexicalGuard.Returns.inferred,
+      ``LexicalGuard.Returns.execute_adjusted,
+      ``LexicalGuard.ThreeArm.translate_adjusted,
+      ``LexicalGuard.ThreeArm.File.operand_bounds,
+      ``LexicalGuard.ThreeArm.File.traversal_at,
+      ``LexicalGuard.ThreeArm.File.agreement_at,
+      ``LexicalGuard.ThreeArm.File.window,
+      ``LexicalGuard.ThreeArm.File.rows_at,
+      ``LexicalGuard.ThreeArm.File.stationary_at,
+      ``LexicalGuard.ThreeArm.File.classified,
+      ``LexicalGuard.ThreeArm.File.two] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3600,6 +3611,41 @@ private def graphChecks : IO Unit := do
       throw (IO.userError "file lowering pair mismatch")
   IO.println "file matched pairs passed and both crossed guards refused = true"
 
+open LexicalGuard.ThreeArm in
+private def unaryChecks : IO Unit := do
+  let top := SpockIR.i64max
+  for k in [0,1,2,top] do
+    let g := File.family k
+    let some src := Fragment.bounded g "demo" | throw (IO.userError "unary validity")
+    let .ok t := accept g "demo" | throw (IO.userError "unary acceptance")
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "unary checker")
+    let some (.def_ id) := st.stateTy | throw (IO.userError "unary state")
+    let cx := Fragment.Capture.stepCx st
+    for (p,mark) in File.writes do
+      unless cx.tyAtRec 0 p == some (mark.ty id) do throw (IO.userError "unary type recording")
+    for pos in [217,224,240,266] do
+      let some (.local_ "x") := cx.resAtRec 0 ⟨pos,pos+1⟩
+        | throw (IO.userError "unary local resolution")
+    unless src.size.nodes == 74 && src.size.depth == 14 && t.invNames == ["safe"] &&
+        (cx.tyAtRec 0 ⟨130,140⟩).isNone &&
+        (encGraph g == encGraph File.graph) == (k == 1) &&
+        Pipeline.Lowering.checkLowering (Dump.ctx .lt) t.model.M == (k == 1) &&
+        !(Pipeline.Lowering.checkLowering (Dump.ctx .le) t.model.M) do
+      throw (IO.userError "unary identity or lowering")
+  for k in [-1,top+1,SpockIR.i64min] do
+    unless (Fragment.bounded (File.family k) "demo").isNone do
+      throw (IO.userError "unary operand outside range")
+  IO.println "unary range, recordings and strict-only capture match = true"
+  let g := File.family 2
+  let _ ← check "unary restored" g 0 [1,-1,-1] false
+  let _ ← check "unary disabled" g 2 [1,1] false
+  let _ ← check "unary intermediate" g top [] true
+  let _ ← check "unary underflow" g SpockIR.i64min [] true
+  let _ ← check "unary guard overflow" (File.family 0) (top-1) [1,top] true
+  let _ ← check "unary largest operand" (File.family top) 0 [1,1-top,1-top] false
+  let _ ← check "unary reachable failure" (File.family top) (1-top) [] true
+  pure ()
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4114,6 +4160,7 @@ private def deadlockControls : IO Unit := do
   liftChecks
   exportChecks
   graphChecks
+  unaryChecks
   namedEquivalence
   namedForward
   invariantMove

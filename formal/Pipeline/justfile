@@ -518,6 +518,17 @@ experimental-preservation:
     Cases.LexicalGuard.ThreeArm.File.agreement
     Cases.LexicalGuard.ThreeArm.File.checked
     Cases.LexicalGuard.ThreeArm.File.recognized
+    Cases.LexicalGuard.Returns.inferred
+    Cases.LexicalGuard.Returns.execute_adjusted
+    Cases.LexicalGuard.ThreeArm.translate_adjusted
+    Cases.LexicalGuard.ThreeArm.File.operand_bounds
+    Cases.LexicalGuard.ThreeArm.File.traversal_at
+    Cases.LexicalGuard.ThreeArm.File.agreement_at
+    Cases.LexicalGuard.ThreeArm.File.window
+    Cases.LexicalGuard.ThreeArm.File.rows_at
+    Cases.LexicalGuard.ThreeArm.File.stationary_at
+    Cases.LexicalGuard.ThreeArm.File.classified
+    Cases.LexicalGuard.ThreeArm.File.two
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -1081,10 +1092,18 @@ experimental-preservation:
     file enabled n=0 -> [1, 0, 0], error=false
     file disabled n=1 -> [1, 1], error=false
     file initializer overflow n=9223372036854775807 -> [], error=true
-    file matched pairs passed and both crossed guards refused = true""".splitlines()
+    file matched pairs passed and both crossed guards refused = true
+    unary range, recordings and strict-only capture match = true
+    unary restored n=0 -> [1, -1, -1], error=false
+    unary disabled n=2 -> [1, 1], error=false
+    unary intermediate n=9223372036854775807 -> [], error=true
+    unary underflow n=-9223372036854775808 -> [], error=true
+    unary guard overflow n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    unary largest operand n=0 -> [1, -9223372036854775806, -9223372036854775806], error=false
+    unary reachable failure n=-9223372036854775806 -> [], error=true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 1045 or len(set(observations)) != 563:
+    if len(set(audits)) != 1056 or len(set(observations)) != 571:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

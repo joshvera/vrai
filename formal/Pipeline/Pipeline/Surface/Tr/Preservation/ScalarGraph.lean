@@ -36,11 +36,16 @@ private def sites : ActionSites :=
 private def returns : Returns :=
   ⟨⟨183,173,177⟩,⟨180,181⟩,⟨243,233,237⟩,240,⟨269,259,263⟩,266⟩
 
-private def init : SExpr :=
-  .mk (.binary .add sites.part (.mk (.unary .neg (.mk (.int 1) ⟨144,145⟩)) sites.offset)) sites.total
+private def unary (k : Int) : SExpr :=
+  .mk (.binary .add sites.part (.mk (.unary .neg (.mk (.int k) ⟨144,145⟩)) sites.offset)) sites.total
 
-def graph : Graph := outside.graph (step.threshold 2 42 methods ⟨112,286⟩
-  [bindSite sites.binder sites.stmt init] (anyAt ⟨155,280⟩ (returns.arms sites 1 2)))
+private def init := unary 1
+
+/-- Vary the operand at the same AST site. Only k = 1 is the captured file. -/
+def family (k : Int) : Graph := outside.graph (step.threshold 2 42 methods ⟨112,286⟩
+  [bindSite sites.binder sites.stmt (unary k)] (anyAt ⟨155,280⟩ (returns.arms sites 1 2)))
+
+def graph : Graph := family 1
 
 theorem valid : ∃ src, Valid graph "demo" src := by
   simp only [← bounded_iff,← Option.isSome_iff_exists]
@@ -61,7 +66,8 @@ theorem distinct : graph ≠ input := by
 
 private abbrev u : Span := ⟨112,286⟩
 private abbrev z : Span := ⟨155,280⟩
-private abbrev binding := bindSite sites.binder sites.stmt init
+private abbrev bindingAt (k : Int) := bindSite sites.binder sites.stmt (unary k)
+private abbrev binding := bindingAt 1
 private abbrev choice := anyAt z (returns.arms sites 1 2)
 private abbrev marks := returns.writes sites
 
@@ -80,7 +86,27 @@ private theorem placement : returns.Within sites step.extent z (-1) 1 2 := by
     ⟨?_,?_⟩,?_,?_,⟨?_,?_⟩,?_,?_,?_⟩
   all_goals first | decide | unfold Syntax.Inside; decide
 
-theorem traversal : MethodSites.Traversal step u [binding] choice writes marks.names := by
+variable {k : Int} {src : Source}
+
+theorem operand_bounds (v : Valid (family k) "demo" src) :
+    0 ≤ k ∧ i64 k = true ∧ i64 (-k) = true := by
+  obtain ⟨_,_,_,_,arg,_⟩ := Returns.inferred (d := outside) (o := 42) (h := methods)
+    (m := step) (limit := 2) (u := u) (x := sites.binder) (stmt := sites.stmt)
+    (e := unary k) (tail := choice) v
+  unfold unary at arg
+  obtain ⟨_,depth,_,_,_,rhs,_⟩ := sum_input (.inl rfl) arg
+  cases depth with
+  | zero => contradiction
+  | succ d =>
+    rw [expr] at rhs
+    change (do guard (0 ≤ k && i64 k && i64 (-k))
+               return ⟨.int,node [leaf]⟩ : Option Typed) = _ at rhs
+    by_cases ok : (decide (0 ≤ k) && i64 k && i64 (-k)) = true
+    · simpa [and_assoc] using ok
+    · simp only [guard,ok] at rhs
+      contradiction
+
+theorem traversal_at (k : Int) : MethodSites.Traversal step u [bindingAt k] choice writes marks.names := by
   refine ⟨⟨?_,?_⟩,placement.ranges.2,?_⟩
   · unfold Syntax.Inside
     decide +kernel
@@ -89,43 +115,61 @@ theorem traversal : MethodSites.Traversal step u [binding] choice writes marks.n
     unfold Mixed.Distinct
     decide
   intro s id st slots
-  let h := step.header u [binding] choice
+  let h := step.header u [bindingAt k] choice
   have left : Mixed.ArithFlat s h sites.part
       [(sites.one,.number),(sites.projection,.number),(sites.base,.state)] [] 3 :=
     Recording.field_add_flat sites.base sites.projection sites.inner (Witness.ident "n" sites.field)
       rfl slots.fields (by decide) (Mixed.number 1 sites.one)
-  have run : Mixed.IntegerRun s h init start [] 4 :=
+  have run : Mixed.IntegerRun s h (unary k) start [] 4 :=
     Mixed.longer sites.total (.inl rfl) rfl
       (Mixed.more_flat (op := .add) sites.total (.inl rfl) rfl left
-        (Mixed.negative 1 ⟨144,145⟩ sites.offset))
+        (Mixed.negative k ⟨144,145⟩ sites.offset))
   exact Returns.bind_choice (p := sites) (z := z) u placement.branches
     (.more _ (.inl rfl) rfl (.pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit 1 _))
-      (.negative 1 _ _)) run slots
+      (.negative k _ _)) run slots
+
+theorem traversal : MethodSites.Traversal step u [binding] choice writes marks.names :=
+  traversal_at 1
 
 open TypedTLA
 open Capture (stepCx)
 
-private theorem build {s : Schema} {id st} (hits : Mixed.Reads id (stepCx st) writes)
+private theorem build {k : Int} (fit : i64 k = true) {s : Schema} {id st} (hits : Mixed.Reads id (stepCx st) writes)
     (disp : MethodSites.DispatchIn step.extent st)
     (names : Mixed.Names (stepCx st) marks.names)
     (layout : Layout s id (stepCx st) "n") :
-    ∃ next : Step, blockTr Γ (stepCx st) 1000 [binding] choice = .ok next ∧
-      (∀ n, Same "n" (execute s 16 (receiver "n" n) [binding] choice)
+    ∃ next : Step, blockTr Γ (stepCx st) 1000 [bindingAt k] choice = .ok next ∧
+      (∀ n, Same "n" (execute s 16 (receiver "n" n) [bindingAt k] choice)
         (evalActionM elabCfg (targetEnv n) next.a)) ∧
-      OrderedFrom init s (returns.arms sites 1 2) elabCfg next.a ∧
-      MethodSites.thresholdModel 2 next = target := by
+      OrderedFrom (unary k) s (returns.arms sites 1 2) elabCfg next.a ∧
+      MethodSites.thresholdModel 2 next = targetAt (-k) := by
   obtain ⟨reads,first⟩ := List.forall_mem_append.mp hits
-  have num : Number id (stepCx st) "n" Γ 16 997 init
-      (Tm.add (Tm.add Capture.selfTerm (Tm.intLit 1)) (Tm.intLit (-1))) := by
+  have num : Number id (stepCx st) "n" Γ 16 997 (unary k)
+      (Tm.add (Tm.add Capture.selfTerm (Tm.intLit 1)) (Tm.intLit (-k))) := by
     refine .op _ true (.op _ true (.field (Witness.ident "n" sites.field) rfl rfl
       (first (sites.base,.state) (by simp [start]))) (.lit 1 ?_) ?_ ?_)
-      (.negative 1 (by decide) ?_) ?_ ?_
-    all_goals apply disp; unfold Syntax.Inside; decide
+      (.negative k fit ?_) ?_ ?_
+    all_goals apply disp; unfold Syntax.Inside; try simp only [Expr.sp]
+    all_goals decide
   obtain ⟨a,tr,agree,order⟩ := composeChoice z sites.binder sites.stmt layout num
     (placement.preserves_arms reads disp names layout)
-  have eq := Except.ok.inj (tr.symm.trans (translate_choice sites returns z reads names layout num))
+  have eq := Except.ok.inj (tr.symm.trans (translate_adjusted (c := -k) sites returns z reads names layout num))
   subst a
   exact ⟨_,tr,agree,order,rfl⟩
+
+/-- The checker visits both unary sites before the binding. Keep the actual
+resolutions and the precise translated model in addition to ordered events. -/
+theorem agreement_at (v : Valid (family k) "demo" src) :
+    ∃ t, ThresholdAgreement 2 outside 42 methods step u z sites.binder sites.stmt
+      start (unary k) (returns.arms sites 1 2) marks src t ∧ t.model.M = targetAt (-k) := by
+  obtain ⟨t,next,c,label,model,⟨order,eq⟩,resolved⟩ := MethodSites.realize_threshold
+    (k := 2) (o := 42) (p := methods) (d := outside) (traversal_at k) v
+    (cert := fun a => OrderedFrom (unary k) src.layout (returns.arms sites 1 2) elabCfg a.a ∧
+      MethodSites.thresholdModel 2 a = targetAt (-k)) (build (operand_bounds v).2.1)
+  obtain ⟨global,paths,safe⟩ := MethodSites.CorrespondsIn.safety_threshold c v model
+  refine ⟨t,⟨resolved,c,?_,global,paths,safe,label,next,model⟩,model.trans eq⟩
+  rw [model]
+  exact order
 
 /-- The accepted model and all-state agreement use the same graph and
 the same actual checker run, including the inner and restored local reads. -/
@@ -134,14 +178,8 @@ theorem agreement {src} (v : Valid graph "demo" src) :
       t.invNames = ["safe"] ∧ t.model.M = target ∧
       OrderedFrom init src.layout (returns.arms sites 1 2) t.model.M.cfg t.model.M.next ∧
       ReachTransport src t.model.M ∧ (SourceSafe src ↔ Pipeline.SafeC t.model.M) := by
-  obtain ⟨t,next,c,label,model,⟨order,eq⟩,_⟩ := MethodSites.realize_threshold
-    (k := 2) (o := 42) (p := methods) (d := outside) traversal v
-    (cert := fun a => OrderedFrom init src.layout (returns.arms sites 1 2) elabCfg a.a ∧
-      MethodSites.thresholdModel 2 a = target) build
-  obtain ⟨_,paths,safe⟩ := MethodSites.CorrespondsIn.safety_threshold c v model
-  refine ⟨t,c,label,model.trans eq,?_,paths,safe⟩
-  rw [model]
-  exact order
+  obtain ⟨t,a,eq⟩ := agreement_at (k := 1) v
+  exact ⟨t,a.accepted,a.label,eq,a.ordered,a.paths,a.safety⟩
 
 /-- Close the safety implication on the accepted graph using the
 strict decoded tree. The changed tree fails for this same target. -/
@@ -162,5 +200,180 @@ theorem recognized {s} (ok : Dump.recognize s = some .lt) :
       checkLowering c t.model.M = true ∧ IRSafe c ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
   obtain ⟨src,t,v,a,label,pass,_,rest⟩ := checked
   exact ⟨_,_,src,t,Dump.exact_decode.mp ok,Dump.loaded .lt,v,a,label,pass,rest⟩
+
+/-- The range comes from the independent syntax check, including the
+positive operand. A representable result alone would allow -2^63. -/
+theorem window (k : Int) :
+    (∃ src, Valid (family k) "demo" src) ↔ 0 ≤ k ∧ k ≤ SpockIR.i64max := by
+  constructor
+  · rintro ⟨_,v⟩
+    obtain ⟨lo,fit,_⟩ := operand_bounds v
+    exact ⟨lo,(show -9223372036854775808 ≤ k ∧ k ≤ 9223372036854775807 by
+      simpa [i64] using fit).2⟩
+  · rintro ⟨lo,hi⟩
+    have size (s : Schema) (req : Requests) :
+        functionSize s req true (step.header u [bindingAt k] choice).2 =
+        functionSize s req true (step.header u [bindingAt 1] choice).2 := by
+      have same (env : Env) (want : Option SortTy) :
+          expr s true 16 env false want (unary k) = expr s true 16 env false want (unary 1) := by
+        have neg (w : Option SortTy) :
+            expr s true 15 env false w (.mk (.unary .neg (.mk (.int k) ⟨144,145⟩)) sites.offset) =
+            expr s true 15 env false w (.mk (.unary .neg (.mk (.int 1) ⟨144,145⟩)) sites.offset) := by
+          rw [expr]
+          change (do guard (0 ≤ k && i64 k && i64 (-k))
+                     return ⟨.int,node [leaf]⟩ : Option Typed) = _
+          have ok : (decide (0 ≤ k) && i64 k && i64 (-k)) = true := by
+            unfold SpockIR.i64max at hi
+            simp [i64]; omega
+          rw [ok]
+          rfl
+        unfold unary
+        conv => lhs; rw [expr]
+        conv => rhs; rw [expr]
+        simp only [neg]
+        rfl
+      simp only [functionSize,MethodSites.header,Witness.step,Witness.receiver,block,
+        bindingAt,bindSite,List.forIn_cons,List.forIn_nil,same]
+      rfl
+    obtain ⟨src,v⟩ := valid
+    have wf : wellFormed (family k) := v.2.1
+    have eq : (bounded (family k) "demo").isSome = (bounded (family 1) "demo").isSome := by
+      have items (a : Int) : (step.threshold 2 42 methods u [bindingAt a] choice).items =
+          [methods.start.2,(step.header u [bindingAt a] choice).2,methods.allowed.2,
+            (methods.safeAt 2).2] := rfl
+      unfold bounded
+      rw [wf,show wellFormed (family 1) = true from v.2.1]
+      unfold family
+      rw [outside.read_eq,outside.read_eq]
+      simp only [Witness.withMethods,read,List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
+        List.mapM_cons,List.mapM_nil,Option.bind_some,pure,items,size,Option.isSome_filter,
+        Option.any_bind,Function.comp_def,Option.any_some]
+      rfl
+    obtain ⟨a,hit⟩ := Option.isSome_iff_exists.mp (eq.trans (by
+      change (bounded graph "demo").isSome = true
+      rw [bounded_iff.mpr v]; rfl))
+    exact ⟨a,bounded_iff.mp hit⟩
+
+/-- Only source evaluation can erase the unary site. The operand must
+succeed before negation and the two additions still check separately. -/
+theorem rows_at (v : Valid (family k) "demo" src) (n : Int) :
+    successors src (row "n" n) =
+      if i64 (n+1) && i64 (n+1 + -k) then
+        if i64 (n+1 + -k + 1) then
+          ((if n+1 + -k + 1 < 2 then [1,n+1 + -k,n+1 + -k] else [1,n+1 + -k]).map (row "n"),false)
+        else ([1,n+1 + -k].map (row "n"),true)
+      else ([],true) := by
+  obtain ⟨_,fit,neg⟩ := operand_bounds v
+  obtain ⟨_,fields,_,_,_,method⟩ := MethodSites.selection_threshold
+    (d := outside) (o := 42) (p := methods) (m := step) (k := 2) (b := u)
+    (ss := [bindingAt k]) (e := choice) v
+  rw [← Returns.execute_adjusted (q := 1) (b := 2) src.layout n neg (by decide) (by decide),
+    successors,Preservation.run,method,← fields]
+  let layout := src.layout
+  have eq : value layout true 16 (receiver "n" n) none (unary k) =
+      value layout true 16 (receiver "n" n) none (adjusted (-k)) := by
+    have lit (w : Option SortTy) :
+        value layout true 15 (receiver "n" n) w
+            (.mk (.unary .neg (.mk (.int k) ⟨144,145⟩)) sites.offset) = Preservation.checked (-k) := by
+      simp only [value,show Preservation.checked k = some (.scalar (.int k)) by simp [Preservation.checked,fit],
+        Option.bind_eq_bind,Option.bind_some]
+    unfold unary
+    rw [value]
+    simp only [lit]
+    rfl
+  change execute layout 16 (receiver "n" n) [bindAt (unary k)] (choiceOf (pureArms 1 2)) =
+    execute layout 16 (receiver "n" n) [bindAt (adjusted (-k))] (choiceOf (pureArms 1 2))
+  unfold execute bindAt
+  simp only [statements,bindLocal,Option.mapM_none,Option.bind_eq_bind,Option.bind_some,pure,eq]
+
+open ScalarDemo (sourceReach typedReach admitted)
+
+/-- On every complete expansion the restored last arm advances by
+1 - k. The fixed Int64 interval forces that stride to vanish. -/
+theorem stationary_at (v : Valid (family k) "demo" src)
+    (clean : ∀ n, sourceReach src (row "n" n) → expansion (successors src (row "n" n)) ≠ none) :
+    k = 1 := by
+  obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed
+    (d := outside) (o := 42) (h := methods) (m := step) (limit := 2)
+    (b := u) (ss := [bindingAt k]) (e := choice) v
+  have zero : 1 + -k = 0 := by
+    apply bounded_stride (lo := SpockIR.i64min) (hi := SpockIR.i64max)
+      (R := fun n => sourceReach src (row "n" n))
+    · apply Reachable.init
+      rw [reset]
+      exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+    intro n path
+    have done := clean n path
+    rw [← Int.add_assoc]
+    suffices h : admitted src (successors src (row "n" n)) (row "n" (n+1 + -k)) ∧
+        i64 (n+1 + -k) = true from
+      ⟨.step path (.inl h.1),by simpa [i64,SpockIR.i64min,SpockIR.i64max] using h.2⟩
+    rw [rows_at v] at done ⊢
+    split at done
+    · rename_i hit
+      rw [ite_eq_left hit]
+      refine ⟨⟨?_,(preds _).1⟩,(Bool.and_eq_true _ _).mp hit |>.2⟩
+      split at done
+      · rename_i guardOK
+        rw [ite_eq_left guardOK]
+        split <;> simp [expansion]
+      · exact False.elim (done rfl)
+    · exact False.elim (done rfl)
+  omega
+
+/-- The only safe operand is exactly the captured one. For every other
+valid operand some complete path reaches a failing expansion. -/
+theorem classified (v : Valid (family k) "demo" src) :
+    ∃ t, ThresholdAgreement 2 outside 42 methods step u z sites.binder sites.stmt
+        start (unary k) (returns.arms sites 1 2) marks src t ∧ t.model.M = targetAt (-k) ∧
+      (SourceSafe src ↔ k = 1) ∧ (Pipeline.SafeC t.model.M ↔ k = 1) ∧
+      ((∃ n, sourceReach src (row "n" n) ∧ typedReach t.model.M (.int n) ∧
+        expansion (successors src (row "n" n)) = none ∧
+        (t.model.M.evA (targetEnv n) t.model.M.next).2 = true) ↔ k ≠ 1) := by
+  obtain ⟨t,a,model⟩ := agreement_at v
+  have safe : SourceSafe src ↔ k = 1 := by
+    constructor
+    · intro ok
+      apply stationary_at v
+      intro n path
+      obtain ⟨_,done,_⟩ := (ok _ path).2
+      rw [done]; simp
+    · rintro rfl
+      obtain ⟨_,_,other,_,_,_,_,_,_,ok⟩ := checked
+      exact Option.some.inj (other.1.symm.trans v.1) ▸ ok
+  refine ⟨t,a,model,safe,a.safety.symm.trans safe,?_⟩
+  constructor
+  · rintro ⟨n,path,_,err,_⟩ eq
+    obtain ⟨_,done,_⟩ := (safe.mpr eq _ path).2
+    rw [err] at done
+    contradiction
+  · intro ne
+    have fail : ∃ n, sourceReach src (row "n" n) ∧ expansion (successors src (row "n" n)) = none := by
+      apply Classical.byContradiction
+      intro no
+      exact ne (stationary_at v (fun n path err => no ⟨n,path,err⟩))
+    obtain ⟨n,path,err⟩ := fail
+    obtain ⟨j,eq,target⟩ := a.paths.forward _ path
+    have nj : n = j := by simpa [row] using eq
+    subst j
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,same⟩ := a.accepted
+    obtain ⟨_,_,_,flag⟩ := same n
+    refine ⟨n,path,target,err,?_⟩
+    rw [← flag]
+    simpa [expansion] using err
+
+/-- A different valid operand changes the two restored values at reset.
+Its global failure is not detectable from the clean reset alone. -/
+theorem two :
+    ∃ src t, Valid (family 2) "demo" src ∧ accept (family 2) "demo" = .ok t ∧
+      t.invNames = ["safe"] ∧ successors src (row "n" 0) = ([1,-1,-1].map (row "n"),false) ∧
+      t.model.M.evA (targetEnv 0) t.model.M.next = ([1,-1,-1].map Val.int,false) ∧
+      ¬ SourceSafe src ∧ ¬ Pipeline.SafeC t.model.M := by
+  obtain ⟨src,v⟩ := (window 2).mpr (by decide)
+  obtain ⟨t,a,_,s,b,_⟩ := classified v
+  obtain ⟨_,_,_,_,_,_,_,ok,_⟩ := a.accepted
+  have rows : successors src (row "n" 0) = ([1,-1,-1].map (row "n"),false) := rows_at v 0
+  exact ⟨src,t,v,ok,a.label,rows,a.outcome rows,fun h => (by decide : (2:Int) ≠ 1) (s.mp h),
+    fun h => (by decide : (2:Int) ≠ 1) (b.mp h)⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard.ThreeArm.File

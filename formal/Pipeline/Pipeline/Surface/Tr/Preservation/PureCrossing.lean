@@ -80,30 +80,42 @@ variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround} {m : BlockAt.Metho
   {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites} {limit c q b : Int} {src : Source} {t : TFull}
   (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src)
 
+open _root_.Surface BlockAt in
+/-- Invert the independent step check before the new local is in scope.
+Keep the tail inference separate, since the choice sees the pushed binding. -/
+theorem inferred {e tail : SExpr} {x stmt}
+    (valid : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] tail)) "demo" src) :
+    ∃ s val env out, expr s true 16 [("self",.state)] false none e = some val ∧
+      expr s true 16 env true (some .state) tail = some out := by
+  have run : read (Witness.withMethods (m.threshold limit o h u [bindSite x stmt e] tail)) "demo" = some src :=
+    (d.read_eq _).symm.trans valid.1
+  unfold Witness.withMethods read at run
+  simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
+    Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+  obtain ⟨_,_,s,_,_,_,_,_,_,parts,rfl⟩ := run
+  obtain ⟨_,impl,_⟩ := sized_member parts (.impl (m.threshold limit o h u [bindSite x stmt e] tail))
+    (.tail _ (.tail _ (.head _)))
+  simp only [Option.bind_eq_some_iff,Option.some.injEq] at impl
+  obtain ⟨_,_,_,methods,rfl⟩ := impl
+  obtain ⟨_,step,_⟩ := sized_member methods (m.header u [bindSite x stmt e] tail).2
+    (.tail _ (.head _))
+  simp only [functionSize,MethodSites.header,Witness.step,Witness.receiver,Option.bind_eq_bind,
+    Option.bind_eq_some_iff,pure,Option.some.injEq] at step
+  obtain ⟨_,_,_,_,_,_,_,rfl,_,_,t,loop,_,_,rfl⟩ := step
+  simp only [block,bindSite,List.forIn_cons,List.forIn_nil,
+    Option.mapM_none,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at loop
+  obtain ⟨_,⟨_,⟨_,_,_,rfl,_,init,_,_,rfl⟩,_⟩,_,arms,rfl⟩ := loop
+  exact ⟨s,_,_,_,init,arms⟩
+
 include v
 
 open _root_.Surface BlockAt in
 /-- The initializer and guard literals passed the independent reader, even when the
 comparison never succeeds. -/
 theorem adjusted_fits : i64 c = true ∧ i64 q = true ∧ i64 b = true := by
-  have run : read (Witness.withMethods (m.threshold limit o h u [p.binding c] (anyAt z (r.arms p q b)))) "demo" = some src :=
-    (d.read_eq _).symm.trans v.1
-  unfold Witness.withMethods read at run
-  simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
-    Option.bind_eq_some_iff,pure,Option.some.injEq] at run
-  obtain ⟨_,_,s,_,_,_,_,_,_,parts,rfl⟩ := run
-  obtain ⟨_,impl,_⟩ := sized_member parts (.impl (m.threshold limit o h u [p.binding c] (anyAt z (r.arms p q b))))
-    (.tail _ (.tail _ (.head _)))
-  simp only [Option.bind_eq_some_iff,Option.some.injEq] at impl
-  obtain ⟨_,_,_,methods,rfl⟩ := impl
-  obtain ⟨_,step,_⟩ := sized_member methods (m.header u [p.binding c] (anyAt z (r.arms p q b))).2
-    (.tail _ (.head _))
-  simp only [functionSize,MethodSites.header,Witness.step,Witness.receiver,Option.bind_eq_bind,
-    Option.bind_eq_some_iff,pure,Option.some.injEq] at step
-  obtain ⟨_,_,_,_,_,_,_,rfl,_,_,t,loop,_,_,rfl⟩ := step
-  simp only [block,ActionSites.binding,bindSite,List.forIn_cons,List.forIn_nil,
-    Option.mapM_none,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at loop
-  obtain ⟨_,⟨_,⟨_,_,_,rfl,_,init,_,_,rfl⟩,_⟩,_,arms,rfl⟩ := loop
+  obtain ⟨s,_,_,_,init,arms⟩ := inferred (d := d) (m := m) (o := o) (h := h)
+    (limit := limit) (u := u) (x := p.binder) (stmt := p.stmt) (e := p.init c)
+    (tail := anyAt z (r.arms p q b)) v
   unfold ActionSites.init at init
   obtain ⟨_,_,_,_,_,addend,_⟩ := sum_input (.inl rfl) init
   refine ⟨fit_lit addend,?_⟩
@@ -139,18 +151,19 @@ theorem adjusted_fits : i64 c = true ∧ i64 q = true ∧ i64 b = true := by
   obtain ⟨_,_,_,_,_,arg,_⟩ := sum_input (.inl rfl) sum
   exact fit_lit arg
 
+omit v in
 /-- Keep both initializer checks. Even a zero net stride cannot recover
 from overflow of n+1. Only a guard error preserves sibling results. -/
-theorem adjusted_rows (n : Int) :
-    successors src (row "n" n) =
+theorem execute_adjusted (s : Schema) (n : Int)
+    (fc : i64 c = true) (fq : i64 q = true) (fb : i64 b = true) :
+    execute {s with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
+      (choiceOf (pureArms q b)) =
       if i64 (n+1) && i64 (n+1+c) then
         if i64 (n+1+c+q) then
           ((if n+1+c+q < b then [1,n+1+c,n+1+c] else [1,n+1+c]).map (row "n"),false)
         else ([1,n+1+c].map (row "n"),true)
       else ([],true) := by
-  obtain ⟨fc,fq,fb⟩ := adjusted_fits v
-  rw [raw_threshold v]
-  let layout := {src.layout with fields := [("n",.int)]}
+  let layout := {s with fields := [("n",.int)]}
   have init : value layout true 16 (receiver "n" n) none (adjusted c) =
       if i64 (n+1) then checked (n+1+c) else none := by
     change (do
@@ -205,6 +218,17 @@ theorem adjusted_rows (n : Int) :
   by_cases lt : n+1+c+q < b
   · rw [ite_eq_left lt,decide_eq_true lt]; rfl
   · rw [ite_eq_right lt,decide_eq_false lt]; rfl
+
+theorem adjusted_rows (n : Int) :
+    successors src (row "n" n) =
+      if i64 (n+1) && i64 (n+1+c) then
+        if i64 (n+1+c+q) then
+          ((if n+1+c+q < b then [1,n+1+c,n+1+c] else [1,n+1+c]).map (row "n"),false)
+        else ([1,n+1+c].map (row "n"),true)
+      else ([],true) := by
+  obtain ⟨fc,fq,fb⟩ := adjusted_fits v
+  rw [raw_threshold v]
+  exact execute_adjusted src.layout n fc fq fb
 
 /-- Reachability uses a complete expansion. The comparison can remove
 a duplicate but cannot change this check or the two possible destinations. -/
