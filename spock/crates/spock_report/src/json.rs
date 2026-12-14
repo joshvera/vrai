@@ -78,13 +78,16 @@ impl TraceCoverage {
 
 /// Lists every leaf field path on `State`, expanding nested structs as `p.a`, `p.b`
 /// (while keeping empty structs and non-struct fields as a single entry).
-fn state_field_paths(program: &Program) -> Vec<String> {
+pub fn state_field_paths(program: &Program) -> Vec<String> {
     fn walk(program: &Program, ty: Ty, prefix: &str, out: &mut Vec<String>) {
         if let Type::Def(id) = program.ty(ty)
             && let TypeDefKind::Struct(fields) = &program.def(*id).kind
             && !fields.is_empty()
         {
             for f in fields {
+                if f.is_ghost() {
+                    continue;
+                }
                 let path =
                     if prefix.is_empty() { f.name.clone() } else { format!("{prefix}.{}", f.name) };
                 walk(program, f.ty, &path, out);
@@ -98,6 +101,9 @@ fn state_field_paths(program: &Program) -> Vec<String> {
     let mut out = Vec::new();
     if let TypeDefKind::Struct(fields) = &program.def(program.state).kind {
         for f in fields {
+            if f.is_ghost() {
+                continue;
+            }
             walk(program, f.ty, &f.name, &mut out);
         }
     }
@@ -1047,6 +1053,56 @@ pub fn value_json(program: &Program, value: &Value) -> serde_json::Value {
     serde_json::to_value(JsonValue { program, value }).expect("a value is JSON")
 }
 
+/// Encode a concrete [`State`] as a JSON object mapping each `State` field name to its wire value.
+/// When `include_ghost` is false, `#field` ghost state fields are omitted so generated traces
+/// match real-world implementation observations.
+pub fn state_json(
+    program: &Program,
+    state: &spock_engine::State,
+    include_ghost: bool,
+) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for (field, value) in program.state_fields().iter().zip(&state.fields) {
+        if field.is_ghost() && !include_ghost {
+            continue;
+        }
+        map.insert(field.name.clone(), value_json(program, value));
+    }
+    serde_json::Value::Object(map)
+}
+
+/// Encode a single trace event (`{"action": ..., "args": [...], "state": {...}}`) in Spock's
+/// canonical NDJSON trace format (RFD0008).
+pub fn trace_event_json(
+    program: &Program,
+    state: &spock_engine::State,
+    include_ghost: bool,
+) -> serde_json::Value {
+    let mut obj = serde_json::Map::new();
+    if let Some(action_id) = state.action {
+        let name = program
+            .actions
+            .get(action_id.index())
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| format!("action_{}", action_id.0));
+        obj.insert("action".into(), serde_json::Value::String(name));
+        if !state.args.is_empty() {
+            let args: Vec<serde_json::Value> =
+                state.args.iter().map(|v| value_json(program, v)).collect();
+            obj.insert("args".into(), serde_json::Value::Array(args));
+        }
+    } else {
+        let init_name = program
+            .actions
+            .get(program.model.init.index())
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| "init".into());
+        obj.insert("action".into(), serde_json::Value::String(init_name));
+    }
+    obj.insert("state".into(), state_json(program, state, include_ghost));
+    serde_json::Value::Object(obj)
+}
+
 /// A value as serde writes the Rust type it would be: a struct is an object, a tuple, a set or
 /// a sequence an array, a map an array of `[key, value]`, an atom or a constructor without
 /// fields its name, and a constructor with fields `{ "Name": payload }`. Fixed-width
@@ -1063,6 +1119,22 @@ impl Serialize for JsonValue<'_> {
             Value::Bool(b) => s.serialize_bool(*b),
             Value::Int(n) => s.serialize_i64(*n),
             Value::BitVec(bits) => bits.serialize(s),
+            Value::Float(f) => {
+                if f.is_nan() {
+                    s.serialize_str("NaN")
+                } else if f.is_infinite() {
+                    s.serialize_str(if f.to_f64().is_sign_negative() {
+                        "-Infinity"
+                    } else {
+                        "Infinity"
+                    })
+                } else {
+                    s.serialize_f64(f.to_f64())
+                }
+            }
+            Value::Char(c) => s.serialize_str(&c.to_string()),
+            Value::Rational(r) => s.serialize_str(&r.to_string()),
+            Value::String(text) => s.serialize_str(text),
             Value::Atom(ty, index) => {
                 let def = program.def(*ty);
                 match &def.kind {
