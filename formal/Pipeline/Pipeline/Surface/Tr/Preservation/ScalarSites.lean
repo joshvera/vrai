@@ -9,6 +9,7 @@ No relationship to a particular text or exporter is required.
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo
 open _root_.Surface
+open BlockAt (MethodSites)
 
 structure Sites where
   first : Span
@@ -46,6 +47,8 @@ def result : SExpr :=
   .mk (.struct (Witness.path "S" a.owner) []
     [(Witness.ident "n" a.label,some (Witness.ref "x" a.useAt))] none) a.record
 
+def atMethod (m : MethodSites) (b : Span) (q : Int) := m.input b (a.body q) a.result
+
 def atBlock (b : Span) (q : Int) := BlockAt.input b (a.body q) a.result
 
 def input (q : Int) := graph (a.body q) a.result
@@ -61,6 +64,13 @@ def writes : TypeWrites := (a.returned ++ [(a.literal,.number)]) ++ a.totals
 theorem shape : ArithOperand a.plus a.totals a.flat [] 4 :=
   .more _ (.inl rfl) rfl (.pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit 1 _)) (.lit 1 _)
 
+structure InRegion (region : Span) : Prop where
+  init : Syntax.Located region a.plus
+  next : Syntax.Inside region a.literal
+  later : a.record.lo < a.readSpan.lo
+  types : Mixed.Range region a.writes
+  names : Mixed.LocalRange region a.paths
+
 structure Places : Prop where
   init : Syntax.Located ⟨89,233⟩ a.plus
   next : Syntax.Inside ⟨89,233⟩ a.literal
@@ -68,12 +78,12 @@ structure Places : Prop where
   types : Mixed.Range ⟨89,233⟩ a.writes
   names : Mixed.LocalRange ⟨89,233⟩ a.paths
 
-variable {a} {q : Int} {src : Source}
+variable {region : Span} {a} {q : Int} {src : Source}
 
 /-- The three regions, including their order, follow from the file walk.
 The flattened intermediate has no type write but still needs dispatch. -/
-theorem contain {p : Span} {d : Nat} (sub : Syntax.Inside ⟨89,233⟩ p)
-    (seq : Syntax.SuffixAt d p (a.body q) a.result) : a.Places ∧ Syntax.Inside p a.record := by
+theorem contain_in {p : Span} {d : Nat} (sub : Syntax.Inside region p)
+    (seq : Syntax.SuffixAt d p (a.body q) a.result) : a.InRegion region ∧ Syntax.Inside p a.record := by
   unfold body plus at seq
   obtain ⟨first,r,mid,h₁,seq⟩ := seq.cons
   obtain ⟨lit,t,last,h₂,seq⟩ := seq.cons
@@ -92,6 +102,17 @@ theorem contain {p : Span} {d : Nat} (sub : Syntax.Inside ⟨89,233⟩ p)
     List.forall_mem_singleton.mpr (sub.trans (mid.trans (last.trans ret.one_field.1))),
     List.pairwise_singleton _ _⟩
 
+theorem places_method {m b} (wf : wellFormed (a.atMethod m b q)) :
+    a.InRegion m.extent ∧ m.Ordered b ∧ Syntax.Inside b a.record ∧ a.record.hi < b.hi := by
+  obtain ⟨order,_,_,_,inside,strict,seq⟩ := MethodSites.placed wf
+  obtain ⟨ok,ret⟩ := contain_in (order.inside.trans inside) seq
+  exact ⟨ok,order,inside.trans ret,Nat.lt_of_le_of_lt ret.2.2 strict⟩
+
+theorem contain {p : Span} {d : Nat} (sub : Syntax.Inside ⟨89,233⟩ p)
+    (seq : Syntax.SuffixAt d p (a.body q) a.result) : a.Places ∧ Syntax.Inside p a.record := by
+  obtain ⟨h,ret⟩ := contain_in sub seq
+  exact ⟨⟨h.init,h.next,h.later,h.types,h.names⟩,ret⟩
+
 theorem places_at {b} (wf : wellFormed (a.atBlock b q)) :
     a.Places ∧ 111 ≤ b.lo ∧ Syntax.Inside ⟨89,233⟩ b ∧
     Syntax.Inside b a.record ∧ a.record.hi < b.hi := by
@@ -107,7 +128,7 @@ open Mixed (write save)
 open IntLet (inScope)
 variable {s : Schema} {h : Header} {id : Nat} {st : St}
 
-private theorem init_run (loc : a.Places) (self : h.2.selfParam.isSome = true)
+private theorem init_run (loc : a.InRegion region) (self : h.2.selfParam.isSome = true)
     (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h a.plus a.totals [] 4 := by
   have sep := loc.init.binary.1.binary.1.projection.2
   have first : Mixed.ArithFlat s h a.part a.flat.tail [] 3 :=
@@ -117,7 +138,7 @@ private theorem init_run (loc : a.Places) (self : h.2.selfParam.isSome = true)
   exact Mixed.longer a.total (.inl rfl) rfl
     (Mixed.more_flat (op := .add) a.total (.inl rfl) rfl first (Mixed.number 1 a.two))
 
-private theorem finish (loc : a.Places) (d : Nat)
+private theorem finish (loc : a.InRegion region) (d : Nat)
     (x : (st.body.scopes.findSome? fun sc => sc.lookup "x") = some (.int,.none))
     (slots : Recording.Slots s h id st a.returned) :
     (stepAt (d+9) a.result (.def_ id)).run st =
@@ -136,7 +157,7 @@ private theorem finish (loc : a.Places) (d : Nat)
   cases syn : st.synthetic <;>
     simp [r,IntRecord.written,write,save,Mixed.locals,returned,paths,saveType,saveLocal,syn] <;> rfl
 
-theorem recordings (loc : a.Places) (d : Nat) (outer : Span)
+theorem recordings_in (loc : a.InRegion region) (d : Nat) (outer : Span)
     (slots : Recording.Slots s h id st a.writes) (self : h.2.selfParam.isSome = true) :
     (stepBlockAt (d+29) (.mk (a.body q) a.result outer) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st a.writes a.paths) := by
@@ -159,6 +180,12 @@ theorem recordings (loc : a.Places) (d : Nat) (outer : Span)
   erw [endAt]
   rw [writes,show a.paths = (a.paths ++ []) ++ [] by simp,Mixed.write_append,Mixed.write_append]
   rfl
+
+theorem recordings (loc : a.Places) (d : Nat) (outer : Span)
+    (slots : Recording.Slots s h id st a.writes) (self : h.2.selfParam.isSome = true) :
+    (stepBlockAt (d+29) (.mk (a.body q) a.result outer) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st a.writes a.paths) :=
+  recordings_in (region := ⟨89,233⟩) ⟨loc.init,loc.next,loc.later,loc.types,loc.names⟩ d outer slots self
 
 end Sites
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo

@@ -213,7 +213,17 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.fixed_at, ``ScalarDemo.Sites.preserve_at, ``ScalarDemo.Sites.PreservedAt.edges,
       ``ScalarDemo.Sites.PreservedAt.source, ``ScalarDemo.Sites.PreservedAt.verdict, ``ScalarDemo.Sites.PreservedAt.endpoint,
       ``ScalarDemo.Sites.PreservedAt.named_results, ``ScalarDemo.Sites.relocate_at, ``ScalarDemo.Sites.blocks,
-      ``ScalarDemo.Sites.neighbors] do
+      ``ScalarDemo.Sites.neighbors,
+      ``BlockAt.MethodSites.fixed_selection, ``BlockAt.MethodSites.placed,
+      ``BlockAt.MethodSites.accepted, ``ScalarDemo.Sites.contain_in,
+      ``ScalarDemo.Sites.places_method, ``ScalarDemo.Sites.recordings_in,
+      ``ScalarDemo.Sites.fits_method, ``ScalarDemo.Sites.valid_method,
+      ``ScalarDemo.Sites.trace_method, ``ScalarDemo.Sites.accepted_method,
+      ``ScalarDemo.Sites.fixed_method, ``ScalarDemo.Sites.preserve_method,
+      ``ScalarDemo.Sites.PreservedMethod.edges, ``ScalarDemo.Sites.PreservedMethod.source,
+      ``ScalarDemo.Sites.PreservedMethod.verdict, ``ScalarDemo.Sites.PreservedMethod.endpoint,
+      ``ScalarDemo.Sites.PreservedMethod.named_results, ``ScalarDemo.Sites.relocate_method,
+      ``ScalarDemo.Sites.methods, ``ScalarDemo.Sites.method_neighbors] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1600,6 +1610,25 @@ private def scalarRange : IO Unit := do
       let .error (.undefined "integer overflow: 9223372036854775808") := c.successors (s q)
         | throw (IO.userError s!"expected exact endpoint overflow for {q}")
 
+private def scalarAt (input : Int → Graph) : IO Unit := do
+  let top := SpockIR.i64max
+  for q in [SpockIR.i64min-1,top+1] do
+    if (Fragment.bounded (input q) "demo").isSome then
+      throw (IO.userError "relocation admitted an out-of-range literal")
+  for (q,safe,complete) in [(SpockIR.i64min,true,true),(0,true,true),(1,true,true),
+      (2,false,true),(top-2,false,true),(top-1,false,false),(top,false,false)] do
+    let g := input q
+    let m ← check "relocated scalar reset" g 0 [q] false (report := false)
+    let _ ← check "relocated scalar endpoint" g q (if complete then [q] else []) (!complete)
+      (report := false)
+    let _ ← check "relocated scalar shadow" g 7 [q] false (report := false)
+    let path := [TypedTLA.Val.int q,.int 0]
+    let longer := TypedTLA.Val.int q :: path
+    unless Pipeline.Witness.clean m path && Pipeline.isTraceCB m path &&
+        Pipeline.Witness.replayNamedInvC m path 0 == !safe &&
+        Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete do
+      throw (IO.userError s!"wrong relocated scalar witness for {q}")
+
 /-- Move the step without changing its meaning. The old local key
 lies inside the new literal. It cannot replace the new return key. -/
 private def scalarLayouts : IO Unit := do
@@ -1632,23 +1661,32 @@ private def scalarLayouts : IO Unit := do
         (Fragment.bounded g "demo").isNone do
       throw (IO.userError s!"expected block rejection at [{b.lo},{b.hi})")
   for (a,b) in [(a,(⟨112,233⟩ : Span)),(old,⟨118,179⟩),(a,⟨111,233⟩)] do
-    let top := SpockIR.i64max
-    for q in [SpockIR.i64min-1,top+1] do
-      if (Fragment.bounded (a.atBlock b q) "demo").isSome then
-        throw (IO.userError "relocation admitted an out-of-range literal")
-    for (q,safe,complete) in [(SpockIR.i64min,true,true),(0,true,true),(1,true,true),
-        (2,false,true),(top-2,false,true),(top-1,false,false),(top,false,false)] do
-      let g := a.atBlock b q
-      let m ← check "relocated scalar reset" g 0 [q] false (report := false)
-      let _ ← check "relocated scalar endpoint" g q (if complete then [q] else []) (!complete)
-        (report := false)
-      let _ ← check "relocated scalar shadow" g 7 [q] false (report := false)
-      let path := [TypedTLA.Val.int q,.int 0]
-      let longer := TypedTLA.Val.int q :: path
-      unless Pipeline.Witness.clean m path && Pipeline.isTraceCB m path &&
-          Pipeline.Witness.replayNamedInvC m path 0 == !safe &&
-          Pipeline.Witness.clean m longer == complete && Pipeline.isTraceCB m longer == complete do
-        throw (IO.userError s!"wrong relocated scalar witness for {q}")
+    scalarAt (a.atBlock b)
+
+/-- The old [89,233) recording range cannot cover the wide method. -/
+private def scalarMethods : IO Unit := do
+  let a := ScalarDemo.Sites.beyond
+  let wide := ScalarDemo.Sites.wide
+  let b : Span := ⟨93,238⟩
+  for bad in [{wide with extent := ⟨83,238⟩}, {wide with extent := ⟨84,239⟩},
+      {wide with name := 83}, {wide with receiver := 87}, {wide with result := 91},
+      {wide with result := 93}, {wide with extent := ⟨84,237⟩}] do
+    let g := a.atMethod bad b 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "expected method placement rejection")
+  let .ok st := Pipeline.Surface.Front.run (a.atMethod wide b 2) "demo"
+    | throw (IO.userError "wide scalar front failed")
+  localReads st [(235,"x")]
+  let cx := Fragment.Capture.stepCx st
+  let some .int := cx.tyAtRec 0 ⟨235,236⟩ | throw (IO.userError "missing wide return type")
+  unless (cx.resAtRec 0 ScalarDemo.Sites.moved.readSpan).isNone do
+    throw (IO.userError "stale resolution inside the former extent")
+  let erased := st.resAt.erase (0,235,236)
+  let stale := {st with resAt := erased.insert (0,225,226) (.local_ "x")}
+  let .error _ := trFull stale | throw (IO.userError "stale wide return key accepted")
+  scalarAt (a.atMethod wide b)
+  scalarAt (ScalarDemo.Sites.original.atMethod ScalarDemo.Sites.tight ⟨118,179⟩)
 
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
@@ -1737,6 +1775,7 @@ private def replayOrigins : IO Unit := do
   scalarExport
   scalarRange
   scalarLayouts
+  scalarMethods
   prefixBounds
   blockRoom
   siblingOrder

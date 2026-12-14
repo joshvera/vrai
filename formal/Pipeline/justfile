@@ -219,6 +219,16 @@ experimental-preservation:
     Cases.ScalarDemo.Sites.PreservedAt.source Cases.ScalarDemo.Sites.PreservedAt.verdict Cases.ScalarDemo.Sites.PreservedAt.endpoint
     Cases.ScalarDemo.Sites.PreservedAt.named_results Cases.ScalarDemo.Sites.relocate_at Cases.ScalarDemo.Sites.blocks
     Cases.ScalarDemo.Sites.neighbors
+    Cases.BlockAt.MethodSites.fixed_selection Cases.BlockAt.MethodSites.placed
+    Cases.BlockAt.MethodSites.accepted Cases.ScalarDemo.Sites.contain_in
+    Cases.ScalarDemo.Sites.places_method Cases.ScalarDemo.Sites.recordings_in
+    Cases.ScalarDemo.Sites.fits_method Cases.ScalarDemo.Sites.valid_method
+    Cases.ScalarDemo.Sites.trace_method Cases.ScalarDemo.Sites.accepted_method
+    Cases.ScalarDemo.Sites.fixed_method Cases.ScalarDemo.Sites.preserve_method
+    Cases.ScalarDemo.Sites.PreservedMethod.edges Cases.ScalarDemo.Sites.PreservedMethod.source
+    Cases.ScalarDemo.Sites.PreservedMethod.verdict Cases.ScalarDemo.Sites.PreservedMethod.endpoint
+    Cases.ScalarDemo.Sites.PreservedMethod.named_results Cases.ScalarDemo.Sites.relocate_method
+    Cases.ScalarDemo.Sites.methods Cases.ScalarDemo.Sites.method_neighbors
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -240,7 +250,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 619 or len(set(observations)) != 18:
+    if len(set(audits)) != 639 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -260,5 +270,5 @@ experimental-preservation:
         seen[line] += 1
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
+    print(f"Verified {len(audits)} preservation audits, {len(observations)} observations and the guard mutation")
     '
-    echo "Verified 600 preservation audits, 18 observations and the guard mutation"
