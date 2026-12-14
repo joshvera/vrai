@@ -223,7 +223,16 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.PreservedMethod.edges, ``ScalarDemo.Sites.PreservedMethod.source,
       ``ScalarDemo.Sites.PreservedMethod.verdict, ``ScalarDemo.Sites.PreservedMethod.endpoint,
       ``ScalarDemo.Sites.PreservedMethod.named_results, ``ScalarDemo.Sites.relocate_method,
-      ``ScalarDemo.Sites.methods, ``ScalarDemo.Sites.method_neighbors] do
+      ``ScalarDemo.Sites.methods, ``ScalarDemo.Sites.method_neighbors,
+      ``BlockAt.MethodSites.selection_in, ``BlockAt.MethodSites.placed_in,
+      ``BlockAt.MethodSites.accepted_in, ``ScalarDemo.Sites.places_in,
+      ``ScalarDemo.Sites.fits_in, ``ScalarDemo.Sites.valid_in,
+      ``ScalarDemo.Sites.trace_in, ``ScalarDemo.Sites.accepted_in,
+      ``ScalarDemo.Sites.fixed_in, ``ScalarDemo.Sites.preserve_in,
+      ``ScalarDemo.Sites.PreservedIn.edges, ``ScalarDemo.Sites.PreservedIn.source,
+      ``ScalarDemo.Sites.PreservedIn.verdict, ``ScalarDemo.Sites.PreservedIn.endpoint,
+      ``ScalarDemo.Sites.PreservedIn.named_results, ``ScalarDemo.Sites.relocate_in,
+      ``ScalarDemo.Sites.surroundings, ``ScalarDemo.Sites.surrounding_neighbors] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1688,6 +1697,42 @@ private def scalarMethods : IO Unit := do
   scalarAt (a.atMethod wide b)
   scalarAt (ScalarDemo.Sites.original.atMethod ScalarDemo.Sites.tight ⟨118,179⟩)
 
+/-- Separate the type walk from the placement walk. Then check the
+actual final recordings in each of the three relocated siblings. -/
+private def scalarSurroundings : IO Unit := do
+  let p := ScalarDemo.Sites.spread
+  let a := ScalarDemo.Sites.outside
+  let m := ScalarDemo.Sites.across
+  let b : Span := ⟨73,250⟩
+  for bad in [{p with extent := ⟨35,315⟩}, {p with extent := ⟨36,316⟩},
+      {p with init := ⟨43,65⟩}, {p with constraint.extent := ⟨249,276⟩},
+      {p with constraint.extent := ⟨250,277⟩}, {p with zero := ⟨56,57⟩},
+      {p with two := ⟨294,295⟩}, {p with invariant.block := ⟨288,302⟩}] do
+    let g := a.atSites bad m b 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "expected surrounding declaration rejection")
+  let .ok st := Pipeline.Surface.Front.run (a.atSites p m b 2) "demo"
+    | throw (IO.userError "relocated methods front failed")
+  localReads st [(247,"x")]
+  let cx := Fragment.Capture.stepCx st
+  let some (.def_ id) := cx.tyAtRec 0 p.record | throw (IO.userError "missing reset record")
+  let some .int := cx.tyAtRec 0 p.zero | throw (IO.userError "missing reset literal")
+  let some .bool := cx.tyAtRec 0 p.truth | throw (IO.userError "missing constraint literal")
+  let some (.def_ owner) := cx.tyAtRec 0 p.base | throw (IO.userError "missing predicate receiver")
+  let some .int := cx.tyAtRec 0 p.projection | throw (IO.userError "missing predicate field")
+  let some .int := cx.tyAtRec 0 p.two | throw (IO.userError "missing predicate literal")
+  let some .bool := cx.tyAtRec 0 p.comparison | throw (IO.userError "missing predicate comparison")
+  unless id == owner do throw (IO.userError "inconsistent receiver and reset types")
+  let old := BlockAt.Surround.standard
+  for (site,stale) in [(p.record,old.record),(p.base,old.base)] do
+    unless (cx.tyAtRec 0 stale).isNone do throw (IO.userError "unexpected old recording")
+    let erased := st.tyAt.erase (0,site.lo,site.hi)
+    let broken := {st with tyAt := erased.insert (0,stale.lo,stale.hi) (.def_ id)}
+    let .error _ := trFull broken | throw (IO.userError s!"stale type accepted at {stale.lo}")
+  scalarAt (a.atSites p m b)
+  scalarAt (ScalarDemo.Sites.original.atSites ScalarDemo.Sites.packed ScalarDemo.Sites.tight ⟨118,179⟩)
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1776,6 +1821,7 @@ private def replayOrigins : IO Unit := do
   scalarRange
   scalarLayouts
   scalarMethods
+  scalarSurroundings
   prefixBounds
   blockRoom
   siblingOrder

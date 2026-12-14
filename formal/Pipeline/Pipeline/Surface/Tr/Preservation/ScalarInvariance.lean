@@ -9,13 +9,13 @@ IR is the mathematical fixture, with no claim about an export.
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo
 open _root_.Surface
-open BlockAt (MethodSites)
+open BlockAt (MethodSites Surround)
 open Pipeline (SafeC isTraceCB)
 open Pipeline.Witness (clean replayNamedInvC)
 open SpockIR (i64max)
 
 namespace Sites
-variable {m : MethodSites} {outer : Span} {a : Sites} {q : Int} {src : Source} {t : TFull}
+variable {p : Surround} {m : MethodSites} {outer : Span} {a : Sites} {q : Int} {src : Source} {t : TFull}
 
 /-- Recover the complete list and error bit from preservation. This
 uses injectivity of integer values, without assuming determinism. -/
@@ -26,26 +26,26 @@ private theorem unique {x y : Raw} {z} (u : Same "n" x z) (v : Same "n" y z) : x
   subst ys
   exact Prod.ext (rx.trans ry.symm) (ex.trans ey.symm)
 
-theorem fixed_method {ss e} (v : Valid (m.input outer ss e) "demo" src) :
+theorem fixed_in {ss e} (v : Valid (m.surrounded p outer ss e) "demo" src) :
     initial src = ([row "n" 0], false) ∧ src.constraint.path = ["S","allowed"] ∧
     src.invariant.path = ["S","safe"] ∧ ∀ n,
       predicate src.layout src.constraint (row "n" n) = some true ∧
       predicate src.layout src.invariant (row "n" n) = some (decide (n < 2)) := by
-  obtain ⟨i,c,p,_⟩ := MethodSites.fixed_selection v
+  obtain ⟨i,c,inv,_⟩ := MethodSites.selection_in v
   unfold initial
-  rw [i,c,p]
+  rw [i,c,inv]
   refine ⟨?_,rfl,rfl,fun _ => ⟨rfl,rfl⟩⟩
   change (match buildRecord src.layout (value src.layout true 15) []
-      [(Witness.ident "n" 76,some (.mk (.int 0) ⟨79,80⟩))] with
+      [(Witness.ident "n" p.label,some (.mk (.int 0) p.zero))] with
     | some (.state r) => ([r],false)
     | _ => ([],true)) = _
   unfold buildRecord
-  rw [(Witness.select_methods (i := m.impl outer ss e) v).fields]
+  rw [(Witness.select_methods (i := m.declarations p outer ss e) v).fields]
   rfl
 
-structure PreservedMethod (a : Sites) (m : MethodSites) (outer : Span) (q : Int) (src : Source) (t : TFull) : Prop where
-  valid : Valid (a.atMethod m outer q) "demo" src
-  translated : MethodSites.CorrespondsIn m.extent (a.atMethod m outer q) src a.writes t
+structure PreservedIn (a : Sites) (p : Surround) (m : MethodSites) (outer : Span) (q : Int) (src : Source) (t : TFull) : Prop where
+  valid : Valid (a.atSites p m outer q) "demo" src
+  translated : MethodSites.CorrespondsIn m.extent (a.atSites p m outer q) src a.writes t
   named : src.constraint.path = ["S","allowed"] ∧ src.invariant.path = ["S","safe"] ∧
     t.invNames = ["safe"]
   exactModel : t.model.M = Capture.target (step q)
@@ -54,10 +54,10 @@ structure PreservedMethod (a : Sites) (m : MethodSites) (outer : Span) (q : Int)
     t.model.M.evA (fun _ => none) t.model.M.init = ([.int 0],false)
   all : ∀ n, Reading q src t.model.M n
 
-theorem preserve_method (v : Valid (a.atMethod m outer q) "demo" src) : ∃ t, PreservedMethod a m outer q src t := by
-  obtain ⟨t,c,names,model,_⟩ := accepted_method v
-  obtain ⟨reset,allow,safe,preds⟩ := fixed_method (ss := a.body q) (e := a.result) v
-  obtain ⟨other,u,fam⟩ := (supported q).mpr (fits_method v)
+theorem preserve_in (v : Valid (a.atSites p m outer q) "demo" src) : ∃ t, PreservedIn a p m outer q src t := by
+  obtain ⟨t,c,names,model,_⟩ := accepted_in v
+  obtain ⟨reset,allow,safe,preds⟩ := fixed_in (ss := a.body q) (e := a.result) v
+  obtain ⟨other,u,fam⟩ := (supported q).mpr (fits_in v)
   have b := fam.link.scalar
   have eq := model.trans b.exactModel.symm
   refine ⟨t,v,c,⟨allow,safe,names⟩,model,eq.symm ▸ b.lowered,⟨reset,by rw [eq,b.typedStart]⟩,?_⟩
@@ -69,15 +69,15 @@ theorem preserve_method (v : Valid (a.atMethod m outer q) "demo" src) : ∃ t, P
   exact ⟨(preds n).1,keep,inside,(preds n).2,predicate,ir,
     (unique (run n) (prior n)).trans raw,next,stream,out⟩
 
-namespace PreservedMethod
-variable (h : PreservedMethod a m outer q src t)
+namespace PreservedIn
+variable (h : PreservedIn a p m outer q src t)
 include h
 
 /-- Compare only the carrier used by evaluation, never the two front ends. -/
 private theorem reference :
     ∃ s u, Family (Export.fixture q) q s u ∧ t.model.M = u.model.M ∧
       ∀ n, successors src (row "n" n) = successors s (row "n" n) := by
-  obtain ⟨s,u,f⟩ := (supported q).mpr (fits_method h.valid)
+  obtain ⟨s,u,f⟩ := (supported q).mpr (fits_in h.valid)
   exact ⟨s,u,f,h.exactModel.trans f.link.scalar.exactModel.symm,
     fun n => (h.all n).2.2.2.2.2.2.1.trans (f.link.scalar.all n).2.2.2.2.2.2.1.symm⟩
 
@@ -149,6 +149,77 @@ theorem named_results :
   obtain ⟨_,_,f,eq,_⟩ := h.reference
   rw [eq]
   exact f.named.2
+
+end PreservedIn
+
+/-- Two independently checked inputs agree on every integer row, even
+when the first initializer fails. No correspondence of their tables is needed. -/
+theorem relocate_in {b : Sites} {otherSites : Surround} {otherMethod : MethodSites} {otherBlock : Span} {other : Source}
+    (left : Valid (a.atSites p m outer q) "demo" src) (right : Valid (b.atSites otherSites otherMethod otherBlock q) "demo" other) :
+    ∃ t u, PreservedIn a p m outer q src t ∧ PreservedIn b otherSites otherMethod otherBlock q other u ∧ t.model.M = u.model.M ∧
+      ∀ n, successors src (row "n" n) = successors other (row "n" n) := by
+  obtain ⟨t,h⟩ := preserve_in left
+  obtain ⟨u,k⟩ := preserve_in right
+  refine ⟨t,u,h,k,h.exactModel.trans k.exactModel.symm,fun n => ?_⟩
+  exact (h.all n).2.2.2.2.2.2.1.trans (k.all n).2.2.2.2.2.2.1.symm
+
+theorem fixed_method {ss e} (v : Valid (m.input outer ss e) "demo" src) :
+    initial src = ([row "n" 0], false) ∧ src.constraint.path = ["S","allowed"] ∧
+    src.invariant.path = ["S","safe"] ∧ ∀ n,
+      predicate src.layout src.constraint (row "n" n) = some true ∧
+      predicate src.layout src.invariant (row "n" n) = some (decide (n < 2)) :=
+  fixed_in (p := .standard) (m := m) (outer := outer) (ss := ss) (e := e) v
+
+structure PreservedMethod (a : Sites) (m : MethodSites) (outer : Span) (q : Int) (src : Source) (t : TFull) : Prop where
+  valid : Valid (a.atMethod m outer q) "demo" src
+  translated : MethodSites.CorrespondsIn m.extent (a.atMethod m outer q) src a.writes t
+  named : src.constraint.path = ["S","allowed"] ∧ src.invariant.path = ["S","safe"] ∧
+    t.invNames = ["safe"]
+  exactModel : t.model.M = Capture.target (step q)
+  lowered : Lowered q t.model.M
+  reset : initial src = ([row "n" 0],false) ∧
+    t.model.M.evA (fun _ => none) t.model.M.init = ([.int 0],false)
+  all : ∀ n, Reading q src t.model.M n
+
+theorem preserve_method (v : Valid (a.atMethod m outer q) "demo" src) : ∃ t, PreservedMethod a m outer q src t := by
+  obtain ⟨t,h⟩ := preserve_in (p := .standard) (a := a) (m := m) (outer := outer) (q := q) v
+  exact ⟨t,h.valid,h.translated,h.named,h.exactModel,h.lowered,h.reset,h.all⟩
+
+namespace PreservedMethod
+variable (h : PreservedMethod a m outer q src t)
+include h
+
+private theorem in_surround : PreservedIn a .standard m outer q src t :=
+  ⟨h.valid,h.translated,h.named,h.exactModel,h.lowered,h.reset,h.all⟩
+
+theorem edges {n : Int} (origin : n = 0 ∨ n = q) :
+    (∀ r, admitted src (successors src (row "n" n)) r ↔ n ≤ i64max-2 ∧ r = row "n" q) ∧
+    (∀ s, t.model.M.NextC (.int n) s ↔ n ≤ i64max-2 ∧ s = .int q) :=
+  h.in_surround.edges origin
+
+theorem source (r : Record) : sourceReach src r ↔ r = row "n" 0 ∨ r = row "n" q :=
+  h.in_surround.source r
+
+theorem verdict :
+    ((∀ r, sourceReach src r → predicate src.layout src.invariant r = some true) ↔ q < 2) ∧
+    (SafeC t.model.M ↔ q < 2) ∧
+    clean t.model.M [.int q,.int 0] = true ∧ isTraceCB t.model.M [.int q,.int 0] = true ∧
+    replayNamedInvC t.model.M [.int q,.int 0] 0 = decide (¬ q < 2) :=
+  h.in_surround.verdict
+
+theorem endpoint :
+    (expansion (successors src (row "n" q)) = some [row "n" q] ↔ q ≤ i64max-2) ∧
+    (¬ q ≤ i64max-2 → Failed (Export.fixture q) q src t) ∧
+    clean t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) ∧
+    isTraceCB t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) :=
+  h.in_surround.endpoint
+
+theorem named_results :
+    ((∀ s, typedReach t.model.M s → t.model.M.allOf (Pipeline.Model.env s) t.model.M.invs =
+      some true) ↔ q < 2) ∧
+    ((∀ s, (Export.context (Export.fixture q)).Reach s →
+      (Export.context (Export.fixture q)).predicate 1 s = .ok true) ↔ q < 2) :=
+  h.in_surround.named_results
 
 end PreservedMethod
 
@@ -392,6 +463,54 @@ theorem method_neighbors (q : Int) :
     unfold bounded
     cases read (beyond.atMethod m ⟨93,238⟩ q) "demo" <;> simp [wf,Option.filter]
   refine ⟨bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_⟩ <;> decide +kernel
+
+/-- Synthetic layouts. All four methods touch their neighbors. In the
+first the step crosses both former bounds, in the second even the last
+predicate ends before the former constraint. -/
+def spread : Surround :=
+  ⟨⟨36,315⟩,⟨43,64⟩,44,50,⟨51,64⟩,⟨52,63⟩,52,56,⟨60,61⟩,
+   ⟨⟨250,276⟩,250,257,261,⟨265,276⟩⟩,⟨267,271⟩,
+   ⟨⟨276,315⟩,276,280,284,⟨288,315⟩⟩,⟨289,293⟩,294,⟨289,295⟩,⟨301,302⟩,⟨289,302⟩⟩
+
+def packed : Surround :=
+  ⟨⟨40,236⟩,⟨75,109⟩,76,83,⟨84,109⟩,⟨85,108⟩,86,91,⟨100,101⟩,
+   ⟨⟨179,202⟩,179,186,190,⟨194,202⟩⟩,⟨195,199⟩,
+   ⟨⟨202,236⟩,202,206,210,⟨214,236⟩⟩,⟨215,219⟩,220,⟨215,221⟩,⟨224,225⟩,⟨215,225⟩⟩
+
+def across : MethodSites := ⟨⟨64,250⟩,64,68,72⟩
+def outside : Sites := {moved with record := ⟨231,249⟩, owner := 232, label := 238, useAt := 247}
+
+theorem surroundings (q : Int) :
+    across.extent.lo < 84 ∧ 238 < outside.readSpan.lo ∧ packed.invariant.extent.hi < 238 ∧
+    ((∃ src, Valid (outside.atSites spread across ⟨73,250⟩ q) "demo" src) ↔ i64 q = true) ∧
+    ((∃ src, Valid (original.atSites packed tight ⟨118,179⟩ q) "demo" src) ↔ i64 q = true) := by
+  have first : wellFormed (outside.atSites spread across ⟨73,250⟩ q) := by
+    change wellFormed (outside.atSites spread across ⟨73,250⟩ 0)
+    decide +kernel
+  have second : wellFormed (original.atSites packed tight ⟨118,179⟩ q) := by
+    change wellFormed (original.atSites packed tight ⟨118,179⟩ 0)
+    decide +kernel
+  exact ⟨by decide,by decide,by decide,
+    (valid_in _ _ _ _ _).trans (and_iff_right first),
+    (valid_in _ _ _ _ _).trans (and_iff_right second)⟩
+
+/-- Overlap the file neighbors, then adjacent methods, then individual
+operands in the reset or comparison. All fail for every literal. -/
+theorem surrounding_neighbors (q : Int) :
+    bounded (outside.atSites {spread with extent := ⟨35,315⟩} across ⟨73,250⟩ q) "demo" = none ∧
+    bounded (outside.atSites {spread with extent := ⟨36,316⟩} across ⟨73,250⟩ q) "demo" = none ∧
+    bounded (outside.atSites {spread with init := ⟨43,65⟩} across ⟨73,250⟩ q) "demo" = none ∧
+    bounded (outside.atSites {spread with constraint.extent := ⟨249,276⟩} across ⟨73,250⟩ q) "demo" = none ∧
+    bounded (outside.atSites {spread with constraint.extent := ⟨250,277⟩} across ⟨73,250⟩ q) "demo" = none ∧
+    bounded (outside.atSites {spread with zero := ⟨56,57⟩} across ⟨73,250⟩ q) "demo" = none ∧
+    bounded (outside.atSites {spread with two := ⟨294,295⟩} across ⟨73,250⟩ q) "demo" = none ∧
+    bounded (outside.atSites {spread with invariant.block := ⟨288,302⟩} across ⟨73,250⟩ q) "demo" = none := by
+  have bad (p : Surround) (fail : wellFormed (outside.atSites p across ⟨73,250⟩ 0) = false) :
+      bounded (outside.atSites p across ⟨73,250⟩ q) "demo" = none := by
+    have wf : wellFormed (outside.atSites p across ⟨73,250⟩ q) = false := fail
+    unfold bounded
+    cases read (outside.atSites p across ⟨73,250⟩ q) "demo" <;> simp [wf,Option.filter]
+  refine ⟨bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_,bad _ ?_⟩ <;> decide +kernel
 
 end Sites
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo
