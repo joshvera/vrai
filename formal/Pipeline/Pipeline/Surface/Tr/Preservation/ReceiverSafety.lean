@@ -140,13 +140,22 @@ def shiftMarksAt (p extra : Nat) : TypeWrites :=
   [(⟨p+7,p+17+extra⟩,.number),(⟨p+16,p+17+extra⟩,.number),
    (⟨p+7,p+13⟩,.number),(⟨p+7,p+11⟩,.state)]
 
-private theorem site_run (p extra : Nat) (q : Int) (self : h.2.selfParam.isSome = true)
-    (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h (shiftExpr p extra q) (shiftMarksAt p extra) [] 3 :=
-  Mixed.arithmetic ⟨p+7,p+17+extra⟩ (.inl rfl) rfl
+private def operandAt (p extra : Nat) (op : _root_.Surface.BinaryOp) (q : Int) : SExpr :=
+  .mk (.binary op (Witness.field (p+7)) (.mk (.int q) ⟨p+16,p+17+extra⟩)) ⟨p+7,p+17+extra⟩
+
+private theorem operand_run (p extra : Nat) (op : _root_.Surface.BinaryOp)
+    (arith : op = .add ∨ op = .sub) (q : Int) (self : h.2.selfParam.isSome = true)
+    (fields : s.fields = [("n",.int)]) :
+    Mixed.IntegerRun s h (operandAt p extra op q) (shiftMarksAt p extra) [] 3 :=
+  Mixed.arithmetic ⟨p+7,p+17+extra⟩ arith rfl
     (Mixed.group_info (.plain (.field .receiver ⟨p+7,p+11⟩ (Witness.ident "n" (p+12)) ⟨p+7,p+13⟩))
       (by decide))
     (Mixed.group_info (.plain (.lit q ⟨p+16,p+17+extra⟩)) (by decide))
     (Receiver.read_field _ _ _ rfl self fields) (Mixed.number q _)
+
+private theorem site_run (p extra : Nat) (q : Int) (self : h.2.selfParam.isSome = true)
+    (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h (shiftExpr p extra q) (shiftMarksAt p extra) [] 3 :=
+  operand_run p extra .add (.inl rfl) q self fields
 
 private theorem shift_run (p : Nat) (q : Int) (self : h.2.selfParam.isSome = true)
     (fields : s.fields = [("n",.int)]) : Mixed.IntegerRun s h (shiftAt p q) (shiftMarks p) [] 3 :=
@@ -2021,23 +2030,31 @@ inductive Branches (w : Nat → Nat) : List SExpr → TypeWrites → Labels → 
       Branches w (nest p r b cs :: es) (ps ++ (qs ++ (cutoff p b).marks))
         (fun n => (if n < b then g n else []) ++ f n)
 
-/-- A direct field comparison or a checked addition on its left.
+/-- Compare the field directly or after checked addition or subtraction.
 The literal on the right is evaluated only after the left succeeds. -/
 inductive Limit where
   | direct (bound : Int)
   | add (offset bound : Int)
+  | sub (offset bound : Int)
+
+private def comparison (p : Nat) (op : _root_.Surface.BinaryOp) (q b : Int) : SExpr :=
+  .mk (.binary .lt (operandAt p 19 op q) (.mk (.int b) ⟨p+39,p+40⟩)) ⟨p+7,p+40⟩
+
+private def comparisonMarks (p : Nat) : TypeWrites :=
+  (⟨p+7,p+40⟩,.flag) :: (⟨p+39,p+40⟩,.number) :: shiftMarksAt p 19
 
 def Limit.term (p : Nat) : Limit → SExpr
   | .direct b => (cutoff p b).term .selfValue
-  | .add q b => .mk (.binary .lt (shiftExpr p 19 q) (.mk (.int b) ⟨p+39,p+40⟩)) ⟨p+7,p+40⟩
+  | .add q b => comparison p .add q b
+  | .sub q b => comparison p .sub q b
 
 def Limit.marks (p : Nat) : Limit → TypeWrites
   | .direct b => (cutoff p b).marks
-  | .add _ _ => (⟨p+7,p+40⟩,.flag) :: (⟨p+39,p+40⟩,.number) :: shiftMarksAt p 19
+  | .add _ _ | .sub _ _ => comparisonMarks p
 
 def Limit.width : Limit → Nat
   | .direct _ => 14
-  | .add _ _ => 41
+  | .add _ _ | .sub _ _ => 41
 
 def guardedAt (p r : Nat) (c : Limit) (cs : List SExpr) :=
   blockAt ⟨p,r+1⟩ ([.require (c.term p) ⟨p+1,p+c.width⟩],anyAt ⟨p+c.width+1,r⟩ cs)
@@ -2045,12 +2062,14 @@ def guardedAt (p r : Nat) (c : Limit) (cs : List SExpr) :=
 def Limit.status (n : Int) : Limit → Option Bool
   | .direct b => some (decide (n < b))
   | .add q b => if i64 (n+q) then some (decide (n+q < b)) else none
+  | .sub q b => if i64 (n-q) then some (decide (n-q < b)) else none
 
-/-- On failure retain exactly one out-of-range sum in the ordered
+/-- On failure retain exactly one out-of-range arithmetic result in the ordered
 labels. Order.raw and Order.typed both turn this into a single error. -/
 def Limit.sum (n : Int) : Limit → Int
   | .direct _ => n
   | .add q _ => n+q
+  | .sub q _ => n-q
 
 def Limit.choose (n : Int) (cs : List Int) (c : Limit) :=
   Gated.select (c.sum n) cs (c.status n)
@@ -2059,15 +2078,15 @@ private theorem failed {n : Int} {c : Limit} (h : c.status n = none) :
     i64 (c.sum n) = false := by
   cases c with
   | direct => contradiction
-  | add q b =>
+  | add q b | sub q b =>
     simp only [Limit.status,Limit.sum] at h ⊢
     split at h <;> simp_all
 
 private def Limit.fits : Limit → Prop
   | .direct b => i64 b = true
-  | .add q b => i64 q = true ∧ i64 b = true
+  | .add q b | .sub q b => i64 q = true ∧ i64 b = true
 
-/-- Each guard, including one in a nested choice, can use either
+/-- Each guard, including one in a nested choice, can use any supported
 comparison. No recording or execution hypothesis is required. -/
 inductive CheckedBranches (w : Nat → Nat) : List SExpr → TypeWrites → Labels → Prop where
   | nil : CheckedBranches w [] [] (fun _ => [])
@@ -2104,13 +2123,16 @@ private theorem Branches.promote (shape : Branches w es ps f) : CheckedBranches 
 
 private theorem guard_fit {c : Limit} {t env}
     (read : expr s true (d+4) env false (some .bool) (c.term p) = some t) : c.fits := by
-  cases c <;> simp only [Limit.term,FieldLt.term] at read <;> rw [expr] at read <;>
+  cases c <;> simp only [Limit.term,comparison,FieldLt.term] at read <;> rw [expr] at read <;>
     simp only [show (_root_.Surface.BinaryOp.lt == .eq) = false from rfl,Bool.false_and,
       Bool.false_eq_true,↓reduceIte,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at read
   · obtain ⟨_,_,_,rhs,_⟩ := read
     exact literal_fit rhs
   · obtain ⟨_,lhs,_,rhs,_⟩ := read
     obtain ⟨_,_,_,_,_,arg,_⟩ := sum_input (.inl rfl) lhs
+    exact ⟨literal_fit arg,literal_fit rhs⟩
+  · obtain ⟨_,lhs,_,rhs,_⟩ := read
+    obtain ⟨_,_,_,_,_,arg,_⟩ := sum_input (.inr rfl) lhs
     exact ⟨literal_fit arg,literal_fit rhs⟩
 
 private theorem descend (shape : CheckedBranches w es ps f) (fields : s.fields = [("n",.int)])
@@ -2175,12 +2197,25 @@ private theorem sites (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es)
     obtain ⟨space,inner⟩ := child_ranges ranges pos
     have test : Fits ⟨p,p+b.width+2⟩ ⟨b.marks p,[]⟩ := by
       cases b <;> constructor <;> constructor <;>
-        simp [Limit.marks,Limit.width,cutoff,FieldLt.marks,shiftMarksAt,Syntax.Inside,
+        simp [Limit.marks,comparisonMarks,Limit.width,cutoff,FieldLt.marks,shiftMarksAt,Syntax.Inside,
           Mixed.Distinct,List.pairwise_cons,Span.mk.injEq]
     have all := test.concat (outer := ⟨p,r+1⟩) (child inner)
       (by unfold Syntax.Inside; dsimp; omega) (by unfold Syntax.Inside; dsimp; omega) (Nat.le_refl _)
     exact all.concat (ih next) site
       ⟨Nat.le_trans site.1 (Nat.le_of_lt site.2.1),room,Nat.le_refl _⟩ (Nat.le_refl _)
+
+private theorem comparison_run (m p : Nat) (op : _root_.Surface.BinaryOp)
+    (arith : op = .add ∨ op = .sub) (q b : Int) (a : Slots s h id st (comparisonMarks p)) (self : h.2.selfParam.isSome = true) :
+    (exprAt (m+30) (comparison p op q b) (some .bool)).run st =
+      .ok ({ty := .bool},save id (headerKey h) st (comparisonMarks p)) := by
+  have left : ArithOperand (operandAt p 19 op q) (shiftMarksAt p 19)
+      (shiftMarksAt p 19).tail [] 3 := by
+    rcases arith with rfl | rfl <;> exact .pair _ (by simp) rfl (.field .receiver _ _ _) (.lit q _)
+  have slots : Mixed.Scoped s h id st (comparisonMarks p) [] := ⟨a.ready,by simp⟩
+  refine (fresh_bool_step (d := m+27) (e := comparison p op q b) slots.cons.1
+    (by simp [comparison,Expr.k]) (.inr rfl) ?_).1
+  exact Mixed.arith_test_body (d := m+21) _ (.inl rfl) left (.lit b _)
+    (operand_run p 19 op arith q self a.fields) (Mixed.number b _) slots.cons.2 (by omega)
 
 private theorem guard_run (m p : Nat) (c : Limit) (a : Slots s h id st (c.marks p))
     (self : h.2.selfParam.isSome = true) :
@@ -2194,15 +2229,8 @@ private theorem guard_run (m p : Nat) (c : Limit) (a : Slots s h id st (c.marks 
       ⟨fresh _ (.tail _ (.tail _ (.tail _ (.head _)))), fresh _ (.tail _ (.tail _ (.head _))),
        fresh _ (.tail _ (.head _)), fresh _ (.head _), by simp [cutoff], by simp [cutoff],
        by simp [cutoff], by simp [cutoff]⟩
-  | add q b =>
-    have left : ArithOperand (shiftExpr p 19 q) (shiftMarksAt p 19)
-        (shiftMarksAt p 19).tail [] 3 :=
-      .pair _ (.inl rfl) rfl (.field .receiver _ _ _) (.lit q _)
-    have slots : Mixed.Scoped s h id st ((Limit.add q b).marks p) [] := ⟨a.ready,by simp⟩
-    refine (fresh_bool_step (d := m+27) (e := (Limit.add q b).term p) slots.cons.1
-      (by simp [Limit.term,Expr.k]) (.inr rfl) ?_).1
-    exact Mixed.arith_test_body (d := m+21) _ (.inl rfl) left (.lit b _)
-      (site_run p 19 q self a.fields) (Mixed.number b _) slots.cons.2 (by omega)
+  | add q b => exact comparison_run m p .add (.inl rfl) q b a self
+  | sub q b => exact comparison_run m p .sub (.inr rfl) q b a self
 
 private theorem enter {b : Limit} (run : VisitWrites m cs qs)
     (a : Slots s h id st (qs ++ b.marks p)) (self : h.2.selfParam.isSome = true) :
@@ -2252,6 +2280,16 @@ private theorem scan (walk : Walk w d es ps f) (fuel : 3*d ≤ m) : VisitWrites 
     simp only [Mixed.save,List.foldr_append] at tail ⊢
     exact tail
 
+private theorem comparison_form (add : Bool) (q b : Int)
+    (low : 115 ≤ p) (high : p+41+2 ≤ 230)
+    (hits : Mixed.Reads id (Capture.stepCx st) (comparisonMarks p)) (disp : Dispatch st) :
+    ∃ t, Guard id (Capture.stepCx st) "n" Γ (d+4) (k+9)
+      (comparison p (if add then .add else .sub) q b) t := by
+  have base := hits _ (.tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _))))))
+  refine ⟨_,.lt _ (.op _ add (.field (Δ := Γ) (Witness.ident "n" (p+12)) rfl rfl base)
+    (.lit q ?_) ?_ ?_) (.lit b ?_) ?_ ?_⟩
+  all_goals apply disp; simp [Syntax.Inside,Expr.sp,operandAt,Witness.field] <;> omega
+
 private theorem guard_form {c : Limit}
     (low : 115 ≤ p) (high : p+c.width+2 ≤ 230)
     (hits : Mixed.Reads id (Capture.stepCx st) (c.marks p)) (disp : Dispatch st) :
@@ -2261,11 +2299,8 @@ private theorem guard_form {c : Limit}
     have base := hits _ (.tail _ (.tail _ (.tail _ (.head _))))
     refine ⟨_,.lt _ (.field (Δ := Γ) (Witness.ident "n" (p+7)) rfl rfl base) (.lit b ?_) ?_ ?_⟩
     all_goals apply disp; simp [Syntax.Inside,cutoff,Expr.sp,Limit.width] at high ⊢ <;> omega
-  | add q b =>
-    have base := hits _ (.tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _))))))
-    refine ⟨_,.lt _ (.op _ true (.field (Δ := Γ) (Witness.ident "n" (p+12)) rfl rfl base)
-      (.lit q ?_) ?_ ?_) (.lit b ?_) ?_ ?_⟩
-    all_goals apply disp; simp [Syntax.Inside,Expr.sp,Limit.width,shiftExpr,Witness.field] at high ⊢ <;> omega
+  | add q b => exact comparison_form true q b low high hits disp
+  | sub q b => exact comparison_form false q b low high hits disp
 
 private theorem bodies (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es)
     (left : 115 ≤ lo) (right : outer.hi ≤ 230) (fuel : 3*d+10 ≤ k)
@@ -2342,16 +2377,18 @@ private theorem test_value (s : Schema) (p d : Nat) (n : Int) {b : Limit} (fit :
       (b.status n).map (fun v => Value.scalar (.bool v)) := by
   cases b with
   | direct b => exact direct_value s p (d+1) n fit
-  | add q b =>
+  | add q b | sub q b =>
     change i64 q = true ∧ i64 b = true at fit
-    simp only [Limit.term,shiftExpr,Witness.field,Witness.ident,value,receiver,row,List.lookup]
+    simp only [Limit.term,comparison,operandAt,Witness.field,Witness.ident,value,receiver,row,List.lookup]
     simp only [List.lookup,beq_self_eq_true,Option.bind_eq_bind,Option.bind_some,pure,
       show (_root_.Surface.BinaryOp.add == .and) = false by rfl,
+      show (_root_.Surface.BinaryOp.sub == .and) = false by rfl,
       show (_root_.Surface.BinaryOp.lt == .and) = false by rfl,
       Bool.false_and,Bool.false_eq_true,↓reduceIte,applyBinary,
       show checked q = some (.scalar (.int q)) by simp [checked,fit.1],
       show checked b = some (.scalar (.int b)) by simp [checked,fit.2]]
-    cases a : i64 (n+q) <;> simp [checked,Limit.status,a]
+    simp only [checked,Limit.status]
+    split <;> rfl
 
 private theorem execute_walk (walk : Walk w d es ps f) (fields : s.fields = [("n",.int)]) (n : Int) :
     sourceEvents s n d es = (f n).map Order.raw ∧
@@ -2515,7 +2552,7 @@ private theorem expansion_ok (xs : List Int) :
     simp
     exact fun _ => ok
 
-/-- Safety checks ordered labels at source-reachable rows, including failed guard sums.
+/-- Safety checks ordered labels at source-reachable rows, including failed arithmetic guards.
 An unreachable or disabled bad return need not satisfy any output bound. -/
 theorem checked_safety (shape : CheckedBranches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) :
     ∃ t, Corresponds (graph [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧

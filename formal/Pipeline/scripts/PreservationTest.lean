@@ -307,7 +307,8 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.traversal, ``ReceiverSafety.Flat.Recursive.raw, ``ReceiverSafety.Flat.Recursive.retained,
       ``ReceiverSafety.Flat.Recursive.safety, ``ReceiverSafety.Flat.Recursive.enabled, ``ReceiverSafety.Flat.Recursive.disabled,
       ``ReceiverSafety.Flat.Recursive.checked_traversal, ``ReceiverSafety.Flat.Recursive.checked_raw, ``ReceiverSafety.Flat.Recursive.checked_retained,
-      ``ReceiverSafety.Flat.Recursive.checked_safety, ``ReceiverSafety.Flat.Recursive.guard_overflow, ``ReceiverSafety.Flat.Recursive.guard_false] do
+      ``ReceiverSafety.Flat.Recursive.checked_safety, ``ReceiverSafety.Flat.Recursive.guard_overflow, ``ReceiverSafety.Flat.Recursive.guard_false,
+      ``ReceiverSafety.Flat.Recursive.guard_underflow, ``ReceiverSafety.Flat.Recursive.guard_minimum, ``ReceiverSafety.Flat.Recursive.subtract_minimum] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2519,6 +2520,74 @@ private def arithmeticGuards : IO Unit := do
     throw (IO.userError "arithmetic placement or offset boundary missed")
   IO.println "arithmetic recordings, receiver hits, placement and offset range checked = true"
 
+open ReceiverSafety.Flat.Recursive (differenceGraph siblingArms sourceEvents targetEvents) in
+private def subtractionGuards : IO Unit := do
+  let high := SpockIR.i64max
+  let low := SpockIR.i64min
+  let bad := differenceGraph high
+  let good := differenceGraph (high-1)
+  let edge := graph [] (choice (siblingArms (-2) (.sub low 0)))
+  let enabled := graph [] (choice (siblingArms (-2) (.sub 1 0)))
+  let m ← check "subtract reset" bad 0 [-2,-2,-2] false
+  let _ ← check "subtract underflow" bad (-2) [-2,-2,-2] true
+  let safe ← check "subtract exactly MIN" good (-2) [-2,-2,-2] false
+  let rhs ← check "subtract MIN fits" edge (-1) [-2,-2,-2] false
+  let _ ← check "subtract MIN fails" edge 0 [-2,-2,-2] true
+  let _ ← check "subtract MIN skipped" edge 2 [-2,-2] false
+  let live ← check "subtract enabled" enabled 0 [-2,-2,2,3,-2] false
+  let events := fun (q b n : Int) (t : Pipeline.Model) (values : List Int) => do
+    let es := siblingArms (-2) (.sub q b)
+    let some src := Fragment.bounded (graph [] (choice es)) "demo" | throw (IO.userError "subtraction refused")
+    let .any arms := t.next | throw (IO.userError "subtraction choice lost")
+    let before := sourceEvents src.layout n 15 es
+    let after := targetEvents t.cfg n 15 arms
+    unless decide (before = values.map Order.raw) && decide (after = values.map Order.typed) do
+      throw (IO.userError s!"subtraction event mismatch at {q}, {n}")
+    IO.println s!"subtract q={q} n={n} errors={after.map Prod.snd} matched=true"
+  events high low (-2) m [-2,-2,low-1,-2]
+  events (high-1) low (-2) safe [-2,-2,-2]
+  events low 0 (-1) rhs [-2,-2,-2]
+  events low 0 0 rhs [-2,-2,high+1,-2]
+  events 1 0 0 live [-2,-2,2,3,-2]
+  checkEnd "subtract reached failure" bad [.int (-2),.int 0] true true true (some (false,true,false))
+  checkEnd "subtract dirty repeat" bad [.int (-2),.int (-2),.int 0] true false true none
+  checkEnd "subtract clean repeat" good [.int (-2),.int (-2),.int 0] true true false
+    (some (false,false,false))
+  checkEnd "subtract named violation" enabled [.int 2,.int 0] true true true (some (false,false,true))
+  let mutate := fun (t : Pipeline.Model) (n : Int) (op : TypedTLA.Expr → TypedTLA.Expr → TypedTLA.Expr)
+      (result : List Int) (err : Bool) => do
+    let .any [l,.req outer (.any [x,.req (.lt (.sub u v) b) body]),r] := t.next
+      | throw (IO.userError "subtraction shape lost")
+    let changed := t.evA (targetEnv n) (.any [l,.req outer (.any [x,.req (.lt (op u v) b) body]),r])
+    unless decide (changed = (result.map Val.int,err)) do
+      throw (IO.userError "subtraction mutation missed")
+  mutate live 0 (fun u v => .sub v u) [-2,-2,-2] false
+  mutate m (-2) .add [-2,-2,-2] false
+  mutate rhs (-1) (fun u v => .add u (.sub (.intLit 0) v)) [-2,-2,-2] true
+  IO.println "subtract reversed operands, addition and negated MIN distinguished = true"
+  for (label,t,ok) in [("boundary",safe,true),("underflow",m,false),("minimum",rhs,false)] do
+    let verified := Pipeline.verifyCK t 16
+    let refuted := Pipeline.refuteCB t 16
+    unless verified == ok && refuted == !ok do
+      throw (IO.userError s!"{label} subtraction verdict mismatch")
+    IO.println s!"subtract {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run bad "demo" | throw (IO.userError "subtraction front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(122,123),(115,125),(127,131),(127,133),(136,138),
+      (127,138),(148,149),(141,151),(158,162),(158,164),(167,187),(158,187),(190,191),
+      (158,191),(201,202),(194,204),(211,212),(204,214),(226,227),(219,229),(265,269),
+      (300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"subtraction recordings mismatch {writes}")
+  for p in [127,158] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing subtraction receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt subtraction receiver translated")
+  for g in [differenceGraph (high+1),graph [] (choice (siblingArms (-2) (.sub low (low-1))))] do
+    unless Fragment.wellFormed g && (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "invalid subtraction literal admitted")
+  IO.println "subtract recordings, receiver hits and both literal bounds checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3014,6 +3083,7 @@ private def deadlockControls : IO Unit := do
   twinShifts
   recursiveGuards
   arithmeticGuards
+  subtractionGuards
   namedEquivalence
   namedForward
   invariantMove

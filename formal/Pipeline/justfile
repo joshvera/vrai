@@ -305,6 +305,7 @@ experimental-preservation:
     Cases.ReceiverSafety.Flat.Recursive.safety Cases.ReceiverSafety.Flat.Recursive.enabled Cases.ReceiverSafety.Flat.Recursive.disabled
     Cases.ReceiverSafety.Flat.Recursive.checked_traversal Cases.ReceiverSafety.Flat.Recursive.checked_raw Cases.ReceiverSafety.Flat.Recursive.checked_retained
     Cases.ReceiverSafety.Flat.Recursive.checked_safety Cases.ReceiverSafety.Flat.Recursive.guard_overflow Cases.ReceiverSafety.Flat.Recursive.guard_false
+    Cases.ReceiverSafety.Flat.Recursive.guard_underflow Cases.ReceiverSafety.Flat.Recursive.guard_minimum Cases.ReceiverSafety.Flat.Recursive.subtract_minimum
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -620,10 +621,31 @@ experimental-preservation:
     arithmetic fits verify=true refute=false
     arithmetic overflow verify=false refute=true
     arithmetic live verify=false refute=true
-    arithmetic recordings, receiver hits, placement and offset range checked = true""".splitlines()
+    arithmetic recordings, receiver hits, placement and offset range checked = true
+    subtract reset n=0 -> [-2, -2, -2], error=false
+    subtract underflow n=-2 -> [-2, -2, -2], error=true
+    subtract exactly MIN n=-2 -> [-2, -2, -2], error=false
+    subtract MIN fits n=-1 -> [-2, -2, -2], error=false
+    subtract MIN fails n=0 -> [-2, -2, -2], error=true
+    subtract MIN skipped n=2 -> [-2, -2], error=false
+    subtract enabled n=0 -> [-2, -2, 2, 3, -2], error=false
+    subtract q=9223372036854775807 n=-2 errors=[false, false, true, false] matched=true
+    subtract q=9223372036854775806 n=-2 errors=[false, false, false] matched=true
+    subtract q=-9223372036854775808 n=-1 errors=[false, false, false] matched=true
+    subtract q=-9223372036854775808 n=0 errors=[false, false, true, false] matched=true
+    subtract q=1 n=0 errors=[false, false, false, false, false] matched=true
+    endpoint subtract reached failure some (false, true, false) member=true clean=true replay=true
+    endpoint subtract dirty repeat none member=true clean=false replay=true
+    endpoint subtract clean repeat some (false, false, false) member=true clean=true replay=false
+    endpoint subtract named violation some (false, false, true) member=true clean=true replay=true
+    subtract reversed operands, addition and negated MIN distinguished = true
+    subtract boundary verify=true refute=false
+    subtract underflow verify=false refute=true
+    subtract minimum verify=false refute=true
+    subtract recordings, receiver hits and both literal bounds checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 807 or len(set(observations)) != 315:
+    if len(set(audits)) != 810 or len(set(observations)) != 336:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
