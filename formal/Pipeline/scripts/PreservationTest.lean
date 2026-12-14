@@ -39,6 +39,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarGraph
 import Pipeline.Surface.Tr.Preservation.ScalarIRTrace
 import Pipeline.Surface.Tr.Preservation.ScalarIRNamed
 import Pipeline.Surface.Tr.Preservation.ScalarIREnd
+import Pipeline.Surface.Tr.Preservation.ScalarIRFaults
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -598,7 +599,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.first_return,
       ``LexicalGuard.ThreeArm.File.end_expansion,
       ``LexicalGuard.ThreeArm.File.fault_replay,
-      ``LexicalGuard.ThreeArm.File.raw_endpoints] do
+      ``LexicalGuard.ThreeArm.File.raw_endpoints,
+      ``LexicalGuard.ThreeArm.File.fault_origin,
+      ``LexicalGuard.ThreeArm.File.fault_named,
+      ``LexicalGuard.ThreeArm.File.finite_fault,
+      ``LexicalGuard.ThreeArm.File.fault_cases] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3960,6 +3965,24 @@ private def unaryEnds : IO Unit := do
       throw (IO.userError s!"raw end mismatch at {n}")
     IO.println s!"unary end n={n} raw={repr ns} error={vals.2} deadlock={!vals.2 && vals.1.isEmpty}"
 
+/-- With stride 2^62 the second decrement lands exactly on MIN.
+Increasing the stride by one moves the failure back one edge. -/
+private def unaryFaults : IO Unit := do
+  let d : Int := 4611686018427387904
+  let first := [Val.int (-d),.int 0]
+  let second := Val.int SpockIR.i64min :: first
+  let larger := [Val.int (-d-1),.int 0]
+  let live := some (false,false,false)
+  let failed := some (false,true,false)
+  checkUnaryEnd "fits MIN" (d+1) first true true false live
+  checkUnaryEnd "from MIN" (d+1) second true true true failed
+  checkUnaryEnd "early underflow" (d+2) larger true true true failed
+  checkUnaryEnd "wrong stride" (d+2) first false true false none
+  checkUnaryEnd "past failure" (d+2) (.int 1 :: larger) false false false none
+  checkUnaryEnd "other arm" (d+2) [.int 1,.int 0] true true false live
+  checkUnaryEnd "reset repeat" 1 [.int 0,.int 0] true true false live
+  checkUnaryEnd "named only" 0 [.int 3,.int 2,.int 1,.int 0] true true true (some (false,false,true))
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4481,6 +4504,7 @@ private def deadlockControls : IO Unit := do
   unaryTraces
   unaryNamed
   unaryEnds
+  unaryFaults
   namedEquivalence
   namedForward
   invariantMove
