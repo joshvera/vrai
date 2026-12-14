@@ -1,7 +1,7 @@
 import Pipeline.Surface.Tr.FragmentTypedAdvance
 import Pipeline.Surface.Tr.FragmentTagLetVisit
 
-/-! # Experimental F0019 / #248, checker-only coverage through final lowering -/
+/-! # Experimental F0019 / #248, carry body evidence through final lowering -/
 
 namespace Pipeline.Surface.Tr.Fragment.TypedChain
 open _root_.Surface _root_.Surface.Check Variant Inventory
@@ -31,16 +31,20 @@ theorem fields (v : Valid g m src) (cases : Coverage g) :
   · cases u.kind.symm.trans act
   · cases fn.symm.trans act
 
-theorem step (v : Valid g m src) (hf : g.files = [f])
+/-- Preserve the earlier translation certificate on the old branch.
+On a typed chain, translation can instead consume the final readings. -/
+theorem step_with (v : Valid g m src) (hf : g.files = [f])
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
     (form : Old h ∨ Shape h) :
-    Advance src.layout h (After h (Post src.layout h)) := by
+    Advance src.layout h (fun id mid =>
+      After h (Post src.layout h) id mid ∧ (¬ Shape h → Saved src.layout id h mid)) := by
   by_cases shape : Shape h
   · obtain ⟨ps,plan⟩ := derive v hf mem shape
     intro ready scalar basis ds
     obtain ⟨mid,run,tail,mode,units,prior,tables,read⟩ := advance shape.1 plan ready scalar basis ds
-    exact ⟨mid,run,tail,mode,units,prior,tables,fun last body unchanged =>
-      ⟨fun _ => ⟨ps,plan,read last body unchanged⟩,fun miss => (miss shape).elim⟩⟩
+    exact ⟨mid,run,tail,mode,units,prior,tables,(fun last body unchanged =>
+      ⟨fun _ => ⟨ps,plan,read last body unchanged⟩,fun miss => (miss shape).elim⟩),
+      fun miss => (miss shape).elim⟩
   have old : VisitWith src.layout h (TagLet.Post src.layout h) := by
     rcases form.resolve_right shape with prior | ⟨c,u⟩
     · have source := Classify.source v hf layout mem prior
@@ -52,17 +56,27 @@ theorem step (v : Valid g m src) (hf : g.files = [f])
     obtain ⟨_,_,tree,lim⟩ := TagLet.derive v hf mem layout u
     exact TagLet.visit u tree lim
   intro ready scalar basis ds
-  obtain ⟨mid,run,tail,mode,units,prior,tables,_,read⟩ := old ready scalar basis ds
-  exact ⟨mid,run,tail,mode,units,prior,tables,fun last body _ =>
-    ⟨fun yes => (shape yes).elim,fun _ => read last body⟩⟩
+  obtain ⟨mid,run,tail,mode,units,prior,tables,saved,read⟩ := old ready scalar basis ds
+  exact ⟨mid,run,tail,mode,units,prior,tables,(fun last body _ =>
+    ⟨fun yes => (shape yes).elim,fun _ => read last body⟩),fun _ => saved⟩
 
-/-- From the independent input, with no caller-chosen schema, plan,
-checker state or success premise. Checked includes zero diagnostics,
-actual lowerModel, Check.run false and Front.run. -/
-theorem front (v : Valid g m src) (cases : Coverage g) :
+theorem step (v : Valid g m src) (hf : g.files = [f])
+    (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
+    (form : Old h ∨ Shape h) :
+    Advance src.layout h (After h (Post src.layout h)) := by
+  intro id st hs ready scalar basis ds
+  obtain ⟨mid,run,tail,mode,units,prior,tables,read,_⟩ :=
+    step_with v hf layout mem form ready scalar basis ds
+  exact ⟨mid,run,tail,mode,units,prior,tables,read⟩
+
+/-- Keep unit and layout evidence through lowering. All other bodies
+already supply a translation at this same final state. -/
+theorem produced (v : Valid g m src) (cases : Coverage g) :
     ∃ f mo sp xs ys paths id st checked last,
       Checked g m f src mo sp xs ys paths id st checked last ∧ Unchanged st last ∧
-      ∀ h ∈ f.ast.items.flatMap headers, Post src.layout h last := by
+      CoveredBody.Scalar src.layout id last ∧ last.typeUnits[id]? = some 0 ∧
+      ∀ h ∈ f.ast.items.flatMap headers,
+        Post src.layout h last ∧ (¬ Shape h → Translated h id last) := by
   obtain ⟨f,mo,sp,xs,ys,paths,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
   obtain ⟨label,layout⟩ := fields v cases
@@ -72,17 +86,36 @@ theorem front (v : Valid g m src) (cases : Coverage g) :
     obtain rfl := List.singleton_inj.mp (models.symm.trans p.models)
     rw [p.decl,Except.ok.injEq,Prod.mk.injEq] at decl
     exact decl.2.symm ▸ b
-  obtain ⟨checked,run,b,tables,mode,_,frame,results⟩ :=
-    advance_loop (post := fun h => After h (Post src.layout h))
-      ready (p.scalar label layout) p.start.fresh.synthetic basis
-      (fun h mem => step v p.file layout mem (cases f (by rw [p.file]; simp) h mem)) []
+  have scalar := p.scalar label layout
+  obtain ⟨checked,run,b,tables,mode,table,frame,results⟩ :=
+    advance_loop (post := fun h i t =>
+      After h (Post src.layout h) i t ∧ (¬ Shape h → Saved src.layout i h t))
+      ready scalar p.start.fresh.synthetic basis
+      (fun h mem => step_with v p.file layout mem (cases f (by rw [p.file]; simp) h mem)) []
   have bodies : Check.defineCallables.run st = .ok ([],checked) := by rw [p.start.traversal,run]
   have result := p.finish v bodies (frame 0 (fun _ _ => Nat.zero_le _)).toStable b.plain.cur mode
   have lower : Unchanged checked (paths.lowered id checked) := by
     constructor <;> simp only [Paths.lowered,Paths.withState,Paths.actions,Paths.write,Capture.resolve]
-  refine ⟨f,mo,sp,xs,ys,paths,id,st,checked,_,result,tables.trans lower,?_⟩
+  have final := scalar.transfer result.stable
+  have unit : (paths.lowered id checked).typeUnits[id]? = some 0 := by
+    have units : (paths.lowered id checked).typeUnits = st.typeUnits := by
+      simp only [Paths.lowered,Paths.withState,Paths.actions,Paths.write,Capture.resolve,table]
+    obtain ⟨lt,_⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot layout)
+    rw [units,declaration_units v p.file p.models p.decl,Array.getElem?_replicate,ite_eq_left lt]
+  refine ⟨f,mo,sp,xs,ys,paths,id,st,checked,_,result,tables.trans lower,final,unit,?_⟩
   intro h mem
-  obtain ⟨mid,earlier,unchanged,read⟩ := results h mem
-  exact read _ (body_at mem earlier result.lower.stable result.lower.reads) (unchanged.trans lower)
+  obtain ⟨mid,earlier,unchanged,read,saved⟩ := results h mem
+  have body := body_at mem earlier result.lower.stable result.lower.reads
+  exact ⟨read _ body (unchanged.trans lower),fun miss => saved miss _ body result.plain final⟩
+
+/-- From the independent input, with no caller-chosen schema, plan,
+checker state or success premise. Checked includes zero diagnostics,
+actual lowerModel, Check.run false and Front.run. -/
+theorem front (v : Valid g m src) (cases : Coverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧ Unchanged st last ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Post src.layout h last := by
+  obtain ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,u,_,_,post⟩ := produced v cases
+  exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,u,fun h mem => (post h mem).1⟩
 
 end Pipeline.Surface.Tr.Fragment.TypedChain

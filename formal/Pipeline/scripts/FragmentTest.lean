@@ -639,7 +639,15 @@ open Surface
             ``TypedChain.advance, ``TypedChain.previous,
             ``TypedChain.fields, ``TypedChain.step,
             ``TypedChain.front, ``Witness.TypedCopies.coverage,
-            ``Witness.TypedCopies.checked] do
+            ``Witness.TypedCopies.checked,
+            ``TypedChain.step_with, ``TypedChain.produced,
+            ``TypedChain.Visible.push, ``TypedChain.local_term,
+            ``TypedChain.Atom.render, ``TypedChain.Chain.render,
+            ``TypedChain.render_return, ``TypedChain.Operand.root,
+            ``TypedChain.Operand.render, ``TypedChain.AsTag.unique,
+            ``TypedChain.render_equal, ``TypedChain.render_body,
+            ``TypedChain.Plan.translated, ``TypedChain.terms,
+            ``TypedChain.complete, ``Witness.TypedCopies.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
