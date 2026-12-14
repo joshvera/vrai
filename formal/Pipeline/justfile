@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -269,6 +269,7 @@ experimental-preservation:
     Cases.ScalarDemo.Sites.joint_neighbors Cases.ScalarDemo.Sites.compact_move
     Cases.ScalarDemo.repeat_endpoint Cases.ScalarDemo.finite_replay
     Cases.ScalarDemo.Sites.PreservedFile.finite_replay Cases.ScalarDemo.Sites.PreservedFile.replay_error
+    Cases.sourceLine Cases.Trace.reflect_named
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -287,10 +288,19 @@ experimental-preservation:
     after error n=0 -> [1], error=true
     strict unused let n=0 -> [], error=true
     nearest binder n=7 -> [2], error=false
-    lexical n=7 -> [7], error=false""".splitlines()
+    lexical n=7 -> [7], error=false
+    ordered repeat (trace, clean, named) = (true, true, true)
+    safe final (trace, clean, named) = (true, true, false)
+    reversed repeat (trace, clean, named) = (false, true, false)
+    endpoint 9223372036854775805 (trace, clean, named) = (true, true, true)
+    interior 9223372036854775805 (trace, clean, named) = (true, true, true)
+    endpoint 9223372036854775806 (trace, clean, named) = (true, true, true)
+    interior 9223372036854775806 (trace, clean, named) = (true, false, false)
+    endpoint 9223372036854775807 (trace, clean, named) = (true, true, true)
+    interior 9223372036854775807 (trace, clean, named) = (true, false, false)""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 719 or len(set(observations)) != 18:
+    if len(set(audits)) != 721 or len(set(observations)) != 27:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

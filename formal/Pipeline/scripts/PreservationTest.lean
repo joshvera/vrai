@@ -15,6 +15,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarVerdict
 import Pipeline.Surface.Tr.Preservation.ScalarInvariance
 import Pipeline.Surface.Tr.Preservation.MethodMove
 import Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay
+import Pipeline.Surface.Tr.Preservation.NamedReflection
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -265,7 +266,8 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.internal_iff, ``ScalarDemo.Sites.joint_windows,
       ``ScalarDemo.Sites.joint_neighbors, ``ScalarDemo.Sites.compact_move,
       ``ScalarDemo.repeat_endpoint, ``ScalarDemo.finite_replay,
-      ``ScalarDemo.Sites.PreservedFile.finite_replay, ``ScalarDemo.Sites.PreservedFile.replay_error] do
+      ``ScalarDemo.Sites.PreservedFile.finite_replay, ``ScalarDemo.Sites.PreservedFile.replay_error,
+      ``sourceLine, ``Trace.reflect_named] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1620,13 +1622,71 @@ private def scalarExport : IO Unit := do
 /-- Keep membership, error-free expansion and named refutation separate.
 These accepted models have exactly one invariant, at index zero. -/
 private def checkReplay (label : String) (m : Pipeline.Model) (tr : List TypedTLA.Val)
-    (expected : Bool × Bool × Bool) : IO Unit := do
+    (expected : Bool × Bool × Bool) (report := false) : IO Unit := do
   let actual := (Pipeline.isTraceCB m tr, Pipeline.Witness.clean m tr,
     Pipeline.Witness.replayNamedInvC m tr 0)
   unless actual == expected do
     throw (IO.userError s!"{label}: expected (trace, clean, named) {repr expected}, got {repr actual}")
   if Pipeline.Witness.replayNamedInvC m tr 1 then
     throw (IO.userError s!"{label}: replayed a missing invariant")
+  if report then IO.println s!"{label} (trace, clean, named) = {repr actual}"
+
+open ScalarDemo.Sites in
+/-- Use finite replay and reflection on the same accepted scalar request.
+Each copy consumes a source edge, even when the label repeats. -/
+example (q : Int) (fit : Fragment.i64 q = true) (bad : 2 ≤ q)
+    (k : Nat) (positive : 0 < k) (room : k ≤ 1 ∨ q ≤ SpockIR.i64max-2) :
+    ∃ src t r, Corresponds (ScalarDemo.request q) src (letWrites true) t ∧
+      Pipeline.Witness.replayNamedInvC t.model.M
+        (List.replicate k (.int q) ++ [.int 0]) 0 = true ∧
+      ScalarDemo.admitted src (initial src) (row "n" 0) ∧
+      Composed.Prog.Steps (sourceLine src) (row "n" 0) (List.replicate k (.int q)) r ∧
+      predicate src.layout src.invariant r = some false := by
+  obtain ⟨src,v⟩ := (ScalarDemo.valid_iff q).mpr fit
+  have input : Fragment.Valid (original.atFile .standard 42 .standard .standard ⟨112,233⟩ q)
+      "demo" src := v
+  obtain ⟨t,p⟩ := preserve_file input
+  obtain ⟨u,c,_,_,reflect⟩ := (ScalarDemo.trace q).reflect_named v
+  obtain ⟨_,_,_,_,_,_,_,left,_⟩ := p.translated
+  have ⟨_,_,_,_,_,_,_,right,_⟩ := c
+  obtain rfl := Except.ok.inj (left.symm.trans right)
+  have hit := (p.finite_replay k).2.2
+  simp only [decide_eq_true room,decide_eq_true positive,decide_eq_true (Int.not_lt.mpr bad)] at hit
+  obtain ⟨_,ls,r,rev,reset,path,failed⟩ := reflect _ 0 hit
+  have labels : List.replicate k (TypedTLA.Val.int q) = ls := by simpa using rev
+  exact ⟨src,t,r,c,hit,reset,labels.symm ▸ path,failed⟩
+
+/-- Replay lists are newest first. A violation in the middle does not
+justify a safe endpoint. Repetition needs a real source edge. -/
+private def namedReflection : IO Unit := do
+  let lexical := graph [] letChoice
+  let m ← check "lexical reset" lexical 0 [2,1,2,1] false (report := false)
+  for n in [(1 : Int),2] do
+    let _ ← check "lexical repeat" lexical n [2,1,2,1] false (report := false)
+  let many := [TypedTLA.Val.int 2,.int 1,.int 1,.int 0]
+  checkReplay "ordered repeat" m many (true,true,true) (report := true)
+  checkReplay "safe final" m [.int 1,.int 2,.int 0] (true,true,false) (report := true)
+  checkReplay "reversed repeat" m many.reverse (false,true,false) (report := true)
+  checkReplay "earlier violation" m [.int 2,.int 1,.int 2,.int 0] (true,true,true)
+  checkReplay "unknown interior" m [.int 2,.int 3,.int 0] (false,true,false)
+  let single ← check "only two" (graph [] (choice Origin.onlyTwo)) 0 [2] false (report := false)
+  checkReplay "unjustified stutter" single [.int 2,.int 0,.int 0] (false,true,false)
+  checkReplay "noninteger origin" single [.int 2,.bool false,.int 0] (false,true,false)
+  checkReplay "noninteger reset" single [.int 2,.bool false] (false,true,false)
+  checkReplay "noninteger endpoint" single [.bool true,.int 0] (false,true,false)
+
+  -- Swapping two labels moves q from the endpoint to an origin.
+  -- Even when q + 1 + 1 overflows, the sibling yielding 2 survives.
+  let top := SpockIR.i64max
+  for (q,err) in [(top-2,false),(top-1,true),(top,true)] do
+    let g := graph [] (withSiblings (ScalarDemo.stmts q))
+    let full := [q,1,2,1]
+    let t ← check "before overflow" g 0 full false (report := false)
+    let _ ← check "clean origin" g 2 full false (report := false)
+    let _ ← check "expand q" g q (if err then [1,2,1] else full) err (report := false)
+    checkReplay s!"endpoint {q}" t [.int q,.int 2,.int 0] (true,true,true) (report := true)
+    checkReplay s!"interior {q}" t [.int 2,.int q,.int 0] (true,!err,!err) (report := true)
+    checkReplay s!"repeat after {q}" t [.int 2,.int 2,.int q,.int 0] (true,!err,!err)
 
 /-- The first edge only expands reset. Every further copy expands q,
 including when the overwritten initializer overflows there. -/
@@ -2008,6 +2068,7 @@ private def replayOrigins : IO Unit := do
     checkReplay s!"{label} repeated" m [.int 2,.int 2,.int 2,.int 0] (true,!err,!err)
 
 #eval show IO Unit from do
+  namedReflection
   replayOrigins
   receiverOrders
   receiverTraversal
