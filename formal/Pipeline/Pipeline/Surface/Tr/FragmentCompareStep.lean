@@ -66,7 +66,10 @@ def Final (s : Schema) (h : Header) (last : St) :=
     (∀ k, budget ss ≤ k → ∃ t, atFuel h last ss sp k = .ok t) ∧
     stepActOf last .int (h.2,0,headerKey h) (Model.selfTy .int) true = atFuel h last ss sp 1000)
 
-theorem fields (v : Valid g m src) (cases : Coverage g) :
+/-- A receiver action cannot supply the zero-argument initializer. -/
+theorem fields_of (v : Valid g m src)
+    (cases : ∀ {f}, g.files = [f] → ∀ h ∈ f.ast.items.flatMap headers,
+      Guarded.Prior h ∨ h.2.selfParam.isSome = true) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨file,_,_,_,_,_,i,st,p⟩ := prepare v
   have t := p.plan.targets
@@ -76,12 +79,21 @@ theorem fields (v : Valid g m src) (cases : Coverage g) :
   have pos := (header_ranges v.2.1 p.file).1 _ mem
   have input := body_inputs v p.file _ mem
   have sig := (signature_inputs v p.file).typed _ mem
-  rcases cases file (by rw [p.file]; simp) _ mem with old | ⟨_,_,_,_,shape,forms⟩
+  rcases cases p.file _ mem with old | has
   · obtain ⟨c⟩ := Guarded.prior_action old t.kinds.init
     exact Positions.init_fields c pos input sig t.kinds.init arity st
-  have has := (derive pos sig input (Sequential.budgets v p.file _ mem) shape forms).1
   change src.init.decl.selfParam.isSome = true at has
   simp [parameterTypes,has] at arity
+
+theorem fields (v : Valid g m src) (cases : Coverage g) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  apply fields_of v
+  intro file hf h mem
+  rcases cases file (by rw [hf]; simp) h mem with old | ⟨_,_,_,_,shape,forms⟩
+  · exact .inl old
+  exact .inr (derive ((header_ranges v.2.1 hf).1 h mem)
+    ((signature_inputs v hf).typed h mem) (body_inputs v hf h mem)
+    (Sequential.budgets v hf h mem) shape forms).1
 
 theorem advance (v : Valid g m src) (hf : g.files = [f]) {label}
     (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
@@ -128,6 +140,32 @@ theorem Final.translated (post : Final s h last) (sig : Signature s h) (plain : 
   · intro fn
     cases fn.symm.trans act
 
+/-- A single callable loop supplies the final reads for either guard
+family. Each consumer discharges translation at that same state. -/
+theorem terms_for {label} (v : Valid g m src) (layout : src.layout.fields = [(label,.int)])
+    (post final : Header → St → Prop)
+    (steps : ∀ {f}, g.files = [f] → ∀ h ∈ f.ast.items.flatMap headers,
+      Advance src.layout h (fun i t => After h (post h) i t ∧
+        (¬ (Scoped.Shape h ∨ ¬ Branch.Prior h) → Saved src.layout i h t)))
+    (finish : ∀ {h last id}, post h last → Signature src.layout h → NamedLt.Plain last →
+      CoveredBody.Scalar src.layout id last → last.names.get? src.layout.state = some (.def_ id) →
+      (¬ (Scoped.Shape h ∨ ¬ Branch.Prior h) → Translated h id last) →
+      final h last ∧ Translated h id last) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      stateOf last = .ok (.def_ id,.int) ∧
+      ∀ h ∈ f.ast.items.flatMap headers, final h last := by
+  obtain ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,tables,scalar,unit,read⟩ :=
+    produced_for (test := fun h => Scoped.Shape h ∨ ¬ Branch.Prior h) (reads := post) v layout steps
+  have owner : last.names.get? src.layout.state = some (.def_ id) := by
+    rw [tables.names,r.prepared.start.owner.hit]
+  have both := fun h mem => finish (read h mem).1
+    ((signature_inputs v r.prepared.file).typed h mem) r.plain scalar owner (read h mem).2
+  have all : Translations f id last := fun h mem => (both h mem).2
+  exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,r.selected_terms scalar unit all,
+    tables,r.state_of scalar,fun h mem => (both h mem).1⟩
+
 theorem terms (v : Valid g m src) (cases : Coverage g) :
     ∃ f mo sp xs ys paths id st checked last,
       Checked g m f src mo sp xs ys paths id st checked last ∧
@@ -135,15 +173,10 @@ theorem terms (v : Valid g m src) (cases : Coverage g) :
       stateOf last = .ok (.def_ id,.int) ∧
       ∀ h ∈ f.ast.items.flatMap headers, Final src.layout h last := by
   obtain ⟨_,layout⟩ := fields v cases
-  obtain ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,tables,scalar,unit,post⟩ :=
-    produced_for (test := fun h => Scoped.Shape h ∨ ¬ Branch.Prior h) (reads := Post src.layout) v layout
-      (fun hf h mem => advance v hf layout mem (cases _ (by rw [hf]; simp) h mem))
-  have owner : last.names.get? src.layout.state = some (.def_ id) := by
-    rw [tables.names,r.prepared.start.owner.hit]
-  have final := fun h mem => (post h mem).1.finish r.plain scalar owner
-  have all : Translations f id last := fun h mem =>
-    (final h mem).translated ((signature_inputs v r.prepared.file).typed h mem) r.plain (post h mem).2
-  exact ⟨f,mo,sp,xs,ys,paths,id,st,checked,last,r,all,r.selected_terms scalar unit all,
-    tables,r.state_of scalar,final⟩
+  refine terms_for v layout (Post src.layout) (Final src.layout)
+    (fun hf h mem => advance v hf layout mem (cases _ (by rw [hf]; simp) h mem)) ?_
+  intro h last id post sig plain scalar owner saved
+  have final := post.finish plain scalar owner
+  exact ⟨final,final.translated sig plain saved⟩
 
 end Pipeline.Surface.Tr.Fragment.CompareGuards

@@ -90,7 +90,7 @@ theorem Test.run (test : Test ns (resolved s h ns) e w n) (loc : Syntax.Located 
     exact Lookup.compare sp (cmp.imp_right And.left) left.probe right.probe
       (left.runs l).1 (right.runs r).1 slots fuel
 
-theorem Checked.visit (ok : Checked s h ns ss e w) (loc : Syntax.Suffix p ss e)
+theorem Checked.visitDepth {level : Nat} (ok : Checked s h ns ss e w) (loc : Syntax.SuffixAt level p ss e)
     (live : Live h id ns sc st) (ready : Ready s h id st w.types) (fuel : 6 * 16 ≤ d) :
     ∃ out, (visitAt (d+3) (some .bool) ss e).run (inScope sc st) =
       .ok ({ty := .bool},inScope out (write id (headerKey h) st w.types w.names)) := by
@@ -102,7 +102,7 @@ theorem Checked.visit (ok : Checked s h ns ss e w) (loc : Syntax.Suffix p ss e)
     simp only [visitAt,List.forIn_nil,pure_bind,StateT.run_bind,run]
     rfl
   | @step b ns ss e u v flat n tree small _ ih =>
-    obtain ⟨l,_,_,_,r⟩ := binding_location (b := b) loc
+    obtain ⟨l,_,_,_,r⟩ := binding_at (b := b) loc
     have fresh : Ready s h id st (v.types ++ u.types) := ready
     obtain ⟨_,_,run,_⟩ := (tree.runs l).1 (live.slots fresh.append.1) (d := d) (by omega) (.inl rfl)
     rw [write_under] at run
@@ -110,6 +110,12 @@ theorem Checked.visit (ok : Checked s h ns ss e w) (loc : Syntax.Suffix p ss e)
     refine ⟨out,?_⟩
     simp only [Writes.thenWrite,write_append]
     exact visitAt_cons b run rest
+
+theorem Checked.visit (ok : Checked s h ns ss e w) (loc : Syntax.Suffix p ss e)
+    (live : Live h id ns sc st) (ready : Ready s h id st w.types) (fuel : 6 * 16 ≤ d) :
+    ∃ out, (visitAt (d+3) (some .bool) ss e).run (inScope sc st) =
+      .ok ({ty := .bool},inScope out (write id (headerKey h) st w.types w.names)) :=
+  ok.visitDepth loc live ready fuel
 
 variable (f : Sequential.Form)
 

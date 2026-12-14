@@ -798,7 +798,24 @@ open Surface
             ``Witness.Compare.forms, ``Witness.Compare.coverage,
             ``Witness.Compare.fresh, ``Witness.Compare.outside,
             ``Witness.Compare.positions, ``CompareGuards.complete,
-            ``Witness.Compare.selected, ``Witness.Compare.complete] do
+            ``Witness.Compare.selected, ``Witness.Compare.complete,
+            ``Scope.Tree.resultAt, ``Scope.Tree.deriveAt,
+            ``Scope.Tree.rangesAt, ``Scope.Checked.visitDepth,
+            ``Scope.Checked.translateAt, ``CompareGuards.scan,
+            ``CompareGuards.fields_of, ``CompareGuards.terms_for,
+            ``LocalGuards.previous, ``LocalGuards.Condition.check,
+            ``LocalGuards.derive, ``LocalGuards.Guard.range,
+            ``LocalGuards.Plan.range, ``LocalGuards.block_run,
+            ``LocalGuards.Guard.consume, ``LocalGuards.Plan.run,
+            ``LocalGuards.ordered, ``LocalGuards.Guard.render,
+            ``LocalGuards.Plan.render, ``LocalGuards.Recorded.render,
+            ``LocalGuards.Plan.advance, ``LocalGuards.advance,
+            ``LocalGuards.terms, ``Witness.LocalGuard.valid,
+            ``Witness.LocalGuard.isolation, ``Witness.LocalGuard.forms,
+            ``Witness.LocalGuard.coverage, ``Witness.LocalGuard.fresh,
+            ``Witness.LocalGuard.outside, ``Witness.LocalGuard.positions,
+            ``Witness.Compare.selectedWith, ``LocalGuards.complete,
+            ``Witness.LocalGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

@@ -18,12 +18,12 @@ def guards : Case → List SStmt
   | .last => [FuelCases.checkAt 120 0,.require (.mk (.binary .lt (.mk (.int 1) ⟨158,159⟩)
       (field 162)) ⟨158,168⟩) ⟨150,169⟩]
 
-def file (c : Case) : SourceFile :=
+def fileWith (ss : List SStmt) : SourceFile :=
   let f := FuelCases.file false
   let items : List _root_.Surface.Item := f.ast.items.map fun
     | .impl i => _root_.Surface.Item.impl {i with items := i.items.map fun m =>
         if m.name.text == "step" then
-          {m with body := .mk (guards c) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩}
+          {m with body := .mk ss (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩}
         else m}
     | .spec _ => .spec ⟨ident "behavior" 320, [
         .set (ident "init" 331) (methodRef "start" 338 346) ⟨331,347⟩,
@@ -31,8 +31,12 @@ def file (c : Case) : SourceFile :=
     | i => i
   {f with ast := ⟨items⟩}
 
-def graph (c : Case) := {FuelCases.graph false with files := [file c]}
-def stepHeader (c : Case) := ((file c).ast.items.flatMap headers)[1]'(by cases c <;> decide)
+def graphWith (ss : List SStmt) := {FuelCases.graph false with files := [fileWith ss]}
+def stepWith (ss : List SStmt) := ((fileWith ss).ast.items.flatMap headers)[1]'(by change 1 < 4; decide)
+
+def file (c : Case) := fileWith (guards c)
+def graph (c : Case) := graphWith (guards c)
+def stepHeader (c : Case) := stepWith (guards c)
 
 theorem valid (c : Case) : ∃ src, Valid (graph c) "demo" src := by
   simp only [← bounded_iff,← Option.isSome_iff_exists]

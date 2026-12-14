@@ -75,24 +75,34 @@ inductive Plan (s : Schema) (h : Header) (sp : Span) : List SStmt → TypeWrites
       (input : Input s (view h) c) (rest : Plan s h sp tail ys) :
       Plan s h sp (.require c p :: tail) (ys ++ xs)
 
-theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
+/-- Induct on the independent scan, charging each guard for its own
+source nodes. The terminal self read establishes the receiver even
+before an initializer supplies the scalar layout. -/
+theorem scan {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
     (size : Budget s h) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
-    (forms : Conditions ss) :
-    h.2.selfParam.isSome = true ∧ budget ss ≤ 305 ∧ ∃ ps, Plan s h sp ss ps := by
+    (allows result : List SStmt → Prop) (cost : List SStmt → Nat)
+    (forms : allows ss) (zero : cost [] = 0) (done : result [])
+    (head : ∀ {stmt tail}, allows (stmt :: tail) →
+      ∃ c q, stmt = .require c q ∧ allows tail)
+    (step : ∀ {c q tail v}, allows (.require c q :: tail) →
+      Signature s (view h) → infer s (view h) 16 false (some .bool) c = some v →
+      result tail → cost (.require c q :: tail) ≤ 1 + v.size.nodes + cost tail ∧
+        result (.require c q :: tail)) :
+    h.2.selfParam.isSome = true ∧ cost ss ≤ 256 ∧ result ss := by
   obtain ⟨t,run,_⟩ := input
   have cap := size t run
   rw [shape] at run
   have scan : scanAt 16 s h.1.isSome (Sequential.locals h []) (h.2.kind == .action)
       (some (resultSort h.2)) [] ss (.mk .selfValue sp) = some t := run
-  suffices h.2.selfParam.isSome = true ∧ ss.length + (([] : List Size).map (·.nodes)).sum ≤
-      t.size.nodes ∧ ∃ ps, Plan s h sp ss ps by
+  suffices h.2.selfParam.isSome = true ∧ cost ss + (([] : List Size).map (·.nodes)).sum ≤
+      t.size.nodes ∧ result ss by
     obtain ⟨has,len,proof⟩ := this
-    exact ⟨has,by unfold budget; omega,proof⟩
-  refine scan_induction (fun ρ sizes tail => ρ = Sequential.locals h [] → Conditions tail →
-    h.2.selfParam.isSome = true ∧ tail.length + (sizes.map (·.nodes)).sum ≤ t.size.nodes ∧
-    ∃ ps, Plan s h sp tail ps) scan ?_ ?_ rfl forms
+    exact ⟨has,by omega,proof⟩
+  refine scan_induction (fun ρ sizes tail => ρ = Sequential.locals h [] → allows tail →
+    h.2.selfParam.isSome = true ∧ cost tail + (sizes.map (·.nodes)).sum ≤ t.size.nodes ∧
+    result tail) scan ?_ ?_ rfl forms
   · rintro _ zs v last eq rfl _
-    refine ⟨?_,by simp [eq,node]; omega,_,.done⟩
+    refine ⟨?_,by simp [zero,eq,node]; omega,done⟩
     rw [expr] at last
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at last
     obtain ⟨_,hit,rfl⟩ := last
@@ -108,18 +118,21 @@ theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : Body
       simp [Sequential.locals,formalNames,absent,one,List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm ne)] at hit
     · contradiction
   · rintro _ zs stmt tail _ cond rfl cases
-    obtain ⟨first,more⟩ := List.forall_mem_cons.mp cases
-    obtain ⟨c,q,_,_,_,rfl,tree⟩ := first
+    obtain ⟨c,q,rfl,more⟩ := head cases
     obtain ⟨_,v,val,_,ih⟩ := cond c q rfl
-    obtain ⟨has,len,_,rest⟩ := ih rfl more
+    obtain ⟨has,len,rest⟩ := ih rfl more
     simp [node] at len
-    refine ⟨has,by simp only [List.length_cons]; omega,_,.guard tree
-      (group_bound (s := s) (h := h) tree val).1 ?_ rest⟩
     have method : h.1.isSome = true := by
       have params := sig.2.2
       unfold Params at params
-      split at params <;> simp_all only [Option.isSome_none, Bool.false_eq_true] <;> assumption
-    refine ⟨placed.guardSignature,⟨?_,?_,method⟩,rfl,16,false,some .bool,v,?_⟩
+      split at params <;> first | assumption | contradiction | rename_i absent _; simp [absent] at has
+    have vc : infer s (view h) 16 false (some .bool) c = some v := by
+      simpa only [infer,view,Sequential.locals,List.map_nil,List.nil_append,formalNames,has,
+        guardSignature,Option.isSome_some,↓reduceIte] using val
+    suffices Signature s (view h) by
+      obtain ⟨bound,out⟩ := step cases this vc rest
+      exact ⟨has,by omega,out⟩
+    refine ⟨?_,?_,method⟩
     · obtain ⟨_,present⟩ := Option.isSome_iff_exists.mp method
       simpa only [view,present] using sig.1
     · unfold Schema.resolve
@@ -127,7 +140,24 @@ theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : Body
         simp [view,guardSignature,typeName,one,show short "Bool" = true by decide,guard]
       rw [name]
       rfl
-    · simpa only [infer,view,Sequential.locals,List.map_nil,List.nil_append,formalNames,has,
-        guardSignature,Option.isSome_some,↓reduceIte] using val
+
+theorem derive {outer} (placed : Placed h.2) (sig : Signature s h) (input : BodyInput s h)
+    (size : Budget s h) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer)
+    (forms : Conditions ss) :
+    h.2.selfParam.isSome = true ∧ budget ss ≤ 305 ∧ ∃ ps, Plan s h sp ss ps := by
+  suffices h.2.selfParam.isSome = true ∧ ss.length ≤ 256 ∧ ∃ ps, Plan s h sp ss ps by
+    exact ⟨this.1,by unfold budget; have := this.2.1; omega,this.2.2⟩
+  refine scan placed sig input size shape Conditions (fun xs => ∃ ps, Plan s h sp xs ps)
+    List.length forms rfl ⟨_,.done⟩ ?_ ?_
+  · intro _ _ ok
+    obtain ⟨first,rest⟩ := List.forall_mem_cons.mp ok
+    obtain ⟨_,_,_,_,_,rfl,_⟩ := first
+    exact ⟨_,_,rfl,rest⟩
+  · rintro c q tail v ok signature val ⟨_,rest⟩
+    obtain ⟨_,_,_,_,_,eq,tree⟩ := (List.forall_mem_cons.mp ok).1
+    cases eq
+    refine ⟨by simp; omega,_,.guard tree ?_ ⟨placed.guardSignature,signature,rfl,
+      16,false,some .bool,v,val⟩ rest⟩
+    exact (group_bound (s := s) (h := view h) tree val).1
 
 end Pipeline.Surface.Tr.Fragment.CompareGuards
