@@ -459,8 +459,8 @@ theorem safe_pure :
   obtain ⟨t,a⟩ := GuardSites.safe_at (p := .standard) v
   exact ⟨src,t,v,a⟩
 
-/-- Changing just the final outer addend from -1 to 0 gives a clean
-two-edge violation. Even the endpoint has a complete nonempty expansion. -/
+/-- With final outer addend 0 the clean two-edge path ends at 2.
+Its endpoint violates the invariant iff limit ≤ 2 and expands completely. -/
 theorem Returns.cross_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     (v : Valid (r.atThreshold limit d o h m u z p 0 1 4) "demo" src) :
     ∃ t,

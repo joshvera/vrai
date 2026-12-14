@@ -32,6 +32,7 @@ import Pipeline.Surface.Tr.Preservation.PureBody
 import Pipeline.Surface.Tr.Preservation.PureDecl
 import Pipeline.Surface.Tr.Preservation.PureSurround
 import Pipeline.Surface.Tr.Preservation.PureThreshold
+import Pipeline.Surface.Tr.Preservation.PureCrossing
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -468,7 +469,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.loop_threshold,
       ``LexicalGuard.Returns.cross_threshold,
       ``LexicalGuard.ThresholdAgreement.predicates,
-      ``LexicalGuard.Returns.threshold_window] do
+      ``LexicalGuard.Returns.threshold_window,
+      ``LexicalGuard.interval_reach,
+      ``LexicalGuard.Returns.cross_rows,
+      ``LexicalGuard.Returns.cross_source,
+      ``LexicalGuard.Returns.cross_typed,
+      ``LexicalGuard.Returns.cross_invariant,
+      ``LexicalGuard.Returns.cross_failure,
+      ``LexicalGuard.Returns.cross_global] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3254,6 +3262,32 @@ private def thresholdChecks : IO Unit := do
   IO.println "bound invalid neighbors rejected = true"
 
 
+open LexicalGuard.Returns (near beyond) in
+private def crossingChecks : IO Unit := do
+  let g := fun k => beyond.atThreshold k .standard 42 ScalarDemo.Sites.spread
+    ScalarDemo.Sites.across ⟨73,250⟩ ⟨140,249⟩ near 0 1 4
+  let twoSteps := [Val.int 2,.int 1,.int 0]
+  checkEnd "cross prefix" (g 3) twoSteps true true false (some (false,false,false))
+  checkEnd "cross advance" (g 3) (.int 3 :: twoSteps) true true true (some (false,false,true))
+  checkEnd "cross raised" (g 4) (.int 3 :: twoSteps) true true false (some (false,false,false))
+  checkEnd "cross revisit" (g 3) (.int 1 :: .int 3 :: twoSteps) true true false (some (false,false,false))
+  let last := i64max-1
+  let top := g i64max
+  checkEnd "cross invalid jump" top [.int last,.int 0] false true false none
+  let _ ← checkBound last "cross equal" (g last) last [1,i64max] true
+  let _ ← checkBound i64max "cross before" top (last-1) [1,last] false
+  let m ← checkBound i64max "cross guard" top last [1,i64max] true
+  let _ ← checkBound i64max "cross outer" top i64max [] true
+  unless decide (LexicalGuard.after m.cfg last m.next =
+      some [([.int 1],false),([],true),([.int i64max],false)]) do
+    throw (IO.userError "cross guard error position changed")
+  IO.println "cross ordered guard failure = true"
+  unless Pipeline.localCB m (.int (last-1)) && !Pipeline.localCB m (.int last) &&
+      decide (Pipeline.succsC m (.int last) = [.int 1,.int i64max]) &&
+      (Pipeline.succsC m (.int i64max)).isEmpty do
+    throw (IO.userError "cross constrained boundary changed")
+  IO.println "cross failed origin retains typed candidates = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3762,6 +3796,7 @@ private def deadlockControls : IO Unit := do
   movedDecl
   movedSurround
   thresholdChecks
+  crossingChecks
   namedEquivalence
   namedForward
   invariantMove
