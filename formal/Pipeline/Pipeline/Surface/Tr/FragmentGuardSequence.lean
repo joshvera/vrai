@@ -1160,13 +1160,24 @@ private theorem withLocals_sound {wide inner d j} (hit : withLocals wide inner d
       cases ok
       exact ⟨rfl,_,.block _ _ (a := val) ⟨pick,chosen,safe,run⟩⟩
 
+/-- Preserve the two previous operator traversals. Only the last
+alternative also descends into numeric initializers of Boolean blocks. -/
+private inductive OperatorMode where
+  | paths
+  | comparisons
+  | initializers
+
+private def OperatorMode.wide : OperatorMode → Bool
+  | .paths => false
+  | .comparisons | .initializers => true
+
 /-- The local-only walk and each earlier field fallback remain selectable. -/
 private inductive Tests where
   | locals
   | receiver (forms : Forms) (depth : Nat)
   | paths (wide : Bool)
   | bindings (depth : Nat) (paths : Bool)
-  | operators (wide : Bool) (depth : Nat)
+  | operators (mode : OperatorMode) (depth : Nat)
 
 private def parseValue (inner : Option Annotated.Picker) (fields : Tests) (pick : Series.Parse) : Annotated.Picker :=
   match fields with
@@ -1222,17 +1233,21 @@ private def bindingValue (paths : Bool) : Nat → Series.Parse → Annotated.Pic
         else none
       | _ => none
 
+private def OperatorMode.number : OperatorMode → Series.Parse
+  | .paths | .comparisons => simpleNumber
+  | .initializers => grouped (selectWalk mixedValue) 16
+
 /-- Each nonempty operand block uses the same statement walk one
 level down. All siblings receive the same depth. The old binding
 route remains first, including its exact marks and fuel. -/
-private def operatorValue (wide : Bool) : Nat → Series.Parse → Annotated.Picker
-  | 0 => baseValue (.paths wide)
-  | n+1 => parseValue (some (operatorValue wide n simpleNumber)) (.paths wide)
+private def operatorValue (mode : OperatorMode) : Nat → Series.Parse → Annotated.Picker
+  | 0 => baseValue (.paths mode.wide)
+  | n+1 => parseValue (some (operatorValue mode n mode.number)) (.paths mode.wide)
 
 private def lineValue (fields : Tests) (pick : Series.Parse) : Annotated.Picker :=
   match fields with
   | .bindings n paths => bindingValue paths n pick
-  | .operators wide n => operatorValue wide n pick
+  | .operators mode n => operatorValue mode n pick
   | _ => baseValue fields pick
 
 /-- Reuse the annotated prefix traversal. The result of an arithmetic
@@ -1265,10 +1280,10 @@ private theorem line_num {fields} {pick : Series.Parse}
       · split at ok <;> try contradiction
         split at ok <;> try contradiction
         split at ok <;> cases ok
-  | operators wide n =>
+  | operators mode n =>
     cases n with
-    | zero => exact ⟨none,.paths wide,ok⟩
-    | succ n => exact ⟨some (operatorValue wide n simpleNumber),.paths wide,ok⟩
+    | zero => exact ⟨none,.paths mode.wide,ok⟩
+    | succ n => exact ⟨some (operatorValue mode n mode.number),.paths mode.wide,ok⟩
   | locals => exact ⟨none,.locals,ok⟩
   | paths wide => exact ⟨none,.paths wide,ok⟩
   | receiver f n => exact ⟨none,.receiver f n,ok⟩
@@ -1340,16 +1355,25 @@ def leafPick : Annotated.Picker :=
 
 /-- Let scoped Boolean values occur beneath operators as a final fallback. -/
 def operatorPick : Annotated.Picker :=
-  extendPick leafPick (groups (mixedWalk (.operators false 16)))
+  extendPick leafPick (groups (mixedWalk (.operators .paths 16)))
 
 /-- Reuse the arithmetic block walk at numeric leaves of Boolean
 initializers, preserving every earlier successful selection. -/
+def comparisonPick : Annotated.Picker :=
+  extendPick operatorPick (groups (mixedWalk (.operators .comparisons 16)))
+
+/-- Allow the same grouped arithmetic in a nested binding initializer
+as in a comparison operand, after preserving earlier schedules. -/
 def initializer : Annotated.Picker :=
-  extendPick operatorPick (groups (mixedWalk (.operators true 16)))
+  extendPick comparisonPick (groups (mixedWalk (.operators .initializers 16)))
+
+private theorem keep_comparison_pick {j} (hit : comparisonPick ρ e = some (j,a)) :
+    initializer ρ e = some (j,a) :=
+  extendPick_keep hit
 
 private theorem keep_operator_pick {j} (hit : operatorPick ρ e = some (j,a)) :
     initializer ρ e = some (j,a) :=
-  extendPick_keep hit
+  keep_comparison_pick (extendPick_keep hit)
 
 private theorem keep_leaf_pick {j} (hit : leafPick ρ e = some (j,a)) :
     initializer ρ e = some (j,a) :=
@@ -1468,12 +1492,17 @@ private theorem choices {j} (ok : initializer ρ e = some (j,a)) :
       ∃ fields, groups (mixedWalk fields) ρ e = some (j,a) := by
     unfold initializer extendPick at ok
     split at ok
-    case h_2 => exact .inr ⟨.operators true 16,ok⟩
+    case h_2 => exact .inr ⟨.operators .initializers 16,ok⟩
+    rename_i comparison
+    replace ok := comparison.trans ok
+    unfold comparisonPick extendPick at ok
+    split at ok
+    case h_2 => exact .inr ⟨.operators .comparisons 16,ok⟩
     rename_i previous
     replace ok := previous.trans ok
     unfold operatorPick extendPick at ok
     split at ok
-    case h_2 => exact .inr ⟨.operators false 16,ok⟩
+    case h_2 => exact .inr ⟨.operators .paths 16,ok⟩
     rename_i saved
     replace ok := saved.trans ok
     unfold leafPick extendPick at ok
@@ -2281,9 +2310,13 @@ private theorem grouped_core {select : Series.Parse → Annotated.Picker}
       apply GroupTree.pair down _ (ih down left) (ih down right)
       simp
 
+private theorem mixed_tree {d} (lim : d ≤ 16)
+    (hit : grouped (selectWalk mixedValue) d ρ e = some a) : GroupTree d ρ e a :=
+  grouped_core (select := mixedValue) (fun ok => numeric_hit.mp ok)
+    (fun _ ih ok => local_input ih ok) lim hit
+
 private theorem numeric_tree (hit : numericScan ρ e a) : GroupTree 15 ρ e a :=
-  grouped_core (select := mixedValue) (fun hit => numeric_hit.mp hit)
-    (fun _ ih ok => local_input ih ok) (by decide) hit
+  mixed_tree (d := 15) (by decide) hit
 
 /-- A receiver projection depends on a particular schema and header.
 Fix both for the comparison, so either operand can supply the same
@@ -2645,24 +2678,36 @@ private theorem binding_input {paths n d j} {pick : Series.Parse} (lim : d ≤ 1
         obtain ⟨tree,bound⟩ := (walk d (by omega)).2 (sizes := []) placed sig has same run
         exact ⟨tree.flagBlock,by simp [Annotated.enclose,node] at bound ⊢; omega⟩
 
+/-- The child expression has its own inferred depth. The numeric
+scanner can always start with the full budget, even deep in a Boolean
+block. Sibling statements do not consume each other's depth. -/
+private theorem OperatorMode.numbersAt (mode : OperatorMode) {d} (lim : d ≤ 16) :
+    NumbersAt d mode.number := by
+  intro ρ e a hit
+  cases mode with
+  | paths | comparisons =>
+    exact (simple_input (n := 16) lim hit).input (Nat.le_refl _)
+  | initializers =>
+    exact (mixed_tree (Nat.le_refl 16) hit).input lim
+
 /-- Induct on the remaining nonempty block budget. Inside each
 operator tree, resolveLogic obtains the actual child depth from inference. -/
-private theorem operator_input {wide n d j} {pick : Series.Parse} (lim : d ≤ 16)
+private theorem operator_input {mode n d j} {pick : Series.Parse} (lim : d ≤ 16)
     (ih : NumbersAt d pick)
-    (ok : operatorValue wide n pick ρ e = some (j,a)) : InputAt d ρ e j a := by
+    (ok : operatorValue mode n pick ρ e = some (j,a)) : InputAt d ρ e j a := by
   induction n generalizing d j ρ e a pick with
-  | zero => exact base_input (fields := .paths wide) lim ih ok
+  | zero => exact base_input (fields := .paths mode.wide) lim ih ok
   | succ n rest =>
-    apply parse_input (inner := some (operatorValue wide n simpleNumber)) (fields := .paths wide) _ lim ih ok
+    apply parse_input (inner := some (operatorValue mode n mode.number)) (fields := .paths mode.wide) _ lim ih ok
     intro child eq d ρ e j a small hit
     cases eq
-    exact rest small (fun ok => (simple_input (n := 16) small ok).input (Nat.le_refl _)) hit
+    exact rest small (mode.numbersAt small) hit
 
 private theorem mixed_input {fields d j} {pick : Series.Parse} (lim : d ≤ 16)
     (ih : NumbersAt d pick)
     (ok : lineValue fields pick ρ e = some (j,a)) : InputAt d ρ e j a := by
   cases fields with
-  | operators wide n => exact operator_input (n := n) lim ih ok
+  | operators mode n => exact operator_input (mode := mode) (n := n) lim ih ok
   | bindings n paths => exact binding_input (paths := paths) (n := n) lim ih ok
   | locals => exact base_input (fields := .locals) lim ih ok
   | paths wide => exact base_input (fields := .paths wide) lim ih ok
@@ -3204,6 +3249,12 @@ theorem keep_operator (hit : analyzeWith operatorPick sp ρ ss = some (w,k)) :
   apply Steps.analyzed
   apply Steps.map (analyze_sound hit)
   exact fun ok => keep_operator_pick ok
+
+theorem keep_comparison (hit : analyzeWith comparisonPick sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) := by
+  apply Steps.analyzed
+  apply Steps.map (analyze_sound hit)
+  exact fun ok => keep_comparison_pick ok
 
 private theorem outside {stmt} (act : h.2.kind = .action)
     (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
@@ -5311,6 +5362,90 @@ theorem numericBlock_complete (copy shadow : Bool) :
       (file := fileWith (numericBlock copy shadow))
       (outer := ⟨112,233⟩) (numericBlock_schedule copy shadow) v rfl (.tail _ (.head _)) rfl rfl
       (GuardSequence.other_headers (numericBlock copy shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+/-- Grouped and scoped numeric initializers inside a Boolean block.
+The nested copy's local u must disappear before the comparison. -/
+def numericInit (copy shadow : Bool) (binder := "b") (last := "x")
+    (other := "x") (fieldName := "n") (initial := "x") (wrong := false)
+    (useName := "t") : List SStmt :=
+  match ActionTypes.body shadow false with
+  | a :: c :: .let_ _ ann _ _ :: .require inner _ :: rest =>
+    let p := Pattern.mk (.path (path (ActionLocals.localName shadow) 128)) ⟨128,129⟩
+    let value := if wrong then Expr.mk (.bool true) ⟨133,134⟩ else ref initial 133
+    let (ss,tail,stop) := if copy then
+        ([_root_.Surface.Stmt.let_ (.mk (.path (path "u" 132)) ⟨132,133⟩)
+          none value ⟨132,134⟩],ref "u" 134,136)
+      else ([],value,135)
+    let init := Expr.mk (.block (.mk ss tail ⟨132,stop⟩)) ⟨132,stop⟩
+    let first := _root_.Surface.Stmt.let_ (.mk (.path (path "t" 131)) ⟨131,132⟩)
+      none init ⟨131,stop⟩
+    let test := Expr.mk (.binary .lt (ReceiverGuard.projection fieldName 136) (ref useName 142)) ⟨136,143⟩
+    let start := if copy then 130 else 131
+    let body := Expr.mk (.block (.mk [first] test ⟨start,146⟩)) ⟨start,146⟩
+    let e := if copy then body else Expr.mk (.unary .not body) ⟨130,146⟩
+    let flag := _root_.Surface.Stmt.let_ (.mk (.path (path binder 129)) ⟨129,130⟩)
+      none e ⟨129,147⟩
+    let block := Expr.mk (.block (.mk [flag] (ref last 147) ⟨129,149⟩)) ⟨129,149⟩
+    let cmp := Expr.mk (.binary .lt block (ref other 149)) ⟨129,150⟩
+    a :: c :: .let_ p ann cmp ⟨128,150⟩ :: .require inner ⟨150,166⟩ :: rest
+  | _ => []
+
+def numericInitMarks (copy shadow : Bool) : Writes :=
+  let init : TypeWrites := if copy then [(⟨134,135⟩,.number),(⟨132,136⟩,.number)]
+    else [(⟨132,135⟩,.number)]
+  let body : TypeWrites := if copy then [] else [(⟨131,146⟩,.flag)]
+  let useU : LocalWrites := if copy then [(⟨134,135⟩,"u")] else []
+  actionMarks shadow
+    ([(⟨133,134⟩,.number)] ++ init ++
+     [(⟨136,140⟩,.state),(⟨136,142⟩,.number),(⟨142,143⟩,.number),(⟨136,143⟩,.flag)] ++
+     body ++ [(⟨130,146⟩,.flag),(⟨147,148⟩,.number),(⟨129,149⟩,.number),(⟨149,150⟩,.number)])
+    ([(⟨149,150⟩,"x"),(⟨147,148⟩,"x"),(⟨142,143⟩,"t")] ++ useU ++ [(⟨133,134⟩,"x")]) ⟨129,150⟩
+
+def numericInitBudget (copy : Bool) : Nat := if copy then 30 else 33
+
+theorem numericInit_gain (copy shadow : Bool) :
+    ActionScope.analyzeWith ActionScope.comparisonPick ⟨180,184⟩ DualTail.empty
+      (numericInit copy shadow) = none := by
+  cases copy <;> cases shadow <;> rfl
+
+theorem numericInit_schedule (copy shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (numericInit copy shadow) =
+      some (numericInitMarks copy shadow,numericInitBudget copy) := by
+  cases copy <;> cases shadow <;> rfl
+
+theorem numericInit_valid (copy shadow : Bool) :
+    ∃ src, Valid (graphWith (numericInit copy shadow)) "demo" src ∧ src.size = numericBlockSize copy := by
+  suffices h : (bounded (graphWith (numericInit copy shadow)) "demo").map Source.size = some (numericBlockSize copy) by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases copy <;> cases shadow <;> decide +kernel
+
+theorem numericInit_hidden (copy shadow : Bool) :
+    let incoming := DualTail.push DualTail.empty "x" .num
+    let hidden := DualTail.push incoming "x" .flag
+    let suffix := (numericInit copy shadow).drop 2
+    (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
+  cases copy <;> cases shadow <;> exact ⟨rfl,rfl⟩
+
+theorem numericInit_complete (copy shadow : Bool) :
+    let ss := numericInit copy shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (numericInitMarks copy shadow) st ∧
+      (∀ k, numericInitBudget copy ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := numericInit_valid copy shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (numericInit copy shadow))
+      (file := fileWith (numericInit copy shadow))
+      (outer := ⟨112,233⟩) (numericInit_schedule copy shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (numericInit copy shadow))
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
