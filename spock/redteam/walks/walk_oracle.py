@@ -9,8 +9,8 @@ seeds 0..K in four ways: `--walk-seeds` (full reports), `--walk-brief`, `SPOCK_G
 
 - SAME: every way takes the same actions, and reports the same `reached` and outcome; the
   states are `spock walk --uniform`'s, whose taken actions are the same.
-- STEP: each walked step is a step of the model, and each `offered` list is the oracle's:
-  every action enabled at that state, with its number of moves.
+- STEP: every step is a state-changing model transition. Each `offered` list agrees
+  with the oracle on the actions with a move and their move counts.
 - STOP: the first trap visit stops the walk as `violated`, even on the last step. Otherwise
   taking the full budget means `limit`. Only an earlier stop at a sink means `no_moves`.
 - REACHED: a goal is credited exactly when the walk visits a state where it holds (in its
@@ -121,6 +121,12 @@ def offered(o, s):
     return out
 
 
+def counts_match(report: dict[str, object], limit_key: str, budget: int, count: int) -> bool:
+    # JSON true and 1.0 both compare equal to 1 in Python.
+    limit, taken = report.get(limit_key), report.get("taken")
+    return type(limit) is int and type(taken) is int and limit == budget and taken == count
+
+
 def stop_error(taken: int, budget: int, stopped: str | None, first_bad: int | None,
                last_moves: dict[str, int]) -> str | None:
     """Only an attempt with budget remaining can discover there are no moves."""
@@ -190,6 +196,17 @@ def one(spock, root, seed, walks, *, budget: int = 60):
             # Ids are the walked model's: a model's settings are part of them.
             ids = {g["id"]: (G.goal_key(g, "guard"), g.get("form"), g.get("status"))
                    for g in full.get("coverage", {}).get("guards", [])}
+        # Validate each mode before equality can hide a counter of the wrong type.
+        for name, reports in runs.items():
+            cover = reports[i].get("walk", {})
+            reported = cover.get("steps", [])
+            if not counts_match(cover, "max_steps", budget, len(reported)):
+                S.bad("STOP", name, "walk", i, "wrong cover counts", cover.get("taken"), "of",
+                      cover.get("max_steps"), "expected", len(reported), "of", budget)
+            for k, step in enumerate(reported):
+                if any(type(x.get("moves")) is not int for x in step.get("offered", [])):
+                    S.bad("STEP", name, "walk", i, "step", k, "non-integer move count")
+                    break
         for name in ("nogates", "vm"):
             if runs[name][i] != brief:
                 S.bad("SAME", name, "walk", i, json.dumps(runs[name][i])[:300], "vs", json.dumps(brief)[:300])
@@ -223,20 +240,22 @@ def one(spock, root, seed, walks, *, budget: int = 60):
             if k >= len(states):
                 break
             want = offered(o, states[k])
-            got = {x["action"]: x["moves"] for x in st.get("offered", [])}
+            got = {x["action"]: x.get("moves") for x in st.get("offered", [])}
             if got != want:
                 S.bad("STEP", "walk", i, "step", k, "at", states[k], "offered", got, "want", want)
                 break
         for k in range(1, len(states)):
             a = trace[k]
-            if not o.enabled(a["action"], states[k - 1], a["args"][0]) or \
+            if states[k] == states[k - 1]:
+                S.bad("STEP", "walk", i, "step", k, "stutters at", states[k])
+            elif not o.enabled(a["action"], states[k - 1], a["args"][0]) or \
                     o.step(a["action"], states[k - 1], a["args"][0]) != states[k]:
                 S.bad("STEP", "walk", i, "step", k, "is no step of the model")
         # STOP. Count transitions independently of either report's counters.
         walk = brief["walk"]
         stopped = walk.get("stopped")
         outcome = brief.get("outcome", {}).get("kind")
-        if walk.get("max_steps") != budget or walk.get("taken") != count or len(steps) != count:
+        if len(steps) != count:
             S.bad("STOP", "walk", i, "wrong cover counts, expected", count, "of", budget)
         first_bad = next((k for k, s in enumerate(states) if s == trap), None)
         error = stop_error(count, budget, stopped, first_bad, offered(o, states[-1]))
@@ -251,8 +270,10 @@ def one(spock, root, seed, walks, *, budget: int = 60):
         else:
             if outcome != "ok":
                 S.bad("STOP", "walk", i, "outcome", outcome, "without visiting the trap")
-            if w.get("steps") != budget or w.get("taken") != count or w.get("stopped") != stopped:
-                S.bad("STOP", "walk", i, "spock walk disagrees with cover or trace")
+            if not counts_match(w, "steps", budget, count) or w.get("stopped") != stopped:
+                S.bad("STOP", "walk", i, "spock walk disagrees with cover or trace:",
+                      w.get("taken"), "of", w.get("steps"), w.get("stopped"),
+                      "expected", count, "of", budget, stopped)
             walked = states
         # REACHED.
         stats["credited"] += len(reached)
