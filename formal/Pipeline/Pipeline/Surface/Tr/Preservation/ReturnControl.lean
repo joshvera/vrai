@@ -306,15 +306,19 @@ theorem return_boundaries :
   · exact (bare (readAt "A" 162) rfl).2.1 rfl
   · exact (bare (readAt "B" 162) rfl).2.2 rfl
 
-def guardedCopy := [readX 143,blockAt ⟨153,174⟩
+def guardedCopyAt (stop : Nat) := [readX 143,blockAt ⟨153,stop⟩
   ([setInt "A" 153 156 (Levels.shift 153 1),belowFive "A" 156,
     setInt "B" 158 160 (Witness.ref "A" 159),setInt "A" 160 163 (Levels.shift 160 5)],readName "B" 163),readX 174]
 
-def inheritedCopy := [anyAt ⟨143,208⟩ [blockAt ⟨144,197⟩
+def guardedCopy := guardedCopyAt 174
+
+def inheritedCopyAt (outer inner : Nat) := [anyAt ⟨143,208⟩ [blockAt ⟨144,outer⟩
   ([setInt "A" 144 147 (Levels.shift 144 1),setInt "B" 147 150 (Levels.shift 147 2)],
-    anyAt ⟨150,196⟩ [readName "B" 151,blockAt ⟨161,175⟩
+    anyAt ⟨150,196⟩ [readName "B" 151,blockAt ⟨161,inner⟩
       ([setInt "A" 161 164 (Witness.ref "B" 162)],readName "A" 164),
       readName "A" 175,result 185 12]),readX 197],readX 208]
+
+def inheritedCopy := inheritedCopyAt 197 175
 
 def unusedTag (z : String) := [blockAt ⟨143,156⟩
   ([setInt "A" 143 145 (Witness.ref "A" 144)],readName z 145)]
@@ -336,37 +340,64 @@ private theorem bindCopy {ns ns' pos u ss w} (x y : String) (lo hi : Nat)
   .bind (Witness.ident x lo) src (.use (readAt y (lo+1)))
     (.inr ⟨readAt y (lo+1),rfl,ne,mem⟩) loc rest
 
-theorem guarded_copy_shape : ∃ w, Alternatives guardedCopy w ∧ w.names =
+/-- The closing bytes are conclusions of source validity. Keep the
+same lexical evidence and exact name writes at every admissible stop. -/
+theorem guarded_copy_at {stop src} (v : Valid (model (guardedCopyAt stop)) "demo" src) :
+    173 < stop ∧ ∃ w, Alternatives (guardedCopyAt stop) w ∧ w.names =
     [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
       (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
-  refine ⟨_,.cons (.read 143) (.cons (.lexical (lo := 153) (pos := 163) (hi := 174)
+  have room : 173 < stop := ((root_ranges v).block (.tail _ (.head _))).2
+  refine ⟨room,_,.cons (.read 143) (.cons (.lexical (lo := 153) (pos := 163) (hi := stop)
     "B" (oneByte rfl) (bindShift "A" 153 1 (by decide) ⟨2,⟨154,156⟩,rfl,?_⟩
       (.check (stmt := ⟨156,158⟩) (.compare ⟨156,158⟩ (.inl rfl)
         (.use (readAt "A" 156)) (.lit 5 ⟨157,158⟩)) ⟨2,⟨156,158⟩,rfl,?_⟩
       (bindCopy "B" "A" 158 160 (by decide) (by decide) (by decide) ⟨1,⟨159,160⟩,rfl,?_⟩
-      (bindShift "A" 160 5 (by decide) ⟨2,⟨161,163⟩,rfl,?_⟩ (.finish ?_))))) ?_)
+      (bindShift "A" 160 5 (by decide) ⟨2,⟨161,163⟩,rfl,?_⟩ (.finish ?_))))) room)
     (.cons (.read 174) .nil)),rfl⟩
   all_goals try unfold Syntax.Inside
   all_goals decide
 
-theorem inherited_copy_shape : ∃ w, Alternatives inheritedCopy w ∧ w.names =
+theorem inherited_copy_at {outer inner src}
+    (v : Valid (model (inheritedCopyAt outer inner)) "demo" src) :
+    196 < outer ∧ 174 < inner ∧ ∃ w, Alternatives (inheritedCopyAt outer inner) w ∧ w.names =
     [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),
       (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
-  refine ⟨_,.choice ⟨143,208⟩ (.after (start := 144) (stop := 197) ⟨150,196⟩
+  have top := choice_ranges ((root_ranges v).1 _ (.head _)).1
+  obtain ⟨tail,room⟩ := top.block (.head _)
+  have child : 174 < inner := ((choice_ranges tail).block (.tail _ (.head _))).2
+  refine ⟨room,child,_,.choice ⟨143,208⟩ (.after (start := 144) (stop := outer) ⟨150,196⟩
     (bindShift "A" 144 1 (by decide) ⟨2,⟨145,147⟩,rfl,?_⟩
       (bindShift "B" 147 2 (by decide) ⟨2,⟨148,150⟩,rfl,?_⟩ (.finish ?_)))
     (.cons (.localRead "B" 151 (oneByte rfl))
-      (.named (start := 161) (stop := 175) (pos := 164) "A" (oneByte rfl)
+      (.named (start := 161) (stop := inner) (pos := 164) "A" (oneByte rfl)
         (bindCopy "A" "B" 161 164 (by decide) (by decide) (by decide)
-          ⟨1,⟨162,163⟩,rfl,?_⟩ (.finish ?_)) ?_
+          ⟨1,⟨162,163⟩,rfl,?_⟩ (.finish ?_)) child
         (.cons (.localRead "A" 175 (oneByte rfl))
-          (.cons (.literal 185 12) .nil)))) ?_
+          (.cons (.literal 185 12) .nil)))) room
     (.cons (.read 197) .nil)) (.cons (.read 208) .nil),rfl⟩
   all_goals try unfold Syntax.Inside
   all_goals decide
 
+theorem copy_room_control :
+    (¬ ∃ src, Valid (model (guardedCopyAt 173)) "demo" src) ∧
+    (¬ ∃ src, Valid (model (inheritedCopyAt 196 175)) "demo" src) ∧
+    (¬ ∃ src, Valid (model (inheritedCopyAt 197 174)) "demo" src) := by
+  refine ⟨?_,?_,?_⟩
+  · rintro ⟨_,v⟩
+    exact Nat.lt_irrefl _ (guarded_copy_at v).1
+  · rintro ⟨_,v⟩
+    exact Nat.lt_irrefl _ (inherited_copy_at v).1
+  · rintro ⟨_,v⟩
+    exact Nat.lt_irrefl _ (inherited_copy_at v).2.1
+
 private theorem guarded_seen : observed (model guardedCopy) 0 ([2,3,2].map (row "n"),false) := by
   rw [observed_iff]; decide +kernel
+
+theorem guarded_copy_shape : ∃ w, Alternatives guardedCopy w ∧ w.names =
+    [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
+      (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
+  obtain ⟨_,v,_⟩ := guarded_seen
+  exact (guarded_copy_at v).2
 
 theorem guarded_copy_arms : ∃ w, Arms 143 guardedCopy w ∧ w.names =
     [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
@@ -377,6 +408,12 @@ theorem guarded_copy_arms : ∃ w, Arms 143 guardedCopy w ∧ w.names =
 
 private theorem inherited_seen : observed (model inheritedCopy) 7 ([11,11,10,12,9,9].map (row "n"),false) := by
   rw [observed_iff]; decide +kernel
+
+theorem inherited_copy_shape : ∃ w, Alternatives inheritedCopy w ∧ w.names =
+    [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),
+      (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
+  obtain ⟨_,v,_⟩ := inherited_seen
+  exact (inherited_copy_at v).2.2
 
 theorem inherited_copy_arms : ∃ w, Arms 143 inheritedCopy w ∧ w.names =
     [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),

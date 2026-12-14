@@ -80,14 +80,34 @@ theorem CheckedList.trace (all : CheckedList 143 es w) :
       (by change "step.x" ≠ "self"; decide) sum
       (.any _ es (all.form (empty.push "x") rfl both dispatch names))
 
-private theorem map_head {visit : SExpr → Option Span} {e : SExpr} {es : List SExpr}
+private theorem head_span {x : Option Span} {xs : List (Option Span)}
     {walk : List (Option Span) → Option Nat} {last}
-    (hit : walk ((e::es).map visit) = some last) (fail : walk (none :: es.map visit) = none) :
-    ∃ q, visit e = some q ∧ walk (some q :: es.map visit) = some last := by
-  rw [List.map_cons] at hit
-  cases h : visit e with
-  | none => rw [h,fail] at hit; contradiction
-  | some q => exact ⟨q,rfl,by rwa [h] at hit⟩
+    (hit : walk (x :: xs) = some last) (fail : walk (none :: xs) = none) :
+    ∃ q, x = some q ∧ walk (some q :: xs) = some last := by
+  cases x with
+  | none => rw [fail] at hit; contradiction
+  | some q => exact ⟨q,rfl,hit⟩
+
+/-- Skip each successfully visited statement, retaining the right
+bound of the suffix. This uses the same ordered walk for guards and
+bindings and leaves the depth of the tail visit unchanged. -/
+theorem suffix_end {d p ss e} (ok : Syntax.SuffixAt d p ss e) : e.sp.hi ≤ p.hi := by
+  induction ss generalizing p with
+  | nil => exact (Mixed.within ok.nil).2.2
+  | cons s ss ih =>
+    obtain ⟨q,last,hit,order,bound⟩ := ok
+    rw [List.map_cons,List.cons_append] at order
+    obtain ⟨sp,_,order⟩ := head_span order rfl
+    conv at order => lhs; whnf
+    split at order
+    · contradiction
+    exact ih (p := ⟨sp.hi,p.hi⟩) ⟨q,last,hit,order,bound⟩
+
+/-- The block reserves a closing byte even after a nonempty prefix. -/
+theorem block_room {outer p ss e} (loc : Syntax.Located outer (blockAt p (ss,e))) :
+    e.sp.hi < p.hi := by
+  obtain ⟨_,_,_,lt,body⟩ := loc.suffix
+  exact Nat.lt_of_le_of_lt (suffix_end body) lt
 
 /-- Each remaining sibling starts after the previous end. Equality
 is allowed at a shared boundary, but the parent must close later. -/
@@ -133,7 +153,8 @@ theorem choice_ranges {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
       change some lo = some last at order
       simp [Option.some.inj order,OrderedIn]
     | cons e es ih =>
-      obtain ⟨q,visit,order⟩ := map_head order rfl
+      rw [List.map_cons] at order
+      obtain ⟨q,visit,order⟩ := head_span order rfl
       conv at order => lhs; whnf
       split at order
       · contradiction
@@ -153,6 +174,13 @@ theorem choice_ranges {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
         obtain ⟨loc,l,r⟩ := tail x later
         exact ⟨loc,by omega,r⟩
       · exact fun x mem => Nat.le_trans inside.2.2 (tail x mem).2.1
+
+/-- The same walk that separates siblings supplies the tail endpoint
+and the location needed to descend through another choice. -/
+theorem OrderedIn.block {p b ss e} (ranges : OrderedIn p lo es)
+    (mem : blockAt b (ss,e) ∈ es) : Syntax.Located b e ∧ e.sp.hi < b.hi := by
+  have loc := (ranges.1 _ mem).1
+  exact ⟨loc.tight.group,block_room loc⟩
 
 theorem choice_placed {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
     ∀ e ∈ es, Syntax.Located p e ∧ p.lo + 1 ≤ e.sp.lo ∧ e.sp.hi < p.hi :=

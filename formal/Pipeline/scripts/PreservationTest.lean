@@ -128,7 +128,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.OrderedIn.cons, ``ChoiceList.choice_ranges, ``ChoiceList.root_ranges,
       ``ChoiceList.Branches.place, ``ChoiceList.Alternatives.place, ``ChoiceList.Alternatives.accepted,
       ``ChoiceList.guarded_copy_shape, ``ChoiceList.inherited_copy_shape,
-      ``ChoiceList.read_pair_order, ``ChoiceList.read_pair_control] do
+      ``ChoiceList.read_pair_order, ``ChoiceList.read_pair_control,
+      ``ChoiceList.suffix_end, ``ChoiceList.block_room, ``ChoiceList.OrderedIn.block,
+      ``ChoiceList.guarded_copy_at, ``ChoiceList.inherited_copy_at, ``ChoiceList.copy_room_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1057,7 +1059,35 @@ private def siblingOrder : IO Unit := do
           (Fragment.bounded g "demo").isNone do
         throw (IO.userError s!"expected sibling order failure at {a}, {b}, nested={nested}")
 
+/-- Leave all inner spans fixed. Removing just the closing byte
+preserves source typing and size but invalidates the span walk. -/
+private def blockRoom : IO Unit := do
+  let short := fun label es nodes depth => do
+    let g := ChoiceList.model es
+    let some raw := Fragment.read g "demo" | throw (IO.userError s!"{label} failed source typing")
+    unless raw.size.nodes == nodes && raw.size.depth == depth &&
+        !Fragment.wellFormed g && (Fragment.bounded g "demo").isNone do
+      throw (IO.userError s!"{label} did not isolate the missing closing byte")
+  short "guarded return" (ChoiceList.guardedCopyAt 173) 79 10
+  short "choice tail" (ChoiceList.inheritedCopyAt 196 175) 85 13
+  short "inner return" (ChoiceList.inheritedCopyAt 197 174) 85 13
+  let max : Int := 9223372036854775807
+  for nested in [false,true] do
+    let arms := fun stop =>
+      let es := [ChoiceList.blockAt ⟨154,stop⟩ (ChoiceList.outerBody,
+        ChoiceList.anyAt ⟨162,184⟩ [readX 163,readName "y" 173]),readX 185]
+      [readX 143] ++ (if nested then [ChoiceList.anyAt ⟨153,196⟩ es] else es) ++ [readX 196]
+    let tight := ChoiceList.model (arms 185)
+    let some src := Fragment.bounded tight "demo" | throw (IO.userError "tight block refused")
+    short s!"interleaved prefix nested={nested}" (arms 184) src.size.nodes src.size.depth
+    for (n,ns,err) in [(0,[2,4,3,2,2],false),(2,[4,4,4],false),
+        (max-3,[max-1,max-1,max-1],false),(max-2,[max,max,max],true)] do
+      let _ ← check "tight block" tight n ns err (report := false)
+    let .ok st := Pipeline.Surface.Front.run tight "demo" | throw (IO.userError "tight block check failed")
+    localReads st [(150,"x"),(155,"x"),(157,"y"),(160,"x"),(170,"x"),(180,"y"),(192,"x"),(203,"x")]
+
 #eval show IO Unit from do
+  blockRoom
   siblingOrder
   choiceBoundaries
   bareMutations
