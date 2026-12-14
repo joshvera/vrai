@@ -297,6 +297,8 @@ experimental-preservation:
     Cases.ReceiverSafety.Flat.Forest.raw Cases.ReceiverSafety.Flat.Forest.safety Cases.ReceiverSafety.Flat.Forest.control
     Cases.ReceiverSafety.GuardedShift.traversal Cases.ReceiverSafety.GuardedShift.fits Cases.ReceiverSafety.GuardedShift.parts
     Cases.ReceiverSafety.GuardedShift.raw Cases.ReceiverSafety.GuardedShift.safety Cases.ReceiverSafety.GuardedShift.control
+    Cases.ReceiverSafety.Flat.Gated.traversal Cases.ReceiverSafety.Flat.Gated.parts Cases.ReceiverSafety.Flat.Gated.raw
+    Cases.ReceiverSafety.Flat.Gated.retained Cases.ReceiverSafety.Flat.Gated.safety Cases.ReceiverSafety.Flat.Gated.control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -518,10 +520,35 @@ experimental-preservation:
     guarded upper verify=true refute=false
     guarded violation verify=false refute=true
     guarded underflow verify=false refute=true
-    guarded recordings and both receiver hits checked = true""".splitlines()
+    guarded recordings and both receiver hits checked = true
+    gated forest reset n=0 -> [-3, 1], error=false
+    gated forest underflow n=-3 -> [-3, 1, 1, 1], error=true
+    gated forest second sum n=9223372036854775806 -> [-3, 1], error=true
+    gated forest first sum n=9223372036854775807 -> [-3, 1], error=true
+    gated n=0 events=0 errors=[] matched=true
+    gated n=-3 events=3 errors=[false, true, false] matched=true
+    gated n=9223372036854775806 events=1 errors=[true] matched=true
+    gated n=9223372036854775807 events=1 errors=[true] matched=true
+    endpoint gated forest failure some (false, true, false) member=true clean=true replay=true
+    endpoint gated forest dirty survivor none member=true clean=false replay=false
+    gated forest duplicates n=-3 -> [-3, 1, 1, 1, 1], error=false
+    gated equality n=-2 -> [-3, 1], error=false
+    endpoint gated boundary some (false, false, false) member=true clean=true replay=false
+    gated non-strict mutation adds [1,-1,1] at -2 = true
+    gated forest shift violation n=-3 -> [-3, 1, 2, 1, 1], error=false
+    endpoint gated named violation some (false, false, true) member=true clean=true replay=true
+    gated reentry n=-5 -> [-3, -5, -1, 1], error=false
+    endpoint gated leaf reentry some (false, false, false) member=true clean=true replay=false
+    gated literal violation n=-3 -> [-3, 2, 1, 1], error=false
+    gated repeat verify=true refute=false
+    gated upper verify=true refute=false
+    gated literal verify=false refute=true
+    gated shift verify=false refute=true
+    gated error verify=false refute=true
+    gated recordings, both receivers, overlap and strict containment checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 783 or len(set(observations)) != 221:
+    if len(set(audits)) != 789 or len(set(observations)) != 246:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

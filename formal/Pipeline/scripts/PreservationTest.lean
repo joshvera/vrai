@@ -298,7 +298,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Forest.traversal, ``ReceiverSafety.Flat.Forest.fits, ``ReceiverSafety.Flat.Forest.parts,
       ``ReceiverSafety.Flat.Forest.raw, ``ReceiverSafety.Flat.Forest.safety, ``ReceiverSafety.Flat.Forest.control,
       ``ReceiverSafety.GuardedShift.traversal, ``ReceiverSafety.GuardedShift.fits, ``ReceiverSafety.GuardedShift.parts,
-      ``ReceiverSafety.GuardedShift.raw, ``ReceiverSafety.GuardedShift.safety, ``ReceiverSafety.GuardedShift.control] do
+      ``ReceiverSafety.GuardedShift.raw, ``ReceiverSafety.GuardedShift.safety, ``ReceiverSafety.GuardedShift.control,
+      ``ReceiverSafety.Flat.Gated.traversal, ``ReceiverSafety.Flat.Gated.parts, ``ReceiverSafety.Flat.Gated.raw,
+      ``ReceiverSafety.Flat.Gated.retained, ``ReceiverSafety.Flat.Gated.safety, ``ReceiverSafety.Flat.Gated.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2235,6 +2237,73 @@ private def guardedShift : IO Unit := do
     let .error _ := trFull corrupt | throw (IO.userError "corrupt guarded receiver translated")
   IO.println "guarded recordings and both receiver hits checked = true"
 
+open ReceiverSafety.Flat.Gated (modelOf exampleTree sourceEvents targetEvents) in
+open ReceiverSafety (shifted) in
+private def gatedForest : IO Unit := do
+  let low := SpockIR.i64min
+  let es := exampleTree low
+  let g := modelOf es
+  let m ← check "gated forest reset" g 0 [-3,1] false
+  let _ ← check "gated forest underflow" g (-3) [-3,1,1,1] true
+  let _ ← check "gated forest second sum" g (i64max-1) [-3,1] true
+  let _ ← check "gated forest first sum" g i64max [-3,1] true
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "gated source refused")
+  let .any [a,.req guard (.any [x,.any [y,z]]),b] := m.next
+    | throw (IO.userError "gated nesting lost")
+  for (n,values) in [(0,[]),(-3,[1,low-3,1]),(i64max-1,[i64max+1]),(i64max,[i64max+1])] do
+    let before := sourceEvents src.layout es n
+    let after := targetEvents m.cfg guard [x,y,z] n
+    unless decide (before = values.map Order.raw) && decide (after = values.map Order.typed) &&
+        decide (m.evA (targetEnv n) a = ([.int (-3)],false)) &&
+        decide (m.evA (targetEnv n) b = ([.int 1],false)) do
+      throw (IO.userError s!"gated event mismatch at {n}")
+    IO.println s!"gated n={n} events={after.length} errors={after.map Prod.snd} matched=true"
+  checkEnd "gated forest failure" g [.int (-3),.int 0] true true true (some (false,true,false))
+  checkEnd "gated forest dirty survivor" g [.int 1,.int (-3),.int 0] true false false none
+  let safe ← check "gated forest duplicates" (modelOf (exampleTree 4)) (-3) [-3,1,1,1,1] false
+  let strict := modelOf (exampleTree 1)
+  let edge ← check "gated equality" strict (-2) [-3,1] false
+  checkEnd "gated boundary" strict [.int (-2),.int (-3),.int 0] true true false
+    (some (false,false,false))
+  let .any [l,.req (.lt p q) body,r] := edge.next | throw (IO.userError "gated comparison lost")
+  let changed := edge.evA (targetEnv (-2)) (.any [l,.req (.le p q) body,r])
+  unless decide (changed = ([-3,1,-1,1,1].map Val.int,false)) do
+    throw (IO.userError "gated comparison mutation missed")
+  IO.println "gated non-strict mutation adds [1,-1,1] at -2 = true"
+  let bad := modelOf (exampleTree 5)
+  let high ← check "gated forest shift violation" bad (-3) [-3,1,2,1,1] false
+  checkEnd "gated named violation" bad [.int 2,.int (-3),.int 0] true true true
+    (some (false,false,true))
+  let pair := fun b => modelOf [result 152 b,shifted 162 4]
+  let again ← check "gated reentry" (pair (-5)) (-5) [-3,-5,-1,1] false
+  checkEnd "gated leaf reentry" (pair (-5)) [.int (-1),.int (-5),.int (-3),.int 0]
+    true true false (some (false,false,false))
+  let lit ← check "gated literal violation" (pair 2) (-3) [-3,2,1,1] false
+  for (label,t,ok) in [("repeat",again,true),("upper",safe,true),("literal",lit,false),
+      ("shift",high,false),("error",m,false)] do
+    let verified := Pipeline.verifyCK t 16
+    let refuted := Pipeline.refuteCB t 16
+    unless verified == ok && refuted == !ok do
+      throw (IO.userError s!"{label} gated verdict mismatch")
+    IO.println s!"gated {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "gated front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(122,123),(115,125),(128,132),(128,134),(137,138),
+      (141,142),(128,142),(145,146),(128,146),(159,160),(152,162),(170,174),(170,176),
+      (179,199),(170,199),(163,201),(208,209),(201,211),(226,227),(219,229),
+      (265,269),(300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"gated recordings mismatch {writes}")
+  for p in [128,170] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing gated receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt gated receiver translated")
+  for invalid in [modelOf [result 152 1,shifted 161 4],modelOf [shifted 180 4]] do
+    unless (Fragment.read invalid "demo").isSome && !Fragment.wellFormed invalid &&
+        (Fragment.bounded invalid "demo").isNone do
+      throw (IO.userError "gated overlap or endpoint admitted")
+  IO.println "gated recordings, both receivers, overlap and strict containment checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2726,6 +2795,7 @@ private def deadlockControls : IO Unit := do
   flatReceiver
   nestedReceiver
   guardedShift
+  gatedForest
   namedEquivalence
   namedForward
   invariantMove
