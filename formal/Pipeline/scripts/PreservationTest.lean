@@ -41,6 +41,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRNamed
 import Pipeline.Surface.Tr.Preservation.ScalarIREnd
 import Pipeline.Surface.Tr.Preservation.ScalarIRFaults
 import Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes
+import Pipeline.Surface.Tr.Preservation.ScalarIRFirst
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -610,7 +611,13 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.zero_predecessor,
       ``LexicalGuard.ThreeArm.File.prefix_iff,
       ``LexicalGuard.ThreeArm.File.fault_prefixes,
-      ``LexicalGuard.ThreeArm.File.first_fault] do
+      ``LexicalGuard.ThreeArm.File.first_fault,
+      ``LexicalGuard.ThreeArm.File.earliest_prefix,
+      ``LexicalGuard.ThreeArm.File.earlier_safe,
+      ``LexicalGuard.ThreeArm.File.first_named_state,
+      ``LexicalGuard.ThreeArm.File.first_named_iff,
+      ``LexicalGuard.ThreeArm.File.extract_named,
+      ``LexicalGuard.ThreeArm.File.first_named] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -4024,6 +4031,38 @@ private def unaryPrefixes : IO Unit := do
       (c.inModel prev dst).toOption == some true do throw (IO.userError "missing earlier violation")
   IO.println "unary prefix MAX-2 violates safe before the guard error at MAX-1"
 
+/- Scan chronological prefixes of the supplied newest-first lists.
+Check the visits themselves, including any repeats before the first hit. -/
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def checkFirst (label : String) (k : Int) (tr : List Val)
+    (expected : Option (List Val)) (last : Option (Bool × Bool)) : IO Unit := do
+  checkUnaryNamed ("first " ++ label) k tr last
+  let some src := Fragment.bounded (File.family k) "demo" | throw (IO.userError "first validity")
+  let .ok t := accept (File.family k) "demo" | throw (IO.userError "first acceptance")
+  let c := Dump.Unary.run k
+  let visits := (List.range tr.length).map fun i => tr.drop (tr.length - (i+1))
+  let source := visits.find? fun p => sourceHit src p 0
+  let typed := visits.find? fun p => replayNamedInvC t.model.M p 0
+  let ir := visits.find? fun p => (irEndpoint c p).any fun n =>
+    (c.predicate 1 (state n)).toOption == some false
+  unless source == expected && typed == expected && ir == expected do
+    throw (IO.userError s!"earliest {label} mismatch")
+  IO.println s!"unary earliest {label} found={expected.isSome} length={repr (expected.map List.length)}"
+
+private def unaryFirst : IO Unit := do
+  let hit := [Val.int 2,.int 1,.int 0]
+  let delayed := [Val.int 2,.int 1,.int 1,.int 0]
+  let bad := some (false,false)
+  let good := some (true,false)
+  checkFirst "exact" 0 hit (some hit) bad
+  checkFirst "multiple" 0 (.int 3 :: hit) (some hit) bad
+  checkFirst "repeated" 0 (.int 2 :: .int 1 :: delayed) (some delayed) bad
+  checkFirst "return" 0 (.int 1 :: hit) (some hit) good
+  checkFirst "crossed" 1 hit none none
+  checkFirst "stable" 1 [.int 0,.int 0] none good
+  checkFirst "fault" i64max [.int (1-i64max),.int 0] none (some (true,true))
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4547,6 +4586,7 @@ private def deadlockControls : IO Unit := do
   unaryEnds
   unaryFaults
   unaryPrefixes
+  unaryFirst
   namedEquivalence
   namedForward
   invariantMove
