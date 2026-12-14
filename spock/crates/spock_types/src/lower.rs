@@ -165,8 +165,7 @@ pub(crate) fn lower_declarations(
         effects.file = std::borrow::Cow::Owned(p.file);
         effects.pure = p.impls;
     }
-    lower_prepared(&effects, scope, None, HashMap::new(), None, true, None)
-        .map(|loaded| loaded.program)
+    lower_prepared(&effects, scope, None, Vec::new(), None, true, None).map(|loaded| loaded.program)
 }
 
 pub(crate) fn lower_files(
@@ -177,22 +176,26 @@ pub(crate) fn lower_files(
     contracts: Option<&mut Vec<crate::Contract>>,
 ) -> Result<crate::Loaded, Vec<Diagnostic>> {
     let one = |d: Diagnostic| vec![d];
-    let (base_model, bindings, display_name) = match model {
+    let (base_model, pairs) = match model {
         Some(spec) => {
             let (base, pairs) = parse_model_spec(spec);
-            let map: HashMap<String, String> =
-                pairs.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
-            let display = if map.is_empty() { None } else { Some(spec.to_owned()) };
-            (Some(base), map, display)
+            (Some(base), pairs)
         }
-        None => (None, HashMap::new(), None),
+        None => (None, Vec::new()),
     };
+    let display_name = model.filter(|_| !pairs.is_empty()).map(str::to_owned);
     let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
         .map_err(|d| vec![d])?;
     let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
-    let resolved = crate::effects::resolve(file, base_model, &bindings).map_err(one)?;
-    // The effect traits are gone from the resolved file: their bindings are spent.
-    let bindings = bindings.into_iter().filter(|(t, _)| !resolved.ifaces.contains(t)).collect();
+    // Effect resolution consumes a name map. Keep every remaining trait choice
+    // until short, full and aliased spellings can be compared by concrete ID.
+    let named = pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect();
+    let resolved = crate::effects::resolve(file, base_model, &named).map_err(one)?;
+    let bindings = pairs
+        .into_iter()
+        .filter(|(t, _)| !resolved.ifaces.contains(*t))
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
     let file: &ast::File = &resolved.file;
     let model = resolve_model(file, base_model).map_err(one)?;
     lower_prepared(&resolved, scope, Some(model), bindings, display_name, allow_abstract, contracts)
@@ -204,7 +207,7 @@ fn lower_prepared<'a>(
     resolved: &'a crate::effects::Resolved<'_>,
     mut units: Vec<Unit<'a>>,
     model: Option<ResolvedModel<'_>>,
-    trait_bindings: HashMap<String, String>,
+    trait_bindings: Vec<(String, String)>,
     display_model_name: Option<String>,
     allow_abstract: bool,
     contracts: Option<&mut Vec<crate::Contract>>,
@@ -1099,7 +1102,7 @@ struct Lowerer<'a> {
     /// Traits declared across all units, keyed by qualified name.
     traits: HashMap<String, TraitDef<'a>>,
     /// Trait bindings parsed from `[Trait=Impl]` in the selected model name.
-    trait_bindings: HashMap<String, String>,
+    trait_bindings: Vec<(String, String)>,
     /// Current `Self` type while lowering a `trait` or `impl` signature/body.
     self_ty: Option<Ty>,
     /// Struct fields whose declared type is `any Trait`: `(struct_id, field_idx) -> trait_key`.

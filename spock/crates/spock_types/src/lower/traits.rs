@@ -113,7 +113,9 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
     let Some(inner) = rest.strip_suffix(']') else {
         return (spec, Vec::new());
     };
-    // The last '=' separates the binding. Earlier ones may belong to inclusive ranges.
+    // Either side can contain inclusive ranges inside type arguments.
+    // Only a top-level '=' separates an interface from its implementation.
+    let mut key = None;
     let mut bindings = Vec::new();
     // bound_text groups conditionals and complex expressions in parentheses.
     // Comparisons inside them cannot open or close a type argument list. Tuples
@@ -128,19 +130,21 @@ pub(crate) fn parse_model_spec(spec: &str) -> (&str, Vec<(&str, &str)>) {
             _ if parens != 0 => continue,
             '<' => angles += 1,
             '>' => angles = angles.saturating_sub(1),
+            '=' if angles == 0 && key.is_none() => {
+                key = Some(inner[start..i].trim());
+                start = i + 1;
+            }
             ',' if angles == 0 => {
-                let part = inner[start..i].trim();
-                if let Some((tr, imp)) = part.rsplit_once('=') {
-                    bindings.push((tr.trim(), imp.trim()));
+                if let Some(tr) = key.take() {
+                    bindings.push((tr, inner[start..i].trim()));
                 }
                 start = i + 1;
             }
             _ => {}
         }
     }
-    let tail = inner[start..].trim();
-    if let Some((tr, imp)) = tail.rsplit_once('=') {
-        bindings.push((tr.trim(), imp.trim()));
+    if let Some(tr) = key {
+        bindings.push((tr, inner[start..].trim()));
     }
     (base, bindings)
 }
@@ -591,10 +595,34 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
             }
             let slot = slots.len();
             displays.push((display, slot));
-            let mut matching = Vec::new();
+            // A short name is sufficient only among the implementations of
+            // this particular instance. Keep the impl substitution for collisions.
+            let mut matches = Vec::new();
+            let mut counts = HashMap::new();
             for (iu, imp, key) in impls.get(&instance.base).into_iter().flatten() {
-                if impl_matches_ast(units, &mut names, *iu, imp, &instance.args) {
-                    matching.push(key.as_str());
+                if let Some(subst) = impl_substitution(units, &mut names, *iu, imp, &instance.args)
+                {
+                    *counts.entry(key).or_insert(0usize) += 1;
+                    matches.push((*iu, *imp, key, subst));
+                }
+            }
+            let mut matching = Vec::new();
+            for (unit, imp, key, subst) in matches {
+                let choice = if counts.get(key) == Some(&1) {
+                    key.clone()
+                } else {
+                    let args: Vec<_> = imp
+                        .ty_args
+                        .iter()
+                        .map(|arg| {
+                            let written = names.intern(units, unit, arg, &subst);
+                            names.resolve(units, written)
+                        })
+                        .collect();
+                    names.display(key, &args)
+                };
+                if !matching.contains(&choice) {
+                    matching.push(choice);
                 }
             }
             slots.insert(instance, slot);
@@ -605,12 +633,12 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
             continue;
         }
         let mut combos = vec![Vec::new()];
-        for impls in options {
+        for impls in &options {
             let mut next = Vec::new();
             for combo in &combos {
-                for key in &impls {
+                for key in impls {
                     let mut choices = combo.clone();
-                    choices.push(*key);
+                    choices.push(key);
                     next.push(choices);
                 }
             }
@@ -625,18 +653,18 @@ fn expand_models_units(units: &[Unit<'_>]) -> Vec<String> {
     out
 }
 
-fn impl_matches_ast(
+fn impl_substitution(
     units: &[Unit<'_>],
     names: &mut TypeLabels,
     imp_unit: usize,
     imp: &ast::ImplItem,
     arg_labels: &[LabelId],
-) -> bool {
+) -> Option<HashMap<String, LabelId>> {
     if imp.trait_args.len() != arg_labels.len() {
-        return false;
+        return None;
     }
     let params: HashSet<&str> = imp.type_params.iter().map(|p| p.text.as_str()).collect();
-    let mut bound: HashMap<&str, LabelId> = HashMap::new();
+    let mut bound: HashMap<String, LabelId> = HashMap::new();
     for (pat, actual) in imp.trait_args.iter().zip(arg_labels.iter()) {
         if let TypeExprKind::Path(p, pargs) = &pat.kind
             && p.segments.len() == 1
@@ -647,17 +675,17 @@ fn impl_matches_ast(
             if let Some(&prev) = bound.get(name)
                 && prev != *actual
             {
-                return false;
+                return None;
             }
-            bound.insert(name, *actual);
+            bound.insert(name.to_owned(), *actual);
         } else {
             let pat_label = names.intern(units, imp_unit, pat, &HashMap::new());
             if names.resolve(units, pat_label) != *actual {
-                return false;
+                return None;
             }
         }
     }
-    true
+    (bound.len() == imp.type_params.len()).then_some(bound)
 }
 
 fn resolve_model_traits<'a>(
@@ -821,8 +849,8 @@ impl Lowerer<'_> {
             &self.label_subst,
         );
         let mut choices = self.generic_bindings.get(&instance).cloned().unwrap_or_default();
-        for spelling in [key, &display, base] {
-            if let Some(choice) = self.trait_bindings.get(spelling)
+        for (spelling, choice) in &self.trait_bindings {
+            if (spelling == key || spelling == &display || spelling == base)
                 && !choices.contains(choice)
             {
                 choices.push(choice.clone());
@@ -1002,17 +1030,18 @@ impl<'a> Lowerer<'a> {
         }
 
         // 3. Validate `[Trait=Impl]` model-name bindings.
-        let name_bindings = self.trait_bindings.clone();
-        for tr_name in name_bindings.keys() {
+        let mut name_bindings = HashMap::new();
+        for (tr_name, choice) in &self.trait_bindings {
             let base = tr_name.split_once('<').map(|(b, _)| b).unwrap_or(tr_name.as_str());
-            if !self.traits.contains_key(tr_name) && !self.generic_traits.contains_key(base) {
+            if self.traits.contains_key(tr_name) {
+                name_bindings.insert(tr_name.clone(), choice.clone());
+            } else if !self.generic_traits.contains_key(base) {
                 return err(Span::default(), format!("there's no trait {tr_name}"));
             }
         }
 
         if let Some(model) = &self.model
-            && let Some(spec) = &self.display_model_name
-            && name_bindings.keys().any(|k| k.contains('<'))
+            && self.trait_bindings.iter().any(|(k, _)| k.contains('<'))
         {
             let inventory = discover(&self.units, &mut self.type_labels, Some(&model.name.text));
             let mut spellings =
@@ -1030,10 +1059,10 @@ impl<'a> Lowerer<'a> {
             }
             // Keep repeated keys too. A short and a full implementation name
             // can agree, so compare concrete IDs when matching the impls.
-            for (display, choice) in parse_model_spec(spec).1 {
+            for (display, choice) in &self.trait_bindings {
                 if let Some(instance) = spellings.get(display) {
                     let choices = self.generic_bindings.entry(instance.clone()).or_default();
-                    if !choices.iter().any(|value| value == choice) {
+                    if !choices.contains(choice) {
                         choices.push(choice.to_owned());
                     }
                 }

@@ -2209,3 +2209,98 @@ fn equivalent_cells_keep_effect_opt_in_and_its_written_name() {
         assert!(load("ranges.spock", &each, Some(name)).unwrap().has_ops());
     }
 }
+
+fn slot_cells() -> String {
+    equivalent_cells()
+        .replace("struct Bit { v: Bool }\nstruct Other { v: Bool }", "struct Slot<T> { v: Bool }")
+        .replace("for Bit", "for Slot<Bool>")
+        .replace("for Other", "for Slot<Int>")
+        .replace("Bit { v:", "Self { v:")
+        .replace("Other { v:", "Self { v:")
+}
+
+#[test]
+fn colliding_implementation_names_identify_both_concrete_models() {
+    let src = slot_cells();
+    let names = models(&spock_syntax::parse(&src).unwrap());
+    assert_eq!(
+        names,
+        ["m[Cell<R>=Slot<Bool>, Cell<Q>=Slot<Bool>]", "m[Cell<R>=Slot<Int>, Cell<Q>=Slot<Int>]",]
+    );
+    for (name, implementation) in names.iter().zip(["Slot<Bool>", "Slot<Int>"]) {
+        check_cells(&src, name, [(implementation, "Bool"); 2]);
+    }
+}
+
+#[test]
+fn colliding_short_choices_are_ambiguous_in_names_and_pins() {
+    let src = slot_cells();
+    for (source, name) in [
+        (src.clone(), "m[Cell<R>=Slot, Cell<Q>=Slot]"),
+        (src.clone(), "m[Cell<Bool>=Slot]"),
+        (src.replace("model m {", "model m { type Cell<Q> = Slot;"), "m"),
+    ] {
+        let error = load("ranges.spock", &source, Some(name)).expect_err(name);
+        assert!(
+            error.message.contains("ambiguous") && error.message.contains("Slot"),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn repeated_canonical_choices_must_agree() {
+    let src = &cell_spellings(&equivalent_cells())[2];
+    for (a, b) in [("Bit", "Other"), ("Other", "Bit")] {
+        let name = format!("m[Cell<Bool>={a}, Cell<Bool>={a}]");
+        check_cells(src, &name, [(a, "Bool"); 2]);
+        conflicting_cells(src, &format!("m[Cell<Bool>={a}, Cell<Bool>={b}]"));
+    }
+}
+
+#[test]
+fn slot_choices_are_local_to_the_resolved_trait_arguments() {
+    let src = slot_cells().replace("type Q = Bool;", "type Q = Int;");
+    let name = "m[Cell<R>=Slot, Cell<Q>=Slot]";
+    let expected = [("Slot<Bool>", "Bool"), ("Slot<Int>", "Int")];
+    assert_eq!(models(&spock_syntax::parse(&src).unwrap()), [name]);
+    check_cells(&src, name, expected);
+    for name in [
+        "m[Cell<Bool>=Slot, Cell<Bool>=Slot<Bool>, Cell<Q>=Slot]",
+        "m[Cell<Bool>=Slot<Bool>, Cell<Bool>=Slot, Cell<Q>=Slot]",
+    ] {
+        check_cells(&src, name, expected);
+    }
+    let pin = src.replace("model m {", "model m { type Cell<R> = Slot;");
+    check_cells(&pin, "m[Cell<Q>=Slot]", expected);
+}
+
+#[test]
+fn colliding_templates_substitute_target_arguments_and_keep_range_delimiters() {
+    let src = slot_cells()
+        .replace("impl Cell<R> for Slot<Bool>", "impl<T> Cell<T> for Slot<T>")
+        .replace("type R = Bool; type Q = Bool;", "type R = 0..3; type Q = R;");
+    let names = models(&spock_syntax::parse(&src).unwrap());
+    assert_eq!(
+        names,
+        ["m[Cell<R>=Slot<0..=2>, Cell<Q>=Slot<0..=2>]", "m[Cell<R>=Slot<Int>, Cell<Q>=Slot<Int>]",]
+    );
+    for (name, implementation) in names.iter().zip(["Slot<0..=2>", "Slot<Int>"]) {
+        check_cells(&src, name, [(implementation, "0..=2"); 2]);
+    }
+}
+
+#[test]
+fn concrete_slot_choices_agree_with_full_pins_and_repeats() {
+    let src = slot_cells();
+    for (a, b) in [("Slot<Bool>", "Slot<Int>"), ("Slot<Int>", "Slot<Bool>")] {
+        let pinned = src.replace("model m {", &format!("model m {{ type Cell<Q> = {a};"));
+        assert_eq!(models(&spock_syntax::parse(&pinned).unwrap()), ["m"]);
+        check_cells(&pinned, "m", [(a, "Bool"); 2]);
+        let name = format!("m[Cell<Bool>={a}, Cell<Bool>={a}]");
+        check_cells(&src, &name, [(a, "Bool"); 2]);
+        conflicting_cells(&src, &format!("m[Cell<Bool>={a}, Cell<Bool>={b}]"));
+        conflicting_cells(&pinned, &format!("m[Cell<R>={b}]"));
+    }
+}

@@ -444,6 +444,31 @@ impl<'a> Lowerer<'a> {
         Ok(lowered == concrete)
     }
 
+    // A short name may refer to several monomorphizations. Use exactly the
+    // same lookup for pins, named selections and later calls on a cached trait.
+    fn named_impl<'i>(
+        &self,
+        impls: &'i [TraitImpl<'a>],
+        name: &str,
+        instance: &str,
+        span: Span,
+    ) -> R<Option<&'i TraitImpl<'a>>> {
+        let mut matches = impls.iter().filter(|imp| {
+            imp.ty_key == name
+                || name.strip_prefix(&self.units[imp.unit].prefix) == Some(&imp.item.ty.text)
+        });
+        let found = matches.next();
+        if matches.next().is_some() {
+            return err(
+                span,
+                format!(
+                    "ambiguous implementation {name} for {instance}; specify its type arguments"
+                ),
+            );
+        }
+        Ok(found)
+    }
+
     /// Instantiates a generic trait `Net<Node, Token>` into a concrete `TraitDef` entry in
     /// `self.traits["Net<Node, Token>"]`, returning `(inst_key, bound_struct_ty)`.
     pub(super) fn instantiate_generic_trait(
@@ -481,12 +506,8 @@ impl<'a> Lowerer<'a> {
             // A constructor outside the carrier can introduce a new written
             // spelling after this instance has already selected its impl.
             for choice in &choices {
-                if !def.impls.iter().any(|imp| {
-                    Some(imp.ty_id) == def.bound
-                        && (imp.ty_key == *choice
-                            || choice.strip_prefix(&self.units[imp.unit].prefix)
-                                == Some(&imp.item.ty.text))
-                }) {
+                let found = self.named_impl(&def.impls, choice, &inst_key, span)?;
+                if found.is_none_or(|imp| Some(imp.ty_id) != def.bound) {
                     return err(span, format!("conflicting implementations for {inst_key}"));
                 }
             }
@@ -496,7 +517,7 @@ impl<'a> Lowerer<'a> {
 
         // 1. Find all matching `impl<..> Net<..> for Target<..>` templates.
         let templates = self.generic_trait_impls.get(&base_key).cloned().unwrap_or_default();
-        let mut matched: Vec<(TraitImpl<'a>, String, HashMap<String, Ty>)> = Vec::new();
+        let mut matched: Vec<(TraitImpl<'a>, HashMap<String, Ty>)> = Vec::new();
         for (imp_unit, imp) in templates {
             let Some(impl_subst) =
                 self.match_type_args(&imp.type_params, &imp.trait_args, &arg_tys, imp_unit)?
@@ -528,18 +549,14 @@ impl<'a> Lowerer<'a> {
                 );
             }
             let ty_key = self.program.def(ty_id).name.clone();
-            let short_key = format!("{}{}", self.units[imp_unit].prefix, imp.ty.text);
-            if matched.iter().any(|(existing, _, _)| existing.ty_id == ty_id) {
+            if matched.iter().any(|(existing, _)| existing.ty_id == ty_id) {
                 return err(imp.span, format!("{ty_key} already implements {inst_key}"));
             }
-            matched.push((
-                TraitImpl { unit: imp_unit, ty_key, ty_id, item: imp },
-                short_key,
-                impl_subst,
-            ));
+            matched.push((TraitImpl { unit: imp_unit, ty_key, ty_id, item: imp }, impl_subst));
         }
 
         // 2. Select which concrete impl is bound for this model.
+        let impls_only: Vec<_> = matched.iter().map(|(imp, _)| imp.clone()).collect();
         let entries = self.model.as_ref().map(|m| m.entries.clone()).unwrap_or_default();
         let mut pinned_target: Option<(&'a TypeExpr, Span)> = None;
         for entry in entries {
@@ -572,9 +589,9 @@ impl<'a> Lowerer<'a> {
             let found = if let TypeExprKind::Path(p, pargs) = &target.kind
                 && pargs.is_empty()
                 && let short = self.in_unit(0, |this| Ok(this.qualify(p)))?
-                && let Some((imp, _, _)) = matched.iter().find(|(_, sk, _)| *sk == short)
+                && let Some(imp) = self.named_impl(&impls_only, &short, &inst_key, pin_span)?
             {
-                Some(imp.clone())
+                Some(imp)
             } else {
                 let target_ty = self.in_unit(0, |this| this.ty(target))?;
                 let Type::Def(tid) = *self.program.ty(target_ty) else {
@@ -586,21 +603,17 @@ impl<'a> Lowerer<'a> {
                         ),
                     );
                 };
-                matched.iter().find(|(imp, _, _)| imp.ty_id == tid).map(|(i, _, _)| i.clone())
+                impls_only.iter().find(|imp| imp.ty_id == tid)
             };
             let Some(found) = found else {
                 return err(pin_span, format!("pinned target does not implement trait {inst_key}"));
             };
             bound_id = Some(found.ty_id);
-            bound_key = Some(found.ty_key);
+            bound_key = Some(found.ty_key.clone());
         }
         for impl_name in choices {
-            let found = matched
-                .iter()
-                .find(|(imp, sk, _)| imp.ty_key == impl_name || *sk == impl_name)
-                .map(|(i, _, _)| i.clone());
-            let Some(found) = found else {
-                let avail: Vec<&str> = matched.iter().map(|(i, _, _)| i.ty_key.as_str()).collect();
+            let Some(found) = self.named_impl(&impls_only, &impl_name, &inst_key, span)? else {
+                let avail: Vec<&str> = impls_only.iter().map(|i| i.ty_key.as_str()).collect();
                 return err(
                     span,
                     format!(
@@ -613,12 +626,11 @@ impl<'a> Lowerer<'a> {
                 return err(span, format!("conflicting implementations for {inst_key}"));
             }
             bound_id = Some(found.ty_id);
-            bound_key = Some(found.ty_key);
+            bound_key = Some(found.ty_key.clone());
         }
         if bound_id.is_none() {
-            let active: Vec<&TraitImpl<'a>> = matched
+            let active: Vec<&TraitImpl<'a>> = impls_only
                 .iter()
-                .map(|(imp, _, _)| imp)
                 .filter(|imp| self.units[imp.unit].active_impls.allows(&imp.item.ty.text))
                 .collect();
             if active.len() == 1 {
@@ -650,7 +662,6 @@ impl<'a> Lowerer<'a> {
 
         // 3. Register `TraitDef` in `self.traits[&inst_key]` BEFORE declaring impls (safe against
         //    recursive wrapper impls!).
-        let impls_only: Vec<TraitImpl<'a>> = matched.iter().map(|(i, _, _)| i.clone()).collect();
         self.traits.insert(
             inst_key.clone(),
             TraitDef {
@@ -664,7 +675,7 @@ impl<'a> Lowerer<'a> {
         );
 
         // 4. Declare & check conformance of EVERY matching impl, queuing their bodies.
-        for (imp, _, impl_subst) in &matched {
+        for (imp, impl_subst) in &matched {
             let impl_ty = self.intern(Type::Def(imp.ty_id));
             self.in_unit(imp.unit, |this| {
                 this.with_subst(impl_subst.clone(), |this| {
