@@ -1,0 +1,51 @@
+name: Experimental same-model KVS demo
+on:
+  push:
+    branches: [codex/same-model-demo]
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+      LEAN_NUM_THREADS: "2"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record the checkout and requested input before setup
+        run: |
+          out="$RUNNER_TEMP/same-model"
+          mkdir "$out"
+          echo "$GITHUB_SHA" > "$out/expected-sha"
+          git rev-parse HEAD 'HEAD^{tree}' > "$out/checkout"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cp research/same-model-demo/kvs.spock "$out/"
+          sha256sum "$out/kvs.spock" spock/Cargo.lock formal/{Pipeline,Surface}/lean-toolchain > "$out/inputs.sha256"
+      - uses: extractions/setup-just@v3
+      - name: Set up the CI toolchains without restoring build outputs
+        run: |
+          exec > "$RUNNER_TEMP/same-model/setup.log" 2>&1
+          rustup toolchain install 1.97 --profile minimal
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build from the push and run both checks
+        working-directory: research/same-model-demo
+        timeout-minutes: 135
+        run: just experimental-hosted "$RUNNER_TEMP/same-model"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: same-model-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/same-model
+          if-no-files-found: error
+          retention-days: 14

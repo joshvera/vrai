@@ -5,7 +5,24 @@ Use Python 3.11+ and prebuilt tools. From this directory run
 scratch directory and paths to the two exporters, the Lean pipeline and the
 F0022 integration test binary. For the independent Surface D0 comparison run
 `just experimental-d0 OUT LEAN SURFACE_IMPORTS` with the Lean executable and
-the matching Surface build's lib/lean directory. No recipe builds dependencies.
+the matching Surface build's lib/lean directory. These two recipes use the supplied binaries.
+
+## Hosted run
+
+A push to `codex/same-model-demo` runs the experimental workflow on GitHub.
+It checks out the push SHA and runs `just experimental-hosted` with a fresh
+evidence directory. The recipe builds the four tools and Surface imports
+from a clean archive of that commit. It uses the tracked AST exporter and
+stages the IR exporter as a Cargo example in the temporary copy. It restores
+no build outputs and consults no suite memo.
+
+Download `same-model-<sha>-<run_id>-<attempt>` even on failure. Compare
+`expected-sha` and `checkout` with the reviewed head. Inspect the model,
+version and hash files, setup and build logs, `demo.log`, `d0.log`, `d0.err`
+and the raw evidence under `run/`. Require a successful job and zero
+`hosted.exit`, `demo.exit` and `d0.exit`. A missing result leaves the run
+incomplete. Early failures can have only the Actions log. The artifact
+records one execution and does not authenticate a release.
 
 ## D1. One request
 
