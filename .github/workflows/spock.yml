@@ -26,11 +26,13 @@ jobs:
         with:
           workspaces: spock
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: extractions/setup-just@v3
       - name: tests of the crates F0014 changes
         working-directory: spock
         run: |
           sudo apt-get install -y -q z3
           rustup toolchain install 1.97 --profile minimal
+          just --justfile ../justfile experimental-scalar-named
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
       - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)

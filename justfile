@@ -381,3 +381,23 @@ effect-optin-compare work:
 
 # Run the complete pinned F0014 opt-in comparison in a new directory.
 effect-optin work candidate="HEAD": (effect-optin-build work candidate) (effect-optin-compare work) (effect-optin-reduce work)
+
+# Experimental #273. Keep the two backend results visible before the quiet suite.
+[private]
+experimental-scalar-named:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    cargo +1.97 test --locked -p spock_engine --lib search::scalar_panel_two:: -- --color never | awk '
+        { print }
+        $0 != "" { row[++n] = $0 }
+        END {
+            vm = "test search::scalar_panel_two::vm ... ok"
+            mc = "test search::scalar_panel_two::machine_code ... ok"
+            if (n != 4 || row[1] != "running 2 tests" ||
+                !((row[2] == vm && row[3] == mc) || (row[2] == mc && row[3] == vm)) ||
+                row[4] !~ /^test result: ok\. 2 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+\.[0-9]+s$/) {
+                print "Expected exactly one passing scalar panel two test per backend" > "/dev/stderr"
+                exit 1
+            }
+        }'
