@@ -4,7 +4,8 @@ import Pipeline.Surface.Tr.Preservation.DirectSafety
 
 Each arm returns either a signed literal or self.n plus a signed
 literal. A successful reset expansion alone cannot prove this family
-safe. Flat handles lists at arbitrary valid sites, including the two
+safe. Flat.Forest follows nested direct choices at valid sites and
+records their leaves in order. It includes flat lists and the two
 fixed ArmOrder layouts.
 -/
 
@@ -210,10 +211,10 @@ theorem ArmOrder.traversal (o : ArmOrder) (q b : Int) :
 theorem traversal (q b : Int) : Trace [] (arms q b) writes :=
   ArmOrder.shiftFirst.traversal q b
 
-private theorem field_input {lo hi e t env}
+private theorem field_input {lo hi e t env d}
     (fields : s.fields = [("n",.int)])
-    (run : expr s true 15 env true (some .state) (Witness.ret lo hi e) = some t) :
-    ∃ u, expr s true 14 env false (some .int) e = some u := by
+    (run : expr s true (d+1) env true (some .state) (Witness.ret lo hi e) = some t) :
+    ∃ u, expr s true d env false (some .int) e = some u := by
   unfold Witness.ret at run
   rw [expr] at run
   simp only [record,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
@@ -265,11 +266,11 @@ def ArmOrder.outputs (o : ArmOrder) (q b n : Int) : List Int × Bool :=
 def outputs (q b n : Int) : List Int × Bool :=
   if i64 (n+q) then ([n+q,b],false) else ([b],true)
 
-private theorem emit {n lo hi e z} (fields : s.fields = [("n",.int)])
-    (run : value s true 14 (receiver "n" n) (some .int) e = checked z) :
-    action s true 15 (receiver "n" n) (Witness.ret lo hi e) =
+private theorem emit {n lo hi e z d} (fields : s.fields = [("n",.int)])
+    (run : value s true d (receiver "n" n) (some .int) e = checked z) :
+    action s true (d+1) (receiver "n" n) (Witness.ret lo hi e) =
       if i64 z then ([row "n" z],false) else ([],true) := by
-  change (match buildRecord s (value s true 14) (receiver "n" n)
+  change (match buildRecord s (value s true d) (receiver "n" n)
       [(Witness.ident "n" (lo+4),some e)] with
     | some (.state r) => ([r],false)
     | _ => ([],true)) = _
@@ -279,8 +280,8 @@ private theorem emit {n lo hi e z} (fields : s.fields = [("n",.int)])
   unfold checked
   cases i64 z <;> rfl
 
-private theorem shift_value (n : Int) (p : Nat) (fq : i64 q = true) :
-    value s true 14 (receiver "n" n) (some .int) (shiftAt p q) =
+private theorem shift_value (d : Nat) (n : Int) (p : Nat) (fq : i64 q = true) :
+    value s true (d+3) (receiver "n" n) (some .int) (shiftAt p q) =
       checked (n+q) := by
   simp only [shiftAt,Witness.field,Witness.ident,value,receiver,row,List.lookup]
   simp only [List.lookup,beq_self_eq_true,Option.bind_eq_bind,Option.bind_some,pure,
@@ -295,7 +296,7 @@ theorem ArmOrder.parts (v : Valid (o.graphOf q b) "demo" src) (n : Int) :
       (o.pair (n+q) b).map Order.raw := by
   have fq := (ArmOrder.fits v).1
   have fields := (Witness.select_methods (i := implementation [] (choice (o.steps q b))) v).fields
-  have sum := shift_value (s := src.layout) n o.base fq
+  have sum := shift_value (s := src.layout) 11 n o.base fq
   have lit : value src.layout true 14 (receiver "n" n) (some .int)
       (.mk (.int b) ⟨o.sibling+7,o.sibling+8⟩) = checked b := rfl
   cases o <;> simp only [steps,pair,List.map_cons,List.map_nil,shifted,result,
@@ -333,6 +334,20 @@ private theorem stationary {P : Int → Prop} (start : P 0)
 
 open TypedTLA
 
+private theorem same_one {i out} (same : Same "n" (Order.raw i) out) : out = Order.typed i := by
+  obtain ⟨xs,rows,vals,err⟩ := same
+  unfold Order.raw at rows err
+  unfold Order.typed
+  cases fit : i64 i <;> simp [fit] at rows err ⊢
+  · subst xs
+    exact Prod.ext vals err
+  · cases xs with
+    | nil => contradiction
+    | cons x l =>
+      simp [row] at rows
+      obtain ⟨rfl,rfl⟩ := rows
+      exact Prod.ext vals err
+
 /-- Use each arm's preservation proof before the aggregate loses the
 index of an error. This also works for a direct receiver return, where
 the closed-label scan has no result. -/
@@ -363,28 +378,17 @@ private theorem branch_results {cx} {es : List SExpr} (layout : Layout s id cx "
       have same := h env
       change Same "n" (action s true 15 ρ a) _ at same
       rw [head] at same
-      have one : evalActionM elabCfg η t.a = Order.typed i := by
-        obtain ⟨xs,rows,vals,err⟩ := same
-        unfold Order.raw at rows err
-        unfold Order.typed
-        cases fit : i64 i <;> simp [fit] at rows err ⊢
-        · subst xs
-          exact Prod.ext vals err
-        · cases xs with
-          | nil => contradiction
-          | cons x l =>
-            simp [row] at rows
-            obtain ⟨rfl,rfl⟩ := rows
-            exact Prod.ext vals err
+      have one := same_one same
       simp only [Ta.branches,List.map_cons,one,hs env tail more]
 
-private theorem retained_parts {t : TFull} {es ps} {labels : Int → List Int}
+private theorem retained_choice {t : TFull} {es ps} (P : TypedTLA.Action → Cfg → Prop)
     (v : Valid (graph [] (choice es)) "demo" src)
     (trace : Trace [] (choice es) ps)
-    (out : ∀ n, es.map (action src.layout true 15 (receiver "n" n)) = (labels n).map Order.raw)
-    (c : Corresponds (graph [] (choice es)) src ps t) :
-    ∃ as, t.model.M.next = .any as ∧ ∀ n : Int,
-      as.map (t.model.M.evA (targetEnv n)) = (labels n).map Order.typed := by
+    (c : Corresponds (graph [] (choice es)) src ps t)
+    (build : ∀ {last id}, Layout src.layout id (Capture.stepCx last) "n" →
+      (∀ a ∈ es, Body id "n" (Capture.stepCx last) Γ 15 998 [] a) →
+      ∃ ts : List Step, es.mapM (stepTr Γ (Capture.stepCx last) 997) = .ok ts ∧
+        P (Ta.any ts).a elabCfg) : P t.model.M.next t.model.M.cfg := by
   obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
   obtain ⟨other,_,run,_,_,_,_,_,_,kept,ty,_⟩ := c
   obtain rfl := Except.ok.inj (front.symm.trans run)
@@ -395,7 +399,7 @@ private theorem retained_parts {t : TFull} {es ps} {labels : Int → List Int}
     exact layout.slot
   have forms : ∀ a ∈ es, Body id "n" (Capture.stepCx last) Γ 15 998 [] a := by
     cases trace.form reads.1 dispatch locals with | any _ _ hs => exact hs
-  obtain ⟨ts,tr,parts⟩ := branch_results l forms
+  obtain ⟨ts,tr,parts⟩ := build l forms
   have built : stepActOf last .int src.next.resolved Γ true = .ok (Ta.any ts) := by
     have decl := next_decl (ss := []) (e := choice es) v
     rw [selected_block (st := last) (i := implementation [] (choice es))
@@ -412,7 +416,20 @@ private theorem retained_parts {t : TFull} {es ps} {labels : Int → List Int}
   subst S
   obtain rfl := Except.ok.inj (hit.symm.trans built)
   rw [model]
-  exact ⟨_,rfl,fun n => parts (RelatedEnv.start "n" n last) _ (out n)⟩
+  exact parts
+
+private theorem retained_parts {t : TFull} {es ps} {labels : Int → List Int}
+    (v : Valid (graph [] (choice es)) "demo" src)
+    (trace : Trace [] (choice es) ps)
+    (out : ∀ n, es.map (action src.layout true 15 (receiver "n" n)) = (labels n).map Order.raw)
+    (c : Corresponds (graph [] (choice es)) src ps t) :
+    ∃ as, t.model.M.next = .any as ∧ ∀ n : Int,
+      as.map (t.model.M.evA (targetEnv n)) = (labels n).map Order.typed := by
+  refine retained_choice (fun next cfg => ∃ as, next = .any as ∧ ∀ n : Int,
+    as.map (evalActionM cfg (targetEnv n)) = (labels n).map Order.typed) v trace c ?_
+  intro last id l forms
+  obtain ⟨ts,tr,parts⟩ := branch_results l forms
+  exact ⟨ts,tr,_,rfl,fun n => parts (RelatedEnv.start "n" n last) _ (out n)⟩
 
 namespace Flat
 open LocalTail ChoiceList
@@ -447,12 +464,97 @@ def recordings : List Arm → TypeWrites
 
 variable {xs : List Arm} {lo : Nat}
 
-private theorem placed (ranges : OrderedIn ⟨114,230⟩ lo (xs.map Arm.code)) :
-    Fits ⟨lo,230⟩ ⟨recordings xs,[]⟩ := by
-  induction xs generalizing lo with
+/-- A syntax-only description of a list of direct returns and choices.
+The second index lists the returns in source order, without grouping. -/
+inductive Forest : List SExpr → List Arm → Prop where
+  | nil : Forest [] []
+  | leaf {es xs} (a : Arm) (rest : Forest es xs) : Forest (a.code :: es) (a :: xs)
+  | fork {cs ys es xs} (p : Span) (children : Forest cs ys) (rest : Forest es xs) :
+      Forest (anyAt p cs :: es) (ys ++ xs)
+
+variable {es : List SExpr} {d j k m : Nat} {p : Span}
+
+private theorem plain (xs : List Arm) : Forest (xs.map Arm.code) xs := by
+  induction xs with
+  | nil => exact .nil
+  | cons a _ ih => exact .leaf a ih
+
+private theorem recorded_append (ys xs : List Arm) :
+    recordings (ys ++ xs) = recordings xs ++ recordings ys := by
+  induction ys <;> simp_all [recordings,List.append_assoc]
+
+/-- The independent source budget pays for one descent per choice
+and at least four levels at each receiver return. -/
+private inductive Sized : Nat → List SExpr → List Arm → Prop where
+  | nil {d : Nat} : Sized d [] []
+  | leaf {es : List SExpr} {xs : List Arm} {d : Nat} (a : Arm)
+      (fit : i64 a.literal = true) (rest : Sized (d+4) es xs) :
+      Sized (d+4) (a.code :: es) (a :: xs)
+  | fork {cs es : List SExpr} {ys xs : List Arm} {d : Nat} (p : Span)
+      (pos : 1 ≤ cs.length) (cap : cs.length ≤ 8)
+      (children : Sized d cs ys) (rest : Sized (d+1) es xs) :
+      Sized (d+1) (anyAt p cs :: es) (ys ++ xs)
+
+private theorem size_walk (shape : Forest es xs) (fields : s.fields = [("n",.int)])
+    (inputs : ∀ e ∈ es, InputIn s [("self",.state)] j d e)
+    (depth : 15 ≤ d+j) : Sized d es xs := by
+  induction shape generalizing j d with
+  | nil => exact .nil
+  | leaf a rest ih =>
+    obtain ⟨_,read,size⟩ := inputs _ (.head _)
+    obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
+    refine .leaf a ?_ (ih (fun e m => inputs e (.tail _ m)) depth)
+    cases a with
+    | lit p b =>
+      obtain ⟨_,lit⟩ := field_input fields read
+      exact literal_fit lit
+    | shift p q =>
+      obtain ⟨_,sum⟩ := field_input fields read
+      obtain ⟨_,_,_,_,_,operand,_⟩ := sum_input (.inl rfl) sum
+      exact literal_fit operand
+  | fork p children rest inner ih =>
+    have first := inputs _ (.head _)
+    have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
+    obtain ⟨d,rfl⟩ : ∃ x, d = x+1 := ⟨d-1,by omega⟩
+    obtain ⟨pos,cap,each⟩ := first.children
+    exact .fork p pos cap (inner each (by omega)) (ih (fun e m => inputs e (.tail _ m)) depth)
+
+private theorem sized (shape : Forest es xs) (v : Valid (graph [] (choice es)) "demo" src) :
+    1 ≤ es.length ∧ es.length ≤ 8 ∧ Sized 15 es xs := by
+  have fields := (Witness.select_methods (i := implementation [] (choice es)) v).fields
+  obtain ⟨_,_,run,size⟩ := step_depth v
+  simp only [block,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+    Option.bind_eq_some_iff,Option.some.injEq] at run
+  obtain ⟨t,arms,rfl⟩ := run
+  have child := child_depth (x := t.size) (.head [])
+  change (node [t.size]).depth + 3 ≤ 16 at size
+  obtain ⟨pos,cap,each⟩ := choice_children (p := ⟨114,230⟩) (es := es) (r := 0) arms (by omega)
+  exact ⟨pos,cap,size_walk (j := 0) shape fields each (by decide)⟩
+
+private theorem Sized.bounds (h : Sized d es xs) :
+    (1 ≤ es.length → 1 ≤ xs.length) ∧ ∀ a ∈ xs, i64 a.literal = true := by
+  induction h with
+  | nil => simp
+  | leaf a fit _ ih => exact ⟨by simp,List.forall_mem_cons.mpr ⟨fit,ih.2⟩⟩
+  | fork p pos _ _ _ left right =>
+    refine ⟨fun _ => ?_,List.forall_mem_append.mpr ⟨left.2,right.2⟩⟩
+    have := left.1 pos
+    rw [List.length_append]
+    omega
+
+/-- Arity bounds apply per choice. A nonempty choice always reaches
+at least one return, even under a chain of singleton choices. -/
+theorem Forest.fits (shape : Forest es xs) (v : Valid (graph [] (choice es)) "demo" src) :
+    1 ≤ es.length ∧ es.length ≤ 8 ∧ 1 ≤ xs.length ∧ ∀ a ∈ xs, i64 a.literal = true := by
+  obtain ⟨pos,cap,h⟩ := sized shape v
+  exact ⟨pos,cap,h.bounds.1 pos,h.bounds.2⟩
+
+private theorem placed (shape : Sized d es xs) (ranges : OrderedIn p lo es) :
+    Fits ⟨lo,p.hi⟩ ⟨recordings xs,[]⟩ := by
+  induction shape generalizing p lo with
   | nil => exact ⟨⟨by simp [recordings],by simp [recordings,Mixed.Distinct]⟩,
       by simp [Mixed.LocalRange]⟩
-  | cons a xs ih =>
+  | leaf a _ _ ih =>
     obtain ⟨_,site,room,next⟩ := ranges.cons
     have first : Fits a.code.sp ⟨a.marks,[]⟩ := by
       cases a <;> constructor <;> constructor <;>
@@ -460,119 +562,163 @@ private theorem placed (ranges : OrderedIn ⟨114,230⟩ lo (xs.map Arm.code)) :
           Witness.ret,Expr.sp,Syntax.Inside,Mixed.Distinct,List.pairwise_cons,Span.mk.injEq]
     exact first.concat (ih next) site
       ⟨Nat.le_trans site.1 (Nat.le_of_lt site.2.1),room,Nat.le_refl _⟩ (Nat.le_refl _)
+  | fork q pos _ _ _ inner ih =>
+    obtain ⟨loc,site,room,next⟩ := ranges.cons
+    have children := choice_ranges loc
+    obtain ⟨e,mem⟩ := List.exists_mem_of_length_pos pos
+    obtain ⟨a,b,c⟩ := children.1 e mem
+    have := (Mixed.within a).2.1
+    have first := Sequential.widen (outer := q) (inner children)
+      ⟨Nat.le_succ _,by dsimp; omega,Nat.le_refl _⟩
+    rw [recorded_append]
+    exact first.concat (ih next) site
+      ⟨Nat.le_trans site.1 (Nat.le_of_lt site.2.1),room,Nat.le_refl _⟩ (Nat.le_refl _)
 
-/-- Siblings reuse the checker budget and see the previous recordings.
-The root step header supplies the mandatory receiver. -/
-private theorem visit (slots : Slots s h id st (recordings xs))
-    (self : h.2.selfParam.isSome = true) :
-    (visitAt 99968 id (xs.map Arm.code)).run st =
+private def Visit (m : Nat) (es : List SExpr) (xs : List Arm) : Prop :=
+  ∀ {s h id st}, Slots s h id st (recordings xs) → h.2.selfParam.isSome = true →
+    (visitAt m id es).run st = .ok ((),save id (headerKey h) st (recordings xs))
+
+private theorem visit_choice (run : Visit m es xs) (p : Span)
+    (slots : Slots s h id st (recordings xs)) (self : h.2.selfParam.isSome = true) :
+    (stepAt (m+31) (anyAt p es) (.def_ id)).run st =
       .ok ((),save id (headerKey h) st (recordings xs)) := by
-  induction xs generalizing st with
-  | nil => simp only [List.map_nil,visitAt,List.forIn_nil,Check.M]; rfl
-  | cons a xs ih =>
-    obtain ⟨before,after⟩ := Slots.split (ps := a.marks) (qs := recordings xs) slots
+  have hit := run slots.pushScope self
+  rw [Recording.save_scope] at hit
+  have empty (t : St) : (bindersAt (m+30) [] false).run t = .ok (([],[]),t) := by
+    rw [bindersAt]
+    simp only [List.forIn_nil,StateT.run_pure,pure_bind]
+    rfl
+  rw [stepAt]
+  simp only [anyAt,Expr.k]
+  rw [arm_scope]
+  unfold visitAt at hit
+  unfold inScope at hit
+  simp only [StateT.run_bind] at hit
+  simp only [StateT.run_bind,empty,ok_bind]
+  rw [hit]
+  rfl
+
+private theorem visit_branch (run : Visit m es xs) (p : Span)
+    (slots : Slots s h id st (recordings xs)) (self : h.2.selfParam.isSome = true) :
+    (stepBranchAt (m+2+30) (anyAt p es) (.def_ id)).run st =
+      .ok ((),save id (headerKey h) st (recordings xs)) := by
+  rw [stepBranchAt]
+  exact visit_choice run p slots self
+
+private theorem visit (shape : Sized d es xs) (fuel : 2*d ≤ m) : Visit m es xs := by
+  induction shape generalizing m with
+  | nil =>
+    intro s h id st slots self
+    simp only [visitAt,List.forIn_nil,Check.M]; rfl
+  | leaf a _ _ ih =>
+    intro s h id st slots self
+    rw [recordings] at slots ⊢
+    obtain ⟨before,after⟩ := slots.split
     have run : BranchRun a.code a.marks := by
       cases a with
       | lit p b => exact literal_run p b
       | shift p q => exact shifted_run p q
-    have head := run 99970 before self
-    have tail := ih after
+    have head := run (m+2) before self
+    have tail := ih fuel after self
     unfold visitAt at tail ⊢
-    simp only [List.map_cons,List.forIn_cons,StateT.run_bind,head,ok_bind]
-    simp only [recordings,Mixed.save,List.foldr_append] at tail ⊢
+    simp only [List.forIn_cons,StateT.run_bind,head,ok_bind]
+    simp only [Mixed.save,List.foldr_append] at tail ⊢
+    exact tail
+  | fork q _ _ _ _ inner ih =>
+    intro s h id st slots self
+    rw [recorded_append] at slots ⊢
+    obtain ⟨before,after⟩ := slots.split
+    obtain ⟨m,rfl⟩ : ∃ x, m = x+2 := ⟨m-2,by omega⟩
+    have head := visit_branch (inner (m := m) (by omega)) q before self
+    have tail := ih fuel after self
+    unfold visitAt at tail ⊢
+    simp only [List.forIn_cons,StateT.run_bind,head,ok_bind]
+    simp only [Mixed.save,List.foldr_append] at tail ⊢
     exact tail
 
-private theorem forms (ranges : OrderedIn ⟨114,230⟩ lo (xs.map Arm.code))
-    (left : 115 ≤ lo) (hits : Mixed.Reads id (Capture.stepCx st) (recordings xs))
-    (disp : Dispatch st) :
-    ∀ e ∈ xs.map Arm.code, Body id "n" (Capture.stepCx st) Γ 15 998 [] e := by
-  induction xs generalizing lo with
+private theorem forms (shape : Sized d es xs) (ranges : OrderedIn p lo es)
+    (left : 115 ≤ lo) (right : p.hi ≤ 230) (fuel : 2*d+10 ≤ k)
+    (hits : Mixed.Reads id (Capture.stepCx st) (recordings xs)) (disp : Dispatch st) :
+    ∀ e ∈ es, Body id "n" (Capture.stepCx st) Γ d k [] e := by
+  induction shape generalizing lo p k with
   | nil => simp
-  | cons a xs ih =>
+  | leaf a _ _ ih =>
     obtain ⟨_,site,room,next⟩ := ranges.cons
     rw [recordings] at hits
     obtain ⟨later,earlier⟩ := List.forall_mem_append.mp hits
     intro e mem
     rcases List.mem_cons.mp mem with rfl | m
     · have low := Nat.le_trans left site.1
+      have high := Nat.lt_of_lt_of_le room right
+      obtain ⟨k,rfl⟩ : ∃ x, k = x+12 := ⟨k-12,by omega⟩
       cases a with
       | lit p b =>
         change 115 ≤ p at low
-        change p+10 < 230 at room
+        change p+10 < 230 at high
         refine .ret _ _ rfl (earlier _ (.head _)) (.lit b (disp _ ?_))
         unfold Syntax.Inside; dsimp; omega
       | shift p q =>
         change 115 ≤ p at low
-        change p+38 < 230 at room
+        change p+38 < 230 at high
         have baseHit := earlier _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _)))))
         refine .ret _ _ rfl (earlier _ (.head _))
           (.op _ true (.field (Δ := Γ) (Witness.ident "n" (p+12)) rfl rfl baseHit)
             (.lit q ?_) ?_ ?_)
         all_goals apply disp; simp [Syntax.Inside,Expr.sp,Witness.field] <;> omega
-    · exact ih next (Nat.le_trans left (Nat.le_trans site.1 (Nat.le_of_lt site.2.1))) later e m
+    · exact ih next (Nat.le_trans left (Nat.le_trans site.1 (Nat.le_of_lt site.2.1)))
+        right fuel later e m
+  | fork q _ _ _ _ inner ih =>
+    obtain ⟨loc,site,room,next⟩ := ranges.cons
+    rw [recorded_append] at hits
+    obtain ⟨later,earlier⟩ := List.forall_mem_append.mp hits
+    intro e mem
+    rcases List.mem_cons.mp mem with rfl | m
+    · obtain ⟨k,rfl⟩ : ∃ x, k = x+3 := ⟨k-3,by omega⟩
+      have l : lo ≤ q.lo := site.1
+      have r : q.hi < p.hi := room
+      exact .any q _ (inner (choice_ranges loc) (by omega) (by omega) (by omega) earlier)
+    · exact ih next (Nat.le_trans left (Nat.le_trans site.1 (Nat.le_of_lt site.2.1)))
+        right fuel later e m
 
-theorem traversal (v : Valid (modelOf xs) "demo" src) :
-    Trace [] (choice (xs.map Arm.code)) (recordings xs) := by
-  let es := xs.map Arm.code
+theorem Forest.traversal (shape : Forest es xs) (v : Valid (graph [] (choice es)) "demo" src) :
+    Trace [] (choice es) (recordings xs) := by
+  have walk := (sized shape v).2.2
   have located := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
     (stepHeader [] (choice es)) (.tail _ (.head _))
   have ranges := choice_ranges (p := ⟨114,230⟩) (es := es)
     (located.tail (stmts := []) (b := ⟨112,233⟩) rfl)
-  have fit := Sequential.widen (outer := ⟨89,233⟩) (placed ranges) (by unfold Syntax.Inside; decide)
+  have fit := Sequential.widen (outer := ⟨89,233⟩) (placed walk ranges) (by unfold Syntax.Inside; decide)
   refine ⟨fit.1,fit.2,?_,?_⟩
   · intro s id st slots
-    have run := visit slots.pushScope.pushScope rfl
+    have run := visit_choice (visit (m := 99968) walk (by decide)) ⟨114,230⟩ slots.pushScope rfl
     rw [Recording.save_scope] at run
-    have inner : (stepAt 99999 (choice es) (.def_ id)).run (inScope [] st) =
-        .ok ((),save id (headerKey (stepHeader [] (choice es))) (inScope [] st) (recordings xs)) := by
-      have empty (t : St) : (bindersAt 99998 [] false).run t = .ok (([],[]),t) := by
-        rw [bindersAt]
-        simp only [List.forIn_nil,StateT.run_pure,pure_bind]
-        rfl
-      rw [stepAt]
-      simp only [choice,Expr.k]
-      rw [arm_scope]
-      unfold visitAt at run
-      unfold inScope at run ⊢
-      simp only [StateT.run_bind] at run
-      simp only [StateT.run_bind,empty,ok_bind]
-      rw [run]
-      rfl
-    rw [Recording.save_scope] at inner
-    unfold inScope at inner
-    change (stepBlockAt 100000 (.mk [] (choice es) ⟨112,233⟩) (.def_ id)).run st = _
-    rw [stepBlockAt,arm_scope,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,inner]
+    unfold inScope at run
+    change (stepBlockAt 100000 (.mk [] (anyAt ⟨114,230⟩ es) ⟨112,233⟩) (.def_ id)).run st = _
+    rw [stepBlockAt,arm_scope,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,run]
     rfl
   · intro id st hits disp _
-    exact .any _ es (forms ranges (by decide) hits disp)
+    exact .any _ es (forms walk ranges (by decide) (by decide) (by decide) hits disp)
 
-/-- Recover the actual arity and every signed input from the bounded
-source check, including literals in arms whose sum will overflow. -/
+theorem traversal (v : Valid (modelOf xs) "demo" src) :
+    Trace [] (choice (xs.map Arm.code)) (recordings xs) := (plain xs).traversal v
+
 theorem fits (v : Valid (modelOf xs) "demo" src) :
     1 ≤ xs.length ∧ xs.length ≤ 8 ∧ ∀ a ∈ xs, i64 a.literal = true := by
-  have fields := (Witness.select_methods (i := implementation [] (choice (xs.map Arm.code))) v).fields
-  obtain ⟨_,_,run,size⟩ := step_depth (ss := []) (e := choice (xs.map Arm.code)) v
-  simp only [block,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
-    Option.bind_eq_some_iff,Option.some.injEq] at run
-  obtain ⟨t,arms,rfl⟩ := run
-  have child := child_depth (x := t.size) (.head [])
-  change (node [t.size]).depth + 3 ≤ 16 at size
-  obtain ⟨pos,cap,each⟩ := choice_children (p := ⟨114,230⟩) (es := xs.map Arm.code) (r := 0)
-    arms (by omega)
-  rw [List.length_map] at pos cap
-  refine ⟨pos,cap,?_⟩
-  intro a mem
-  obtain ⟨_,read,_⟩ := each _ (List.mem_map_of_mem (f := Arm.code) mem)
-  cases a with
-  | lit p b =>
-    obtain ⟨_,lit⟩ := field_input fields read
-    exact literal_fit lit
-  | shift p q =>
-    obtain ⟨_,sum⟩ := field_input fields read
-    obtain ⟨_,_,_,_,_,operand,_⟩ := sum_input (.inl rfl) sum
-    exact literal_fit operand
+  obtain ⟨_,cap,pos,bounds⟩ := (plain xs).fits v
+  rw [List.length_map] at cap
+  exact ⟨pos,cap,bounds⟩
 
 def labels (xs : List Arm) (n : Int) := xs.map (Arm.atState n)
+
+private theorem leaf_result (a : Arm) (n : Int) (d : Nat) (fields : s.fields = [("n",.int)])
+    (fit : i64 a.literal = true) :
+    action s true (d+4) (receiver "n" n) a.code = Order.raw (a.atState n) := by
+  cases a with
+  | lit p b =>
+    have lit : value s true (d+3) (receiver "n" n) (some .int)
+        (.mk (.int b) ⟨p+7,p+8⟩) = checked b := rfl
+    exact emit (lo := p) (hi := p+10) fields lit
+  | shift p q => exact emit (lo := p) (hi := p+38) fields (shift_value d n p fit)
 
 theorem parts (v : Valid (modelOf xs) "demo" src) (n : Int) :
     (xs.map Arm.code).map (action src.layout true 15 (receiver "n" n)) =
@@ -582,15 +728,7 @@ theorem parts (v : Valid (modelOf xs) "demo" src) (n : Int) :
   rw [List.map_map,List.map_map]
   apply List.map_congr_left
   intro a mem
-  have fit := (fits v).2.2 a mem
-  cases a with
-  | lit p b =>
-    have lit : value src.layout true 14 (receiver "n" n) (some .int)
-        (.mk (.int b) ⟨p+7,p+8⟩) = checked b := rfl
-    exact emit (lo := p) (hi := p+10) fields lit
-  | shift p q =>
-    change i64 q = true at fit
-    exact emit (lo := p) (hi := p+38) fields (shift_value n p fit)
+  exact leaf_result a n 11 fields ((fits v).2.2 a mem)
 
 def outputs (xs : List Arm) (n : Int) :=
   ((labels xs n).filter i64,(labels xs n).any fun i => !i64 i)
@@ -604,17 +742,66 @@ private theorem collect (ns : List Int) :
     cases fit : i64 i <;>
       simp [List.foldr_cons,ih,Order.raw,fit,combine]
 
-theorem raw (v : Valid (modelOf xs) "demo" src) (n : Int) :
-    successors src (row "n" n) = ((outputs xs n).1.map (row "n"),(outputs xs n).2) := by
-  rw [selected_execute (ss := []) (e := choice (xs.map Arm.code)) v]
-  have eq := congrArg (List.foldr combine ([],false)) (parts v n)
-  rw [collect,List.foldr_map] at eq
-  exact eq
+/-- Open only direct choices. Use the actual remaining source fuel
+when evaluating each return, before combining successes and errors. -/
+def events (s : Schema) (n : Int) : Nat → List SExpr → List Raw
+  | 0, es => es.map (action s true 0 (receiver "n" n))
+  | d+1, es => es.flatMap fun e => match e with
+    | .mk (.any [] (.arms children)) _ => events s n d children
+    | _ => [action s true (d+1) (receiver "n" n) e]
 
-private theorem complete {n : Int} {rows} (v : Valid (modelOf xs) "demo" src) :
+private theorem fold_append (xs ys : List Raw) :
+    (xs ++ ys).foldr combine ([],false) =
+      combine (xs.foldr combine ([],false)) (ys.foldr combine ([],false)) := by
+  induction xs with
+  | nil => simp [combine]
+  | cons a xs ih =>
+    rw [List.cons_append,List.foldr_cons,List.foldr_cons,ih]
+    simp [combine,List.append_assoc,Bool.or_assoc]
+
+private theorem execute_forest (walk : Sized d es xs) (fields : s.fields = [("n",.int)]) (n : Int) :
+    events s n d es = (labels xs n).map Order.raw ∧
+    es.foldr (fun a r => combine (action s true d (receiver "n" n) a) r) ([],false) =
+      ((labels xs n).map Order.raw).foldr combine ([],false) := by
+  induction walk with
+  | @nil fuel => cases fuel <;> exact ⟨rfl,rfl⟩
+  | @leaf es xs d a fit _ ih =>
+    have front := leaf_result a n d fields fit
+    constructor
+    · have split : events s n (d+4) (a.code :: es) =
+          action s true (d+4) (receiver "n" n) a.code :: events s n (d+4) es := by
+        cases a <;> rfl
+      rw [split,front,ih.1]; rfl
+    · rw [List.foldr_cons,front,ih.2]; rfl
+  | @fork cs es ys xs d p _ _ _ _ inner ih =>
+    have app : labels (ys ++ xs) n = labels ys n ++ labels xs n := List.map_append
+    rw [app,List.map_append,fold_append,← inner.1,← ih.1]
+    constructor
+    · rw [events,List.flatMap_cons]
+      rfl
+    · rw [List.foldr_cons,inner.1,ih.1,← inner.2,← ih.2]
+      rfl
+
+theorem Forest.parts (shape : Forest es xs) (v : Valid (graph [] (choice es)) "demo" src) (n : Int) :
+    events src.layout n 15 es = (labels xs n).map Order.raw :=
+  (execute_forest (sized shape v).2.2
+    (Witness.select_methods (i := implementation [] (choice es)) v).fields n).1
+
+theorem Forest.raw (shape : Forest es xs) (v : Valid (graph [] (choice es)) "demo" src) (n : Int) :
+    successors src (row "n" n) = ((outputs xs n).1.map (row "n"),(outputs xs n).2) := by
+  rw [selected_execute (ss := []) (e := choice es) v]
+  exact (execute_forest (sized shape v).2.2
+    (Witness.select_methods (i := implementation [] (choice es)) v).fields n).2.trans (collect _)
+
+theorem raw (v : Valid (modelOf xs) "demo" src) (n : Int) :
+    successors src (row "n" n) = ((outputs xs n).1.map (row "n"),(outputs xs n).2) :=
+  (plain xs).raw v n
+
+private theorem complete {n : Int} {rows} (shape : Forest es xs)
+    (v : Valid (graph [] (choice es)) "demo" src) :
     expansion (successors src (row "n" n)) = some rows ↔
       (∀ a ∈ xs, i64 (a.atState n) = true) ∧ rows = (labels xs n).map (row "n") := by
-  rw [raw v]
+  rw [shape.raw v]
   have clean : ((labels xs n).any fun i => !i64 i) = false ↔
       ∀ a ∈ xs, i64 (a.atState n) = true := by simp [List.any_eq_false,labels]
   unfold expansion outputs
@@ -635,12 +822,12 @@ def Arm.safe : Arm → Prop
 
 /-- Each present shift must preserve a bounded orbit from reset.
 A dirty expansion cannot be used to add even its successful siblings. -/
-private theorem source_safe (v : Valid (modelOf xs) "demo" src) :
+private theorem forest_safe (shape : Forest es xs) (v : Valid (graph [] (choice es)) "demo" src) :
     (∀ r, sourceReach src r →
       predicate src.layout src.invariant r = some true ∧
       ∃ rows, expansion (successors src r) = some rows ∧ rows ≠ []) ↔
     ∀ a ∈ xs, a.safe := by
-  obtain ⟨reset,_,_,pred⟩ := ScalarDemo.fixed (ss := []) (e := choice (xs.map Arm.code)) v
+  obtain ⟨reset,_,_,pred⟩ := ScalarDemo.fixed (ss := []) (e := choice es) v
   have zero : sourceReach src (row "n" 0) := by
     apply Reachable.init
     rw [reset]
@@ -650,7 +837,7 @@ private theorem source_safe (v : Valid (modelOf xs) "demo" src) :
     have next (n : Int) (r : sourceReach src (row "n" n)) :
         sourceReach src (row "n" (a.atState n)) ∧ i64 (a.atState n) = true := by
       obtain ⟨_,rows,done,_⟩ := safe _ r
-      obtain ⟨all,rfl⟩ := (complete v).mp done
+      obtain ⟨all,rfl⟩ := (complete shape v).mp done
       refine ⟨.step r (.inl ⟨⟨_,done,?_⟩,(pred _).1⟩),all a mem⟩
       exact List.mem_map_of_mem (List.mem_map_of_mem mem)
     cases a with
@@ -662,7 +849,7 @@ private theorem source_safe (v : Valid (modelOf xs) "demo" src) :
       exact stationary (q := q) (P := fun n => sourceReach src (row "n" n) ∧ i64 n = true)
         ⟨zero,rfl⟩ (fun n h => next n h.1) (fun _ h => h.2)
   · intro good
-    obtain ⟨pos,_,bounds⟩ := fits v
+    obtain ⟨_,_,pos,bounds⟩ := shape.fits v
     have step {n} (fit : i64 n = true) (ok : n < 2) (a : Arm) (mem : a ∈ xs) :
         i64 (a.atState n) = true ∧ a.atState n < 2 := by
       have h := good a mem
@@ -682,7 +869,7 @@ private theorem source_safe (v : Valid (modelOf xs) "demo" src) :
       | step _ edge ih =>
         rcases edge with ⟨⟨_,done,mem⟩,_⟩ | rfl
         · obtain ⟨n,rfl,fit,ok⟩ := ih
-          obtain ⟨_,rfl⟩ := (complete v).mp done
+          obtain ⟨_,rfl⟩ := (complete shape v).mp done
           obtain ⟨i,hit,rfl⟩ := List.mem_map.mp mem
           obtain ⟨a,inside,rfl⟩ := List.mem_map.mp hit
           exact ⟨_,rfl,step fit ok a inside⟩
@@ -690,8 +877,14 @@ private theorem source_safe (v : Valid (modelOf xs) "demo" src) :
     intro r reach
     obtain ⟨n,rfl,fit,ok⟩ := closed r reach
     rw [(pred n).2,decide_eq_true ok]
-    refine ⟨rfl,_,(complete v).mpr ⟨fun a m => (step fit ok a m).1,rfl⟩,?_⟩
+    refine ⟨rfl,_,(complete shape v).mpr ⟨fun a m => (step fit ok a m).1,rfl⟩,?_⟩
     simpa [labels] using List.ne_nil_of_length_pos pos
+
+private theorem source_safe (v : Valid (modelOf xs) "demo" src) :
+    (∀ r, sourceReach src r →
+      predicate src.layout src.invariant r = some true ∧
+      ∃ rows, expansion (successors src r) = some rows ∧ rows ≠ []) ↔
+    ∀ a ∈ xs, a.safe := forest_safe (plain xs) v
 
 /-- No supplied trace, layout, arity or bounds. Each failed addition
 keeps its position before aggregation, even with duplicate siblings. -/
@@ -741,6 +934,134 @@ theorem control :
     rw [first]
     exact ⟨⟨_,rfl,.tail _ (.head _)⟩,(pred _).1⟩
   · rw [raw v]
+    rfl
+  · exact fun h => (by decide : i64min ≠ 0) (iff.mp h _ (.tail _ (.head _)))
+
+/-- Open only actual typed choices, preserving the exact return
+actions in left-to-right order. There is no rule for skipping an arm. -/
+inductive Returns : List TypedTLA.Action → List TypedTLA.Action → Prop where
+  | nil : Returns [] []
+  | ret {e as bs} (tail : Returns as bs) : Returns (.ret e :: as) (.ret e :: bs)
+  | fork {cs ds as bs} (inner : Returns cs ds) (tail : Returns as bs) :
+      Returns (.any cs :: as) (ds ++ bs)
+
+private theorem returned_step {cx d k p x e sp} {t : Step}
+    (layout : Layout s id cx "n")
+    (form : Body id "n" cx Γ d k [] (.mk (.struct p [] [(x,some e)] none) sp))
+    (tr : blockTr Γ cx k [] (.mk (.struct p [] [(x,some e)] none) sp) = .ok t) :
+    ∃ v, t.a = .ret v := by
+  cases form with
+  | ret p x label hit num =>
+    have actual := Witness.Action.return_field _ p layout.target label hit (num.term layout)
+    obtain rfl := Except.ok.inj (tr.symm.trans actual)
+    exact ⟨_,rfl⟩
+
+private theorem typed_walk {cx} (walk : Sized d es xs) (layout : Layout s id cx "n")
+    (fuel : 2*d + 9 ≤ k) (forms : ∀ e ∈ es, Body id "n" cx Γ d (k+1) [] e) :
+    ∃ ts : List Step, es.mapM (stepTr Γ cx k) = .ok ts ∧
+      ∃ leaves, Returns (Ta.branches ts).val leaves ∧
+      ∀ n, RelatedEnv "n" cx (receiver "n" n) (targetEnv n) →
+        leaves.map (evalActionM elabCfg (targetEnv n)) = (labels xs n).map Order.typed := by
+  induction walk generalizing k with
+  | nil => exact ⟨[],rfl,[],.nil,fun _ _ => rfl⟩
+  | @leaf es xs d a fit rest ih =>
+    have first := forms _ (.head _)
+    obtain ⟨t,hit,eval⟩ := first.preserves layout
+    have ret : ∃ v, t.a = .ret v := by
+      cases a <;> exact returned_step layout first hit
+    obtain ⟨v,hv⟩ := ret
+    obtain ⟨ts,tr,leaves,seq,results⟩ := ih fuel (fun e m => forms e (.tail _ m))
+    refine ⟨t::ts,?_,t.a::leaves,?_,?_⟩
+    · unfold blockTr at hit
+      rw [trBlockA.eq_def] at hit
+      rw [List.mapM_cons,show stepTr Γ cx k a.code = .ok t from hit,tr]
+      rfl
+    · simp only [Ta.branches,hv]
+      exact .ret seq
+    · intro n env
+      have one := eval env
+      change Same "n" (action s true (d+4) (receiver "n" n) a.code) _ at one
+      rw [leaf_result a n d layout.fields fit] at one
+      rw [List.map_cons,same_one one,results n env]
+      rfl
+  | @fork cs es ys xs d p _ _ _ _ inner ih =>
+    obtain ⟨k,rfl⟩ : ∃ j, k = j+2 := ⟨k-2,by omega⟩
+    have children : ∀ e ∈ cs, Body id "n" cx Γ d (k+1) [] e := by
+      cases forms _ (.head _) with | any _ _ hs => exact hs
+    obtain ⟨us,sub,inside,seq,each⟩ := inner (k := k) (by omega) children
+    obtain ⟨ts,tr,leaves,rest,results⟩ := ih fuel (fun e m => forms e (.tail _ m))
+    have build : stepTr Γ cx (k+2) (anyAt p cs) = .ok (Ta.any us) := by
+      unfold stepTr anyAt
+      simp only [trA.eq_def,trAny.eq_def]
+      unfold stepTr at sub
+      rw [sub]
+      rfl
+    refine ⟨Ta.any us :: ts,?_,inside ++ leaves,.fork seq rest,?_⟩
+    · rw [List.mapM_cons,build,tr]; rfl
+    · intro n env
+      rw [List.map_append,each n env,results n env]
+      simp only [labels,List.map_append]
+
+/-- The ordered leaf evaluations are taken from the retained nested
+action. The aggregate forgets only failed entries and their positions. -/
+theorem Forest.safety (shape : Forest es xs) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ t, Corresponds (graph [] (choice es)) src (recordings xs) t ∧ t.model.M.GlobalC ∧
+      ReachTransport src t.model.M ∧
+      (∀ n, t.model.M.evA (targetEnv n) t.model.M.next =
+        ((outputs xs n).1.map Val.int,(outputs xs n).2)) ∧
+      (∃ as leaves, t.model.M.next = .any as ∧ Returns as leaves ∧ ∀ n : Int,
+        leaves.map (t.model.M.evA (targetEnv n)) = (labels xs n).map Order.typed) ∧
+      (SafeC t.model.M ↔ ∀ a ∈ xs, a.safe) := by
+  have trace := shape.traversal v
+  obtain ⟨t,c,global,paths,iff⟩ := trace.scalar_safety v
+  refine ⟨t,c,global,paths,fun n => c.outcome (shape.raw v n),?_,iff.symm.trans (forest_safe shape v)⟩
+  refine retained_choice (fun next cfg => ∃ as leaves, next = .any as ∧ Returns as leaves ∧
+    ∀ n : Int, leaves.map (evalActionM cfg (targetEnv n)) = (labels xs n).map Order.typed) v trace c ?_
+  intro last id l forms
+  obtain ⟨ts,tr,leaves,seq,results⟩ := typed_walk (k := 997) (sized shape v).2.2 l (by decide) forms
+  exact ⟨ts,tr,_,leaves,rfl,seq,fun n => results n (RelatedEnv.start "n" n last)⟩
+
+def nested (q : Int) : List SExpr :=
+  [result 115 1,anyAt ⟨125,175⟩ [shifted 126 q,result 164 1],result 175 0]
+
+def nestedLeaves (q : Int) : List Arm :=
+  [.lit 115 1,.shift 126 q,.lit 164 1,.lit 175 0]
+
+private theorem nested_shape (q : Int) : Forest (nested q) (nestedLeaves q) :=
+  .leaf (.lit 115 1) (.fork ⟨125,175⟩
+    (.leaf (.shift 126 q) (.leaf (.lit 164 1) .nil)) (.leaf (.lit 175 0) .nil))
+
+/-- The failing nested arm has a successful sibling within the
+choice and two outside it. All three survive only as raw results. -/
+theorem Forest.control :
+    ∃ src t as leaves, Valid (graph [] (choice (nested i64min))) "demo" src ∧
+      Corresponds (graph [] (choice (nested i64min))) src (recordings (nestedLeaves i64min)) t ∧
+      sourceReach src (row "n" i64min) ∧
+      events src.layout i64min 15 (nested i64min) =
+        [([row "n" 1],false),([],true),([row "n" 1],false),([row "n" 0],false)] ∧
+      expansion (successors src (row "n" i64min)) = none ∧
+      t.model.M.next = .any as ∧ Returns as leaves ∧
+      leaves.map (t.model.M.evA (targetEnv i64min)) =
+        [([.int 1],false),([],true),([.int 1],false),([.int 0],false)] ∧
+      t.model.M.evA (targetEnv i64min) t.model.M.next = ([.int 1,.int 1,.int 0],true) ∧
+      ¬ SafeC t.model.M := by
+  have start : observed (graph [] (choice (nested i64min))) 0
+      ([row "n" 1,row "n" i64min,row "n" 1,row "n" 0],false) := by
+    rw [observed_iff]
+    decide +kernel
+  obtain ⟨src,v,first⟩ := start
+  have shape := nested_shape i64min
+  obtain ⟨t,c,_,_,out,⟨as,leaves,actual,seq,each⟩,iff⟩ := shape.safety v
+  obtain ⟨reset,_,_,pred⟩ := ScalarDemo.fixed v
+  refine ⟨src,t,as,leaves,v,c,?_,shape.parts v i64min,?_,actual,seq,each i64min,out i64min,?_⟩
+  · have zero : sourceReach src (row "n" 0) := by
+      apply Reachable.init
+      rw [reset]
+      exact ⟨⟨_,rfl,.head _⟩,(pred 0).1⟩
+    refine .step zero (.inl ?_)
+    rw [first]
+    exact ⟨⟨_,rfl,.tail _ (.head _)⟩,(pred _).1⟩
+  · rw [shape.raw v]
     rfl
   · exact fun h => (by decide : i64min ≠ 0) (iff.mp h _ (.tail _ (.head _)))
 

@@ -293,6 +293,8 @@ experimental-preservation:
     Cases.ReceiverSafety.ArmOrder.raw Cases.ReceiverSafety.ArmOrder.safety Cases.ReceiverSafety.ArmOrder.control
     Cases.ReceiverSafety.Flat.traversal Cases.ReceiverSafety.Flat.fits Cases.ReceiverSafety.Flat.parts
     Cases.ReceiverSafety.Flat.raw Cases.ReceiverSafety.Flat.safety Cases.ReceiverSafety.Flat.control
+    Cases.ReceiverSafety.Flat.Forest.traversal Cases.ReceiverSafety.Flat.Forest.fits Cases.ReceiverSafety.Flat.Forest.parts
+    Cases.ReceiverSafety.Flat.Forest.raw Cases.ReceiverSafety.Flat.Forest.safety Cases.ReceiverSafety.Flat.Forest.control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -474,10 +476,28 @@ experimental-preservation:
     flat eight verify=true refute=false
     flat eighth verify=false refute=true
     flat middle verify=false refute=true
-    flat ordered visits, both receiver hits, ninth arm, overlap and end checks = true""".splitlines()
+    flat ordered visits, both receiver hits, ninth arm, overlap and end checks = true
+    nested receiver reset n=0 -> [1, -9223372036854775808, 1, 0], error=false
+    nested receiver reached n=-9223372036854775808 -> [1, 1, 0], error=true
+    nested middle errors=[false, true, false, false]
+    endpoint nested receiver failure some (false, true, false) member=true clean=true replay=true
+    endpoint nested dirty survivor none member=true clean=false replay=false
+    nested one overflow n=9223372036854775806 -> [9223372036854775807, 1], error=true
+    nested two overflows n=9223372036854775807 -> [1], error=true
+    nested shifts n=9223372036854775806 errors=[false, true, false]
+    nested shifts n=9223372036854775807 errors=[true, true, false]
+    nested depth limit n=1 -> [1], error=false
+    nested safe n=0 -> [0, 1, 0], error=false
+    nested literal violation n=0 -> [0, 2, 0], error=false
+    nested steady verify=true refute=false
+    nested literal verify=false refute=true
+    nested underflow verify=false refute=true
+    nested depth verify=true refute=false
+    nested eighth arm n=0 -> [0, 0, 0, 0, 0, 0, 0, 0], error=false
+    nested recordings, receiver hits, depth, arity and containment checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 771 or len(set(observations)) != 181:
+    if len(set(audits)) != 777 or len(set(observations)) != 199:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

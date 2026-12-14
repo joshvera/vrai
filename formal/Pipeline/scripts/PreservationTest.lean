@@ -294,7 +294,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.ArmOrder.traversal, ``ReceiverSafety.ArmOrder.fits, ``ReceiverSafety.ArmOrder.parts,
       ``ReceiverSafety.ArmOrder.raw, ``ReceiverSafety.ArmOrder.safety, ``ReceiverSafety.ArmOrder.control,
       ``ReceiverSafety.Flat.traversal, ``ReceiverSafety.Flat.fits, ``ReceiverSafety.Flat.parts,
-      ``ReceiverSafety.Flat.raw, ``ReceiverSafety.Flat.safety, ``ReceiverSafety.Flat.control] do
+      ``ReceiverSafety.Flat.raw, ``ReceiverSafety.Flat.safety, ``ReceiverSafety.Flat.control,
+      ``ReceiverSafety.Flat.Forest.traversal, ``ReceiverSafety.Flat.Forest.fits, ``ReceiverSafety.Flat.Forest.parts,
+      ``ReceiverSafety.Flat.Forest.raw, ``ReceiverSafety.Flat.Forest.safety, ``ReceiverSafety.Flat.Forest.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2114,6 +2116,76 @@ private def flatReceiver : IO Unit := do
       throw (IO.userError "flat placement bound failed")
   IO.println "flat ordered visits, both receiver hits, ninth arm, overlap and end checks = true"
 
+private def receiverDepth : Nat → SExpr
+  | 0 => ReceiverSafety.shifted 130 0
+  | d+1 => ChoiceList.anyAt ⟨129-d,169+d⟩ [receiverDepth d]
+
+open ChoiceList (anyAt) in
+open ReceiverSafety (shifted) in
+private def nestedReceiver : IO Unit := do
+  let low := SpockIR.i64min
+  let arms := ReceiverSafety.Flat.nested low
+  let g := graph [] (choice arms)
+  let bad ← check "nested receiver reset" g 0 [1,low,1,0] false
+  let _ ← check "nested receiver reached" g low [1,1,0] true
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "nested source refused")
+  let .any [a,.any [b,c],d] := bad.next | throw (IO.userError "inner choice lost")
+  let before := ReceiverSafety.Flat.events src.layout low 15 arms
+  let after := [a,b,c,d].map (bad.evA (targetEnv low))
+  let expected := [1,low+low,1,0]
+  unless decide (before = expected.map Order.raw) && decide (after = expected.map Order.typed) do
+    throw (IO.userError "nested middle error displaced")
+  IO.println s!"nested middle errors={after.map Prod.snd}"
+  checkEnd "nested receiver failure" g [.int low,.int 0] true true true (some (false,true,false))
+  checkEnd "nested dirty survivor" g [.int 1,.int low,.int 0] true false false none
+  let double := [anyAt ⟨115,198⟩ [shifted 116 1,anyAt ⟨154,197⟩ [shifted 155 2]],result 198 1]
+  let h := graph [] (choice double)
+  let both ← check "nested one overflow" h (i64max-1) [i64max,1] true
+  let _ ← check "nested two overflows" h i64max [1] true
+  let some inner := Fragment.bounded h "demo" | throw (IO.userError "nested shifts refused")
+  let .any [.any [x,.any [y]],z] := both.next | throw (IO.userError "second choice lost")
+  for (n,values) in [(i64max-1,[i64max,i64max+1,1]),(i64max,[i64max+1,i64max+2,1])] do
+    let leaves := [x,y,z].map (both.evA (targetEnv n))
+    unless decide (ReceiverSafety.Flat.events inner.layout n 15 double = values.map Order.raw) &&
+        decide (leaves = values.map Order.typed) do
+      throw (IO.userError "nested shift errors displaced")
+    IO.println s!"nested shifts n={n} errors={leaves.map Prod.snd}"
+  let .ok st := Pipeline.Surface.Front.run h "demo" | throw (IO.userError "nested front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(123,127),(123,129),(132,152),(123,152),(116,154),
+      (162,166),(162,168),(171,191),(162,191),(155,193),(205,206),(198,208),
+      (265,269),(300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"nested recording order mismatch {writes}")
+  for p in [123,162] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing nested receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt nested receiver translated")
+  let chain := fun depth => graph [] (choice [receiverDepth depth])
+  let deep ← check "nested depth limit" (chain 7) 1 [1] false
+  let child := fun b => graph [] (choice [anyAt ⟨115,170⟩
+    [anyAt ⟨116,158⟩ [shifted 117 0],result 158 b],shifted 170 0])
+  let good ← check "nested safe" (child 1) 0 [0,1,0] false
+  let last ← check "nested literal violation" (child 2) 0 [0,2,0] false
+  for (label,m,safe) in [("steady",good,true),("literal",last,false),
+      ("underflow",bad,false),("depth",deep,true)] do
+    let verified := Pipeline.verifyCK m 16
+    let refuted := Pipeline.refuteCB m 16
+    unless verified == safe && refuted == !safe do
+      throw (IO.userError s!"{label} nested verdict mismatch")
+    IO.println s!"nested {label} verify={verified} refute={refuted}"
+  let group := fun count => graph [] (choice [anyAt ⟨115,219⟩
+    ((List.range count).map fun i => result (116+10*i) 0)])
+  let _ ← check "nested eighth arm" (group 8) 0 [0,0,0,0,0,0,0,0] false
+  for invalid in [chain 8,group 9] do
+    unless Fragment.wellFormed invalid && (Fragment.bounded invalid "demo").isNone do
+      throw (IO.userError "nested source budget admitted")
+  let tight := graph [] (choice [anyAt ⟨115,154⟩ [shifted 116 0]])
+  unless (Fragment.read tight "demo").isSome && !Fragment.wellFormed tight &&
+      (Fragment.bounded tight "demo").isNone do
+    throw (IO.userError "nested strict containment lost")
+  IO.println "nested recordings, receiver hits, depth, arity and containment checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2603,6 +2675,7 @@ private def deadlockControls : IO Unit := do
   receiverSafety
   orderedReceiver
   flatReceiver
+  nestedReceiver
   namedEquivalence
   namedForward
   invariantMove
