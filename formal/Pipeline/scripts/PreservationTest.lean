@@ -20,6 +20,7 @@ import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
+import Pipeline.Surface.Tr.Preservation.RecursiveControl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -302,7 +303,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Gated.traversal, ``ReceiverSafety.Flat.Gated.parts, ``ReceiverSafety.Flat.Gated.raw,
       ``ReceiverSafety.Flat.Gated.retained, ``ReceiverSafety.Flat.Gated.safety, ``ReceiverSafety.Flat.Gated.control,
       ``ReceiverSafety.Flat.Gated.traversalAt, ``ReceiverSafety.Flat.Gated.partsAt, ``ReceiverSafety.Flat.Gated.rawAt,
-      ``ReceiverSafety.Flat.Gated.retainedAt, ``ReceiverSafety.Flat.Gated.safetyAt, ``ReceiverSafety.Flat.Gated.twins_control] do
+      ``ReceiverSafety.Flat.Gated.retainedAt, ``ReceiverSafety.Flat.Gated.safetyAt, ``ReceiverSafety.Flat.Gated.twins_control,
+      ``ReceiverSafety.Flat.Recursive.traversal, ``ReceiverSafety.Flat.Recursive.raw, ``ReceiverSafety.Flat.Recursive.retained,
+      ``ReceiverSafety.Flat.Recursive.safety, ``ReceiverSafety.Flat.Recursive.enabled, ``ReceiverSafety.Flat.Recursive.disabled] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2377,6 +2380,79 @@ private def twinShifts : IO Unit := do
       throw (IO.userError "twins overlap or fixed widths admitted")
   IO.println "twins recordings, three receivers, overlap and fixed widths checked = true"
 
+open ReceiverSafety.Flat.Recursive (nest exampleGraph exampleArms sourceEvents targetEvents) in
+private def recursiveGuards : IO Unit := do
+  let low := SpockIR.i64min
+  let bad := exampleGraph (-2)
+  let good := exampleGraph (-3)
+  let m ← check "recursive reset" bad 0 [-3,1] false
+  let _ ← check "recursive enabled" bad (-3) [-3,1,1,1] true
+  let safe ← check "recursive disabled" good (-3) [-3,1,1,1] false
+  let _ ← check "recursive unreachable" good (-4) [-3,1,1,1] true
+  let _ ← check "recursive outer blocks true inner" (exampleGraph 1) 0 [-3,1] false
+  let events := fun (b n : Int) (t : Pipeline.Model) (values : List Int) => do
+    let some src := Fragment.bounded (exampleGraph b) "demo" | throw (IO.userError "recursive refusal")
+    let .any arms := t.next | throw (IO.userError "recursive choice lost")
+    let before := sourceEvents src.layout n 15 (exampleArms b)
+    let after := targetEvents t.cfg n 15 arms
+    unless decide (before = values.map Order.raw) && decide (after = values.map Order.typed) do
+      throw (IO.userError s!"recursive event mismatch at {b}, {n}")
+    IO.println s!"recursive b={b} n={n} errors={after.map Prod.snd} matched=true"
+  events (-2) 0 m [-3,1]
+  events (-2) (-3) m [-3,1,low-3,1,1]
+  events (-3) (-3) safe [-3,1,1,1]
+  events (-3) (-4) safe [-3,1,low-4,1,1]
+  checkEnd "recursive underflow" bad [.int (-3),.int 0] true true true (some (false,true,false))
+  checkEnd "recursive dirty survivor" bad [.int 1,.int (-3),.int 0] true false false none
+  checkEnd "recursive clean survivor" good [.int 1,.int (-3),.int 0] true true false
+    (some (false,false,false))
+  checkEnd "recursive unreachable error" good [.int (-4),.int 0] false true false none
+  let .any [l,.req (.lt u v) (.any [x,.req (.lt p q) body,y]),r] := safe.next
+    | throw (IO.userError "recursive nesting lost")
+  let changed := safe.evA (targetEnv (-3)) (.any [l,.req (.lt u v) (.any [x,.req (.le p q) body,y]),r])
+  unless decide (changed = ([-3,1,1,1].map Val.int,true)) do
+    throw (IO.userError "recursive inner comparison mutation missed")
+  let outer := safe.evA (targetEnv 0) (.any [l,.req (.le u v) (.any [x,.req (.lt p q) body,y]),r])
+  unless decide (outer = ([-3,1,1,1].map Val.int,false)) do
+    throw (IO.userError "recursive outer comparison mutation missed")
+  IO.println "recursive inner mutation changes only error, outer adds duplicates = true"
+  let empty := graph [] (choice [nest 115 228 1 [nest 131 226 0 [result 147 2]]])
+  let dead ← check "recursive deadlock" empty 0 [] false
+  checkEnd "recursive no enabled arm" empty [.int 0] true true true (some (true,false,false))
+  let more := graph [] (choice [nest 115 228 1 [nest 131 226 1 [result 147 2]]])
+  let deep ← check "recursive two enabled" more 0 [2] false
+  checkEnd "recursive named violation" more [.int 2,.int 0] true true true (some (true,false,true))
+  for (label,t,ok) in [("disabled",safe,true),("enabled",m,false),("deadlock",dead,false),
+      ("deep",deep,false)] do
+    let verified := Pipeline.verifyCK t 16
+    let refuted := Pipeline.refuteCB t 16
+    unless verified == ok && refuted == !ok do
+      throw (IO.userError s!"{label} recursive verdict mismatch")
+    IO.println s!"recursive {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run bad "demo" | throw (IO.userError "recursive front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(122,123),(115,125),(127,131),(127,133),(136,138),
+      (127,138),(148,149),(141,151),(153,157),(153,159),(162,164),(153,164),(174,178),
+      (174,180),(183,203),(174,203),(167,205),(214,215),(207,217),(226,227),(219,229),
+      (265,269),(300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"recursive recordings mismatch {writes}")
+  for p in [127,153,174] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing recursive receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt recursive receiver translated")
+  let overlap := graph [] (choice [nest 115 228 1 [nest 131 226 1 [result 146 2]]])
+  let tooDeep := graph [] (choice [nest 115 228 1 [nest 131 226 1 [nest 147 224 1 [result 163 2]]]])
+  let some deepSrc := Fragment.read tooDeep "demo" | throw (IO.userError "recursive depth unreadable")
+  let some liveSrc := Fragment.bounded bad "demo" | throw (IO.userError "recursive example refused")
+  IO.println s!"recursive nested depth={liveSrc.size.depth} third depth={deepSrc.size.depth}"
+  unless deepSrc.size.depth > 16 && deepSrc.size.nodes ≤ 256 &&
+      (Fragment.read overlap "demo").isSome && !Fragment.wellFormed overlap && Fragment.wellFormed tooDeep &&
+      Fragment.wellFormed (exampleGraph (low-1)) &&
+      [overlap,tooDeep,exampleGraph (low-1)].all (fun g => (Fragment.bounded g "demo").isNone) do
+    throw (IO.userError "recursive placement, depth or literal boundary missed")
+  IO.println "recursive recordings, receiver hits, placement, depth and range checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2870,6 +2946,7 @@ private def deadlockControls : IO Unit := do
   guardedShift
   gatedForest
   twinShifts
+  recursiveGuards
   namedEquivalence
   namedForward
   invariantMove

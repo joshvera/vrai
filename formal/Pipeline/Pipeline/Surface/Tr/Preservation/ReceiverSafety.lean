@@ -8,6 +8,7 @@ safe. Flat.Forest follows nested direct choices at valid sites and
 records their leaves in order. It includes flat lists and the two
 fixed ArmOrder layouts. Gate handles a checked requirement in one arm.
 GuardedShift and Flat.Gated use it for a shift and a whole forest.
+Flat.Recursive follows field comparisons into guarded choices at every level.
 -/
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety
@@ -622,6 +623,11 @@ theorem Forest.fits (shape : Forest es xs) (v : Valid (graph [] (choice es)) "de
   obtain ⟨pos,cap,h⟩ := sized shape v
   exact ⟨pos,cap,h.bounds.1 pos,h.bounds.2⟩
 
+private theorem leaf_sites (w : Nat → Nat) (a : Arm) : Fits (codeAt w a).sp ⟨marksAt w a,[]⟩ := by
+  cases a <;> constructor <;> constructor <;>
+    simp [codeAt,marksAt,shiftSite,shiftMarksAt,result,returned,
+      Witness.ret,Expr.sp,Syntax.Inside,Mixed.Distinct,List.pairwise_cons,Span.mk.injEq] <;> omega
+
 private theorem placed (shape : Sized w d es xs) (ranges : OrderedIn p lo es) :
     Fits ⟨lo,p.hi⟩ ⟨recordingsAt w xs,[]⟩ := by
   induction shape generalizing p lo with
@@ -629,10 +635,7 @@ private theorem placed (shape : Sized w d es xs) (ranges : OrderedIn p lo es) :
       by simp [Mixed.LocalRange]⟩
   | leaf a _ _ ih =>
     obtain ⟨_,site,room,next⟩ := ranges.cons
-    have first : Fits (codeAt w a).sp ⟨marksAt w a,[]⟩ := by
-      cases a <;> constructor <;> constructor <;>
-        simp [codeAt,marksAt,shiftSite,shiftMarksAt,result,returned,
-          Witness.ret,Expr.sp,Syntax.Inside,Mixed.Distinct,List.pairwise_cons,Span.mk.injEq] <;> omega
+    have first : Fits (codeAt w a).sp ⟨marksAt w a,[]⟩ := leaf_sites w a
     exact first.concat (ih next) site
       ⟨Nat.le_trans site.1 (Nat.le_of_lt site.2.1),room,Nat.le_refl _⟩ (Nat.le_refl _)
   | fork q pos _ _ _ inner ih =>
@@ -681,6 +684,15 @@ private theorem visit_branch (run : Visit w m es xs) (p : Span)
   rw [stepBranchAt]
   exact visit_choice run p slots self
 
+private theorem leaf_run (w : Nat → Nat) (a : Arm) : BranchRun (codeAt w a) (marksAt w a) := by
+  cases a with
+  | lit p b => exact literal_run p b
+  | shift p q =>
+    intro s h id st d slots self
+    rw [stepBranchAt]
+    exact return_run (d+19) p (p+19+w p) (site_run p (w p) q self slots.fields)
+      (by omega) slots
+
 private theorem visit (shape : Sized w d es xs) (fuel : 2*d ≤ m) : Visit w m es xs := by
   induction shape generalizing m with
   | nil =>
@@ -690,14 +702,7 @@ private theorem visit (shape : Sized w d es xs) (fuel : 2*d ≤ m) : Visit w m e
     intro s h id st slots self
     rw [recordingsAt] at slots ⊢
     obtain ⟨before,after⟩ := slots.split
-    have run : BranchRun (codeAt w a) (marksAt w a) := by
-      cases a with
-      | lit p b => exact literal_run p b
-      | shift p q =>
-        intro s h id st d slots self
-        rw [stepBranchAt]
-        exact return_run (d+19) p (p+19+w p) (site_run p (w p) q self slots.fields)
-          (by omega) slots
+    have run : BranchRun (codeAt w a) (marksAt w a) := leaf_run w a
     have head := run (m+2) before self
     have tail := ih fuel after self
     unfold visitAt at tail ⊢
@@ -1991,5 +1996,415 @@ theorem twins_control :
     exact (by decide : ¬ 0 ≤ i64min) bounds.1
 
 end Flat.Gated
+
+namespace Flat.Recursive
+open ChoiceList LocalTail
+
+def cutoff (p : Nat) (b : Int) : FieldLt :=
+  ⟨⟨p+2,p+6⟩, Witness.ident "n" (p+7), ⟨p+2,p+8⟩, b, ⟨p+11,p+13⟩, ⟨p+2,p+13⟩⟩
+
+def nest (p r : Nat) (b : Int) (cs : List SExpr) :=
+  blockAt ⟨p,r+1⟩ ([.require ((cutoff p b).term .selfValue) ⟨p+1,p+14⟩],
+    anyAt ⟨p+15,r⟩ cs)
+
+abbrev Labels := Int → List Int
+
+/-- The indices describe syntax, reverse checker visits and source-order
+candidate expressions. Guarded children run only at their own origins.
+No validity, lookup, execution or safety premise occurs in this grammar. -/
+inductive Branches (w : Nat → Nat) : List SExpr → TypeWrites → Labels → Prop where
+  | nil : Branches w [] [] (fun _ => [])
+  | leaf {es ps f} (a : Arm) (rest : Branches w es ps f) :
+      Branches w (codeAt w a :: es) (ps ++ marksAt w a) (fun n => a.atState n :: f n)
+  | guard {cs es qs ps g f} (p r : Nat) (b : Int)
+      (inside : Branches w cs qs g) (rest : Branches w es ps f) :
+      Branches w (nest p r b cs :: es) (ps ++ (qs ++ (cutoff p b).marks))
+        (fun n => (if n < b then g n else []) ++ f n)
+
+private inductive Walk (w : Nat → Nat) : Nat → List SExpr → TypeWrites → Labels → Prop where
+  | nil {d : Nat} : Walk w d [] [] (fun _ => [])
+  | leaf {es ps f d} (a : Arm) (fit : i64 a.literal = true) (rest : Walk w (d+4) es ps f) :
+      Walk w (d+4) (codeAt w a :: es) (ps ++ marksAt w a) (fun n => a.atState n :: f n)
+  | guard {cs es qs ps g f d} (p r : Nat) (b : Int) (fit : i64 b = true) (pos : 1 ≤ cs.length)
+      (inside : Walk w (d+2) cs qs g) (rest : Walk w (d+4) es ps f) :
+      Walk w (d+4) (nest p r b cs :: es) (ps ++ (qs ++ (cutoff p b).marks))
+        (fun n => (if n < b then g n else []) ++ f n)
+
+variable {w : Nat → Nat} {es cs : List SExpr} {ps qs : TypeWrites} {f : Labels}
+  {j d k lo m p r : Nat} {outer : Span}
+
+private theorem descend (shape : Branches w es ps f) (fields : s.fields = [("n",.int)])
+    (inputs : ∀ e ∈ es, InputIn s [("self",.state)] j d e)
+    (depth : 15 ≤ d+j) : Walk w d es ps f := by
+  induction shape generalizing j d with
+  | nil => exact .nil
+  | leaf a rest ih =>
+    have first := inputs _ (.head _)
+    have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
+    obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
+    have one := size_walk (j := j) (d := d+4) (ForestAt.leaf (w := w) a .nil) fields
+      (by simpa only [List.forall_mem_singleton] using first) depth
+    exact .leaf a (one.bounds.2 a (.head _)) (ih (fun e m => inputs e (.tail _ m)) depth)
+  | @guard cs es qs ps g f p r b inside rest child ih =>
+    have first := inputs _ (.head _)
+    have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
+    obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
+    unfold nest at first
+    obtain ⟨_,check,size⟩ := InputIn.block first
+    obtain ⟨_,_,_,req,loop,_,t,tail,smaller⟩ := statement_loop_tail check
+    simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
+    obtain ⟨_,hit,rest⟩ := loop
+    obtain ⟨_,read,rfl⟩ := req _ _ _ _ _ hit
+    simp only [List.forIn_nil,pure,Option.some.injEq] at rest
+    subst_vars
+    have sub : InputIn s [("self",.state)] (j+1) (d+3) (anyAt ⟨p+15,r⟩ cs) :=
+      ⟨t,tail,by omega⟩
+    obtain ⟨pos,_,each⟩ := sub.children
+    refine .guard p r b ?_ pos (child each (by omega)) (ih (fun e m => inputs e (.tail _ m)) depth)
+    unfold FieldLt.term at read
+    rw [expr] at read
+    simp only [show (_root_.Surface.BinaryOp.lt == .eq) = false from rfl,Bool.false_and,
+      Bool.false_eq_true,↓reduceIte,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at read
+    obtain ⟨_,_,_,rhs,_⟩ := read
+    exact literal_fit rhs
+
+private theorem root (shape : Branches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) :
+    Walk w 15 es ps f ∧ OrderedIn ⟨114,230⟩ 115 es := by
+  have located := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
+    (stepHeader [] (choice es)) (.tail _ (.head _))
+  exact ⟨descend shape (Witness.select_methods (i := implementation [] (choice es)) v).fields
+    (root_inputs v).2.2 (by decide),choice_ranges
+      (located.tail (stmts := []) (b := ⟨112,233⟩) rfl)⟩
+
+private theorem child_ranges (ranges : OrderedIn outer lo (nest p r b cs :: es)) (pos : 1 ≤ cs.length) :
+    p+16 < r ∧ OrderedIn ⟨p+15,r⟩ (p+16) cs := by
+  have inner := choice_ranges (es := cs) (p := ⟨p+15,r⟩)
+    (ranges.block (b := ⟨p,r+1⟩) (ss := [.require ((cutoff p b).term .selfValue) ⟨p+1,p+14⟩])
+      (e := anyAt ⟨p+15,r⟩ cs) (.head _)).1
+  obtain ⟨e,mem⟩ := List.exists_mem_of_length_pos pos
+  obtain ⟨a,l,u⟩ := inner.1 e mem
+  exact ⟨Nat.lt_trans (Nat.lt_of_le_of_lt l (Mixed.within a).2.1) u,inner⟩
+
+private theorem sites (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es) :
+    Fits ⟨lo,outer.hi⟩ ⟨ps,[]⟩ := by
+  induction walk generalizing outer lo with
+  | nil => exact ⟨⟨by simp,by simp [Mixed.Distinct]⟩,by simp [Mixed.LocalRange]⟩
+  | leaf a _ _ ih =>
+    obtain ⟨_,site,room,next⟩ := ranges.cons
+    have first : Fits (codeAt w a).sp ⟨marksAt w a,[]⟩ := leaf_sites w a
+    exact first.concat (ih next) site
+      ⟨Nat.le_trans site.1 (Nat.le_of_lt site.2.1),room,Nat.le_refl _⟩ (Nat.le_refl _)
+  | guard p r b _ pos _ _ child ih =>
+    obtain ⟨_,site,room,next⟩ := ranges.cons
+    obtain ⟨space,inner⟩ := child_ranges ranges pos
+    have test : Fits ⟨p,p+16⟩ ⟨(cutoff p b).marks,[]⟩ := by
+      constructor <;> constructor <;> simp [cutoff,FieldLt.marks,Syntax.Inside,Mixed.Distinct,
+        List.pairwise_cons,Span.mk.injEq]
+    have all := test.concat (outer := ⟨p,r+1⟩) (child inner)
+      (by unfold Syntax.Inside; dsimp; omega) (by unfold Syntax.Inside; dsimp; omega) (Nat.le_refl _)
+    exact all.concat (ih next) site
+      ⟨Nat.le_trans site.1 (Nat.le_of_lt site.2.1),room,Nat.le_refl _⟩ (Nat.le_refl _)
+
+private theorem enter (run : VisitWrites m cs qs)
+    (a : Slots s h id st (qs ++ (cutoff p b).marks)) (self : h.2.selfParam.isSome = true) :
+    (stepBranchAt (m+33) (nest p r b cs) (.def_ id)).run st =
+      .ok ((),save id (headerKey h) st (qs ++ (cutoff p b).marks)) := by
+  obtain ⟨before,after⟩ := a.pushScope.split
+  have req : (stepStmtAt (m+31) (.require ((cutoff p b).term .selfValue) ⟨p+1,p+14⟩)).run
+      (inScope [] st) = .ok ((),save id (headerKey h) (inScope [] st) (cutoff p b).marks) := by
+    have fresh := before.ready.fresh
+    have test := (cutoff p b).expr_ok (m+17) (before.ready.self self)
+      (before.ready.scalar.slot before.fields) rfl
+      ⟨fresh _ (.tail _ (.tail _ (.tail _ (.head _)))), fresh _ (.tail _ (.tail _ (.head _))),
+       fresh _ (.tail _ (.head _)), fresh _ (.head _), by simp [cutoff], by simp [cutoff],
+       by simp [cutoff], by simp [cutoff]⟩
+    rw [stepStmtAt]
+    simp only [StateT.run_bind,test]
+    rfl
+  have tail := visit_choice run ⟨p+15,r⟩ after self
+  rw [Recording.save_scope] at req tail
+  rw [Recording.save_scope] at tail
+  rw [stepBranchAt]
+  change (stepBlockAt (m+32) (.mk [.require ((cutoff p b).term .selfValue) ⟨p+1,p+14⟩]
+    (anyAt ⟨p+15,r⟩ cs) ⟨p,r+1⟩) (.def_ id)).run st = _
+  rw [stepBlockAt,arm_scope]
+  unfold inScope at req tail
+  simp only [List.forIn_cons,List.forIn_nil,StateT.run_bind,StateT.run_pure,req,ok_bind,pure_bind,tail]
+  simp only [Mixed.save,List.foldr_append]
+  rfl
+
+private theorem scan (walk : Walk w d es ps f) (fuel : 3*d ≤ m) : VisitWrites m es ps := by
+  induction walk generalizing m with
+  | nil =>
+    intro s h id st slots self
+    simp only [visitAt,List.forIn_nil,Check.M]; rfl
+  | leaf a _ _ ih =>
+    intro s h id st slots self
+    obtain ⟨before,after⟩ := slots.split
+    have head := leaf_run w a (m+2) before self
+    have tail := ih fuel after self
+    unfold visitAt at tail ⊢
+    simp only [List.forIn_cons,StateT.run_bind,head,ok_bind]
+    simp only [Mixed.save,List.foldr_append] at tail ⊢
+    exact tail
+  | guard p r b _ _ _ _ child ih =>
+    intro s h id st slots self
+    obtain ⟨before,after⟩ := slots.split
+    obtain ⟨m,rfl⟩ : ∃ x, m = x+3 := ⟨m-3,by omega⟩
+    have head := enter (r := r) (child (m := m) (by omega)) before self
+    have tail := ih fuel after self
+    unfold visitAt at tail ⊢
+    simp only [List.forIn_cons,StateT.run_bind,head,ok_bind]
+    simp only [Mixed.save,List.foldr_append] at tail ⊢
+    exact tail
+
+private theorem bodies (walk : Walk w d es ps f) (ranges : OrderedIn outer lo es)
+    (left : 115 ≤ lo) (right : outer.hi ≤ 230) (fuel : 3*d+10 ≤ k)
+    (hits : Mixed.Reads id (Capture.stepCx st) ps) (disp : Dispatch st) :
+    ∀ e ∈ es, Body id "n" (Capture.stepCx st) Γ d k [] e := by
+  induction walk generalizing lo outer k with
+  | nil => simp
+  | @leaf es ps f d a fit _ ih =>
+    obtain ⟨_,site,room,next⟩ := ranges.cons
+    obtain ⟨later,earlier⟩ := List.forall_mem_append.mp hits
+    intro e mem
+    rcases List.mem_cons.mp mem with rfl | m
+    · have one : OrderedIn outer lo [codeAt w a] :=
+        ⟨by simpa using ranges.1 _ (.head _),by simp⟩
+      exact forms (w := w) (d := d+4) (.leaf a fit .nil) one left right (by omega)
+        earlier disp _ (.head _)
+    · exact ih next (Nat.le_trans left (Nat.le_trans site.1 (Nat.le_of_lt site.2.1)))
+        right fuel later e m
+  | guard p r b _ pos _ _ child ih =>
+    obtain ⟨_,site,room,next⟩ := ranges.cons
+    obtain ⟨space,inner⟩ := child_ranges ranges pos
+    obtain ⟨later,earlier⟩ := List.forall_mem_append.mp hits
+    obtain ⟨sub,test⟩ := List.forall_mem_append.mp earlier
+    have l : lo ≤ p := site.1
+    have u : r+1 < outer.hi := room
+    intro e mem
+    rcases List.mem_cons.mp mem with rfl | m
+    · obtain ⟨k,rfl⟩ : ∃ x, k = x+10 := ⟨k-10,by omega⟩
+      have base := test _ (.tail _ (.tail _ (.tail _ (.head _))))
+      refine .block _ _ (.require _ (.lt _ (.field (Δ := Γ) (Witness.ident "n" (p+7)) rfl rfl base)
+        (.lit b ?_) ?_ ?_) (.any _ _ (child inner (by omega) (by dsimp; omega) (by omega) sub)))
+      all_goals apply disp; simp [Syntax.Inside,cutoff,Expr.sp] <;> omega
+    · exact ih next (Nat.le_trans left (Nat.le_trans site.1 (Nat.le_of_lt site.2.1)))
+        right fuel later e m
+
+theorem traversal (shape : Branches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) :
+    Trace [] (choice es) ps := by
+  obtain ⟨walk,ranges⟩ := root shape v
+  have fit := Sequential.widen (outer := ⟨89,233⟩) (sites walk ranges) (by unfold Syntax.Inside; decide)
+  refine ⟨fit.1,fit.2,?_,?_⟩
+  · intro s id st slots
+    have run := visit_choice (scan (m := 99968) walk (by decide)) ⟨114,230⟩ slots.pushScope rfl
+    rw [Recording.save_scope] at run
+    unfold inScope at run
+    change (stepBlockAt 100000 (.mk [] (anyAt ⟨114,230⟩ es) ⟨112,233⟩) (.def_ id)).run st = _
+    rw [stepBlockAt,arm_scope,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,run]
+    rfl
+  · intro id st hits disp _
+    exact .any _ es (bodies walk ranges (by decide) (by decide) (by decide) hits disp)
+
+/-- Observe the individual source actions before combine loses positions.
+Opening a require block and its tail choice consumes two source levels. -/
+def sourceEvents (s : Schema) (n : Int) : Nat → List SExpr → List Raw
+  | d+2, es => es.flatMap fun e => match e with
+    | .mk (.block (.mk [.require c _] (.mk (.any [] (.arms cs)) _) _)) _ =>
+      match value s true (d+1) (receiver "n" n) (some .bool) c with
+      | some (.scalar (.bool true)) => sourceEvents s n d cs
+      | some (.scalar (.bool false)) => []
+      | _ => [([],true)]
+    | _ => [action s true (d+2) (receiver "n" n) e]
+  | d, es => es.map (action s true d (receiver "n" n))
+
+private theorem test_value (s : Schema) (p d : Nat) (n : Int) (fit : i64 b = true) :
+    value s true (d+3) (receiver "n" n) (some .bool) ((cutoff p b).term .selfValue) =
+      some (.scalar (.bool (decide (n < b)))) := by
+  simp only [cutoff,FieldLt.term,Witness.ident,value,receiver,row,List.lookup]
+  simp only [List.lookup,beq_self_eq_true,Option.bind_eq_bind,Option.bind_some,pure,
+    show (_root_.Surface.BinaryOp.lt == .and) = false by rfl,
+    Bool.false_and,Bool.false_eq_true,↓reduceIte,applyBinary,
+    show checked b = some (.scalar (.int b)) by simp [checked,fit]]
+
+private theorem execute_walk (walk : Walk w d es ps f) (fields : s.fields = [("n",.int)]) (n : Int) :
+    sourceEvents s n d es = (f n).map Order.raw ∧
+    es.foldr (fun a r => combine (action s true d (receiver "n" n) a) r) ([],false) =
+      ((f n).map Order.raw).foldr combine ([],false) := by
+  induction walk with
+  | @nil fuel =>
+    match fuel with
+    | 0 | 1 | _+2 => exact ⟨rfl,rfl⟩
+  | @leaf es ps f d a fit _ ih =>
+    have front := leaf_result_at w a n d fields fit
+    have eq : sourceEvents s n (d+4) (codeAt w a :: es) =
+        action s true (d+4) (receiver "n" n) (codeAt w a) :: sourceEvents s n (d+4) es := by
+      cases a <;> rfl
+    rw [eq,front,ih.1,List.foldr_cons,front,ih.2,List.map_cons,List.foldr_cons]
+    exact ⟨rfl,rfl⟩
+  | @guard cs es qs ps g f d p r b fit _ _ _ child ih =>
+    have eq : sourceEvents s n (d+4) (nest p r b cs :: es) =
+        (if n < b then sourceEvents s n (d+2) cs else []) ++ sourceEvents s n (d+4) es := by
+      rw [sourceEvents,List.flatMap_cons]
+      unfold nest ChoiceList.blockAt anyAt
+      simp only [test_value s p d n fit]
+      by_cases low : n < b <;> simp only [low,↓reduceIte,decide_true,decide_false] <;> rfl
+    rw [eq,child.1,ih.1,List.foldr_cons,ih.2,List.map_append,fold_append]
+    unfold nest ChoiceList.blockAt
+    rw [action,statements,test_value s p d n fit]
+    by_cases low : n < b
+    · simp only [low,↓reduceIte,decide_true]
+      rw [← child.2]
+      exact ⟨trivial,rfl⟩
+    · simp only [low,↓reduceIte,decide_false]
+      exact ⟨rfl,rfl⟩
+
+def outputs (xs : List Int) := (xs.filter i64,xs.any fun i => !i64 i)
+
+theorem raw (shape : Branches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) (n : Int) :
+    sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
+    successors src (row "n" n) = ((outputs (f n)).1.map (row "n"),(outputs (f n)).2) := by
+  have fields := (Witness.select_methods (i := implementation [] (choice es)) v).fields
+  obtain ⟨parts,total⟩ := execute_walk (root shape v).1 fields n
+  rw [selected_execute (ss := []) (e := choice es) v]
+  exact ⟨parts,total.trans (collect _)⟩
+
+/-- Follow actual retained guards. A failed test contributes one event,
+a false one contributes none, and a true one opens its ordered choice. -/
+def targetEvents (cfg : Cfg) (n : Int) : Nat → List TypedTLA.Action → List (List Val × Bool)
+  | d+2, as => as.flatMap fun a => match a with
+    | .req guard (.any cs) =>
+      match evalM cfg .empty (targetEnv n) guard with
+      | .ok (.bool true) => targetEvents cfg n d cs
+      | .ok (.bool false) => []
+      | _ => [([],true)]
+    | _ => [evalActionM cfg (targetEnv n) a]
+  | _, as => as.map (evalActionM cfg (targetEnv n))
+
+private theorem translate_walk {cx} (walk : Walk w d es ps f) (layout : Layout s id cx "n")
+    (fuel : 3*d+9 ≤ k) (forms : ∀ e ∈ es, Body id "n" cx Γ d (k+1) [] e) :
+    ∃ ts : List Step, es.mapM (stepTr Γ cx k) = .ok ts ∧
+      ∀ n, RelatedEnv "n" cx (receiver "n" n) (targetEnv n) →
+        targetEvents elabCfg n d (Ta.branches ts).val = (f n).map Order.typed := by
+  induction walk generalizing k with
+  | @nil d =>
+    refine ⟨[],rfl,fun n _ => ?_⟩
+    match d with
+    | 0 | 1 | _+2 => rfl
+  | @leaf es ps f d a fit _ ih =>
+    have first := forms _ (.head _)
+    obtain ⟨t,hit,eval⟩ := first.preserves layout
+    have ret : ∃ v, t.a = .ret v := by
+      cases a <;> exact returned_step layout first hit
+    obtain ⟨v,hv⟩ := ret
+    obtain ⟨ts,tr,results⟩ := ih fuel (fun e m => forms e (.tail _ m))
+    refine ⟨t::ts,?_,?_⟩
+    · unfold blockTr at hit
+      rw [trBlockA.eq_def] at hit
+      rw [List.mapM_cons,show stepTr Γ cx k (codeAt w a) = .ok t from hit,tr]
+      rfl
+    intro n env
+    have one := eval env
+    change Same "n" (action s true (d+4) (receiver "n" n) (codeAt w a)) _ at one
+    rw [leaf_result_at w a n d layout.fields fit] at one
+    have eq : targetEvents elabCfg n (d+4) (Ta.branches (t::ts)).val =
+        evalActionM elabCfg (targetEnv n) t.a :: targetEvents elabCfg n (d+4) (Ta.branches ts).val := by
+      simp only [Ta.branches,hv]
+      rfl
+    rw [eq,same_one one,results n env]
+    rfl
+  | @guard cs es qs ps g f d p r b fit _ _ _ child ih =>
+    obtain ⟨k,rfl⟩ : ∃ j, k = j+5 := ⟨k-5,by omega⟩
+    obtain ⟨ts,tr,results⟩ := ih fuel (fun e m => forms e (.tail _ m))
+    have first := forms _ (.head _)
+    unfold nest ChoiceList.blockAt at first
+    cases first with
+    | block _ _ body =>
+      cases body with
+      | require _ test tail =>
+        cases tail with
+        | any _ _ children =>
+          obtain ⟨us,sub,each⟩ := child (k := k) (by omega) children
+          rename_i guardTerm
+          have build : stepTr Γ cx (k+5) (nest p r b cs) =
+              .ok (Ta.req guardTerm (Ta.any us)) := by
+            unfold stepTr nest ChoiceList.blockAt anyAt
+            simp only [trA.eq_def,trBlockA.eq_def,trAny.eq_def,test.translate layout]
+            unfold stepTr at sub
+            rw [sub]
+            rfl
+          refine ⟨Ta.req guardTerm (Ta.any us) :: ts,?_,?_⟩
+          · rw [List.mapM_cons,build,tr]; rfl
+          intro n env
+          have cond := test.evaluate s env
+          rw [test_value s p d n fit] at cond
+          have eval : evalM elabCfg .empty (targetEnv n) guardTerm.e =
+              .ok (.bool (decide (n < b))) := by
+            generalize evalM elabCfg .empty (targetEnv n) guardTerm.e = out at cond ⊢
+            cases cond; rfl
+          change targetEvents elabCfg n (d+4)
+            (.req guardTerm.e (.any (Ta.branches us).val) :: (Ta.branches ts).val) = _
+          rw [targetEvents,List.flatMap_cons]
+          simp only [eval]
+          rw [List.map_append,← results n env]
+          by_cases low : n < b
+          · simp only [low,↓reduceIte,decide_true]
+            rw [← each n env]
+            rfl
+          · simp only [low,↓reduceIte,decide_false]
+            rfl
+
+theorem retained {t : TFull} (shape : Branches w es ps f)
+    (v : Valid (graph [] (choice es)) "demo" src) (c : Corresponds (graph [] (choice es)) src ps t) :
+    ∃ as, t.model.M.next = .any as ∧
+      ∀ n, targetEvents t.model.M.cfg n 15 as = (f n).map Order.typed := by
+  refine retained_choice (fun next cfg => ∃ as, next = .any as ∧
+    ∀ n, targetEvents cfg n 15 as = (f n).map Order.typed) v (traversal shape v) c ?_
+  intro last id layout forms
+  obtain ⟨ts,tr,each⟩ := translate_walk (k := 997) (root shape v).1 layout (by decide) forms
+  exact ⟨ts,tr,_,rfl,fun n => each n (RelatedEnv.start "n" n last)⟩
+
+private theorem expansion_ok (xs : List Int) :
+    (∃ rows, expansion ((outputs xs).1.map (row "n"),(outputs xs).2) = some rows ∧ rows ≠ []) ↔
+      xs ≠ [] ∧ ∀ x ∈ xs, i64 x = true := by
+  have clean : (xs.any fun x => !i64 x) = false ↔ ∀ x ∈ xs, i64 x = true := by
+    simp [List.any_eq_false]
+  unfold expansion outputs
+  dsimp only
+  cases err : xs.any (fun i => !i64 i) with
+  | true => simp [← clean,err]
+  | false =>
+    have ok := clean.mp err
+    rw [List.filter_eq_self.mpr ok]
+    simp
+    exact fun _ => ok
+
+/-- Safety quantifies over enabled candidates at source-reachable rows.
+An unreachable or disabled bad return need not satisfy any output bound. -/
+theorem safety (shape : Branches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ t, Corresponds (graph [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧
+      ReachTransport src t.model.M ∧
+      (∀ n, t.model.M.evA (targetEnv n) t.model.M.next =
+        ((outputs (f n)).1.map Val.int,(outputs (f n)).2)) ∧
+      (∃ as, t.model.M.next = .any as ∧
+        ∀ n, targetEvents t.model.M.cfg n 15 as = (f n).map Order.typed) ∧
+      (SafeC t.model.M ↔ ∀ n, sourceReach src (row "n" n) →
+        n < 2 ∧ f n ≠ [] ∧ ∀ x ∈ f n, i64 x = true) := by
+  obtain ⟨t,c,global,paths,iff⟩ := (traversal shape v).scalar_safety v
+  refine ⟨t,c,global,paths,fun n => c.outcome (raw shape v n).2,retained shape v c,
+    iff.symm.trans ?_⟩
+  obtain ⟨_,_,_,pred⟩ := ScalarDemo.fixed (ss := []) (e := choice es) v
+  constructor
+  · intro safe n reach
+    have ok := safe _ reach
+    rw [(pred n).2,(raw shape v n).2,expansion_ok] at ok
+    exact ⟨of_decide_eq_true (Option.some.inj ok.1),ok.2⟩
+  · intro good r reach
+    obtain ⟨n,rfl,_⟩ := paths.forward r reach
+    rw [(pred n).2,(raw shape v n).2,expansion_ok]
+    exact ⟨by simp [(good n reach).1],(good n reach).2⟩
+
+end Flat.Recursive
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety

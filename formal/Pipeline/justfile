@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.ReceiverSafety
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.ReceiverSafety
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -301,6 +301,8 @@ experimental-preservation:
     Cases.ReceiverSafety.Flat.Gated.retained Cases.ReceiverSafety.Flat.Gated.safety Cases.ReceiverSafety.Flat.Gated.control
     Cases.ReceiverSafety.Flat.Gated.traversalAt Cases.ReceiverSafety.Flat.Gated.partsAt Cases.ReceiverSafety.Flat.Gated.rawAt
     Cases.ReceiverSafety.Flat.Gated.retainedAt Cases.ReceiverSafety.Flat.Gated.safetyAt Cases.ReceiverSafety.Flat.Gated.twins_control
+    Cases.ReceiverSafety.Flat.Recursive.traversal Cases.ReceiverSafety.Flat.Recursive.raw Cases.ReceiverSafety.Flat.Recursive.retained
+    Cases.ReceiverSafety.Flat.Recursive.safety Cases.ReceiverSafety.Flat.Recursive.enabled Cases.ReceiverSafety.Flat.Recursive.disabled
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -570,10 +572,34 @@ experimental-preservation:
     twins upper verify=true refute=false
     twins shift verify=false refute=true
     twins error verify=false refute=true
-    twins recordings, three receivers, overlap and fixed widths checked = true""".splitlines()
+    twins recordings, three receivers, overlap and fixed widths checked = true
+    recursive reset n=0 -> [-3, 1], error=false
+    recursive enabled n=-3 -> [-3, 1, 1, 1], error=true
+    recursive disabled n=-3 -> [-3, 1, 1, 1], error=false
+    recursive unreachable n=-4 -> [-3, 1, 1, 1], error=true
+    recursive outer blocks true inner n=0 -> [-3, 1], error=false
+    recursive b=-2 n=0 errors=[false, false] matched=true
+    recursive b=-2 n=-3 errors=[false, false, true, false, false] matched=true
+    recursive b=-3 n=-3 errors=[false, false, false, false] matched=true
+    recursive b=-3 n=-4 errors=[false, false, true, false, false] matched=true
+    endpoint recursive underflow some (false, true, false) member=true clean=true replay=true
+    endpoint recursive dirty survivor none member=true clean=false replay=false
+    endpoint recursive clean survivor some (false, false, false) member=true clean=true replay=false
+    endpoint recursive unreachable error none member=false clean=true replay=false
+    recursive inner mutation changes only error, outer adds duplicates = true
+    recursive deadlock n=0 -> [], error=false
+    endpoint recursive no enabled arm some (true, false, false) member=true clean=true replay=true
+    recursive two enabled n=0 -> [2], error=false
+    endpoint recursive named violation some (true, false, true) member=true clean=true replay=true
+    recursive disabled verify=true refute=false
+    recursive enabled verify=false refute=true
+    recursive deadlock verify=false refute=true
+    recursive deep verify=false refute=true
+    recursive nested depth=15 third depth=17
+    recursive recordings, receiver hits, placement, depth and range checked = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 795 or len(set(observations)) != 269:
+    if len(set(audits)) != 801 or len(set(observations)) != 293:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
