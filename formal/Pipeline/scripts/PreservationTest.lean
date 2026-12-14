@@ -292,7 +292,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.traversal, ``ReceiverSafety.fits, ``ReceiverSafety.raw,
       ``ReceiverSafety.safety, ``ReceiverSafety.control,
       ``ReceiverSafety.ArmOrder.traversal, ``ReceiverSafety.ArmOrder.fits, ``ReceiverSafety.ArmOrder.parts,
-      ``ReceiverSafety.ArmOrder.raw, ``ReceiverSafety.ArmOrder.safety, ``ReceiverSafety.ArmOrder.control] do
+      ``ReceiverSafety.ArmOrder.raw, ``ReceiverSafety.ArmOrder.safety, ``ReceiverSafety.ArmOrder.control,
+      ``ReceiverSafety.Flat.traversal, ``ReceiverSafety.Flat.fits, ``ReceiverSafety.Flat.parts,
+      ``ReceiverSafety.Flat.raw, ``ReceiverSafety.Flat.safety, ``ReceiverSafety.Flat.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2053,6 +2055,65 @@ private def orderedReceiver : IO Unit := do
     throw (IO.userError "unrelocated reversal discriminator failed")
   IO.println "literal first verdicts, corrupted second receiver and reversed placement checked = true"
 
+open ReceiverSafety.Flat in
+private def flatReceiver : IO Unit := do
+  let low := SpockIR.i64min
+  let middleBad := middle low
+  let eight := fun b => modelOf [.lit 115 1,.lit 125 0,.shift 135 0,.lit 173 1,
+    .lit 183 0,.lit 193 1,.lit 203 1,.lit 219 b]
+  let double : List ReceiverSafety.Flat.Arm :=
+    [.lit 115 1,.shift 125 1,.lit 163 0,.shift 173 2,.lit 211 1]
+  let _ ← check "flat singleton" (modelOf [.shift 191 0]) 1 [1] false
+  let good ← check "flat eight" (eight 0) 0 [1,0,0,1,0,1,1,0] false
+  let last ← check "flat eighth violation" (eight 2) 0 [1,0,0,1,0,1,1,2] false
+  let bad ← check "flat middle reset" (modelOf middleBad) 0 [1,low,1] false
+  let _ ← check "flat middle underflow" (modelOf middleBad) low [1,1] true
+  let _ ← check "flat one overflow" (modelOf double) (i64max-1) [1,i64max,0,1] true
+  let _ ← check "flat two overflows" (modelOf double) i64max [1,0,1] true
+  for (xs,n,expected) in [(middleBad,low,[1,low+low,1]),
+      (double,i64max-1,[1,i64max,0,i64max+1,1]),(double,i64max,[1,i64max+1,0,i64max+2,1])] do
+    let g := modelOf xs
+    let some src := Fragment.bounded g "demo" | throw (IO.userError "invalid flat request")
+    let .ok t := accept g "demo" | throw (IO.userError "flat translation refused")
+    let m := t.model.M
+    let .any acts := m.next | throw (IO.userError "lost flat choice")
+    let a := (xs.map ReceiverSafety.Flat.Arm.code).map (action src.layout true 15 (receiver "n" n))
+    let b := acts.map (m.evA (targetEnv n))
+    unless decide (a = expected.map Order.raw) && decide (b = expected.map Order.typed) do
+      throw (IO.userError "flat error position mismatch")
+    IO.println s!"flat n={n} errors={b.map Prod.snd}"
+  checkEnd "flat middle failure" (modelOf middleBad) [.int low,.int 0]
+    true true true (some (false,true,false))
+  checkEnd "flat dirty duplicate" (modelOf middleBad) [.int 1,.int low,.int 0]
+    true false false none
+  for (label,m,expected) in [("eight",good,true),("eighth",last,false),("middle",bad,false)] do
+    let verified := Pipeline.verifyCK m 16
+    let refuted := Pipeline.refuteCB m 16
+    unless verified == expected && refuted == !expected do
+      throw (IO.userError s!"{label} flat verdict mismatch")
+    IO.println s!"flat {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run (modelOf double) "demo"
+    | throw (IO.userError "flat front refused")
+  let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+  unless writes == [(79,80),(72,82),(122,123),(115,125),
+      (132,136),(132,138),(141,161),(132,161),(125,163),(170,171),(163,173),
+      (180,184),(180,186),(189,209),(180,209),(173,211),(218,219),(211,221),
+      (265,269),(300,304),(300,306),(309,310),(300,310)] do
+    throw (IO.userError s!"flat recording order mismatch {writes}")
+  for p in [132,180] do
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨p,p+4⟩
+      | throw (IO.userError "missing flat receiver")
+    let corrupt := { st with tyAt := st.tyAt.insert (0,p,p+4) .int }
+    let .error _ := trFull corrupt | throw (IO.userError "corrupt flat receiver translated")
+  let nine := modelOf ((List.range 9).map fun i => .lit (115+10*i) 0)
+  unless Fragment.wellFormed nine && (Fragment.bounded nine "demo").isNone do
+    throw (IO.userError "flat arity bound failed")
+  for g in [modelOf [.lit 115 0,.shift 124 1],modelOf [.shift 192 0]] do
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "flat placement bound failed")
+  IO.println "flat ordered visits, both receiver hits, ninth arm, overlap and end checks = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2541,6 +2602,7 @@ private def deadlockControls : IO Unit := do
   directSafety
   receiverSafety
   orderedReceiver
+  flatReceiver
   namedEquivalence
   namedForward
   invariantMove

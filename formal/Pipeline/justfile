@@ -291,6 +291,8 @@ experimental-preservation:
     Cases.ReceiverSafety.safety Cases.ReceiverSafety.control
     Cases.ReceiverSafety.ArmOrder.traversal Cases.ReceiverSafety.ArmOrder.fits Cases.ReceiverSafety.ArmOrder.parts
     Cases.ReceiverSafety.ArmOrder.raw Cases.ReceiverSafety.ArmOrder.safety Cases.ReceiverSafety.ArmOrder.control
+    Cases.ReceiverSafety.Flat.traversal Cases.ReceiverSafety.Flat.fits Cases.ReceiverSafety.Flat.parts
+    Cases.ReceiverSafety.Flat.raw Cases.ReceiverSafety.Flat.safety Cases.ReceiverSafety.Flat.control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -456,10 +458,26 @@ experimental-preservation:
     literal first overflow n=9223372036854775807 -> [1], error=true
     endpoint literal first failure some (false, true, false) member=true clean=true replay=true
     endpoint literal first dirty survivor none member=true clean=false replay=false
-    literal first verdicts, corrupted second receiver and reversed placement checked = true""".splitlines()
+    literal first verdicts, corrupted second receiver and reversed placement checked = true
+    flat singleton n=1 -> [1], error=false
+    flat eight n=0 -> [1, 0, 0, 1, 0, 1, 1, 0], error=false
+    flat eighth violation n=0 -> [1, 0, 0, 1, 0, 1, 1, 2], error=false
+    flat middle reset n=0 -> [1, -9223372036854775808, 1], error=false
+    flat middle underflow n=-9223372036854775808 -> [1, 1], error=true
+    flat one overflow n=9223372036854775806 -> [1, 9223372036854775807, 0, 1], error=true
+    flat two overflows n=9223372036854775807 -> [1, 0, 1], error=true
+    flat n=-9223372036854775808 errors=[false, true, false]
+    flat n=9223372036854775806 errors=[false, false, false, true, false]
+    flat n=9223372036854775807 errors=[false, true, false, true, false]
+    endpoint flat middle failure some (false, true, false) member=true clean=true replay=true
+    endpoint flat dirty duplicate none member=true clean=false replay=false
+    flat eight verify=true refute=false
+    flat eighth verify=false refute=true
+    flat middle verify=false refute=true
+    flat ordered visits, both receiver hits, ninth arm, overlap and end checks = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 765 or len(set(observations)) != 165:
+    if len(set(audits)) != 771 or len(set(observations)) != 181:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
