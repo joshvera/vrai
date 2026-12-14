@@ -1322,7 +1322,14 @@ open Surface
             ``Witness.ActionField.receiverOp_valid,
             ``Witness.ActionField.receiverOp_rejected,
             ``Witness.ActionField.receiverOp_hidden,
-            ``Witness.ActionField.receiverOp_complete]] do
+            ``Witness.ActionField.receiverOp_complete,
+            ``ActionScope.keep_receiver,
+            ``Witness.ActionField.sumEq_gain,
+            ``Witness.ActionField.sumOp_schedule,
+            ``Witness.ActionField.sumOp_valid,
+            ``Witness.ActionField.sumOp_rejected,
+            ``Witness.ActionField.sumOp_hidden,
+            ``Witness.ActionField.sumOp_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1766,10 +1773,10 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
         let bad := Witness.Compare.graphWith ss
         ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
           s!"{context} invalid path initializer"
-  for (equality,rev) in [(false,false),(false,true),(true,false)] do
+  for (equality,rev) in [(false,false),(false,true),(true,false),(true,true)] do
     let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
     let sum (field ann name : String) :=
-      if rev then Witness.ActionField.sumBody shadow field ann name
+      if rev then Witness.ActionField.sumOp op shadow field ann name
       else Witness.ActionField.receiverOp op shadow field ann name
     checkActionLocals shadow (Witness.Compare.graphWith (sum "n" "Bool" "x"))
       s!"{label} sum first={rev} equality={equality}" [⟨115,118⟩,⟨131,135⟩] (some rev) equality true true

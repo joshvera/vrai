@@ -696,7 +696,8 @@ namespace Computed
 variable (r : Computed)
 
 def rhs : SExpr := .mk (.field (.mk .selfValue r.base) r.field) r.proj
-def term : SExpr := .mk (.binary .lt r.lhs r.rhs) r.root
+def arithmeticTerm (op : _root_.Surface.BinaryOp) : SExpr := .mk (.binary op r.lhs r.rhs) r.root
+def term : SExpr := r.arithmeticTerm .lt
 def right : Series.Info := ⟨⟨[(r.proj,.number),(r.base,.state)],[]⟩,⟨[],[]⟩,2⟩
 def info (u : Series.Info) := Series.test r.root r.lhs r.rhs u r.right
 
@@ -738,13 +739,27 @@ private def receiverEqual : SExpr → Option Computed
 
 /-- Preserve all earlier hits. Equality uses the same operand probes as
 less-than, with the operator retained for translation. -/
-def initializer : Annotated.Picker := fun ρ e =>
+def receiverPick : Annotated.Picker := fun ρ e =>
   match orderedPick ρ e with
   | some t => some t
   | none => do
     let r ← receiverEqual e
     let u ← Annotated.arithmetic (Annotated.typedPick 16) 15 ρ r.lhs
     return (.flag,r.swappedInfo u)
+
+private def computedEqual : SExpr → Option Computed
+  | .mk (.binary .eq l (.mk (.field (.mk .selfValue b) f) p)) sp => some ⟨l,b,f,p,sp⟩
+  | _ => none
+
+/-- Probe arithmetic on the left of equality only after all previous routes miss.
+Compute traversal from the original operands, including the receiver on the right. -/
+def initializer : Annotated.Picker := fun ρ e =>
+  match receiverPick ρ e with
+  | some t => some t
+  | none => do
+    let r ← computedEqual e
+    let u ← Annotated.arithmetic (Annotated.typedPick 16) 15 ρ r.lhs
+    return (.flag,r.info u)
 
 abbrev Rule := Context → SExpr → DualTail.Kind → Series.Info → Prop
 abbrev Hit (pick : Annotated.Picker) : Rule := fun ρ e j a => pick ρ e = some (j,a)
@@ -765,6 +780,8 @@ inductive Resolved (s : Schema) (h : Header) : Rule where
       (input : Input s (view h) r.rhs) : Resolved s h ρ r.swapped .flag (r.swappedInfo u)
   | equal {ρ u : _} (r : Computed) (right : Annotated.Operand ρ r.lhs u)
       (input : Input s (view h) r.rhs) : Resolved s h ρ (r.receiverTerm .eq) .flag (r.swappedInfo u)
+  | sumEqual {ρ u : _} (r : Computed) (left : Annotated.Operand ρ r.lhs u)
+      (input : Input s (view h) r.rhs) : Resolved s h ρ (r.arithmeticTerm .eq) .flag (r.info u)
 
 /-- One action scope. Guards retain it. A binding extends it only for
 the suffix, and the ordinary action let pays two calls before recursion. -/
@@ -796,7 +813,7 @@ private theorem Plan.extend (plan : Plan sp ρ ss w k) : Proposed sp ρ ss w k :
   apply Steps.map plan
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,forward,ok]
+  rw [initializer,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,forward,ok]
 
 /-- The inferred binding rule remains a specialization with no annotation. -/
 theorem Plan.bind (b : Sequential.Binding) {ρ j ss a w k}
@@ -811,46 +828,53 @@ private theorem value {j} (ok : Annotated.typedPick 16 ρ e = some (j,a)) :
   Annotated.typedPick_sound ⟨"S",[],[("n",.int)]⟩ (Witness.Compare.stepWith []) 16 ok
 
 private theorem selected {j} (hit : initializer ρ e = some (j,a)) :
-    pathPick ρ e = some (j,a) ∨ ∃ (r : Computed) (u : Series.Info), Annotated.Operand ρ r.lhs u ∧
-      j = .flag ∧ ((e = r.term ∧ a = r.info u) ∨ ∃ op, (op = .lt ∨ op = .eq) ∧
-        e = r.receiverTerm op ∧ a = r.swappedInfo u) := by
+    pathPick ρ e = some (j,a) ∨ ∃ (r : Computed) (u : Series.Info) (op : _root_.Surface.BinaryOp),
+      Annotated.Operand ρ r.lhs u ∧ j = .flag ∧ (op = .lt ∨ op = .eq) ∧
+        ((e = r.arithmeticTerm op ∧ a = r.info u) ∨ (e = r.receiverTerm op ∧ a = r.swappedInfo u)) := by
   have number {r : Computed} {u}
       (ok : Annotated.arithmetic (Annotated.typedPick 16) 15 ρ r.lhs = some u) :
       Annotated.Operand ρ r.lhs u :=
     Annotated.arithmetic_operand (Annotated.arithmetic_sound (pick := Annotated.typedPick 16)
       (fun hit => value hit) (by decide) ok)
-  have found (p : Option Computed) (ok : (do
+  have found (p : Option Computed)
+      (schedule : Computed → Series.Info → Series.Info) (ok : (do
       let r ← p
       let u ← Annotated.arithmetic (Annotated.typedPick 16) 15 ρ r.lhs
-      return (DualTail.Kind.flag,r.swappedInfo u)) = some (j,a)) :
-      ∃ r u, p = some r ∧ Annotated.Operand ρ r.lhs u ∧ j = .flag ∧ a = r.swappedInfo u := by
+      return (DualTail.Kind.flag,schedule r u)) = some (j,a)) :
+      ∃ r u, p = some r ∧ Annotated.Operand ρ r.lhs u ∧ j = .flag ∧ a = schedule r u := by
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
-    obtain ⟨r,pick,u,right,eq⟩ := ok
+    obtain ⟨r,pick,u,operand,eq⟩ := ok
     cases eq
-    exact ⟨r,u,pick,number right,rfl,rfl⟩
+    exact ⟨r,u,pick,number operand,rfl,rfl⟩
   unfold initializer at hit
   split at hit
   case h_2 =>
-    obtain ⟨r,u,pick,num,rfl,rfl⟩ := found (receiverEqual e) hit
-    refine .inr ⟨r,u,num,rfl,.inr ⟨.eq,.inr rfl,?_,rfl⟩⟩
+    obtain ⟨r,u,pick,num,rfl,rfl⟩ := found (computedEqual e) Computed.info hit
+    refine .inr ⟨r,u,.eq,num,rfl,.inr rfl,.inl ⟨?_,rfl⟩⟩
+    unfold computedEqual at pick
+    split at pick <;> cases pick <;> rfl
+  rename_i prev
+  have again := prev.trans hit
+  unfold receiverPick at again
+  split at again
+  case h_2 =>
+    obtain ⟨r,u,pick,num,rfl,rfl⟩ := found (receiverEqual e) Computed.swappedInfo again
+    refine .inr ⟨r,u,.eq,num,rfl,.inr rfl,.inr ⟨?_,rfl⟩⟩
     unfold receiverEqual at pick
     split at pick <;> cases pick <;> rfl
   rename_i old
-  have success := old.trans hit
+  have success := old.trans again
   unfold orderedPick sumPick at success
   split at success
   · rename_i prior
     split at prior
     · exact .inl (by rename_i ok; exact ok.trans (prior.trans success))
-    have result := prior.trans success
-    simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at result
-    obtain ⟨r,pick,u,left,eq⟩ := result
-    cases eq
-    refine .inr ⟨r,u,number left,rfl,.inl ⟨?_,rfl⟩⟩
+    obtain ⟨r,u,pick,num,rfl,rfl⟩ := found (computed e) Computed.info (prior.trans success)
+    refine .inr ⟨r,u,.lt,num,rfl,.inl rfl,.inl ⟨?_,rfl⟩⟩
     unfold computed at pick
     split at pick <;> cases pick <;> rfl
-  obtain ⟨r,u,pick,num,rfl,rfl⟩ := found (receiverFirst e) success
-  refine .inr ⟨r,u,num,rfl,.inr ⟨.lt,.inl rfl,?_,rfl⟩⟩
+  obtain ⟨r,u,pick,num,rfl,rfl⟩ := found (receiverFirst e) Computed.swappedInfo success
+  refine .inr ⟨r,u,.lt,num,rfl,.inl rfl,.inr ⟨?_,rfl⟩⟩
   unfold receiverFirst at pick
   split at pick <;> cases pick <;> rfl
 
@@ -1001,6 +1025,8 @@ private theorem Resolved.run {j d want} (ok : Resolved s h ρ e j a) (loc : Synt
     exact ⟨none,none,(run.1 ⟨slots.1,fun z m => (slots.2 z m).2⟩ room ctx).1⟩
   | arithmetic r left input =>
     exact ⟨none,none,(OperandAt.check (.inl rfl) (.number left) (r.receiver input) loc slots scope room ctx).1⟩
+  | sumEqual r left input =>
+    exact ⟨none,none,(OperandAt.check (.inr rfl) (.number left) (r.receiver input) loc slots scope room ctx).1⟩
   | swapped r right input =>
     exact ⟨none,none,(OperandAt.check (.inl rfl) (r.receiver input) (.number right) loc slots scope room ctx).1⟩
   | equal r right input =>
@@ -1055,6 +1081,9 @@ private theorem Resolved.translate {j} (ok : Resolved s h ρ e j a)
   | arithmetic r left input =>
     exact OperandAt.compare (.inl rfl) (.number left) (r.receiver input)
       env scope unit plain scalar loc safe seen fuel room
+  | sumEqual r left input =>
+    exact OperandAt.compare (.inr rfl) (.number left) (r.receiver input)
+      env scope unit plain scalar loc safe seen fuel room
   | swapped r right input =>
     exact OperandAt.compare (.inl rfl) (r.receiver input) (.number right)
       env scope unit plain scalar loc safe seen fuel room
@@ -1067,12 +1096,15 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
     (val : expr s h.1.isSome 16 env false want e = some i) :
     Resolved s h ρ e j a ∧ a.height ≤ i.size.nodes := by
-  rcases (selected ok).symm with ⟨r,u,num,rfl,⟨rfl,rfl⟩ | ⟨op,cmp,rfl,rfl⟩⟩ | old
-  · unfold Computed.term at val
+  rcases (selected ok).symm with ⟨r,u,op,num,rfl,cmp,⟨rfl,rfl⟩ | ⟨rfl,rfl⟩⟩ | old
+  · unfold Computed.arithmeticTerm at val
     obtain ⟨_,_,_,_,l,rhs,_,size,_⟩ := Operands.sizes_of val
     obtain ⟨inp,sz⟩ := projection_input placed sig has same rhs
     have hs := num.value.size l
-    exact ⟨.arithmetic r num inp,by simp [Computed.info,Series.test,Computed.right,size,node]; omega⟩
+    refine ⟨?_,by simp [Computed.info,Series.test,Computed.right,size,node]; omega⟩
+    rcases cmp with rfl | rfl
+    · exact .arithmetic r num inp
+    · exact .sumEqual r num inp
   · unfold Computed.receiverTerm at val
     obtain ⟨_,_,_,_,l,rhs,_,size,_⟩ := Operands.sizes_of val
     obtain ⟨inp,sz⟩ := projection_input placed sig has same l
@@ -1091,8 +1123,8 @@ private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
 
 private theorem initial_range {j} (ok : initializer ρ e = some (j,a))
     (loc : Syntax.Located p e) : Fits e.sp a.marks := by
-  rcases (selected ok).symm with ⟨r,u,num,rfl,⟨rfl,rfl⟩ | ⟨op,cmp,rfl,rfl⟩⟩ | old
-  · unfold Computed.term at loc
+  rcases (selected ok).symm with ⟨r,u,op,num,rfl,cmp,⟨rfl,rfl⟩ | ⟨rfl,rfl⟩⟩ | old
+  · unfold Computed.arithmeticTerm at loc
     obtain ⟨a,b⟩ := operands loc
     have field := Scope.Number.field (rule := Scope.syntaxRule) .receiver r.base r.field r.proj trivial
     exact (Wrapped.fits_order (depth := 15) loc (num.value.range a) (field.ranges b).1 .flag).1
@@ -1292,7 +1324,7 @@ theorem keep_forward (hit : analyzeWith forward sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,ok]
+  rw [initializer,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,less,ok]
 
 /-- Adding equality preserves all previous syntax schedules and budgets. -/
 theorem keep_less (hit : analyzeWith less sp ρ ss = some (w,k)) :
@@ -1301,7 +1333,7 @@ theorem keep_less (hit : analyzeWith less sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,orderedPick,sumPick,pathPick,equalityPick,literalPick,ok]
+  rw [initializer,receiverPick,orderedPick,sumPick,pathPick,equalityPick,literalPick,ok]
 
 /-- Prior receiver and local-only schedules retain both tables and fuel. -/
 theorem keep_literal (hit : analyzeWith literalPick sp ρ ss = some (w,k)) :
@@ -1310,7 +1342,7 @@ theorem keep_literal (hit : analyzeWith literalPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,orderedPick,sumPick,pathPick,equalityPick,ok]
+  rw [initializer,receiverPick,orderedPick,sumPick,pathPick,equalityPick,ok]
 
 /-- Exact schedule preservation includes the inferred fuel, even for
 suffixes with a nonempty incoming lexical environment. -/
@@ -1320,7 +1352,7 @@ theorem keep_equality (hit : analyzeWith equalityPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,orderedPick,sumPick,pathPick,ok]
+  rw [initializer,receiverPick,orderedPick,sumPick,pathPick,ok]
 
 /-- Every successful path/projection plan keeps its exact writes and fuel. -/
 theorem keep_path (hit : analyzeWith pathPick sp ρ ss = some (w,k)) :
@@ -1329,7 +1361,7 @@ theorem keep_path (hit : analyzeWith pathPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,orderedPick,sumPick,ok]
+  rw [initializer,receiverPick,orderedPick,sumPick,ok]
 
 /-- Receiver-first arithmetic preserves all prior schedules, including
 the computed-left route, for any incoming context. -/
@@ -1339,10 +1371,19 @@ theorem keep_sum (hit : analyzeWith sumPick sp ρ ss = some (w,k)) :
   apply Steps.map (analyze_sound hit)
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,orderedPick,ok]
+  rw [initializer,receiverPick,orderedPick,ok]
 
 /-- Every previous plan retains its schedule and fuel in any incoming scope. -/
 theorem keep_ordered (hit : analyzeWith orderedPick sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) := by
+  apply Steps.analyzed
+  apply Steps.map (analyze_sound hit)
+  intro ρ e j a ok
+  unfold Hit at ok ⊢
+  rw [initializer,receiverPick,ok]
+
+/-- Arithmetic-first equality preserves every earlier successful scan exactly. -/
+theorem keep_receiver (hit : analyzeWith receiverPick sp ρ ss = some (w,k)) :
     analyze sp ρ ss = some (w,k) := by
   apply Steps.analyzed
   apply Steps.map (analyze_sound hit)
@@ -2040,14 +2081,18 @@ theorem path_complete (rev shadow : Bool) :
 
 /-- The sum reads the incoming x before the Boolean binding is pushed.
 The next guard shadows that Boolean temporarily with an integer. -/
-def sumBody (shadow : Bool) (fieldName := "n") (annotation := "Bool")
+def sumOp (op : _root_.Surface.BinaryOp) (shadow : Bool) (fieldName := "n") (annotation := "Bool")
     (name := "x") : List SStmt :=
   match ActionTypes.statements shadow (some annotation) with
   | a :: c :: .let_ p ann _ _ :: rest =>
     let l := Expr.mk (.binary .add (ref name 135) (.mk (.int 1) ⟨137,138⟩)) ⟨135,138⟩
-    let e := Expr.mk (.binary .lt l (ReceiverGuard.projection fieldName 139)) ⟨135,145⟩
+    let e := Expr.mk (.binary op l (ReceiverGuard.projection fieldName 139)) ⟨135,145⟩
     a :: c :: .let_ p ann e ⟨130,145⟩ :: rest
   | _ => []
+
+def sumBody (shadow : Bool) (fieldName := "n") (annotation := "Bool")
+    (name := "x") : List SStmt :=
+  sumOp .lt shadow fieldName annotation name
 
 def sumMarks (shadow : Bool) : Writes :=
   actionMarks shadow [(⟨135,136⟩,.number),(⟨137,138⟩,.number),(⟨135,138⟩,.number),
@@ -2058,17 +2103,45 @@ theorem sum_gain (shadow : Bool) :
       (sumBody shadow) = none := by
   cases shadow <;> rfl
 
-theorem sum_schedule (shadow : Bool) :
-    ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumBody shadow) =
-      some (sumMarks shadow,19) := by
+theorem sumEq_gain (shadow : Bool) :
+    ActionScope.analyzeWith ActionScope.receiverPick ⟨180,184⟩ DualTail.empty
+      (sumOp .eq shadow) = none := by
   cases shadow <;> rfl
 
-theorem sum_valid (shadow : Bool) :
-    ∃ src, Valid (graphWith (sumBody shadow)) "demo" src ∧ src.size = ⟨74,9⟩ := by
-  suffices h : (bounded (graphWith (sumBody shadow)) "demo").map Source.size = some ⟨74,9⟩ by
+theorem sumOp_schedule {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumOp op shadow) =
+      some (sumMarks shadow,19) := by
+  rcases cmp with rfl | rfl <;> cases shadow <;> rfl
+
+theorem sum_schedule (shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumBody shadow) =
+      some (sumMarks shadow,19) :=
+  sumOp_schedule (.inl rfl) shadow
+
+theorem sumOp_valid {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (shadow : Bool) :
+    ∃ src, Valid (graphWith (sumOp op shadow)) "demo" src ∧ src.size = ⟨74,9⟩ := by
+  suffices h : (bounded (graphWith (sumOp op shadow)) "demo").map Source.size = some ⟨74,9⟩ by
     obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
     exact ⟨_,bounded_iff.mp ok,sz⟩
-  cases shadow <;> decide +kernel
+  rcases cmp with rfl | rfl <;> cases shadow <;> decide +kernel
+
+theorem sum_valid (shadow : Bool) :
+    ∃ src, Valid (graphWith (sumBody shadow)) "demo" src ∧ src.size = ⟨74,9⟩ :=
+  sumOp_valid (.inl rfl) shadow
+
+theorem sumOp_rejected {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumOp op shadow "x") =
+      some (sumMarks shadow,19) ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumOp op shadow "n" "Int") = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumOp op shadow "n" "Bool" "y") = none ∧
+    ∀ ss ∈ [sumOp op shadow "x",sumOp op shadow "n" "Int",
+        sumOp op shadow "n" "Bool" "y"],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
+  simp only [List.forall_mem_cons]
+  rcases cmp with rfl | rfl <;> cases shadow <;> exact ⟨rfl,rfl,rfl,by decide +kernel⟩
 
 theorem sum_rejected (shadow : Bool) :
     ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumBody shadow "x") =
@@ -2077,17 +2150,45 @@ theorem sum_rejected (shadow : Bool) :
     ActionScope.analyze ⟨180,184⟩ DualTail.empty (sumBody shadow "n" "Bool" "y") = none ∧
     ∀ ss ∈ [sumBody shadow "x",sumBody shadow "n" "Int",
         sumBody shadow "n" "Bool" "y"],
-      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
-  simp only [List.forall_mem_cons]
-  cases shadow <;> exact ⟨rfl,rfl,rfl,by decide +kernel⟩
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone :=
+  sumOp_rejected (.inl rfl) shadow
+
+theorem sumOp_hidden {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (shadow : Bool) :
+    let incoming := DualTail.push DualTail.empty "x" .num
+    let hidden := DualTail.push incoming "x" .flag
+    let suffix := (sumOp op shadow).drop 2
+    (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
+  rcases cmp with rfl | rfl <;> cases shadow <;> exact ⟨rfl,rfl⟩
 
 theorem sum_hidden (shadow : Bool) :
     let incoming := DualTail.push DualTail.empty "x" .num
     let hidden := DualTail.push incoming "x" .flag
     let suffix := (sumBody shadow).drop 2
     (ActionScope.analyze ⟨180,184⟩ incoming suffix).isSome ∧
-      ActionScope.analyze ⟨180,184⟩ hidden suffix = none := by
-  cases shadow <;> exact ⟨rfl,rfl⟩
+      ActionScope.analyze ⟨180,184⟩ hidden suffix = none :=
+  sumOp_hidden (.inl rfl) shadow
+
+theorem sumOp_complete {op : _root_.Surface.BinaryOp} (cmp : op = .lt ∨ op = .eq)
+    (shadow : Bool) :
+    let ss := sumOp op shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (sumMarks shadow) st ∧
+      (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := sumOp_valid cmp shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (sumOp op shadow))
+      (file := fileWith (sumOp op shadow))
+      (outer := ⟨112,233⟩) (sumOp_schedule cmp shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (sumOp op shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
 
 theorem sum_complete (shadow : Bool) :
     let ss := sumBody shadow
@@ -2097,16 +2198,8 @@ theorem sum_complete (shadow : Bool) :
       Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (sumMarks shadow) st ∧
       (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
       stepActOf st .int src.next.resolved (Model.selfTy .int) true =
-        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
-  obtain ⟨src,v,_⟩ := sum_valid shadow
-  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
-    ActionScope.complete (h := stepWith (sumBody shadow))
-      (file := fileWith (sumBody shadow))
-      (outer := ⟨112,233⟩) (sum_schedule shadow) v rfl (.tail _ (.head _)) rfl rfl
-      (GuardSequence.other_headers (sumBody shadow))
-  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
-  rw [Compare.selectedWith v]
-  exact entry
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 :=
+  sumOp_complete (.inl rfl) shadow
 
 /-- The receiver comes first. The addition on the right must still read
 the incoming integer even when the new Boolean has the same name. -/
