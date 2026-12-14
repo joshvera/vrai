@@ -190,8 +190,6 @@ pub struct Store {
     tables: Box<[*const AtomicPtr<u64>]>,
     /// Set while `grow_live` is quiescing writers and rehashing `slots`.
     growing: AtomicBool,
-    /// `true` when at most one thread ever accesses this store (skips atomic barriers in `intern`).
-    single_thread: AtomicBool,
     grow_mu: Mutex<()>,
     grow_cv: Condvar,
 }
@@ -288,15 +286,9 @@ impl Store {
             arenas,
             tables,
             growing: AtomicBool::new(false),
-            single_thread: AtomicBool::new(writers == 1),
             grow_mu: Mutex::new(()),
             grow_cv: Condvar::new(),
         })
-    }
-
-    /// Marks whether this store is accessed exclusively from one thread (e.g. `-w 1` inline search).
-    pub(crate) fn set_single_threaded(&self, single: bool) {
-        self.single_thread.store(single, Ordering::Release);
     }
 
     /// Each writer's table of chunks: an entry with id `id` has its header at word
@@ -324,14 +316,12 @@ impl Store {
         let claimed = arena.claimed.swap(true, Ordering::AcqRel);
         assert!(!claimed, "store arena {writer} has a writer already");
         let (chunk, offset, next_chunk) = *arena.left.lock().expect("the arena's position");
-        let single_thread = self.single_thread.load(Ordering::Acquire);
         StoreWriter {
             store: self,
             writer,
             chunk,
             offset,
             next_chunk,
-            single_thread,
             empty_words: [Word::ABSENT; 10],
             small_l1: Box::new([SmallL1::EMPTY; SMALL_L1_SIZE]),
         }
@@ -409,7 +399,7 @@ impl Store {
 
     /// # Safety
     ///
-    /// No other grow or insert may run. Reclaim only when readers are also quiescent.
+    /// No other grow or insert may run. Reclaim only when slot table readers are quiescent.
     unsafe fn grow_inner(&self, log2: u32, threads: usize, reclaim: bool) -> Result<(), NoMemory> {
         let old_ptr = self.table.load(Ordering::Acquire);
         let old = self.slots();
@@ -544,8 +534,6 @@ pub struct StoreWriter<'s> {
     chunk: Option<usize>,
     offset: usize,
     next_chunk: usize,
-    /// Cached copy of `store.single_thread` at writer creation.
-    single_thread: bool,
     /// Per-writer cache of empty compound values (`words.is_empty()`), indexed by `Kind`.
     empty_words: [Word; 10],
     /// Per-writer 32 KiB cache-line-aligned L1 cache for `1 <= words.len() <= 6` values.
@@ -613,11 +601,7 @@ impl<'s> StoreWriter<'s> {
                 return cached;
             }
             let hash = entry_hash(kind, words);
-            let word = if self.single_thread {
-                self.intern_single(kind, words, hash)
-            } else {
-                self.intern_shared(kind, words, hash)
-            };
+            let word = self.intern_uncached(kind, words, hash);
             self.empty_words[kind as usize] = word;
             return word;
         }
@@ -661,33 +645,31 @@ impl<'s> StoreWriter<'s> {
                     return cached.word;
                 }
             }
-            let word = if self.single_thread {
-                self.intern_single(kind, words, hash)
-            } else {
-                self.intern_shared(kind, words, hash)
-            };
+            let word = self.intern_uncached(kind, words, hash);
             let slot = &mut self.small_l1[idx];
             slot.meta = meta;
             slot.word = word;
             slot.w[..len].copy_from_slice(words);
             return word;
         }
-        if self.single_thread {
-            self.intern_single(kind, words, hash)
-        } else {
-            self.intern_shared(kind, words, hash)
-        }
+        self.intern_uncached(kind, words, hash)
     }
 
-    /// Single-threaded path: zero `SeqCst` barriers and zero atomic CAS contention.
-    fn intern_single(&mut self, kind: Kind, words: &[Word], hash: u64) -> Word {
-        let tag = (hash >> ID_BITS) | 1;
+    /// Uncached insertion needs the shared protocol whenever another arena exists.
+    /// A coordinator and an inline worker can hold writers at the same time.
+    fn intern_uncached(&mut self, kind: Kind, words: &[Word], hash: u64) -> Word {
         let store = self.store;
+        if store.arenas.len() != 1 {
+            return self.intern_shared(kind, words, hash);
+        }
+
+        // Store::writer claims the only arena until this writer drops. No other
+        // writer can probe or replace the slot table during that lifetime.
+        let tag = (hash >> ID_BITS) | 1;
         let arena = &store.arenas[self.writer];
         let mut can_grow = true;
         loop {
-            // SAFETY: single-threaded store has no concurrent table swaps.
-            let slots = unsafe { &(*store.table.load(Ordering::Relaxed)).slots };
+            let slots = store.slots();
             let mask = slots.len() - 1;
             let mut i = hash as usize & mask;
             let mut probes = 0usize;
@@ -727,8 +709,9 @@ impl<'s> StoreWriter<'s> {
 
             if need_grow {
                 let target_log2 = slots.len().trailing_zeros() + 1;
-                // SAFETY: single-threaded store has no concurrent accessors.
-                can_grow = unsafe { store.try_grow(target_log2, 1) }.is_ok();
+                // SAFETY: the sole writer has finished its probe. Readers of
+                // published values use the arenas, which are never relocated.
+                can_grow = unsafe { store.grow_inner(target_log2, 1, true) }.is_ok();
             }
             if let Some(word) = result {
                 return word;
@@ -1183,6 +1166,32 @@ pub(crate) mod tests {
             }
             assert_eq!(store.len(), 12);
         }
+    }
+
+    #[test]
+    fn coordinator_and_inline_worker_share_values_across_growth() {
+        // A one-worker search still has two live writers, even on one thread.
+        let store = Store::new(4, 2);
+        let mut coordinator = store.writer(0);
+        let mut worker = store.writer(1);
+        let empty = coordinator.intern(Kind::Seq, &[]);
+        let small = worker.intern(Kind::Seq, &[Word::TRUE]);
+        let mut ids = Vec::new();
+        for i in 0..128 {
+            let words = [Word::int(i); 7];
+            let id = coordinator.intern(Kind::Tuple, &words);
+            assert_eq!(worker.intern(Kind::Tuple, &words), id);
+            ids.push(id);
+        }
+        assert!(store.capacity() > 16);
+        assert_eq!(worker.intern(Kind::Seq, &[]), empty);
+        assert_eq!(coordinator.intern(Kind::Seq, &[Word::TRUE]), small);
+        drop(worker);
+        let mut replacement = store.writer(1);
+        for (i, id) in ids.into_iter().enumerate() {
+            assert_eq!(replacement.intern(Kind::Tuple, &[Word::int(i as i32); 7]), id);
+        }
+        assert_eq!(store.len(), 130);
     }
 
     #[test]

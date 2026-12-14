@@ -1441,7 +1441,6 @@ fn seed_here<R: Send>(
     let unchecked = &lowered.unchecked_names();
     let workers = threads::workers(options.workers);
     let store = Arc::new(Store::new(FIRST_LOG2, workers + 1));
-    store.set_single_threaded(threads::inline(workers));
     let mut heap = Heap::new(store.writer(0));
     let report = |distinct: usize, generated: u64, depth: u32, outcome: Outcome| Report {
         distinct: distinct as u64,
@@ -1645,7 +1644,6 @@ fn run(
     let started = Instant::now();
     let workers = threads::workers(options.workers);
     let store = Arc::new(Store::new(FIRST_LOG2, workers + 1));
-    store.set_single_threaded(threads::inline(workers));
     let mut heap = Heap::new(store.writer(0));
     let report = |distinct: usize, generated: u64, depth: u32, outcome: Outcome| Report {
         distinct: distinct as u64,
