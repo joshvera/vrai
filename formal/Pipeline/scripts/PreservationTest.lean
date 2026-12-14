@@ -34,6 +34,7 @@ import Pipeline.Surface.Tr.Preservation.PureSurround
 import Pipeline.Surface.Tr.Preservation.PureThreshold
 import Pipeline.Surface.Tr.Preservation.PureCrossing
 import Pipeline.Surface.Tr.Preservation.ScalarLift
+import Pipeline.Surface.Tr.Preservation.ScalarCapture
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -513,7 +514,21 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.mutant_reaches_one,
       ``LexicalGuard.ThreeArm.reachable,
       ``LexicalGuard.ThreeArm.safe_ir,
-      ``LexicalGuard.ThreeArm.checked] do
+      ``LexicalGuard.ThreeArm.checked,
+      ``LexicalGuard.ThreeArm.Dump.exact_tree,
+      ``LexicalGuard.ThreeArm.Dump.exact_decode,
+      ``LexicalGuard.ThreeArm.Dump.loaded,
+      ``LexicalGuard.ThreeArm.Dump.distinct,
+      ``LexicalGuard.ThreeArm.Dump.compared,
+      ``LexicalGuard.ThreeArm.Dump.refused,
+      ``LexicalGuard.ThreeArm.Dump.enabled,
+      ``LexicalGuard.ThreeArm.Dump.disabled,
+      ``LexicalGuard.ThreeArm.Dump.changed,
+      ``LexicalGuard.ThreeArm.Dump.cover,
+      ``LexicalGuard.ThreeArm.Dump.both,
+      ``LexicalGuard.ThreeArm.Dump.safe_ir,
+      ``LexicalGuard.ThreeArm.Dump.checked,
+      ``LexicalGuard.ThreeArm.Dump.recognized] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3427,6 +3442,41 @@ private def liftChecks : IO Unit := do
     throw (IO.userError "lift guard multiplicity changed")
   IO.println "lift reachable IR multiplicity differs = true"
 
+open LexicalGuard.ThreeArm (input program) in
+open LexicalGuard.ThreeArm.Dump (bytes operator recognize) in
+open ScalarDemo.Export (state decode) in
+private def exportChecks : IO Unit := do
+  let m ← check "export enabled" input 0 [1,0,0] false
+  let _ ← check "export disabled" input 1 [1,1] false
+  for strict in [true,false] do
+    let raw := bytes strict
+    let .ok p := decode raw | throw (IO.userError "export decoder refused")
+    let op : SpockIR.BinOp := if strict then .lt else .le
+    unless decide (recognize raw = some op) && decide (operator p = some op) &&
+        (operator (program strict)).isNone do
+      throw (IO.userError "export shape changed")
+    let .ok c := SpockIR.Ctx.load p | throw (IO.userError "export context refused")
+    unless Pipeline.Lowering.checkLowering c m == strict do
+      throw (IO.userError "export lowering disagrees")
+    let ys := if strict then [state 1,state 1] else [state 1,state 1,state 1]
+    unless decide (c.initStates.toOption = some [state 0]) &&
+        decide ((c.successors (state 0)).toOption = some [state 1,state 0,state 0]) &&
+        (c.stateIn (state 0)).toOption == some true &&
+        (c.inModel (state 0) (state 1)).toOption == some true &&
+        decide ((c.successors (state 1)).toOption = some ys) do
+      throw (IO.userError "export ordered path changed")
+    IO.println s!"export strict={strict} recognized, checked and replayed = true"
+  let raw := bytes true
+  for bad in [raw.replace "\"constraints\":[0]" "\"constraints\":[]",
+      raw.replace "\"Local\":1" "\"Local\":2",
+      raw.replace "\"name\":\"n\"" "\"name\":\"m\"",
+      raw.replace "\"demo\"" "\"other\""] do
+    unless (decode bad).isOk && (recognize bad).isNone do
+      throw (IO.userError "export structural control failed")
+  unless (recognize (raw ++ "?")).isNone do
+    throw (IO.userError "export accepted trailing garbage")
+  IO.println "export rejected constraint, slot, field, model and syntax substitutions = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3939,6 +3989,7 @@ private def deadlockControls : IO Unit := do
   offsetChecks
   strideChecks
   liftChecks
+  exportChecks
   namedEquivalence
   namedForward
   invariantMove
