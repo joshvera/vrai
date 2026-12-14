@@ -34,6 +34,23 @@ def LexicalNext (src : Source) (es : List SExpr) (os : List (Option Int)) (m : P
     ∀ c env, Sized N room env → events c env st = (live os).map event) ∧
   Pipeline.IR.lowerModel m N = none
 
+/-- A receiver-dependent classification applies only at its input.
+Field-free classifications work at every input. -/
+def Selected (input : Option Int) (n : Int) :=
+  ∀ i, input = some i → i64 i = true ∧ n = i
+
+def NextAt (input : Option Int) (src : Source) (es : List SExpr) (os : List (Option Int))
+    (m : Pipeline.Model) (N room : Nat) : Prop :=
+  (∀ n, Selected input n → successors src (row "n" n) =
+    (((live os).filter i64).map (row "n"), (live os).any (fun i => !i64 i))) ∧
+  (∃ as, m.next = .any as ∧ ∀ n, Selected input n →
+    es.map (action src.layout true 15 (entry src.next.decl (row "n" n))) = os.map sourcePart ∧
+    as.map (m.evA (targetEnv n)) = os.map typedPart) ∧
+  Pipeline.IR.recsA m.next = [] ∧
+  (∃ st, lowerA N (tableOf m) selfScope m.next = some st ∧
+    ∀ c env, Sized N room env → SelfStored input env → events c env st = (live os).map event) ∧
+  Pipeline.IR.lowerModel m N = none
+
 def GuardedNext (src : Source) (es : List SExpr) (os : List (Option Int)) (m : Pipeline.Model) (N : Nat) : Prop :=
   (∀ n, successors src (row "n" n) =
     (((live os).filter i64).map (row "n"), (live os).any (fun i => !i64 i))) ∧
@@ -111,8 +128,8 @@ private theorem assembled {os} {src : Source} {last : Check.St} {t : TFull}
     (layout : Witness.Action.Layout id (Capture.stepCx last))
     (form : Body id "n" (Capture.stepCx last) Γ 16 1000 [] (choice es))
     (kept : Retains src last t) (ty : t.model.S = .int)
-    {room N} (cap : Capacity N selfScope room)
-    (shape : es.mapM (walk 15 room [] []) = some os) : LexicalNext src es os t.model.M N room := by
+    {room N input} (cap : Capacity N selfScope room)
+    (shape : es.mapM (walkAt input 15 room [] []) = some os) : NextAt input src es os t.model.M N room := by
   have sel := Witness.select_methods (i := implementation [] (choice es)) v
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields, ⟨layout.plain, ?_⟩, rfl⟩
@@ -120,38 +137,52 @@ private theorem assembled {os} {src : Source} {last : Check.St} {t : TFull}
     exact layout.slot
   have forms : ∀ a ∈ es, Body id "n" (Capture.stepCx last) Γ 15 998 [] a := by
     exact formsOf (k := 997) form
-  obtain ⟨ts,trArms,results,closed,bs,lower,runIR⟩ := lexical_branches l forms cap shape (tableOf t.model.M)
+  obtain ⟨ts,trArms,results,closed,bs,lower,runIR⟩ := branches_at l forms cap shape (tableOf t.model.M)
   have decl := next_decl v
   have built := selected v layout trArms
   obtain ⟨actual,cfg,plain⟩ := retained kept ty built
-  have obs (n : Int) := results _ _ (RelatedEnv.start "n" n last)
+  have obs (n : Int) (sel : Selected input n) :=
+    results _ _ (RelatedEnv.start "n" n last) (fun i hi => ⟨(sel i hi).1,by rw [(sel i hi).2]; rfl⟩)
   refine ⟨?_, ⟨_,actual,?_⟩, ?_, ⟨.any bs, ?_, ?_⟩, constrained plain N⟩
-  · intro n
-    exact (raw_next v n).trans (guarded_aggregate (obs n).1)
-  · intro n
+  · intro n hn
+    exact (raw_next v n).trans (guarded_aggregate (obs n hn).1)
+  · intro n hn
     rw [decl]
     unfold Pipeline.Model.evA
     rw [cfg]
-    exact obs n
+    exact obs n hn
   · rw [actual,Pipeline.IR.recsA,closed]
   · rw [actual,lowerA,lower]; rfl
-  · intro c env size
-    rw [events, SpockIR.stepD, runIR c env size]
+  · intro c env size recv
+    rw [events, SpockIR.stepD, runIR c env size recv]
 
 end Order
 
 /-- Use the actual fixed terms as well as the selected next action. -/
-theorem Trace.ordered_in {es ps xs src os} (trace : Trace [] (choice es) ps xs)
+theorem Trace.ordered_at {es ps xs src os} (trace : Trace [] (choice es) ps xs)
     (v : Valid (graph [] (choice es)) "demo" src)
-    {room N} (cap : Capacity N selfScope room) (shape : es.mapM (Order.walk 15 room [] []) = some os) :
+    {room N input} (cap : Capacity N selfScope room)
+    (shape : es.mapM (Order.walkAt input 15 room [] []) = some os) :
     ∃ t a, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
-      t.model.M = Capture.target a ∧ Order.LexicalNext src es os t.model.M N room := by
+      t.model.M = Capture.target a ∧ Order.NextAt input src es os t.model.M N room := by
   obtain ⟨t,a,c,names,model⟩ := trace.replay_model v
   obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
   refine ⟨t,a,c,names,model,?_⟩
   obtain ⟨other,_,run,_,_,_,_,_,_,kept,ty,_⟩ := c
   obtain rfl := Except.ok.inj (front.symm.trans run)
   exact Order.assembled v layout (trace.form reads.1 dispatch locals) kept ty cap shape
+
+theorem Trace.ordered_in {es ps xs src os} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graph [] (choice es)) "demo" src)
+    {room N} (cap : Capacity N selfScope room) (shape : es.mapM (Order.walk 15 room [] []) = some os) :
+    ∃ t a, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target a ∧ Order.LexicalNext src es os t.model.M N room := by
+  have old : Order.walkAt none 15 room [] [] = Order.walk 15 room [] [] :=
+    funext (Order.walk_none 15 room [] [])
+  rw [← old] at shape
+  obtain ⟨t,a,c,names,model,h⟩ := trace.ordered_at v cap shape
+  exact ⟨t,a,c,names,model,by
+    simpa [Order.NextAt,Order.LexicalNext,Order.Selected,SelfStored] using h⟩
 
 theorem Trace.ordered_guards {es ps xs src os} (trace : Trace [] (choice es) ps xs)
     (v : Valid (graph [] (choice es)) "demo" src)

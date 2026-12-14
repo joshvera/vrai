@@ -7,6 +7,7 @@ import Pipeline.Surface.Tr.Preservation.ReplayControl
 import Pipeline.Surface.Tr.Preservation.OrderedControl
 import Pipeline.Surface.Tr.Preservation.GuardControl
 import Pipeline.Surface.Tr.Preservation.OrderLocalControl
+import Pipeline.Surface.Tr.Preservation.OrderFieldControl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -171,7 +172,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Ordered.lower_in, ``Ordered.test_empty, ``Ordered.lower_test, ``Order.walk_zero,
       ``Order.lexical_body, ``Order.lexical_branches, ``Order.LexicalNext.zero,
       ``Trace.ordered_in, ``Order.LexicalNext.program, ``Trace.lexical_program,
-      ``Origin.between_locals, ``Order.local_trace, ``Order.local_controls] do
+      ``Origin.between_locals, ``Order.local_trace, ``Order.local_controls,
+      ``Ordered.SelfSlot.push, ``Ordered.SelfValue.push, ``Ordered.SelfStored.push,
+      ``Ordered.compute_none, ``Ordered.lower_at, ``Ordered.test_none, ``Ordered.lower_test_at,
+      ``Order.walk_none, ``Order.body_at, ``Order.branches_at, ``Trace.ordered_at,
+      ``Order.NextAt.program, ``Trace.receiver_program,
+      ``Order.field_trace, ``Order.field_shape, ``Order.field_control, ``Order.field_controls] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1231,7 +1237,7 @@ private def blockRoom : IO Unit := do
 /-- The original must refuse whole-model lowering. Compare its lowered
 step against the actual program of the equivalent literal-true case. -/
 private def checkLowered (label : String) (slots : Nat) (m : Pipeline.Model)
-    (parts : List (List Int × Bool)) (err : Bool) : IO Unit := do
+    (parts : List (List Int × Bool)) (err : Bool) (n : Int := 0) : IO Unit := do
   unless (Pipeline.IR.lowerModel m slots).isNone do
     throw (IO.userError s!"{label}: lowered a non-plain model")
   let some step := Pipeline.IR.lowerA slots (Pipeline.IR.tableOf m) Pipeline.IR.selfScope m.next
@@ -1252,9 +1258,9 @@ private def checkLowered (label : String) (slots : Nat) (m : Pipeline.Model)
         (Pipeline.IR.lowerModel plain 2).isNone do
       throw (IO.userError s!"{label}: shadow fit in a short frame")
   let ctx := Pipeline.IR.ctxOf p
-  let whole := SpockIR.outs (SpockIR.actionProg ctx SpockIR.maxDepth p.model.next [.int 0])
+  let whole := SpockIR.outs (SpockIR.actionProg ctx SpockIR.maxDepth p.model.next [.int n])
   let expected := parts.filter (· != ([],false))
-  let run := Order.events ctx (SpockIR.Env.ofArgs [.int 0] slots)
+  let run := Order.events ctx (SpockIR.Env.ofArgs [.int n] slots)
   let msg := "integer overflow: 9223372036854775808"
   let read := fun (xs : SpockIR.Outs) => xs.mapM fun
     | some (.ok () (.int n)) => some ([n],false)
@@ -1292,6 +1298,83 @@ private def checkLowered (label : String) (slots : Nat) (m : Pipeline.Model)
     unless old != fresh && read wrong == some [([2],false),([3],false),([1],false),([2],false)] &&
         read wrong != read actual do
       throw (IO.userError "stale slot failed to distinguish shadowed x")
+
+/-- Exercise both comparison orders. The second arm reads self after
+binding x. Replacing slot zero by x changes the strict boundary. -/
+private def receiverOrders : IO Unit := do
+  let arm := fun (before : List SStmt) (c : SExpr) => Surface.Expr.mk (.block (.mk
+    (before ++ [.let_ (.mk (.path (Fragment.Witness.path "x" 130)) ⟨130,131⟩) none
+      (.mk (.int 3) ⟨132,133⟩) ⟨130,134⟩,
+     .require c ⟨135,159⟩,Levels.shadow 160 1]) useX ⟨129,181⟩)) ⟨129,181⟩
+  let group := fun before c => [result 119 2,arm before c,result 185 1,result 205 2]
+  let arms := group []
+  let stopped := group [.require (.mk (.bool false) ⟨129,130⟩) ⟨129,130⟩]
+  let left := fun key => Surface.Expr.mk (.binary .lt
+    (.mk (.field (.mk .selfValue ⟨140,144⟩) (Fragment.Witness.ident key 145)) ⟨140,146⟩)
+    (.mk (.int 2) ⟨149,150⟩)) ⟨140,150⟩
+  let bad := arms (left "m")
+  unless (Fragment.bounded (graph [] (choice bad)) "demo").isNone &&
+      (bad.mapM (Order.walkAt (some 1) 15 2 [] [])).isNone &&
+      ((stopped (left "m")).mapM (Order.walkAt (some 1) 15 2 [] [])).isNone do
+    throw (IO.userError "wrong receiver field admitted")
+  let .error _ := Pipeline.Surface.Front.run (graph [] (choice bad)) "demo"
+    | throw (IO.userError "checker accepted wrong field")
+  let right := fun (e : SExpr) => Surface.Expr.mk (.binary .lt
+    (.mk (.int 1) ⟨140,141⟩) e) ⟨140,156⟩
+  let field := Fragment.Witness.field 144
+  let mixed := Surface.Expr.mk (.binary .lt (Fragment.Witness.ref "x" 140) field) ⟨140,156⟩
+  let inc := Surface.Expr.mk (.binary .add field (.mk (.int 1) ⟨153,154⟩)) ⟨144,154⟩
+  let chain := fun o => [o,some (1 : Int),some 2,some 1]
+  let middle := fun o => [some (2 : Int),o,some 1,some 2]
+  let over := some (SpockIR.i64max+1)
+  for (label,es,lo,n,labels) in [
+      ("chain true",Order.fieldArms,128,-3,chain (some 4)),
+      ("chain false",Order.fieldArms,128,-2,chain none),
+      ("first add",Order.fieldArms,128,SpockIR.i64max,chain over),
+      ("second add",Order.fieldArms,128,SpockIR.i64max-1,chain over),
+      ("field left",arms (left "n"),140,1,middle (some 4)),
+      ("left boundary",arms (left "n"),140,2,middle none),
+      ("field right",arms (right field),144,2,middle (some 4)),
+      ("right boundary",arms (right field),144,1,middle none),
+      ("mixed reads",arms mixed,144,4,middle (some 4)),
+      ("mixed equal",arms mixed,144,3,middle none),
+      ("right overflow",arms (right inc),144,SpockIR.i64max,middle over),
+      ("stop before field",stopped (right inc),144,SpockIR.i64max,middle none)] do
+    let g := graph [] (choice es)
+    let live := labels.filterMap id
+    let err := live.any (fun i => !Fragment.i64 i)
+    let m ← check label g n (live.filter Fragment.i64) err (report := false)
+    unless es.mapM (Order.walkAt (some n) 15 2 [] []) == some labels &&
+        (es.mapM (Order.walkAt (some n) 15 1 [] [])).isNone &&
+        (es.mapM (Order.walk 15 2 [] [])).isNone do
+      throw (IO.userError s!"{label}: incorrect field or frame classification")
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "field checker refused")
+    if label == "mixed reads" || label == "mixed equal" then localReads st [(140,"x")]
+    localReads st [(161,"x"),(175,"x")]
+    let some (.def_ _) := (Fragment.Capture.stepCx st).tyAtRec 0 ⟨lo,lo+4⟩
+      | throw (IO.userError s!"{label}: missing receiver recording")
+    let erased := {st with tyAt := st.tyAt.erase (0,lo,lo+4)}
+    let .error _ := trFull erased | throw (IO.userError s!"{label}: erased receiver accepted")
+    let some src := Fragment.bounded g "demo" | throw (IO.userError "missing field source")
+    let .any ts := m.next | throw (IO.userError "missing typed arms")
+    let env := entry src.next.decl (row "n" n)
+    unless decide (es.map (action src.layout true 15 env) = labels.map Order.sourcePart) &&
+        decide (ts.map (m.evA (targetEnv n)) = labels.map Order.typedPart) do
+      throw (IO.userError s!"{label}: changed receiver branch")
+    let parts := labels.map fun o => (o.toList.filter Fragment.i64,o.any fun i => !Fragment.i64 i)
+    checkLowered label 3 m parts err n
+    if label == "right boundary" then
+      let some (.any [a,.let_ old init (.ite (.mk (.binary .lt lhs (.mk (.local_ 0) _)) _) body .stop),c,d]) :=
+          Pipeline.IR.lowerA 3 (Pipeline.IR.tableOf m) Pipeline.IR.selfScope m.next
+        | throw (IO.userError "receiver was not read from slot zero")
+      let wrong := Pipeline.IR.mk (.binary .lt lhs (Pipeline.IR.mk (.local_ old)))
+      let changed := SpockIR.Step.any [a,.let_ old init (.ite wrong body .stop),c,d]
+      let some p := Pipeline.IR.lowerModel {m with constraints := []} 3
+        | throw (IO.userError "missing receiver program")
+      let out := Order.events (Pipeline.IR.ctxOf p) (SpockIR.Env.ofArgs [.int n] 3) changed
+      let .ok vs := SpockIR.collect out | throw (IO.userError "wrong slot failed")
+      unless vs == [2,4,1,2].map SpockIR.Val.int && vs != live.map SpockIR.Val.int do
+        throw (IO.userError "local read failed to distinguish receiver")
 
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
@@ -1374,6 +1457,7 @@ private def replayOrigins : IO Unit := do
 
 #eval show IO Unit from do
   replayOrigins
+  receiverOrders
   prefixBounds
   blockRoom
   siblingOrder

@@ -65,4 +65,33 @@ theorem Stored.push (h : Stored cx xs σ env) (x : String) {i : Int} (fits : i64
   rw [Pipeline.IR.EnvRel.get_put_ne _ (Scope.find_lt slot)]
   exact h z j l eq slot
 
+/-- A missing input keeps the field-free theorems independent of the
+receiver. A present input must survive every lexical write in slot zero. -/
+def SelfSlot (input : Option Int) (σ : Scope) :=
+  ∀ n, input = some n → σ.find "self" = some 0
+
+def SelfValue (input : Option Int) (η : ValEnv) :=
+  ∀ n, input = some n → i64 n = true ∧ η "self" = some (.int n)
+
+def SelfStored (input : Option Int) (env : SpockIR.Env) :=
+  ∀ n, input = some n → i64 n = true ∧ env[0]? = some (.int n)
+
+variable {input : Option Int} {x : String}
+
+theorem SelfSlot.push (h : SelfSlot input σ) (dst : x ≠ "self") :
+    SelfSlot input (some x::σ) := by
+  intro n hn
+  simpa [Scope.find,dst] using h n hn
+
+theorem SelfValue.push (h : SelfValue input η) (dst : x ≠ "self") (i : Int) :
+    SelfValue input (η.extend x (.int i)) := by
+  intro n hn
+  simpa [ValEnv.extend,Ne.symm dst] using h n hn
+
+theorem SelfStored.push (h : SelfStored input env) (slot : SelfSlot input σ) (w : SpockIR.Val) :
+    SelfStored input (env.put σ.length w) := by
+  intro n hn
+  rw [Pipeline.IR.EnvRel.get_put_ne _ (Scope.find_lt (slot n hn))]
+  exact h n hn
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Ordered

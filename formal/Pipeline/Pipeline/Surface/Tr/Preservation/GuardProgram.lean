@@ -74,20 +74,31 @@ private theorem builds {st} (pos : 0 < N) (closed : recsA a.a = [])
 
 /-- The program's actual next action exposes all the ordered events,
 including failures that collect would suppress after an earlier error. -/
-theorem LexicalNext.program {room} (h : LexicalNext src es os (Capture.target a) N room) (pos : 0 < N) :
+theorem NextAt.program {room input} (h : NextAt input src es os (Capture.target a) N room) (pos : 0 < N) :
     ∃ p, lowerModel (plainTarget a) N = some p ∧ Pipeline.IR.Lowers (plainTarget a) (ctxOf p) ∧
-      ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (live os).map event := by
+      ∀ s, (∀ i, input = some i → i64 i = true ∧ s = .int i) →
+        outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (live os).map event := by
   obtain ⟨_,_,closed,⟨st,lower,run⟩,_⟩ := h
   obtain ⟨p,built⟩ := builds (a := a) pos closed lower
   refine ⟨p,built,Pipeline.IR.lowerModel_lowers built,?_⟩
   obtain ⟨recs,assumes,init,next,invs,fs,gs,rfl,_,_,_,_,nx,_⟩ := Pipeline.IR.lowerModel_parts built
   obtain rfl := Option.some.inj (nx.symm.trans lower)
-  intro s
+  intro s hs
   have fits : ¬ 1 > N := by omega
   simp [actionProg,SpockIR.actionD,ctxOf,Pipeline.IR.program,Pipeline.IR.frameLocals,fits]
   apply run
-  intro _
-  simp [SpockIR.Env.ofArgs,SpockIR.Env.new,SpockIR.Env.put,Array.set!]
+  · intro _
+    simp [SpockIR.Env.ofArgs,SpockIR.Env.new,SpockIR.Env.put,Array.set!]
+  · intro i hi
+    obtain ⟨ok,rfl⟩ := hs i hi
+    exact ⟨ok, by simp [SpockIR.Env.ofArgs,SpockIR.Env.new,SpockIR.Env.put,Array.set!,pos]⟩
+
+theorem LexicalNext.program {room} (h : LexicalNext src es os (Capture.target a) N room) (pos : 0 < N) :
+    ∃ p, lowerModel (plainTarget a) N = some p ∧ Pipeline.IR.Lowers (plainTarget a) (ctxOf p) ∧
+      ∀ s, outs (actionProg (ctxOf p) maxDepth p.model.next [s]) = (live os).map event := by
+  have all : NextAt none src es os (Capture.target a) N room := by
+    simpa [NextAt,LexicalNext,Selected,Ordered.SelfStored] using h
+  simpa using all.program pos
 
 theorem GuardedNext.program (h : GuardedNext src es os (Capture.target a) N) (pos : 0 < N) :
     ∃ p, lowerModel (plainTarget a) N = some p ∧ Pipeline.IR.Lowers (plainTarget a) (ctxOf p) ∧
@@ -131,5 +142,27 @@ theorem Trace.lexical_program {es ps xs src os N} (trace : Trace [] (choice es) 
   refine ⟨t,a,p,c,names,model,?_,?_,built,ok⟩
   · rwa [model]
   · rw [model]; exact Order.equivalent a
+
+/-- Receiver reads return the stored value without an arithmetic check.
+Supply a representable integer at the source and IR entry points. -/
+theorem Trace.receiver_program {es ps xs src os N n} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graph [] (choice es)) "demo" src)
+    (fits : i64 n = true)
+    (shape : es.mapM (Order.walkAt (some n) 15 (N-1) [] []) = some os) (pos : 0 < N) :
+    ∃ t a p, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+      t.model.M = Capture.target a ∧ Order.NextAt (some n) src es os t.model.M N (N-1) ∧
+      Order.Equivalent t.model.M (Order.plainTarget a) ∧
+      lowerModel (Order.plainTarget a) N = some p ∧
+      Pipeline.IR.Lowers (Order.plainTarget a) (ctxOf p) ∧
+      outs (actionProg (ctxOf p) maxDepth p.model.next [.int n]) = (Order.live os).map Order.event := by
+  obtain ⟨t,a,c,names,model,h⟩ := trace.ordered_at v (N := N) (by simp [Ordered.Capacity,selfScope]; omega) shape
+  rw [model] at h
+  obtain ⟨p,built,ok,run⟩ := h.program pos
+  refine ⟨t,a,p,c,names,model,?_,?_,built,ok,run _ ?_⟩
+  · rwa [model]
+  · rw [model]; exact Order.equivalent a
+  · intro i hi
+    cases hi
+    exact ⟨fits,rfl⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases
