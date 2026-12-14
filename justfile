@@ -384,7 +384,7 @@ effect-optin work candidate="HEAD": (effect-optin-build work candidate) (effect-
 
 # Experimental #273. Keep the two backend results visible before the quiet suite.
 [private]
-experimental-scalar-named:
+experimental-scalar-named: && experimental-scalar-session
     #!/usr/bin/env bash
     set -euo pipefail
     cd spock
@@ -401,3 +401,52 @@ experimental-scalar-named:
                 exit 1
             }
         }'
+
+# Session::open_on and search share one Program. Keep transport labels outside
+# the 13 original JSON lines consumed by the experimental session checker.
+[private]
+experimental-scalar-session:
+    #!/usr/bin/env python3
+    import hashlib, json, os, re, subprocess, tempfile
+    from pathlib import Path
+
+    root = Path(tempfile.mkdtemp(prefix="scalar-session-")).resolve()
+    print("scalar-session-root-v1", json.dumps(str(root)), flush=True)
+    command = ["cargo", "+1.97", "test", "--locked", "-p", "spock_trace", "--test", "scalar_session",
+               "--", "--color", "never", "--test-threads=1", "--nocapture"]
+    name = "session_test::same_program_survives_reset_and_crossed_diagnostics"
+    states = ''.join('{"n":0}\n{"n":%d}\n' % n for n in (2, 2, 1, 1, 2, 2))
+    output = f"\nrunning 1 test\ntest {name} ... {states}ok\n\ntest result: ok. "
+    output += "1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in "
+    for attempt in ("observed", "repeated"):
+        for backend, vm in (("Vm", "1"), ("MachineCode", "0")):
+            label = f"scalar-session-v1 {attempt} {backend}"
+            directory = root / attempt / backend
+            directory.mkdir(parents=True)
+            env = dict(os.environ, SPOCK_VM=vm, SPOCK_SCALAR_SESSION_DIR=str(directory))
+            print(label, "begin", flush=True)
+            run = subprocess.run(command, cwd="spock", env=env, stdout=subprocess.PIPE, text=True)
+            print(run.stdout, end="", flush=True)
+            if run.returncode:
+                raise SystemExit(run.returncode)
+            if not re.fullmatch(re.escape(output) + r"[0-9]+\.[0-9]+s\n\n", run.stdout):
+                raise SystemExit(f"{label}: incomplete named test or wrong observations")
+            stream = (directory / "session.jsonl").read_bytes()
+            lines = stream.split(b"\n")
+            if len(lines) != 14 or lines.pop() != b"":
+                raise SystemExit(f"{label}: expected 13 complete records")
+            header, *rows = map(json.loads, lines)
+            if header["backend"] != backend:
+                raise SystemExit(f"{label}: wrong backend")
+            for i, row in enumerate(rows):
+                pair, trial = divmod(i // 2, 2)
+                key = "diagnostic" if i % 2 else "push"
+                if (row["pair"], row["trial"]) != (pair, trial) or key not in row:
+                    raise SystemExit(f"{label}: out of order at record {i+2}")
+                if i % 2:
+                    spec = directory / ("one" if trial else "two") / "capture.spock"
+                    if row["diagnostic"] != str(spec):
+                        raise SystemExit(f"{label}: wrong diagnostic file at record {i+2}")
+            for index, line in enumerate(lines, 1):
+                print(label, index, line.decode("utf-8"), flush=True)
+            print(label, "sha256", hashlib.sha256(stream).hexdigest(), flush=True)
