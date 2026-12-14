@@ -495,21 +495,53 @@ private def receiver : SExpr → Option FieldLt
 
 /-- Keep every previous selection. This fallback recognizes syntax only,
 including misspelled fields. The independent source scan resolves them. -/
-def initializer : Annotated.Picker := fun ρ e =>
+def forward : Annotated.Picker := fun ρ e =>
   match Annotated.typedPick 16 ρ e with
   | some t => some t
   | none => (receiver e).map fun r => (.flag,fieldInfo r)
 
+/-- The checker visits the projection first in both orders. Only the
+source and target comparison reverse, so the marks and cost are shared. -/
+def fieldTerm (rev : Bool) (r : FieldLt) : SExpr :=
+  if rev then
+    .mk (.binary .lt (.mk (.int r.value) r.rhs)
+      (.mk (.field (.mk .selfValue r.base) r.field) r.proj)) r.root
+  else r.term .selfValue
+
+private theorem field_tree (rev : Bool) (r : FieldLt) :
+    NumericFormula (fieldTerm rev r) r.marks r.marks [] 3 := by
+  cases rev
+  · exact (Mixed.lt r).params.numeric
+  · exact .test r.root (.inl rfl) (.lit r.value r.rhs) (.field .receiver r.base r.field r.proj)
+
+private def literalFirst : SExpr → Option FieldLt
+  | .mk (.binary .lt (.mk (.int v) q) (.mk (.field (.mk .selfValue b) f) p)) sp =>
+    some ⟨b,f,p,v,q,sp⟩
+  | _ => none
+
+def initializer : Annotated.Picker := fun ρ e =>
+  match forward ρ e with
+  | some t => some t
+  | none => (literalFirst e).map fun r => (.flag,fieldInfo r)
+
 private theorem chosen {j} (hit : initializer ρ e = some (j,a)) :
     Annotated.typedPick 16 ρ e = some (j,a) ∨
-    ∃ r : FieldLt, e = r.term .selfValue ∧ j = .flag ∧ a = fieldInfo r := by
-  unfold initializer at hit
+    ∃ rev r, e = fieldTerm rev r ∧ j = .flag ∧ a = fieldInfo r := by
+  unfold initializer forward at hit
   split at hit
-  · exact .inl (by rename_i eq; exact eq.trans hit)
+  · rename_i eq
+    split at eq
+    · exact .inl (by rename_i ok; exact ok.trans (eq.trans hit))
+    obtain ⟨r,pick,eq⟩ := Option.map_eq_some_iff.mp (eq.trans hit)
+    cases eq
+    refine .inr ⟨false,r,?_,rfl,rfl⟩
+    unfold receiver at pick
+    split at pick <;> cases pick
+    rfl
   obtain ⟨r,pick,eq⟩ := Option.map_eq_some_iff.mp hit
   cases eq
-  refine .inr ⟨r,?_,rfl,rfl⟩
-  unfold receiver at pick
+  refine .inr ⟨true,r,?_,rfl,rfl⟩
+  unfold literalFirst at pick
   split at pick <;> cases pick
   rfl
 
@@ -520,8 +552,8 @@ abbrev Hit (pick : Annotated.Picker) : Rule := fun ρ e j a => pick ρ e = some 
 inference in the receiver-only environment. No checker state enters. -/
 inductive Resolved (s : Schema) (h : Header) : Rule where
   | prior {ρ e j a : _} (ok : Annotated.typedPick 16 ρ e = some (j,a)) : Resolved s h ρ e j a
-  | field {ρ : Context} (r : FieldLt) (input : Input s (view h) (r.term .selfValue)) :
-      Resolved s h ρ (r.term .selfValue) .flag (fieldInfo r)
+  | field {ρ : Context} (rev : Bool) (r : FieldLt) (input : Input s (view h) (fieldTerm rev r)) :
+      Resolved s h ρ (fieldTerm rev r) .flag (fieldInfo r)
 
 /-- One action scope. Guards retain it. A binding extends it only for
 the suffix, and the ordinary action let pays two calls before recursion. -/
@@ -553,7 +585,7 @@ private theorem Plan.extend (plan : Plan sp ρ ss w k) : Proposed sp ρ ss w k :
   apply Steps.map plan
   intro ρ e j a ok
   unfold Hit at ok ⊢
-  rw [initializer,ok]
+  rw [initializer,forward,ok]
 
 /-- The inferred binding rule remains a specialization with no annotation. -/
 theorem Plan.bind (b : Sequential.Binding) {ρ j ss a w k}
@@ -569,11 +601,11 @@ private theorem value {j} (ok : Annotated.typedPick 16 ρ e = some (j,a)) :
 
 /-- The receiver-only term observes exactly one lexical lookup.
 Earlier action locals can be of either sort and may shadow one another. -/
-private theorem field_input {env want i} {r : FieldLt} (placed : Syntax.Placed h.2)
+private theorem field_input {env want i rev} {r : FieldLt} (placed : Syntax.Placed h.2)
     (sig : Signature s h) (has : h.2.selfParam.isSome = true)
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
-    (val : expr s h.1.isSome 16 env false want (r.term .selfValue) = some i) :
-    Input s (view h) (r.term .selfValue) ∧ 3 ≤ i.size.nodes := by
+    (val : expr s h.1.isSome 16 env false want (fieldTerm rev r) = some i) :
+    Input s (view h) (fieldTerm rev r) ∧ 3 ≤ i.size.nodes := by
   have method : h.1.isSome = true := by
     have params := sig.2.2
     unfold Params at params
@@ -589,17 +621,24 @@ private theorem field_input {env want i} {r : FieldLt} (placed : Syntax.Placed h
       rfl
   constructor
   · refine ⟨placed.guardSignature,signature,rfl,16,false,want,i,?_⟩
-    simpa only [Mixed.infer,view,FieldLt.term,expr,needsContext,same,Sequential.locals,List.map_nil,
-      List.nil_append,formalNames,has,Syntax.guardSignature,Option.isSome_some,↓reduceIte] using val
-  · unfold FieldLt.term at val
-    obtain ⟨_,_,_,_,l,rhs,_,size,_⟩ := Operands.sizes_of val
-    rw [expr] at l rhs
-    simp only [pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq] at l rhs
-    obtain ⟨_,_,_,_,_,_,rfl⟩ := l
-    obtain ⟨_,_,rfl⟩ := rhs
-    rw [size]
-    simp [node,leaf]
-    omega
+    cases rev <;>
+      simpa only [Mixed.infer,view,fieldTerm,FieldLt.term,expr,needsContext,same,Sequential.locals,
+        List.map_nil,List.nil_append,formalNames,has,Syntax.guardSignature,Option.isSome_some,
+        Bool.false_eq_true,↓reduceIte] using val
+  · cases rev <;> simp only [fieldTerm,FieldLt.term,Bool.false_eq_true,↓reduceIte] at val
+    all_goals
+      obtain ⟨_,_,_,_,l,rhs,_,size,_⟩ := Operands.sizes_of val
+      rw [expr] at l rhs
+      simp only [pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq] at l rhs
+      rw [size]
+    · obtain ⟨_,_,_,_,_,_,rfl⟩ := l
+      obtain ⟨_,_,rfl⟩ := rhs
+      simp [node,leaf]
+      omega
+    · obtain ⟨_,_,rfl⟩ := l
+      obtain ⟨_,_,_,_,_,_,rfl⟩ := rhs
+      simp [node,leaf]
+      omega
 
 private theorem Resolved.run {j d want} (ok : Resolved s h ρ e j a) (loc : Syntax.Located p e)
     (scope : PlainScope st) (slots : Lookup.Slots (Fusion.access h ρ) s (view h) id st a.marks)
@@ -608,8 +647,22 @@ private theorem Resolved.run {j d want} (ok : Resolved s h ρ e j a) (loc : Synt
       write id (headerKey (view h)) st a.marks.types a.marks.names) := by
   cases ok with
   | prior old => exact (value old).run loc scope slots room ctx
-  | field r input =>
-    exact ⟨none,none,((Mixed.runs (.lt r) (by decide) loc input).1 slots.1 room ctx).1⟩
+  | field rev r input =>
+    have run := Mixed.numeric_runs (field_tree rev r) (by decide) loc input
+    exact ⟨none,none,(run.1 ⟨slots.1,by simp⟩ room ctx).1⟩
+
+private theorem field_test {rev : Bool} {r : FieldLt}
+    (input : Input s (view h) (fieldTerm rev r)) :
+    Scope.Test [] (Scope.resolved s (view h) []) (fieldTerm rev r) (fieldInfo r).marks 3 := by
+  cases rev <;> simp only [fieldTerm,FieldLt.term,Bool.false_eq_true,↓reduceIte] at input ⊢
+  · have left := (input.split_pair (by intro d; cases d <;> rfl)).1
+    exact .compare (rule := Scope.resolved s (view h) []) r.root (.inl rfl)
+      (.field .receiver r.base r.field r.proj ⟨left,by simp [FieldCopy.Base.paths]⟩)
+      (.lit r.value r.rhs)
+  · have right := (input.split_pair (by intro d; cases d <;> rfl)).2
+    exact .compare (rule := Scope.resolved s (view h) []) r.root (.inl rfl)
+      (.lit r.value r.rhs)
+      (.field .receiver r.base r.field r.proj ⟨right,by simp [FieldCopy.Base.paths]⟩)
 
 private theorem Resolved.translate {j} (ok : Resolved s h ρ e j a)
     (env : DualTail.Env h ρ Γ cx) (scope : PlainScope cx.st) (unit : cx.unit = 0)
@@ -619,31 +672,24 @@ private theorem Resolved.translate {j} (ok : Resolved s h ρ e j a)
     ∃ t : Tm .empty Γ (target j), tr fuel .empty Γ cx e = .ok ⟨target j,t⟩ := by
   cases ok with
   | prior old => exact (value old).translate env scope unit plain scalar loc safe seen fuel room
-  | field r input =>
-    have left := (input.split_pair (by intro d; cases d <;> rfl)).1
-    have test : Scope.Test [] (Scope.resolved s (view h) []) (r.term .selfValue)
-        (fieldInfo r).marks 3 :=
-      .compare (rule := Scope.resolved s (view h) []) r.root (.inl rfl)
-        (.field .receiver r.base r.field r.proj ⟨left,by simp [FieldCopy.Base.paths]⟩)
-        (.lit r.value r.rhs)
-    exact test.translate env.base plain scalar loc safe seen fuel room
-
+  | field _ _ input =>
+    exact (field_test input).translate env.base plain scalar loc safe seen fuel room
 
 private theorem resolve {j env want i} (ok : initializer ρ e = some (j,a))
     (placed : Syntax.Placed h.2) (sig : Signature s h) (has : h.2.selfParam.isSome = true)
     (same : env.lookup "self" = (Sequential.locals h []).lookup "self")
     (val : expr s h.1.isSome 16 env false want e = some i) :
     Resolved s h ρ e j a ∧ a.height ≤ i.size.nodes := by
-  rcases chosen ok with old | ⟨r,rfl,rfl,rfl⟩
+  rcases chosen ok with old | ⟨rev,r,rfl,rfl,rfl⟩
   · exact ⟨.prior old,(value old).size val⟩
   obtain ⟨inp,sz⟩ := field_input placed sig has same val
-  exact ⟨.field r inp,sz⟩
+  exact ⟨.field rev r inp,sz⟩
 
 private theorem initial_range {j} (ok : initializer ρ e = some (j,a))
     (loc : Syntax.Located p e) : Fits e.sp a.marks := by
-  rcases chosen ok with old | ⟨r,rfl,rfl,rfl⟩
+  rcases chosen ok with old | ⟨rev,r,rfl,rfl,rfl⟩
   · exact (value old).range loc
-  exact ⟨(Mixed.positions (.lt r) loc).1,by simp [fieldInfo,LocalRange]⟩
+  exact ⟨(Mixed.numeric_positions (field_tree rev r) loc).1,by simp [fieldInfo,LocalRange]⟩
 
 /-- Keep the actual action flag and running size accumulator. The
 expression-block inversion fixes the action flag to false and the
@@ -823,6 +869,15 @@ theorem Plan.analyzed (plan : Plan sp ρ ss w k) : analyze sp ρ ss = some (w,k)
 theorem keep (hit : analyzeWith (Annotated.typedPick 16) sp ρ ss = some (w,k)) :
     analyze sp ρ ss = some (w,k) :=
   Plan.analyzed (analyze_sound hit)
+
+/-- Adding literal-first comparisons preserves the entire earlier scan. -/
+theorem keep_forward (hit : analyzeWith forward sp ρ ss = some (w,k)) :
+    analyze sp ρ ss = some (w,k) := by
+  apply Steps.analyzed
+  apply Steps.map (analyze_sound hit)
+  intro ρ e j a ok
+  unfold Hit at ok ⊢
+  rw [initializer,ok]
 
 private theorem outside {stmt} (act : h.2.kind = .action)
     (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
@@ -1233,49 +1288,98 @@ open CompareGuards (atFuel)
 
 /-- A receiver comparison after an earlier guard. The result either
 shadows the first integer or binds a distinct name. -/
-def body (shadow : Bool) (fieldName := "n") (annotation := "Bool") : List SStmt :=
+def orderedBody (rev shadow : Bool) (fieldName := "n") (annotation := "Bool") : List SStmt :=
   match ActionTypes.statements shadow (some annotation) with
   | a :: c :: .let_ p ann _ _ :: rest =>
-    let left := Expr.mk (.field (.mk .selfValue ⟨135,139⟩) (ident fieldName 140)) ⟨135,141⟩
-    let right := Expr.mk (.int 2) ⟨144,145⟩
-    let e := Expr.mk (.binary .lt left right) ⟨135,145⟩
+    let pair := if rev then
+        (Expr.mk (.int 2) ⟨135,136⟩,ReceiverGuard.projection fieldName 139)
+      else (ReceiverGuard.projection fieldName 135,Expr.mk (.int 2) ⟨144,145⟩)
+    let e := Expr.mk (.binary .lt pair.1 pair.2) ⟨135,145⟩
     a :: c :: .let_ p ann e ⟨130,145⟩ :: rest
   | _ => []
 
-def marks (shadow : Bool) : Writes :=
+def body (shadow : Bool) (fieldName := "n") (annotation := "Bool") : List SStmt :=
+  orderedBody false shadow fieldName annotation
+
+def orderedMarks (rev shadow : Bool) : Writes :=
   let x := ActionLocals.localName shadow
+  let visits : TypeWrites := if rev then
+      [(⟨139,143⟩,.state),(⟨139,145⟩,.number),(⟨135,136⟩,.number)]
+    else [(⟨135,139⟩,.state),(⟨135,141⟩,.number),(⟨144,145⟩,.number)]
   let types : TypeWrites :=
-    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag),
-     (⟨135,139⟩,.state),(⟨135,141⟩,.number),(⟨144,145⟩,.number),(⟨135,145⟩,.flag),
-     (⟨155,156⟩,.number),(⟨158,159⟩,.number),(⟨162,163⟩,.number),(⟨158,163⟩,.flag),
-     (⟨150,165⟩,.flag),(⟨171,172⟩,.flag),(⟨180,184⟩,.state)]
+    [(⟨118,119⟩,.number),(⟨122,123⟩,.number),(⟨126,127⟩,.number),(⟨122,127⟩,.flag)] ++ visits ++
+    [(⟨135,145⟩,.flag),(⟨155,156⟩,.number),(⟨158,159⟩,.number),(⟨162,163⟩,.number),
+     (⟨158,163⟩,.flag),(⟨150,165⟩,.flag),(⟨171,172⟩,.flag),(⟨180,184⟩,.state)]
   ⟨types.reverse,[(⟨171,172⟩,x),(⟨158,159⟩,x),(⟨122,123⟩,"x")]⟩
 
+def marks (shadow : Bool) := orderedMarks false shadow
+
+theorem ordered_schedule (rev shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (orderedBody rev shadow) =
+      some (orderedMarks rev shadow,19) := by
+  cases rev <;> cases shadow <;> rfl
+
 theorem schedule (shadow : Bool) :
-    ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow) = some (marks shadow,19) := by
-  cases shadow <;> rfl
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow) = some (marks shadow,19) :=
+  ordered_schedule false shadow
 
 theorem gain (shadow : Bool) :
     ActionScope.analyzeWith (Annotated.typedPick 16) ⟨180,184⟩ DualTail.empty (body shadow) =
       none := by
   cases shadow <;> rfl
 
-theorem valid (shadow : Bool) :
-    ∃ src, Valid (graphWith (body shadow)) "demo" src ∧ src.size = ⟨72,9⟩ := by
-  suffices h : (bounded (graphWith (body shadow)) "demo").map Source.size = some ⟨72,9⟩ by
+theorem reverse_gain (shadow : Bool) :
+    ActionScope.analyzeWith ActionScope.forward ⟨180,184⟩ DualTail.empty
+      (orderedBody true shadow) = none := by
+  cases shadow <;> rfl
+
+theorem ordered_valid (rev shadow : Bool) :
+    ∃ src, Valid (graphWith (orderedBody rev shadow)) "demo" src ∧ src.size = ⟨72,9⟩ := by
+  suffices h : (bounded (graphWith (orderedBody rev shadow)) "demo").map Source.size = some ⟨72,9⟩ by
     obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
     exact ⟨_,bounded_iff.mp ok,sz⟩
-  cases shadow <;> decide +kernel
+  cases rev <;> cases shadow <;> decide +kernel
+
+theorem valid (shadow : Bool) :
+    ∃ src, Valid (graphWith (body shadow)) "demo" src ∧ src.size = ⟨72,9⟩ :=
+  ordered_valid false shadow
 
 /-- The local x does not introduce a field x. The syntax scan cannot
 detect a missing field, but it does reject a wrong result annotation. -/
+theorem ordered_rejected (rev shadow : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (orderedBody rev shadow "x") =
+      some (orderedMarks rev shadow,19) ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (orderedBody rev shadow "n" "Int") = none ∧
+    ∀ ss ∈ [orderedBody rev shadow "x",orderedBody rev shadow "n" "Int"],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
+  simp only [List.forall_mem_cons]
+  cases rev <;> cases shadow <;> exact ⟨rfl,rfl,by decide +kernel⟩
+
 theorem rejected (shadow : Bool) :
     ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow "x") = some (marks shadow,19) ∧
     ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow "n" "Int") = none ∧
     ∀ ss ∈ [body shadow "x",body shadow "n" "Int"],
-      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone := by
-  simp only [List.forall_mem_cons]
-  cases shadow <;> exact ⟨rfl,rfl,by decide +kernel⟩
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone :=
+  ordered_rejected false shadow
+
+theorem ordered_complete (rev shadow : Bool) :
+    let ss := orderedBody rev shadow
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (orderedMarks rev shadow) st ∧
+      (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := ordered_valid rev shadow
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (orderedBody rev shadow))
+      (file := fileWith (orderedBody rev shadow))
+      (outer := ⟨112,233⟩) (ordered_schedule rev shadow) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (orderedBody rev shadow))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
 
 theorem complete (shadow : Bool) :
     let ss := body shadow
@@ -1285,14 +1389,7 @@ theorem complete (shadow : Bool) :
       Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (marks shadow) st ∧
       (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
       stepActOf st .int src.next.resolved (Model.selfTy .int) true =
-        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
-  obtain ⟨src,v,_⟩ := valid shadow
-  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
-    ActionScope.complete (h := stepWith (body shadow)) (file := fileWith (body shadow))
-      (outer := ⟨112,233⟩) (schedule shadow) v rfl (.tail _ (.head _)) rfl rfl
-      (GuardSequence.other_headers (body shadow))
-  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
-  rw [Compare.selectedWith v]
-  exact entry
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 :=
+  ordered_complete false shadow
 
 end Pipeline.Surface.Tr.Fragment.Witness.ActionField

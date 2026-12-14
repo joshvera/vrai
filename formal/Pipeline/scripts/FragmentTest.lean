@@ -1274,7 +1274,13 @@ open Surface
             ``Witness.ActionField.gain,
             ``Witness.ActionField.valid,
             ``Witness.ActionField.rejected,
-            ``Witness.ActionField.complete] do
+            ``Witness.ActionField.complete,
+            ``ActionScope.keep_forward,
+            ``Witness.ActionField.ordered_schedule,
+            ``Witness.ActionField.reverse_gain,
+            ``Witness.ActionField.ordered_valid,
+            ``Witness.ActionField.ordered_rejected,
+            ``Witness.ActionField.ordered_complete] do
     auditOne n
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1610,8 +1616,14 @@ example : (Witness.ActionField.marks false).names =
 example : (Witness.ActionField.marks true).names =
     [(⟨171,172⟩,"x"),(⟨158,159⟩,"x"),(⟨122,123⟩,"x")] := rfl
 
+-- A literal on the left defers to the right-hand projection.
+example : ((Witness.ActionField.orderedMarks true true).types.reverse.drop 4).take 4 =
+    [(⟨139,143⟩,.state),(⟨139,145⟩,.number),(⟨135,136⟩,.number),(⟨135,145⟩,.flag)] := rfl
+example (shadow : Bool) : (Witness.ActionField.orderedMarks true shadow).names =
+    (Witness.ActionField.marks shadow).names := rfl
+
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
-    (annotations : List Span) (receiver := false) : IO Unit := do
+    (annotations : List Span) (receiverOrder : Option Bool := none) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
@@ -1619,7 +1631,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   for p in annotations do
     ensure ((cx.tyAtRec 0 p).isNone && (cx.resAtRec 0 p).isNone)
       s!"{label} unexpected annotation recording at {p.lo}"
-  let writes := if receiver then Witness.ActionField.marks shadow else marks shadow
+  let writes := match receiverOrder with
+    | some rev => Witness.ActionField.orderedMarks rev shadow
+    | none => marks shadow
   let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
   let expected := writes.types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
   ensure (rows == expected) s!"{label} type order"
@@ -1627,8 +1641,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     ensure (cx.tyAtRec 0 p == some t) s!"{label} wrong type at {p.lo}"
   let key := "step." ++ localName shadow
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
-  let init := if receiver then receiverTest false
-    else if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
+  let init := match receiverOrder with
+    | some rev => receiverTest rev
+    | none => if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
   let inner := TypedTLA.Expr.letIn key (.intLit 1) (.lt (.var key) (.intLit 2))
   let target : TypedTLA.Action := .letAct "step.x" (.intLit 1)
     (.req first (.letAct key init (.req inner (.req (.var key) (.ret (.var "self"))))))
@@ -1642,12 +1657,14 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
     let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
     ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
-  if receiver then
-    let base := (0,135,139)
-    for p in ([⟨135,139⟩,⟨135,141⟩,⟨144,145⟩,⟨135,145⟩] : List Span) do
+  if let some rev := receiverOrder then
+    let lo := if rev then 139 else 135
+    let base := (0,lo,lo+4)
+    let lit : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
+    for p in [⟨lo,lo+4⟩,⟨lo,lo+6⟩,lit,⟨135,145⟩] do
       ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
     for (changed,reason) in [
-        ({st with tyAt := st.tyAt.erase base}, "translator: no type at 135-139"),
+        ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{lo+4}"),
         ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct")] do
       refused (Fuel.stepAt changed .int src.next 1000) reason
       refused (trFull changed) reason
@@ -1668,10 +1685,15 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
     let ss := Witness.ActionTypes.body shadow both
     let spans : List Span := if both then [⟨115,118⟩,⟨131,135⟩] else [⟨115,118⟩]
     checkActionLocals shadow (Witness.Compare.graphWith ss) s!"{label} annotated both={both}" spans
-  let field := Witness.Compare.graphWith (Witness.ActionField.body shadow)
-  checkActionLocals shadow field s!"{label} receiver" [⟨115,118⟩,⟨131,135⟩] true
-  for ss in [Witness.ActionField.body shadow "x", Witness.ActionField.body shadow "n" "Int",
-      Witness.ActionTypes.statements shadow (some "Int"),
+  for rev in [false,true] do
+    let field := Witness.Compare.graphWith (Witness.ActionField.orderedBody rev shadow)
+    checkActionLocals shadow field s!"{label} receiver rev={rev}" [⟨115,118⟩,⟨131,135⟩] (some rev)
+    for ss in [Witness.ActionField.orderedBody rev shadow "x",
+        Witness.ActionField.orderedBody rev shadow "n" "Int"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid receiver initializer rev={rev}"
+  for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
     ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
