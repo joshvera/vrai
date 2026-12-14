@@ -1,0 +1,64 @@
+name: Experimental scalar replay
+on:
+  push:
+    branches: [codex/scalar-demo]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+      LEAN_NUM_THREADS: "2"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Record the requested run
+        run: |
+          mkdir "$RUNNER_TEMP/scalar"
+          printf '%s\n' "$GITHUB_REPOSITORY" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/scalar/run-id"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: subject
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 95c930e0e6d4810eddba72b5884674cbed7fc082
+          path: fragment
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: fce6adf6fb4ec73cd5c75ffff827b9088b6e1aaf
+          path: preservation
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Set up toolchains without restoring build products
+        run: |
+          exec > "$RUNNER_TEMP/scalar/setup.log" 2>&1
+          rustup toolchain install 1.97 --profile minimal
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build, collect and challenge the scalar replay
+        working-directory: subject/research/same-model-demo
+        timeout-minutes: 305
+        run: just experimental-scalar-hosted "$GITHUB_WORKSPACE/fragment" "$GITHUB_WORKSPACE/preservation"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scalar-receipt-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/scalar-receipt
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scalar-evidence-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/scalar
+          if-no-files-found: error
+          retention-days: 14

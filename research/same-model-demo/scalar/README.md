@@ -83,3 +83,47 @@ bounded execution evidence. The collector, tool and import selection,
 compilation, runtime, capture and hashes remain trusted. Only selected
 imports are hashed. No authenticated build, release invocation, general
 source-to-IR theorem or Rust refinement follows.
+
+## Experimental hosted replay
+
+Delivery must first confirm both exact proof commits above are fetchable
+from the repository. In particular, wait for #313 promotion. A replacement
+commit with an identical tree will fail the revision check. Only a push to
+`codex/scalar-demo` triggers the scalar workflow. No dispatch is required.
+
+`just experimental-scalar-hosted FRAGMENT_CHECKOUT PRESERVATION_CHECKOUT`
+runs on the hosted runner with the push checkout and two sibling proof
+checkouts. It checks the three revisions and compares the pinned Lean
+toolchain, Lake manifest, graph and IR formats, selected IR evaluators and
+typed safety checker. It archives each commit into a separate fresh directory.
+The subject builds the exporters, native pipeline and Rust adapter with the
+IR exporter and adapter staged as Cargo examples in the archive. Each proof
+build has its own six-package import path. No proof modules are overlaid
+on the subject or each other.
+
+Download both artifacts with the same SHA, run ID and attempt. Keep
+`scalar-receipt-<sha>-<run_id>-<attempt>` separately. Its file must equal
+the SHA-256 of `run/manifest.json` in the corresponding `scalar-evidence`
+artifact. Check `run-id`, all three revision files, the versions, input,
+tool and import hashes and the 18 command records. Require a successful
+job, `hosted.exit` of 0 and `scalar replay matched` in `replay.log`.
+The two negative checks must exit 1 and reject at the paths in `controls.log`.
+
+* `swap` exchanges the safe and unsafe verdicts and reseals the copy.
+  Replay must first disagree at `one/verdict`.
+* `divergence` substitutes the model's own invariant violation for both
+  seeded fault observations and reseals the copy. Replay must first
+  disagree at `two/fault`.
+
+The runner replays before its temporary tools disappear. Paths in the
+manifest are specific to that runner. A new push or rerun creates a new
+receipt. Partial uploads, missing receipts and early failures are
+incomplete. Check the build log and Actions log for the failing step.
+
+The proof revisions differ from the subject in Surface type equality
+and translation of bindings, fields, matches and receivers. Their hashes
+are recorded in `inputs.sha256`. The compatibility checks cover these
+two inputs only. The hosted import list supplements the selected hashes
+in the run manifest. Both artifacts come from the same job. Trust still
+includes the runner, actions, toolchain setup, builds and capture. The
+receipt does not authenticate them or transport the proof across revisions.

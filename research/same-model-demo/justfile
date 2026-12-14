@@ -102,3 +102,103 @@ experimental-scalar out ast ir pipeline driver lean fragment preservation:
 # Replay from independent inputs, including the externally retained digest.
 experimental-scalar-check receipt out ast ir pipeline driver lean fragment preservation:
     python3 -BO scalar.py --experimental --verify "$@"
+
+# Hosted only. The two proof checkouts are siblings of the pushed checkout.
+experimental-scalar-hosted fragment preservation:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="${RUNNER_TEMP:?}/scalar"
+    receipt="$RUNNER_TEMP/scalar-receipt"
+    exec 3>&1 > "$out/build.log" 2>&1
+    trap 'echo "$?" > "$out/hosted.exit"; tail -25 "$out/build.log" >&3' EXIT
+    set -x
+    test "${GITHUB_REF:?}" = refs/heads/codex/scalar-demo
+    test ! -e "$receipt"
+    printf '%s\n' "${GITHUB_REPOSITORY:?}" "$GITHUB_REF" "${GITHUB_SHA:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" | cmp - "$out/run-id"
+    cd ../..
+    work=$(mktemp -d "$RUNNER_TEMP/scalar-build.XXXXXXXX")
+    snapshot() {
+        local slot=$1 repo=$2 sha=$3
+        shift 3
+        git -C "$repo" rev-parse HEAD 'HEAD^{tree}' > "$out/$slot.revision"
+        test "$(git -C "$repo" rev-parse HEAD)" = "$sha"
+        git -C "$repo" diff --no-ext-diff --quiet HEAD
+        mkdir "$work/$slot"
+        git -C "$repo" archive "$sha" formal "$@" | tar -x -C "$work/$slot"
+    }
+    snapshot subject . "${GITHUB_SHA:?}" justfile research/same-model-demo spock tools/spock
+    snapshot fragment "$1" 95c930e0e6d4810eddba72b5884674cbed7fc082
+    snapshot preservation "$2" fce6adf6fb4ec73cd5c75ffff827b9088b6e1aaf
+    cd "$work"
+    echo leanprover/lean4:v4.36.0 | cmp - subject/formal/Pipeline/lean-toolchain
+    for lane in fragment preservation; do
+        for file in Pipeline/{lean-toolchain,lake-manifest.json,Pipeline/Constrained.lean} \
+            Surface/Surface/{Syntax,Json}.lean SpockIR/SpockIR/{Syntax,Json,Constraint,Eval,Value}.lean; do
+            cmp "subject/formal/$file" "$lane/formal/$file"
+        done
+    done
+    cmp {fragment,preservation}/formal/Pipeline/Pipeline/Surface/Tr/Fragment.lean
+    sha256sum {subject,fragment,preservation}/formal/{Pipeline/Pipeline/Surface/Tr/{Expr,Model},Surface/Surface/Check/Base}.lean \
+        subject/spock/Cargo.lock subject/tools/spock/ir_dump.rs subject/spock/crates/spock_types/examples/ast_dump.rs \
+        subject/research/same-model-demo/{scalar.py,scalar_controls.py,demo.py,justfile,scalar/*} > "$out/inputs.sha256"
+    unset LEAN_PATH LEAN_SRC_PATH LEAN_SYSROOT ELAN_TOOLCHAIN
+    export CARGO_TARGET_DIR="$work/target"
+    {
+        just --version
+        python3 --version
+        rustc +1.97 -Vv
+        cargo +1.97 -V
+        (cd subject/formal/Pipeline && lake --version && lean --version)
+    } > "$out/versions"
+    lean=$(cd subject/formal/Pipeline && elan which lean)
+    (
+        cd subject
+        cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/
+        mkdir -p spock/crates/spock_trace/examples
+        cp research/same-model-demo/scalar/drive.rs spock/crates/spock_trace/examples/scalar_drive.rs
+        cd spock
+        cargo +1.97 build --locked --release -p spock_types --example ast_dump --example ir_dump
+        cargo +1.97 build --locked --release -p spock_trace --example scalar_drive
+    )
+    (cd subject && just init-constrained-cli)
+    (cd fragment/formal/Pipeline && just fragment-build)
+    (cd preservation/formal/Pipeline && lake build Pipeline.Surface.Tr.Preservation.StrictLet \
+        Pipeline.Constrained Surface.Json SpockIR.Json SpockIR.Constraint)
+    imports() {
+        local lane=$1 dir paths=
+        for dir in "$work/$lane"/formal/{Pipeline,Surface,SpockIR,Composed,Cert,TypedTLA}/.lake/build/lib/lean; do
+            test -d "$dir" || return 1
+            paths="${paths:+$paths:}$dir"
+        done
+        echo "$paths"
+    }
+    fragment=$(imports fragment)
+    preservation=$(imports preservation)
+    examples="$CARGO_TARGET_DIR/release/examples"
+    pipeline="$work/subject/formal/Pipeline/.lake/build/bin/pipeline"
+    tools=("$examples"/{ast_dump,ir_dump} "$pipeline" "$examples/scalar_drive" "$lean")
+    sha256sum "${tools[@]}" > "$out/tools.sha256"
+    find fragment preservation -type f \( -name '*.olean*' -o -name '*.ir' \) -print0 | sort -z | xargs -0 sha256sum > "$out/imports.sha256"
+    sha256sum -c "$out/inputs.sha256"
+    cd subject/research/same-model-demo
+    # Keep the clean receipt out of the evidence logs.
+    set +x
+    echo 'Collecting the scalar request and control'
+    just experimental-scalar "$out/run" "${tools[@]}" "$fragment" "$preservation" > "$work/digest"
+    sha256sum "$out/run/manifest.json" | cut -d' ' -f1 | cmp - "$work/digest"
+    mv "$work/digest" "$receipt"
+    for result in {one,two}/{graph.json,export,bounded,replay,lowercheck,diff,verdict,drive} two/{fault,reset}; do
+        test -s "$out/run/$result"
+        test -s "$out/run/$result.argv"
+        test -f "$out/run/$result.err"
+        echo 0 | cmp - "$out/run/$result.exit"
+    done
+    echo 'Replaying from fresh inputs'
+    just experimental-scalar-check "$(cat "$receipt")" "$out/run" "${tools[@]}" "$fragment" "$preservation" > "$out/replay.log"
+    echo 'scalar replay matched' | cmp - "$out/replay.log"
+    echo 'Checking resealed negative controls'
+    python3 -BO scalar_controls.py "$out" "${tools[@]}" "$fragment" "$preservation" > "$out/controls.log"
+    printf '%s\n' 'rejected one/verdict' 'rejected two/fault' | cmp - "$out/controls.log"
+    cd "$work"
+    sha256sum -c "$out/inputs.sha256" "$out/tools.sha256" "$out/imports.sha256" > "$out/recheck.log"
+    sha256sum "$out/run/manifest.json" | cut -d' ' -f1 | cmp - "$receipt"
