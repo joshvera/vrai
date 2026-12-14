@@ -29,13 +29,18 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: 95c930e0e6d4810eddba72b5884674cbed7fc082
+          ref: 50cdbed87af9de862016df6a7233ad833c522e9c
           path: fragment
           persist-credentials: false
       - uses: actions/checkout@v5
         with:
-          ref: fce6adf6fb4ec73cd5c75ffff827b9088b6e1aaf
+          ref: eb5ca54401606a696a242d656d9a0268dd9dd96b
           path: preservation
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 8f7aeb0788941acab3a9a4ad28a1de0e393b8784
+          path: integration
           persist-credentials: false
       - uses: extractions/setup-just@v3
       - name: Set up toolchains without restoring build products
@@ -47,12 +52,14 @@ jobs:
       - name: Build, collect and challenge the scalar replay
         working-directory: subject/research/same-model-demo
         timeout-minutes: 305
-        run: just experimental-scalar-hosted "$GITHUB_WORKSPACE/fragment" "$GITHUB_WORKSPACE/preservation"
+        run: just experimental-scalar-hosted "$GITHUB_WORKSPACE/fragment" "$GITHUB_WORKSPACE/preservation" "$GITHUB_WORKSPACE/integration"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: scalar-receipt-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/scalar-receipt
+          path: |
+            ${{ runner.temp }}/scalar-receipt
+            ${{ runner.temp }}/scalar-integration.sha256
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4

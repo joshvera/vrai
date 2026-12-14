@@ -103,17 +103,21 @@ experimental-scalar out ast ir pipeline driver lean fragment preservation:
 experimental-scalar-check receipt out ast ir pipeline driver lean fragment preservation:
     python3 -BO scalar.py --experimental --verify "$@"
 
-# Hosted only. The two proof checkouts are siblings of the pushed checkout.
-experimental-scalar-hosted fragment preservation:
+# Hosted only. The three proof checkouts are siblings of the pushed checkout.
+experimental-scalar-hosted fragment preservation integration:
     #!/usr/bin/env bash
     set -euo pipefail
     out="${RUNNER_TEMP:?}/scalar"
     receipt="$RUNNER_TEMP/scalar-receipt"
+    binding="$RUNNER_TEMP/scalar-integration.sha256"
     exec 3>&1 > "$out/build.log" 2>&1
     trap 'echo "$?" > "$out/hosted.exit"; tail -25 "$out/build.log" >&3' EXIT
     set -x
     test "${GITHUB_REF:?}" = refs/heads/codex/scalar-demo
+    test "${GITHUB_REPOSITORY:?}" = joshvera/vrai
+    [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $GITHUB_RUN_ID =~ ^[1-9][0-9]*$ && $GITHUB_RUN_ATTEMPT =~ ^[1-9][0-9]*$ ]]
     test ! -e "$receipt"
+    test ! -e "$binding"
     printf '%s\n' "${GITHUB_REPOSITORY:?}" "$GITHUB_REF" "${GITHUB_SHA:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}" | cmp - "$out/run-id"
     cd ../..
     work=$(mktemp -d "$RUNNER_TEMP/scalar-build.XXXXXXXX")
@@ -127,18 +131,26 @@ experimental-scalar-hosted fragment preservation:
         git -C "$repo" archive "$sha" formal "$@" | tar -x -C "$work/$slot"
     }
     snapshot subject . "${GITHUB_SHA:?}" justfile research/same-model-demo spock tools/spock
-    snapshot fragment "$1" 95c930e0e6d4810eddba72b5884674cbed7fc082
-    snapshot preservation "$2" fce6adf6fb4ec73cd5c75ffff827b9088b6e1aaf
+    snapshot fragment "$1" 50cdbed87af9de862016df6a7233ad833c522e9c
+    snapshot preservation "$2" eb5ca54401606a696a242d656d9a0268dd9dd96b
+    snapshot integration "$3" 8f7aeb0788941acab3a9a4ad28a1de0e393b8784
+    tail -1 "$out/fragment.revision" | grep -Fx 4dd94caa70a652827d73d6ffff01372b59865287
+    tail -1 "$out/preservation.revision" | grep -Fx 7a4b0f82ad48dc6bb8018da653c5ea3ac796c777
+    tail -1 "$out/integration.revision" | grep -Fx c7fd5c3cacd86f0089fc952e6607fb3b379e1d67
     cd "$work"
+    export LC_ALL=C
     echo leanprover/lean4:v4.36.0 | cmp - subject/formal/Pipeline/lean-toolchain
-    for lane in fragment preservation; do
+    for lane in fragment preservation integration; do
         for file in Pipeline/{lean-toolchain,lake-manifest.json,Pipeline/Constrained.lean} \
             Surface/Surface/{Syntax,Json}.lean SpockIR/SpockIR/{Syntax,Json,Constraint,Eval,Value}.lean; do
             cmp "subject/formal/$file" "$lane/formal/$file"
         done
     done
     cmp {fragment,preservation}/formal/Pipeline/Pipeline/Surface/Tr/Fragment.lean
-    sha256sum {subject,fragment,preservation}/formal/{Pipeline/Pipeline/Surface/Tr/{Expr,Model},Surface/Surface/Check/Base}.lean \
+    cmp {fragment,integration}/formal/Pipeline/Pipeline/Surface/Tr/Fragment.lean
+    sha256sum {subject,fragment,preservation,integration}/formal/{Pipeline/Pipeline/Surface/Tr/{Expr,Model},Surface/Surface/Check/Base}.lean \
+        integration/formal/Pipeline/{lean-toolchain,lake-manifest.json,justfile,scripts/PreservationTest.lean} \
+        integration/formal/Pipeline/Pipeline/Surface/Tr/{Fragment,FragmentScalar*,Preservation/Scalar*}.lean \
         subject/spock/Cargo.lock subject/tools/spock/ir_dump.rs subject/spock/crates/spock_types/examples/ast_dump.rs \
         subject/research/same-model-demo/{scalar.py,scalar_controls.py,demo.py,justfile,scalar/*} > "$out/inputs.sha256"
     unset LEAN_PATH LEAN_SRC_PATH LEAN_SYSROOT ELAN_TOOLCHAIN
@@ -164,6 +176,19 @@ experimental-scalar-hosted fragment preservation:
     (cd fragment/formal/Pipeline && just fragment-build)
     (cd preservation/formal/Pipeline && lake build Pipeline.Surface.Tr.Preservation.StrictLet \
         Pipeline.Constrained Surface.Json SpockIR.Json SpockIR.Constraint)
+    # This pinned recipe builds ScalarCombined and ScalarReportControl, then
+    # checks the full axiom allowlist, observations and guard mutation.
+    status=0
+    (cd integration/formal/Pipeline && just experimental-preservation) > "$out/integration.audit" || status=$?
+    echo "$status" > "$out/integration-audit.exit"
+    if (( status )); then exit "$status"; fi
+    for module in ScalarCombined ScalarReportControl; do
+        test -s "integration/formal/Pipeline/.lake/build/lib/lean/Pipeline/Surface/Tr/Preservation/$module.olean"
+    done
+    # Lake build progress can precede the reviewed 681 rows and summary.
+    tail -1 "$out/integration.audit" | grep -Fx 'Verified 662 preservation audits, 18 observations and the guard mutation'
+    tail -682 "$out/integration.audit" | sed '$d' > audit
+    echo '533a15c668a8d2e0f728c69d4ac50e013dc49f7dbe8b90d893b60831509b49af  audit' | sha256sum -c -
     imports() {
         local lane=$1 dir paths=
         for dir in "$work/$lane"/formal/{Pipeline,Surface,SpockIR,Composed,Cert,TypedTLA}/.lake/build/lib/lean; do
@@ -178,7 +203,7 @@ experimental-scalar-hosted fragment preservation:
     pipeline="$work/subject/formal/Pipeline/.lake/build/bin/pipeline"
     tools=("$examples"/{ast_dump,ir_dump} "$pipeline" "$examples/scalar_drive" "$lean")
     sha256sum "${tools[@]}" > "$out/tools.sha256"
-    find fragment preservation -type f \( -name '*.olean*' -o -name '*.ir' \) -print0 | sort -z | xargs -0 sha256sum > "$out/imports.sha256"
+    find fragment preservation integration -type f \( -name '*.olean*' -o -name '*.ir' \) -print0 | sort -z | xargs -0 sha256sum > "$out/imports.sha256"
     sha256sum -c "$out/inputs.sha256"
     cd subject/research/same-model-demo
     # Keep the clean receipt out of the evidence logs.
@@ -200,5 +225,31 @@ experimental-scalar-hosted fragment preservation:
     python3 -BO scalar_controls.py "$out" "${tools[@]}" "$fragment" "$preservation" > "$out/controls.log"
     printf '%s\n' 'rejected one/verdict' 'rejected two/fault' | cmp - "$out/controls.log"
     cd "$work"
+    echo 'Checking both fresh scalar triples against the integrated proof inputs'
+    cat "$out"/run/{one,two}/{graph.json,capture__demo.json,verdict} > stream
+    echo '58f069ef28bd32ca5da35740d98c817bc5a89ace85cbe69f5d3e79f78f0e2179  stream' | sha256sum -c -
+    status=0
+    (cd integration/formal/Pipeline && lake env lean -j1 --run scripts/PreservationTest.lean \
+        --experimental-scalar-report "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$(cat "$receipt")") \
+        < stream > report || status=$?
+    echo "$status" > "$out/integration-report.exit"
+    if (( status )); then exit "$status"; fi
+    # Compare the entire transcript, retaining the selection digest only in the receipt.
+    tail -9 report > results
+    echo 'caa3fffec8e19a1b2322bffb5e0444ddb87b42da75a825a0c9b80e686565e015  results' | sha256sum -c -
+    {
+        cat audit
+        printf 'hosted scalar selection %s-%s-%s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$(cat "$receipt")"
+        cat results
+    } > expected
+    cmp expected report
+    mv results "$out/integration.report"
     sha256sum -c "$out/inputs.sha256" "$out/tools.sha256" "$out/imports.sha256" > "$out/recheck.log"
     sha256sum "$out/run/manifest.json" | cut -d' ' -f1 | cmp - "$receipt"
+    # Keep scalar-v1 intact. Retain both files independently of the evidence.
+    cd "$out"
+    sha256sum run/manifest.json run-id {subject,fragment,preservation,integration}.revision \
+        inputs.sha256 versions tools.sha256 imports.sha256 recheck.log build.log \
+        integration.audit integration-audit.exit integration.report integration-report.exit \
+        replay.log controls.log {swap,divergence}/manifest.json {swap,divergence}.{exit,log} > "$work/binding"
+    mv "$work/binding" "$binding"
