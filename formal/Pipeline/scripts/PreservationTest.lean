@@ -9,6 +9,7 @@ import Pipeline.Surface.Tr.Preservation.GuardControl
 import Pipeline.Surface.Tr.Preservation.OrderLocalControl
 import Pipeline.Surface.Tr.Preservation.OrderFieldControl
 import Pipeline.Surface.Tr.Preservation.ReceiverControl
+import Pipeline.Surface.Tr.Preservation.ScalarReplay
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -182,7 +183,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Order.tail_frame, ``Order.tail_form, ``Receiver.read_field, ``Receiver.Operand.binary,
       ``Receiver.operand, ``Receiver.condition, ``Receiver.finish, ``Receiver.prepend,
       ``Receiver.derive, ``Receiver.Traversal.trace, ``Receiver.trace, ``Receiver.program,
-      ``Receiver.chain, ``Receiver.controls] do
+      ``Receiver.chain, ``Receiver.controls,
+      ``fixed_selection, ``Order.translate_bind, ``ScalarDemo.original, ``ScalarDemo.distinct,
+      ``ScalarDemo.fixed, ``ScalarDemo.trace, ``ScalarDemo.accepted, ``ScalarDemo.lowering,
+      ``ScalarDemo.ir_init, ``ScalarDemo.ir_safe, ``ScalarDemo.ir_events, ``ScalarDemo.ir_stream,
+      ``ScalarDemo.ir_next, ``ScalarDemo.source_next, ``ScalarDemo.bridge, ``ScalarDemo.Bridge.edge,
+      ``ScalarDemo.violation, ``ScalarDemo.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1424,6 +1430,46 @@ private def receiverTraversal : IO Unit := do
       let parts := expected.map fun x => (x.toList.filter Fragment.i64,x.any fun i => !Fragment.i64 i)
       checkLowered label 3 m parts err n
 
+/-- Only the last literal changes. Exercise the accepted constrained
+model and the program obtained by lowering its literal-true companion. -/
+private def scalarReplay : IO Unit := do
+  for (q,g,other) in [((2 : Int),letGraph true,1),(1,ScalarDemo.request 1,2)] do
+    let some src := Fragment.bounded g "demo" | throw (IO.userError "invalid scalar graph")
+    let .ok t := accept g "demo" | throw (IO.userError "scalar translation refused")
+    let m := t.model.M
+    unless src.invariant.path == ["S","safe"] && src.constraint.path == ["S","allowed"] &&
+        t.invNames == ["safe"] && t.constraintNames == ["allowed"] && t.ignored.isEmpty &&
+        t.propErrs.isEmpty && m.deadlock && m.terminal.isNone && m.invs.length == 1 do
+      throw (IO.userError "changed scalar request")
+    let [.boolLit true] := m.constraints | throw (IO.userError "scalar constraint changed")
+    let plain := {m with constraints := []}
+    unless (Pipeline.IR.lowerModel m 3).isNone && (Pipeline.IR.lowerModel plain 2).isNone do
+      throw (IO.userError "scalar lowering lost the constraint or frame check")
+    let some p := Pipeline.IR.lowerModel plain 3 | throw (IO.userError "scalar companion refused")
+    let .ok c := SpockIR.Ctx.load p | throw (IO.userError "scalar IR load failed")
+    unless p.model.invariants == [1] && p.model.deadlock && p.model.terminal.isNone &&
+        c.initStates.toOption == some [.int 0] do
+      throw (IO.userError "scalar IR reset or settings changed")
+    for n in [0,q] do
+      let _ ← check "scalar" g n [q] false (report := false)
+      let x := SpockIR.Val.int n
+      unless (c.stateIn x).toOption == some true && (c.inModel x (.int q)).toOption == some true &&
+          (c.predicate 1 x).toOption == some (decide (n < 2)) &&
+          (c.successors x).toOption == some [.int q] do
+        throw (IO.userError s!"wrong scalar expansion or predicate at {n} for {q}")
+    for n in [SpockIR.i64max - 1,SpockIR.i64max] do
+      let _ ← check "shadow overflow" g n [] true (report := false)
+      let .error (.undefined reason) := c.successors (.int n)
+        | throw (IO.userError "overwritten initializer lost its error")
+      unless reason == "integer overflow: 9223372036854775808" do
+        throw (IO.userError "wrong scalar overflow")
+    let tr := [TypedTLA.Val.int q,.int 0]
+    unless Pipeline.Witness.clean m tr && Pipeline.isTraceCB m tr &&
+        !Pipeline.isTraceCB m [.int other,.int 0] &&
+        Pipeline.Witness.replayNamedInvC m tr 0 == (q == 2) &&
+        Pipeline.refuteCB m 16 == (q == 2) && Pipeline.verifyCK m 16 == (q == 1) do
+      throw (IO.userError s!"wrong scalar replay for {q}")
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1507,6 +1553,7 @@ private def replayOrigins : IO Unit := do
   replayOrigins
   receiverOrders
   receiverTraversal
+  scalarReplay
   prefixBounds
   blockRoom
   siblingOrder

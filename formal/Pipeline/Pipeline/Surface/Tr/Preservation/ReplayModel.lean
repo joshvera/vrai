@@ -54,6 +54,18 @@ private theorem allowed_term {last} (plain : NamedLt.Plain last) :
 
 variable {ss : List SStmt} {e : SExpr} {ps : TypeWrites} {xs : LocalWrites} {src : Source}
 
+theorem fixed_selection (v : Valid (graph ss e) "demo" src) : src.init = ⟨["S","start"],(start "val").2⟩ ∧
+    src.constraint = ⟨["S","allowed"],allowed.2⟩ ∧ src.invariant = ⟨["S","safe"],safe.2⟩ := by
+  have readOk := v.1
+  unfold read at readOk
+  dsimp only [graph, Witness.withMethods] at readOk
+  simp only [List.filterMap_cons, List.filterMap_nil, Option.bind_eq_bind,
+    Option.bind_eq_some_iff, pure, Option.some.injEq] at readOk
+  obtain ⟨_,_,_,_,_,_,_,requests,_,_,rfl⟩ := readOk
+  have selected := congrArg (Option.map (fun t => (t.1.init,t.1.constraint,t.1.invariant))) requests
+  have eq := Prod.mk.inj (Option.some.inj selected.symm)
+  exact ⟨eq.1,Prod.mk.inj eq.2⟩
+
 private theorem fixed_terms (trace : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src)
     {last} (front : Front.run (graph ss e) "demo" = .ok last) :
     stepActOf last .int src.init.resolved (fun _ => none) false = .ok (Ta.ret (Tm.intLit 0)) ∧
@@ -95,17 +107,7 @@ private theorem fixed_terms (trace : Trace ss e ps xs) (v : Valid (graph ss e) "
     run.lower.stable run.lower.reads
   have atEnd := body_at (f := fileOf (implementation ss e)) (h := safe)
     (by rw [order]; simp) (Earlier.refl _ checked) run.lower.stable run.lower.reads
-  have selection : src.init = ⟨["S","start"],(start "val").2⟩ ∧
-      src.constraint = ⟨["S","allowed"],allowed.2⟩ ∧ src.invariant = ⟨["S","safe"],safe.2⟩ := by
-    have readOk := v.1
-    unfold read at readOk
-    dsimp only [graph, Witness.withMethods] at readOk
-    simp only [List.filterMap_cons, List.filterMap_nil, Option.bind_eq_bind,
-      Option.bind_eq_some_iff, pure, Option.some.injEq] at readOk
-    obtain ⟨_,_,_,_,_,_,_,requests,_,_,rfl⟩ := readOk
-    have selected := congrArg (Option.map (fun t => (t.1.init,t.1.constraint,t.1.invariant))) requests
-    have eq := Prod.mk.inj (Option.some.inj selected.symm)
-    exact ⟨eq.1,Prod.mk.inj eq.2⟩
+  have selection := fixed_selection v
   rw [selection.1, selection.2.1, selection.2.2]
   exact ⟨zero_term ready atStart run.plain slot, allowed_term run.plain,
     ReceiverLt.translate cmp atSafe atEnd run.plain layout⟩

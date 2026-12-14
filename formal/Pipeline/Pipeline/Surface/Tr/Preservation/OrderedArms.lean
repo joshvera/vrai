@@ -137,7 +137,7 @@ private theorem guard_events {c env x g st o}
     · rfl
     · exact rest
 
-private theorem translate_bind {Δ d k v t ss tail} {x : Ident} {p pat stmt : Span}
+theorem translate_bind {Δ d k v t ss tail} {x : Ident} {p pat stmt : Span}
     {a : Ta .empty (Δ.extend (cx.name x.text) .int) .int}
     (init : Number id cx "n" Δ d k v t) (layout : Layout s id cx "n")
     (built : blockTr _ (cx.bind x.text) (k+1) ss tail = .ok a) :
