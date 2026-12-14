@@ -19,6 +19,7 @@ theorem Arm.width {e w} (a : Arm e w) : e.sp.lo + 10 ≤ e.sp.hi := by
     have left := pre.room
     change start + 10 ≤ stop
     omega
+  | named z ok pre room => exact (Leaf.named z ok pre room).width
   | sequence shape room => exact (Leaf.sequence shape room).width
   | direct p inner =>
     have wide := inner.width (by simp)
@@ -97,10 +98,16 @@ theorem Input.nestedDepth {s start ss qs} (input : Input s (nestedAt start ss qs
 private theorem leaf_room {e w start ss qs} (leaf : Leaf e w) (eq : e = nestedAt start ss qs) :
     start + 4*qs.length ≤ 168 := by
   cases leaf with
-  | read | literal => cases eq
+  | read | localRead | literal => cases eq
   | bind | requireLt =>
     cases qs <;> simp [compute,guardedRead,nestedAt,blockAt,Levels.body,Levels.stop,readX,useX,
       Witness.ret,Levels.choiceAt,branchX] at eq
+    omega
+  | named _ _ pre _ =>
+    have room := pre.room
+    cases qs <;> simp [nestedAt,blockAt,Levels.body,readName,useX,Witness.ret,Witness.ref,
+      Witness.path,Witness.ident,Levels.choiceAt,branchX] at eq
+    simp only [List.length_nil]
     omega
   | sequence shape _ =>
     have room := shape.room
@@ -149,6 +156,7 @@ theorem Arm.nestedBounds {s start ss qs w} (arm : Arm (nestedAt start ss qs) w)
   have right : Levels.stop qs.length = e.sp.hi := congrArg (fun x : SExpr => x.sp.hi) eq
   cases arm with
   | read | literal | direct => cases eq
+  | named z ok pre room => exact leaf_room (.named z ok pre room) eq.symm
   | sequence shape room => exact leaf_room (.sequence shape room) eq.symm
   | bind tree bare loc => exact leaf_room (.bind tree bare loc) eq.symm
   | requireLt test loc => exact leaf_room (.requireLt test loc) eq.symm

@@ -51,14 +51,18 @@ private theorem mentioned {x : String} (hit : sc.lookup x = some .int) : x ∈ s
     · exact List.mem_cons.mpr (.inl (eq_of_beq (by assumption)))
     · exact .tail _ (ih hit)
 
-theorem FramedAt.finish (pos d : Nat) (x : sc.lookup "x" = some .int) :
-    FramedAt pos d sc [] (returned pos) (xNames pos) := by
+theorem FramedTail.finishName (z : String) (pos d : Nat) (x : sc.lookup z = some .int) :
+    FramedTail (readName z pos) d sc [] (nameTypes z pos) [(nameSpan z pos,z)] := by
   intro s h id st frame a live
   refine ⟨frame,?_⟩
-  have run := return_local (d+19) pos (live _ (mentioned x)) (a.withFrame frame)
+  have run := return_named (d+19) pos z (live _ (mentioned x)) (a.withFrame frame)
   rw [write_scope] at run
-  simp only [visitEnding,List.forIn_nil,pure_bind]
+  simp only [visitTail,List.forIn_nil,pure_bind]
   exact run
+
+theorem FramedAt.finish (pos d : Nat) (x : sc.lookup "x" = some .int) :
+    FramedAt pos d sc [] (returned pos) (xNames pos) :=
+  FramedTail.finishName "x" pos d x
 
 theorem FramedTail.cons {tail e w flat n} (x : Ident) (p pat stmt : Span)
     (tree : LocalTail.Operand e w flat n) (fuel : 6 * n ≤ d+24)

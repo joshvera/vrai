@@ -1,6 +1,6 @@
 import Pipeline.Surface.Tr.Preservation.Placement
 
-/-! # Experimental #249, outer returns at the legacy and latest legal sites -/
+/-! # Experimental #249, local returns at fixed and variable sites -/
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
 open _root_.Surface LocalTail
@@ -129,6 +129,95 @@ theorem final_return_rejected :
   have bad : wellFormed (model (finalReturnAt 219 230)) = false := by decide +kernel
   have ok := v.2.1
   simp [bad] at ok
+
+def captureBody :=
+  [setInt "y" 144 147 (Levels.shift 144 1),Levels.shadow 147 2]
+
+def shadowChildren := [readX 151,blockAt ⟨161,175⟩
+    ([setInt "y" 161 164 (.mk (.binary .add (Witness.ref "y" 162) (.mk (.int 4) ⟨163,164⟩)) ⟨162,164⟩)],
+      readName "y" 164),readName "y" 175,result 185 12]
+def shadowReturn := [anyAt ⟨143,208⟩ [blockAt ⟨144,197⟩
+  (captureBody,anyAt ⟨150,196⟩ shadowChildren),readX 197],readX 208]
+
+def longReturn (z : String) := [readX 143,blockAt ⟨153,190⟩
+  ([.let_ (.mk (.path (Witness.path "old" 153)) ⟨153,156⟩) none (Levels.shift 155 1) ⟨153,158⟩,
+    Levels.shadow 158 4],readName z 177),readX 190]
+
+/-- The inner initializer reads the inherited y. Its result shadows y
+only until the next alternative. Both enclosing x values survive. -/
+theorem shadow_return_arms : ∃ w, Arms 143 shadowReturn w ∧ w.names =
+    [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"y"),(⟨171,172⟩,"y"),
+      (⟨162,163⟩,"y"),(⟨158,159⟩,"x"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
+  have ok : LocalName "y" := by unfold LocalName; decide
+  have shadow := Leaf.named (lo := 161) (pos := 164) (hi := 175) "y" ok
+    (.bind (p := ⟨161,162⟩) (pat := ⟨161,162⟩) (stmt := ⟨161,164⟩) (Witness.ident "y" 161)
+      (by decide) (.pair ⟨162,164⟩ (.inl rfl) rfl (.use (readAt "y" 162)) (.lit 4 ⟨163,164⟩))
+      (by intro r h; cases h) ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩
+      (.finish (by decide))) (by decide)
+  obtain ⟨_,tree⟩ := Levels.shift_tree 144 1
+  refine ⟨_,.cons (.direct ⟨143,208⟩ (.after ⟨150,196⟩
+    (.cons (.read 151) ?_ ?_ (.cons shadow ?_ ?_ (.cons (.localRead "y" 175 ok) ?_ ?_
+      (.cons (.literal 185 12) ?_ ?_ (.nil _ _)))))
+    (.bind (p := ⟨144,145⟩) (pat := ⟨144,145⟩) (stmt := ⟨144,147⟩) (Witness.ident "y" 144)
+      (by decide) tree (by intro r h; cases h) ⟨2,⟨145,147⟩,rfl,by unfold Syntax.Inside; decide⟩
+      (.shift 2 (.finish ?_))) ?_ ?_ ?_ (.cons (.read 197) ?_ ?_ (.nil _ _))))
+    ?_ (.cons (.read 208) ?_ (.nil _)),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem shadow_return_control :
+    ∃ w, Arms 143 shadowReturn w ∧ ∃ src t, Valid (model shadowReturn) "demo" src ∧
+      Corresponds (model shadowReturn) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 11,.int 14,.int 10,.int 12,.int 9,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775801) t.model.M.next =
+        ([.int 9223372036854775805,.int 9223372036854775804,.int 12,.int 9223372036854775803,
+          .int 9223372036854775803],true) := by
+  obtain ⟨w,a,_⟩ := shadow_return_arms
+  have good : observed (model shadowReturn) 7 ([11,14,10,12,9,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775801
+    [9223372036854775805,9223372036854775804,12,9223372036854775803,9223372036854775803] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
+/-- The middle arm reads all three bytes of old. The later x binding
+must evaluate even though it contributes no value to the return. -/
+theorem long_return_arms : ∃ w, Arms 143 (longReturn "old") w ∧ w.names =
+    [(⟨197,198⟩,"x"),(⟨184,187⟩,"old"),(⟨159,160⟩,"x"),(⟨156,157⟩,"x"),(⟨150,151⟩,"x")] := by
+  obtain ⟨_,tree⟩ := Levels.shift_tree 155 1
+  refine ⟨_,.cons (.read 143) ?_ (.cons (.named (lo := 153) (pos := 177) (hi := 190)
+    "old" (by unfold LocalName; decide)
+    (.bind (p := ⟨153,156⟩) (pat := ⟨153,156⟩) (stmt := ⟨153,158⟩) (Witness.ident "old" 153)
+      (by decide) tree (by intro r h; cases h) ⟨2,⟨156,158⟩,rfl,by unfold Syntax.Inside; decide⟩
+      (.shift 4 (.finish ?_))) ?_) ?_ (.cons (.read 190) ?_ (.nil _))),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem long_return_control :
+    ∃ w, Arms 143 (longReturn "old") w ∧ ∃ src t, Valid (model (longReturn "old")) "demo" src ∧
+      Corresponds (model (longReturn "old")) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 9,.int 10,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775802) t.model.M.next =
+        ([.int 9223372036854775804,.int 9223372036854775804],true) := by
+  obtain ⟨w,a,_⟩ := long_return_arms
+  have good : observed (model (longReturn "old")) 7 ([9,10,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775802
+    [9223372036854775804,9223372036854775804] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
+theorem unbound_return_rejected :
+    wellFormed (model (longReturn "new")) = true ∧
+    ¬ ∃ src, Valid (model (longReturn "new")) "demo" src := by
+  refine ⟨by decide +kernel,?_⟩
+  rintro ⟨src,v⟩
+  have bad : bounded (model (longReturn "new")) "demo" = none := by decide +kernel
+  have ok := bounded_iff.mpr v
+  rw [bad] at ok
+  contradiction
 
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

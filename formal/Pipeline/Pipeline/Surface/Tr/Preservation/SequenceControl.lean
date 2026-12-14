@@ -767,8 +767,6 @@ theorem late_sites_control :
 
 /-- The inner compute reads captured y. The next read sees the prefix x,
 and the last two reads see the original x. -/
-def captureBody :=
-  [setInt "y" 144 147 (Levels.shift 144 1),Levels.shadow 147 2]
 def captureChildren := [readX 151,compute 161 164
     (.mk (.binary .add (Witness.ref "y" 162) (.mk (.int 4) ⟨163,164⟩)) ⟨162,164⟩),
     readX 175,result 185 12]

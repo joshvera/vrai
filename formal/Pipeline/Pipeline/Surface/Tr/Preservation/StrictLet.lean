@@ -28,6 +28,12 @@ def letWrites (shadow : Bool) :=
 
 def letNames : LocalWrites := [(⟨175,176⟩,"x")]
 
+def nameEnd (z : String) (lo : Nat) := lo + 9 + z.utf8ByteSize
+def readName (z : String) (lo : Nat) := Witness.ret lo (nameEnd z lo) (Witness.ref z (lo+7))
+def nameSpan (z : String) (lo : Nat) : Span := ⟨lo+7,lo+7+z.utf8ByteSize⟩
+def nameTypes (z : String) (lo : Nat) : TypeWrites :=
+  [(⟨lo,nameEnd z lo⟩,.state),(nameSpan z lo,.number)]
+
 namespace Recording
 
 variable {s : Schema} {h : Header} {id : Nat} {st : St} {ps : TypeWrites}
@@ -78,26 +84,33 @@ theorem Slots.withFrame (a : Slots s h id st ps) (frame) :
   ⟨IntLet.under a.ready _,⟨a.plain.cur,a.plain.root,a.plain.subs,a.plain.structs,a.plain.types⟩,
     a.owner,a.fields⟩
 
-/-- Read x from the whole checker stack, including an enclosing frame.
-Parameterize the return site so each alternative records its own path. -/
-theorem return_local (d lo : Nat)
-    (x : (st.body.scopes.findSome? fun sc => sc.lookup "x") = some (.int,.none))
-    (a : Slots s h id st (returned lo)) :
-    (stepAt (d+9) (Witness.ret lo (lo+10) (Witness.ref "x" (lo+7))) (.def_ id)).run st =
-      .ok ((),write id (headerKey h) st (returned lo) [(⟨lo+7,lo+8⟩,"x")]) := by
+/-- Record the nearest integer local across all enclosing frames.
+Both tables use the full identifier span, including multi-byte names. -/
+theorem return_named (d lo : Nat) (z : String)
+    (x : (st.body.scopes.findSome? fun sc => sc.lookup z) = some (.int,.none))
+    (a : Slots s h id st (nameTypes z lo)) :
+    (stepAt (d+9) (readName z lo) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (nameTypes z lo) [(nameSpan z lo,z)]) := by
   let r : IntRecord := ⟨Witness.ident "S" lo, ⟨lo,lo+1⟩, Witness.ident "n" (lo+4),
-    0, ⟨lo+7,lo+8⟩, ⟨lo,lo+10⟩⟩
+    0, nameSpan z lo, ⟨lo,nameEnd z lo⟩⟩
   have f := a.ready.fresh
-  have run := r.local_expr_ok d (Witness.ident "x" (lo+7)) ⟨lo+7,lo+8⟩
+  have run := r.local_expr_ok d (Witness.ident z (lo+7)) (nameSpan z lo)
     (id := id) a.plain a.owner (a.ready.scalar.slot a.fields) x
     (f _ (.tail _ (.head _))) (f _ (.head _)) (by change lo < lo+7; omega)
-  change (stepAt (d+9) (r.localTerm (Witness.ident "x" (lo+7)) ⟨lo+7,lo+8⟩) (.def_ id)).run st = _
+  change (stepAt (d+9) (r.localTerm (Witness.ident z (lo+7)) (nameSpan z lo)) (.def_ id)).run st = _
   rw [stepAt]
   simp only [IntRecord.localTerm,Expr.k] at run ⊢
   rw [actionCallAt]
   simp only [Expr.k,StateT.run_bind,StateT.run_pure,pure_bind,run,ok_bind]
   cases syn : st.synthetic <;>
-    simp [r,IntRecord.written,write,save,Mixed.locals,returned,saveType,saveLocal,syn] <;> rfl
+    simp [r,IntRecord.written,write,save,Mixed.locals,nameTypes,saveType,saveLocal,syn] <;> rfl
+
+theorem return_local (d lo : Nat)
+    (x : (st.body.scopes.findSome? fun sc => sc.lookup "x") = some (.int,.none))
+    (a : Slots s h id st (returned lo)) :
+    (stepAt (d+9) (Witness.ret lo (lo+10) (Witness.ref "x" (lo+7))) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (returned lo) [(⟨lo+7,lo+8⟩,"x")]) :=
+  return_named d lo "x" x a
 
 private theorem start_let (d : Nat) (a : Slots s h id st sumWrites)
     (self : h.2.selfParam.isSome = true) :

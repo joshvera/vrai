@@ -58,9 +58,9 @@ theorem Aligned.push (a : Aligned env sc) (x : String) :
     · cases hit; rfl
     · exact a.sorts z t ne hit
 
-theorem series_int {flat n t} (enums : s.enums = [("E",["A","B"])])
+theorem series_int_at {flat n t want} (enums : s.enums = [("E",["A","B"])])
     (a : Aligned env sc) (tree : Operand e w flat n) (bare : Unambiguous e)
-    (run : expr s true d env false none e = some t) : t.ty = .int := by
+    (run : expr s true d env false want e = some t) : t.ty = .int := by
   cases tree with
   | pair _ arith | more _ arith => exact (sum_input arith run).1
   | lit | negative =>
@@ -85,7 +85,14 @@ theorem series_int {flat n t} (enums : s.enums = [("E",["A","B"])])
       · rename_i ty found
         cases hit
         exact a.sorts _ _ ne found
-      · simp [constructor,enums,na,nb] at hit
+      · cases want with
+        | none => simp [constructor,enums,na,nb] at hit
+        | some ty => cases ty <;> simp [constructor,enums,na,nb] at hit
+
+theorem series_int {flat n t} (enums : s.enums = [("E",["A","B"])])
+    (a : Aligned env sc) (tree : Operand e w flat n) (bare : Unambiguous e)
+    (run : expr s true d env false none e = some t) : t.ty = .int :=
+  series_int_at enums a tree bare run
 
 /-- Each step keeps earlier size entries in the accumulator. Read their
 bounds back from the final block size. The disjoint nonempty initializer

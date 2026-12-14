@@ -109,7 +109,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.outer_capture_arms, ``ChoiceList.outer_capture_control,
       ``ChoiceList.atInput, ``ChoiceList.shiftThen,
       ``ChoiceList.alias_return_arms, ``ChoiceList.alias_return_control,
-      ``ChoiceList.final_return_arms, ``ChoiceList.final_return_control, ``ChoiceList.final_return_rejected] do
+      ``ChoiceList.final_return_arms, ``ChoiceList.final_return_control, ``ChoiceList.final_return_rejected,
+      ``Recording.return_named, ``Recording.FramedTail.finishName, ``series_int_at,
+      ``ChoiceList.LocalName.lookup, ``ChoiceList.LocalName.fit,
+      ``ChoiceList.ScopedArm.localRead, ``ChoiceList.ScopedArm.named,
+      ``ChoiceList.shadow_return_arms, ``ChoiceList.shadow_return_control,
+      ``ChoiceList.long_return_arms, ``ChoiceList.long_return_control, ``ChoiceList.unbound_return_rejected] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -331,10 +336,10 @@ private def nestedMutations : IO Unit := do
 
 private def localReads (st : Check.St) (sites : List (Nat × String)) : IO Unit := do
   for (lo,name) in sites do
-    let some (.local_ actual) := (Fragment.Capture.stepCx st).resAtRec 0 ⟨lo,lo+1⟩
+    let some (.local_ actual) := (Fragment.Capture.stepCx st).resAtRec 0 ⟨lo,lo+name.utf8ByteSize⟩
       | throw (IO.userError s!"missing series resolution at {lo}")
     unless actual == name do throw (IO.userError s!"wrong series resolution at {lo}")
-    let erased := {st with resAt := st.resAt.erase (0,lo,lo+1)}
+    let erased := {st with resAt := st.resAt.erase (0,lo,lo+name.utf8ByteSize)}
     let .error _ := trFull erased | throw (IO.userError s!"erased read accepted at {lo}")
 
 private def seriesReads (st : Check.St) (extra : List (Nat × String)) : IO Unit := do
@@ -911,7 +916,31 @@ private def returnMutations : IO Unit := do
         (Fragment.bounded bad "demo").isNone do
       throw (IO.userError s!"expected span rejection for return {pos} in block ending at {hi}")
 
+private def namedMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.shadowReturn
+  for (n,ns,err) in [(7,[11,14,10,12,9,9],false),(max-7,[max-3,max,max-4,12,max-5,max-5],false),
+      (max-6,[max-2,max-3,12,max-4,max-4],true),(max-3,[max-1,max-1],true),(max,[],true)] do
+    let _ ← check "restored y" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "shadow return refused")
+  localReads st [(145,"x"),(148,"x"),(158,"x"),(162,"y"),(171,"y"),(182,"y"),(204,"x"),(215,"x")]
+  -- The sibling must read the inherited y (10), distinct from both the
+  -- leaked shadow (14) and the still visible x (11).
+  let wrong ← staleModel st 158 182
+  unless decide (wrong.evA (targetEnv 7) wrong.next =
+      ([.int 11,.int 14,.int 11,.int 12,.int 9,.int 9],false)) do
+    throw (IO.userError "stale x did not replace inherited y")
+  let g := ChoiceList.model (ChoiceList.longReturn "old")
+  for (n,ns,err) in [(7,[9,10,9],false),(max-6,[max-4,max-3,max-4],false),
+      (max-5,[max-3,max-3],true),(max-2,[max,max],true)] do
+    let _ ← check "three-byte return" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "long return refused")
+  localReads st [(150,"x"),(156,"x"),(159,"x"),(184,"old"),(197,"x")]
+  unless ((Fragment.Capture.stepCx st).resAtRec 0 ⟨184,185⟩).isNone do
+    throw (IO.userError "truncated return span resolved")
+
 #eval show IO Unit from do
+  namedMutations
   returnMutations
   outerMutations
   tailMutations

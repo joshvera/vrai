@@ -198,19 +198,85 @@ theorem ScopedArm.after {ss u} (p : Span) (pre : Prefix p.lo u ss lo w)
   rw [Check.stepBranchAt]
   exact frames.block _ slots live
 
-theorem ScopedArm.read (pos : Nat) (ctx : Aligned env sc) (depth : 2 ≤ d) (fuel : 8 ≤ k) :
-    ScopedArm sc m d k (readX pos) (localResult pos) := by
+/-- Invert the actual record field check in the final source environment.
+The schema argument of the legacy arm rules fixes only enums, so use
+the same constructor exclusions as for an unannotated initializer. -/
+theorem LocalName.lookup {z pos t} (ok : LocalName z) (enums : s.enums = [("E",["A","B"])])
+    (ctx : Aligned env sc) (depth : 2 ≤ d)
+    (run : expr s true d env true (some .state) (readName z pos) = some t) :
+    sc.lookup z = some .int := by
+  obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
+  unfold readName Witness.ret at run
+  rw [expr] at run
+  simp only [record,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
+  obtain ⟨_,_,_,_,_,_,_,fieldsOK,_⟩ := run
+  obtain ⟨_,hit⟩ := each_success fieldsOK _ (.head _)
+  simp only [Option.bind_eq_some_iff] at hit
+  obtain ⟨_,_,_,read,_⟩ := hit
+  let r : LocalRef := ⟨Witness.ident z (pos+7),nameSpan z pos,nameSpan z pos⟩
+  have bare : Unambiguous r.name := by
+    rintro ⟨u,p,q⟩ eq
+    cases eq
+    exact ok.2
+  exact ctx.integers z (integer_path r read (series_int_at enums ctx (.use r) bare read))
+
+theorem LocalName.fit {z} (ok : LocalName z) (pos : Nat) :
+    Fits ⟨pos,nameEnd z pos⟩ (nameResult z pos) := by
+  have := ok.1
+  constructor <;> constructor <;>
+    simp [nameResult,nameTypes,nameSpan,nameEnd,Syntax.Inside,Mixed.Distinct,Span.mk.injEq] <;> omega
+
+private theorem namedForm {z} (pos : Nat) (bound : sc.lookup z = some .int)
+    (depth : 2 ≤ d) (fuel : 8 ≤ k) {id cx Δ} (vis : Visible sc cx Δ)
+    (_ : cx.fn = "step") (hits : Mixed.Reads id cx (nameResult z pos).types)
+    (_ : NumericSites cx) (names : Mixed.Names cx (nameResult z pos).names) :
+    Preservation.Body id "n" cx Δ d k [] (readName z pos) := by
   obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
   obtain ⟨k,rfl⟩ : ∃ a, k = a+8 := ⟨k-8,by omega⟩
-  refine ⟨localResult_fit pos,?_,?_⟩
-  · intro s h id st a live
-    obtain ⟨_,_,eq,_⟩ := List.lookup_eq_some_iff.mp ctx.returnX
-    rw [Check.stepBranchAt]
-    exact Recording.return_local (m+20) pos (live "x" (by simp [eq])) a
-  · intro id cx Δ vis _ hits _ names
-    obtain ⟨seen,ty⟩ := vis "x" ctx.returnX
-    exact .ret _ _ rfl (hits _ (.head _))
-      (.read (Witness.ident "x" (pos+7)) (names _ (.head _)) seen ty)
+  obtain ⟨seen,ty⟩ := vis z bound
+  exact .ret _ _ rfl (hits _ (.head _))
+    (.read (Witness.ident z (pos+7)) (names _ (.head _)) seen ty)
+
+theorem ScopedArm.localRead {z} (pos : Nat) (ok : LocalName z)
+    (bound : sc.lookup z = some .int) (depth : 2 ≤ d) (fuel : 8 ≤ k) :
+    ScopedArm sc m d k (readName z pos) (nameResult z pos) := by
+  refine ⟨ok.fit pos,?_,namedForm pos bound depth fuel⟩
+  intro s h id st a live
+  obtain ⟨_,_,eq,_⟩ := List.lookup_eq_some_iff.mp bound
+  rw [Check.stepBranchAt]
+  exact Recording.return_named (m+20) pos z (live z (by simp [eq])) a
+
+theorem ScopedArm.read (pos : Nat) (ctx : Aligned env sc) (depth : 2 ≤ d) (fuel : 8 ≤ k) :
+    ScopedArm sc m d k (readX pos) (localResult pos) :=
+  .localRead pos (by unfold LocalName; decide) ctx.returnX depth fuel
+
+theorem ScopedArm.named {z pos ss} (ok : LocalName z) (pre : Prefix pos (nameResult z pos) ss lo w)
+    (room : nameEnd z pos < hi) (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc)
+    (left : 143 ≤ lo) (right : hi ≤ 230)
+    (input : InputIn s env j d (blockAt ⟨lo,hi⟩ (ss,readName z pos)))
+    (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
+    (fuel : 2*(230-lo)+4*d+60 ≤ k) :
+    ScopedArm sc m d k (blockAt ⟨lo,hi⟩ (ss,readName z pos)) w := by
+  have bound : j ≤ 11 := by obtain ⟨_,_,h⟩ := input; omega
+  obtain ⟨d,rfl⟩ : ∃ a, d = a+1 := ⟨d-1,by omega⟩
+  obtain ⟨k,rfl⟩ : ∃ a, k = a+2 := ⟨k-2,by omega⟩
+  obtain ⟨_,hit,size⟩ := input.block
+  obtain ⟨_,final,step,req,loop,limit,_,ret,_⟩ := statement_loop_tail hit
+  have span := pre.room
+  have wide : pos < nameEnd z pos := by unfold nameEnd; omega
+  obtain ⟨_,fit,frames,form⟩ := pre.derive (m := m) (k := k) (reserve := 48)
+    (endExpr := readName z pos) enums step req ctx loop
+    (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega)) left (by omega)
+    (by omega) (by omega) (by omega) (by omega) wide (by
+      intro sc b aligned enough
+      have found := ok.lookup enums aligned (by omega) ret
+      exact ⟨ok.fit pos,Recording.FramedTail.finishName z pos m found,
+        namedForm pos found (by omega) (by omega)⟩)
+  refine ⟨Sequential.widen fit (by change Syntax.Inside ⟨lo,hi⟩ _; unfold Syntax.Inside; dsimp; omega),
+    ?_,fun vis fn hits disp names => .block _ _ (form vis fn hits disp names)⟩
+  intro s h id st slots live
+  rw [Check.stepBranchAt]
+  exact frames.block _ slots live
 
 theorem ScopedArm.sequence {pos g ss} (shape : StatementsAt pos g ss lo w)
     (room : pos+10 < hi) (enums : s.enums = [("E",["A","B"])]) (ctx : Aligned env sc)
@@ -218,21 +284,9 @@ theorem ScopedArm.sequence {pos g ss} (shape : StatementsAt pos g ss lo w)
     (input : InputIn s env j d (blockAt ⟨lo,hi⟩ (ss,readX pos)))
     (depth : 15 ≤ d+j) (cap : d ≤ 15) (check : 2*d+72 ≤ m)
     (fuel : 2*(230-lo)+4*d+60 ≤ k) :
-    ScopedArm sc m d k (blockAt ⟨lo,hi⟩ (ss,readX pos)) w := by
-  have bound : j ≤ 11 := by obtain ⟨_,_,h⟩ := input; omega
-  obtain ⟨d,rfl⟩ : ∃ a, d = a+1 := ⟨d-1,by omega⟩
-  obtain ⟨k,rfl⟩ : ∃ a, k = a+2 := ⟨k-2,by omega⟩
-  obtain ⟨_,hit,size⟩ := input.block
-  obtain ⟨_,_,_,step,req,loop,limit⟩ := statement_loop_at hit
-  have span := shape.room
-  obtain ⟨_,fit,frames,form⟩ := shape.derive (m := m) (k := k) enums step req ctx
-    loop (fun z mem => Nat.lt_of_lt_of_le (limit z mem) (by omega))
-    left (by omega) (by omega) (by omega) (by omega)
-  refine ⟨Sequential.widen fit (by change Syntax.Inside ⟨lo,hi⟩ _; unfold Syntax.Inside; dsimp; omega),
-    ?_,fun vis fn hits disp names => .block _ _ (form vis fn hits disp names)⟩
-  intro s h id st slots live
-  rw [Check.stepBranchAt]
-  exact frames.block _ slots live
+    ScopedArm sc m d k (blockAt ⟨lo,hi⟩ (ss,readX pos)) w :=
+  .named (z := "x") (by unfold LocalName; decide) shape.toPrefix room enums ctx left right
+    input depth cap check fuel
 
 /-- A legacy Levels layer is one prefix shift and a choice between the
 inner block and a read. Its children also inherit earlier local names. -/
@@ -276,6 +330,11 @@ theorem Leaf.scoped {e} (leaf : Leaf e w) (enums : s.enums = [("E",["A","B"])])
     ScopedArm sc m d k e w := by
   have bound : j ≤ 11 := by obtain ⟨_,_,h⟩ := input; omega
   cases leaf with
+  | localRead z pos ok =>
+    obtain ⟨_,run,_⟩ := input
+    exact .localRead pos ok (ok.lookup enums ctx (by omega) run) (by omega) (by omega)
+  | named _ ok pre room =>
+    exact .named ok pre room enums ctx inside.1 inside.2.2 input depth cap check fuel
   | read pos => exact .read pos ctx (by omega) (by omega)
   | literal pos n =>
     obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩

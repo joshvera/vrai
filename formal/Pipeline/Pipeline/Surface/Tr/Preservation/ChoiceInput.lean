@@ -28,6 +28,14 @@ def guardedSeries (lo : Nat) (stmt : Span) (e : SExpr) (ss : List SStmt) :=
 
 def localResult (pos : Nat) : Writes := ⟨returned pos,xNames pos⟩
 
+/-- Like a bare initializer, a return path must be distinct from the
+receiver and the two possible constructors. Visibility is derived. -/
+def LocalName (z : String) :=
+  0 < z.utf8ByteSize ∧ z ≠ "self" ∧ z ≠ "A" ∧ z ≠ "B"
+
+def nameResult (z : String) (pos : Nat) : Writes :=
+  ⟨nameTypes z pos,[(nameSpan z pos,z)]⟩
+
 def nestedAt (start : Nat) (ss : List SStmt) (qs : List Int) :=
   blockAt ⟨start,Levels.stop qs.length⟩ (Levels.body start ss qs)
 
@@ -136,6 +144,8 @@ def anyAt (p : Span) (es : List SExpr) : SExpr := .mk (.any [] (.arms es)) p
 /-- Direct choices can mix local reads, constants and lexical blocks.
 The statement index covers both binding-only and guarded bottoms. -/
 inductive Leaf : SExpr → Writes → Prop where
+  | localRead (z : String) (pos : Nat) (ok : LocalName z) :
+      Leaf (readName z pos) (nameResult z pos)
   | read (pos : Nat) : Leaf (readX pos) (localResult pos)
   | literal (pos : Nat) (n : Int) : Leaf (result pos n) ⟨returned pos,[]⟩
   | bind {lo pos e w flat n} (tree : Operand e w flat n) (bare : Unambiguous e)
@@ -146,6 +156,9 @@ inductive Leaf : SExpr → Writes → Prop where
       Leaf (guardedRead lo pos (.mk (.binary .lt l r) sp)) (w.thenWrite (localResult pos))
   | sequence {lo pos hi g ss w} (shape : StatementsAt pos g ss lo w) (room : pos+10 < hi) :
       Leaf (blockAt ⟨lo,hi⟩ (ss,readX pos)) w
+  | named {lo pos hi ss w} (z : String) (ok : LocalName z)
+      (pre : Prefix pos (nameResult z pos) ss lo w) (room : nameEnd z pos < hi) :
+      Leaf (blockAt ⟨lo,hi⟩ (ss,readName z pos)) w
   | levels (start : Nat) (qs : List Int) {g ss w}
       (shape : Statements g ss (start+4*qs.length) w) :
       Leaf (nestedAt start ss qs) (Levels.marks start w qs)
@@ -171,6 +184,16 @@ theorem Statements.room {g ss lo w} (shape : Statements g ss lo w) : lo ≤ 168 
 theorem Leaf.width {e w} (a : Leaf e w) : e.sp.lo + 10 ≤ e.sp.hi := by
   cases a with
   | read | literal => exact Nat.le_refl _
+  | localRead z pos ok =>
+    have := ok.1
+    change pos + 10 ≤ nameEnd z pos
+    unfold nameEnd
+    omega
+  | @named lo pos hi _ _ z _ pre room =>
+    have := pre.room
+    change lo + 10 ≤ hi
+    unfold nameEnd at room
+    omega
   | @bind lo pos _ _ _ _ _ _ loc | @requireLt lo pos _ _ _ _ _ _ loc =>
     obtain ⟨l,h,r⟩ := Mixed.within loc
     change lo + 10 ≤ pos + 11
@@ -222,6 +245,9 @@ inductive Arm : SExpr → Writes → Prop where
       Arm (blockAt ⟨start,stop⟩ (ss,anyAt p (a::as))) v
   | sequence {lo pos hi g ss w} (shape : StatementsAt pos g ss lo w) (room : pos+10 < hi) :
       Arm (blockAt ⟨lo,hi⟩ (ss,readX pos)) w
+  | named {lo pos hi ss w} (z : String) (ok : LocalName z)
+      (pre : Prefix pos (nameResult z pos) ss lo w) (room : nameEnd z pos < hi) :
+      Arm (blockAt ⟨lo,hi⟩ (ss,readName z pos)) w
   | prefixed {lo ss w} (shape : Guarded ss lo w) : Arm (blockAt ⟨lo,181⟩ (ss,useX)) w
 
 /-- With a nonempty series, the first initializer is already located
