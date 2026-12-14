@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.CopyInput
+import Pipeline.Surface.Tr.Preservation.Supported
 import Pipeline.Surface.Tr.Preservation.Placement
 
 /-! # Experimental #249, local returns at fixed and variable sites -/
@@ -345,12 +345,9 @@ theorem guarded_site {stop ss src out f} (v : Valid (model (guardedSite stop ss)
     (pre : IntegerPrefix src.layout 14 [("x",.int),("self",.state)] out ss f) :
     173 < stop ∧ ∃ w, Alternatives (guardedSite stop ss) w ∧ w.names =
       [(⟨181,182⟩,"x")] ++ (f (nameResult "B" 163)).names ++ [(⟨150,151⟩,"x")] := by
-  have first := (copy_inputs v _ (.tail _ (.head _))).source_loop
-  obtain ⟨_,shape,_,_⟩ := pre.derive first .start
-  have loc := ((root_ranges v).1 _ (.tail _ (.head _))).1
-  exact ⟨block_room loc,_,.cons (.read 143) (.cons (.lexical (lo := 153) (pos := 163) (hi := stop)
-    "B" (oneByte rfl) ((shape _).place (prefix_sites loc)) (block_room loc))
-    (.cons (.read 174) .nil)),rfl⟩
+  obtain ⟨⟨room,_⟩,_,alt⟩ := Supported.atRoot
+    (.read 143 (.named "B" (oneByte rfl) pre (.read 174 .nil))) v
+  exact ⟨room,_,alt rfl,rfl⟩
 
 theorem inherited_site {outer inner pos ss src out f}
     (v : Valid (model (inheritedSite outer inner pos ss)) "demo" src)
@@ -359,26 +356,52 @@ theorem inherited_site {outer inner pos ss src out f}
       ∃ w, Alternatives (inheritedSite outer inner pos ss) w ∧ w.names =
         [(nameSpan "x" (pos+44),"x"),(nameSpan "x" (pos+33),"x"),(nameSpan "A" (pos+11),"A")] ++
         (f (nameResult "A" pos)).names ++ [(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
-  have first := ((copy_inputs v _ (.head _)).children.2.2 _ (.head _)).source_loop
-  obtain ⟨_,outerShape,cover,ret⟩ := IntegerPrefix.derive
-    (prefixShift "A" 144 1 (by decide) (prefixShift "B" 147 2 (by decide) .finish)) first .start
-  have copy := (ret.children.2.2 _ (.tail _ (.head _))).source_loop
-  obtain ⟨_,shape,_,_⟩ := pre.derive copy cover
-  have top := choice_ranges ((root_ranges v).1 _ (.head _)).1
-  obtain ⟨tail,room⟩ := top.block (.head _)
-  have child := ((choice_ranges tail).1 _ (.tail _ (.head _))).1
-  refine ⟨room,block_room child,_,.choice ⟨143,pos+44⟩
-    (.after (start := 144) (stop := outer) ⟨150,pos+32⟩
-      ((outerShape _).place (prefix_sites (top.1 _ (.head _)).1))
-      (.cons (.localRead "B" 151 (oneByte rfl))
-        (.named (start := 161) (stop := inner) (pos := pos) "A" (oneByte rfl)
-          ((shape _).place (prefix_sites child)) (block_room child)
-          (.cons (.localRead "A" (pos+11) (oneByte rfl))
-            (.cons (.literal (pos+21) 12) .nil)))) room
-      (.cons (.read (pos+33)) .nil)) (.cons (.read (pos+44)) .nil),?_⟩
+  obtain ⟨⟨⟨room,⟨child,_⟩,_⟩,_⟩,_,alt⟩ := Supported.atRoot
+    (.fork ⟨143,pos+44⟩
+      (.after ⟨150,pos+32⟩
+        (prefixShift "A" 144 1 (by decide) (prefixShift "B" 147 2 (by decide) .finish))
+        (.leaf (.localRead "B" 151 (oneByte rfl))
+          (.named "A" (oneByte rfl) pre
+            (.leaf (.localRead "A" (pos+11) (oneByte rfl))
+              (.leaf (.literal (pos+21) 12) .nil))))
+        (.leaf (.read (pos+33)) .nil)) (.read (pos+44) .nil)) v
+  refine ⟨room,child,_,alt rfl,?_⟩
   simp only [Writes.thenWrite,Levels.shiftWrites,localResult,xNames,nameResult,nameSpan,id,
     List.nil_append,List.cons_append,List.append_assoc]
   <;> rfl
+
+/-- The child reads the new x. The following sibling reads the incoming
+x even when the shift overflows before the choice is reached. -/
+def forkCopies (z : String) :=
+  [blockAt ⟨143,161⟩ ([setInt "A" 143 146 (Levels.shift 143 1),
+    setInt "x" 146 148 (Witness.ref z 147)],anyAt ⟨148,160⟩ [readX 149]),readX 161]
+
+theorem fork_copies {src} (v : Valid (model (forkCopies "A")) "demo" src) :
+    Resolved (model (forkCopies "A")) src
+      (returned 161 ++ returned 149 ++ [(⟨147,148⟩,.number)] ++ (Levels.shiftWrites 143).types ++ sumWrites)
+      [(⟨168,169⟩,"x"),(⟨156,157⟩,"x"),(⟨147,148⟩,"A"),(⟨144,145⟩,"x")] := by
+  obtain ⟨_,_,_,res⟩ := Supported.resolved
+    (.after ⟨148,160⟩
+      (prefixShift "A" 143 1 (by decide)
+        (.copy (Witness.ident "x" 146) (by decide) (readAt "A" 147) rfl .finish))
+      (.leaf (.read 149) .nil) (.leaf (.read 161) .nil)) v
+  exact res
+
+theorem fork_copies_control :
+    observed (model (forkCopies "A")) 7 ([10,9].map (row "n"),false) ∧
+    observed (model (forkCopies "x")) 7 ([9,9].map (row "n"),false) ∧
+    observed (model (forkCopies "A")) 9223372036854775805 ([row "n" 9223372036854775807],true) ∧
+    wellFormed (model (forkCopies "B")) = true ∧
+    ¬ ∃ src, Valid (model (forkCopies "B")) "demo" src := by
+  refine ⟨?_,?_,?_,by decide +kernel,?_⟩
+  · rw [observed_iff]; decide +kernel
+  · rw [observed_iff]; decide +kernel
+  · rw [observed_iff]; decide +kernel
+  · rintro ⟨_,v⟩
+    have bad : Fragment.read (model (forkCopies "B")) "demo" = none := by decide +kernel
+    have ok := v.1
+    rw [bad] at ok
+    contradiction
 
 /-- The closing bytes are conclusions of source validity. Keep the
 same lexical evidence and exact name writes at every admissible stop. -/

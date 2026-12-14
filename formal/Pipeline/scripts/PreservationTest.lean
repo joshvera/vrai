@@ -140,7 +140,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.SourceLoop.returned_integer, ``ChoiceList.PrefixShape.returned, ``ChoiceList.shadowed_fallback,
       ``ChoiceList.IntegerPrefix.copy, ``ChoiceList.IntegerPrefix.derive, ``ChoiceList.guarded_site,
       ``ChoiceList.inherited_site, ``ChoiceList.guarded_copies, ``ChoiceList.inherited_copies,
-      ``ChoiceList.copies_control, ``ChoiceList.hidden_not_integer] do
+      ``ChoiceList.copies_control, ``ChoiceList.hidden_not_integer,
+      ``ChoiceList.Supported.derive, ``ChoiceList.Supported.atRoot, ``ChoiceList.Supported.resolved,
+      ``ChoiceList.fork_copies, ``ChoiceList.fork_copies_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -988,6 +990,27 @@ private def enumMutations : IO Unit := do
       throw (IO.userError s!"expected integer field rejection after leaving {a}'s scope")
     let .error _ := accept bad "demo" | throw (IO.userError s!"accepted unbound constructor {a}")
 
+private def forkMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model (ChoiceList.forkCopies "A")
+  let m ← check "prefixed child" g 7 [10,9] false (report := false)
+  for (n,ns,err) in [(max-3,[max,max-1],false),(max-2,[max],true),(max,[],true)] do
+    let _ ← check "prefixed overflow" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "prefixed choice refused")
+  localReads st [(144,"x"),(147,"A"),(156,"x"),(168,"x")]
+  let stale ← staleModel st 144 147
+  let _ ← check "copy previous x" (ChoiceList.model (ChoiceList.forkCopies "x")) 7 [9,9] false (report := false)
+  unless decide (stale.evA (targetEnv 7) stale.next = ([.int 9,.int 9],false)) do
+    throw (IO.userError "copy initializer did not distinguish A from x")
+  let bad := {st with resAt := st.resAt.insert (0,168,169) (.local_ "A")}
+  let .error _ := trFull bad | throw (IO.userError "A visible to the sibling")
+  let .letAct x a (.any [.letAct y b (.letAct z c child),sibling]) := m.next
+    | throw (IO.userError "expected a prefixed child followed by a sibling")
+  let leaked := TypedTLA.Action.letAct x a (.letAct y b (.letAct z c (.any [child,sibling])))
+  unless decide (m.evA (targetEnv 7) leaked = ([.int 10,.int 10],false)) &&
+      decide (m.evA (targetEnv (max-2)) leaked = ([],true)) do
+    throw (IO.userError "moving the sibling inside the prefix did not expose the scope leak")
+
 private def copyMutations : IO Unit := do
   let max : Int := 9223372036854775807
   let g := ChoiceList.model ChoiceList.guardedCopies
@@ -1168,6 +1191,7 @@ private def blockRoom : IO Unit := do
   blockRoom
   siblingOrder
   choiceBoundaries
+  forkMutations
   copyMutations
   bareMutations
   enumMutations
