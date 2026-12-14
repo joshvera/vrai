@@ -813,6 +813,9 @@ impl Parser {
     fn trait_method(&mut self) -> Result<TraitMethod> {
         let start = self.span();
         let h = self.fn_header()?;
+        if let Some(param) = h.type_params.first() {
+            return Err(Diagnostic::new(param.span, "unsupported generic trait methods"));
+        }
         let end = self.expect(Punct::Semi)?;
         Ok(TraitMethod {
             is_spec: h.is_spec,

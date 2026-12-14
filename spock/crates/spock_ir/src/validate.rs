@@ -440,6 +440,7 @@ impl<'p> Validator<'p> {
                     );
                 }
                 Pattern::Struct(id, ps) => {
+                    self.type_id(*id, span)?;
                     let fields = match &p.def(*id).kind {
                         TypeDefKind::Struct(fields) => fields,
                         _ => {

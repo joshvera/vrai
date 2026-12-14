@@ -588,3 +588,15 @@ fn validate_rejects_wrong_shapes() {
     abs.consts[0].locals.push(Local { name: "x".into(), ty: int, span: Span::default() });
     assert!(abs.validate().unwrap_err().message.contains("abstract constant"));
 }
+
+#[test]
+fn a_struct_pattern_with_an_unknown_type_is_invalid() {
+    let mut p = lost_update();
+    let action = &mut p.actions[p.model.next.index()];
+    let scrutinee =
+        Expr { kind: ExprKind::Local(LocalId(0)), ty: action.locals[0].ty, span: Span::default() };
+    let body = std::mem::replace(&mut action.body, Step::Stop);
+    action.body =
+        Step::Match { scrutinee, arms: vec![(Pattern::Struct(TypeId(u32::MAX), vec![]), body)] };
+    assert_eq!(p.validate().unwrap_err().message, "type definition 4294967295 is out of range");
+}

@@ -98,6 +98,10 @@ pub struct Helper {
 
 /// Builds the certificate, or says why there is none.
 pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
+    // Reject a failed collection before ranking indexes the graph by node number.
+    if let Some(error) = raw.states.error {
+        return Err(error);
+    }
     let mut fairness = Vec::new();
     for inst in &raw.spec {
         let levels = Ranker::new(&raw, inst).levels()?;
@@ -139,6 +143,9 @@ pub struct Nodes {
     table: Table,
     /// Node `i` is entry `ids[i]`.
     ids: Vec<u32>,
+    // Collection is also used through FromIterator. Preserve its first error until
+    // build or serialization, so neither can publish a truncated graph.
+    error: Option<String>,
 }
 
 impl Nodes {
@@ -148,7 +155,12 @@ impl Nodes {
 
     /// Adds a state; a state is a struct, so a table entry.
     pub fn push(&mut self, v: &Value) {
-        self.ids.push(self.table.intern(v));
+        if self.error.is_none() {
+            match self.table.intern(v) {
+                Ok(id) => self.ids.push(id),
+                Err(error) => self.error = Some(error),
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -176,6 +188,9 @@ impl FromIterator<Value> for Nodes {
 
 impl Serialize for Nodes {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if let Some(error) = &self.error {
+            return Err(serde::ser::Error::custom(error));
+        }
         let mut seq = s.serialize_seq(Some(self.len()))?;
         for i in 0..self.len() {
             seq.serialize_element(&self.get(i))?;
@@ -368,6 +383,24 @@ fn components(raw: &Raw, inst: &Instance, nodes: &[usize]) -> Vec<Vec<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_node_encoding_stops_certificate_construction_and_output() {
+        let bad = Value::Tuple(vec![Value::Char('x')]);
+        let states: Nodes = [Value::Int(0), bad, Value::Int(2)].into_iter().collect();
+        let error = "certificate encoding does not support Char";
+        assert_eq!(states.len(), 1);
+        assert_eq!(serde_json::to_vec(&states).unwrap_err().to_string(), error);
+        let raw = Raw {
+            refinement: 0,
+            states,
+            initial: 1,
+            succ: vec![vec![1], vec![2], vec![0]],
+            spec: vec![inst(vec![true; 3], vec![vec![false]; 3])],
+            helpers: Vec::new(),
+        };
+        assert_eq!(build(raw).unwrap_err(), error);
+    }
 
     fn inst(enabled: Vec<bool>, taken: Vec<Vec<bool>>) -> Instance {
         Instance { fairness: 0, strong: false, binders: Vec::new(), enabled, taken }

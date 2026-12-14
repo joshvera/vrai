@@ -139,3 +139,30 @@ fn greater_than_in_bound_preserves_following_binding() {
 fn nested_match_separators_in_bound_preserve_following_binding() {
     check_bound_bindings("0..(if 1 < 2 { match true { true => 4, false => 1 } } else { 1 })");
 }
+
+#[test]
+fn matching_an_opaque_cell_cannot_reveal_its_fields() {
+    for step in [
+        "require match self.a { Bit { v } => v }; self",
+        "require match self { S { a: Bit { v } } => v }; self",
+        "require match (self.a, true) { (Bit { v }, _) => v }; self",
+        "require match self.a { cell => cell.v }; self",
+        "require match self { S { a } => a.v }; self",
+        "require let Bit { v } = self.a; require v; self",
+        "match self.a { Bit { v } => { require v; self } }",
+    ] {
+        let src = SOURCE.replace(
+            "action next(self) -> S { self }",
+            &format!("action next(self) -> S {{ {step} }}"),
+        );
+        let error = load("ranges.spock", &src, Some("m[Cell<0..=2>=Bit]")).expect_err(step);
+        assert!(error.message.contains("opaque"), "{step}: {}", error.message);
+    }
+}
+
+#[test]
+fn a_trait_method_cannot_silently_drop_its_type_parameters() {
+    let src = SOURCE.replacen("action new()", "action new<U>()", 1);
+    let error = load("ranges.spock", &src, Some("m[Cell<0..=2>=Bit]")).unwrap_err();
+    assert_eq!(error.message, "unsupported generic trait methods");
+}

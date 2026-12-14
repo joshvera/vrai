@@ -1252,6 +1252,16 @@ struct Body {
 }
 
 impl Body {
+    fn check_match_guards(&self, arms: &[ast::Arm]) -> R<()> {
+        if self.ctx == Ctx::Action
+            && !cfg!(feature = "experimental-upstream")
+            && let Some(guard) = arms.iter().find_map(|arm| arm.guard.as_ref())
+        {
+            return err(guard.span, "unsupported action match guards");
+        }
+        Ok(())
+    }
+
     fn bind(&mut self, name: &str, ty: Ty, span: Span) -> LocalId {
         let id = LocalId(self.locals.len() as u32);
         let span = ir::Span { file: self.file, lo: span.lo, hi: span.hi };
@@ -1370,6 +1380,14 @@ impl<'a> Lowerer<'a> {
             return (*target, segs);
         }
         (unit, rest.iter().map(|s| s.text.clone()).collect())
+    }
+
+    fn has_declared_type(&self, name: &str) -> bool {
+        let key = self.q(name);
+        self.types.contains_key(&key)
+            || self.generic_structs.contains_key(&key)
+            || self.generic_types.contains_key(&key)
+            || self.traits.contains_key(&key)
     }
 
     /// The qualified name a path means.
@@ -2021,7 +2039,9 @@ impl<'a> Lowerer<'a> {
                     arity(0)?;
                     return Ok(self.intern(Type::BitVec(fixed)));
                 }
-                if let Ok(ft) = name.text.parse::<ir::float::FloatType>() {
+                if !self.types.contains_key(&qkey)
+                    && let Ok(ft) = name.text.parse::<ir::float::FloatType>()
+                {
                     arity(0)?;
                     return Ok(self.intern(Type::Float(ft)));
                 }
@@ -3371,6 +3391,7 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::If { .. } => self.if_expr(b, e, want),
             ExprKind::Match { scrutinee, arms } => {
+                b.check_match_guards(arms)?;
                 let scrutinee = self.expr(b, scrutinee, None)?;
                 let mut lowered: Vec<(usize, ir::Pattern, Option<ir::Expr>, ir::Expr)> = Vec::new();
                 let mut ty = want;
@@ -3390,7 +3411,7 @@ impl<'a> Lowerer<'a> {
                     let arm = &arms[i];
                     b.enter();
                     let result = (|| {
-                        let pattern = self.pattern(b, &arm.pattern, scrutinee.ty, &mut None)?;
+                        let pattern = self.scrutinee_pattern(b, &arm.pattern, &scrutinee)?;
                         let guard = match &arm.guard {
                             Some(g) => Some(self.expr(b, g, Some(bool_ty))?),
                             None => None,
@@ -4199,8 +4220,14 @@ impl<'a> Lowerer<'a> {
             let callee_ir = self.mk(K::Local(local_id), b.ty(local_id), path.span);
             return self.lower_fn_value_call(b, callee_ir, args, span);
         }
-        // Built-in associated constructors for `Char`, `String`, and sized floats (`f8/f16/f32/f64`).
-        if let [ty_seg, fn_seg] = path.segments.as_slice() {
+        // Reserve associated constructors only when the receiver name is unbound.
+        // A module alias, imported declaration or user type owns its entire namespace.
+        if let [ty_seg, fn_seg] = path.segments.as_slice()
+            && !self.unit().uses.contains_key(&ty_seg.text)
+            && !self.unit().imported_items.contains_key(&ty_seg.text)
+            && !self.ty_subst.contains_key(&ty_seg.text)
+            && !self.has_declared_type(&ty_seg.text)
+        {
             if let Ok(ft) = ty_seg.text.parse::<ir::float::FloatType>() {
                 let fty = self.intern(Type::Float(ft));
                 match fn_seg.text.as_str() {
@@ -5871,11 +5898,22 @@ impl<'a> Lowerer<'a> {
 
     // Patterns.
 
+    fn scrutinee_pattern(
+        &mut self,
+        b: &mut Body,
+        p: &ast::Pattern,
+        value: &ir::Expr,
+    ) -> R<ir::Pattern> {
+        let opaque = self.expr_opaque(b, value);
+        self.pattern(b, p, value.ty, &opaque, &mut None)
+    }
+
     fn pattern(
         &mut self,
         b: &mut Body,
         p: &ast::Pattern,
         ty: Ty,
+        opaque: &Opaque,
         bound: &mut Option<HashMap<String, LocalId>>,
     ) -> R<ir::Pattern> {
         let span = p.span;
@@ -5885,11 +5923,20 @@ impl<'a> Lowerer<'a> {
          -> R<ir::Pattern> {
             if let Some(map) = bound {
                 return match map.get(name) {
-                    Some(local) if b.ty(*local) == ty => Ok(ir::Pattern::Bind(*local)),
+                    Some(local)
+                        if b.ty(*local) == ty
+                            && b.local_opaque.get(local).unwrap_or(&Opaque::None) == opaque =>
+                    {
+                        Ok(ir::Pattern::Bind(*local))
+                    }
                     _ => err(span, format!("every alternative must bind {name}, with one type")),
                 };
             }
-            Ok(ir::Pattern::Bind(b.bind(name, ty, span)))
+            let local = b.bind(name, ty, span);
+            if opaque.is_opaque() {
+                b.local_opaque.insert(local, opaque.clone());
+            }
+            Ok(ir::Pattern::Bind(local))
         };
         match &p.kind {
             PatternKind::Wild => Ok(ir::Pattern::Wild),
@@ -5994,11 +6041,17 @@ impl<'a> Lowerer<'a> {
                 let subs = items
                     .iter()
                     .zip(&ctor.fields)
-                    .map(|(item, f)| self.pattern(b, item, f.ty, bound))
+                    .map(|(item, f)| self.pattern(b, item, f.ty, &Opaque::None, bound))
                     .collect::<R<Vec<_>>>()?;
                 Ok(ir::Pattern::Ctor(id, index, subs))
             }
             PatternKind::Named { path, fields, rest } => {
+                if let Opaque::Trait(tr) = opaque {
+                    return err(
+                        span,
+                        format!("`any {tr}` is opaque; its fields cannot be matched"),
+                    );
+                }
                 // First check if `ty` is a struct and `path` names it (or `Self`).
                 if let Type::Def(struct_id) = *self.program.ty(ty)
                     && let TypeDefKind::Struct(struct_fields) =
@@ -6024,8 +6077,13 @@ impl<'a> Lowerer<'a> {
                             );
                         }
                         let fty = struct_fields[i].ty;
+                        let field_opacity = self
+                            .field_opaque
+                            .get(&(struct_id, i as u32))
+                            .cloned()
+                            .map_or(Opaque::None, Opaque::Trait);
                         subs[i] = Some(match sub {
-                            Some(sub) => self.pattern(b, sub, fty, bound)?,
+                            Some(sub) => self.pattern(b, sub, fty, &field_opacity, bound)?,
                             None => {
                                 let local_id = ast::Ident {
                                     text: field
@@ -6042,7 +6100,7 @@ impl<'a> Lowerer<'a> {
                                     }),
                                     span: field.span,
                                 };
-                                self.pattern(b, &name, fty, bound)?
+                                self.pattern(b, &name, fty, &field_opacity, bound)?
                             }
                         });
                     }
@@ -6077,7 +6135,7 @@ impl<'a> Lowerer<'a> {
                     };
                     let fty = ctor.fields[i].ty;
                     subs[i] = Some(match sub {
-                        Some(sub) => self.pattern(b, sub, fty, bound)?,
+                        Some(sub) => self.pattern(b, sub, fty, &Opaque::None, bound)?,
                         None => {
                             let name = ast::Pattern {
                                 kind: PatternKind::Path(ast::Path {
@@ -6086,7 +6144,7 @@ impl<'a> Lowerer<'a> {
                                 }),
                                 span: field.span,
                             };
-                            self.pattern(b, &name, fty, bound)?
+                            self.pattern(b, &name, fty, &Opaque::None, bound)?
                         }
                     });
                 }
@@ -6118,20 +6176,27 @@ impl<'a> Lowerer<'a> {
                 let subs = items
                     .iter()
                     .zip(types)
-                    .map(|(item, t)| self.pattern(b, item, t, bound))
+                    .enumerate()
+                    .map(|(i, (item, t))| {
+                        let part = match opaque {
+                            Opaque::Tuple(parts) => parts.get(i).unwrap_or(&Opaque::None),
+                            _ => &Opaque::None,
+                        };
+                        self.pattern(b, item, t, part, bound)
+                    })
                     .collect::<R<Vec<_>>>()?;
                 Ok(ir::Pattern::Tuple(subs))
             }
             PatternKind::Or(alternatives) => {
                 let before = b.locals.len();
-                let first = self.pattern(b, &alternatives[0], ty, bound)?;
+                let first = self.pattern(b, &alternatives[0], ty, opaque, bound)?;
                 let names: HashMap<String, LocalId> = (before..b.locals.len())
                     .map(|i| (b.locals[i].name.clone(), LocalId(i as u32)))
                     .collect();
                 let mut out = vec![first];
                 for alt in &alternatives[1..] {
                     let mut same = Some(names.clone());
-                    out.push(self.pattern(b, alt, ty, &mut same)?);
+                    out.push(self.pattern(b, alt, ty, opaque, &mut same)?);
                 }
                 Ok(ir::Pattern::Or(out))
             }
@@ -6286,7 +6351,7 @@ impl<'a> Lowerer<'a> {
             }
             Stmt::RequireLet { pattern, value, .. } => {
                 let scrutinee = self.expr(b, value, None)?;
-                let pattern = self.pattern(b, pattern, scrutinee.ty, &mut None)?;
+                let pattern = self.scrutinee_pattern(b, pattern, &scrutinee)?;
                 if self.missing(scrutinee.ty, &[&pattern]).is_none() {
                     return err(
                         value.span,
@@ -6460,18 +6525,14 @@ impl<'a> Lowerer<'a> {
             ),
             ExprKind::If { .. } => self.if_step(b, e, state),
             ExprKind::Match { scrutinee, arms } => {
-                if !cfg!(feature = "experimental-upstream")
-                    && let Some(guard) = arms.iter().find_map(|arm| arm.guard.as_ref())
-                {
-                    return err(guard.span, "unsupported action match guards");
-                }
+                b.check_match_guards(arms)?;
                 let scrutinee = self.expr(b, scrutinee, None)?;
                 let bool_ty = self.bool_ty();
                 let mut lowered: Vec<(ir::Pattern, Option<ir::Expr>, ir::Step)> = Vec::new();
                 for arm in arms {
                     b.enter();
                     let result = (|| {
-                        let pattern = self.pattern(b, &arm.pattern, scrutinee.ty, &mut None)?;
+                        let pattern = self.scrutinee_pattern(b, &arm.pattern, &scrutinee)?;
                         let guard = match &arm.guard {
                             Some(g) => Some(self.expr(b, g, Some(bool_ty))?),
                             None => None,

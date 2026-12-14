@@ -234,7 +234,7 @@ impl<'a> Lowerer<'a> {
             if let Some(id) = p.as_ident() {
                 inner.bind(&id.text, pty, id.span);
             } else {
-                let raw = inner.bind(&format!("__arg_{i}"), pty, p.span);
+                let raw = inner.fresh(&format!("__arg_{i}"), pty, p.span);
                 destructure_params.push((i, raw, pty));
             }
         }

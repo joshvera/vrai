@@ -521,3 +521,29 @@ fn an_unused_import_cannot_hide_an_excluded_declaration() {
         assert_eq!(error.file.as_deref(), Some(module));
     }
 }
+
+#[test]
+fn an_unused_import_cannot_hide_a_generic_trait_method() {
+    let entry = "mem/spec/main.spock";
+    let module = "mem/spec/lib.spock";
+    let source = format!("use lib;\n{MODEL}");
+    let decl = "trait Cell<T> { action new<U>() -> Self; }";
+    let files = Memory::new(&[(entry, &source), (module, decl)]);
+    let error = first_error(load(entry, &SourceRoot::infer(entry), &files));
+    assert_eq!(error.message, "unsupported generic trait methods");
+    assert_eq!(error.file.as_deref(), Some(module));
+}
+
+#[test]
+fn a_module_alias_takes_precedence_over_a_builtin_constructor() {
+    let entry = "mem/spec/main.spock";
+    let source =
+        format!("use lib as Rational;\nfn ratio() -> Int {{ Rational::new(1, 2) }}\n{MODEL}");
+    let files = Memory::new(&[
+        (entry, &source),
+        ("mem/spec/lib.spock", "fn new(a: Int, b: Int) -> Int { a }"),
+    ]);
+    let p = load(entry, &SourceRoot::infer(entry), &files).unwrap();
+    let ratio = p.fns.iter().find(|f| f.name == "ratio").unwrap();
+    assert!(matches!(ratio.body.kind, spock_ir::ExprKind::Call(_, _)));
+}
