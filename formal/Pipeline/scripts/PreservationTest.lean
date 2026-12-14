@@ -81,7 +81,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.Statements.derive, ``ChoiceList.interleaved_arms, ``ChoiceList.interleaved_control,
       ``statement_loop, ``ChoiceList.aligned_lt_at, ``ChoiceList.Statements.deriveAt,
       ``Levels.descendStatements, ``ChoiceList.nestedStatements, ``ChoiceList.guarded_nested_checked,
-      ``ChoiceList.interleaved_shape, ``ChoiceList.nested_guards_arms, ``ChoiceList.nested_guards_control] do
+      ``ChoiceList.interleaved_shape, ``ChoiceList.nested_guards_arms, ``ChoiceList.nested_guards_control,
+      ``ChoiceList.Statements.room, ``ChoiceList.Leaf.width, ``ChoiceList.Direct.width, ``Levels.descendWithin,
+      ``ChoiceList.CheckedListAt.nil, ``ChoiceList.CheckedListAt.cons, ``ChoiceList.CheckedListAt.runChoice,
+      ``ChoiceList.CheckedListAt.choice, ``ChoiceList.CheckedAt.block, ``ChoiceList.localResult_fit,
+      ``ChoiceList.InputAt.children, ``ChoiceList.InputAt.block, ``ChoiceList.Leaf.checked,
+      ``ChoiceList.Direct.checked, ``ChoiceList.Checked.ofAt,
+      ``ChoiceList.direct_strict_arms, ``ChoiceList.direct_strict_control,
+      ``ChoiceList.direct_guarded_arms, ``ChoiceList.direct_guarded_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -637,7 +644,51 @@ private def nestedGuardMutations : IO Unit := do
       (Fragment.bounded deep "demo").isNone do
     throw (IO.userError "expected isolated nested depth rejection")
 
+private def directMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.directStrict
+  for (n,ns,err) in [(7,[12,13,9,12,9],false),(max-7,[12,max-1,max-5,12,max-5],false),
+      (max-6,[12,max-4,12,max-4],true),(max-5,[12,max-3,12,max-3],true)] do
+    let _ ← check "direct strict let" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "direct choice refused")
+  localReads st ([162,166,175,189,212].map fun pos => (pos,"x"))
+  let .ok t := trFull st | throw (IO.userError "direct choice translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [first,.any [.letAct z b (.letAct y c ret),near,last],far]) := m.next
+    | throw (IO.userError "expected direct choice with strict initializer")
+  let dropped := TypedTLA.Action.letAct x a (.any [first,.any [.letAct z b ret,near,last],far])
+  unless decide (m.evA (targetEnv (max-6)) dropped =
+      ([.int 12,.int max,.int (max-4),.int 12,.int (max-4)],false)) do
+    throw (IO.userError "dropping the unused initializer did not mask overflow")
+  let leak := TypedTLA.Action.letAct x a (.any [first,.letAct z b (.any [.letAct y c ret,near,last]),far])
+  unless decide (m.evA (targetEnv 7) leak = ([.int 12,.int 13,.int 13,.int 12,.int 9],false)) &&
+      decide (m.evA (targetEnv (max-6)) leak =
+        ([.int 12,.int max,.int 12,.int (max-4)],true)) do
+    throw (IO.userError "sibling did not discriminate leaked shadow")
+  -- Equal endpoints violate the strict parent bounds on opposite sides.
+  for p in [Surface.Span.mk 155 204,Surface.Span.mk 154 203] do
+    let bad := ChoiceList.model [result 143 12,ChoiceList.anyAt p ChoiceList.strictChildren,readX 205]
+    let some raw := Fragment.read bad "demo" | throw (IO.userError "unreadable direct span control")
+    unless raw.size.nodes == 77 && raw.size.depth == 11 && !Fragment.wellFormed bad &&
+        (Fragment.bounded bad "demo").isNone do
+      throw (IO.userError "choice accepted a child sharing its endpoint")
+  let deep := ChoiceList.model ChoiceList.directGuarded
+  let some src := Fragment.bounded deep "demo" | throw (IO.userError "guarded direct choice invalid")
+  unless src.size.depth == 16 do throw (IO.userError "expected full-depth direct choice")
+  for (n,ns,err) in [((-1 : Int),[max,2,1,1],false),(0,[3,2,2],true),(1,[4,3,3],false)] do
+    let _ ← check "direct guarded block" deep n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run deep "demo" | throw (IO.userError "guarded choice refused")
+  localReads st [(151,"x"),(155,"x"),(156,"y"),(159,"x"),(161,"x"),(166,"x"),
+    (175,"x"),(192,"x"),(205,"x"),(220,"x")]
+  let over := ChoiceList.model [ChoiceList.anyAt ⟨143,213⟩ [ChoiceList.anyAt ⟨144,212⟩
+    [ChoiceList.anyAt ⟨145,211⟩ [ChoiceList.anyAt ⟨146,210⟩ ChoiceList.guardedChildren]]],readX 213]
+  let some raw := Fragment.read over "demo" | throw (IO.userError "unreadable direct depth control")
+  unless raw.size.depth == 17 && raw.size.nodes ≤ 256 && Fragment.wellFormed over &&
+      (Fragment.bounded over "demo").isNone do
+    throw (IO.userError "expected direct choice depth rejection")
+
 #eval show IO Unit from do
+  directMutations
   nestedGuardMutations
   interleavedMutations
   prefixMutations

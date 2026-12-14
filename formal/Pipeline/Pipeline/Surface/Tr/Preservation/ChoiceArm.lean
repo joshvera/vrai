@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.Descent
+import Pipeline.Surface.Tr.Preservation.Direct
 import Pipeline.Surface.Tr.Preservation.GuardedSeries
 
 /-! # Experimental #249, deriving each alternative from its source check -/
@@ -23,16 +23,12 @@ structure Checked (e : SExpr) (w : Writes) : Prop where
 
 variable {s : Schema} {e : SExpr} {w : Writes}
 
+theorem Checked.ofAt (a : CheckedAt 99968 15 996 e w) : Checked e w :=
+  ⟨a.fit,a.run,a.form⟩
+
 theorem Checked.block {p b} (fit : Fits p w) (a : Levels.Layer 99968 14 994 b w) :
     Checked (blockAt p b) w := by
-  refine ⟨fit,?_,fun vis fn hits disp names => .block _ _ (a.form vis fn hits disp names)⟩
-  intro s h id st slots live
-  rw [Check.stepBranchAt]
-  exact a.run _ slots live
-
-private theorem local_fit (pos : Nat) : Fits ⟨pos,pos+10⟩ (localResult pos) := by
-  constructor <;> constructor <;>
-    simp [localResult,returned,xNames,Syntax.Inside,Mixed.Distinct,Span.mk.injEq]
+  exact .ofAt (.block fit a)
 
 private theorem read_layout {lo pos} (loc : Syntax.Located ⟨lo,pos⟩ e)
     (inside : Syntax.Inside ⟨143,230⟩ ⟨lo,pos+11⟩) (fit : Fits e.sp w) :
@@ -52,7 +48,7 @@ private theorem read_layout {lo pos} (loc : Syntax.Located ⟨lo,pos⟩ e)
       unfold Syntax.Inside at inside ok ⊢
       dsimp at inside ok ⊢
       omega) ok⟩
-  have ret := local_fit pos
+  have ret := localResult_fit pos
   exact ⟨wide,(Mixed.join .number fit.1 ret.1 left right part.2.2).2,
     (Mixed.local_join left right part.2.2 fit.2 ret.2).1⟩
 
@@ -153,25 +149,16 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
     (inside : Syntax.Inside ⟨143,230⟩ e.sp) (input : Input s e) : Checked e w := by
   cases shape with
   | read pos =>
-    refine ⟨local_fit pos,?_,?_⟩
-    · intro s h id st a live
-      rw [Check.stepBranchAt]
-      exact Recording.return_local (99968+20) pos (live "x" (.head _)) a
-    · intro id cx Δ vis _ hits _ names
-      obtain ⟨seen,ty⟩ := vis "x" rfl
-      exact .ret _ _ rfl (hits _ (.head _))
-        (.read (Witness.ident "x" (pos+7)) (names _ (.head _)) seen ty)
+    exact .ofAt ((Leaf.read pos).checked (j := 0) enums inside input rfl rfl rfl)
   | literal pos n =>
-    refine ⟨⟨(local_fit pos).1,by simp [Mixed.LocalRange]⟩,?_,?_⟩
-    · intro s h id st a _
-      rw [Check.stepBranchAt]
-      exact Recording.result_step (99968+21) pos n a
-    · intro id cx Δ _ _ hits disp _
-      change Syntax.Inside ⟨143,230⟩ ⟨pos,pos+10⟩ at inside
-      exact .ret _ _ rfl (hits _ (.head _)) (.lit n (disp _ (by
-        unfold Syntax.Inside at inside ⊢
-        dsimp at inside ⊢
-        omega)))
+    exact .ofAt ((Leaf.literal pos n).checked (j := 0) enums inside input rfl rfl rfl)
+  | direct p inner =>
+    have wide := inner.width (by simp)
+    change Syntax.Inside ⟨143,230⟩ p at inside
+    have first := InputAt.children (j := 0) (d := 14) (p := p) (s := s) input
+    have arms := inner.checked (m := 99966) (k := 994) enums
+      (Nat.le_trans inside.1 (Nat.le_succ _)) inside.2.2 first.2.2 rfl rfl rfl
+    exact .ofAt (arms.choice (p := p) (by omega))
   | prefixed shape =>
     obtain ⟨fit,layer⟩ := shape.layer enums inside.1 input
     exact Checked.block fit layer

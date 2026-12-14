@@ -536,5 +536,79 @@ theorem nested_guards_control :
       false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+/-- The binding of y is unused, so deleting it changes only executions
+where its strict initializer fails. Both reads after the block use outer x. -/
+def unusedBody := [Levels.shadow 161 4,setInt "y" 165 168 (Levels.shift 165 1)]
+def strictChildren := [nestedAt 155 unusedBody [],readX 182,result 193 12]
+def directStrict := [result 143 12,anyAt ⟨154,204⟩ strictChildren,readX 205]
+
+theorem direct_strict_arms : ∃ w, Arms 143 directStrict w ∧ w.names =
+    [(⟨212,213⟩,"x"),(⟨189,190⟩,"x"),(⟨175,176⟩,"x"),(⟨166,167⟩,"x"),(⟨162,163⟩,"x")] := by
+  obtain ⟨_,x⟩ := Levels.shift_tree 161 4
+  obtain ⟨_,y⟩ := Levels.shift_tree 165 1
+  have last := Statements.bind (lo := 164) (p := ⟨165,166⟩) (pat := ⟨165,166⟩)
+    (stmt := ⟨165,168⟩) (Witness.ident "y" 165) (by decide) y (by intro r h; cases h)
+    ⟨2,⟨166,168⟩,rfl,by unfold Syntax.Inside; decide⟩ (.finish (by decide))
+  have body := Statements.bind (lo := 155) (p := ⟨161,162⟩) (pat := ⟨161,162⟩)
+    (stmt := ⟨161,164⟩) (Witness.ident "x" 161) (by decide) x (by intro r h; cases h)
+    ⟨2,⟨162,164⟩,rfl,by unfold Syntax.Inside; decide⟩ last
+  refine ⟨_,.cons (.literal 143 12) ?_ (.cons (.direct ⟨154,204⟩
+    (.cons (.levels 155 [] body) ?_ ?_ (.cons (.read 182) ?_ ?_
+      (.cons (.literal 193 12) ?_ ?_ (.nil _ _))))) ?_ (.cons (.read 205) ?_ (.nil _))),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem direct_strict_control :
+    ∃ w, Arms 143 directStrict w ∧ ∃ src t, Valid (model directStrict) "demo" src ∧
+      Corresponds (model directStrict) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next =
+        ([.int 12,.int 13,.int 9,.int 12,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775801) t.model.M.next =
+        ([.int 12,.int 9223372036854775803,.int 12,.int 9223372036854775803],true) := by
+  obtain ⟨w,a,_⟩ := direct_strict_arms
+  have good : observed (model directStrict) 7 ([12,13,9,12,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775801
+    [12,9223372036854775803,12,9223372036854775803] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
+/-- Three direct levels and one lexical shift exhaust the depth budget.
+Two different siblings must retain identical outer reads. -/
+def guardedChildren := [nestedAt 150 interleaved [1],readX 198]
+def directGuarded :=
+  [anyAt ⟨143,212⟩ [anyAt ⟨144,210⟩ [anyAt ⟨145,209⟩ guardedChildren]],readX 213]
+
+theorem direct_guarded_arms : ∃ w, Arms 143 directGuarded w ∧ w.names =
+    [(⟨220,221⟩,"x"),(⟨205,206⟩,"x"),(⟨192,193⟩,"x"),(⟨175,176⟩,"x"),
+      (⟨166,167⟩,"x"),(⟨161,162⟩,"x"),(⟨159,160⟩,"x"),(⟨156,157⟩,"y"),
+      (⟨155,156⟩,"x"),(⟨151,152⟩,"x")] := by
+  obtain ⟨w,shape,names⟩ := interleaved_shape
+  refine ⟨_,.cons (.direct ⟨143,212⟩ (.fork ⟨144,210⟩ (.fork ⟨145,209⟩
+    (.cons (.levels 150 [1] shape) ?_ ?_ (.cons (.read 198) ?_ ?_ (.nil _ _)))
+    ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _))) ?_ (.cons (.read 213) ?_ (.nil _)),?_⟩
+  all_goals try unfold Syntax.Inside
+  all_goals try decide
+  simp only [Levels.marks,Levels.arms,Writes.thenWrite,names]
+  rfl
+
+theorem direct_guarded_control :
+    ∃ w, Arms 143 directGuarded w ∧ ∃ src t, Valid (model directGuarded) "demo" src ∧
+      Corresponds (model directGuarded) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv (-1)) t.model.M.next =
+        ([.int 9223372036854775807,.int 2,.int 1,.int 1],false) ∧
+      t.model.M.evA (targetEnv 0) t.model.M.next = ([.int 3,.int 2,.int 2],true) ∧
+      t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 4,.int 3,.int 3],false) := by
+  obtain ⟨w,a,_⟩ := direct_guarded_arms
+  have good : observed (model directGuarded) (-1)
+      ([9223372036854775807,2,1,1].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 0 [3,2,2] true ?_,
+    atInput v c 1 [4,3,3] false ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

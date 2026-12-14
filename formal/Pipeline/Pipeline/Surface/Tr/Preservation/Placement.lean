@@ -14,6 +14,10 @@ open _root_.Surface LocalTail
 theorem Arm.width {e w} (a : Arm e w) : e.sp.lo + 10 ≤ e.sp.hi := by
   cases a with
   | read | literal => exact Nat.le_refl _
+  | direct p inner =>
+    have wide := inner.width (by simp)
+    change p.lo + 10 ≤ p.hi
+    omega
   | @bind lo pos _ _ _ _ _ _ loc | @requireLt lo pos _ _ _ _ _ _ loc =>
     have part := Mixed.within loc
     unfold Syntax.Inside at part
@@ -64,7 +68,7 @@ private theorem nested_bounds {s e w start ss qs} (a : Arm e w)
     (lower : 143 ≤ e.sp.lo) (eq : e = nestedAt start ss qs) :
     qs.length ≤ 2 ∧ start + 4*qs.length ≤ 168 := by
   cases a with
-  | read | literal => cases eq
+  | read | literal | direct => cases eq
   | bind | requireLt =>
     cases qs <;> simp [compute,guardedRead,nestedAt,blockAt,Levels.body,Levels.stop,readX,useX,
       Witness.ret,Levels.choiceAt,branchX] at eq

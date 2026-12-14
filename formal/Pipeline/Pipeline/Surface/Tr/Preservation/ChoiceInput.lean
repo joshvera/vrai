@@ -76,6 +76,49 @@ theorem Guarded.room {ss lo w} (a : Guarded ss lo w) : lo < 168 := by
     dsimp at part
     omega
 
+def anyAt (p : Span) (es : List SExpr) : SExpr := .mk (.any [] (.arms es)) p
+
+/-- Direct choices can mix local reads, constants and lexical blocks.
+The statement index covers both binding-only and guarded bottoms. -/
+inductive Leaf : SExpr → Writes → Prop where
+  | read (pos : Nat) : Leaf (readX pos) (localResult pos)
+  | literal (pos : Nat) (n : Int) : Leaf (result pos n) ⟨returned pos,[]⟩
+  | levels (start : Nat) (qs : List Int) {g ss w}
+      (shape : Statements g ss (start+4*qs.length) w) :
+      Leaf (nestedAt start ss qs) (Levels.marks start w qs)
+
+/-- Each child must fit strictly between its parent's endpoints.
+Siblings may abut. Neither checker budgets nor a depth limit occur here. -/
+inductive Direct : Nat → Nat → List SExpr → Writes → Prop where
+  | nil (lo hi) : Direct lo hi [] ⟨[],[]⟩
+  | cons {lo hi e u es w} (leaf : Leaf e u) (left : lo ≤ e.sp.lo) (right : e.sp.hi < hi)
+      (rest : Direct e.sp.hi hi es w) : Direct lo hi (e::es) (u.thenWrite w)
+  | fork {lo hi a as u es w} (p : Span) (inner : Direct (p.lo+1) p.hi (a::as) u)
+      (left : lo ≤ p.lo) (right : p.hi < hi) (rest : Direct p.hi hi es w) :
+      Direct lo hi (anyAt p (a::as)::es) (u.thenWrite w)
+
+theorem Statements.room {g ss lo w} (shape : Statements g ss lo w) : lo ≤ 168 := by
+  cases shape with
+  | finish room => exact room
+  | check _ loc _ | bind _ _ _ _ loc _ =>
+    obtain ⟨l,h,r⟩ := Mixed.within loc
+    exact Nat.le_trans l (Nat.le_trans (Nat.le_of_lt h) r)
+
+theorem Leaf.width {e w} (a : Leaf e w) : e.sp.lo + 10 ≤ e.sp.hi := by
+  cases a with
+  | read | literal => exact Nat.le_refl _
+  | levels start qs shape =>
+    have room := shape.room
+    change start + 10 ≤ Levels.stop qs.length
+    unfold Levels.stop
+    omega
+
+theorem Direct.width {lo hi es w} (a : Direct lo hi es w) (ne : es ≠ []) : lo + 10 < hi := by
+  induction a with
+  | nil => contradiction
+  | cons leaf left right => have := leaf.width; omega
+  | fork p _ left right _ inner _ => have := inner (by simp); omega
+
 inductive Arm : SExpr → Writes → Prop where
   | read (pos : Nat) : Arm (readX pos) (localResult pos)
   | literal (pos : Nat) (n : Int) : Arm (result pos n) ⟨returned pos,[]⟩
@@ -95,6 +138,8 @@ inductive Arm : SExpr → Writes → Prop where
   | requireSeries {lo stmt l r sp w n ss v} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
       (loc : Syntax.Located ⟨lo,168⟩ (.mk (.binary .lt l r) sp)) (rest : Series ss sp.hi v) :
       Arm (guardedSeries lo stmt (.mk (.binary .lt l r) sp) ss) (w.thenWrite v)
+  | direct (p : Span) {a as w} (inner : Direct (p.lo+1) p.hi (a::as) w) :
+      Arm (anyAt p (a::as)) w
   | prefixed {lo ss w} (shape : Guarded ss lo w) : Arm (blockAt ⟨lo,181⟩ (ss,useX)) w
 
 /-- With a nonempty series, the first initializer is already located

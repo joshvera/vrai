@@ -12,7 +12,6 @@ and error accumulation, including repeated states.
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
 open _root_.Surface LocalTail
 open Mixed (write)
-open IntLet (inScope)
 
 def visitArms (id : Nat) (es : List SExpr) : Check.M Unit := do
   for e in es do Check.stepBranchAt (99968+30) e (.def_ id)
@@ -27,44 +26,23 @@ structure CheckedList (lo : Nat) (es : List SExpr) (w : Writes) : Prop where
 
 variable {lo : Nat} {es : List SExpr} {w : Writes} {s : Schema}
 
+private theorem CheckedList.atRoot (a : CheckedList lo es w) :
+    CheckedListAt 99968 15 996 lo 233 es w := ⟨a.fit,a.run,a.form⟩
+
 theorem CheckedList.cons {e u} (first : Checked e u) (placed : Syntax.Inside ⟨lo,230⟩ e.sp)
     (rest : CheckedList e.sp.hi es w) : CheckedList lo (e::es) (u.thenWrite w) := by
-  constructor
-  · have left : Syntax.Inside ⟨lo,233⟩ e.sp :=
-      Syntax.Inside.trans (by unfold Syntax.Inside at placed ⊢; dsimp at placed ⊢; omega) placed
-    have right : Syntax.Inside ⟨lo,233⟩ ⟨e.sp.hi,233⟩ := by
-      unfold Syntax.Inside at placed ⊢
-      dsimp at placed ⊢
-      omega
-    exact ⟨(Mixed.join .number first.fit.1 rest.fit.1 left right (Nat.le_refl _)).2,
-      (Mixed.local_join left right (Nat.le_refl _) first.fit.2 rest.fit.2).1⟩
-  · intro s h id st a live
-    obtain ⟨before,next,seen⟩ := Recording.Slots.advance (ps := w.types) u a live
-    have head := first.run before live
-    have tail := rest.run next seen
-    simp only [Writes.thenWrite]
-    rw [Mixed.write_append]
-    unfold visitArms at tail ⊢
-    simp only [List.forIn_cons,StateT.run_bind,head,Recording.ok_bind]
-    exact tail
-  · intro id cx Δ visible fn hits dispatch names a mem
-    simp only [Writes.thenWrite] at hits names
-    obtain ⟨later,earlier⟩ := List.forall_mem_append.mp hits
-    obtain ⟨right,left⟩ := List.forall_mem_append.mp names
-    rcases List.mem_cons.mp mem with rfl | mem
-    · exact first.form visible fn earlier dispatch left
-    · exact rest.form visible fn later dispatch right a mem
+  have part : Syntax.Inside ⟨lo,233⟩ e.sp :=
+    ⟨placed.1,placed.2.1,Nat.le_trans placed.2.2 (by dsimp; decide)⟩
+  have all := CheckedListAt.cons (u := u) ⟨first.fit,first.run,first.form⟩ part
+    (Nat.lt_of_le_of_lt placed.2.2 (by dsimp; decide)) rest.atRoot
+  exact ⟨all.fit,all.run,all.form⟩
 
 theorem Arms.checked (shape : Arms lo es w) (enums : s.enums = [("E",["A","B"])])
     (lower : 143 ≤ lo) (inputs : ∀ e ∈ es, Input s e) : CheckedList lo es w := by
   induction shape with
-  | nil =>
-    refine ⟨⟨⟨by simp,by simp [Mixed.Distinct]⟩,by simp [Mixed.LocalRange]⟩,?_,?_⟩
-    · intro s h id st a live
-      simp only [visitArms,List.forIn_nil,Check.M]
-      rfl
-    · intro id cx Δ vis fn hits dispatch names e mem
-      contradiction
+  | nil start =>
+    have empty := CheckedListAt.nil (m := 99968) (d := 15) (k := 996) (lo := start) (hi := 233)
+    exact ⟨empty.fit,empty.run,empty.form⟩
   | cons arm placed _ ih =>
     have inside := Syntax.Inside.trans (a := ⟨143,230⟩) (by
       unfold Syntax.Inside at placed ⊢
@@ -79,22 +57,7 @@ theorem CheckedList.choice {h id st} (all : CheckedList lo es w)
     (a : Recording.Slots s h id st w.types) (live : Nested.Available ["x"] [] st) :
     (stepAt (99968+31) (choiceOf es) (.def_ id)).run st =
       .ok ((),write id (headerKey h) st w.types w.names) := by
-  have run := all.run a.pushScope live.enter
-  rw [Recording.write_scope] at run
-  have empty : (bindersAt (99968+30) [] false).run (inScope [] st) =
-      .ok (([],[]),inScope [] st) := by
-    rw [bindersAt]
-    simp only [List.forIn_nil,StateT.run_pure,pure_bind]
-    rfl
-  rw [stepAt]
-  simp only [choiceOf,Expr.k]
-  rw [arm_scope]
-  unfold visitArms at run
-  unfold inScope at run empty
-  simp only [StateT.run_bind] at run
-  simp only [StateT.run_bind,empty,Recording.ok_bind]
-  rw [run]
-  rfl
+  exact all.atRoot.runChoice ⟨142,230⟩ a live
 
 theorem CheckedList.trace (all : CheckedList 143 es w) :
     Trace [lexicalLet] (choiceOf es) (w.types ++ sumWrites) w.names := by
