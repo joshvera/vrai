@@ -1253,7 +1253,13 @@ open Surface
             ``Witness.ActionLocals.valid,
             ``Witness.ActionLocals.outside,
             ``Witness.ActionLocals.rejected,
-            ``Witness.ActionLocals.complete] do
+            ``Witness.ActionLocals.complete,
+            ``ActionScope.Plan.bind,
+            ``ActionScope.Plan.analyzed,
+            ``Witness.ActionTypes.schedule,
+            ``Witness.ActionTypes.valid,
+            ``Witness.ActionTypes.rejected,
+            ``Witness.ActionTypes.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
@@ -1584,13 +1590,15 @@ example : (marks false).names =
 example : (marks true).names =
     [(⟨171,172⟩,"x"),(⟨158,159⟩,"x"),(⟨139,140⟩,"x"),(⟨122,123⟩,"x")] := rfl
 
-private def actionRecordings (shadow : Bool) : IO Unit := do
-  let g := graph shadow
-  let label := s!"action locals shadow={shadow}"
+private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
+    (annotations : List Span) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
   let cx := Fuel.context st src.next
+  for p in annotations do
+    ensure ((cx.tyAtRec 0 p).isNone && (cx.resAtRec 0 p).isNone)
+      s!"{label} unexpected annotation recording at {p.lo}"
   let writes := marks shadow
   let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
   let expected := writes.types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
@@ -1622,6 +1630,19 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
         ({st with resAt := st.resAt.insert slot (.local_ "absent")}, "translator: no local absent")] do
       refused (Fuel.stepAt changed .int src.next 1000) reason
       refused (trFull changed) reason
+
+private def actionRecordings (shadow : Bool) : IO Unit := do
+  let label := s!"action locals shadow={shadow}"
+  checkActionLocals shadow (graph shadow) label []
+  for both in [false,true] do
+    let ss := Witness.ActionTypes.body shadow both
+    let spans : List Span := if both then [⟨115,118⟩,⟨131,135⟩] else [⟨115,118⟩]
+    checkActionLocals shadow (Witness.Compare.graphWith ss) s!"{label} annotated both={both}" spans
+  for ss in [Witness.ActionTypes.statements shadow (some "Int"),
+      Witness.ActionTypes.statements shadow (some "Bool") "y"] do
+    let bad := Witness.Compare.graphWith ss
+    ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+      s!"{label} invalid annotated binding"
   for ss in [guards false "y", guards false "x" (some "x"), guards true "x" (some "y")] do
     let bad := Witness.Compare.graphWith ss
     ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))

@@ -491,36 +491,40 @@ inductive Plan (sp : Span) : Context → List SStmt → Writes → Nat → Prop 
   | guard {ρ c q ss a w k : _} (ok : Annotated.typedPick 16 ρ c = some (.flag,a))
       (rest : Plan sp ρ ss w k) :
       Plan sp ρ (.require c q :: ss) (a.marks.thenWrite w) (max (3*a.height+2) (k+1))
-  | bind (b : Sequential.Binding) {ρ j ss a w k : _}
+  | letStep (b : Sequential.Binding) {ρ j ss a w k ann : _}
+      (agree : Annotated.agrees j ann)
       (name : b.binder.text ≠ "self") (root : ValueRoot b.value)
       (ok : Annotated.typedPick 16 ρ b.value = some (j,a))
       (rest : Plan sp (push ρ b.binder.text j) ss w k) :
-      Plan sp ρ (b.stmt :: ss) (a.marks.thenWrite w) (max (3*a.height+3) (k+2))
+      Plan sp ρ (Annotated.stmt b ann :: ss) (a.marks.thenWrite w) (max (3*a.height+3) (k+2))
+
+/-- The inferred binding rule remains a specialization with no annotation. -/
+theorem Plan.bind (b : Sequential.Binding) {ρ j ss a w k}
+    (name : b.binder.text ≠ "self") (root : ValueRoot b.value)
+    (ok : Annotated.typedPick 16 ρ b.value = some (j,a))
+    (rest : Plan sp (push ρ b.binder.text j) ss w k) :
+    Plan sp ρ (b.stmt :: ss) (a.marks.thenWrite w) (max (3*a.height+3) (k+2)) :=
+  .letStep b (ann := none) rfl name root ok rest
 
 private theorem value {j} (ok : Annotated.typedPick 16 ρ e = some (j,a)) :
     Annotated.ScopedValue j ρ e a :=
   Annotated.typedPick_sound ⟨"S",[],[("n",.int)]⟩ (Witness.Compare.stepWith []) 16 ok
 
-/-- Independent inference charges the initializer in the old environment.
-Only the dedicated receiver spelling has to survive extension. -/
-theorem Plan.derive (plan : Plan sp empty ss w k) (placed : Syntax.Placed h.2)
-    (sig : Signature s h) (input : BodyInput s h) (size : Budget s h)
-    (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
-    h.2.selfParam.isSome = true ∧ k ≤ 768 := by
-  obtain ⟨t,run,_⟩ := input
-  have cap := size t run
-  rw [shape] at run
-  have scan : scanAt 16 s h.1.isSome (Sequential.locals h []) (h.2.kind == .action)
-      (some (resultSort h.2)) [] ss (.mk .selfValue sp) = some t := run
-  suffices h.2.selfParam.isSome = true ∧ k + 3 * (([] : List Size).map (·.nodes)).sum ≤
-      3 * t.size.nodes by exact ⟨this.1,by omega⟩
-  refine scan_induction (fun env sizes tail => ∀ {ρ marks budget},
-    Plan sp ρ tail marks budget → env.lookup "self" = (Sequential.locals h []).lookup "self" →
-    h.2.selfParam.isSome = true ∧ budget + 3 * (sizes.map (·.nodes)).sum ≤ 3 * t.size.nodes)
-    scan ?_ ?_ plan rfl
-  · rintro env zs v last eq _ _ _ tree same
-    cases tree
-    refine ⟨?_,by simp [eq,node]; omega⟩
+/-- Keep the actual action flag and running size accumulator. The
+expression-block inversion fixes the action flag to false and the
+unannotated sequence inversion fixes each initializer demand to none. -/
+private theorem Plan.charge {env zs t} (tree : Plan sp ρ ss w k) (placed : Syntax.Placed h.2)
+    (sig : Signature s h)
+    (check : scanAt 16 s h.1.isSome env (h.2.kind == .action) (some (resultSort h.2)) zs
+      ss (.mk .selfValue sp) = some t)
+    (same : env.lookup "self" = (Sequential.locals h []).lookup "self") :
+    h.2.selfParam.isSome = true ∧ k + 3 * (zs.map (·.nodes)).sum ≤ 3 * t.size.nodes := by
+  induction tree generalizing env zs with
+  | done =>
+    simp only [scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+      Option.bind_eq_some_iff,Option.some.injEq] at check
+    obtain ⟨v,last,eq⟩ := check
+    refine ⟨?_,by simp [← eq,node]; omega⟩
     rw [expr] at last
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at last
     obtain ⟨_,hit,rfl⟩ := last
@@ -536,20 +540,44 @@ theorem Plan.derive (plan : Plan sp empty ss w k) (placed : Syntax.Placed h.2)
       have ne := placed.param_name (x := x) (t := ty) (sp := pos) (by simp [one])
       simp [Sequential.locals,formalNames,absent,one,List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm ne)] at hit
     · contradiction
-  · intro env zs stmt tail init cond ρ marks budget tree same
-    cases tree with
-    | @guard _ c q _ _ _ _ ok rest =>
-      obtain ⟨_,v,val,_,ih⟩ := cond c q rfl
-      obtain ⟨has,len⟩ := ih rest same
-      have cost := (value ok).size val
-      simp [node] at len
-      exact ⟨has,by omega⟩
-    | bind b name _ ok rest =>
-      obtain ⟨v,_,val,ih⟩ := init b rfl
-      obtain ⟨has,len⟩ := ih rest (by simp [List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm name),same])
-      have cost := (value ok).size val
-      simp [node,leaf] at len
-      exact ⟨has,by omega⟩
+  | guard ok _ ih =>
+    simp only [scanAt,List.forIn_cons,pure,Option.bind_eq_bind,
+      Option.bind_eq_some_iff,Option.some.injEq] at check
+    obtain ⟨_,⟨_,⟨_,_,i,val,_,_,rfl⟩,after⟩,_,last,eq⟩ := check
+    have cost := (value ok).size val
+    obtain ⟨has,len⟩ := ih (env := env) (zs := node [i.size] :: zs) (by
+      simp only [scanAt,pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq]
+      exact ⟨_,after,_,last,eq⟩) same
+    simp [node] at len
+    exact ⟨has,by omega⟩
+  | @letStep b _ _ _ _ _ _ ann _ name _ ok _ ih =>
+    simp only [scanAt,Annotated.stmt,List.forIn_cons,pure,Option.bind_eq_bind,
+      Option.bind_eq_some_iff,Option.some.injEq] at check
+    obtain ⟨_,⟨_,⟨_,oneName,_,_,i,val,_,_,rfl⟩,after⟩,_,last,eq⟩ := check
+    simp only [one,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at oneName
+    obtain ⟨_,_,rfl⟩ := oneName
+    have cost := (value ok).size val
+    obtain ⟨has,len⟩ := ih (env := (b.binder.text,i.ty) :: env)
+      (zs := node ([leaf,i.size] ++ ann.toList.map (fun _ => leaf)) :: zs) (by
+        simp only [scanAt,pure,Option.bind_eq_bind,Option.bind_eq_some_iff,Option.some.injEq]
+        exact ⟨_,after,_,last,eq⟩)
+      (by simp [List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm name),same])
+    refine ⟨has,?_⟩
+    cases ann <;> simp [node,leaf] at len <;> omega
+
+/-- Independent inference charges the initializer in the old environment.
+Only the dedicated receiver spelling has to survive extension. -/
+theorem Plan.derive (plan : Plan sp empty ss w k) (placed : Syntax.Placed h.2)
+    (sig : Signature s h) (input : BodyInput s h) (size : Budget s h)
+    (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
+    h.2.selfParam.isSome = true ∧ k ≤ 768 := by
+  obtain ⟨t,run,_⟩ := input
+  have cap := size t run
+  rw [shape] at run
+  have scan : scanAt 16 s h.1.isSome (Sequential.locals h []) (h.2.kind == .action)
+      (some (resultSort h.2)) [] ss (.mk .selfValue sp) = some t := run
+  obtain ⟨has,len⟩ := plan.charge placed sig scan rfl
+  exact ⟨has,by omega⟩
 
 theorem Plan.range (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue sp)) : Fits p w := by
   induction plan generalizing p with
@@ -559,8 +587,8 @@ theorem Plan.range (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk .selfValue
     cases c
     obtain ⟨l,_,sub,sep,r⟩ := SuffixAt.require loc
     exact ((value ok).range l).concat (ih r) l.span sub sep
-  | bind b _ _ ok _ ih =>
-    obtain ⟨l,_,sub,sep,r⟩ := Annotated.location (b := b) (ann := none) loc
+  | letStep b _ _ _ ok _ ih =>
+    obtain ⟨l,_,sub,sep,r⟩ := Annotated.location (b := b) loc
     exact ((value ok).range l).concat (ih r) (within l) sub sep
 
 private def ordinary : SExpr → Bool
@@ -580,12 +608,14 @@ def analyze (sp : Span) : Context → List SStmt → Option (Writes × Nat)
     let some (.flag,a) := Annotated.typedPick 16 ρ c | none
     let (w,k) ← analyze sp ρ ss
     return (a.marks.thenWrite w,max (3*a.height+2) (k+1))
-  | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) none v _ :: ss => do
+  | ρ, .let_ (.mk (.path ⟨[x],_⟩) _) ann v _ :: ss => do
     if x.text = "self" then none
     else if ordinary v then
       let (j,a) ← Annotated.typedPick 16 ρ v
-      let (w,k) ← analyze sp (push ρ x.text j) ss
-      return (a.marks.thenWrite w,max (3*a.height+3) (k+2))
+      if Annotated.agrees j ann then
+        let (w,k) ← analyze sp (push ρ x.text j) ss
+        return (a.marks.thenWrite w,max (3*a.height+3) (k+2))
+      else none
     else none
   | _, _ => none
 
@@ -607,15 +637,31 @@ theorem analyze_sound (hit : analyze sp ρ ss = some (w,k)) : Plan sp ρ ss w k 
       obtain ⟨⟨_,_⟩,tail,eq⟩ := hit
       cases eq
       exact .guard ok (ih tail)
-    · rename_i x lhs pat v pos _ eq
+    · rename_i x lhs pat ann v pos _ eq
       cases eq
       split at hit <;> try contradiction
       split at hit <;> try contradiction
-      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
-      obtain ⟨⟨_,_⟩,ok,⟨_,_⟩,rest,eq⟩ := hit
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure] at hit
+      obtain ⟨⟨_,_⟩,ok,tail⟩ := hit
+      split at tail <;> try contradiction
+      simp only [Option.bind_eq_some_iff,Option.some.injEq] at tail
+      obtain ⟨⟨_,_⟩,rest,eq⟩ := tail
       cases eq
-      exact .bind ⟨x,lhs,pat,v,pos⟩ (by assumption) (ordinary_root (by assumption)) ok (ih rest)
+      exact .letStep ⟨x,lhs,pat,v,pos⟩ (by assumption) (by assumption)
+        (ordinary_root (by assumption)) ok (ih rest)
     · contradiction
+
+/-- A plan determines the same schedule and budget as the executable
+source scan, including when inferred and annotated steps alternate. -/
+theorem Plan.analyzed (plan : Plan sp ρ ss w k) : analyze sp ρ ss = some (w,k) := by
+  induction plan with
+  | done => rfl
+  | guard ok _ ih => simp [analyze,ok,ih]
+  | letStep b agree name root ok _ ih =>
+    have plain : ordinary b.value := by
+      generalize b.value = e at root ⊢
+      cases root <;> rfl
+    simp [Annotated.stmt,analyze,name,plain,ok,agree,ih]
 
 private theorem outside {stmt} (act : h.2.kind = .action)
     (body : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer) : ¬ Guarded.Prior h := by
@@ -632,17 +678,24 @@ private theorem outside {stmt} (act : h.2.kind = .action)
 private theorem ok_bind {α β : Type} {x : α} {f : α → Except Check.Diag β} :
     (Except.ok x >>= f) = f x := rfl
 
-private theorem bind_step (b : Sequential.Binding) {t ty lit negLit d}
+private theorem bind_step (b : Sequential.Binding) {t j ann lit negLit d}
+    (scope : PlainScope (inScope sc st)) (agree : Annotated.agrees j ann)
     (ordinary : ValueRoot b.value)
-    (run : (exprAt (d+1) b.value none).run (inScope sc st) =
-      .ok ({ty,lit,negLit},inScope sc t)) :
-    (stepStmtAt (d+2) b.stmt).run (inScope sc st) =
-      .ok ((),inScope ((b.binder.text,ty,.none) :: sc) t) := by
+    (run : (exprAt (d+1) b.value (ann.map fun _ => checkTy j)).run (inScope sc st) =
+      .ok ({ty := checkTy j,lit,negLit},inScope sc t)) :
+    (stepStmtAt (d+2) (Annotated.stmt b ann)).run (inScope sc st) =
+      .ok ((),inScope ((b.binder.text,checkTy j,.none) :: sc) t) := by
+  have resolve : (ann.mapM (tyAt (d+1))).run (inScope sc st) =
+      .ok (ann.map (fun _ => checkTy j),inScope sc st) := by
+    rcases Annotated.shape agree with rfl | ⟨x,p,u,rfl⟩
+    · rfl
+    change (tyAt (d+1) _ >>= fun v => pure (some v)).run _ = _
+    rw [StateT.run_bind,Annotated.resolve scope j x p u d]
+    rfl
   rcases b with ⟨x,l,p,v,q⟩
-  change ValueRoot v at ordinary
-  change (exprAt (d+1) v none).run _ = _ at run
-  cases ordinary <;> unfold Sequential.Binding.stmt <;> rw [stepStmtAt] <;>
-    simp only [Expr.k,Option.mapM_none,StateT.run_bind,pure_bind] <;>
+  dsimp only at ordinary run ⊢
+  cases ordinary <;> unfold Annotated.stmt <;> rw [stepStmtAt] <;>
+    simp only [Expr.k,StateT.run_bind,resolve,ok_bind] <;>
     rw [actionCallAt] <;>
     simp only [Expr.k,StateT.run_pure,pure_bind,StateT.run_bind,run,ok_bind] <;>
     rw [letPatternAt] <;> simp [pathText,Check.bind,StateT.run_modify] <;> rfl
@@ -715,13 +768,14 @@ private theorem Plan.walk_ok (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.mk 
     refine ⟨out,?_⟩
     simp only [Writes.thenWrite,write_append]
     exact walk_cons stmt rest
-  | @bind b _ j _ a _ _ _ ordinary ok _ ih =>
-    obtain ⟨l,_,_,_,r⟩ := Annotated.location (b := b) (ann := none) loc
+  | @letStep b _ j _ a _ _ ann agree _ ordinary ok _ ih =>
+    obtain ⟨l,_,_,_,r⟩ := Annotated.location (b := b) loc
     obtain ⟨before,after⟩ := splitSlots ready reads
-    obtain ⟨_,_,run⟩ := (value ok).run l (inner plain sc) before
-      (d := 99995) (want := none) (by omega) (.inl rfl)
+    have arg : (ann.map fun _ => checkTy j) = none ∨
+        (ann.map fun _ => checkTy j) = some (checkTy j) := by cases ann <;> simp
+    obtain ⟨_,_,run⟩ := (value ok).run l (inner plain sc) before (d := 99995) (by omega) arg
     rw [write_under] at run after
-    have stmt := bind_step b (d := 99997) ordinary run
+    have stmt := bind_step b (d := 99997) (inner plain sc) agree ordinary run
     have fresh : Ready s (view h) id st (_ ++ a.marks.types) := ready
     obtain ⟨out,rest⟩ := ih r (by omega) (Annotated.scope_write plain _ _ _ _)
       ((fresh.locals a.marks.names).append.2)
@@ -754,19 +808,19 @@ theorem Plan.check (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfVa
 private def renderAt (Γ : TyEnv) (cx : Cx) (ss : List SStmt) (sp : Span) (fuel : Nat) :=
   trBlockA fuel .empty Γ cx _ (Alg.act .empty .int) (Out.top .int) ss (.mk .selfValue sp)
 
-private theorem render_bind (b : Sequential.Binding) {j d}
+private theorem render_bind (b : Sequential.Binding) {j d ann} (agree : Annotated.agrees j ann)
     (ordinary : ValueRoot b.value) (scope : PlainScope cx.st) (unit : cx.unit = 0)
     {x : Tm .empty Γ (target j)} {t}
     (init : tr d .empty Γ cx b.value = .ok ⟨target j,x⟩)
     (rest : renderAt (Γ.extend (cx.name b.binder.text) (target j)) (cx.bind b.binder.text)
       ss sp (d+1) = .ok t) :
-    ∃ y, renderAt Γ cx (b.stmt :: ss) sp (d+3) = .ok y := by
+    ∃ y, renderAt Γ cx (Annotated.stmt b ann :: ss) sp (d+3) = .ok y := by
   refine ⟨(Alg.act .empty .int).letAct (cx.name b.binder.text) x t,?_⟩
-  have term := (Annotated.let_value (k := j) (ann := none) scope unit rfl d Γ b.value).trans init
+  have term := (Annotated.let_value scope unit agree d Γ b.value).trans init
   unfold renderAt at rest ⊢
   rcases b with ⟨name,l,p,v,q⟩
   dsimp only at ordinary term rest ⊢
-  cases ordinary <;> unfold Sequential.Binding.stmt <;> rw [trBlockA.eq_def] <;>
+  cases ordinary <;> unfold Annotated.stmt <;> rw [trBlockA.eq_def] <;>
     simp only [trLet,calledAction,term,Bind.bind,Except.bind,rest] <;> rfl
 
 /-- Γ and cx both extend after a let. Guard evaluation reads the same
@@ -792,13 +846,13 @@ private theorem Plan.render_aux (plan : Plan sp ρ ss w k) (loc : Suffix p ss (.
     rw [trBlockA.eq_def]
     simp only [BoolTail.atBool run,rest]
     rfl
-  | @bind b _ j _ a _ _ _ ordinary ok _ ih =>
-    obtain ⟨l,_,sub,_,r⟩ := Annotated.location (b := b) (ann := none) loc
+  | @letStep b _ j _ a _ _ ann agree _ ordinary ok _ ih =>
+    obtain ⟨l,_,sub,_,r⟩ := Annotated.location (b := b) loc
     obtain ⟨d,rfl⟩ : ∃ d, fuel = d+3 := ⟨fuel-3,by omega⟩
     obtain ⟨x,run⟩ := (value ok).translate env scope unit plain scalar l safe seen.seq.1 d (by omega)
     obtain ⟨y,rest⟩ := ih r (env.push b.binder.text j) scope unit plain scalar
       (fun q i => safe q (sub.trans i)) seen.seq.2 (fuel := d+1) (by omega)
-    exact render_bind b ordinary scope unit run rest
+    exact render_bind b agree ordinary scope unit run rest
 
 theorem Plan.render (plan : Plan sp empty ss w k) (loc : Suffix p ss (.mk .selfValue sp))
     (has : h.2.selfParam.isSome = true) (scope : PlainScope st) (plain : NamedLt.Plain st)
@@ -930,3 +984,68 @@ theorem complete (shadow : Bool) :
   exact entry
 
 end Pipeline.Surface.Tr.Fragment.Witness.ActionLocals
+
+namespace Pipeline.Surface.Tr.Fragment.Witness.ActionTypes
+open _root_.Surface LocalTail
+open ActionLocals (marks localName guards)
+open Compare (graphWith fileWith stepWith)
+open LocalGuards (Recorded)
+open CompareGuards (atFuel)
+
+/-- Annotate the first let, preserving all original spans. With an
+explicit second annotation move that binder one byte earlier to make
+room for Bool. Initializer and use sites do not move. -/
+def statements (shadow : Bool) (second : Option String) (initial := "x") : List SStmt :=
+  match guards shadow initial with
+  | .let_ p _ v s :: cond :: next :: rest =>
+    let later := match second, next with
+      | some name, .let_ _ _ value pos =>
+        let lhs := ident (localName shadow) 130
+        Annotated.stmt ⟨lhs,lhs.span,lhs.span,value,⟨130,pos.hi⟩⟩ (some (ty name 131))
+      | _, _ => next
+    .let_ p (some (ty "Int" 115)) v s :: cond :: later :: rest
+  | _ => []
+
+def body (shadow both : Bool) := statements shadow (if both then some "Bool" else none)
+
+theorem schedule (shadow both : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (body shadow both) = some (marks shadow,19) := by
+  cases shadow <;> cases both <;> rfl
+
+theorem valid (shadow both : Bool) :
+    ∃ src, Valid (graphWith (body shadow both)) "demo" src ∧
+      src.size = ⟨if both then 71 else 70,9⟩ := by
+  suffices h : (bounded (graphWith (body shadow both)) "demo").map Source.size =
+      some ⟨if both then 71 else 70,9⟩ by
+    obtain ⟨_,ok,sz⟩ := Option.map_eq_some_iff.mp h
+    exact ⟨_,bounded_iff.mp ok,sz⟩
+  cases shadow <;> cases both <;> decide +kernel
+
+/-- The comparison returns Bool in either order. An annotation cannot
+change its sort or make its result visible to its own initializer. -/
+theorem rejected (shadow : Bool) :
+    ∀ ss ∈ [statements shadow (some "Int"), statements shadow (some "Bool") "y"],
+      wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone ∧
+      (ActionScope.analyze ⟨180,184⟩ DualTail.empty ss).isNone := by
+  simp only [List.forall_mem_cons]
+  cases shadow <;> decide +kernel
+
+theorem complete (shadow both : Bool) :
+    let ss := body shadow both
+    let g := graphWith ss
+    ∃ src st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (stepWith ss) (marks shadow) st ∧
+      (∀ k, 19 ≤ k → ∃ u, atFuel (stepWith ss) st ss ⟨180,184⟩ k = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (stepWith ss) st ss ⟨180,184⟩ 1000 := by
+  obtain ⟨src,v,_⟩ := valid shadow both
+  obtain ⟨_,st,t,run,full,accepted,typed,retained,state,recorded,fuel,entry⟩ :=
+    ActionScope.complete (h := stepWith (body shadow both)) (file := fileWith (body shadow both))
+      (outer := ⟨112,233⟩) (schedule shadow both) v rfl (.tail _ (.head _)) rfl rfl
+      (GuardSequence.other_headers (body shadow both))
+  refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
+  rw [Compare.selectedWith v]
+  exact entry
+
+end Pipeline.Surface.Tr.Fragment.Witness.ActionTypes
