@@ -149,9 +149,9 @@ theorem loop (ready : LoopReady s id hs st) (scalar : Scalar s id st)
     · exact List.forall_mem_cons.mpr
         ⟨⟨mid,frame _ (List.pairwise_cons.mp ready.ordered).1,saved,read⟩,remaining⟩
 
-theorem terms {label} (v : Valid g m src) (hf : g.files = [f])
+theorem terms_of_visits {label} (v : Valid g m src) (hf : g.files = [f])
     (fields : src.layout.fields = [(label,.int)])
-    (source : ∀ h ∈ f.ast.items.flatMap headers, SourceCase src.layout h (sites h)) :
+    (source : ∀ h ∈ f.ast.items.flatMap headers, Visit src.layout h (sites h)) :
     ∃ mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
@@ -170,7 +170,7 @@ theorem terms {label} (v : Valid g m src) (hf : g.files = [f])
     exact decl.2.symm ▸ b
   have scalar := p.scalar label fields
   obtain ⟨checked,run,b,tables,mode,table,frame,results⟩ := loop (sites := sites) ready scalar
-    p.start.fresh.synthetic basis (fun h mem => visit v hf fields mem (source h mem)) []
+    p.start.fresh.synthetic basis source []
   have bodies : Check.defineCallables.run st = .ok ([],checked) := by
     rw [p.start.traversal,run]
   let last := ps.lowered id checked
@@ -191,5 +191,14 @@ theorem terms {label} (v : Valid g m src) (hf : g.files = [f])
   have all : Translations f id last := fun h mem => (both h mem).1
   exact ⟨mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all,
     tables.trans lower,fun h mem => (both h mem).2⟩
+
+theorem terms {label} (v : Valid g m src) (hf : g.files = [f])
+    (fields : src.layout.fields = [(label,.int)])
+    (source : ∀ h ∈ f.ast.items.flatMap headers, SourceCase src.layout h (sites h)) :
+    ∃ mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Result h last (sites h) := by
+  exact terms_of_visits (sites := sites) v hf fields fun h mem => visit v hf fields mem (source h mem)
 
 end Pipeline.Surface.Tr.Fragment.Variant

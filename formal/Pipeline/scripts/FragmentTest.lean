@@ -576,7 +576,21 @@ open Surface
             ``Variant.Equality.saved, ``Variant.History.recorded, ``Variant.covered,
             ``Variant.numeric, ``Variant.visit, ``Variant.loop,
             ``Variant.terms, ``Variant.complete, ``Witness.Tags.inputs,
-            ``Witness.Tags.complete, ``Witness.Tags.Early.complete] do
+            ``Witness.Tags.complete, ``Witness.Tags.Early.complete,
+            ``Variant.same_sort, ``Variant.equality_cases, ``Variant.path_probe,
+            ``Variant.Operand.side, ``Variant.pair_of_sides, ``Variant.bool_of_pair,
+            ``Variant.numeric_prefix, ``Variant.at_sum, ``Variant.terms_of_visits,
+            ``Variant.Deep.Keeps.move, ``Variant.Deep.Region.restrict, ``Variant.Deep.Region.numeric,
+            ``Variant.Deep.Keeps.cons, ``Variant.Deep.input_scope, ``Variant.Deep.input_push,
+            ``Variant.Deep.strip, ``Variant.Deep.Chain.visit, ``Variant.Deep.Chain.block,
+            ``Variant.Deep.Tree.side, ``Variant.Deep.Tree.run, ``Variant.Deep.direct,
+            ``Variant.Deep.fresh, ``Variant.Deep.saved, ``Variant.Deep.Region.inner,
+            ``Variant.Deep.wrap, ``Variant.Deep.render_side, ``Variant.Deep.join,
+            ``Variant.Deep.deriveChain, ``Variant.Deep.deriveTree, ``Variant.Deep.derive,
+            ``Variant.Deep.enter_input, ``Variant.Deep.suffix, ``Variant.Deep.predicate,
+            ``Variant.Deep.visit, ``Variant.Deep.visits, ``Witness.Tags.Nested.valid,
+            ``Witness.Tags.Nested.direction, ``Witness.Tags.Nested.negative, ``Witness.Tags.Nested.captured,
+            ``Variant.Deep.complete, ``Witness.Tags.Nested.inputs, ``Witness.Tags.Nested.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

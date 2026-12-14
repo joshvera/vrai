@@ -19,6 +19,22 @@ structure Equality (s : Schema) (h : Header) (owner : String) (l r : SExpr)
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
 
+theorem bool_of_pair
+    (run : (pairAt (d+8) l r).run st =
+      .ok (({ty := .def_ eid},{ty := .def_ eid}),t))
+    (slot : FreshType t (headerKey h) sp) :
+    (exprAt (d+13) (.mk (.binary .eq l r) sp) (some .bool)).run st =
+      .ok ({ty := .bool},saveType t (headerKey h) sp .bool) := by
+  have body : (exprBodyAt (d+11) (.mk (.binary .eq l r) sp) (some .bool)).run
+      st = .ok ({ty := .bool},t) := by
+    rw [exprBodyAt] <;> try solve | simp
+    simp only [Expr.k]
+    rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,run,ok_bind]
+    rw [binaryValuesAt]
+    rfl
+  exact (fresh_bool_step (d := d+10) slot (by simp [Expr.k]) (.inr rfl) body).1
+
 private theorem close_pair
     (run : (pairAt (d+8) l r).run (IntLet.inScope [] st) =
       .ok (({ty := .def_ eid},{ty := .def_ eid}),t))
@@ -27,15 +43,7 @@ private theorem close_pair
       .ok ({ty := .bool},{saveType t (headerKey h) sp .bool with
         body := {(saveType t (headerKey h) sp .bool).body with
           scopes := (saveType t (headerKey h) sp .bool).body.scopes.tail}}) := by
-  have body : (exprBodyAt (d+11) (.mk (.binary .eq l r) sp) (some .bool)).run
-      (IntLet.inScope [] st) = .ok ({ty := .bool},t) := by
-    rw [exprBodyAt] <;> try solve | simp
-    simp only [Expr.k]
-    rw [binaryAt,defaultBinaryAt] <;> try solve | simp
-    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,run,ok_bind]
-    rw [binaryValuesAt]
-    rfl
-  have expr := (fresh_bool_step (d := d+10) slot (by simp [Expr.k]) (.inr rfl) body).1
+  have expr := bool_of_pair run slot
   have catch_run {act : Check.M V} {k : Check.Diag → Check.M V} {z : St} :
       (tryCatch act k).run z = tryCatch (act.run z) (fun diag => (k diag).run z) := rfl
   unfold IntLet.inScope at expr

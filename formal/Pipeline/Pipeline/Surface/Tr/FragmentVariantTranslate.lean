@@ -22,16 +22,14 @@ theorem Tail.before (tree : Tail s h depth owner sel path sp ns ss w n)
     exact List.forall_mem_append.mpr ⟨ih r,fun z mem =>
       Nat.le_trans ((init.ranges l).2.1 z mem).2.2 (Nat.le_trans sep (tail.bounds r).2.1.1)⟩
 
-/-- Use the numeric recorder only on the prefix before the terminal path.
-The final state can also contain the constructor and either sibling. -/
-theorem Tail.prefix (tree : Tail s h depth owner sel path sp ns ss w n)
-    (loc : SuffixAt k p ss (.mk (.path path) sp)) (sub : Inside h.2.span p)
+theorem numeric_prefix {stop : Nat} (fit : Fits p w)
+    (types : ∀ z ∈ w.types, z.1.hi ≤ stop) (names : ∀ z ∈ w.names, z.1.hi ≤ stop)
+    (sub : Inside h.2.span p)
     (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id last)
     (body : Positions.BodyAt h mid last) (plain : NamedLt.Plain last)
-    (init : ∀ q, Inside p q → q.hi ≤ sp.lo → SameAt (finish id h (enterBody id h st) w) mid q) :
+    (init : ∀ q, Inside p q → q.hi ≤ stop → SameAt (finish id h (enterBody id h st) w) mid q) :
     let cx := NamedLt.bound h last
-    Seen id cx w ∧ ∀ q, Inside p q → q.hi ≤ sp.lo → bvAt cx q = none := by
-  obtain ⟨fit,_,_,types,_⟩ := tree.bounds loc
+    Seen id cx w ∧ ∀ q, Inside p q → q.hi ≤ stop → bvAt cx q = none := by
   have ranges : Fits h.2.span w := ⟨⟨fun z mem => sub.trans (fit.1.inside z mem),fit.1.unique⟩,
     fun z mem => sub.trans (fit.2.1 z mem),fit.2.2⟩
   let base := finishParams w.types w.names id h st
@@ -43,7 +41,7 @@ theorem Tail.prefix (tree : Tail s h depth owner sel path sp ns ss w n)
   have other : tmp.st = base ∧ tmp.unit = 0 := Witness.Action.context_frame true h base
   have key : tmp.key = bound.key :=
     (Inventory.context_key true h base).trans (Inventory.context_key true h last).symm
-  have ty (q) (pos : Inside p q) (le : q.hi ≤ sp.lo) :
+  have ty (q) (pos : Inside p q) (le : q.hi ≤ stop) :
       bound.tyAtRec bound.unit q = tmp.tyAtRec tmp.unit q := by
     have eq := (body.ty (sub.trans pos) bound).trans ((init q pos le).typed bound)
     rw [show {bound with st := last} = bound by rw [← ctx.1]] at eq
@@ -55,7 +53,7 @@ theorem Tail.prefix (tree : Tail s h depth owner sel path sp ns ss w n)
   refine ⟨⟨reads,?_⟩,?_⟩
   · intro z mem
     have pos := fit.2.1 z mem
-    have eq := (body.res (sub.trans pos) bound).trans ((init _ pos (tree.before loc z mem)).resolved bound)
+    have eq := (body.res (sub.trans pos) bound).trans ((init _ pos (names z mem)).resolved bound)
     rw [show {bound with st := last} = bound by rw [← ctx.1]] at eq
     rw [ctx.2,eq]
     refine Eq.trans ?_ ((Mixed.written_names ranges.2 ready same).1 z mem)
@@ -79,6 +77,18 @@ theorem Tail.prefix (tree : Tail s h depth owner sel path sp ns ss w n)
         exact mem ⟨k,m⟩
       rw [bvAt,ty q pos le,miss q (sub.trans pos) sep]
       rfl
+
+/-- Use the numeric recorder only on the prefix before the terminal path.
+The final state can also contain the constructor and either sibling. -/
+theorem Tail.prefix (tree : Tail s h depth owner sel path sp ns ss w n)
+    (loc : SuffixAt k p ss (.mk (.path path) sp)) (sub : Inside h.2.span p)
+    (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id last)
+    (body : Positions.BodyAt h mid last) (plain : NamedLt.Plain last)
+    (init : ∀ q, Inside p q → q.hi ≤ sp.lo → SameAt (finish id h (enterBody id h st) w) mid q) :
+    let cx := NamedLt.bound h last
+    Seen id cx w ∧ ∀ q, Inside p q → q.hi ≤ sp.lo → bvAt cx q = none := by
+  obtain ⟨fit,_,_,types,_⟩ := tree.bounds loc
+  exact numeric_prefix fit types (tree.before loc) sub ready scalar body plain init
 
 theorem Tail.translate (tree : Tail s h depth owner sel path sp ns ss w n)
     (loc : SuffixAt k p ss (.mk (.path path) sp))
@@ -201,7 +211,7 @@ theorem Operand.translate {fuel}
     rw [tr,show (NamedLt.bound h last).wantAtRec (NamedLt.bound h last).unit _ = none from clear.want _]
     exact run
 
-private theorem at_sum {ds : List _root_.Surface.CtorDecl} {d}
+theorem at_sum {ds : List _root_.Surface.CtorDecl} {d}
     {tm : Tm .empty Γ (Front.sumTy (payloads ds))}
     (run : tr d .empty Γ cx e = .ok ⟨_,tm⟩) :
     trAt (d+1) .empty Γ cx (Front.sumTy (payloads ds)) e = .ok tm := by

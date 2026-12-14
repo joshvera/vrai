@@ -23,7 +23,7 @@ private theorem has_ctor {x : Ident} {env} (hit : Bare s env x owner sel) (table
     rw [Std.HashMap.get?_eq_getElem?] at eq
     simp [Std.HashMap.contains_eq_isSome_getElem?,eq]
 
-private theorem path_probe {path env} (tree : Trace s env owner sel path) (basis : Basis s st)
+theorem path_probe {path env} (tree : Trace s env owner sel path) (basis : Basis s st)
     (d k : Nat) : (needsContextAt (k+1) (.mk (.path path) sp)).run st =
       .ok (Fragment.needsContext (d+1) (.mk (.path path) sp),st) := by
   cases tree with
@@ -192,15 +192,36 @@ theorem Operand.one (tree : Operand s h ns owner sel 15 e w n) (loc : Located p 
   obtain ⟨l,r,f⟩ := tree.frame (i := i) loc' eq st id eid
   exact ⟨_,_,run,inner,named,f,kept,origin tree loc' a.basis (a.fresh _ (within loc')) eq hit⟩
 
-private theorem two (left : Operand s h ns owner false 15 l u a)
-    (right : Operand s h ns owner true 15 r v b)
+/-- The order and framing argument needs only the runs and a
+postcondition transportable across disjoint writes. -/
+structure Side (s : Schema) (h : Header) (ns : List String) (owner : String) (id : Nat)
+    (sel : Bool) (e : SExpr) (n : Nat) (post : St → St → Nat → Prop) : Prop where
+  probe : ∀ {st}, Basis s st →
+    (needsContextAt checkDepth e).run st = .ok (Fragment.needsContext 15 e,st) ∧
+    untypedLiteral e = false
+  one : ∀ {p st d}, Located p e → Input s h ns id e.sp st → 6 * n ≤ d →
+    ∃ t eid, (exprAt (d+7) e (expect sel (.def_ eid))).run st = .ok ({ty := .def_ eid},t) ∧
+      (exprInnerAt (d+6) e (expect sel (.def_ eid))).run st = .ok ({ty := .def_ eid},t) ∧
+      st.names.get? owner = some (.def_ eid) ∧ Frame e.sp st t ∧ Basis s t ∧ post st t eid
+  move : ∀ {st t z m eid}, post st t eid → st.cur = z.cur → st.synthetic = z.synthetic →
+    (∀ q, Inside e.sp q → SameAt z st q) → m.types = t.types →
+    (∀ q, Inside e.sp q → SameAt t m q) → post z m eid
+
+theorem Operand.side (tree : Operand s h ns owner sel 15 e w n) (id) :
+    Side s h ns owner id sel e n (fun st t eid => History st t h id owner eid e w) :=
+  ⟨tree.probe,fun loc input fuel => tree.one loc input fuel,fun hist => hist.transfer⟩
+
+variable {L R : St → St → Nat → Prop}
+
+private theorem two (left : Side s h ns owner id false l a L)
+    (right : Side s h ns owner id true r b R)
     (first : Located p l) (second : Located p r) (lr : Apart l.sp r.sp) (rl : Apart r.sp l.sp)
     (input : Input s h ns id p st) (fuel : 6 * max a b ≤ d) :
     ∃ t z eid, (exprAt (d+7) l none).run st = .ok ({ty := .def_ eid},t) ∧
       (exprAt (d+7) r (some (.def_ eid))).run t = .ok ({ty := .def_ eid},z) ∧
       (exprInnerAt (d+6) r (some (.def_ eid))).run t = .ok ({ty := .def_ eid},z) ∧
       st.names.get? owner = some (.def_ eid) ∧ Frame p st z ∧ Basis s z ∧
-      History st z h id owner eid l u ∧ History st z h id owner eid r v ∧ SameAt st z p := by
+      L st z eid ∧ R st z eid ∧ SameAt st z p := by
   obtain ⟨t,eid,run,_,named,f,basis,hit⟩ :=
     left.one first (input.restrict (within first)) (d := d) (by omega)
   obtain ⟨z,j,outer,inner,other,g,last,saved⟩ := right.one second
@@ -208,8 +229,8 @@ private theorem two (left : Operand s h ns owner false 15 l u a)
   rw [f.names,named] at other
   cases other
   exact ⟨t,z,eid,run,outer,inner,named,(f.widen (within first)).trans (g.widen (within second)),
-    last,hit.transfer rfl rfl (fun _ _ => identical _ _) g.types (fun q i => g.outside q (lr q i)),
-    saved.transfer f.cur f.synthetic (fun q i => f.outside q (rl q i)) rfl (fun _ _ => identical _ _),
+    last,left.move hit rfl rfl (fun _ _ => identical _ _) g.types (fun q i => g.outside q (lr q i)),
+    right.move saved f.cur f.synthetic (fun q i => f.outside q (rl q i)) rfl (fun _ _ => identical _ _),
     (f.outside p (fun i => lr r.sp (i.trans (within second))
       ⟨Nat.le_refl _,(within second).2.1,Nat.le_refl _⟩)).trans
       (g.outside p (fun i => rl l.sp (i.trans (within first)) ⟨Nat.le_refl _,(within first).2.1,Nat.le_refl _⟩))⟩
@@ -231,13 +252,13 @@ private theorem rhs (inner : (exprInnerAt (d+6) r (some (.def_ eid))).run st =
 
 /-- The forward branch uses pairRhsAt and the inner entry. The reversed
 branch uses two outer entries. Both yield source-order retained reads. -/
-theorem pair (left : Operand s h ns owner (rhsFirst 15 l r) 15 l u a)
-    (right : Operand s h ns owner (!rhsFirst 15 l r) 15 r v b)
+theorem pair_of_sides (left : Side s h ns owner id (rhsFirst 15 l r) l a L)
+    (right : Side s h ns owner id (!rhsFirst 15 l r) r b R)
     (loc : Located p (.mk (.binary .eq l r) sp)) (input : Input s h ns id sp st)
     (fuel : 6 * max a b ≤ d) :
     ∃ t eid, (pairAt (d+8) l r).run st = .ok (({ty := .def_ eid},{ty := .def_ eid}),t) ∧
       st.names.get? owner = some (.def_ eid) ∧ Frame sp st t ∧ Basis s t ∧
-      History st t h id owner eid l u ∧ History st t h id owner eid r v ∧ SameAt st t sp := by
+      L st t eid ∧ R st t eid ∧ SameAt st t sp := by
   have place : Located sp l ∧ Located sp r ∧ l.sp.hi ≤ r.sp.lo := by
     cases l; cases r
     obtain ⟨x,y,_,sep,_⟩ := loc.tight.binary
@@ -263,5 +284,14 @@ theorem pair (left : Operand s h ns owner (rhsFirst 15 l r) 15 l u a)
     unfold rhsFirst at dir
     simp only [dir,↓reduceIte,StateT.run_bind,run,ok_bind,outer]
     rfl
+
+theorem pair (left : Operand s h ns owner (rhsFirst 15 l r) 15 l u a)
+    (right : Operand s h ns owner (!rhsFirst 15 l r) 15 r v b)
+    (loc : Located p (.mk (.binary .eq l r) sp)) (input : Input s h ns id sp st)
+    (fuel : 6 * max a b ≤ d) :
+    ∃ t eid, (pairAt (d+8) l r).run st = .ok (({ty := .def_ eid},{ty := .def_ eid}),t) ∧
+      st.names.get? owner = some (.def_ eid) ∧ Frame sp st t ∧ Basis s t ∧
+      History st t h id owner eid l u ∧ History st t h id owner eid r v ∧ SameAt st t sp :=
+  pair_of_sides (left.side id) (right.side id) loc input fuel
 
 end Pipeline.Surface.Tr.Fragment.Variant

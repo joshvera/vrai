@@ -50,7 +50,7 @@ def anchor (s : Schema) (h : Header) (ns : List String) (d : Nat) (l r : SExpr) 
   (expr s h.1.isSome d (Sequential.locals h ns) false none
     (if rhsFirst d l r then r else l)).map (·.ty)
 
-private theorem same {i j t} (ok : binary .eq i j = some t) : i = j := by
+theorem same_sort {i j t} (ok : binary .eq i j = some t) : i = j := by
   obtain ⟨_,same,_⟩ := Option.bind_eq_some_iff.mp ok
   unfold guard at same
   split at same <;> try contradiction
@@ -60,15 +60,16 @@ private theorem same {i j t} (ok : binary .eq i j = some t) : i = j := by
   change (_ == _ : Bool) = true at eq
   exact congrArg SortTy.tag (eq_of_beq eq)
 
-theorem of_equality {label want t} (placed : Syntax.Placed h.2) (sig : Signature s h)
-    (kind : h.2.kind = .fn) (fields : s.fields = [(label,.int)]) (lim : d ≤ 16)
+theorem equality_cases {want t} {supported : SExpr → Prop} {P : Bool → SExpr → Nat → Prop}
+    (produce : ∀ {sel e t},
+      expr s h.1.isSome d (Sequential.locals h ns) false (expect sel (.tag owner)) e = some t →
+      t.ty = .tag owner → supported e → ∃ n, P sel e n ∧ n ≤ t.size.nodes + 16)
     (run : expr s h.1.isSome (d+1) (Sequential.locals h ns) false want
       (.mk (.binary .eq l r) sp) = some t)
     (tag : anchor s h ns d l r = some (.tag owner))
-    (seen : gaps d ns l ++ gaps d ns r = []) :
-    ∃ u v a b, Operand s h ns owner (rhsFirst d l r) d l u a ∧
-      Operand s h ns owner (!rhsFirst d l r) d r v b ∧ max a b + 1 ≤ t.size.nodes + 16 := by
-  obtain ⟨left,right⟩ := List.append_eq_nil_iff.mp seen
+    (left : supported l) (right : supported r) :
+    ∃ a b, P (rhsFirst d l r) l a ∧ P (!rhsFirst d l r) r b ∧
+      max a b + 1 ≤ t.size.nodes + 16 := by
   rw [expr] at run
   dsimp only at run
   unfold anchor at tag
@@ -80,19 +81,35 @@ theorem of_equality {label want t} (placed : Syntax.Placed h.2) (sig : Signature
   · obtain ⟨i,hi,j,hj,_,rfl,_,ok,rfl⟩ := run
     rw [hi] at tag
     have li : i.ty = .tag owner := Option.some.inj tag
-    have rj := (same ok).symm.trans li
+    have rj := (same_sort ok).symm.trans li
     rw [li] at hj
-    obtain ⟨_,_,x,a⟩ := of_operand (selected := false) placed sig kind fields lim hi li left
-    obtain ⟨_,_,y,b⟩ := of_operand (selected := true) placed sig kind fields lim hj rj right
-    exact ⟨_,_,_,_,x,y,by simp [node]; omega⟩
+    obtain ⟨_,x,a⟩ := produce (sel := false) hi li left
+    obtain ⟨_,y,b⟩ := produce (sel := true) hj rj right
+    exact ⟨_,_,x,y,by simp [node]; omega⟩
   · obtain ⟨j,hj,i,hi,_,rfl,_,ok,rfl⟩ := run
     rw [hj] at tag
     have rj : j.ty = .tag owner := Option.some.inj tag
-    have li := (same ok).trans rj
+    have li := (same_sort ok).trans rj
     rw [rj] at hi
-    obtain ⟨_,_,x,a⟩ := of_operand (selected := true) placed sig kind fields lim hi li left
-    obtain ⟨_,_,y,b⟩ := of_operand (selected := false) placed sig kind fields lim hj rj right
-    exact ⟨_,_,_,_,x,y,by simp [node]; omega⟩
+    obtain ⟨_,x,a⟩ := produce (sel := true) hi li left
+    obtain ⟨_,y,b⟩ := produce (sel := false) hj rj right
+    exact ⟨_,_,x,y,by simp [node]; omega⟩
+
+theorem of_equality {label want t} (placed : Syntax.Placed h.2) (sig : Signature s h)
+    (kind : h.2.kind = .fn) (fields : s.fields = [(label,.int)]) (lim : d ≤ 16)
+    (run : expr s h.1.isSome (d+1) (Sequential.locals h ns) false want
+      (.mk (.binary .eq l r) sp) = some t)
+    (tag : anchor s h ns d l r = some (.tag owner))
+    (seen : gaps d ns l ++ gaps d ns r = []) :
+    ∃ u v a b, Operand s h ns owner (rhsFirst d l r) d l u a ∧
+      Operand s h ns owner (!rhsFirst d l r) d r v b ∧ max a b + 1 ≤ t.size.nodes + 16 := by
+  obtain ⟨left,right⟩ := List.append_eq_nil_iff.mp seen
+  obtain ⟨a,b,⟨u,x⟩,⟨v,y⟩,lim⟩ := equality_cases
+    (P := fun sel e n => ∃ w, Operand s h ns owner sel d e w n)
+    (supported := fun e => gaps d ns e = []) (fun {_ _ _} input ty seen => by
+      obtain ⟨w,n,x,b⟩ := of_operand placed sig kind fields lim input ty seen
+      exact ⟨n,⟨w,x⟩,b⟩) run tag left right
+  exact ⟨u,v,a,b,x,y,lim⟩
 
 theorem of_valid {g : Graph} {m : String} {src : Source} {f : SourceFile}
     {outer label} (v : Valid g m src) (hf : g.files = [f])

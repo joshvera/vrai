@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.FragmentInferenceWitness
 import Pipeline.Surface.Tr.FragmentVariantWitness
 import Pipeline.Surface.Tr.FragmentVariantLoop
+import Pipeline.Surface.Tr.FragmentVariantNested
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -1095,4 +1096,60 @@ theorem complete :
 end Early
 
 end Witness.Tags
+end Pipeline.Surface.Tr.Fragment
+
+namespace Pipeline.Surface.Tr.Fragment
+
+/-- Recursive variant equality predicates with integer lets. The reads
+refer to the terminal paths under their actual final callable keys. -/
+theorem Variant.Deep.complete {g : _root_.Surface.Graph} {m : String} {src : Source}
+    {f : _root_.Surface.SourceFile} {sites : Header → Variant.Site}
+    (v : Valid g m src) (hf : g.files = [f])
+    (source : ∀ h ∈ f.ast.items.flatMap headers, Variant.Deep.SourceCase src.layout h (sites h)) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Variant.Result h st (Variant.Deep.focus (sites h)) := by
+  obtain ⟨_,fields,visits⟩ := Variant.Deep.visits v hf source
+  obtain ⟨_,_,_,_,_,_,_,_,_,r,_,bodies,_,reads⟩ :=
+    Variant.terms_of_visits (sites := fun h => Variant.Deep.focus (sites h)) v hf fields visits
+  obtain ⟨t,full,typed,retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_,t,r.front,full,r.acceptEq.trans full,typed,retained,reads⟩
+
+namespace Witness.Tags.Nested
+open Variant
+
+theorem inputs (rev : Bool) {src : Source} (v : Valid (graph rev) "tiny" src) :
+    ∀ h ∈ (file rev).ast.items.flatMap headers, Deep.SourceCase src.layout h (sites rev h) := by
+  have input : (bounded (graph rev) "tiny").map (fun s =>
+      anchor s.layout (header rev) ["x"] 15 (left rev) (right rev)) =
+      some (some (.tag "E")) := by cases rev <;> decide +kernel
+  rw [bounded_iff.mpr v,Option.map_some,Option.some.injEq] at input
+  have list : (file rev).ast.items.flatMap headers =
+      [(none,Mono.reset),(none,Mono.advance),
+        (some (Trial.impl (body rev)).ty,Sums.allow Copies.sample),header rev] := by cases rev <;> rfl
+  rw [list]
+  simp only [List.forall_mem_cons,List.not_mem_nil]
+  refine ⟨.inl ⟨.binding Mono.binding rfl (sp := ⟨141,172⟩) rfl⟩,
+    .inl ⟨.copy Mono.copy Mono.param rfl (sp := ⟨211,254⟩) rfl⟩,
+    .inr ⟨rfl,rfl⟩,⟨[first.stmt],⟨400,481⟩,⟨386,497⟩,rfl,rfl,?_⟩,fun _ bad => bad.elim⟩
+  change Deep.ends src.layout (header rev) "E" (left rev) (right rev) ["x"] (test rev) = []
+  simp only [Deep.ends,input,↓reduceIte]
+  cases rev <;> rfl
+
+theorem complete (rev : Bool) :
+    ∃ src st t eid, Valid (graph rev) "tiny" src ∧ Front.run (graph rev) "tiny" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph rev) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ Recorded (header rev) st "E" eid (Deep.leafAt 15 (left rev)) ∧
+      Recorded (header rev) st "E" eid (Deep.leafAt 15 (right rev)) := by
+  obtain ⟨src,v⟩ := valid rev
+  obtain ⟨st,t,front,full,accepted,typed,retained,reads⟩ :=
+    Deep.complete (f := file rev) (sites := sites rev) v rfl (inputs rev v)
+  have mem : header rev ∈ (file rev).ast.items.flatMap headers := by
+    cases rev <;> exact .tail _ (.tail _ (.tail _ (.head _)))
+  have result : ∃ eid, Recorded (header rev) st "E" eid (Deep.leafAt 15 (left rev)) ∧
+      Recorded (header rev) st "E" eid (Deep.leafAt 15 (right rev)) := reads _ mem
+  obtain ⟨eid,both⟩ := result
+  exact ⟨src,st,t,eid,v,front,full,accepted,typed,retained,both⟩
+
+end Witness.Tags.Nested
 end Pipeline.Surface.Tr.Fragment
