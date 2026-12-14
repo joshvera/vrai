@@ -258,3 +258,73 @@ experimental-preservation:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
     echo "Verified 606 preservation audits, 18 observations and the guard mutation"
+
+# Private #249/#273 replay in a matching prebuilt Lean environment.
+# Pass the directory containing both extracted artifacts. The receipt binds
+# six input files here. It cannot establish provenance or Rust correctness.
+[private]
+[positional-arguments]
+experimental-scalar-report artifacts:
+    #!/usr/bin/env python3
+    from hashlib import sha256
+    import json
+    from pathlib import Path
+    import subprocess
+    import sys
+
+    root = Path(sys.argv[1])
+    revision = "25dcfb2f9ddcc374bd0ec6d19b89020c1d0e21e4"
+    run = "49228528088"
+    tag = f"{revision}-{run}-1"
+    evidence = root / f"scalar-evidence-{tag}"
+    receipt = root / f"scalar-receipt-{tag}" / "scalar-receipt"
+    digest = "66ca30974e223cbaed5f2791a23163df2e618ddbe88864250628ce996c0687e6"
+    identity = f"joshvera/vrai\nrefs/heads/codex/scalar-demo\n{revision}\n{run}\n1\n"
+    if (evidence / "run-id").read_bytes() != identity.encode():
+        sys.exit("Unexpected scalar run identity")
+    if receipt.read_bytes() != (digest + "\n").encode():
+        sys.exit("Unexpected scalar receipt")
+    directory = evidence / "run"
+    manifest = (directory / "manifest.json").read_bytes()
+    if sha256(manifest).hexdigest() != digest:
+        sys.exit("Scalar manifest differs from receipt")
+    version, _, hashes = json.loads(manifest)
+    if version != "scalar-v1":
+        sys.exit("Unexpected scalar manifest version")
+
+    # Pass exactly the bytes hashed, without reopening any artifact.
+    parts = []
+    for case in ("one", "two"):
+        for name in ("graph.json", "capture__demo.json", "verdict"):
+            key = f"{case}/{name}"
+            data = (directory / key).read_bytes()
+            if sha256(data).hexdigest() != hashes[key]:
+                sys.exit(f"Scalar input mismatch {key}")
+            parts.append(data)
+    result = subprocess.run(
+        ["lean", "-j1", "-M", "1536", "--run", "scripts/PreservationTest.lean",
+         "--experimental-scalar-report", run],
+        input=b"".join(parts), stdout=subprocess.PIPE)
+    if result.returncode:
+        sys.stderr.buffer.write(result.stdout)
+        sys.exit("Scalar harness failed")
+
+    lines = result.stdout.decode().splitlines()
+    audit = "Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo.Report.sound: "
+    if sum(line.startswith(audit) for line in lines) != 1:
+        sys.exit("Missing or repeated Report.sound audit")
+    expected = []
+    for graph in (1, 2):
+        for ir in (1, 2):
+            for report in (1, 2):
+                outcome = "refused"
+                if graph == ir == report:
+                    outcome = "q=1 safe=true" if graph == 1 else "q=2 safe=false"
+                expected.append(f"hosted scalar {graph}/{ir}/{report} {outcome}")
+    expected.append("hosted scalar altered counts still safe, byte binding refused")
+    actual = [line for line in lines if line.startswith("hosted scalar ")]
+    if actual != expected:
+        sys.exit(f"Missing or unexpected scalar comparisons {actual}")
+    print(f"Run {run} matched six inputs against receipt {digest}")
+    print("Order is graph/IR/report")
+    print(*actual, sep="\n")
