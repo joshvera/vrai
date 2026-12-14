@@ -2,6 +2,7 @@
 //! `impl`. Every instantiation is driven by explicit type arguments (or expected context), stamped
 //! out as a concrete `spock_ir` type/callable with zero type inference and zero IR changes.
 
+use crate::lower::dependencies::Dependency;
 use std::collections::{HashMap, HashSet};
 
 use spock_ir::{self as ir, ActionId, FnId, Ty, Type, TypeDefKind, TypeId};
@@ -1014,6 +1015,7 @@ impl<'a> Lowerer<'a> {
                                 this.block(&mut body, &mb.item.body, Some(ret))?
                             };
                             this.check_return(&body, id, &value)?;
+                            this.record_constructor(Dependency::Function(id), &body);
                             let function = &mut this.program.fns[id.index()];
                             function.body = value;
                             function.locals = body.locals;
@@ -1022,9 +1024,7 @@ impl<'a> Lowerer<'a> {
                         Callable::Action { id, ret, .. } => {
                             body.action_return = this.action_result_opaque(id);
                             let step = this.step_block(&mut body, &mb.item.body, ret)?;
-                            if let Some(span) = body.trait_ctor_span {
-                                this.trait_ctor_actions.insert(id, span);
-                            }
+                            this.record_constructor(Dependency::Action(id), &body);
                             this.check_action_linearity(
                                 id,
                                 &mb.key,

@@ -7,11 +7,12 @@
 //!   enabling: guards (`require`, `require let`), control flow (`if`, `match`), choice domains
 //!   (`any`, `one_of`, `random`), and non-ghost struct field values must all be ghost-free.
 
+use crate::lower::dependencies::{Dependencies, Dependency};
 use std::collections::{HashMap, HashSet};
 
 use spock_ir::{
-    self as ir, ActionId, BinOp, Expr, ExprKind as K, FnId, LocalId, PathStep, Pattern, Program,
-    Step, Ty, Type, TypeDefKind, TypeId,
+    self as ir, ActionId, BinOp, Expr, ExprKind as K, LocalId, PathStep, Pattern, Program, Step,
+    Ty, Type, TypeDefKind, TypeId,
 };
 use spock_syntax::{Diagnostic, Span};
 
@@ -20,17 +21,17 @@ use super::Lowerer;
 impl<'a> Lowerer<'a> {
     /// Checks that no action lets a `#field` ghost field influence guards, control flow,
     /// choice domains, or non-ghost state fields.
-    pub(super) fn check_ghost_noninterference(&self) -> Result<(), Diagnostic> {
-        // Fast path: if no struct in the program declares a ghost field, nothing to check.
-        let has_any_ghost = self.program.types.iter().any(|td| match &td.kind {
-            TypeDefKind::Struct(fields) => fields.iter().any(ir::Field::is_ghost),
-            _ => false,
+    pub(super) fn check_ghost_noninterference(
+        &self,
+        deps: &Dependencies,
+    ) -> Result<(), Diagnostic> {
+        let mut direct = Vec::new();
+        self.visit_definitions(|owner, value| {
+            if reads_ghost(&self.program, value) {
+                direct.push((owner, ()));
+            }
         });
-        if !has_any_ghost {
-            return Ok(());
-        }
-
-        let ghost_info = compute_ghost_info(self);
+        let ghost_info = deps.propagate(direct);
         let steps_to_ids: HashSet<ActionId> = self.steps_to.values().copied().collect();
 
         for (idx, action) in self.program.actions.iter().enumerate() {
@@ -91,90 +92,16 @@ fn struct_fields_of(p: &Program, id: TypeId) -> Option<&[ir::Field]> {
     }
 }
 
-struct GhostInfo {
-    /// Functions other than generated dispatchers whose bodies read a ghost field (transitively).
-    fn_reads_ghost: HashSet<FnId>,
-    /// Defunctionalized closure / fn-ref constructors `(type_id, ctor_idx)` whose arm body in
-    /// `__apply_*` reads a ghost field (transitively). Tracked per arm so a clean closure of
-    /// the same `fn(...)` signature is never tainted by an invariant's ghost-reading closure.
-    ghost_ctors: HashSet<(TypeId, u32)>,
-}
+type GhostInfo = HashMap<Dependency, ()>;
 
-type CtorKey = (TypeId, u32);
-type GhostEdges = (Vec<FnId>, Vec<CtorKey>);
-
-fn compute_ghost_info(lowerer: &Lowerer<'_>) -> GhostInfo {
-    let p = &lowerer.program;
-    let mut fn_reads_ghost: HashSet<FnId> = HashSet::new();
-    let mut ghost_ctors: HashSet<CtorKey> = HashSet::new();
-    let mut fn_edges: HashMap<FnId, GhostEdges> = HashMap::new();
-    let mut ctor_edges: HashMap<CtorKey, GhostEdges> = HashMap::new();
-
-    for (i, f) in p.fns.iter().enumerate() {
-        let fid = FnId(i as u32);
-        if let Some(dispatcher) = lowerer.dispatcher_results.get(&fid) {
-            dispatcher.visit_arms(&f.body, |tid, ci, arm_body| {
-                let mut reads = false;
-                let mut calls = Vec::new();
-                let mut ctors = Vec::new();
-                scan_fn_expr(p, arm_body, &mut reads, &mut calls, &mut ctors);
-                if reads {
-                    ghost_ctors.insert((tid, ci));
-                }
-                ctor_edges.insert((tid, ci), (calls, ctors));
-            });
-            continue;
-        }
-        let mut reads = false;
-        let mut calls = Vec::new();
-        let mut ctors = Vec::new();
-        scan_fn_expr(p, &f.body, &mut reads, &mut calls, &mut ctors);
-        if reads {
-            fn_reads_ghost.insert(fid);
-        }
-        fn_edges.insert(fid, (calls, ctors));
-    }
-
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (&fid, (cs, cts)) in &fn_edges {
-            if !fn_reads_ghost.contains(&fid)
-                && (cs.iter().any(|c| fn_reads_ghost.contains(c))
-                    || cts.iter().any(|ct| ghost_ctors.contains(ct)))
-            {
-                fn_reads_ghost.insert(fid);
-                changed = true;
-            }
-        }
-        for (&ct_key, (cs, cts)) in &ctor_edges {
-            if !ghost_ctors.contains(&ct_key)
-                && (cs.iter().any(|c| fn_reads_ghost.contains(c))
-                    || cts.iter().any(|ct| ghost_ctors.contains(ct)))
-            {
-                ghost_ctors.insert(ct_key);
-                changed = true;
-            }
-        }
-    }
-    GhostInfo { fn_reads_ghost, ghost_ctors }
-}
-
-fn scan_fn_expr(
-    p: &Program,
-    e: &Expr,
-    reads: &mut bool,
-    calls: &mut Vec<FnId>,
-    ctors: &mut Vec<(TypeId, u32)>,
-) {
+fn reads_ghost(p: &Program, e: &Expr) -> bool {
+    let mut reads = false;
     e.visit(&mut |sub| match &sub.kind {
         K::Field(base, idx) => {
             if field_is_ghost(p, base.ty, *idx) {
-                *reads = true;
+                reads = true;
             }
         }
-        K::Call(fid, _) => calls.push(*fid),
-        K::Ctor(tid, ci, _) => ctors.push((*tid, *ci)),
         K::Binary(
             BinOp::Eq | BinOp::Ne | BinOp::In | BinOp::Subset | BinOp::Union | BinOp::Intersect
             | BinOp::Diff,
@@ -184,46 +111,47 @@ fn scan_fn_expr(
             if ty_has_ghost(p, lhs.ty, &mut HashSet::new())
                 || ty_has_ghost(p, rhs.ty, &mut HashSet::new())
             {
-                *reads = true;
+                reads = true;
             }
         }
         K::Set(_) | K::SetOf { .. } => {
             if matches!(p.ty(sub.ty), Type::Set(elem) if ty_has_ghost(p, *elem, &mut HashSet::new()))
             {
-                *reads = true;
+                reads = true;
             }
         }
         K::Map(_) | K::MapOf { .. } => {
             if matches!(p.ty(sub.ty), Type::Map(k, _) if ty_has_ghost(p, *k, &mut HashSet::new()))
             {
-                *reads = true;
+                reads = true;
             }
         }
         K::Index(container, _) => {
             if matches!(p.ty(container.ty), Type::Map(k, _) if ty_has_ghost(p, *k, &mut HashSet::new()))
             {
-                *reads = true;
+                reads = true;
             }
         }
         K::Choose { .. } => {
             if ty_has_ghost(p, sub.ty, &mut HashSet::new()) {
-                *reads = true;
+                reads = true;
             }
         }
         K::Builtin(b, args) => {
             if builtin_inspects_ghost(p, *b, args) {
-                *reads = true;
+                reads = true;
             }
         }
         K::Match { arms, .. } => {
             for (pat, _) in arms {
                 if pattern_reads_ghost(p, pat) {
-                    *reads = true;
+                    reads = true;
                 }
             }
         }
         _ => {}
     });
+    reads
 }
 
 fn pattern_reads_ghost(p: &Program, pat: &Pattern) -> bool {
@@ -371,8 +299,8 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
         | K::Rational(_)
         | K::Char(_)
         | K::Str(_)
-        | K::Atom(_, _)
-        | K::Const(_) => false,
+        | K::Atom(_, _) => false,
+        K::Const(id) => info.contains_key(&Dependency::Constant(*id)),
         K::Local(lid) => tainted.contains(lid),
         K::Field(base, idx) => {
             field_is_ghost(p, base.ty, *idx) || expr_is_tainted(p, info, base, tainted)
@@ -405,7 +333,7 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
             expr_is_tainted(p, info, a, tainted) || expr_is_tainted(p, info, b, tainted)
         }
         K::Ctor(tid, ci, xs) => {
-            info.ghost_ctors.contains(&(*tid, *ci))
+            info.contains_key(&Dependency::Arm(*tid, *ci))
                 || xs.iter().any(|x| expr_is_tainted(p, info, x, tainted))
         }
         K::Set(xs) => {
@@ -444,7 +372,7 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
                 })
         }
         K::Call(fid, args) => {
-            info.fn_reads_ghost.contains(fid)
+            info.contains_key(&Dependency::Function(*fid))
                 || args.iter().any(|a| expr_is_tainted(p, info, a, tainted))
         }
         K::If { cond, then, otherwise } => {

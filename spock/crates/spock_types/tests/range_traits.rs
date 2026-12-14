@@ -1377,3 +1377,240 @@ fn a_clean_closure_does_not_inherit_another_arms_spec_calls() {
     let error = load_single(&src.replace("require via(self)", "require other(self)")).unwrap_err();
     assert!(error.contains("uses a `spec fn`"), "{error}");
 }
+
+#[test]
+fn concrete_tuple_methods_require_concrete_components() {
+    let src = echo_model("Bit", "let p = (self.a.echo(), true); p.expose()").replace(
+        "impl S {",
+        "type Pair = (Bit, Bool);
+             impl Pair { fn expose(self) -> Bool { let (x, _) = self; x.v } }
+             impl S {",
+    );
+    load_single(&src.replace("self.a.echo()", "Bit { v: false }")).unwrap();
+    assert_opacity(load_single(&src), "receiver");
+    assert_opacity(
+        load_single(&src.replace("self.a.echo()", "if true { self.a } else { Bit { v: true } }")),
+        "receiver",
+    );
+}
+
+fn constant_query(decls: &str, body: &str) -> String {
+    with_methods()
+        .replace("action new()", "fn new()")
+        .replace("impl S {", &format!("{decls} impl S {{ fn probe(&self) -> Bool {{ {body} }}"))
+}
+
+#[test]
+fn constant_initializers_require_the_declared_interface() {
+    let src = constant_query("const LEAK: Bit = Cell::<0..3>::new();", "LEAK.v");
+    load_single(&constant_query("const LEAK: Bit = Bit::new();", "LEAK.v")).unwrap();
+    assert_opacity(load_single(&src), "constant");
+    let wrong = constant_query("const CELL: any Cell<0..3> = Bit::new();", "CELL.read()");
+    assert_opacity(load_single(&wrong), "constant");
+}
+
+#[test]
+fn constant_aliases_keep_the_declared_interface() {
+    let src = constant_query(
+        "const CELL: any Cell<0..3> = Cell::<0..3>::new();
+        const ALIAS: any Cell<0..3> = CELL;",
+        "ALIAS.v",
+    );
+    load_single(&src.replace("ALIAS.v", "ALIAS.read()")).unwrap();
+    assert_opacity(load_single(&src), "fields cannot be read");
+}
+
+#[test]
+fn constant_tuple_shapes_are_checked_component_by_component() {
+    let src = constant_query(
+        "const PAIR: (any Cell<0..3>, Bit) = (Cell::<0..3>::new(), Bit::new());",
+        "let (x, y) = PAIR; x.read() && y.v",
+    );
+    load_single(&src).unwrap();
+    assert_opacity(load_single(&src.replace("x.read()", "x.v")), "fields cannot be read");
+    assert_opacity(
+        load_single(&src.replace("(any Cell<0..3>, Bit)", "(Bit, any Cell<0..3>)")),
+        "constant",
+    );
+}
+
+fn next_guard(decls: &str, guard: &str) -> String {
+    with_methods()
+        .replace("action new()", "fn new()")
+        .replace("impl S {", &format!("{decls} impl S {{"))
+        .replace(
+            "next(self) -> S { self }",
+            &format!("next(self) -> S {{ require {guard}; self }}"),
+        )
+}
+
+fn spec_constant(guard: &str) -> String {
+    next_guard(
+        "spec fn original(s: S) -> Bool { s.a.read() }
+        const P: fn(S) -> Bool = fn(x: S) -> Bool {
+            match original(x) { true => true, false => false }
+        };",
+        guard,
+    )
+}
+
+#[test]
+fn constant_closures_cannot_smuggle_spec_calls_into_actions() {
+    let src = spec_constant("P(self)");
+    load_single(&src.replace("spec fn", "fn")).unwrap();
+    let msg = load_single(&src).unwrap_err();
+    assert!(msg.contains("`spec fn`"), "{msg}");
+}
+
+#[test]
+fn indirect_spec_dependencies_stay_specific_to_the_closure_constructor() {
+    let src = spec_constant("via(self)").replace(
+        "impl S {",
+        "const CLEAN: fn(S) -> Bool = fn(s: S) -> Bool { s.a.read() };
+         const ALIAS: fn(S) -> Bool = P;
+         fn via(s: S) -> Bool { ALIAS(s) }
+         impl S {",
+    );
+    load_single(&src.replace("ALIAS(s)", "CLEAN(s)")).unwrap();
+    let msg = load_single(&src).unwrap_err();
+    assert!(msg.contains("uses a `spec fn`"), "{msg}");
+}
+
+fn ghost_constant(guard: &str) -> String {
+    format!(
+        "struct S {{ #h: Bool, v: Bool }}
+        const P: fn(S) -> Bool = fn(x: S) -> Bool {{
+            match x.#h {{ true => true, false => false }}
+        }};
+        impl S {{
+            action init() -> S {{ S {{ #h: true, v: true }} }}
+            action next(self) -> S {{ require {guard}; self }}
+        }}
+        model m {{ init = S::init; next = S::next; }}"
+    )
+}
+
+#[test]
+fn ghost_dependencies_follow_constant_closures_and_aliases() {
+    let direct = ghost_constant("P(self)");
+    let indirect = ghost_constant("via(self)").replace(
+        "impl S {",
+        "const CLEAN: fn(S) -> Bool = fn(s: S) -> Bool { s.v };
+         const ALIAS: fn(S) -> Bool = P;
+         fn via(s: S) -> Bool { ALIAS(s) }
+         impl S {",
+    );
+    if cfg!(feature = "experimental-upstream") {
+        load_single(&indirect.replace("ALIAS(s)", "CLEAN(s)")).unwrap();
+        for src in [direct, indirect] {
+            load_single(&src.replace("x.#h", "x.v")).unwrap();
+            let msg = load_single(&src).unwrap_err();
+            assert!(msg.contains("cannot depend on a ghost"), "{msg}");
+        }
+    } else {
+        assert_eq!(load_single(&direct).unwrap_err(), "unsupported ghost fields");
+    }
+}
+
+fn assert_init_only(src: &str) {
+    let msg = load_single(src).unwrap_err();
+    assert!(msg.contains("only allowed during `init`"), "{msg}");
+}
+
+#[test]
+fn selected_constructors_are_init_only_through_helpers() {
+    let src = next_guard("fn fresh_read() -> Bool { Cell::<0..3>::new().read() }", "fresh_read()");
+    load_single(
+        &src.replace("require fresh_read(); self", "self")
+            .replace("let a =", "require fresh_read(); let a ="),
+    )
+    .unwrap();
+    assert_init_only(&src.replace("require fresh_read()", "require Cell::<0..3>::new().read()"));
+    assert_init_only(&src);
+}
+
+#[test]
+fn selected_constructors_are_init_only_through_constant_results() {
+    let src = next_guard(
+        "const FRESH: Bool = Cell::<0..3>::new().read();
+        const ALIAS: Bool = FRESH;
+        fn via() -> Bool { ALIAS }",
+        "via()",
+    );
+    load_single(&src.replace("FRESH: Bool = Cell::<0..3>::new()", "FRESH: Bool = Bit::new()"))
+        .unwrap();
+    assert_init_only(&src);
+}
+
+#[test]
+fn init_only_dispatch_is_specific_to_the_selected_closure() {
+    let src = next_guard(
+        "const F: fn(S) -> Bool = fn(s: S) -> Bool { Cell::<0..3>::new().read() };",
+        "F(self)",
+    );
+    let pair = src.replace(
+        "impl S {",
+        "const CLEAN: fn(S) -> Bool = fn(s: S) -> Bool { s.a.read() }; impl S {",
+    );
+    load_single(&pair.replace("require F(self)", "require CLEAN(self)")).unwrap();
+    assert_init_only(&src);
+    assert_init_only(&pair);
+}
+
+#[test]
+fn recursive_helpers_propagate_constructor_dependencies_and_terminate() {
+    let src = next_guard(
+        "fn first(x: Bool) -> Bool { if x { second(false) } else { true } }
+        fn second(x: Bool) -> Bool { if x { first(false) } else { Cell::<0..3>::new().read() } }",
+        "first(true)",
+    );
+    load_single(&src.replace("Cell::<0..3>::new().read()", "true")).unwrap();
+    assert_init_only(&src);
+}
+
+#[test]
+fn dependency_scans_preserve_the_constant_cycle_diagnostic() {
+    let src = next_guard("const C: Bool = back(); fn back() -> Bool { C }", "C");
+    assert_eq!(
+        load_single(&src).unwrap_err(),
+        "constant C needs itself, through the function back"
+    );
+}
+
+#[test]
+fn model_given_constants_check_the_same_binding_as_inline_values() {
+    let src = constant_query("const CELL: Bit;", "CELL.v")
+        .replace("model m {", "model m { const CELL = Cell::<0..3>::new();");
+    load_single(&src.replace("const CELL = Cell::<0..3>::new()", "const CELL = Bit::new()"))
+        .unwrap();
+    let typed = src.replace("CELL: Bit", "CELL: any Cell<0..3>");
+    load_single(&typed.replace("CELL.v", "CELL.read()")).unwrap();
+    assert_opacity(load_single(&src), "constant initializer");
+    assert_opacity(load_single(&typed), "fields cannot be read");
+}
+
+#[test]
+fn named_function_arms_follow_the_target_and_do_not_taint_siblings() {
+    let src = next_guard(
+        "fn fresh(s: S) -> Bool { Cell::<0..3>::new().read() }
+         fn ordinary(s: S) -> Bool { s.a.read() }
+         const F: fn(S) -> Bool = fresh;
+         const G: fn(S) -> Bool = ordinary;",
+        "F(self)",
+    );
+    load_single(&src.replace("require F(self)", "require G(self)")).unwrap();
+    assert_init_only(&src);
+}
+
+#[test]
+fn recursive_constant_users_distinguish_clean_and_spec_dependencies() {
+    let src = spec_constant("first(self, true)").replace(
+        "impl S {",
+        "fn first(s: S, x: Bool) -> Bool { if x { second(s, false) } else { true } }
+         fn second(s: S, x: Bool) -> Bool { if x { first(s, false) } else { P(s) } }
+         impl S {",
+    );
+    load_single(&src.replace("spec fn", "fn")).unwrap();
+    let msg = load_single(&src).unwrap_err();
+    assert!(msg.contains("uses a `spec fn`"), "{msg}");
+}

@@ -13,6 +13,7 @@
 //! `State`, `Set`, `Map`, `Seq`), zero changes to Cranelift JIT / BFS / GPU, and full first-order
 //! compatibility with `spock prove` (Z3 / cvc5).
 
+use crate::lower::dependencies::Dependency;
 use std::collections::HashMap;
 
 use spock_ir::{self as ir, FnId, LocalId, Ty, Type, TypeDefKind, TypeId};
@@ -425,6 +426,7 @@ impl<'a> Lowerer<'a> {
             span: ir_span,
         });
 
+        self.record_constructor(Dependency::Arm(type_id, ctor_idx), &inner);
         self.fn_types[idx].arms.push(ClosureArm {
             ctor_idx,
             param_count: params.len(),

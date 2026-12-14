@@ -6,6 +6,7 @@
 //! `type Net = Concrete;`, the checker expands the model across every `impl Net` in scope,
 //! monomorphizing each instance directly into `spock_ir` with zero IR or backend changes.
 
+use crate::lower::dependencies::{Dependencies, Dependency};
 use std::collections::{HashMap, HashSet};
 
 use spock_ir::{self as ir, ActionId, FnId, LocalId, Step, Ty, Type, TypeDefKind, TypeId};
@@ -1202,6 +1203,7 @@ impl<'a> Lowerer<'a> {
     /// Computes the `Opaque` shape of a lowered expression in `b`.
     pub(super) fn expr_opaque(&self, b: &Body, e: &ir::Expr) -> Opaque {
         if self.field_opaque.is_empty()
+            && self.const_shapes.is_empty()
             && b.local_opaque.is_empty()
             && b.selected_results.is_empty()
             && self.fn_ret_opaque.is_empty()
@@ -1211,6 +1213,7 @@ impl<'a> Lowerer<'a> {
             return Opaque::None;
         }
         crate::grow_stack(|| match &e.kind {
+            ir::ExprKind::Const(id) => self.const_shapes.get(id).cloned().unwrap_or(Opaque::None),
             ir::ExprKind::Local(id) => b.local_opaque.get(id).cloned().unwrap_or(Opaque::None),
             ir::ExprKind::Field(base, field_idx) => {
                 if let Type::Def(struct_id) = *self.program.ty(base.ty)
@@ -1252,60 +1255,12 @@ impl<'a> Lowerer<'a> {
 
     /// Propagates `spec fn` usage across the function call graph (including defunctionalized
     /// closure and fn-ref arms) and rejects any `action` that calls or constructs one.
-    pub(super) fn check_spec_fn_isolation(&self) -> R<()> {
+    pub(super) fn check_spec_fn_isolation(&self, deps: &Dependencies) -> R<()> {
         if self.spec_fns.is_empty() {
             return Ok(());
         }
-        let mut reaches_spec = self.spec_fns.clone();
-        let mut spec_ctors: HashSet<(TypeId, u32)> = HashSet::new();
-        loop {
-            let mut changed = false;
-            for (idx, f) in self.program.fns.iter().enumerate() {
-                let id = FnId(idx as u32);
-                if let Some(dispatcher) = self.dispatcher_results.get(&id) {
-                    dispatcher.visit_arms(&f.body, |tid, ci, arm_body| {
-                        if spec_ctors.contains(&(tid, ci)) {
-                            return;
-                        }
-                        let mut uses_spec = false;
-                        arm_body.visit(&mut |e| match e.kind {
-                            ir::ExprKind::Call(callee, _) if reaches_spec.contains(&callee) => {
-                                uses_spec = true;
-                            }
-                            ir::ExprKind::Ctor(t, c, _) if spec_ctors.contains(&(t, c)) => {
-                                uses_spec = true;
-                            }
-                            _ => {}
-                        });
-                        if uses_spec {
-                            spec_ctors.insert((tid, ci));
-                            changed = true;
-                        }
-                    });
-                    continue;
-                }
-                if reaches_spec.contains(&id) {
-                    continue;
-                }
-                let mut calls_spec = false;
-                f.body.visit(&mut |e| match e.kind {
-                    ir::ExprKind::Call(callee, _) if reaches_spec.contains(&callee) => {
-                        calls_spec = true;
-                    }
-                    ir::ExprKind::Ctor(t, c, _) if spec_ctors.contains(&(t, c)) => {
-                        calls_spec = true;
-                    }
-                    _ => {}
-                });
-                if calls_spec {
-                    reaches_spec.insert(id);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        let reaches_spec =
+            deps.propagate(self.spec_fns.iter().map(|&id| (Dependency::Function(id), ())));
         for action in &self.program.actions {
             let mut violation: Option<(ir::Span, String)> = None;
             action.body.visit(
@@ -1313,28 +1268,26 @@ impl<'a> Lowerer<'a> {
                     if violation.is_some() {
                         return;
                     }
-                    match e.kind {
-                        ir::ExprKind::Call(callee, _) if reaches_spec.contains(&callee) => {
-                            let fname = &self.program.fns[callee.index()].name;
-                            violation = Some((
-                                e.span,
-                                format!(
-                                    "`{fname}` uses a `spec fn` and cannot be called in action `{}`",
-                                    action.name
-                                ),
-                            ));
-                        }
-                        ir::ExprKind::Ctor(t, c, _) if spec_ctors.contains(&(t, c)) => {
-                            violation = Some((
-                                e.span,
-                                format!(
-                                    "a closure or function value that calls a `spec fn` cannot be used in action `{}`",
-                                    action.name
-                                ),
-                            ));
-                        }
-                        _ => {}
+                    let Some(target) = Dependency::reference(e) else { return };
+                    if !reaches_spec.contains_key(&target) {
+                        return;
                     }
+                    let message = match target {
+                        Dependency::Function(id) => format!(
+                            "`{}` uses a `spec fn` and cannot be called in action `{}`",
+                            self.program.fns[id.index()].name, action.name
+                        ),
+                        Dependency::Constant(id) => format!(
+                            "`{}` uses a `spec fn` and cannot be used in action `{}`",
+                            self.program.consts[id.index()].name, action.name
+                        ),
+                        Dependency::Arm(..) => format!(
+                            "a closure or function value that calls a `spec fn` cannot be used in action `{}`",
+                            action.name
+                        ),
+                        Dependency::Action(_) => return,
+                    };
+                    violation = Some((e.span, message));
                 },
                 &mut |_| {},
             );
@@ -1346,35 +1299,33 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Rejects any trait constructor (`Net::init()`) reachable from a model's `next` action.
-    pub(super) fn check_trait_ctors_init_only(&self, next: ActionId) -> R<()> {
-        if self.trait_ctor_actions.is_empty() {
+    pub(super) fn record_constructor(&mut self, owner: Dependency, body: &Body) {
+        if let Some(span) = body.trait_ctor_span {
+            self.trait_ctors.push((owner, span));
+        }
+    }
+
+    /// Rejects any selected trait constructor reachable from a model's next action.
+    pub(super) fn check_trait_ctors_init_only(&self, next: ActionId, deps: &Dependencies) -> R<()> {
+        let sources = self.trait_ctors.iter().map(|&(owner, span)| (owner, (owner, span)));
+        let affected = deps.propagate(sources);
+        let Some(&(origin, span)) = affected.get(&Dependency::Action(next)) else {
             return Ok(());
-        }
-        let mut visited = vec![false; self.program.actions.len()];
-        let mut stack = vec![next];
-        while let Some(id) = stack.pop() {
-            if std::mem::replace(&mut visited[id.index()], true) {
-                continue;
-            }
-            if let Some(span) = self.trait_ctor_actions.get(&id) {
-                let name = &self.program.actions[id.index()].name;
-                let file = &self.program.files[span.file as usize];
-                return Err(Diagnostic::new(
-                    Span { lo: span.lo, hi: span.hi },
-                    format!(
-                        "trait constructor called in `{name}` is only allowed during `init`, not `next`"
-                    ),
-                )
-                .in_file(file));
-            }
-            self.program.actions[id.index()].body.visit(&mut |_| {}, &mut |callee| {
-                if !visited[callee.index()] {
-                    stack.push(callee);
-                }
-            });
-        }
-        Ok(())
+        };
+        let name = match origin {
+            Dependency::Action(id) => &self.program.actions[id.index()].name,
+            Dependency::Function(id) => &self.program.fns[id.index()].name,
+            Dependency::Constant(id) => &self.program.consts[id.index()].name,
+            Dependency::Arm(..) => "closure",
+        };
+        let file = &self.program.files[span.file as usize];
+        Err(Diagnostic::new(
+            Span { lo: span.lo, hi: span.hi },
+            format!(
+                "trait constructor called in `{name}` is only allowed during `init`, not `next`"
+            ),
+        )
+        .in_file(file))
     }
 
     /// Checks linear use-once and must-use discipline on `any Trait` values inside an action body,

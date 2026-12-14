@@ -44,6 +44,7 @@ mod bitvec;
 mod branching;
 mod contracts;
 mod defunc;
+mod dependencies;
 mod derived;
 mod generics;
 mod ghost;
@@ -58,6 +59,7 @@ mod refine;
 pub(crate) mod traits;
 mod try_op;
 
+use dependencies::{Dependencies, Dependency};
 use generics::MonoBody;
 use traits::{Opaque, TraitDef, parse_model_spec, trait_impl_key};
 
@@ -237,6 +239,7 @@ fn lower_prepared<'a>(
         alias_tys: HashMap::new(),
         ctors: HashMap::new(),
         consts: HashMap::new(),
+        const_shapes: HashMap::new(),
         const_items: HashMap::new(),
         const_order: Vec::new(),
         const_typed: HashSet::new(),
@@ -267,7 +270,7 @@ fn lower_prepared<'a>(
         action_shapes: HashMap::new(),
         spec_fns: HashSet::new(),
         trait_actions: HashSet::new(),
-        trait_ctor_actions: HashMap::new(),
+        trait_ctors: Vec::new(),
         opaque_effect_binds: HashSet::new(),
         ty_subst: HashMap::new(),
         generic_types: HashMap::new(),
@@ -1060,6 +1063,8 @@ struct Lowerer<'a> {
     /// Constructor names and the variants that have them.
     ctors: HashMap<String, Vec<(TypeId, u32)>>,
     consts: HashMap<String, (ConstId, Ty)>,
+    /// Declared in the constant's unit, even if its value comes from a model.
+    const_shapes: HashMap<ConstId, Opaque>,
     const_items: HashMap<String, ConstDef<'a>>,
     /// The constants in the order of their ids.
     const_order: Vec<ConstDef<'a>>,
@@ -1117,8 +1122,8 @@ struct Lowerer<'a> {
     spec_fns: HashSet<FnId>,
     /// Actions implementing trait methods (hidden from `enabled(..)` inside actions).
     trait_actions: HashSet<ActionId>,
-    /// Actions that call a receiver-less trait constructor (`Net::init()`), forbidden in `next`.
-    trait_ctor_actions: HashMap<ActionId, ir::Span>,
+    /// Direct calls of selected trait constructors, in lowering order.
+    trait_ctors: Vec<(Dependency, ir::Span)>,
     /// Direct consuming opaque trait action calls: `(caller_action, callee_trait_action)`.
     opaque_effect_binds: HashSet<(ActionId, ActionId)>,
     /// Active type-parameter substitutions while monomorphizing a generic item.
@@ -1502,9 +1507,22 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.finalize_fn_types();
-        self.check_spec_fn_isolation().map_err(one)?;
+        let ghosts = self.program.types.iter().any(|td| {
+            matches!(&td.kind, TypeDefKind::Struct(fields) if fields.iter().any(ir::Field::is_ghost))
+        });
+        let deps = if ghosts || !self.spec_fns.is_empty() || !self.trait_ctors.is_empty() {
+            Dependencies::new(self)
+        } else {
+            Dependencies::default()
+        };
+        if self.model.is_some() {
+            self.check_trait_ctors_init_only(self.program.model.next, &deps).map_err(one)?;
+        }
+        self.check_spec_fn_isolation(&deps).map_err(one)?;
         self.check_commit_rules().map_err(one)?;
-        self.check_ghost_noninterference().map_err(one)?;
+        if ghosts {
+            self.check_ghost_noninterference(&deps).map_err(one)?;
+        }
         self.mark_recursion().map_err(one)?;
         self.populate_trait_metadata();
         Ok(())
@@ -2268,6 +2286,7 @@ impl<'a> Lowerer<'a> {
             return Ok(*id);
         }
         let id = ConstId(self.program.consts.len() as u32);
+        self.record_constructor(Dependency::Constant(id), &body);
         self.program.consts.push(ir::Const {
             name,
             ty: int,
@@ -2663,7 +2682,14 @@ impl<'a> Lowerer<'a> {
         }
         self.const_stack.push(name.to_owned());
         let def = self.const_items[name];
-        let ty = self.in_unit(def.unit, |this| this.ty(&def.item.ty));
+        let ty = self.in_unit(def.unit, |this| {
+            let ty = this.ty(&def.item.ty)?;
+            let shape = this.type_expr_opaque(&def.item.ty, None);
+            if shape.is_opaque() {
+                this.const_shapes.insert(id, shape);
+            }
+            Ok(ty)
+        });
         self.const_stack.pop();
         let ty = ty?;
         self.consts.insert(name.to_owned(), (id, ty));
@@ -2692,6 +2718,9 @@ impl<'a> Lowerer<'a> {
             let lowered = self.in_unit(def.value_unit, |this| {
                 let mut body = this.body(Ctx::Const { model: def.from_model });
                 let value = this.expr(&mut body, val_expr, Some(ty))?;
+                let expected = this.const_shapes.get(&id).unwrap_or(&Opaque::None);
+                this.check_binding(&body, &value, expected, "constant initializer")?;
+                this.record_constructor(Dependency::Constant(id), &body);
                 Ok((value, body.locals))
             });
             match lowered {
@@ -2969,6 +2998,7 @@ impl<'a> Lowerer<'a> {
                     self.block(&mut body, &f.body, Some(ret))?
                 };
                 self.check_return(&body, id, &value)?;
+                self.record_constructor(Dependency::Function(id), &body);
                 let function = &mut self.program.fns[id.index()];
                 function.body = value;
                 function.locals = body.locals;
@@ -2977,9 +3007,7 @@ impl<'a> Lowerer<'a> {
             Callable::Action { id, ret, .. } => {
                 body.action_return = self.action_result_opaque(id);
                 let step = self.step_block(&mut body, &f.body, ret)?;
-                if let Some(span) = body.trait_ctor_span {
-                    self.trait_ctor_actions.insert(id, span);
-                }
+                self.record_constructor(Dependency::Action(id), &body);
                 self.check_action_linearity(id, &key, f.self_param.map(|s| s.mode), &body, &step)?;
                 let action = &mut self.program.actions[id.index()];
                 action.body = step;
@@ -4212,6 +4240,16 @@ impl<'a> Lowerer<'a> {
             rest = tail.to_vec();
             Arguments::Indirect(&rest)
         } else {
+            // Only a selected trait dispatch can have an opaque receiver.
+            // A tuple reaching a concrete alias method must be concrete throughout.
+            if let shape @ Opaque::Tuple(_) = self.expr_opaque(b, &recv) {
+                self.check_shape(
+                    &shape,
+                    &Opaque::None,
+                    recv.span.into_syntax(),
+                    "method receiver",
+                )?;
+            }
             signature
         };
         let mut lowered = vec![recv];
@@ -7617,7 +7655,6 @@ impl<'a> Lowerer<'a> {
         m.assumptions_only = no_states;
         m.init = init;
         m.next = next;
-        self.check_trait_ctors_init_only(next)?;
         if let Some(value) = settings.get("hidden") {
             m.hidden = self.hidden(value, init, next, ret)?;
         }
@@ -8306,6 +8343,7 @@ impl<'a> Lowerer<'a> {
         let value = with_lets(param_lets, self.expr(&mut inner, body, ret)?);
         self.closures += 1;
         let id = FnId(self.program.fns.len() as u32);
+        self.record_constructor(Dependency::Function(id), &inner);
         self.program.fns.push(ir::Function {
             name: format!("{} {}", what, self.closures),
             params,
@@ -8506,6 +8544,7 @@ impl<'a> Lowerer<'a> {
         let step = self.step_branch(&mut inner, body, state)?;
         self.closures += 1;
         let id = ActionId(self.program.actions.len() as u32);
+        self.record_constructor(Dependency::Action(id), &inner);
         self.program.actions.push(ir::Action {
             name: format!("action {}", self.closures),
             params: params_count,
