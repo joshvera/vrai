@@ -9,7 +9,7 @@ open CompareGuards (atFuel)
 variable {s : Schema} {h : Header} {ss : List SStmt} {sp : Span} {w : Writes}
   {g : Graph} {src : Source} {m : String} {f : SourceFile}
 
-theorem Flags.Plan.advance {outer} (plan : Flags.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
+theorem Links.Plan.advance {outer} (plan : Links.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
     (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
     Advance s h (After h (Recorded s h w)) := by
   intro id st hs ready scalar _ ds
@@ -39,6 +39,11 @@ theorem Flags.Plan.advance {outer} (plan : Flags.Plan s h sp ss w) (has : h.2.se
   obtain ⟨reads,miss⟩ := written_types fit.1 ready body
   obtain ⟨names,absent⟩ := written_names fit.2 ready body
   exact ⟨id,st,hs,ready,owner,checked,loop,body,fit,⟨reads,names⟩,miss,absent⟩
+
+theorem Flags.Plan.advance {outer} (plan : Flags.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
+    (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
+    Advance s h (After h (Recorded s h w)) :=
+  (Links.liftPlan plan).advance has act shape
 
 theorem Boolean.Plan.advance {outer} (plan : Boolean.Plan s h sp ss w) (has : h.2.selfParam.isSome = true)
     (act : h.2.kind = .action) (shape : h.2.body = .mk ss (.mk .selfValue sp) outer) :
@@ -81,8 +86,25 @@ def Flags.family : Engine := ⟨Flags.Conditions,Flags.Plan,fun plan => plan,Fla
 def Family.engine (F : Family) : Engine :=
   ⟨F.conditions,F.plan,fun plan => Flags.liftPlan (F.lift plan),F.derive⟩
 
-namespace Engine
-variable (F : Engine)
+/-- The callable induction uses a common executable plan. The original
+plan remains in the final postcondition, including for Engine clients
+that require the narrower copy-only syntax. -/
+structure Driver where
+  conditions : List SStmt → Prop
+  plan : Schema → Header → Span → List SStmt → Writes → Prop
+  lift : ∀ {s h sp ss w}, plan s h sp ss w → Links.Plan s h sp ss w
+  derive : ∀ {s h ss sp outer}, Syntax.Placed h.2 → Signature s h → BodyInput s h →
+    Sequential.Budget s h → h.2.body = .mk ss (.mk .selfValue sp) outer → conditions ss →
+    h.2.selfParam.isSome = true ∧ cost ss ≤ 256 ∧
+      ∀ label, s.fields = [(label,.int)] → ∃ w, plan s h sp ss w
+
+def Links.family : Driver := ⟨Links.Conditions,Links.Plan,fun plan => plan,Links.derive⟩
+
+def Engine.driver (F : Engine) : Driver :=
+  ⟨F.conditions,F.plan,fun plan => Links.liftPlan (F.lift plan),F.derive⟩
+
+namespace Driver
+variable (F : Driver)
 
 def Form (h : Header) :=
   h.2.kind = .action ∧ ∃ ss sp outer,
@@ -152,7 +174,7 @@ theorem terms (v : Valid g m src) (cases : F.Coverage g) :
   · exact ⟨⟨prior,fun miss => (miss old).elim⟩,old.translated sig plain (prior old) saved⟩
   obtain ⟨ss,sp,detail⟩ := post.2 old
   obtain ⟨b,w,shape,act,has,cap,plan,recorded⟩ := detail
-  have run := fun k => recorded.renderFlags (F.lift plan) shape has plain scalar owner (k := k)
+  have run := fun k => recorded.renderLinks (F.lift plan) shape has plain scalar owner (k := k)
   have entry := CompareGuards.entry shape plain
   refine ⟨⟨prior,fun _ => ⟨ss,sp,⟨b,w,shape,act,has,cap,plan,recorded⟩,run,entry⟩⟩,?_,?_⟩
   · intro next a
@@ -161,6 +183,49 @@ theorem terms (v : Valid g m src) (cases : F.Coverage g) :
     exact ⟨x,entry.trans ok⟩
   · intro fn
     cases fn.symm.trans act
+
+end Driver
+
+namespace Engine
+variable (F : Engine)
+
+def Form (h : Header) :=
+  h.2.kind = .action ∧ ∃ ss sp outer,
+    h.2.body = .mk ss (.mk .selfValue sp) outer ∧ F.conditions ss
+
+def Coverage (g : Graph) :=
+  ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, Guarded.Prior h ∨ F.Form h
+
+def Detail (s : Schema) (h : Header) (last : St) (ss : List SStmt) (sp : Span) :=
+  ∃ outer w, h.2.body = .mk ss (.mk .selfValue sp) outer ∧
+    h.2.kind = .action ∧ h.2.selfParam.isSome = true ∧ budget ss ≤ 308 ∧
+    F.plan s h sp ss w ∧ Recorded s h w last
+
+def Post (s : Schema) (h : Header) (last : St) :=
+  (Guarded.Prior h → Branch.MixedPost s h last) ∧
+  (¬ Guarded.Prior h → ∃ ss sp, F.Detail s h last ss sp)
+
+def Final (s : Schema) (h : Header) (last : St) :=
+  (Guarded.Prior h → Branch.MixedPost s h last) ∧
+  (¬ Guarded.Prior h → ∃ ss sp, F.Detail s h last ss sp ∧
+    (∀ k, budget ss ≤ k → ∃ t, atFuel h last ss sp k = .ok t) ∧
+    stepActOf last .int (h.2,0,headerKey h) (Model.selfTy .int) true = atFuel h last ss sp 1000)
+
+theorem advance (v : Valid g m src) (hf : g.files = [f]) {label}
+    (layout : src.layout.fields = [(label,.int)]) (mem : h ∈ f.ast.items.flatMap headers)
+    (form : Guarded.Prior h ∨ F.Form h) :
+    Advance src.layout h (fun id mid =>
+      After h (F.Post src.layout h) id mid ∧
+      (¬ (Scoped.Shape h ∨ ¬ Branch.Prior h) → Saved src.layout id h mid)) :=
+  F.driver.advance v hf layout mem form
+
+theorem terms (v : Valid g m src) (cases : F.Coverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      stateOf last = .ok (.def_ id,.int) ∧
+      ∀ h ∈ f.ast.items.flatMap headers, F.Final src.layout h last :=
+  F.driver.terms v cases
 
 end Engine
 
@@ -265,5 +330,19 @@ theorem terms (v : Valid g m src) (cases : Coverage g) :
   family.terms v cases
 
 end Flags
+
+namespace Links
+
+def Final := family.Final
+
+theorem terms (v : Valid g m src) (cases : Coverage g) :
+    ∃ f mo sp xs ys paths id st checked last,
+      Checked g m f src mo sp xs ys paths id st checked last ∧
+      Translations f id last ∧ Terms src id last ∧ Unchanged st last ∧
+      stateOf last = .ok (.def_ id,.int) ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Final src.layout h last :=
+  family.terms v cases
+
+end Links
 
 end Pipeline.Surface.Tr.Fragment.LocalGuards

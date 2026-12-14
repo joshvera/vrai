@@ -863,7 +863,32 @@ open Surface
             ``ScalarExport.exact_bytes, ``ScalarExport.graph_eq,
             ``ScalarExport.request_injective, ``ScalarExport.request_iff,
             ``ScalarExport.no_swap, ``ScalarExport.distinct,
-            ``ScalarExport.selected] do
+            ``ScalarExport.selected,
+            ``BoolTail.ByLookup.stop, ``BoolTail.ByLookup.conjunction,
+            ``FlagTail.readFlag, ``FlagTail.visitFlag,
+            ``LinkTail.Formula.depth, ``LinkTail.Suffix.derive,
+            ``LinkTail.Tree.derive, ``LinkTail.Formula.ranges,
+            ``LinkTail.Suffix.ranges, ``LinkTail.Tree.ranges,
+            ``LinkTail.Formula.probe, ``LinkTail.equality,
+            ``LinkTail.Formula.runs, ``LinkTail.Formula.run,
+            ``LinkTail.Suffix.visit, ``LinkTail.Checked.visitDepth,
+            ``LinkTail.Formula.translate, ``LinkTail.Suffix.translate,
+            ``LinkTail.Checked.translateAt, ``LocalGuards.Links.previous,
+            ``LocalGuards.Links.liftGuard, ``LocalGuards.Links.liftPlan,
+            ``LocalGuards.Links.Condition.check, ``LocalGuards.Links.derive,
+            ``LocalGuards.Links.Guard.range, ``LocalGuards.Links.Plan.range,
+            ``LocalGuards.Links.block_run, ``LocalGuards.Links.Guard.consume,
+            ``LocalGuards.Links.Plan.run, ``LocalGuards.Links.Guard.render,
+            ``LocalGuards.Links.Plan.render, ``LocalGuards.Recorded.renderLinks,
+            ``LocalGuards.Links.Plan.advance, ``LocalGuards.Driver.advance,
+            ``LocalGuards.Driver.terms, ``LocalGuards.Links.terms,
+            ``Witness.LinkGuard.valid, ``Witness.LinkGuard.rejected,
+            ``Witness.LinkGuard.forms, ``Witness.LinkGuard.cover,
+            ``Witness.LinkGuard.coverage, ``Witness.LinkGuard.equalityOrder,
+            ``Witness.LinkGuard.groupedInput, ``Witness.LinkGuard.fresh,
+            ``Witness.LinkGuard.outside, ``Witness.LinkGuard.positions,
+            ``LocalGuards.Driver.complete, ``LocalGuards.Links.complete,
+            ``Witness.LinkGuard.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"
