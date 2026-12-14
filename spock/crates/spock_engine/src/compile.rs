@@ -3813,11 +3813,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         Ok(best)
     }
 
-    /// Constructor-destructor fusion (deforestation) for `Option` / `Result` / `?` and
-    /// simple enum matches: when `scrutinee` directly yields `Ctor(...)` (possibly through
-    /// `let`, an inlined non-recursive helper call, or a 2-arm `if/else` like `if ok { Ok(v) }
-    /// else { Err(e) }`), dispatch directly to the matching arm without heap-allocating the
-    /// intermediate `Data` constructor.
+    /// Fuse a constructor with its match, including through lets and a single
+    /// conditional. Leave helper calls to ordinary matching so their inline
+    /// depth ends before the selected arm is compiled.
     fn try_deforest_match(
         &mut self,
         scrutinee: &Expr,
@@ -3831,31 +3829,25 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             }
             _ => false,
         });
-        if !simple_arms || !self.can_deforest_ctor(scrutinee, arms.len() <= 2, 0) {
+        if !simple_arms || !Self::can_deforest_ctor(scrutinee, arms.len() <= 2, 0) {
             return Ok(None);
         }
         let dst = self.reg();
-        self.emit_deforest_match(scrutinee, None, arms, scope, dst)?;
+        self.emit_deforest_match(scrutinee, arms, scope, dst)?;
         Ok(Some(dst))
     }
 
-    fn can_deforest_ctor(&self, e: &Expr, allow_if: bool, depth: usize) -> bool {
+    fn can_deforest_ctor(e: &Expr, allow_if: bool, depth: usize) -> bool {
         if depth > 6 {
             return false;
         }
         match &e.kind {
             ExprKind::Ctor(..) => true,
-            ExprKind::Let { body, .. } => self.can_deforest_ctor(body, allow_if, depth + 1),
+            ExprKind::Let { body, .. } => Self::can_deforest_ctor(body, allow_if, depth + 1),
             ExprKind::If { then, otherwise, .. } if allow_if => {
                 // Only branch-split once so nested `if`s cannot duplicate arm code exponentially.
-                self.can_deforest_ctor(then, false, depth + 1)
-                    && self.can_deforest_ctor(otherwise, false, depth + 1)
-            }
-            ExprKind::Call(f, _) => {
-                let func = &self.p.fns[f.index()];
-                !func.recursive
-                    && self.inlined + depth < MAX_INLINED
-                    && self.can_deforest_ctor(&func.body, allow_if, depth + 1)
+                Self::can_deforest_ctor(then, false, depth + 1)
+                    && Self::can_deforest_ctor(otherwise, false, depth + 1)
             }
             _ => false,
         }
@@ -3864,9 +3856,8 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     fn emit_deforest_match(
         &mut self,
         scrutinee: &Expr,
-        mut scr_scope: Option<&mut Scope>,
         arms: &[(Pattern, Expr)],
-        arm_scope: &mut Scope,
+        scope: &mut Scope,
         dst: Reg,
     ) -> R<()> {
         match &scrutinee.kind {
@@ -3874,21 +3865,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 // Evaluate every payload field strictly left-to-right (preserving any eval error).
                 let mut binds = Vec::with_capacity(fields.len());
                 for f in fields {
-                    let s = match scr_scope.as_deref_mut() {
-                        Some(s) => s,
-                        None => arm_scope,
-                    };
-                    binds.push(self.bind_value(f, s)?);
+                    binds.push(self.bind_value(f, scope)?);
                 }
                 for (pat, arm) in arms {
                     match pat {
                         Pattern::Wild => {
-                            let r = self.expr(arm, arm_scope)?;
+                            let r = self.expr(arm, scope)?;
                             self.emit(Inst::Move { dst, src: r });
                             return Ok(());
                         }
                         Pattern::Ctor(pt, pv, sub) if pt == tid && pv == var => {
-                            let mut branch_scope = arm_scope.clone();
+                            let mut branch_scope = scope.clone();
                             for (sp, bind) in sub.iter().zip(binds) {
                                 if let Pattern::Bind(l) = sp {
                                     branch_scope.set(*l, bind);
@@ -3905,55 +3892,23 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 Ok(())
             }
             ExprKind::Let { local, value, body } => {
-                if let Some(s) = scr_scope {
-                    let mut next_scr = s.clone();
-                    let bind = self.bind_value(value, &mut next_scr)?;
-                    next_scr.set(*local, bind);
-                    self.emit_deforest_match(body, Some(&mut next_scr), arms, arm_scope, dst)
-                } else {
-                    let mut next_arm = arm_scope.clone();
-                    let bind = self.bind_value(value, &mut next_arm)?;
-                    next_arm.set(*local, bind);
-                    self.emit_deforest_match(body, None, arms, &mut next_arm, dst)
-                }
+                let mut inner = scope.clone();
+                let bind = self.bind_value(value, &mut inner)?;
+                inner.set(*local, bind);
+                self.emit_deforest_match(body, arms, &mut inner, dst)
             }
             ExprKind::If { cond, then, otherwise } => {
-                let c = {
-                    let s = match scr_scope.as_deref_mut() {
-                        Some(s) => s,
-                        None => arm_scope,
-                    };
-                    self.expr(cond, s)?
-                };
+                let c = self.expr(cond, scope)?;
                 let (other, end) = (self.label(), self.label());
                 self.emit(Inst::Test { cond: c, when: false, to: other });
-                let mut then_arm = arm_scope.clone();
-                let mut then_scr = scr_scope.as_deref().cloned();
-                self.emit_deforest_match(then, then_scr.as_mut(), arms, &mut then_arm, dst)?;
+                let mut then_arm = scope.clone();
+                self.emit_deforest_match(then, arms, &mut then_arm, dst)?;
                 self.emit(Inst::Jump { to: end });
                 self.place(other);
-                let mut else_arm = arm_scope.clone();
-                let mut else_scr = scr_scope.as_deref().cloned();
-                self.emit_deforest_match(otherwise, else_scr.as_mut(), arms, &mut else_arm, dst)?;
+                let mut else_arm = scope.clone();
+                self.emit_deforest_match(otherwise, arms, &mut else_arm, dst)?;
                 self.place(end);
                 Ok(())
-            }
-            ExprKind::Call(f, args) => {
-                let func = &self.p.fns[f.index()];
-                let mut inner = Scope::new(func.locals.len());
-                for (idx, arg) in args.iter().enumerate() {
-                    let s = match scr_scope.as_deref_mut() {
-                        Some(s) => s,
-                        None => arm_scope,
-                    };
-                    let bind = self.bind_value(arg, s)?;
-                    inner.set(LocalId(idx as u32), bind);
-                }
-                self.inlined += 1;
-                let res =
-                    self.emit_deforest_match(&func.body, Some(&mut inner), arms, arm_scope, dst);
-                self.inlined -= 1;
-                res
             }
             _ => unreachable!("checked by can_deforest_ctor"),
         }
