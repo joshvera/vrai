@@ -3,6 +3,7 @@ import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
 import Pipeline.Surface.Tr.Preservation.SequenceControl
+import Pipeline.Surface.Tr.Preservation.ReplayControl
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -151,7 +152,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.choice_name_control, ``ChoiceList.choice_enum_control,
       ``ChoiceList.Supported.trace, ``ChoiceList.Supported.enclosed,
       ``ChoiceList.Supported.realize, ``ChoiceList.direct_guarded_at,
-      ``ChoiceList.late_sites_at, ``ChoiceList.enclosed_guard_control] do
+      ``ChoiceList.late_sites_at, ``ChoiceList.enclosed_guard_control,
+      ``Trace.replay_model, ``Corresponds.failed_origin, ``Corresponds.named_edge,
+      ``Trace.replay_two, ``Recording.operand_step, ``ChoiceList.ScopedList.empty_scope,
+      ``Origin.traces, ``Origin.controls, ``Origin.IR.orders] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1208,7 +1212,38 @@ private def blockRoom : IO Unit := do
     let .ok st := Pipeline.Surface.Front.run tight "demo" | throw (IO.userError "tight block check failed")
     localReads st [(150,"x"),(155,"x"),(157,"y"),(160,"x"),(170,"x"),(180,"y"),(192,"x"),(203,"x")]
 
+/-- The aggregate hides the position of overflow. Check the two orders
+arm by arm on the actual accepted action as well as the replay decision. -/
+private def replayOrigins : IO Unit := do
+  let hit : List Int × Bool := ([2],false)
+  let fail : List Int × Bool := ([],true)
+  for (label,es,parts,err) in [("candidate first",Origin.twoFirst,[hit,fail],true),
+      ("overflow first",Origin.overflowFirst,[fail,hit],true),("clean",Origin.onlyTwo,[hit],false)] do
+    let g := graph [] (choice es)
+    let m ← check label g 0 [2] err (report := false)
+    let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label}: missing source")
+    let .any arms := m.next | throw (IO.userError s!"{label}: missing choice")
+    let env := entry src.next.decl (row "n" 0)
+    unless decide (es.map (action src.layout true 15 env) =
+        parts.map fun (ns,b) => (ns.map (row "n"),b)) &&
+        decide (arms.map (m.evA (targetEnv 0)) =
+          parts.map fun (ns,b) => (ns.map TypedTLA.Val.int,b)) do
+      throw (IO.userError s!"{label}: wrong branch order or error")
+    let edge := [TypedTLA.Val.int 2,.int 0]
+    unless predicate src.layout src.constraint (row "n" 2) == some true &&
+        predicate src.layout src.invariant (row "n" 2) == some false &&
+        decide (m.invs.map (m.ev (targetEnv 2)) = [.ok (.bool false)]) &&
+        decide (Pipeline.succsC m (.int 0) = [.int 2]) && Pipeline.isTraceCB m edge &&
+        Pipeline.replayC m [.int 0] == err && Pipeline.replayC m edge do
+      throw (IO.userError s!"{label}: wrong constraint, invariant or failure replay")
+    unless Pipeline.Witness.clean m [.int 0] && Pipeline.Witness.clean m edge == !err &&
+        Pipeline.Witness.replayNamedInvC m edge 0 == !err &&
+        !Pipeline.Witness.replayNamedInvC m edge 1 &&
+        !Pipeline.Witness.replayNamedInvC m [.int 0] 0 do
+      throw (IO.userError s!"{label}: wrong named witness eligibility")
+
 #eval show IO Unit from do
+  replayOrigins
   prefixBounds
   blockRoom
   siblingOrder
