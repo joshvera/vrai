@@ -236,21 +236,44 @@ def FitsFile (d : Outer) (p : Surround) (o : Nat) (t : Span) : Prop :=
   d.placed ∧ d.structSpan.hi ≤ t.lo ∧ t.lo ≤ o ∧ o < p.init.lo ∧
     p.invariant.extent.hi ≤ t.hi ∧ t.hi ≤ d.specSpan.lo
 
+/-- Separate the four method checks from the order and containment
+of their declarations. Adjacent spans may share an endpoint. -/
+theorem file_checks :
+    wellFormed (d.graph (m.ownedDecl o p b ss e)) ↔
+      Syntax.Placed p.start.2 ∧ Syntax.Placed (m.header b ss e).2 ∧
+      Syntax.Placed p.allowed.2 ∧ Syntax.Placed p.safe.2 ∧
+      FitsFile d p o p.extent ∧ p.init.hi ≤ m.extent.lo ∧
+      m.extent.hi ≤ p.constraint.extent.lo ∧ p.constraint.extent.hi ≤ p.invariant.extent.lo := by
+  constructor
+  · intro wf
+    have placed := (header_ranges wf (f := d.file (m.ownedDecl o p b ss e)) rfl).1
+    have init : Syntax.Placed p.start.2 := placed (underS o p.start) (.head _)
+    have step : Syntax.Placed (m.header b ss e).2 := placed (underS o (m.header b ss e)) (.tail _ (.head _))
+    have allow : Syntax.Placed p.allowed.2 := placed (underS o p.allowed) (.tail _ (.tail _ (.head _)))
+    have safe : Syntax.Placed p.safe.2 := placed (underS o p.safe) (.tail _ (.tail _ (.tail _ (.head _))))
+    obtain ⟨left,one,a,z⟩ := (d.separate _).mp wf
+    obtain ⟨⟨l,n,h⟩,_,i,_,j,_,k,_⟩ := (shell init step allow safe).mp one
+    exact ⟨init,step,allow,safe,⟨left,a,l,n,h,z⟩,i,j,k⟩
+  · rintro ⟨init,step,allow,safe,⟨left,a,l,n,h,z⟩,i,j,k⟩
+    have len {f : _root_.Surface.FnItem} (hf : Syntax.Placed f) : f.span.lo < f.span.hi := by
+      unfold Syntax.Placed at hf
+      change (do
+        guard (f.span.lo < f.span.hi)
+        let r ← (_ : Option Nat)
+        guard (r ≤ f.span.hi)
+        return f.span : Option Span) = _ at hf
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff] at hf
+      obtain ⟨_,ok,_⟩ := hf
+      simpa [guard,failure] using ok
+    exact (d.separate _).mpr ⟨left,(shell init step allow safe).mpr
+      ⟨⟨l,n,h⟩,len init,i,len step,j,len allow,k,len safe⟩,a,z⟩
+
 theorem file_placement (wf : wellFormed (d.graph (m.ownedDecl o p b ss e)))
     (d' : Outer) (o' : Nat) (t : Span) :
     wellFormed (d'.graph (m.ownedDecl o' {p with extent := t} b ss e)) ↔ FitsFile d' p o' t := by
-  have placed := (header_ranges wf (f := d.file (m.ownedDecl o p b ss e)) rfl).1
-  have init : Syntax.Placed p.start.2 := placed (some (Witness.ident "S" o),p.start.2) (.head _)
-  have step : Syntax.Placed (m.header b ss e).2 :=
-    placed (some (Witness.ident "S" o),(m.header b ss e).2) (.tail _ (.head _))
-  have allow : Syntax.Placed p.allowed.2 :=
-    placed (some (Witness.ident "S" o),p.allowed.2) (.tail _ (.tail _ (.head _)))
-  have safe : Syntax.Placed p.safe.2 :=
-    placed (some (Witness.ident "S" o),p.safe.2) (.tail _ (.tail _ (.tail _ (.head _))))
-  have order := ((shell (o := o) init step allow safe).mp ((d.separate _).mp wf).2.1).2
-  rw [d'.separate, shell (p := {p with extent := t}) init step allow safe]
-  exact ⟨fun ⟨left,⟨⟨lo,pos,hi⟩,_⟩,a,b⟩ => ⟨left,a,lo,pos,hi,b⟩,
-    fun ⟨left,a,lo,pos,hi,b⟩ => ⟨left,⟨⟨lo,pos,hi⟩,order⟩,a,b⟩⟩
+  obtain ⟨init,step,allow,safe,_,order⟩ := file_checks.mp wf
+  rw [file_checks]
+  exact ⟨fun h => h.2.2.2.2.1, fun fit => ⟨init,step,allow,safe,fit,order⟩⟩
 
 theorem move_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
     (d' : Outer) (o' : Nat) (t : Span) :

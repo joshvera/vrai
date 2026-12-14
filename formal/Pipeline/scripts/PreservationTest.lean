@@ -13,6 +13,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarReplay
 import Pipeline.Surface.Tr.Preservation.ScalarTransport
 import Pipeline.Surface.Tr.Preservation.ScalarVerdict
 import Pipeline.Surface.Tr.Preservation.ScalarInvariance
+import Pipeline.Surface.Tr.Preservation.MethodMove
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -255,7 +256,13 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.PreservedFile.source, ``ScalarDemo.Sites.PreservedFile.verdict,
       ``ScalarDemo.Sites.PreservedFile.endpoint, ``ScalarDemo.Sites.PreservedFile.named_results,
       ``ScalarDemo.Sites.relocate_file, ``ScalarDemo.Sites.move_file_iff,
-      ``ScalarDemo.Sites.file_windows, ``ScalarDemo.Sites.file_neighbors] do
+      ``ScalarDemo.Sites.file_windows, ``ScalarDemo.Sites.file_neighbors,
+      ``BlockAt.MethodSites.file_checks, ``ScalarDemo.Sites.method_placement,
+      ``ScalarDemo.Sites.read_methods, ``ScalarDemo.Sites.valid_rebind,
+      ``ScalarDemo.Sites.PreservedFile.recording, ``ScalarDemo.Sites.relocate_rebind,
+      ``ScalarDemo.Sites.valid_methods, ``ScalarDemo.Sites.move_methods_iff,
+      ``ScalarDemo.Sites.internal_iff, ``ScalarDemo.Sites.joint_windows,
+      ``ScalarDemo.Sites.joint_neighbors, ``ScalarDemo.Sites.compact_move] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1839,6 +1846,55 @@ private def scalarFiles : IO Unit := do
         throw (IO.userError s!"stale request at {sp.lo}")
     scalarAt input
 
+/-- Relocate each signature and block with the expressions held fixed.
+The second move also changes the owner, implementation and request spans. -/
+private def scalarDeclarations : IO Unit := do
+  let joined := ScalarDemo.Sites.joined
+  let first := joined 109 250 288
+  let second := ScalarDemo.Sites.compact
+  let a := ScalarDemo.Sites.original
+  let t := BlockAt.Surround.standard.extent
+  let input := fun r : BlockAt.Declarations =>
+    a.atFile .standard 42 (r.apply .standard t) r.step r.body
+  for bad in [joined 110 250 288, joined 109 251 288, joined 109 250 289,
+      joined 82 250 288, joined 109 178 288, joined 109 250 269,
+      {first with result := 70}, {first with step.receiver := 112},
+      {first with allow.result := 260}, {first with safe.result := 297},
+      {first with block := ⟨72,82⟩}, {first with body := ⟨118,178⟩},
+      {first with allow.block := ⟨265,269⟩}, {first with safe.block := ⟨300,310⟩}] do
+    let g := input bad 2
+    unless (Fragment.read g "demo").isSome && !Fragment.wellFormed g &&
+        (Fragment.bounded g "demo").isNone do
+      throw (IO.userError "expected internal placement rejection")
+  let d := ScalarDemo.Sites.extended
+  let moved := ScalarDemo.Sites.moved.atFile d 14
+    (second.apply .standard ⟨14,311⟩) second.step second.body
+  for (build,sites,x,starts) in [(input first,BlockAt.Outer.standard,175,[66,109,250,288]),
+      (moved,d,225,[15,83,233,270])] do
+    let g := build 2
+    let some src := Fragment.bounded g "demo" | throw (IO.userError "invalid moved methods")
+    let names := [src.init,src.next,src.constraint,src.invariant].map (·.decl.name.span.lo)
+    unless names == starts do throw (IO.userError "stale source declarations")
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "method front failed")
+    let some unit := st.units[0]? | throw (IO.userError "missing unit after method move")
+    let hs := unit.file.items.flatMap Fragment.headers
+    unless hs.map (·.2.name.span.lo) == starts do throw (IO.userError "stale front declarations")
+    for (site,key) in [(sites.init,"S::start"),(sites.next,"S::step"),
+        (sites.constraints,"S::allowed"),(sites.invariants,"S::safe")] do
+      let sp := site.ref.span
+      let some (.fn fn) := st.resAt.get? (0,sp.lo,sp.hi)
+        | throw (IO.userError "missing request after method move")
+      unless fn == key do throw (IO.userError "wrong request after method move")
+    localReads st [(x,"x")]
+    let cx := Fragment.Capture.stepCx st
+    let some .int := cx.tyAtRec 0 ⟨x,x+1⟩ | throw (IO.userError "lost step result")
+    let some (.def_ id) := cx.tyAtRec 0 ⟨72,82⟩ | throw (IO.userError "lost reset record")
+    let some .bool := cx.tyAtRec 0 ⟨265,269⟩ | throw (IO.userError "lost constraint")
+    let some (.def_ owner) := cx.tyAtRec 0 ⟨300,304⟩ | throw (IO.userError "lost receiver")
+    unless id == owner do throw (IO.userError "wrong invariant receiver")
+    let some .bool := cx.tyAtRec 0 ⟨300,310⟩ | throw (IO.userError "lost invariant")
+    scalarAt build
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1930,6 +1986,7 @@ private def replayOrigins : IO Unit := do
   scalarSurroundings
   scalarOwners
   scalarFiles
+  scalarDeclarations
   prefixBounds
   blockRoom
   siblingOrder
