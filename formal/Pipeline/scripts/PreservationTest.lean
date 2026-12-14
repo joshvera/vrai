@@ -45,6 +45,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRFirst
 import Pipeline.Surface.Tr.Preservation.ScalarIRScan
 import Pipeline.Surface.Tr.Preservation.ScalarIRWitness
 import Pipeline.Surface.Tr.Preservation.ScalarIRConverse
+import Pipeline.Surface.Tr.Preservation.ScalarIRCover
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -635,7 +636,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.Scan.witness,
       ``LexicalGuard.ThreeArm.File.Scan.from_replay,
       ``LexicalGuard.ThreeArm.File.Scan.least_replay,
-      ``LexicalGuard.ThreeArm.File.Scan.replay_exists] do
+      ``LexicalGuard.ThreeArm.File.Scan.replay_exists,
+      ``LexicalGuard.ThreeArm.File.Scan.closed_iff,
+      ``LexicalGuard.ThreeArm.File.Scan.closed_sound,
+      ``LexicalGuard.ThreeArm.File.Scan.cover_iff,
+      ``LexicalGuard.ThreeArm.File.Scan.cycle,
+      ``LexicalGuard.ThreeArm.File.Scan.positive] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -4141,6 +4147,46 @@ private def unaryConverse : IO Unit := do
   checkConverse "stutter" 1 [.int 1,.int 1,.int 1,.int 0] [] false
   checkConverse "only fault" i64max [.int (2-i64max),.int 1,.int 0] [] true
 
+/- Check each obligation independently. All three scans may miss even
+when a supplied set omits a successor or contains a failed origin. -/
+open LexicalGuard.ThreeArm in
+private def checkCoverCase (label : String) (k : Int) (paths : List (List Val))
+    (expected : Bool × Bool × Bool × Bool × Bool × Bool) : IO Unit := do
+  let some src := Fragment.bounded (File.family k) "demo" | throw (IO.userError "cover validity")
+  let .ok t := accept (File.family k) "demo" | throw (IO.userError "cover acceptance")
+  let m := t.model.M
+  let c := Dump.Unary.run k
+  let xs := File.Scan.endpoints paths
+  let admitted := paths.all fun p => clean m p && isTraceCB m p
+  let miss := paths.all fun p =>
+    (File.Scan.scan p (fun q => sourceHit src q 0)).isNone &&
+    (File.Scan.scan p (fun q => replayNamedInvC m q 0)).isNone &&
+    (File.Scan.scan p (File.Scan.irHit c)).isNone
+  let expanded := xs.all fun x => (c.successors x).toOption.isSome
+  let holds := xs.all fun x => (c.predicate 1 x).toOption == some true
+  let closed := File.Scan.closed c xs
+  let pass := File.Scan.checkCover src m k paths
+  unless (admitted,miss,expanded,holds,closed,pass) == expected do
+    throw (IO.userError s!"cover {label} mismatch {admitted} {miss} {expanded} {holds} {closed} {pass}")
+  IO.println s!"unary cover {label} admitted={admitted} miss={miss} expanded={expanded} holds={holds} closed={closed} pass={pass}"
+
+private def unaryCover : IO Unit := do
+  let start := [Val.int 0]
+  let next := Val.int 1 :: start
+  let complete := (true,true,true,true,true,true)
+  let partialSet := (true,true,true,true,false,false)
+  checkCoverCase "cycle" 1 [start,next] complete
+  checkCoverCase "reordered repeat" 1 [.int 1 :: next,start,next] complete
+  checkCoverCase "empty set" 1 [] partialSet
+  checkCoverCase "missing reset" 1 [next] partialSet
+  checkCoverCase "missing successor" 1 [start] partialSet
+  checkCoverCase "empty path" 1 [start,next,[]] (false,true,true,true,true,false)
+  checkCoverCase "bad edge" 1 [start,next,[.int 0,.int 1,.int 0]] (false,true,true,true,true,false)
+  checkCoverCase "same sample" 0 [start,next] partialSet
+  checkCoverCase "named" 0 [start,next,.int 2 :: next] (true,false,true,false,false,false)
+  checkCoverCase "fault" i64max [start,next,.int (1-i64max) :: start,.int (2-i64max) :: next]
+    (true,true,false,true,false,false)
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4667,6 +4713,7 @@ private def deadlockControls : IO Unit := do
   unaryFirst
   unaryWitness
   unaryConverse
+  unaryCover
   namedEquivalence
   namedForward
   invariantMove
