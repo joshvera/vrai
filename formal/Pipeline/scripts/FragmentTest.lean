@@ -511,7 +511,25 @@ open Surface
             ``Witness.Parens.positions, ``Witness.Parens.boundary, ``Witness.Parens.refused,
             ``Witness.Parens.directions, ``Witness.Parens.outside, ``Witness.Parens.grouped,
             ``Witness.Parens.anchored, ``Witness.Parens.invariant, ``Witness.Parens.forms,
-            ``Witness.Parens.family, ``Witness.Parens.complete] do
+            ``Witness.Parens.family, ``Witness.Parens.complete,
+            ``Wrapped.fits_order, ``Wrapped.group_runs, ``Wrapped.restore, ``Wrapped.seen_order,
+            ``Wrapped.advance_of, ``Wrapped.predicate_of, ``Grouped.Form.derive,
+            ``Grouped.Body.result, ``Grouped.Body.derive, ``Grouped.Body.entry,
+            ``Grouped.Trace.ranges, ``Grouped.Test.ranges, ``Grouped.Checked.ranges,
+            ``Grouped.Checked.bounds, ``Grouped.Trace.probeAt, ``Grouped.Trace.probe,
+            ``Grouped.Trace.runs, ``Grouped.Trace.lookups, ``Grouped.Trace.initializer,
+            ``Grouped.Test.run, ``Grouped.Checked.visit, ``Grouped.Checked.block,
+            ``Grouped.Trace.translate, ``Grouped.Test.translate, ``Grouped.Checked.translate,
+            ``Grouped.Checked.advance, ``Grouped.Checked.predicate, ``Inventory.WrappedForm.grouped,
+            ``Inventory.WithWrapped.grouped, ``Inventory.WrappedFuel.grouped,
+            ``Inventory.GroupedFuel.advance, ``Inventory.grouped_loop,
+            ``Inventory.Targets.grouped_fields, ``Inventory.grouped_fuel, ``Inventory.grouped_terms,
+            ``Inventory.grouped_reads, ``Inventory.complete_grouped, ``Witness.Parens.old_tree,
+            ``Witness.Parens.old_body, ``Witness.Parens.old_joint, ``Witness.Shadows.valid,
+            ``Witness.Shadows.positions, ``Witness.Shadows.boundary, ``Witness.Shadows.timing,
+            ``Witness.Shadows.outside, ``Witness.Shadows.arithmetic, ``Witness.Shadows.initializer,
+            ``Witness.Shadows.enclosing, ``Witness.Shadows.invariant, ``Witness.Shadows.forms,
+            ``Witness.Shadows.family, ``Witness.Shadows.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

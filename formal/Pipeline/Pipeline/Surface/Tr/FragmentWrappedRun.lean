@@ -15,7 +15,7 @@ open Scope (access Available)
 open Capture (at_int)
 variable {flat : Writes} {depth : Nat}
 
-private theorem fits_order {l r op sp u v}
+theorem fits_order {l r op sp u v}
     (loc : Syntax.Located outer (.mk (.binary op l r) sp))
     (left : Fits l.sp u) (right : Fits r.sp v) (k : TypeMark) :
     Fits sp ((order depth l r u v).mark sp k) ∧ Fits sp ((u.thenWrite v).mark sp k) := by
@@ -79,29 +79,33 @@ theorem Checked.bounds (ok : Checked s h [] ss e w n) (shape : h.2.body = .mk ss
 
 /-- Entering the empty scope preserves the child's literal flags. The
 outer span gets its own type write after the child completes. -/
+theorem group_runs (body sp : Span)
+    (child : Lookup.Run (access h ns) s h e w n) :
+    Lookup.Run (access h ns) s h (.mk (.block (.mk [] e body)) sp) (w.mark sp .number) (n+1) := by
+  intro st id d want slots depth ctx
+  obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
+  obtain ⟨here,rest⟩ := slots.mark
+  obtain ⟨lit,negLit,run,_⟩ :=
+    child (st := inScope [] st) (d := d) ⟨under rest.1 _,rest.2⟩ (by omega) ctx
+  rw [write_under] at run
+  refine ⟨lit,negLit,fresh_int_step (d := d+4) here (by simp [Expr.k]) ctx ?_⟩
+  rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
+  simp only [Expr.k]
+  have catch_run {act : Check.M V} {k : Check.Diag → Check.M V} {t : St} :
+      (tryCatch act k).run t = tryCatch (act.run t) (fun diag => (k diag).run t) := rfl
+  rw [blockAt]
+  simp only [scope,enter,leave,StateT.run_bind,StateT.run_modify,pure_bind,catch_run,
+    List.forIn_nil,StateT.run_pure]
+  unfold inScope at run
+  rw [run]
+  rfl
+
 theorem Trace.runs (tree : Trace s h ns depth e w flat n) (lim : depth ≤ 16) (loc : Syntax.Located p e) :
     Lookup.Run (access h ns) s h e w n ∧ Lookup.Flat (access h ns) s h e flat n := by
   induction tree with
   | base old => exact old.runs loc
   | group body sp _ ih =>
-    refine ⟨?_,fun _ bad => by contradiction⟩
-    intro st id d want slots depth ctx
-    obtain ⟨d,rfl⟩ : ∃ j, d = j+4 := ⟨d-4,by omega⟩
-    obtain ⟨here,rest⟩ := slots.mark
-    obtain ⟨lit,negLit,run,_⟩ :=
-      (ih (by omega) loc.group).1 (st := inScope [] st) (d := d) ⟨under rest.1 _,rest.2⟩ (by omega) ctx
-    rw [write_under] at run
-    refine ⟨lit,negLit,fresh_int_step (d := d+4) here (by simp [Expr.k]) ctx ?_⟩
-    rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
-    simp only [Expr.k]
-    have catch_run {act : Check.M V} {k : Check.Diag → Check.M V} {t : St} :
-        (tryCatch act k).run t = tryCatch (act.run t) (fun diag => (k diag).run t) := rfl
-    rw [blockAt]
-    simp only [scope,enter,leave,StateT.run_bind,StateT.run_modify,pure_bind,catch_run,
-      List.forIn_nil,StateT.run_pure]
-    unfold inScope at run
-    rw [run]
-    rfl
+    exact ⟨group_runs body sp (ih (by omega) loc.group).1,fun _ bad => by contradiction⟩
   | pair sp arith single left right il ir =>
     obtain ⟨l,r⟩ := operands loc
     exact ⟨arithmetic sp arith single (left.probe (by omega)) (right.probe (by omega)) (il (by omega) l).1 (ir (by omega) r).1,
@@ -112,8 +116,25 @@ theorem Trace.runs (tree : Trace s h ns depth e w flat n) (lim : depth ≤ 16) (
     exact ⟨Lookup.longer sp arith same flat,flat⟩
 
 /-- The whole operand, even when it contains several nested blocks,
-returns the complete incoming body. Its recorded writes remain available
-to the translator. No hypothesis on a checker run is required. -/
+returns the complete incoming body. Both entries in Lookup.Run have the
+same writes, which affect neither the body nor its lookups. -/
+theorem restore {req : Lookup.Requirement} (run : Lookup.Run req s h e w n)
+    (slots : Lookup.Slots req s h id st w)
+    (fuel : 6 * n ≤ d) {want : Option Check.Ty} (ctx : want = none ∨ want = some .int) :
+    let after := write id (headerKey h) st w.types w.names
+    ∃ lit negLit,
+      (exprAt (d+3) e want).run st = .ok ({ty := .int,lit,negLit},after) ∧
+      (exprInnerAt (d+2) e want).run st = .ok ({ty := .int,lit,negLit},after) ∧
+      after.body = st.body ∧ ∀ x, (Check.lookup x).run after =
+        .ok (st.body.scopes.findSome? (fun names => names.lookup x),after) := by
+  intro after
+  obtain ⟨lit,negLit,outer,inner⟩ := run slots fuel ctx
+  have same : after.body = st.body :=
+    (frame _ _ _ _).2.2.2.2.trans (local_frame _ _ _).2.2.1
+  refine ⟨lit,negLit,outer,inner,same,fun x => ?_⟩
+  simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,same]
+  rfl
+
 theorem Trace.lookups (tree : Trace s h ns depth e w flat n) (lim : depth ≤ 16)
     (loc : Syntax.Located p e) (slots : Lookup.Slots (access h ns) s h id st w)
     (fuel : 6 * n ≤ d) {want : Option Check.Ty} (ctx : want = none ∨ want = some .int) :
@@ -123,13 +144,7 @@ theorem Trace.lookups (tree : Trace s h ns depth e w flat n) (lim : depth ≤ 16
       (exprInnerAt (d+2) e want).run st = .ok ({ty := .int,lit,negLit},after) ∧
       after.body = st.body ∧ ∀ x, (Check.lookup x).run after =
         .ok (st.body.scopes.findSome? (fun names => names.lookup x),after) := by
-  intro after
-  obtain ⟨lit,negLit,outer,inner⟩ := (tree.runs lim loc).1 slots fuel ctx
-  have same : after.body = st.body :=
-    (frame _ _ _ _).2.2.2.2.trans (local_frame _ _ _).2.2.1
-  refine ⟨lit,negLit,outer,inner,same,fun x => ?_⟩
-  simp only [Check.lookup,StateT.run_bind,StateT.run_get,pure_bind,StateT.run_pure,same]
-  rfl
+  exact restore (tree.runs lim loc).1 slots fuel ctx
 
 theorem Test.run (test : Test s h ns e w n) (loc : Syntax.Located p e)
     (slots : Lookup.Slots (access h ns) s h id st w) (fuel : 6 * n ≤ d) :
@@ -184,7 +199,7 @@ theorem Checked.block (ok : Checked s h [] ss e w n) (loc : Syntax.Suffix p ss e
       intro u available
       exact test.run loc.nil ⟨available.1,fun a mem => ⟨by simp,fun _ => available.2 a mem⟩⟩ fuel
 
-private theorem seen_order {l r u v} (saved : Seen id cx (order depth l r u v)) :
+theorem seen_order {l r u v} (saved : Seen id cx (order depth l r u v)) :
     Seen id cx u ∧ Seen id cx v := by
   unfold order at saved
   split at saved
@@ -296,19 +311,24 @@ theorem Checked.translate (ok : Checked s h ns ss e w n)
     simp only [Sequential.Binding.stmt,trLetValue,run,Bind.bind,Except.bind,tail]
     rfl
 
-theorem Checked.advance (ok : Checked s h [] ss e w n) (shape : h.2.body = .mk ss e outer)
+theorem advance_of (shape : h.2.body = .mk ss e outer)
+    (bounds : Syntax.Placed h.2 → Fits h.2.span w)
+    (check : ∀ {p}, Syntax.Suffix p ss e →
+      Ready s h id (enterBody id h st) w.types → ∀ {d}, 6 * n ≤ d →
+      (blockAt (d+3+1) (.mk ss e outer) (some .bool)).run (enterBody id h st) =
+        .ok ({ty := .bool},write id (headerKey h) (enterBody id h st) w.types w.names))
     (kind : h.2.kind = .fn) (lim : n ≤ 272) (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id st)
     (ds : List Check.Diag) :
     (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run (finishParams w.types w.names id h st) ∧
       LoopReady s id hs (finishParams w.types w.names id h st) := by
   obtain ⟨placed,input,sig,hit,_⟩ := ready.inputs h (.head _)
-  obtain ⟨bounds,paths⟩ := ok.bounds shape placed
+  obtain ⟨bounds,paths⟩ := bounds placed
   obtain ⟨_,_,loc⟩ := placed.suffix shape
   let t := enterBody id h st
   have fresh : Ready s h id t w.types :=
     ⟨⟨scalar.layout,scalar.concrete⟩,fun has => .self has (by simp [t,enterBody,bodyContext,has]),
       bounds.unique,fun a m => ready.fresh (.head _) (bounds.inside a m)⟩
-  have checked := ok.block loc fresh (outer := outer) (d := 99996) (by omega)
+  have checked := check loc fresh (d := 99996) (by omega)
   refine ⟨?_,written_suffix ready bounds.inside paths.1⟩
   have run : (checkBody id h.2).run t =
       .ok ((),write id (headerKey h) t w.types w.names) := by
@@ -318,17 +338,31 @@ theorem Checked.advance (ok : Checked s h [] ss e w n) (shape : h.2.body = .mk s
   rw [bodyLoop_cons ready.scope sig hit,run]
   rfl
 
-theorem Checked.predicate (ok : Checked s h [] ss e w n) (shape : h.2.body = .mk ss e outer)
+theorem Checked.advance (ok : Checked s h [] ss e w n) (shape : h.2.body = .mk ss e outer)
+    (kind : h.2.kind = .fn) (lim : n ≤ 272) (ready : LoopReady s id (h :: hs) st) (scalar : Scalar s id st)
+    (ds : List Check.Diag) :
+    (bodyLoop (h :: hs) ds).run st = (bodyLoop hs ds).run (finishParams w.types w.names id h st) ∧
+      LoopReady s id hs (finishParams w.types w.names id h st) := by
+  exact advance_of shape (ok.bounds shape)
+    (fun {_} loc fresh {_} fuel => ok.block loc fresh fuel) kind lim ready scalar ds
+
+theorem predicate_of (shape : h.2.body = .mk ss e outer)
+    (bounds : Syntax.Placed h.2 → Fits h.2.span w)
+    (translate : ∀ {Γ cx}, VisibleAt h [] Γ cx → NamedLt.Plain cx.st → Scalar s id cx.st →
+      ∀ {p}, Syntax.Inside h.2.span p → Syntax.Suffix p ss e →
+      (∀ p, Syntax.Inside h.2.span p → bvAt cx p = none) → Seen id cx w →
+      ∀ fuel, 3 * n + 1 ≤ fuel →
+      ∃ t : Tm .empty Γ .bool, trBlock fuel .empty Γ cx ss e = .ok ⟨.bool,t⟩)
     (lim : n ≤ 272) (ready : LoopReady s id (h :: hs) st)
     (body : Positions.BodyAt h (finishParams w.types w.names id h st) last)
     (plain : NamedLt.Plain last) (scalar : Scalar s id last)
     (arity : parameterTypes id h.2 = [.def_ id]) :
     ∃ t, statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t := by
   obtain ⟨placed,input,sig,_⟩ := ready.inputs h (.head _)
-  obtain ⟨bounds,paths⟩ := ok.bounds shape placed
+  obtain ⟨bounds,paths⟩ := bounds placed
   obtain ⟨_,sub,loc⟩ := placed.suffix shape
   have state : (NamedLt.bound h last).st = last := (Witness.Action.context_frame true h last).1
-  obtain ⟨t,run⟩ := ok.translate (Scope.origin h last)
+  obtain ⟨t,run⟩ := translate (Scope.origin h last)
     (show NamedLt.Plain (NamedLt.bound h last).st by rw [state]; exact plain)
     (show Scalar s id (NamedLt.bound h last).st by rw [state]; exact scalar)
     sub loc (fun _ => written_no_bv bounds ready body plain scalar)
@@ -353,5 +387,15 @@ theorem Checked.predicate (ok : Checked s h [] ss e w n) (shape : h.2.body = .mk
   change trBlockAt 1000 .empty (Pipeline.Model.selfTy .int) (NamedLt.bound h last) .bool ss e = _
   rw [trBlockAt,run]
   rfl
+
+theorem Checked.predicate (ok : Checked s h [] ss e w n) (shape : h.2.body = .mk ss e outer)
+    (lim : n ≤ 272) (ready : LoopReady s id (h :: hs) st)
+    (body : Positions.BodyAt h (finishParams w.types w.names id h st) last)
+    (plain : NamedLt.Plain last) (scalar : Scalar s id last)
+    (arity : parameterTypes id h.2 = [.def_ id]) :
+    ∃ t, statePredFn last .int (fun _ => none) (h.2,0,headerKey h) = .ok t := by
+  exact predicate_of shape (ok.bounds shape)
+    (fun {_ _} env plain scalar {_} sub loc => ok.translate env plain scalar sub loc)
+    lim ready body plain scalar arity
 
 end Pipeline.Surface.Tr.Fragment.Wrapped

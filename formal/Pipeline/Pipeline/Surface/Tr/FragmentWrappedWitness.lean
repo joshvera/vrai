@@ -90,11 +90,11 @@ theorem directions :
     LocalTail.context (wrap 425 "None" 2) = false := by
   exact ⟨rfl,rfl,rfl,rfl⟩
 
-private def groupedLeft : SExpr → Bool
+def groupedLeft : SExpr → Bool
   | .mk (.binary _ (.mk (.block (.mk [] _ _)) _) _) _ => true
   | _ => false
 
-private theorem old_tree {ns ss e w} (v : Many.Tree ns ss e w) : groupedLeft e = false := by
+theorem old_tree {ns ss e w} (v : Many.Tree ns ss e w) : groupedLeft e = false := by
   induction v with
   | step _ _ _ _ ih => exact ih
   | done test =>
@@ -107,7 +107,7 @@ private theorem old_tree {ns ss e w} (v : Many.Tree ns ss e w) : groupedLeft e =
         | _ => rfl
       | _ => rfl
 
-private theorem old_body {ns ss e} (v : Many.Body ns ss e) : groupedLeft e = false := by
+theorem old_body {ns ss e} (v : Many.Body ns ss e) : groupedLeft e = false := by
   induction v with
   | step _ _ _ _ ih => exact ih
   | copyLt => rfl
@@ -126,7 +126,7 @@ private theorem old_stack {s h ns ss e} (v : Stack.Body s h ns ss e) : groupedLe
     | step _ _ _ ih => exact ih
   | step _ _ _ ih => exact ih
 
-private theorem old_joint {s h ns ss e} (v : Joint.Body s h ns ss e) : groupedLeft e = false := by
+theorem old_joint {s h ns ss e} (v : Joint.Body s h ns ss e) : groupedLeft e = false := by
   induction v with
   | old prior =>
     induction prior with

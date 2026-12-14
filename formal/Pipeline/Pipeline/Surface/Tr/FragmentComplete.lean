@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.FragmentWrappedWitness
+import Pipeline.Surface.Tr.FragmentGroupedWitness
 
 /-!
 # Experimental F0019 / #248 translation obligation
@@ -341,6 +341,17 @@ theorem complete_of_covered {g : Graph} {m : String} {src : Source}
   obtain ⟨cs, order⟩ := collect _ (covered f (by rw [hf]; exact .head _))
   exact complete v hf cs order
 
+/-- Groups and nonempty scopes can alternate in arithmetic,
+including initializers evaluated before a shadowing binding. -/
+theorem complete_grouped {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, r, _, bodies⟩ := grouped_terms v forms
+  obtain ⟨t, full, typed, retained⟩ := r.lower.result.retention_iff.mpr bodies
+  exact ⟨_, t, r.front, full, r.acceptEq.trans full, typed, retained⟩
+
 /-- Groups around a context-sensitive operand retain every span,
 including when equality infers the other operand first. -/
 theorem complete_wrapped {g : Graph} {m : String} {src : Source}
@@ -611,6 +622,20 @@ theorem Seq.complete :
       Retains src st t := by
   obtain ⟨⟨src,v⟩,forms,_⟩ := Seq.inputs
   obtain ⟨st,t,ok⟩ := Inventory.complete_seq v forms
+  exact ⟨src,st,t,v,ok⟩
+
+theorem Shadows.family (u : Shadows.Args) {src : Source} (v : Valid (Shadows.graph u) "tiny" src) :
+    ∃ st t, Front.run (Shadows.graph u) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Shadows.graph u) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src st t := by
+  exact Inventory.complete_grouped v (Shadows.forms u src.layout)
+
+theorem Shadows.complete :
+    ∃ src st t, Valid (Shadows.graph Shadows.sample) "tiny" src ∧
+      Front.run (Shadows.graph Shadows.sample) "tiny" = .ok st ∧ trFull st = .ok t ∧
+      accept (Shadows.graph Shadows.sample) "tiny" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t := by
+  obtain ⟨src,v⟩ := Shadows.valid
+  obtain ⟨st,t,ok⟩ := Shadows.family Shadows.sample v
   exact ⟨src,st,t,v,ok⟩
 
 theorem Parens.family (u : Parens.Args) {src : Source} (v : Valid (Parens.graph u) "tiny" src) :
