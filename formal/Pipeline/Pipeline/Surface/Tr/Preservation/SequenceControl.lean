@@ -376,5 +376,61 @@ theorem suffix_control :
     atInput v c 9223372036854775805 [15,9223372036854775807,15] true ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+/-- The guard compares y with a sum using the first shadow of x. The
+return uses the second shadow. The next sibling reads the original x. -/
+def preGuard : SExpr :=
+  .mk (.binary .lt (Witness.ref "y" 160) (Levels.shift 160 1)) ⟨160,163⟩
+
+def preBody := [setInt "y" 154 157 (.mk (.int 10) ⟨155,157⟩),Levels.shadow 157 2,
+  .require preGuard ⟨160,164⟩,Levels.shadow 165 4]
+
+def preSiblings := [result 143 14,blockAt ⟨154,181⟩ (preBody,useX),readX 182,result 193 14]
+
+theorem pre_arms : ∃ w, Arms 143 preSiblings w ∧ w.names =
+    [(⟨189,190⟩,"x"),(⟨175,176⟩,"x"),(⟨166,167⟩,"x"),(⟨161,162⟩,"x"),
+      (⟨160,161⟩,"y"),(⟨158,159⟩,"x")] := by
+  obtain ⟨_,post⟩ := Levels.shift_tree 165 4
+  have done : Series [] 168 ⟨returned 168,letNames⟩ := rfl
+  have last : Series [Levels.shadow 165 4] 163
+      ((Levels.shiftWrites 165).thenWrite ⟨returned 168,letNames⟩) :=
+    ⟨_,_,_,_,_,_,_,_,_,rfl,by decide,post,(by intro r h; cases h),
+      ⟨2,⟨166,168⟩,rfl,by unfold Syntax.Inside; decide⟩,done,rfl⟩
+  obtain ⟨_,rhs⟩ := Levels.shift_tree 160 1
+  have gate := Guarded.test (lo := 160) (stmt := ⟨160,164⟩)
+    (.compare ⟨160,163⟩ (.inl rfl) (.use (readAt "y" 160)) rhs)
+    ⟨3,⟨160,163⟩,rfl,by unfold Syntax.Inside; decide⟩ last
+  obtain ⟨_,pre⟩ := Levels.shift_tree 157 2
+  have shadow := Guarded.bind (lo := 157) (p := ⟨157,158⟩) (pat := ⟨157,158⟩)
+    (stmt := ⟨157,160⟩) (Witness.ident "x" 157) (by decide) pre (by intro r h; cases h)
+    ⟨2,⟨158,160⟩,rfl,by unfold Syntax.Inside; decide⟩ gate
+  have start := Guarded.bind (lo := 154) (p := ⟨154,155⟩) (pat := ⟨154,155⟩)
+    (stmt := ⟨154,157⟩) (Witness.ident "y" 154) (by decide) (.lit 10 ⟨155,157⟩)
+    (by intro r h; cases h) ⟨1,⟨155,157⟩,rfl,by unfold Syntax.Inside; decide⟩ shadow
+  refine ⟨_,.cons (.literal 143 14) ?_ (.cons (.prefixed start) ?_ (.cons (.read 182) ?_
+    (.cons (.literal 193 14) ?_ (.nil _)))),rfl⟩
+  all_goals unfold Syntax.Inside; decide
+
+theorem pre_control :
+    ∃ w, Arms 143 preSiblings w ∧ ∃ src t, Valid (model preSiblings) "demo" src ∧
+      Corresponds (model preSiblings) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 6) t.model.M.next = ([.int 14,.int 14,.int 8,.int 14],false) ∧
+      t.model.M.evA (targetEnv 5) t.model.M.next = ([.int 14,.int 7,.int 14],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next =
+        ([.int 14,.int 9223372036854775806,.int 14],true) ∧
+      t.model.M.evA (targetEnv 9223372036854775803) t.model.M.next =
+        ([.int 14,.int 9223372036854775805,.int 14],true) ∧
+      t.model.M.evA (targetEnv 9223372036854775800) t.model.M.next =
+        ([.int 14,.int 9223372036854775802,.int 14],true) := by
+  obtain ⟨w,a,_⟩ := pre_arms
+  have good : observed (model preSiblings) 6 ([14,14,8,14].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 5 [14,7,14] false ?_,
+    atInput v c 9223372036854775804 [14,9223372036854775806,14] true ?_,
+    atInput v c 9223372036854775803 [14,9223372036854775805,14] true ?_,
+    atInput v c 9223372036854775800 [14,9223372036854775802,14] true ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

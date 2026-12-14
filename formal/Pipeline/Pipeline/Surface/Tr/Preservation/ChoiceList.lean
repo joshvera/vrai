@@ -39,14 +39,9 @@ theorem CheckedList.cons {e u} (first : Checked e u) (placed : Syntax.Inside ⟨
     exact ⟨(Mixed.join .number first.fit.1 rest.fit.1 left right (Nat.le_refl _)).2,
       (Mixed.local_join left right (Nat.le_refl _) first.fit.2 rest.fit.2).1⟩
   · intro s h id st a live
-    obtain ⟨before,after⟩ := Recording.Slots.split (ps := u.types) (qs := w.types) a
+    obtain ⟨before,next,seen⟩ := Recording.Slots.advance (ps := w.types) u a live
     have head := first.run before live
-    have next := after.afterNames u.names
-    rw [Mixed.commute] at next
-    have tail := rest.run next (by
-      unfold Nested.Available write
-      rw [(Mixed.frame _ _ _ _).2.2.2.2,(Mixed.local_frame _ _ _).2.2.1]
-      exact live)
+    have tail := rest.run next seen
     simp only [Writes.thenWrite]
     rw [Mixed.write_append]
     unfold visitArms at tail ⊢

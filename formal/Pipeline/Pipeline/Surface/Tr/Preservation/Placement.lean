@@ -26,6 +26,10 @@ theorem Arm.width {e w} (a : Arm e w) : e.sp.lo + 10 ≤ e.sp.hi := by
     change lo + 10 ≤ 181
     dsimp at part
     omega
+  | @prefixed lo _ _ shape =>
+    have room := shape.room
+    change lo + 10 ≤ 181
+    omega
   | nested qs _ =>
     change 143 + 10 ≤ Levels.stop qs.length
     unfold Levels.stop
@@ -67,6 +71,12 @@ private theorem nested_bounds {s e w start ss qs} (a : Arm e w)
     unfold Levels.stop at right
     unfold Syntax.Inside at part
     dsimp at part
+    omega
+  | @prefixed lo _ _ shape =>
+    have room := shape.room
+    have left : lo = start := congrArg (fun x : SExpr => x.sp.lo) eq
+    have right : 181 = Levels.stop qs.length := congrArg (fun x : SExpr => x.sp.hi) eq
+    unfold Levels.stop at right
     omega
   | nested ns shape =>
     have depth := (nested_checked (start := 143) (qs := ns) shape enums lower (by omega) input).1

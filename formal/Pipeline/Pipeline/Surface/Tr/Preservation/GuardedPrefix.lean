@@ -1,0 +1,151 @@
+import Pipeline.Surface.Tr.Preservation.GuardedRead
+
+/-!
+# Experimental #249, lexical bindings on both sides of a guard
+
+Each prefix let consumes two units of translation fuel. Its initializer
+uses the prior scope. The guard and suffix use the extended scope.
+The checker visits every statement even if evaluation would stop early.
+-/
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
+open _root_.Surface LocalTail
+
+variable {s : Schema} {ss : List SStmt} {w : Writes} {lo k : Nat} {env : Env} {sc : Scope}
+
+theorem require_framed {d ps xs e n} (stmt : Span) (test : Test "x" e w n)
+    (fuel : 6*n ≤ d+24) (bound : ∀ p ∈ w.names, p.2 ∈ sc.map Prod.fst)
+    (rest : Recording.Framed d sc ss ps xs) :
+    Recording.Framed d sc (.require e stmt :: ss)
+      (ps ++ w.types) (xs ++ w.names) := by
+  intro s h id st frame slots live
+  obtain ⟨req,next,seen⟩ := require_visible d stmt test fuel bound slots live
+  obtain ⟨out,last⟩ := rest next seen
+  refine ⟨out,?_⟩
+  rw [Mixed.write_append]
+  unfold Recording.visit at last ⊢
+  simp only [List.forIn_cons,StateT.run_bind,req,Recording.ok_bind]
+  exact last
+
+/-- Extract the two statement rules from the very same source loop. -/
+theorem Input.guard_loop (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
+    ∃ (f : BlockStep) (final : Env × List Size), LetStep s 14 f ∧
+      (∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+        ∃ t, expr s true 14 env false (some .bool) e = some t ∧
+          out = .yield (env,node [t.size] :: sizes)) ∧
+      forIn ss ([("x",SortTy.int),("self",.state)],[]) f = some final ∧
+      ∀ z ∈ final.2, z.depth < 10 := by
+  obtain ⟨_,run,size⟩ := input.block
+  simp only [Fragment.block,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+  obtain ⟨final,loop,out,_,rfl⟩ := run
+  refine ⟨_,final,?_,?_,loop,?_⟩
+  · intro x p pat stmt val env sizes res step
+    simp only [one,Option.mapM_none,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,
+      Option.some.injEq] at step
+    obtain ⟨_,⟨_,short,rfl⟩,_,rfl,u,check,_,_,rfl⟩ := step
+    refine ⟨?_,u,check,rfl⟩
+    simp only [one,Option.bind_eq_bind,short,Option.bind_some,pure]
+  · intro e stmt env sizes res step
+    simp only [Option.bind_eq_some_iff,Option.some.injEq] at step
+    obtain ⟨_,_,t,check,_,_,rfl⟩ := step
+    exact ⟨t,check,rfl⟩
+  · intro z mem
+    exact Nat.lt_of_lt_of_le (child_depth (x := z) (.tail out.size mem)) size
+
+/-- The bound is on the initializers and comparison still to visit.
+Their spans are disjoint and nonempty, ending by the return at 168. -/
+theorem Guarded.derive {f : BlockStep} {sizes final} (shape : Guarded ss lo w)
+    (enums : s.enums = [("E",["A","B"])]) (step : LetStep s 14 f)
+    (req : ∀ e stmt env sizes out, f (.require e stmt) (env,sizes) = some out →
+      ∃ t, expr s true 14 env false (some .bool) e = some t ∧
+        out = .yield (env,node [t.size] :: sizes))
+    (ctx : Aligned env sc) (loop : forIn ss (env,sizes) f = some final)
+    (depth : ∀ z ∈ final.2, z.depth < 14) (lower : 143 ≤ lo)
+    (fuel : 2*(168-lo) + 48 ≤ k) :
+    (∀ z ∈ sizes, z.depth < 14) ∧ Fits ⟨lo,181⟩ w ∧
+    Recording.Framed 99968 sc ss w.types w.names ∧
+    ∀ {id cx Δ}, Visible sc cx Δ → cx.fn = "step" → Mixed.Reads id cx w.types →
+      NumericSites cx → Mixed.Names cx w.names → Preservation.Body id "n" cx Δ 14 k ss useX := by
+  induction shape generalizing env sc sizes k with
+  | @test lo stmt l r sp w n ss v tree loc rest =>
+    simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
+    obtain ⟨out,first,tail⟩ := loop
+    obtain ⟨t,run,rfl⟩ := req _ _ _ _ _ first
+    have part : Syntax.Inside ⟨lo,168⟩ sp := Mixed.within loc
+    obtain ⟨left,width,right⟩ := part
+    change lo ≤ sp.lo at left
+    change sp.hi ≤ 168 at right
+    obtain ⟨b,rfl⟩ : ∃ b, k = b+5 := ⟨k-5,by omega⟩
+    obtain ⟨before,fit,seq,frames⟩ := rest.framed (m := 99968) (k := b+4) enums step
+      ctx tail depth (by omega) right (by decide) (by decide) (by omega)
+    have size := before _ (.head _)
+    have child := child_depth (x := t.size) (.head [])
+    have wide : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp) := by
+      obtain ⟨d,p,hit,ok⟩ := loc
+      exact ⟨d,p,hit,Syntax.Inside.trans (by unfold Syntax.Inside; dsimp; omega) ok⟩
+    obtain ⟨height,bound,guard⟩ := aligned_lt (k := b) ctx (by omega) tree wide run (by omega)
+    refine ⟨fun z mem => before z (.tail _ mem),
+      (tree.ranges loc).concat fit ?_ ?_ (Nat.le_refl _),?_,?_⟩
+    · exact ⟨left,width,by change sp.hi ≤ 181; omega⟩
+    · unfold Syntax.Inside
+      dsimp
+      omega
+    · have names : ∀ p ∈ w.names, p.2 ∈ sc.map Prod.fst := by
+        intro p mem
+        obtain ⟨_,_,eq,_⟩ := List.lookup_eq_some_iff.mp (bound p mem)
+        simp [eq]
+      intro s h id st frame slots live
+      exact require_framed stmt tree (by omega) names frames slots live
+    · intro id cx Δ visible fn hits disp names
+      simp only [Writes.thenWrite] at hits names
+      obtain ⟨later,uses⟩ := List.forall_mem_append.mp names
+      obtain ⟨_,cond⟩ := guard (id := id) visible disp uses
+      exact .require _ cond (seq.form visible fn (List.forall_mem_append.mp hits).1 disp later)
+  | @bind lo p pat stmt e w flat n ss v x src tree bare loc rest ih =>
+    simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
+    obtain ⟨out,first,tail⟩ := loop
+    obtain ⟨name,t,run,rfl⟩ := step _ _ _ _ _ _ _ _ first
+    have ty := series_int enums ctx tree bare run
+    rw [ty] at tail
+    obtain ⟨left,width,right⟩ := Mixed.within loc
+    change lo ≤ e.sp.lo at left
+    change e.sp.hi ≤ 168 at right
+    obtain ⟨b,rfl⟩ : ∃ b, k = b+3 := ⟨k-3,by omega⟩
+    obtain ⟨before,fit,frames,form⟩ := ih (k := b+1) (ctx.push x.text) tail (by omega) (by omega)
+    have size := before _ (.head _)
+    have child := child_depth (x := t.size) (.tail leaf (.head []))
+    have height := operand_depth tree run
+    have wide : Syntax.Located ⟨89,233⟩ e := by
+      obtain ⟨d,q,hit,ok⟩ := loc
+      exact ⟨d,q,hit,Syntax.Inside.trans (by unfold Syntax.Inside; dsimp; omega) ok⟩
+    obtain ⟨bound,num⟩ := operand_number (d := 14) (k := b) tree wide run ty ctx.integers
+      (by omega) (by omega)
+    refine ⟨fun z mem => before z (.tail _ mem),
+      (tree.ranges loc).1.concat fit ?_ ?_ (Nat.le_refl _),
+      Recording.Framed.cons x p pat stmt tree (by omega) bound frames,?_⟩
+    · exact ⟨left,width,by change e.sp.hi ≤ 181; omega⟩
+    · unfold Syntax.Inside
+      dsimp
+      omega
+    · intro id cx Δ visible fn hits disp names
+      simp only [Writes.thenWrite] at hits names
+      obtain ⟨later,uses⟩ := List.forall_mem_append.mp names
+      obtain ⟨_,value⟩ := num (id := id) visible disp uses
+      have dst : cx.name x.text ≠ "self" := by
+        intro eq
+        have len := congrArg String.length eq
+        simp [Cx.name,fn] at len
+        change 5 + x.text.length = 4 at len
+        omega
+      exact .bind x p pat stmt name src dst value
+        (form (visible.push x.text) fn (List.forall_mem_append.mp hits).1 disp later)
+
+theorem Guarded.layer (shape : Guarded ss lo w) (enums : s.enums = [("E",["A","B"])])
+    (lower : 143 ≤ lo) (input : Input s (blockAt ⟨lo,181⟩ (ss,useX))) :
+    Fits ⟨lo,181⟩ w ∧ Levels.Layer 99968 14 994 (ss,useX) w := by
+  obtain ⟨_,_,step,req,loop,depth⟩ := input.guard_loop
+  obtain ⟨_,fit,frames,form⟩ := shape.derive (k := 994) enums step req Aligned.start loop
+    (fun z mem => Nat.lt_trans (depth z mem) (by decide)) lower (by omega)
+  exact ⟨fit,fun p a live => frames.block p a live,form⟩
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

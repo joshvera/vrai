@@ -31,6 +31,25 @@ def localResult (pos : Nat) : Writes := ⟨returned pos,xNames pos⟩
 def nestedAt (start : Nat) (ss : List SStmt) (qs : List Int) :=
   blockAt ⟨start,Levels.stop qs.length⟩ (Levels.body start ss qs)
 
+/-- A comparison between two lexical sequences. The guard terminates
+the prefix. Only the initializers advance the enclosing scope. -/
+inductive Guarded : List SStmt → Nat → Writes → Prop where
+  | test {lo stmt l r sp w n ss v} (tree : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (loc : Syntax.Located ⟨lo,168⟩ (.mk (.binary .lt l r) sp)) (rest : Series ss sp.hi v) :
+      Guarded (.require (.mk (.binary .lt l r) sp) stmt :: ss) lo (w.thenWrite v)
+  | bind {lo p pat stmt e w flat n ss v} (x : Ident) (src : x.text ≠ "self")
+      (tree : Operand e w flat n) (bare : Unambiguous e) (loc : Syntax.Located ⟨lo,168⟩ e)
+      (rest : Guarded ss e.sp.hi v) :
+      Guarded (.let_ (.mk (.path ⟨[x],p⟩) pat) none e stmt :: ss) lo (w.thenWrite v)
+
+theorem Guarded.room {ss lo w} (a : Guarded ss lo w) : lo < 168 := by
+  cases a with
+  | test _ loc _ | bind _ _ _ _ loc _ =>
+    have part := Mixed.within loc
+    unfold Syntax.Inside at part
+    dsimp at part
+    omega
+
 inductive Arm : SExpr → Writes → Prop where
   | read (pos : Nat) : Arm (readX pos) (localResult pos)
   | literal (pos : Nat) (n : Int) : Arm (result pos n) ⟨returned pos,[]⟩
@@ -48,6 +67,7 @@ inductive Arm : SExpr → Writes → Prop where
   | requireSeries {lo stmt l r sp w n ss v} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
       (loc : Syntax.Located ⟨lo,168⟩ (.mk (.binary .lt l r) sp)) (rest : Series ss sp.hi v) :
       Arm (guardedSeries lo stmt (.mk (.binary .lt l r) sp) ss) (w.thenWrite v)
+  | prefixed {lo ss w} (shape : Guarded ss lo w) : Arm (blockAt ⟨lo,181⟩ (ss,useX)) w
 
 /-- With a nonempty series, the first initializer is already located
 before useX. Only an empty series needs a separate span check. -/

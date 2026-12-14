@@ -157,6 +157,9 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
         unfold Syntax.Inside at inside ⊢
         dsimp at inside ⊢
         omega)))
+  | prefixed shape =>
+    obtain ⟨fit,layer⟩ := shape.layer enums inside.1 input
+    exact Checked.block fit layer
   | requireSeries test loc rest =>
     obtain ⟨fit,layer⟩ := guarded_layer test loc rest enums inside.1 input
     exact Checked.block fit layer

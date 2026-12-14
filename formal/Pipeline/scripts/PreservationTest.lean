@@ -73,7 +73,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.guarded_checked, ``ChoiceList.guarded_control,
       ``ChoiceList.checked_lt, ``ChoiceList.require_step, ``ChoiceList.require_suffix,
       ``ChoiceList.Input.after_require, ``ChoiceList.guarded_layer,
-      ``ChoiceList.suffix_arms, ``ChoiceList.suffix_control] do
+      ``ChoiceList.suffix_arms, ``ChoiceList.suffix_control,
+      ``ChoiceList.Guarded.room, ``Recording.Slots.advance, ``ChoiceList.aligned_lt,
+      ``ChoiceList.require_visible, ``ChoiceList.require_framed, ``ChoiceList.Input.guard_loop,
+      ``ChoiceList.Guarded.derive, ``ChoiceList.Guarded.layer, ``ChoiceList.pre_arms, ``ChoiceList.pre_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -515,7 +518,45 @@ private def suffixMutations : IO Unit := do
   let _ ← check "skipped suffix overflow" pair 7 [9] false (report := false)
   let _ ← check "enabled suffix overflow" pair 8 [10] true (report := false)
 
+private def prefixMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.preSiblings
+  for (n,ns,err) in [(5,[14,7,14],false),(6,[14,14,8,14],false),
+      (max-8,[14,max,max-6,14],false),(max-7,[14,max-5,14],true),
+      (max-4,[14,max-2,14],true),(max-3,[14,max-1,14],true),(max-1,[],true)] do
+    let _ ← check "lexical prefix" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "prefix refused")
+  localReads st [(158,"x"),(160,"y"),(161,"x"),(166,"x"),(175,"x"),(189,"x")]
+  let .ok t := trFull st | throw (IO.userError "prefix translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [first,.letAct y b (.letAct z c (.req (.lt l r) (.letAct w d ret))),
+      next,last]) := m.next | throw (IO.userError "missing bindings around guard")
+  let early := TypedTLA.Action.letAct x a
+    (.any [first,.letAct y b (.req (.lt l r) (.letAct z c (.letAct w d ret))),next,last])
+  unless decide (m.evA (targetEnv 6) early = ([.int 14,.int 8,.int 14],false)) do
+    throw (IO.userError "guard failed to distinguish the pre-shadow value")
+  let leaked := TypedTLA.Action.letAct x a (.any [first,
+    .letAct y b (.letAct z c (.req (.lt l r) (.letAct w d (.any [ret,next])))),last])
+  unless decide (m.evA (targetEnv 6) leaked = ([.int 14,.int 14,.int 14,.int 14],false)) &&
+      decide (m.evA (targetEnv (max-4)) leaked = ([.int 14,.int 14],true)) do
+    throw (IO.userError "leaked scope did not change the sibling on success and failure")
+  -- A false guard skips the overflow in the suffix. It cannot skip a failing prefix.
+  let risk := ChoiceList.blockAt ⟨154,181⟩ (ChoiceList.preBody.take 3 ++ [Levels.shadow 165 max],useX)
+  let pair := ChoiceList.model [risk,readX 182]
+  let _ ← check "disabled shadow" pair 5 [7] false (report := false)
+  let _ ← check "enabled shadow" pair 6 [8] true (report := false)
+  -- Compute y = x + 3 from the incoming value before
+  -- x is shadowed. The comparison is now at equality.
+  let captured := setInt "y" 154 157 (Levels.shift 154 3) :: ChoiceList.preBody.tail
+  let alias := ChoiceList.model [ChoiceList.blockAt ⟨154,181⟩ (captured,useX),readX 182]
+  let _ ← check "earlier x captured" alias 6 [8] false (report := false)
+  let _ ← check "first prefix overflow" alias (max-4) [max-2] true (report := false)
+  let missing := ChoiceList.model [ChoiceList.blockAt ⟨154,181⟩ (ChoiceList.preBody.tail,useX)]
+  unless Fragment.wellFormed missing && (Fragment.read missing "demo").isNone do
+    throw (IO.userError "guard must not resolve y without its prefix")
+
 #eval show IO Unit from do
+  prefixMutations
   suffixMutations
   guardedReadMutations
   placementMutations
