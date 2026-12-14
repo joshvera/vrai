@@ -550,7 +550,17 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.rows_at,
       ``LexicalGuard.ThreeArm.File.stationary_at,
       ``LexicalGuard.ThreeArm.File.classified,
-      ``LexicalGuard.ThreeArm.File.two] do
+      ``LexicalGuard.ThreeArm.File.two,
+      ``LexicalGuard.ThreeArm.Dump.Descent.exact_program,
+      ``LexicalGuard.ThreeArm.Dump.Descent.loaded,
+      ``LexicalGuard.ThreeArm.Dump.Descent.pairs,
+      ``LexicalGuard.ThreeArm.Dump.Descent.descent,
+      ``LexicalGuard.ThreeArm.Dump.Descent.hit,
+      ``LexicalGuard.ThreeArm.Dump.Descent.failed,
+      ``LexicalGuard.ThreeArm.Dump.Descent.direct,
+      ``LexicalGuard.ThreeArm.Dump.Descent.invariant,
+      ``LexicalGuard.ThreeArm.File.descend,
+      ``LexicalGuard.ThreeArm.File.underflow] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3646,6 +3656,53 @@ private def unaryChecks : IO Unit := do
   let _ ← check "unary reachable failure" (File.family top) (1-top) [] true
   pure ()
 
+/-- The k = 2 exports differ from the strict k = 1 files by exactly one
+digit each. Keep the original spans, inventory and model settings. -/
+private def descentGraph : String :=
+  (graphBytes true).replace r#"{"op":"Neg","operand":{"kind":{"Int":1}"#
+    r#"{"op":"Neg","operand":{"kind":{"Int":2}"#
+
+private def descentIR : String :=
+  (LexicalGuard.ThreeArm.Dump.bytes true).replace r#"["Neg",{"kind":{"Int":1}"#
+    r#"["Neg",{"kind":{"Int":2}"#
+
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state decode) in
+open Pipeline.Lowering in
+private def descentChecks : IO Unit := do
+  let .ok j := Lean.Json.parse descentGraph | throw (IO.userError "descent graph JSON")
+  let .ok g := decodeGraph j | throw (IO.userError "descent graph decode")
+  let expected := encGraph (File.family 2)
+  unless encGraph g == expected && j == expected.setObjVal! "inventory" graphInventory &&
+      encGraph g != encGraph File.graph do throw (IO.userError "descent graph or inventory")
+  let .ok t := accept g "demo" | throw (IO.userError "descent acceptance")
+  let .ok u := accept File.graph "demo" | throw (IO.userError "strict acceptance")
+  let .ok p := decode descentIR | throw (IO.userError "descent IR decode")
+  let .ok c := SpockIR.Ctx.load p | throw (IO.userError "descent IR load")
+  unless t.invNames == ["safe"] && Dump.Descent.matchesIR p && (Dump.operator p).isNone &&
+      !(Dump.Descent.matchesIR (Dump.tree .lt)) && !(Dump.Descent.matchesIR (Dump.tree .le)) do
+    throw (IO.userError "descent identity")
+  unless checkLowering c t.model.M && checkLowering (Dump.ctx .lt) u.model.M &&
+      !(checkLowering c u.model.M) && !(checkLowering (Dump.ctx .lt) t.model.M) do
+    throw (IO.userError "descent lowering pairs")
+  IO.println "descent graph, IR, aligned and crossed lowering pairs = true"
+  let lo := SpockIR.i64min
+  unless decide (c.initStates.toOption = some [state 0]) do throw (IO.userError "descent reset")
+  for (n,ns) in [(0,[1,-1,-1]),(1,[1,0,0]),(lo+1,[1,lo,lo])] do
+    let _ ← check "descent" g n ns false
+    let .ok xs := c.successors (state n) | throw (IO.userError "descent IR step")
+    unless decide (xs = ns.map state) && (c.stateIn (state n)).toOption == some true &&
+        (c.predicate 1 (state n)).toOption == some true &&
+        xs.all (fun v => (c.inModel (state n) v).toOption == some true) do
+      throw (IO.userError "descent IR outcomes")
+  let _ ← check "descent" g lo [] true
+  let .error (.undefined msg) := c.successors (state lo) | throw (IO.userError "descent IR failure")
+  unless msg == "integer overflow: -9223372036854775809" &&
+      (c.stateIn (state lo)).toOption == some true && (c.predicate 1 (state lo)).toOption == some true &&
+      (c.predicate 1 (state 2)).toOption == some false do
+    throw (IO.userError "descent boundary or invariant")
+  IO.println "descent IR underflow at MIN with invariant true, false at 2 = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4161,6 +4218,7 @@ private def deadlockControls : IO Unit := do
   exportChecks
   graphChecks
   unaryChecks
+  descentChecks
   namedEquivalence
   namedForward
   invariantMove

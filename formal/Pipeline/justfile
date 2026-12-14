@@ -529,6 +529,16 @@ experimental-preservation:
     Cases.LexicalGuard.ThreeArm.File.stationary_at
     Cases.LexicalGuard.ThreeArm.File.classified
     Cases.LexicalGuard.ThreeArm.File.two
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.exact_program
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.loaded
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.pairs
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.descent
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.hit
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.failed
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.direct
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.invariant
+    Cases.LexicalGuard.ThreeArm.File.descend
+    Cases.LexicalGuard.ThreeArm.File.underflow
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -1100,10 +1110,16 @@ experimental-preservation:
     unary underflow n=-9223372036854775808 -> [], error=true
     unary guard overflow n=9223372036854775806 -> [1, 9223372036854775807], error=true
     unary largest operand n=0 -> [1, -9223372036854775806, -9223372036854775806], error=false
-    unary reachable failure n=-9223372036854775806 -> [], error=true""".splitlines()
+    unary reachable failure n=-9223372036854775806 -> [], error=true
+    descent graph, IR, aligned and crossed lowering pairs = true
+    descent n=0 -> [1, -1, -1], error=false
+    descent n=1 -> [1, 0, 0], error=false
+    descent n=-9223372036854775807 -> [1, -9223372036854775808, -9223372036854775808], error=false
+    descent n=-9223372036854775808 -> [], error=true
+    descent IR underflow at MIN with invariant true, false at 2 = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 1056 or len(set(observations)) != 571:
+    if len(set(audits)) != 1066 or len(set(observations)) != 577:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

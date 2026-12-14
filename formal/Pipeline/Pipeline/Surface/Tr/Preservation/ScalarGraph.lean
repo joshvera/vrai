@@ -376,4 +376,73 @@ theorem two :
   exact ⟨src,t,v,ok,a.label,rows,a.outcome rows,fun h => (by decide : (2:Int) ≠ 1) (s.mp h),
     fun h => (by decide : (2:Int) ≠ 1) (b.mp h)⟩
 
+
+/-- The second arm remains enabled throughout the descent. Each source
+step uses a complete expansion and an admitted destination. -/
+theorem descend (v : Valid (family 2) "demo" src) :
+    sourceReach src (row "n" SpockIR.i64min) ∧
+    predicate src.layout src.invariant (row "n" SpockIR.i64min) = some true ∧
+    successors src (row "n" SpockIR.i64min) = ([],true) := by
+  have v2 := v
+  unfold family at v2
+  obtain ⟨reset,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed v2
+  have roweq (n : Int) (lo : SpockIR.i64min < n) (hi : n ≤ 0) :
+      successors src (row "n" n) = ([1,n-1,n-1].map (row "n"),false) := by
+    rw [rows_at v]
+    unfold SpockIR.i64min at lo
+    have a : i64 (n+1) = true := by simp [i64]; omega
+    have b : i64 (n-1) = true := by simp [i64]; omega
+    have d : i64 n = true := by simp [i64]; omega
+    simp [a,show n+1 + -2 = n-1 by omega,b,d,show n < 2 by omega]
+  have path (i : Nat) (lim : (i:Int) ≤ 9223372036854775808) :
+      sourceReach src (row "n" (-(i:Int))) := by
+    induction i with
+    | zero =>
+      apply TypedTLA.Reachable.init
+      rw [reset]
+      exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+    | succ i ih =>
+      refine .step (ih (by omega)) (.inl ⟨?_,(preds _).1⟩)
+      rw [roweq _ (by unfold SpockIR.i64min; omega) (by omega),
+        show -((i.succ:Nat):Int) = -(i:Int)-1 by omega]
+      exact ⟨_,rfl,.tail _ (.head _)⟩
+  exact ⟨path 9223372036854775808 (by decide),(preds _).2,rows_at v _⟩
+
+open ScalarDemo.Export (state)
+
+/-- At k = 2 the exact accepted instance matches its loaded IR. The named
+invariant holds throughout IR reachability, but the step at MIN underflows.
+The source and typed safety failures follow from the independent family
+classification. No converse of lowering soundness is needed. -/
+theorem underflow :
+    ∃ src t, Valid (family 2) "demo" src ∧ accept (family 2) "demo" = .ok t ∧
+      t.invNames = ["safe"] ∧ t.model.M = targetAt (-2) ∧
+      SpockIR.Ctx.load Dump.Descent.program = .ok Dump.Descent.c ∧
+      checkLowering Dump.Descent.c t.model.M = true ∧
+      checkLowering (Dump.ctx .lt) t.model.M = false ∧
+      sourceReach src (row "n" SpockIR.i64min) ∧ typedReach t.model.M (.int SpockIR.i64min) ∧
+      predicate src.layout src.invariant (row "n" SpockIR.i64min) = some true ∧
+      successors src (row "n" SpockIR.i64min) = ([],true) ∧
+      t.model.M.evA (targetEnv SpockIR.i64min) t.model.M.next = ([],true) ∧
+      Dump.Descent.c.prog.model.invariants = [1] ∧
+      Dump.Descent.c.prog.fns.toList.map (·.name) = ["S::allowed","S::safe"] ∧
+      (∀ v, IRReach Dump.Descent.c v → Dump.Descent.c.predicate 1 v = .ok true) ∧
+      IRReach Dump.Descent.c (state SpockIR.i64min) ∧
+      Dump.Descent.c.successors (state SpockIR.i64min) =
+        .error (.undefined "integer overflow: -9223372036854775809") ∧
+      ¬ SourceSafe src ∧ ¬ Pipeline.SafeC t.model.M ∧ ¬ IRSafe Dump.Descent.c := by
+  obtain ⟨src,v⟩ := (window 2).mpr (by decide)
+  obtain ⟨reach,pred,rows⟩ := descend v
+  obtain ⟨t,a,eq,safe,typed,_⟩ := classified v
+  obtain ⟨_,_,_,_,_,_,_,ok,_⟩ := a.accepted
+  obtain ⟨j,same,tr⟩ := a.paths.forward _ reach
+  have nj : SpockIR.i64min = j := by simpa [row] using same
+  subst j
+  obtain ⟨_,pass,_,cross⟩ := Dump.Descent.pairs
+  have ne : (2:Int) ≠ 1 := by decide
+  exact ⟨src,t,v,ok,a.label,eq,Dump.Descent.loaded,eq.symm ▸ pass,eq.symm ▸ cross,
+    reach,tr,pred,rows,a.outcome (ns := []) rows,rfl,rfl,fun _ => Dump.Descent.invariant,
+    Dump.Descent.hit,Dump.Descent.failed,fun h => ne (safe.mp h),fun h => ne (typed.mp h),
+    Dump.Descent.direct⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard.ThreeArm.File
