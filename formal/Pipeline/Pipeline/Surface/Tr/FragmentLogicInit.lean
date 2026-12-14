@@ -9,37 +9,41 @@ open DualTail (Context Kind)
 
 variable {I J : Initializers} {ρ : Context} {e : SExpr} {a : Info} {d : Nat}
 
+def numericPair (I : Initializers) (ρ : Context) (sp : Span) (l r : SExpr) : Option Info := do
+  let a := test sp l r (← I.number 15 ρ l) (← I.number 15 ρ r)
+  return flagInfo a.marks a.height
+
 /-- Numeric operands use the enclosing comparison policy. A comparison
 is a leaf only for Boolean traversal, not for the execution budget. -/
-def logic (I : Initializers) : Nat → Parse
+def logicWith (intEq : Bool) (I : Initializers) : Nat → Parse
   | 0 => fun _ _ => none
   | d+1 => fun ρ e => match e with
-    | .mk (.binary .lt l r) sp => do
-      let a := test sp l r (← I.number 15 ρ l) (← I.number 15 ρ r)
-      return flagInfo a.marks a.height
+    | .mk (.binary .lt l r) sp => numericPair I ρ sp l r
     | .mk (.unary .not e) sp | .mk (.block (.mk [] e _)) sp => do
-      let a ← logic I d ρ e
+      let a ← logicWith intEq I d ρ e
       return flagInfo (a.marks.mark sp .flag) (a.height+1)
-    | .mk (.binary .eq l r) sp => do
-      let a ← logic I d ρ l
-      let b ← logic I d ρ r
-      return flagInfo ((Wrapped.order 16 l r a.marks b.marks).mark sp .flag) (max a.height b.height+1)
+    | .mk (.binary .eq l r) sp =>
+      -- Preserve the Boolean choice, including its distinct probe depth.
+      match logicWith intEq I d ρ l, logicWith intEq I d ρ r with
+      | some a, some b =>
+        some (flagInfo ((Wrapped.order 16 l r a.marks b.marks).mark sp .flag) (max a.height b.height+1))
+      | _, _ => if intEq then numericPair I ρ sp l r else none
     | .mk (.binary .and l r) sp => do
-      let a ← logic I d ρ l
-      let b ← logic I d ρ r
+      let a ← logicWith intEq I d ρ l
+      let b ← logicWith intEq I d ρ r
       let chain := a.flat.thenWrite b.marks
       return ⟨chain.mark sp .flag,chain,max a.height b.height+1⟩
     | _ => formula 1 ρ e
 
-theorem logic_sound (run : logic I d ρ e = some a) :
+theorem logicWith_sound {intEq} (run : logicWith intEq I d ρ e = some a) :
     ∃ i, Logic ρ e a.marks a.flat a.height i ∧ i ≤ d := by
   induction d generalizing e a with
   | zero => contradiction
   | succ d ih =>
-    rw [logic] at run
+    rw [logicWith] at run
     dsimp only at run
     split at run
-    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+    · simp only [numericPair,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
       obtain ⟨_,l,_,r,rfl⟩ := run
       exact ⟨1,.cmp _ (operand15 l) (operand15 r),by omega⟩
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
@@ -50,11 +54,16 @@ theorem logic_sound (run : logic I d ρ e = some a) :
       obtain ⟨_,sub,rfl⟩ := run
       obtain ⟨_,inner,small⟩ := ih sub
       exact ⟨_,.group _ _ inner,Nat.succ_le_succ small⟩
-    · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
-      obtain ⟨_,l,_,r,rfl⟩ := run
-      obtain ⟨_,left,il⟩ := ih l
-      obtain ⟨_,right,ir⟩ := ih r
-      exact ⟨_,.equal _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
+    · split at run
+      · rename_i l r
+        cases run
+        obtain ⟨_,left,il⟩ := ih l
+        obtain ⟨_,right,ir⟩ := ih r
+        exact ⟨_,.equal _ left right,Nat.succ_le_succ (Nat.max_le.mpr ⟨il,ir⟩)⟩
+      · split at run <;> try contradiction
+        simp only [numericPair,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
+        obtain ⟨_,l,_,r,rfl⟩ := run
+        exact ⟨1,.intEq _ (operand15 l) (operand15 r),by omega⟩
     · simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at run
       obtain ⟨_,l,_,r,rfl⟩ := run
       obtain ⟨_,left,il⟩ := ih l
@@ -63,19 +72,25 @@ theorem logic_sound (run : logic I d ρ e = some a) :
     · obtain ⟨base,small⟩ := formula_sound run
       exact ⟨_,.base base,by omega⟩
 
+def logic := logicWith false
+
+theorem logic_sound (run : logic I d ρ e = some a) :
+    ∃ i, Logic ρ e a.marks a.flat a.height i ∧ i ≤ d :=
+  logicWith_sound run
+
 /-- Keep the existing top-level representation (including its unused
 flat field). Only retry connective roots after an unsuccessful choice. -/
-def pickLogic (I : Initializers) (num : Parse) (ρ : Context) (e : SExpr) : Option (Kind × Info) :=
+def pickWith (intEq : Bool) (I : Initializers) (num : Parse) (ρ : Context) (e : SExpr) : Option (Kind × Info) :=
   match pickComparison I num ρ e with
   | some u => some u
   | none => match e with
     | .mk (.binary .lt _ _) _ => none
-    | _ => (logic I 16 ρ e).map (Prod.mk .flag)
+    | _ => (logicWith intEq I 16 ρ e).map (Prod.mk .flag)
 
-theorem pickLogic_sound {num : Parse} {j}
+theorem pickWith_sound {intEq} {num : Parse} {j}
     (nums : ∀ {σ x b}, num σ x = some b → Value .num σ x b)
-    (ok : pickLogic I num ρ e = some (j,a)) : Value j ρ e a := by
-  unfold pickLogic at ok
+    (ok : pickWith intEq I num ρ e = some (j,a)) : Value j ρ e a := by
+  unfold pickWith at ok
   split at ok
   · rename_i run
     cases ok
@@ -83,8 +98,15 @@ theorem pickLogic_sound {num : Parse} {j}
   · split at ok <;> try contradiction
     obtain ⟨_,run,eq⟩ := Option.map_eq_some_iff.mp ok
     cases eq
-    obtain ⟨_,tree,small⟩ := logic_sound run
+    obtain ⟨_,tree,small⟩ := logicWith_sound run
     exact tree.value small
+
+def pickLogic := pickWith false
+
+theorem pickLogic_sound {num : Parse} {j}
+    (nums : ∀ {σ x b}, num σ x = some b → Value .num σ x b)
+    (ok : pickLogic I num ρ e = some (j,a)) : Value j ρ e a :=
+  pickWith_sound nums ok
 
 def logicalLayer (I : Initializers) : Initializers :=
   ⟨pickLogic I,fun nums ok => pickLogic_sound nums ok⟩
@@ -95,15 +117,11 @@ def logicalLayers : Nat → Initializers
 
 def logical := logicalLayers 16
 
-theorem logical_pick {pair}
+theorem comparison_pick_of {pair} {K L : Initializers}
     (sub : Preserves (I.number 15) (J.number 15))
-    (keep : Preserves ((layer I).number d) ((logicalLayer J).number d))
-    (ok : (layer I).pick ((layer I).number d) ρ e = some pair) :
-    (logicalLayer J).pick ((logicalLayer J).number d) ρ e = some pair := by
-  change pickComparison _ _ _ _ = _ at ok
-  change pickLogic _ _ _ _ = _
-  suffices hit : pickComparison J ((logicalLayer J).number d) ρ e = some pair by
-    unfold pickLogic; rw [hit]
+    (keep : Preserves (K.number d) (L.number d))
+    (ok : pickComparison I (K.number d) ρ e = some pair) :
+    pickComparison J (L.number d) ρ e = some pair := by
   unfold pickComparison at ok ⊢
   split at ok
   · rename_i found
@@ -119,6 +137,16 @@ theorem logical_pick {pair}
       cases n <;> rfl
     simp only [miss,comparisonInit,sub l,sub r,Option.bind_eq_bind,Option.bind_some,pure]
     rfl
+
+theorem logical_pick {pair}
+    (sub : Preserves (I.number 15) (J.number 15))
+    (keep : Preserves ((layer I).number d) ((logicalLayer J).number d))
+    (ok : (layer I).pick ((layer I).number d) ρ e = some pair) :
+    (logicalLayer J).pick ((logicalLayer J).number d) ρ e = some pair := by
+  change pickComparison _ _ _ _ = _ at ok
+  change pickWith false _ _ _ _ = _
+  unfold pickWith
+  rw [comparison_pick_of sub keep ok]
 
 theorem logical_number (n : Nat) :
     Preserves ((layers n).number d) ((logicalLayers n).number d) := by

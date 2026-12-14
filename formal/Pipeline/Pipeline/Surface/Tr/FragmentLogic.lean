@@ -19,6 +19,9 @@ inductive Logic (ρ : Context) : SExpr → Writes → Writes → Nat → Nat →
   | cmp {l r u v} (sp : Span) (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
       Logic ρ (.mk (.binary .lt l r) sp) (test sp l r u v).marks (test sp l r u v).marks
         (test sp l r u v).height 1
+  | intEq {l r u v} (sp : Span) (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
+      Logic ρ (.mk (.binary .eq l r) sp) (test sp l r u v).marks (test sp l r u v).marks
+        (test sp l r u v).height 1
   | neg {e w f n d} (sp : Span) (inner : Logic ρ e w f n d) :
       Logic ρ (.mk (.unary .not e) sp) (w.mark sp .flag) (w.mark sp .flag) (n+1) (d+1)
   | group {e w f n d} (sp body : Span) (inner : Logic ρ e w f n d) :
@@ -41,6 +44,7 @@ theorem Logic.nodes (tree : Logic ρ e w f n d)
   induction tree generalizing depth want t with
   | base a => exact a.nodes run
   | cmp sp l r => exact (lessThan sp l r).size run
+  | intEq sp l r => exact (compareValue sp (.inr rfl) l r).size run
   | neg _ _ ih =>
     cases depth with
     | zero => contradiction
@@ -75,6 +79,9 @@ theorem Logic.ranges (tree : Logic ρ e w f n d) (loc : Syntax.Located p e) :
   | base a => exact a.ranges loc
   | cmp sp l r =>
     have fit := (lessThan sp l r).range loc
+    exact ⟨fit,fit⟩
+  | intEq sp l r =>
+    have fit := (compareValue sp (.inr rfl) l r).range loc
     exact ⟨fit,fit⟩
   | @neg e _ _ _ _ sp _ ih =>
     cases e
@@ -116,6 +123,8 @@ theorem Logic.runs (tree : Logic ρ e w f n d) (small : d ≤ 16) (loc : Syntax.
   | base a => exact (Fusion.Formula.lift (ρ := ρ) a).runs small loc
   | cmp sp l r =>
     exact stop (by intro tail; rw [chain.go.eq_def]; rfl) (comparison l r loc)
+  | intEq sp l r =>
+    exact stop (by intro tail; rw [chain.go.eq_def]; rfl) (compareAt (.inr rfl) l r loc)
   | neg sp _ ih => exact LinkTail.negBy sp (ih (by omega) loc.unary).1
   | group sp body _ ih =>
     exact LinkTail.groupBy sp body (fun seen => seen) (ih (by omega) loc.group).1
@@ -136,6 +145,9 @@ theorem Logic.translate (tree : Logic ρ e w f n d)
   | base a => exact (Fusion.Formula.lift a).translate env plain scalar ok safe saved fuel depth
   | cmp sp left right =>
     exact (lessThan sp left right).translate env plain scalar ok safe (or_self_iff.mp saved) fuel depth
+  | intEq sp left right =>
+    exact (compareValue sp (.inr rfl) left right).translate env plain scalar ok safe
+      (or_self_iff.mp saved) fuel depth
   | neg _ _ ih =>
     obtain ⟨d,rfl⟩ : ∃ j, fuel = j+2 := ⟨fuel-2,by omega⟩
     obtain ⟨t,term⟩ := ih ok.unary (.inl (or_self_iff.mp saved).tail) d (by omega)

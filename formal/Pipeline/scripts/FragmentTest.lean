@@ -1044,7 +1044,16 @@ open Surface
             ``Sorted.logical_analysis, ``Sorted.logical_coverage,
             ``Witness.LogicInit.valid, ``Witness.LogicInit.missed,
             ``Witness.LogicInit.outside, ``Witness.LogicInit.order,
-            ``Witness.LogicInit.rejected, ``Witness.LogicInit.complete] do
+            ``Witness.LogicInit.rejected, ``Witness.LogicInit.complete,
+            ``Sorted.compareAt, ``Sorted.compareValue,
+            ``Sorted.logicWith_sound, ``Sorted.pickWith_sound,
+            ``Sorted.comparison_pick_of, ``Sorted.logic_preserved,
+            ``Sorted.Logic.numbers, ``Sorted.equality_pick,
+            ``Sorted.equality_number, ``Sorted.equality_inspect,
+            ``Sorted.equality_analysis, ``Sorted.equality_coverage,
+            ``Witness.EqualityInit.valid, ``Witness.EqualityInit.missed,
+            ``Witness.EqualityInit.outside, ``Witness.EqualityInit.order,
+            ``Witness.EqualityInit.rejected, ``Witness.EqualityInit.complete] do
     let axs ← Lean.collectAxioms n
     for a in axs do
       unless std.contains a do throwError "{n} depends on {a}"

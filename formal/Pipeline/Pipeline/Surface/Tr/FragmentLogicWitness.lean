@@ -9,35 +9,41 @@ open Compare (graphWith stepWith)
 open FormulaGuard (outer outerMarks)
 open Sorted (logical comparisons)
 
-def inner (name next tail : String) :=
-  let cmp := Expr.mk (.binary .lt (ref name 161) (.mk (.int 2) ⟨162,163⟩)) ⟨161,163⟩
+def innerWith (op : _root_.Surface.BinaryOp) (name next tail : String) :=
+  let cmp := Expr.mk (.binary op (ref name 161) (.mk (.int 2) ⟨162,163⟩)) ⟨161,163⟩
   let t := {InnerGuard.binding false "y" with value := .mk (.unary .not cmp) ⟨160,163⟩}
   let v := Expr.mk (.block (.mk [t.stmt,(SeriesGuard.next next).stmt]
     (ref "u" 165) ⟨157,167⟩)) ⟨157,167⟩
   InnerGuard.initGuard (.mk (.binary .add v (.mk (.int 1) ⟨167,168⟩)) ⟨157,168⟩) tail
 
+def inner (name next tail : String) := innerWith .lt name next tail
+
 /-- The left conjunction has no root write. Its left comparison still
 writes its own root, after visiting the right operand first. -/
-def chain (localFlag : String) : SExpr :=
-  let l := Expr.mk (.binary .lt (.mk (.int 2) ⟨154,155⟩) (ref "y" 155)) ⟨154,156⟩
+def chainWith (op : _root_.Surface.BinaryOp) (localFlag : String) : SExpr :=
+  let l := Expr.mk (.binary op (.mk (.int 2) ⟨154,155⟩) (ref "y" 155)) ⟨154,156⟩
   let r := Expr.mk (.binary .lt (ref "y" 161) (.mk (.int 2) ⟨162,163⟩)) ⟨161,163⟩
   .mk (.binary .and (.mk (.binary .and l (ref localFlag 157)) ⟨154,158⟩)
     (.mk (.unary .not r) ⟨160,163⟩)) ⟨154,163⟩
 
+def chain (localFlag : String) : SExpr := chainWith .lt localFlag
+
 /-- The grouped Boolean name None asks for context even as a lexical
 hit. Both orders check the comparison before the group. -/
-def equality (rev : Bool) (name : String) : List SStmt :=
+def equalityWith (op : _root_.Surface.BinaryOp) (rev : Bool) (name : String) : List SStmt :=
   let first : Sequential.Binding :=
     ⟨ident "None" 130,⟨130,134⟩,⟨130,134⟩,FlagGuard.literal.value,⟨127,140⟩⟩
   let p := if rev then 154 else 157
   let q := if rev then 161 else 154
   let g := Expr.mk (.block (.mk [] (ref name (p+1)) ⟨p,p+6⟩)) ⟨p,p+6⟩
-  let c := Expr.mk (.binary .lt (ref "y" q) (.mk (.int 2) ⟨q+1,q+2⟩)) ⟨q,q+2⟩
+  let c := Expr.mk (.binary op (ref "y" q) (.mk (.int 2) ⟨q+1,q+2⟩)) ⟨q,q+2⟩
   let rhs := Expr.mk (.binary .eq (if rev then g else c) (if rev then c else g)) ⟨154,163⟩
   let y : Sequential.Binding := ⟨ident "y" 152,⟨152,153⟩,⟨152,153⟩,rhs,⟨151,164⟩⟩
   let x : Sequential.Binding := ⟨ident "x" 165,⟨165,166⟩,⟨165,166⟩,.mk (.int 1) ⟨167,168⟩,⟨164,169⟩⟩
   [.require (.mk (.block (.mk [first.stmt,(BlendGuard.second "y").stmt,y.stmt,x.stmt]
     (LeafGuard.pair 170 "y" "x") ⟨125,178⟩)) ⟨125,178⟩) ⟨116,179⟩]
+
+def equality (rev : Bool) (name : String) : List SStmt := equalityWith .lt rev name
 
 inductive Case where
   | nested | flat | left | right

@@ -38,9 +38,10 @@ inductive Guard : SExpr → Info → Prop where
   | block {stmt ss e a} (body sp : Span) (tree : Line .flag empty (stmt :: ss) e a) :
       Guard (.mk (.block (.mk (stmt :: ss) e body)) sp) (guardInfo sp a)
 
-theorem comparison (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
-    (loc : Syntax.Located p (.mk (.binary .lt l r) sp)) :
-    Direct s (view h) (Fusion.access h ρ) (.mk (.binary .lt l r) sp)
+theorem compareAt {op : _root_.Surface.BinaryOp} (kind : op = .lt ∨ op = .eq)
+    (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
+    (loc : Syntax.Located p (.mk (.binary op l r) sp)) :
+    Direct s (view h) (Fusion.access h ρ) (.mk (.binary op l r) sp)
       (test sp l r u v).marks (test sp l r u v).height := by
   intro st id d want slots fuel ctx
   simp only [test] at fuel
@@ -51,18 +52,26 @@ theorem comparison (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
   apply fresh_bool_step slots.mark.1 (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
   simp only [Expr.k]
-  rw [binaryAt,defaultBinaryAt] <;> try solve | simp
   have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
       (Except.ok x >>= k) = k x := rfl
-  simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
-  rw [binaryValuesAt]
-  rfl
+  rcases kind with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  all_goals
+    simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
+    rw [binaryValuesAt]
+    rfl
+
+theorem comparison (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v)
+    (loc : Syntax.Located p (.mk (.binary .lt l r) sp)) :
+    Direct s (view h) (Fusion.access h ρ) (.mk (.binary .lt l r) sp)
+      (test sp l r u v).marks (test sp l r u v).height :=
+  compareAt (.inl rfl) left right loc
 
 /-- The same comparison is checked directly as an initializer and as
 the right operand of a guard. Both use the recorded pair order but
 translate the operands in source order. -/
-theorem lessThan (sp : Span) (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
-    Value .flag ρ (.mk (.binary .lt l r) sp) (test sp l r u v) where
+theorem compareValue {op : _root_.Surface.BinaryOp} (sp : Span) (kind : op = .lt ∨ op = .eq)
+    (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
+    Value .flag ρ (.mk (.binary op l r) sp) (test sp l r u v) where
   size := by
     intro s m depth env want t run
     cases depth with
@@ -76,21 +85,33 @@ theorem lessThan (sp : Span) (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r
     intro p loc
     obtain ⟨a,b⟩ := operands loc
     exact (Wrapped.fits_order (depth := 15) loc (left.ranges a).1 (right.ranges b).1 .flag).1
-  run := fun loc slots fuel ctx => ⟨none,none,(comparison left right loc slots fuel ctx).1⟩
+  run := fun loc slots fuel ctx => ⟨none,none,(compareAt kind left right loc slots fuel ctx).1⟩
   translate := by
     intro s h id Γ cx outer env plain scalar loc safe saved fuel depth
     simp only [test] at depth
     obtain ⟨a,b⟩ := operands loc
     obtain ⟨hl,hr⟩ := Wrapped.seen_order saved.tail
     obtain ⟨j,rfl⟩ : ∃ j, fuel = j+3 := ⟨fuel-3,by omega⟩
-    obtain ⟨m,mrun⟩ := left.direct.translate env plain scalar a safe hl j (by omega)
     obtain ⟨n,nrun⟩ := right.direct.translate env plain scalar b safe hr j (by omega)
-    refine ⟨Tm.lt m n,?_⟩
-    rw [tr,plain.want]
-    change trBinary (j+2) .empty Γ cx .lt l r = _
-    rw [trBinary]
-    simp only [safe _ (within a),safe _ (within b),at_int j mrun,at_int j nrun]
-    rfl
+    rcases kind with rfl | rfl
+    · obtain ⟨m,mrun⟩ := left.direct.translate env plain scalar a safe hl j (by omega)
+      refine ⟨Tm.lt m n,?_⟩
+      rw [tr,plain.want]
+      change trBinary (j+2) .empty Γ cx .lt l r = _
+      rw [trBinary]
+      simp only [safe _ (within a),safe _ (within b),at_int j mrun,at_int j nrun]
+      rfl
+    · obtain ⟨m,mrun⟩ := left.direct.translate env plain scalar a safe hl (j+1) (by omega)
+      refine ⟨Tm.eq m n,?_⟩
+      rw [tr,plain.want]
+      change trBinary (j+2) .empty Γ cx .eq l r = _
+      rw [trBinary]
+      simp only [safe _ (within a),safe _ (within b),mrun,Bind.bind,Except.bind,DualTail.target,at_int j nrun]
+      rfl
+
+theorem lessThan (sp : Span) (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :
+    Value .flag ρ (.mk (.binary .lt l r) sp) (test sp l r u v) :=
+  compareValue sp (.inl rfl) left right
 
 theorem result (x : LocalRef) (root sp : Span) (hit : x.use.text ∈ ρ .flag)
     (left : Numeric 15 ρ l u) (right : Numeric 15 ρ r v) :

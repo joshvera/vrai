@@ -13,7 +13,7 @@ import Pipeline.Surface.Tr.FragmentIntScopeOrder
 import Pipeline.Surface.Tr.FragmentDerivedOrder
 import Pipeline.Surface.Tr.FragmentFuelWitness
 import Pipeline.Surface.Tr.FragmentGuardWitness
-import Pipeline.Surface.Tr.FragmentLogicWitness
+import Pipeline.Surface.Tr.FragmentEqualityWitness
 import Pipeline.Surface.Tr.FragmentScalarIdentity
 
 /-!
@@ -1988,4 +1988,22 @@ theorem complete (k : Case) :
   SortedGuard.finish (valid k) (order k) (by cases k <;> intro bad <;> contradiction)
 
 end Witness.LogicInit
+
+namespace Witness.EqualityInit
+open LogicInit (Case marks)
+open LocalGuards (Recorded)
+open Sorted (equalities)
+open CompareGuards (atFuel)
+
+theorem complete (k : Case) :
+    ∃ src st t, Valid (graph k) "demo" src ∧ Front.run (graph k) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graph k) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ t.model.S = .int ∧ Recorded src.layout (Compare.stepWith (guards k)) (marks k) st ∧
+      equalities.scanner.budget (guards k) ≤ 772 ∧
+      (∀ fuel, equalities.scanner.budget (guards k) ≤ fuel → ∃ u, atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ fuel = .ok u) ∧
+      stepActOf st .int src.next.resolved (Model.selfTy .int) true =
+        atFuel (Compare.stepWith (guards k)) st (guards k) ⟨180,184⟩ 1000 :=
+  SortedGuard.finish (valid k) (order k) (by cases k <;> intro bad <;> contradiction)
+
+end Witness.EqualityInit
 end Pipeline.Surface.Tr.Fragment
