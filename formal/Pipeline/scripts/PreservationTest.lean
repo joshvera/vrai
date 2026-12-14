@@ -88,7 +88,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.InputAt.children, ``ChoiceList.InputAt.block, ``ChoiceList.Leaf.checked,
       ``ChoiceList.Direct.checked, ``ChoiceList.Checked.ofAt,
       ``ChoiceList.direct_strict_arms, ``ChoiceList.direct_strict_control,
-      ``ChoiceList.direct_guarded_arms, ``ChoiceList.direct_guarded_control] do
+      ``ChoiceList.direct_guarded_arms, ``ChoiceList.direct_guarded_control,
+      ``ChoiceList.InputAt.initializer, ``ChoiceList.InputAt.condition, ``ChoiceList.checked_lt_at,
+      ``ChoiceList.guarded_checked_at, ``ChoiceList.bind_checked_at,
+      ``ChoiceList.compute_arms, ``ChoiceList.compute_control, ``ChoiceList.gate_arms, ``ChoiceList.gate_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -687,7 +690,60 @@ private def directMutations : IO Unit := do
       (Fragment.bounded over "demo").isNone do
     throw (IO.userError "expected direct choice depth rejection")
 
+private def leafMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.leafComputations
+  for (n,ns,err) in [(7,[4,9,13,4,9,9],false),(max-6,[4,max-4,max,4,max-4,max-4],false),
+      (max-5,[4,max-3,4,max-3,max-3],true)] do
+    let _ ← check "nested computation" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "nested computation refused")
+  localReads st ([162,174,183,208,223].map fun pos => (pos,"x"))
+  let .ok t := trFull st | throw (IO.userError "nested computation translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [first,.any [prev,.letAct z b ret,lit,near],far]) := m.next
+    | throw (IO.userError "missing interior computation")
+  let swap := TypedTLA.Action.letAct x a (.any [first,.any [prev,lit,.letAct z b ret,near],far])
+  unless decide (m.evA (targetEnv 7) swap =
+      ([.int 4,.int 9,.int 4,.int 13,.int 9,.int 9],false)) do
+    throw (IO.userError "reordered siblings did not discriminate the raw list")
+  let leak := TypedTLA.Action.letAct x a (.any [first,.any [prev,.letAct z b (.any [ret,lit,near])],far])
+  unless decide (m.evA (targetEnv 7) leak =
+      ([.int 4,.int 9,.int 13,.int 4,.int 13,.int 9],false)) &&
+      decide (m.evA (targetEnv (max-5)) leak = ([.int 4,.int (max-3),.int (max-3)],true)) do
+    throw (IO.userError "extended binding did not capture or suppress the next siblings")
+  let deep := ChoiceList.model ChoiceList.leafGuards
+  let some src := Fragment.bounded deep "demo" | throw (IO.userError "invalid nested guard")
+  unless src.size.depth == 16 do throw (IO.userError "expected full guard depth")
+  for (n,ns,err) in [(6,[12,5,8,8,8],false),(7,[12,5,9,9],false),
+      (max-3,[12,5,max-1,max-1],false),(max-2,[12,5,max,max],true)] do
+    let _ ← check "nested guarded read" deep n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run deep "demo" | throw (IO.userError "nested guard refused")
+  localReads st ([161,182,194,211,223].map fun pos => (pos,"x"))
+  let .ok t := trFull st | throw (IO.userError "nested guard translation refused")
+  let m := t.model.M
+  let .letAct x a (.any [.any [.letAct z b shadow,.any [lit,.any [.any [.any [.req (.lt l r) ret]]]],
+      near],far]) := m.next | throw (IO.userError "missing nested guarded read")
+  let replaceGate := fun guard => TypedTLA.Action.letAct x a
+    (.any [.any [.letAct z b shadow,.any [lit,.any [.any [.any [guard]]]],near],far])
+  unless decide (m.evA (targetEnv 7) (replaceGate (.req (.le l r) ret)) =
+      ([.int 12,.int 5,.int 9,.int 9,.int 9],false)) do
+    throw (IO.userError "inclusive guard did not admit a duplicate")
+  -- Replaying the previous constant binding around the guard hides only
+  -- the error at MAX-2. At 6 it suppresses a successful read instead.
+  let stale := replaceGate (.letAct z b (.req (.lt l r) ret))
+  unless decide (m.evA (targetEnv (max-2)) stale = ([.int 12,.int 5,.int max,.int max],false)) &&
+      decide (m.evA (targetEnv 6) stale = ([.int 12,.int 5,.int 8,.int 8],false)) do
+    throw (IO.userError "stale guard lookup did not distinguish success and overflow")
+  let over := ChoiceList.model (ChoiceList.gateContext (ChoiceList.anyAt ⟨177,202⟩
+    [ChoiceList.anyAt ⟨178,201⟩ [ChoiceList.anyAt ⟨179,200⟩ [ChoiceList.anyAt ⟨180,199⟩
+      [ChoiceList.leafGate]]]]))
+  let some raw := Fragment.read over "demo" | throw (IO.userError "unreadable guard depth control")
+  unless raw.size.depth == 17 && raw.size.nodes ≤ 256 && Fragment.wellFormed over &&
+      (Fragment.bounded over "demo").isNone do
+    throw (IO.userError "expected guard depth rejection")
+
 #eval show IO Unit from do
+  leafMutations
   directMutations
   nestedGuardMutations
   interleavedMutations

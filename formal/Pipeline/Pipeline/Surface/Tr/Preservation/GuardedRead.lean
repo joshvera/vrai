@@ -37,9 +37,9 @@ open IntLet (inScope)
 
 variable {s : Schema} {e l r : SExpr} {w : Writes} {lo pos n : Nat} {sp : Span}
 
-theorem Input.condition (a : Input s (guardedRead lo pos e)) :
-    ∃ t, expr s true 14 [("x",.int),("self",.state)] false (some .bool) e = some t ∧
-      t.size.depth ≤ 8 := by
+theorem InputAt.condition {j d} (a : InputAt s j (d+1) (guardedRead lo pos e)) :
+    ∃ t, expr s true d [("x",.int),("self",.state)] false (some .bool) e = some t ∧
+      t.size.depth + j ≤ 8 := by
   unfold guardedRead at a
   obtain ⟨_,run,size⟩ := a.block
   simp only [Fragment.block,List.forIn_cons,List.forIn_nil,Option.bind_eq_bind,
@@ -49,8 +49,13 @@ theorem Input.condition (a : Input s (guardedRead lo pos e)) :
   have inner := child_depth (x := t.size) (.head [])
   have outer := child_depth (x := node [t.size]) (.tail out.size (.head []))
   refine ⟨t,test,?_⟩
-  change (node [out.size,node [t.size]]).depth ≤ 10 at size
+  change (node [out.size,node [t.size]]).depth + j ≤ 10 at size
   omega
+
+theorem Input.condition (a : Input s (guardedRead lo pos e)) :
+    ∃ t, expr s true 14 [("x",.int),("self",.state)] false (some .bool) e = some t ∧
+      t.size.depth ≤ 8 := by
+  exact InputAt.condition (j := 0) a
 
 /-- For less-than the name index of Test is unused. Each operand
 resolves in the aligned scope, including names other than x. Depth
@@ -103,6 +108,20 @@ theorem aligned_lt {t env sc k} (ctx : Aligned env sc) (fuel : 33 ≤ k)
       ∃ term, Guard id cx "n" Δ 14 (k+3) (.mk (.binary .lt l r) sp) term := by
   exact aligned_lt_at ctx fuel test loc run (by omega) (by decide)
 
+theorem checked_lt_at {t d k} (fuel : 33 ≤ k) (test : Test "x" (.mk (.binary .lt l r) sp) w n)
+    (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))
+    (run : expr s true d [("x",.int),("self",.state)] false (some .bool)
+      (.mk (.binary .lt l r) sp) = some t) (size : t.size.depth + 2 ≤ d) (cap : d ≤ 14) :
+    n ≤ t.size.depth ∧ LocalTail.Bound "x" w ∧
+    ∀ {id cx Δ}, Visible [("x",.int)] cx Δ → NumericSites cx → Mixed.Names cx w.names →
+      ∃ term, Guard id cx "n" Δ d (k+3) (.mk (.binary .lt l r) sp) term := by
+  obtain ⟨height,visible,form⟩ := aligned_lt_at Aligned.start fuel test loc run size cap
+  refine ⟨height,?_,form⟩
+  intro p mem
+  have hit := visible p mem
+  simp only [List.lookup_cons] at hit
+  split at hit <;> first | contradiction | exact eq_of_beq (by assumption)
+
 theorem checked_lt {t} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
     (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))
     (run : expr s true 14 [("x",.int),("self",.state)] false (some .bool)
@@ -110,12 +129,7 @@ theorem checked_lt {t} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
     n ≤ t.size.depth ∧ LocalTail.Bound "x" w ∧
     ∀ {id cx Δ}, Visible [("x",.int)] cx Δ → NumericSites cx → Mixed.Names cx w.names →
       ∃ term, Guard id cx "n" Δ 14 992 (.mk (.binary .lt l r) sp) term := by
-  obtain ⟨height,visible,form⟩ := aligned_lt (k := 989) Aligned.start (by decide) test loc run size
-  refine ⟨height,?_,form⟩
-  intro p mem
-  have hit := visible p mem
-  simp only [List.lookup_cons] at hit
-  split at hit <;> first | contradiction | exact eq_of_beq (by assumption)
+  exact checked_lt_at (k := 989) (by decide) test loc run (by omega) (by decide)
 
 theorem condition_lt (test : Test "x" (.mk (.binary .lt l r) sp) w n)
     (loc : Syntax.Located ⟨89,233⟩ (.mk (.binary .lt l r) sp))

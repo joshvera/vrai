@@ -610,5 +610,82 @@ theorem direct_guarded_control :
     atInput v c 1 [4,3,3] false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+/-- The initializer reads the ambient x. Its shadow ends before the next two
+siblings, even if the initializer overflows. -/
+def leafComputations :=
+  [result 143 4,anyAt ⟨154,215⟩ [readX 155,compute 173 176 (Levels.shift 173 4),
+    result 188 4,readX 201],readX 216]
+
+theorem compute_arms : ∃ w, Arms 143 leafComputations w ∧ w.names =
+    [(⟨223,224⟩,"x"),(⟨208,209⟩,"x"),(⟨183,184⟩,"x"),(⟨174,175⟩,"x"),(⟨162,163⟩,"x")] := by
+  obtain ⟨_,tree⟩ := Levels.shift_tree 173 4
+  have bind := Leaf.bind (lo := 173) (pos := 176) tree (by intro r h; cases h)
+    ⟨2,⟨174,176⟩,rfl,by unfold Syntax.Inside; decide⟩
+  refine ⟨_,.cons (.literal 143 4) ?_ (.cons (.direct ⟨154,215⟩
+    (.cons (.read 155) ?_ ?_ (.cons bind ?_ ?_ (.cons (.literal 188 4) ?_ ?_
+      (.cons (.read 201) ?_ ?_ (.nil _ _)))))) ?_ (.cons (.read 216) ?_ (.nil _))),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem compute_control :
+    ∃ w, Arms 143 leafComputations w ∧ ∃ src t, Valid (model leafComputations) "demo" src ∧
+      Corresponds (model leafComputations) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next =
+        ([.int 4,.int 9,.int 13,.int 4,.int 9,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775802) t.model.M.next =
+        ([.int 4,.int 9223372036854775804,.int 4,.int 9223372036854775804,
+          .int 9223372036854775804],true) := by
+  obtain ⟨w,a,_⟩ := compute_arms
+  have good : observed (model leafComputations) 7 ([4,9,13,4,9,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775802
+    [4,9223372036854775804,4,9223372036854775804,9223372036854775804] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
+/-- Five choices deep, the test and its return both read the outer x,
+independently of the preceding constant shadow. -/
+def leafGate := guardedRead 181 187
+  (.mk (.binary .lt (Levels.shift 181 1) (.mk (.int 10) ⟨184,186⟩)) ⟨182,186⟩)
+def gateContext (child : SExpr) :=
+  [anyAt ⟨143,215⟩ [compute 151 154 (.mk (.int 12) ⟨152,154⟩),
+    anyAt ⟨166,203⟩ [result 167 5,child],readX 204],readX 216]
+def leafGuards :=
+  gateContext (anyAt ⟨178,202⟩ [anyAt ⟨179,201⟩ [anyAt ⟨180,200⟩ [leafGate]]])
+
+theorem gate_arms : ∃ w, Arms 143 leafGuards w ∧ w.names =
+    [(⟨223,224⟩,"x"),(⟨211,212⟩,"x"),(⟨194,195⟩,"x"),(⟨182,183⟩,"x"),(⟨161,162⟩,"x")] := by
+  have shadow := Leaf.bind (lo := 151) (pos := 154) (.lit 12 ⟨152,154⟩)
+    (by intro r h; cases h) ⟨1,⟨152,154⟩,rfl,by unfold Syntax.Inside; decide⟩
+  obtain ⟨_,tree⟩ := Levels.shift_tree 181 1
+  have gate := Leaf.requireLt (lo := 181) (pos := 187)
+    (.compare ⟨182,186⟩ (.inl rfl) tree (.lit 10 ⟨184,186⟩))
+    ⟨3,⟨182,186⟩,rfl,by unfold Syntax.Inside; decide⟩
+  refine ⟨_,.cons (.direct ⟨143,215⟩ (.cons shadow ?_ ?_ (.fork ⟨166,203⟩
+    (.cons (.literal 167 5) ?_ ?_ (.fork ⟨178,202⟩ (.fork ⟨179,201⟩ (.fork ⟨180,200⟩
+      (.cons gate ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)) ?_ ?_ (.nil _ _)))
+    ?_ ?_ (.cons (.read 204) ?_ ?_ (.nil _ _))))) ?_ (.cons (.read 216) ?_ (.nil _)),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem gate_control :
+    ∃ w, Arms 143 leafGuards w ∧ ∃ src t, Valid (model leafGuards) "demo" src ∧
+      Corresponds (model leafGuards) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 6) t.model.M.next =
+        ([.int 12,.int 5,.int 8,.int 8,.int 8],false) ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next =
+        ([.int 12,.int 5,.int 9,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775805) t.model.M.next =
+        ([.int 12,.int 5,.int 9223372036854775807,.int 9223372036854775807],true) := by
+  obtain ⟨w,a,_⟩ := gate_arms
+  have good : observed (model leafGuards) 6 ([12,5,8,8,8].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 7 [12,5,9,9] false ?_,
+    atInput v c 9223372036854775805 [12,5,9223372036854775807,9223372036854775807] true ?_⟩
+  all_goals rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

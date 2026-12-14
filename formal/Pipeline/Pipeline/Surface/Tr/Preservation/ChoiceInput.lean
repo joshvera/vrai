@@ -83,6 +83,12 @@ The statement index covers both binding-only and guarded bottoms. -/
 inductive Leaf : SExpr → Writes → Prop where
   | read (pos : Nat) : Leaf (readX pos) (localResult pos)
   | literal (pos : Nat) (n : Int) : Leaf (result pos n) ⟨returned pos,[]⟩
+  | bind {lo pos e w flat n} (tree : Operand e w flat n) (bare : Unambiguous e)
+      (loc : Syntax.Located ⟨lo,pos⟩ e) :
+      Leaf (compute lo pos e) (w.thenWrite (localResult pos))
+  | requireLt {lo pos l r sp w n} (test : Test "x" (.mk (.binary .lt l r) sp) w n)
+      (loc : Syntax.Located ⟨lo,pos⟩ (.mk (.binary .lt l r) sp)) :
+      Leaf (guardedRead lo pos (.mk (.binary .lt l r) sp)) (w.thenWrite (localResult pos))
   | levels (start : Nat) (qs : List Int) {g ss w}
       (shape : Statements g ss (start+4*qs.length) w) :
       Leaf (nestedAt start ss qs) (Levels.marks start w qs)
@@ -107,6 +113,11 @@ theorem Statements.room {g ss lo w} (shape : Statements g ss lo w) : lo ≤ 168 
 theorem Leaf.width {e w} (a : Leaf e w) : e.sp.lo + 10 ≤ e.sp.hi := by
   cases a with
   | read | literal => exact Nat.le_refl _
+  | @bind lo pos _ _ _ _ _ _ loc | @requireLt lo pos _ _ _ _ _ _ loc =>
+    obtain ⟨l,h,r⟩ := Mixed.within loc
+    change lo + 10 ≤ pos + 11
+    dsimp at l r
+    omega
   | levels start qs shape =>
     have room := shape.room
     change start + 10 ≤ Levels.stop qs.length
@@ -192,22 +203,26 @@ theorem inputs {es src} (v : Valid (model es) "demo" src) :
   change (node [node sizes,node [leaf,a.size]]).depth + 3 ≤ 16 at depth
   omega
 
-theorem Input.block {s p b} (a : Input s (blockAt p b)) :
-    ∃ t, Fragment.block s true (expr s true 14) [("x",.int),("self",.state)] true (some .state)
-      (.mk b.1 b.2 p) = some t ∧ t.size.depth ≤ 10 := by
-  obtain ⟨_,hit,size⟩ := a
+def InputAt (s : Schema) (j d : Nat) (e : SExpr) :=
+  ∃ t, expr s true d [("x",.int),("self",.state)] true (some .state) e = some t ∧
+    t.size.depth + j ≤ 11
+
+theorem InputAt.block {d j p s b} (input : InputAt s j (d+1) (blockAt p b)) :
+    ∃ t, Fragment.block s true (expr s true d) [("x",.int),("self",.state)] true (some .state)
+      (.mk b.1 b.2 p) = some t ∧ t.size.depth + j ≤ 10 := by
+  obtain ⟨_,hit,size⟩ := input
   unfold blockAt at hit
   rw [expr] at hit
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
   obtain ⟨v,ok,rfl⟩ := hit
   have smaller := child_depth (x := v.size) (.head [])
   refine ⟨v,ok,?_⟩
-  change (node [v.size]).depth ≤ 11 at size
+  change (node [v.size]).depth + j ≤ 11 at size
   omega
 
-theorem Input.initializer {s lo pos e} (a : Input s (compute lo pos e)) :
-    ∃ t, expr s true 14 [("x",.int),("self",.state)] false none e = some t ∧
-      t.size.depth ≤ 8 := by
+theorem InputAt.initializer {s j d lo pos e} (a : InputAt s j (d+1) (compute lo pos e)) :
+    ∃ t, expr s true d [("x",.int),("self",.state)] false none e = some t ∧
+      t.size.depth + j ≤ 8 := by
   unfold compute at a
   obtain ⟨_,run,size⟩ := a.block
   simp only [Fragment.block,List.forIn_cons,List.forIn_nil,Option.mapM_none,Option.bind_eq_bind,
@@ -217,7 +232,17 @@ theorem Input.initializer {s lo pos e} (a : Input s (compute lo pos e)) :
   have inner := child_depth (x := t.size) (.tail leaf (.head []))
   have outer := child_depth (x := node [leaf,t.size]) (.tail r.size (.head []))
   refine ⟨t,init,?_⟩
-  change (node [r.size,node [leaf,t.size]]).depth ≤ 10 at size
+  change (node [r.size,node [leaf,t.size]]).depth + j ≤ 10 at size
   omega
+
+theorem Input.block {s p b} (a : Input s (blockAt p b)) :
+    ∃ t, Fragment.block s true (expr s true 14) [("x",.int),("self",.state)] true (some .state)
+      (.mk b.1 b.2 p) = some t ∧ t.size.depth ≤ 10 := by
+  exact InputAt.block (j := 0) a
+
+theorem Input.initializer {s lo pos e} (a : Input s (compute lo pos e)) :
+    ∃ t, expr s true 14 [("x",.int),("self",.state)] false none e = some t ∧
+      t.size.depth ≤ 8 := by
+  exact InputAt.initializer (j := 0) a
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
