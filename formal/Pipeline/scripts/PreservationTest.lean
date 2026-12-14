@@ -33,6 +33,7 @@ import Pipeline.Surface.Tr.Preservation.PureDecl
 import Pipeline.Surface.Tr.Preservation.PureSurround
 import Pipeline.Surface.Tr.Preservation.PureThreshold
 import Pipeline.Surface.Tr.Preservation.PureCrossing
+import Pipeline.Surface.Tr.Preservation.ScalarLift
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -499,7 +500,20 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.adjusted_typed_edge,
       ``LexicalGuard.Returns.stationary_typed,
       ``LexicalGuard.Returns.adjusted_failure,
-      ``LexicalGuard.Returns.adjusted_global] do
+      ``LexicalGuard.Returns.adjusted_global,
+      ``LexicalGuard.ThreeArm.valid,
+      ``LexicalGuard.ThreeArm.exact_target,
+      ``LexicalGuard.ThreeArm.compared,
+      ``LexicalGuard.ThreeArm.refused,
+      ``LexicalGuard.ThreeArm.loaded,
+      ``LexicalGuard.ThreeArm.reset,
+      ``LexicalGuard.ThreeArm.enabled,
+      ``LexicalGuard.ThreeArm.disabled,
+      ``LexicalGuard.ThreeArm.changed,
+      ``LexicalGuard.ThreeArm.mutant_reaches_one,
+      ``LexicalGuard.ThreeArm.reachable,
+      ``LexicalGuard.ThreeArm.safe_ir,
+      ``LexicalGuard.ThreeArm.checked] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3381,6 +3395,38 @@ private def strideChecks : IO Unit := do
       throw (IO.userError "stride invalid initializer admitted")
   IO.println "stride invalid neighbors rejected = true"
 
+open LexicalGuard.ThreeArm (input program) in
+open ScalarDemo.Export (state) in
+private def liftChecks : IO Unit := do
+  let m ← check "lift enabled" input 0 [1,0,0] false
+  let _ ← check "lift disabled" input 1 [1,1] false
+  let load : SpockIR.Program → IO SpockIR.Ctx := fun p => do
+    let .ok ctx := SpockIR.Ctx.load p | throw (IO.userError "lift context refused")
+    pure ctx
+  let strict ← load (program true)
+  let mutant ← load (program false)
+  let stripped ← load {program true with model := {(program true).model with constraints := []}}
+  unless Pipeline.Lowering.checkLowering strict m do
+    throw (IO.userError "lift refused the accepted three-arm model")
+  IO.println "lift constrained three-arm model passed = true"
+  if Pipeline.Lowering.checkLowering mutant m then
+    throw (IO.userError "lift accepted a non-strict guard")
+  IO.println "lift non-strict guard refused = true"
+  if Pipeline.Lowering.checkLowering stripped m then
+    throw (IO.userError "lift lost the retained constraint")
+  IO.println "lift dropped constraint refused = true"
+  for c in [strict,mutant] do
+    unless decide (c.initStates.toOption = some [state 0]) &&
+        decide ((c.successors (state 0)).toOption = some [state 1,state 0,state 0]) &&
+        (c.stateIn (state 0)).toOption == some true &&
+        (c.inModel (state 0) (state 1)).toOption == some true do
+      throw (IO.userError "lift reset path changed")
+  IO.println "lift both IR paths reach one in order = true"
+  unless decide ((strict.successors (state 1)).toOption = some [state 1,state 1]) &&
+      decide ((mutant.successors (state 1)).toOption = some [state 1,state 1,state 1]) do
+    throw (IO.userError "lift guard multiplicity changed")
+  IO.println "lift reachable IR multiplicity differs = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3892,6 +3938,7 @@ private def deadlockControls : IO Unit := do
   crossingChecks
   offsetChecks
   strideChecks
+  liftChecks
   namedEquivalence
   namedForward
   invariantMove
