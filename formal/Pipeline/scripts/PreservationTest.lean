@@ -21,6 +21,7 @@ import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.RecursiveControl
+import Pipeline.Surface.Tr.Preservation.LexicalEvents
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -314,7 +315,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.GuardPair.failed,
       ``ReceiverSafety.Flat.Recursive.GuardPair.evaluate,
       ``ReceiverSafety.Flat.Recursive.intermediate_overflow,
-      ``ReceiverSafety.Flat.Recursive.intermediate_disabled] do
+      ``ReceiverSafety.Flat.Recursive.intermediate_disabled,
+      ``LexicalGuard.Operand.translate, ``LexicalGuard.Operand.evaluate, ``LexicalGuard.comparison,
+      ``LexicalGuard.shadow, ``LexicalGuard.require_scope, ``LexicalGuard.retained,
+      ``LexicalGuard.accepted, ``LexicalGuard.action_accepted, ``LexicalGuard.outside_trace,
+      ``LexicalGuard.block_boundary, ``LexicalGuard.block_arm, ``LexicalGuard.visible,
+      ``LexicalGuard.failed] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -2656,6 +2662,66 @@ private def nestedCalculations : IO Unit := do
     throw (IO.userError "invalid nested literal admitted")
   IO.println "nested mixed and flat writes, receiver and literal range checked = true"
 
+open LexicalGuard (actionArms pureArms) in
+private def lexicalGuards : IO Unit := do
+  let high := SpockIR.i64max
+  let bad := ChoiceList.model (actionArms (high-2) 2)
+  let good := ChoiceList.model (actionArms (-1) 2)
+  let inside := ChoiceList.model (pureArms (-1) 2)
+  let strict := ChoiceList.model (pureArms (high-2) 2)
+  let a ← check "lexical shadow" good 0 [1,1,2] false
+  let _ ← check "lexical equality" good 1 [1,3] false
+  let b ← check "lexical disabled" bad 0 [1,2] false
+  let _ ← check "lexical failed" bad 1 [1,3] true
+  let _ ← check "lexical outer" bad high [] true
+  let c ← check "lexical block restore" inside 0 [1,2,2] false
+  let _ ← check "lexical block equality" inside 1 [1,3] false
+  let d ← check "lexical block overflow" strict 1 [1,3] true
+  let events := fun (label : String) es n (t : Pipeline.Model) (want : List (List Int × Bool)) => do
+    let some src := Fragment.bounded (ChoiceList.model es) "demo"
+      | throw (IO.userError "lexical source refused")
+    let left := LexicalGuard.before src.layout es n
+    let right := LexicalGuard.after t.cfg n t.next
+    unless decide (left = want.map fun (ns,e) => (ns.map (row "n"),e)) &&
+        decide (right = some (want.map fun (ns,e) => (ns.map Val.int,e))) do
+      throw (IO.userError s!"lexical {label} event mismatch")
+    IO.println s!"lexical events {label} n={n} errors={want.map Prod.snd} matched=true"
+  let dirty : List (List Int × Bool) := [([1],false),([],true),([3],false)]
+  events "action" (actionArms (-1) 2) 0 a [([1],false),([1],false),([2],false)]
+  events "block" (pureArms (-1) 2) 0 c [([1],false),([2],false),([2],false)]
+  events "equality" (actionArms (-1) 2) 1 a [([1],false),([],false),([3],false)]
+  events "failed" (actionArms (high-2) 2) 1 b dirty
+  events "inner" (pureArms (high-2) 2) 1 d dirty
+  events "outer" (actionArms (high-2) 2) high b [([],true)]
+  checkEnd "lexical reached failure" bad [.int 1,.int 0] true true true (some (false,true,false))
+  checkEnd "lexical dirty repeat" bad [.int 1,.int 1,.int 0] true false true none
+  checkEnd "lexical clean repeat" good [.int 1,.int 1,.int 0] true true false (some (false,false,false))
+  checkEnd "lexical named violation" good [.int 2,.int 0] true true true (some (false,false,true))
+  let .letAct x init (.any [l,.letAct y v body,r]) := a.next
+    | throw (IO.userError "lexical shape lost")
+  let stale := a.evA (targetEnv 0) (.letAct x init (.any [l,.letAct "unused" v body,r]))
+  let leak := a.evA (targetEnv 0) (.letAct x init (.any [l,.letAct y v (.any [body,r])]))
+  unless decide (stale = ([.int 1,.int 2],false)) && decide (leak = ([.int 1,.int 1,.int 1],false)) do
+    throw (IO.userError "lexical mutation missed")
+  IO.println "lexical stale guard and leaked shadow distinguished = true"
+  for (g,mid) in [(good,[(182,183),(179,183)]),(inside,[(154,181),(182,183),(154,183)])] do
+    let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "lexical front refused")
+    let writes := st.typed.toList.map fun (_,p,_) => (p.lo,p.hi)
+    unless writes == [(79,80),(72,82),(128,132),(128,134),(137,138),(141,142),(128,142),
+        (150,151),(143,153),(156,157),(158,177),(156,177),(179,180)] ++ mid ++
+        [(192,193),(185,195),(205,206),(198,208),(265,269),(300,304),(300,306),(309,310),(300,310)] do
+      throw (IO.userError s!"lexical recordings mismatch {writes}")
+    for pos in [156,179,192,205] do
+      let some (.local_ "x") := st.resAt.get? (0,pos,pos+1)
+        | throw (IO.userError s!"lexical resolution missing {pos}")
+      let corrupt := {st with resAt := st.resAt.erase (0,pos,pos+1)}
+      let .error _ := trFull corrupt | throw (IO.userError s!"lexical unresolved read translated {pos}")
+  for arms in [actionArms,pureArms] do
+    let invalid := ChoiceList.model (arms (high+1) 2)
+    unless Fragment.wellFormed invalid && (Fragment.bounded invalid "demo").isNone do
+      throw (IO.userError "invalid lexical literal admitted")
+  IO.println "lexical action and block writes, local hits and range checked = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3153,6 +3219,7 @@ private def deadlockControls : IO Unit := do
   arithmeticGuards
   subtractionGuards
   nestedCalculations
+  lexicalGuards
   namedEquivalence
   namedForward
   invariantMove
