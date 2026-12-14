@@ -136,6 +136,20 @@ structure FileAgreement (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround)
   label : t.invNames = ["safe"]
   exactModel : ∃ next, t.model.M = Capture.target next
 
+/-- The same ordered traversal, with the actual translated comparison. -/
+structure ThresholdAgreement (limit : Int) (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround)
+    (m : BlockAt.MethodSites) (u z : Span) (x : Nat) (stmt : Span) (ps : TypeWrites) (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
+    (src : Source) (t : TFull) : Prop where
+  names : ∃ last, Front.run (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) "demo" = .ok last ∧
+    Mixed.Names (Capture.stepCx last) w.names
+  accepted : BlockAt.MethodSites.CorrespondsIn m.extent (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) src (w.types ++ ps) t
+  ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
+  global : t.model.M.GlobalC
+  paths : ReachTransport src t.model.M
+  safety : SourceSafe src ↔ Pipeline.SafeC t.model.M
+  label : t.invNames = ["safe"]
+  exactModel : ∃ next, t.model.M = BlockAt.MethodSites.thresholdModel limit next
+
 variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
 
 theorem FileAgreement.standard {m u z x stmt ps e es w t}
@@ -143,7 +157,14 @@ theorem FileAgreement.standard {m u z x stmt ps e es w t}
     MethodAgreement m u z x stmt ps e es w src t :=
   ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
 
-private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) "demo" src)
+theorem ThresholdAgreement.two {m u z x stmt ps e es w t}
+    (a : ThresholdAgreement 2 d o h m u z x stmt ps e es w src t) :
+    FileAgreement d o h m u z x stmt ps e es w src t :=
+  ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
+
+variable {limit : Int}
+
+private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) "demo" src)
     (walk : BlockAt.MethodSites.Traversal m u [bindSite x stmt e] (anyAt z es)
       (w.types ++ ps) w.names)
     (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ ps) →
@@ -152,19 +173,19 @@ private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalT
       ∃ next : Step, blockTr Γ (Capture.stepCx st) 1000 [bindSite x stmt e] (anyAt z es) = .ok next ∧
         (∀ n, Same "n" (execute src.layout 16 (receiver "n" n) [bindSite x stmt e] (anyAt z es))
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ OrderedFrom e src.layout es elabCfg next.a) :
-    ∃ t, FileAgreement d o h m u z x stmt ps e es w src t := by
-  obtain ⟨t,next,c,label,exactModel,ordered,resolved⟩ := BlockAt.MethodSites.realize_file
+    ∃ t, ThresholdAgreement limit d o h m u z x stmt ps e es w src t := by
+  obtain ⟨t,next,c,label,exactModel,ordered,resolved⟩ := BlockAt.MethodSites.realize_threshold
     (d := d) (o := o) (p := h) walk v
     (cert := fun a => OrderedFrom e src.layout es elabCfg a.a) make
-  obtain ⟨global,paths,safe⟩ := BlockAt.MethodSites.CorrespondsIn.safety_file
+  obtain ⟨global,paths,safe⟩ := BlockAt.MethodSites.CorrespondsIn.safety_threshold
     (m := m) (b := u) (ss := [bindSite x stmt e]) (e := anyAt z es) c v exactModel
   refine ⟨t,resolved,c,?_,global,paths,safe,label,next,exactModel⟩
   rw [exactModel]
   exact ordered
 
-theorem Returns.accepted_file {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
-    ∃ t, FileAgreement d o h m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
-  obtain ⟨_,_,_,a⟩ := Returns.file_room v
+theorem Returns.accepted_threshold {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src) :
+    ∃ t, ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  obtain ⟨_,_,_,a⟩ := Returns.threshold_room v
   apply close v (a.traverse_decl (m := m) u)
   intro id st hits dispatch names layout
   obtain ⟨reads,start⟩ := List.forall_mem_append.mp hits
@@ -179,6 +200,12 @@ theorem Returns.accepted_file {m : BlockAt.MethodSites} {u z : Span} {r : Return
       (dispatch _ (sub.trans first.span)) (dispatch _ (sub.trans a.start.binary.2.1.span))⟩
   obtain ⟨_,form⟩ := init
   exact composeChoice z p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+
+theorem Returns.accepted_file {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
+    ∃ t, FileAgreement d o h m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
+  obtain ⟨t,a⟩ := Returns.accepted_threshold (limit := 2) (d := d) (o := o) (h := h)
+    (m := m) (u := u) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v
+  exact ⟨t,a.two⟩
 
 theorem Returns.accepted_decl {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atDecl m u z p c q b) "demo" src) :
     ∃ t, MethodAgreement m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by

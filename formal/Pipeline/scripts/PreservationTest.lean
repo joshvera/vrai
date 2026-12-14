@@ -31,6 +31,7 @@ import Pipeline.Surface.Tr.Preservation.PureExtent
 import Pipeline.Surface.Tr.Preservation.PureBody
 import Pipeline.Surface.Tr.Preservation.PureDecl
 import Pipeline.Surface.Tr.Preservation.PureSurround
+import Pipeline.Surface.Tr.Preservation.PureThreshold
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -447,13 +448,33 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Returns.move_file_iff,
       ``LexicalGuard.Returns.valid_surround,
       ``LexicalGuard.Returns.owner_window,
-      ``LexicalGuard.Returns.adjacent_overlaps] do
+      ``LexicalGuard.Returns.adjacent_overlaps,
+      ``BlockAt.MethodSites.selection_threshold,
+      ``BlockAt.MethodSites.placed_threshold,
+      ``BlockAt.MethodSites.realize_threshold,
+      ``BlockAt.MethodSites.threshold_fits,
+      ``BlockAt.MethodSites.threshold_fixed,
+      ``BlockAt.MethodSites.threshold_eval,
+      ``BlockAt.MethodSites.CorrespondsIn.reach_threshold,
+      ``BlockAt.MethodSites.CorrespondsIn.safety_threshold,
+      ``LexicalGuard.Returns.threshold_room,
+      ``LexicalGuard.ThresholdAgreement.two,
+      ``LexicalGuard.Returns.accepted_threshold,
+      ``LexicalGuard.ThresholdPath.two,
+      ``LexicalGuard.ThresholdAgreement.outcome,
+      ``LexicalGuard.ThresholdAgreement.two_steps,
+      ``LexicalGuard.FileAgreement.asThreshold,
+      ``LexicalGuard.Returns.raw_threshold,
+      ``LexicalGuard.Returns.loop_threshold,
+      ``LexicalGuard.Returns.cross_threshold,
+      ``LexicalGuard.ThresholdAgreement.predicates,
+      ``LexicalGuard.Returns.threshold_window] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
     IO.println s!"{name}: {axioms.toList}"
 
-private def check (name : String) (g : Graph) (n : Int) (ns : List Int) (err : Bool) (report := true) :
+private def checkBound (limit : Int) (name : String) (g : Graph) (n : Int) (ns : List Int) (err : Bool) (report := true) :
     IO Pipeline.Model := do
   let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{name}: invalid source")
   let .ok t := accept g "demo" | throw (IO.userError s!"{name}: translation refused")
@@ -469,12 +490,16 @@ private def check (name : String) (g : Graph) (n : Int) (ns : List Int) (err : B
       decide (expansion a = if err then none else some a.1) do
     throw (IO.userError s!"{name}: expected {ns}, error={err}, source={repr a}, typed={repr b}")
   unless predicate src.layout src.constraint r == some true &&
-      predicate src.layout src.invariant r == some (decide (n < 2)) &&
+      predicate src.layout src.invariant r == some (decide (n < limit)) &&
       decide (m.constraints.map (m.ev (targetEnv n)) = [.ok (.bool true)]) &&
-      decide (m.invs.map (m.ev (targetEnv n)) = [.ok (.bool (decide (n < 2)))]) do
+      decide (m.invs.map (m.ev (targetEnv n)) = [.ok (.bool (decide (n < limit)))]) do
     throw (IO.userError s!"{name}: unexpected predicates")
   if report then IO.println s!"{name} n={n} -> {ns}, error={err}"
   return m
+
+private def check (name : String) (g : Graph) (n : Int) (ns : List Int) (err : Bool) (report := true) :
+    IO Pipeline.Model :=
+  checkBound 2 name g n ns err report
 
 /-- Change exactly the operator on the accepted next action. Refuse a
 missing mutation site or a control where the new action merely errors. -/
@@ -3200,6 +3225,35 @@ private def movedSurround : IO Unit := do
     unless (Fragment.bounded g "demo").isNone do throw (IO.userError "invalid surrounding layout admitted")
   IO.println "surround six invalid boundaries rejected = true"
 
+open LexicalGuard.Returns (near beyond) in
+private def thresholdChecks : IO Unit := do
+  let g := fun k c q b => beyond.atThreshold k .standard 42 ScalarDemo.Sites.spread
+    ScalarDemo.Sites.across ⟨73,250⟩ ⟨140,249⟩ near c q b
+  let loopAt := fun k => g k (-1) 1 4
+  let crossAt := fun k => g k 0 1 4
+  let loopPath := [Val.int 1,.int 1,.int 0]
+  let crossPath := [Val.int 2,.int 1,.int 0]
+  checkEnd "bound loop one" (loopAt 1) loopPath true true true (some (false,false,true))
+  checkEnd "bound loop two" (loopAt 2) loopPath true true false (some (false,false,false))
+  checkEnd "bound cross two" (crossAt 2) crossPath true true true (some (false,false,true))
+  checkEnd "bound cross three" (crossAt 3) crossPath true true false (some (false,false,false))
+  checkEnd "bound reset zero" (loopAt 0) [.int 0] true true true (some (false,false,true))
+  let _ ← checkBound 1 "bound duplicate" (loopAt 1) 1 [1,1,1] false
+  let _ ← checkBound 3 "bound disabled" (crossAt 3) 2 [1,3] false
+  let _ ← checkBound SpockIR.i64min "bound MIN" (loopAt SpockIR.i64min) 0 [1,0,0] false
+  let _ ← checkBound i64max "bound MAX" (loopAt i64max) 2 [1,2,2] false
+  let _ ← checkBound i64max "bound strict" (loopAt i64max) i64max [] true
+  let t ← checkBound 3 "bound mixed" (g 3 1 (i64max-2) 2) 1 [1,3] true
+  unless decide (LexicalGuard.after t.cfg 1 t.next =
+      some [([.int 1],false),([],true),([.int 3],false)]) do
+    throw (IO.userError "bound misplaced error")
+  IO.println "bound error between siblings = true"
+  for k in [SpockIR.i64min-1,i64max+1] do
+    unless (Fragment.bounded (loopAt k) "demo").isNone do
+      throw (IO.userError "bound outside Int64 admitted")
+  IO.println "bound invalid neighbors rejected = true"
+
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3707,6 +3761,7 @@ private def deadlockControls : IO Unit := do
   movedBody
   movedDecl
   movedSurround
+  thresholdChecks
   namedEquivalence
   namedForward
   invariantMove

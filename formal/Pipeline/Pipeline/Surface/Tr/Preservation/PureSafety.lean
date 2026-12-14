@@ -26,6 +26,20 @@ structure RestoredPath (src : Source) (t : TFull) (k : Int) : Prop where
   complete : clean t.model.M [.int k,.int 1,.int 0] = true
   named : replayNamedInvC t.model.M [.int k,.int 1,.int 0] 0 = decide (¬ k < 2)
 
+/-- The endpoint test uses the invariant from the selected request. -/
+structure ThresholdPath (limit : Int) (src : Source) (t : TFull) (k : Int) : Prop where
+  first : admitted src (successors src (row "n" 0)) (row "n" 1)
+  second : admitted src (successors src (row "n" 1)) (row "n" k)
+  reached : sourceReach src (row "n" k)
+  typed : typedReach t.model.M (.int k)
+  path : isTraceCB t.model.M [.int k,.int 1,.int 0] = true
+  complete : clean t.model.M [.int k,.int 1,.int 0] = true
+  named : replayNamedInvC t.model.M [.int k,.int 1,.int 0] 0 = decide (¬ k < limit)
+
+theorem ThresholdPath.two {k} (p : ThresholdPath 2 src t k) : RestoredPath src t k :=
+  ⟨p.first,p.second,p.reached,p.typed,p.path,p.complete,p.named⟩
+
+variable {limit : Int}
 variable {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
 
 theorem MethodAgreement.asFile {m u z x stmt ps e es w}
@@ -33,8 +47,8 @@ theorem MethodAgreement.asFile {m u z x stmt ps e es w}
     FileAgreement .standard 42 .standard m u z x stmt ps e es w src t :=
   ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
 
-theorem FileAgreement.outcome {m u z x stmt ps e es w n ns err}
-    (a : FileAgreement d o h m u z x stmt ps e es w src t)
+theorem ThresholdAgreement.outcome {m u z x stmt ps e es w n ns err}
+    (a : ThresholdAgreement limit d o h m u z x stmt ps e es w src t)
     (source : successors src (row "n" n) = (List.map (row "n") ns,err)) :
     t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,agree⟩ := a.accepted
@@ -43,13 +57,13 @@ theorem FileAgreement.outcome {m u z x stmt ps e es w n ns err}
   have eq : ns = xs := (List.map_inj_right (f := row "n") (by simp [row])).mp rows
   exact Prod.ext (eq.symm ▸ values) errors.symm
 
-theorem FileAgreement.two_steps {m : BlockAt.MethodSites} {u z x stmt ps e es w j k}
-    (a : FileAgreement d o h m u z x stmt ps e es w src t)
-    (v : Valid (d.graph (m.ownedDecl o h u [bindSite x stmt e] (ChoiceList.anyAt z es))) "demo" src)
+theorem ThresholdAgreement.two_steps {m : BlockAt.MethodSites} {u z x stmt ps e es w j k}
+    (a : ThresholdAgreement limit d o h m u z x stmt ps e es w src t)
+    (v : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] (ChoiceList.anyAt z es))) "demo" src)
     (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
     (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
-    RestoredPath src t k := by
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_file (d := d) (o := o) (p := h) (m := m) (outer := u) (ss := [bindSite x stmt e]) (e := ChoiceList.anyAt z es) v
+    ThresholdPath limit src t k := by
+  obtain ⟨reset,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed (d := d) (o := o) (h := h) (m := m) (b := u) (ss := [bindSite x stmt e]) (e := ChoiceList.anyAt z es) v
   have start : sourceReach src (row "n" 0) := by
     apply TypedTLA.Reachable.init
     rw [reset]
@@ -77,11 +91,32 @@ theorem FileAgreement.two_steps {m : BlockAt.MethodSites} {u z x stmt ps e es w 
     rfl
   refine ⟨first,second,reached,typed,path,done,?_⟩
   rw [replayNamedInvC,done,path,model]
-  change (match TypedTLA.EvalRes.ok (Val.bool (decide (k < 2))) with
+  change (match (BlockAt.MethodSites.thresholdModel limit next).ev (targetEnv k)
+      (BlockAt.MethodSites.thresholdTerm limit).e with
     | .ok (.bool false) => true
     | _ => false) = _
+  rw [BlockAt.MethodSites.threshold_eval (BlockAt.MethodSites.threshold_fits v)]
   simp only [decide_not]
-  cases decide (k < 2) <;> rfl
+  cases decide (k < limit) <;> rfl
+
+theorem FileAgreement.asThreshold {m u z x stmt ps e es w}
+    (a : FileAgreement d o h m u z x stmt ps e es w src t) :
+    ThresholdAgreement 2 d o h m u z x stmt ps e es w src t :=
+  ⟨a.names,a.accepted,a.ordered,a.global,a.paths,a.safety,a.label,a.exactModel⟩
+
+theorem FileAgreement.outcome {m u z x stmt ps e es w n ns err}
+    (a : FileAgreement d o h m u z x stmt ps e es w src t)
+    (source : successors src (row "n" n) = (List.map (row "n") ns,err)) :
+    t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
+  exact a.asThreshold.outcome source
+
+theorem FileAgreement.two_steps {m : BlockAt.MethodSites} {u z x stmt ps e es w j k}
+    (a : FileAgreement d o h m u z x stmt ps e es w src t)
+    (v : Valid (d.graph (m.ownedDecl o h u [bindSite x stmt e] (ChoiceList.anyAt z es))) "demo" src)
+    (zero : successors src (row "n" 0) = ([1,j,j].map (row "n"),false))
+    (one : successors src (row "n" 1) = ([1,k,k].map (row "n"),false)) :
+    RestoredPath src t k := by
+  exact (a.asThreshold.two_steps v zero one).two
 
 theorem MethodAgreement.outcome {m u z x stmt ps e es w n ns err}
     (a : MethodAgreement m u z x stmt ps e es w src t)
@@ -139,16 +174,24 @@ theorem BoundAgreement.two_steps {e es w j k}
 
 /-- Only source evaluation erases the positions. The checker must
 record the actual sites of the supplied request. -/
+theorem Returns.raw_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    {c q b : Int} (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src)
+    (n : Int) : successors src (row "n" n) =
+      execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
+        (ChoiceList.choiceOf (pureArms q b)) := by
+  obtain ⟨_,fields,_,_,_,method⟩ := BlockAt.MethodSites.selection_threshold
+    (d := d) (o := o) (p := h) (m := m) (b := u) (ss := [p.binding c])
+    (e := ChoiceList.anyAt z (r.arms p q b)) v
+  rw [successors,run,method,← fields]
+  rfl
+
 theorem Returns.raw_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     {c q b : Int} (v : Valid (r.atFile d o h m u z p c q b) "demo" src)
     (n : Int) : successors src (row "n" n) =
       execute {src.layout with fields := [("n",.int)]} 16 (receiver "n" n) [bindAt (adjusted c)]
         (ChoiceList.choiceOf (pureArms q b)) := by
-  obtain ⟨_,fields,_,_,_,method⟩ := BlockAt.MethodSites.selection_file
-    (d := d) (o := o) (p := h) (m := m) (b := u) (ss := [p.binding c])
-    (e := ChoiceList.anyAt z (r.arms p q b)) v
-  rw [successors,run,method,← fields]
-  rfl
+  exact Returns.raw_threshold (limit := 2) (d := d) (o := o) (h := h) (m := m)
+    (u := u) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v n
 
 theorem Returns.raw_decl {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     {c q b : Int} (v : Valid (r.atDecl m u z p c q b) "demo" src)
@@ -235,6 +278,67 @@ private theorem closed (reset : initial src = ([row "n" 0],false))
 
 /-- The reachable cover closes. The intermediate addition can still
 fail at MAX, so reflection must use completeness on reachable states. -/
+theorem Returns.loop_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    (v : Valid (r.atThreshold limit d o h m u z p (-1) 1 4) "demo" src) :
+    ∃ t,
+      ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init (-1)) (r.arms p 1 4) (r.writes p) src t ∧
+      ThresholdPath limit src t 1 ∧
+      after t.model.M.cfg 0 t.model.M.next =
+        some [([.int 1],false),([.int 0],false),([.int 0],false)] ∧
+      after t.model.M.cfg 1 t.model.M.next =
+        some [([.int 1],false),([.int 1],false),([.int 1],false)] ∧
+      (∀ r, sourceReach src r → r = row "n" 0 ∨ r = row "n" 1) ∧
+      expansion (successors src (row "n" SpockIR.i64max)) = none ∧
+      ¬ typedReach t.model.M (.int 2) ∧ (SourceSafe src ↔ 1 < limit) ∧ (SafeC t.model.M ↔ 1 < limit) := by
+  obtain ⟨_,f,_,_,_,_⟩ := BlockAt.MethodSites.selection_threshold
+    (d := d) (o := o) (p := h) (m := m) (b := u) (ss := [p.binding (-1)])
+    (e := ChoiceList.anyAt z (r.arms p 1 4)) v
+  have zero : successors src (row "n" 0) = ([1,0,0].map (row "n"),false) := by
+    rw [Returns.raw_threshold v]
+    rfl
+  have one : successors src (row "n" 1) = ([1,1,1].map (row "n"),false) := by
+    rw [Returns.raw_threshold v]
+    rfl
+  have overflow : successors src (row "n" SpockIR.i64max) = ([],true) := by
+    rw [Returns.raw_threshold v]
+    rfl
+  obtain ⟨t,a⟩ := Returns.accepted_threshold v
+  obtain ⟨reset,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed (d := d) (o := o) (h := h) (m := m) (b := u) (ss := [p.binding (-1)])
+    (e := ChoiceList.anyAt z (r.arms p 1 4)) v
+  have cover := closed reset zero one
+  have path := a.two_steps v zero one
+  have safe : SourceSafe src ↔ 1 < limit := by
+    constructor
+    · intro ok
+      have hit := (ok _ path.reached).1
+      rw [(preds 1).2] at hit
+      simpa using hit
+    · intro lt r h
+      rcases cover r h with rfl | rfl
+      · rw [zero]
+        exact ⟨by rw [(preds 0).2]; simp; omega,_,rfl,by simp⟩
+      · rw [one]
+        exact ⟨by rw [(preds 1).2]; simp [lt],_,rfl,by simp⟩
+  have exclude : ¬ typedReach t.model.M (.int 2) := by
+    intro h
+    obtain ⟨n,eq,reach⟩ := a.paths.reflect (fun r hr => by
+      rcases cover r hr with rfl | rfl
+      · rw [zero]; exact ⟨_,rfl⟩
+      · rw [one]; exact ⟨_,rfl⟩) _ h
+    cases eq
+    have bad := cover _ reach
+    simp [row] at bad
+  refine ⟨t,a,path,a.ordered.snapshot ?_,a.ordered.snapshot ?_,
+    cover,by rw [overflow]; rfl,exclude,safe,a.safety.symm.trans safe⟩
+  all_goals
+    rw [Returns.events]
+    generalize src.layout = s at f ⊢
+    obtain ⟨_,_,fs⟩ := s
+    change fs = _ at f
+    subst fs
+  · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ .nil))
+  · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ .nil))
+
 theorem Returns.safe_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     (v : Valid (r.atFile d o h m u z p (-1) 1 4) "demo" src) :
     ∃ t,
@@ -247,47 +351,9 @@ theorem Returns.safe_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} 
       (∀ r, sourceReach src r → r = row "n" 0 ∨ r = row "n" 1) ∧
       expansion (successors src (row "n" SpockIR.i64max)) = none ∧
       ¬ typedReach t.model.M (.int 2) ∧ SourceSafe src ∧ SafeC t.model.M := by
-  obtain ⟨_,f,_,_,_,_⟩ := BlockAt.MethodSites.selection_file
-    (d := d) (o := o) (p := h) (m := m) (b := u) (ss := [p.binding (-1)])
-    (e := ChoiceList.anyAt z (r.arms p 1 4)) v
-  have zero : successors src (row "n" 0) = ([1,0,0].map (row "n"),false) := by
-    rw [Returns.raw_file v]
-    rfl
-  have one : successors src (row "n" 1) = ([1,1,1].map (row "n"),false) := by
-    rw [Returns.raw_file v]
-    rfl
-  have limit : successors src (row "n" SpockIR.i64max) = ([],true) := by
-    rw [Returns.raw_file v]
-    rfl
-  obtain ⟨t,a⟩ := Returns.accepted_file v
-  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.Sites.fixed_file (d := d) (o := o) (p := h) (m := m) (outer := u) (ss := [p.binding (-1)])
-    (e := ChoiceList.anyAt z (r.arms p 1 4)) v
-  have cover := closed reset zero one
-  have safe : SourceSafe src := by
-    intro r h
-    rcases cover r h with rfl | rfl
-    · rw [zero]
-      exact ⟨(preds 0).2,_,rfl,by simp⟩
-    · rw [one]
-      exact ⟨(preds 1).2,_,rfl,by simp⟩
-  have exclude : ¬ typedReach t.model.M (.int 2) := by
-    intro h
-    obtain ⟨n,eq,reach⟩ := a.paths.reflect (fun r hr => by
-      obtain ⟨_,done,_⟩ := (safe r hr).2
-      exact ⟨_,done⟩) _ h
-    cases eq
-    have bad := cover _ reach
-    simp [row] at bad
-  refine ⟨t,a,a.two_steps v zero one,a.ordered.snapshot ?_,a.ordered.snapshot ?_,
-    cover,by rw [limit]; rfl,exclude,safe,a.safety.mp safe⟩
-  all_goals
-    rw [Returns.events]
-    generalize src.layout = s at f ⊢
-    obtain ⟨_,_,fs⟩ := s
-    change fs = _ at f
-    subst fs
-  · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ (.cons ⟨[0],rfl,rfl,rfl⟩ .nil))
-  · exact .cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ (.cons ⟨[1],rfl,rfl,rfl⟩ .nil))
+  obtain ⟨t,a,path,z0,z1,cover,err,excl,safe,typed⟩ := Returns.loop_threshold
+    (limit := 2) (d := d) (o := o) (h := h) (m := m) (u := u) (z := z) (r := r) (p := p) v
+  exact ⟨t,a.two,path.two,z0,z1,cover,err,excl,safe.mpr (by decide),typed.mpr (by decide)⟩
 
 theorem Returns.safe_decl {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     (v : Valid (r.atDecl m u z p (-1) 1 4) "demo" src) :
@@ -395,6 +461,35 @@ theorem safe_pure :
 
 /-- Changing just the final outer addend from -1 to 0 gives a clean
 two-edge violation. Even the endpoint has a complete nonempty expansion. -/
+theorem Returns.cross_threshold {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
+    (v : Valid (r.atThreshold limit d o h m u z p 0 1 4) "demo" src) :
+    ∃ t,
+      ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init 0) (r.arms p 1 4) (r.writes p) src t ∧
+      ThresholdPath limit src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some (decide (2 < limit)) ∧
+      expansion (successors src (row "n" 2)) = some ([1,3].map (row "n")) ∧
+      (limit ≤ 2 → ¬ SourceSafe src ∧ ¬ SafeC t.model.M) := by
+  have zero : successors src (row "n" 0) = ([1,1,1].map (row "n"),false) := by
+    rw [Returns.raw_threshold v]
+    rfl
+  have one : successors src (row "n" 1) = ([1,2,2].map (row "n"),false) := by
+    rw [Returns.raw_threshold v]
+    rfl
+  have two : successors src (row "n" 2) = ([1,3].map (row "n"),false) := by
+    rw [Returns.raw_threshold v]
+    rfl
+  obtain ⟨t,a⟩ := Returns.accepted_threshold v
+  have path := a.two_steps v zero one
+  obtain ⟨_,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed (d := d) (o := o) (h := h) (m := m) (b := u) (ss := [p.binding 0])
+    (e := ChoiceList.anyAt z (r.arms p 1 4)) v
+  refine ⟨t,a,path,(preds 2).2,by rw [two]; rfl,?_⟩
+  intro le
+  have unsafeSrc : ¬ SourceSafe src := by
+    intro ok
+    have good := (ok _ path.reached).1
+    rw [(preds 2).2] at good
+    simp [Int.not_lt.mpr le] at good
+  exact ⟨unsafeSrc,fun ok => unsafeSrc (a.safety.mpr ok)⟩
+
 theorem Returns.unsafe_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     (v : Valid (r.atFile d o h m u z p 0 1 4) "demo" src) :
     ∃ t,
@@ -402,26 +497,9 @@ theorem Returns.unsafe_file {m : BlockAt.MethodSites} {u z : _root_.Surface.Span
       RestoredPath src t 2 ∧ predicate src.layout src.invariant (row "n" 2) = some false ∧
       expansion (successors src (row "n" 2)) = some ([1,3].map (row "n")) ∧
       ¬ SourceSafe src ∧ ¬ SafeC t.model.M := by
-  have zero : successors src (row "n" 0) = ([1,1,1].map (row "n"),false) := by
-    rw [Returns.raw_file v]
-    rfl
-  have one : successors src (row "n" 1) = ([1,2,2].map (row "n"),false) := by
-    rw [Returns.raw_file v]
-    rfl
-  have two : successors src (row "n" 2) = ([1,3].map (row "n"),false) := by
-    rw [Returns.raw_file v]
-    rfl
-  obtain ⟨t,a⟩ := Returns.accepted_file v
-  have path := a.two_steps v zero one
-  obtain ⟨_,_,_,preds⟩ := ScalarDemo.Sites.fixed_file (d := d) (o := o) (p := h) (m := m) (outer := u) (ss := [p.binding 0])
-    (e := ChoiceList.anyAt z (r.arms p 1 4)) v
-  have bad : predicate src.layout src.invariant (row "n" 2) = some false := (preds 2).2
-  have unsafeSrc : ¬ SourceSafe src := by
-    intro ok
-    have good := (ok _ path.reached).1
-    rw [bad] at good
-    contradiction
-  exact ⟨t,a,path,bad,by rw [two]; rfl,unsafeSrc,fun ok => unsafeSrc (a.safety.mpr ok)⟩
+  obtain ⟨t,a,path,bad,done,fail⟩ := Returns.cross_threshold
+    (limit := 2) (d := d) (o := o) (h := h) (m := m) (u := u) (z := z) (r := r) (p := p) v
+  exact ⟨t,a.two,path.two,bad,done,fail (by decide)⟩
 
 theorem Returns.unsafe_decl {m : BlockAt.MethodSites} {u z : _root_.Surface.Span} {r : Returns} {p : ActionSites}
     (v : Valid (r.atDecl m u z p 0 1 4) "demo" src) :

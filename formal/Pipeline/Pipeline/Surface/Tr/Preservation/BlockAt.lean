@@ -90,6 +90,11 @@ def test (p : Surround) : FieldLt :=
 
 def safe (p : Surround) := p.invariant.header "safe" (p.test.term .selfValue)
 
+def testAt (p : Surround) (k : Int) : FieldLt := {p.test with value := k}
+
+def safeAt (p : Surround) (k : Int) :=
+  p.invariant.header "safe" ((p.testAt k).term .selfValue)
+
 end Surround
 
 namespace MethodSites
@@ -125,6 +130,19 @@ record constructors in the bodies keep their own independent paths. -/
 def ownedDecl (m : MethodSites) (o : Nat) (p : Surround) (b : Span) (ss : List SStmt)
     (e : SExpr) : ImplItem :=
   {m.declarations p b ss e with ty := Witness.ident "S" o}
+
+/-- Only the invariant literal changes. Keep the four selected declarations
+and the original positions, including the comparison's literal span. -/
+def threshold (m : MethodSites) (k : Int) (o : Nat) (p : Surround) (b : Span)
+    (ss : List SStmt) (e : SExpr) : ImplItem :=
+  {m.ownedDecl o p b ss e with items :=
+    [p.start.2,(m.header b ss e).2,p.allowed.2,(p.safeAt k).2]}
+
+def thresholdTerm (k : Int) : Tm .empty (Pipeline.Model.selfTy .int) .bool :=
+  Tm.lt Capture.selfTerm (Tm.intLit k)
+
+def thresholdModel (k : Int) (next : Ta .empty (Pipeline.Model.selfTy .int) .int) : Pipeline.Model :=
+  {Capture.target next with invs := [(thresholdTerm k).e]}
 
 def owned (m : MethodSites) (o : Nat) (p : Surround) (b : Span) (ss : List SStmt) (e : SExpr) :=
   Witness.withMethods (m.ownedDecl o p b ss e)
@@ -302,10 +320,10 @@ theorem move_owner (v : Valid (m.owned o p b ss e) "demo" src) (o' : Nat) (t : S
 
 /-- Recover the schema and all four bindings from the independent
 reader. In particular the complete next path survives relocation. -/
-theorem selection_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src) :
+theorem selection_threshold {k : Int} (v : Valid (d.graph (m.threshold k o p b ss e)) "demo" src) :
     src.layout.state = "S" ∧ src.layout.fields = [("n",.int)] ∧
     src.init = ⟨["S","start"],p.start.2⟩ ∧ src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧
-    src.invariant = ⟨["S","safe"],p.safe.2⟩ ∧ src.next = ⟨["S","step"],(m.header b ss e).2⟩ := by
+    src.invariant = ⟨["S","safe"],(p.safeAt k).2⟩ ∧ src.next = ⟨["S","step"],(m.header b ss e).2⟩ := by
   have readOk := (d.read_eq _).symm.trans v.1
   unfold read at readOk
   dsimp only [Witness.withMethods] at readOk
@@ -318,6 +336,13 @@ theorem selection_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
   have eq := Prod.mk.inj (Option.some.inj selected.symm)
   exact ⟨(Prod.mk.inj schema).1.symm,(Prod.mk.inj schema).2.symm,
     eq.1,(Prod.mk.inj eq.2).1,Prod.mk.inj (Prod.mk.inj eq.2).2⟩
+
+theorem selection_file (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src) :
+    src.layout.state = "S" ∧ src.layout.fields = [("n",.int)] ∧
+    src.init = ⟨["S","start"],p.start.2⟩ ∧ src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧
+    src.invariant = ⟨["S","safe"],p.safe.2⟩ ∧ src.next = ⟨["S","step"],(m.header b ss e).2⟩ :=
+  selection_threshold (k := 2) (d := d) (o := o) (p := p) (m := m) (b := b) (ss := ss) (e := e)
+    v
 
 theorem selection_owned (v : Valid (m.owned o p b ss e) "demo" src) : src.init = ⟨["S","start"],p.start.2⟩ ∧
     src.constraint = ⟨["S","allowed"],p.allowed.2⟩ ∧ src.invariant = ⟨["S","safe"],p.safe.2⟩ ∧
@@ -369,12 +394,12 @@ structure Between (p : Surround) (m : MethodSites) (b : Span) : Prop where
   inside : Syntax.Inside m.extent b
   beforeAllowed : m.extent.hi ≤ p.constraint.extent.lo
 
-theorem placed_file (wf : wellFormed (d.graph (m.ownedDecl o p b ss e))) :
+theorem placed_threshold {k : Int} (wf : wellFormed (d.graph (m.threshold k o p b ss e))) :
     m.Between p b ∧ Syntax.Suffix b ss e ∧
     ∃ d r, Syntax.Inside b r ∧ r.hi < b.hi ∧ Syntax.SuffixAt d r ss e := by
-  obtain ⟨placed,order⟩ := header_ranges wf (f := d.file (m.ownedDecl o p b ss e)) rfl
+  obtain ⟨placed,order⟩ := header_ranges wf (f := d.file (m.threshold k o p b ss e)) rfl
   have pos := placed (underS o (m.header b ss e)) (.tail _ (.head _))
-  change List.Pairwise _ [underS o p.start,underS o (m.header b ss e),underS o p.allowed,underS o p.safe] at order
+  change List.Pairwise _ [underS o p.start,underS o (m.header b ss e),underS o p.allowed,underS o (p.safeAt k)] at order
   obtain ⟨prior,rest⟩ := List.pairwise_cons.mp order
   have before : p.init.hi ≤ m.extent.lo := prior _ (.head _)
   have after : m.extent.hi ≤ p.constraint.extent.lo := (List.pairwise_cons.mp rest).1 _ (.head _)
@@ -438,6 +463,12 @@ theorem placed_file (wf : wellFormed (d.graph (m.ownedDecl o p b ss e))) :
   change m.result + 1 ≤ b.lo at l
   exact ⟨⟨before,first,second,third,l,⟨by omega,len,stop⟩,after⟩,
     ⟨tail,hi,read,run,room⟩,outer.suffix⟩
+
+theorem placed_file (wf : wellFormed (d.graph (m.ownedDecl o p b ss e))) :
+    m.Between p b ∧ Syntax.Suffix b ss e ∧
+    ∃ d r, Syntax.Inside b r ∧ r.hi < b.hi ∧ Syntax.SuffixAt d r ss e :=
+  placed_threshold (k := 2) (d := d) (o := o) (p := p) (m := m) (b := b) (ss := ss) (e := e)
+    wf
 
 theorem placed_owned (wf : wellFormed (m.owned o p b ss e)) :
     m.Between p b ∧ Syntax.Suffix b ss e ∧
@@ -603,24 +634,24 @@ private theorem allowed_term {last} (plain : NamedLt.Plain last) :
 /-- Close the four methods from the actual final reads. The caller may
 retain evidence about the translated action, such as per-arm events.
 No assumption on the success of front checking or translation. -/
-theorem realize_file (walk : Traversal m b ss e ps xs)
-    (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+theorem realize_threshold {k : Int} (walk : Traversal m b ss e ps xs)
+    (v : Valid (d.graph (m.threshold k o p b ss e)) "demo" src)
     {cert : Step → Prop}
     (produce : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
       Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
       ∃ next : Step, blockTr Γ (stepCx last) 1000 ss e = .ok next ∧
         (∀ n, Same "n" (execute src.layout 16 (Preservation.receiver "n" n) ss e)
           (evalActionM elabCfg (targetEnv n) next.a)) ∧ cert next) :
-    ∃ t next, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧
-      t.invNames = ["safe"] ∧ t.model.M = Capture.target next ∧ cert next ∧
-      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧
+    ∃ t next, CorrespondsIn m.extent (d.graph (m.threshold k o p b ss e)) src ps t ∧
+      t.invNames = ["safe"] ∧ t.model.M = thresholdModel k next ∧ cert next ∧
+      ∃ last, Front.run (d.graph (m.threshold k o p b ss e)) "demo" = .ok last ∧
         Mixed.Names (stepCx last) xs := by
-  obtain ⟨state,fields,i,c,a,decl⟩ := selection_file v
+  obtain ⟨state,fields,i,c,a,decl⟩ := selection_threshold v
   obtain ⟨f,mo,sp,us,ys,paths,id,st,prep⟩ := prepare v
-  have eq : f = d.file (m.ownedDecl o p b ss e) := List.singleton_inj.mp prep.file.symm
+  have eq : f = d.file (m.threshold k o p b ss e) := List.singleton_inj.mp prep.file.symm
   subst f
-  have order : (d.file (m.ownedDecl o p b ss e)).ast.items.flatMap headers =
-      [underS o p.start,underS o (m.header b ss e),underS o p.allowed,underS o p.safe] := rfl
+  have order : (d.file (m.threshold k o p b ss e)).ast.items.flatMap headers =
+      [underS o p.start,underS o (m.header b ss e),underS o p.allowed,underS o (p.safeAt k)] := rfl
   have ready := recording_start v prep.file prep.start
   rw [order] at ready
   obtain ⟨beforeStart,tailOrder⟩ := List.pairwise_cons.mp ready.ordered
@@ -636,10 +667,10 @@ theorem realize_file (walk : Traversal m b ss e ps xs)
   obtain ⟨mid,allow,atSafe,_,unitP,frame,_⟩ :=
     permit.advance tail (scalar.transfer through.toStable) []
   have passed := through.trans (frame 0 (Nat.zero_le _))
-  have cmp : ReceiverLt.Form p.test (underS o p.safe) := ⟨p.invariant.block,rfl⟩
+  have cmp : ReceiverLt.Form (p.testAt k) (underS o (p.safeAt k)) := ⟨p.invariant.block,rfl⟩
   obtain ⟨check,done⟩ := ReceiverLt.advance cmp atSafe (scalar.transfer passed.toStable) []
   have keep {cut : Nat} := ReceiverLt.keeps (cut := cut) cmp id mid (atSafe.inputs _ (.head _)).1
-  let checked := ReceiverLt.finish p.test id (underS o p.safe) mid
+  let checked := ReceiverLt.finish (p.testAt k) id (underS o (p.safeAt k)) mid
   have bodies : Check.defineCallables.run st = .ok ([],checked) := by
     rw [prep.start.traversal,order,first,step,allow,check,bodyLoop_nil _ _ done.pending]
   have run := prep.finish v bodies (passed.trans (keep (Nat.zero_le _))).toStable rfl rfl
@@ -647,14 +678,14 @@ theorem realize_file (walk : Traversal m b ss e ps xs)
   have layout := scalar.transfer run.stable
   have slot := layout.slot fields
   rw [state] at slot
-  have atStart := body_at (f := d.file (m.ownedDecl o p b ss e)) (h := underS o p.start)
+  have atStart := body_at (f := d.file (m.threshold k o p b ss e)) (h := underS o p.start)
     (by rw [order]; exact .head _)
     (((keepStep _ (beforeStart _ (.head _))).trans (frame _ (beforeStart _ (.tail _ (.head _))))).trans
       (keep (beforeStart _ (.tail _ (.tail _ (.head _))))))
     run.lower.stable run.lower.reads
-  have atEnd := body_at (f := d.file (m.ownedDecl o p b ss e)) (h := underS o p.safe)
+  have atEnd := body_at (f := d.file (m.threshold k o p b ss e)) (h := underS o (p.safeAt k))
     (by rw [order]; simp) (Earlier.refl _ checked) run.lower.stable run.lower.reads
-  have atNext := body_at (f := d.file (m.ownedDecl o p b ss e)) (h := underS o (m.header b ss e))
+  have atNext := body_at (f := d.file (m.threshold k o p b ss e)) (h := underS o (m.header b ss e))
     (by rw [order]; exact .tail _ (.head _))
     ((frame _ (afterStep _ (.head _))).trans (keep (afterStep _ (.tail _ (.head _)))))
     run.lower.stable run.lower.reads
@@ -667,7 +698,7 @@ theorem realize_file (walk : Traversal m b ss e ps xs)
     have units : last.typeUnits = st.typeUnits := by
       have invUnits : checked.typeUnits = mid.typeUnits := by
         simp [checked,ReceiverLt.finish,leaveBody,FieldLt.written,saveType,enterBody,
-          show Check.lawCopy (underS o p.safe).1 (underS o p.safe).2 = false from rfl]
+          show Check.lawCopy (underS o (p.safeAt k)).1 (underS o (p.safeAt k)).2 = false from rfl]
       simp only [last, Paths.lowered, Paths.withState, Paths.actions, Paths.write, Capture.resolve,
         invUnits,unitP,unitN,(zero o p).type_units]
     obtain ⟨lt,_⟩ := Array.getElem?_eq_some_iff.mp (scalar.slot fields)
@@ -691,7 +722,7 @@ theorem realize_file (walk : Traversal m b ss e ps xs)
   have allow := allowed_term (p := p) run.plain
   have inv := ReceiverLt.translate cmp atSafe atEnd run.plain layout
   have terms : Terms src id last := by
-    refine ⟨.int, Ta.ret (Tm.intLit 0),next,Tm.boolLit true,Capture.safeTerm,
+    refine ⟨.int, Ta.ret (Tm.intLit 0),next,Tm.boolLit true,thresholdTerm k,
       run.state_of layout,run.type_ok layout unit,?_,built,?_,?_⟩
     · change stepActOf last .int src.init.resolved _ false = _
       rw [i]
@@ -707,7 +738,7 @@ theorem realize_file (walk : Traversal m b ss e ps xs)
     exact n
   have int := (Prod.mk.inj (Except.ok.inj
     ((requests.full_layout full names).1.symm.trans (run.state_of layout)))).2
-  have exactModel : t.model.M = Capture.target next := by
+  have exactModel : t.model.M = thresholdModel k next := by
     obtain ⟨u,n,r,w,f,g,h,j,model,_⟩ := kept
     rw [i] at f
     rw [c] at h
@@ -725,6 +756,21 @@ theorem realize_file (walk : Traversal m b ss e ps xs)
   rw [exactModel]
   simp only [successors,decl,entry,header,Witness.step]
   exact agree n
+
+theorem realize_file (walk : Traversal m b ss e ps xs)
+    (v : Valid (d.graph (m.ownedDecl o p b ss e)) "demo" src)
+    {cert : Step → Prop}
+    (produce : ∀ {id last}, Mixed.Reads id (stepCx last) ps → DispatchIn m.extent last →
+      Mixed.Names (stepCx last) xs → Layout src.layout id (stepCx last) "n" →
+      ∃ next : Step, blockTr Γ (stepCx last) 1000 ss e = .ok next ∧
+        (∀ n, Same "n" (execute src.layout 16 (Preservation.receiver "n" n) ss e)
+          (evalActionM elabCfg (targetEnv n) next.a)) ∧ cert next) :
+    ∃ t next, CorrespondsIn m.extent (d.graph (m.ownedDecl o p b ss e)) src ps t ∧
+      t.invNames = ["safe"] ∧ t.model.M = Capture.target next ∧ cert next ∧
+      ∃ last, Front.run (d.graph (m.ownedDecl o p b ss e)) "demo" = .ok last ∧
+        Mixed.Names (stepCx last) xs :=
+  realize_threshold (k := 2) (d := d) (o := o) (p := p) (m := m) (b := b) (ss := ss) (e := e)
+    walk v produce
 
 /-- Combine the four method checks in one traversal. The continuation
 supplies an exact step term from the final reads, never an assumed table. -/
