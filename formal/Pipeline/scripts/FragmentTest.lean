@@ -1511,7 +1511,13 @@ open Surface
             ``Witness.ActionField.bareSum_schedule,
             ``Witness.ActionField.bareSum_wrong,
             ``Witness.ActionField.bareSum_valid,
-            ``Witness.ActionField.bareSum_complete]] do
+            ``Witness.ActionField.bareSum_complete,
+            ``ActionScope.keep_fieldArithmetic,
+            ``Witness.ActionField.fieldSum_gain,
+            ``Witness.ActionField.fieldSum_schedule,
+            ``Witness.ActionField.fieldSum_wrong,
+            ``Witness.ActionField.fieldSum_valid,
+            ``Witness.ActionField.fieldSum_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1868,7 +1874,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (numericInit : Option Bool := none) (directInit : Option Bool := none)
     (directGuard : Option Bool := none) (projection := false)
     (adjacent : Option Bool := none) (literalAlias := false) (double := false)
-    (withLets := false) (withCopies := false) (groupedPath := false) (sumCopy := false) (bareSum := false) : IO Unit := do
+    (withLets := false) (withCopies := false) (groupedPath := false) (sumCopy := false) (bareSum := false)
+    (fieldSum := false) : IO Unit := do
   let projection := projection || adjacent.isSome
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
@@ -1880,7 +1887,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if bareSum then Witness.ActionField.bareSumMarks shadow
+        if fieldSum then Witness.ActionField.fieldSumMarks shadow
+        else if bareSum then Witness.ActionField.bareSumMarks shadow
         else if sumCopy then Witness.ActionField.sumCopyMarks shadow
         else if groupedPath then Witness.ActionField.groupedCopyMarks shadow
         else if withCopies then Witness.ActionField.copyGroupMarks shadow
@@ -1918,7 +1926,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
-      if sumCopy || bareSum then
+      if fieldSum then
+        .letIn "step.t" (.add (.var "self") (.intLit 1)) (.var "self")
+      else if sumCopy || bareSum then
         .letIn "step.x" (.intLit 5) (.letIn "step.t" (.add (.var "step.x") (.intLit 1)) (.var "self"))
       else if withCopies || groupedPath then .letIn "step.x" (.intLit 5) (.letIn "step.t" (.var "step.x") (.var "self"))
       else if withLets then .letIn "step.t" (.intLit 1) (.var "self")
@@ -2008,7 +2018,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
-    else if bareSum then 16
+    else if fieldSum || bareSum then 16
     else if sumCopy then 18
     else if groupedPath then 15
     else if withCopies then 13
@@ -2030,7 +2040,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
   let probes : List Nat :=
-    if bareSum then [short+1,22]
+    if fieldSum then [short+1,23]
+    else if bareSum then [short+1,22]
     else if sumCopy then [short+1,25]
     else if groupedPath then [short+1,22]
     else if withCopies then [short+1,19]
@@ -2060,7 +2071,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if paired then (if rev then 138 else 139)
       else if negatedTest || groupTest || localBlock then (if rev then 139 else 138)
       else if nestedTest then (if rev then 134 else 133) else if rev then 139 else 135
-    let hi := if sumCopy || bareSum then 154 else if groupedPath then 153 else if withCopies then 151 else if withLets then 144 else if double then 143 else if literalAlias then 164
+    let hi := if fieldSum || sumCopy || bareSum then 154 else if groupedPath then 153 else if withCopies then 151 else if withLets then 144 else if double then 143 else if literalAlias then 164
       else if let some aliasState := adjacent then (if aliasState then 159 else 141) else lo + 4
     let base := (0,lo,hi)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
@@ -2096,7 +2107,9 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
       else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
     let bare : List Span :=
-      if sumCopy || bareSum then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨147,148⟩,⟨145,148⟩,
+      if fieldSum then [⟨131,132⟩,⟨136,137⟩,⟨140,144⟩,⟨140,146⟩,⟨145,146⟩,⟨147,148⟩,
+          ⟨140,148⟩,⟨149,153⟩,⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩]
+      else if sumCopy || bareSum then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨147,148⟩,⟨145,148⟩,
           ⟨144,149⟩,⟨149,153⟩,⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩]
       else if groupedPath then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨144,147⟩,⟨148,152⟩,⟨135,153⟩,⟨135,155⟩,⟨154,155⟩,⟨158,163⟩]
       else if withCopies then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨146,150⟩,⟨135,151⟩,⟨135,153⟩,⟨152,153⟩,⟨158,163⟩]
@@ -2117,6 +2130,13 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
         ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct")] do
       refused (Fuel.stepAt changed .int src.next 1000) reason
       refused (trFull changed) reason
+    if fieldSum then
+      let innerBase := (0,140,144)
+      for (changed,reason) in [
+          ({st with tyAt := st.tyAt.erase innerBase}, "translator: no type at 140-144"),
+          ({st with tyAt := st.tyAt.insert innerBase .bool}, "translator: not a struct")] do
+        refused (Fuel.stepAt changed .int src.next 1000) reason
+        refused (trFull changed) reason
   for (p,x) in writes.names do
     let some (.local_ name) := cx.resAtRec 0 p | throw (IO.userError s!"{label} local at {p.lo}")
     ensure (name == x && (cx.locals.lookup x).isNone) s!"{label} local scope at {p.lo}"
@@ -2440,6 +2460,24 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
         let g := Witness.Compare.graphWith bad
         ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
           s!"{tag} admitted invalid scope, annotation or field"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.fieldSum shadow annotated
+    let tag := s!"{label} receiver field sum annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩,⟨137,140⟩] else [⟨115,118⟩,⟨137,140⟩]
+    let ss := binding "n" none "Int" "n"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (fieldSum := true)
+    let unknown := binding "z" none "Int" "z"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty unknown).map Prod.snd == some 23)
+      s!"{tag} field agreement alone must leave schema checking to independent inference"
+    let invalid := [binding "n" (some "t") "Int" "n",binding "z" none "Int" "n",
+        binding "n" none "Int" "z"]
+    for bad in invalid do
+      ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid field or scope"
+    for bad in unknown :: invalid do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted invalid receiver arithmetic"
   let grouped := @Witness.ActionField.groupedInt shadow
   let tag := s!"{label} annotated grouped projection"
   let ss := grouped "n" none "Int"
