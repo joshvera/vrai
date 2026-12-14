@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarPinned
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarPinned Pipeline.Surface.Tr.Preservation.ScalarIRCapture
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -208,6 +208,9 @@ experimental-preservation:
     Cases.ScalarDemo.boundary
     Cases.ScalarDemo.Pinned.same_request Cases.ScalarDemo.Pinned.selection Cases.ScalarDemo.Pinned.wrong_request
     Cases.ScalarDemo.Pinned.both Cases.ScalarDemo.Pinned.paired_iff
+    Cases.ScalarDemo.Pinned.Result.unique Cases.ScalarDemo.IRReader.decode_of_read
+    Cases.ScalarDemo.IRCapture.primary_read Cases.ScalarDemo.IRCapture.control_read Cases.ScalarDemo.IRCapture.exact_bytes
+    Cases.ScalarDemo.IRCapture.recognized Cases.ScalarDemo.IRCapture.both Cases.ScalarDemo.IRCapture.paired_iff
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -229,7 +232,7 @@ experimental-preservation:
     lexical n=7 -> [7], error=false""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 589 or len(set(observations)) != 18:
+    if len(set(audits)) != 597 or len(set(observations)) != 18:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
@@ -250,4 +253,4 @@ experimental-preservation:
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     '
-    echo "Verified 589 preservation audits, 18 observations and the guard mutation"
+    echo "Verified 597 preservation audits, 18 observations and the guard mutation"

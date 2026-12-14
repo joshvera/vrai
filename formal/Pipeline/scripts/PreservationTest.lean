@@ -13,6 +13,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarReplay
 import Pipeline.Surface.Tr.Preservation.ScalarTransport
 import Pipeline.Surface.Tr.Preservation.ScalarVerdict
 import Pipeline.Surface.Tr.Preservation.ScalarPinned
+import Pipeline.Surface.Tr.Preservation.ScalarIRCapture
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -202,7 +203,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Family.replay, ``ScalarDemo.Family.extended, ``ScalarDemo.Family.safe, ``ScalarDemo.Family.named,
       ``ScalarDemo.boundary,
       ``ScalarDemo.Pinned.same_request, ``ScalarDemo.Pinned.selection, ``ScalarDemo.Pinned.wrong_request,
-      ``ScalarDemo.Pinned.both, ``ScalarDemo.Pinned.paired_iff] do
+      ``ScalarDemo.Pinned.both, ``ScalarDemo.Pinned.paired_iff,
+      ``ScalarDemo.Pinned.Result.unique, ``ScalarDemo.IRReader.decode_of_read,
+      ``ScalarDemo.IRCapture.primary_read, ``ScalarDemo.IRCapture.control_read, ``ScalarDemo.IRCapture.exact_bytes,
+      ``ScalarDemo.IRCapture.recognized, ``ScalarDemo.IRCapture.both, ``ScalarDemo.IRCapture.paired_iff] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1622,6 +1626,56 @@ private def scalarPinned : IO Unit := do
           (c.predicate 1 (s k)).toOption == some (if k == q then !primary else primary) do
         throw (IO.userError "matching and swapped scalar programs did not separate")
 
+/-- Observational comparison only. The production parser and codec do
+not participate in the total reader or its proofs. -/
+private def compareIR (text : String) : IO SpockIR.Program := do
+  let some p := ScalarDemo.IRReader.decode text.toUTF8
+    | throw (IO.userError "restricted IR reader refused supported syntax")
+  let prod ← IO.ofExcept (ScalarDemo.Export.decode text)
+  unless SpockIR.encodeProgram p == SpockIR.encodeProgram prod &&
+      ScalarDemo.Export.literal p == ScalarDemo.Export.literal prod do
+    throw (IO.userError "IR readers disagree on the decoded program")
+  return p
+
+private def scalarIRCaptures : IO Unit := do
+  for (primary,q,other) in [(true,(2 : Int),1),(false,1,2)] do
+    let input := ScalarDemo.IRCapture.bytes primary
+    let text := scalarBytes q
+    unless input.size == 2476 && input == text.toUTF8 do
+      throw (IO.userError "IR capture bytes changed")
+    let p ← compareIR text
+    let .ok c := SpockIR.Ctx.load p | throw (IO.userError "IR capture failed to load")
+    let s := ScalarDemo.Export.state
+    unless ScalarDemo.Export.literal p == some q && c.initStates.toOption == some [s 0] &&
+        (c.successors (s 0)).toOption == some [s q] && (c.inModel (s 0) (s q)).toOption == some true &&
+        (c.predicate 1 (s q)).toOption == some (!primary) do
+      throw (IO.userError "IR capture verdict changed")
+    let some swapped := ScalarDemo.IRReader.decode (ScalarDemo.IRCapture.bytes (!primary))
+      | throw (IO.userError "swapped program failed to parse")
+    unless ScalarDemo.Export.literal swapped == some other do
+      throw (IO.userError "swapped program not distinguished")
+    let wrong ← compareIR (text.replace r#""ty":2},0]}"# r#""ty":2},1]}"#)
+    let .ok d := SpockIR.Ctx.load wrong | throw (IO.userError "field mutation failed to load")
+    unless (ScalarDemo.Export.literal wrong).isNone && d.initStates.toOption == some [s 0] do
+      throw (IO.userError "field mutation changed reset or passed recognition")
+    let .error (.unsupported "no field 1") := d.predicate 1 (s 0)
+      | throw (IO.userError "wrong field not preserved in predicate")
+    let .error (.unsupported "no field 1") := d.successors (s 0)
+      | throw (IO.userError "wrong field not preserved in step")
+    let empty ← compareIR (text.replace r#""constraints":[0]"# r#""constraints":[]"#)
+    unless empty.model.constraints.isEmpty && (ScalarDemo.Export.literal empty).isNone do
+      throw (IO.userError "reader supplied a missing constraint")
+    for bad in [text.replace r#""constraints":[0],"# "", text.replace "[0]" "[00]",
+        text.replace "\"Lt\"" "\"Unknown\"", (text.dropEnd 1).toString, text ++ "x"] do
+      unless (ScalarDemo.IRReader.decode bad.toUTF8).isNone do
+        throw (IO.userError "restricted reader accepted malformed or unsupported input")
+    unless (ScalarDemo.IRReader.decode (input.push 255)).isNone do
+      throw (IO.userError "restricted reader accepted invalid UTF-8")
+  -- Exercise a third value outside both pins, including decimal accumulation.
+  let extra ← compareIR (scalarBytes 37)
+  unless ScalarDemo.Export.literal extra == some 37 do
+    throw (IO.userError "reader did not recover the non-capture literal")
+
 /-- The aggregate hides the position of overflow. Check the source,
 accepted and lowered choices arm by arm, then check replay eligibility. -/
 private def replayOrigins : IO Unit := do
@@ -1709,6 +1763,7 @@ private def replayOrigins : IO Unit := do
   scalarExport
   scalarRange
   scalarPinned
+  scalarIRCaptures
   prefixBounds
   blockRoom
   siblingOrder

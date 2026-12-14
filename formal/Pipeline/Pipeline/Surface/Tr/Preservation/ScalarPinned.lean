@@ -67,6 +67,16 @@ theorem both (primary : Bool) :
   · simp [translate,read,guard,ok,Except.toOption]
   · cases primary <;> decide
 
+/-- The same decoded program cannot transport both requests, independently
+of which reader produced it. Only the reset expansion is needed. -/
+theorem Result.unique {p : SpockIR.Program} {primary other : Bool}
+    {x y : Source} {t u : TFull} (a : Result primary p x t) (b : Result other p y u) :
+    primary = other := by
+  have edge := a.link.first.2.2.1.symm.trans b.link.first.2.2.1
+  simp [Export.state] at edge
+  revert edge
+  cases primary <;> cases other <;> decide
+
 /-- Even matching model and invariant names do not suffice. The admitted
 successor of reset distinguishes the two recognized programs. -/
 theorem paired_iff (primary other : Bool) {ir : String}
@@ -77,9 +87,7 @@ theorem paired_iff (primary other : Bool) {ir : String}
     have eq := Except.ok.inj (decoded.symm.trans (Export.checked.mp pass))
     subst p
     obtain ⟨_,_,b⟩ := both other
-    have edge := a.link.first.2.2.1.symm.trans b.link.first.2.2.1
-    simp [Export.state] at edge
-    cases primary <;> cases other <;> first | rfl | contradiction
+    exact a.unique b
   · rintro rfl
     obtain ⟨src,t,a⟩ := both primary
     exact ⟨_,src,t,Export.checked.mp pass,a⟩
