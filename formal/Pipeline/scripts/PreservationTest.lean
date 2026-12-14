@@ -19,7 +19,7 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
-import Pipeline.Surface.Tr.Preservation.DirectSafety
+import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -288,7 +288,9 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Receiver.reachable_overflow,
       ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap,
       ``DirectSafety.Arms.trace, ``DirectSafety.Arms.constant, ``DirectSafety.Arms.safety,
-      ``DirectSafety.touching_control] do
+      ``DirectSafety.touching_control,
+      ``ReceiverSafety.traversal, ``ReceiverSafety.fits, ``ReceiverSafety.raw,
+      ``ReceiverSafety.safety, ``ReceiverSafety.control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -1951,6 +1953,55 @@ private def directSafety : IO Unit := do
     throw (IO.userError "direct depth, overlap or arity discriminator failed")
   IO.println "direct rejected depth 17, overlapping sibling and ninth arm = true"
 
+/-- Re-read the actual receiver on a reached state. Both complete reset
+lists satisfy the invariant, including the one leading to underflow. -/
+private def receiverSafety : IO Unit := do
+  let low := SpockIR.i64min
+  let graphAt := ReceiverSafety.request
+  let good ← check "receiver reset" (graphAt 0 1) 0 [0,1] false
+  let _ ← check "receiver duplicate" (graphAt 0 1) 1 [1,1] false
+  let _ ← check "receiver signed reset" (graphAt low 1) 0 [low,1] false
+  let under ← check "receiver reached underflow" (graphAt low 1) low [1] true
+  let _ ← check "receiver lower edge" (graphAt (-1) 1) (low+1) [low,1] false
+  let _ ← check "receiver below edge" (graphAt (-1) 1) low [1] true
+  let _ ← check "receiver upper edge" (graphAt 1 1) (i64max-1) [i64max,1] false
+  let _ ← check "receiver above edge" (graphAt 1 1) i64max [1] true
+  let bad ← check "receiver bad sibling" (graphAt 0 2) 0 [0,2] false
+  checkEnd "receiver second step" (graphAt 1 1) [.int 2,.int 1,.int 0]
+    true true true (some (false,false,true))
+  checkEnd "receiver failure" (graphAt low 1) [.int low,.int 0]
+    true true true (some (false,true,false))
+  checkEnd "receiver dirty survivor" (graphAt low 1) [.int 1,.int low,.int 0]
+    true false false none
+  for (label,m,expected) in [("stationary",good,true),("underflow",under,false),("sibling",bad,false)] do
+    let verified := Pipeline.verifyCK m 16
+    let refuted := Pipeline.refuteCB m 16
+    unless verified == expected && refuted == !expected do
+      throw (IO.userError s!"{label} receiver verdict mismatch")
+    IO.println s!"receiver {label} verify={verified} refute={refuted}"
+  let .ok st := Pipeline.Surface.Front.run (graphAt 0 1) "demo"
+    | throw (IO.userError "receiver front refused")
+  let cx := Fragment.Capture.stepCx st
+  let some (.def_ owner) := cx.tyAtRec 0 ⟨128,132⟩ | throw (IO.userError "receiver not recorded")
+  let some (.def_ recId) := cx.tyAtRec 0 ⟨121,159⟩ | throw (IO.userError "return not recorded")
+  let some .int := cx.tyAtRec 0 ⟨128,134⟩ | throw (IO.userError "missing receiver projection")
+  unless owner == recId do throw (IO.userError "receiver owner changed")
+  let corrupt := { st with tyAt := st.tyAt.insert (0,128,132) .int }
+  let .error _ := trFull corrupt | throw (IO.userError "integer receiver accepted")
+  let wrong : SExpr := .mk (.binary .add
+    (.mk (.field (.mk .selfValue ⟨128,132⟩) (Fragment.Witness.ident "m" 133)) ⟨128,134⟩)
+    (.mk (.int 0) ⟨137,157⟩)) ⟨128,157⟩
+  let badField := graph [] (choice [Fragment.Witness.ret 121 159 wrong,result 185 1])
+  unless Fragment.wellFormed badField && (Fragment.bounded badField "demo").isNone do
+    throw (IO.userError "wrong field discriminator failed")
+  let .error _ := Pipeline.Surface.Front.run badField "demo"
+    | throw (IO.userError "wrong receiver field checked")
+  for q in [low-1,i64max+1] do
+    for g in [graphAt q 1,graphAt 0 q] do
+      unless Fragment.wellFormed g && (Fragment.bounded g "demo").isNone do
+        throw (IO.userError "out-of-range receiver literal admitted")
+  IO.println "receiver rejected corrupted owner, wrong field and out-of-range literals = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -2437,6 +2488,7 @@ private def deadlockControls : IO Unit := do
   reachableFailure
   scalarSafety
   directSafety
+  receiverSafety
   namedEquivalence
   namedForward
   invariantMove

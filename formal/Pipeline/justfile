@@ -16,7 +16,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.DirectSafety
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.ReceiverSafety
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -287,6 +287,8 @@ experimental-preservation:
     Cases.Trace.scalar_safety Cases.ChoiceList.safe_cycle Cases.survivor_gap
     Cases.DirectSafety.Arms.trace Cases.DirectSafety.Arms.constant Cases.DirectSafety.Arms.safety
     Cases.DirectSafety.touching_control
+    Cases.ReceiverSafety.traversal Cases.ReceiverSafety.fits Cases.ReceiverSafety.raw
+    Cases.ReceiverSafety.safety Cases.ReceiverSafety.control
     """.split()
     observations = """strict n=-1 -> [1], error=false
     strict n=0 -> [], error=false
@@ -425,10 +427,26 @@ experimental-preservation:
     direct overflow verify=false refute=true
     direct depth 16 n=0 -> [1], error=false
     direct eight arms n=0 -> [0, 1, 2, 3, 4, 5, 6, 7], error=false
-    direct rejected depth 17, overlapping sibling and ninth arm = true""".splitlines()
+    direct rejected depth 17, overlapping sibling and ninth arm = true
+    receiver reset n=0 -> [0, 1], error=false
+    receiver duplicate n=1 -> [1, 1], error=false
+    receiver signed reset n=0 -> [-9223372036854775808, 1], error=false
+    receiver reached underflow n=-9223372036854775808 -> [1], error=true
+    receiver lower edge n=-9223372036854775807 -> [-9223372036854775808, 1], error=false
+    receiver below edge n=-9223372036854775808 -> [1], error=true
+    receiver upper edge n=9223372036854775806 -> [9223372036854775807, 1], error=false
+    receiver above edge n=9223372036854775807 -> [1], error=true
+    receiver bad sibling n=0 -> [0, 2], error=false
+    endpoint receiver second step some (false, false, true) member=true clean=true replay=true
+    endpoint receiver failure some (false, true, false) member=true clean=true replay=true
+    endpoint receiver dirty survivor none member=true clean=false replay=false
+    receiver stationary verify=true refute=false
+    receiver underflow verify=false refute=true
+    receiver sibling verify=false refute=true
+    receiver rejected corrupted owner, wrong field and out-of-range literals = true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    if len(set(audits)) != 754 or len(set(observations)) != 138:
+    if len(set(audits)) != 759 or len(set(observations)) != 154:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
