@@ -43,6 +43,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRFaults
 import Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes
 import Pipeline.Surface.Tr.Preservation.ScalarIRFirst
 import Pipeline.Surface.Tr.Preservation.ScalarIRScan
+import Pipeline.Surface.Tr.Preservation.ScalarIRWitness
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -625,7 +626,12 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.Scan.scan_none,
       ``LexicalGuard.ThreeArm.File.Scan.typed_first,
       ``LexicalGuard.ThreeArm.File.Scan.agreement,
-      ``LexicalGuard.ThreeArm.File.Scan.none_on_path] do
+      ``LexicalGuard.ThreeArm.File.Scan.none_on_path,
+      ``LexicalGuard.ThreeArm.File.Scan.replay_reason,
+      ``LexicalGuard.ThreeArm.File.Scan.earlier_local,
+      ``LexicalGuard.ThreeArm.File.Scan.ordinary_first,
+      ``LexicalGuard.ThreeArm.File.Scan.miss_replay,
+      ``LexicalGuard.ThreeArm.File.Scan.witness] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -4045,6 +4051,54 @@ private def unaryFirst : IO Unit := do
   checkFirst "fault escape" i64max [.int 2,.int (1-i64max),.int 0] none none
   checkFirst "empty" 0 [] none none
 
+/- Compare ordinary replay of the returned visits with ordinary replay
+of the entire admitted path. Recovery and endpoint faults separate them. -/
+open LexicalGuard.ThreeArm in
+open ScalarDemo.Export (state) in
+private def checkWitness (label : String) (k : Int) (tr : List Val)
+    (expected : Option (List Val)) (last fault : Bool) : IO Unit := do
+  let some src := Fragment.bounded (File.family k) "demo" | throw (IO.userError "witness validity")
+  let .ok t := accept (File.family k) "demo" | throw (IO.userError "witness acceptance")
+  let m := t.model.M
+  let c := Dump.Unary.run k
+  let some r := sourceEndpoint src tr | throw (IO.userError s!"witness {label} source path")
+  unless clean m tr && isTraceCB m tr && (irEndpoint c tr).isSome &&
+      Pipeline.replayC m tr == last && (expansion (successors src r)).isNone == fault do
+    throw (IO.userError s!"witness {label} endpoint")
+  let named := File.Scan.scan tr fun p => sourceHit src p 0
+  let ordinary := File.Scan.scan tr (Pipeline.replayC m)
+  unless named == expected && ordinary == (if named.isNone && fault then some tr else named) do
+    throw (IO.userError s!"witness {label} selection")
+  if let some pre := named then
+    unless clean m pre && isTraceCB m pre && Pipeline.replayC m pre &&
+        replayNamedInvC m pre 0 && !replayNamedInvC m pre 1 && File.Scan.irHit c pre &&
+        File.Scan.scan pre (fun p => replayNamedInvC m p 0) == some pre do
+      throw (IO.userError s!"witness {label} replay")
+    let some dst := sourceEndpoint src pre | throw (IO.userError "witness source endpoint")
+    let some s := pre.head? | throw (IO.userError "witness empty")
+    let .ok xs := c.successors (state 2) | throw (IO.userError "witness IR expansion")
+    unless dst == row "n" 2 && s == .int 2 && irEndpoint c pre == some 2 &&
+        successors src dst == ([1,3].map (row "n"),false) &&
+        m.evA (Pipeline.Model.env s) m.next == ([.int 1,.int 3],false) &&
+        decide (xs = [state 1,state 3]) do
+      throw (IO.userError s!"witness {label} ordered expansion")
+    for i in [1:pre.length] do
+      let p := pre.drop (pre.length - i)
+      unless clean m p && isTraceCB m p && !Pipeline.replayC m p &&
+          p.head?.any (Pipeline.localCB m) do
+        throw (IO.userError s!"witness {label} prior visit {i}")
+  IO.println s!"unary witness {label} named={named.isSome} ordinary={ordinary.isSome} last={last} fault={fault}"
+
+private def unaryWitness : IO Unit := do
+  let hit := [Val.int 2,.int 1,.int 0]
+  let repeated := [Val.int 2,.int 1,.int 1,.int 0]
+  checkWitness "recovery" 0 (.int 1 :: hit) (some hit) false false
+  checkWitness "revisit" 0 (.int 2 :: .int 1 :: repeated) (some repeated) true false
+  checkWitness "at end" 0 hit (some hit) true false
+  checkWitness "stutter" 1 [.int 1,.int 1,.int 0] none false false
+  checkWitness "expansion only" i64max [.int (1-i64max),.int 0] none true true
+  checkWitness "reset" 0 [.int 0] none false false
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -4569,6 +4623,7 @@ private def deadlockControls : IO Unit := do
   unaryFaults
   unaryPrefixes
   unaryFirst
+  unaryWitness
   namedEquivalence
   namedForward
   invariantMove
