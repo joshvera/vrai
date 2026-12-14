@@ -24,7 +24,7 @@ private theorem pack {ss e d k Δ cx p}
   simp only [trA.eq_def]
   exact tr
 
-private theorem arms {region z : Span} {r : Returns} {p : ActionSites} {c : Int} (a : r.Within p region z c q b)
+theorem Returns.Within.preserves_arms {region z : Span} {r : Returns} {p : ActionSites} {c : Int} (a : r.Within p region z c q b)
     (hits : Mixed.Reads id (Capture.stepCx st) (r.writes p).types)
     (dispatch : BlockAt.MethodSites.DispatchIn region st) (names : Mixed.Names (Capture.stepCx st) (r.writes p).names)
     (layout : Layout s id (Capture.stepCx st) "n") :
@@ -199,7 +199,7 @@ theorem Returns.accepted_threshold {m : BlockAt.MethodSites} {u z : Span} {r : R
       (.lit c (dispatch _ (sub.trans a.start.binary.2.1.span)))
       (dispatch _ (sub.trans first.span)) (dispatch _ (sub.trans a.start.binary.2.1.span))⟩
   obtain ⟨_,form⟩ := init
-  exact composeChoice z p.binder p.stmt layout form (LexicalGuard.arms a reads dispatch names layout)
+  exact composeChoice z p.binder p.stmt layout form (a.preserves_arms reads dispatch names layout)
 
 theorem Returns.accepted_file {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
     ∃ t, FileAgreement d o h m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by

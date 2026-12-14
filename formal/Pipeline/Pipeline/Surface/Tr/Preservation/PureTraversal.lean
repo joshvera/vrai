@@ -193,17 +193,18 @@ private theorem Within.init_run (a : r.Within p region z c q b) (self : h.2.self
     (Mixed.more_flat (op := .add) p.total (.inl rfl) rfl first (Mixed.number c p.offset))
     slots fuel context
 
-private theorem Within.choice (u : Span) {es w} (order : r.Within p region z c q b) (seen : Visits es w)
-    (a : Recording.Slots s h id st (w.types ++ p.totals))
-    (self : h.2.selfParam.isSome = true) :
-    (stepBlockAt (99968+32) (.mk [p.binding c] (anyAt z es) u) (.def_ id)).run st =
-      .ok ((),write id (headerKey h) st (w.types ++ p.totals) w.names) := by
+/-- Compose a checked initializer and the same lexical choice even when
+the initializer visits additional sites, as for a unary negative. -/
+theorem bind_choice (u : Span) {es w e ps lf} (seen : Visits es w)
+    (shape : ArithOperand e ps lf [] 4) (run : Mixed.IntegerRun s h e ps [] 4)
+    (a : Recording.Slots s h id st (w.types ++ ps)) :
+    (stepBlockAt (99968+32) (.mk [bindSite p.binder p.stmt e] (anyAt z es) u) (.def_ id)).run st =
+      .ok ((),write id (headerKey h) st (w.types ++ ps) w.names) := by
   obtain ⟨before,after⟩ := a.split
-  have first : (stepStmtAt (99968+31) (p.binding c)).run (inScope [] st) =
-      .ok ((),inScope [("x",.int,.none)] (Mixed.save id (headerKey h) st p.totals)) :=
+  have first : (stepStmtAt (99968+31) (bindSite p.binder p.stmt e)).run (inScope [] st) =
+      .ok ((),inScope [("x",.int,.none)] (Mixed.save id (headerKey h) st ps)) :=
     Recording.bind_int (Witness.ident "x" p.binder) ⟨p.binder,p.binder+1⟩
-      ⟨p.binder,p.binder+1⟩ p.stmt [] (99968+27) (p.shape c)
-      (order.init_run self a.fields) before (by decide)
+      ⟨p.binder,p.binder+1⟩ p.stmt [] (99968+27) shape run before (by decide)
   have last := seen.choice z (after.withFrame [("x",.int,.none)]) (by
     intro x mem
     obtain rfl := List.mem_singleton.mp mem
@@ -224,7 +225,7 @@ theorem Within.traverse_decl {m : BlockAt.MethodSites} (u : Span) (order : r.Wit
   obtain ⟨positions,paths⟩ := order.ranges
   refine ⟨positions,paths,?_⟩
   intro s id st a
-  exact order.choice u order.branches a rfl
+  exact bind_choice (p := p) u order.branches (p.shape c) (order.init_run rfl a.fields) a
 
 theorem Enclosed.traverse_body (u : Span) (order : r.Enclosed p z c q b) :
     BlockAt.MethodSites.Traversal .standard u [p.binding c] (anyAt z (r.arms p q b))

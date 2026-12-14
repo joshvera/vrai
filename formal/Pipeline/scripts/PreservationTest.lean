@@ -35,6 +35,7 @@ import Pipeline.Surface.Tr.Preservation.PureThreshold
 import Pipeline.Surface.Tr.Preservation.PureCrossing
 import Pipeline.Surface.Tr.Preservation.ScalarLift
 import Pipeline.Surface.Tr.Preservation.ScalarCapture
+import Pipeline.Surface.Tr.Preservation.ScalarGraph
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -528,7 +529,17 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.Dump.both,
       ``LexicalGuard.ThreeArm.Dump.safe_ir,
       ``LexicalGuard.ThreeArm.Dump.checked,
-      ``LexicalGuard.ThreeArm.Dump.recognized] do
+      ``LexicalGuard.ThreeArm.Dump.recognized,
+      ``LexicalGuard.Returns.bind_choice,
+      ``LexicalGuard.Returns.Within.preserves_arms,
+      ``LexicalGuard.ThreeArm.translate_choice,
+      ``LexicalGuard.ThreeArm.File.valid,
+      ``LexicalGuard.ThreeArm.File.sizes,
+      ``LexicalGuard.ThreeArm.File.distinct,
+      ``LexicalGuard.ThreeArm.File.traversal,
+      ``LexicalGuard.ThreeArm.File.agreement,
+      ``LexicalGuard.ThreeArm.File.checked,
+      ``LexicalGuard.ThreeArm.File.recognized] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -3477,6 +3488,118 @@ private def exportChecks : IO Unit := do
     throw (IO.userError "export accepted trailing garbage")
   IO.println "export rejected constraint, slot, field, model and syntax substitutions = true"
 
+/-- Exact ast_dump --inventory outputs. Only the guard operator differs. -/
+private def graphBytes (strict : Bool) : String :=
+  r##"{"entry":"capture.spock","files":[{"ast":{"items":[{"Type":{"def":{"Variant":[{"name":{"span":{"hi":"## ++
+  r##"12,"lo":11},"text":"A"},"payload":"None","span":{"hi":12,"lo":11}},{"name":{"span":{"hi":16,"lo":15}"## ++
+  r##","text":"B"},"payload":"None","span":{"hi":16,"lo":15}}]},"name":{"span":{"hi":6,"lo":5},"text":"E"}"## ++
+  r##","span":{"hi":16,"lo":0},"type_params":[]}},{"Struct":{"derived":[],"fields":[{"name":{"span":{"hi":"## ++
+  r##"29,"lo":28},"text":"n"},"span":{"hi":34,"lo":28},"ty":{"kind":{"Path":[{"segments":[{"span":{"hi":34"## ++
+  r##","lo":31},"text":"Int"}],"span":{"hi":34,"lo":31}},[]]},"span":{"hi":34,"lo":31}}}],"name":{"span":{"## ++
+  r##""hi":25,"lo":24},"text":"S"},"span":{"hi":36,"lo":17},"type_params":[]}},{"Impl":{"items":[{"body":{"## ++
+  r##""span":{"hi":84,"lo":70},"stmts":[],"tail":{"kind":{"Struct":{"base":null,"fields":[[{"span":{"hi":7"## ++
+  r##"7,"lo":76},"text":"n"},{"kind":{"Int":0},"span":{"hi":80,"lo":79}}]],"path":{"segments":[{"span":{"h"## ++
+  r##"i":73,"lo":72},"text":"S"}],"span":{"hi":73,"lo":72}},"type_args":[]}},"span":{"hi":82,"lo":72}}},"i"## ++
+  r##"s_spec":false,"kind":"Action","name":{"span":{"hi":62,"lo":57},"text":"start"},"params":[],"ret":{"k"## ++
+  r##"ind":{"Path":[{"segments":[{"span":{"hi":69,"lo":68},"text":"S"}],"span":{"hi":69,"lo":68}},[]]},"sp"## ++
+  r##"an":{"hi":69,"lo":68}},"self_param":null,"span":{"hi":84,"lo":50}},{"body":{"span":{"hi":286,"lo":11"## ++
+  r##"2},"stmts":[{"Let":{"pattern":{"kind":{"Path":{"segments":[{"span":{"hi":127,"lo":126},"text":"x"}],"## ++
+  r##""span":{"hi":127,"lo":126}}},"span":{"hi":127,"lo":126}},"span":{"hi":146,"lo":122},"ty":null,"value"## ++
+  r##"":{"kind":{"Binary":{"lhs":{"kind":{"Binary":{"lhs":{"kind":{"Field":{"base":{"kind":"SelfValue","sp"## ++
+  r##"an":{"hi":134,"lo":130}},"field":{"span":{"hi":136,"lo":135},"text":"n"}}},"span":{"hi":136,"lo":130"## ++
+  r##"}},"op":"Add","rhs":{"kind":{"Int":1},"span":{"hi":140,"lo":139}}}},"span":{"hi":140,"lo":130}},"op""## ++
+  r##":"Add","rhs":{"kind":{"Unary":{"op":"Neg","operand":{"kind":{"Int":1},"span":{"hi":145,"lo":144}}}},"## ++
+  r##""span":{"hi":145,"lo":143}}}},"span":{"hi":145,"lo":130}}}}],"tail":{"kind":{"Any":{"binders":[],"bo"## ++
+  r##"dy":{"Arms":[{"kind":{"Struct":{"base":null,"fields":[[{"span":{"hi":178,"lo":177},"text":"n"},{"kin"## ++
+  r##"d":{"Int":1},"span":{"hi":181,"lo":180}}]],"path":{"segments":[{"span":{"hi":174,"lo":173},"text":"S"## ++
+  r##""}],"span":{"hi":174,"lo":173}},"type_args":[]}},"span":{"hi":183,"lo":173}},{"kind":{"Block":{"span"## ++
+  r##"":{"hi":245,"lo":197},"stmts":[{"Require":{"cond":{"kind":{"Binary":{"lhs":{"kind":{"Block":{"span":"## ++
+  r##"{"hi":227,"lo":207},"stmts":[{"Let":{"pattern":{"kind":{"Path":{"segments":[{"span":{"hi":214,"lo":2"## ++
+  r##"13},"text":"x"}],"span":{"hi":214,"lo":213}}},"span":{"hi":214,"lo":213}},"span":{"hi":223,"lo":209}"## ++
+  r##","ty":null,"value":{"kind":{"Binary":{"lhs":{"kind":{"Path":{"segments":[{"span":{"hi":218,"lo":217}"## ++
+  r##","text":"x"}],"span":{"hi":218,"lo":217}}},"span":{"hi":218,"lo":217}},"op":"Add","rhs":{"kind":{"In"## ++
+  r##"t":1},"span":{"hi":222,"lo":221}}}},"span":{"hi":222,"lo":217}}}}],"tail":{"kind":{"Path":{"segments"## ++
+  r##"":[{"span":{"hi":225,"lo":224},"text":"x"}],"span":{"hi":225,"lo":224}}},"span":{"hi":225,"lo":224}}"## ++
+  r##"}},"span":{"hi":227,"lo":207}},"op":"## ++
+  (if strict then "\"Lt\"" else "\"Le\"") ++
+  r##","rhs":{"kind":{"Int":2},"span":{"hi":231,"lo":230}}}},"span":{"hi":231,"lo":207}},"span":{"hi":232,"## ++
+  r##""lo":199}}}],"tail":{"kind":{"Struct":{"base":null,"fields":[[{"span":{"hi":238,"lo":237},"text":"n""## ++
+  r##"},{"kind":{"Path":{"segments":[{"span":{"hi":241,"lo":240},"text":"x"}],"span":{"hi":241,"lo":240}}}"## ++
+  r##","span":{"hi":241,"lo":240}}]],"path":{"segments":[{"span":{"hi":234,"lo":233},"text":"S"}],"span":{"## ++
+  r##""hi":234,"lo":233}},"type_args":[]}},"span":{"hi":243,"lo":233}}}},"span":{"hi":245,"lo":197}},{"kin"## ++
+  r##"d":{"Struct":{"base":null,"fields":[[{"span":{"hi":264,"lo":263},"text":"n"},{"kind":{"Path":{"segme"## ++
+  r##"nts":[{"span":{"hi":267,"lo":266},"text":"x"}],"span":{"hi":267,"lo":266}}},"span":{"hi":267,"lo":26"## ++
+  r##"6}}]],"path":{"segments":[{"span":{"hi":260,"lo":259},"text":"S"}],"span":{"hi":260,"lo":259}},"type"## ++
+  r##"_args":[]}},"span":{"hi":269,"lo":259}}]}}},"span":{"hi":280,"lo":155}}},"is_spec":false,"kind":"Act"## ++
+  r##"ion","name":{"span":{"hi":100,"lo":96},"text":"step"},"params":[],"ret":{"kind":{"Path":[{"segments""## ++
+  r##":[{"span":{"hi":111,"lo":110},"text":"S"}],"span":{"hi":111,"lo":110}},[]]},"span":{"hi":111,"lo":11"## ++
+  r##"0}},"self_param":{"mode":"Move","span":{"hi":105,"lo":101}},"span":{"hi":286,"lo":89}},{"body":{"spa"## ++
+  r##"n":{"hi":324,"lo":316},"stmts":[],"tail":{"kind":{"Bool":true},"span":{"hi":322,"lo":318}}},"is_spec"## ++
+  r##"":false,"kind":"Fn","name":{"span":{"hi":301,"lo":294},"text":"allowed"},"params":[],"ret":{"kind":{"## ++
+  r##""Path":[{"segments":[{"span":{"hi":315,"lo":311},"text":"Bool"}],"span":{"hi":315,"lo":311}},[]]},"s"## ++
+  r##"pan":{"hi":315,"lo":311}},"self_param":{"mode":"Move","span":{"hi":306,"lo":302}},"span":{"hi":324,""## ++
+  r##"lo":291}},{"body":{"span":{"hi":365,"lo":351},"stmts":[],"tail":{"kind":{"Binary":{"lhs":{"kind":{"F"## ++
+  r##"ield":{"base":{"kind":"SelfValue","span":{"hi":357,"lo":353}},"field":{"span":{"hi":359,"lo":358},"t"## ++
+  r##"ext":"n"}}},"span":{"hi":359,"lo":353}},"op":"Lt","rhs":{"kind":{"Int":2},"span":{"hi":363,"lo":362}"## ++
+  r##"}}},"span":{"hi":363,"lo":353}}},"is_spec":false,"kind":"Fn","name":{"span":{"hi":336,"lo":332},"tex"## ++
+  r##"t":"safe"},"params":[],"ret":{"kind":{"Path":[{"segments":[{"span":{"hi":350,"lo":346},"text":"Bool""## ++
+  r##"}],"span":{"hi":350,"lo":346}},[]]},"span":{"hi":350,"lo":346}},"self_param":{"mode":"Move","span":{"## ++
+  r##""hi":341,"lo":337}},"span":{"hi":365,"lo":329}}],"span":{"hi":367,"lo":37},"trait_args":[],"trait_pa"## ++
+  r##"th":null,"ty":{"span":{"hi":43,"lo":42},"text":"S"},"ty_args":[],"type_params":[]}},{"Spec":{"entrie"## ++
+  r##"s":[{"Set":{"key":{"span":{"hi":388,"lo":384},"text":"init"},"span":{"hi":400,"lo":384},"value":{"ki"## ++
+  r##"nd":{"Path":{"segments":[{"span":{"hi":392,"lo":391},"text":"S"},{"span":{"hi":399,"lo":394},"text":"## ++
+  r##""start"}],"span":{"hi":399,"lo":391}}},"span":{"hi":399,"lo":391}}}},{"Set":{"key":{"span":{"hi":405"## ++
+  r##","lo":401},"text":"next"},"span":{"hi":416,"lo":401},"value":{"kind":{"Path":{"segments":[{"span":{""## ++
+  r##"hi":409,"lo":408},"text":"S"},{"span":{"hi":415,"lo":411},"text":"step"}],"span":{"hi":415,"lo":408}"## ++
+  r##"}},"span":{"hi":415,"lo":408}}}}],"name":{"span":{"hi":381,"lo":373},"text":"behavior"},"span":{"hi""## ++
+  r##":418,"lo":368}}},{"Model":{"base":null,"entries":[{"Spec":{"span":{"hi":452,"lo":436},"spec":{"segme"## ++
+  r##"nts":[{"span":{"hi":451,"lo":443},"text":"behavior"}],"span":{"hi":451,"lo":443}}}},{"Set":{"key":{""## ++
+  r##"span":{"hi":468,"lo":457},"text":"constraints"},"span":{"hi":484,"lo":457},"value":{"kind":{"Seq":[{"## ++
+  r##""kind":{"Path":{"segments":[{"span":{"hi":473,"lo":472},"text":"S"},{"span":{"hi":482,"lo":475},"tex"## ++
+  r##"t":"allowed"}],"span":{"hi":482,"lo":472}}},"span":{"hi":482,"lo":472}}]},"span":{"hi":483,"lo":471}"## ++
+  r##"}}},{"Set":{"key":{"span":{"hi":499,"lo":489},"text":"invariants"},"span":{"hi":512,"lo":489},"value"## ++
+  r##"":{"kind":{"Seq":[{"kind":{"Path":{"segments":[{"span":{"hi":504,"lo":503},"text":"S"},{"span":{"hi""## ++
+  r##":510,"lo":506},"text":"safe"}],"span":{"hi":510,"lo":503}}},"span":{"hi":510,"lo":503}}]},"span":{"h"## ++
+  r##"i":511,"lo":502}}}},{"Set":{"key":{"span":{"hi":525,"lo":517},"text":"deadlock"},"span":{"hi":533,"l"## ++
+  r##"o":517},"value":{"kind":{"Bool":true},"span":{"hi":532,"lo":528}}}}],"name":{"span":{"hi":429,"lo":4"## ++
+  r##"25},"text":"demo"},"span":{"hi":535,"lo":419}}}]},"module":"capture","path":"capture.spock"}],"inven"## ++
+  r##"tory":[{"fairness":0,"invariant":["S::safe"],"model":"demo","refinement":[],"step_property":[],"temp"## ++
+  r##"oral":[]}],"lowered":{"demo":null},"models":["demo"],"root":"."}
+"##
+
+private def graphInventory : Lean.Json :=
+  Lean.toJson [Lean.Json.mkObj [("fairness", Lean.toJson 0), ("invariant", Lean.toJson ["S::safe"]),
+    ("model", .str "demo"), ("refinement", Lean.toJson ([] : List String)),
+    ("step_property", Lean.toJson ([] : List String)), ("temporal", Lean.toJson ([] : List String))]]
+
+open LexicalGuard.ThreeArm in
+private def graphChecks : IO Unit := do
+  let .ok j := Lean.Json.parse (graphBytes true) | throw (IO.userError "strict graph JSON")
+  let .ok g := decodeGraph j | throw (IO.userError "strict graph decode")
+  let expected := encGraph File.graph
+  unless encGraph g == expected && j == expected.setObjVal! "inventory" graphInventory &&
+      encGraph input != expected do
+    throw (IO.userError "export graph or inventory mismatch")
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "strict graph invalid")
+  unless src.size.nodes == 74 && src.size.depth == 14 do
+    throw (IO.userError "export graph size mismatch")
+  IO.println "strict graph matches complete capture and inventory = true"
+  let m ← check "file enabled" g 0 [1,0,0] false
+  let _ ← check "file disabled" g 1 [1,1] false
+  let _ ← check "file initializer overflow" g SpockIR.i64max [] true
+  let .ok other := Lean.Json.parse (graphBytes false) >>= decodeGraph
+    | throw (IO.userError "changed graph decode")
+  let .ok t := accept other "demo" | throw (IO.userError "changed graph rejected")
+  unless (Fragment.bounded other "demo").isNone && encGraph other != expected do
+    throw (IO.userError "changed graph entered the strict fragment")
+  for strict in [true,false] do
+    let .ok p := ScalarDemo.Export.decode (Dump.bytes strict) | throw (IO.userError "file IR decode")
+    let .ok c := SpockIR.Ctx.load p | throw (IO.userError "file IR load")
+    unless Pipeline.Lowering.checkLowering c m == strict &&
+        Pipeline.Lowering.checkLowering c t.model.M == !strict do
+      throw (IO.userError "file lowering pair mismatch")
+  IO.println "file matched pairs passed and both crossed guards refused = true"
+
 /-- Compare the source condition and named replay on the very same supplied trace.
 Membership can survive an error, and cleanliness alone cannot establish a path. -/
 private def checkNamedIff (g : Graph) (label : String) (tr : List Val) (i : Nat)
@@ -3990,6 +4113,7 @@ private def deadlockControls : IO Unit := do
   strideChecks
   liftChecks
   exportChecks
+  graphChecks
   namedEquivalence
   namedForward
   invariantMove

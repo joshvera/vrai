@@ -47,6 +47,95 @@ private def action : Step :=
 
 private abbrev sites := (beyond.writes near).types ++ near.totals
 
+/- The same choice translation works at different locations and after
+different source spellings of the initializer. Require the exact typed
+initializer and the positive arm hits in each case. -/
+set_option maxHeartbeats 1000000 in
+theorem translate_choice {id st s} (p : ActionSites) (r : Returns) (z : Span) {e}
+    (reads : Mixed.Reads id (stepCx st) (r.writes p).types)
+    (names : Mixed.Names (stepCx st) (r.writes p).names)
+    (l : Layout s id (stepCx st) "n")
+    (init : Number id (stepCx st) "n" Γ 16 997 e outer) :
+    blockTr Γ (stepCx st) 1000 [bindSite p.binder p.stmt e]
+      (anyAt z (r.arms p 1 2)) = .ok action := by
+  have num (sp : Span) (mem : (sp,TypeMark.number) ∈ (r.writes p).types) :
+      bvAt (stepCx st) sp = none := by
+    have hit := reads _ mem
+    change (stepCx st).tyAtRec (stepCx st).unit sp = some .int at hit
+    rw [bvAt,hit]
+    rfl
+  have ext : Layout s id (localCx st) "n" :=
+    ⟨l.fields,⟨l.target.plain,l.target.slot⟩,l.self⟩
+  have lit : Number id (localCx st) "n" Δ 14 990 (.mk (.int 1) r.literal) (Tm.intLit 1) :=
+    .lit 1 (num r.literal (by simp [Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types]))
+  have lh : Mixed.Names (localCx st) (r.writes p).names := names
+  have read (i : Nat) (hit : (⟨i,i+1⟩,"x") ∈ (r.writes p).names) (k : Nat) :
+      Number id (localCx st) "n" Δ 14 (k+2) (Witness.ref "x" i) localX :=
+    .read (Witness.ident "x" i) (lh _ hit) rfl rfl
+  have test : trAt 993 .empty Δ (localCx st) .bool (p.test.condition 1 2) = .ok guardX := by
+    let g := p.test
+    have inner : Mixed.Names ((localCx st).bind "x") (r.writes p).names := names
+    have plain (sp : Span) (mem : (sp,TypeMark.number) ∈ g.marks.types) : bvAt (localCx st) sp = none :=
+      num sp (by simp [Returns.writes,LocalTail.Writes.thenWrite]; exact .inr (.inr (.inl mem)))
+    have left : Operand id (localCx st) Δ 13 989
+        (blockAt g.operand ([g.bindX 1],Witness.ref "x" g.inner))
+        (Tm.letIn "step.x" (Tm.add localX (Tm.intLit 1)) (varTerm (x := "step.x") rfl)) := by
+      refine .bind (Witness.ident "x" g.binder) _ _ _ _ _ (by simp [one,Witness.ident,short]; rfl) (by change "x" ≠ "self"; decide)
+        (by change "step.x" ≠ "self"; decide)
+        (.base (.op _ true (.read (Witness.ident "x" g.old)
+          (lh _ (.tail _ (.tail _ (.tail _ (.head _))))) rfl rfl)
+          (.lit 1 ?_) ?_ ?_))
+        (.base (.read (cx := (localCx st).bind "x") (Witness.ident "x" g.inner)
+          (inner _ (.tail _ (.tail _ (.head _)))) rfl rfl))
+      all_goals apply plain; simp [GuardSites.marks,Expr.sp,Witness.ref,Witness.ident,
+        show "x".utf8ByteSize = 1 from rfl]
+    exact (comparison g.cmp left (.base (.lit 2 (plain g.bound (by simp [GuardSites.marks]))))
+      (plain g.operand (by simp [GuardSites.marks])) (plain g.bound (by simp [GuardSites.marks])) ext).1
+  have first : blockTr Δ (localCx st) 996 [] (r.first.literal p.first r.literal) =
+      .ok (Ta.ret (Tm.intLit 1)) :=
+    Witness.Action.return_field 990 (Witness.path "S" r.first.owner)
+      (field := Witness.ident "n" r.first.label) ext.target rfl
+      (reads (⟨p.first,r.first.hi⟩,.state)
+        (by simp [Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types,RecordSite.localWrites])) (lit.term ext)
+  have last : blockTr Δ (localCx st) 996 [] (r.last.read p.last r.sibling) =
+      .ok (Ta.ret localX) :=
+    Witness.Action.return_field 990 (Witness.path "S" r.last.owner)
+      (field := Witness.ident "n" r.last.label) ext.target rfl
+      (reads (⟨p.last,r.last.hi⟩,.state)
+        (by simp [Returns.writes,LocalTail.Writes.thenWrite,RecordSite.localWrites,RecordSite.types]))
+      ((read r.sibling (.head _) 988).term ext)
+  have middle : blockTr Δ (localCx st) 993 [] (r.middle.read p.restored r.restored) =
+      .ok (Ta.ret localX) :=
+    Witness.Action.return_field 987 (Witness.path "S" r.middle.owner)
+      (field := Witness.ident "n" r.middle.label) ext.target rfl
+      (reads (⟨p.restored,r.middle.hi⟩,.state)
+        (by simp [Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types,RecordSite.localWrites]))
+      ((read r.restored (.tail _ (.head _)) 985).term ext)
+  have gated : blockTr Δ (localCx st) 996 []
+      (blockAt p.arm ([.require (p.test.condition 1 2) p.test.req],
+        r.middle.read p.restored r.restored)) = .ok (Ta.req guardX (Ta.ret localX)) := by
+    unfold blockTr blockAt
+    rw [trBlockA.eq_def]
+    simp only [trA.eq_def]
+    rw [trBlockA.eq_def]
+    unfold blockTr at middle
+    simp only [test,middle]
+    rfl
+  refine Order.translate_bind (x := Witness.ident "x" p.binder) init l
+    (a := Ta.any [Ta.ret (Tm.intLit 1),Ta.req guardX (Ta.ret localX),Ta.ret localX]) ?_
+  have steps : (r.arms p 1 2).mapM (stepTr Δ (localCx st) 995) =
+      .ok [Ta.ret (Tm.intLit 1),Ta.req guardX (Ta.ret localX),Ta.ret localX] := by
+    unfold blockTr at first gated last
+    simp only [trBlockA.eq_def] at first gated last
+    simp only [Returns.arms,stepTr,List.mapM_cons,first,gated,last]
+    rfl
+  unfold blockTr anyAt
+  rw [trBlockA.eq_def]
+  simp only [trA.eq_def,trAny.eq_def]
+  unfold stepTr at steps
+  erw [steps]
+  rfl
+
 set_option maxHeartbeats 1000000 in
 private theorem translate {id st s}
     (reads : BlockAt.MethodSites.RecordedIn across.extent id st sites)
@@ -74,77 +163,8 @@ private theorem translate {id st s}
       (reads.1 (near.base,.state) ?_)) (.lit 1 ?_) ?_ ?_) (.lit (-1) ?_) absent ?_
     all_goals try apply num
     all_goals simp [sites,ActionSites.totals,ActionSites.flat,Expr.sp]
-  have ext : Layout s id (localCx st) "n" :=
-    ⟨l.fields,⟨l.target.plain,l.target.slot⟩,l.self⟩
-  have lit : Number id (localCx st) "n" Δ 14 990 (.mk (.int 1) beyond.literal) (Tm.intLit 1) :=
-    .lit 1 (num beyond.literal (by simp [sites,Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types]))
-  have lh : Mixed.Names (localCx st) (beyond.writes near).names := names
-  have read (i : Nat) (hit : (⟨i,i+1⟩,"x") ∈ (beyond.writes near).names) (k : Nat) :
-      Number id (localCx st) "n" Δ 14 (k+2) (Witness.ref "x" i) localX :=
-    .read (Witness.ident "x" i) (lh _ hit) rfl rfl
-  have test : trAt 993 .empty Δ (localCx st) .bool (near.test.condition 1 2) = .ok guardX := by
-    let p := near.test
-    have inner : Mixed.Names ((localCx st).bind "x") (beyond.writes near).names := names
-    have plain (sp : Span) (mem : (sp,TypeMark.number) ∈ p.marks.types) : bvAt (localCx st) sp = none :=
-      num sp (by simp [sites,Returns.writes,LocalTail.Writes.thenWrite]; exact .inr (.inr (.inl mem)))
-    have left : Operand id (localCx st) Δ 13 989
-        (blockAt p.operand ([p.bindX 1],Witness.ref "x" p.inner))
-        (Tm.letIn "step.x" (Tm.add localX (Tm.intLit 1)) (varTerm (x := "step.x") rfl)) := by
-      refine .bind (Witness.ident "x" p.binder) _ _ _ _ _ (by simp [one,Witness.ident,short]; rfl) (by decide)
-        (by change "step.x" ≠ "self"; decide)
-        (.base (.op _ true (.read (Witness.ident "x" p.old)
-          (lh _ (.tail _ (.tail _ (.tail _ (.head _))))) rfl rfl)
-          (.lit 1 ?_) ?_ ?_))
-        (.base (.read (cx := (localCx st).bind "x") (Witness.ident "x" p.inner)
-          (inner _ (.tail _ (.tail _ (.head _)))) rfl rfl))
-      all_goals apply plain; simp [GuardSites.marks,Expr.sp,Witness.ref,Witness.ident,
-        show "x".utf8ByteSize = 1 from rfl]
-    exact (comparison p.cmp left (.base (.lit 2 (plain p.bound (by simp [GuardSites.marks]))))
-      (plain p.operand (by simp [GuardSites.marks])) (plain p.bound (by simp [GuardSites.marks])) ext).1
-  have first : blockTr Δ (localCx st) 996 [] (beyond.first.literal near.first beyond.literal) =
-      .ok (Ta.ret (Tm.intLit 1)) :=
-    Witness.Action.return_field 990 (Witness.path "S" beyond.first.owner)
-      (field := Witness.ident "n" beyond.first.label) ext.target rfl
-      (reads.1 (⟨near.first,beyond.first.hi⟩,.state)
-        (by simp [sites,Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types,RecordSite.localWrites])) (lit.term ext)
-  have last : blockTr Δ (localCx st) 996 [] (beyond.last.read near.last beyond.sibling) =
-      .ok (Ta.ret localX) :=
-    Witness.Action.return_field 990 (Witness.path "S" beyond.last.owner)
-      (field := Witness.ident "n" beyond.last.label) ext.target rfl
-      (reads.1 (⟨near.last,beyond.last.hi⟩,.state)
-        (by simp [sites,Returns.writes,LocalTail.Writes.thenWrite,RecordSite.localWrites,RecordSite.types]))
-      ((read beyond.sibling (.head _) 988).term ext)
-  have middle : blockTr Δ (localCx st) 993 [] (beyond.middle.read near.restored beyond.restored) =
-      .ok (Ta.ret localX) :=
-    Witness.Action.return_field 987 (Witness.path "S" beyond.middle.owner)
-      (field := Witness.ident "n" beyond.middle.label) ext.target rfl
-      (reads.1 (⟨near.restored,beyond.middle.hi⟩,.state)
-        (by simp [sites,Returns.writes,LocalTail.Writes.thenWrite,RecordSite.types,RecordSite.localWrites]))
-      ((read beyond.restored (.tail _ (.head _)) 985).term ext)
-  have gated : blockTr Δ (localCx st) 996 []
-      (blockAt near.arm ([.require (near.test.condition 1 2) near.test.req],
-        beyond.middle.read near.restored beyond.restored)) = .ok (Ta.req guardX (Ta.ret localX)) := by
-    unfold blockTr blockAt
-    rw [trBlockA.eq_def]
-    simp only [trA.eq_def]
-    rw [trBlockA.eq_def]
-    unfold blockTr at middle
-    simp only [test,middle]
-    rfl
-  refine Order.translate_bind (x := Witness.ident "x" near.binder) init l
-    (a := Ta.any [Ta.ret (Tm.intLit 1),Ta.req guardX (Ta.ret localX),Ta.ret localX]) ?_
-  have steps : (beyond.arms near 1 2).mapM (stepTr Δ (localCx st) 995) =
-      .ok [Ta.ret (Tm.intLit 1),Ta.req guardX (Ta.ret localX),Ta.ret localX] := by
-    unfold blockTr at first gated last
-    simp only [trBlockA.eq_def] at first gated last
-    simp only [Returns.arms,stepTr,List.mapM_cons,first,gated,last]
-    rfl
-  unfold blockTr anyAt
-  rw [trBlockA.eq_def]
-  simp only [trA.eq_def,trAny.eq_def]
-  unfold stepTr at steps
-  erw [steps]
-  rfl
+  exact translate_choice near beyond ⟨140,249⟩
+    (fun w mem => reads.1 w (List.mem_append_left _ mem)) names l init
 
 def target := BlockAt.MethodSites.thresholdModel 2 action
 
