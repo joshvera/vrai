@@ -1485,7 +1485,14 @@ open Surface
             ``Witness.ActionField.letGroup_schedule,
             ``Witness.ActionField.letGroup_wrong,
             ``Witness.ActionField.letGroup_valid,
-            ``Witness.ActionField.letGroup_complete]] do
+            ``Witness.ActionField.letGroup_complete,
+            ``ActionScope.keep_copies,
+            ``ActionScope.analyze_copies,
+            ``Witness.ActionField.copyGroup_gain,
+            ``Witness.ActionField.copyGroup_schedule,
+            ``Witness.ActionField.copyGroup_wrong,
+            ``Witness.ActionField.copyGroup_valid,
+            ``Witness.ActionField.copyGroup_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1842,7 +1849,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (numericInit : Option Bool := none) (directInit : Option Bool := none)
     (directGuard : Option Bool := none) (projection := false)
     (adjacent : Option Bool := none) (literalAlias := false) (double := false)
-    (withLets := false) : IO Unit := do
+    (withLets := false) (withCopies := false) : IO Unit := do
   let projection := projection || adjacent.isSome
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
@@ -1854,7 +1861,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if withLets then Witness.ActionField.letMarks shadow
+        if withCopies then Witness.ActionField.copyGroupMarks shadow
+        else if withLets then Witness.ActionField.letMarks shadow
         else if double then Witness.ActionField.doubleMarks shadow
         else if literalAlias then Witness.ActionField.flippedMarks shadow
         else if let some aliasState := adjacent then Witness.ActionField.adjacentMarks shadow aliasState
@@ -1888,7 +1896,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
-      if withLets then .letIn "step.t" (.intLit 1) (.var "self")
+      if withCopies then .letIn "step.x" (.intLit 5) (.letIn "step.t" (.var "step.x") (.var "self"))
+      else if withLets then .letIn "step.t" (.intLit 1) (.var "self")
       else if projection then .var "self"
       else if directGuard.isSome then
         let name := if shadow then "step.x" else "step.t"
@@ -1975,6 +1984,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
+    else if withCopies then 13
     else if withLets then 11
     else if double then 12
     else if literalAlias then 13
@@ -1993,7 +2003,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
   let probes : List Nat :=
-    if double || withLets then [short+1,17]
+    if withCopies then [short+1,19]
+    else if double || withLets then [short+1,17]
     else if let some aliasState := adjacent then [short+1,Witness.ActionField.adjacentBudget aliasState]
     else if projection then [short+1,13]
     else if directGuard.isSome then [short+1,23]
@@ -2019,7 +2030,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if paired then (if rev then 138 else 139)
       else if negatedTest || groupTest || localBlock then (if rev then 139 else 138)
       else if nestedTest then (if rev then 134 else 133) else if rev then 139 else 135
-    let hi := if withLets then 144 else if double then 143 else if literalAlias then 164
+    let hi := if withCopies then 151 else if withLets then 144 else if double then 143 else if literalAlias then 164
       else if let some aliasState := adjacent then (if aliasState then 159 else 141) else lo + 4
     let base := (0,lo,hi)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
@@ -2055,7 +2066,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
       else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
     let bare : List Span :=
-      if withLets then [⟨131,132⟩,⟨136,137⟩,⟨137,138⟩,⟨139,143⟩,⟨135,144⟩,⟨135,146⟩,⟨145,146⟩,⟨158,163⟩]
+      if withCopies then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨146,150⟩,⟨135,151⟩,⟨135,153⟩,⟨152,153⟩,⟨158,163⟩]
+      else if withLets then [⟨131,132⟩,⟨136,137⟩,⟨137,138⟩,⟨139,143⟩,⟨135,144⟩,⟨135,146⟩,⟨145,146⟩,⟨158,163⟩]
       else if double then [⟨131,132⟩,⟨137,141⟩,⟨136,142⟩,⟨135,143⟩,⟨135,145⟩,⟨144,145⟩,⟨158,163⟩]
       else if literalAlias then [⟨131,132⟩,⟨136,140⟩,⟨158,159⟩,⟨163,166⟩,⟨165,166⟩,⟨158,166⟩]
       else if let some aliasState := adjacent then
@@ -2338,6 +2350,24 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
       let g := Witness.Compare.graphWith bad
       ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
         s!"{tag} admitted wrong field, annotation or local"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.copyGroup shadow annotated
+    let tag := s!"{label} receiver copy annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩,⟨137,140⟩] else [⟨115,118⟩,⟨137,140⟩]
+    let ss := binding "n" none "Int" "x"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (withCopies := true)
+    let wrong := binding "z" none "Int" "x"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 19)
+      s!"{tag} field eligibility"
+    let invalid := [binding "n" (some "t") "Int" "x",binding "n" none "Int" "t",
+        binding "n" none "Int" "z",binding "n" none "Bool" "x"]
+    for bad in invalid do
+      ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid copy scan"
+    for bad in wrong :: invalid do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted invalid scope, annotation or field"
   let grouped := @Witness.ActionField.groupedInt shadow
   let tag := s!"{label} annotated grouped projection"
   let ss := grouped "n" none "Int"
