@@ -1385,7 +1385,14 @@ open Surface
             ``Witness.ActionField.equalTest_valid,
             ``Witness.ActionField.equalTest_rejected,
             ``Witness.ActionField.equalTest_hidden,
-            ``Witness.ActionField.equalTest_complete]] do
+            ``Witness.ActionField.equalTest_complete,
+            ``ActionScope.keep_equal,
+            ``Witness.ActionField.groupTest_gain,
+            ``Witness.ActionField.groupTest_schedule,
+            ``Witness.ActionField.groupTest_valid,
+            ``Witness.ActionField.groupTest_rejected,
+            ``Witness.ActionField.groupTest_hidden,
+            ``Witness.ActionField.groupTest_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1735,7 +1742,8 @@ private def receiverComparison (equality rev : Bool) : TypedTLA.Expr :=
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (annotations : List Span) (receiverOrder : Option Bool := none) (equality := false)
     (pathOperand := false) (sumOperand := false) (bothSums := false) (grouped := false)
-    (innerInt := false) (mixedInner := false) (nestedTest := false) (negatedTest := false) (joinedTest := false) (equalTest := false) : IO Unit := do
+    (innerInt := false) (mixedInner := false) (nestedTest := false) (negatedTest := false)
+    (joinedTest := false) (equalTest := false) (groupTest := false) : IO Unit := do
   let paired := joinedTest || equalTest
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
@@ -1746,7 +1754,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if paired then Witness.ActionField.joinedTestMarks rev shadow
+        if groupTest then Witness.ActionField.groupTestMarks rev shadow
+        else if paired then Witness.ActionField.joinedTestMarks rev shadow
         else if negatedTest then Witness.ActionField.negatedTestMarks rev shadow
         else if nestedTest then Witness.ActionField.nestedTestMarks rev shadow
         else if mixedInner then Witness.ActionField.mixedInnerMarks shadow
@@ -1767,7 +1776,10 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
   let init : TypedTLA.Expr := match receiverOrder with
     | some rev =>
-      if paired then
+      if groupTest then
+        let x := TypedTLA.Expr.var "step.x"
+        .lt (.letIn "step.b" (receiverComparison equality rev) x) x
+      else if paired then
         let x := TypedTLA.Expr.var "step.x"
         let flag := receiverComparison equality false
         let pair := if equalTest then TypedTLA.Expr.eq else TypedTLA.Expr.and
@@ -1804,12 +1816,12 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
   let short := if equalTest then
       (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
     else if joinedTest then (if equality then 19 else 20)
-    else if negatedTest then (if equality && receiverOrder == some false then 18 else 19)
+    else if negatedTest || groupTest then (if equality && receiverOrder == some false then 18 else 19)
     else if nestedTest then (if equality && receiverOrder == some false then 16 else 17)
     else if innerInt then (if equality then 15 else 16) else if grouped then 16 else 14
   let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
     | throw (IO.userError s!"{label} fuel {short}")
-  let probes := if negatedTest || paired then [short+1,27]
+  let probes := if negatedTest || paired || groupTest then [short+1,27]
     else if nestedTest then [short+1,24] else if mixedInner then [15,21] else if innerInt then [short+1,24] else if grouped then [17,21] else [15,19]
   for k in probes do
     let step ← IO.ofExcept (Fuel.stepAt st .int src.next k)
@@ -1819,12 +1831,14 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
   if let some rev := receiverOrder then
     let lo := if paired then (if rev then 138 else 139)
-      else if negatedTest then (if rev then 139 else 138)
+      else if negatedTest || groupTest then (if rev then 139 else 138)
       else if nestedTest then (if rev then 134 else 133) else if rev then 139 else 135
     let base := (0,lo,lo+4)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
     let roots : List Span :=
-      if paired then [⟨129,130⟩,⟨lo+6,lo+7⟩,⟨lo,lo+7⟩,⟨138,146⟩,⟨129,149⟩,⟨129,150⟩,
+      if groupTest then [⟨129,130⟩,⟨138,145⟩,⟨137,146⟩,⟨129,149⟩,⟨129,150⟩,
+        if rev then ⟨138,139⟩ else ⟨144,145⟩]
+      else if paired then [⟨129,130⟩,⟨lo+6,lo+7⟩,⟨lo,lo+7⟩,⟨138,146⟩,⟨129,149⟩,⟨129,150⟩,
         if rev then ⟨145,146⟩ else ⟨138,139⟩]
       else if negatedTest then [⟨132,133⟩,⟨145,146⟩,⟨138,145⟩,⟨137,145⟩,⟨132,149⟩,⟨132,150⟩,
         if rev then ⟨138,139⟩ else ⟨144,145⟩]
@@ -1837,7 +1851,7 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let bare : List Span := ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
     let noNames := if sumOperand then
         if rev then ⟨137,138⟩ :: ⟨135,138⟩ :: bare else ⟨144,145⟩ :: ⟨142,145⟩ :: bare
-      else if pathOperand || innerInt || mixedInner || nestedTest || negatedTest || paired then bare else other :: bare
+      else if pathOperand || innerInt || mixedInner || nestedTest || negatedTest || paired || groupTest then bare else other :: bare
     for p in noNames do
       ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
     for (changed,reason) in [
@@ -1967,6 +1981,15 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
         let bad := Witness.Compare.graphWith ss
         ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
           s!"{tag} admitted invalid Boolean equality"
+      let group b t u f ann := Witness.ActionField.groupTest op rev shadow b t u f ann
+      checkActionLocals shadow (Witness.Compare.graphWith (group "b" "x" "x" "n" "Bool"))
+        s!"{tag} grouped comparison" [⟨115,118⟩,⟨130,134⟩] (some rev) equality (groupTest := true)
+      for ss in [group "x" "x" "x" "n" "Bool",group "b" "b" "x" "n" "Bool",
+          group "b" "x" "b" "n" "Bool",group "b" "x" "x" "x" "Bool",
+          group "b" "x" "x" "n" "Int"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid grouped comparison"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
