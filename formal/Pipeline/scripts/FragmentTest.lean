@@ -1329,7 +1329,14 @@ open Surface
             ``Witness.ActionField.sumOp_valid,
             ``Witness.ActionField.sumOp_rejected,
             ``Witness.ActionField.sumOp_hidden,
-            ``Witness.ActionField.sumOp_complete]] do
+            ``Witness.ActionField.sumOp_complete,
+            ``ActionScope.keep_arithmetic,
+            ``Witness.ActionField.sums_gain,
+            ``Witness.ActionField.sums_schedule,
+            ``Witness.ActionField.sums_valid,
+            ``Witness.ActionField.sums_rejected,
+            ``Witness.ActionField.sums_hidden,
+            ``Witness.ActionField.sums_complete]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -1678,7 +1685,7 @@ private def receiverComparison (equality rev : Bool) : TypedTLA.Expr :=
 
 private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     (annotations : List Span) (receiverOrder : Option Bool := none) (equality := false)
-    (pathOperand := false) (sumOperand := false) : IO Unit := do
+    (pathOperand := false) (sumOperand := false) (bothSums := false) : IO Unit := do
   let some src := bounded g "demo" | throw (IO.userError label)
   let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
   let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
@@ -1688,7 +1695,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       s!"{label} unexpected annotation recording at {p.lo}"
   let writes := match receiverOrder with
     | some rev =>
-        if sumOperand then
+        if bothSums then Witness.ActionField.sumsMarks shadow
+        else if sumOperand then
           if rev then Witness.ActionField.sumMarks shadow else Witness.ActionField.receiverMarks shadow
         else if pathOperand then Witness.ActionField.pathMarks rev shadow
         else Witness.ActionField.orderedMarks rev shadow
@@ -1705,7 +1713,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
       if pathOperand then
         let x := TypedTLA.Expr.var "step.x"
         let operand := if sumOperand then TypedTLA.Expr.add x (.intLit 1) else x
-        let receiver := TypedTLA.Expr.var "self"
+        let state := TypedTLA.Expr.var "self"
+        let receiver := if bothSums then TypedTLA.Expr.add state (.intLit 1) else state
         let (lhs,rhs) := if rev then (operand,receiver) else (receiver,operand)
         if equality then .eq lhs rhs else .lt lhs rhs
       else receiverComparison equality rev
@@ -1727,7 +1736,8 @@ private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
     let lo := if rev then 139 else 135
     let base := (0,lo,lo+4)
     let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
-    let bare : List Span := [⟨lo,lo+4⟩,⟨lo,lo+6⟩,⟨135,145⟩]
+    let roots : List Span := if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
+    let bare : List Span := ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
     let noNames := if sumOperand then
         if rev then ⟨137,138⟩ :: ⟨135,138⟩ :: bare else ⟨144,145⟩ :: ⟨142,145⟩ :: bare
       else if pathOperand then bare else other :: bare
@@ -1784,6 +1794,15 @@ private def actionRecordings (shadow : Bool) : IO Unit := do
       let bad := Witness.Compare.graphWith ss
       ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
         s!"{label} invalid sum initializer first={rev} equality={equality}"
+  for equality in [false,true] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
+    let sums (field ann name : String) := Witness.ActionField.sums op shadow field ann name
+    checkActionLocals shadow (Witness.Compare.graphWith (sums "n" "Bool" "x"))
+      s!"{label} two sums equality={equality}" [⟨115,118⟩,⟨131,135⟩] (some true) equality true true true
+    for ss in [sums "x" "Bool" "x",sums "n" "Int" "x",sums "n" "Bool" "y"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid two-sum initializer equality={equality}"
   for ss in [Witness.ActionTypes.statements shadow (some "Int"),
       Witness.ActionTypes.statements shadow (some "Bool") "y"] do
     let bad := Witness.Compare.graphWith ss
