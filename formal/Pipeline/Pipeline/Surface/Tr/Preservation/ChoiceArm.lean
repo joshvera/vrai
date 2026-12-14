@@ -80,6 +80,12 @@ theorem Arm.checked (shape : Arm e w) (enums : s.enums = [("E",["A","B"])])
     have arms := inner.checked (m := 99966) (k := 994) enums
       (Nat.le_trans inside.1 (Nat.le_succ _)) inside.2.2 first.2.2 rfl rfl rfl
     exact .ofAt (arms.choice (p := p) (by omega))
+  | after p inner pre room =>
+    have wide := inner.width (by simp)
+    have arm := ScopedArm.after (j := 0) (m := 99968) (d := 15) (k := 996) p pre
+      (by omega) room (inner.scoped enums) enums Aligned.start inside.1 inside.2.2
+      input (by decide) (by decide) (by decide) (by omega)
+    exact ⟨arm.fit,arm.run,arm.form⟩
   | prefixed shape =>
     obtain ⟨fit,layer⟩ := shape.layer enums inside.1 input
     exact Checked.block fit layer

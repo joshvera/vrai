@@ -14,6 +14,11 @@ open _root_.Surface LocalTail
 theorem Arm.width {e w} (a : Arm e w) : e.sp.lo + 10 ≤ e.sp.hi := by
   cases a with
   | read | literal => exact Nat.le_refl _
+  | @after start stop _ _ _ _ _ p inner pre room =>
+    have wide := inner.width (by simp)
+    have left := pre.room
+    change start + 10 ≤ stop
+    omega
   | direct p inner =>
     have wide := inner.width (by simp)
     change p.lo + 10 ≤ p.hi
@@ -63,51 +68,106 @@ theorem Arms.before {lo pre e post w} (shape : Arms lo (pre ++ e::post) w) :
       rw [List.length_cons]
       exact ⟨by omega,hit⟩
 
-private theorem nested_bounds {s e w start ss qs} (a : Arm e w)
-    (enums : s.enums = [("E",["A","B"])]) (input : Input s e)
-    (lower : 143 ≤ e.sp.lo) (eq : e = nestedAt start ss qs) :
-    qs.length ≤ 2 ∧ start + 4*qs.length ≤ 168 := by
-  cases a with
-  | read | literal | direct => cases eq
+/-- The legacy depth bound follows from the independent block check
+even when a different syntax witness describes the same expression. -/
+theorem Input.nestedDepth {s start ss qs} (input : Input s (nestedAt start ss qs)) :
+    qs.length ≤ 2 := by
+  unfold nestedAt at input
+  obtain ⟨_,hit,size⟩ := input.block
+  suffices ∀ {lo env t p d i} (ns : List Int),
+      Fragment.block s true (expr s true d) env true (some .state)
+        (.mk (Levels.body lo ss ns).1 (Levels.body lo ss ns).2 p) = some t →
+      t.size.depth + 3*i ≤ 10 → d+2*i = 14 → i+ns.length ≤ 2 by
+    simpa using this (i := 0) (lo := start) qs hit size rfl
+  intro lo env t p d i ns run budget depth
+  induction ns generalizing lo env t p d i with
+  | nil =>
+    have bound := (statement_loop run).1
+    simp only [List.length_nil]
+    omega
+  | cons q qs ih =>
+    obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
+    simp only [Levels.body,Levels.shadow,Levels.shift,Levels.choiceAt] at run
+    obtain ⟨v,hit,small⟩ := branch_input (binder := lo) (d := d) run
+    have bound := ih (lo := lo+4) (i := i+1) hit (by omega) (by omega)
+    simp only [List.length_cons]
+    omega
+
+private theorem leaf_room {e w start ss qs} (leaf : Leaf e w) (eq : e = nestedAt start ss qs) :
+    start + 4*qs.length ≤ 168 := by
+  cases leaf with
+  | read | literal => cases eq
   | bind | requireLt =>
     cases qs <;> simp [compute,guardedRead,nestedAt,blockAt,Levels.body,Levels.stop,readX,useX,
       Witness.ret,Levels.choiceAt,branchX] at eq
     omega
+  | sequence shape _ =>
+    have room := shape.room
+    cases qs <;> simp [nestedAt,blockAt,Levels.body,readX,useX,Witness.ret,Levels.choiceAt,branchX] at eq
+    simp only [List.length_nil]
+    omega
+  | levels p ns shape =>
+    have room := shape.room
+    have left : p = start := congrArg (fun x : SExpr => x.sp.lo) eq
+    have right : Levels.stop ns.length = Levels.stop qs.length :=
+      congrArg (fun x : SExpr => x.sp.hi) eq
+    unfold Levels.stop at right
+    omega
+
+/-- The first child of a legacy choice leads to the next block.
+Follow it until the syntax witness fixes the return at 168. -/
+theorem Direct.nestedRoom {lo hi start ss qs es w}
+    (shape : Direct lo hi (nestedAt start ss qs :: es) w) : start + 4*qs.length ≤ 168 := by
+  induction qs generalizing lo hi start es w with
+  | nil =>
+    generalize eq : nestedAt start ss [] = e at shape
+    cases shape with
+    | cons leaf _ _ _ => exact leaf_room leaf eq.symm
+    | fork | after => cases eq
+  | cons q qs ih =>
+    generalize eq : nestedAt start ss (q::qs) = e at shape
+    cases shape with
+    | cons leaf _ _ _ => exact leaf_room leaf eq.symm
+    | fork => cases eq
+    | after p inner pre _ _ _ _ =>
+      cases eq
+      have room := ih (start := start+4) inner
+      simp only [List.length_cons]
+      omega
+
+/-- An outer prefix may coincide with a legacy shifted block. The
+singleton list below uses a fresh upper endpoint only to inspect the
+syntax of that block, without imposing a new gap after the outer arm. -/
+theorem Arm.nestedBounds {s start ss qs w} (arm : Arm (nestedAt start ss qs) w)
+    (input : Input s (nestedAt start ss qs)) :
+    qs.length ≤ 2 ∧ start + 4*qs.length ≤ 168 := by
+  have limit := input.nestedDepth
+  refine ⟨limit,?_⟩
+  generalize eq : nestedAt start ss qs = e at arm
+  have left : start = e.sp.lo := congrArg (fun x : SExpr => x.sp.lo) eq
+  have right : Levels.stop qs.length = e.sp.hi := congrArg (fun x : SExpr => x.sp.hi) eq
+  cases arm with
+  | read | literal | direct => cases eq
+  | bind tree bare loc => exact leaf_room (.bind tree bare loc) eq.symm
+  | requireLt test loc => exact leaf_room (.requireLt test loc) eq.symm
+  | @after lo hi _ _ _ _ _ p inner pre room =>
+    have tree := Direct.after p inner pre (Nat.le_refl lo) room (Nat.lt_succ_self hi) (.nil _ _)
+    rw [← eq] at tree
+    exact tree.nestedRoom
   | @requireSeries lo _ _ _ sp _ _ _ _ _ loc _ =>
     have part : Syntax.Inside ⟨lo,168⟩ sp := Mixed.within loc
-    have left : lo = start := congrArg (fun x : SExpr => x.sp.lo) eq
-    have right : 181 = Levels.stop qs.length := congrArg (fun x : SExpr => x.sp.hi) eq
-    unfold Levels.stop at right
-    unfold Syntax.Inside at part
-    dsimp at part
+    simp only [guardedSeries,blockAt,Expr.sp,Levels.stop,Syntax.Inside] at left right part
     omega
   | @prefixed lo _ _ shape =>
     have room := shape.room
-    have left : lo = start := congrArg (fun x : SExpr => x.sp.lo) eq
-    have right : 181 = Levels.stop qs.length := congrArg (fun x : SExpr => x.sp.hi) eq
-    unfold Levels.stop at right
+    simp only [blockAt,Expr.sp,Levels.stop] at left right
     omega
   | nested ns shape =>
-    have depth := (nested_checked (start := 143) (qs := ns) shape enums lower (by omega) input).1
-    have left : 143 = start := congrArg (fun x : SExpr => x.sp.lo) eq
-    have right : Levels.stop ns.length = Levels.stop qs.length :=
-      congrArg (fun x : SExpr => x.sp.hi) eq
-    unfold Levels.stop at right
+    change start = 143 at left
     omega
-  | guarded p ns shape =>
-    have depth := (guarded_nested_checked (start := p) (qs := ns) shape enums lower input).1
-    have room := shape.room
-    have left : p = start := congrArg (fun x : SExpr => x.sp.lo) eq
-    have right : Levels.stop ns.length = Levels.stop qs.length :=
-      congrArg (fun x : SExpr => x.sp.hi) eq
-    unfold Levels.stop at right
-    omega
+  | guarded p ns shape => exact leaf_room (.levels p ns shape) eq.symm
   | placed p ns shape room =>
-    have depth := (nested_checked (start := p) (qs := ns) shape enums lower (fun _ => room) input).1
-    have left : p = start := congrArg (fun x : SExpr => x.sp.lo) eq
-    have right : Levels.stop ns.length = Levels.stop qs.length :=
-      congrArg (fun x : SExpr => x.sp.hi) eq
-    unfold Levels.stop at right
+    simp only [nestedAt,blockAt,Expr.sp,Levels.stop] at left right
     omega
 
 /-- At most two siblings can precede the nested arm. If it uses both
@@ -117,12 +177,11 @@ theorem placement {pre post start ss qs w src}
     (v : Valid (model (pre ++ nestedAt start ss qs :: post)) "demo" src) :
     143 + 10*pre.length ≤ start ∧ start + 4*qs.length ≤ 168 ∧
     qs.length ≤ 2 ∧ pre.length ≤ 2 ∧ (qs.length = 2 → pre.length ≤ 1) := by
-  obtain ⟨enums,_,_,each⟩ := inputs v
+  obtain ⟨_,_,_,each⟩ := inputs v
   obtain ⟨left,_,arm⟩ := shape.before
   change 143 + 10*pre.length ≤ start at left
   have hit := each (nestedAt start ss qs) (by simp)
-  obtain ⟨depth,space⟩ := nested_bounds arm enums hit (by change 143 ≤ start; omega)
-    (start := start) (ss := ss) (qs := qs) rfl
+  obtain ⟨depth,space⟩ := arm.nestedBounds hit
   omega
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList

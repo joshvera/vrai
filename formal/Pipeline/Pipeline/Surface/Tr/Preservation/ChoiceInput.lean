@@ -217,6 +217,9 @@ inductive Arm : SExpr → Writes → Prop where
       Arm (guardedSeries lo stmt (.mk (.binary .lt l r) sp) ss) (w.thenWrite v)
   | direct (p : Span) {a as w} (inner : Direct (p.lo+1) p.hi (a::as) w) :
       Arm (anyAt p (a::as)) w
+  | after {start stop ss a as u v} (p : Span) (inner : Direct (p.lo+1) p.hi (a::as) u)
+      (pre : Prefix p.lo u ss start v) (room : p.hi < stop) :
+      Arm (blockAt ⟨start,stop⟩ (ss,anyAt p (a::as))) v
   | prefixed {lo ss w} (shape : Guarded ss lo w) : Arm (blockAt ⟨lo,181⟩ (ss,useX)) w
 
 /-- With a nonempty series, the first initializer is already located

@@ -875,5 +875,78 @@ theorem guarded_tail_control :
     atInput v c 9223372036854775804 [9223372036854775806] false ?_⟩
   all_goals rw [observed_iff]; decide +kernel
 
+/-- Both shifts and the innermost return use the new path through
+Arm.after, Direct.after and Leaf.sequence at the last legal start. -/
+def overlap := [readX 143,nestedAt 160 [] [1,2],readX 213]
+
+theorem overlap_arms : ∃ w, Arms 143 overlap w ∧ w.names =
+    [(⟨220,221⟩,"x"),(⟨208,209⟩,"x"),(⟨192,193⟩,"x"),(⟨175,176⟩,"x"),
+      (⟨165,166⟩,"x"),(⟨161,162⟩,"x"),(⟨150,151⟩,"x")] := by
+  have leaf := Leaf.sequence (lo := 168) (pos := 168) (hi := 181) (.finish (by decide)) (by decide)
+  refine ⟨_,.cons (.read 143) ?_ (.cons (.after ⟨163,212⟩
+    (.after ⟨167,196⟩ (.cons leaf ?_ ?_ (.cons (.read 185) ?_ ?_ (.nil _ _)))
+      (.shift 2 (.finish ?_)) ?_ ?_ ?_ (.cons (.read 201) ?_ ?_ (.nil _ _)))
+    (.shift 1 (.finish ?_)) ?_) ?_ (.cons (.read 213) ?_ (.nil _))),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem overlap_control :
+    ∃ w, Arms 143 overlap w ∧ ∃ src t, Valid (model overlap) "demo" src ∧
+      Corresponds (model overlap) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 9,.int 12,.int 12,.int 10,.int 9],false) ∧
+      t.model.M.evA (targetEnv 9223372036854775803) t.model.M.next =
+        ([.int 9223372036854775805,.int 9223372036854775806,.int 9223372036854775805],true) := by
+  obtain ⟨w,a,_⟩ := overlap_arms
+  have good : observed (model overlap) 7 ([9,12,12,10,9].map (row "n"),false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775803
+    [9223372036854775805,9223372036854775806,9223372036854775805] true ?_⟩
+  rw [observed_iff]; decide +kernel
+
+/-- Capture y before the guard and shadow x only on success. At depth
+16 there is no room to wrap this outer block in another choice. -/
+def outerBody := [setInt "y" 154 157 (Levels.shift 154 1),belowFive "y" 157,Levels.shadow 159 2]
+def outerChildren := [readX 163,anyAt ⟨173,205⟩ [anyAt ⟨174,204⟩ [anyAt ⟨175,203⟩
+  [compute 176 179 (.mk (.binary .add (Witness.ref "y" 177)
+    (.mk (.int 9223372036854775804) ⟨178,179⟩)) ⟨177,179⟩),readX 190]]],readX 205]
+def outerBlock (ss : List SStmt) := blockAt ⟨154,217⟩ (ss,anyAt ⟨162,216⟩ outerChildren)
+def outerCapture := [result 143 12,outerBlock outerBody,readX 218]
+
+theorem outer_capture_arms : ∃ w, Arms 143 outerCapture w ∧ w.names =
+    [(⟨225,226⟩,"x"),(⟨212,213⟩,"x"),(⟨197,198⟩,"x"),(⟨186,187⟩,"x"),
+      (⟨177,178⟩,"y"),(⟨170,171⟩,"x"),(⟨160,161⟩,"x"),(⟨157,158⟩,"y"),(⟨155,156⟩,"x")] := by
+  have useY := Leaf.bind (lo := 176) (pos := 179)
+    (.pair ⟨177,179⟩ (.inl rfl) rfl (.use (readAt "y" 177)) (.lit 9223372036854775804 ⟨178,179⟩))
+    (by intro r h; cases h) ⟨2,⟨177,179⟩,rfl,by unfold Syntax.Inside; decide⟩
+  obtain ⟨_,tree⟩ := Levels.shift_tree 154 1
+  refine ⟨_,.cons (.literal 143 12) ?_ (.cons (.after ⟨162,216⟩
+    (.cons (.read 163) ?_ ?_ (.fork ⟨173,205⟩ (.fork ⟨174,204⟩ (.fork ⟨175,203⟩
+      (.cons useY ?_ ?_ (.cons (.read 190) ?_ ?_ (.nil _ _))) ?_ ?_ (.nil _ _))
+      ?_ ?_ (.nil _ _)) ?_ ?_ (.cons (.read 205) ?_ ?_ (.nil _ _))))
+    (.bind (p := ⟨154,155⟩) (pat := ⟨154,155⟩) (stmt := ⟨154,157⟩) (Witness.ident "y" 154)
+      (by decide) tree (by intro r h; cases h) ⟨2,⟨155,157⟩,rfl,by unfold Syntax.Inside; decide⟩
+      (.check (stmt := ⟨157,159⟩) (.compare ⟨157,159⟩ (.inl rfl) (.use (readAt "y" 157)) (.lit 5 ⟨158,159⟩))
+        ⟨2,⟨157,159⟩,rfl,by unfold Syntax.Inside; decide⟩ (.shift 2 (.finish ?_)))) ?_)
+    ?_ (.cons (.read 218) ?_ (.nil _))),rfl⟩
+  all_goals try unfold Syntax.Inside
+  all_goals decide
+
+theorem outer_capture_control :
+    ∃ w, Arms 143 outerCapture w ∧ ∃ src t, Valid (model outerCapture) "demo" src ∧
+      Corresponds (model outerCapture) src (w.types ++ sumWrites) t ∧
+      t.model.M.evA (targetEnv 1) t.model.M.next = ([.int 12,.int 5,.int 5,.int 5,.int 3],true) ∧
+      t.model.M.evA (targetEnv 9223372036854775804) t.model.M.next =
+        ([.int 12,.int 9223372036854775806],false) := by
+  obtain ⟨w,a,_⟩ := outer_capture_arms
+  have good : observed (model outerCapture) 1 ([12,5,5,5,3].map (row "n"),true) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,hit⟩ := good
+  obtain ⟨t,c⟩ := (accepted a v).2.2.2
+  refine ⟨w,a,src,t,v,c,c.outcome hit,atInput v c 9223372036854775804
+    [12,9223372036854775806] false ?_⟩
+  rw [observed_iff]; decide +kernel
+
 end ChoiceList
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases

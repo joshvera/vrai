@@ -103,7 +103,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceList.InputIn.children, ``ChoiceList.InputIn.block, ``ChoiceList.ScopedList.finish, ``ChoiceList.ScopedArm.after,
       ``ChoiceList.ScopedArm.read, ``ChoiceList.ScopedArm.sequence, ``ChoiceList.ScopedArm.levels,
       ``ChoiceList.Leaf.scoped, ``ChoiceList.Direct.scoped,
-      ``ChoiceList.captured_arms, ``ChoiceList.captured_control, ``ChoiceList.guarded_tail_arms, ``ChoiceList.guarded_tail_control] do
+      ``ChoiceList.captured_arms, ``ChoiceList.captured_control, ``ChoiceList.guarded_tail_arms, ``ChoiceList.guarded_tail_control,
+      ``ChoiceList.Input.nestedDepth, ``ChoiceList.Direct.nestedRoom, ``ChoiceList.Arm.nestedBounds,
+      ``ChoiceList.overlap_arms, ``ChoiceList.overlap_control,
+      ``ChoiceList.outer_capture_arms, ``ChoiceList.outer_capture_control] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless allowed.contains ax do throwError "{name} depends on {ax}"
@@ -832,7 +835,51 @@ private def tailMutations : IO Unit := do
   unless decide (m.evA (targetEnv (max-3)) leaked = ([.int (max-1)],true)) do
     throw (IO.userError "leaked binding did not isolate the sibling overflow")
 
+private def outerMutations : IO Unit := do
+  let max : Int := 9223372036854775807
+  let g := ChoiceList.model ChoiceList.overlap
+  let some src := Fragment.bounded g "demo" | throw (IO.userError "invalid overlapping block")
+  unless src.size.nodes == 82 && src.size.depth == 15 do
+    throw (IO.userError "unexpected two-shift layout")
+  for (n,ns,err) in [(7,[9,12,12,10,9],false),(max-5,[max-3,max,max,max-2,max-3],false),
+      (max-4,[max-2,max-1,max-2],true),(max-2,[max,max],true)] do
+    let _ ← check "overlapping block" g n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError "overlapping block refused")
+  localReads st [(150,"x"),(161,"x"),(165,"x"),(175,"x"),(192,"x"),(208,"x"),(220,"x")]
+  let deep := ChoiceList.model ChoiceList.outerCapture
+  let some src := Fragment.bounded deep "demo" | throw (IO.userError "invalid outer capture")
+  unless src.size.nodes == 93 && src.size.depth == 16 do
+    throw (IO.userError "expected full depth for outer capture")
+  for (n,ns,err) in [(0,[12,4,max,4,4,2],false),(1,[12,5,5,5,3],true),(2,[12,4],false),
+      (max-2,[12,max],true)] do
+    let _ ← check "outer capture" deep n ns err (report := false)
+  let .ok st := Pipeline.Surface.Front.run deep "demo" | throw (IO.userError "outer capture refused")
+  localReads st [(155,"x"),(157,"y"),(160,"x"),(170,"x"),(177,"y"),(186,"x"),(197,"x"),
+    (212,"x"),(225,"x")]
+  -- Using the shadowed x instead of captured y loses the MAX candidate.
+  let wrong ← staleModel st 170 177
+  unless decide (wrong.evA (targetEnv 0) wrong.next = ([.int 12,.int 4,.int 4,.int 4,.int 2],true)) do
+    throw (IO.userError "stale resolution did not expose the inner overflow")
+  -- Evaluate the second binding before the guard. Both surviving
+  -- siblings stay in order, and only the error flag changes.
+  let m ← check "guard before binding" deep (max-3) [12,max-1] false (report := false)
+  let .letAct x a (.any [left,.letAct y b (.req cond (.letAct z c body)),right]) := m.next
+    | throw (IO.userError "missing outer guard")
+  let early := TypedTLA.Action.letAct x a (.any [left,.letAct y b (.letAct z c (.req cond body)),right])
+  unless decide (m.evA (targetEnv (max-3)) early = ([.int 12,.int (max-1)],true)) do
+    throw (IO.userError "early binding did not isolate overflow")
+  let moved := ChoiceList.model [result 143 12,ChoiceList.outerBlock
+    [setInt "y" 154 157 (Levels.shift 154 1),Levels.shadow 157 2,ChoiceList.belowFive "y" 160],readX 218]
+  let _ ← check "binding before guard" moved (max-3) [12,max-1] true (report := false)
+  let more := ChoiceList.model [result 143 12,ChoiceList.anyAt ⟨153,218⟩
+    [ChoiceList.outerBlock ChoiceList.outerBody],readX 218]
+  let some raw := Fragment.read more "demo" | throw (IO.userError "unreadable wrapped block")
+  unless raw.size.depth == 17 && raw.size.nodes == 94 && Fragment.wellFormed more &&
+      (Fragment.bounded more "demo").isNone do
+    throw (IO.userError "expected depth rejection for an extra choice around the block")
+
 #eval show IO Unit from do
+  outerMutations
   tailMutations
   siteMutations
   leafMutations
