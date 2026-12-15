@@ -15,6 +15,27 @@ WORKFLOW = "cee068677a8187aa1f2b982af09af2f8e66cb0e228872b7690a0bf5bf402703e"
 V1 = "138a02ff416089023ce52a2319987c7119ef6ca23eed83107397bdc6437b4b1d"
 
 
+# Only fixed categories may leave the service. A new parser error falls back
+# to "parse". Never put a rejected row, path or exception into the marker.
+PARSE_STOPS = {
+    "empty, truncated or nonplain log": "nonplain",
+    "error or admission in log": "diagnostic",
+    "missing Lake success footer": "footer",
+    "duplicate Lake footer": "footer",
+    "malformed build origin ": "origin",
+    "truncated axiom list": "row",
+    "malformed audit row ": "row",
+    "duplicate row ": "duplicate",
+    "unexpected axioms ": "axioms",
+    "matrix axiom spacing": "spacing",
+    "wrong parent roots ": "inventory",
+    "no dependencies reported anywhere": "inventory",
+}
+PARENT_STOPS = frozenset(PARSE_STOPS.values()) | {
+    "digest", "parse", "module", "save", "postflight", "compiler-record",
+}
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), *args],
                                    text=True).strip()
@@ -127,12 +148,25 @@ def execute(parent, candidate, dest):
         # Run the unchanged workflow lines 68–71 against the raw, unparsed log.
         checked(MATRIX, MATRIX_SHA)
         run(tag + "-matrix", dest / tag, "bash", "-eo", "pipefail", str(MATRIX))
-        checked(dest / tag / "build.log", stages[tag]["sha256"])
-        rows = reports(raw, code, tag, original)
-        artifact(tag + "-module", cwd, "InteropVeil")
-        stages[tag + "-rows"] = save(dest / (tag + "-rows.json"), rows)
-        verify(root, subject)
-        active, _ = run(tag + "-lake-lean", cwd, "lake", "env", "lean", "--version")
+        step = "digest"
+        try:
+            checked(dest / tag / "build.log", stages[tag]["sha256"])
+            step = "parse"
+            rows = reports(raw, code, tag, original)
+            step = "module"
+            artifact(tag + "-module", cwd, "InteropVeil")
+            step = "save"
+            stages[tag + "-rows"] = save(dest / (tag + "-rows.json"), rows)
+            step = "postflight"
+            verify(root, subject)
+            step = "compiler-record"
+            active, _ = run(tag + "-lake-lean", cwd, "lake", "env", "lean", "--version")
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            if tag == "parent" and not (dest / "parent-lake-lean.json").exists():
+                if step == "parse" and type(exc) is ValueError:
+                    step = next((v for k, v in PARSE_STOPS.items() if str(exc).startswith(k)), step)
+                save(dest / "parent-stop.json", dict(check=step, build=stages[tag]["sha256"]))
+            raise
         require(compiler(active.decode()) == rev, "Lake compiler drift")
         if tag == "parent":
             original = rows

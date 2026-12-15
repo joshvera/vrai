@@ -34,7 +34,7 @@ jobs:
         run: |
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo '8ce706d6fb648fd0f7f94d04fd717ce30dcf9cabe03482ddcd92128293be7fde  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo '3ec7b65ba292dba749c4d1725fb8998f72dda86e6755cd0eefde1d01c0dff94a  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
