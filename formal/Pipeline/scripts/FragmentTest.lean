@@ -4,8 +4,172 @@ import Pipeline.Surface.Tr.FragmentComplete
 import Pipeline.Surface.Tr.FragmentReceiverWitness
 import Pipeline.Surface.Tr.FragmentReceiverConjunction
 import Pipeline.Surface.Tr.FragmentGuardSequence
+import Pipeline.Surface.Tr.FragmentReuse
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
+
+-- Compare theorem types structurally. Merely applying a stronger theorem could
+-- hide a change to the source premises or to the retention conclusion.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.Contract
+open _root_.Surface
+
+theorem translation {g : Graph} {m : String} {src : Source} (v : Valid g m src)
+    (form : Supported src) :
+    ∃ st t, Front.run g m = .ok st ∧ trFull st = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t :=
+  fragment_translate v form
+
+theorem initializer (s : Schema) (h : Header) {n ρ e}
+    (source : Annotated.ArithmeticCoverage.Tree (Inside n) ρ 16 e) :
+    ActionScope.ValueRoot e ∧ ∃ a, Annotated.typedPick (n + 1) ρ e = some (.num,a) ∧
+      Annotated.ScopedValue .num ρ e a := numeric_initializer s h source
+
+theorem numericExit {n : Nat} {ρ : DualTail.Context} {e : SExpr} :
+    Inside (n+1) ρ .num e ↔ Annotated.ArithmeticCoverage.Tree (Inside n) ρ 16 e :=
+  Inside.numeric_iff
+
+theorem fields {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss : List _root_.Surface.Stmt} {tail : _root_.Surface.Expr} {outer : Span}
+    {path : _root_.Surface.Path} {pat : Span}
+    {ann : Option _root_.Surface.TypeExpr} {base : Span} {field : Ident} {proj pos : Span}
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : .let_ (.mk (.path path) pat) ann
+      (.mk (.field (.mk .selfValue base) field) proj) pos ∈ ss) :
+    src.layout.fields = [(field.text,.int)] :=
+  projection_fields v init shape occurs
+
+theorem projectionStep {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss : List _root_.Surface.Stmt} {tail : _root_.Surface.Expr} {outer : Span}
+    {ρ : DualTail.Context} {suffix : List SStmt} {ann : Option _root_.Surface.TypeExpr}
+    {base : _root_.Surface.Expr} {field : Ident} {proj pos : Span} (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,.mk (.field base field) proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotated.ArithmeticCoverage.Annotation .num ann)
+    (receiver : SelfGroups base) (rest : Sequence (DualTail.push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,.mk (.field base field) proj,pos⟩ ann :: suffix) :=
+  Sequence.project_of_valid v init x lhs pat shape occurs safe note receiver rest
+
+theorem missingInvariant (src : Source) (st : _root_.Surface.Check.St) (t : TFull) :
+    ¬ Retains src st { t with invNames := [] } :=
+  dropped_invariant src st t
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  for (claim, contract) in [
+      (``fragment_translate, ``Contract.translation),
+      (``numeric_initializer, ``Contract.initializer),
+      (``Inside.numeric_iff, ``Contract.numericExit),
+      (``projection_fields, ``Contract.fields),
+      (``Sequence.project_of_valid, ``Contract.projectionStep),
+      (``dropped_invariant, ``Contract.missingInvariant)] do
+    let some (.thmInfo actual) := env.find? claim | throwError "missing theorem {claim}"
+    let some (.thmInfo wanted) := env.find? contract | throwError "missing contract {contract}"
+    unless actual.type == wanted.type do throwError "wrong statement for {claim}"
+
+end Pipeline.Surface.Tr.Fragment.Reuse.Contract
+
+-- Project n through empty groups around self. Check the actual bounded reader
+-- before invoking the theorem, then remove only the invariant label.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.Checks
+open _root_.Surface Witness Witness.Compare
+
+theorem active_init {ss src} (v : Valid (graphWith ss) "demo" src) :
+    Initialization src.init.decl.body := by
+  have hf : (graphWith ss).files = [fileWith ss] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  have init : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      parameterTypes 0 h.2 = [] → Initialization h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ => .inl ⟨Capture.init,⟨70,84⟩,rfl⟩,fun bad => by contradiction,
+      fun bad => by contradiction,fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨o,mi,_⟩ := t.init.header
+  have arity := t.init.arity 0
+  rw [ite_eq_left (beq_iff_eq.mpr rfl)] at arity
+  exact init (o,src.init.decl) mi arity
+
+/-- Any statement sequence fitting the demo's spans can be checked independently. -/
+theorem supported {ss src} (v : Valid (graphWith ss) "demo" src) (grammar : Statements ss) :
+    Supported src := by
+  have hf : (graphWith ss).files = [fileWith ss] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  have pred : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .fn → Predicate h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    refine ⟨fun bad => by contradiction,fun bad => by contradiction,fun _ => .inl ?_,
+      fun _ => .inl ?_,fun _ bad => bad.elim⟩
+    · exact ⟨.mk (.bool true) ⟨265,269⟩,⟨263,271⟩,_,rfl,.lit _ _⟩
+    · exact ⟨.mk (.block (.mk [] (FuelCases.negations 302 1) ⟨300,309⟩)) ⟨300,309⟩,
+        ⟨298,312⟩,_,rfl,.group _ _ (.neg _ (.lit _ _))⟩
+  obtain ⟨c,mc,_⟩ := t.allow.header
+  obtain ⟨a,ma,_⟩ := t.safe.header
+  exact ⟨active_init v,
+    ⟨ss,⟨180,184⟩,⟨112,233⟩,congrArg (fun x => x.1.body) (selectedWith v),grammar⟩,
+    pred (c,src.constraint.decl) mc t.kinds.allow,pred (a,src.invariant.decl) ma t.kinds.safe⟩
+
+open LocalTail
+def nest (lo : Nat) : Nat → SExpr
+  | 0 => .mk .selfValue ⟨lo,lo+4⟩
+  | n+1 => let sp := Span.mk lo (lo+6+2*n)
+           .mk (.block (.mk [] (nest (lo+1) n) sp)) sp
+def projection (lo n : Nat) (label : String) : SExpr :=
+  .mk (.field (nest lo n) (ident label (lo+5+2*n))) ⟨lo,lo+6+2*n⟩
+def model (n : Nat) (key := "n") := [ActionLocals.binding "x" 114 (projection 118 n key)]
+
+theorem nest_form (lo n : Nat) : SelfGroups (nest lo n) := by
+  induction n generalizing lo with
+  | zero => exact .leaf _
+  | succ n ih => exact .group _ _ (ih (lo+1))
+
+theorem coverage {src n key} (v : Valid (graphWith (model n key)) "demo" src) :
+    src.layout.fields = [(key,.int)] ∧ Statements (model n key) := by
+  have body : src.next.decl.body = .mk (model n key) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨fields,seq⟩ := Sequence.project_of_valid v (active_init v)
+    (ρ := DualTail.empty) (suffix := []) (ann := none) (field := ident key (118+5+2*n))
+    (proj := ⟨118,118+6+2*n⟩) (pos := ⟨114,118+6+2*n⟩)
+    (ident "x" 114) ⟨114,115⟩ ⟨114,115⟩ body (.head _) (by decide)
+    .inferred (nest_form 118 n) .done
+  exact ⟨fields,.inr (.inl seq)⟩
+
+theorem every {src n key} (v : Valid (graphWith (model n key)) "demo" src) :
+    src.layout.fields = [(key,.int)] ∧ Supported src ∧
+      ∃ st t, Front.run (graphWith (model n key)) "demo" = .ok st ∧ trFull st = .ok t ∧
+        accept (graphWith (model n key)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+        Retains src st t ∧ ¬ Retains src st {t with invNames := []} := by
+  obtain ⟨label,form⟩ := coverage v
+  have sup := supported v form
+  obtain ⟨st,t,run,full,ok,typed,kept⟩ := fragment_translate v sup
+  exact ⟨label,sup,_,_,run,full,ok,typed,kept,dropped_invariant src st t⟩
+
+theorem accepted (n : Nat) (choice : n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4) :
+    ∃ src st t, Valid (graphWith (model n)) "demo" src ∧ Supported src ∧
+      Front.run (graphWith (model n)) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith (model n)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st {t with invNames := []} := by
+  have v : ∃ src, Valid (graphWith (model n)) "demo" src := by
+    simp only [← bounded_iff,← Option.isSome_iff_exists]
+    rcases choice with rfl | rfl | rfl | rfl <;> decide +kernel
+  obtain ⟨src,ok⟩ := v
+  obtain ⟨_,sup,st,t,more⟩ := every (n := n) (key := "n") ok
+  exact ⟨src,st,t,ok,sup,more⟩
+
+def full := model 4 ++ [FuelCases.checkAt 146 10]
+
+theorem boundary :
+    (bounded (graphWith (model 1)) "demo").map Source.size = some ⟨52,9⟩ ∧
+    (bounded (graphWith (model 4)) "demo").map Source.size = some ⟨58,15⟩ ∧
+    (bounded (graphWith full) "demo").map Source.size = some ⟨70,16⟩ ∧
+    (read (graphWith (model 5)) "demo").map Source.size = some ⟨60,17⟩ ∧
+    wellFormed (graphWith (model 5)) ∧ (bounded (graphWith (model 5)) "demo").isNone := by
+  decide +kernel
+
+end Pipeline.Surface.Tr.Fragment.Reuse.Checks
 
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment
 open Surface
@@ -16,6 +180,10 @@ open Surface
   let axs ← Lean.collectAxioms n
   for a in axs do
     unless std.contains a do throwError "{n} depends on {a}"
+  if n.toString.startsWith "Pipeline.Surface.Tr.Fragment.Reuse." then
+    let some (.thmInfo _) := (← Lean.getEnv).find? n | throwError "missing theorem {n}"
+    unless axs.size == std.length && std.all (fun a => axs.contains a) do
+      throwError "changed axiom set for {n}"
   IO.println s!"{n}: {axs.toList}"
 
 #eval show Lean.CoreM Unit from do
@@ -1550,7 +1718,36 @@ open Surface
             ``Witness.ActionField.fieldNot_complete,
             ``ActionScope.FieldSequence.recognized,
             ``ActionScope.FieldSequence.complete,
-            ``Witness.ActionField.siblingSyntax]] do
+            ``Witness.ActionField.siblingSyntax],
+      fun () => [``Reuse.selected_headers,
+            ``Reuse.layers_bound,
+            ``Reuse.Scalar.neg_of_expr,
+            ``Reuse.Scalar.group_of_expr,
+            ``Reuse.Scalar.conj_of_expr,
+            ``Reuse.Scalar.equal_of_expr,
+            ``Reuse.operators_neg,
+            ``Reuse.operators_group,
+            ``Reuse.operators_conj,
+            ``Reuse.operators_equal_choice,
+            ``Reuse.operators_equal,
+            ``Reuse.Scalar.operators,
+            ``Reuse.FlagBlock.neg_of_expr,
+            ``Reuse.FlagBlock.group_of_expr,
+            ``Reuse.FlagBlock.conj_of_expr,
+            ``Reuse.FlagBlock.equal_of_expr,
+            ``Reuse.Inside.numeric_iff,
+            ``Reuse.Inside.picked,
+            ``Reuse.numeric_block,
+            ``Reuse.numeric_initializer,
+            ``Reuse.Sequence.recognized,
+            ``Reuse.projection_fields,
+            ``Reuse.Sequence.project_of_valid,
+            ``Reuse.named_shape,
+            ``Reuse.other_headers,
+            ``Reuse.fragment_translate,
+            ``Reuse.dropped_invariant,
+            ``Reuse.Checks.accepted,
+            ``Reuse.Checks.boundary]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
