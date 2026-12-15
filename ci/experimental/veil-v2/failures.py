@@ -1,5 +1,8 @@
 """Offline checks for fail-closed resource and publication boundaries."""
+from contextlib import nullcontext
+import io
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -70,9 +73,71 @@ class Evidence(unittest.TestCase):
             files["prerequisites.json"]["sha256"] = "DO_NOT_EMIT"
             self.assertRaises(ValueError, report.summary, Path("empty"), False)
 
+    def test_report_binds_original_rows(self):
+        # Keep simulated receipts and reports entirely in memory.
+        files = {}
+        stages = {"compiler": "d"*40}
+
+        def put(name, obj):
+            files[name] = json.dumps(obj).encode()
+            return gate.digest(files[name])
+
+        for tag, tree in (("parent", gate.PARENT), ("candidate", gate.HEAD)):
+            stages[tag+"-pins"] = gate.PINS["git"]
+            stages[tag+"-preflight"] = put(tag+"-preflight.json", dict(
+                subject=tree, stage=tag, manifest=gate.LOCK, git=gate.PINS["git"],
+                source=gate.SOURCE[tree], audit=gate.AUDIT, compiler=stages["compiler"]))
+        for tag in report.STAGES:
+            stages[tag] = dict(exit=0, sha256="e"*64)
+            put(tag+".json", stages[tag])
+        for tag, names in report.ROOTS.items():
+            stages[tag+"-rows"] = put(tag+"-rows.json", {n: sorted(gate.ALLOWED) for n in names})
+        receipt = put("verified.json", dict(parent=gate.PARENT, candidate=gate.HEAD,
+                                            audit=gate.AUDIT, stages=stages))
+        put("complete.json", dict(receipt=receipt, release=report.RELEASE))
+
+        def publish(code):
+            out = io.StringIO()
+
+            def access(path, mode):
+                if mode == "x":
+                    self.assertEqual(path.name, "veil-v2-1-1.json")
+                    return nullcontext(out)
+                self.assertEqual(mode, "rb")
+                return io.BytesIO(files[path.name])
+
+            env = dict(RUNNER_TEMP="work", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", OUTCOME="success")
+            with patch.dict(os.environ, env), patch.object(Path, "open", access), \
+                 patch.object(Path, "resolve", lambda p, strict: p), \
+                 patch.object(Path, "exists", return_value=True), patch.object(Path, "is_file", return_value=True):
+                if code:
+                    with self.assertRaises(SystemExit) as exit_status:
+                        report.main()
+                    self.assertEqual(exit_status.exception.code, code)
+                else:
+                    report.main()
+            return json.loads(out.getvalue())
+
+        positive = publish(0)
+        self.assertEqual(positive["status"], "verified")
+        name = "InteropVeil.Safety.noThrow_iff"
+        self.assertEqual(positive["rows"]["exact"][name], sorted(gate.ALLOWED))
+        refused = {"status": "invalid evidence"}
+        with patch.dict(files):
+            for tag in ("candidate", "exact"):
+                key = tag+"-rows.json"
+                put(key, {**json.loads(files[key]), name: []})
+            self.assertEqual(publish(1), refused)
+        for tag, names in report.ROOTS.items():
+            key = tag+"-rows.json"
+            for raw in (files[key]+b" ", json.dumps(list(names)).encode()):
+                with self.subTest(tag=tag, shape=type(json.loads(raw))), patch.dict(files, {key: raw}):
+                    self.assertEqual(publish(1), refused)
+
     def test_unknown_names_or_axioms(self):
         deps = {key: ["propext"] for key in gate.NEW}
         self.assertEqual(report.rows(deps, gate.NEW), deps)
+        self.assertRaises(ValueError, report.rows, list(gate.NEW), gate.NEW)
         self.assertRaises(ValueError, report.rows, dict(deps, other=[]), gate.NEW)
         self.assertRaises(ValueError, report.rows, {**deps, gate.NEW[0]: ["extra"]}, gate.NEW)
 

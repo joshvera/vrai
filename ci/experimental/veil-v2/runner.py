@@ -109,16 +109,16 @@ def main():
     (work/"release").touch(exist_ok=False)
     revision = toolchain(work)
     output = work/"checks"
-    hosted.execute(work/"parent", work/"candidate", output)
+    receipt_sha = hosted.execute(work/"parent", work/"candidate", output)
     receipt = output/"verified.json"
-    record = json.loads(receipt.read_bytes())
+    record = json.loads(checked(receipt, receipt_sha))
     require((record["parent"], record["candidate"], record["audit"], record["stages"]["compiler"]) ==
             (PARENT, HEAD, AUDIT, revision), "wrong receipt")
     for tag, subject in (("parent", PARENT), ("candidate", HEAD)):
         require(record["stages"][tag+"-pins"] == PINS["git"], tag)
         hosted.verify(work/tag, subject)
     check_limits()
-    hosted.save(work/"complete.json", dict(receipt=sha(receipt), release=RELEASE))
+    hosted.save(work/"complete.json", dict(receipt=receipt_sha, release=RELEASE))
 
 
 if __name__ == "__main__":

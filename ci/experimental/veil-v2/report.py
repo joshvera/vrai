@@ -20,11 +20,13 @@ def record(path):
     with path.open("rb") as f:
         data = f.read(262145)
     require(len(data) <= 262144, "oversize record")
-    return json.loads(data), digest(data)
+    obj = json.loads(data)
+    require(type(obj) is dict, "expected an evidence object")
+    return obj, digest(data)
 
 
 def rows(data, names):
-    require(set(data) == set(names), "wrong audit inventory")
+    require(type(data) is dict and set(data) == set(names), "wrong audit inventory")
     for deps in data.values():
         require(type(deps) is list and deps == sorted(set(deps)) and set(deps) <= ALLOWED,
                 "unexpected dependencies")
@@ -55,10 +57,6 @@ def summary(work, success):
             require(type(code) is int and -255 <= code <= 255 and
                     re.fullmatch("[0-9a-f]{64}", data["sha256"]), "invalid command record")
             result["commands"][tag] = {"exit": code, "log_sha256": data["sha256"]}
-    for tag, names in ROOTS.items():
-        path = checks/(tag+"-rows.json")
-        if path.exists():
-            result["rows"][tag] = rows(record(path)[0], names)
     if success:
         require(len(result["started"]) == 5, "missing stage marker")
         final, _ = record(work/"complete.json")
@@ -74,7 +72,12 @@ def summary(work, success):
         for tag in STAGES:
             require(stages[tag]["exit"] == 0 and result["commands"][tag] ==
                     {"exit": 0, "log_sha256": stages[tag]["sha256"]}, "failed or missing stage")
+        # Only publish rows from the same bytes checked against the receipt.
         proof = result["rows"]
+        for tag, names in ROOTS.items():
+            data, row_sha = record(checks/(tag+"-rows.json"))
+            require(row_sha == stages[tag+"-rows"], "audit row drift")
+            proof[tag] = rows(data, names)
         require(proof["parent"] == rows({n: proof["candidate"][n] for n in OLD}, OLD)
                 and proof["exact"] == rows({n: proof["candidate"][n] for n in NEW}, NEW),
                 "changed axiom sets")

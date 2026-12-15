@@ -29,7 +29,7 @@ jobs:
         working-directory: ci/experimental/veil-v2
         shell: bash
         run: |
-          echo 'e3e5d98dae486674fdc3f7049ff8c6355f422ae08d35a974edba378b1d4251e4  inputs.sha256' | sha256sum -c -
+          echo 'e249f1a5fd19dfc38ebae10689054b5b0303622bd36996e4e6c65973e48ff392  inputs.sha256' | sha256sum -c -
           sha256sum --strict -c inputs.sha256
 
       - name: Verify the source trees in one bounded service

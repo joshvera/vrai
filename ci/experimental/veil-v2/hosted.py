@@ -63,9 +63,11 @@ def verify(root, subject, fresh=False):
 
 
 def save(path, obj):
-    with path.open("x") as out:
-        json.dump(obj, out, indent=2, sort_keys=True)
-        out.write("\n")
+    # Bind the original serialization, even if the file changes after the write.
+    data = (json.dumps(obj, indent=2, sort_keys=True) + "\n").encode()
+    with path.open("xb") as out:
+        out.write(data)
+    return digest(data)
 
 
 def execute(parent, candidate, dest):
@@ -129,7 +131,7 @@ def execute(parent, candidate, dest):
         checked(dest / tag / "build.log", stages[tag]["sha256"])
         rows = reports(raw, code, tag, original)
         artifact(tag + "-module", cwd, "InteropVeil")
-        save(dest / (tag + "-rows.json"), rows)
+        stages[tag + "-rows"] = save(dest / (tag + "-rows.json"), rows)
         verify(root, subject)
         active, _ = run(tag + "-lake-lean", cwd, "lake", "env", "lean", "--version")
         require(compiler(active.decode()) == rev, "Lake compiler drift")
@@ -142,13 +144,14 @@ def execute(parent, candidate, dest):
             checked(AUDITOR, AUDIT)
             raw, code = run("exact", cwd, "lake", "env", "lean", "-j1", "-M", "1536",
                             "-DElab.async=false", str(AUDITOR))
-            save(dest / "exact-rows.json", reports(raw, code, "audit", rows))
+            exact = reports(raw, code, "audit", rows)
+            stages["exact-rows"] = save(dest / "exact-rows.json", exact)
             checked(AUDITOR, AUDIT)
         verify(root, subject)
     for tag, record in stages.items():
         if isinstance(record, dict) and "command" in record:
             checked(dest / record["log"], record["sha256"])
-        if tag.endswith("-preflight"):
+        if tag.endswith(("-preflight", "-rows")):
             checked(dest / (tag + ".json"), record)
     checked(MATRIX, MATRIX_SHA)
-    save(dest / "verified.json", dict(parent=PARENT, candidate=HEAD, audit=AUDIT, stages=stages))
+    return save(dest / "verified.json", dict(parent=PARENT, candidate=HEAD, audit=AUDIT, stages=stages))
