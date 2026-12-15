@@ -133,14 +133,15 @@ theorem Trace.reset_failure {req : InputFile} {ss e xs} (trace : Trace ss e ps x
 
 /-- The strict guard disables every branch at reset. This accepted
 request actually refutes SafeC without a failed expansion. -/
-theorem strict_deadlock :
-    ∃ src t, Valid (guarded strict) "demo" src ∧ Corresponds (guarded strict) src strictWrites t ∧
+theorem strict_deadlock (req : InputFile) :
+    ∃ src t, Valid (guardedFor req strict) req.key src ∧ Corresponds (name := req.key) (guardedFor req strict) src strictWrites t ∧
       ScalarDemo.admitted src (initial src) (row "n" 0) ∧
       predicate src.layout src.invariant (row "n" 0) = some true ∧
       expansion (successors src (row "n" 0)) = some [] ∧
       (t.model.M.evA (targetEnv 0) t.model.M.next).2 = false ∧ ¬ t.model.M.Quiet (.int 0) ∧
       replayC t.model.M [.int 0] = true ∧ ¬ SafeC t.model.M := by
   obtain ⟨src,v,raw⟩ := strict_boundary.1
+  have v := reselect req v
   obtain ⟨t,c,h,start,replay⟩ := strict_trace.reset_failure v
   have empty : expansion (successors src (row "n" 0)) = some [] := by rw [raw]; rfl
   have hit := replay.mpr (.inr empty)
@@ -150,12 +151,13 @@ theorem strict_deadlock :
 
 /-- A surviving candidate satisfies Quiet, but ordinary replay still
 refutes safety because the other branch failed. -/
-theorem mixed_failure :
-    ∃ src t, Valid (graph [] mixed) "demo" src ∧ Corresponds (graph [] mixed) src mixedWrites t ∧
+theorem mixed_failure (req : InputFile) :
+    ∃ src t, Valid (graphAt req [] mixed) req.key src ∧ Corresponds (name := req.key) (graphAt req [] mixed) src mixedWrites t ∧
       expansion (successors src (row "n" 0)) = none ∧
       t.model.M.evA (targetEnv 0) t.model.M.next = ([.int 1],true) ∧
       t.model.M.Quiet (.int 0) ∧ replayC t.model.M [.int 0] = true ∧ ¬ SafeC t.model.M := by
   obtain ⟨src,v,raw⟩ := mixed_error
+  have v := reselect req v
   obtain ⟨t,c,h,_,replay⟩ := mixed_trace.reset_failure v
   have failed : expansion (successors src (row "n" 0)) = none := by rw [raw]; rfl
   have hit := replay.mpr (.inl failed)

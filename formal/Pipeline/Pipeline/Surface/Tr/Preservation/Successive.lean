@@ -38,9 +38,9 @@ private theorem locate_step {α : Type} {unpack : α → Option (List α × (Lis
 
 end
 namespace RebuildExample
-private theorem literals (v : Valid request "demo" src) (n : Int) (d : Nat) :
+private theorem literals {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.key src) (n : Int) (d : Nat) :
     segment src.layout n leaves (d+2) = ([7,2,7].map (row "n"),false) := by
-  have fields := (Witness.select_methods (i := implementation [] (choice steps)) v).fields
+  have fields := (Witness.select_methods (i := implementation [] (choice steps)) (template v)).fields
   have lit (p : Nat) (z : Int) (ok : i64 z = true) :
       action src.layout true (d+2) (receiver "n" n) (result p z) = ([row "n" z],false) := by
     change (match buildRecord src.layout (value src.layout true (d+1)) (receiver "n" n)

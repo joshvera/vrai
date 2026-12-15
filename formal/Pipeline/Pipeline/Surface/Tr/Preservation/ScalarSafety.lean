@@ -155,11 +155,11 @@ namespace ChoiceList
 /-- The outer strict initializer still runs when no arm reads its value. -/
 def cycleArms (q : Int) := [result 145 0, result 160 1, result 185 q]
 
-private theorem cycle_trace {q} (v : Valid (model (cycleArms q)) "demo" src) :
+private theorem cycle_trace {req : InputFile} {q} (v : Valid (modelFor req (cycleArms q)) req.key src) :
     ∃ ps xs, Trace [lexicalLet] (choiceOf (cycleArms q)) ps xs := by
   obtain ⟨enums,_,_,each⟩ := inputs v
   have field : src.layout.fields.lookup "n" = some .int := by
-    rw [(Witness.select_methods v).fields]
+    rw [(Witness.select_methods (template v)).fields]
     rfl
   have shape : ∃ w, Arms 143 (cycleArms q) w := by
     refine ⟨_,.cons (.literal 145 0) ?_ (.cons (.literal 160 1) ?_

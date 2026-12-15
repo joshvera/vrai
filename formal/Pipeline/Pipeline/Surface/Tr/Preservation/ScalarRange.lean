@@ -12,7 +12,7 @@ open Export (state context AtState Transport)
 open SpockIR (i64max)
 variable {q : Int} {src : Source} {t : TFull} {p : SpockIR.Program}
 
-theorem fits (v : Valid (request q) "demo" src) : i64 q = true := by
+theorem fits {req : InputFile} (v : Valid (requestFor req q) req.key src) : i64 q = true := by
   have h := (step_size (ss := stmts q) (e := useX) v).2
   unfold stmts at h
   obtain ⟨f,sizes,final,one,loop,_⟩ := loop_input h
@@ -47,9 +47,9 @@ private theorem same_size_check (q : Int) (fit : i64 q = true) :
   have wf : wellFormed (request q) = wellFormed (request 0) := by rfl
   have methods (a : Int) : (implementation (stmts a) useX).items =
       [(Capture.start "val").2,(stepHeader (stmts a) useX).2,Capture.allowed.2,Capture.safe.2] := rfl
+  have eq (i : Int) : request i = graph (stmts i) useX := rfl
   unfold bounded
-  rw [wf]
-  unfold request
+  rw [wf, eq, eq]
   simp only [original_graph]
   unfold Witness.withMethods read
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
@@ -57,7 +57,8 @@ private theorem same_size_check (q : Int) (fit : i64 q = true) :
     Option.isSome_filter,Option.any_bind,Function.comp_def,Option.any_some]
   rfl
 
-theorem valid_iff (q : Int) : (∃ src, Valid (request q) "demo" src) ↔ i64 q = true := by
+theorem valid_iff (q : Int) (req : InputFile := .demo) :
+    (∃ src, Valid (requestFor req q) req.key src) ↔ i64 q = true := by
   constructor
   · rintro ⟨src,v⟩
     exact fits v
@@ -65,7 +66,7 @@ theorem valid_iff (q : Int) : (∃ src, Valid (request q) "demo" src) ↔ i64 q 
     have ok : (bounded (request q) "demo").isSome = true :=
       (same_size_check q fit).trans (by decide +kernel)
     obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp ok
-    exact ⟨src,bounded_iff.mp hit⟩
+    exact ⟨src,reselect req (bounded_iff.mp hit)⟩
 
 theorem room (fits : i64 q = true) :
     (i64 (q+1) = true ∧ i64 (q+1+1) = true) ↔ q ≤ i64max - 2 := by
@@ -90,13 +91,14 @@ def Failed (p : SpockIR.Program) (q : Int) (src : Source) (t : TFull) : Prop :=
   (context p).successors (state q) = .error (Ordered.overflow (i64max+1))
 
 /-- One accepted model for all three readings and both IR representations. -/
-structure Family (p : SpockIR.Program) (q : Int) (src : Source) (t : TFull) : Prop where
-  link : Transport p q src t
+structure Family (p : SpockIR.Program) (q : Int) (src : Source) (t : TFull) (req : InputFile := .demo) : Prop where
+  link : Transport p q src t req
   first : AtState p q src t 0 true
   last : q ≤ i64max - 2 → AtState p q src t q (decide (q < 2))
   failed : ¬ q ≤ i64max - 2 → Failed p q src t
 
-theorem family (v : Valid (request q) "demo" src) : ∃ t, Family (Export.fixture q) q src t := by
+theorem family {req : InputFile} (v : Valid (requestFor req q) req.key src) :
+    ∃ t, Family (Export.fixtureFor req.key q) q src t req := by
   obtain ⟨t,b⟩ := bridge v
   have h := Export.transport b
   have fit := fits v
@@ -109,13 +111,13 @@ theorem family (v : Valid (request q) "demo" src) : ∃ t, Family (Export.fixtur
     rw [bad] at s m i e
     exact ⟨s,by rw [s]; rfl,m,i,e⟩
 
-theorem supported (q : Int) :
-    (∃ src t, Family (Export.fixture q) q src t) ↔ i64 q = true := by
+theorem supported (q : Int) (req : InputFile := .demo) :
+    (∃ src t, Family (Export.fixtureFor req.key q) q src t req) ↔ i64 q = true := by
   constructor
   · rintro ⟨_,_,h⟩
     exact fits h.link.scalar.valid
   · intro fit
-    obtain ⟨src,v⟩ := (valid_iff q).mpr fit
+    obtain ⟨src,v⟩ := (valid_iff q req).mpr fit
     exact ⟨src,family v⟩
 
 /-- Recognition alone cannot put an out-of-range literal in the fragment. -/
@@ -129,7 +131,7 @@ theorem recognized {bytes : String} (pass : Export.check bytes = some q) :
     exact ⟨_,src,t,Export.checked.mp pass,h⟩
 
 namespace Family
-variable (h : Family p q src t)
+variable {req : InputFile} (h : Family p q src t req)
 include h
 
 theorem complete :

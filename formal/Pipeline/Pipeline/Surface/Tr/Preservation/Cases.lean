@@ -65,6 +65,16 @@ private theorem model_read (req : InputFile) (ss e) :
     List.mapM_cons,List.mapM_nil]
   rfl
 
+/-- Moving the file and model token preserves bounded source admission.
+No checker result is transported. -/
+theorem bounded_at (req : InputFile) (ss e) :
+    bounded (graphAt req ss e) req.key = bounded (graph ss e) "demo" := by
+  simp only [bounded, model_read, model_wf, original_graph]
+
+theorem reselect (req : InputFile) {ss e src} (v : Valid (graph ss e) "demo" src) :
+    Valid (graphAt req ss e) req.key src := by
+  rwa [← bounded_iff, bounded_at, bounded_iff]
+
 /-- Only the source selection is shared. The checker must run on the
 original input, including its own file name and model token. -/
 theorem template {req ss e src} (v : Valid (graphAt req ss e) req.key src) :
@@ -76,7 +86,8 @@ def result (lo : Nat) (n : Int) := ret lo (lo+10) (.mk (.int n) ⟨lo+7,lo+8⟩)
 def strict : SExpr :=
   .mk (.binary .lt (field 128) (.mk (.int 0) ⟨137,138⟩)) ⟨128,138⟩
 
-def guarded (e : SExpr) := graph [.require e ⟨119,178⟩] (result 185 1)
+def guardedFor (req : InputFile) (e : SExpr) := graphAt req [.require e ⟨119,178⟩] (result 185 1)
+def guarded (e : SExpr) := guardedFor .demo e
 
 def overflow : SExpr :=
   let sum := _root_.Surface.Expr.mk (.binary .add (.mk (.int 9223372036854775807) ⟨141,160⟩)

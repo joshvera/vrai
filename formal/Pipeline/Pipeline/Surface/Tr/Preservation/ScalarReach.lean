@@ -42,7 +42,7 @@ private theorem pair {α : Type} {I : α → Prop} {N : α → α → Prop} {a b
     · exact .step first (.inl ((step _).mpr rfl))
 
 namespace Family
-variable {q : Int} {src : Source} {t : TFull} {p : SpockIR.Program} (h : Family p q src t)
+variable {q : Int} {src : Source} {t : TFull} {p : SpockIR.Program} {req : InputFile} (h : Family p q src t req)
 include h
 
 /-- Actual edges, without the stuttering permitted by Reachable. All

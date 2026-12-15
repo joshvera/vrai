@@ -100,11 +100,11 @@ theorem Supported.returnX {s legacy env out d lo hi pos ss f es w room}
       ((f (localResult pos)).thenWrite w) (pos+10 < hi ∧ room) :=
   .named "x" (by unfold LocalName; decide) (.ofSyntax ok) rest
 
-theorem Supported.accepted {es w room src}
+theorem Supported.accepted {req : InputFile} {es w room src}
     (tree : Supported src.layout true [("x",.int),("self",.state)] 15 es w room)
-    (v : Valid (model es) "demo" src) :
+    (v : Valid (modelFor req es) req.key src) :
     room ∧ Arms 143 es w ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
-      Resolved (model es) src (w.types ++ sumWrites) w.names := by
+      Resolved (name := req.key) (modelFor req es) src (w.types ++ sumWrites) w.names := by
   obtain ⟨bounds,arms,min,max,step⟩ := tree.trace v
   exact ⟨bounds,arms rfl,min,max,step.resolved v⟩
 

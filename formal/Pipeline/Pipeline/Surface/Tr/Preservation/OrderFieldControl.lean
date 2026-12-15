@@ -104,29 +104,29 @@ theorem field_shape (n : Int) :
     List.mapM_nil,walkAt,Ordered.testAt,Ordered.computeAt]
   rfl
 
-def FieldControl (n : Int) (os : List (Option Int)) : Prop :=
-  ∃ src t a p, Valid (graph [] (choice fieldArms)) "demo" src ∧
-    Corresponds (graph [] (choice fieldArms)) src fieldWrites t ∧
+def FieldControl (req : InputFile) (n : Int) (os : List (Option Int)) : Prop :=
+  ∃ src t a p, Valid (graphAt req [] (choice fieldArms)) req.key src ∧
+    Corresponds (name := req.key) (graphAt req [] (choice fieldArms)) src fieldWrites t ∧
     t.model.M = Capture.target a ∧ NextAt (some n) src fieldArms os t.model.M 3 2 ∧
     successors src (row "n" n) =
       (((live os).filter i64).map (row "n"), (live os).any (fun i => !i64 i)) ∧
     Equivalent t.model.M (plainTarget a) ∧ Pipeline.IR.lowerModel (plainTarget a) 3 = some p ∧
     outs (actionProg (Pipeline.IR.ctxOf p) maxDepth p.model.next [.int n]) = (live os).map event
 
-theorem field_control (n : Int) (fits : i64 n = true) : FieldControl n (fieldLabels n) := by
-  have bound : (bounded (graph [] (choice fieldArms)) "demo").isSome := by decide +kernel
+theorem field_control (req : InputFile) (n : Int) (fits : i64 n = true) : FieldControl req n (fieldLabels n) := by
+  have bound : (bounded (graphAt req [] (choice fieldArms)) req.key).isSome := by rw [bounded_at]; decide +kernel
   obtain ⟨src,h⟩ := Option.isSome_iff_exists.mp bound
   have v := bounded_iff.mp h
   obtain ⟨t,a,p,c,_,model,step,eq,lower,_,run⟩ :=
     field_trace.receiver_program v fits (field_shape n) (N := 3) (by decide)
   exact ⟨src,t,a,p,v,c,model,step,step.1 n (by simp [Selected,fits]),eq,lower,run⟩
 
-theorem field_controls :
-    FieldControl (-3) [some 4,some 1,some 2,some 1] ∧
-    FieldControl (-2) [none,some 1,some 2,some 1] ∧
-    FieldControl (i64max-1) [some (i64max+1),some 1,some 2,some 1] ∧
-    FieldControl i64max [some (i64max+1),some 1,some 2,some 1] :=
-  ⟨field_control (-3) (by decide),field_control (-2) (by decide),
-    field_control (i64max-1) (by decide),field_control i64max (by decide)⟩
+theorem field_controls (req : InputFile) :
+    FieldControl req (-3) [some 4,some 1,some 2,some 1] ∧
+    FieldControl req (-2) [none,some 1,some 2,some 1] ∧
+    FieldControl req (i64max-1) [some (i64max+1),some 1,some 2,some 1] ∧
+    FieldControl req i64max [some (i64max+1),some 1,some 2,some 1] :=
+  ⟨field_control req (-3) (by decide),field_control req (-2) (by decide),
+    field_control req (i64max-1) (by decide),field_control req i64max (by decide)⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.Order

@@ -590,9 +590,9 @@ def Seen (s : Schema) (cfg : Cfg) (b : Limit) (cs : List SExpr)
   segment s n (pick b cs i j) = (ns.map (row "n"),err) ∧
   evalActionsM cfg (targetEnv n) (out i j) = (ns.map Val.int,err)
 
-private theorem selected (b : Limit) {cs qs g} (children : CheckedBranches w cs qs g)
-    (v : Valid (request b cs) "demo" src) :
-    ∃ t as out, accept (request b cs) "demo" = .ok t ∧ t.model.M.next = .any as ∧
+private theorem selected {req : InputFile} (b : Limit) {cs qs g} (children : CheckedBranches w cs qs g)
+    (v : Valid (graphAt req [] (choice (steps b cs))) req.key src) :
+    ∃ t as out, accept (graphAt req [] (choice (steps b cs))) req.key = .ok t ∧ t.model.M.next = .any as ∧
       Along src.layout t.model.M.cfg 15 (steps b cs) as [0,1] (pick b cs) out := by
   have shape := CheckedBranches.guard 115 225 (.direct 2)
     (.leaf (.lit 131 6) (.guard 142 220 b children .nil)) .nil
@@ -1068,9 +1068,9 @@ def withLeaves (zs : List SExpr) :=
   [result 115 4,guardedAt 125 216 (.direct 2) [result 141 5,
     guardedAt 151 201 (.direct 1) (splice leaves 0 3 zs),result 202 6],result 217 8]
 
-private theorem literals (v : Valid request "demo" src) (n : Int) (d : Nat) :
+private theorem literals {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.key src) (n : Int) (d : Nat) :
     segment src.layout n leaves (d+2) = ([7,2,7].map (row "n"),false) := by
-  have fields := (Witness.select_methods (i := implementation [] (choice steps)) v).fields
+  have fields := (Witness.select_methods (i := implementation [] (choice steps)) (template v)).fields
   have lit (p : Nat) (z : Int) (ok : i64 z = true) :
       action src.layout true (d+2) (receiver "n" n) (result p z) = ([row "n" z],false) := by
     change (match buildRecord src.layout (value src.layout true (d+1)) (receiver "n" n)

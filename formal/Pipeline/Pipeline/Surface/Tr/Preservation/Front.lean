@@ -127,8 +127,8 @@ theorem Trace.accepted {req : InputFile} (trace : Trace ss e ps xs) (v : Valid (
     retained_next (i := implementation ss e) (ss := ss) (e := e) (sp := ⟨112,233⟩)
       (template v) (by rw [decl]; rfl) (by rw [decl]) layout (trace.form reads.1 dispatch locals) kept int⟩
 
-theorem strict_accepted (v : Valid (guarded strict) "demo" src) :
-    ∃ t, Corresponds (guarded strict) src strictWrites t := strict_trace.accepted v
+theorem strict_accepted {req : InputFile} (v : Valid (guardedFor req strict) req.key src) :
+    ∃ t, Corresponds (name := req.key) (guardedFor req strict) src strictWrites t := strict_trace.accepted v
 
 theorem mixed_accepted {req : InputFile} (v : Valid (graphAt req [] mixed) req.key src) :
     ∃ t, Corresponds (name := req.key) (graphAt req [] mixed) src mixedWrites t := mixed_trace.accepted v
@@ -144,23 +144,25 @@ theorem Corresponds.outcome {key : String} {g t n ns err} (c : Corresponds (name
 
 /-- The actual accepted model disables the boundary, permits the
 neighbor and differs from the non-strict action on the boundary. -/
-theorem strict_control :
-    ∃ src t, Valid (guarded strict) "demo" src ∧ Corresponds (guarded strict) src strictWrites t ∧
+theorem strict_control (req : InputFile) :
+    ∃ src t, Valid (guardedFor req strict) req.key src ∧ Corresponds (name := req.key) (guardedFor req strict) src strictWrites t ∧
       t.model.M.evA (targetEnv (-1)) t.model.M.next = ([.int 1],false) ∧
       t.model.M.evA (targetEnv 0) t.model.M.next = ([],false) ∧
       TypedTLA.evalActionM elabCfg (targetEnv 0) nonStrict.a = ([.int 1],false) := by
   obtain ⟨⟨src,v,atZero⟩,other,w,below⟩ := strict_boundary
   obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr w))
+  have v := reselect req v
   obtain ⟨t,c⟩ := strict_accepted v
   exact ⟨src,t,v,c,c.outcome (ns := [1]) below,c.outcome (ns := []) atZero,rfl⟩
 
 /-- The first arm's candidate remains in the raw list alongside the
 second arm's error. The source expansion cannot explore it. -/
-theorem mixed_control :
-    ∃ src t, Valid (graph [] mixed) "demo" src ∧ Corresponds (graph [] mixed) src mixedWrites t ∧
+theorem mixed_control (req : InputFile) :
+    ∃ src t, Valid (graphAt req [] mixed) req.key src ∧ Corresponds (name := req.key) (graphAt req [] mixed) src mixedWrites t ∧
       expansion (successors src (row "n" 0)) = none ∧
       t.model.M.evA (targetEnv 0) t.model.M.next = ([.int 1],true) := by
   obtain ⟨src,v,raw⟩ := mixed_error
+  have v := reselect req v
   obtain ⟨t,c⟩ := mixed_accepted v
   exact ⟨src,t,v,c,by rw [raw]; rfl,c.outcome (ns := [1]) raw⟩
 
