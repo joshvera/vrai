@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate import ANCHOR, AUDIT, HEAD, LOCK, NEW, OLD, PARENT, PINS, SOURCE, ALLOWED, digest, require
-from hosted import PARENT_STOPS
+from hosted import MODES, PARENT_STOPS, lake_commands
 from runner import RELEASE
 from limits import MAX_BYTES
 
@@ -34,8 +34,9 @@ def rows(data, names):
     return {name: data[name] for name in names}
 
 
-def summary(work, success):
-    result = {"status": "failed", "preflight": {}, "commands": {}, "rows": {}}
+def summary(work, success, mode):
+    lake = lake_commands(mode)
+    result = {"status": "failed", "mode": mode, "preflight": {}, "commands": {}, "rows": {}}
     checks = work/"checks"
     result["started"] = [name for name in ("limits-ok", "prepare-parent", "prepare-candidate",
                                            "controls-ok", "release")
@@ -44,7 +45,7 @@ def summary(work, success):
         path = checks/(tag+"-preflight.json")
         if path.exists():
             data, fingerprint = record(path)
-            require(data["subject"] == tree and data["stage"] == tag and data["manifest"] == LOCK
+            require(data["mode"] == mode and data["subject"] == tree and data["stage"] == tag and data["manifest"] == LOCK
                     and data["source"] == SOURCE[tree] and data["git"] == PINS["git"]
                     and data["audit"] == AUDIT and re.fullmatch("[0-9a-f]{40}", data["compiler"]),
                     "misbound preflight")
@@ -54,6 +55,8 @@ def summary(work, success):
         path = checks/(tag+".json")
         if path.exists():
             data, _ = record(path)
+            if tag in lake:
+                require(data["command"] == list(lake[tag]), "unexpected Lake command")
             code = data["exit"]
             require(type(code) is int and -255 <= code <= 255 and
                     re.fullmatch("[0-9a-f]{64}", data["sha256"]), "invalid command record")
@@ -73,7 +76,8 @@ def summary(work, success):
         require(len(result["started"]) == 5, "missing stage marker")
         final, _ = record(work/"complete.json")
         receipt, fingerprint = record(checks/"verified.json")
-        require(final == {"receipt": fingerprint, "release": RELEASE}
+        require(final == {"receipt": fingerprint, "release": RELEASE, "mode": mode}
+                and receipt["mode"] == mode
                 and (receipt["parent"], receipt["candidate"], receipt["audit"]) == (PARENT, HEAD, AUDIT),
                 "missing receipt binding")
         stages = receipt["stages"]
@@ -82,6 +86,8 @@ def summary(work, success):
             require(pre["sha256"] == stages[tag+"-preflight"] and pre["compiler"] == stages["compiler"]
                     and stages[tag+"-pins"] == PINS["git"], "preflight drift")
         for tag in STAGES:
+            if tag in lake:
+                require(stages[tag]["command"] == list(lake[tag]), "unexpected receipt command")
             require(stages[tag]["exit"] == 0 and result["commands"][tag] ==
                     {"exit": 0, "log_sha256": stages[tag]["sha256"]}, "failed or missing stage")
         # Only publish rows from the same bytes checked against the receipt.
@@ -102,10 +108,11 @@ def main():
     dest = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     name = "veil-v2-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
     require(re.fullmatch(r"veil-v2-[0-9]+-[0-9]+", name), "run identity")
+    mode = os.environ.get("VEIL_MODE")
     try:
-        result = summary(dest/name, os.environ["OUTCOME"] == "success")
+        result = summary(dest/name, os.environ["OUTCOME"] == "success", mode)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError):
-        result = {"status": "invalid evidence"}
+        result = {"status": "invalid evidence", "mode": mode if mode in MODES else "invalid"}
     with (dest/(name+".json")).open("x") as f:
         json.dump(result, f, sort_keys=True, indent=2)
         f.write("\n")

@@ -92,6 +92,7 @@ def toolchain(work):
 
 def main():
     selected = check_limits()
+    mode = hosted.checked_mode(os.environ["VEIL_MODE"])
     work = Path.cwd()
     (work/"limits-ok").touch(exist_ok=False)
     # Direct release binaries only. Never enter the path packages' own toolchains.
@@ -109,16 +110,17 @@ def main():
     (work/"release").touch(exist_ok=False)
     revision = toolchain(work)
     output = work/"checks"
-    receipt_sha = hosted.execute(work/"parent", work/"candidate", output)
+    receipt_sha = hosted.execute(work/"parent", work/"candidate", output, mode)
     receipt = output/"verified.json"
     record = json.loads(checked(receipt, receipt_sha))
+    require(record["mode"] == mode, "wrong Lake mode")
     require((record["parent"], record["candidate"], record["audit"], record["stages"]["compiler"]) ==
             (PARENT, HEAD, AUDIT, revision), "wrong receipt")
     for tag, subject in (("parent", PARENT), ("candidate", HEAD)):
         require(record["stages"][tag+"-pins"] == PINS["git"], tag)
         hosted.verify(work/tag, subject)
     check_limits()
-    hosted.save(work/"complete.json", dict(receipt=receipt_sha, release=RELEASE))
+    hosted.save(work/"complete.json", dict(receipt=receipt_sha, release=RELEASE, mode=mode))
 
 
 if __name__ == "__main__":
