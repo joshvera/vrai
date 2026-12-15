@@ -560,9 +560,8 @@ fn check(args: CheckArgs) -> ExitCode {
                     solver: args.solver.as_str(),
                     timeout: args.timeout,
                     dump_smt: args.dump_smt,
-                    no_coi: !args.symbolic && !coi,
-                    no_por: !args.symbolic && !por,
-                    exact: !args.symbolic && !coi && !por,
+                    coi,
+                    por,
                 },
             );
         }

@@ -23,10 +23,6 @@ const MAX_EXTRACTED_BYTES = Number(process.env.MAX_EXTRACTED_BYTES ?? String(256
 const MAX_EXTRACTED_FILES = Number(process.env.MAX_EXTRACTED_FILES ?? "10000");
 const KILL_GRACE_MS = Number(process.env.SPOCK_KILL_GRACE_MS ?? "2000");
 
-mkdirSync(ARTIFACT_DIR, { recursive: true });
-mkdirSync(SNAPSHOT_DIR, { recursive: true });
-mkdirSync(WORK_DIR, { recursive: true });
-
 const HEX_SHA256 = /^[0-9a-f]{64}$/;
 const SAFE_SNAPSHOT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -94,9 +90,6 @@ function detectRuntimes() {
   }
   return runtimes;
 }
-
-const SPOCK_VERSION = detectVersion();
-const RUNTIMES = detectRuntimes();
 
 function artifactPath(hash) {
   if (!HEX_SHA256.test(hash)) {
@@ -554,40 +547,44 @@ async function handleTest(req, signal) {
   }
 }
 
+export function checkArgs(body) {
+  const cliArgs = ["check", "--local"];
+  if (Array.isArray(body.paths)) {
+    for (const p of body.paths) {
+      cliArgs.push(safeRelPath(p));
+    }
+  }
+  if (body.model) cliArgs.push("--model", String(body.model));
+  if (body.filter) cliArgs.push("--filter", String(body.filter));
+  if (body.root) cliArgs.push("--root", safeRelPath(body.root));
+  if (body.json) cliArgs.push("--json");
+  if (body.quiet) cliArgs.push("--quiet");
+  if (body.ignore_expect) cliArgs.push("--ignore-expect");
+  if (body.no_cache) cliArgs.push("--no-cache");
+  if (body.workers != null) cliArgs.push("--workers", String(body.workers));
+  if (body.max_distinct != null) cliArgs.push("--max-distinct", String(body.max_distinct));
+  if (body.symbolic) {
+    cliArgs.push("--symbolic");
+    if (body.depth != null) cliArgs.push("--depth", String(body.depth));
+    if (body.solver) cliArgs.push("--solver", String(body.solver));
+    if (body.timeout != null) cliArgs.push("--timeout", String(body.timeout));
+    if (body.dump_smt) cliArgs.push("--dump-smt");
+  } else if (body.exact) {
+    cliArgs.push("--exact");
+  } else {
+    if (body.no_coi) cliArgs.push("--no-coi");
+    else if (body.coi === true) cliArgs.push("--coi");
+    if (body.no_por) cliArgs.push("--no-por");
+    else if (body.por === true) cliArgs.push("--por");
+  }
+  return cliArgs;
+}
+
 async function handleCheck(req, signal) {
   const body = await readJson(req);
   const jobDir = materializeWorkspace(body.files);
   try {
-    const cliArgs = ["check", "--local"];
-    if (Array.isArray(body.paths)) {
-      for (const p of body.paths) {
-        cliArgs.push(safeRelPath(p));
-      }
-    }
-    if (body.model) cliArgs.push("--model", String(body.model));
-    if (body.filter) cliArgs.push("--filter", String(body.filter));
-    if (body.root) cliArgs.push("--root", safeRelPath(body.root));
-    if (body.json) cliArgs.push("--json");
-    if (body.quiet) cliArgs.push("--quiet");
-    if (body.ignore_expect) cliArgs.push("--ignore-expect");
-    if (body.no_cache) cliArgs.push("--no-cache");
-    if (body.workers != null) cliArgs.push("--workers", String(body.workers));
-    if (body.max_distinct != null) cliArgs.push("--max-distinct", String(body.max_distinct));
-    if (body.symbolic) {
-      cliArgs.push("--symbolic");
-      if (body.depth != null) cliArgs.push("--depth", String(body.depth));
-      if (body.solver) cliArgs.push("--solver", String(body.solver));
-      if (body.timeout != null) cliArgs.push("--timeout", String(body.timeout));
-      if (body.dump_smt) cliArgs.push("--dump-smt");
-    } else {
-      if (body.exact) {
-        cliArgs.push("--exact");
-      } else {
-        if (body.no_coi) cliArgs.push("--no-coi");
-        if (body.no_por) cliArgs.push("--no-por");
-      }
-    }
-    return await runSpock(cliArgs, jobDir, signal);
+    return await runSpock(checkArgs(body), jobDir, signal);
   } finally {
     rmSync(jobDir, { recursive: true, force: true });
   }
@@ -622,7 +619,11 @@ async function handleProve(req, signal) {
   }
 }
 
-export function createRunnerServer() {
+export function createRunnerServer(runtimes = detectRuntimes()) {
+  mkdirSync(ARTIFACT_DIR, { recursive: true });
+  mkdirSync(SNAPSHOT_DIR, { recursive: true });
+  mkdirSync(WORK_DIR, { recursive: true });
+  const spockVersion = detectVersion();
   return createServer(async (req, res) => {
     const ac = new AbortController();
     res.on("close", () => {
@@ -638,8 +639,8 @@ export function createRunnerServer() {
         return sendJson(res, 200, {
           ok: true,
           runner_id: RUNNER_ID,
-          spock_version: SPOCK_VERSION,
-          runtimes: RUNTIMES,
+          spock_version: spockVersion,
+          runtimes,
         });
       }
 
@@ -771,8 +772,9 @@ export function createRunnerServer() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const server = createRunnerServer();
+  const runtimes = detectRuntimes();
+  const server = createRunnerServer(runtimes);
   server.listen(PORT, HOST, () => {
-    console.log(JSON.stringify({ event: "listening", host: HOST, port: PORT, runner_id: RUNNER_ID, runtimes: RUNTIMES }));
+    console.log(JSON.stringify({ event: "listening", host: HOST, port: PORT, runner_id: RUNNER_ID, runtimes }));
   });
 }

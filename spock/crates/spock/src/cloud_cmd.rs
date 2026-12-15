@@ -394,6 +394,8 @@ pub(crate) struct CloudCheckRequest {
     pub(crate) solver: String,
     pub(crate) timeout: u64,
     pub(crate) dump_smt: bool,
+    pub(crate) coi: bool,
+    pub(crate) por: bool,
     pub(crate) no_coi: bool,
     pub(crate) no_por: bool,
     pub(crate) exact: bool,
@@ -2639,9 +2641,8 @@ pub(crate) struct CloudCheckOptions<'a> {
     pub(crate) solver: &'a str,
     pub(crate) timeout: u64,
     pub(crate) dump_smt: bool,
-    pub(crate) no_coi: bool,
-    pub(crate) no_por: bool,
-    pub(crate) exact: bool,
+    pub(crate) coi: bool,
+    pub(crate) por: bool,
 }
 
 pub(crate) fn execute_check(
@@ -2681,9 +2682,13 @@ pub(crate) fn execute_check(
         solver: opts.solver.to_owned(),
         timeout: opts.timeout,
         dump_smt: opts.dump_smt,
-        no_coi: opts.no_coi,
-        no_por: opts.no_por,
-        exact: opts.exact,
+        // The local CLI requires positive opt-ins. Keep the negative flags
+        // for runners whose bundled CLI enables reductions by default.
+        coi: !opts.symbolic && opts.coi,
+        por: !opts.symbolic && opts.por,
+        no_coi: !opts.symbolic && !opts.coi,
+        no_por: !opts.symbolic && !opts.por,
+        exact: !opts.symbolic && !opts.coi && !opts.por,
     };
     match client.run_check(&req) {
         Ok(resp) => emit_command_response(resp),

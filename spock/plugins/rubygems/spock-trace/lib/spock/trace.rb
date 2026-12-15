@@ -139,38 +139,40 @@ module Spock
       end
 
       def dispatch_emit(kind, action, state, args)
-        targets = @collector_mutex.synchronize do
-          if @collectors.empty?
-            []
-          else
-            current = Thread.current
-            @collectors.select do |entry|
-              owner = entry[:owner_thread]
-              (owner.nil? || owner == current) && !entry[:recorder].closed?
-            end.map { |entry| entry[:recorder] }
+        entries = @collector_mutex.synchronize { @collectors.dup }
+        current = Thread.current
+        candidates = entries.select do |entry|
+          owner = entry[:owner_thread]
+          (owner.nil? || owner.equal?(current)) && !entry[:recorder].closed?
+        end.map { |entry| entry[:recorder] }
+
+        # Prepare every payload before selecting any recipient. A conversion
+        # can reenter emit or close. Never run it under the registry lock.
+        prepared = candidates.map do |rec|
+          [rec, rec.__send__(:prepare_emission, kind, state, action, args)]
+        end
+        targets = prepared.select { |rec, event| rec.__send__(:admit_emission, event) }
+
+        # A conversion can close every candidate. Publish only when nobody
+        # accepted, reusing prepared values to avoid repeating callbacks.
+        if targets.empty? && defined?(::ActiveSupport::Notifications)
+          event = prepared.find { |_, emission| emission.state }&.last || prepared.first&.last
+          payload = event&.state || Sanitizer.sanitize_state(state)
+          if kind == :step
+            payload = payload.merge("action" => action.to_s)
+            payload["args"] = event ? event.args : Sanitizer.sanitize_args(args) unless args.nil?
           end
+          ::ActiveSupport::Notifications.instrument("spock.#{kind}", payload)
         end
 
-        if targets.empty?
-          if defined?(::ActiveSupport::Notifications)
-            payload = Sanitizer.sanitize_state(state)
-            if kind == :step
-              payload = payload.merge("action" => action.to_s)
-              payload["args"] = Sanitizer.sanitize_args(args) unless args.nil?
-            end
-            ::ActiveSupport::Notifications.instrument("spock.#{kind}", payload)
-          end
-          return nil
-        end
-
-        targets.each do |rec|
+        targets.each do |rec, event|
           case kind
           when :init
-            rec.init(state)
+            rec.init(event)
           when :step
-            rec.step(action, state, args: args)
+            rec.step(event.action, event)
           when :observe
-            rec.observe(state)
+            rec.observe(event)
           end
         end
         nil

@@ -129,6 +129,8 @@ export interface CloudCheckRequest {
   solver?: string | null;
   timeout?: number | null;
   dump_smt?: boolean;
+  coi?: boolean;
+  por?: boolean;
   no_coi?: boolean;
   no_por?: boolean;
   exact?: boolean;
