@@ -33,6 +33,7 @@ import Pipeline.Surface.Tr.Preservation.HelperArgs
 import Pipeline.Surface.Tr.Preservation.InlineResolution
 import Pipeline.Surface.Tr.Preservation.MixedActuals
 import Pipeline.Surface.Tr.Preservation.ParamReturn
+import Pipeline.Surface.Tr.Preservation.PrefixSelection
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -795,9 +796,15 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceBridge.translate_preserves_of_valid,
       ``ForestSelection.unique,
       ``ForestSelection.body_iff,
+      ``ForestSelection.atNext_iff,
       ``ForestSelection.onNext_iff,
       ``ForestSelection.selected_iff,
       ``ForestSelection.duplicate_control,
+      ``ForestSelection.prefix_exit,
+      ``ForestSelection.prefix_run,
+      ``ForestSelection.prepare,
+      ``ForestSelection.prepared_iff,
+      ``ForestSelection.prefix_control,
       ``StateEntry.ret_singleton,
       ``StateEntry.selected_input,
       ``StateEntry.receiver_has_no_extra,
