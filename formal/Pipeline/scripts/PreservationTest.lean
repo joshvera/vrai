@@ -31,6 +31,7 @@ import Pipeline.Surface.Tr.Preservation.StateEntry
 import Pipeline.Surface.Tr.Preservation.HelperArgs
 import Pipeline.Surface.Tr.Preservation.InlineResolution
 import Pipeline.Surface.Tr.Preservation.MixedActuals
+import Pipeline.Surface.Tr.Preservation.ParamReturn
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -712,6 +713,17 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``MixedActuals.int_layouts,
       ``MixedActuals.mixed_method,
       ``MixedActuals.order_control,
+      ``ParamReturn.pick_independent,
+      ``ParamReturn.visible_push,
+      ``ParamReturn.visible_after,
+      ``ParamReturn.lookup_after,
+      ``ParamReturn.reads_after,
+      ``ParamReturn.param_term,
+      ``ParamReturn.body_result,
+      ``ParamReturn.after_args,
+      ``ParamReturn.realized,
+      ``ParamReturn.return_method,
+      ``ParamReturn.parameter_control,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,
