@@ -1,5 +1,5 @@
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Preservation.RecordPair
+import Pipeline.Surface.Tr.Preservation.RecordReordered
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
@@ -683,6 +683,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``IntLayout.Example.entries, ``IntLayout.Example.patch, ``IntLayout.Example.pair_layout,
       ``IntLayout.Example.pair_construct, ``IntLayout.Example.pair_project, ``IntLayout.Example.pair_self,
       ``IntLayout.Example.pair_update, ``IntLayout.Example.pair_swapped,
+      ``IntLayout.Example.reordered,
       ``ChoiceShape.Forest.append, ``ChoiceShape.Forest.all, ``ForestStep.plain, ``ForestStep.selected,
       ``ForestStep.withPair, ``ForestStep.paired, ``ForestStep.receiver_control, ``ForestStep.error_control,
       ``DirectSafety.Supports.trace, ``DirectSafety.Supports.constant, ``DirectSafety.Supports.safety,
