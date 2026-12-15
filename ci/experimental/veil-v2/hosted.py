@@ -7,7 +7,8 @@ from pathlib import Path
 
 from limits import check_limits
 from gate import (ANCHOR, AUDIT, AUDITOR, DIAGNOSTIC, HEAD, HERE, LOCK, PARENT, PINS,
-                  SOURCE, build, check_audit, checked, compiler, digest, pins, reports, require)
+                  ParentInventoryError, SOURCE, build, check_audit, checked, compiler, digest,
+                  pins, reports, require)
 
 PROJECT = Path("formal/Interop/Veil")
 MATRIX = HERE / "matrix.sh"
@@ -248,7 +249,7 @@ def execute(parent, candidate, dest, mode):
             active, _ = run(tag + "-lake-lean", cwd, *lake[tag + "-lake-lean"])
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             if tag == "parent" and not (dest / "parent-lake-lean.json").exists():
-                if step == "parse" and type(exc) is ValueError:
+                if step == "parse" and type(exc) in (ValueError, ParentInventoryError):
                     step = next((v for k, v in PARSE_STOPS.items() if str(exc).startswith(k)), step)
                     if step == "diagnostic":
                         step = diagnostic_stop(raw)

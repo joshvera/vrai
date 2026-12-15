@@ -2,6 +2,21 @@ name: Experimental Veil V2 verification
 on:
   workflow_dispatch:
     inputs:
+      compare_candidate:
+        description: 'Compare the pinned parent and candidate with both equation types checked. Source-only diagnostics, no receipt. Leave observer_only off.'
+        type: boolean
+        required: false
+        default: false
+      observer_only:
+        description: 'Run the imported parent observer once. Retain filtered diagnostics even on success. No adapter verification.'
+        type: boolean
+        required: false
+        default: false
+      recovery_head:
+        description: 'Experimental inventory only on codex/veil-recovery. Supply the full reviewed branch SHA and source-only mode. Leave empty for protected main.'
+        type: string
+        required: false
+        default: ''
       lake_mode:
         description: 'Lake packages only. source-only disables Lake build caches. Third-party tools may still download binaries.'
         type: choice
@@ -20,6 +35,9 @@ jobs:
       github.repository == 'joshvera/vrai' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
+      inputs.compare_candidate == false &&
+      inputs.observer_only == false &&
+      inputs.recovery_head == '' &&
       github.event.repository.default_branch == 'main' &&
       github.ref_protected &&
       github.workflow_sha == github.sha
@@ -28,7 +46,8 @@ jobs:
     env:
       VEIL_MODE: ${{ inputs.lake_mode }}
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - &checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         timeout-minutes: 5
         with:
           ref: ${{ github.sha }}
@@ -39,13 +58,15 @@ jobs:
             /formal/experimental/veil-v2/
             /formal/Interop/Veil/lake-manifest.json
 
-      - name: Check the experimental inputs
+      - &integrity
+        name: Check the experimental inputs
         id: integrity
         shell: bash
         run: |
+          if [[ "$GITHUB_JOB" == observer ]]; then exec >/dev/null 2>&1; fi
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo 'a121836a451cdae0d10722233e09c426ee61d375dcc5870ad0022899e0ccde8e  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo '08c67ad39d3b2ff20490f4927bc6942fe5465743e0dad1a8199554f253cf5af2  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
@@ -82,3 +103,123 @@ jobs:
           path: ${{ runner.temp }}/veil-v2-${{ github.run_id }}-${{ github.run_attempt }}.json
           if-no-files-found: error
           retention-days: 7
+
+  inventory:
+    name: Experimental parent inventory only
+    if: >-
+      inputs.compare_candidate == false &&
+      inputs.observer_only == false &&
+      github.repository == 'joshvera/vrai' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/veil-recovery' &&
+      github.event.repository.default_branch == 'main' &&
+      github.workflow_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    env: &recovery_env
+      VEIL_MODE: ${{ inputs.lake_mode }}
+      RECOVERY_HEAD: ${{ inputs.recovery_head }}
+    steps:
+      - &recovery_admission
+        name: Require the reviewed recovery head and original build mode
+        shell: bash
+        run: |
+          [[ "$RECOVERY_HEAD" == "$GITHUB_SHA" && "$VEIL_MODE" == source-only ]]
+      - *checkout
+      - *integrity
+      - &parent_probe
+        name: Rebuild the pinned parent and invoke the imported observer once
+        id: replay
+        timeout-minutes: 310
+        working-directory: ci/experimental/veil-v2
+        shell: bash
+        run: |
+          status=0
+          bash launch.sh inventory || status=$?
+          if (( status != 0 )); then
+            if python3 -I -B replay.py --failure "$status"; then
+              echo 'diagnostics=ready' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          exit "$status"
+      - &inventory_diagnostics
+        name: Retain filtered inventory diagnostics
+        if: >-
+          always() && (steps.replay.outputs.diagnostics == 'ready' ||
+          (inputs.observer_only && steps.replay.outcome == 'success' && success()))
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 5
+        with: &diagnostic_files
+          name: veil-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veil-inventory-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Explain the original inventory decision without publishing rows
+        if: always() && steps.integrity.outcome == 'success'
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+        run: python3 -I -B ci/experimental/veil-v2/replay.py --explain
+
+  observer:
+    name: Experimental observer command only
+    if: >-
+      inputs.compare_candidate == false &&
+      inputs.observer_only == true &&
+      github.repository == 'joshvera/vrai' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/veil-recovery' &&
+      github.event.repository.default_branch == 'main' &&
+      github.workflow_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    env: *recovery_env
+    steps:
+      - *recovery_admission
+      - *checkout
+      - *integrity
+      # Prior runs retain no module. Use exactly the same cold prerequisite,
+      # command, limits and private checks. No candidate or second observation.
+      - *parent_probe
+      - name: Report observer status and retain a successful observation without verification
+        if: always() && steps.integrity.outcome == 'success'
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+        run: python3 -I -B ci/experimental/veil-v2/replay.py --observer-status
+      - *inventory_diagnostics
+
+  compare:
+    name: Experimental Veil equation and candidate comparison
+    if: >-
+      inputs.compare_candidate == true &&
+      github.repository == 'joshvera/vrai' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/veil-recovery' &&
+      github.event.repository.default_branch == 'main' &&
+      github.workflow_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    env: *recovery_env
+    steps:
+      - *recovery_admission
+      - name: Reject conflicting observer-only dispatch
+        if: inputs.observer_only
+        run: exit 1
+      - *checkout
+      - *integrity
+      - name: Compare both cold imports and audit the four additions
+        id: replay
+        timeout-minutes: 310
+        working-directory: ci/experimental/veil-v2
+        shell: bash
+        run: bash launch.sh inventory
+      - name: Report only the comparison outcome or failing stage
+        id: comparison_report
+        if: always() && steps.integrity.outcome == 'success'
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+        run: python3 -I -B ci/experimental/veil-v2/replay.py --comparison-status
+      - name: Retain the filtered comparison summary
+        if: always() && steps.integrity.outcome == 'success' && steps.comparison_report.outputs.diagnostics == 'ready'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 5
+        with: *diagnostic_files
