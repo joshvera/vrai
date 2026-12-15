@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+[[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
+[[ "$GITHUB_REPOSITORY" == joshvera/vrai && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+[[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
+[[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+[[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+[[ "$(id -u)" != 0 && "$(id -g)" != 0 ]]
+unit="veil-v2-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+work="$RUNNER_TEMP/$unit"
+mkdir "$work"
+# Only the service manager sets resource policy. All preparation and checks
+# run as the calling user with an empty capability set and no privilege gain.
+# The shell opens this log as the runner, before entering the service manager.
+exec </dev/null >"$work/service.log" 2>&1
+exec sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  --unit="$unit.service" --uid="$(id -u)" --gid="$(id -g)" --working-directory="$work" \
+  -p MemoryAccounting=yes -p MemoryMax=12884901888 -p MemorySwapMax=0 \
+  -p RuntimeMaxSec=18000 -p TimeoutStopSec=30 -p KillMode=control-group -p OOMPolicy=kill \
+  -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectControlGroups=yes \
+  -p ProtectSystem=strict -p ReadWritePaths="$work" -p PrivateTmp=yes \
+  /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$work" \
+  GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+  GITHUB_REF="$GITHUB_REF" GITHUB_REF_PROTECTED="$GITHUB_REF_PROTECTED" \
+  GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" \
+  GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+  /usr/bin/python3 -I -B "$PWD/runner.py"
