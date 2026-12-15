@@ -48,9 +48,15 @@ recipient vault:
 compare vault directory plan head run attempt job artifact:
     python3 -E -s -B compare.py {{quote(vault)}} {{quote(directory)}} {{quote(plan)}} {{quote(head)}} {{quote(run)}} {{quote(attempt)}} {{quote(job)}} {{quote(artifact)}}
 
-# Offline. The pinned certificate-273 commit must already be present locally.
+# Offline replay with the private host records and the checked-in proof sources.
 stage-cover host out:
-    python3 -E -s -B cover.py --experimental {{quote(host)}} {{quote(out)}}
+    python3 -E -s -B cover.py --experimental --stage {{quote(host)}} {{quote(out)}}
 
 test-cover host:
     python3 -E -s -B cover_controls.py {{quote(host)}}
+
+# The exact-head gate needs only committed inputs. No archived job log or credentials.
+cover-gate:
+    python3 -E -s -B cover.py --experimental --check-sources
+    cd ../../../formal/Pipeline && lake build Pipeline.Lowering.Verdict Cert.Closure Cert.Spock SpockIR.ValueJson TypedTLA.Inductive
+    cd ../../../formal/Pipeline && lake env python3 -E -s -B ../Certificate273/invocation.py --experimental

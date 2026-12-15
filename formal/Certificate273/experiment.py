@@ -24,16 +24,33 @@ def lean(out: Path, *args: str, data: bytes = b"") -> bytes:
     return result.stdout
 
 
-def prove(out: Path, module: str, *names: str) -> None:
+def compile_module(out: Path, module: str) -> str:
     source = out if module in ("Pin", "Supplied") else HERE
+    if "." in module:
+        source = HERE.parent
+    path = Path(*module.split("."))
+    target = (out / path).with_suffix(".olean")
+    target.parent.mkdir(parents=True, exist_ok=True)
     start = perf_counter()
-    log = lean(out, "-R", str(source), "-o", str(out / f"{module}.olean"),
-               str(source / f"{module}.lean")).decode()
-    elapsed = perf_counter() - start
+    print(f"Compiling {module} from {path}.lean", flush=True)
+    log = lean(out, "-j1", "-R", str(source), "-o", str(target),
+               str((source / path).with_suffix(".lean"))).decode()
+    require(target.is_file(), f"missing output for {module}")
     (out / f"{module}.log").write_text(log)
+    print(log, end="")
+    print(f"Compiled {module} in {perf_counter() - start:.4f}s", flush=True)
+    return log
+
+
+def prove(out: Path, module: str, *names: str) -> None:
+    log = compile_module(out, module)
     expected = [f"'Certificate273.{name}' depends on axioms: {AXIOMS}" for name in names]
     require(log.splitlines() == expected, f"unexpected Lean output for {module}: {log}")
-    print(f"{module} {elapsed:.4f}s", *names)
+
+
+def prove_bridge(out: Path) -> None:
+    prove(out, "Certificate273.Bridge", "node_eq", "node_mem", "initial_mem", "successor_mem",
+          "reachable_run", "closure_covers", "irReach_mem", "irSafe_of_closure", "cover_sound")
 
 
 def round_trip(out: Path, raw: bytes) -> None:
@@ -131,7 +148,7 @@ def main() -> None:
     out = args.out.resolve()
     out.mkdir()
     (out / "Pin.lean").write_bytes(lean(out, "--run", "Export.lean", data=capture["ir.json"]))
-    for module in ("Pin", "IRClosure", "Check", "Pilot"):
+    for module in ("Pin", "Certificate273.IRClosure", "Check", "Pilot"):
         prove(out, module)
     round_trip(out, capture["ir.json"])
     if args.mode == "verify":
@@ -151,9 +168,7 @@ def main() -> None:
         os.environ["LEAN_PATH"] = os.pathsep.join([str(out), os.environ["LEAN_PATH"]])
         omissions(out, transcript, states)
         if args.mode == "hosted":
-            prove(out, "Bridge", "node_eq", "node_mem", "initial_mem", "successor_mem",
-                  "reachable_run", "closure_covers", "irReach_mem", "irSafe_of_closure",
-                  "cover_sound")
+            prove_bridge(out)
             prove(out, "Verdict", "irSafe")
     print("experimental one_proc IR safety checked, binary correspondence unknown")
 

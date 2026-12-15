@@ -2,9 +2,7 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
-import subprocess
 
 import capture
 from provenance import Pins, canonical, fields, require, sha, unique, verify
@@ -18,12 +16,11 @@ RUN = Pins(
     archive="4fcda6d264483254295684c514104e67d4e33a5d61cf7f1350ef110743cd9ef6",
     manifest="0a5a872b0bd352ef703ff2966efd0649aab8ae98fcfc488d45ce8a477cfd42b4",
 )
-BRIDGE = "c3fdd413fa6167aedeb29f622eb2d148caa2cc6c"
 MODULES = {
     "IRClosure.lean": "f8e16cf525487b0b5d6e55d1d087769763d86218590dc0cfa87925094a314de9",
-    "Bridge.lean": "e9145a725b9f4282a3c3a4972345bd1c9cab54c66b81b41be473eb49542dd00d",
+    "Bridge.lean": "b79d09dd184f4e0aead22dae27e205783ffdaa78404eb0406280a62a548a38f8",
 }
-PROOF = "d13a301760305baa76fd05392cf7d0d3ed5a8c2cf2ba3be8307985cc39834bab"
+PROOF = "f03a176030d7cc105d84ae6d02b9a3298108e1184e89f4096a6458d15870cc1b"
 CANDIDATE = "4e59f3ab0d7d8123d85c5d18906315b9f782b946035f458a209f5426cc971233"
 BINARY = "7e0dabc57fdc1ac160f83e928111de544ce53d50bf3b1df3f5bac34aebaef0d4"
 ROOT = capture.HERE.parents[2] / "formal/experimental/invocation"
@@ -70,20 +67,30 @@ def bind(data: dict[str, bytes], candidate: bytes, proof: bytes) -> None:
     require(sha(proof) == PROOF, "pinned proof source")
 
 
-def stage(host: Path, out: Path) -> None:
-    proof = (ROOT / "Proof.lean").read_bytes()
-    bind(verify(RUN, host), (ROOT / "candidate.json").read_bytes(), proof)
+def pinned_sources() -> dict[Path, bytes]:
+    """Use only the current checkout, including on a shallow CI clone."""
     sources = {}
     for name, digest in MODULES.items():
-        source = subprocess.check_output(
-            ["git", "show", f"{BRIDGE}:formal/Certificate273/{name}"],
-            cwd=ROOT,
-            env=dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1"),
-        )
+        path = Path("Certificate273") / name
+        source = (ROOT.parents[1] / path).read_bytes()
         require(sha(source) == digest, name)
-        sources[name] = source
+        sources[path] = source
+    proof = (ROOT / "Proof.lean").read_bytes()
+    require(sha(proof) == PROOF, "pinned proof source")
+    sources[Path("experimental/invocation/Proof.lean")] = proof
+    return sources
+
+
+def stage(host: Path, out: Path) -> None:
+    sources = pinned_sources()
+    bind(
+        verify(RUN, host),
+        (ROOT / "candidate.json").read_bytes(),
+        sources[Path("experimental/invocation/Proof.lean")],
+    )
     out.mkdir(mode=0o700)
-    for name, source in {**sources, "Proof.lean": proof}.items():
+    for name, source in sources.items():
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
         with (out / name).open("xb") as target:
             target.write(source)
         print(sha(source), name)
@@ -92,7 +99,13 @@ def stage(host: Path, out: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experimental", action="store_true", required=True)
-    parser.add_argument("host", type=Path)
-    parser.add_argument("out", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check-sources", action="store_true")
+    mode.add_argument("--stage", nargs=2, type=Path, metavar=("HOST", "OUT"))
     args = parser.parse_args()
-    stage(args.host, args.out)
+    if args.check_sources:
+        require(sha((ROOT / "candidate.json").read_bytes()) == CANDIDATE, "independent cover")
+        for name, source in pinned_sources().items():
+            print(sha(source), name)
+    else:
+        stage(*args.stage)

@@ -1,4 +1,4 @@
-import Bridge
+import Certificate273.Bridge
 import SpockIR.ValueJson
 
 /-! Experimental #273. An explicit finite safety certificate for the single-process

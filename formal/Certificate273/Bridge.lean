@@ -1,5 +1,5 @@
 import Pipeline.Lowering.Verdict
-import IRClosure
+import Certificate273.IRClosure
 
 /-! Experimental #273. Relate Cert's admitted graph to the F0020 IR verdict
 without importing a specific model, candidate or evidence format. -/

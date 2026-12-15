@@ -8,9 +8,9 @@ tests equality. The independent candidate contains Read, Write and Done.
 
 ## Composition
 
-[Proof.lean](Proof.lean) imports `Bridge` from
-[certificate-273](https://github.com/joshvera/vrai/tree/c3fdd413fa6167aedeb29f622eb2d148caa2cc6c/formal/Certificate273).
-That branch owns both `IRClosure` and `Bridge`. In
+[Proof.lean](Proof.lean) imports [Certificate273.Bridge](../../Certificate273/Bridge.lean)
+and its [IRClosure](../../Certificate273/IRClosure.lean) dependency from
+this checkout. In
 `Pipeline.Lowering.NativeCover`, `sound` supplies the four premises of
 `Certificate273.cover_sound` for any accepted context and state list.
 
@@ -38,8 +38,7 @@ GPU, progress, COI, POR or distinct-state limits, and total actions [0].
 Use the recipes in [the invocation justfile](../../../ci/experimental/invocation/justfile).
 The host directory must contain independently collected `run.json`
 (attempt 1), `job.json`, `job.log`, `artifact.json` and `artifact.zip`.
-Keep those records private. The certificate commit
-`c3fdd413fa6167aedeb29f622eb2d148caa2cc6c` must be available locally.
+Keep those records private. Both private replay and CI check the same source pins.
 
 1. `test-cover` takes the host directory and exercises substitutions,
    including a changed setting in both the input and original observation.
@@ -48,10 +47,16 @@ Keep those records private. The certificate commit
    checks the plan and candidate, and matches the IR, values and settings
    to the three Lean literals. It stages the pinned proof and both bridge
    sources. This step runs no Lean code.
-3. With the pinned Lean 4.36.0 Pipeline dependencies and the fresh output
-   first on the Lean path, compile `IRClosure` then `Bridge` to local oleans,
-   then check `Proof`. Require all 33 guards and 35 axiom reports (9 bridge,
-   26 capture). Only `propext`, `Classical.choice` and `Quot.sound` are allowed.
+3. `cover-gate` checks the committed inputs without private records. The
+   [Invocation cover workflow](../../../.github/workflows/invocation-cover.yml)
+   runs on execution-binding pushes and through Gate for relevant changes.
+   It builds Pipeline dependencies, then compiles `Certificate273.IRClosure`,
+   `Certificate273.Bridge` and `experimental.invocation.Proof` into a fresh
+   directory. Lean checks the 33 guards. The audit requires all 35 axiom
+   reports (9 bridge, 26 invocation) in order with the expected dependencies.
+   Only `propext`, `Classical.choice` and `Quot.sound` are allowed.
+   The hosted log records the checked commit, modules and axiom lines.
+   The private replay remains a separate check of the archived evidence.
 
 ## Trust boundary
 

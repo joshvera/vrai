@@ -1,4 +1,4 @@
-import IRClosure
+import Certificate273.IRClosure
 
 /-! Experimental #273. This state layout and predicate slot belong only to
 the pinned one_proc export. The certificate is an untrusted list of full IR values. -/

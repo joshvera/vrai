@@ -1,4 +1,4 @@
-import Bridge
+import Certificate273.Bridge
 import Accept
 
 /-! Hosted integration with F0020's existing IR verdict. -/
