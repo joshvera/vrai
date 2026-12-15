@@ -371,6 +371,16 @@ allowed, and the report records which backends timed out.
 
 ## The differential
 
+For Spock 0.18, `Check.checkStatic` widens static typing for the 13 models in
+`fee_split_rational`, `fp_drift_vs_rational`, `protocol_frames`, `quorum_rational`,
+`token_bucket_rational` and `wait_for_deadlock`. D0 and D0.5 check the scalar types,
+contextual decimal literals, operations and relation endpoints used there. An accepted
+type says nothing about rounding, arithmetic results or the edges a closure reaches.
+
+Proved and certified scope is unchanged. Proof and contract entry points keep the
+narrow checker. The new scalar types have no proof layout, and the existing erasure
+and certificate refusals still apply.
+
 Phase A (no M3 dependency):
 
 - **D0, acceptance (one-sided).** On the corpus, Rust accepts ⇒ `check` accepts the model, marking
@@ -1141,5 +1151,5 @@ error.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
 
-- [#158](https://github.com/joshvera/vrai/issues/158): the Lean checker and translator refuse the spock 0.16 features (closures, match guards, `?`, generic fns, `#ghost`, floats, `Char`, `String`). #131 is parked.
+- [#158](https://github.com/joshvera/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
 - [#175](https://github.com/joshvera/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.

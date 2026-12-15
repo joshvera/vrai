@@ -321,6 +321,8 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
           | none => err name.span "`Self` is the type of a `trait` or `impl`, and this isn't in one"
         if let some b := bvType? name.text then
           arity 0; return b
+        if let some t ← scalarType? name.text then
+          arity 0; return t
         match name.text with
         | "Bool" => arity 0; return .bool
         | "Int" => arity 0; return .int
@@ -426,6 +428,7 @@ def bareAliasStepAt (depth : Nat) (t : TypeExpr) : M (Option (String × Ident)) 
         if u != (← get).cur then return some (← qualify p, ⟨pathText p, p.span⟩)
         let name := rest.head!
         if builtinTypes.contains name.text || (bvType? name.text).isSome then return none
+        if (← scalarType? name.text).isSome then return none
         return some (← q name.text, name)
       | _ => return none
 
@@ -765,9 +768,16 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       | .int n =>
         if let some t ← bvWant n want span then return { ty := t }
         return { ty := .int, lit := some n }
-      | .floatLit _ => err span "unsupported float literal"
-      | .charLit _ => err span "unsupported char literal"
-      | .strLit _ => err span "unsupported string literal"
+      | .floatLit raw =>
+        unless (← get).staticOnly do bad span "unsupported float literal"
+        let some t := decimalType? raw want | err span "invalid decimal literal"
+        return { ty := t }
+      | .charLit _ =>
+        unless (← get).staticOnly do bad span "unsupported char literal"
+        return { ty := .char }
+      | .strLit _ =>
+        unless (← get).staticOnly do bad span "unsupported string literal"
+        return { ty := .str }
       | .bitVec raw => match bvLiteral? raw with
         | some t => return { ty := t }
         | none => err span "expected a fixed-width integer type (u8..u64 or i8..i64)"
@@ -873,7 +883,7 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
             if let some t ← bvWant (-n) want span then return { ty := t }
         let want := match op with | .not => Ty.bool | .neg => Ty.int
         let ov ← expr x none
-        if isBv ov.ty then return { ty := ov.ty }
+        if isBv ov.ty || (op == .neg && isDecimal ov.ty) then return { ty := ov.ty }
         expectTy ov.ty want x.sp
         let ov := coerce ov want
         let negLit := if op == .neg then (ov.lit.bind fun n => if n > 0 then some (-n) else none) else none
@@ -1382,6 +1392,11 @@ def callExprAt (depth : Nat) (callee : Expr) (args : List Arg) (want : Option Ty
         err callee.sp s!"there's no generic type or trait {pathText p}"
       let .path p := callee.k | err callee.sp "only a named function can be called"
       let text := pathText p
+      if (text == "Rational::new" || text == "Rational::from_int") &&
+          ((← unit).uses.lookup "Rational").isNone && (← scalarType? "Rational") == some .rational then
+        let params := if text == "Rational::new" then [Ty.int, .int] else [.int]
+        let _ ← callArgs args params text span
+        return { ty := .rational }
       match text with
       | "maps" =>
         positional args
@@ -1553,7 +1568,22 @@ def methodExprAt (depth : Nat) (recv : Expr) (m : Ident) (args : List Arg) (span
         if fixed && name == "to_int" then return ← builtin [] .int
         if fixed && (bvModifier name).isSome then return ← builtin [r.ty] r.ty
         if fixed then err m.span s!"{← showQ r.ty} has no method {name}"
+      if (← get).staticOnly then
+        if isInt r.ty && name == "to_rational" then return ← builtin [] .rational
+        if name == "closure" || name == "reachable" then
+          if let .set (.tuple [a, b]) := r.ty then
+            expectTy b a m.span
+            if name == "closure" then return ← builtin [] r.ty
+            positional args
+            let [.mk _ start] := args | err span "reachable takes a starting node or set of nodes"
+            let hint := match start.k with | .set [] => some (Ty.set a) | _ => none
+            let sv ← expr start hint
+            unless compatible sv.ty (.set a) do expectTy sv.ty a start.sp
+            return { ty := .set a }
       match r.ty, name with
+      | .rational, "floor" => builtin [] .int
+      | .float _, "is_nan" | .float _, "is_infinite" => builtin [] .bool
+      | .str, "chars" => builtin [] (.seq .char)
       | .set _, "len" | .map .., "len" | .seq _, "len" => builtin [] .int
       | .set _, "is_empty" | .map .., "is_empty" | .seq _, "is_empty" => builtin [] .bool
       | .set _, "subsets" => builtin [] (.set r.ty)
@@ -1633,7 +1663,7 @@ def binaryAt (depth : Nat) (op : BinaryOp) (lhs rhs : Expr) (want : Option Ty) (
         if lhsSame then
           let (cur, tail) := chain op lhs rhs span
           let mut acc ← expr cur none
-          let operand ← if isBv acc.ty then pure acc.ty else do
+          let operand ← if isBv acc.ty || isDecimal acc.ty then pure acc.ty else do
             expectTy acc.ty .int cur.sp
             pure Ty.int
           for (r, s) in tail do
@@ -1822,6 +1852,12 @@ def binaryValuesAt (depth : Nat) (op : BinaryOp) (l r : V) (span : Span) : M V :
     do
       if isBv l.ty then
         if let some cmp := bvBinary op then return { ty := if cmp then .bool else l.ty }
+      if isDecimal l.ty then
+        match op with
+        | .add | .sub | .mul | .div => return { ty := l.ty }
+        | .rem => if let .float _ := l.ty then return { ty := l.ty }
+        | .lt | .le | .gt | .ge => return { ty := .bool }
+        | _ => pure ()
       let failOp : M Ty := do err span s!"`{opText op}` doesn't apply to a {← showQ l.ty}"
       let numeric := isInt l.ty
       let isSet := match l.ty with | .set _ => true | _ => false

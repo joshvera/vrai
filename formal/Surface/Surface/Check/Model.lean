@@ -1339,7 +1339,8 @@ private def checkContractHandler (file : File) (decl : InterfaceItem) (handler :
 
 /-- Whether `lower.rs` accepts `model` of the graph's entry, every constant bound: `ok`, or the
 first error `check` finds. -/
-def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : Except Diag (ModelInfo × St) := do
+def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
+    (staticOnly : Bool := false) : Except Diag (ModelInfo × St) := do
   let some entry := g.files.head? | throw { span := default, msg := "no entry file" }
   let diag := fun (d : Effects.Diag) => ({ file := d.file, span := d.span, msg := d.msg } : Diag)
   -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
@@ -1356,7 +1357,7 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : E
   let (resolved, plain) ← (Effects.resolvePlain bound model named).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
-  let (info, st) ← (run experimental).run { units, model := rm, record, plain }
+  let (info, st) ← (run experimental).run { units, model := rm, record, plain, staticOnly }
   if !record && !experimental then return (info, st)
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
   -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.
@@ -1373,6 +1374,10 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : E
 /-- Ordinary consumers cannot silently accept an experimental request. -/
 def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St :=
   (checkModelInfo g model record false).map Prod.snd
+
+/-- The static differential may classify types with no proof layout. -/
+def checkStatic (g : Graph) (model : String) (record : Bool := false) : Except Diag St :=
+  (checkModelInfo g model record false (staticOnly := true)).map Prod.snd
 
 /-- Every recorded expression's file, span and type, shown as `lower.rs` shows types. -/
 def typedText (st : St) : Array (String × Nat × Nat × String) :=
