@@ -12,7 +12,7 @@ If `AGENTS.local.md` exists at the repository root, read it too. It holds local 
 
 ## Verify and hand off
 
-- Reviewers read the [review guide](docs/review/review-guide.md) before reviewing a Vrai PR.
+- Reviewers read the [review guide](docs/review/review-guide.md) before reviewing a Vrai PR. Agents also follow the [agent review rules](docs/review/agents.md).
 - Keep Rust changes in spock/ and Lean changes in formal/. For semantic changes, identify the affected F-numbered design and add a regression case. Explain any disagreement between the two implementations.
 - Put scripts and repeatable tool invocations a person or CI runs in a `justfile` recipe (repository root, or the subproject's own), not in loose shell snippets in docs. Docs and PRs name the recipe.
 - Follow [build instructions](README.md#build). Run the affected tests. For the full `formal/Pipeline` build (`Pipeline.Proofs.Big`, axiom audit, generated modules), push the branch as `codex/*` or `claude/*` and read the `lean-full` run, or dispatch `pipeline` for the differential checks too. Neither is part of the required `Gate` check. Record exact commands, counts, skips, failures and anything unrun. Distinguish Lean theorems, trusted assumptions and observed binary behavior.
