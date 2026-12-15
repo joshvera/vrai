@@ -63,15 +63,17 @@ def compiler(line):
     return match[1]
 
 
+DIAGNOSTIC = (r"(?i)sorry|admitted proof|(?:^|\s)(?:error(?:\([^)]*\))?:|"
+              r"fatal:|panic|uncaught exception|build failed|failed to build|✖|"
+              r"some required targets logged failures|FAIL(?:ED)?\b)")
+
+
 def clean_output(data, code):
     require(code == 0, f"process exited {code}")
     require(data.endswith(b"\n") and b"\r" not in data and b"\x00" not in data
             and b"\x1b" not in data, "empty, truncated or nonplain log")
     text = data.decode("utf8")
-    require(not re.search(r"(?i)sorry|admitted proof|(?:^|\s)(?:error(?:\([^)]*\))?:|"
-                         r"fatal:|panic|uncaught exception|build failed|failed to build|✖|"
-                         r"some required targets logged failures|FAIL(?:ED)?\b)", text),
-            "error or admission in log")
+    require(not re.search(DIAGNOSTIC, text), "error or admission in log")
     return text
 
 

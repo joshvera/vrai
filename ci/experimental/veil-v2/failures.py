@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate
+import hosted
 import limits
 import report
 
@@ -73,6 +74,31 @@ class Evidence(unittest.TestCase):
             files["prerequisites.json"]["sha256"] = "DO_NOT_EMIT"
             self.assertRaises(ValueError, report.summary, Path("empty"), False)
 
+    def test_diagnostic_categories_preserve_refusals(self):
+        for line, category in (
+            ("Built Example.SorryExample", "embedded"),
+            ("xSorry\nSorryName", "embedded"),
+            ("sorry\nadmitted proof", "admission"),
+            ("FAIL Controls\nfailed", "fail"),
+            ("error(foo): bad\nFatal: bad", "other"),
+            ("error(SorryName): bad", "mixed"),
+            ("error(\nSorryName\n): bad", "mixed"),
+            ("SorryName\nerror: bad", "mixed"),
+            ("error: bad\nSorryName", "mixed"),
+            ("FAIL Controls\nsorry", "mixed"),
+            ("sorry SorryName", "mixed"),
+        ):
+            with self.subTest(line=line):
+                raw = (line + "\n").encode()
+                with self.assertRaisesRegex(ValueError, "^error or admission in log$"):
+                    gate.clean_output(raw, 0)
+                self.assertEqual(hosted.diagnostic_stop(raw), "diagnostic-" + category)
+        plain = b"InteropVeil.demonFail_eq\n"
+        self.assertEqual(gate.clean_output(plain, 0), plain.decode())
+        self.assertEqual(hosted.diagnostic_stop(plain), "diagnostic")
+        self.assertRaises(ValueError, gate.clean_output, b"SorryName\r\n", 0)
+        self.assertRaises(UnicodeDecodeError, gate.clean_output, b"SorryName\xff\n", 0)
+
     def test_failed_parent_interval_exposes_only_a_bound_code(self):
         build = {"exit": 0, "sha256": "a"*64, "command": ["DO_NOT_EMIT"]}
         stop = {"check": "origin", "build": build["sha256"]}
@@ -92,7 +118,15 @@ class Evidence(unittest.TestCase):
             self.assertEqual(data["rows"], {})
             self.assertNotIn("DO_NOT_EMIT", json.dumps(data))
             self.assertRaises(ValueError, report.summary, Path("empty"), True)
-            for changed in ({"check": "DO_NOT_EMIT"}, {"check": []}, {"build": "f"*64},
+            for code in ("diagnostic", "diagnostic-embedded", "diagnostic-admission",
+                         "diagnostic-fail", "diagnostic-other", "diagnostic-mixed"):
+                with self.subTest(code=code), patch.dict(stop, check=code):
+                    self.assertEqual(report.summary(Path("empty"), False), dict(data, parent_stop=code))
+                    self.assertRaises(ValueError, report.summary, Path("empty"), True)
+                    with patch.dict(stop, build="f"*64):
+                        self.assertRaises(ValueError, report.summary, Path("empty"), False)
+            for changed in ({"check": "diagnostic-DO_NOT_EMIT"}, {"check": ["diagnostic-mixed"]},
+                            {"check": "DO_NOT_EMIT"}, {"check": []}, {"build": "f"*64},
                             {"extra": "DO_NOT_EMIT"}):
                 with self.subTest(changed=changed), patch.dict(stop, changed):
                     self.assertRaises(ValueError, report.summary, Path("empty"), False)
