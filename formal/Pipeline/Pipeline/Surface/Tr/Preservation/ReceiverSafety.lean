@@ -2476,6 +2476,38 @@ private theorem execute_walk (walk : Walk w d es ps f) (fields : s.fields = [("n
 
 def outputs (xs : List Int) := (xs.filter i64,xs.any fun i => !i64 i)
 
+/-- The source and the checker traverse the same branches at an arbitrary
+selected method. No fixed file, header key or outer span is needed. -/
+theorem CheckedBranches.method_walk {sp : Span}
+    (shape : CheckedBranches w es ps f) (fields : s.fields = [("n",.int)])
+    (inputs : ∀ e ∈ es, InputIn s [("self",.state)] 0 15 e)
+    (loc : Syntax.Located h.2.span (anyAt sp es))
+    (recv : h.2.selfParam.isSome = true) :
+    Mixed.Range h.2.span ps ∧
+    (∀ (outer : Span) {id st}, Slots s h id st ps →
+      (Check.stepBlock (.mk [] (anyAt sp es) outer) (.def_ id)).run st =
+        .ok ((),save id (headerKey h) st ps)) ∧
+    ∀ n, sourceEvents s n 15 es = (f n).map Order.raw ∧
+      es.foldr (fun a r => combine (action s true 15 (receiver "n" n) a) r) ([],false) =
+        ((outputs (f n)).1.map (row "n"),(outputs (f n)).2) := by
+  have walk := descend shape fields inputs (by decide) (by decide)
+  have fit : Mixed.Range ⟨sp.lo+1,sp.hi⟩ ps := (sites walk (choice_ranges loc)).1
+  refine ⟨⟨?_,fit.unique⟩,?_,?_⟩
+  · intro mark mem
+    obtain ⟨left,ordered,right⟩ := fit.inside mark mem
+    unfold anyAt at loc
+    exact loc.span.trans ⟨Nat.le_trans (Nat.le_succ _) left,ordered,right⟩
+  · intro outer id st slots
+    have run := visit_choice (scan (m := 99968) walk (by decide)) sp slots.pushScope recv
+    rw [Recording.save_scope] at run
+    unfold inScope at run
+    change (stepBlockAt 100000 (.mk [] (anyAt sp es) outer) (.def_ id)).run st = _
+    rw [stepBlockAt,arm_scope,List.forIn_nil,StateT.run_bind,StateT.run_pure,pure_bind,run]
+    rfl
+  · intro n
+    obtain ⟨each,total⟩ := execute_walk walk fields n
+    exact ⟨each,total.trans (collect _)⟩
+
 theorem checked_raw (shape : CheckedBranches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) (n : Int) :
     sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
     successors src (row "n" n) = ((outputs (f n)).1.map (row "n"),(outputs (f n)).2) := by
