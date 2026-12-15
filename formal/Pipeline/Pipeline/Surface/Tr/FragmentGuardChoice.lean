@@ -200,7 +200,7 @@ private theorem finish {file : SourceFile} {ρ : Fragment.Env}
     k ≤ 770 ∧ ∃ last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
       PlainScope last ∧ NamedLt.Plain last ∧
-      (∀ j, last.names.get? src.layout.state = some (.def_ j) → Scalar src.layout j last) ∧
+      (∀ j, last.names.get? src.layout.state = some (.def_ j) → CoveredBody.Scalar src.layout j last) ∧
       LocalGuards.Recorded src.layout h w last ∧
       (∀ d, k ≤ d → ∃ a, atChoice h last ss rs sp d = .ok a ∧
         Emits (NamedLt.bound h last) rs ss d a.a) ∧
@@ -297,7 +297,7 @@ theorem complete_guarded_context {bs : List _root_.Surface.Binder}
     k ≤ 770 ∧ ∃ n last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
       headerPath (n,src.next.decl) = src.next.path ∧ PlainScope last ∧ NamedLt.Plain last ∧
-      (∀ j, last.names.get? src.layout.state = some (.def_ j) → Scalar src.layout j last) ∧
+      (∀ j, last.names.get? src.layout.state = some (.def_ j) → CoveredBody.Scalar src.layout j last) ∧
       LocalGuards.Recorded src.layout (n,src.next.decl) w last ∧
       Emits (NamedLt.bound (n,src.next.decl) last) rs ss 1000 t.model.M.next := by
   obtain ⟨file,n,hf,mem,path,act,others⟩ := Comparison.headers v init allow inv
