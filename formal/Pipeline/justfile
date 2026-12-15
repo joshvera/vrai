@@ -1508,6 +1508,13 @@ experimental-preservation:
         ParamReturn.pick_independent
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_marks
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_append
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.wrap
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.wrap
+        """),
+        # Lean 4.37 uses Classical.choice in list indexing and sparse matches.
+        ({"propext", "Classical.choice"}, """
         Cases.ReceiverSafety.Flat.Recursive.GuardPath
         Cases.ReceiverSafety.Flat.Recursive.GuardPath.step
         Cases.ReceiverSafety.Flat.Recursive.locate
@@ -1515,11 +1522,7 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.targetFrame
         Cases.ReceiverSafety.Flat.Recursive.edit
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay
-        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.stale_widths
-        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.wrap
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.wrap
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Restarts
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.segmented
         """),
@@ -1529,15 +1532,15 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.uniqueSource
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.readRows
         Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.append
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
+        """),
+        ({"propext", "Classical.choice", "Quot.sound"}, """
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay_eq
         Cases.ReceiverSafety.Flat.Recursive.SliceExample.grouped
         Cases.ReceiverSafety.Flat.Recursive.NestedExample.grouped_guard
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.mono
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped.mono
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.at_budget
-        """),
-        ({"propext", "Classical.choice", "Quot.sound"}, """
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_events
