@@ -641,7 +641,17 @@ fn raw(e: &Expr, no_struct: bool) -> R {
                 format!("any {} {{ {}{} }}", binders(bs)?, join(arms, ", ", branch)?, sep)
             }
             (false, AnyBody::Block(b)) if b.stmts.is_empty() => {
-                format!("any {} {{ {} }}", binders(bs)?, branch(&b.tail)?)
+                // RFD0019 permits a bound choice whose entire body is
+                // an unbound choice to spell its arms directly.
+                if super::FLATTEN
+                    && let ExprKind::Any { binders: inner, body: AnyBody::Arms(arms) } = &b.tail.kind
+                    && inner.is_empty()
+                    && arms.len() >= 2
+                {
+                    format!("any {} {{ {} }}", binders(bs)?, join(arms, ", ", branch)?)
+                } else {
+                    format!("any {} {{ {} }}", binders(bs)?, branch(&b.tail)?)
+                }
             }
             (false, AnyBody::Block(b)) => format!("any {} {}", binders(bs)?, block(b)?),
             _ => return no("an `any` without arms, or a block without binders"),
@@ -662,6 +672,10 @@ fn raw(e: &Expr, no_struct: bool) -> R {
                 Ok(s)
             })?;
             match style {
+                ClosureStyle::Pipe if super::MIGRATE => match &body.kind {
+                    ExprKind::Block(b) => format!("fn({ps}) {}", block(b)?),
+                    _ => format!("fn({ps}) {{ {} }}", expr(body, FREE)?),
+                },
                 ClosureStyle::Pipe => format!("|{ps}| {}", expr(body, Ctx { min: 0, no_struct })?),
                 ClosureStyle::Fn => {
                     let ExprKind::Block(b) = &body.kind else {
