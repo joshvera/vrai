@@ -33,6 +33,36 @@ class RuleMutation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.apply(bad)
 
+    def test_capture_operands_from_the_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for path in {m.path for m in rules.inventory(rules.ROOT)}:
+                dest = root / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text((rules.ROOT / path).read_text())
+            expr = root / rules.EXPR
+            expr.write_text("\n" + expr.read_text().replace("Tm.ite c a b", "Tm.ite flag yes no"))
+            branch = next(m for m in rules.inventory(root) if m.id == "expr.swap-branches")
+            self.assertIn("Tm.ite flag no yes", branch.after)
+            expr.write_text(expr.read_text() + branch.before + "\n")
+            with self.assertRaises(ValueError):
+                rules.inventory(root)
+
+    def test_executable_does_not_precompile_proof_library(self):
+        # Lake otherwise runs native_decide proofs on the mutant before diff.
+        import tomllib
+        with tempfile.TemporaryDirectory() as d:
+            package = Path(d)
+            config = package / "lakefile.toml"
+            original = (rules.ROOT / rules.PIPELINE / config.name).read_text()
+            config.write_text(original)
+            rules.executable_only(package)
+            before = tomllib.loads(original)
+            before["lean_lib"][0]["precompileModules"] = False
+            self.assertEqual(tomllib.loads(config.read_text()), before)
+            with self.assertRaises(ValueError):
+                rules.executable_only(package)
+
     def test_only_evidenced_diff_counts(self):
         good = dict(agree=3, mismatched=0, mismatches=[], states=1, sampled=0,
                     truncated=False, inconclusive=0, skipped=[])

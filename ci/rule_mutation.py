@@ -1,4 +1,4 @@
-"""Experimental translation-rule mutation. Only the run subcommand builds anything.
+"""Experimental translation-rule mutation. Only --shard builds anything.
 
 Enumerate a bounded grammar of translation sites, not arbitrary operator tokens
 in proofs, comments, types or diagnostic strings. A selector must identify one
@@ -56,34 +56,41 @@ class Mutant:
 
 
 def sites():
+    """A selector matches a complete production. Only rewrite its output side."""
     for op, other in SWAPS.items():
+        name = f"{op}-{other}".lower()
         ty = "int" if op == "Add" else "bool"
-        lhs = f"| .{op.lower()} => let (a, b) ← ints; return ⟨.{ty}, "
-        yield "operators", f"{op}-{other}".lower(), lhs, f"Tm.{op.lower()} a b", f"Tm.{other.lower()} a b"
-    yield "operators", "negate", "return ⟨.bool, if op == .eq then e else ", "Tm.not e", "e"
-    yield "operators", "drop-conjunct", "| .and => let (a, b) ← bools; return ⟨.bool, ", "Tm.and a b", "a"
-    yield "values", "swap-branches", "return ⟨τ, ", "Tm.ite c a b", "Tm.ite c b a"
+        lhs = rf"(\| \.{op.lower()} => let \(\w+, \w+\) ← ints; return ⟨\.{ty}, Tm\.)"
+        yield "operators", f"expr.{name}", EXPR, lhs + op.lower() + r"( \w+ \w+⟩)", rf"\1{other.lower()}\2"
+        for shard, (file, source, target, ops) in TARGETS.items():
+            if op in ops:
+                pattern = rf"({source}::{op} => {target}::){op},"
+                yield shard, f"{shard}.{name}", "spock/crates/"+file, pattern, rf"\1{other},"
+
+    yield ("operators", "expr.negate", EXPR,
+           r"(return ⟨\.bool, if op == \.eq then (\w+) else )Tm\.not \2⟩", r"\1\2⟩")
+    yield ("operators", "expr.drop-conjunct", EXPR,
+           r"(\| \.and => let \(\w+, \w+\) ← bools; return ⟨\.bool, )Tm\.and (\w+) \w+⟩", r"\1\2⟩")
+    yield ("values", "expr.swap-branches", EXPR,
+           r"(return ⟨τ, Tm\.ite \w+) (\w+) (\w+)⟩", r"\1 \3 \2⟩")
     for op, sign in [("plus-one", "+"), ("minus-one", "-")]:
-        yield "values", op, "return ⟨.int, ", "Tm.intLit n", f"Tm.intLit (n {sign} 1)"
+        yield ("values", f"expr.{op}", EXPR,
+               r"(return ⟨\.int, Tm\.intLit )(\w+)⟩", rf"\1(\2 {sign} 1)⟩")
 
 
 def inventory(root: Path) -> list[Mutant]:
     rows = []
-
-    def add(name, shard, path, before, after):
-        text = (root / path).read_text()
-        hits = [n for n, line in enumerate(text.splitlines(), 1) if line.strip() == before]
-        if len(hits) != 1 or before == after:
-            raise ValueError(f"{name}: expected one changing site in {path}, got {hits}")
-        rows.append(Mutant(name, shard, path, hits[0], before, after))
-
-    for shard, op, lhs, src, dst in sites():
-        add("expr."+op, shard, EXPR, lhs+src+"⟩", lhs+dst+"⟩")
-    for shard, (file, lhs, rhs, ops) in TARGETS.items():
-        for op in ops:
-            prefix = f"{lhs}::{op} => {rhs}::"
-            name = f"{shard}.{op}-{SWAPS[op]}".lower()
-            add(name, shard, "spock/crates/"+file, prefix+op+",", prefix+SWAPS[op]+",")
+    for shard, name, path, pattern, replacement in sites():
+        rule = re.compile(pattern)
+        lines = (root / path).read_text().splitlines()
+        hits = [(n, m) for n, line in enumerate(lines, 1) if (m := rule.fullmatch(line.strip()))]
+        if len(hits) != 1:
+            raise ValueError(f"{name}: expected one site in {path}, got {len(hits)}")
+        line, match = hits[0]
+        before, after = match.group(), match.expand(replacement)
+        if before == after:
+            raise ValueError(f"{name}: no change")
+        rows.append(Mutant(name, shard, path, line, before, after))
     if len({m.id for m in rows}) != len(rows) or {m.shard for m in rows} != set(SHARDS):
         raise ValueError("duplicate rule ID or empty shard")
     return sorted(rows, key=lambda m: m.id)
@@ -121,11 +128,10 @@ def command(cwd: Path, argv: list, timeout=900, *, env=None, check=True):
         return proc.returncode, out
 
 
-def trial(root: Path, mutant: Mutant | None, compare: Callable[[], str | None]) -> tuple[str, str]:
-    if mutant:
-        path = root / mutant.path
-        original = path.read_text()
-        path.write_text(mutant.apply(original))
+def trial(root: Path, mutant: Mutant, compare: Callable[[], str | None]) -> tuple[str, str]:
+    path = root / mutant.path
+    original = path.read_text()
+    path.write_text(mutant.apply(original))
     try:
         witness = compare()
         return ("killed", witness) if witness else ("survived", "")
@@ -134,8 +140,7 @@ def trial(root: Path, mutant: Mutant | None, compare: Callable[[], str | None]) 
     except (subprocess.CalledProcessError, ValueError, OSError, KeyError) as exc:
         return "error", str(exc)
     finally:
-        if mutant:
-            path.write_text(original)
+        path.write_text(original)
 
 
 def pointwise(report: dict, code: int) -> str | None:
@@ -184,6 +189,18 @@ def build_ir(spock: Path, dest: Path, specs: list[str]):
     command(spock, [DUMP / "ir_dump", dest, *specs])
 
 
+def executable_only(package: Path) -> None:
+    # Lake precompiles the whole library (including native_decide proofs)
+    # for imports from Main. Build the same executable and its transitive
+    # dependencies alone, for BOTH baseline and mutant, in scratch only.
+    config = package / "lakefile.toml"
+    text = config.read_text()
+    setting = "precompileModules = true"
+    if text.splitlines().count(setting) != 1:
+        raise ValueError("unexpected Pipeline precompilation setting")
+    config.write_text(text.replace(setting, "precompileModules = false"))
+
+
 def translation(root: Path, work: Path, shard: str):
     """Freeze the graph and model inventory before mutating either translator."""
     spock = root / "spock"
@@ -191,6 +208,7 @@ def translation(root: Path, work: Path, shard: str):
     specs = sorted(str(f.relative_to(spock)) for d in ["specs", "examples"]
                    for f in (spock / d).rglob("*.spock"))
     graphs, ir, baseline = work / "graphs", work / "ir", work / "baseline"
+    executable_only(root / PIPELINE)
     command(root / PIPELINE, ["lake", "build", "pipeline"], 1800)
     command(spock, CARGO + ["-p", "spock_types", "--example", "ast_dump"])
     _, exported = command(spock, [DUMP / "ast_dump", *specs])
@@ -209,7 +227,7 @@ def translation(root: Path, work: Path, shard: str):
         raise ValueError("incomplete control census")
     for row in controls:
         pointwise(row, 0)
-    print(f"clean corpus: {len(models)} models", flush=True)
+    print(f"clean corpus: {len(models)} models, {sum(r['agree'] for r in controls)} comparisons", flush=True)
     slow = elabdiff.load_slow(root / "ci/elab_slow.txt")
     order = FAST + sorted(models.keys() - set(FAST), key=lambda k: (k in slow, k))
 
@@ -219,7 +237,7 @@ def translation(root: Path, work: Path, shard: str):
             current = out / "ir"
             build_ir(spock, current, specs)
         else:
-            command(root / PIPELINE, ["lake", "build", "pipeline"], 1500)
+            command(root / PIPELINE, ["lake", "build", "pipeline"], 900)
         # Same pipeline diff and bounds. Stop only at a concrete witness.
         # A mutant cannot shrink the census by refusing a model.
         for name in order:
