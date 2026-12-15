@@ -321,8 +321,6 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
           | none => err name.span "`Self` is the type of a `trait` or `impl`, and this isn't in one"
         if let some b := bvType? name.text then
           arity 0; return b
-        if let some t ← scalarType? name.text then
-          arity 0; return t
         match name.text with
         | "Bool" => arity 0; return .bool
         | "Int" => arity 0; return .int
@@ -493,7 +491,13 @@ def typeNamedAt (depth : Nat) (key : String) (name : Ident) : M Ty :=
           match ← inUnit u (bareAliasStep target) with
           | some (k, n) => curKey := k; curName := n
           | none => result := some (← inUnit u (ty target)); loopDone := true; break
-        | none => err curName.span s!"there's no type {curName.text}"
+        | none =>
+          -- Scalar spellings are a fallback only for unqualified names in
+          -- this unit. Built-ins, declarations and aliases keep their lookup.
+          if curKey == (← q curName.text) then
+            if let some t ← scalarType? curName.text then
+              result := some t; loopDone := true; break
+          err curName.span s!"there's no type {curName.text}"
       unless loopDone do throw { span := default, msg := "check: a loop ran past checkDepth rounds" }
       let t := result.get!
       modify fun s => { s with

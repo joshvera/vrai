@@ -36,8 +36,9 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
       throw (IO.userError s!"static/proof boundary changed for {repr t}")
   let userType : St := { model := default, units := #[default], staticOnly := true,
                          names := .ofList [("Rational", .def_ 0)] }
-  let (found, _) ← IO.ofExcept (((scalarType? "Rational").run userType).mapError (·.msg))
-  unless found.isNone do throw (IO.userError "scalar shadows a declared type")
+  let named := TypeExpr.mk (.path ⟨[⟨"Rational", default⟩], default⟩ []) default
+  let (found, _) ← IO.ofExcept (((ty named).run userType).mapError (·.msg))
+  unless found == .def_ 0 do throw (IO.userError "scalar shadows a declared type")
   let invalid : List (Expr × Option Ty) := [
     (make [n], none), (make [n, b], none),
     (decimal "1.0f16", some .rational), (decimal "1.0f16", some (.float 32)),
