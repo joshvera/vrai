@@ -37,14 +37,13 @@ jobs:
           python3 --version
           node --version
           ruby --version
-      - name: Run the six checks on the reviewed parent
+      - name: Run the six checks on the repair commit
         shell: bash
         run: |
-          git worktree add --detach "$RUNNER_TEMP/candidate" HEAD^
-          packet=(just --justfile "$GITHUB_WORKSPACE/research/upstream-parity/hosted.just" --working-directory "$RUNNER_TEMP/candidate")
+          packet=(just --justfile "$GITHUB_WORKSPACE/research/upstream-parity/hosted.just" --working-directory "$GITHUB_WORKSPACE")
           "${packet[@]}" pin
-          git -C "$RUNNER_TEMP/candidate" rev-parse HEAD HEAD:spock
-          sha256sum "$RUNNER_TEMP/candidate/spock/Cargo.lock"
+          git rev-parse HEAD HEAD:spock
+          sha256sum "$GITHUB_WORKSPACE/spock/Cargo.lock"
 
           # Run shared prerequisites once. Preserve failures and collect independent results.
           run_recipe() {
@@ -69,5 +68,5 @@ jobs:
             failed=1
           fi
           run_recipe solver || failed=1
-          sha256sum "$RUNNER_TEMP/candidate/spock/Cargo.lock"
+          sha256sum "$GITHUB_WORKSPACE/spock/Cargo.lock"
           exit "$failed"
