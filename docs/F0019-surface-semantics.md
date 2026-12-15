@@ -840,12 +840,16 @@ Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts tha
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
 
-**Translation fuel (experimental, #249).** Generated binder names use the lexical depth of
-generated scopes and a role prefixed by `$`, outside the source identifier alphabet. A failed
-strategy can select another translation only after a completed refusal. Exhausting the budget
-during a speculative match or comprehension now propagates the fuel error. In particular,
-a smaller budget can no longer select a different successful translation by abandoning the
-first strategy early.
+**Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
+use lexical depth and a role prefixed by `$`, outside the source identifier alphabet.
+Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
+named `__m` or `__p` remain visible in arm bodies.
+
+A speculative match or comprehension retries only after a completed refusal. Exhaustion
+propagates, so increasing the budget cannot switch one successful translation to another.
+For a flat expression match, `matchChain` walks the constructor list structurally. Each
+branch gets the same budget and arms without field bindings translate their bodies directly.
+This keeps a wildcard match after 496 ordinary lets within the 1,000 units used by `stepIn`.
 
 `Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
 for every success and every refusal except exhaustion. This includes the `blockTr` action

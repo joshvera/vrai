@@ -140,10 +140,59 @@ def shape {Δ : TyEnv} : Except String (Ta .empty Δ .int) → Option Bool
     | .letAct _ (.matchSum ..) _ => some true
     | _ => none
 
-#guard outOfFuel (armRun 7)
-#guard outOfFuel (armRun 8)
+#guard outOfFuel (armRun 6)
+#guard shape (armRun 7) == some true
+#guard shape (armRun 8) == some true
 #guard shape (armRun 9) == some true
 #guard shape (armRun 10) == some true
+
+def namedLet (x : String) (init : SExpr) : SStmt :=
+  .let_ (.mk (.path ⟨[⟨x,⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none init ⟨0,41⟩
+
+-- A one-field state S { o: Option<Int> }. Use the same action budget as stepIn.
+def optionStep (k : Nat) (before : List SStmt) (arms : List _root_.Surface.Arm)
+    (after : List SStmt) (localName := "") :=
+  let st := { ctx.st with
+    types := #[⟨"S", .struct [⟨"o", .option .int⟩]⟩]
+    tyAt := ctx.st.tyAt.insert (0,8,40) .int |>.insert (0,14,20) (.option .int)
+      |>.insert (0,14,18) (.def_ 0)
+    resAt := ctx.st.resAt.insert (0,30,33) (.local_ localName) |>.insert (0,50,51) (.local_ "x") }
+  let cx := { ctx with st, self := some "self" }
+  let o : SExpr := .mk (.field (.mk .selfValue ⟨14,18⟩) ⟨"o",⟨19,20⟩⟩) ⟨14,20⟩
+  let init : SExpr := .mk (.match_ o arms) ⟨8,40⟩
+  let ty := Ty.sum .bool .int
+  let Δ := TyEnv.extend (fun _ => none) "self" ty
+  trBlockA k .empty Δ cx _ (Alg.act .empty ty) (Out.top ty)
+    (before ++ [namedLet "x" init] ++ after) (.mk .selfValue ⟨60,64⟩)
+
+def wildcard (body : SExpr) : _root_.Surface.Arm :=
+  .mk (.mk .wild ⟨25,26⟩) body ⟨25,33⟩
+
+def boundary (k : Nat) :=
+  optionStep k ((List.range 496).map fun i => namedLet s!"a{i}" (.mk (.int 0) ⟨8,9⟩))
+    [wildcard lastExpr] []
+
+#guard (boundary 1000).isOk
+#guard (boundary 1001).isOk
+
+-- let __m = 7; let x = match self.o { _ => __m }; require x == 7; self
+-- Also exercise the payload binder with Some(y) => __p.
+def capture (name : String) (payload : Bool) : Bool := Id.run do
+  let path (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨30,33⟩⟩],⟨30,33⟩⟩
+  let read : SExpr := .mk (.path (path name)) ⟨30,33⟩
+  let someY := _root_.Surface.Pattern.mk (.positional (path "Some")
+    [.mk (.path (path "y")) ⟨26,27⟩]) ⟨21,28⟩
+  let arms : List _root_.Surface.Arm :=
+    if payload then [.mk someY read ⟨21,33⟩, wildcard lastExpr] else [wildcard read]
+  let x : SExpr := .mk (.path ⟨[⟨"x",⟨50,51⟩⟩],⟨50,51⟩⟩) ⟨50,51⟩
+  let seven : SExpr := .mk (.int 7) ⟨55,56⟩
+  let req : SStmt := .require (.mk (.binary .eq x seven) ⟨50,56⟩) ⟨42,57⟩
+  let .ok t := optionStep 1000 [namedLet name seven] arms [req] name | return false
+  let input := Val.inr (.int 0)
+  return evalActionM elabCfg (ValEnv.extend (fun _ => none) "self" input) t.a == ([input], false)
+
+#guard capture "__m" false
+#guard capture "__p" true
 
 -- A nested payload must leave both variables in scope.
 

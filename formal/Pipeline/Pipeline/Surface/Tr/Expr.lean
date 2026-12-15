@@ -186,6 +186,24 @@ def seqFold {α Φ t te} (a xv : Var) (xs : List α) (acc : Open Φ (.seq te))
     let r ← next Γ
     return Tm.letIn a (← prior Γ) (Tm.letIn xv (← read x (Γ.extend a (.seq te))) r)) acc
 
+/-- Build the sum eliminator structurally. Sibling constructors share the same
+translation budget, even when a single wildcard covers the entire sum. -/
+def matchChain {Φ τ} (tmp : Var)
+    (branch : (Γ : TyEnv) → String × List _root_.Surface.Check.Field → (p : Ty) →
+      E ((x : Var) × Tm Φ (Γ.extend x p) τ)) :
+    (Γ : TyEnv) → (ctors : List ((String × List _root_.Surface.Check.Field) × Ty)) →
+    Tm Φ Γ (Front.sumTy (ctors.map (·.2))) → E (Tm Φ Γ τ)
+  | _, [], _ => throw "translator: a match on a type without constructors"
+  | Γ, [(k, p)], s => do
+    let ⟨x, b⟩ ← branch Γ k p
+    return Tm.letIn x s b
+  | Γ, (k, p) :: (k', p') :: rest, s => do
+    let ⟨x, b⟩ ← branch Γ k p
+    let rTy := Front.sumTy ((k', p') :: rest |>.map (·.2))
+    let tv ← varAt (Φ := Φ) (Γ := Γ.extend tmp rTy) tmp rTy
+    let r ← matchChain tmp branch (Γ.extend tmp rTy) ((k', p') :: rest) tv
+    return Tm.matchSum s x b tmp r
+
 -- One command for the whole block: its match compilation outgrows the default budget.
 set_option maxHeartbeats 1000000 in
 mutual
@@ -336,7 +354,7 @@ def tr : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SExpr → E (STm Φ 
         if ctors.length != pts.length then throw "translator: a variant's constructors"
         let cs := ctors.zip pts
         let s ← s.at (Front.sumTy (cs.map (·.2))) "a match's scrutinee"
-        trArms fuel Φ Γ cx τ (cx.name "__m") (cx.name "__p") arms cs s
+        trArms fuel Φ Γ cx τ (cx.name "$m") (cx.name "$p") arms cs s
       tryTranslation flat (fun r => pure ⟨τ, r⟩) fun _ => do
         let sv := cx.temp "ms"
         let b ← trArmsSeq fuel Φ (Γ.extend sv s.ty) cx.deeper τ c s.ty (fun _ => varAt sv s.ty) arms
@@ -758,18 +776,11 @@ def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (t
       let (binds, body) ← ctorArm k.1 names fuel arms
       let ts ← k.2.mapM (cx.lay ·.ty)
       let x := if binds.isEmpty then "_" else pv
-      return ⟨x, ← trBinds fuel Φ (Γ'.extend x p) cx τ ts x binds body⟩
-    match ctors, s with
-    | [], _ => throw "translator: a match on a type without constructors"
-    | [(k, p)], s =>
-      let ⟨x, b⟩ ← branch Γ k p
-      return Tm.letIn x s b
-    | (k, p) :: (k', p') :: rest, s =>
-      let ⟨x, b⟩ ← branch Γ k p
-      let rTy := Front.sumTy ((k', p') :: rest |>.map (·.2))
-      let tv ← varAt (Φ := Φ) (Γ := Γ.extend tmp rTy) tmp rTy
-      let r ← trArms fuel Φ (Γ.extend tmp rTy) cx τ tmp pv arms ((k', p') :: rest) tv
-      return Tm.matchSum s x b tmp r
+      -- No field projections are needed for a wildcard or a nullary constructor.
+      let b ← if binds.isEmpty then trAt fuel Φ (Γ'.extend x p) cx τ body
+        else trBinds fuel Φ (Γ'.extend x p) cx τ ts x binds body
+      return ⟨x, b⟩
+    matchChain tmp branch Γ ctors s
 
 /-- A match arm by arm (`Elab.elabArms`): the first arm whose pattern matches the value `v`
 of `check`'s type `c`. The value after the last arm is never taken (spock's matches are
@@ -1370,7 +1381,7 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
   | fuel + 1, Φ, Γ, cx, F, alg, out, scrut, arms => do
     let c ← cx.checkTy scrut.sp
     let s ← tr fuel Φ Γ cx scrut
-    let (sv, pv, tmp) := (cx.matchVar, cx.name "__p", cx.name "__m")
+    let (sv, pv, tmp) := (cx.matchVar, cx.name "$p", cx.name "$m")
     let Γs := Γ.extend sv s.ty
     -- A match whose arms are constructors with variables; otherwise arm by arm.
     let flat : E (F Γ) := do

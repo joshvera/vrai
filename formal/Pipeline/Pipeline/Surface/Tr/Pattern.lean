@@ -102,7 +102,7 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
     E (PRes Φ)
   | 0, _, _, _, _, _ => fuelErr
   | fuel + 1, cx, .mk k _, c, τ, v => do
-    let tmp := cx.name "__m"
+    let tmp := cx.name "$m"
     match k with
     | .wild => return { cond := trueO, isTrue := true, lets := [], cx }
     | .int n =>

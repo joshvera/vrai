@@ -128,6 +128,26 @@ private theorem ctor_step (name : String) (fields : List String) (n : Nat)
           · exact FlatOrder.rel.refl
 
 @[local partial_fixpoint_monotone]
+private theorem chain {Φ τ} (tmp : Var)
+    (branch : Side → (Γ : TyEnv) → String × List _root_.Surface.Check.Field → (p : Ty) →
+      E ((x : Var) × Tm Φ (Γ.extend x p) τ))
+    (Γ : TyEnv) (ctors : List ((String × List _root_.Surface.Check.Field) × Ty))
+    (s : Tm Φ Γ (Front.sumTy (ctors.map (·.2)))) (h : monotone branch) :
+    monotone (fun i => matchChain tmp (branch i) Γ ctors s) := by
+  induction ctors generalizing Γ with
+  | nil => exact fun _ _ _ => FlatOrder.rel.refl
+  | cons k ks ih =>
+    obtain ⟨name, p⟩ := k
+    cases ks with
+    | nil =>
+      simp only [matchChain]
+      repeat' first | monotonicity | exact fun i j le => h i j le _ _ _
+    | cons k ks =>
+      obtain ⟨name', p'⟩ := k
+      simp only [matchChain]
+      repeat' first | apply ih | monotonicity | exact fun i j le => h i j le _ _ _
+
+@[local partial_fixpoint_monotone]
 private theorem lets {Φ τ} (ls : List (PLet Φ)) (Γ : TyEnv) (body : Side → Open Φ τ)
     (h : monotone body) : monotone (fun i => wrapLets ls Γ (body i)) := by
   induction ls generalizing Γ with

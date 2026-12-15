@@ -71,8 +71,8 @@ private def pass : FAct :=
   let sent := Expr.var "State::pass.$s"
   let result := Expr.var "State::pass.$l0"
   let state := fun has => FAct.ret (.pair has (.var "State::pass.net"))
-  let branch := fun b => Expr.matchSum sent "_" (.boolLit b) "State::pass.__m"
-    (.letIn "_" (.var "State::pass.__m") (.boolLit (!b)))
+  let branch := fun b => Expr.matchSum sent "_" (.boolLit b) "State::pass.$m"
+    (.letIn "_" (.var "State::pass.$m") (.boolLit (!b)))
   .oneOf "next.n" nodes <|
   .letAct "State::pass.n" (.var "next.n") <|
   .req (.mapIdx holders n) <|
