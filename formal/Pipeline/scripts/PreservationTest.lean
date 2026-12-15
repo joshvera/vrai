@@ -19,6 +19,7 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
+import Pipeline.Surface.Tr.Preservation.SelectorControl
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
@@ -662,6 +663,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.Comparison.relocate, ``ScalarDemo.Sites.Comparison.window,
       ``ScalarDemo.Sites.Comparison.atBytes_valid, ``ScalarDemo.Sites.Comparison.overlap,
       ``ScalarDemo.Sites.Comparison.shifted, ``Trace.named_iff,
+      ``template, ``SelectorControl.selected, ``SelectorControl.stale_selector,
       ``Corresponds.expansion_agreement,
       ``BlockAt.MethodSites.CorrespondsIn.expansion_agreement,
       ``ExpansionAgreement.deadlock, ``ExpansionAgreement.enabled,
