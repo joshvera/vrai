@@ -288,7 +288,7 @@ private theorem Scalar.number_miss {num enabled pick ρ e d a} (form : Scalar ρ
           rw [Annotated.operatorsBy] at hit
           simp only [miss, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hit
           obtain ⟨_,child,_⟩ := hit
-          simp only [Sorted.Initializers.number, Sorted.Initializers.walk, ih inner child old k,
+          simp only [Sorted.Initializers.number,Sorted.Initializers.walk, ih inner child old k,
             Option.map_none]
 
 /-- Equality keeps a prior Boolean pair, otherwise a successful numeric
@@ -486,6 +486,669 @@ private theorem SelfGroups.spine {e} (form : SelfGroups e) :
     obtain ⟨base,gs,rfl,count⟩ := ih
     exact ⟨base,(body,sp)::gs,rfl,by rw [layers,count,List.length_cons]⟩
 
+/-- A receiver-local prefix of integer literals. Each annotation belongs
+to the inner binding and the enclosing action environment is unchanged. -/
+inductive LiteralLocals : List SStmt → Prop where
+  | done : LiteralLocals []
+  | bind {ss ann} (x : Ident) (lhs pat : Span) (n : Int) (lit pos : Span)
+      (safe : x.text ≠ "self") (note : Annotation .num ann) (rest : LiteralLocals ss) :
+      LiteralLocals (Annotated.stmt ⟨x,lhs,pat,.mk (.int n) lit,pos⟩ ann :: ss)
+
+/-- The scanner stores the terminal self read first, then the literal
+spans in reverse source order. No lexical path reads are added. -/
+theorem LiteralLocals.scanned {ss} (line : LiteralLocals ss) (base : Span) :
+    ActionScope.receiverLocals base ss = some ((base,.state) ::
+      (ss.filterMap fun
+        | .let_ _ _ (.mk (.int _) sp) _ => some (sp,.number)
+        | _ => none).reverse) := by
+  induction line with
+  | done => rfl
+  | bind x lhs pat n lit pos safe note _ ih =>
+    cases note <;> simp [Annotated.stmt,ActionScope.receiverLocals,safe,Annotated.agrees,ih]
+
+/-- Both integer leaves have depth one. A copy resolves against the
+incoming scope, before the binder can shadow the name it reads. -/
+inductive CopyLeaf (ρ : Context) : SExpr → Prop where
+  | int (n : Int) (sp : Span) : CopyLeaf ρ (.mk (.int n) sp)
+  | path (x : Ident) (p sp : Span) (hit : x.text ∈ ρ .num) (clear : x.text ∉ ρ .flag) :
+      CopyLeaf ρ (.mk (.path ⟨[x],p⟩) sp)
+
+/-- The prefix determines both sort views for each subsequent read. -/
+inductive CopyLocals : Context → List SStmt → Prop where
+  | done {ρ} : CopyLocals ρ []
+  | bind {ρ ss ann e} (x : Ident) (lhs pat pos : Span) (safe : x.text ≠ "self")
+      (note : Annotation .num ann) (init : CopyLeaf ρ e)
+      (rest : CopyLocals (push ρ x.text .num) ss) :
+      CopyLocals ρ (Annotated.stmt ⟨x,lhs,pat,e,pos⟩ ann :: ss)
+
+private theorem LiteralLocals.copies {ss} (line : LiteralLocals ss) (ρ : Context) :
+    CopyLocals ρ ss := by
+  induction line generalizing ρ with
+  | done => exact .done
+  | bind x lhs pat n lit pos safe note _ ih =>
+    exact .bind x lhs pat pos safe note (.int n lit) (ih _)
+
+/-- Source-order visits stored newest first. A copy records the path
+span for the name and the expression span for the type. -/
+def CopyLocals.writes (base : Span) : List SStmt → LocalTail.Writes
+  | [] => ⟨[(base,.state)],[]⟩
+  | .let_ _ _ (.mk kind sp) _ :: ss =>
+    let names := match kind with
+      | .path ⟨[x],p⟩ => [(p,x.text)]
+      | _ => []
+    LocalTail.Writes.thenWrite ⟨[(sp,.number)],names⟩ (writes base ss)
+  | _ :: ss => writes base ss
+
+theorem CopyLocals.scanned {ρ ss} (line : CopyLocals ρ ss) (base : Span) :
+    ActionScope.receiverCopies base ρ ss = some (writes base ss) := by
+  induction line with
+  | done => rfl
+  | @bind ρ ss ann e x lhs pat pos safe note init _ ih =>
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    unfold Annotated.stmt
+    rw [ActionScope.receiverCopies]
+    cases init with
+    | int n sp =>
+      have pick : Annotated.typedPick 16 ρ (.mk (.int n) sp) =
+          some (.num,Series.atom ⟨[(sp,.number)],[]⟩) := rfl
+      simp [safe,agree,pick,Series.atom,ih,writes]
+    | path y p sp hit clear =>
+      have pick : Annotated.typedPick 16 ρ (.mk (.path ⟨[y],p⟩) sp) =
+          some (.num,Series.atom ⟨[(sp,.number)],[(p,y.text)]⟩) := by
+        simp only [Annotated.typedPick,Annotated.operatorsBy,Sorted.logicAt,Sorted.formula,
+          clear,↓reduceIte,Annotated.arithmetic,Sorted.Initializers.number,Series.number,hit]
+        rfl
+      simp [safe,agree,pick,Series.atom,ih,writes]
+
+/-- Empty grouping changes neither lexical view. Each leaf still reads
+the context before this initializer's binder is introduced. -/
+inductive GroupCopy (ρ : Context) : SExpr → Prop where
+  | leaf {e} (read : CopyLeaf ρ e) : GroupCopy ρ e
+  | group {e} (body sp : Span) (inner : GroupCopy ρ e) :
+      GroupCopy ρ (.mk (.block (.mk [] e body)) sp)
+
+inductive GroupLocals : Context → List SStmt → Prop where
+  | done {ρ} : GroupLocals ρ []
+  | bind {ρ ss ann e} (x : Ident) (lhs pat pos : Span) (safe : x.text ≠ "self")
+      (note : Annotation .num ann) (init : GroupCopy ρ e)
+      (rest : GroupLocals (push ρ x.text .num) ss) :
+      GroupLocals ρ (Annotated.stmt ⟨x,lhs,pat,e,pos⟩ ann :: ss)
+
+/-- Siblings reuse the same budget. Only the tallest initializer
+contributes additional grouping cost. -/
+def GroupLocals.tallest : List SStmt → Nat
+  | [] => 0
+  | .let_ _ _ e _ :: ss => max (layers e) (tallest ss)
+  | _ :: ss => tallest ss
+
+def GroupCopy.info : SExpr → Series.Info
+  | .mk (.block (.mk [] e _)) sp => Series.enclose sp (info e)
+  | .mk (.path ⟨[x],p⟩) sp => Series.atom ⟨[(sp,.number)],[(p,x.text)]⟩
+  | .mk _ sp => Series.atom ⟨[(sp,.number)],[]⟩
+
+def GroupLocals.writes (base : Span) : List SStmt → LocalTail.Writes
+  | [] => ⟨[(base,.state)],[]⟩
+  | .let_ _ _ e _ :: ss => (GroupCopy.info e).marks.thenWrite (writes base ss)
+  | _ :: ss => writes base ss
+
+/-- An arithmetic initializer reads both operands in the incoming scope.
+Only the remaining statements can see the binder of this initializer. -/
+inductive LocalTree (ρ : Context) : SExpr → Prop where
+  | leaf {e} (read : CopyLeaf ρ e) : LocalTree ρ e
+  | group {e} (body sp : Span) (inner : LocalTree ρ e) :
+      LocalTree ρ (.mk (.block (.mk [] e body)) sp)
+  | pair {op : _root_.Surface.BinaryOp} {l r} (sp : Span) (kind : op = .add ∨ op = .sub)
+      (left : LocalTree ρ l) (right : LocalTree ρ r) :
+      LocalTree ρ (.mk (.binary op l r) sp)
+
+inductive TreeLocals : Context → List SStmt → Prop where
+  | done {ρ} : TreeLocals ρ []
+  | bind {ρ ss ann e} (x : Ident) (lhs pat pos : Span) (safe : x.text ≠ "self")
+      (note : Annotation .num ann) (init : LocalTree ρ e)
+      (rest : TreeLocals (push ρ x.text .num) ss) :
+      TreeLocals ρ (Annotated.stmt ⟨x,lhs,pat,e,pos⟩ ann :: ss)
+
+/-- Arithmetic depth includes each group and binary node, even a left
+child whose root is omitted from the flattened checker visit. -/
+def LocalTree.height : SExpr → Nat
+  | .mk (.block (.mk [] e _)) _ => height e + 1
+  | .mk (.binary _ l r) _ => max (height l) (height r) + 1
+  | _ => 1
+
+def TreeLocals.tallest : List SStmt → Nat
+  | [] => 0
+  | .let_ _ _ e _ :: ss => max (LocalTree.height e) (tallest ss)
+  | _ :: ss => tallest ss
+
+/-- Pass the remaining probe depth to both operands. Series.combine
+uses contextual order for direct pairs and the flattened left visit
+for a same-operator chain, including its distinct addition start. -/
+def LocalTree.info (d : Nat) : SExpr → Series.Info
+  | .mk (.block (.mk [] e _)) sp => Series.enclose sp (info (d-1) e)
+  | .mk (.binary op l r) sp =>
+      Series.combine (d-1) op sp l r (info (d-1) l) (info (d-1) r)
+  | e => GroupCopy.info e
+
+def TreeLocals.writes (base : Span) : List SStmt → LocalTail.Writes
+  | [] => ⟨[(base,.state)],[]⟩
+  | .let_ _ _ e _ :: ss => (LocalTree.info 16 e).marks.thenWrite (writes base ss)
+  | _ :: ss => writes base ss
+
+private theorem GroupCopy.tree {ρ e} (read : GroupCopy ρ e) :
+    LocalTree ρ e ∧ LocalTree.height e = layers e ∧ ∀ d, LocalTree.info d e = info e := by
+  induction read with
+  | leaf atom => cases atom <;> exact ⟨.leaf (by constructor <;> assumption),rfl,fun _ => rfl⟩
+  | group body sp _ ih =>
+    refine ⟨.group body sp ih.1,?_,fun d => ?_⟩
+    · rw [LocalTree.height,layers,ih.2.1]
+    · rw [LocalTree.info,info,ih.2.2]
+
+/-- The previous grouped grammar has identical costs and recordings. -/
+theorem GroupLocals.trees {ρ ss} (line : GroupLocals ρ ss) :
+    TreeLocals ρ ss ∧ TreeLocals.tallest ss = tallest ss ∧
+    ∀ base, TreeLocals.writes base ss = writes base ss := by
+  induction line with
+  | done => exact ⟨.done,rfl,fun _ => rfl⟩
+  | bind x lhs pat pos safe note init _ ih =>
+    obtain ⟨tree,h,marks⟩ := init.tree
+    refine ⟨.bind x lhs pat pos safe note tree ih.1,?_,fun base => ?_⟩
+    · simp only [Annotated.stmt,TreeLocals.tallest,tallest,h,ih.2.1]
+    · simp only [Annotated.stmt,TreeLocals.writes,writes,marks,ih.2.2]
+
+/-- Expose the arithmetic filter of receiverGroups locally. The cons
+equation below verifies this view by definitional equality. -/
+private def treeGate : Nat → SExpr → Bool
+  | 0, _ => false
+  | _+1, .mk (.path _) _ | _+1, .mk (.int _) _ => true
+  | n+1, .mk (.block (.mk [] e _)) _ => treeGate n e
+  | n+1, .mk (.binary .add l r) _ | n+1, .mk (.binary .sub l r) _ =>
+    treeGate n l && treeGate n r
+  | _, _ => false
+
+private theorem group_cons (base : Span) (ρ : Context) (x : Ident) (lhs pat pos : Span)
+    (e : SExpr) (ann : Option _root_.Surface.TypeExpr) (ss : List SStmt) :
+    ActionScope.receiverGroups base ρ (Annotated.stmt ⟨x,lhs,pat,e,pos⟩ ann :: ss) =
+    (do
+      if x.text ≠ "self" ∧ Annotated.agrees .num ann then
+        let some (.num,u) := Annotated.typedPick 16 ρ e | none
+        if u.height ≤ 1 ∨ (u.height ≤ 16 ∧ (treeGate 16 e || false)) then
+          let (v,n) ← ActionScope.receiverGroups base (push ρ x.text .num) ss
+          return (u.marks.thenWrite v,max (3*(u.height-1)) n)
+        else none
+      else none) := by rfl'
+
+/-- Rule out both Boolean recognition paths before using the numeric visit.
+Enclosing a read adds a type mark without moving its name to a group span. -/
+private theorem LocalTree.visit {ρ e d} (tree : LocalTree ρ e) (room : height e ≤ d)
+    (pick : Annotated.Picker) :
+    treeGate d e ∧ (info d e).height = height e ∧
+    Sorted.logicAt true true Sorted.bindings d ρ e = none ∧
+    Annotated.operatorsBy (Annotated.arithmetic pick 15) true pick d ρ e = none ∧
+    Sorted.Initializers.number Sorted.bindings d ρ e = some (info d e) := by
+  induction tree generalizing d with
+  | leaf read =>
+    cases read with
+    | int =>
+      cases d with
+      | zero => simp [height] at room
+      | succ => exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+    | path x p sp hit clear =>
+      cases d with
+      | zero => simp [height] at room
+      | succ =>
+        refine ⟨rfl,rfl,?_⟩
+        simp only [Annotated.operatorsBy,Sorted.logicAt,Sorted.formula,clear,↓reduceIte,
+          Sorted.Initializers.number,Series.number,hit,info,GroupCopy.info,and_self]
+  | @group e body sp inner ih =>
+    rw [height] at room ⊢
+    cases d with
+    | zero => omega
+    | succ n =>
+      obtain ⟨shape,h,miss,skip,num⟩ := ih (Nat.le_of_succ_le_succ room)
+      have no : Sorted.logicAt true true Sorted.bindings (n+1) ρ
+          (.mk (.block (.mk [] e body)) sp) = none := by
+        rw [Sorted.logicAt]; dsimp only; rw [miss]; rfl
+      refine ⟨by rw [treeGate]; exact shape,by simp [info,Series.enclose,h],no,?_,?_⟩
+      · rw [Annotated.operatorsBy]; dsimp only; rw [no]; dsimp only; rw [skip]; rfl
+      · simp only [Sorted.Initializers.number,Sorted.Initializers.walk,num,Option.map_some,info,Nat.add_sub_cancel]
+  | @pair op l r sp kind _ _ il ir =>
+    rw [height] at room ⊢
+    cases d with
+    | zero => omega
+    | succ n =>
+      obtain ⟨fl,hl,_,_,left⟩ := il (d := n) (by omega)
+      obtain ⟨fr,hr,_,_,right⟩ := ir (d := n) (by omega)
+      rcases kind with rfl | rfl
+      all_goals
+        refine ⟨by simp [treeGate,fl,fr],?_,rfl,rfl,?_⟩
+        · simp [info,Series.combine,hl,hr]
+        · rw [Sorted.Initializers.number,info]
+          dsimp only
+          rw [left,right]
+          rfl
+
+private theorem LocalTree.picked {ρ e} (tree : LocalTree ρ e) (room : height e ≤ 16) :
+    treeGate 16 e ∧ (info 16 e).height = height e ∧
+    Annotated.typedPick 16 ρ e = some (.num,info 16 e) := by
+  obtain ⟨shape,height,_,skip,num⟩ := tree.visit room (Annotated.typedPick 15)
+  refine ⟨shape,height,?_⟩
+  have arith : Annotated.arithmetic (Annotated.typedPick 15) 16 ρ e = some (info 16 e) := by
+    rw [Annotated.arithmetic]; dsimp only; rw [num]
+  cases tree with
+  | leaf read => cases read <;> rw [Annotated.typedPick] <;> dsimp only <;> rw [skip,arith] <;> rfl
+  | group | pair => rw [Annotated.typedPick]; dsimp only; rw [skip,arith]; rfl
+
+theorem TreeLocals.scanned {ρ ss} (line : TreeLocals ρ ss) (base : Span)
+    (room : tallest ss ≤ 16) :
+    ActionScope.receiverGroups base ρ ss = some (writes base ss,3*(tallest ss-1)) := by
+  induction line with
+  | done => rfl
+  | @bind ρ ss ann e x lhs pat pos safe note init _ ih =>
+    simp only [Annotated.stmt,tallest] at room
+    obtain ⟨shape,h,pick⟩ := init.picked (by omega)
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    have cost : max (3*(LocalTree.height e-1)) (3*(tallest ss-1)) =
+        3*(max (LocalTree.height e) (tallest ss)-1) := by omega
+    rw [group_cons]
+    have small : LocalTree.height e ≤ 16 := by omega
+    simp [safe,agree,pick,h,small,shape,ih (by omega),cost,Annotated.stmt,writes,tallest]
+
+theorem GroupLocals.scanned {ρ ss} (line : GroupLocals ρ ss) (base : Span)
+    (room : tallest ss ≤ 16) :
+    ActionScope.receiverGroups base ρ ss = some (writes base ss,3*(tallest ss-1)) := by
+  obtain ⟨trees,h,marks⟩ := line.trees
+  rw [trees.scanned base (by omega),h,marks]
+
+/- Proof views of the private numeric branch of receiverNumbers.
+The equation below ties these definitions to that exact branch. -/
+private def joinNumbers (op : _root_.Surface.BinaryOp) (sp : Span)
+    (l r : SExpr) (u v : Series.Info) : Series.Info :=
+  let height := max u.height v.height + 1
+  if leftChain op l then
+    let flat := u.flat.thenWrite v.marks
+    ⟨flat.mark sp .number,flat,height⟩
+  else
+    ⟨(LocalTail.visits l r u.marks v.marks).mark sp .number,LocalTail.first op l r u.marks v.marks,height⟩
+
+private def numbers (ns : List String) : Nat → SExpr → Option Series.Info
+  | 0 => fun _ => none
+  | d+1 => fun e => match e with
+    | .mk (.int _) sp => some (Series.atom ⟨[(sp,.number)],[]⟩)
+    | .mk (.unary .neg (.mk (.int _) p)) sp => some (Series.atom ⟨[(sp,.number),(p,.number)],[]⟩)
+    | .mk (.path ⟨[x],p⟩) sp =>
+      if x.text ∈ ns then some (Series.atom ⟨[(sp,.number)],[(p,x.text)]⟩) else none
+    | .mk (.field (.mk .selfValue base) _) sp =>
+      some ⟨⟨[(sp,.number),(base,.state)],[]⟩,⟨[],[]⟩,2⟩
+    | .mk (.binary .add l r) sp => do
+      return joinNumbers .add sp l r (← numbers ns d l) (← numbers ns d r)
+    | .mk (.binary .sub l r) sp => do
+      return joinNumbers .sub sp l r (← numbers ns d l) (← numbers ns d r)
+    | _ => none
+
+private def sameFields (label : String) : Nat → SExpr → Bool
+  | 0, _ => false
+  | n+1, .mk (.binary _ l r) _ => sameFields label n l && sameFields label n r
+  | _+1, .mk (.field _ g) _ => g.text == label
+  | _+1, .mk (.int _) _ | _+1, .mk (.path _) _ => true
+  | _+1, _ => false
+
+private def firstPick (num : List String → Nat → SExpr → Option Series.Info)
+    (f : Ident) (ρ : Context) (e : SExpr) : Option (Kind × Series.Info) :=
+  match Annotated.typedPick 16 ρ e with
+  | some t => some t
+  | none => if sameFields f.text 16 e then (num (ρ .num) 16 e).map (Prod.mk .num) else none
+
+private def alt (a b : Option (Kind × Series.Info)) :=
+  match a with
+  | some t => some t
+  | none => b
+
+/-- The first fallback of receiverNumbers is private. Expose only the
+equations for plain subtrees, empty blocks and binary arithmetic. -/
+private def Encloses (f : Ident) (num : List String → Nat → SExpr → Option Series.Info)
+    (wrap : Nat → Series.Parse) : Prop :=
+  (∀ d ρ e, ∃ other, wrap (d+1) ρ e =
+    if sameFields f.text 16 e then num (ρ .num) (d+1) e else other) ∧
+  (∀ d ρ e body sp, wrap (d+1) ρ (.mk (.block (.mk [] e body)) sp) =
+    (wrap d ρ e).map (Series.enclose sp)) ∧
+  (∀ d ρ op l r sp, op = .add ∨ op = .sub →
+    wrap (d+1) ρ (.mk (.binary op l r) sp) =
+      if sameFields f.text 16 (.mk (.binary op l r) sp) then
+        num (ρ .num) (d+1) (.mk (.binary op l r) sp)
+      else do return Series.combine d op sp l r (← wrap d ρ l) (← wrap d ρ r))
+
+private theorem field_equation (f : Ident) :
+    ∃ (pick : Annotated.Picker) (gate : Context → SExpr → Bool → Bool)
+      (prior : Annotated.Picker) (wrap : Nat → Series.Parse)
+      (num : List String → Nat → SExpr → Option Series.Info),
+    (∀ (base : Span) (ρ : Context) (x : Ident) (lhs pat pos : Span)
+    (e : SExpr) (ann : Option _root_.Surface.TypeExpr) (ss : List SStmt),
+    ActionScope.receiverNumbers f base ρ (Annotated.stmt ⟨x,lhs,pat,e,pos⟩ ann :: ss) =
+    (do
+      if x.text ≠ "self" ∧ Annotated.agrees .num ann then
+        let some (.num,u) := pick ρ e | none
+        if u.height ≤ 1 ∨ (u.height ≤ 16 ∧ gate ρ e true) then
+          let (v,n) ← ActionScope.receiverNumbers f base (push ρ x.text .num) ss
+          return (u.marks.thenWrite v,max (3*(u.height-1)) n)
+        else none
+      else none)) ∧
+      (∀ ρ e, ∃ b c, pick ρ e = alt (alt (alt (prior ρ e)
+        ((wrap 16 ρ e).map (Prod.mk .num))) b) c) ∧
+      (∀ ρ e, gate ρ e true = ((treeGate 16 e || sameFields f.text 16 e) || (prior ρ e).isNone)) ∧
+      (∀ ρ e, prior ρ e = firstPick num f ρ e) ∧ Encloses f num wrap ∧ num = numbers := by
+  iterate 5 apply Exists.intro
+  constructor
+  · intros; rfl'
+  constructor
+  · intro ρ e
+    iterate 2 apply Exists.intro
+    rfl'
+  constructor
+  · intros; rfl'
+  constructor
+  · intros; rfl'
+  constructor
+  · refine ⟨?_,?_,?_⟩
+    · intro d ρ e
+      apply Exists.intro
+      rfl'
+    · intros; rfl'
+    · intro d ρ op l r sp kind
+      rcases kind with rfl | rfl <;> rfl'
+  · rfl'
+
+/-- FieldTree permits arbitrary labels. Independent typing resolves
+every projection against the selected action's singleton record. -/
+inductive FieldTree (ρ : Context) : SExpr → Prop where
+  | leaf {e} (read : CopyLeaf ρ e) : FieldTree ρ e
+  | field (base : Span) (key : Ident) (sp : Span) :
+      FieldTree ρ (.mk (.field (.mk .selfValue base) key) sp)
+  | group {e} (body sp : Span) (child : FieldTree ρ e) :
+      FieldTree ρ (.mk (.block (.mk [] e body)) sp)
+  | pair {op : _root_.Surface.BinaryOp} {l r} (sp : Span) (kind : op = .add ∨ op = .sub)
+      (left : FieldTree ρ l) (right : FieldTree ρ r) :
+      FieldTree ρ (.mk (.binary op l r) sp)
+
+def FieldTree.keys : SExpr → List String
+  | .mk (.block (.mk [] e _)) _ => keys e
+  | .mk (.field _ f) _ => [f.text]
+  | .mk (.binary _ l r) _ => keys l ++ keys r
+  | _ => []
+
+def FieldTree.info : SExpr → Series.Info
+  | .mk (.block (.mk [] e _)) sp => Series.enclose sp (info e)
+  | .mk (.field (.mk .selfValue base) _) sp =>
+      ⟨⟨[(sp,.number),(base,.state)],[]⟩,⟨[],[]⟩,2⟩
+  | .mk (.binary op l r) sp => Series.combine 16 op sp l r (info l) (info r)
+  | e => GroupCopy.info e
+
+private theorem FieldTree.size (l r : SExpr) (op : _root_.Surface.BinaryOp) (sp : Span) :
+    (info (.mk (.binary op l r) sp)).height = max (info l).height (info r).height + 1 := by
+  rw [info]; rfl
+
+def FieldTree.height : SExpr → Nat
+  | .mk (.block (.mk [] e _)) _ => height e + 1
+  | .mk (.field _ _) _ => 2
+  | .mk (.binary _ l r) _ => max (height l) (height r) + 1
+  | _ => 1
+
+theorem FieldTree.info_height {ρ e} (tree : FieldTree ρ e) : (info e).height = height e := by
+  induction tree with
+  | leaf read => cases read <;> rfl
+  | field => rfl
+  | group _ _ _ ih => simp [info,height,Series.enclose,ih]
+  | pair _ _ _ _ il ir => rw [size,il,ir,height]
+
+private theorem FieldTree.positive {ρ e} (tree : FieldTree ρ e) : 0 < (info e).height := by
+  cases tree with
+  | leaf read => cases read <;> exact Nat.zero_lt_succ _
+  | field => exact Nat.zero_lt_succ _
+  | group => rw [info]; exact Nat.zero_lt_succ _
+  | pair => rw [size]; exact Nat.zero_lt_succ _
+
+/-- At sufficient depth context is independent of the remaining probe
+budget. Empty blocks must be traversed, including around a local None. -/
+theorem FieldTree.context {ρ e d k} (tree : FieldTree ρ e)
+    (room : height e ≤ d) (more : d ≤ k) :
+    needsContext d e = needsContext k e := by
+  induction tree generalizing d k with
+  | group _ _ _ ih =>
+    rw [height] at room
+    cases d with
+    | zero => simp at room
+    | succ d =>
+      cases k with
+      | zero => omega
+      | succ k =>
+        rw [needsContext,needsContext]
+        exact ih (by simpa using room) (by omega)
+  | leaf read =>
+    rw [← (FieldTree.leaf read).info_height] at room
+    have := (FieldTree.leaf read).positive
+    cases d <;> cases k <;> first | omega | cases read <;> rfl
+  | field | pair => cases d <;> cases k <;> rfl
+
+/-- Either child may be grouped. The shorter budget used after a
+descent gives exactly the same direct and flattened operand orders. -/
+theorem FieldTree.combine {ρ l r d} (left : FieldTree ρ l) (right : FieldTree ρ r)
+    (hl : height l ≤ d) (hr : height r ≤ d) (lim : d ≤ 16)
+    (op : _root_.Surface.BinaryOp) (sp : Span) :
+    Series.combine d op sp l r (info l) (info r) = info (.mk (.binary op l r) sp) := by
+  simp only [Series.combine,info,Wrapped.order,Wrapped.start,left.context hl lim,right.context hr lim]
+
+private theorem FieldTree.direct_context {ρ label m e} (tree : FieldTree ρ e)
+    (tag : sameFields label m e) : needsContext 16 e = LocalTail.context e := by
+  cases tree with
+  | leaf read => cases read <;> rfl
+  | group => cases m <;> contradiction
+  | field | pair => rfl
+
+/-- When the field filter accepts an entire subtree, it has no
+wrappers and the old direct order agrees with the contextual one. -/
+private theorem FieldTree.direct {ρ e d m label} (tree : FieldTree ρ e)
+    (room : (info e).height ≤ d) (tag : sameFields label m e) :
+    numbers (ρ .num) d e = some (info e) := by
+  induction tree generalizing d m with
+  | leaf read =>
+    have := (FieldTree.leaf read).positive
+    cases d with
+    | zero => omega
+    | succ =>
+      cases read with
+      | int => rfl
+      | path x p sp hit => simp [numbers,hit,info,GroupCopy.info]
+  | field => cases d with
+    | zero => contradiction
+    | succ => rfl
+  | group => cases m <;> contradiction
+  | @pair op l r sp kind left right il ir =>
+    rw [size] at room
+    cases m with
+    | zero => contradiction
+    | succ m =>
+      rw [sameFields,Bool.and_eq_true] at tag
+      cases d with
+      | zero => omega
+      | succ n =>
+        have a := il (d := n) (by omega) tag.1
+        have b := ir (d := n) (by omega) tag.2
+        have order : joinNumbers op sp l r (info l) (info r) = info (.mk (.binary op l r) sp) := by
+          simp only [Series.combine,info,joinNumbers,Wrapped.order,Wrapped.start,
+            left.direct_context tag.1,right.direct_context tag.2,LocalTail.visits,LocalTail.first,
+            LocalTail.defer,LocalTail.reverseVisit]
+          split <;> rfl
+        rcases kind with rfl | rfl <;> simp [numbers,a,b,order]
+
+/-- The scanner stops at an eligible direct subtree. Otherwise it
+consumes one layer for the group or for both arithmetic operands. -/
+private theorem FieldTree.wrapped {ρ e d} {f : Ident} {wrap : Nat → Series.Parse} (tree : FieldTree ρ e)
+    (room : (info e).height ≤ d) (lim : d ≤ 16)
+    (labels : ∀ k ∈ keys e, k = f.text)
+    (eqs : Encloses f numbers wrap) : wrap d ρ e = some (info e) := by
+  induction tree generalizing d with
+  | @leaf e read =>
+    have := (FieldTree.leaf read).positive
+    cases d with
+    | zero => omega
+    | succ n =>
+      obtain ⟨_,eq⟩ := eqs.1 n ρ e
+      rw [eq]
+      exact (ite_eq_left (by cases read <;> rfl)).trans ((FieldTree.leaf read).direct room
+        (label := f.text) (m := 16) (by cases read <;> rfl))
+  | field base key sp =>
+    cases d with
+    | zero => contradiction
+    | succ n =>
+      obtain ⟨_,eq⟩ := eqs.1 n ρ (.mk (.field (.mk .selfValue base) key) sp)
+      rw [eq,ite_eq_left (by simp [sameFields,labels key.text (by simp [keys])])]
+      rfl
+  | group body sp _ ih =>
+    rw [info,Series.enclose] at room
+    cases d with
+    | zero => simp at room
+    | succ n =>
+      rw [eqs.2.1,ih (d := n) (by simpa using room) (by omega) labels,Option.map_some,info]
+  | @pair op l r sp kind left right il ir =>
+    rw [size] at room
+    cases d with
+    | zero => omega
+    | succ n =>
+      rw [eqs.2.2 n ρ op l r sp kind]
+      split
+      · apply (FieldTree.pair sp kind left right).direct
+        · rw [size]; exact room
+        · assumption
+      · simp only [keys,List.forall_mem_append] at labels
+        rw [il (d := n) (by omega) (by omega) labels.1,ir (d := n) (by omega) (by omega) labels.2]
+        exact congrArg some (left.combine right (d := n)
+          (by rw [← left.info_height]; omega) (by rw [← right.info_height]; omega) (by omega) op sp)
+
+/-- A field-free tree takes the original typed route. A field anywhere
+inside rules out both the numeric pass and all Boolean paths. -/
+private theorem FieldTree.visit {ρ e d} (tree : FieldTree ρ e)
+    (room : (info e).height ≤ d) (lim : d ≤ 16) (pick : Annotated.Picker) :
+    (keys e = [] → treeGate d e) ∧
+    Sorted.logicAt true true Sorted.bindings d ρ e = none ∧
+    Annotated.operatorsBy (Annotated.arithmetic pick 15) true pick d ρ e = none ∧
+    Sorted.Initializers.number Sorted.bindings d ρ e =
+      (if keys e = [] then some (info e) else none) ∧
+    Annotated.arithmetic pick d ρ e = (if keys e = [] then some (info e) else none) := by
+  induction tree generalizing d with
+  | leaf read =>
+    cases d with
+    | zero => have := (FieldTree.leaf read).positive; omega
+    | succ =>
+      cases read with
+      | int => exact ⟨fun _ => rfl,rfl,rfl,rfl,rfl⟩
+      | path x p sp hit clear =>
+        simp [treeGate,hit,clear,keys,info,GroupCopy.info,Sorted.Initializers.number,
+          Series.number,Annotated.arithmetic,Sorted.logicAt,Sorted.formula,Annotated.operatorsBy]
+  | field =>
+    cases d with
+    | zero => contradiction
+    | succ => exact ⟨fun h => by contradiction,rfl,rfl,rfl,rfl⟩
+  | @group e body sp _ ih =>
+    rw [info,Series.enclose] at room
+    cases d with
+    | zero => simp at room
+    | succ n =>
+      obtain ⟨gate,miss,skip,num,arith⟩ := ih (d := n) (by simpa using room) (by omega)
+      have no : Sorted.logicAt true true Sorted.bindings (n+1) ρ
+          (.mk (.block (.mk [] e body)) sp) = none := by
+        rw [Sorted.logicAt]; dsimp only; rw [miss]; rfl
+      refine ⟨by rw [treeGate,keys]; exact gate,no,?_,?_⟩
+      · rw [Annotated.operatorsBy]; dsimp only; rw [no]; dsimp only; rw [skip]; rfl
+      · rw [Annotated.arithmetic]
+        by_cases h : keys e = [] <;>
+          simp [Sorted.Initializers.number,Sorted.Initializers.walk,num,arith,keys,info,h]
+  | @pair op l r sp kind left right il ir =>
+    rw [size] at room
+    cases d with
+    | zero => omega
+    | succ n =>
+      have both := left.combine right (d := n)
+          (by rw [← left.info_height]; omega) (by rw [← right.info_height]; omega) (by omega) op sp
+      obtain ⟨fl,_,_,sl,al⟩ := il (d := n) (by omega) (by omega)
+      obtain ⟨fr,_,_,sr,ar⟩ := ir (d := n) (by omega) (by omega)
+      simp only [keys,List.append_eq_nil_iff]
+      refine ⟨?_,?_,?_,?_⟩
+      · rintro ⟨hl,hr⟩
+        rcases kind with rfl | rfl <;> simp [treeGate,fl hl,fr hr]
+      · rcases kind with rfl | rfl <;> rfl
+      · rcases kind with rfl | rfl <;> rfl
+      · rw [Annotated.arithmetic]
+        rcases kind with rfl | rfl <;>
+          by_cases a : keys l = [] <;> by_cases b : keys r = [] <;>
+          simp [Sorted.Initializers.number,sl,sr,al,ar,a,b,both]
+
+private theorem FieldTree.picked {ρ e} (tree : FieldTree ρ e) (f : Ident)
+    (room : (info e).height ≤ 16) :
+    (treeGate 16 e || sameFields f.text 16 e || (firstPick numbers f ρ e).isNone) ∧
+    (firstPick numbers f ρ e = some (.num,info e) ∨ firstPick numbers f ρ e = none) := by
+  obtain ⟨gate,_,skip,_,arith⟩ := tree.visit room (Nat.le_refl _) (Annotated.typedPick 15)
+  have typed : Annotated.typedPick 16 ρ e =
+      (if keys e = [] then some (.num,info e) else none) := by
+    cases tree with
+    | leaf read => cases read <;> rw [Annotated.typedPick] <;> dsimp only <;> rw [skip,arith] <;> rfl
+    | field => rfl
+    | group | pair =>
+      rw [Annotated.typedPick]; dsimp only; rw [skip,arith]; dsimp only
+      split <;> rfl
+  rw [firstPick,typed]
+  by_cases clear : keys e = []
+  · simp [clear,gate clear]
+  · by_cases tag : sameFields f.text 16 e
+    · simp [clear,tag,tree.direct room tag]
+    · simp [clear,tag]
+
+/-- The incoming scope resolves the initializer before any shadowing.
+The structural premise does not compare any field names. -/
+inductive FieldLocals : Context → List SStmt → Prop where
+  | done {ρ} : FieldLocals ρ []
+  | bind {ρ ss ann e} (x : Ident) (lhs pat pos : Span) (safe : x.text ≠ "self")
+      (note : Annotation .num ann) (init : FieldTree ρ e)
+      (rest : FieldLocals (push ρ x.text .num) ss) :
+      FieldLocals ρ (Annotated.stmt ⟨x,lhs,pat,e,pos⟩ ann :: ss)
+
+def FieldLocals.keys : List SStmt → List String
+  | [] => []
+  | .let_ _ _ e _ :: ss => FieldTree.keys e ++ keys ss
+  | _ :: ss => keys ss
+
+def FieldLocals.tallest : List SStmt → Nat
+  | [] => 0
+  | .let_ _ _ e _ :: ss => max (FieldTree.height e) (tallest ss)
+  | _ :: ss => tallest ss
+
+def FieldLocals.writes (base : Span) : List SStmt → LocalTail.Writes
+  | [] => ⟨[(base,.state)],[]⟩
+  | .let_ _ _ e _ :: ss => (FieldTree.info e).marks.thenWrite (writes base ss)
+  | _ :: ss => writes base ss
+
+theorem FieldLocals.scanned {ρ ss} (line : FieldLocals ρ ss) (f : Ident) (base : Span)
+    (room : tallest ss ≤ 16) (labels : ∀ k ∈ keys ss, k = f.text) :
+    ActionScope.receiverNumbers f base ρ ss = some (writes base ss,3*(tallest ss-1)) := by
+  obtain ⟨pick,gate,prior,wrap,_,step,extend,permit,firstEq,eqs,rfl⟩ := field_equation f
+  induction line with
+  | done => rfl
+  | @bind ρ ss ann e x lhs pat pos safe note init _ ih =>
+    simp only [Annotated.stmt,tallest,keys,List.forall_mem_append] at room labels
+    have h := init.info_height
+    have small : (FieldTree.info e).height ≤ 16 := by omega
+    obtain ⟨ok,u⟩ := init.picked f small
+    obtain ⟨b,c,next⟩ := extend ρ e
+    have value : pick ρ e = some (.num,FieldTree.info e) := by
+      rw [next,firstEq]
+      rcases u with hit | miss
+      · rw [hit]; rfl
+      · rw [miss,init.wrapped small (Nat.le_refl _) labels.1 eqs]; rfl
+    have yes : gate ρ e true := by rw [permit,firstEq]; exact ok
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    have cost : max (3*((FieldTree.info e).height-1)) (3*(tallest ss-1)) =
+        3*(max (FieldTree.height e) (tallest ss)-1) := by omega
+    rw [step]
+    simp [safe,agree,value,yes,small,ih (by omega) labels.2,cost,Annotated.stmt,writes,tallest]
+
 /-- Scalar bindings and guards can alternate. Each initializer reads the
 incoming scope, while only the suffix sees the new sort of the binder. -/
 inductive Sequence : Context → List SStmt → Prop where
@@ -523,6 +1186,35 @@ inductive Sequence : Context → List SStmt → Prop where
       (rest : Sequence (push ρ x.text .num) ss) :
       Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
         .mk (.field (.mk (.block (.mk [] inner body)) group) field) proj,pos⟩ ann :: ss)
+  | locals {ρ ann ss b bs} (x : Ident) (lhs pat base body group : Span) (field : Ident)
+      (proj pos : Span) (safe : x.text ≠ "self") (note : Annotation .num ann)
+      (line : LiteralLocals (b::bs)) (rest : Sequence (push ρ x.text .num) ss) :
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: ss)
+  | copies {ρ ann ss b bs} (x : Ident) (lhs pat base body group : Span) (field : Ident)
+      (proj pos : Span) (safe : x.text ≠ "self") (note : Annotation .num ann)
+      (line : CopyLocals ρ (b::bs)) (rest : Sequence (push ρ x.text .num) ss) :
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: ss)
+  | copyGroups {ρ ann ss b bs} (x : Ident) (lhs pat base body group : Span) (field : Ident)
+      (proj pos : Span) (safe : x.text ≠ "self") (note : Annotation .num ann)
+      (line : GroupLocals ρ (b::bs)) (room : GroupLocals.tallest (b::bs) ≤ 16)
+      (rest : Sequence (push ρ x.text .num) ss) :
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: ss)
+  | trees {ρ ann ss b bs} (x : Ident) (lhs pat base body group : Span) (field : Ident)
+      (proj pos : Span) (safe : x.text ≠ "self") (note : Annotation .num ann)
+      (line : TreeLocals ρ (b::bs)) (room : TreeLocals.tallest (b::bs) ≤ 16)
+      (rest : Sequence (push ρ x.text .num) ss) :
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: ss)
+  | fields {ρ ann ss b bs} (x : Ident) (lhs pat base body group : Span) (field : Ident)
+      (proj pos : Span) (safe : x.text ≠ "self") (note : Annotation .num ann)
+      (line : FieldLocals ρ (b::bs)) (room : FieldLocals.tallest (b::bs) ≤ 16)
+      (labels : ∀ k ∈ FieldLocals.keys (b::bs), k = field.text)
+      (rest : Sequence (push ρ x.text .num) ss) :
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: ss)
 
 private theorem scalar_input (s : Schema) (h : Header) (n : Nat) {ρ j e} (form : Scalar ρ j e) :
     ActionScope.ValueRoot e ∧ ∃ a, Annotated.typedPick (n+1) ρ e = some (j,a) := by
@@ -969,6 +1661,35 @@ theorem Sequence.recognized (s : Schema) (h : Header) {ρ ss} (form : Sequence �
     exact ⟨_,_,ActionScope.analyze_sound (ActionScope.analyze_wrapped
       x lhs pat base body group gs field proj pos (by omega) safe agree
       (ActionScope.Steps.analyzed tail))⟩
+  | @locals ρ ann ss b bs x lhs pat base body group field proj pos safe note line _ ih =>
+    obtain ⟨_,_,tail⟩ := ih
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    exact ⟨_,_,ActionScope.analyze_sound (ActionScope.analyze_locals
+      x lhs pat base body group field proj pos (line.scanned base) safe agree
+      (ActionScope.Steps.analyzed tail))⟩
+  | @copies ρ ann ss b bs x lhs pat base body group field proj pos safe note line _ ih =>
+    obtain ⟨_,_,tail⟩ := ih
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    exact ⟨_,_,ActionScope.analyze_sound (ActionScope.analyze_copies
+      x lhs pat base body group field proj pos (line.scanned base) safe agree
+      (ActionScope.Steps.analyzed tail))⟩
+  | @copyGroups ρ ann ss b bs x lhs pat base body group field proj pos safe note line room _ ih =>
+    obtain ⟨_,_,tail⟩ := ih
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    exact ⟨_,_,ActionScope.analyze_sound (ActionScope.analyze_groups
+      x lhs pat base body group field proj pos (line.scanned base room) safe agree
+      (ActionScope.Steps.analyzed tail))⟩
+  | @trees ρ ann ss b bs x lhs pat base body group field proj pos safe note line room _ ih =>
+    obtain ⟨_,_,tail⟩ := ih
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    exact ⟨_,_,ActionScope.analyze_sound (ActionScope.analyze_groups
+      x lhs pat base body group field proj pos (line.scanned base room) safe agree
+      (ActionScope.Steps.analyzed tail))⟩
+  | @fields ρ ann ss b bs x lhs pat base body group field proj pos safe note line room labels _ ih =>
+    obtain ⟨_,_,tail⟩ := ih
+    have agree : Annotated.agrees .num ann := by cases note <;> simp [Annotated.agrees]
+    exact ⟨_,_,.fieldStep x lhs pat base body group field proj pos
+      (line.scanned field base room labels) agree safe rfl tail⟩
 
 /-- The sequence grammars classify statements independently of successful
 checking, recording or translation. The receiver tail may stand alone. -/
@@ -1022,7 +1743,8 @@ private theorem field_input (v : Valid g m src) (init : Initialization src.init.
     (shape : src.next.decl.body = .mk ss tail outer)
     (occurs : .let_ (.mk (.path path) pat) ann
       (.mk (.field base field) proj) pos ∈ ss) :
-    src.layout.fields = [(field.text,.int)] ∧ layers base ≤ 15 := by
+    src.layout.fields = [(field.text,.int)] ∧
+      ∃ method env value, expr src.layout method 15 env false (some .state) base = some value := by
   obtain ⟨f,hf,_⟩ := wellFormed_file v.2.1
   obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
   have selected := Inventory.targets v hf model spec
@@ -1042,7 +1764,7 @@ private theorem field_input (v : Valid g m src) (init : Initialization src.init.
   rw [expr] at hit
   simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
   obtain ⟨_,child,_,_,_,lookup,_⟩ := hit
-  refine ⟨?_,layers_bound child⟩
+  refine ⟨?_,_,_,_,child⟩
   rw [fields,List.lookup_cons] at lookup
   split at lookup
   · rename_i key
@@ -1067,14 +1789,256 @@ theorem Sequence.project_of_valid (v : Valid g m src) (init : Initialization src
     (rest : Sequence (push ρ x.text .num) suffix) :
     src.layout.fields = [(field.text,.int)] ∧
       Sequence ρ (Annotated.stmt ⟨x,lhs,pat,.mk (.field base field) proj,pos⟩ ann :: suffix) := by
-  obtain ⟨fields,room⟩ := field_input v init shape (path := ⟨[x],lhs⟩) (pat := pat)
+  obtain ⟨fields,_,_,_,child⟩ := field_input v init shape (path := ⟨[x],lhs⟩) (pat := pat)
     (ann := ann) (base := base) (field := field) (proj := proj) (pos := pos) occurs
   refine ⟨fields,?_⟩
   cases receiver with
   | leaf sp => exact .project x lhs pat sp field proj pos safe note rest
   | group body sp inside =>
+    have room := layers_bound child
     rw [layers] at room
     exact .grouped x lhs pat body sp field proj pos safe note inside (by omega) rest
+
+/-- At the receiver exit every preceding leaf binding has depth two.
+The statement count affects the schedule, not the maximum depth. -/
+private theorem CopyLocals.block_depth {ρ ss s method base env sizes t}
+    (line : CopyLocals ρ ss)
+    (run : Sequential.scanAt 14 s method env false (some .state) sizes ss
+      (.mk .selfValue base) = some t)
+    (prior : ∀ z ∈ sizes, z.depth = 2) (someLet : ss ≠ [] ∨ sizes ≠ []) :
+    t.size.depth = 3 := by
+  induction line generalizing env sizes with
+  | done =>
+    simp only [Sequential.scanAt,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+      Option.bind_eq_some_iff,Option.some.injEq] at run
+    obtain ⟨_,last,rfl⟩ := run
+    rw [expr] at last
+    simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at last
+    obtain ⟨_,_,rfl⟩ := last
+    have fold (xs : List Size) (h : ∀ z ∈ xs, z.depth = 2) :
+        xs.foldl (fun n z => max n z.depth) 2 = 2 := by
+      induction xs with
+      | nil => rfl
+      | cons z zs ih =>
+        rw [List.foldl_cons,h z (.head _),Nat.max_self]
+        exact ih (fun y hy => h y (.tail _ hy))
+    cases sizes with
+    | nil => simp at someLet
+    | cons z zs =>
+      change 1 + (z :: zs).foldl (fun n q => max n q.depth) 1 = 3
+      rw [List.foldl_cons,prior z (.head _)]
+      exact congrArg (1 + ·) (fold zs (fun y hy => prior y (.tail _ hy)))
+  | @bind ρ ss ann e x lhs pat pos _ _ value _ ih =>
+    obtain ⟨_,_,init,tail⟩ := Annotated.scan_step ⟨x,lhs,pat,e,pos⟩ run
+    dsimp only at init
+    apply ih tail _ (.inr (by simp))
+    refine List.forall_mem_cons.mpr ⟨?_,prior⟩
+    cases value <;> rw [expr] at init <;>
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at init <;>
+      obtain ⟨_,_,rfl⟩ := init <;> cases ann <;> rfl
+
+/-- The selected receiver is inferred at depth four, independent of
+prefix length. Only the projected integer is added to the action suffix. -/
+theorem Sequence.copies_of_valid (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss tail outer ρ suffix ann b bs base body group field proj pos} (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotation .num ann) (locals : CopyLocals ρ (b::bs))
+    (rest : Sequence (push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧
+      (∃ method env value, expr src.layout method 15 env false (some .state)
+        (.mk (.block (.mk (b::bs) (.mk .selfValue base) body)) group) = some value ∧
+          value.size.depth = 4) ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) := by
+  obtain ⟨fields,method,env,value,hit⟩ := field_input v init shape (path := ⟨[x],lhs⟩)
+    (pat := pat) (ann := ann) (field := field) (proj := proj) (pos := pos)
+    (base := .mk (.block (.mk (b::bs) (.mk .selfValue base) body)) group) occurs
+  refine ⟨fields,⟨method,env,value,hit,?_⟩,.copies x lhs pat base body group field proj pos
+    safe note locals rest⟩
+  rw [expr] at hit
+  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
+  obtain ⟨_,walk,rfl⟩ := hit
+  have depth := locals.block_depth (s := src.layout) (method := method) (base := base)
+    (env := env) (sizes := []) walk (by simp) (.inl (by simp))
+  simp [node,depth]
+
+/-- Literal-only prefixes are a specialization at any incoming scope. -/
+theorem Sequence.local_of_valid (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss tail outer ρ suffix ann b bs base body group field proj pos} (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotation .num ann) (locals : LiteralLocals (b::bs))
+    (rest : Sequence (push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧
+      (∃ method env value, expr src.layout method 15 env false (some .state)
+        (.mk (.block (.mk (b::bs) (.mk .selfValue base) body)) group) = some value ∧
+          value.size.depth = 4) ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) := by
+  exact Sequence.copies_of_valid v init x lhs pat shape occurs safe note (locals.copies ρ) rest
+
+theorem LocalTree.height_bound {ρ e s method d env action want t}
+    (tree : LocalTree ρ e) (typed : expr s method d env action want e = some t) :
+    height e ≤ d := by
+  induction tree generalizing d action want t with
+  | leaf read =>
+    cases d with
+    | zero => contradiction
+    | succ => cases read <;> exact Nat.succ_le_succ (Nat.zero_le _)
+  | group _ _ _ ih =>
+    cases d with
+    | zero => contradiction
+    | succ =>
+      rw [expr] at typed
+      simp only [block,List.forIn_nil,Option.bind_eq_bind,Option.bind_eq_some_iff,
+        Option.bind_some,pure,Option.some.injEq] at typed
+      obtain ⟨_,⟨_,child,_⟩,_⟩ := typed
+      rw [height]
+      exact Nat.succ_le_succ (ih child)
+  | pair _ _ _ _ il ir =>
+    cases d with
+    | zero => contradiction
+    | succ =>
+      obtain ⟨_,_,_,_,l,r,_⟩ := Operands.sizes_of typed
+      rw [height]
+      exact Nat.succ_le_succ (Nat.max_le.mpr ⟨il l,ir r⟩)
+
+private theorem TreeLocals.depth {ρ ss s method base env sizes t}
+    (line : TreeLocals ρ ss)
+    (run : Sequential.scanAt 14 s method env false (some .state) sizes ss
+      (.mk .selfValue base) = some t) :
+    tallest ss ≤ 14 := by
+  induction line generalizing env sizes with
+  | done => exact Nat.zero_le _
+  | @bind ρ ss ann e x lhs pat pos _ _ tree _ ih =>
+    obtain ⟨_,_,init,tail⟩ := Annotated.scan_step ⟨x,lhs,pat,e,pos⟩ run
+    simp only [Annotated.stmt,tallest]
+    exact Nat.max_le.mpr ⟨tree.height_bound init,ih tail⟩
+
+/-- Recover the field and the available initializer depth from the
+selected action. The suffix gets the projection, never the inner names. -/
+theorem Sequence.trees_of_valid (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss tail outer ρ suffix ann b bs base body group field proj pos} (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotation .num ann) (locals : TreeLocals ρ (b::bs))
+    (rest : Sequence (push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧ TreeLocals.tallest (b::bs) ≤ 14 ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) := by
+  obtain ⟨fields,method,env,value,hit⟩ := field_input v init shape (path := ⟨[x],lhs⟩)
+    (pat := pat) (ann := ann) (field := field) (proj := proj) (pos := pos)
+    (base := .mk (.block (.mk (b::bs) (.mk .selfValue base) body)) group) occurs
+  rw [expr] at hit
+  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
+  obtain ⟨_,walk,rfl⟩ := hit
+  have room := locals.depth (s := src.layout) (method := method) (base := base)
+    (env := env) (sizes := []) walk
+  exact ⟨fields,room,.trees x lhs pat base body group field proj pos
+    safe note locals (by omega) rest⟩
+
+theorem Sequence.groups_of_valid (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss tail outer ρ suffix ann b bs base body group field proj pos} (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotation .num ann) (locals : GroupLocals ρ (b::bs))
+    (rest : Sequence (push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧ GroupLocals.tallest (b::bs) ≤ 14 ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) := by
+  obtain ⟨trees,h,_⟩ := locals.trees
+  obtain ⟨fields,room,seq⟩ := Sequence.trees_of_valid v init x lhs pat shape occurs
+    safe note trees rest
+  exact ⟨fields,h ▸ room,seq⟩
+
+/-- Recover every key from the independent singleton layout. Depth
+counts both the field and its receiver, including in a flattened pair. -/
+theorem FieldTree.resolved {ρ e} {s : Schema} {method d env action want t label}
+    (tree : FieldTree ρ e) (schema : s.fields = [(label,.int)])
+    (typed : expr s method d env action want e = some t) :
+    height e ≤ d ∧ ∀ k ∈ keys e, k = label := by
+  induction tree generalizing d action want t with
+  | leaf read =>
+    cases d with
+    | zero => contradiction
+    | succ => cases read <;> simp [height,keys]
+  | field base f sp =>
+    cases d with
+    | zero => contradiction
+    | succ n =>
+      rw [expr] at typed
+      simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at typed
+      obtain ⟨_,child,_,_,_,lookup,_⟩ := typed
+      rw [schema,List.lookup_cons] at lookup
+      split at lookup
+      · rename_i same
+        cases n with
+        | zero => contradiction
+        | succ => simp [keys,height,beq_iff_eq.mp same]
+      · contradiction
+  | group _ _ _ ih =>
+    cases d with
+    | zero => contradiction
+    | succ =>
+      rw [expr] at typed
+      simp only [block,List.forIn_nil,Option.bind_eq_bind,Option.bind_eq_some_iff,
+        Option.bind_some,pure,Option.some.injEq] at typed
+      obtain ⟨_,⟨_,child,_⟩,_⟩ := typed
+      obtain ⟨bound,labels⟩ := ih child
+      rw [height,keys]
+      exact ⟨Nat.succ_le_succ bound,labels⟩
+  | pair _ _ _ _ il ir =>
+    cases d with
+    | zero => contradiction
+    | succ =>
+      obtain ⟨_,_,_,_,l,r,_⟩ := Operands.sizes_of typed
+      obtain ⟨left,keysL⟩ := il l
+      obtain ⟨right,keysR⟩ := ir r
+      simp only [height,keys,List.forall_mem_append]
+      exact ⟨Nat.succ_le_succ (Nat.max_le.mpr ⟨left,right⟩),keysL,keysR⟩
+
+private theorem FieldLocals.inputs {ρ ss} {s : Schema} {method base env sizes t label}
+    (line : FieldLocals ρ ss) (schema : s.fields = [(label,.int)])
+    (run : Sequential.scanAt 14 s method env false (some .state) sizes ss
+      (.mk .selfValue base) = some t) :
+    tallest ss ≤ 14 ∧ ∀ k ∈ keys ss, k = label := by
+  induction line generalizing env sizes with
+  | done => simp [tallest,keys]
+  | @bind ρ ss ann e x lhs pat pos _ _ tree _ ih =>
+    obtain ⟨_,_,init,tail⟩ := Annotated.scan_step ⟨x,lhs,pat,e,pos⟩ run
+    obtain ⟨small,here⟩ := tree.resolved schema init
+    obtain ⟨bound,later⟩ := ih tail
+    simp only [Annotated.stmt,tallest,keys,List.forall_mem_append]
+    exact ⟨Nat.max_le.mpr ⟨small,bound⟩,here,later⟩
+
+/-- The enclosing projection pins the label. The same independent
+source traversal supplies the room and every internal field equality. -/
+theorem Sequence.fields_of_valid (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss tail outer ρ suffix ann b bs base body group field proj pos} (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotation .num ann) (locals : FieldLocals ρ (b::bs))
+    (rest : Sequence (push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧ FieldLocals.tallest (b::bs) ≤ 14 ∧
+      (∀ k ∈ FieldLocals.keys (b::bs), k = field.text) ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) := by
+  obtain ⟨fields,method,env,value,hit⟩ := field_input v init shape (path := ⟨[x],lhs⟩)
+    (pat := pat) (ann := ann) (field := field) (proj := proj) (pos := pos)
+    (base := .mk (.block (.mk (b::bs) (.mk .selfValue base) body)) group) occurs
+  rw [expr] at hit
+  simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at hit
+  obtain ⟨_,walk,rfl⟩ := hit
+  obtain ⟨room,labels⟩ := locals.inputs (s := src.layout) (method := method) (base := base)
+    (env := env) (sizes := []) fields walk
+  exact ⟨fields,room,labels,.fields x lhs pat base body group field proj pos
+    safe note locals (by omega) labels rest⟩
 
 private theorem earlier {h : Header} (b : CoveredBody h) : Guarded.Prior h :=
   .inl (.inl (.inl (.inl (.inl ⟨b⟩))))
