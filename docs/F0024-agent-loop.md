@@ -40,8 +40,11 @@ in the import graph or a new import for a tactic changes the freeze.
 Run `just experimental-spec-controls` to exercise the boundary on a disposable
 Lake package, including invalid proofs in the target and an imported helper.
 
-For PRs touching `formal/`, Gate checks the head and rejects removal or replacement
-of a manifest on the base. Without a base pin, a new manifest establishes only
+Gate runs the freeze only for changes under `formal/`, including the manifest.
+It uses the base commit's `justfile`, `ci/` and Lean extractor with the rest of
+the head tree. On pushes to main, the previous tip supplies those tools.
+Removing or replacing a base manifest fails the check.
+Without a base pin, a new manifest establishes only
 consistency with the head. Compare it to the independently retained digest before
 accepting the first freeze. Changes to the contract, toolchain or freeze mechanism
 require separate approval. This check trusts Lean, Lake, the checker and CI. It
