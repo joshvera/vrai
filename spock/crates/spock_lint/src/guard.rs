@@ -53,13 +53,18 @@ impl Models {
     /// The comparison when deleting the guard at `location` (or its conjunct there when
     /// `part`) from `action` changes nothing in the linted model and in each other model
     /// whose searches finish; `None` when it changes something in any model, or when the
-    /// linted model's searches don't finish.
+    /// linted model's searches don't finish or a sibling uses a view.
     pub(crate) fn deletable(
         &mut self,
         action: &str,
         location: &Location,
         part: bool,
     ) -> Option<Value> {
+        // The fix edits a shared guard. A quotient cannot justify that edit, and the
+        // default recommendation does not show the list of unchecked siblings.
+        if self.models.iter().any(|model| model.program.model.view.is_some()) {
+            return None;
+        }
         let budget = self.budget;
         let mut checked = serde_json::Map::new();
         let mut unchecked = Vec::new();
@@ -86,10 +91,6 @@ impl Models {
 
 impl Model {
     fn effect(&mut self, action: &str, location: &Location, part: bool, budget: u64) -> Effect {
-        // A sibling's quotient cannot verify deletion on its full state graph.
-        if self.program.model.view.is_some() {
-            return Effect::Unknown;
-        }
         let Some(without) = without_guard(&self.program, action, location, part) else {
             return Effect::Unknown;
         };
@@ -206,16 +207,26 @@ mod tests {
     }
 
     #[test]
-    fn view_search_does_not_supply_coverage_or_a_sibling_verdict() {
+    fn viewed_sibling_needs_the_guard_even_when_the_linted_model_does_not() {
         let source = std::fs::read_to_string(SPEC)
             .unwrap()
-            .replace("MAX = 5;", "MAX = 2; view = State::low;");
+            .replace("fn low(", "fn identity(self) -> State { self } fn low(")
+            .replace("model big {", "model big { view = State::identity;");
+
+        // Keep the guard at its on-disk location. It is redundant in small alone.
+        let (small, _) = source.split_once("model big {").unwrap();
+        assert_eq!(deletions(small, 80).len(), 1);
+        // Keep MAX = 5. Removing the guard lets big increment past low's bound.
+        let without = source.replace("require self.n < 3;", "");
+        let broken = spock_types::load(SPEC, &without, Some("big")).unwrap();
+        let report = spock_engine::check(&broken, &spock_engine::Options::exact());
+        let spock_engine::Outcome::InvariantViolated { name, trace } = &report.outcome else {
+            panic!("expected the missing guard to break low: {report:?}");
+        };
+        assert_eq!(name, "State::low");
+        assert_eq!(trace.last().unwrap().fields, [spock_ir::Value::Int(4)]);
         let findings = deletions(&source, 80);
-        assert_eq!(findings.len(), 1);
-        let measured = &findings[0];
-        assert_eq!(measured["models"]["small"]["answer"], "ok");
-        assert!(measured["models"].get("big").is_none(), "{measured}");
-        assert_eq!(measured["unchecked"], json!(["big"]));
+        assert!(findings.is_empty(), "{findings:?}");
 
         let program = spock_types::load(SPEC, &source, Some("big")).unwrap();
         let report = lint(SPEC, &source, &program, &LintOptions::default());

@@ -144,6 +144,32 @@ fn a_guard_another_model_needs_isnt_redundant() {
 }
 
 #[test]
+fn a_viewed_sibling_blocks_unqualified_guard_removal() {
+    let source = include_str!("fixtures/lint_models.spock")
+        .replace("fn low(", "fn identity(self) -> State { self } fn low(")
+        .replace("model big {", "model big { view = State::identity;");
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("models.spock");
+    std::fs::write(&spec, source).unwrap();
+    let args = [spec.to_str().unwrap(), "--model", "small"];
+    let out = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .arg("lint")
+        .args(args)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("small"), "{text}");
+    assert!(!text.contains("[redundant-guard]"), "{text}");
+
+    let (code, report) = lint(&args);
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(report["model"], "small");
+    assert!(report["lints"].as_array().unwrap().iter().all(|l| l["code"] != "redundant-guard"));
+}
+
+#[test]
 fn a_guard_that_filters_an_any_choice_isnt_redundant() {
     // Its unique-cause goal is unreachable, as some choice always passes it, but deleting
     // it adds steps, as Paxos's value rule in `accept` would.
@@ -212,6 +238,39 @@ fn an_arm_no_model_takes_is_a_spec_bug_and_one_another_model_takes_is_configurat
     assert_eq!(arms("off"), [note(18), note(19), bug.clone()]);
     // `ON`'s `else` arm: model `off` takes it.
     assert_eq!(arms("on"), [note(18), bug]);
+}
+
+#[test]
+fn a_viewed_sibling_can_witness_an_arm_but_cannot_rule_it_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("arms.spock");
+    // Merging 0 and 1 hides the arm reached at 1. Distinguishing 1 preserves the witness.
+    for (view, witnessed) in [("self.x < 2", false), ("self.x == 1", true)] {
+        let source = include_str!("fixtures/dead_arm.spock")
+            .replace("impl State {", &format!("impl State {{ fn key(self) -> Bool {{ {view} }}"))
+            .replace("model on {", "model on { view = State::key;");
+        std::fs::write(&spec, source).unwrap();
+        let (code, report) = lint(&[spec.to_str().unwrap(), "--model", "off"]);
+        assert_eq!(code, 0, "{report}");
+        let arms: Vec<_> = report["lints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["code"] == "dead-arm")
+            .collect();
+        assert!(
+            arms.iter().all(|l| l["class"] == "configuration" && l["severity"] == "note"),
+            "{report}"
+        );
+        let witnessed_in_on = |decision: &str| {
+            arms.iter().any(|l| {
+                let message = l["message"].as_str().unwrap();
+                message.contains(decision) && message.contains("model on takes it")
+            })
+        };
+        assert!(witnessed_in_on("`ON`"), "{report}");
+        assert_eq!(witnessed_in_on("self.x == 1"), witnessed, "{report}");
+    }
 }
 
 #[test]

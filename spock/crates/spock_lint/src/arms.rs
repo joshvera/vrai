@@ -7,8 +7,8 @@
 //! behavior off on purpose (`const FORWARD = false;`), so an arm another model takes is
 //! configuration, not a bug: the file's other models are searched too, each within the same
 //! budget, and an arm any of them takes is a note naming that model. So is an arm of a
-//! decision that reads nothing but constants. The rest, dead in every model searched, are
-//! warnings: code the spec can never run, whatever the model.
+//! decision that reads nothing but constants. A sibling view can witness a hit, but its
+//! quotient can hide another reachable arm. In that case omit cross-model warnings.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -47,10 +47,12 @@ pub(crate) fn lints(spec: &str, source: &str, program: &Program, budget: u64) ->
         .into_iter()
         .filter(|m| m != model)
         .collect();
+    let mut has_viewed_sibling = false;
     let taken: Vec<(String, HashSet<Key>)> = others
         .iter()
         .filter_map(|m| {
             let other = spock_types::load(spec, source, Some(m)).ok()?;
+            has_viewed_sibling |= other.model.view.is_some();
             let (_, arms) = spock_engine::check_arms(&other, &options);
             let keys: HashSet<Key> = arms
                 .into_iter()
@@ -61,7 +63,7 @@ pub(crate) fn lints(spec: &str, source: &str, program: &Program, budget: u64) ->
         .collect();
     let consts: BTreeSet<&str> = program.consts.iter().map(|k| k.name.as_str()).collect();
     dead.into_iter()
-        .map(|arm| {
+        .filter_map(|arm| {
             let key = arm_key(spec, source, program, &arm);
             let elsewhere = key
                 .as_ref()
@@ -71,7 +73,10 @@ pub(crate) fn lints(spec: &str, source: &str, program: &Program, budget: u64) ->
                 span_text(spec, source, program, arm.decision).unwrap_or_else(|| "?".to_string());
             let location = span_location(spec, source, program, arm.decision);
             let constant = reads_only(&decision, &consts);
-            dead_arm(arm, &decision, location, constrained, elsewhere, constant)
+            if has_viewed_sibling && elsewhere.is_none() && !constant {
+                return None;
+            }
+            Some(dead_arm(arm, &decision, location, constrained, elsewhere, constant))
         })
         .collect()
 }
