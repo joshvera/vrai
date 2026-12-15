@@ -27,6 +27,13 @@ RUNTIME = (
     "OBSERVED literal same checks and controls\n"
     "OBSERVED REJECT S::allowed request and unrecorded S::safe despite textual fallback\n"
 )
+# Text hints only. Never publish command output, status numbers or paths on failure.
+KERNEL_HINTS = {
+    "kernel_timeout_text": (b"(deterministic) timeout", b"(kernel) deterministic timeout"),
+    "kernel_depth_text": (b"maximum recursion depth has been reached", b"(kernel) deep recursion detected"),
+    "kernel_memory_text": (b"(kernel) excessive memory consumption detected",),
+    "kernel_rfl_text": (b"Tactic `rfl` failed",),
+}
 PHASES = (
     "limits",
     "inputs",
@@ -36,6 +43,13 @@ PHASES = (
     "runtime",
     "runtime_limits",
     "kernel",
+    *KERNEL_HINTS,
+    "kernel_signal",
+    "kernel_exit",
+    "kernel_io",
+    "kernel_decode",
+    "kernel_report",
+    "kernel_record",
     "final_limits",
     "complete",
 )
@@ -159,11 +173,31 @@ def begin(work: Path, phase: str) -> None:
     (work / "next").replace(work / "phase")
 
 
+def kernel_failure(error: subprocess.CalledProcessError | OSError | UnicodeDecodeError) -> str:
+    if isinstance(error, OSError):
+        return "kernel_io"
+    if isinstance(error, UnicodeDecodeError):
+        return "kernel_decode"
+    if error.returncode < 0:
+        return "kernel_signal"
+    prefix = (error.output or b"")[:8192]
+    match = re.search(rb"(?m)^Kernel\.lean:[0-9]+:[0-9]+: error(?:\([^\r\n)]*\))?: ([^\r\n]*)", prefix)
+    if match:
+        for phase, hints in KERNEL_HINTS.items():
+            if match[1].startswith(hints):
+                return phase
+    return "kernel_exit"
+
+
 def check_results(work: Path, invoke: Callable[..., str]) -> None:
     def checked(phase: str, checkpoint: str, *args: str) -> str:
         begin(work, phase)
         try:
             return invoke(*args)
+        except (subprocess.CalledProcessError, OSError, UnicodeDecodeError) as error:
+            if phase == "kernel":
+                phase = kernel_failure(error)
+            raise
         finally:
             # A failed command may itself have exhausted the service budget.
             begin(work, checkpoint)
@@ -174,7 +208,9 @@ def check_results(work: Path, invoke: Callable[..., str]) -> None:
     require(runtime == RUNTIME)
     (work / "runtime.out").write_text(runtime)
     kernel = checked("kernel", "final_limits", "Kernel.lean")
+    begin(work, "kernel_report")
     check_axioms(kernel, ("Probe273.concrete", "Probe273.certified"))
+    begin(work, "kernel_record")
     (work / "kernel.out").write_text(kernel)
     begin(work, "complete")
 
@@ -224,7 +260,7 @@ def summaries(phase: str, success: bool, runtime: str = "", kernel: str = "") ->
     setup = "".join(
         f"PASS {name}\n" for name in passed if name in ("inputs", "compiler", "imports", "controls")
     )
-    runtime_confirmed = phase in ("kernel", "final_limits", "complete")
+    runtime_confirmed = "runtime_limits" in passed
     if runtime_confirmed:
         require(runtime == RUNTIME)
     if success:

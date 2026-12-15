@@ -84,7 +84,7 @@ class Evidence(unittest.TestCase):
         for runtime_check, final_check, kernel, phase, confirmed in [
             (ValueError, None, self.kernel, "runtime_limits", False),
             (None, ValueError, self.kernel, "final_limits", True),
-            (None, None, "", "kernel", True),
+            (None, None, "", "kernel_report", True),
         ]:
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -110,6 +110,47 @@ class Evidence(unittest.TestCase):
                 self.assertNotIn("Verified cgroup", setup)
                 self.assertEqual((public / "runtime.log").read_text() == v.RUNTIME, confirmed)
                 self.assertIn("unconfirmed", (public / "kernel.log").read_text())
+
+    def test_kernel_failure_labels_preserve_only_runtime(self) -> None:
+        header = b"Kernel.lean:8:55: error: "
+        timeout = header + b"(kernel) deterministic timeout"
+        for code, output, service, phase in [
+            (1, timeout, None, "kernel_timeout_text"),
+            (1, header + b"maximum recursion depth has been reached", None, "kernel_depth_text"),
+            (1, header + b"(kernel) excessive memory consumption detected", None, "kernel_memory_text"),
+            (1, header + b"Tactic `rfl` failed: equality lhs", None, "kernel_rfl_text"),
+            (1, b"unknown", None, "kernel_exit"),
+            (1, b"x" * 8192 + b"\n" + timeout, None, "kernel_exit"),
+            (-9, timeout, None, "kernel_signal"),
+            (1, timeout, ValueError, "final_limits"),
+        ]:
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                work = root / "translator-work"
+                work.mkdir()
+
+                def invoke(*args: str) -> str:
+                    if args[-1] == "Runtime.lean":
+                        return v.RUNTIME
+                    raise subprocess.CalledProcessError(code, args, output=output + b"\nprivate diagnostic")
+
+                with patch.object(v, "verify_service", side_effect=[None, service]):
+                    with self.assertRaises(service or subprocess.CalledProcessError):
+                        v.check_results(work, invoke)
+                with contextlib.redirect_stdout(io.StringIO()) as stream:
+                    v.evidence(root, "failure")
+                public = root / "translator-public"
+                setup = (public / "setup.log").read_text()
+                self.assertEqual(setup.splitlines()[-1], f"INCOMPLETE {phase}")
+                self.assertNotIn("PASS limits", setup)
+                self.assertEqual((public / "runtime.log").read_text(), v.RUNTIME)
+                self.assertEqual((public / "kernel.log").read_text(), "Kernel proof unconfirmed\n")
+                self.assertNotIn("private diagnostic", stream.getvalue())
+
+    def test_diagnostic_cannot_authorize_success_or_publish_free_text(self) -> None:
+        for phase, success in [("kernel_exit", True), ("kernel_exit\nextra", False)]:
+            with self.assertRaises(ValueError):
+                v.summaries(phase, success, v.RUNTIME, self.kernel)
 
     def test_unsuccessful_service_exit_with_both_outputs(self) -> None:
         logs = v.summaries("complete", False, v.RUNTIME, self.kernel)
