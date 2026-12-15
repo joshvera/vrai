@@ -119,7 +119,7 @@ class Evidence(unittest.TestCase):
             (1, timeout, None, "kernel_timeout_text"),
             (1, header + b"maximum recursion depth has been reached", None, "kernel_depth_text"),
             (1, header + b"(kernel) excessive memory consumption detected", None, "kernel_memory_text"),
-            (1, header + b"Tactic `rfl` failed: equality lhs", None, "kernel_rfl_text"),
+            (1, header + b"Tactic `rfl` failed", ValueError, "final_limits"),
             (1, b"unknown", None, "kernel_exit"),
             (1, b"x" * 8192 + b"\n" + timeout, None, "kernel_exit"),
             (-9, timeout, None, "kernel_signal"),
@@ -133,6 +133,7 @@ class Evidence(unittest.TestCase):
                 def invoke(*args: str) -> str:
                     if args[-1] == "Runtime.lean":
                         return v.RUNTIME
+                    self.assertEqual(args, ("Kernel.lean",))
                     raise subprocess.CalledProcessError(code, args, output=output + b"\nprivate diagnostic")
 
                 with patch.object(v, "verify_service", side_effect=[None, service]):
@@ -146,6 +147,78 @@ class Evidence(unittest.TestCase):
                 self.assertNotIn("PASS limits", setup)
                 self.assertEqual((public / "runtime.log").read_text(), v.RUNTIME)
                 self.assertEqual((public / "kernel.log").read_text(), "Kernel proof unconfirmed\n")
+                self.assertNotIn("private diagnostic", stream.getvalue())
+
+    def test_outer_diagnostic_preserves_the_original_failure(self) -> None:
+        controls = "'Probe273.outerControls' does not depend on any axioms\n"
+        proof = "'Probe273.outerOk' does not depend on any axioms\n"
+        header = b"Outer.lean:19:55: error: Tactic `rfl` failed: private diagnostic"
+        boundary = controls.encode() + b"Outer.lean:19:1: error(" + b"x" * 8092 + b"): Tactic `rfl` failed"
+        self.assertEqual(len(boundary), 8192)
+        for result, service, diagnostic in [
+            (boundary, None, "DIAGNOSTIC outer rfl error text\n"),
+            (boundary + b": detail", None, "DIAGNOSTIC outer rfl error text\n"),
+            (boundary + b" detail", None, "DIAGNOSTIC outer rfl error text\n"),
+            (boundary + b"ness:", None, ""),
+            (boundary.replace(b"error(", b"error(x"), None, ""),
+            (controls + proof, None, "DIAGNOSTIC outer ok by reflexivity\n"),
+            (controls.encode() + header, None, "DIAGNOSTIC outer rfl error text\n"),
+            (header, None, ""),
+            (controls.encode() + header.replace(b"failed:", b"failedness:"), None, ""),
+            (controls.encode() + b"unrelated\n" + header, None, ""),
+            (controls, None, ""),
+            (OSError("private diagnostic"), None, ""),
+            (proof + controls, None, ""),
+            (controls + proof + "private diagnostic\n", None, ""),
+            (
+                controls + proof.replace("does not depend on any axioms", "depends on axioms: [sorryAx]"),
+                None,
+                "",
+            ),
+            (controls + proof, ValueError, ""),
+            (controls.encode() + header, ValueError, ""),
+        ]:
+            with self.subTest(result=result, service=service), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                work = root / "translator-work"
+                work.mkdir()
+                original = subprocess.CalledProcessError(
+                    1, ["Kernel.lean"], output=b"Kernel.lean:8:55: error: Tactic `rfl` failed: equality lhs"
+                )
+                commands = []
+
+                def invoke(*args: str) -> str:
+                    commands.append(args[-1])
+                    if args[-1] == "Runtime.lean":
+                        return v.RUNTIME
+                    if args[-1] == "Kernel.lean":
+                        raise original
+                    if isinstance(result, OSError):
+                        raise result
+                    if isinstance(result, bytes):
+                        raise subprocess.CalledProcessError(1, args, output=result)
+                    return result
+
+                with patch.object(v, "verify_service", side_effect=[None, None, service]):
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        v.check_results(work, invoke)
+                self.assertIs(caught.exception, original)
+                self.assertEqual(commands, ["Runtime.lean", "Kernel.lean", "Outer.lean"])
+                self.assertFalse((work / "kernel.out").exists())
+                with self.assertRaises(ValueError):
+                    v.summaries((work / "phase").read_text(), True, v.RUNTIME, self.kernel)
+                with contextlib.redirect_stdout(io.StringIO()) as stream:
+                    v.evidence(root, "failure")
+                public = root / "translator-public"
+                phase = "final_limits" if service else "kernel_rfl_text"
+                setup = (
+                    "PASS inputs\nPASS compiler\nPASS imports\nPASS controls\n" + f"INCOMPLETE {phase}\n"
+                )
+                self.assertEqual((public / "setup.log").read_text(), setup)
+                self.assertEqual((public / "runtime.log").read_text(), v.RUNTIME)
+                self.assertEqual(
+                    (public / "kernel.log").read_text(), "Kernel proof unconfirmed\n" + diagnostic
+                )
                 self.assertNotIn("private diagnostic", stream.getvalue())
 
     def test_diagnostic_cannot_authorize_success_or_publish_free_text(self) -> None:
@@ -183,7 +256,7 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             self.assertEqual(len(v.prepare(Path(work))), 139)
             proofs = v.ROOT / "formal/experimental/translator"
-            self.assertEqual(len(list(proofs.glob("*.lean"))), 7)
+            self.assertEqual(len(list(proofs.glob("*.lean"))), 8)
             for path in proofs.glob("*.lean"):
                 self.assertEqual((Path(work) / path.name).read_bytes(), path.read_bytes())
         with self.assertRaises(ValueError):
