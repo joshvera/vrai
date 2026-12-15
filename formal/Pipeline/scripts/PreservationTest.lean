@@ -30,6 +30,7 @@ import Pipeline.Surface.Tr.Preservation.SelectedForest
 import Pipeline.Surface.Tr.Preservation.StateEntry
 import Pipeline.Surface.Tr.Preservation.HelperArgs
 import Pipeline.Surface.Tr.Preservation.InlineResolution
+import Pipeline.Surface.Tr.Preservation.MixedActuals
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -701,6 +702,16 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``InlineResolution.shifted_method,
       ``InlineResolution.shifted_eval,
       ``InlineResolution.overflow_control,
+      ``MixedActuals.name_separate,
+      ``MixedActuals.translate_value,
+      ``MixedActuals.evaluate_value,
+      ``MixedActuals.Scope.retains,
+      ``MixedActuals.keeps_push,
+      ``MixedActuals.failure_sticks,
+      ``MixedActuals.bind_mixed,
+      ``MixedActuals.int_layouts,
+      ``MixedActuals.mixed_method,
+      ``MixedActuals.order_control,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,
