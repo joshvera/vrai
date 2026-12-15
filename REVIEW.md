@@ -5,6 +5,10 @@ statements behind each headline claim and found that they say what the claim say
 claims, the declarations each rests on, glosses and questions are in the reading packet,
 [`docs/review/headline-claims.md`](docs/review/headline-claims.md).
 
+## Agent reviews
+
+See the [agent review rules](docs/review/agents.md). Only a human reviewer can sign a claim here.
+
 ## How to sign off
 
 1. Check out the vrai commit you reviewed. Read the claim's section of the packet and
