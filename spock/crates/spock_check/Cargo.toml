@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 exclude = ["examples/spock_check_dst.rs"]
 
+[features]
+# Comparison tests only. spock_types is a dev-dependency.
+experimental-upstream = ["spock_types/experimental-upstream"]
+
 [dependencies]
 humantime = { workspace = true }
 postcard = { workspace = true }

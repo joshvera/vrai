@@ -23,6 +23,22 @@ fn type_error(source: &str) -> String {
     }
 }
 
+// F0019: keep the upstream execution checks in the comparison profile. The
+// default loader must reject the gated construct with its specific diagnostic.
+// Exercise the same model using supported syntax in both profiles.
+const STRUCT_LET: &str = "unsupported struct patterns in let bindings";
+const ACTION_GUARD: &str = "unsupported action match guards";
+
+fn check_comparison(source: &str, ordinary: &str, refusal: &str, distinct: u64) {
+    if cfg!(feature = "experimental-upstream") {
+        assert_eq!(check_ok(source, "M").distinct, distinct);
+    } else {
+        let error = spock_types::load("ergonomics.spock", source, Some("M")).unwrap_err();
+        assert_eq!(error.message, refusal);
+    }
+    assert_eq!(check_ok(ordinary, "M").distinct, distinct);
+}
+
 #[test]
 fn fn_closure_syntax_captures_and_patterns() {
     let src = r#"
@@ -71,8 +87,8 @@ model M {
     invariants = [S::ok];
 }
 "#;
-    let report = check_ok(src, "M");
-    assert_eq!(report.distinct, 1);
+    let ordinary = src.replace("fn(Pair { a, b }) { a - b }", "fn(p) { p.a - p.b }");
+    check_comparison(src, &ordinary, STRUCT_LET, 1);
 }
 
 #[test]
@@ -112,8 +128,12 @@ model M {
     invariants = [State::valid];
 }
 "#;
-    let report = check_ok(src, "M");
-    assert_eq!(report.distinct, 2);
+    // Struct match and require-let patterns are independent of struct let bindings.
+    let ordinary = src
+        .replace("let Point { x, y } = p;", "let (x, y) = (p.x, p.y);")
+        .replace("let Point { x: x2, .. } = p;", "let x2 = p.x;")
+        .replace("let State { p: Point { y, .. }, .. } = self;", "let y = self.p.y;");
+    check_comparison(src, &ordinary, STRUCT_LET, 2);
 }
 
 #[test]
@@ -126,6 +146,13 @@ fn f(p: Point) -> Int {
 }
 "#;
     let err = type_error(src);
+    if cfg!(feature = "experimental-upstream") {
+        assert!(err.contains("doesn't say field y"), "expected missing field error, got {err}");
+    } else {
+        assert_eq!(err, STRUCT_LET);
+    }
+    let ordinary = src.replace("let Point { x } = p;\n    x", "match p { Point { x } => x }");
+    let err = type_error(&ordinary);
     assert!(err.contains("doesn't say field y"), "expected missing field error, got {err}");
 }
 
@@ -322,10 +349,8 @@ model M {
     invariants = [Counter::bounded];
 }
 "#;
-    let program = load(src, "M");
-    let report = check(&program, &Options { workers: 1, progress: false, ..Options::default() });
-    assert_eq!(report.outcome, Outcome::Ok);
-    assert_eq!(report.distinct, 6);
+    let ordinary = src.replace("let Counter { n } = c;", "let n = c.n;");
+    check_comparison(src, &ordinary, STRUCT_LET, 6);
 }
 
 #[test]
@@ -337,12 +362,7 @@ impl S {
     action init() -> S { S { v: Small(0) } }
     action step(self) -> S {
         match self.v {
-            Small(n) if n < 2 => any {
-                S { v: Small(n + 1) },
-                { require n == 1; S { v: Big(10) } },
-            },
-            Small(n) | Big(n) if n == 2 => S { v: Big(10) },
-            _ => self,
+            ARMS
         }
     }
     fn ok(self) -> Bool {
@@ -354,8 +374,25 @@ impl S {
 }
 model M { init = S::init; next = S::step; invariants = [S::ok]; }
 "#;
-    let report = check_ok(src, "M");
-    assert_eq!(report.distinct, 4);
+    let guarded = r#"Small(n) if n < 2 => any {
+                S { v: Small(n + 1) },
+                { require n == 1; S { v: Big(10) } },
+            },
+            Small(n) | Big(n) if n == 2 => S { v: Big(10) },
+            _ => self,"#;
+    let ordinary = r#"Small(n) => if n < 2 {
+                any {
+                    S { v: Small(n + 1) },
+                    { require n == 1; S { v: Big(10) } },
+                }
+            } else if n == 2 { S { v: Big(10) } } else { self },
+            Big(n) => if n == 2 { S { v: Big(10) } } else { self },"#;
+    check_comparison(
+        &src.replace("ARMS", guarded),
+        &src.replace("ARMS", ordinary),
+        ACTION_GUARD,
+        4,
+    );
 }
 
 #[test]
@@ -366,14 +403,21 @@ impl S {
     action init() -> S { S { x: 0 } }
     action step(self) -> S {
         match self.x {
-            n if n < 5 => S { x: n + 1 },
-            n if n >= 5 => self,
+            ARMS
         }
     }
 }
 model M { init = S::init; next = S::step; }
 "#;
-    let err = type_error(src);
+    let guarded = r#"n if n < 5 => S { x: n + 1 },
+            n if n >= 5 => self,"#;
+    let err = type_error(&src.replace("ARMS", guarded));
+    if cfg!(feature = "experimental-upstream") {
+        assert!(err.contains("doesn't cover"), "got {err}");
+    } else {
+        assert_eq!(err, ACTION_GUARD);
+    }
+    let err = type_error(&src.replace("ARMS", "0 => self,"));
     assert!(err.contains("doesn't cover"), "got {err}");
 }
 

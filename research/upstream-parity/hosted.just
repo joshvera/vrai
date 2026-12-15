@@ -3,8 +3,8 @@ set positional-arguments
 # Run with --working-directory at a clean Vrai checkout and --justfile pointing to this packet.
 # The workflow ships in the repair commit. Pin its parent and its complete vendor tree.
 pin:
-    @test "$(git rev-parse HEAD^1)" = 2a1a31cf97cdfb7f5f0b3fedf959182d795fee13
-    @test "$(git rev-parse HEAD:spock)" = 3fef28fcfb53c867b726281a2c8a12913cbeaa0d
+    @test "$(git rev-parse HEAD^1)" = 89663aaf5a16dafa99c5675cba7f77501806b253
+    @test "$(git rev-parse HEAD:spock)" = fe36cc3b6fdf8a7c6e361a6b8c0b90bb0fb54fe9
     @git diff --no-ext-diff --exit-code HEAD -- spock research/upstream-parity
     @test -z "$(git ls-files -u)"
 
@@ -14,6 +14,7 @@ locked: pin
     git diff --no-ext-diff --exit-code HEAD -- spock/Cargo.lock
 
 integrated: locked
+    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ergonomics
     cd spock && cargo +1.97 test --locked --no-fail-fast -p spock-cli --test check_one_memory --test generate --test check_suite --test lint --test test_cmd --test trace --test trace_strict --test trace_unchecked --test trace_drive --test replay --test prove
     cd spock && cargo +1.97 test --locked --no-fail-fast -p spock_lint -p spock_types -p spock_engine -p spock_check -p spock_report -p spock_trace -p spock_ir
     git diff --no-ext-diff --exit-code HEAD -- spock/Cargo.lock
