@@ -86,6 +86,10 @@ impl Models {
 
 impl Model {
     fn effect(&mut self, action: &str, location: &Location, part: bool, budget: u64) -> Effect {
+        // A sibling's quotient cannot verify deletion on its full state graph.
+        if self.program.model.view.is_some() {
+            return Effect::Unknown;
+        }
         let Some(without) = without_guard(&self.program, action, location, part) else {
             return Effect::Unknown;
         };
@@ -199,6 +203,29 @@ mod tests {
             .filter(|l| l.code == "redundant-guard")
             .map(|l| l.measured.unwrap())
             .collect()
+    }
+
+    #[test]
+    fn view_search_does_not_supply_coverage_or_a_sibling_verdict() {
+        let source = std::fs::read_to_string(SPEC)
+            .unwrap()
+            .replace("MAX = 5;", "MAX = 2; view = State::low;");
+        let findings = deletions(&source, 80);
+        assert_eq!(findings.len(), 1);
+        let measured = &findings[0];
+        assert_eq!(measured["models"]["small"]["answer"], "ok");
+        assert!(measured["models"].get("big").is_none(), "{measured}");
+        assert_eq!(measured["unchecked"], json!(["big"]));
+
+        let program = spock_types::load(SPEC, &source, Some("big")).unwrap();
+        let report = lint(SPEC, &source, &program, &LintOptions::default());
+        assert!(report.lints.iter().any(|l| l.code == "coverage-unavailable"));
+        assert!(
+            !report
+                .lints
+                .iter()
+                .any(|l| { matches!(l.code, "dead-arm" | "dead-action" | "redundant-guard") })
+        );
     }
 
     #[test]

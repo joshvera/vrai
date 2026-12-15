@@ -3,8 +3,8 @@ set positional-arguments
 # Run with --working-directory at a clean Vrai checkout and --justfile pointing to this packet.
 # The workflow ships in the repair commit. Pin its parent and its complete vendor tree.
 pin:
-    @test "$(git rev-parse HEAD^1)" = e3207ad129ccabca86371bcf4e7ce5203e8de551
-    @test "$(git rev-parse HEAD:spock)" = d3f8d216e2191be0b28fa6747afd3bea564c2d17
+    @test "$(git rev-parse HEAD^1)" = fabaa149842a60e72fe3dec880891b9ffdaaa473
+    @test "$(git rev-parse HEAD:spock)" = bea4a5f9b5386eb4da39ed4ee6c4803142b132e2
     @git diff --no-ext-diff --exit-code HEAD -- spock research/upstream-parity
     @test -z "$(git ls-files -u)"
 
@@ -14,8 +14,8 @@ locked: pin
     git diff --no-ext-diff --exit-code HEAD -- spock/Cargo.lock
 
 integrated: locked
-    cd spock && cargo +1.97 test --locked --no-fail-fast -p spock-cli --test check_one_memory --test check_suite --test lint --test test_cmd --test trace --test trace_strict --test trace_unchecked --test trace_drive --test replay --test prove
-    cd spock && cargo +1.97 test --locked --no-fail-fast -p spock_types -p spock_engine -p spock_check -p spock_report -p spock_trace -p spock_ir
+    cd spock && cargo +1.97 test --locked --no-fail-fast -p spock-cli --test check_one_memory --test generate --test check_suite --test lint --test test_cmd --test trace --test trace_strict --test trace_unchecked --test trace_drive --test replay --test prove
+    cd spock && cargo +1.97 test --locked --no-fail-fast -p spock_lint -p spock_types -p spock_engine -p spock_check -p spock_report -p spock_trace -p spock_ir
     git diff --no-ext-diff --exit-code HEAD -- spock/Cargo.lock
 
 fixtures: locked
@@ -24,8 +24,9 @@ fixtures: locked
     SPOCK_VM=1 just --justfile research/upstream-parity/justfile experimental-verify "$PWD/spock/target/debug/spock"
 
 solver: pin
-    cd spock && cargo +1.97 test --locked -p spock_smt --lib division_and_remainder_keep_checked_min_over_negative_one
-    cd spock && cargo +1.97 test --locked -p spock_smt --test audit_soundness_regressions audit2_5_smt_int_rem_and_div_minus_one_no_i64_overflow -- --exact
+    cd spock && cargo +1.97 test --locked -p spock_smt --lib -- --exact encode::tests::only_division_needs_a_min_over_negative_one_check
+    cd spock && cargo +1.97 test --locked -p spock_smt --test audit_soundness_regressions -- --exact audit2_5_checked_division_overflows_at_min audit2_5_remainder_by_minus_one_is_defined_for_every_int
+    cd spock && cargo +1.97 test --locked -p spock_smt --test prove_and_symbolic -- --exact audit12_const_errors_short_circuit_runtime_errors_and_seq_update
 
 review3294: pin
     cd spock/cloud && node --test test/check-args.test.mjs

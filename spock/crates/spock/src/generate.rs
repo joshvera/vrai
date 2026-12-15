@@ -321,6 +321,9 @@ fn search_inventory(
     let mut failures = Vec::new();
     let mut failed = false;
     if args.search || args.test.is_some() {
+        if let Some(message) = crate::suite::run::view_refusal(program) {
+            return Err(message.into());
+        }
         let options = Options {
             workers: 1,
             progress: false,

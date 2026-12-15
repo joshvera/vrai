@@ -1873,7 +1873,7 @@ model fine { const DZ = 1; const CH = 0; const OV = 0; const KM = 1; init = Stat
 
 #[test]
 fn audit12_const_errors_short_circuit_runtime_errors_and_seq_update() {
-    // 1. P2-J rest: duplicate map key, MIN % -1 overflow, slice out of range.
+    // 1. P2-J rest: duplicate map key, checked remainder, slice out of range.
     let p2j = r#"
 const DUP: Int;
 const RM: Int;
@@ -1883,16 +1883,19 @@ const Q6: Int = (-9223372036854775807 - 1) % RM;
 const Q7: Seq<Int> = [1, 2].slice(1, SL);
 struct State { x: Int }
 impl State {
-    action init() -> State { State { x: 0 } }
+    action init() -> State { State { x: Q6 } }
     action next(self) -> State { self }
     fn ok(self) -> Bool { self.x == 0 }
 }
 model dupkey { const DUP = 1; const RM = 1; const SL = 2; init = State::init; next = State::next; deadlock = false; invariants = [State::ok]; }
 model modmin { const DUP = 2; const RM = -1; const SL = 2; init = State::init; next = State::next; deadlock = false; invariants = [State::ok]; }
+model modzero { const DUP = 2; const RM = 0; const SL = 2; init = State::init; next = State::next; deadlock = false; invariants = [State::ok]; }
 model slice { const DUP = 2; const RM = 1; const SL = 5; init = State::init; next = State::next; deadlock = false; invariants = [State::ok]; }
 model fine { const DUP = 2; const RM = 1; const SL = 2; init = State::init; next = State::next; deadlock = false; invariants = [State::ok]; }
 "#;
-    for (m, expected) in [("dupkey", "key twice"), ("modmin", "overflow"), ("slice", "slice")] {
+    for (m, expected) in
+        [("dupkey", "key twice"), ("modzero", "division by zero"), ("slice", "slice")]
+    {
         let p = load_inline(p2j, Some(m));
         let pr = prove(&p, &ProveOptions::default());
         assert!(
@@ -1905,10 +1908,12 @@ model fine { const DUP = 2; const RM = 1; const SL = 2; init = State::init; next
             "{m}: symbolic expected `{expected}`, got {sym:#?}"
         );
     }
-    assert_eq!(
-        prove(&load_inline(p2j, Some("fine")), &ProveOptions::default()).outcome,
-        ProveOutcome::Proved
-    );
+    for m in ["fine", "modmin"] {
+        let p = load_inline(p2j, Some(m));
+        assert_eq!(prove(&p, &ProveOptions::default()).outcome, ProveOutcome::Proved, "{m}");
+        let options = SymbolicOptions { depth: 1, ..SymbolicOptions::default() };
+        assert_eq!(check_symbolic(&p, &options).outcome, SymbolicOutcome::Ok, "{m}");
+    }
 
     // 2. P2-M: `any`/`all` deterministic sorted-order short-circuiting in constants.
     let p2m = r#"

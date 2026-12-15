@@ -515,3 +515,23 @@ model m { init = State::init; next = State::next; deadlock = false; }
     assert_eq!(guards[0]["kind"], "guard");
     assert_eq!(guards[0]["action"], "State::step");
 }
+
+#[test]
+fn views_allow_discovery_but_not_a_search_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("view.spock");
+    std::fs::write(&path, format!("{SPEC}\nmodel viewed {{ ..base; view = State::low; }}"))
+        .unwrap();
+    let listed = json(&path, &["--model", "viewed"]);
+    assert_eq!(listed["search"]["performed"], false);
+    assert!(listed["search"]["model_check"].is_null());
+    let id = ids(&listed)[0];
+    for flags in [&["--search"][..], &["--test", id]] {
+        let mut args = vec!["--model", "viewed"];
+        args.extend_from_slice(flags);
+        let out = call(&path, &args);
+        assert_eq!(out.status.code(), Some(150), "{flags:?}");
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("doesn't check views"));
+    }
+}

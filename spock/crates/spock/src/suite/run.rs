@@ -286,7 +286,7 @@ fn unbound_problem(case: &Case) -> FileProblem {
 // Ordinary local checks promise a full-state result. The engine can also search
 // a view quotient, which need not preserve the model's properties. Pure-past
 // safety already refuses views with a more specific error before search.
-fn view_refusal(program: &Program) -> Option<&'static str> {
+pub(crate) fn view_refusal(program: &Program) -> Option<&'static str> {
     let model = &program.model;
     model.view.as_ref()?;
     if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {

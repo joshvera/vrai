@@ -1,4 +1,4 @@
-//! Single-model checks bypass the suite runner. Exercise their own memory option routing.
+//! Single-model checks bypass the suite runner. Exercise their memory routing and view refusals.
 
 use std::fs;
 use std::process::{Command, Output};
@@ -129,4 +129,48 @@ fn ir_export_checks_nothing_even_with_a_one_byte_budget() {
     assert_eq!(program.model.name, "refined");
     assert_eq!(program.model.refinements.len(), 1);
     assert_eq!(export("uncapped.json", None), program);
+}
+
+#[test]
+fn full_search_reports_refuse_views_before_publishing_a_verdict() {
+    let dir = fixture();
+    fs::write(dir.path().join("model.spock"), include_str!("fixtures/unchecked_refusals.spock"))
+        .unwrap();
+    for args in [ARMS, GUARDS] {
+        for (model, reason) in [
+            ("live_view", "doesn't check views"),
+            ("past_live_view", "symmetry and views can merge"),
+        ] {
+            let out = check(&dir, model, args, None, 150);
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(v["model"], model);
+            assert_eq!(v["outcome"]["kind"], "error");
+            assert!(v["outcome"]["message"].as_str().unwrap().contains(reason), "{v}");
+            assert_eq!(v["distinct"], 0);
+            assert!(v.get("coverage").is_none(), "{v}");
+            if model == "past_live_view" && args == ARMS {
+                assert_eq!(v["arms"], serde_json::json!([]));
+            } else {
+                assert!(v.get("arms").is_none(), "{v}");
+            }
+        }
+    }
+    // A seeded walk reports only the sampled path.
+    let out = check(&dir, "live_view", WALK, None, 0);
+    let walk: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(walk["walk"]["seed"], 7);
+}
+
+#[test]
+fn certificate_refuses_views_before_printing_the_check() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("model.spock"),
+        SPEC.replace("..base;", "..base; view = State::identity;"),
+    )
+    .unwrap();
+    let out = check(&dir, "refined", CERT, None, 150);
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("doesn't check views"), "{out:?}");
+    assert!(!dir.path().join("cert.json").exists());
 }

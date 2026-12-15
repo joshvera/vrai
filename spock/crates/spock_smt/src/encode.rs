@@ -353,7 +353,7 @@ pub fn encode_for(program: &Program, solver: crate::Solver) -> Result<Encoded<'_
     enc.run(commits)
 }
 
-/// The reason of a bounds VC, and of `MIN / -1` and `MIN % -1`.
+/// The reason of a bounds VC, and of `MIN / -1`.
 const INT_OVERFLOW: &str = "integer overflow";
 
 const F8_UNSUPPORTED: &str = "SMT does not support f8 (OCP E4M3FN) yet; use f16, f32, or f64";
@@ -2829,7 +2829,7 @@ enum EvalCheckMode {
     /// Disabled (used for shadow short-circuit copies inside `any`/`all`).
     None,
     /// Every way an evaluation errs, in constants, actions and predicates alike: partial
-    /// operations (`div`/`rem` by zero, `MIN / -1`, `MIN % -1`, duplicate map keys,
+    /// operations (`div`/`rem` by zero, `MIN / -1`, duplicate map keys,
     /// slice/seq-index/seq-update bounds, empty `head`/`tail`/`min`/`max`), map key presence,
     /// and checked 64-bit overflow of `Add`/`Sub`/`Mul`/`Neg` and of a `sum`'s partial sums.
     Checked,
@@ -3079,7 +3079,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
     }
 
     /// Records a well-definedness check for partial operations (division/remainder by zero,
-    /// `MIN / -1`, `MIN % -1`, duplicate map keys, slice/index/update bounds, empty
+    /// `MIN / -1`, duplicate map keys, slice/index/update bounds, empty
     /// `head`/`tail`/`min`/`max`, map key presence).
     fn emit_eval_check(&mut self, reason: &str, cond: String) {
         self.emit_eval_check_with_dom(reason, cond, None);
@@ -3732,10 +3732,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     }
                     BinOp::Rem => {
                         self.emit_eval_check("division by zero", format!("(not (= {sb} 0))"));
-                        self.emit_eval_check(
-                            INT_OVERFLOW,
-                            format!("(not (and (= {sa} (- 9223372036854775808)) (= {sb} (- 1))))"),
-                        );
+                        // MIN % -1 is zero. Only the quotient overflows.
                         format!("(spock_rem {sa} {sb})")
                     }
                     BinOp::Union => {
@@ -8065,8 +8062,8 @@ model m { init = S::init; next = S::next; }
     }
 
     #[test]
-    fn division_and_remainder_keep_checked_min_over_negative_one() {
-        for operator in ["/", "%"] {
+    fn only_division_needs_a_min_over_negative_one_check() {
+        for (operator, overflow) in [("/", true), ("%", false)] {
             let source = format!(
                 "struct S {{ x: Int }}
                  impl S {{
@@ -8079,7 +8076,7 @@ model m { init = S::init; next = S::next; }
             for solver in [crate::Solver::Z3, crate::Solver::Cvc5] {
                 let enc = encode_for(&p, solver).unwrap();
                 let checks = &enc.next_branches[0].eval_checks;
-                assert!(
+                assert_eq!(
                     checks.iter().any(|check| {
                         check.reason == INT_OVERFLOW
                             && check.span.is_some_and(|span| {
@@ -8087,7 +8084,8 @@ model m { init = S::init; next = S::next; }
                                     == format!("self.x {operator} -1")
                             })
                     }),
-                    "missing checked {operator} obligation: {checks:?}"
+                    overflow,
+                    "wrong overflow check for {operator}: {checks:?}"
                 );
             }
         }

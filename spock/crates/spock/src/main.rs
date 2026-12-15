@@ -670,11 +670,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
         coi: false,
         por: false,
     };
-    if let Some(path) = &args.certificate {
-        return certificate::run(spec, &source, &program, &options, args.refinement, path);
-    }
     if !args.cover.is_empty() {
-        let cases = args.cases.as_deref();
         if args.walk_brief && args.walk_seed.is_some() {
             eprintln!("spock check: --walk-brief is for --walk-seeds and --walk-plans");
             return ExitCode::from(SPEC_ERROR);
@@ -702,6 +698,20 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
             };
             return cover_walks::run(spec, &source, &program, &options, &cover, &walks, out);
         }
+    }
+    // Unlike IR export and sampled walks, each remaining mode prints a model verdict.
+    if let Some(message) = suite::run::view_refusal(&program) {
+        if suite.json {
+            println!("{}", json::spec_error(spec, Some(&program.model.name), message, None));
+        }
+        eprintln!("{message}");
+        return ExitCode::from(SPEC_ERROR);
+    }
+    if let Some(path) = &args.certificate {
+        return certificate::run(spec, &source, &program, &options, args.refinement, path);
+    }
+    if !args.cover.is_empty() {
+        let cases = args.cases.as_deref();
         return check_cover(spec, &source, &program, &options, &args.cover, cases, suite.json);
     }
     check_arms(spec, &source, &program, &options, suite.json)

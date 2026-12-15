@@ -103,8 +103,16 @@ pub fn lint(spec: &str, source: &str, program: &Program, options: &LintOptions) 
         lints.push(inert_symmetry(program, one, &inert));
     }
     if !options.no_search {
-        lints.extend(coverage_lints(spec, source, program, options.max_distinct));
-        lints.extend(arms::lints(spec, source, program, options.max_distinct));
+        if program.model.view.is_some() {
+            lints.push(note(
+                "coverage-unavailable",
+                "a view can merge states that take different actions, guards or arms".into(),
+                "run coverage on a model without a view".into(),
+            ));
+        } else {
+            lints.extend(coverage_lints(spec, source, program, options.max_distinct));
+            lints.extend(arms::lints(spec, source, program, options.max_distinct));
+        }
     }
     LintReport {
         version: VERSION,

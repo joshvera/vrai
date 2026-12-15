@@ -40,3 +40,18 @@ The comparison target is leostera/spock
 source. They exercise the Rust side of the [F0019](../../docs/F0019-surface-semantics.md)
 questions about arm order and predicate binding. They establish no Lean
 agreement or feature admission.
+
+## Checked arithmetic in the 0.18 sync
+
+Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) treats division
+in the combined `audit2_5` proof as unbounded. Under F0017, invariant `true`
+admits `x = -9223372036854775808`. The quotient `x / -1` exceeds i64 by one.
+This is a counterexample to induction. From `x = 0` the model stays at zero.
+The remainder `x % -1` is always zero, including at that pre-state.
+
+The `solver` recipe runs `audit2_5_checked_division_overflows_at_min` for
+the precise overflow witness and `audit2_5_remainder_by_minus_one_is_defined_for_every_int`
+for the proof. It also checks the encoder obligations and the `modmin` and
+`modzero` cases through proof and bounded symbolic execution.
+
+See [F0017 §5](../../docs/F0017-proof-certificates.md#checked-division-and-remainder-in-319-impl).

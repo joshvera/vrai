@@ -639,27 +639,15 @@ model m {
     );
 }
 
-#[test]
-fn audit2_5_smt_int_rem_and_div_minus_one_no_i64_overflow() {
+// F0017: the inductive precondition admits MIN even though Init only reaches zero.
+fn minus_one_program(operator: &str) -> Program {
     let src = r#"
-struct State {
-    x: Int,
-}
-
+struct State { x: Int }
 impl State {
-    action init() -> State {
-        State { x: 0 }
-    }
-    action next(self) -> State {
-        let r = self.x % -1;
-        let q = self.x / -1;
-        Self { x: r + q - q }
-    }
-    fn inv(self) -> Bool {
-        true
-    }
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { State { x: self.x OP -1 } }
+    fn inv(self) -> Bool { true }
 }
-
 model m {
     init = State::init;
     next = State::next;
@@ -667,13 +655,32 @@ model m {
     deadlock = false;
 }
 "#;
-    let prog = load(src, "m");
-    let res = prove(&prog, &ProveOptions::default());
-    assert_eq!(
-        res.outcome,
-        ProveOutcome::Proved,
-        "unbounded SMT Int must not enforce i64::MIN / -1 or % -1 overflow: {res:#?}"
-    );
+    load(&src.replace("OP", operator), "m")
+}
+
+#[test]
+fn audit2_5_remainder_by_minus_one_is_defined_for_every_int() {
+    let p = minus_one_program("%");
+    assert_eq!(prove(&p, &ProveOptions::default()).outcome, ProveOutcome::Proved);
+}
+
+#[test]
+fn audit2_5_checked_division_overflows_at_min() {
+    let p = minus_one_program("/");
+    let report = prove(&p, &ProveOptions::default());
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected a counterexample to induction: {report:#?}");
+    };
+    assert_eq!(report.unknown, 0);
+    assert_eq!(failures.len(), 1);
+    let failure = &failures[0];
+    assert_eq!(failure.kind, spock_smt::ObligationKind::WellDefined);
+    assert_eq!(failure.label, "State::next evaluation well-defined: integer overflow");
+    let pre = failure.cti.pre.as_ref().expect("inductive pre-state");
+    assert_eq!(pre.fields, [spock_ir::Value::Int(i64::MIN)]);
+    // Bounded execution from Init must not report that inductive witness as reachable.
+    let options = SymbolicOptions { depth: 1, ..SymbolicOptions::default() };
+    assert_eq!(check_symbolic(&p, &options).outcome, SymbolicOutcome::Ok);
 }
 
 #[test]
