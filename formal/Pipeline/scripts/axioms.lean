@@ -36,6 +36,15 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.ConstantOrder.rejectReversal,
   ``Pipeline.Surface.Tr.ConstantOrder.modelBound,
   ``Pipeline.Surface.Tr.ConstantOrder.rejectLostOrigin,
+  -- F0019 / #273: experimental dependency order and completed visits
+  ``Pipeline.Surface.Tr.ConstantOrder.skipDone,
+  ``Pipeline.Surface.Tr.ConstantOrder.edgeScan,
+  ``Pipeline.Surface.Tr.ConstantOrder.referenceNames,
+  ``Pipeline.Surface.Tr.ConstantOrder.splitReference,
+  ``Pipeline.Surface.Tr.ConstantOrder.qualifySingle,
+  ``Pipeline.Surface.Tr.ConstantOrder.dependencyFirst,
+  ``Pipeline.Surface.Tr.ConstantOrder.rejectWrongOrder,
+  ``Pipeline.Surface.Tr.ConstantOrder.orderControls,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
