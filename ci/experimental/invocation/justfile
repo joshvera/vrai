@@ -19,3 +19,10 @@ hosted: test
     cargo +1.97 -V >> "$work/evidence/toolchain.txt"
     (cd ../../../spock && cargo +1.97 build --release --locked -p spock-cli --bin spock)
     python3 -I -B capture.py
+
+# Only use independently acquired host records and the separately reviewed manifest.
+provenance directory head run attempt job artifact archive_sha manifest_sha:
+    python3 -I -B provenance.py {{quote(directory)}} {{quote(head)}} {{quote(run)}} {{quote(attempt)}} {{quote(job)}} {{quote(artifact)}} {{quote(archive_sha)}} {{quote(manifest_sha)}}
+
+test-provenance:
+    python3 -I -B -m unittest discover -s . -p test_provenance.py -v
