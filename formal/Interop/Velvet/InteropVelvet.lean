@@ -8,9 +8,8 @@ import Composed.Finite
 # The Velvet transcription is Velvet
 
 `Composed/Velvet.lean` transcribes Velvet's demonic programs and their `wp` (verse-lab/velvet
-ce0dc5c) because Velvet cannot be imported on Lean 4.36. This package builds on Lean 4.35
-against Velvet at that commit and relates the transcription to the original, at the instance
-`DemonicT (StateT σ Option)` and universe `Type`.
+ce0dc5c). This package relates the transcription to Velvet 7bf27574 on Lean 4.37.0
+at the instance `DemonicT (StateT σ Option)` and universe `Type`.
 
 The transcription is not definitionally the original: `Prog` drops the `Findable` instance of
 `pickCont`, and `wp` unfolds the lattice operations of `σ → Prop`. So the statements are a

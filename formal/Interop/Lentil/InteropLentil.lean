@@ -9,8 +9,8 @@ import Composed.LeslieBridge
 # The Lentil transcription is Lentil
 
 `Composed/Lentil.lean` transcribes Lentil's semantic definitions (verse-lab/Lentil 8626b0e,
-`Lentil/Basic.lean`) because Lentil cannot be imported on Lean 4.36. This package builds on
-Lean 4.35 against Lentil at that commit. What is proved:
+`Lentil/Basic.lean`). This package checks that transcription against Lentil 08229d58
+on Lean 4.37.0. What is proved:
 
 * **Definitions.** Each of the seventeen transcribed definitions (`exec`, `pred`, `action`,
   `state_pred`, `action_pred`, `tl_implies`, `later`, `tl_not`, `tl_and`, `tl_or`, `always`,
@@ -22,15 +22,15 @@ Lean 4.35 against Lentil at that commit. What is proved:
   have states in `Type`, so they are at `S : Type`.
 * **Other modules.** `Composed/LentilTLA.lean`, `Composed/Stutter.lean` and
   `Composed/LeslieBridge.lean` are stated on the transcription; this package compiles all
-  three on Lean 4.35. Restated on the originals:
+  three on Lean 4.37.0. Restated on the originals:
   `weak_fairness_iff_of_irrefl`, `strong_fairness_iff_of_irrefl`,
   `weak_fairness_divStutter_counterexample` (`Stutter.lean`) and `wf_iff`, `sf_iff`
   (`LentilTLA.lean`, where `angle` is the transcription's own addition). Their other theorems
   and those of `LeslieBridge.lean` are not restated; each transfers by the `*_eq` equations
   here.
 
-Veil pins Lentil 61e533f, not 8626b0e. `formal/Interop/Veil` proves the same seventeen
-equations against that commit.
+`formal/Interop/Veil` proves the same seventeen equations with Veil's import of
+Lentil at the shared revision 08229d58.
 -/
 
 namespace InteropLentil
