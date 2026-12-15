@@ -28,6 +28,8 @@ import Pipeline.Surface.Tr.Preservation.ChoiceBridge
 import Pipeline.Surface.Tr.Preservation.ChoiceForest
 import Pipeline.Surface.Tr.Preservation.ChoiceBounds
 import Pipeline.Surface.Tr.Preservation.SelectedForest
+import Pipeline.Surface.Tr.Preservation.StateEntry
+import Pipeline.Surface.Tr.Preservation.HelperArgs
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -793,6 +795,23 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ForestSelection.onNext_iff,
       ``ForestSelection.selected_iff,
       ``ForestSelection.duplicate_control,
+      ``StateEntry.ret_singleton,
+      ``StateEntry.selected_input,
+      ``StateEntry.receiver_has_no_extra,
+      ``StateEntry.named_context,
+      ``StateEntry.Input.enter,
+      ``StateEntry.selected_state_entry,
+      ``StateEntry.record_width,
+      ``StateEntry.old_return_width,
+      ``StateEntry.complete_return,
+      ``StateEntry.literal_return,
+      ``StateEntry.width_control,
+      ``HelperArgs.scope_self,
+      ``HelperArgs.bind_literals,
+      ``HelperArgs.evaluate,
+      ``HelperArgs.bind_evaluates,
+      ``HelperArgs.missing_actual,
+      ``HelperArgs.argument_control,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,
