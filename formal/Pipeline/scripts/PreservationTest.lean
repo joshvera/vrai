@@ -63,6 +63,7 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRWitness
 import Pipeline.Surface.Tr.Preservation.ScalarIRConverse
 import Pipeline.Surface.Tr.Preservation.ScalarIRCover
 import Pipeline.Surface.Tr.Preservation.ScalarIRDual
+import Pipeline.Surface.Tr.Preservation.ScalarIRFrames
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
@@ -1290,6 +1291,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.Scan.counter_budget,
       ``LexicalGuard.ThreeArm.File.Scan.counter_sound,
       ``LexicalGuard.ThreeArm.File.Scan.exclusive,
+      ``LexicalGuard.ThreeArm.checked_at,
+      ``LexicalGuard.ThreeArm.Dump.checked_at,
+      ``LexicalGuard.ThreeArm.Dump.recognized_at,
+      ``LexicalGuard.ThreeArm.File.window_at,
+      ``LexicalGuard.ThreeArm.File.signed_control,
+      ``LexicalGuard.ThreeArm.File.moved_valid,
+      ``LexicalGuard.ThreeArm.File.outcomes,
+      ``LexicalGuard.ThreeArm.File.both_files,
       ``LexicalGuard.ThreeArm.File.Scan.alternatives] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
