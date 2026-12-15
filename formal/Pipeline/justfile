@@ -1838,6 +1838,11 @@ experimental-preservation:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     print(f"Verified {len(audits)} preservation audits, {len(observations)} observations and the guard mutation")
     '
+    lake env lean -j1 scripts/MatchFuel.lean | awk '
+        { print }
+        /^match fuel: 4928 cases, 3299 retained, [0-9]+ added, 0 lost$/ { ok = 1 }
+        END { exit !ok }
+    '
     echo "Built and audited Pipeline.Surface.Tr.Preservation.ChoiceForest and Pipeline.Surface.Tr.Preservation.ChoiceBounds"
     echo "Built and audited Pipeline.Surface.Tr.Preservation.SelectedForest"
     echo "Built and audited Pipeline.Surface.Tr.Preservation.StateEntry and Pipeline.Surface.Tr.Preservation.HelperArgs"
