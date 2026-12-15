@@ -1,0 +1,1 @@
+fn right_count(x: Int, count: Int) -> Bool { x == count }

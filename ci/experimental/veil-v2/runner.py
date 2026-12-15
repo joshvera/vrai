@@ -16,7 +16,7 @@ RELEASE = "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"
 ARCHIVE = "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst"
 DELTAS = (
     ("parent.patch", "ed1f37ab15a2d01e801daec3625ea7f7c0275af2cf61fb6fa97c3c6eb43cc507", PARENT),
-    ("candidate.patch", "4fbe98f94e655e67dafcf893e9de665b135851c0b15ed9171216c96a70a74d50", HEAD),
+    ("candidate.patch", "dbd33756ecf3959b6745e0a625143c178c58fd06afea0293dc1142fab9794454", HEAD),
 )
 
 
@@ -90,10 +90,7 @@ def toolchain(work):
     return compiler(subprocess.check_output(["lean", "--version"], text=True))
 
 
-def main():
-    selected = check_limits()
-    mode = hosted.checked_mode(os.environ["VEIL_MODE"])
-    work = Path.cwd()
+def provision(work, selected, subjects):
     (work/"limits-ok").touch(exist_ok=False)
     # Direct release binaries only. Never enter the path packages' own toolchains.
     os.environ.clear()
@@ -101,14 +98,21 @@ def main():
                       GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_NO_REPLACE_OBJECTS="1",
                       GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", LEAN_NUM_THREADS="1",
                       MAKEFLAGS="-j1", CMAKE_BUILD_PARALLEL_LEVEL="1", PYTHONDONTWRITEBYTECODE="1")
-    for stage, subject in (("parent", PARENT), ("candidate", HEAD)):
+    for stage, subject in subjects:
         (work/("prepare-" + stage)).touch(exist_ok=False)
         prepare(work/stage, subject)
     subprocess.run([sys.executable, "-I", "-B", "-O", HERE/"controls.py",
                     work/"parent"/hosted.PROJECT/"lake-manifest.json"], check=True)
     (work/"controls-ok").touch(exist_ok=False)
     (work/"release").touch(exist_ok=False)
-    revision = toolchain(work)
+    return toolchain(work)
+
+
+def main():
+    selected = check_limits()
+    mode = hosted.checked_mode(os.environ["VEIL_MODE"])
+    work = Path.cwd()
+    revision = provision(work, selected, (("parent", PARENT), ("candidate", HEAD)))
     output = work/"checks"
     receipt_sha = hosted.execute(work/"parent", work/"candidate", output, mode)
     receipt = output/"verified.json"

@@ -9,6 +9,9 @@ import Pipeline.Surface.Tr.FragmentAnySites
 import Pipeline.Surface.Tr.FragmentChoicePredicates
 import Pipeline.Surface.Tr.FragmentChoicePrefix
 import Pipeline.Surface.Tr.FragmentGuardChoice
+import Pipeline.Surface.Tr.Preservation.GuardedBuilder
+import Pipeline.Surface.Tr.Preservation.BodyBudget
+import Pipeline.Surface.Tr.Preservation.Witness
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1594,7 +1597,211 @@ theorem wrong_sort : rejected (two (.mk (.int 1) ⟨148,149⟩)) pair := by deci
 theorem wrong_arm : rejected oneGuard [arm 180 3 "z"] := by decide +kernel
 theorem empty_arms : rejected oneGuard [] := by decide +kernel
 
+open Preservation
+
+def Built (ss : List SStmt) (rs : List IntRecord) : Prop :=
+  let g := graphWith (route ss (rs.map IntRecord.term))
+  ∃ src last t, ∃ v : Valid g "demo" src, Front.run g "demo" = .ok last ∧
+    accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t ∧
+    (Builder.fromValid v).isSome = true
+
+theorem exercise_builder {ss rs w k} (plan : Builder.Requirements rs ss w k)
+    (ok : (bounded (graphWith (route ss (rs.map IntRecord.term))) "demo").isSome) :
+    Built ss rs := by
+  obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp ok
+  have v := bounded_iff.mp hit
+  have shape : src.next.decl.body = route ss (rs.map IntRecord.term) :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  have has : src.next.decl.selfParam.isSome = true := by
+    rw [show src.next.decl = (stepWith (route ss (rs.map IntRecord.term))).2 from
+      congrArg (fun x => x.1) (selectedWith v)]
+    rfl
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨yes,last,t,_,_,_,front,_,accepted,typed,kept,_⟩ :=
+    Builder.guarded_composed (bs := []) (sp := ⟨170,228⟩) (outer := ⟨112,233⟩)
+      v init (Comparison.of_predicate allow) (Comparison.of_predicate inv) has shape plan
+  exact ⟨src,last,t,v,front,accepted,typed,kept,yes⟩
+
+private theorem local_composed (i : Nat) :
+    Builder.Composed (localBlock i) (blockMarks i) (blockMarks i) 2 := by
+  let b : Sequential.Binding := ⟨ident "x" (i+1),⟨i+1,i+2⟩,⟨i+1,i+2⟩,
+    .mk (.bool true) ⟨i+7,i+11⟩,⟨i+1,i+11⟩⟩
+  exact .binding b (ident "x" (i+13)) ⟨i+13,i+14⟩ ⟨i+13,i+14⟩ ⟨i,i+19⟩ ⟨i,i+19⟩
+    (ann := some (ty "Bool" (i+2))) rfl rfl (.grouped (.lit true ⟨i+7,i+11⟩) (by decide))
+
+theorem scoped_positive : Built (two (test 148 true "n")) pair := by
+  apply exercise_builder (w := schedule) (k := 12)
+  · exact .guard (local_composed 120) (.guard (.grouped (.test _ (.inl rfl)
+      (.plain (.lit _ _)) (.plain (.field .receiver ⟨153,157⟩ (ident "n" 158) ⟨153,159⟩)))
+      (by decide)) .done)
+  · decide +kernel
+
+def conjunction : List SStmt :=
+  [.require (.mk (.binary .and (.mk (.bool true) ⟨123,127⟩)
+    (.mk (.bool false) ⟨130,135⟩)) ⟨123,135⟩) ⟨120,136⟩]
+
+theorem conjunction_positive : Built conjunction pair := by
+  refine exercise_builder (k := 10) (.guard (.conj ⟨123,135⟩
+    (.grouped (.lit true ⟨123,127⟩) (by decide))
+    (.grouped (.lit false ⟨130,135⟩) (by decide))) .done) ?_
+  decide +kernel
+
+theorem scoped_conjunction : Built [.require (.mk (.binary .and (localBlock 120)
+    (localBlock 144)) ⟨120,163⟩) ⟨115,164⟩] pair := by
+  refine exercise_builder (.guard (.conj _ (local_composed 120) (local_composed 144)) .done) ?_
+  decide +kernel
+
+def unused : List SStmt :=
+  [.require (.mk (.block (.mk
+    [NestedAnn.bind "x" "Bool" 121 131 (.mk (.bool true) ⟨127,131⟩)]
+    (.mk (.bool false) ⟨133,138⟩) ⟨120,139⟩)) ⟨120,139⟩) ⟨115,140⟩]
+
+private def localBinder (x : String) (p q : Nat) (arg : SExpr) : Sequential.Binding :=
+  ⟨ident x p,⟨p,p+1⟩,⟨p,p+1⟩,arg,⟨p,q⟩⟩
+
+theorem unused_positive : Built unused pair := by
+  let b := localBinder "x" 121 131 (.mk (.bool true) ⟨127,131⟩)
+  let u := Sorted.flagInfo ⟨[(⟨127,131⟩,.flag)],[]⟩ 1
+  let v := Sorted.flagInfo ⟨[(⟨133,138⟩,.flag)],[]⟩ 1
+  refine exercise_builder (.guard (.block ⟨120,139⟩ ⟨120,139⟩
+    (.step b (ann := some (ty "Bool" 122)) (u := u) (v := v) (j := .flag) rfl
+      (.flag true _) (by decide) (.done (.flag false _) (by decide))) rfl) .done) ?_
+  decide +kernel
+
+private def localRef (x : String) (p : Nat) : SExpr :=
+  .mk (.path (path x p)) ⟨p,p+1⟩
+
+theorem shadow_copy : Built [.require (.mk (.block (.mk
+    [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩),
+     NestedAnn.bind "x" "Bool" 130 141 (.mk (.bool true) ⟨137,141⟩),
+     NestedAnn.bind "y" "Bool" 143 150 (localRef "x" 149)]
+    (localRef "y" 153) ⟨120,156⟩)) ⟨120,156⟩) ⟨115,157⟩] pair := by
+  let a := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let b := localBinder "x" 130 141 (.mk (.bool true) ⟨137,141⟩)
+  let c := localBinder "y" 143 150 (localRef "x" 149)
+  let t := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let u := Sorted.flagInfo ⟨[(⟨137,141⟩,.flag)],[]⟩ 1
+  let v := Sorted.flagInfo (Series.flag ⟨ident "x" 149,⟨149,150⟩,⟨149,150⟩⟩) 1
+  let w := Sorted.flagInfo (Series.flag ⟨ident "y" 153,⟨153,154⟩,⟨153,154⟩⟩) 1
+  refine exercise_builder (.guard (.block ⟨120,156⟩ ⟨120,156⟩
+    (.step a (ann := some (ty "Int" 122)) (u := t) (j := .num) rfl (.num 3 _) (by decide)
+    (.step b (ann := some (ty "Bool" 131)) (u := u) (j := .flag) rfl (.flag true _) (by decide)
+    (.step c (ann := some (ty "Bool" 144)) (u := v) (v := w) (j := .flag) rfl
+      (.read _ _ _ (by decide)) (by decide)
+      (.done (.read _ _ _ (by decide)) (by decide))))) rfl) .done) ?_
+  decide +kernel
+
+def numericBlock : SExpr :=
+  .mk (.block (.mk [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩)]
+    (localRef "x" 133) ⟨120,139⟩)) ⟨120,139⟩
+def scopedLt : List SStmt :=
+  [.require (.mk (.binary .lt numericBlock (.mk (.int 4) ⟨142,143⟩)) ⟨120,143⟩) ⟨115,145⟩]
+
+theorem numeric_positive : Built scopedLt pair := by
+  let x := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let u := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let v := Series.atom ⟨[(⟨133,134⟩,.number)],[(⟨133,134⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨120,143⟩ (.inl rfl)
+    (.block ⟨120,139⟩ ⟨120,139⟩
+      (.step x (ann := some (ty "Int" 122)) (u := u) (v := v) (j := .num) rfl
+        (.num 3 _) (by decide) (.done (.read _ _ _ (by decide)) (by decide))) rfl)
+    (.lit 4 ⟨142,143⟩)) .done) ?_
+  decide +kernel
+
+theorem numeric_mixed : Built [.require (.mk (.binary .lt (.mk (.block (.mk
+    [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩),
+     NestedAnn.bind "b" "Bool" 130 141 (.mk (.bool true) ⟨137,141⟩)]
+    (localRef "x" 153) ⟨120,156⟩)) ⟨120,156⟩) (.mk (.int 4) ⟨159,160⟩))
+    ⟨120,160⟩) ⟨115,161⟩] pair := by
+  let a := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let b := localBinder "b" 130 141 (.mk (.bool true) ⟨137,141⟩)
+  let u := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let v := Sorted.flagInfo ⟨[(⟨137,141⟩,.flag)],[]⟩ 1
+  let w := Series.atom ⟨[(⟨153,154⟩,.number)],[(⟨153,154⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨120,160⟩ (.inl rfl)
+    (.block ⟨120,156⟩ ⟨120,156⟩
+      (.step a (ann := some (ty "Int" 122)) (u := u) (j := .num) rfl (.num 3 _) (by decide)
+      (.step b (ann := some (ty "Bool" 131)) (u := v) (v := w) (j := .flag) rfl
+        (.flag true _) (by decide) (.done (.read _ _ _ (by decide)) (by decide)))) rfl)
+    (.lit 4 ⟨159,160⟩)) .done) ?_
+  decide +kernel
+
+theorem numeric_shadow : Built [.require (.mk (.binary .eq (.mk (.int 3) ⟨117,118⟩)
+    (.mk (.block (.mk
+      [NestedAnn.bind "x" "Bool" 121 132 (.mk (.bool true) ⟨128,132⟩),
+       NestedAnn.bind "x" "Int" 134 141 (.mk (.int 3) ⟨140,141⟩),
+       NestedAnn.bind "x" "Int" 143 150 (localRef "x" 149)]
+      (localRef "x" 153) ⟨120,156⟩)) ⟨120,156⟩)) ⟨117,156⟩) ⟨113,157⟩] pair := by
+  let a := localBinder "x" 121 132 (.mk (.bool true) ⟨128,132⟩)
+  let b := localBinder "x" 134 141 (.mk (.int 3) ⟨140,141⟩)
+  let c := localBinder "x" 143 150 (localRef "x" 149)
+  let t := Sorted.flagInfo ⟨[(⟨128,132⟩,.flag)],[]⟩ 1
+  let u := Series.atom ⟨[(⟨140,141⟩,.number)],[]⟩
+  let v := Series.atom ⟨[(⟨149,150⟩,.number)],[(⟨149,150⟩,"x")]⟩
+  let w := Series.atom ⟨[(⟨153,154⟩,.number)],[(⟨153,154⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨117,156⟩ (.inr rfl) (.lit 3 ⟨117,118⟩)
+    (.block ⟨120,156⟩ ⟨120,156⟩
+      (.step a (ann := some (ty "Bool" 122)) (u := t) (j := .flag) rfl (.flag true _) (by decide)
+      (.step b (ann := some (ty "Int" 135)) (u := u) (j := .num) rfl (.num 3 _) (by decide)
+      (.step c (ann := some (ty "Int" 144)) (u := v) (v := w) (j := .num) rfl
+        (.read _ _ _ (by decide)) (by decide)
+        (.done (.read _ _ _ (by decide)) (by decide))))) rfl)) .done) ?_
+  decide +kernel
+
+theorem reject_stale {cx : Cx} {i : Nat}
+    (stale : cx.resAtRec cx.unit ⟨133,134⟩ ≠ some (.local_ "x")) :
+    (Builder.build i "n" cx Γ 16 1000 (two (test 148 true "n")) (choice pair ⟨170,228⟩)).isSome ≠ true := by
+  intro yes
+  refine Builder.missing_local ?_ (Builder.sound yes)
+  exact stale
+
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.GuardExamples
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface TypedTLA
+
+def quiet := choice [result 119 1, disabled]
+
+private theorem quiet_body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] quiet := by
+  apply Body.any
+  intro e mem
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  case' inl => refine .ret _ _ rfl ?_ (.lit 1 ?_)
+  case' inr => refine .block _ _ (.require _ (.flag _ false) (.ret _ _ rfl ?_ (.lit 2 ?_)))
+  all_goals
+    simp only [bvAt, Capture.stepCx, Cx.tyAtRec, mixedTable, Std.HashMap.get?_insert]
+    simp <;> rfl
+
+def sibling (e : SExpr) (err : Bool) : Prop :=
+  (Builder.build 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] e).isSome = true ∧
+    ∃ src a, Valid (graph [] e) "demo" src ∧
+      stepActOf mixedTable .int src.next.resolved Γ true = .ok a ∧
+      successors src (row "n" 0) = ([row "n" 1], err) ∧
+      evalActionM elabCfg (targetEnv 0) a.a = ([.int 1], err)
+
+private theorem sibling_of_body {e err} (out : observed (graph [] e) 0 ([row "n" 1], err))
+    (body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] e) : sibling e err := by
+  obtain ⟨src,v,run⟩ := out
+  have step := next_decl (ss := []) (e := e) v
+  have layout : Witness.Action.Layout 1 (Capture.stepCx mixedTable) :=
+    ⟨⟨rfl,rfl,rfl,rfl⟩,rfl⟩
+  obtain ⟨a,built,eq⟩ := selected_step (i := implementation [] e) v (by rw [step]; rfl)
+    (sp := ⟨112,233⟩) (by rw [step]) layout body
+  refine ⟨Builder.complete body,src,a,v,built,run,?_⟩
+  obtain ⟨ns,raw,vals,flag⟩ := eq 0
+  rw [run] at raw flag
+  obtain _ | ⟨i, _ | ns⟩ := ns <;> simp [row] at raw
+  subst i
+  exact Prod.ext vals flag.symm
+
+/-- The first arm survives in both raw outcomes. Only overflow sets the error bit. -/
+theorem sibling_guard_error : sibling mixed true ∧ sibling quiet false := by
+  refine ⟨sibling_of_body mixed_error mixed_body, sibling_of_body ?_ quiet_body⟩
+  rw [observed_iff]
+  decide +kernel
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases
 
 namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
 open _root_.Surface
@@ -3356,7 +3563,63 @@ open Surface
             ``Reuse.LiteralChoice.GuardExamples.wrong_field,
             ``Reuse.LiteralChoice.GuardExamples.wrong_sort,
             ``Reuse.LiteralChoice.GuardExamples.wrong_arm,
-            ``Reuse.LiteralChoice.GuardExamples.empty_arms]] do
+            ``Reuse.LiteralChoice.GuardExamples.empty_arms],
+          fun () => [``Syntax.Visited.pos,
+            ``Syntax.Visited.unary,
+            ``Syntax.Visited.binary,
+            ``Syntax.Visited.tail,
+            ``Syntax.SuffixAt.visited,
+            ``Reuse.LiteralChoice.complete_guarded_context,
+            ``Preservation.Builder.sound,
+            ``Preservation.Builder.complete,
+            ``Preservation.Builder.preserves,
+            ``Preservation.Builder.fromValid_iff,
+            ``Preservation.Builder.missing_local,
+            ``Preservation.Builder.no_conditional,
+            ``Preservation.Builder.no_second_field,
+            ``Preservation.Builder.Site.pair,
+            ``Preservation.Builder.Site.group,
+            ``Preservation.Builder.Site.neg,
+            ``Preservation.Builder.number_of_grouped,
+            ``Preservation.Builder.guard_of_grouped,
+            ``Preservation.Builder.Composed.tree,
+            ``Preservation.Builder.Composed.guard,
+            ``Preservation.Builder.Requirements.guards,
+            ``Preservation.Builder.guarded_composed,
+            ``Preservation.Guard.term,
+            ``Preservation.Guard.evaluate,
+            ``Preservation.Body.scopedGuard,
+            ``Preservation.Body.preserves,
+            ``Preservation.Body.recombine,
+            ``Reuse.LiteralChoice.GuardExamples.exercise_builder,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_positive,
+            ``Reuse.LiteralChoice.GuardExamples.conjunction_positive,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_conjunction,
+            ``Syntax.Visited.line,
+            ``Syntax.SuffixAt.binding,
+            ``Preservation.ValuesAt.extend,
+            ``Preservation.GuardAt.term,
+            ``Preservation.GuardAt.evaluate,
+            ``Preservation.GuardAt.recombine,
+            ``Preservation.Builder.LocalsAt.pushName,
+            ``Preservation.Builder.scalar_note,
+            ``Preservation.Builder.Scanned.step,
+            ``Preservation.Builder.Copies.scalar,
+            ``Preservation.ScalarAt.translate,
+            ``Preservation.ScalarAt.agrees,
+            ``Preservation.ScalarAt.recombine,
+            ``Preservation.Builder.scalar_ok,
+            ``Preservation.Builder.NumericArg.operand,
+            ``Preservation.Builder.NumericArg.number,
+            ``Preservation.Guard.lit,
+            ``Preservation.Builder.Composed.binding,
+            ``Reuse.LiteralChoice.GuardExamples.unused_positive,
+            ``Reuse.LiteralChoice.GuardExamples.shadow_copy,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_positive,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_mixed,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_shadow,
+            ``Preservation.Cases.sibling_guard_error,
+            ``Reuse.LiteralChoice.GuardExamples.reject_stale]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
