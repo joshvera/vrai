@@ -55,8 +55,9 @@ theorem missing_local {cx : Cx} {i key Δ d k sp ss e} {x y : Ident}
           (.mk (.path ⟨[y],q⟩) useSp) inner)) outer) sp :: ss) e := by
   intro body
   cases body with
-  | require _ cond _ => cases cond
-  | scopedGuard _ _ _ _ _ hit _ _ => exact miss hit
+  | require _ cond _ =>
+    cases cond with
+    | localFlag _ _ _ _ hit _ => exact miss hit
 
 theorem no_conditional (s : Schema) (method : Bool) (d : Nat) (env : Fragment.Env)
     (want : Option SortTy) (c : SExpr) (yes : SBlock) (no : SExpr) (p : Span) :

@@ -56,6 +56,7 @@ theorem no_recs {id cx key Δ d k e t} (num : Number id cx key Δ d k e t) :
   induction num with
   | op _ add _ _ _ _ l r =>
     cases add <;> simp [Tm.add,Tm.sub,recsE,l,r]
+  | group _ _ _ ih => exact ih
   | _ => rfl
 
 private theorem checked_lt (x y : Int) :
@@ -74,7 +75,7 @@ theorem lower_test_at {id cx key Δ d k e t g} (guard : Guard id cx key Δ d k e
       Stored cx xs σ env → SelfStored input env →
       SpockIR.evalF n c fuel env x = irTest g := by
   cases guard with
-  | conj => contradiction
+  | conj | group | neg | equal | intEq | localFlag => contradiction
   | lit sp b =>
     simp only [testAt,Option.some.injEq] at shape
     subst g

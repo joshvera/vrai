@@ -89,6 +89,7 @@ theorem lower_at {id cx key Δ d k e t i} (num : Number id cx key Δ d k e t)
       Stored cx xs σ env → SelfStored input env →
       SpockIR.evalF n c fuel env x = SpockIR.chk i := by
   induction num generalizing i with
+  | group => contradiction
   | lit j =>
     simp only [computeAt, Option.some.injEq] at shape
     subst i

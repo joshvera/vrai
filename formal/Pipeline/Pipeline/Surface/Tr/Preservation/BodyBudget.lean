@@ -42,6 +42,20 @@ theorem Number.recombine {t} (left : Number id cx key Δ d k e t) (a b : Nat) :
     obtain ⟨_,_,_,_,rfl,l,r⟩ := numberParts other
     exact .op sp add (il l) (ir r) vl vr
 
+  | group sp inner _ ih =>
+    intro _ _ _ other
+    cases other with
+    | group _ _ arg => exact .group sp inner (ih arg)
+
+private theorem separate {i j t u} (g : Guard id cx key Δ d k e t)
+    (n : Number id cx key Δ i j e u) : False := by
+  induction n generalizing d k with
+  | group _ _ _ ih =>
+    cases g with
+    | group _ _ arg => exact ih arg
+  | op _ add => cases add <;> cases g
+  | _ => cases g
+
 theorem Guard.recombine {t} (left : Guard id cx key Δ d k e t) (a b : Nat) :
     ∀ {i j u}, Guard id cx key Δ i j e u → Guard id cx key Δ (a+d) (b+j) e t := by
   induction left with
@@ -59,6 +73,30 @@ theorem Guard.recombine {t} (left : Guard id cx key Δ d k e t) (a b : Nat) :
     cases other with
     | conj _ x y _ _ => exact .conj sp (il x) (ir y) vl vr
 
+  | group sp inner _ ih =>
+    intro _ _ _ other
+    cases other with
+    | group _ _ arg => exact .group sp inner (ih arg)
+  | neg sp _ ih =>
+    intro _ _ _ other
+    cases other with
+    | neg _ arg => exact .neg sp (ih arg)
+  | equal sp l _ vl vr il ir =>
+    intro _ _ _ other
+    cases other with
+    | equal _ x y _ _ => exact .equal sp (il x) (ir y) vl vr
+    | intEq _ x _ _ _ => exact (separate l x).elim
+  | intEq sp l r vl vr =>
+    intro _ _ _ other
+    cases other with
+    | intEq _ x y _ _ => exact .intEq sp (l.recombine a b x) (r.recombine a b y) vl vr
+    | equal _ x _ _ _ => exact (separate x l).elim
+
+  | localFlag name same label note hit _ ih =>
+    intro _ _ _ other
+    cases other with
+    | localFlag _ _ _ _ _ arg => exact .localFlag name same label note hit (ih arg)
+
 /-- Padding on the left commutes definitionally with each constructor's
 fixed cost. The two bind continuations use the same extended environment. -/
 theorem Body.recombine (left : Body id key cx Δ d k ss e) (a b : Nat) :
@@ -72,13 +110,6 @@ theorem Body.recombine (left : Body id key cx Δ d k ss e) (a b : Nat) :
     intro _ _ other
     cases other with
     | require _ cond rest => exact .require sp (test.recombine a b cond) (ih rest)
-    | scopedGuard => cases test
-  | scopedGuard sp name same label note hit init _ ih =>
-    intro _ _ other
-    cases other with
-    | require _ cond _ => cases cond
-    | scopedGuard _ _ _ _ _ _ rhs tail =>
-      exact .scopedGuard sp name same label note hit (init.recombine a b rhs) (ih tail)
   | bind x p pat stmt name src dst init _ ih =>
     intro _ _ other
     cases other with

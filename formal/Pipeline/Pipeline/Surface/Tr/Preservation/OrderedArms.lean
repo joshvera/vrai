@@ -188,7 +188,6 @@ theorem body_at {cx Δ d k ss e o} (form : Body id "n" cx Δ d k ss e)
       cases h : i64 i <;>
         simp only [emitted,Option.toList_some,List.map_cons,List.map_nil,event,h,
           Bool.false_eq_true,↓reduceIte] <;> rfl
-  | scopedGuard => simp [walkAt,testAt] at shape
   | @require cx Δ d k c t ss tail sp check _ ih =>
     rw [walkAt] at shape
     simp only [Option.bind_eq_bind,Option.bind_eq_some_iff,Option.pure_def,Option.some.injEq] at shape
