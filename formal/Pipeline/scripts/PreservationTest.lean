@@ -21,6 +21,7 @@ import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
+import Pipeline.Surface.Tr.Preservation.BudgetConsumers
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -58,6 +59,144 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRCover
 import Pipeline.Surface.Tr.Preservation.ScalarIRDual
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
+
+-- Fix the two experimental contracts independently of the runtime checks.
+-- In particular, keep both budget quantifiers and the retained evaluator.
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget
+open TypedTLA
+open SpockIR (i64min)
+
+variable {src : Source} {id : Nat} {st : _root_.Surface.Check.St}
+
+example (p : Nat) (q : Int) (d k : Nat) (lo : 158 ≤ p) (hi : p ≤ 198)
+    (hits : Mixed.Reads id (Capture.stepCx st) (marksAt (fun _ => 1) (.shift p q)))
+    (disp : Dispatch st) :
+    Body id "n" (Capture.stepCx st) Γ (d+4) (k+12) [] (shiftSite p 1 q) :=
+  shiftedForm p q d k lo hi hits disp
+
+example {x : Raw} {a b : List Val × Bool}
+    (ha : Same "n" x a) (hb : Same "n" x b) : a = b :=
+  uniqueTarget ha hb
+
+example (hits : Mixed.Reads id (Capture.stepCx st) keys) (disp : Dispatch st)
+    (d k : Nat) (hd : 7 ≤ d) (hk : 19 ≤ k) :
+    Body id "n" (Capture.stepCx st) Γ d k [] (choice steps) :=
+  construct hits disp d k hd hk
+
+example (v : Valid request "demo" src) :
+    ∃ last id t, Front.run request "demo" = .ok last ∧
+      last.stateTy = some (.def_ id) ∧ Recorded id last keys ∧
+      Witness.Action.Layout id (Capture.stepCx last) ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept request "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src last t ∧ t.model.S = .int ∧
+      ∀ d k, 7 ≤ d → 19 ≤ k → Body id "n" (Capture.stepCx last) Γ d k [] (choice steps) :=
+  budgetBody v
+
+example (s : Schema) (last : _root_.Surface.Check.St) (t : TFull) (d k : Nat) :
+    Agrees s last t d k ↔
+      ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice steps) = .ok a ∧
+        ∀ {ρ η}, RelatedEnv "n" (Capture.stepCx last) ρ η →
+          Same "n" (execute s d ρ [] (choice steps)) (evalActionM elabCfg η a.a) ∧
+          evalActionM elabCfg η a.a = evalActionM t.model.M.cfg η t.model.M.next := Iff.rfl
+
+example (v : Valid request "demo" src) :
+    ∃ last id t, Front.run request "demo" = .ok last ∧ Recorded id last keys ∧
+      Layout src.layout id (Capture.stepCx last) "n" ∧ accept request "demo" = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src last t ∧
+      (∀ e ∈ steps, Body id "n" (Capture.stepCx last) Γ 15 998 [] e) ∧
+      ∀ d k, 7 ≤ d → 19 ≤ k →
+        Preserves src.layout d k Γ (Capture.stepCx last) "n" [] (choice steps) ∧
+        Agrees src.layout last t d k :=
+  caller v
+
+example (s : Schema) (last : _root_.Surface.Check.St) (t : TFull) (d k : Nat) :
+    CheckAt s last t d k ↔
+      mixedRun s d = mixedRows ∧ ∃ a : Step,
+        blockTr Γ (Capture.stepCx last) k [] (choice steps) = .ok a ∧
+        evalActionM elabCfg (targetEnv (i64min+1)) a.a = mixedVals ∧
+        evalActionM t.model.M.cfg (targetEnv (i64min+1)) t.model.M.next = mixedVals := Iff.rfl
+
+example {s last t d k} (a : Agrees s last t d k) (h : mixedRun s d = mixedRows) :
+    CheckAt s last t d k :=
+  tested a h
+
+example :
+    ∃ src last t, Valid request "demo" src ∧ Front.run request "demo" = .ok last ∧
+      accept request "demo" = .ok t ∧ Retains src last t ∧
+      CheckAt src.layout last t 7 19 ∧ CheckAt src.layout last t 7 1000 ∧
+      CheckAt src.layout last t 16 19 ∧ CheckAt src.layout last t 16 1000 :=
+  mixedControl
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.FlatBudget
+open TypedTLA
+open SpockIR (i64min)
+
+variable {src : Source} {id : Nat} {st : _root_.Surface.Check.St}
+
+example (hits : Mixed.Reads id (Capture.stepCx st) keys) (disp : Dispatch st)
+    (d k : Nat) (hd : 5 ≤ d) (hk : 14 ≤ k) :
+    Body id "n" (Capture.stepCx st) Γ d k [] (choice steps) :=
+  construct hits disp d k hd hk
+
+example (v : Valid request "demo" src) : Trace [] (choice steps) keys :=
+  rebuilt v
+
+example {x y : Raw} {a : List Val × Bool}
+    (hx : Same "n" x a) (hy : Same "n" y a) : x = y :=
+  uniqueSource hx hy
+
+example (s : Schema) (last : _root_.Surface.Check.St) (t : TFull) :
+    Stable s last t ↔
+      ∀ k, 14 ≤ k → ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice steps) = .ok a ∧
+        ∀ {ρ η}, RelatedEnv "n" (Capture.stepCx last) ρ η →
+          evalActionM elabCfg η a.a = evalActionM t.model.M.cfg η t.model.M.next ∧
+          ∀ d, 5 ≤ d →
+            execute s d ρ [] (choice steps) = execute s 16 ρ [] (choice steps) ∧
+            Same "n" (execute s d ρ [] (choice steps)) (evalActionM elabCfg η a.a) := Iff.rfl
+
+example (v : Valid request "demo" src) :
+    ∃ last id t as, Front.run request "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Recorded id last keys ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept request "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t ∧
+      t.model.M.next = .any as ∧ Reuse.Arms src.layout t.model.M.cfg steps as ∧
+      (∀ d k, 5 ≤ d → 14 ≤ k → Body id "n" (Capture.stepCx last) Γ d k [] (choice steps)) ∧
+      Stable src.layout last t :=
+  caller v
+
+example {x : Raw} {y : List Val × Bool} {ns : List Int} {err : Bool}
+    (agree : Same "n" x y) (seen : x = (ns.map (row "n"),err)) :
+    y = (ns.map Val.int,err) :=
+  readRows agree seen
+
+example (s : Schema) (last : _root_.Surface.Check.St) (t : TFull)
+    (n : Int) (ns : List Int) (err : Bool) :
+    Sees s last t n ns err ↔
+      (∀ d, 5 ≤ d → execute s d (receiver "n" n) [] (choice steps) = (ns.map (row "n"),err)) ∧
+      evalActionM t.model.M.cfg (targetEnv n) t.model.M.next = (ns.map Val.int,err) ∧
+      ∀ k, 14 ≤ k → ∃ a : Step,
+        blockTr Γ (Capture.stepCx last) k [] (choice steps) = .ok a ∧
+        evalActionM elabCfg (targetEnv n) a.a = (ns.map Val.int,err) := Iff.rfl
+
+example {s last t n ns err} (h : Stable s last t)
+    (seen : execute s 16 (receiver "n" n) [] (choice steps) = (List.map (row "n") ns,err)) :
+    Sees s last t n ns err :=
+  observe h seen
+
+example :
+    ∃ src last t as, Valid request "demo" src ∧ Front.run request "demo" = .ok last ∧
+      accept request "demo" = .ok t ∧ Retains src last t ∧ t.model.M.next = .any as ∧
+      Sees src.layout last t lowN [7,2,7,i64min] true ∧
+      Sees src.layout last t 0 [7,-2,2,7,-1] false ∧
+      evalActionsM t.model.M.cfg (targetEnv lowN) ((as.drop 1).take 1) = ([],true) ∧
+      evalActionM t.model.M.cfg (targetEnv lowN) (mutant as) =
+        ([.int 7,.int 2,.int 7,.int i64min],false) ∧
+      ∀ d, 5 ≤ d → ¬ Same "n" (execute src.layout d (receiver "n" lowN) [] (choice steps))
+        (evalActionM t.model.M.cfg (targetEnv lowN) (mutant as)) :=
+  control
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.FlatBudget
 
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Preservation
 open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
@@ -360,6 +499,33 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Reuse.Arms.slice,
       ``Reuse.retained_arms,
       ``Reuse.retained_cuts,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.keys,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.shiftedForm,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.uniqueTarget,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.construct,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.budgetBody,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.Agrees,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.caller,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedRun,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedRows,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedVals,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.CheckAt,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.tested,
+      ``ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedControl,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.steps,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.request,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.keys,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.construct,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.rebuilt,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.uniqueSource,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.Stable,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.caller,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.lowN,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.readRows,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.Sees,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.observe,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.mutant,
+      ``ReceiverSafety.Flat.Recursive.FlatBudget.control,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.append,
       ``ReceiverSafety.Flat.Recursive.compose,
       ``ReceiverSafety.Flat.Recursive.CutExample.firstGroup,
@@ -884,6 +1050,51 @@ private def checkBound (limit : Int) (name : String) (g : Graph) (n : Int) (ns :
 private def check (name : String) (g : Graph) (n : Int) (ns : List Int) (err : Bool) (report := true) :
     IO Pipeline.Model :=
   checkBound 2 name g n ns err report
+
+/-- Compare both fuel axes separately with the retained model. The low
+bounds are sufficient for each example, with no minimality claim. -/
+private def checkBudget (label : String) (g : Graph) (es : List SExpr)
+    (keys : Fragment.TypeWrites) (depth fuel : Nat) (n : Int) (ns : List Int) (err : Bool) :
+    IO Pipeline.Model := do
+  let m ← check label g n ns err
+  let some src := Fragment.bounded g "demo" | throw (IO.userError s!"{label}: invalid request")
+  let .ok st := Pipeline.Surface.Front.run g "demo" | throw (IO.userError s!"{label}: checker refused")
+  let some (.def_ id) := st.stateTy | throw (IO.userError s!"{label}: missing state type")
+  let cx := Fragment.Capture.stepCx st
+  for (p,mark) in keys do
+    unless cx.tyAtRec cx.unit p == some (mark.ty id) do
+      throw (IO.userError s!"{label}: wrong recorded type at {p.lo}")
+  for d in [depth,depth+1,16] do
+    unless decide (execute src.layout d (receiver "n" n) [] (choice es) = (ns.map (row "n"),err)) do
+      throw (IO.userError s!"{label}: source depth {d}")
+  for k in [fuel,fuel+1,1000] do
+    let .ok a := blockTr Γ cx k [] (choice es)
+      | throw (IO.userError s!"{label}: translation refused at {k}")
+    unless decide (TypedTLA.evalActionM Pipeline.Surface.elabCfg (targetEnv n) a.a =
+        m.evA (targetEnv n) m.next) do
+      throw (IO.userError s!"{label}: translated result at {k}")
+  return m
+
+open ReceiverSafety.Flat.Recursive in
+private def budgetConsumers : IO Unit := do
+  let lo := SpockIR.i64min
+  let runNested := checkBudget "budget nested" NestedExample.request NestedExample.steps
+    NestedExample.Budget.keys 7 19
+  let _ ← runNested (lo+1) [lo,lo] true
+  let _ ← runNested (-1) [-2,-3,-2] false
+  let _ ← runNested 0 [] false
+  let _ ← runNested SpockIR.i64max [] true
+  let runFlat := checkBudget "budget flat" FlatBudget.request FlatBudget.steps FlatBudget.keys 5 14
+  let _ ← runFlat 0 [7,-2,2,7,-1] false
+  let m ← runFlat (lo+1) [7,2,7,lo] true
+  let .any arms := m.next | throw (IO.userError "budget flat: missing arms")
+  let env := targetEnv (lo+1)
+  let bad := TypedTLA.evalActionsM m.cfg env ((arms.drop 1).take 1)
+  let changed := m.evA env (FlatBudget.mutant arms)
+  unless arms.length == 5 && decide (bad = ([],true)) &&
+      decide (changed = ([.int 7,.int 2,.int 7,.int lo],false)) do
+    throw (IO.userError "budget flat: failed to isolate the lost error")
+  IO.println "budget flat mutant kept ordered rows and lost only the error"
 
 /-- Change exactly the operator on the accepted next action. Refuse a
 missing mutation site or a control where the new action merely errors. -/
@@ -4936,6 +5147,7 @@ private def deadlockControls : IO Unit := do
   gatedForest
   twinShifts
   recursiveGuards
+  budgetConsumers
   arithmeticGuards
   subtractionGuards
   nestedCalculations
