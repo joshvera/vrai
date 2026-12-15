@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       observer_only:
-        description: 'Run the imported parent observer once and report only its exit status and classification.'
+        description: 'Run the imported parent observer once. On failure include filtered inventory diagnostics.'
         type: boolean
         required: false
         default: false
@@ -60,7 +60,7 @@ jobs:
           if [[ "$GITHUB_JOB" == observer ]]; then exec >/dev/null 2>&1; fi
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo '4463e6cdeaeabe6e810e1eee61cb76e570561b72fafb01cfcffa358920b90380  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo 'c4bb479124c1b64d20cd6359aa1d149ab82dea32d0a079a3675ca4a8aa25cbdc  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
@@ -126,7 +126,25 @@ jobs:
         timeout-minutes: 310
         working-directory: ci/experimental/veil-v2
         shell: bash
-        run: bash launch.sh inventory
+        run: |
+          status=0
+          bash launch.sh inventory || status=$?
+          if (( status != 0 )); then
+            if python3 -I -B replay.py --failure "$status"; then
+              echo 'diagnostics=ready' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          exit "$status"
+      - &inventory_diagnostics
+        name: Retain filtered inventory failure diagnostics
+        if: always() && steps.replay.outcome == 'failure' && steps.replay.outputs.diagnostics == 'ready'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 5
+        with:
+          name: veil-inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veil-inventory-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Explain the original inventory decision without publishing rows
         if: always() && steps.integrity.outcome == 'success'
         env:
@@ -152,6 +170,7 @@ jobs:
       # Prior runs retain no module. Use exactly the same cold prerequisite,
       # command, limits and private checks. No candidate or second observation.
       - *parent_probe
+      - *inventory_diagnostics
       - name: Report only the observer command status and fixed classification
         if: always() && steps.integrity.outcome == 'success'
         env:

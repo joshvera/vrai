@@ -1,4 +1,4 @@
-"""Experimental source-only parent replay. No candidate, upload or verification receipt."""
+"""Experimental source-only parent replay. No candidate, raw log upload or receipt."""
 import json
 import os
 from pathlib import Path
@@ -26,8 +26,13 @@ SHAPES = {
 }
 
 # Persist the boundary before crossing it. Even a killed observer cannot erase
-# the parser's independent decision. Never expose paths, stderr or exceptions.
+# the parser's independent decision. Keep all diagnostic labels fixed.
 STEPS = {
+    "provision": "pinned checkout and toolchain preparation",
+    "preflight": "parent preflight",
+    "build": "parent build",
+    "matrix": "parent axiom matrix",
+    "parse": "strict build log parsing",
     "module": "parent module validation",
     "compiler": "Lake compiler check",
     "prepare": "observer preparation",
@@ -38,6 +43,7 @@ STEPS = {
     "integrity": "input integrity recheck",
     "subject": "parent checkout recheck",
     "compare": "snapshot validation and inventory comparison",
+    "footer": "snapshot completion footer validation",
     "finding": "private finding storage",
     "limits": "service limits recheck",
     "result": "final result recording",
@@ -49,6 +55,7 @@ def progress(work, step):
     pending = work/"progress.next"
     hosted.save(pending, step)
     pending.replace(work/"progress.json")
+    print(f"Veil stage={step}", file=sys.stderr, flush=True)
 
 
 def shape(raw):
@@ -75,6 +82,7 @@ def snapshot(directory, original):
 
 
 def replay(work, selected):
+    progress(work, "preflight")
     parent = work/"parent"
     project = parent/hosted.PROJECT
     mode = selected["VEIL_MODE"]
@@ -89,6 +97,7 @@ def replay(work, selected):
     private = work/"diagnostic"
     private.mkdir(mode=0o700)
     log = private/"build.log"
+    progress(work, "build")
     with log.open("xb") as out:
         build = subprocess.run(commands["parent"], cwd=project, stdout=out,
                                stderr=subprocess.STDOUT, check=True)
@@ -97,11 +106,13 @@ def replay(work, selected):
         return "argv"
     raw = log.read_bytes()
     build_sha = digest(raw)
+    progress(work, "matrix")
     checked(hosted.MATRIX, hosted.MATRIX_SHA)
     matrix = subprocess.check_output(["bash", "-eo", "pipefail", str(hosted.MATRIX)], cwd=private)
     checked(log, build_sha)
     checked(hosted.MATRIX, hosted.MATRIX_SHA)
     # Preserve the original parser observation even if the independent import fails.
+    progress(work, "parse")
     hosted.save(work/"shape.json", shape(raw))
     del raw
     progress(work, "module")
@@ -162,7 +173,11 @@ def replay(work, selected):
     progress(work, "subject")
     hosted.verify(parent, gate.PARENT)
     progress(work, "compare")
-    code = inventory.compare(raw, evidence, inputs)
+    try:
+        code = inventory.compare(raw, evidence, inputs)
+    except inventory.FooterError:
+        progress(work, "footer")
+        raise
     progress(work, "finding")
     hosted.save(private/"finding.json", dict(inputs=gate.inventory_digest(inputs),
                 snapshot=digest(evidence), observation=code))
@@ -173,6 +188,7 @@ def main():
     os.umask(0o077)
     selected = check_replay_limits()
     work = Path.cwd()
+    progress(work, "provision")
     revision = runner.provision(work, selected, (("parent", gate.PARENT),))
     require(revision == inventory.REVISION, "release mismatch")
     # Use the same plain build output policy as hosted.execute.
@@ -186,7 +202,16 @@ def main():
 def conclude(work, code):
     progress(work, "result")
     hosted.save(work/"observation.json", code)
-    return 0 if code == "exact" else 1
+    if code == "exact":
+        return 0
+    print("Veil refusal. " + refusal_reason(code), file=sys.stderr, flush=True)
+    return 1
+
+
+def refusal_reason(code):
+    if code == "pair":
+        return SHAPES["pair"] + " " + inventory.MESSAGES["pair"]
+    return inventory.MESSAGES[code]
 
 
 def read_code(path, allowed):
@@ -203,14 +228,77 @@ def read_code(path, allowed):
     return "invalid"
 
 
-def explain(observer_only=False):
+def stderr_tail(work):
+    # Subprocesses share this stream. Reconstruct only whole, recognized lines
+    # from constants. Never interpolate an exception, path or compiler message.
+    allowed = {f"Veil stage={step}" for step in STEPS}
+    allowed.update("Veil refusal. " + refusal_reason(code)
+                   for code in inventory.MESSAGES if code != "exact")
+    path = work/"service.stderr"
+    try:
+        require(path.resolve(strict=True) == path and path.is_file(), "stderr path")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            info = os.fstat(f.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1,
+                    "stderr ownership")
+            start = max(0, info.st_size - 4096)
+            f.seek(start)
+            lines = f.read(4096).split(b"\n")[int(start > 0):]
+    except (OSError, RuntimeError, ValueError):
+        return ["[unavailable]"]
+    safe = {line.encode(): line for line in allowed}
+    if lines and lines[-1] == b"":
+        lines.pop()
+    tail = []
+    for line in lines:
+        if line in safe:
+            tail.append(safe[line])
+        elif not tail or tail[-1] != "[redacted]":
+            tail.append("[redacted]")
+    return tail[-6:] or ["[empty]"]
+
+
+def failure_report(work, selected, service_exit, stage, shape_code, status, category):
+    require(1 <= service_exit <= 255, "invalid service exit")
+    footer = "unconfirmed"
+    if category in inventory.MESSAGES and category not in ("exact", "argv"):
+        stage = "inventory"
+        reason = refusal_reason(category)
+        footer = "validated"
+    elif category == "not-run" and stage == "result":
+        stage, reason = "argv", inventory.MESSAGES["argv"]
+    elif stage == "footer":
+        reason = "Missing or invalid snapshot completion footer."
+        footer = "rejected"
+    elif stage in STEPS:
+        reason = "Last recorded step was " + STEPS[stage] + "."
+    else:
+        stage, reason = "launch", "No valid service progress marker was recorded."
+    tail = stderr_tail(work)
+    record = {
+        "head": selected["GITHUB_SHA"], "run": selected["GITHUB_RUN_ID"],
+        "attempt": selected["GITHUB_RUN_ATTEMPT"], "mode": selected["VEIL_MODE"],
+        "stage": stage, "reason": reason, "service_exit": service_exit,
+        "observer_exit": status, "class": category, "build_shape": shape_code,
+        "footer": footer, "stderr_tail": tail,
+    }
+    print(f"Veil inventory failed stage={stage} service_exit={service_exit} "
+          f"observer_exit={status} class={category}. {reason}", file=sys.stderr)
+    print("Veil stderr tail (filtered)", *tail, sep="\n", file=sys.stderr)
+    # The service can write only inside work. Export one exclusive sibling file.
+    path = work.parent / f"veil-inventory-{record['run']}-{record['attempt']}.json"
+    hosted.save(path, record)
+    return 0
+
+
+def explain(observer_only=False, service_exit=None):
     selected = replay_dispatch(os.environ)
     work = Path(os.environ["RUNNER_TEMP"])/("veil-v2-" + selected["GITHUB_RUN_ID"]
                                            + "-" + selected["GITHUB_RUN_ATTEMPT"])
     result = read_code(work/"shape.json", SHAPES)
     code = read_code(work/"observation.json", inventory.MESSAGES)
     stage = read_code(work/"progress.json", STEPS)
-    outcome = os.environ["REPLAY_OUTCOME"]
+    outcome = "failure" if service_exit is not None else os.environ["REPLAY_OUTCOME"]
     success = result == code == "exact" and outcome == "success" and stage == "result"
     consistent = {
         "exact": {"disagreement"}, "pair": {"pair", "disagreement"},
@@ -218,9 +306,13 @@ def explain(observer_only=False):
         "invalid": {"argv"},
     }
     refusal = code in consistent[result] and outcome == "failure" and stage == "result"
-    if observer_only:
+    if observer_only or service_exit is not None:
         decision = code if success or refusal else "invalid"
-        return observer_status.report(work, stage, decision, outcome, read_code)
+        status, category = observer_status.result(work, stage, decision, outcome, read_code)
+        if service_exit is not None:
+            return failure_report(work, selected, service_exit, stage, result, status, category)
+        print(f"exit={status} class={category}")
+        return 0 if status == "0" and category == "exact" else 1
     if result in SHAPES:
         print(("" if result == "exact" else "::error::") + SHAPES[result])
     if success:
@@ -238,6 +330,13 @@ def explain(observer_only=False):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--failure":
+        os.umask(0o077)
+        try:
+            sys.exit(explain(service_exit=int(sys.argv[2])))
+        except Exception:
+            print("Veil inventory failure summary unavailable.", file=sys.stderr)
+            sys.exit(1)
     if sys.argv[1:] == ["--observer-status"]:
         try:
             sys.exit(explain(observer_only=True))

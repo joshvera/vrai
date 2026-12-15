@@ -29,6 +29,9 @@ mkdir "$work"
 # run as the calling user with an empty capability set and no privilege gain.
 # The shell opens this log as the runner, before entering the service manager.
 exec </dev/null >"$work/service.log" 2>&1
+if [[ "$driver" == replay.py ]]; then
+  exec 2>"$work/service.stderr"
+fi
 exec sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
   --unit="$unit.service" --uid="$(id -u)" --gid="$(id -g)" --working-directory="$work" \
   -p MemoryAccounting=yes -p MemoryMax="$memory" -p MemorySwapMax=0 \

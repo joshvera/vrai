@@ -47,6 +47,10 @@ def identity(row):
     return tuple(q)
 
 
+class FooterError(ValueError):
+    """The observer did not finish a complete, bound namespace walk."""
+
+
 def observation(raw, binding):
     # Keep the bounded original bytes for the evidence digest, decode one member at a time.
     require(len(raw) <= SNAPSHOT_BYTES and raw.endswith(b"\n"), "truncated or oversize stream")
@@ -65,9 +69,10 @@ def observation(raw, binding):
         member = json.loads(line.decode(), object_pairs_hook=unique)
         require(type(member) is dict, "invalid member")
         if "complete" in member:
-            require(set(member) == {"complete", "inputs"} and member["inputs"] == binding
+            if not (set(member) == {"complete", "inputs"} and member["inputs"] == binding
                     and type(member["complete"]) is int and member["complete"] == len(seen)
-                    and not lines.read(1), "invalid snapshot end")
+                    and not lines.read(1)):
+                raise FooterError("invalid snapshot end")
             break
         require(set(member) == {"kernel", "lookup", "deps"}, "member fields")
         row = member["kernel"]
@@ -87,7 +92,7 @@ def observation(raw, binding):
                     key == tuple(name.split(".")), "ambiguous rendering")
             visible[name] = sorted(deps)
     else:
-        raise ValueError("missing snapshot end")
+        raise FooterError("missing snapshot end")
     for key, row in required.items():
         require(row["present"] == (key in seen), "literal vs fold")
     require(any(visible.values()), "empty observer dependencies")

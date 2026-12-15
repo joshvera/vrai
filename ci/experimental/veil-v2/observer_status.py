@@ -65,7 +65,7 @@ def record(work, status, output):
         hosted.save(work/"observer-error.json", classify(status, output))
 
 
-def report(work, stage, decision, outcome, read_code):
+def result(work, stage, decision, outcome, read_code):
     status = read_code(work/"observer-exit.json", EXITS)
     category = "invalid"
     if status == "invalid":
@@ -79,5 +79,4 @@ def report(work, stage, decision, outcome, read_code):
         category = read_code(work/"observer-error.json", ERRORS)
         if status.startswith("-") != (category == "signal"):
             category = "invalid"
-    print(f"exit={status} class={category}")
-    return 0 if status == "0" and category == "exact" else 1
+    return status, category

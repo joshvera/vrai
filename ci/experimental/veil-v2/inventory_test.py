@@ -124,6 +124,22 @@ class ObserverStatus(unittest.TestCase):
 
 
 class Inventory(unittest.TestCase):
+    def test_stderr_tail_is_bounded_and_excludes_linked_or_unrecognized_text(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td).resolve()
+            log = work/"service.stderr"
+            self.assertEqual(replay.stderr_tail(work), ["[unavailable]"])
+            log.write_bytes(b"Veil stage=build\n" + b"X"*4096 + b"Veil stage=module\n"
+                            + b"Veil stage=footer\n" + b"::warning::private\n"*20)
+            self.assertEqual(replay.stderr_tail(work), ["Veil stage=footer", "[redacted]"])
+            log.write_bytes(b"Veil stage=build\n"*100)
+            self.assertEqual(replay.stderr_tail(work), ["Veil stage=build"]*6)
+            os.link(log, work/"alias")
+            self.assertEqual(replay.stderr_tail(work), ["[unavailable]"])
+            log.rename(work/"original")
+            log.symlink_to(work/"original")
+            self.assertEqual(replay.stderr_tail(work), ["[unavailable]"])
+
     def test_only_complete_bound_streams_can_confirm_a_pair(self):
         data = build(gate.OLD + PAIR)
         inputs = dict(mode="source-only", argv=["lake", "--no-cache", "build"],
@@ -284,6 +300,7 @@ class Inventory(unittest.TestCase):
             ("memory", gate.OLD + PAIR, "observer command failure"),
             ("missing-snapshot", gate.OLD + PAIR, "snapshot storage"),
             ("wrong-binding", gate.OLD + PAIR, "snapshot validation"),
+            ("bad-footer", gate.OLD + PAIR, "completion footer"),
             ("failed-exact", gate.OLD, "observer command failure"),
         ]:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
@@ -341,7 +358,10 @@ class Inventory(unittest.TestCase):
             if case == "wrong-binding":
                 doc["inputs"] = "0"*64
             path = directory/"observer.jsonl"
-            path.write_bytes(stream(doc))
+            encoded = stream(doc)
+            if case == "bad-footer":
+                encoded = encoded.replace(b'"complete":65', b'"complete":64')
+            path.write_bytes(encoded)
             path.chmod(0o600)
             if case == "admission":
                 kw["stdout"].write(b"declaration uses sorry\n")
@@ -350,7 +370,9 @@ class Inventory(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0)
 
         env = environment()
-        with patch.object(hosted, "verify", return_value=gate.PINS["git"]), \
+        stderr = work/"service.stderr"
+        with stderr.open("x") as capture, contextlib.redirect_stderr(capture), \
+                patch.object(hosted, "verify", return_value=gate.PINS["git"]), \
                 patch.object(subprocess, "run", external):
             interrupted = expected not in inventory.MESSAGES
             if interrupted:
@@ -366,6 +388,8 @@ class Inventory(unittest.TestCase):
         self.assertFalse(list(work.rglob("complete.json")))
         self.assertFalse((work/"candidate").exists())
         self.assertEqual(status, 0 if expected == "exact" else 1)
+        if case == "pair":
+            self.assertIn("Expected 63, observed 65", stderr.read_text())
         out = io.StringIO()
         outcome = "failure" if status else "success"
         with patch.dict(os.environ, dict(env, RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME=outcome)), \
@@ -400,6 +424,8 @@ class Inventory(unittest.TestCase):
             else:
                 message = f"exit=0 class={expected}"
         self.assertEqual(report.stdout, (message + "\n").encode())
+        if case in ("pair", "bad-footer", "memory", "missing-module", "direct"):
+            self.check_artifact(work, case, status, run, env)
         if interrupted:
             self.assertIn(expected, out.getvalue())
             self.assertNotIn(inventory.MESSAGES["pair"], out.getvalue())
@@ -414,6 +440,49 @@ class Inventory(unittest.TestCase):
         result = json.loads((work/"diagnostic/finding.json").read_text())
         self.assertEqual(result["observation"], expected)
         self.assertEqual(result["snapshot"], gate.digest(next(work.rglob("observer.jsonl")).read_bytes()))
+
+    def check_artifact(self, work, case, status, run, env):
+        target = work.parent/"veil-inventory-1-1.json"
+        command = [sys.executable, "-I", "-B", str(Path(replay.__file__)), "--failure", str(status)]
+        with (work/"service.stderr").open("ab") as f:
+            f.write(b"::warning::DO_NOT_EMIT\nprivate/path\x1b[31m\xff\n")
+        args = dict(env=dict(env, RUNNER_TEMP=str(work.parent)), capture_output=True)
+        result = run(command, **args)
+        if status == 0:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(target.exists())
+            return
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        raw = target.read_bytes()
+        self.assertLess(len(raw), 4096)
+        for token in (b"DO_NOT_EMIT", b"private/path", b"::warning::", b"InteropVeil"):
+            self.assertNotIn(token, raw + result.stderr)
+        record = json.loads(raw)
+        self.assertEqual(record["head"], env["GITHUB_SHA"])
+        self.assertEqual(record["service_exit"], status)
+        self.assertIn("[redacted]", record["stderr_tail"])
+        self.assertIn("stage=" + record["stage"], result.stderr.decode())
+        self.assertIn(record["reason"], result.stderr.decode())
+        self.assertIn("stderr tail", result.stderr.decode())
+        if case == "pair":
+            self.assertEqual(record["stage"], "inventory")
+            self.assertEqual(record["footer"], "validated")
+            self.assertEqual(record["observer_exit"], "0")
+            self.assertEqual(record["class"], "pair")
+            self.assertIn("Expected 63, observed 65", record["reason"])
+            self.assertTrue(any("observed 65" in line for line in record["stderr_tail"]))
+        elif case == "bad-footer":
+            self.assertEqual(record["stage"], "footer")
+            self.assertEqual(record["footer"], "rejected")
+            self.assertEqual(record["class"], "postcheck-failed")
+        elif case == "memory":
+            self.assertEqual(record["observer_exit"], "134")
+            self.assertEqual(record["class"], "memory")
+        else:
+            self.assertEqual(record["stage"], "module")
+        self.assertNotEqual(run(command, **args).returncode, 0)
+        self.assertEqual(target.read_bytes(), raw)
 
 
 if __name__ == "__main__":
