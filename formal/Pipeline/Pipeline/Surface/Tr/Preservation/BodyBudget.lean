@@ -112,6 +112,10 @@ theorem GuardAt.recombine {t} (left : GuardAt id key cx Δ flags d k e t) (a b :
     | bindFlag _ _ _ _ v _ => exact (separate v left).elim
     | bindInt _ _ _ _ v rest => exact .bindInt name fresh label note (left.recombine a b v) (ir rest)
 
+theorem Guard.recombine {t} (left : Guard id cx key Δ d k e t) (a b : Nat) :
+    ∀ {i j u}, Guard id cx key Δ i j e u → Guard id cx key Δ (a+d) (b+j) e t :=
+  fun other => GuardAt.recombine left a b other
+
 /-- Padding on the left commutes definitionally with each constructor's
 fixed cost. The two bind continuations use the same extended environment. -/
 theorem Body.recombine (left : Body id key cx Δ d k ss e) (a b : Nat) :
