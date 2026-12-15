@@ -91,6 +91,21 @@ def axset(raw):
     return sorted(names)
 
 
+def inventory_digest(rows):
+    return digest(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode())
+
+
+class ParentInventoryError(ValueError):
+    """Private, already parsed differences. Never expose failed rows as a baseline."""
+
+    def __init__(self, rows):
+        self.missing = set(OLD) - rows.keys()
+        self.extra = rows.keys() - set(OLD)
+        self.fingerprint = inventory_digest(rows)
+        super().__init__(f"wrong parent roots (expected {len(OLD)}, observed {len(rows)}): "
+                         f"{sorted(self.missing | self.extra)}")
+
+
 def reports(data, code, stage, previous=None):
     """Require closed log rows. Only Lean's indented line breaks inside arrays may wrap."""
     require(stage in ("parent", "candidate", "audit"), "stage")
@@ -135,6 +150,8 @@ def reports(data, code, stage, previous=None):
         require(rows == {n: previous[n] for n in NEW}, "build and exact audit disagree")
     else:
         expected = set(OLD) | (set(NEW) if stage == "candidate" else set())
+        if stage == "parent" and set(rows) != expected:
+            raise ParentInventoryError(rows)
         require(set(rows) == expected, f"wrong {stage} roots {sorted(set(rows) ^ expected)}")
         require(any(rows.values()), "no dependencies reported anywhere")
         if stage == "candidate":

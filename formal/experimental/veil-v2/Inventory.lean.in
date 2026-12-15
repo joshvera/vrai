@@ -1,0 +1,47 @@
+import InteropVeil
+
+-- The replay instantiates the literal names from the sealed inventory.
+open Lean Elab Command in
+run_cmd
+  let env ← getEnv
+  let kernel := env.toKernelEnv
+  let roots : List Name := [ROOTS]
+  let parts := fun (n : Name) => Json.arr <| n.components.toArray.map fun
+    | .str _ s => Json.str s
+    | .num _ i => toJson i
+    | .anonymous => Json.null
+  let kind := fun (c : ConstantInfo) => match c with
+    | .axiomInfo _ => "axiomInfo"
+    | .defnInfo _ => "defnInfo"
+    | .thmInfo _ => "thmInfo"
+    | .opaqueInfo _ => "opaqueInfo"
+    | .quotInfo _ => "quotInfo"
+    | .inductInfo _ => "inductInfo"
+    | .ctorInfo _ => "ctorInfo"
+    | .recInfo _ => "recInfo"
+  let describe := fun (n : Name) (ci : Option ConstantInfo) =>
+    Json.mkObj [("query", parts n), ("present", toJson ci.isSome),
+      ("found", (ci.map fun c => parts c.name).getD Json.null),
+      ("kind", (ci.map fun c => Json.str (kind c)).getD Json.null),
+      ("rendered", Json.str n.toString), ("internal", toJson n.isInternalDetail)]
+  -- Direct lookup of every literal, including absent and wrong-kind names.
+  let literals := roots.toArray.map fun n => describe n (kernel.find? n)
+  let ns := `InteropVeil
+  let names := kernel.constants.fold (init := #[]) fun acc n _ =>
+    if ns.isPrefixOf n then acc.push n else acc
+  let mut members : Array Json := #[]
+  for n in names.qsort Name.lt do
+    let deps := (← collectAxioms n).qsort Name.lt
+    members := members.push <| Json.mkObj [
+      ("kernel", describe n (kernel.find? n)), ("lookup", describe n (env.find? n)),
+      ("deps", Json.arr (deps.map fun a => Json.str a.toString))]
+  let some dir ← IO.getEnv "VEIL_PRIVATE_DIR" | throwError "missing private directory"
+  let some bind ← IO.getEnv "VEIL_INPUT_SHA256" | throwError "missing input binding"
+  unless dir.startsWith "/" do throwError "absolute directory required"
+  let data := Json.mkObj [("case", Json.str "parent"), ("inputs", Json.str bind),
+    ("version", Json.str Lean.versionString), ("revision", Json.str Lean.githash),
+    ("literals", Json.arr literals), ("members", Json.arr members)]
+  -- The owner supplies a fresh, prevalidated, disjoint 0700 directory. No cwd fallback.
+  IO.FS.withFile (System.FilePath.mk dir / "observer.json") .writeNew fun h => do
+    h.putStrLn data.compress
+    h.flush

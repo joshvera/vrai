@@ -2,6 +2,11 @@ name: Experimental Veil V2 verification
 on:
   workflow_dispatch:
     inputs:
+      recovery_head:
+        description: 'Experimental inventory only on codex/veil-recovery. Supply the full reviewed branch SHA and source-only mode. Leave empty for protected main.'
+        type: string
+        required: false
+        default: ''
       lake_mode:
         description: 'Lake packages only. source-only disables Lake build caches. Third-party tools may still download binaries.'
         type: choice
@@ -20,6 +25,7 @@ jobs:
       github.repository == 'joshvera/vrai' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
+      inputs.recovery_head == '' &&
       github.event.repository.default_branch == 'main' &&
       github.ref_protected &&
       github.workflow_sha == github.sha
@@ -28,7 +34,8 @@ jobs:
     env:
       VEIL_MODE: ${{ inputs.lake_mode }}
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - &checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         timeout-minutes: 5
         with:
           ref: ${{ github.sha }}
@@ -39,13 +46,14 @@ jobs:
             /formal/experimental/veil-v2/
             /formal/Interop/Veil/lake-manifest.json
 
-      - name: Check the experimental inputs
+      - &integrity
+        name: Check the experimental inputs
         id: integrity
         shell: bash
         run: |
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo 'a121836a451cdae0d10722233e09c426ee61d375dcc5870ad0022899e0ccde8e  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo 'c3a4e777829a39fd863ed857939b159e1caea8dbbe6eb33272609b53ddac4784  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
@@ -82,3 +90,35 @@ jobs:
           path: ${{ runner.temp }}/veil-v2-${{ github.run_id }}-${{ github.run_attempt }}.json
           if-no-files-found: error
           retention-days: 7
+
+  inventory:
+    name: Experimental parent inventory only
+    if: >-
+      github.repository == 'joshvera/vrai' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/veil-recovery' &&
+      github.event.repository.default_branch == 'main' &&
+      github.workflow_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    env:
+      VEIL_MODE: ${{ inputs.lake_mode }}
+      RECOVERY_HEAD: ${{ inputs.recovery_head }}
+    steps:
+      - name: Require the reviewed recovery head and original build mode
+        shell: bash
+        run: |
+          [[ "$RECOVERY_HEAD" == "$GITHUB_SHA" && "$VEIL_MODE" == source-only ]]
+      - *checkout
+      - *integrity
+      - name: Replay the cold parent and inspect the imported namespace
+        id: replay
+        timeout-minutes: 310
+        working-directory: ci/experimental/veil-v2
+        shell: bash
+        run: bash launch.sh inventory
+      - name: Explain the original inventory decision without publishing rows
+        if: always() && steps.integrity.outcome == 'success'
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+        run: python3 -I -B ci/experimental/veil-v2/replay.py --explain

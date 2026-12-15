@@ -6,7 +6,16 @@ umask 077
 
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
 [[ "$GITHUB_REPOSITORY" == joshvera/vrai && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
-[[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
+if [[ $# == 0 ]]; then
+  [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
+  driver=runner.py
+elif [[ $# == 1 && "$1" == inventory ]]; then
+  [[ "$GITHUB_REF" == refs/heads/codex/veil-recovery && "$VEIL_MODE" == source-only ]]
+  [[ "$RECOVERY_HEAD" =~ ^[0-9a-f]{40}$ && "$RECOVERY_HEAD" == "$GITHUB_SHA" ]]
+  driver=replay.py
+else
+  exit 1
+fi
 [[ "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
 [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
@@ -29,4 +38,5 @@ exec sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type
   GITHUB_REF="$GITHUB_REF" GITHUB_REF_PROTECTED="$GITHUB_REF_PROTECTED" \
   GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" \
   GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
-  /usr/bin/python3 -I -B "$PWD/runner.py"
+  GITHUB_SHA="$GITHUB_SHA" RECOVERY_HEAD="${RECOVERY_HEAD:-}" \
+  /usr/bin/python3 -I -B "$PWD/$driver"

@@ -17,7 +17,23 @@ EXPECTED = {
 def dispatch(env):
     if any(env.get(key) != value for key, value in EXPECTED.items()):
         raise RuntimeError("expected a protected main manual run")
-    selected = {key: env[key] for key in EXPECTED}
+    return run_identity(env, EXPECTED)
+
+
+def replay_dispatch(env):
+    """Separate admission for the receipt-free experiment only."""
+    branch = "refs/heads/codex/veil-recovery"
+    expected = {key: value for key, value in EXPECTED.items() if key != "GITHUB_REF_PROTECTED"}
+    expected.update(GITHUB_REF=branch, VEIL_MODE="source-only")
+    head = env.get("GITHUB_SHA", "")
+    if (any(env.get(k) != v for k, v in expected.items())
+            or not re.fullmatch("[0-9a-f]{40}", head) or env.get("RECOVERY_HEAD") != head):
+        raise RuntimeError("expected pinned parent-only recovery dispatch")
+    return run_identity(env, dict(expected, GITHUB_SHA=head, RECOVERY_HEAD=head))
+
+
+def run_identity(env, expected):
+    selected = dict(expected)
     for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
         if not re.fullmatch("[0-9]+", env.get(key, "")):
             raise RuntimeError("missing run identity")
@@ -26,11 +42,18 @@ def dispatch(env):
 
 
 def check_limits():
+    return check_service(dispatch(os.environ))
+
+
+def check_replay_limits():
+    return check_service(replay_dispatch(os.environ))
+
+
+def check_service(selected):
     if (sys.platform != "linux" or os.uname().machine != "x86_64"
             or os.geteuid() == 0 or os.getuid() != os.geteuid()
             or os.getegid() == 0):
         raise RuntimeError("expected an unprivileged hosted Linux x64 process")
-    selected = dispatch(os.environ)
     unit = f"veil-v2-{selected['GITHUB_RUN_ID']}-{selected['GITHUB_RUN_ATTEMPT']}.service"
     inspect_group(Path("/proc/self"), Path("/sys/fs/cgroup"), os.getpid(), unit)
     return selected
