@@ -138,11 +138,10 @@ private theorem moved_size {q method fn sz p}
         t.size.depth < sz.depth := by
   simp only [functionSize,recv,args,act,Option.bind_eq_bind,Option.bind_eq_some_iff,
     pure,Option.some.injEq] at hit
-  obtain ⟨_,_,_,_,_,_,ok,rfl,_,_,t,run,_,_,rfl⟩ := hit
   cases method
-  · change (none : Option Unit) = some _ at ok
-    cases ok
-  · exact ⟨rfl,t,run,child_depth (xs := [leaf,t.size,leaf]) (.tail _ (.head _))⟩
+  · simp [guard, failure] at hit
+  · obtain ⟨_,_,_,_,_,_,_,rfl,_,_,t,run,_,_,rfl⟩ := hit
+    exact ⟨rfl,t,run,child_depth (xs := [leaf,t.size,leaf]) (.tail _ (.head _))⟩
 
 private theorem method_input {file : SourceFile} {p}
     (v : Valid g m src) (hf : g.files = [file]) (mem : h ∈ file.ast.items.flatMap headers)
