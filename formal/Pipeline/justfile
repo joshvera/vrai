@@ -17,7 +17,7 @@ fragment-check exporter mode="complete":
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ReceiverSafety Pipeline.Surface.Tr.Preservation.Reuse
+    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ReceiverSafety Pipeline.Surface.Tr.Preservation.Reuse Pipeline.Surface.Tr.Preservation.Successive Pipeline.Surface.Tr.Preservation.FiniteEdits Pipeline.Surface.Tr.Preservation.Regroup
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
@@ -1321,7 +1321,7 @@ experimental-preservation:
     unary dual remainder edges=3 budget=4 cover=false witness=true""".splitlines()
     mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
 
-    # Reuse has a fixed public inventory. Check each dependency set exactly,
+    # Reuse through Regroup have a fixed public inventory. Check each set exactly,
     # including declarations with no axioms, independent of printed order.
     reuse = {}
     for required, names in [
@@ -1348,6 +1348,26 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.PathExample.middle
         Cases.ReceiverSafety.Flat.Recursive.PathExample.twice
         Cases.ReceiverSafety.Flat.Recursive.PathExample.withMiddle
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.pairs
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.splitActions
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Site
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.rebuild
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.roundTrip
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.nil
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.keep
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.group
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Ready
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Grouping
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.typed_flat
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.literal
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.shift
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.mixedArms
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.nestedArms
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.edits
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.swapped
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.dropped
         """),
         ({"propext"}, """
         Cases.ReceiverSafety.Flat.Recursive.GuardPath
@@ -1355,9 +1375,16 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.locate
         Cases.ReceiverSafety.Flat.Recursive.sourceFrame
         Cases.ReceiverSafety.Flat.Recursive.targetFrame
+        Cases.ReceiverSafety.Flat.Recursive.edit
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.stale_widths
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
         """),
         ({"propext", "Quot.sound"}, """
         Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.append
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay_eq
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.grouped
         """),
         ({"propext", "Classical.choice", "Quot.sound"}, """
         Cases.Reuse.segment
@@ -1409,6 +1436,22 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.replacement_step
         Cases.ReceiverSafety.Flat.Recursive.RebuildExample.regroup
         Cases.ReceiverSafety.Flat.Recursive.PathExample.repeat_failure
+        Cases.ReceiverSafety.Flat.Recursive.Along.reopen
+        Cases.ReceiverSafety.Flat.Recursive.successive_step
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.staggered
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.observe
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Preserved
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.finite_step
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.finite_round_trip
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.masked_history
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Ready.run
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.source_tail
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.target_tail
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Grouping.observe_eq
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.stable
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.regroup_step
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.mixed_history
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.discriminate_regrouping
         """),
     ]:
         for name in names.split():
@@ -1417,7 +1460,7 @@ experimental-preservation:
             reuse[name] = required
     audits.extend(reuse)
 
-    if len(reuse) != 77 or len(set(audits)) != 1219 or len(set(observations)) != 702:
+    if len(reuse) != 120 or len(set(audits)) != 1262 or len(set(observations)) != 702:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
