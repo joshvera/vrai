@@ -285,6 +285,85 @@ theorem touching_control :
     obtain ⟨_,clean,_⟩ := iff.mp safe
     simp [raw] at clean
 
+private def closedTest (x y : Int) : SExpr :=
+  .mk (.binary .lt (.mk (.int x) ⟨141,160⟩) (.mk (.int y) ⟨167,168⟩)) ⟨141,168⟩
+
+/-- A closed comparison can disable this result without disabling its siblings. -/
+def guardedAt (x y : Int) : SExpr :=
+  branch (closedTest x y)
+
+private def guardMarks : TypeWrites :=
+  [(⟨141,168⟩,.flag),(⟨167,168⟩,.number),(⟨141,160⟩,.number)]
+
+/-- Add the syntax by union. The original leaf and forest rules are unchanged. -/
+def WithGuard (e : SExpr) : Prop := Leaf e ∨ ∃ x y, e = guardedAt x y
+
+theorem withGuard : Supports WithGuard := by
+  apply supported.union
+  rintro e ⟨x,y,rfl⟩
+  constructor
+  · intro m d k _ _ depth fuel
+    obtain ⟨d,rfl⟩ : ∃ a, d = a+3 := ⟨d-3,by omega⟩
+    obtain ⟨k,rfl⟩ : ∃ a, k = a+10 := ⟨k-10,by omega⟩
+    refine ⟨returned 171 ++ guardMarks, ?_⟩
+    constructor
+    · constructor <;> constructor <;>
+        simp [guardedAt,branch,Expr.sp,returned,guardMarks,Syntax.Inside,Mixed.Distinct,
+          List.pairwise_cons,Span.mk.injEq]
+    · intro s h id st slots _
+      rw [Check.stepBranchAt]
+      let test := closedTest x y
+      have tree : LocalTail.Test "" test ⟨guardMarks,[]⟩ 2 :=
+        .compare _ (.inl rfl) (.lit x _) (.lit y _)
+      refine Recording.require_result (m+6) 171 2 ⟨133,169⟩ ⟨131,183⟩ test slots ?_
+      intro t a
+      exact tree.run (d := m+24) ⟨a.ready,by simp [LocalTail.Present]⟩ (by omega)
+    · intro id cx Δ _ _ hits dispatch _
+      refine .block _ _ (.require _ (.lt _ (.lit x ?_) (.lit y ?_) ?_ ?_)
+        (.ret _ _ rfl (hits _ (.head _)) (.lit 2 ?_)))
+      all_goals apply dispatch; unfold Syntax.Inside; dsimp [Expr.sp] <;> decide
+  · intro s method d ρ σ
+    rcases d with _ | (_ | (_ | d)) <;> rfl
+
+def guardedSample (x y : Int) : List SExpr :=
+  [result 115 0, anyAt ⟨125,194⟩ [guardedAt x y, result 183 1], result 195 0]
+
+private theorem guarded_shape (x y : Int) : ChoiceShape.Forest WithGuard anyAt (guardedSample x y) := by
+  have firstArm : ChoiceShape.Forest WithGuard anyAt [result 115 0] :=
+    .cons (Or.inl (Leaf.lit 115 0)) .nil
+  have inner : ChoiceShape.Forest WithGuard anyAt [guardedAt x y, result 183 1] :=
+    .cons (Or.inr ⟨x,y,rfl⟩) (.cons (Or.inl (Leaf.lit 183 1)) .nil)
+  exact firstArm.append (.fork (⟨125,194⟩ : Span) inner (.cons (Or.inl (Leaf.lit 195 0)) .nil))
+
+/-- Equality disables the nested return. Strict inequality reaches 2 and violates safe.
+The repeated zeros and both siblings remain in order. -/
+theorem guarded_control :
+    (∃ src ps t, Valid (graph [] (choice (guardedSample 1 1))) "demo" src ∧
+      Corresponds (graph [] (choice (guardedSample 1 1))) src ps t ∧
+      successors src (row "n" 0) = ([0,1,0].map (row "n"),false) ∧ SafeC t.model.M) ∧
+    (∃ src ps t, Valid (graph [] (choice (guardedSample 0 1))) "demo" src ∧
+      Corresponds (graph [] (choice (guardedSample 0 1))) src ps t ∧
+      successors src (row "n" 0) = ([0,2,1,0].map (row "n"),false) ∧ ¬ SafeC t.model.M) := by
+  constructor
+  · have obs : observed (graph [] (choice (guardedSample 1 1))) 0 ([0,1,0].map (row "n"),false) := by
+      rw [observed_iff]
+      decide +kernel
+    obtain ⟨src,v,raw⟩ := obs
+    obtain ⟨ps,t,c,_,_,iff⟩ := withGuard.safety (guarded_shape 1 1) v
+    exact ⟨src,ps,t,v,c,raw,iff.mpr ⟨[0,1,0],raw,by decide,by simp⟩⟩
+  · have obs : observed (graph [] (choice (guardedSample 0 1))) 0 ([0,2,1,0].map (row "n"),false) := by
+      rw [observed_iff]
+      decide +kernel
+    obtain ⟨src,v,raw⟩ := obs
+    obtain ⟨ps,t,c,_,_,iff⟩ := withGuard.safety (guarded_shape 0 1) v
+    refine ⟨src,ps,t,v,c,raw,fun safe => ?_⟩
+    obtain ⟨ns,done,_,bound⟩ := iff.mp safe
+    have two : row "n" 2 ∈ ns.map (row "n") := by rw [← (Prod.mk.inj (raw.symm.trans done)).1]; simp
+    obtain ⟨n,mem,h⟩ := List.mem_map.mp two
+    have eq : n = 2 := by simpa [row] using h
+    have := bound n mem
+    omega
+
 end DirectSafety
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases
