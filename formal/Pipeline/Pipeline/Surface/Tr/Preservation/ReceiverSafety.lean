@@ -439,7 +439,7 @@ private theorem retained_choice {req : InputFile} {t : TFull} {es ps} (P : Typed
   have built : stepActOf last .int src.next.resolved Γ true = .ok (Ta.any ts) := by
     have decl := next_decl (ss := []) (e := choice es) v
     rw [selected_block (st := last) (i := implementation [] (choice es))
-      (ss := []) (e := choice es) (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl)
+      (ss := []) (e := choice es) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
     unfold blockTr choice
     rw [trBlockA.eq_def]

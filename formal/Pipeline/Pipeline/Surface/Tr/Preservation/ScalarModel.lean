@@ -98,7 +98,7 @@ theorem accepted {req : InputFile} (v : Valid (requestFor req q) req.key src) :
     exact layout.slot
   have decl := next_decl (ss := stmts q) (e := useX) v
   have exactStep := (selected_block (st := last) (i := implementation (stmts q) useX)
-    (ss := stmts q) (e := useX) (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl) (by rw [decl])
+    (ss := stmts q) (e := useX) (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl])
     layout.plain.effects).trans ((forms q reads.1 dispatch locals).2 l)
   refine ⟨t,c,names,?_⟩
   obtain ⟨other,_,run,_,_,_,_,_,_,kept,ty,_⟩ := c

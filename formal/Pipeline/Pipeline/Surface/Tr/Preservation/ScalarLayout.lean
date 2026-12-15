@@ -49,8 +49,9 @@ theorem fits_method (v : Valid (a.atMethod m b q) "demo" src) : i64 q = true :=
 theorem fits_at (v : Valid (a.atBlock b q) "demo" src) : i64 q = true :=
   fits_method (m := .standard) (a := a) (b := b) (q := q) v
 
-theorem fits (v : Valid (a.input q) "demo" src) : i64 q = true :=
-  fits_at (a := a) (b := ⟨112,233⟩) (q := q) v
+theorem fits {req : InputFile} (v : Valid (a.input q req) req.key src) : i64 q = true :=
+  fits_file (a := a) (d := { Outer.standard with selection := req }) (o := 42) (p := .standard)
+    (m := .standard) (b := ⟨112,233⟩) (q := q) v
 
 private theorem size_eq (m : MethodSites) (b : Span) (a : Sites) (q : Int) (fit : i64 q = true) (s : Schema) (r : Requests) :
     functionSize s r true (m.header b (a.body q) a.result).2 =
@@ -126,9 +127,9 @@ theorem valid_at (a : Sites) (b : Span) (q : Int) :
     (∃ src, Valid (a.atBlock b q) "demo" src) ↔ wellFormed (a.atBlock b q) ∧ i64 q = true :=
   valid_method a .standard b q
 
-theorem valid_iff (a : Sites) (q : Int) :
-    (∃ src, Valid (a.input q) "demo" src) ↔ wellFormed (a.input q) ∧ i64 q = true :=
-  valid_at a ⟨112,233⟩ q
+theorem valid_iff (a : Sites) (q : Int) (req : InputFile := .demo) :
+    (∃ src, Valid (a.input q req) req.key src) ↔ wellFormed (a.input q req) ∧ i64 q = true :=
+  valid_file a { Outer.standard with selection := req } 42 .standard .standard ⟨112,233⟩ q
 
 private theorem forms {region : Span} (loc : a.InRegion region) (q : Int) {id st}
     (hits : Mixed.Reads id (Capture.stepCx st) a.writes)
@@ -188,15 +189,19 @@ theorem trace_method (wf : wellFormed (a.atMethod m b q)) :
     MethodSites.TraceIn m b (a.body q) a.result a.writes a.paths :=
   trace_in (p := .standard) (a := a) (m := m) (b := b) (q := q) wf
 
-theorem trace_at (wf : wellFormed (a.atBlock b q)) :
-    Trace (a.body q) a.result a.writes a.paths := by
-  have loc := (places_method (m := .standard) (b := b) (a := a) (q := q) wf).1
-  exact ⟨loc.types,loc.names,fun slots => recordings_in loc 99971 _ slots rfl,
+private theorem standard_trace (loc : a.InRegion ⟨89,233⟩) (q : Int) :
+    Trace (a.body q) a.result a.writes a.paths :=
+  ⟨loc.types,loc.names,fun slots => recordings_in loc 99971 _ slots rfl,
     fun hits dispatch names => (forms loc q hits dispatch names).1⟩
 
-theorem trace (wf : wellFormed (a.input q)) :
+theorem trace_at (wf : wellFormed (a.atBlock b q)) :
     Trace (a.body q) a.result a.writes a.paths :=
-  trace_at (b := ⟨112,233⟩) wf
+  standard_trace (places_method (m := .standard) (b := b) (a := a) (q := q) wf).1 q
+
+theorem trace {req : InputFile} (wf : wellFormed (a.input q req)) :
+    Trace (a.body q) a.result a.writes a.paths :=
+  standard_trace (places_file (d := { Outer.standard with selection := req }) (o := 42)
+    (p := .standard) (m := .standard) (b := ⟨112,233⟩) (a := a) (q := q) wf).1 q
 
 theorem accepted_file (v : Valid (a.atFile d o p m b q) d.selection.key src) :
     ∃ t, MethodSites.CorrespondsIn (name := d.selection.key) m.extent (a.atFile d o p m b q) src a.writes t ∧ t.invNames = ["safe"] ∧
@@ -236,11 +241,12 @@ theorem accepted_at (v : Valid (a.atBlock b q) "demo" src) :
         (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") :=
   accepted_method (m := .standard) (a := a) (b := b) (q := q) v
 
-theorem accepted (v : Valid (a.input q) "demo" src) :
-    ∃ t, Corresponds (a.input q) src a.writes t ∧ t.invNames = ["safe"] ∧
+theorem accepted {req : InputFile} (v : Valid (a.input q req) req.key src) :
+    ∃ t, Corresponds (name := req.key) (a.input q req) src a.writes t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target (step q) ∧
-      ∃ last, Front.run (a.input q) "demo" = .ok last ∧
+      ∃ last, Front.run (a.input q req) req.key = .ok last ∧
         (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") :=
-  accepted_at (a := a) (q := q) (b := ⟨112,233⟩) v
+  accepted_file (a := a) (q := q) (b := ⟨112,233⟩) (d := { Outer.standard with selection := req })
+    (o := 42) (p := .standard) (m := .standard) v
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo.Sites

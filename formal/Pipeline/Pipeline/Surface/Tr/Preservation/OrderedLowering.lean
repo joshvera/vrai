@@ -108,7 +108,7 @@ private theorem selected {req : InputFile} {src : Source} {last : Check.St} {ts 
     stepActOf last .int src.next.resolved Γ true = .ok (Ta.any ts) := by
   have decl := next_decl v
   rw [selected_block (st := last) (i := implementation [] (choice es)) (ss := []) (e := choice es)
-    (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl) (by rw [decl]) layout.plain.effects]
+    (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl]) layout.plain.effects]
   exact translate trArms
 
 private theorem formsOf {cx d k} (form : Body id "n" cx Γ (d+1) (k+3) [] (choice es)) :

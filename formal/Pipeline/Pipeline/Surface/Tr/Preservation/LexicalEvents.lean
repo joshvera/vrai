@@ -156,7 +156,7 @@ theorem retained {req : InputFile} (v : Valid (modelFor req es) req.key src)
   have built : stepActOf last .int src.next.resolved Γ true = .ok act := by
     have decl := next_decl (ss := [lexicalLet]) (e := choiceOf es) v
     rw [selected_block (st := last) (i := implementation [lexicalLet] (choiceOf es))
-      (ss := [lexicalLet]) (e := choiceOf es) (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl)
+      (ss := [lexicalLet]) (e := choiceOf es) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
     exact tr
   obtain ⟨a,next,p,r,_,hit,_,_,modelEq,_⟩ := kept

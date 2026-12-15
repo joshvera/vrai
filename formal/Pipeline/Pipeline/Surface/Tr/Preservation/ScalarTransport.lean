@@ -16,10 +16,8 @@ def state (n : Int) : SpockIR.Val := .struct 1 [.int n]
 
 def context (p : SpockIR.Program) : SpockIR.Ctx := { prog := p, consts := #[] }
 
-/-- Change only the model token. The concrete byte recognizer continues
-to check the original export, including its name. -/
-def fixtureFor (name : String) (q : Int) : SpockIR.Program :=
-  { fixture q with model := { (fixture q).model with name := name } }
+/-- The structured reference and recognizer use the same selected token. -/
+def fixtureFor (name : String) (q : Int) := fixture q name
 
 theorem reset (name : String) (q : Int) : (context (fixtureFor name q)).initStates = .ok [state 0] := by
   change SpockIR.collect (SpockIR.outs (stepD (sem (context (fixtureFor name q)) maxDepth)

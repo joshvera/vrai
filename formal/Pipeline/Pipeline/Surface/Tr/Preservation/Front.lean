@@ -39,7 +39,7 @@ private theorem step_translation {req : InputFile} (t : Trace ss e ps xs) {id la
   have decl := next_decl v
   have path := (select_methods (i := implementation ss e) (template v)).roles.next.path
   obtain ⟨a,step,_⟩ := selected_step (i := implementation ss e) (ss := ss) (e := e)
-    (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl) (by rw [decl]) layout (t.form reads.1 dispatch locals)
+    (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl]) layout (t.form reads.1 dispatch locals)
   rw [Binding.resolved,decl,path] at step
   exact ⟨a,step⟩
 
@@ -125,7 +125,7 @@ theorem Trace.accepted {req : InputFile} (trace : Trace ss e ps xs) (v : Valid (
   have decl := next_decl v
   exact ⟨t,last,id,front,state,layout,reads,full,acceptEq.trans full,typed,kept,int,
     retained_next (i := implementation ss e) (ss := ss) (e := e) (sp := ⟨112,233⟩)
-      (template v) (by rw [decl]; rfl) (by rw [decl]) layout (trace.form reads.1 dispatch locals) kept int⟩
+      v (by rw [decl]; rfl) (by rw [decl]) layout (trace.form reads.1 dispatch locals) kept int⟩
 
 theorem strict_accepted {req : InputFile} (v : Valid (guardedFor req strict) req.key src) :
     ∃ t, Corresponds (name := req.key) (guardedFor req strict) src strictWrites t := strict_trace.accepted v

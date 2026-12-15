@@ -494,9 +494,9 @@ theorem relocate_at {b : Sites} {otherBlock : Span} {other : Source}
   exact ⟨t,u,h.standard,k.standard,eq,raw⟩
 
 /- The original fixed-block statements specialize the same proof. -/
-structure Preserved (a : Sites) (q : Int) (src : Source) (t : TFull) : Prop where
-  valid : Valid (a.input q) "demo" src
-  translated : Corresponds (a.input q) src a.writes t
+structure Preserved (a : Sites) (q : Int) (src : Source) (t : TFull) (req : InputFile := .demo) : Prop where
+  valid : Valid (a.input q req) req.key src
+  translated : Corresponds (name := req.key) (a.input q req) src a.writes t
   named : src.constraint.path = ["S","allowed"] ∧ src.invariant.path = ["S","safe"] ∧
     t.invNames = ["safe"]
   exactModel : t.model.M = Capture.target (step q)
@@ -505,15 +505,17 @@ structure Preserved (a : Sites) (q : Int) (src : Source) (t : TFull) : Prop wher
     t.model.M.evA (fun _ => none) t.model.M.init = ([.int 0],false)
   all : ∀ n, Reading q src t.model.M n
 
-theorem preserve (v : Valid (a.input q) "demo" src) : ∃ t, Preserved a q src t := by
-  obtain ⟨t,h⟩ := preserve_at (outer := ⟨112,233⟩) (a := a) (q := q) v
+theorem preserve {req : InputFile} (v : Valid (a.input q req) req.key src) : ∃ t, Preserved a q src t req := by
+  obtain ⟨t,h⟩ := preserve_file (d := { Outer.standard with selection := req }) (o := 42)
+    (p := .standard) (m := .standard) (outer := ⟨112,233⟩) (a := a) (q := q) v
   exact ⟨t,v,h.translated,h.named,h.exactModel,h.lowered,h.reset,h.all⟩
 
 namespace Preserved
-variable (h : Preserved a q src t)
+variable {req : InputFile} (h : Preserved a q src t req)
 include h
 
-private theorem at_standard : PreservedAt a ⟨112,233⟩ q src t :=
+private theorem at_standard :
+    PreservedFile a { Outer.standard with selection := req } 42 .standard .standard ⟨112,233⟩ q src t :=
   ⟨h.valid,h.translated,h.named,h.exactModel,h.lowered,h.reset,h.all⟩
 
 theorem edges {n : Int} (origin : n = 0 ∨ n = q) :
@@ -533,7 +535,7 @@ theorem verdict :
 
 theorem endpoint :
     (expansion (successors src (row "n" q)) = some [row "n" q] ↔ q ≤ i64max-2) ∧
-    (¬ q ≤ i64max-2 → Failed (Export.fixture q) q src t) ∧
+    (¬ q ≤ i64max-2 → Failed (Export.fixtureFor req.key q) q src t) ∧
     clean t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) ∧
     isTraceCB t.model.M [.int q,.int q,.int 0] = decide (q ≤ i64max-2) :=
   h.at_standard.endpoint
@@ -541,15 +543,15 @@ theorem endpoint :
 theorem named_results :
     ((∀ s, typedReach t.model.M s → t.model.M.allOf (Pipeline.Model.env s) t.model.M.invs =
       some true) ↔ q < 2) ∧
-    ((∀ s, (Export.context (Export.fixture q)).Reach s →
-      (Export.context (Export.fixture q)).predicate 1 s = .ok true) ↔ q < 2) :=
+    ((∀ s, (Export.context (Export.fixtureFor req.key q)).Reach s →
+      (Export.context (Export.fixtureFor req.key q)).predicate 1 s = .ok true) ↔ q < 2) :=
   h.at_standard.named_results
 
 end Preserved
 
-theorem relocate {b : Sites} {other : Source}
-    (left : Valid (a.input q) "demo" src) (right : Valid (b.input q) "demo" other) :
-    ∃ t u, Preserved a q src t ∧ Preserved b q other u ∧ t.model.M = u.model.M ∧
+theorem relocate {req another : InputFile} {b : Sites} {other : Source}
+    (left : Valid (a.input q req) req.key src) (right : Valid (b.input q another) another.key other) :
+    ∃ t u, Preserved a q src t req ∧ Preserved b q other u another ∧ t.model.M = u.model.M ∧
       ∀ n, successors src (row "n" n) = successors other (row "n" n) := by
   obtain ⟨t,h⟩ := preserve left
   obtain ⟨u,k⟩ := preserve right

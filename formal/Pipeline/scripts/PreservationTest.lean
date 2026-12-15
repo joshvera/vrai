@@ -22,6 +22,7 @@ import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 import Pipeline.Surface.Tr.Preservation.SelectorControl
 import Pipeline.Surface.Tr.Preservation.SelectionReplay
 import Pipeline.Surface.Tr.Preservation.SelectionLayout
+import Pipeline.Surface.Tr.Preservation.SelectionPlacement
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
@@ -669,6 +670,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``bounded_at, ``reselect, ``SelectorControl.crossed_export, ``SelectorControl.replay,
       ``SelectorControl.shadow, ``SelectorControl.duplicate,
       ``SelectorControl.moved_replay, ``SelectorControl.moved_outcomes,
+      ``ScalarDemo.Export.exact_program_for, ``ScalarDemo.Export.rejects_name,
+      ``ScalarDemo.Export.checked_for, ``ScalarDemo.recognized_for,
+      ``read_methods_at, ``bounded_methods, ``method_template,
+      ``SelectorControl.placement, ``SelectorControl.selected_labels,
       ``Corresponds.expansion_agreement,
       ``BlockAt.MethodSites.CorrespondsIn.expansion_agreement,
       ``ExpansionAgreement.deadlock, ``ExpansionAgreement.enabled,

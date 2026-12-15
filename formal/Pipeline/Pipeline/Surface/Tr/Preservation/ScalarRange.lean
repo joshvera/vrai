@@ -121,14 +121,18 @@ theorem supported (q : Int) (req : InputFile := .demo) :
     exact ⟨src,family v⟩
 
 /-- Recognition alone cannot put an out-of-range literal in the fragment. -/
-theorem recognized {bytes : String} (pass : Export.check bytes = some q) :
-    (∃ p src t, Export.decode bytes = .ok p ∧ Family p q src t) ↔ i64 q = true := by
+theorem recognized_for (req : InputFile) {bytes : String} (pass : Export.checkFor req.key bytes = some q) :
+    (∃ p src t, Export.decode bytes = .ok p ∧ Family p q src t req) ↔ i64 q = true := by
   constructor
   · rintro ⟨_,_,_,_,h⟩
     exact fits h.link.scalar.valid
   · intro fit
-    obtain ⟨src,t,h⟩ := (supported q).mpr fit
-    exact ⟨_,src,t,Export.checked.mp pass,h⟩
+    obtain ⟨src,t,h⟩ := (supported q req).mpr fit
+    exact ⟨_,src,t,Export.checked_for.mp pass,h⟩
+
+theorem recognized {bytes : String} (pass : Export.check bytes = some q) :
+    (∃ p src t, Export.decode bytes = .ok p ∧ Family p q src t) ↔ i64 q = true :=
+  recognized_for .demo pass
 
 namespace Family
 variable {req : InputFile} (h : Family p q src t req)

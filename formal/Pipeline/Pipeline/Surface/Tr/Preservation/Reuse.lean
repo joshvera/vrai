@@ -106,7 +106,7 @@ private theorem retained {req : InputFile} (trace : Trace [] (choice es) ps xs)
   have built : stepActOf last .int src.next.resolved Γ true = .ok (Ta.any ts) := by
     have decl := next_decl (ss := []) (e := choice es) v
     rw [selected_block (st := last) (i := implementation [] (choice es))
-      (ss := []) (e := choice es) (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl)
+      (ss := []) (e := choice es) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
     unfold blockTr choice
     rw [trBlockA.eq_def]
@@ -473,7 +473,9 @@ def children := [shiftSite 158 1 (-1),shiftSite 178 1 (-2),shiftSite 198 1 (-1)]
 
 def steps := [guardedAt 115 225 (.add 1 1) children]
 
-def request := graph [] (choice steps)
+def nestedFor (req : InputFile) := graphAt req [] (choice steps)
+
+def request := nestedFor .demo
 
 def runSource (s : Schema) (n : Int) (i j : Nat) :=
   action s true 15 (receiver "n" n)
@@ -493,8 +495,8 @@ private theorem determined {v x y} (a : BooleanResult v x) (b : BooleanResult v 
 
 /-- n + 1 < 1 enables the three shifts at the minimum and at -1,
 disables at zero, and fails before any child runs at the maximum. -/
-theorem control :
-    ∃ src t as test bs, Valid request "demo" src ∧ accept request "demo" = .ok t ∧
+theorem control (req : InputFile := .demo) :
+    ∃ src t as test bs, Valid (nestedFor req) req.key src ∧ accept (nestedFor req) req.key = .ok t ∧
       t.model.M.next = .any as ∧ as[0]? = some (.req test (.any bs)) ∧
       Guarded src.layout t.model.M.cfg 115 (.add 1 1) children test bs ∧
       evalM t.model.M.cfg .empty (targetEnv i64min) test = .ok (.bool true) ∧
@@ -504,12 +506,14 @@ theorem control :
       seen i64min 0 1 [] true ∧ seen i64min 1 1 [] true ∧ seen i64min 2 1 [] true ∧
       seen (-1) 0 3 [-2,-3,-2] false ∧ seen 0 0 3 [] false ∧
       seen i64max 0 3 [] true ∧ seen i64max 1 0 [] true := by
-  have parts : (bounded request "demo").map (fun s =>
+  have parts : (bounded (nestedFor req) req.key).map (fun s =>
       let read := runSource s.layout
       [read i64min 0 1,read i64min 1 1,read i64min 2 1,read (-1) 0 3,
         read 0 0 3,read i64max 0 3,read i64max 1 0]) =
       some [([],true),([],true),([],true),([-2,-3,-2].map (row "n"),false),
-        ([],false),([],true),([],true)] := by decide +kernel
+        ([],false),([],true),([],true)] := by
+    rw [nestedFor,bounded_at]
+    decide +kernel
   obtain ⟨src,bound,hits⟩ := Option.map_eq_some_iff.mp parts
   have v := bounded_iff.mp bound
   have shape := CheckedBranches.guard (w := fun _ => 1) 115 225 (.add 1 1)
@@ -529,8 +533,8 @@ theorem control :
 
 /-- The enabled guard does not hide the mutation. Both adjacent failures
 mask it on every cut, but taking just the second child exposes the change. -/
-theorem dropped_error :
-    ∃ src t as test bs, Valid request "demo" src ∧ accept request "demo" = .ok t ∧
+theorem dropped_error (req : InputFile := .demo) :
+    ∃ src t as test bs, Valid (nestedFor req) req.key src ∧ accept (nestedFor req) req.key = .ok t ∧
       t.model.M.next = .any as ∧ as[0]? = some (.req test (.any bs)) ∧
       Guarded src.layout t.model.M.cfg 115 (.add 1 1) children test bs ∧
       evalM t.model.M.cfg .empty (targetEnv i64min) test = .ok (.bool true) ∧
@@ -540,7 +544,7 @@ theorem dropped_error :
       runTarget t.model.M.cfg test bad i64min 1 1 = ([],false) ∧
       ¬ Same "n" (runSource src.layout i64min 1 1)
         (runTarget t.model.M.cfg test bad i64min 1 1) := by
-  obtain ⟨src,t,as,test,bs,v,ok,next,slot,g,on,_,_,l,m,r,_⟩ := control
+  obtain ⟨src,t,as,test,bs,v,ok,next,slot,g,on,_,_,l,m,r,_⟩ := control req
   refine ⟨src,t,as,test,bs,v,ok,next,slot,g,on,?_⟩
   have len : bs.length = 3 := g.children.cuts.1
   rcases bs with _ | ⟨a,_ | ⟨b,_ | ⟨c,_ | ⟨d,rest⟩⟩⟩⟩

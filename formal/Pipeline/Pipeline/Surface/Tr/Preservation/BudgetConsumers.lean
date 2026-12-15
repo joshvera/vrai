@@ -121,7 +121,7 @@ theorem caller {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.
   have decl := next_decl (ss := []) (e := choice steps) v
   have picked : stepActOf last .int src.next.resolved Γ true = .ok b := by
     rw [selected_block (st := last) (i := implementation [] (choice steps))
-      (ss := []) (e := choice steps) (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl)
+      (ss := []) (e := choice steps) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
     exact built
   refine ⟨a,hit,fun {ρ η} env => ⟨agree env,?_⟩⟩
@@ -264,7 +264,7 @@ theorem caller {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.
   have decl := next_decl (ss := []) (e := choice steps) v
   have picked : stepActOf last .int src.next.resolved Γ true = .ok b := by
     rw [selected_block (st := last) (i := implementation [] (choice steps))
-      (ss := []) (e := choice steps) (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl)
+      (ss := []) (e := choice steps) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
     exact built
   obtain ⟨i,n,p,r,_,matchNext,_,_,model,_⟩ := kept
