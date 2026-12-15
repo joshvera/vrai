@@ -289,8 +289,8 @@ open _root_.Surface TypedTLA
 open ReceiverSafety.Flat.Recursive.ChoiceOutcomes
 open SpockIR (i64max)
 
-example {ss e ps xs src} (h : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src) :
-    ∃ t, BudgetAgreement ss e ps xs src t :=
+example {req : InputFile} {ss e ps xs src} (h : Trace ss e ps xs) (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, BudgetAgreement req ss e ps xs src t :=
   h.allBudgets v
 
 -- Saturate opposite axes with spare capacity. Combining the two tight
@@ -314,7 +314,7 @@ example : ∃ st id, ∀ d k,
 
 -- This trace has a shadowed local and is outside the receiver-only forest.
 example : ∃ src t, Valid (graph [] letChoice) "demo" src ∧
-    BudgetAgreement [] letChoice choiceWrites letNames src t ∧
+    BudgetAgreement .demo [] letChoice choiceWrites letNames src t ∧
     t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 2,.int 1,.int 2,.int 1],false) ∧
     t.model.M.evA (targetEnv i64max) t.model.M.next = ([.int 1,.int 2,.int 1],true) := by
   obtain ⟨src,u,v,c,normal,overflow,_⟩ := let_choice_control
@@ -331,9 +331,9 @@ namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Re
 open _root_.Surface TypedTLA
 open SpockIR (i64max)
 
-example {es : List SExpr} {src : Source} (shape : SiteChoices es)
-    (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ w ps f t, CheckedBranches w es ps f ∧ BudgetAgreement [] (choice es) ps [] src t ∧
+example {req : InputFile} {es : List SExpr} {src : Source} (shape : SiteChoices es)
+    (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ w ps f t, CheckedBranches w es ps f ∧ BudgetAgreement req [] (choice es) ps [] src t ∧
       ∃ as, t.model.M.next = .any as ∧ ∀ n,
         sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
         targetEvents t.model.M.cfg n 15 as = (f n).map Order.typed :=
@@ -362,7 +362,7 @@ example : SiteChoices (siteSteps 1) ∧
   ⟨siteShape 1,by decide +kernel⟩
 
 example : ∃ src w ps f t, Valid (graph [] (choice (siteSteps 0))) "demo" src ∧
-    CheckedBranches w (siteSteps 0) ps f ∧ BudgetAgreement [] (choice (siteSteps 0)) ps [] src t ∧
+    CheckedBranches w (siteSteps 0) ps f ∧ BudgetAgreement .demo [] (choice (siteSteps 0)) ps [] src t ∧
     t.model.M.evA (targetEnv (-1)) t.model.M.next = ([.int 0,.int 1,.int 7,.int 7],false) ∧
     t.model.M.evA (targetEnv (i64max-1)) t.model.M.next = ([.int i64max,.int 7,.int 7],false) ∧
     t.model.M.evA (targetEnv i64max) t.model.M.next = ([.int 7,.int 7],true) := by
