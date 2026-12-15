@@ -27,6 +27,7 @@ import Pipeline.Surface.Tr.Preservation.ForestSites
 import Pipeline.Surface.Tr.Preservation.ChoiceBridge
 import Pipeline.Surface.Tr.Preservation.ChoiceForest
 import Pipeline.Surface.Tr.Preservation.ChoiceBounds
+import Pipeline.Surface.Tr.Preservation.SelectedForest
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -787,6 +788,16 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceBridge.Plan.preserves,
       ``ChoiceBridge.Arms.valid_bounds,
       ``ChoiceBridge.translate_preserves_of_valid,
+      ``ForestSelection.unique,
+      ``ForestSelection.body_iff,
+      ``ForestSelection.onNext_iff,
+      ``ForestSelection.selected_iff,
+      ``ForestSelection.duplicate_control,
+      ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.translate_preserves_of_selected_forest,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_control,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.append,
       ``ReceiverSafety.Flat.Recursive.compose,
       ``ReceiverSafety.Flat.Recursive.CutExample.firstGroup,
