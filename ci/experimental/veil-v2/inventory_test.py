@@ -306,6 +306,36 @@ class Inventory(unittest.TestCase):
             self.assertIn("service limits recheck", out.getvalue())
             self.assertNotIn(inventory.MESSAGES["exact"], out.getvalue())
 
+    def test_failed_build_summary_only_reports_filtered_locations_and_categories(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            work = root/"veil-v2-1-1"
+            marker = work/"candidate-check"
+            private = marker/"diagnostic"
+            private.mkdir(parents=True)
+            hosted.save(work/"progress.json", "candidate")
+            hosted.save(marker/"progress.json", "build")
+            log = private/"build.log"
+            log.write_bytes(b"warning: unknown identifier\n"
+                            b"error: /private/DO_NOT_EMIT/InteropVeil.lean:501:6: Type mismatch\n"
+                            b"secret term\n::warning::DO_NOT_EMIT\n"
+                            b"error: InteropVeil.lean:509:1: Unknown identifier DO_NOT_EMIT\n"
+                            b"error: DO_NOT_EMIT.lean:44:2: secret\n"
+                            b"error: Lean exited with code 1\n")
+            env = dict(environment(), GITHUB_JOB="compare", RUNNER_TEMP=str(root),
+                       REPLAY_OUTCOME="failure", GITHUB_OUTPUT=str(root/"output"))
+            result = subprocess.run([sys.executable, "-I", "-B", replay.__file__, "--comparison-status"],
+                                    env=env, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            raw = (root/"veil-inventory-1-1.json").read_bytes()
+            self.assertEqual(json.loads(raw)["build_errors"],
+                             ["InteropVeil.lean:501:6 type", "InteropVeil.lean:509:1 resolution"])
+            for token in (b"private", b"DO_NOT_EMIT", b"secret", b"::warning::"):
+                self.assertNotIn(token, raw + result.stdout + result.stderr)
+            log.rename(private/"original")
+            log.symlink_to(private/"original")
+            self.assertEqual(replay.build_errors(marker), ["unavailable"])
+
     def test_failed_comparison_export_never_signals_upload_readiness(self):
         def interrupt_write():
             # Limit only the reporter child. The JSON buffer fails on close.

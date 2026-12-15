@@ -295,23 +295,35 @@ def read_code(path, allowed):
     return "invalid"
 
 
+def private_tail(path, limit):
+    try:
+        require(path.resolve(strict=True) == path and path.is_file(), "private log path")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+            info = os.fstat(f.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1,
+                    "private log ownership")
+            start = max(0, info.st_size - limit)
+            f.seek(start)
+            return f.read(limit).split(b"\n")[int(start > 0):]
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def build_errors(marker):
+    lines = private_tail(marker/"diagnostic"/"build.log", observer_status.OUTPUT_BYTES)
+    if lines is None:
+        return ["unavailable"]
+    return observer_status.build_diagnostics(lines)
+
+
 def stderr_tail(work):
     # Subprocesses share this stream. Reconstruct only whole, recognized lines
     # from constants. Never interpolate an exception, path or compiler message.
     allowed = {f"Veil stage={step}" for step in STEPS}
     allowed.update("Veil refusal. " + refusal_reason(code)
                    for code in inventory.MESSAGES if code != "exact")
-    path = work/"service.stderr"
-    try:
-        require(path.resolve(strict=True) == path and path.is_file(), "stderr path")
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-            info = os.fstat(f.fileno())
-            require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1,
-                    "stderr ownership")
-            start = max(0, info.st_size - 4096)
-            f.seek(start)
-            lines = f.read(4096).split(b"\n")[int(start > 0):]
-    except (OSError, RuntimeError, ValueError):
+    lines = private_tail(work/"service.stderr", 4096)
+    if lines is None:
         return ["[unavailable]"]
     safe = {line.encode(): line for line in allowed}
     if lines and lines[-1] == b"":
@@ -374,6 +386,11 @@ def comparison_status(work, selected):
         marker = work/(subject + "-check")
         stage = read_code(marker/"progress.json", STEPS)
         status, category = observer_status.result(marker, stage, "invalid", "failure", read_code)
+    extra = {}
+    if subject == "candidate" and stage == "build":
+        extra["build_errors"] = build_errors(marker)
+        for error in extra["build_errors"]:
+            print(f"Candidate build diagnostic: {error}")
     if success:
         print("Compared 65 parent and 69 candidate theorems. Both equation types, shared "
               "dependencies and four audited additions matched. Strict inventory still refused.")
@@ -383,7 +400,7 @@ def comparison_status(work, selected):
                       subject=subject, parent=gate.PARENT, candidate=gate.HEAD, audit=gate.AUDIT,
                       observer_exit=status if subject != "service" else None,
                       observer_class=category if subject != "service" else None,
-                      strict_inventory="refused" if success else "unconfirmed")
+                      strict_inventory="refused" if success else "unconfirmed", **extra)
     return 0 if success else 1
 
 

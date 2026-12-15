@@ -82,3 +82,40 @@ def result(work, stage, decision, outcome, read_code):
         if status.startswith("-") != (category == "signal"):
             category = "invalid"
     return status, category
+
+
+# Lake and direct Lean put the error prefix on opposite sides of the location.
+# Only reconstruct bounded locations in known sources and fixed error families.
+BUILD_LOCATION = re.compile(
+    rb"^(?:(error(?:\([^)]{1,96}\))?): )?(?:[^\n]{0,1024}[/\\])?"
+    rb"(InteropVeil|VeilSafety|System|Veil|AuditV2)\.lean:([1-9]\d{0,3}):(\d{1,3}): "
+    rb"(?(1)|error(?:\([^)]{1,96}\))?: )", re.I)
+BUILD_FAMILIES = {
+    **SPECIAL,
+    "inference": rb"failed to infer|cannot infer|don't know how to synthesize|implicit argument",
+    "tactic": rb"tactic|unsolved goals|rewrite failed|no goals to be solved",
+    "ambiguous": rb"ambiguous",
+    "axioms": rb"axioms other than|sorryax|declaration uses .sorry.",
+    "field": rb"invalid field|invalid projection",
+    **FAMILIES,
+}
+
+
+def build_diagnostics(lines):
+    errors = []
+    fallback = "unclassified"
+    for raw in lines:
+        line = re.sub(rb"\x1b\[[0-9;]*m", b"", raw[:4096])
+        hit = BUILD_LOCATION.match(line)
+        if not hit:
+            if line.startswith(b"error:") and fallback == "unclassified":
+                fallback = next((k for k, pattern in SPECIAL.items()
+                                 if re.search(pattern, line.lower())), "unclassified")
+            continue
+        message = line[hit.end():].lower()
+        category = next((k for k, pattern in BUILD_FAMILIES.items()
+                         if re.search(pattern, message)), "lean")
+        errors.append(f"{hit[2].decode('ascii')}.lean:{int(hit[3])}:{int(hit[4])} {category}")
+        if len(errors) == 6:
+            break
+    return errors or [fallback]
