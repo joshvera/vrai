@@ -9,10 +9,10 @@ AUDITOR = HERE.parents[2] / "formal/experimental/veil-v2/AuditV2.lean"
 # The subjects are reconstructed Git trees. Neither requires a published commit.
 ANCHOR = "a19a7596b2a54ae3261b6ddfd50ce190d364d464"
 PARENT = "c0be7be5aca4b640aed2624a73fac73e2ec8ee96"
-HEAD = "9c4b8d2d5940abe0ec36fd2ae96efcf574b9b4a7"
+HEAD = "02116f5922f63904eb4577eff7822422648e077a"
 SOURCE = {
     PARENT: "a1a90428b67d505acbe3011791a36af799800bdb0ed1d38b7e6fd6a7cf277ef0",
-    HEAD: "a0e254932f1cf5e2a0cbd1e77c7dd8004caab23980a4d3afee0ee1b4085988b2",
+    HEAD: "bf1bb9a0cc98f6a4b30465fe4747b12d430d4cdee9003a8f9b8b82e2517e31b3",
 }
 AUDIT = "24eb4335d9c0681e2fbda63677682c58e5c1dc958d55144abd518e3d2c780acd"
 LOCK = "742791464d61b87e3c5caa565a648b6e89dcdbdd88a15770de982550a5cf7de7"

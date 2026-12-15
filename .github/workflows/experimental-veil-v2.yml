@@ -66,7 +66,7 @@ jobs:
           if [[ "$GITHUB_JOB" == observer ]]; then exec >/dev/null 2>&1; fi
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo '65c0f859993c86d2f4f940c8bbcfb27789b7d63d95286d3fe59eb85c06c3470d  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo '08c67ad39d3b2ff20490f4927bc6942fe5465743e0dad1a8199554f253cf5af2  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
