@@ -6,6 +6,8 @@
 
 Main [`0e5269a379bca406170ef5230fa67bd679b787e7`][main] · 264 models · 557 requests, including 151 temporal requests.
 
+**Approximation.** The [stage ledger](approximation-ledger.tsv) uses the first column below as its key. [Reading the classifications](#reading-the-classifications) explains the comparison and the check.
+
 **Reading the evidence.** **Proved** means a merged Lean theorem for every input satisfying the stated premises. **In progress** identifies a partial result, a demo or an open PR. **Open** links to the outstanding obligation. A successful run, a typed result conditional on translation success, or an IR-only theorem cannot establish a source guarantee.
 
 * [#248][248] starts at [independent validity][valid] of a parsed graph. The scalar cases below require a single unit, one model, one record with a single `Int` field, at most 256 nodes and depth 16, an explicit spec selecting closed init and unary next, one constraint, one invariant and deadlock checking on. No additional requests are allowed. For [`FieldSequence`][fieldseq], other headers must satisfy `Guarded.Prior`. [Retention][retains] checks the selected bodies and names. The parser and exporter remain trusted.
@@ -157,6 +159,20 @@ Property counts use effective requests, excluding synthetic refinement checks an
 | `almost_surely` | [open][248] | [open][249] | [open][273] | 4 / 4 |
 | `positively_all` | [open][248] | [open][249] | [open][273] | 3 / 3 |
 | `positively_exists` | [open][248] | [open][249] | [open][273] | 1 / 1 |
+
+## Reading the classifications
+
+The categories adapt [Code Proof's translation ledger](https://github.com/facebookresearch/code-proof/blob/main/skills/code-proof/breeze/references/translation.md). Each label applies only to the observation and domain in its justification. For example, retaining the name and body of a request says nothing about the result of running it. Read the proof status above separately.
+
+* `source` compares Lean's source evaluator with Spock's engine on corresponding inputs. Settings and temporal operators compare the cited model or formula semantics on the same states, paths or finite supports, with total atoms unless the entry discusses errors.
+* `typed` compares the surface translator's result with the source operation or requested obligations. Local operator comparisons take corresponding operands.
+* `ir` compares Lean's `Pipeline.IR` lowering with the typed model, expression or action. A successful action lowering can coexist with a refused whole model. Entries identify export fixtures explicitly.
+
+The first side of each comparison is **exact** if it preserves the stated observation, **over-approximate** if it admits extra possibilities and **under-approximate** if it retains only a subset. Request lists count obligations. Fairness conditions determine admissible paths. **Unknown** includes unsupported forms and gaps such as a success-only implication when errors matter. A translation refusal alone gives no inclusion result.
+
+**Divergent** flags a concrete difference in meaning. Consider an `any` whose first arm overflows and whose second returns a literal. Lean's raw result includes that candidate and a failure flag. Spock search stops at the error. Preserving the raw result through typed translation leaves the engine's first-error behavior to check separately.
+
+Run `just approximation-ledger` for counts by stage and negative controls. Gate runs the [checker](check_approximation.py) through [Python test discovery](../../ci/test_approximation_ledger.py). Every construct needs all three stages, a justification and one or more space-separated repository `file:line` citations per stage. If any proof column says **proved**, explain each divergence in the TSV's `note` field. The checker verifies locations. Reviewers check that the cited code still supports the classification.
 
 [248]: https://github.com/joshvera/vrai/issues/248
 [249]: https://github.com/joshvera/vrai/issues/249
