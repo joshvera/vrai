@@ -150,22 +150,55 @@ private theorem fieldCost {id cx d k op p rhs sp t}
     cases lhs with
     | field => omega
 
--- Invert this particular form, without claiming that the executable
--- translator needs the same minimum fuel.
-private theorem liftCost {id cx d k} (h : Body id "n" cx Γ d k [] (choice liftSteps)) :
-    7 ≤ d ∧ 19 ≤ k := by
-  cases h with
-  | any _ _ arms =>
+-- Invert the constructors at the common sibling budget. The guard and its
+-- nested choice impose separate lower bounds, even if the guard is false.
+private theorem armCosts {es f D K} (forest : Forest es f D K) {id : Nat} {cx : Cx} :
+    ∀ d k : Nat, (∀ a ∈ es, Body id "n" cx Γ d (k+1) [] a) →
+      D ≤ d+1 ∧ K ≤ k+3 := by
+  induction forest with
+  | nil => intro d k _; omega
+  | lit p b _ _ ih =>
+    intro d k arms
+    have rest := ih d k (fun a m => arms a (.tail _ m))
     cases arms _ (.head _) with
-    | block _ _ block =>
-      cases block with
-      | require _ _ tail =>
+    | ret _ _ _ _ num =>
+      cases num with
+      | lit => omega
+  | shift p q _ _ ih =>
+    intro d k arms
+    have rest := ih d k (fun a m => arms a (.tail _ m))
+    cases arms _ (.head _) with
+    | ret _ _ _ _ num =>
+      have cost := fieldCost num
+      omega
+  | guarded p r q b _ _ _ _ _ child sibling =>
+    intro d k arms
+    have rest := sibling d k (fun a m => arms a (.tail _ m))
+    cases arms _ (.head _) with
+    | block _ _ body =>
+      cases body with
+      | require _ test tail =>
         cases tail with
-        | any _ _ children =>
-          cases children _ (.head _) with
-          | ret _ _ _ _ num =>
-            have cost := fieldCost num
+        | any _ _ inside =>
+          have nested := child _ _ inside
+          cases test with
+          | lt _ sum _ _ _ =>
+            have cost := fieldCost sum
             omega
+
+private theorem forestMinimum {es f D K} (forest : Forest es f D K) {id cx d k}
+    (body : Body id "n" cx Γ d k [] (choice es)) : D ≤ d ∧ K ≤ k := by
+  cases body with
+  | any _ _ arms => exact armCosts forest _ _ arms
+
+/-- The source and translation budgets of the retained request suffice.
+The existing traversal supplies the fixed form without any budget premise. -/
+theorem forestFits {es f D K} {src : Source} (forest : Forest es f D K)
+    (v : Valid (graph [] (choice es)) "demo" src) : D ≤ 16 ∧ K ≤ 1000 := by
+  obtain ⟨ps,shape,_⟩ := buildForest forest
+  have trace := checked_traversal shape v
+  obtain ⟨last,id,_,_,_,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
+  exact forestMinimum forest (trace.form reads.1 dispatch locals)
 
 theorem forestControl :
     ∃ src st id, Valid (graph [] (choice liftSteps)) "demo" src ∧
@@ -189,8 +222,8 @@ theorem forestControl :
   obtain ⟨ps,shape,build⟩ := forestLift liftShape v (by decide) (by decide)
   obtain ⟨st,id,front,state,_,recorded,_,_,_,dispatch,_⟩ := (checked_traversal shape v).front v
   exact ⟨src,st,id,v,front,state,build recorded dispatch 7 19 (by decide) (by decide),
-    fun h => (by decide : ¬ 7 ≤ 6) (liftCost h).1,
-    fun h => (by decide : ¬ 19 ≤ 18) (liftCost h).2, by decide, active, masked, failed⟩
+    fun h => (by decide : ¬ 7 ≤ 6) (forestMinimum liftShape h).1,
+    fun h => (by decide : ¬ 19 ≤ 18) (forestMinimum liftShape h).2, by decide, active, masked, failed⟩
 
 open TypedTLA
 
@@ -265,6 +298,33 @@ theorem forestJoint {es f D K} {src : Source}
               (evalActionM elabCfg (targetEnv n) a.a) :=
   forestPreserves forestLift forest v depth fuel
 
+/-- Independent validity and the indexed syntax alone give the retained
+model and preservation at every sufficient pair. The converse bounds
+are exact for Body, not a minimum fuel claim about blockTr. -/
+theorem forestAll {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
+      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src last t ∧ t.model.S = .int ∧
+      (∀ d k, Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ↔ D ≤ d ∧ K ≤ k) ∧
+      (∀ d k, D ≤ d → K ≤ k →
+        Preserves src.layout d k Γ (Capture.stepCx last) "n" [] (choice es)) ∧
+      ∀ k, K ≤ k → ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice es) = .ok a ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next ∧
+          ∀ d, D ≤ d →
+            execute src.layout d (receiver "n" n) [] (choice es) = successors src (row "n" n) ∧
+            Same "n" (execute src.layout d (receiver "n" n) [] (choice es))
+              (evalActionM elabCfg (targetEnv n) a.a) := by
+  obtain ⟨depth,fuel⟩ := forestFits forest v
+  obtain ⟨ps,last,id,t,shape,front,state,reads,disp,layout,acc,typed,kept,ty,forms,stable⟩ :=
+    forestJoint forest v depth fuel
+  refine ⟨ps,last,id,t,shape,front,state,reads,disp,layout,acc,typed,kept,ty,?_,?_,stable⟩
+  · intro d k
+    exact ⟨fun h => forestMinimum forest h,fun h => (forms d k h.1 h.2).1⟩
+  · exact fun d k hd hk => (forms d k hd hk).2
+
 /-- Transfer the three source observations from forestControl to one action
 per fuel. The false guard masks an overflowing child, while guard overflow
 keeps both equal siblings and sets the error bit. -/
@@ -279,8 +339,8 @@ theorem forestJointControl :
         evalActionM elabCfg (targetEnv i64max) a.a = ([.int 7,.int 7],true) ∧
         ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next := by
   obtain ⟨src,_,_,v,_,_,_,_,_,_,active,masked,failed⟩ := forestControl
-  obtain ⟨_,last,_,t,_,front,_,_,_,_,acc,_,kept,_,_,stable⟩ :=
-    forestJoint liftShape v (by decide) (by decide)
+  obtain ⟨_,last,_,t,_,front,_,_,_,_,acc,_,kept,_,_,_,stable⟩ :=
+    forestAll liftShape v
   refine ⟨src,last,t,v,front,acc,kept,?_⟩
   intro k hk
   obtain ⟨a,hit,agree⟩ := stable k hk
@@ -332,8 +392,8 @@ example :
   simp only [List.cons.injEq] at hits
   obtain ⟨active,masked,normal,_⟩ := hits
   refine ⟨src,v,shape,active,masked,normal,?_⟩
-  obtain ⟨_,last,_,t,_,front,_,_,_,_,acc,_,_,_,_,stable⟩ :=
-    forestJoint shape v (by decide) (by decide)
+  obtain ⟨_,last,_,t,_,front,_,_,_,_,acc,_,_,_,_,_,stable⟩ :=
+    forestAll shape v
   obtain ⟨a,hit,agree⟩ := stable 19 (by decide)
   obtain ⟨eqA,runA⟩ := agree (i64max-1)
   obtain ⟨eqM,runM⟩ := agree i64max

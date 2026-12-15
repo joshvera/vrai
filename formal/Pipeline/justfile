@@ -1483,8 +1483,10 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.control
         Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestLift
         Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestControl
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestFits
         Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves
         Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestAll
         Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl
         Cases.Reuse.segment
         Cases.Reuse.Cuts
@@ -1589,7 +1591,7 @@ experimental-preservation:
             reuse[name] = required
     audits.extend(reuse)
 
-    if len(reuse) != 215 or len(set(audits)) != 1370 or len(set(observations)) != 709:
+    if len(reuse) != 217 or len(set(audits)) != 1372 or len(set(observations)) != 709:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
