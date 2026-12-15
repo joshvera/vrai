@@ -104,6 +104,33 @@ class Transcript(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fragment.check(bad, self.exporter, self.names)
 
+    def test_wrapped_build_reports_preserve_the_harness_audits(self):
+        report = ("info: Composed.lean:1026:0: 'Composed.Examples.ConservativeMutants."
+                  "handleShape_conservative' depends on axioms: [propext,\n"
+                  " Classical.choice,\n Quot.sound]\n")
+        expected = fragment.check(self.log, self.exporter, self.names)
+        self.assertEqual(fragment.check(report * 2 + self.log, self.exporter, self.names), expected)
+        with self.assertRaises(ValueError):
+            fragment.check(self.log.replace("Classical.choice, ", "Classical.choice,\n "),
+                           self.exporter, self.names)
+
+    def test_wrapping_cannot_hide_an_axiom_or_consume_another_record(self):
+        prefix = "info: 'Example' depends on axioms: [propext,\n"
+        for tail, error in (
+            (" sorryAx]", "sorry in fragment build"),
+            (" unsafeAxiom,\n Quot.sound]", "unexpected axioms"),
+            (" Classical.choice,\n native_decide]", "unexpected axioms"),
+            (" Classical.choice,", "malformed axiom report"),
+            (" Classical.choice", "malformed axiom report"),
+            ("\n Quot.sound]", "malformed axiom report"),
+            (" Quot.sound] extra", "malformed axiom report"),
+            ("rejected depth 17\n Quot.sound]", "malformed axiom report"),
+            (" Example.other: [propext]\n Quot.sound]", "malformed axiom report"),
+            ("Quot.sound]", "malformed axiom report"),
+        ):
+            with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, error):
+                fragment.check(prefix + tail + "\n" + self.log, self.exporter, self.names)
+
     def test_changed_controls_even_with_same_count(self):
         for control in ("rejected depth 17", "bounds valid", "same-type E[0]", "bare Some Front.run",
                         "effect threaded accept ok", "effect receiver trFx refused"):

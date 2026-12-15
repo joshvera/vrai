@@ -29,22 +29,32 @@ def check_axioms(value: str) -> None:
 
 
 def check(log: str, exporter: str, names: list[str]) -> list[str]:
-    lines = [line for line in log.splitlines() if line.strip()]
+    lines = log.splitlines()
     if any("sorryAx" in line or ("declaration uses" in line and "sorry" in line) for line in lines):
         raise ValueError("sorry in fragment build")
     markers = [i for i, line in enumerate(lines) if line.startswith(COMMAND)]
     if len(markers) != 1 or lines[markers[0]] != f"{COMMAND}'{exporter}' 'complete'":
         raise ValueError("expected exactly one complete invocation with the built exporter")
     start = markers[0]
-    for line in lines[:start]:
+    build = iter(lines[:start])
+    for line in build:
         if "depends on axioms: " in line:
-            check_axioms(line.split("depends on axioms: ", 1)[1])
+            # Lean 4.37 wraps long #print axioms lists after a comma. Only
+            # consume indented continuations within the build output.
+            value = line.split("depends on axioms: ", 1)[1]
+            while value.endswith(","):
+                continuation = next(build, "")
+                if not continuation.startswith(" "):
+                    raise ValueError(f"malformed axiom report: {value}")
+                value += continuation
+            check_axioms(value)
         if (re.search(r"\b\w+(?:\.\w+)+: \[.*\]$", line) or line.startswith(("rejected ", "effect "))
                 or any(key in line for key in (" valid {", " accept ok,", " Front.run ", " failed:",
                                                " E[0] ", "ordered-types E,", "source unexpectedly accepted"))):
             raise ValueError(f"result before harness: {line}")
 
-    audits = lines[start + 1:start + 1 + len(names)]
+    results = [line for line in lines[start + 1:] if line.strip()]
+    audits = results[:len(names)]
     for name, line in zip(names, audits, strict=True):
         actual, _, axioms = line.partition(": ")
         if actual != name:
@@ -52,7 +62,7 @@ def check(log: str, exporter: str, names: list[str]) -> list[str]:
         check_axioms(axioms)
 
     expected = Counter(CONTROLS.read_text().splitlines())
-    observations = Counter(lines[start + 1 + len(names):])
+    observations = Counter(results[len(names):])
     if len(expected) != 98 or expected != observations:
         raise ValueError(f"missing={expected - observations}, unexpected={observations - expected}")
     return audits
@@ -61,8 +71,9 @@ def check(log: str, exporter: str, names: list[str]) -> list[str]:
 if __name__ == "__main__":
     audits = check(Path(sys.argv[1]).read_text(), sys.argv[2], declarations(HARNESS.read_text()))
     # Preserve the exact names and trust sets through Witness.Entry.complete
-    # (65209dc2). Later declarations can append under the same axiom policy.
+    # (65209dc2). Lean 4.37 adds Classical.choice to 39 of these reports.
+    # Later declarations can append under the same axiom policy.
     baseline = ("\n".join(audits[:1231]) + "\n").encode()
-    if sha256(baseline).hexdigest() != "99b1b9581f2590a67d610f808253a216df794a1c4ca8e63698b0546f569d41a9":
+    if sha256(baseline).hexdigest() != "a46d9737d940e32e2c0cae855a6401bb7aff976bfd86f71c05f80eeac911b234":
         raise SystemExit("changed baseline declaration inventory or trust sets")
     print(f"Verified {len(audits)} audits and 98 complete fragment controls")
