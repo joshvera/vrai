@@ -16,10 +16,20 @@ fn check_ok(source: &str, model: &str) -> spock_engine::Report {
     report
 }
 
+const GHOST_REFUSAL: &str = "unsupported ghost fields";
+
 fn type_error(source: &str) -> String {
-    match spock_types::load("ghost.spock", source, Some("M")) {
-        Ok(_) => panic!("expected type error, but spec succeeded"),
-        Err(d) => d.message,
+    spock_types::load("ghost.spock", source, Some("M")).unwrap_err().message
+}
+
+fn assert_ghost_error(source: &str, expected: &str) {
+    let err = type_error(source);
+    if cfg!(feature = "experimental-upstream") {
+        // The default refusal also contains "ghost". It cannot witness noninterference.
+        assert_ne!(err, GHOST_REFUSAL);
+        assert!(err.contains(expected), "expected {expected}, got {err}");
+    } else {
+        assert_eq!(err, GHOST_REFUSAL);
     }
 }
 
@@ -83,6 +93,10 @@ model M {
     invariants = [Bank::conservation];
 }
 "#;
+    if !cfg!(feature = "experimental-upstream") {
+        assert_eq!(type_error(src), GHOST_REFUSAL);
+        return;
+    }
     let report = check_ok(src, "M");
     assert!(report.distinct > 1);
 }
@@ -101,8 +115,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    let err = type_error(guard_leak);
-    assert!(err.contains("ghost `#field`"), "got: {err}");
+    assert_ghost_error(guard_leak, "ghost `#field`");
 
     // 2. Direct write of ghost field into non-ghost field.
     let field_leak = r#"
@@ -115,8 +128,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    let err = type_error(field_leak);
-    assert!(err.contains("non-ghost field `x`"), "got: {err}");
+    assert_ghost_error(field_leak, "non-ghost field `x`");
 
     // 3. Indirect write via `let` and destructuring.
     let let_leak = r#"
@@ -130,8 +142,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    let err = type_error(let_leak);
-    assert!(err.contains("ghost `#field`"), "got: {err}");
+    assert_ghost_error(let_leak, "ghost `#field`");
 
     // 4. Indirect flow via pure helper fn.
     let fn_leak = r#"
@@ -145,8 +156,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    let err = type_error(fn_leak);
-    assert!(err.contains("ghost `#field`"), "got: {err}");
+    assert_ghost_error(fn_leak, "ghost `#field`");
 
     // 5. Action `if` branch depending on ghost field.
     let if_leak = r#"
@@ -163,8 +173,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    let err = type_error(if_leak);
-    assert!(err.contains("ghost `#field`"), "got: {err}");
+    assert_ghost_error(if_leak, "ghost `#field`");
 }
 
 #[test]
@@ -178,8 +187,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; invariants = [S::ok]; }
 "#;
-    let err = type_error(missing_hash);
-    assert!(err.contains("ghost field `#g`"), "got: {err}");
+    assert_ghost_error(missing_hash, "ghost field `#g`");
 
     let extra_hash = r#"
 struct S { x: Int, #g: Int }
@@ -190,8 +198,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; invariants = [S::ok]; }
 "#;
-    let err = type_error(extra_hash);
-    assert!(err.contains("not a ghost field"), "got: {err}");
+    assert_ghost_error(extra_hash, "not a ghost field");
 
     let dup = r#"
 struct S { x: Int, #x: Int }
@@ -201,8 +208,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    let err = type_error(dup);
-    assert!(err.contains("both `x` and `#x`"), "got: {err}");
+    assert_ghost_error(dup, "both `x` and `#x`");
 }
 
 #[test]
@@ -245,6 +251,10 @@ model M {
     invariants = [Bank::conservation];
 }
 "#;
+    if !cfg!(feature = "experimental-upstream") {
+        assert_eq!(type_error(src), GHOST_REFUSAL);
+        return;
+    }
     let program = load(src, "M");
     // Trace observes ONLY `bal` (no `#total_deposited` anywhere in the trace).
     let trace_json = concat!(
@@ -280,7 +290,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(closure_leak).contains("ghost"));
+    assert_ghost_error(closure_leak, "ghost");
 
     let stored_closure_leak = r#"
 struct S { f: fn(Int) -> Int, #g: Int }
@@ -290,7 +300,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(stored_closure_leak).contains("ghost"));
+    assert_ghost_error(stored_closure_leak, "ghost");
 
     let fn_ref_leak = r#"
 struct S { x: Int, #g: Int }
@@ -304,7 +314,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(fn_ref_leak).contains("ghost"));
+    assert_ghost_error(fn_ref_leak, "ghost");
 
     let hof_map_leak = r#"
 struct S { xs: Set<Int>, #g: Int }
@@ -314,7 +324,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(hof_map_leak).contains("ghost"));
+    assert_ghost_error(hof_map_leak, "ghost");
 }
 
 #[test]
@@ -331,7 +341,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(set_dedup).contains("ghost"));
+    assert_ghost_error(set_dedup, "ghost");
 
     let set_in = r#"
 struct Inner { a: Int, #h: Int }
@@ -345,7 +355,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(set_in).contains("ghost"));
+    assert_ghost_error(set_in, "ghost");
 
     let map_key = r#"
 struct K { a: Int, #h: Int }
@@ -359,7 +369,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(map_key).contains("ghost"));
+    assert_ghost_error(map_key, "ghost");
 
     let seq_elements = r#"
 struct Inner { a: Int, #h: Int }
@@ -370,7 +380,7 @@ impl S {
 }
 model M { init = S::init; next = S::step; }
 "#;
-    assert!(type_error(seq_elements).contains("ghost"));
+    assert_ghost_error(seq_elements, "ghost");
 }
 
 #[test]
@@ -396,6 +406,10 @@ impl S {
 }
 model M { init = S::init; next = S::step; invariants = [S::ok]; deadlock = false; }
 "#;
+    if !cfg!(feature = "experimental-upstream") {
+        assert_eq!(type_error(src), GHOST_REFUSAL);
+        return;
+    }
     let report = check_ok(src, "M");
     assert_eq!(report.distinct, 3);
 }
@@ -420,6 +434,10 @@ impl S {
 }
 model M { init = S::init; next = S::step; invariants = [S::ok]; }
 "#;
+    if !cfg!(feature = "experimental-upstream") {
+        assert_eq!(type_error(src), GHOST_REFUSAL);
+        return;
+    }
     let p = load(src, "M");
     let jsonl = concat!(
         "{\"state\": {\"m\": [[\"1/3\", 1]], \"inner\": {\"v\": 0, \"#ig\": 10}, \"#g\": 0}}\n",

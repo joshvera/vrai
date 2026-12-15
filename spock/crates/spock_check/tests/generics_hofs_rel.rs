@@ -26,6 +26,8 @@ fn type_error(source: &str) -> String {
     }
 }
 
+const GENERIC_REFUSAL: &str = "unsupported generic functions";
+
 #[test]
 fn generic_fns_inference_turbofish_recursion_and_first_class_values() {
     let src = r#"
@@ -93,8 +95,13 @@ model M {
     invariants = [S::ok];
 }
 "#;
-    let report = check_ok(src, "M");
-    assert_eq!(report.distinct, 1);
+    if cfg!(feature = "experimental-upstream") {
+        let report = check_ok(src, "M");
+        assert_eq!(report.distinct, 1);
+    } else {
+        let err = spock_types::load("generics_hofs_rel.spock", src, Some("M")).unwrap_err();
+        assert_eq!(err.message, GENERIC_REFUSAL);
+    }
 
     let err = type_error(
         r#"
@@ -102,7 +109,11 @@ fn phantom<T>() -> Int { 1 }
 fn use_it() -> Int { phantom() }
 "#,
     );
-    assert!(err.contains("cannot infer type parameter `T`"), "got {err}");
+    if cfg!(feature = "experimental-upstream") {
+        assert!(err.contains("cannot infer type parameter `T`"), "got {err}");
+    } else {
+        assert_eq!(err, GENERIC_REFUSAL);
+    }
 }
 
 #[test]
@@ -313,7 +324,11 @@ impl S {
 model M { init = S::init; next = S::step; }
 "#;
     let err = spock_types::load("poly_fn.spock", poly_fn, Some("M")).unwrap_err();
-    assert!(err.render("poly_fn.spock", poly_fn).contains("monomorphization limit"));
+    if cfg!(feature = "experimental-upstream") {
+        assert!(err.render("poly_fn.spock", poly_fn).contains("monomorphization limit"));
+    } else {
+        assert_eq!(err.message, GENERIC_REFUSAL);
+    }
 
     let poly_type = r#"
 type Nest<T> = Leaf(T) | Wrap(Nest<(T, T)>)

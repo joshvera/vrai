@@ -3989,10 +3989,10 @@ fn outside(
 mod tests {
     use super::{Options, Outcome, SESSION_FIRST_LOG2, Session};
     use crate::store::tests::NO_MEMORY;
-    use crate::threads::tests::{KEPT_STACK, MAPPED, NO_STACK};
+    use crate::threads::tests::{MAPPED, NO_STACK, lock_session_stack};
     use spock_ir::{ActionId, Event, Program, Seen, Value};
     use std::cell::Cell;
-    use std::sync::{PoisonError, atomic::Ordering::Relaxed};
+    use std::sync::atomic::Ordering::Relaxed;
 
     thread_local! {
         /// The log2 of the slots this thread's sessions start with, if not the usual.
@@ -4041,7 +4041,7 @@ model m { init = State::init; next = State::tick; deadlock = false; }
 
     #[test]
     fn sessions_open_at_once_take_one_stack_between_them() {
-        let _kept = KEPT_STACK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _kept = lock_session_stack();
         let (program, tick) = counter();
         let mapped = MAPPED.load(Relaxed);
         let mut sessions: Vec<Session> = (0..100)
@@ -4058,7 +4058,7 @@ model m { init = State::init; next = State::tick; deadlock = false; }
 
     #[test]
     fn a_call_without_a_stack_is_an_error_that_leaves_the_session_as_it_was() {
-        let _kept = KEPT_STACK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _kept = lock_session_stack();
         let (program, tick) = counter();
         let options = Options::default();
         NO_STACK.set(true);
@@ -4084,6 +4084,7 @@ model m { init = State::init; next = State::tick; deadlock = false; }
 
     #[test]
     fn an_open_with_no_memory_for_the_store_is_an_error() {
+        let _kept = lock_session_stack();
         let (program, tick) = counter();
         let options = Options::default();
         NO_MEMORY.set(Some("slots"));
@@ -4103,7 +4104,7 @@ model m { init = State::init; next = State::tick; deadlock = false; }
     /// as no stack does, instead of panicking.
     #[test]
     fn a_push_with_no_memory_to_grow_is_an_error_that_leaves_the_session_as_it_was() {
-        let _kept = KEPT_STACK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _kept = lock_session_stack();
         // Each step interns a set, so the store fills as the session goes.
         let source = "struct State { x: Int, xs: Set<Int> }
 impl State {
@@ -4173,11 +4174,12 @@ fn field_name(program: &Program, i: u32) -> String {
 #[cfg(test)]
 mod naming_tests {
     use super::{Options, Session, step_actions, step_naming_ids};
-    use crate::{Backend, code::Inst};
+    use crate::{Backend, code::Inst, threads::tests::lock_session_stack};
     use spock_ir::ActionId;
 
     #[test]
     fn explicit_names_match_next_sites_and_inference_keeps_leaves() {
+        let _kept = lock_session_stack();
         let cases: &[(&str, &[&str], bool)] = &[
             ("self.take(true)", &["S::inner"], true),
             ("let a = self; let b = a; b.take(true)", &["S::inner"], true),
@@ -4224,7 +4226,7 @@ mod naming_tests {
 #[cfg(test)]
 mod trace_regressions {
     use super::{Enablement, Holds, Options, Outcome, Session, step_actions, step_naming_ids};
-    use crate::{Backend, code::Inst};
+    use crate::{Backend, code::Inst, threads::tests::lock_session_stack};
     use spock_ir::{ActionId, Event, Program, Seen, Trace, Value};
 
     fn model(init: &str, take: &str, next: &str) -> Program {
@@ -4284,12 +4286,14 @@ mod trace_regressions {
 
     #[test]
     fn forwarded_current() {
+        let _kept = lock_session_stack();
         forwarded("self.relay(self)", "S::inner", true);
         forwarded("let a = self; self.relay(a)", "S::inner", true);
     }
 
     #[test]
     fn forwarded_fresh() {
+        let _kept = lock_session_stack();
         forwarded("self.relay(S { n: false })", "S::relay", false);
     }
 
@@ -4336,11 +4340,13 @@ mod trace_regressions {
 
     #[test]
     fn named_entry_explicit() {
+        let _kept = lock_session_stack();
         named_entry(true);
     }
 
     #[test]
     fn named_entry_inferred() {
+        let _kept = lock_session_stack();
         named_entry(false);
     }
 
@@ -4359,12 +4365,14 @@ mod trace_regressions {
 
     #[test]
     fn query_after_divergence() {
+        let _kept = lock_session_stack();
         let (mut session, valid) = diverged();
         assert_eq!(session.enabled(&valid).unwrap().holds, Holds::All);
     }
 
     #[test]
     fn push_after_divergence() {
+        let _kept = lock_session_stack();
         let (mut session, valid) = diverged();
         let p = model(ONE, DIRECT, "self.take(true)");
         let mut fresh = open(&p);
@@ -4377,6 +4385,7 @@ mod trace_regressions {
 
     #[test]
     fn read_error_forgets_unmatched_lines() {
+        let _kept = lock_session_stack();
         let p = model(ONE, DIRECT, "self.take(true)");
         let mut session = open(&p);
         let mut invalid = input(&p, true);
@@ -4394,6 +4403,7 @@ mod trace_regressions {
     #[test]
     fn validate_without_stack_preserves_session() {
         use crate::threads::tests::NO_STACK;
+        let _kept = lock_session_stack();
         let p = model(ONE, DIRECT, "self.take(true)");
         let mut session = open(&p);
         session.push(&initial()).unwrap();
@@ -4412,6 +4422,7 @@ mod trace_regressions {
 
     #[test]
     fn initial_truncation() {
+        let _kept = lock_session_stack();
         let p = model(BOTH, DIRECT, "self.take(self.n)");
         let mut session = open(&p);
         let steps = session.enabled_steps_classified(1).unwrap();
@@ -4424,6 +4435,7 @@ mod trace_regressions {
 
     #[test]
     fn successor_truncation() {
+        let _kept = lock_session_stack();
         let p = model(ONE, "x: Int) -> S { self }", "any i in 0..=64 { self.take(i) }");
         let mut session = open(&p);
         assert_eq!(session.input_catalog(1).unwrap().len(), 65);
@@ -4437,6 +4449,7 @@ mod trace_regressions {
 
     #[test]
     fn universal_inputs_at_drive_bound() {
+        let _kept = lock_session_stack();
         let p = model(ONE, "x: Int) -> S { self }", "any i in 0..=128 { self.take(i) }");
         let mut session = open(&p);
         assert_eq!(session.push(&initial()), Ok(1));
@@ -4448,6 +4461,7 @@ mod trace_regressions {
 
     #[test]
     fn truncated_successors_keep_per_input_support() {
+        let _kept = lock_session_stack();
         let p = model(
             BOTH,
             "x: Int) -> S { self }",
@@ -4469,6 +4483,7 @@ mod trace_regressions {
 
     #[test]
     fn incomplete_frontier_cannot_prove_universal_support() {
+        let _kept = lock_session_stack();
         let source = "struct S { n: Int }
             impl S {
                 action init() -> S { any i in 0..=64 { S { n: i } } }
@@ -4491,6 +4506,7 @@ mod trace_regressions {
 
     #[test]
     fn complete_frontier() {
+        let _kept = lock_session_stack();
         let p = model(BOTH, DIRECT, "self.take(true)");
         let mut session = open(&p);
         let steps = session.enabled_steps_classified(2).unwrap();
@@ -4510,6 +4526,7 @@ mod trace_regressions {
 
     #[test]
     fn classified_state_arguments() {
+        let _kept = lock_session_stack();
         let p = model(BOTH, "x: S) -> S { self }", "self.take(self)");
         let mut session = open(&p);
         assert_eq!(session.push(&initial()), Ok(2));
@@ -4520,6 +4537,7 @@ mod trace_regressions {
 
     #[test]
     fn catalog_state_arguments() {
+        let _kept = lock_session_stack();
         let p = model(BOTH, "x: S) -> S { self }", "self.take(self)");
         let found = open(&p).input_catalog(8).unwrap();
         two_states(&p, found.into_iter().map(|s| s.args).collect());
@@ -4527,6 +4545,7 @@ mod trace_regressions {
 
     #[test]
     fn plain_same_successor() {
+        let _kept = lock_session_stack();
         let p = model(BOTH, "x: S) -> S { S { n: true } }", "self.take(self)");
         let found = open(&p).enabled_steps(8).unwrap();
         two_states(&p, found.into_iter().map(|s| s.args).collect());
@@ -4534,6 +4553,7 @@ mod trace_regressions {
 
     #[test]
     fn equal_state_from_register_and_receiver() {
+        let _kept = lock_session_stack();
         let p =
             model(ONE, "x: S) -> S { self }", "any { self.take(self), self.take(S { n: false }) }");
         let mut session = open(&p);

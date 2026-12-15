@@ -159,6 +159,11 @@ model m {
     invariants = [State::invariants_hold];
 }
 "#;
+    if !cfg!(feature = "experimental-upstream") {
+        let err = spock_types::load("parity.spock", src, Some("m")).unwrap_err();
+        assert_eq!(err.message, "unsupported generic functions");
+        return;
+    }
     let (oracle_n, opt_n) = assert_all_backends_agree(src, true);
     assert!(oracle_n > 1);
     assert_eq!(oracle_n, opt_n);
@@ -219,6 +224,11 @@ model m {
     invariants = [State::bounds];
 }
 "#;
+    if !cfg!(feature = "experimental-upstream") {
+        let err = spock_types::load("parity.spock", src, Some("m")).unwrap_err();
+        assert_eq!(err.message, "unsupported ghost fields");
+        return;
+    }
     let (oracle_n, opt_n) = assert_all_backends_agree(src, true);
     // Without COI, `#log` distinguishes every interleaving of up to 3 x-steps and 3 y-steps:
     // sum_{i=0..=3, j=0..=3} C(i+j, i) = C(8, 4) - 1 = 69 distinct states.
@@ -320,8 +330,13 @@ impl S {{
 model m {{ init = S::init; next = S::step; invariants = [S::ok]; }}
 "#
         );
-        let program = spock_types::load("coi_err.spock", &src, Some("m"))
-            .unwrap_or_else(|d| panic!("{label}: {}", d.render("coi_err.spock", &src)));
+        let loaded = spock_types::load("coi_err.spock", &src, Some("m"));
+        if fname.starts_with('#') && !cfg!(feature = "experimental-upstream") {
+            assert_eq!(loaded.unwrap_err().message, "unsupported ghost fields", "{label}");
+            continue;
+        }
+        let program =
+            loaded.unwrap_or_else(|d| panic!("{label}: {}", d.render("coi_err.spock", &src)));
         let exact = spock_engine::check(
             &program,
             &Options { workers: 1, progress: false, coi: false, por: false, ..Options::default() },

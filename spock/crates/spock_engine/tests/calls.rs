@@ -147,8 +147,17 @@ fn composable_actions_returning_primitives_and_tuples() {
     let prog = load(src, "m");
     let report = check_both(&prog);
     assert_eq!(report.outcome, Outcome::Ok);
-    // With default COI, dead `heads: Bool` is projected out: 3 states (`delivered == acks in 0..=2`).
-    assert_eq!(report.distinct, 3);
+    // The default keeps both values of heads, with one worker and with four.
+    assert_eq!(report.distinct, 6);
+    // Opting into COI projects out heads, leaving delivered == acks in 0..=2.
+    for workers in [1, 4] {
+        let reduced = spock_engine::check(
+            &prog,
+            &spock_engine::Options { workers, coi: true, ..spock_engine::Options::exact() },
+        );
+        assert_eq!(reduced.outcome, Outcome::Ok);
+        assert_eq!(reduced.distinct, 3);
+    }
     // Exact unreduced BFS explores (heads in {false, true}) x (0..=2) = 6 states.
     let exact = spock_engine::check(
         &prog,
