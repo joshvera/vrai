@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       compare_candidate:
-        description: 'Compare the pinned parent and candidate with both equation types checked. Source-only diagnostics, no receipt. Leave observer_only off.'
+        description: 'Require exact 65/69 inventories and check both equations on codex/veil-strict-eqdef. Source-only, no receipt. Leave observer_only off.'
         type: boolean
         required: false
         default: false
@@ -13,7 +13,7 @@ on:
         required: false
         default: false
       recovery_head:
-        description: 'Experimental inventory only on codex/veil-recovery. Supply the full reviewed branch SHA and source-only mode. Leave empty for protected main.'
+        description: 'Supply the full branch SHA and source-only mode for experiments. Parent-only jobs use codex/veil-recovery. Leave empty for protected main.'
         type: string
         required: false
         default: ''
@@ -66,7 +66,7 @@ jobs:
           if [[ "$GITHUB_JOB" == observer ]]; then exec >/dev/null 2>&1; fi
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo '08c67ad39d3b2ff20490f4927bc6942fe5465743e0dad1a8199554f253cf5af2  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo '6d74624b0e19f124f6d4a6274aa90461cf4668eebab68f51105c779338ee0cc0  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
@@ -188,12 +188,12 @@ jobs:
       - *inventory_diagnostics
 
   compare:
-    name: Experimental Veil equation and candidate comparison
+    name: Experimental Veil strict source-only inventory
     if: >-
       inputs.compare_candidate == true &&
       github.repository == 'joshvera/vrai' &&
       github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/codex/veil-recovery' &&
+      github.ref == 'refs/heads/codex/veil-strict-eqdef' &&
       github.event.repository.default_branch == 'main' &&
       github.workflow_sha == github.sha
     runs-on: ubuntu-24.04

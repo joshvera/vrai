@@ -1,4 +1,5 @@
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Preservation.RecordReordered
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
@@ -819,7 +820,22 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Corresponds.reachable_end, ``Trace.reachable_replay, ``Trace.refute_at,
       ``Receiver.reachable_overflow,
       ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap,
-      ``DirectSafety.Arms.trace, ``DirectSafety.Arms.constant, ``DirectSafety.Arms.safety,
+      ``IntLayout.Layout.installed, ``IntLayout.Layout.lay, ``IntLayout.layout_fields, ``IntLayout.row_lookup,
+      ``IntLayout.index, ``IntLayout.field_term, ``IntLayout.field_value, ``IntLayout.construct_source,
+      ``IntLayout.update_source, ``IntLayout.okOfWp, ``IntLayout.variable_term, ``IntLayout.variable_at,
+      ``IntLayout.fields_run, ``IntLayout.packaged, ``IntLayout.at_shape, ``IntLayout.self_term,
+      ``IntLayout.construct_wp, ``IntLayout.update_wp, ``IntLayout.project_wp, ``IntLayout.literal,
+      ``IntLayout.construct, ``IntLayout.update, ``IntLayout.receiver, ``IntLayout.project,
+      ``IntLayout.ordinary_projection, ``IntLayout.unchanged, ``IntLayout.rejects, ``IntLayout.Example.plain,
+      ``IntLayout.Example.integer, ``IntLayout.Example.declared, ``IntLayout.Example.receiver_input,
+      ``IntLayout.Example.entries, ``IntLayout.Example.patch, ``IntLayout.Example.pair_layout,
+      ``IntLayout.Example.pair_construct, ``IntLayout.Example.pair_project, ``IntLayout.Example.pair_self,
+      ``IntLayout.Example.pair_update, ``IntLayout.Example.pair_swapped,
+      ``IntLayout.Example.reordered,
+      ``ChoiceShape.Forest.append, ``ChoiceShape.Forest.all, ``ForestStep.plain, ``ForestStep.selected,
+      ``ForestStep.withPair, ``ForestStep.paired, ``ForestStep.receiver_control, ``ForestStep.error_control,
+      ``DirectSafety.Supports.trace, ``DirectSafety.Supports.constant, ``DirectSafety.Supports.safety,
+      ``DirectSafety.supported, ``DirectSafety.withGuard, ``DirectSafety.guarded_control,
       ``DirectSafety.touching_control,
       ``ReceiverSafety.traversal, ``ReceiverSafety.fits, ``ReceiverSafety.raw,
       ``ReceiverSafety.safety, ``ReceiverSafety.control,
@@ -1198,6 +1214,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Operand.translate, ``LexicalGuard.Operand.evaluate, ``LexicalGuard.comparison,
       ``LexicalGuard.shadow, ``LexicalGuard.require_scope, ``LexicalGuard.retained,
       ``LexicalGuard.accepted, ``LexicalGuard.action_accepted, ``LexicalGuard.outside_trace,
+      ``LexicalGuard.pure_trace,
       ``LexicalGuard.block_boundary, ``LexicalGuard.block_arm, ``LexicalGuard.visible,
       ``LexicalGuard.failed,
       ``BlockAt.MethodSites.realize_file, ``Corresponds.local_iff, ``Corresponds.scalar_safety,

@@ -30,6 +30,27 @@ def build(names):
 
 
 class Parser(unittest.TestCase):
+    def test_exact_source_only_inventories_do_not_change_stock_acceptance(self):
+        parent = gate.OLD + PAIR
+        candidate = parent + gate.NEW
+        source = dict(mode="source-only", argv=["lake", "--no-cache", "build"])
+        parsed = gate.source_only_rows(build(parent), 0, "parent", None, **source)
+        self.assertEqual(set(parsed), set(parent))
+        self.assertEqual(set(gate.source_only_rows(build(candidate), 0, "candidate", parsed, **source)),
+                         set(candidate))
+        legacy = gate.reports(build(gate.OLD), 0, "parent")
+        self.assertEqual(set(gate.reports(build(gate.OLD + gate.NEW), 0, "candidate", legacy)),
+                         set(gate.OLD + gate.NEW))
+        with self.assertRaisesRegex(ValueError, "wrong candidate roots"):
+            gate.reports(build(candidate), 0, "candidate", legacy)
+        for stage, names, baseline in [("parent", gate.OLD, None), ("candidate", gate.OLD + gate.NEW, parsed)]:
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "comparison identities"):
+                gate.source_only_rows(build(names), 0, stage, baseline, **source)
+        with self.assertRaisesRegex(ValueError, "wrong build argv"):
+            gate.source_only_rows(build(parent), 0, "parent", None, mode="stock", argv=source["argv"])
+        with self.assertRaisesRegex(ValueError, "duplicate row"):
+            gate.source_only_rows(build(parent + PAIR[:1]), 0, "parent", None, **source)
+
     def test_parent_failure_distinguishes_cardinality_and_identity(self):
         self.assertEqual(set(gate.reports(build(gate.OLD), 0, "parent")), set(gate.OLD))
         for names, count in ((gate.OLD + PAIR, 65), (gate.OLD[:-1], 62),
@@ -68,6 +89,10 @@ def environment():
     return dict(limits.EXPECTED, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                 GITHUB_REF="refs/heads/codex/veil-recovery", GITHUB_REF_PROTECTED="false",
                 GITHUB_JOB="inventory", VEIL_MODE="source-only", RECOVERY_HEAD="a"*40, GITHUB_SHA="a"*40)
+
+
+def comparison_environment():
+    return dict(environment(), GITHUB_JOB="compare", GITHUB_REF="refs/heads/codex/veil-strict-eqdef")
 
 
 class ObserverStatus(unittest.TestCase):
@@ -182,6 +207,16 @@ class Inventory(unittest.TestCase):
                     raw[:-len(rows[-1])]+rows[-1].replace(binding.encode(), b"stale"),
                     b" "*1048576+raw):
             self.assertRaises(ValueError, inventory.compare, data, bad, inputs)
+
+    def test_strict_dispatch_is_confined_to_pinned_source_only_comparison(self):
+        env = comparison_environment()
+        limits.replay_dispatch(env)
+        self.assertRaises(RuntimeError, limits.dispatch, env)
+        for key, bad in [("GITHUB_REF", environment()["GITHUB_REF"]), ("GITHUB_REF", "refs/heads/main"),
+                         ("VEIL_MODE", "stock"), ("GITHUB_JOB", "observer"), ("GITHUB_JOB", "inventory"),
+                         ("GITHUB_JOB", "verify"), ("RECOVERY_HEAD", "b"*40)]:
+            with self.subTest(key=key, bad=bad):
+                self.assertRaises(RuntimeError, limits.replay_dispatch, {**env, key: bad})
 
     def test_replay_cannot_verify_or_relabel_a_dispatch(self):
         env = environment()
@@ -322,7 +357,7 @@ class Inventory(unittest.TestCase):
                             b"error: InteropVeil.lean:509:1: Unknown identifier DO_NOT_EMIT\n"
                             b"error: DO_NOT_EMIT.lean:44:2: secret\n"
                             b"error: Lean exited with code 1\n")
-            env = dict(environment(), GITHUB_JOB="compare", RUNNER_TEMP=str(root),
+            env = dict(comparison_environment(), RUNNER_TEMP=str(root),
                        REPLAY_OUTCOME="failure", GITHUB_OUTPUT=str(root/"output"))
             result = subprocess.run([sys.executable, "-I", "-B", replay.__file__, "--comparison-status"],
                                     env=env, capture_output=True)
@@ -352,7 +387,7 @@ class Inventory(unittest.TestCase):
                     target.write_bytes(b"old")
                 output = root/"step-output"
                 output.touch()
-                env = dict(environment(), GITHUB_JOB="compare", RUNNER_TEMP=str(root),
+                env = dict(comparison_environment(), RUNNER_TEMP=str(root),
                            REPLAY_OUTCOME="failure", GITHUB_OUTPUT=str(output))
                 result = subprocess.run(
                     [sys.executable, "-I", "-B", replay.__file__, "--comparison-status"],
@@ -370,9 +405,13 @@ class Inventory(unittest.TestCase):
     def test_paired_replay_requires_two_bound_imports_and_exact_audit(self):
         for fault, reason in [
             ("none", None), ("one-equation", "comparison identities"),
+            ("missing-parent-equation", "comparison identities"), ("extra", "comparison identities"),
+            ("equation-substitution", "comparison identities"), ("non-theorem", "expected theorem"),
+            ("wrong-equation-type", "equation-type"),
             ("substitution", "comparison identities"), ("missing-new", "comparison identities"),
             ("dependency", "shared dependencies"), ("equation-dependency", "shared dependencies"),
             ("stale", "foreign observer"), ("missing-type-check", "equation check"),
+            ("legacy-type-check", "equation check"),
             ("unmatched-import", "comparison fingerprint"), ("short-audit", "missing or extra audit"),
             ("wrong-argv", "wrong build argv"), ("lost-marker", "incomplete"),
         ]:
@@ -387,7 +426,7 @@ class Inventory(unittest.TestCase):
         (work/"tool/bin").mkdir(parents=True)
         for binary in ("lean", "lake"):
             (work/"tool/bin"/binary).write_bytes(binary.encode())
-        env = dict(environment(), GITHUB_JOB="compare", RUNNER_TEMP=str(work.parent))
+        env = dict(comparison_environment(), RUNNER_TEMP=str(work.parent))
         version = f"Lean (version 4.35.0, test, commit {inventory.REVISION}, Release)\n".encode()
         run = subprocess.run
         imports = []
@@ -400,8 +439,14 @@ class Inventory(unittest.TestCase):
             case = kw["cwd"].relative_to(work).parts[0]
             candidate = case == "candidate"
             names = gate.OLD + PAIR
+            if not candidate and fault == "missing-parent-equation":
+                names = gate.OLD + PAIR[1:]
             if candidate:
                 names += gate.NEW
+                if fault == "extra":
+                    names += ("InteropVeil.unrelated.eq_def",)
+                if fault == "equation-substitution":
+                    names = gate.OLD + (PAIR[0], "InteropVeil.unrelated.eq_def") + gate.NEW
                 if fault == "one-equation":
                     names = gate.OLD + PAIR[:1] + gate.NEW
                 if fault == "substitution":
@@ -436,6 +481,10 @@ class Inventory(unittest.TestCase):
             binding = kw["env"]["VEIL_INPUT_SHA256"]
             doc = snapshot(binding, names)
             doc["case"] = case
+            if candidate and fault == "non-theorem":
+                for member in doc["members"]:
+                    if member["kernel"]["rendered"] == PAIR[0]:
+                        member["kernel"]["kind"] = member["lookup"]["kind"] = "defnInfo"
             doc["literals"] = [member["kernel"] for member in doc["members"]]
             if candidate and fault == "stale":
                 doc["case"] = "parent"
@@ -447,8 +496,13 @@ class Inventory(unittest.TestCase):
             path = Path(kw["env"]["VEIL_PRIVATE_DIR"])/"observer.jsonl"
             path.write_bytes(stream(doc))
             path.chmod(0o600)
-            if not (candidate and fault == "missing-type-check"):
+            if candidate and fault == "wrong-equation-type":
+                kw["stdout"].write(b"Inventory.lean:71:4: error: wrong equation type\n")
+                return subprocess.CompletedProcess(args, 1)
+            if candidate and fault == "legacy-type-check":
                 kw["stdout"].write(b"VEIL-EQUATIONS-CHECKED\n")
+            elif not (candidate and fault == "missing-type-check"):
+                kw["stdout"].write(b"VEIL-STRICT-EQUATIONS-CHECKED\n")
             return subprocess.CompletedProcess(args, 0)
 
         with patch.dict(os.environ, env), patch.object(Path, "cwd", return_value=work), \
@@ -456,7 +510,10 @@ class Inventory(unittest.TestCase):
                 patch.object(replay.runner, "provision", return_value=inventory.REVISION), \
                 patch.object(hosted, "verify", return_value=gate.PINS["git"]), \
                 patch.object(subprocess, "run", external), contextlib.redirect_stderr(io.StringIO()):
-            if reason and fault != "lost-marker":
+            if fault == "wrong-equation-type":
+                with self.assertRaises(subprocess.CalledProcessError):
+                    replay.main()
+            elif reason and fault != "lost-marker":
                 with self.assertRaisesRegex(ValueError, reason):
                     replay.main()
             else:
@@ -478,8 +535,14 @@ class Inventory(unittest.TestCase):
         self.assertNotIn(b"InteropVeil", raw + result.stdout + result.stderr)
         summary = json.loads(raw)
         self.assertEqual(summary["class"], "incomplete" if reason else "compared")
-        if not reason:
-            self.assertEqual(summary["strict_inventory"], "refused")
+        if reason:
+            self.assertEqual(summary["strict_inventory"], "unconfirmed")
+            if fault == "wrong-equation-type":
+                self.assertEqual(summary["observer_class"], "equation-type")
+        else:
+            self.assertEqual(summary["strict_inventory"], "accepted")
+            self.assertIn(b"65 parent and 69 candidate", result.stdout)
+            self.assertIn(b"no receipt", result.stdout)
             self.assertEqual(summary["head"], env["GITHUB_SHA"])
             self.assertEqual(summary["job"], "compare")
 

@@ -11,7 +11,12 @@ if [[ $# == 0 ]]; then
   driver=runner.py
   memory=12884901888
 elif [[ $# == 1 && "$1" == inventory ]]; then
-  [[ "$GITHUB_REF" == refs/heads/codex/veil-recovery && "$VEIL_MODE" == source-only ]]
+  [[ "$VEIL_MODE" == source-only ]]
+  case "$GITHUB_JOB" in
+    compare) [[ "$GITHUB_REF" == refs/heads/codex/veil-strict-eqdef ]] ;;
+    inventory|observer) [[ "$GITHUB_REF" == refs/heads/codex/veil-recovery ]] ;;
+    *) exit 1 ;;
+  esac
   [[ "$RECOVERY_HEAD" =~ ^[0-9a-f]{40}$ && "$RECOVERY_HEAD" == "$GITHUB_SHA" ]]
   driver=replay.py
   memory=5368709120
