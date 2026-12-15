@@ -79,6 +79,18 @@ bounds independently of what the current translator happens to accept.
 typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
 source graph export or execution of the binary.
 
+**Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
+evaluates positional integer arguments in the caller and runs one resolved helper body
+in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
+builder. Free actions return a parameter in a record. The source declaration at each
+site must agree with the checker’s resolution and declaration tables.
+[ActionForest](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionForest.lean)
+composes these calls under nested binder-free choices and leading `require` statements.
+For a selected receiver step it proves translation and equality of ordered successors
+and the error bit, including overflow. The examples supply checker entries directly.
+This leaves parser acceptance, derivation of those entries and recursive calls open.
+The `experimental-preservation` recipe checks these proofs.
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
@@ -322,6 +334,25 @@ The note follows RFD0001, and the engine where RFD0001 is silent; each is a reco
 8. `enabled`, `steps_to` and refinement's step condition are first-success without symmetry and
    exhaustive with it (above).
 9. Constants are evaluated once, before anything else; an erroring constant fails the model.
+
+### Experimental integer collections (#249)
+
+The [collection proofs](../formal/Pipeline/Pipeline/Surface/Tr/Collections/Image.lean)
+use the finite interval binder's ordered enumeration and lexical extension.
+For a single named integer binder, the source image keeps each selected body
+value in order. A failed filter or selected body fails the image. Sets sort
+and deduplicate the result. A map comprehension with the binder as key pairs
+each distinct key with its own unfiltered value, including repeated values.
+An integer sequence literal evaluates every element and retains positions
+and duplicates. Indexing starts at zero. Missing keys, negative positions
+and positions at or beyond the length give evaluation errors.
+
+The theorems assume the scalar layout, local checker facts and bounded scalar
+derivations in related environments. They connect the source operations to
+the typed translator and evaluator. Frontend acceptance, IR lowering and
+engine execution remain separate obligations. The Pipeline recipe
+`experimental-preservation` runs `experimental-collections` for the concrete
+translation controls and axiom audit.
 
 ### Explicit initialization (#170)
 
