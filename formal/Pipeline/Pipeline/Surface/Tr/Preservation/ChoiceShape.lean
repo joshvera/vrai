@@ -13,29 +13,21 @@ inductive Arms {C A B : Type} (item : C → SExpr → A → Prop)
   | cons {c e a es b} : item c e a → Arms item next zero push (next c e) es b →
       Arms item next zero push c (e :: es) (push a b)
 
-/-- Regrouping can wrap only the target, leaving the source prefix intact. -/
-inductive Frame where
-  | choice (p : SSpan)
-  | guard (test : SExpr) (requireSpan inner outer : SSpan)
-  | group
+/-- Consume one leaf or one nested choice, always followed by its siblings.
+The caller supplies the leaf syntax and the source constructor for a nest. -/
+inductive Forest {F : Type} (leaf : SExpr → Prop) (wrap : F → List SExpr → SExpr) :
+    List SExpr → Prop where
+  | nil : Forest leaf wrap []
+  | cons {e es} : leaf e → Forest leaf wrap es → Forest leaf wrap (e :: es)
+  | fork {cs es} (f : F) : Forest leaf wrap cs → Forest leaf wrap es →
+      Forest leaf wrap (wrap f cs :: es)
 
-def Frame.source (f : Frame) (cs : List SExpr) : List SExpr :=
-  match f with
-  | .choice p => [.mk (.any [] (.arms cs)) p]
-  | .guard t r i j => [.mk (.block (.mk [.require t r] (.mk (.any [] (.arms cs)) i) j)) j]
-  | .group => cs
-
-/-- Siblings share the parent context. The node rule selects the permitted
-frames and child context. The result can retain the exact sibling tree,
-so no associativity law is imposed on join. -/
-inductive Forest {C B : Type} (empty : C → B → Prop) (atom : C → SExpr → B → Prop)
-    (node : C → Frame → List SExpr → C → B → B → Prop) (join : B → B → B) :
-    C → List SExpr → B → Prop where
-  | nil {c b} : empty c b → Forest empty atom node join c [] b
-  | leaf {c e b} : atom c e b → Forest empty atom node join c [e] b
-  | nest {c f cs k u b} : node c f cs k u b → Forest empty atom node join k cs u →
-      Forest empty atom node join c (f.source cs) b
-  | siblings {c xs ys u v} : Forest empty atom node join c xs u →
-      Forest empty atom node join c ys v → Forest empty atom node join c (xs ++ ys) (join u v)
+theorem Forest.append {F : Type} {leaf : SExpr → Prop} {wrap : F → List SExpr → SExpr}
+    {xs ys} (left : Forest leaf wrap xs) (right : Forest leaf wrap ys) :
+    Forest leaf wrap (xs ++ ys) := by
+  induction left with
+  | nil => exact right
+  | cons head _ ih => exact .cons head ih
+  | fork f children _ _ ih => exact .fork f children ih
 
 end Pipeline.Surface.Tr.Fragment.Preservation.ChoiceShape

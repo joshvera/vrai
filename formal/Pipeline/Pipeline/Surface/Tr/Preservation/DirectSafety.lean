@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Preservation.ScalarSafety
+import Pipeline.Surface.Tr.Preservation.ChoiceShape
 
 /-! # Experimental #249, direct scalar choices without a supplied traversal
 
@@ -21,12 +22,19 @@ def sumAt (p : Nat) (a b : Int) : SExpr :=
 
 /-- Source shape only. In particular this does not certify that either
 literal fits Int64 or that the addition succeeds. -/
-inductive Arms : List SExpr → Prop where
-  | nil : Arms []
-  | lit {es} (p : Nat) (n : Int) (rest : Arms es) : Arms (result p n :: es)
-  | add {es} (p : Nat) (a b : Int) (rest : Arms es) : Arms (sumAt p a b :: es)
-  | fork {xs es} (p : Span) (children : Arms xs) (rest : Arms es) :
-      Arms (anyAt p xs :: es)
+inductive Leaf : SExpr → Prop where
+  | lit (p : Nat) (n : Int) : Leaf (result p n)
+  | add (p : Nat) (a b : Int) : Leaf (sumAt p a b)
+
+abbrev Arms := ChoiceShape.Forest Leaf anyAt
+
+theorem Arms.nil : Arms [] := ChoiceShape.Forest.nil
+theorem Arms.lit {es} (p : Nat) (n : Int) (rest : Arms es) : Arms (result p n :: es) :=
+  .cons (.lit p n) rest
+theorem Arms.add {es} (p : Nat) (a b : Int) (rest : Arms es) : Arms (sumAt p a b :: es) :=
+  .cons (.add p a b) rest
+theorem Arms.fork {xs es} (p : Span) (children : Arms xs) (rest : Arms es) :
+    Arms (anyAt p xs :: es) := ChoiceShape.Forest.fork p children rest
 
 variable {m d k j lo : Nat} {es : List SExpr} {p : Span} {s : Schema} {src : Source}
 
@@ -66,26 +74,22 @@ private theorem traverse (shape : Arms es) (ranges : OrderedIn p lo es)
     ∃ ps, ScopedList [] m d k lo p.hi es ⟨ps,[]⟩ := by
   induction shape generalizing p lo j d m k with
   | nil => exact ⟨_,.nil⟩
-  | lit x a rest ih =>
+  | cons head _ ih =>
     obtain ⟨_,site,room,next⟩ := ranges.cons
     obtain ⟨_,_,size⟩ := inputs _ (.head _)
-    have l : lo ≤ x := site.1
-    have r : x+10 < p.hi := room
-    obtain ⟨_,tail⟩ := ih next (show 115 ≤ x+10 by omega) right
+    have l := Nat.le_trans left site.1
+    obtain ⟨_,tail⟩ := ih next (Nat.le_trans l (Nat.le_of_lt site.2.1)) right
       (fun e h => inputs e (.tail _ h)) depth check fuel
-    obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
-    obtain ⟨k,rfl⟩ : ∃ a, k = a+7 := ⟨k-7,by omega⟩
-    exact ⟨_,.cons (lit_arm x a (by omega) (by omega)) site room tail⟩
-  | add x a b rest ih =>
-    obtain ⟨_,site,room,next⟩ := ranges.cons
-    obtain ⟨_,_,size⟩ := inputs _ (.head _)
-    have l : lo ≤ x := site.1
-    have r : x+33 < p.hi := room
-    obtain ⟨_,tail⟩ := ih next (show 115 ≤ x+33 by omega) right
-      (fun e h => inputs e (.tail _ h)) depth check fuel
-    obtain ⟨d,rfl⟩ : ∃ a, d = a+3 := ⟨d-3,by omega⟩
-    obtain ⟨k,rfl⟩ : ∃ a, k = a+10 := ⟨k-10,by omega⟩
-    exact ⟨_,.cons (sum_arm x a b (by omega) (by omega)) site room tail⟩
+    have r := Nat.lt_of_lt_of_le room right
+    cases head with
+    | lit x a =>
+      obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
+      obtain ⟨k,rfl⟩ : ∃ a, k = a+7 := ⟨k-7,by omega⟩
+      exact ⟨_,.cons (lit_arm x a l r) site room tail⟩
+    | add x a b =>
+      obtain ⟨d,rfl⟩ : ∃ a, d = a+3 := ⟨d-3,by omega⟩
+      obtain ⟨k,rfl⟩ : ∃ a, k = a+10 := ⟨k-10,by omega⟩
+      exact ⟨_,.cons (sum_arm x a b l r) site room tail⟩
   | fork q children rest inner ih =>
     obtain ⟨loc,site,room,next⟩ := ranges.cons
     have first := inputs _ (.head _)
@@ -133,10 +137,10 @@ private theorem independent (shape : Arms es) (method : Bool) (ρ σ : Locals) :
     alternatives s method d ρ es = alternatives s method d σ es := by
   induction shape generalizing d with
   | nil => rfl
-  | lit x a _ ih | add x a b _ ih =>
+  | cons head _ ih =>
     unfold alternatives at ih ⊢
     rw [List.foldr_cons,List.foldr_cons,ih]
-    rcases d with _ | (_ | (_ | d)) <;> rfl
+    cases head <;> rcases d with _ | (_ | (_ | d)) <;> rfl
   | fork q _ _ inner ih =>
     unfold alternatives at ih inner ⊢
     rw [List.foldr_cons,List.foldr_cons,ih]
