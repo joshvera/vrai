@@ -1087,3 +1087,909 @@ theorem declareOrdered (s : St)
       ordered, covers, rfl, installedKeys ds a.2.toList u⟩
 
 end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+/-!
+# From declaration indices to initializer keys
+
+The initializer traverses constOrder and reads each definition from consts.
+A permutation of indices alone does not rule out overwriting a declaration.
+Compare the keys before scheduling with those installed by the actual pass.
+-/
+
+def keyAt (ds : Defs) (i : Nat) : String := ds[i]!.1
+
+theorem keysInArrayOrder (ds : Defs) :
+    (List.range ds.size).map (keyAt ds) = ds.toList.map Prod.fst := by
+  apply List.ext_getElem
+  · simp
+  · intro i _ h
+    have hi : i < ds.size := by simpa using h
+    simp [keyAt, hi]
+
+/-- A suffix cannot overwrite a key it never installs. -/
+theorem keepLookup (ds : Defs) (ids : List Nat) (u : St) (k : String)
+    (absent : k ∉ ids.map (keyAt ds)) :
+    (ids.foldl (installAt ds) u).consts.get? k = u.consts.get? k := by
+  induction ids generalizing u with
+  | nil => rfl
+  | cons i rest ih =>
+    rw [List.map_cons, List.mem_cons, not_or] at absent
+    rw [List.foldl_cons, ih (installAt ds u i) absent.2]
+    change (u.consts.insert (keyAt ds i) ds[i]!.2).get? k = _
+    have ne : ¬ (keyAt ds i == k) = true := fun h => absent.1 (beq_iff_eq.mp h).symm
+    rw [Std.HashMap.get?_insert, ite_eq_right ne]
+
+theorem readInstalled (ds : Defs) (ids : List Nat) (u : St) (i : Nat)
+    (distinct : (ids.map (keyAt ds)).Nodup) (hit : i ∈ ids) :
+    (ids.foldl (installAt ds) u).consts.get? (keyAt ds i) = some ds[i]!.2 := by
+  induction ids generalizing u with
+  | nil => cases hit
+  | cons j rest ih =>
+    rw [List.map_cons, List.nodup_cons] at distinct
+    rw [List.foldl_cons]
+    rcases List.mem_cons.mp hit with eq | later
+    · subst j
+      rw [keepLookup ds rest _ _ distinct.1]
+      change (u.consts.insert (keyAt ds i) ds[i]!.2).get? (keyAt ds i) = _
+      rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert_self]
+    · exact ih (installAt ds u j) distinct.2 later
+
+/-- Permutation and the exact duplicate criterion include any old prefix.
+Lookups for the new indices require only distinct new keys. -/
+structure KeyOrder (ds : Defs) (rows : Edges) (u out : St) : Prop where
+  perm : List.Perm out.constOrder (u.constOrder ++ ds.toList.map Prod.fst)
+  unique : out.constOrder.Nodup ↔ (u.constOrder ++ ds.toList.map Prod.fst).Nodup
+  lookup : (ds.toList.map Prod.fst).Nodup → ∀ i, i < ds.size →
+    out.consts.get? (keyAt ds i) = some ds[i]!.2
+  earlier : ∀ i, i < ds.size → ∃ l r : List String,
+    out.constOrder = l ++ keyAt ds i :: r ∧ ∀ j ∈ rows[i]!, keyAt ds j ∈ l
+
+theorem installKeyOrder (ds : Defs) (rows : Edges) (u : St) (ids : List Nat)
+    (ordered : Ordered ds.size (fun i => rows[i]!) ids)
+    (covers : ∀ i, i ∈ ids ↔ i < ds.size) :
+    KeyOrder ds rows u (ids.foldl (installAt ds) u) := by
+  have indices : List.Perm ids (List.range ds.size) := by
+    apply (List.perm_ext_iff_of_nodup ordered.unique List.nodup_range).mpr
+    intro i
+    exact (covers i).trans List.mem_range.symm
+  have keys := List.Perm.map (keyAt ds) indices
+  rw [keysInArrayOrder] at keys
+  have order : (ids.foldl (installAt ds) u).constOrder = u.constOrder ++ ids.map (keyAt ds) :=
+    installedKeys ds ids u
+  have perm : List.Perm (ids.foldl (installAt ds) u).constOrder
+      (u.constOrder ++ ds.toList.map Prod.fst) := by
+    rw [order]
+    exact List.Perm.append_left _ keys
+  refine ⟨perm, perm.nodup_iff, ?_, ?_⟩
+  · intro fresh i hi
+    exact readInstalled ds ids u i (keys.nodup_iff.mpr fresh) ((covers i).mpr hi)
+  · intro i hi
+    obtain ⟨l, r, splitAt, ready⟩ := ordered.earlier i ((covers i).mpr hi)
+    refine ⟨u.constOrder ++ l.map (keyAt ds), r.map (keyAt ds), ?_, ?_⟩
+    · rw [order, splitAt, List.map_append, List.map_cons, List.append_assoc]
+    · intro j hj
+      exact List.mem_append_right _ (List.mem_map_of_mem (ready j hj))
+
+/-- The same structural premise as declareOrdered. There is no assumption
+that scheduling succeeds or that the collected keys are distinct. -/
+theorem declareKeyOrder (s : St)
+    (ranked : ∀ (g : Overrides) (ds : Defs) (rows : Edges) (u : St),
+      (prepare s).run s = .ok ((g, ds, rows), u) →
+      rows.size = ds.size ∧ ∃ w : Nat → Nat,
+        Budget rows.size (fun i => rows[i]!) w ∧ ∀ i, i < ds.size → w i < checkDepth) :
+    match (prepare s).run s with
+    | .error d => (Check.declareConsts true).run s = .error d
+    | .ok ((_, ds, rows), u) =>
+      ∃ out : St, (Check.declareConsts true).run s = .ok ((), out) ∧ KeyOrder ds rows u out := by
+  have result := declareOrdered s ranked
+  cases h : (prepare s).run s with
+  | error d =>
+    rw [h] at result
+    exact result
+  | ok pair =>
+    obtain ⟨⟨g, ds, rows⟩, u⟩ := pair
+    rw [h] at result
+    obtain ⟨ids, out, ran, ordered, covers, installed, _⟩ := result
+    subst out
+    exact ⟨_, ran, installKeyOrder ds rows u ids ordered covers⟩
+
+/-- With no prefix, each initializer lookup recovers the installed source
+definition. Distinctness is checked on the unscheduled array. -/
+theorem initializerKeys {ds : Defs} {rows : Edges} {u out : St}
+    (order : KeyOrder ds rows u out) (empty : u.constOrder = [])
+    (fresh : (ds.toList.map Prod.fst).Nodup) :
+    out.constOrder.Nodup ∧ ∀ k ∈ out.constOrder, ∃ i, i < ds.size ∧
+      keyAt ds i = k ∧ out.consts.get? k = some ds[i]!.2 := by
+  constructor
+  · apply order.unique.mpr
+    rw [empty, List.nil_append]
+    exact fresh
+  · intro k hk
+    have mem := order.perm.mem_iff.mp hk
+    rw [empty, List.nil_append, ← keysInArrayOrder] at mem
+    obtain ⟨i, hit, same⟩ := List.mem_map.mp mem
+    have hi := List.mem_range.mp hit
+    subst k
+    exact ⟨i, hi, rfl, order.lookup fresh i hi⟩
+
+/-- Uniqueness of just the new declarations cannot protect an old order. -/
+theorem prefixCollision {ds : Defs} {rows : Edges} {u out : St}
+    (order : KeyOrder ds rows u out) (k : String)
+    (old : k ∈ u.constOrder) (newKey : k ∈ ds.toList.map Prod.fst) :
+    ¬ out.constOrder.Nodup := by
+  intro h
+  exact (List.nodup_append.mp (order.unique.mp h)).2.2 k old k newKey rfl
+
+/-- Two distinct indices can collide. This is an insertion control,
+independent of whether a particular input file can generate this array. -/
+theorem shadowedPair (u : St) (k : String) (x y : ConstDef) (different : x ≠ y) :
+    let ds : Defs := #[(k, x), (k, y)]
+    let out := installAt ds (installAt ds u 0) 1
+    ¬ out.constOrder.Nodup ∧ out.consts.get? k ≠ some x := by
+  change ¬ ((u.constOrder ++ [k]) ++ [k]).Nodup ∧
+    ((u.consts.insert k x).insert k y).get? k ≠ some x
+  constructor
+  · rw [List.append_assoc]
+    intro h
+    exact (List.nodup_cons.mp (List.nodup_append.mp h).2.1).1 (by simp)
+  · rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert_self]
+    exact fun eq => different (Option.some.inj eq).symm
+
+end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+/-!
+# The experimental dependency rows
+
+A row contains exactly the indices whose keys are qualified spellings
+mentioned by the corresponding declaration, resolved in its value unit.
+This says which syntactic names were collected. A semantic read must still
+supply a matching spelling and resolution.
+-/
+
+def depPath (name : String) : Path :=
+  ⟨(name.splitOn "::").map (⟨·, default⟩), default⟩
+
+def mentions (d : ConstDef) : List String := (d.value.map namesIn).getD []
+
+def resolvesIn (t : St) (d : ConstDef) (name key : String) : Prop :=
+  let localState := { t with cur := d.valueUnit }
+  (Check.qualify (depPath name)).run localState = .ok (key, localState)
+
+structure DependencyRows (ds : Defs) (rows : Edges) (t : St) : Prop where
+  size : rows.size = ds.size
+  edge : ∀ i, i < ds.size → ∀ j, j ∈ rows[i]! ↔ j < ds.size ∧
+    ∃ name ∈ mentions ds[i]!.2, resolvesIn t ds[i]!.2 name (keyAt ds j)
+
+theorem mapReadOnly {α β : Type} (t : St) (f : α → Check.M β) (g : α → β)
+    (read : ∀ x, (f x).run t = .ok (g x, t)) (xs : List α) :
+    (xs.mapM f).run t = .ok (xs.map g, t) := by
+  induction xs with
+  | nil => rfl
+  | cons x rest ih =>
+    rw [List.mapM_cons, List.map_cons]
+    refine runNext (g x) (read x) ?_
+    exact runNext (rest.map g) ih rfl
+
+theorem arrayReadOnly {α β : Type} (t : St) (f : α → Check.M β) (g : α → β)
+    (read : ∀ x, (f x).run t = .ok (g x, t)) (xs : Array α) :
+    (xs.mapM f).run t = .ok (xs.map g, t) := by
+  rw [Array.mapM_eq_mapM_toList, map_eq_pure_bind]
+  refine runNext (xs.toList.map g) (mapReadOnly t f g read xs.toList) ?_
+  rw [← Array.toList_map, Array.toArray_toList] <;> rfl
+
+theorem inUnitReadOnly {α : Type} (t : St) (u : Nat) (f : Check.M α) (x : α)
+    (read : f.run {t with cur := u} = .ok (x, {t with cur := u})) :
+    (inUnit u f).run t = .ok (x, t) := by
+  have caught (a : Check.M α) (k : Check.Diag → Check.M α) (st : St) :
+      (tryCatch a k).run st = tryCatch (a.run st) (fun d => (k d).run st) := rfl
+  simp only [inUnit, caught, StateT.run_bind, StateT.run_get, StateT.run_modify,
+    StateT.run_pure, pure_bind, read] <;> rfl
+
+theorem qualificationTotal (t : St) (p : Path) :
+    ∃ key, (Check.qualify p).run t = .ok (key, t) := by
+  have getScope : ∃ z, (scopedPath p).run t = .ok (z, t) := by
+    unfold scopedPath
+    exact ⟨_, rfl⟩
+  obtain ⟨⟨u, rest⟩, scope⟩ := getScope
+  have bindOk {α β : Type} (x : α) (k : α → Except Check.Diag β) :
+      (Except.ok x >>= k) = k x := rfl
+  unfold Check.qualify
+  rw [StateT.run_bind, scope, bindOk]
+  cases u with
+  | succ n => exact ⟨_, rfl⟩
+  | zero =>
+    cases rest with
+    | nil => exact ⟨_, rfl⟩
+    | cons i more =>
+      cases more with
+      | nil => exact ⟨_, rfl⟩
+      | cons m tail =>
+        cases tail with
+        | cons _ _ => exact ⟨_, rfl⟩
+        | nil =>
+          simp only [beq_self_eq_true, ↓reduceIte, StateT.run_bind, StateT.run_get, pure_bind]
+          cases t.plain.lookup i.text <;> exact ⟨_, rfl⟩
+
+/-- The row action is pinned by definitional equality to the actual
+continuation exposed by rowStage. -/
+def rowRead (ds : Defs) : String × ConstDef → Check.M (List Nat) := fun (_, d) => do
+  let keys := ds.map Prod.fst
+  let named ← inUnit d.valueUnit ((mentions d).mapM fun n => Check.qualify (depPath n))
+  return (List.range keys.size).filter fun j => named.contains keys[j]!
+
+theorem rowAction (s : St) (g : Overrides) (ds : Defs) :
+    (rowStage s g ds).read = ds.mapM (rowRead ds) := by
+  rfl
+
+def rowOf (ds : Defs) (resolve : Nat → String → String) (d : ConstDef) : List Nat :=
+  let keys := ds.map Prod.fst
+  let named := (mentions d).map (resolve d.valueUnit)
+  (List.range keys.size).filter fun j => named.contains keys[j]!
+
+theorem rowOfRead (ds : Defs) (t : St) (resolve : Nat → String → String)
+    (read : ∀ u name, (Check.qualify (depPath name)).run {t with cur := u} =
+      .ok (resolve u name, {t with cur := u})) (pair : String × ConstDef) :
+    (rowRead ds pair).run t = .ok (rowOf ds resolve pair.2, t) := by
+  obtain ⟨key, d⟩ := pair
+  unfold rowRead
+  refine runNext ((mentions d).map (resolve d.valueUnit)) ?_ ?_
+  · exact inUnitReadOnly t d.valueUnit _ _
+      (mapReadOnly _ (fun n => Check.qualify (depPath n)) _ (read d.valueUnit) (mentions d))
+  · rfl
+
+theorem rowOfEdge (ds : Defs) (t : St) (resolve : Nat → String → String)
+    (read : ∀ u name, (Check.qualify (depPath name)).run {t with cur := u} =
+      .ok (resolve u name, {t with cur := u})) (d : ConstDef) (j : Nat) :
+    j ∈ rowOf ds resolve d ↔ j < ds.size ∧
+      ∃ name ∈ mentions d, resolvesIn t d name (keyAt ds j) := by
+  have same (name : String) :
+      resolvesIn t d name (keyAt ds j) ↔ resolve d.valueUnit name = keyAt ds j := by
+    change ((Check.qualify (depPath name)).run {t with cur := d.valueUnit} =
+      .ok (keyAt ds j, {t with cur := d.valueUnit})) ↔ _
+    rw [read]
+    simp
+  unfold rowOf
+  simp only [List.mem_filter, List.mem_range, Array.size_map, List.contains_iff_mem,
+    List.mem_map, same]
+  by_cases h : j < ds.size
+  · have hk : j < (ds.map Prod.fst).size := by simpa using h
+    rw [getElem!_pos _ j hk, Array.getElem_map]
+    unfold keyAt
+    rw [getElem!_pos ds j h]
+  · simp [h]
+
+/-- Membership describes the graph. The work bound also counts occurrences. -/
+def RowsNodup (rows : Edges) : Prop := ∀ i, i < rows.size → rows[i]!.Nodup
+
+/-- Repeated mentions still select each declaration index at most once. -/
+theorem rowOfNodup (ds : Defs) (resolve : Nat → String → String) (d : ConstDef) :
+    (rowOf ds resolve d).Nodup := by
+  unfold rowOf
+  exact List.Nodup.sublist List.filter_sublist List.nodup_range
+
+/-- No success or resolution hypothesis on the checker, even for aliases. -/
+theorem actualRows (s : St) (g : Overrides) (ds : Defs) (t : St) :
+    ∃ rows, ((rowStage s g ds).read).run t = .ok (rows, t) ∧
+      DependencyRows ds rows t ∧ RowsNodup rows := by
+  let resolve := fun u n =>
+    Classical.choose (qualificationTotal {t with cur := u} (depPath n))
+  have read : ∀ u name, (Check.qualify (depPath name)).run {t with cur := u} =
+      .ok (resolve u name, {t with cur := u}) :=
+    fun u name => Classical.choose_spec (qualificationTotal {t with cur := u} (depPath name))
+  let f := fun p : String × ConstDef => rowOf ds resolve p.2
+  refine ⟨ds.map f, ?_, ⟨Array.size_map, ?_⟩, ?_⟩
+  · rw [rowAction]
+    exact arrayReadOnly t (rowRead ds) f (rowOfRead ds t resolve read) ds
+  · intro i hi j
+    have hr : i < (ds.map f).size := by simpa using hi
+    rw [getElem!_pos _ i hr, Array.getElem_map, getElem!_pos ds i hi]
+    exact rowOfEdge ds t resolve read _ j
+  · intro i hi
+    rw [getElem!_pos _ i hi, Array.getElem_map]
+    exact rowOfNodup ds resolve _
+
+/-- A successful bind necessarily ran its continuation. -/
+theorem ranContinuation {α β : Type} {s t : St} {f : Check.M α} {k : α → Check.M β}
+    {y : β} (ok : (f >>= k).run s = .ok (y, t)) :
+    ∃ x u, (k x).run u = .ok (y, t) := by
+  rw [StateT.run_bind] at ok
+  cases h : f.run s with
+  | error d =>
+    rw [h] at ok
+    change (Except.error d : Except Check.Diag (β × St)) = .ok (y, t) at ok
+    contradiction
+  | ok pair =>
+    obtain ⟨x, u⟩ := pair
+    rw [h] at ok
+    exact ⟨x, u, ok⟩
+
+theorem preparedRows {s : St} {g : Overrides} {ds : Defs} {rows : Edges} {u : St}
+    (collected : (prepare s).run s = .ok ((g, ds, rows), u)) :
+    DependencyRows ds rows u := by
+  unfold prepare collectStages at collected
+  obtain ⟨given, v, defs⟩ := ranContinuation collected
+  obtain ⟨items, w, last⟩ := ranContinuation defs
+  obtain ⟨actual, ran, spec, _⟩ := actualRows s given items w
+  rw [StateT.run_bind, ran] at last
+  change (Except.ok ((given, items, actual), w) : Except Check.Diag _) =
+    .ok ((g, ds, rows), u) at last
+  simp only [Except.ok.injEq, Prod.mk.injEq] at last
+  rcases last with ⟨⟨rfl, rfl, rfl⟩, rfl⟩
+  exact spec
+
+/-- Matching row count follows from collection. The caller supplies only
+a sufficient work budget on successfully collected declarations. -/
+theorem declareDependencies (s : St)
+    (ranked : ∀ (g : Overrides) (ds : Defs) (rows : Edges) (u : St),
+      (prepare s).run s = .ok ((g, ds, rows), u) →
+      ∃ w : Nat → Nat,
+        Budget rows.size (fun i => rows[i]!) w ∧ ∀ i, i < ds.size → w i < checkDepth) :
+    match (prepare s).run s with
+    | .error d => (Check.declareConsts true).run s = .error d
+    | .ok ((_, ds, rows), u) =>
+      ∃ out : St, (Check.declareConsts true).run s = .ok ((), out) ∧
+        KeyOrder ds rows u out ∧ DependencyRows ds rows u := by
+  have r := declareKeyOrder s (fun g ds rows u h =>
+    ⟨(preparedRows h).size, ranked g ds rows u h⟩)
+  cases h : (prepare s).run s with
+  | error d =>
+    rw [h] at r
+    exact r
+  | ok pair =>
+    obtain ⟨⟨g, ds, rows⟩, u⟩ := pair
+    rw [h] at r
+    obtain ⟨out, ran, order⟩ := r
+    exact ⟨out, ran, order, preparedRows h⟩
+
+/-- All qualified mentions of effective declarations precede the user
+of those declarations in the actual key order. -/
+theorem mentionedEarlier {ds : Defs} {rows : Edges} {u out : St}
+    (exactRows : DependencyRows ds rows u) (order : KeyOrder ds rows u out)
+    (i : Nat) (hi : i < ds.size) :
+    ∃ l r : List String, out.constOrder = l ++ keyAt ds i :: r ∧
+      ∀ j, j < ds.size → ∀ n ∈ mentions ds[i]!.2,
+        resolvesIn u ds[i]!.2 n (keyAt ds j) → keyAt ds j ∈ l := by
+  obtain ⟨l, r, splitAt, ready⟩ := order.earlier i hi
+  exact ⟨l, r, splitAt, fun j hj n hn resolved =>
+    ready j ((exactRows.edge i hi j).mpr ⟨hj, n, hn, resolved⟩)⟩
+
+theorem rejectOmittedEdge {ds : Defs} {rows : Edges} {u : St}
+    (i j : Nat) (hi : i < ds.size) (hj : j < ds.size)
+    (n : String) (hn : n ∈ mentions ds[i]!.2)
+    (resolved : resolvesIn u ds[i]!.2 n (keyAt ds j)) (lost : j ∉ rows[i]!) :
+    ¬ DependencyRows ds rows u :=
+  fun h => lost ((h.edge i hi j).mpr ⟨hj, n, hn, resolved⟩)
+
+end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+/-!
+# Agreement at a direct constant read
+
+The declaration pass orders names before the expression checker writes
+resolutions. Compare the later path check with the row computed in the
+value unit. A cached type keeps this step independent of type inference.
+-/
+
+def recordConstant (st : St) (sp : Span) (k : String) : St :=
+  {st with resAt := st.resAt.insert (st.cur, sp.lo, sp.hi) (.const k)}
+
+theorem pathRecorded (st : St) (x : Ident) (sp : Span) (want : Option Check.Ty)
+    (ty : Check.Ty) (depth : Nat) (recOn : st.record = true)
+    (ordinary : st.inMono = false) (real : st.synthetic = false)
+    (free : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = none)
+    (present : st.consts.contains (st.units[st.cur]!.pre ++ x.text) = true)
+    (cached : st.constTys.get? (st.units[st.cur]!.pre ++ x.text) = some ty) :
+    (pathExprAt (depth + 2) ⟨[x], sp⟩ want).run st =
+      .ok ({ty := ty}, recordConstant st sp (st.units[st.cur]!.pre ++ x.text)) := by
+  rw [pathExprAt]
+  simp only [Check.lookup, scopedPath, scopedPath.go, StateT.run_bind, StateT.run_get,
+    StateT.run_pure, pure_bind, free, present, ↓reduceIte]
+  simp only [noteRes, recordConstant, StateT.run_bind, StateT.run_get, StateT.run_set, pure_bind,
+    recOn, ordinary, real, Bool.not_true, Bool.false_or, Bool.false_eq_true,
+    ↓reduceIte]
+  -- Only the selected branch has a closed key and a concrete post-write state.
+  rw [constTyAt.eq_def]
+  simp only [StateT.run_bind, StateT.run_get, StateT.run_pure, pure_bind, cached] <;> rfl
+
+theorem directMention (d : ConstDef) (x : Ident) (sp outer : Span)
+    (value : d.value = some (.mk (.path ⟨[x], sp⟩) outer)) :
+    x.text ∈ mentions d := by
+  unfold mentions
+  rw [value, Option.map_some, Option.getD_some]
+  unfold namesIn
+  generalize fuel : checkDepth = n
+  cases n with
+  | zero => exact False.elim ((by decide : checkDepth ≠ 0) fuel)
+  | succ n =>
+    change x.text ∈ [pathText ⟨[x], sp⟩]
+    simp [pathText]
+
+theorem directQualification (u : St) (d : ConstDef) (x : Ident)
+    (single : x.text.splitOn "::" = [x.text]) :
+    resolvesIn u d x.text (u.units[d.valueUnit]!.pre ++ x.text) := by
+  unfold resolvesIn depPath
+  simp only [single, List.map_cons, List.map_nil, qualifySingle] <;> rfl
+
+/-- The actual expression checker writes the key of an earlier declaration
+at the exact path span consulted by the initializer. Previous entries at
+that coordinate may be arbitrary. The expression span can differ. -/
+theorem recordedEarlier {ds : Defs} {rows : Edges} {u out : St}
+    (deps : DependencyRows ds rows u) (order : KeyOrder ds rows u out)
+    (unique : (ds.toList.map Prod.fst).Nodup)
+    (i j : Nat) (hi : i < ds.size) (hj : j < ds.size)
+    (x : Ident) (sp outer : Span)
+    (value : ds[i]!.2.value = some (.mk (.path ⟨[x], sp⟩) outer))
+    (single : x.text.splitOn "::" = [x.text])
+    (target : keyAt ds j = u.units[ds[i]!.2.valueUnit]!.pre ++ x.text)
+    (st : St) (cursor : st.cur = ds[i]!.2.valueUnit) (units : st.units = u.units)
+    (table : st.consts = out.consts) (recOn : st.record = true)
+    (ordinary : st.inMono = false) (real : st.synthetic = false)
+    (free : (st.body.scopes.findSome? fun sc => sc.lookup x.text) = none)
+    (ty : Check.Ty) (cached : st.constTys.get? (keyAt ds j) = some ty)
+    (want : Option Check.Ty) (depth : Nat) :
+    ∃ after : St, (pathExprAt (depth + 2) ⟨[x], sp⟩ want).run st = .ok ({ty := ty}, after) ∧
+      after.resAt.get? (ds[i]!.2.valueUnit, sp.lo, sp.hi) = some (.const (keyAt ds j)) ∧
+      j ∈ rows[i]! ∧ ∃ l r : List String,
+        out.constOrder = l ++ keyAt ds i :: r ∧ keyAt ds j ∈ l := by
+  have hit := order.lookup unique j hj
+  rw [Std.HashMap.get?_eq_getElem?] at hit
+  have key : st.units[st.cur]!.pre ++ x.text = keyAt ds j := by
+    rw [cursor, units, target]
+  have present : st.consts.contains (st.units[st.cur]!.pre ++ x.text) = true := by
+    rw [key, table, Std.HashMap.contains_eq_isSome_getElem?, hit] <;> rfl
+  have checked := pathRecorded st x sp want ty depth recOn ordinary real free present
+    (by rw [key]; exact cached)
+  rw [key] at checked
+  have resolved : resolvesIn u ds[i]!.2 x.text (keyAt ds j) := by
+    rw [target]
+    exact directQualification _ _ _ single
+  have edge := (deps.edge i hi j).mpr ⟨hj, x.text, directMention _ x sp outer value, resolved⟩
+  obtain ⟨l, r, schedule, ready⟩ := order.earlier i hi
+  refine ⟨_, checked, ?_, edge, l, r, schedule, ready j edge⟩
+  change (st.resAt.insert (st.cur, sp.lo, sp.hi) (.const (keyAt ds j))).get?
+    (ds[i]!.2.valueUnit, sp.lo, sp.hi) = _
+  rw [cursor, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert_self]
+
+theorem rejectStaleResolution (st : St) (sp : Span) (key : String) (stale : Res)
+    (wrong : stale ≠ .const key) :
+    (recordConstant st sp key).resAt.get? (st.cur, sp.lo, sp.hi) ≠ some stale := by
+  unfold recordConstant
+  rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert_self]
+  exact fun eq => wrong (Option.some.inj eq).symm
+
+theorem declarationAlone (v : Bool) (p q : Span) (old : History) :
+    (Check.declareConsts true).run (edgeStart v p q old) = .ok ((), edgeTable v p q old) ∧
+    (edgeTable v p q old).resAt.get? (0, p.lo, p.hi) = none := by
+  refine ⟨dependencyFirst v p q old, ?_⟩
+  change (∅ : Std.HashMap (Nat × Nat × Nat) Res).get? (0, p.lo, p.hi) = none
+  rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_empty]
+
+end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+/-!
+# Keys from inline source declarations
+
+Work over arbitrarily many units. Require separation only between names
+actually declared in different files. Distinct prefixes alone would not
+suffice for unrestricted strings. No condition refers to a checker result.
+-/
+
+def itemsAt (s : St) (u : Nat) := constItems s.units[u]!.file
+
+def sourceEntry (s : St) (u : Nat) (c : ConstItem) : String × ConstDef :=
+  (s.units[u]!.pre ++ c.name.text, ⟨c, u, c.value, u, false⟩)
+
+def sourceUnit (s : St) (u : Nat) := (itemsAt s u).map (sourceEntry s u)
+
+def sourceDefs (s : St) : Defs := ((List.range s.units.size).flatMap (sourceUnit s)).toArray
+
+structure InlineSource (s : St) : Prop where
+  noOverride : ∀ e ∈ s.model.entries, ∀ n v sp, e ≠ ModelEntry.const n v sp
+  valued : ∀ u, u < s.units.size → ∀ c ∈ itemsAt s u, ∃ v, c.value = some v
+  distinct : ∀ u, u < s.units.size → ((itemsAt s u).map (·.name.text)).Nodup
+  separate : ∀ u, u < s.units.size → ∀ v, v < s.units.size → u ≠ v →
+    ∀ a ∈ itemsAt s u, ∀ b ∈ itemsAt s v,
+      s.units[u]!.pre ++ a.name.text ≠ s.units[v]!.pre ++ b.name.text
+
+theorem sourceUnique {s : St} (src : InlineSource s) :
+    ((sourceDefs s).toList.map Prod.fst).Nodup := by
+  unfold sourceDefs
+  rw [List.toList_toArray]
+  suffices go : ∀ us : List Nat, us.Nodup → (∀ u ∈ us, u < s.units.size) →
+      ((us.flatMap (sourceUnit s)).map Prod.fst).Nodup from
+    go _ List.nodup_range (fun _ h => List.mem_range.mp h)
+  intro us
+  induction us with
+  | nil => intros; exact List.nodup_nil
+  | cons u us ih =>
+    intro nodup bounds
+    obtain ⟨absent, rest⟩ := List.nodup_cons.mp nodup
+    obtain ⟨hu, later⟩ := List.forall_mem_cons.mp bounds
+    rw [List.flatMap_cons, List.map_append, List.nodup_append]
+    refine ⟨?_, ih rest later, ?_⟩
+    · have fresh := src.distinct u hu
+      unfold sourceUnit
+      rw [List.map_map]
+      change ((itemsAt s u).map (fun c => s.units[u]!.pre ++ c.name.text)).Nodup
+      unfold List.Nodup at fresh ⊢
+      rw [List.pairwise_map] at fresh ⊢
+      simpa only [ne_eq, String.append_right_inj] using fresh
+    · intro k hk l hl
+      obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hk
+      obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hl
+      obtain ⟨v, hv, member⟩ := List.mem_flatMap.mp hb
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp member
+      exact src.separate u hu v (later v hv) (fun eq => absent (eq.symm ▸ hv)) x hx y hy
+
+abbrev ItemAccumulator := Defs × List String
+abbrev ItemStep := ConstItem → ItemAccumulator → Check.M (ForInStep ItemAccumulator)
+
+/-- The duplicate check sees only names in the current file. -/
+theorem collectItems (t : St) (entry : ConstItem → String × ConstDef) (step : ItemStep)
+    (visit : ∀ (c : ConstItem) (a : Defs) (seen : List String),
+      c.name.text ∉ seen → ∀ v, c.value = some v →
+      (step c (a, seen)).run t = .ok (.yield (a.push (entry c), c.name.text :: seen), t))
+    (xs : List ConstItem) (a : Defs) (seen : List String)
+    (fresh : ∀ c ∈ xs, c.name.text ∉ seen) (nd : (xs.map (·.name.text)).Nodup)
+    (valued : ∀ c ∈ xs, ∃ v, c.value = some v) :
+    ∃ names, (forIn xs (a, seen) step).run t = .ok ((a ++ (xs.map entry).toArray, names), t) := by
+  induction xs generalizing a seen with
+  | nil =>
+    refine ⟨seen, ?_⟩
+    change _ = Except.ok ((a ++ #[], seen), t)
+    rw [Array.append_empty] <;> rfl
+  | cons c xs ih =>
+    obtain ⟨newName, rest⟩ := List.forall_mem_cons.mp fresh
+    obtain ⟨⟨v, value⟩, later⟩ := List.forall_mem_cons.mp valued
+    rw [List.map_cons, List.nodup_cons] at nd
+    have next : ∀ x ∈ xs, x.name.text ∉ c.name.text :: seen := by
+      intro x hx hit
+      rcases List.mem_cons.mp hit with eq | old
+      · exact nd.1 (List.mem_map.mpr ⟨x, hx, eq⟩)
+      · exact rest x hx old
+    obtain ⟨names, result⟩ := ih (a.push (entry c)) (c.name.text :: seen) next nd.2 later
+    rw [List.push_append_toArray] at result
+    refine ⟨names, ?_⟩
+    rw [List.forIn_cons, List.map_cons]
+    exact runNext _ (visit c a seen newName v value) result
+
+theorem emptyOverrides {s : St} (src : InlineSource s) :
+    (overrideStage s).read.run s = .ok ([], s) := by
+  dsimp only [overrideStage, stage, id]
+  generalize body : (fun (_ : ModelEntry) (_ : Overrides) => _) = step
+  have skip : ∀ e ∈ s.model.entries, step e [] = pure (.yield []) := by
+    intro e he
+    have no := src.noOverride e he
+    rw [← body]
+    cases e <;> first | exact False.elim (no _ _ _ rfl) | rfl
+  suffices go : ∀ xs : List ModelEntry, (∀ e ∈ xs, step e [] = pure (.yield [])) →
+      (forIn xs ([] : Overrides) step).run s = .ok ([], s) from go _ skip
+  intro xs
+  induction xs with
+  | nil => intros; rfl
+  | cons x xs ih =>
+    intro all
+    obtain ⟨firstStep, later⟩ := List.forall_mem_cons.mp all
+    rw [List.forIn_cons, firstStep, pure_bind]
+    exact ih later
+
+theorem inlineDefinitions {s : St} (src : InlineSource s) :
+    (definitionStage s []).read.run s = .ok (sourceDefs s, s) := by
+  dsimp only [definitionStage, stage, id]
+  generalize body : (fun (_ : Nat) (_ : Defs) => _) = step
+  have visit : ∀ u, u < s.units.size → ∀ a : Defs,
+      (step u a).run s = .ok (.yield (a ++ (sourceUnit s u).toArray), s) := by
+    intro u hu a
+    rw [← body]
+    refine runNext (sourceUnit s u).toArray ?_ rfl
+    apply inUnitReadOnly
+    refine runNext s.units[u]! ?_ ?_
+    · rfl
+    dsimp (config := {failIfUnchanged := false}) only
+    generalize inner : (fun (_ : ConstItem) (_ : ItemAccumulator) => _) = item
+    let t := {s with cur := u}
+    have one : ∀ (c : ConstItem) (ds : Defs) (seen : List String), c.name.text ∉ seen →
+        ∀ v, c.value = some v →
+        (item c (ds, seen)).run t =
+          .ok (.yield (ds.push (sourceEntry s u c), c.name.text :: seen), t) := by
+      intro c ds seen fresh v value
+      have miss : ¬ seen.contains c.name.text = true := fun h => fresh (List.contains_iff_mem.mp h)
+      rw [← inner]
+      simp only [miss, value, sourceEntry] <;> rfl
+    obtain ⟨names, result⟩ := collectItems t (sourceEntry s u) item one (itemsAt s u) #[] []
+      (by simp) (src.distinct u hu) (src.valued u hu)
+    rw [Array.empty_append] at result
+    exact runNext _ result rfl
+  have loop : ∀ us : List Nat, (∀ u ∈ us, u < s.units.size) → ∀ a : Defs,
+      (forIn us a step).run s = .ok (a ++ (us.flatMap (sourceUnit s)).toArray, s) := by
+    intro us
+    induction us with
+    | nil =>
+      intro _ a
+      change _ = Except.ok (a ++ #[], s)
+      rw [Array.append_empty] <;> rfl
+    | cons u us ih =>
+      intro bounds a
+      obtain ⟨hu, later⟩ := List.forall_mem_cons.mp bounds
+      rw [List.forIn_cons, List.flatMap_cons,
+        ← List.append_toArray (sourceUnit s u) (us.flatMap (sourceUnit s)), ← Array.append_assoc]
+      exact runNext _ (visit u hu a) (ih later (a ++ (sourceUnit s u).toArray))
+  have result := loop (List.range s.units.size) (fun _ h => List.mem_range.mp h) #[]
+  rw [Array.empty_append] at result
+  exact result
+
+theorem prepareInline {s : St} (src : InlineSource s) :
+    ∃ rows, (prepare s).run s = .ok (([], sourceDefs s, rows), s) ∧
+      DependencyRows (sourceDefs s) rows s ∧ RowsNodup rows := by
+  obtain ⟨rows, read, deps, unique⟩ := actualRows s [] (sourceDefs s) s
+  refine ⟨rows, ?_, deps, unique⟩
+  unfold prepare collectStages
+  refine runNext [] (emptyOverrides src) ?_
+  refine runNext (sourceDefs s) (inlineDefinitions src) ?_
+  exact runNext rows read rfl
+
+/-- An independent work bound for the graph described by the source.
+Only duplicate-free rows are relevant: the checker filters a range of
+indices, while work counts every occurrence. No run is assumed. -/
+def SourceBudget (s : St) : Prop :=
+  ∀ rows, DependencyRows (sourceDefs s) rows s → RowsNodup rows →
+    ∃ w : Nat → Nat, Budget rows.size (fun i => rows[i]!) w ∧
+      ∀ i, i < (sourceDefs s).size → w i < checkDepth
+
+theorem declareInline {s : St} (src : InlineSource s) (empty : s.constOrder = [])
+    (ranked : SourceBudget s) :
+    ∃ (rows : Edges) (out : St), (Check.declareConsts true).run s = .ok ((), out) ∧
+      DependencyRows (sourceDefs s) rows s ∧ KeyOrder (sourceDefs s) rows s out ∧
+      out.constOrder.Nodup ∧ ∀ k ∈ out.constOrder, ∃ i, i < (sourceDefs s).size ∧
+        keyAt (sourceDefs s) i = k ∧ out.consts.get? k = some (sourceDefs s)[i]!.2 := by
+  obtain ⟨rows, collected, deps, unique⟩ := prepareInline src
+  have result := declareDependencies s (by
+    intro g ds graph t h
+    rw [collected] at h
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨_, hd, hg⟩, ht⟩ := h
+    subst ds graph t
+    exact ranked _ deps unique)
+  rw [collected] at result
+  obtain ⟨out, ran, order, _⟩ := result
+  exact ⟨rows, out, ran, deps, order, initializerKeys order empty (sourceUnique src)⟩
+
+theorem rejectSourceAlias {s : St} (u v : Nat) (hu : u < s.units.size)
+    (hv : v < s.units.size) (diff : u ≠ v)
+    (x y : ConstItem) (hx : x ∈ itemsAt s u) (hy : y ∈ itemsAt s v)
+    (collision : s.units[u]!.pre ++ x.name.text = s.units[v]!.pre ++ y.name.text) :
+    ¬ InlineSource s := fun src => src.separate u hu v hv diff x hx y hy collision
+
+end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+theorem sourceSlot {s : St} (u : Nat) (hu : u < s.units.size)
+    (c : ConstItem) (hc : c ∈ itemsAt s u) :
+    ∃ i, i < (sourceDefs s).size ∧ (sourceDefs s)[i]! = sourceEntry s u c := by
+  have member : sourceEntry s u c ∈ sourceDefs s := by
+    apply Array.mem_toList_iff.mp
+    unfold sourceDefs
+    rw [List.toList_toArray]
+    exact List.mem_flatMap.mpr ⟨u, List.mem_range.mpr hu,
+      List.mem_map.mpr ⟨c, hc, rfl⟩⟩
+  obtain ⟨i, hi, eq⟩ := Array.mem_iff_getElem.mp member
+  exact ⟨i, hi, (getElem!_pos _ i hi).trans eq⟩
+
+/-- Source-to-record composition for a direct reference to another inline
+declaration in the same unit. No collection result, dependency index,
+resolved key, schedule, successful path check or previous record is assumed.
+The eventual expression context and type cache remain explicit premises. -/
+theorem inlineAgreement {s : St} (src : InlineSource s) (empty : s.constOrder = [])
+    (ranked : SourceBudget s) (u : Nat) (hu : u < s.units.size)
+    (a b : ConstItem) (ha : a ∈ itemsAt s u) (hb : b ∈ itemsAt s u)
+    (x : Ident) (sp outer : Span) (value : a.value = some (.mk (.path ⟨[x], sp⟩) outer))
+    (refers : x.text = b.name.text) (single : x.text.splitOn "::" = [x.text]) :
+    ∃ out : St, (Check.declareConsts true).run s = .ok ((), out) ∧ out.constOrder.Nodup ∧
+      ∀ (st : St), st.cur = u → st.units = s.units → st.consts = out.consts →
+        st.record = true → st.inMono = false → st.synthetic = false →
+        (st.body.scopes.findSome? fun sc => sc.lookup x.text) = none →
+        ∀ ty, st.constTys.get? (s.units[u]!.pre ++ b.name.text) = some ty →
+        ∀ want depth, ∃ after : St,
+          (pathExprAt (depth + 2) ⟨[x], sp⟩ want).run st = .ok ({ty := ty}, after) ∧
+          after.resAt.get? (u, sp.lo, sp.hi) = some (.const (s.units[u]!.pre ++ b.name.text)) ∧
+          ∃ l r : List String, out.constOrder = l ++ (s.units[u]!.pre ++ a.name.text) :: r ∧
+            (s.units[u]!.pre ++ b.name.text) ∈ l := by
+  obtain ⟨rows, out, pass, deps, order, unique, _⟩ := declareInline src empty ranked
+  obtain ⟨i, hi, atA⟩ := sourceSlot u hu a ha
+  obtain ⟨j, hj, atB⟩ := sourceSlot u hu b hb
+  have fromUnit : (sourceDefs s)[i]!.2.valueUnit = u := by rw [atA] <;> rfl
+  have aKey : keyAt (sourceDefs s) i = s.units[u]!.pre ++ a.name.text := by
+    unfold keyAt
+    rw [atA] <;> rfl
+  have bKey : keyAt (sourceDefs s) j = s.units[u]!.pre ++ b.name.text := by
+    unfold keyAt
+    rw [atB] <;> rfl
+  refine ⟨out, pass, unique, ?_⟩
+  intro st cur units registry recOn ordinary real free ty cached want depth
+  obtain ⟨after, checked, wrote, _, l, r, schedule, before⟩ :=
+    recordedEarlier deps order (sourceUnique src) i j hi hj x sp outer
+      (by rw [atA]; exact value) single (by rw [fromUnit, refers, bKey])
+      st (cur.trans fromUnit.symm) units registry recOn ordinary real free ty
+      (by rw [bKey]; exact cached) want depth
+  rw [fromUnit, bKey] at wrote
+  rw [aKey] at schedule
+  rw [bKey] at before
+  exact ⟨after, checked, wrote, l, r, schedule, before⟩
+
+end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+theorem workPerm (w : Nat → Nat) {xs ys : List Nat} (p : List.Perm xs ys) :
+    work w xs = work w ys := by
+  induction p with
+  | nil => rfl
+  | cons x _ ih => simp only [work, ih]
+  | swap x y xs => simp only [work]; omega
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+
+/-- One duplicate-free representation suffices. Every other duplicate-free
+representation has the same work by permutation, independently of DFS. -/
+theorem sourceBudgetOfRows {s : St} {actual : Edges}
+    (spec : DependencyRows (sourceDefs s) actual s) (unique : RowsNodup actual)
+    (w : Nat → Nat) (budget : Budget actual.size (fun i => actual[i]!) w)
+    (room : ∀ i, i < (sourceDefs s).size → w i < checkDepth) : SourceBudget s := by
+  intro rows other distinct
+  refine ⟨w, ⟨?_, ?_⟩, room⟩
+  · intro i hi j hj
+    rw [other.size] at hi ⊢
+    exact ((other.edge i hi j).mp hj).1
+  · intro i hi
+    have bound : i < (sourceDefs s).size := by rw [← other.size]; exact hi
+    have inside : i < actual.size := by rw [spec.size]; exact bound
+    have perm : List.Perm rows[i]! actual[i]! := by
+      apply (List.perm_ext_iff_of_nodup (distinct i hi) (unique i inside)).mpr
+      intro j
+      exact (other.edge i bound j).trans (spec.edge i bound j).symm
+    change 2 + work w rows[i]! ≤ w i
+    rw [workPerm w perm]
+    exact budget.pays i inside
+
+theorem edgeInlineSource (v : Bool) (p q : Span) (old : History) :
+    InlineSource (edgeStart v p q old) := by
+  constructor
+  · intro e he
+    change e ∈ ([] : List ModelEntry) at he
+    cases he
+  · intro u hu c hc
+    change u < 1 at hu
+    have eq : u = 0 := by omega
+    subst u
+    change c ∈ [dependentItem p, literalItem v q] at hc
+    rcases List.mem_cons.mp hc with first | second
+    · subst c
+      exact ⟨bRef p, rfl⟩
+    · have last := List.mem_singleton.mp second
+      subst c
+      exact ⟨.mk (.bool v) q, rfl⟩
+  · intro u hu
+    change u < 1 at hu
+    have eq : u = 0 := by omega
+    subst u
+    change ["a", "b"].Nodup
+    decide
+  · intro u hu k hk different
+    change u < 1 at hu
+    change k < 1 at hk
+    exact False.elim (different (by omega))
+
+theorem edgeDescription (v : Bool) (p q : Span) (old : History) :
+    DependencyRows (sourceDefs (edgeStart v p q old)) #[[1], []] (edgeStart v p q old) := by
+  have collected : (prepare (edgeStart v p q old)).run (edgeStart v p q old) =
+      .ok (([], (edgeDefs v p q).toArray, #[[1], []]), edgeStart v p q old) := by
+    unfold prepare collectStages
+    refine runNext ([] : Overrides) ?_ ?_
+    · rfl
+    refine runNext (edgeDefs v p q).toArray ?_ ?_
+    · rfl
+    refine runNext (#[[1], []] : Edges) ?_ rfl
+    rw [rowAction]
+    simp only [Array.map, Array.mapM_eq_mapM_toList, edgeDefs, List.mapM_cons, List.mapM_nil,
+      rowRead, mentions, parentDef, childDef, Option.map_some, Option.getD_some,
+      literalNames, referenceNames, depPath, splitReference, List.map_cons, List.map_nil,
+      qualifySingle, pure_bind] <;> rfl
+  exact preparedRows collected
+
+/-- The original membership test accepts even 49999 copies of the edge.
+The extra condition excludes this whole family without expanding the list. -/
+theorem rejectRepeatedEdge (v : Bool) (p q : Span) (old : History) (n : Nat) (many : 1 < n) :
+    DependencyRows (sourceDefs (edgeStart v p q old)) #[List.replicate n 1, []]
+      (edgeStart v p q old) ∧ ¬ RowsNodup #[List.replicate n 1, []] := by
+  have spec := edgeDescription v p q old
+  refine ⟨⟨spec.size, ?_⟩, ?_⟩
+  · intro i hi j
+    refine Iff.trans ?_ (spec.edge i hi j)
+    rw [← spec.size] at hi
+    change i < 2 at hi
+    have casesTwo : i = 0 ∨ i = 1 := by omega
+    rcases casesTwo with rfl | rfl
+    · change j ∈ List.replicate n 1 ↔ j ∈ [1]
+      rw [List.mem_replicate, List.mem_singleton]
+      exact and_iff_right (by omega)
+    · exact Iff.rfl
+  · intro unique
+    have h : (List.replicate n (1 : Nat)).Nodup := unique 0 (by change 0 < 2; decide)
+    exact Nat.not_le_of_lt many (List.nodup_replicate.mp h)
+
+/-- The parent pays four ticks and the leaf pays two. -/
+theorem edgeSourceBudget (v : Bool) (p q : Span) (old : History) :
+    SourceBudget (edgeStart v p q old) := by
+  have two (i : Nat) (hi : i < 2) : i = 0 ∨ i = 1 := by omega
+  refine sourceBudgetOfRows (edgeDescription v p q old) ?_
+    (fun i => if i = 1 then 2 else 4) ?_ ?_
+  · intro i hi
+    rcases two i hi with rfl | rfl
+    · change ([1] : List Nat).Nodup
+      decide
+    · exact List.nodup_nil
+  · constructor
+    · intro i hi k hk
+      rcases two i hi with rfl | rfl
+      · change k ∈ [1] at hk
+        change k < 2
+        rw [List.mem_singleton.mp hk]
+        decide
+      · change k ∈ ([] : List Nat) at hk
+        cases hk
+    · intro i hi
+      rcases two i hi with rfl | rfl
+      · exact (sharedLeaf 1).pays 0 (by decide)
+      · exact (sharedLeaf 1).pays 1 (by decide)
+  · intro i _
+    change (if i = 1 then 2 else 4) < checkDepth
+    split <;> decide
+
+def edgeCached (v : Bool) (p q : Span) (old : History) : St :=
+  let t := edgeTable v p q old
+  {t with constTys := t.constTys.insert childKey .bool}
+
+/-- Exercise the combined theorem on a real forward reference, including
+the later read. The only supplied type information is a Boolean cache entry. -/
+theorem edgeInlineAgreement (v : Bool) (p q : Span) (old : History) :
+    (Check.declareConsts true).run (edgeStart v p q old) = .ok ((), edgeTable v p q old) ∧
+    ∃ after : St,
+      (pathExprAt 2 ⟨[⟨"b", p⟩], p⟩ (some .bool)).run (edgeCached v p q old) =
+        .ok ({ty := .bool}, after) ∧
+      after.resAt.get? (0, p.lo, p.hi) = some (.const childKey) ∧
+      ∃ l r : List String, (edgeTable v p q old).constOrder = l ++ rootKey :: r ∧ childKey ∈ l := by
+  have ha : dependentItem p ∈ itemsAt (edgeStart v p q old) 0 := by
+    change dependentItem p ∈ [dependentItem p, literalItem v q]
+    exact List.mem_cons_self
+  have hb : literalItem v q ∈ itemsAt (edgeStart v p q old) 0 := by
+    change literalItem v q ∈ [dependentItem p, literalItem v q]
+    exact List.mem_cons.mpr (.inr (List.mem_singleton_self _))
+  obtain ⟨out, ran, _, check⟩ :=
+    inlineAgreement (edgeInlineSource v p q old) rfl (edgeSourceBudget v p q old)
+      0 (by change 0 < 1; decide) (dependentItem p) (literalItem v q) ha hb
+      ⟨"b", p⟩ p p rfl rfl splitReference
+  rw [dependencyFirst] at ran
+  have same : edgeTable v p q old = out := (Prod.mk.inj (Except.ok.inj ran)).2
+  subst out
+  have cached : (edgeCached v p q old).constTys.get? childKey = some .bool := by
+    change ((edgeTable v p q old).constTys.insert childKey .bool).get? childKey = _
+    rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert_self]
+  exact ⟨dependencyFirst v p q old,
+    check (edgeCached v p q old) rfl rfl rfl rfl rfl rfl rfl .bool cached (some .bool) 0⟩
+
+end Pipeline.Surface.Tr.ConstantOrder
