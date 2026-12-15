@@ -28,6 +28,14 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
   ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.fxTyped_of_tr_alpha, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
   ``Pipeline.Surface.Tr.trRefineFx,
+  -- F0019 / #273: independent declarations, both value sources and controls
+  ``Pipeline.Surface.Tr.ConstantOrder.independent,
+  ``Pipeline.Surface.Tr.ConstantOrder.runNext,
+  ``Pipeline.Surface.Tr.ConstantOrder.literalNames,
+  ``Pipeline.Surface.Tr.ConstantOrder.importedPair,
+  ``Pipeline.Surface.Tr.ConstantOrder.rejectReversal,
+  ``Pipeline.Surface.Tr.ConstantOrder.modelBound,
+  ``Pipeline.Surface.Tr.ConstantOrder.rejectLostOrigin,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
