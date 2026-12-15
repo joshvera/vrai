@@ -254,10 +254,10 @@ theorem forestPreserves (supply : Forms) {es f D K} {src : Source}
   have forms := build reads disp
   obtain ⟨hd,hk⟩ := (cost D K).mp (forms D K (Nat.le_refl _) (Nat.le_refl _))
   refine ⟨ps,last,id,t,shape,front,state,reads,disp,l,acc,typed,kept,ty,
-    fun d k x y => ⟨forms d k x y,pres d k (hd.trans x) (hk.trans y)⟩,?_⟩
+    fun d k x y => ⟨forms d k x y,pres d k (Nat.le_trans hd x) (Nat.le_trans hk y)⟩,?_⟩
   intro k y
-  obtain ⟨a,hit,atK⟩ := stable k (hk.trans y)
-  exact ⟨a,hit,fun n => ⟨(atK n).1,fun d x => (atK n).2 d (hd.trans x)⟩⟩
+  obtain ⟨a,hit,atK⟩ := stable k (Nat.le_trans hk y)
+  exact ⟨a,hit,fun n => ⟨(atK n).1,fun d x => (atK n).2 d (Nat.le_trans hd x)⟩⟩
 
 /-- One checker run and accepted model for all sufficient budget pairs. -/
 theorem forestJoint {es f D K} {src : Source}
