@@ -57,7 +57,14 @@ theorem missing_local {cx : Cx} {i key Δ d k sp ss e} {x y : Ident}
   cases body with
   | require _ cond _ =>
     cases cond with
-    | localFlag _ _ _ _ hit _ => exact miss hit
+    | bindFlag _ _ _ _ _ rest | bindInt _ _ _ _ _ rest =>
+      cases rest with
+      | group _ _ arg =>
+        cases arg with
+        | read _ live hit =>
+          have same : y.text = x.text := by simpa using live
+          rw [same] at hit
+          exact miss hit
 
 theorem no_conditional (s : Schema) (method : Bool) (d : Nat) (env : Fragment.Env)
     (want : Option SortTy) (c : SExpr) (yes : SBlock) (no : SExpr) (p : Span) :

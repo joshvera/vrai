@@ -43,8 +43,17 @@ private def flagType : (v : E Check.Ty) → Checked (v = .ok .bool)
   | .ok .bool => some ⟨rfl⟩
   | _ => none
 
+private def intType : (v : E Check.Ty) → Checked (v = .ok .int)
+  | .ok .int => some ⟨rfl⟩
+  | _ => none
+
 private theorem flag_ok {v : E Check.Ty} (h : v = .ok .bool) :
     (flagType v).isSome = true := by
+  subst v
+  rfl
+
+private theorem int_ok {v : E Check.Ty} (h : v = .ok .int) :
+    (intType v).isSome = true := by
   subst v
   rfl
 
@@ -91,7 +100,17 @@ private theorem fallback (x y : Checked P) :
     (x <|> y).isSome = true ↔ x.isSome = true ∨ y.isSome = true := by
   cases x <;> simp
 
-def condition : (d k : Nat) → (e : SExpr) → Checked (∃ t, Guard id cx key Δ d k e t)
+-- Only the initializer's actual sort can open the continuation. Eagerly
+-- trying both extended contexts would duplicate work at each declaration.
+private def followedBy (x : Checked P) (y : Unit → Checked Q) : Checked (P ∧ Q) :=
+  x.bind fun h => (y ()).map fun g => ⟨h.down,g.down⟩
+
+private theorem followedBy_ok (x : Checked P) (y : Unit → Checked Q) :
+    (followedBy x y).isSome = true ↔ x.isSome = true ∧ (y ()).isSome = true := by
+  cases x <;> simp [followedBy]
+
+def conditionAt (id : Nat) (key : String) (cx : Cx) (Δ : TyEnv) (flags : List String) :
+    (d k : Nat) → (e : SExpr) → Checked (∃ t, GuardAt id key cx Δ flags d k e t)
   | _+1, _+1, .mk (.bool b) sp => some ⟨⟨_,.lit sp b⟩⟩
   | d+1, k+3, .mk (.binary .lt l r) sp =>
     both (both (number id key cx Δ d k l) (number id key cx Δ d k r) And.intro)
@@ -99,32 +118,47 @@ def condition : (d k : Nat) → (e : SExpr) → Checked (∃ t, Guard id cx key 
         obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
         exact ⟨_,.lt sp a b h.1 h.2⟩
   | d+1, k+3, .mk (.binary .and l r) sp =>
-    both (both (condition d k l) (condition d k r) And.intro)
+    both (both (conditionAt id key cx Δ flags d k l) (conditionAt id key cx Δ flags d k r) And.intro)
       (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
         obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
         exact ⟨_,.conj sp a b h.1 h.2⟩
   | d+1, k+2, .mk (.block (.mk [] e inner)) sp =>
-    (condition d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.group sp inner g⟩⟩
+    (conditionAt id key cx Δ flags d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.group sp inner g⟩⟩
   | d+1, k+2, .mk (.unary .not e) sp =>
-    (condition d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.neg sp g⟩⟩
+    (conditionAt id key cx Δ flags d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.neg sp g⟩⟩
   | d+1, k+3, .mk (.binary .eq l r) sp =>
     let plain := test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)
-    (both (both (condition d (k+1) l) (condition d k r) And.intro) plain fun args h => by
+    (both (both (conditionAt id key cx Δ flags d (k+1) l) (conditionAt id key cx Δ flags d k r) And.intro) plain fun args h => by
         obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
         exact ⟨_,.equal sp a b h.1 h.2⟩) <|>
     (both (both (number id key cx Δ d (k+1) l) (number id key cx Δ d k r) And.intro) plain
       fun args h => by
         obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
         exact ⟨_,.intEq sp a b h.1 h.2⟩)
-  | d+2, k+5, .mk (.block (.mk
-          [.let_ (.mk (.path ⟨[x],p⟩) _) ann v _]
-          (.mk (.path ⟨[y],q⟩) _) _)) _ =>
-    both (both (test (one ⟨[x],p⟩ = some x.text ∧ y.text = x.text ∧
+  | _+1, _+2, .mk (.path ⟨[x],p⟩) _ =>
+    both (localName x.text (cx.resAtRec cx.unit p))
+      (test (x.text ∈ flags ∧ cx.locals.lookup x.text = some (cx.name x.text) ∧
+        Δ (cx.name x.text) = some .bool)) fun hit h => ⟨_,.read x h.1 hit h.2.1 h.2.2⟩
+  | d+1, k+3, .mk (.block (.mk
+          (.let_ (.mk (.path ⟨[x],p⟩) _) ann v _ :: ss) e inner)) outer =>
+    (both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧
         ann.all (fun a => typeName a == some "Bool") = true))
-        (both (flagType (noteFlag cx v.sp ann))
-          (localName x.text (cx.resAtRec cx.unit q)) And.intro) And.intro)
-      (condition (d+1) (k+2) v) fun h rhs => rhs.elim fun _ g =>
-        ⟨_,.localFlag h.1.1 h.1.2.1 h.1.2.2 h.2.1 h.2.2 g⟩
+        (flagType (noteAt .bool cx v.sp ann)) And.intro)
+      (followedBy (conditionAt id key cx Δ flags d k v) fun _ =>
+        conditionAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .bool)
+          (x.text :: flags) (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer))
+      fun h args => by
+        obtain ⟨⟨_,init⟩,⟨_,rest⟩⟩ := args
+        exact ⟨_,.bindFlag h.1.1 h.1.2.1 h.1.2.2 h.2 init rest⟩) <|>
+    (both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧
+        ann.all (fun a => typeName a == some "Int") = true))
+        (intType (noteAt .int cx v.sp ann)) And.intro)
+      (followedBy (number id key cx Δ d k v) fun _ =>
+        conditionAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .int)
+          (x.text :: flags) (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer))
+      fun h args => by
+        obtain ⟨⟨_,init⟩,⟨_,rest⟩⟩ := args
+        exact ⟨_,.bindInt h.1.1 h.1.2.1 h.1.2.2 h.2 init rest⟩)
   | _, _, _ => none
 
 private def each {p : SExpr → Prop} (f : ∀ e, Checked (p e)) :
@@ -140,7 +174,7 @@ def build (i : Nat) (label : String) (c : Cx) (env : TyEnv) :
     both (both (test (x.text = label)) (slot i (c.tyAtRec c.unit sp)) And.intro)
       (number i label c env d k e) fun h n => n.elim fun _ num => .ret p x h.1 h.2 num
   | d, k+2, .require cond sp :: ss, e =>
-    both (condition i label c env d k cond) (build i label c env d (k+1) ss e)
+    both (conditionAt i label c env [] d k cond) (build i label c env d (k+1) ss e)
       fun h rest => h.elim fun _ g' => .require sp g' rest
   | d, k+3, .let_ (.mk (.path ⟨[x],p⟩) pat) none v sp :: ss, e =>
     both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧ c.name x.text ≠ "self"))
@@ -179,30 +213,40 @@ private theorem number_ok {t} (ok : Number id cx key Δ d k e t) :
       rw [number,both_ok,both_ok,test_ok]
       exact ⟨⟨l,r⟩,lhs,rhs⟩
 
-private theorem condition_ok {t} (ok : Guard id cx key Δ d k e t) :
-    (condition id key cx Δ d k e).isSome = true := by
+private theorem condition_ok {t flags} (ok : GuardAt id key cx Δ flags d k e t) :
+    (conditionAt id key cx Δ flags d k e).isSome = true := by
   induction ok with
-  | lit => rw [condition]; rfl
-  | localFlag name same label note hit _ ih =>
-    rw [condition,both_ok,both_ok,test_ok,both_ok]
-    exact ⟨⟨⟨name,same,label⟩,flag_ok note,local_ok hit⟩,ih⟩
-  | group _ _ _ ih | neg _ _ ih => rw [condition,Option.isSome_map]; exact ih
+  | lit => rw [conditionAt]; rfl
+  | read _ live hit bound typed =>
+    rw [conditionAt,both_ok,test_ok]
+    exact ⟨local_ok hit,live,bound,typed⟩
+  | bindFlag name fresh label note _ _ il ir =>
+    rw [conditionAt,fallback]
+    left
+    rw [both_ok,both_ok,test_ok,followedBy_ok]
+    exact ⟨⟨⟨name,fresh,label⟩,flag_ok note⟩,il,ir⟩
+  | bindInt name fresh label note l _ ir =>
+    rw [conditionAt,fallback]
+    right
+    rw [both_ok,both_ok,test_ok,followedBy_ok]
+    exact ⟨⟨⟨name,fresh,label⟩,int_ok note⟩,number_ok l,ir⟩
+  | group _ _ _ ih | neg _ _ ih => rw [conditionAt,Option.isSome_map]; exact ih
   | equal sp _ _ lhs rhs il ir =>
-    rw [condition,fallback]
+    rw [conditionAt,fallback]
     left
     rw [both_ok,both_ok,test_ok]
     exact ⟨⟨il,ir⟩,lhs,rhs⟩
   | intEq sp a b lhs rhs =>
-    rw [condition,fallback]
+    rw [conditionAt,fallback]
     right
     rw [both_ok,both_ok,test_ok]
     exact ⟨⟨number_ok a,number_ok b⟩,lhs,rhs⟩
   | lt sp a b lhs rhs =>
-    rw [condition,both_ok,both_ok,test_ok]
+    rw [conditionAt,both_ok,both_ok,test_ok]
     exact ⟨⟨number_ok a,number_ok b⟩,lhs,rhs⟩
 
   | conj sp _ _ lhs rhs il ir =>
-    rw [condition,both_ok,both_ok,test_ok]
+    rw [conditionAt,both_ok,both_ok,test_ok]
     exact ⟨⟨il,ir⟩,lhs,rhs⟩
 
 private theorem each_ok {p : SExpr → Prop} {f : ∀ e, Checked (p e)} {es : List SExpr}

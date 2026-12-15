@@ -87,55 +87,74 @@ inductive Number (id : Nat) (cx : Cx) (key : String) (Δ : TyEnv) :
   | group {d k e t} (sp inner : Span) (arg : Number id cx key Δ d k e t) :
       Number id cx key Δ (d+1) (k+2) (.mk (.block (.mk [] e inner)) sp) t
 
-private def flagTerm {Δ : TyEnv} (x : String) (t : Tm .empty Δ .bool) : Tm .empty Δ .bool :=
-  Tm.letIn x t ⟨.var x,.var (by simp [TyEnv.extend])⟩
-
-def noteFlag (cx : Cx) (p : Span) : Option _root_.Surface.TypeExpr → E Check.Ty
-  | none => .ok .bool
+def noteAt (ty : Check.Ty) (cx : Cx) (p : Span) : Option _root_.Surface.TypeExpr → E Check.Ty
+  | none => .ok ty
   | some ann => cx.letAnnotation ann p
 
-inductive Guard (id : Nat) (cx : Cx) (key : String) (Δ : TyEnv) :
+inductive GuardAt (id : Nat) (key : String) : Cx → (Δ : TyEnv) → List String →
     Nat → Nat → SExpr → Tm .empty Δ .bool → Prop
-  | lit {d k} (sp : Span) (b : Bool) :
-      Guard id cx key Δ (d+1) (k+1) (.mk (.bool b) sp) (Tm.boolLit b)
-  | lt {d k l r a b} (sp : Span)
+  | lit {cx Δ flags d k} (sp : Span) (b : Bool) :
+      GuardAt id key cx Δ flags (d+1) (k+1) (.mk (.bool b) sp) (Tm.boolLit b)
+  | lt {cx Δ flags d k l r a b} (sp : Span)
       (left : Number id cx key Δ d k l a) (right : Number id cx key Δ d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      Guard id cx key Δ (d+1) (k+3) (.mk (.binary .lt l r) sp) (Tm.lt a b)
+      GuardAt id key cx Δ flags (d+1) (k+3) (.mk (.binary .lt l r) sp) (Tm.lt a b)
 
-  | conj {d k l r a b} (sp : Span)
-      (left : Guard id cx key Δ d k l a) (right : Guard id cx key Δ d k r b)
+  | conj {cx Δ flags d k l r a b} (sp : Span)
+      (left : GuardAt id key cx Δ flags d k l a) (right : GuardAt id key cx Δ flags d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      Guard id cx key Δ (d+1) (k+3) (.mk (.binary .and l r) sp) (Tm.and a b)
+      GuardAt id key cx Δ flags (d+1) (k+3) (.mk (.binary .and l r) sp) (Tm.and a b)
 
-  | group {d k e t} (sp inner : Span) (arg : Guard id cx key Δ d k e t) :
-      Guard id cx key Δ (d+1) (k+2) (.mk (.block (.mk [] e inner)) sp) t
-  | neg {d k e t} (sp : Span) (arg : Guard id cx key Δ d k e t) :
-      Guard id cx key Δ (d+1) (k+2) (.mk (.unary .not e) sp) (Tm.not t)
-  | equal {d k l r a b} (sp : Span)
-      (left : Guard id cx key Δ d (k+1) l a) (right : Guard id cx key Δ d k r b)
+  | group {cx Δ flags d k e t} (sp inner : Span) (arg : GuardAt id key cx Δ flags d k e t) :
+      GuardAt id key cx Δ flags (d+1) (k+2) (.mk (.block (.mk [] e inner)) sp) t
+  | neg {cx Δ flags d k e t} (sp : Span) (arg : GuardAt id key cx Δ flags d k e t) :
+      GuardAt id key cx Δ flags (d+1) (k+2) (.mk (.unary .not e) sp) (Tm.not t)
+  | equal {cx Δ flags d k l r a b} (sp : Span)
+      (left : GuardAt id key cx Δ flags d (k+1) l a) (right : GuardAt id key cx Δ flags d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      Guard id cx key Δ (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
-  | intEq {d k l r a b} (sp : Span)
+      GuardAt id key cx Δ flags (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
+  | intEq {cx Δ flags d k l r a b} (sp : Span)
       (left : Number id cx key Δ d (k+1) l a) (right : Number id cx key Δ d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      Guard id cx key Δ (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
+      GuardAt id key cx Δ flags (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
 
-  | localFlag {d k} {v : SExpr} {t} {x y : Ident}
-      {p pat stmt q useSp inner outer : Span} {ann : Option _root_.Surface.TypeExpr}
-      (name : one ⟨[x],p⟩ = some x.text) (same : y.text = x.text)
+  | read {cx : Cx} {Δ : TyEnv} {flags : List String} {d k p sp} (x : Ident)
+      (live : x.text ∈ flags) (hit : cx.resAtRec cx.unit p = some (.local_ x.text))
+      (bound : cx.locals.lookup x.text = some (cx.name x.text))
+      (typed : Δ (cx.name x.text) = some .bool) :
+      GuardAt id key cx Δ flags (d+1) (k+2) (.mk (.path ⟨[x],p⟩) sp)
+        ⟨.var (cx.name x.text),.var typed⟩
+  | bindFlag {cx : Cx} {Δ : TyEnv} {flags : List String} {d k}
+      {v : SExpr} {t ss e} {x : Ident} {r : Tm .empty (Δ.extend (cx.name x.text) .bool) .bool} {p pat stmt inner outer : Span}
+      {ann : Option _root_.Surface.TypeExpr}
+      (name : one ⟨[x],p⟩ = some x.text) (fresh : x.text ≠ "self")
       (label : ann.all (fun a => typeName a == some "Bool") = true)
-      (note : noteFlag cx v.sp ann = .ok .bool)
-      (hit : cx.resAtRec cx.unit q = some (.local_ x.text))
-      (init : Guard id cx key Δ (d+1) (k+2) v t) :
-      Guard id cx key Δ (d+2) (k+5) (.mk (.block (.mk
-          [.let_ (.mk (.path ⟨[x],p⟩) pat) ann v stmt]
-          (.mk (.path ⟨[y],q⟩) useSp) inner)) outer) (flagTerm (cx.name x.text) t)
+      (note : noteAt .bool cx v.sp ann = .ok .bool)
+      (init : GuardAt id key cx Δ flags d k v t)
+      (rest : GuardAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .bool)
+        (x.text :: flags) (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer) r) :
+      GuardAt id key cx Δ flags (d+1) (k+3) (.mk (.block (.mk
+          (.let_ (.mk (.path ⟨[x],p⟩) pat) ann v stmt :: ss) e inner)) outer)
+        (Tm.letIn (cx.name x.text) t r)
+  | bindInt {cx : Cx} {Δ : TyEnv} {flags : List String} {d k}
+      {v : SExpr} {t ss e} {x : Ident} {r : Tm .empty (Δ.extend (cx.name x.text) .int) .bool} {p pat stmt inner outer : Span}
+      {ann : Option _root_.Surface.TypeExpr}
+      (name : one ⟨[x],p⟩ = some x.text) (fresh : x.text ≠ "self")
+      (label : ann.all (fun a => typeName a == some "Int") = true)
+      (note : noteAt .int cx v.sp ann = .ok .int)
+      (init : Number id cx key Δ d k v t)
+      (rest : GuardAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .int)
+        (x.text :: flags) (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer) r) :
+      GuardAt id key cx Δ flags (d+1) (k+3) (.mk (.block (.mk
+          (.let_ (.mk (.path ⟨[x],p⟩) pat) ann v stmt :: ss) e inner)) outer)
+        (Tm.letIn (cx.name x.text) t r)
+
+abbrev Guard (id : Nat) (cx : Cx) (key : String) (Δ : TyEnv) := GuardAt id key cx Δ []
 
 variable {Δ : TyEnv} {ρ : Locals} {η : ValEnv} {s : Schema} {id d k : Nat} {cx : Cx} {key : String} {e : SExpr}
 
-private theorem variable_ok {x : String} (slot : Δ x = some .int) :
-    Tm.var (Φ := .empty) (Γ := Δ) x = .ok ⟨.int,⟨.var x, .var slot⟩⟩ := by
+private theorem variable_ok {x : String} {ty} (slot : Δ x = some ty) :
+    Tm.var (Φ := .empty) (Γ := Δ) x = .ok ⟨ty,⟨.var x, .var slot⟩⟩ := by
   unfold Tm.var
   split <;> rename_i he <;> rw [slot] at he
   · cases he; rfl
@@ -176,89 +195,98 @@ theorem Number.term {t} (h : Number id cx key Δ d k e t) (layout : Layout s id 
     tr k .empty Δ cx e = .ok ⟨.int,t⟩ := by
   simpa only [Nat.zero_add] using h.translate layout 0
 
-private theorem flagRead {q useSp} (x : String) (y : Ident)
-    (hit : cx.resAtRec cx.unit q = some (.local_ x)) (plain : NamedLt.Plain cx.st) :
-    tr (k+2) .empty (Δ.extend (cx.name x) .bool) (cx.bind x) (.mk (.path ⟨[y],q⟩) useSp) =
-      .ok ⟨.bool,⟨.var (cx.name x),.var (by simp [TyEnv.extend])⟩⟩ := by
-  have no : NamedLt.Plain (cx.bind x).st := plain
-  have res : (cx.bind x).res q = .ok (.local_ x) := by
-    change cx.res q = _
-    rw [Cx.res,hit]; rfl
-  have bound : (cx.bind x).locals.lookup x = some (cx.name x) := by
-    simp [Cx.bind,Cx.bindVar]
-  rw [tr,no.want]
-  simp only [trPath,Bind.bind,Except.bind,res,bound]
-  have found : Δ.extend (cx.name x) .bool (cx.name x) = some .bool := by simp [TyEnv.extend]
-  unfold Tm.var
-  split <;> rename_i he <;> rw [found] at he
-  · cases he; rfl
-  · contradiction
+variable {flags : List String}
 
-private theorem flagTr {x y : Ident} {p pat stmt q useSp inner outer : Span} {ann t} {v : SExpr}
-    (note : noteFlag cx v.sp ann = .ok .bool)
-    (hit : cx.resAtRec cx.unit q = some (.local_ x.text))
-    (init : tr (k+2) .empty Δ cx v = .ok ⟨.bool,t⟩) (layout : Layout s id cx key) :
-    tr (k+5) .empty Δ cx (.mk (.block (.mk
-          [.let_ (.mk (.path ⟨[x],p⟩) pat) ann v stmt]
-          (.mk (.path ⟨[y],q⟩) useSp) inner)) outer) =
-      .ok ⟨.bool,flagTerm (cx.name x.text) t⟩ := by
-  have arg : trLetValue (k+3) .empty Δ cx ann v = .ok ⟨.bool,t⟩ := by
-    cases ann with
-    | none => rw [trLetValue] <;> simp [init]
-    | some a =>
-      rw [trLetValue]
-      simp only [noteFlag] at note
-      simp [note,init] <;> rfl
-  have tail : trBlock (k+3) .empty (Δ.extend (cx.name x.text) .bool) (cx.bind x.text)
-      [] (.mk (.path ⟨[y],q⟩) useSp) =
-      .ok ⟨.bool,⟨.var (cx.name x.text),.var (by simp [TyEnv.extend])⟩⟩ := by
-    rw [trBlock.eq_def]
-    exact flagRead x.text y hit layout.target.plain
-  rw [tr,layout.target.plain.want]
-  change trBlock (k+4) .empty Δ cx _ _ = _
-  rw [trBlock.eq_def]
-  simp only [arg,Bind.bind,Except.bind,tail]
-  rfl
+private theorem flagTr {ann t} {v : SExpr}
+    (note : noteAt .bool cx v.sp ann = .ok .bool)
+    (init : tr k .empty Δ cx v = .ok ⟨.bool,t⟩) :
+    trLetValue (k+1) .empty Δ cx ann v = .ok ⟨.bool,t⟩ := by
+  cases ann with
+  | none => rw [trLetValue] <;> simp [init]
+  | some a =>
+    rw [trLetValue]
+    simp only [noteAt] at note
+    simp [note,init] <;> rfl
 
-theorem Guard.term {t} (h : Guard id cx key Δ d k e t) (layout : Layout s id cx key) :
+private theorem intTr {ann t} {v : SExpr}
+    (note : noteAt .int cx v.sp ann = .ok .int)
+    (init : tr k .empty Δ cx v = .ok ⟨.int,t⟩) :
+    trLetValue (k+1) .empty Δ cx ann v = .ok ⟨.int,t⟩ := by
+  cases ann with
+  | none => rw [trLetValue] <;> simp [init]
+  | some a =>
+    rw [trLetValue]
+    simp only [noteAt] at note
+    simp [note,init] <;> rfl
+
+theorem GuardAt.term {t} (h : GuardAt id key cx Δ flags d k e t) (layout : Layout s id cx key) :
     tr k .empty Δ cx e = .ok ⟨.bool,t⟩ := by
-  have no := layout.target.plain
   induction h with
-  | lit => rw [tr, no.want]; rfl
-  | @lt d k l r a b sp left right vl vr =>
-    rw [tr, no.want]
+  | lit => rw [tr, layout.target.plain.want]; rfl
+  | @lt cx Δ flags d k l r a b sp left right vl vr =>
+    rw [tr, layout.target.plain.want]
     change trBinary (k+2) .empty Δ cx .lt l r = _
     rw [trBinary]
     simp only [vl, vr, at_int k (left.term layout), at_int k (right.term layout)]
     rfl
 
-  | @conj d k l r a b sp _ _ vl vr il ir =>
-    rw [tr, no.want]
+  | @conj cx Δ flags d k l r a b sp _ _ vl vr il ir =>
+    specialize il layout
+    specialize ir layout
+    rw [tr, layout.target.plain.want]
     change trBinary (k+2) .empty Δ cx .and l r = _
     rw [trBinary]
     simp only [vl, vr, trAt.eq_def, il, ir]
     rfl
 
   | group _ _ _ ih =>
-    rw [tr,no.want]
-    simp only [trBlock,ih]
+    rw [tr,layout.target.plain.want]
+    simp only [trBlock,ih layout]
   | neg _ _ ih =>
-    rw [tr,no.want]
-    simp only [trAt.eq_def,ih]; rfl
-  | @equal d k l r a b sp _ _ vl vr il ir =>
-    rw [tr,no.want]
+    rw [tr,layout.target.plain.want]
+    simp only [trAt.eq_def,ih layout]; rfl
+  | @equal cx Δ flags d k l r a b sp _ _ vl vr il ir =>
+    rw [tr,layout.target.plain.want]
     change trBinary (k+2) .empty Δ cx .eq l r = _
     rw [trBinary]
-    simp only [vl,vr,il,Bind.bind,Except.bind,trAt.eq_def,ir]
+    simp only [vl,vr,il layout,Bind.bind,Except.bind,trAt.eq_def,ir layout]
     rfl
-  | @intEq d k l r a b sp left right vl vr =>
-    rw [tr,no.want]
+  | @intEq cx Δ flags d k l r a b sp left right vl vr =>
+    rw [tr,layout.target.plain.want]
     change trBinary (k+2) .empty Δ cx .eq l r = _
     rw [trBinary]
     simp only [vl,vr,left.term layout,Bind.bind,Except.bind,at_int k (right.term layout)]
     rfl
 
-  | localFlag _ _ _ note hit _ ih => exact flagTr note hit ih layout
+  | @read cx Δ flags d k p sp x _ hit bound typed =>
+    have resolved : cx.res p = .ok (.local_ x.text) := by rw [Cx.res,hit]; rfl
+    rw [tr,layout.target.plain.want]
+    simp only [trPath,Bind.bind,Except.bind,resolved,bound]
+    exact variable_ok typed
+  | @bindFlag cx Δ flags d k v t ss e x r p pat stmt inner outer ann _ _ _ note _ _ il ir =>
+    have ext : Layout s id (cx.bind x.text) key :=
+      ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
+    specialize ir ext
+    rw [tr,ext.target.plain.want] at ir
+    rw [tr,layout.target.plain.want]
+    change trBlock (k+2) .empty Δ cx _ _ = _
+    rw [trBlock.eq_def]
+    simp only [flagTr note (il layout), Bind.bind, Except.bind,ir]
+    rfl
+
+  | @bindInt cx Δ flags d k v t ss e x r p pat stmt inner outer ann _ _ _ note left _ ir =>
+    have ext : Layout s id (cx.bind x.text) key :=
+      ⟨layout.fields,⟨layout.target.plain,layout.target.slot⟩,layout.self⟩
+    specialize ir ext
+    rw [tr,ext.target.plain.want] at ir
+    rw [tr,layout.target.plain.want]
+    change trBlock (k+2) .empty Δ cx _ _ = _
+    rw [trBlock.eq_def]
+    simp only [intTr note (left.term layout), Bind.bind, Except.bind,ir]
+    rfl
+
+theorem Guard.term {t} (h : Guard id cx key Δ d k e t) (layout : Layout s id cx key) :
+    tr k .empty Δ cx e = .ok ⟨.bool,t⟩ := GuardAt.term h layout
 
 theorem Guard.translate {t} (h : Guard id cx key Δ d k e t) (layout : Layout s id cx key) :
     trAt (k+1) .empty Δ cx .bool e = .ok t := by
@@ -286,7 +314,63 @@ theorem IntegerResult.casesOf {v w} (h : IntegerResult v w) :
   | error => exact .inl ⟨rfl,rfl⟩
   | ok i => exact .inr ⟨i,rfl,rfl⟩
 
-theorem Number.evaluate {t} (h : Number id cx key Δ d k e t) (s : Schema) (env : RelatedEnv key cx ρ η)
+/-- Inside a pure guard block a Boolean binding may shadow an action local.
+Only the visible type at a name can be read. -/
+structure ValuesAt (key : String) (cx : Cx) (Δ : TyEnv) (flags : List String)
+    (ρ : Locals) (η : ValEnv) : Prop where
+  self : ∃ n, ρ.lookup "self" = some (.state (row key n)) ∧ η "self" = some (.int n)
+  names : ∀ x, cx.locals.lookup x = some (cx.name x) → Δ (cx.name x) = some .int →
+    ∃ i, ρ.lookup x = some (.scalar (.int i)) ∧ η (cx.name x) = some (.int i)
+  flagsOk : ∀ x ∈ flags, Δ (cx.name x) = some .bool →
+    ∃ b, ρ.lookup x = some (.scalar (.bool b)) ∧ η (cx.name x) = some (.bool b)
+
+theorem RelatedEnv.values (env : RelatedEnv key cx ρ η) (Δ : TyEnv) :
+    ValuesAt key cx Δ [] ρ η :=
+  ⟨env.self,fun x hit _ => env.names x hit,fun _ h => by cases h⟩
+
+inductive LocalPair : Ty → Scalar → Val → Prop
+  | flag (b : Bool) : LocalPair .bool (.bool b) (.bool b)
+  | num (i : Int) : LocalPair .int (.int i) (.int i)
+
+theorem ValuesAt.extend (env : ValuesAt key cx Δ flags ρ η) {x : String} (fresh : x ≠ "self")
+    {ty v w} (pair : LocalPair ty v w) :
+    ValuesAt key (cx.bind x) (Δ.extend (cx.name x) ty) (x :: flags)
+      ((x,.scalar v) :: ρ) (η.extend (cx.name x) w) := by
+  constructor
+  · have apart : "self" ≠ cx.name x := by
+      intro same
+      have dot : '.' ∈ "self".toList := by rw [same]; simp [Cx.name]
+      exact (by decide : '.' ∉ "self".toList) dot
+    obtain ⟨n,a,u⟩ := env.self
+    exact ⟨n,by simp [List.lookup,beq_eq_false_iff_ne.mpr (Ne.symm fresh),a],by simp [ValEnv.extend,apart,u]⟩
+  · intro y hit typed
+    by_cases eq : y = x
+    · subst y
+      cases pair with
+      | flag => simp [TyEnv.extend,Cx.bind,Cx.bindVar,Cx.name] at typed
+      | num i => exact ⟨i,by simp,by simp [ValEnv.extend,Cx.name,Cx.bind,Cx.bindVar]⟩
+    have old : cx.locals.lookup y = some (cx.name y) := by
+      simpa [Cx.bind,Cx.bindVar,List.lookup,beq_eq_false_iff_ne.mpr eq,Cx.name] using hit
+    have apart : cx.name y ≠ cx.name x := by simp [Cx.name,eq]
+    change Δ.extend _ _ (cx.name y) = _ at typed
+    simp only [TyEnv.extend,apart,↓reduceIte] at typed
+    obtain ⟨i,h,u⟩ := env.names y old typed
+    exact ⟨i,by simp [List.lookup,beq_eq_false_iff_ne.mpr eq,h],show η.extend _ _ (cx.name y) = _ by
+      simp [ValEnv.extend,apart,u]⟩
+  · intro y live typed
+    by_cases eq : y = x
+    · subst y
+      cases pair with
+      | num => simp [TyEnv.extend,Cx.bind,Cx.bindVar,Cx.name] at typed
+      | flag b => exact ⟨b,by simp,by simp [ValEnv.extend,Cx.name,Cx.bind,Cx.bindVar]⟩
+    have apart : cx.name y ≠ cx.name x := by simp [Cx.name,eq]
+    change Δ.extend _ _ (cx.name y) = _ at typed
+    simp only [TyEnv.extend,apart,↓reduceIte] at typed
+    obtain ⟨i,h,u⟩ := env.flagsOk y ((List.mem_cons.mp live).resolve_left eq) typed
+    exact ⟨i,by simp [List.lookup,beq_eq_false_iff_ne.mpr eq,h],show η.extend _ _ (cx.name y) = _ by
+      simp [ValEnv.extend,apart,u]⟩
+
+theorem Number.evaluateAt {t} (h : Number id cx key Δ d k e t) (s : Schema) (env : ValuesAt key cx Δ flags ρ η)
     (want : Option SortTy) :
     IntegerResult (value s true d ρ want e)
       (evalM elabCfg .empty η t.e) := by
@@ -298,8 +382,8 @@ theorem Number.evaluate {t} (h : Number id cx key Δ d k e t) (s : Schema) (env 
     have ok : checked v = some (.scalar (.int v)) := by simp [checked,fits]
     simp only [value,ok,Option.bind_eq_bind,Option.bind_some]
     exact checked_result (-v)
-  | read x _ bound =>
-    obtain ⟨i,a,b⟩ := env.names x.text bound
+  | read x _ bound typed =>
+    obtain ⟨i,a,b⟩ := env.names x.text bound typed
     simp [value,lookup,a,varTerm,evalM,b]
     exact .ok i
   | field x name =>
@@ -316,54 +400,33 @@ theorem Number.evaluate {t} (h : Number id cx key Δ d k e t) (s : Schema) (env 
 
   | group _ _ _ ih => exact ih want
 
+theorem Number.evaluate {t} (h : Number id cx key Δ d k e t) (s : Schema) (env : RelatedEnv key cx ρ η)
+    (want : Option SortTy) :
+    IntegerResult (value s true d ρ want e)
+      (evalM elabCfg .empty η t.e) := by
+  exact h.evaluateAt s (env.values Δ) want
+
 theorem BooleanResult.casesOf {v w} (h : BooleanResult v w) :
     (v = none ∧ w = .err) ∨ ∃ i, v = some (.scalar (.bool i)) ∧ w = .ok (.bool i) := by
   cases h with
   | error => exact .inl ⟨rfl,rfl⟩
   | ok i => exact .inr ⟨i,rfl,rfl⟩
 
-private theorem flagEval {x y : Ident} {p pat stmt q useSp inner outer : Span}
-    {ann : Option _root_.Surface.TypeExpr} {want : Option SortTy} {v : SExpr} {ρ : Locals}
-    (name : one ⟨[x],p⟩ = some x.text) (same : y.text = x.text)
-    (label : ann.all (fun a => typeName a == some "Bool") = true) :
-    value s true (d+2) ρ want (.mk (.block (.mk
-          [.let_ (.mk (.path ⟨[x],p⟩) pat) ann v stmt]
-          (.mk (.path ⟨[y],q⟩) useSp) inner)) outer) =
-      value s true (d+1) ρ (ann.map fun _ => .bool) v := by
-  have declared : ann.mapM (s.resolve true) = some (ann.map fun _ => .bool) := by
-    cases ann with
-    | none => rfl
-    | some a =>
-      have ty : typeName a = some "Bool" := beq_iff_eq.mp label
-      simp [Option.mapM,Schema.resolve,ty]
-  rw [value]
-  simp only [pureBlock,List.foldlM_cons,List.foldlM_nil,bindLocal,name,declared,
-    Option.bind_eq_bind,Option.bind_some,pure]
-  cases value s true (d+1) ρ (ann.map fun _ => .bool) v <;> simp [value,lookup,same]
-
-private theorem flagTarget (x : String) (t : Tm .empty Δ .bool) (η : ValEnv) :
-    evalM elabCfg .empty η (flagTerm x t).e = evalM elabCfg .empty η t.e := by
-  change evalM elabCfg .empty η (.letIn x t.e (.var x)) = _
-  rw [Pipeline.SymEval.evalM_letIn]
-  cases evalM elabCfg .empty η t.e <;>
-    simp [Pipeline.SymEval.bindR,Pipeline.SymEval.evalM_var,ValEnv.extend,Pipeline.SymEval.ofOpt]
-
-theorem Guard.evaluate {t} (h : Guard id cx key Δ d k e t) (s : Schema) (env : RelatedEnv key cx ρ η) :
-    BooleanResult (value s true d ρ (some .bool) e)
+theorem GuardAt.evaluate {t} (h : GuardAt id key cx Δ flags d k e t) (s : Schema) (env : ValuesAt key cx Δ flags ρ η) (want : Option SortTy) :
+    BooleanResult (value s true d ρ want e)
       (evalM elabCfg .empty η t.e) := by
-  generalize some SortTy.bool = want
-  induction h generalizing want with
+  induction h generalizing ρ η want with
   | lit => exact .ok _
   | lt _ left right =>
     simp only [value, Tm.lt, evalM]
-    rcases (left.evaluate s env none).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
-      rcases (right.evaluate s env (some .int)).casesOf with ⟨j,v⟩ | ⟨_,j,v⟩ <;>
+    rcases (left.evaluateAt s env none).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
+      rcases (right.evaluateAt s env (some .int)).casesOf with ⟨j,v⟩ | ⟨_,j,v⟩ <;>
       simp +decide [h,u,j,v,Value.sort,applyBinary] <;>
       first | exact .error | exact .ok _
 
-  | @conj d k l r a b sp _ _ _ _ il ir =>
-    specialize il none
-    specialize ir (some .bool)
+  | @conj cx Δ flags d k l r a b sp _ _ _ _ il ir =>
+    specialize il env none
+    specialize ir env (some .bool)
     simp only [value, Tm.and, evalM, show (_root_.Surface.BinaryOp.and == .eq) = false by rfl,
       Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     generalize value s true d ρ none l = x at il ⊢
@@ -378,28 +441,65 @@ theorem Guard.evaluate {t} (h : Guard id cx key Δ d k e t) (s : Schema) (env : 
         generalize evalM elabCfg .empty η b.e = v at ir ⊢
         cases ir <;> constructor
 
-  | group _ _ _ ih => exact ih want
+  | group _ _ _ ih => exact ih env want
   | neg _ _ ih =>
     simp only [value,Tm.not,evalM]
-    rcases (ih (some .bool)).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
+    rcases (ih env (some .bool)).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
       simp [h,u] <;> constructor
-  | @equal d k l r a b _ _ _ _ _ il ir =>
+  | @equal cx Δ flags d k l r a b _ _ _ _ _ il ir =>
     simp only [value,Tm.eq,evalM]
     generalize (if _root_.Surface.BinaryOp.eq == .eq && needsContext d l && !needsContext d r then
       (expr s true d (ρ.map fun (x,v) => (x,v.sort)) false none r).map Typed.ty else none) = hint
-    rcases (il hint).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
-      rcases (ir (some .bool)).casesOf with ⟨j,v⟩ | ⟨_,j,v⟩ <;>
+    rcases (il env hint).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
+      rcases (ir env (some .bool)).casesOf with ⟨j,v⟩ | ⟨_,j,v⟩ <;>
       simp +decide [h,u,j,v,Value.sort,applyBinary] <;> constructor
-  | @intEq d k l r a b _ left right _ _ =>
+  | @intEq cx Δ flags d k l r a b _ left right _ _ =>
     simp only [value,Tm.eq,evalM]
     generalize (if _root_.Surface.BinaryOp.eq == .eq && needsContext d l && !needsContext d r then
       (expr s true d (ρ.map fun (x,v) => (x,v.sort)) false none r).map Typed.ty else none) = hint
-    rcases (left.evaluate s env hint).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
-      rcases (right.evaluate s env (some .int)).casesOf with ⟨j,v⟩ | ⟨_,j,v⟩ <;>
+    rcases (left.evaluateAt s env hint).casesOf with ⟨h,u⟩ | ⟨_,h,u⟩ <;>
+      rcases (right.evaluateAt s env (some .int)).casesOf with ⟨j,v⟩ | ⟨_,j,v⟩ <;>
       simp +decide [h,u,j,v,Value.sort,applyBinary] <;> constructor
 
-  | localFlag name same label _ _ _ ih =>
-    rw [flagEval name same label,flagTarget]
-    exact ih _
+  | read x live _ _ typed =>
+    obtain ⟨b,h,u⟩ := env.flagsOk x.text live typed
+    simp [value,lookup,evalM,h,u]
+    exact .ok b
+  | @bindFlag cx Δ flags d k v t ss e x r p pat stmt inner outer ann name fresh label _ _ _ il ir =>
+    have declared : ann.mapM (s.resolve true) = some (ann.map fun _ => .bool) := by
+      cases ann with
+      | none => rfl
+      | some a =>
+        have ty : typeName a = some "Bool" := beq_iff_eq.mp label
+        simp [Option.mapM,Schema.resolve,ty]
+    rw [value]
+    simp only [pureBlock,List.foldlM_cons,bindLocal,name,declared,Option.bind_eq_bind,
+      Option.bind_some,pure,Tm.letIn,Pipeline.SymEval.evalM_letIn]
+    rcases (il env (ann.map fun _ => .bool)).casesOf with ⟨h,u⟩ | ⟨b,h,u⟩
+    · simp only [h,u,Option.bind_none,Pipeline.SymEval.bindR]
+      exact .error
+    · simp only [h,u,Option.bind_some,Pipeline.SymEval.bindR]
+      exact ir (env.extend fresh (.flag b)) want
+
+  | @bindInt cx Δ flags d k v t ss e x r p pat stmt inner outer ann name fresh label _ left _ ir =>
+    have declared : ann.mapM (s.resolve true) = some (ann.map fun _ => .int) := by
+      cases ann with
+      | none => rfl
+      | some a =>
+        have ty : typeName a = some "Int" := beq_iff_eq.mp label
+        simp [Option.mapM,Schema.resolve,ty]
+    rw [value]
+    simp only [pureBlock,List.foldlM_cons,bindLocal,name,declared,Option.bind_eq_bind,
+      Option.bind_some,pure,Tm.letIn,Pipeline.SymEval.evalM_letIn]
+    rcases (left.evaluateAt s env (ann.map fun _ => .int)).casesOf with ⟨h,u⟩ | ⟨b,h,u⟩
+    · simp only [h,u,Option.bind_none,Pipeline.SymEval.bindR]
+      exact .error
+    · simp only [h,u,Option.bind_some,Pipeline.SymEval.bindR]
+      exact ir (env.extend fresh (.num b)) want
+
+theorem Guard.evaluate {t} (h : Guard id cx key Δ d k e t) (s : Schema) (env : RelatedEnv key cx ρ η) :
+    BooleanResult (value s true d ρ (some .bool) e)
+      (evalM elabCfg .empty η t.e) := by
+  exact GuardAt.evaluate h s (env.values Δ) (some .bool)
 
 end Pipeline.Surface.Tr.Fragment.Preservation

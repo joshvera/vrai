@@ -47,17 +47,22 @@ theorem Number.recombine {t} (left : Number id cx key Δ d k e t) (a b : Nat) :
     cases other with
     | group _ _ arg => exact .group sp inner (ih arg)
 
-private theorem separate {i j t u} (g : Guard id cx key Δ d k e t)
+variable {flags : List String}
+
+private theorem separate {i j t u} (g : GuardAt id key cx Δ flags d k e t)
     (n : Number id cx key Δ i j e u) : False := by
   induction n generalizing d k with
   | group _ _ _ ih =>
     cases g with
     | group _ _ arg => exact ih arg
   | op _ add => cases add <;> cases g
+  | read _ _ _ typed =>
+    cases g with
+    | read _ _ _ _ flag => rw [typed] at flag; contradiction
   | _ => cases g
 
-theorem Guard.recombine {t} (left : Guard id cx key Δ d k e t) (a b : Nat) :
-    ∀ {i j u}, Guard id cx key Δ i j e u → Guard id cx key Δ (a+d) (b+j) e t := by
+theorem GuardAt.recombine {t} (left : GuardAt id key cx Δ flags d k e t) (a b : Nat) :
+    ∀ {i j u}, GuardAt id key cx Δ flags i j e u → GuardAt id key cx Δ flags (a+d) (b+j) e t := by
   induction left with
   | lit sp v =>
     intro _ _ _ other
@@ -92,10 +97,20 @@ theorem Guard.recombine {t} (left : Guard id cx key Δ d k e t) (a b : Nat) :
     | intEq _ x y _ _ => exact .intEq sp (l.recombine a b x) (r.recombine a b y) vl vr
     | equal _ x _ _ _ => exact (separate x l).elim
 
-  | localFlag name same label note hit _ ih =>
+  | read x live hit bound typed =>
+    intro _ _ _ other
+    cases other
+    exact .read x live hit bound typed
+  | bindFlag name fresh label note left _ il ir =>
     intro _ _ _ other
     cases other with
-    | localFlag _ _ _ _ _ arg => exact .localFlag name same label note hit (ih arg)
+    | bindFlag _ _ _ _ v rest => exact .bindFlag name fresh label note (il v) (ir rest)
+    | bindInt _ _ _ _ v _ => exact (separate left v).elim
+  | bindInt name fresh label note left _ ir =>
+    intro _ _ _ other
+    cases other with
+    | bindFlag _ _ _ _ v _ => exact (separate v left).elim
+    | bindInt _ _ _ _ v rest => exact .bindInt name fresh label note (left.recombine a b v) (ir rest)
 
 /-- Padding on the left commutes definitionally with each constructor's
 fixed cost. The two bind continuations use the same extended environment. -/

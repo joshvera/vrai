@@ -67,7 +67,7 @@ inductive Body (id : Nat) (key : String) : Cx → TyEnv →
   new binding. Both the initializer and the suffix use the incoming context. -/
 theorem Body.scopedGuard {d k} {v : SExpr} {t ss tail} (sp : Span)
       {x y : Ident} {p pat stmt q useSp inner outer : Span} {ann : _root_.Surface.TypeExpr}
-      (name : one ⟨[x],p⟩ = some x.text) (same : y.text = x.text)
+      (name : one ⟨[x],p⟩ = some x.text) (same : y.text = x.text) (fresh : x.text ≠ "self")
       (label : typeName ann = some "Bool") (note : cx.letAnnotation ann v.sp = .ok .bool)
       (hit : cx.resAtRec cx.unit q = some (.local_ x.text))
       (init : Guard id cx key Δ (d+1) (k+2) v t)
@@ -75,7 +75,9 @@ theorem Body.scopedGuard {d k} {v : SExpr} {t ss tail} (sp : Span)
       Body id key cx Δ (d+2) (k+7) (.require (.mk (.block (.mk
           [.let_ (.mk (.path ⟨[x],p⟩) pat) (some ann) v stmt]
           (.mk (.path ⟨[y],q⟩) useSp) inner)) outer) sp :: ss) tail :=
-  .require sp (.localFlag name same (by simp [label]) note hit init) rest
+  .require sp (.bindFlag name fresh (by simp [label]) note init
+    (.group outer inner (.read y (by simp [same]) (by rw [same]; exact hit)
+      (by simp [Cx.bind,Cx.bindVar,Cx.name,same]) (by simp [Cx.bind,Cx.bindVar,Cx.name,same,TyEnv.extend])))) rest
 
 def execute (s : Schema) (d : Nat) (ρ : Locals) (ss : List SStmt) (e : SExpr) :=
   statements s true (value s true d) (fun ρ => action s true d ρ e) ρ ss

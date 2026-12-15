@@ -1650,6 +1650,46 @@ theorem scoped_conjunction : Built [.require (.mk (.binary .and (localBlock 120)
   refine exercise_builder (.guard (.conj _ (local_composed 120) (local_composed 144)) .done) ?_
   decide +kernel
 
+def unused : List SStmt :=
+  [.require (.mk (.block (.mk
+    [NestedAnn.bind "x" "Bool" 121 131 (.mk (.bool true) ⟨127,131⟩)]
+    (.mk (.bool false) ⟨133,138⟩) ⟨120,139⟩)) ⟨120,139⟩) ⟨115,140⟩]
+
+private def localBinder (x : String) (p q : Nat) (arg : SExpr) : Sequential.Binding :=
+  ⟨ident x p,⟨p,p+1⟩,⟨p,p+1⟩,arg,⟨p,q⟩⟩
+
+theorem unused_positive : Built unused pair := by
+  let b := localBinder "x" 121 131 (.mk (.bool true) ⟨127,131⟩)
+  let u := Sorted.flagInfo ⟨[(⟨127,131⟩,.flag)],[]⟩ 1
+  let v := Sorted.flagInfo ⟨[(⟨133,138⟩,.flag)],[]⟩ 1
+  refine exercise_builder (.guard (.block ⟨120,139⟩ ⟨120,139⟩
+    (.step b (ann := some (ty "Bool" 122)) (u := u) (v := v) (j := .flag) rfl
+      (.flag true _) (by decide) (.done (.flag false _) (by decide))) rfl) .done) ?_
+  decide +kernel
+
+private def localRef (x : String) (p : Nat) : SExpr :=
+  .mk (.path (path x p)) ⟨p,p+1⟩
+
+theorem shadow_copy : Built [.require (.mk (.block (.mk
+    [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩),
+     NestedAnn.bind "x" "Bool" 130 141 (.mk (.bool true) ⟨137,141⟩),
+     NestedAnn.bind "y" "Bool" 143 150 (localRef "x" 149)]
+    (localRef "y" 153) ⟨120,156⟩)) ⟨120,156⟩) ⟨115,157⟩] pair := by
+  let a := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let b := localBinder "x" 130 141 (.mk (.bool true) ⟨137,141⟩)
+  let c := localBinder "y" 143 150 (localRef "x" 149)
+  let t := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let u := Sorted.flagInfo ⟨[(⟨137,141⟩,.flag)],[]⟩ 1
+  let v := Sorted.flagInfo (Series.flag ⟨ident "x" 149,⟨149,150⟩,⟨149,150⟩⟩) 1
+  let w := Sorted.flagInfo (Series.flag ⟨ident "y" 153,⟨153,154⟩,⟨153,154⟩⟩) 1
+  refine exercise_builder (.guard (.block ⟨120,156⟩ ⟨120,156⟩
+    (.step a (ann := some (ty "Int" 122)) (u := t) (j := .num) rfl (.num 3 _) (by decide)
+    (.step b (ann := some (ty "Bool" 131)) (u := u) (j := .flag) rfl (.flag true _) (by decide)
+    (.step c (ann := some (ty "Bool" 144)) (u := v) (v := w) (j := .flag) rfl
+      (.read _ _ _ (by decide)) (by decide)
+      (.done (.read _ _ _ (by decide)) (by decide))))) rfl) .done) ?_
+  decide +kernel
+
 theorem reject_stale {cx : Cx} {i : Nat}
     (stale : cx.resAtRec cx.unit ⟨133,134⟩ ≠ some (.local_ "x")) :
     (Builder.build i "n" cx Γ 16 1000 (two (test 148 true "n")) (choice pair ⟨170,228⟩)).isSome ≠ true := by
@@ -3424,7 +3464,6 @@ open Surface
             ``Syntax.Visited.unary,
             ``Syntax.Visited.binary,
             ``Syntax.Visited.tail,
-            ``Syntax.Visited.init,
             ``Syntax.SuffixAt.visited,
             ``Reuse.LiteralChoice.complete_guarded_context,
             ``Preservation.Builder.sound,
@@ -3452,6 +3491,19 @@ open Surface
             ``Reuse.LiteralChoice.GuardExamples.scoped_positive,
             ``Reuse.LiteralChoice.GuardExamples.conjunction_positive,
             ``Reuse.LiteralChoice.GuardExamples.scoped_conjunction,
+            ``Syntax.Visited.line,
+            ``Syntax.SuffixAt.binding,
+            ``Preservation.ValuesAt.extend,
+            ``Preservation.GuardAt.term,
+            ``Preservation.GuardAt.evaluate,
+            ``Preservation.GuardAt.recombine,
+            ``Preservation.Builder.LocalsAt.pushName,
+            ``Preservation.Builder.scalar_note,
+            ``Preservation.Builder.Scanned.step,
+            ``Preservation.Builder.Copies.guard,
+            ``Preservation.Builder.Composed.binding,
+            ``Reuse.LiteralChoice.GuardExamples.unused_positive,
+            ``Reuse.LiteralChoice.GuardExamples.shadow_copy,
             ``Reuse.LiteralChoice.GuardExamples.reject_stale]] do
     for name in n () do auditOne name
 

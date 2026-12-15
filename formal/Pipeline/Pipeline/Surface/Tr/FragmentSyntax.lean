@@ -1000,17 +1000,32 @@ theorem Visited.tail {d ss e b sp} (h : Visited (d+1) (.mk (.block (.mk ss e b))
   simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff] at inside
   exact ⟨_,inside.choose_spec.1⟩
 
-theorem Visited.init {d pat ann v stmt ss e b sp}
-    (h : Visited (d+1) (.mk (.block (.mk (.let_ pat ann v stmt :: ss) e b)) sp)) :
-    Visited d v := by
+theorem Visited.line {d ss e b sp} (h : Visited (d+1) (.mk (.block (.mk ss e b)) sp)) :
+    Inside sp b ∧ SuffixAt d b ss e := by
   obtain ⟨_,run⟩ := h
   rw [expression] at run
-  obtain ⟨_,inside,_⟩ := child run (.head _)
+  obtain ⟨rfl,_⟩ := within_ok run
+  obtain ⟨_,inside,sub⟩ := child run (.head _)
   simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff] at inside
-  obtain ⟨_,_,_,_,ord⟩ := inside
-  obtain ⟨_,first,_⟩ := child ord (.head _)
-  obtain ⟨_,got,_⟩ := child first (x := expression d v) (by simp)
-  exact ⟨_,got⟩
+  obtain ⟨q,tail,_,_,ord⟩ := inside
+  obtain ⟨rfl,_,visit,last⟩ := within_ok ord
+  exact ⟨sub,q,_,tail,visit,last⟩
+
+theorem SuffixAt.binding {d x p patSp ann v stmt ss e b}
+    (h : SuffixAt d b (.let_ (.mk (.path ⟨[x],p⟩) patSp) ann v stmt :: ss) e) :
+    x.text ≠ "self" ∧ Visited d v := by
+  obtain ⟨_,_,_,order,_⟩ := h
+  obtain ⟨_,first,_⟩ := ordered_cons order
+  obtain ⟨_,hit,_⟩ := child first (x := expression d v) (by simp)
+  refine ⟨?_,_,hit⟩
+  obtain ⟨_,hp,_⟩ := child first (.head _)
+  simp only [pat] at hp
+  obtain ⟨_,ok,_⟩ := child hp (.head _)
+  simp only [path, Option.bind_eq_bind, Option.bind_eq_some_iff] at ok
+  obtain ⟨_,_,valid⟩ := ok
+  obtain ⟨_,nameOk,_⟩ := child valid (.head _)
+  intro bad
+  simp [name,bad,show identifier "self" = false by decide,guard,failure] at nameOk
 
 theorem SuffixAt.visited {d p c sp ss e} (h : SuffixAt d p (.require c sp :: ss) e) :
     Visited d c := by

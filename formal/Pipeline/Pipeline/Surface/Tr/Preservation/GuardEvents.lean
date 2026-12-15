@@ -75,7 +75,7 @@ theorem lower_test_at {id cx key Δ d k e t g} (guard : Guard id cx key Δ d k e
       Stored cx xs σ env → SelfStored input env →
       SpockIR.evalF n c fuel env x = irTest g := by
   cases guard with
-  | conj | group | neg | equal | intEq | localFlag => contradiction
+  | conj | group | neg | equal | intEq | read | bindFlag | bindInt => contradiction
   | lit sp b =>
     simp only [testAt,Option.some.injEq] at shape
     subst g
@@ -83,7 +83,7 @@ theorem lower_test_at {id cx key Δ d k e t g} (guard : Guard id cx key Δ d k e
     rintro (_|n) h c fuel env stored recv
     · omega
     · rw [Pipeline.IR.mk, SpockIR.evalF]; rfl
-  | @lt d k l r a b sp left right _ _ =>
+  | @lt _ _ _ d k l r a b sp left right _ _ =>
     simp [testAt,Option.bind_eq_some_iff] at shape
     obtain ⟨x,hx,y,hy,rfl⟩ := shape
     obtain ⟨tx,u,lu,eu⟩ := lower_at left slots slot hx N T
