@@ -43,6 +43,7 @@ jobs:
           packet=(just --justfile "$GITHUB_WORKSPACE/research/upstream-parity/hosted.just" --working-directory "$GITHUB_WORKSPACE")
           "${packet[@]}" pin
           git rev-parse HEAD HEAD:spock
+          git show -s --format="Parents %P" HEAD
           sha256sum "$GITHUB_WORKSPACE/spock/Cargo.lock"
 
           # Run shared prerequisites once. Preserve failures and collect independent results.

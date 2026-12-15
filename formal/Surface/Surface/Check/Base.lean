@@ -48,7 +48,39 @@ inductive Ty where
   | map (k v : Ty)
   | tuple (ts : List Ty)
   | bv (signed : Bool) (bits : Nat)
-  deriving BEq, Inhabited, Repr
+  deriving Inhabited, Repr
+
+-- Deriving BEq for the nested occurrence in tuple would make the comparison
+-- partial. Recurse on the first type and its list of tuple elements together.
+mutual
+def instBEqTy.beq : Ty → Ty → Bool
+  | .bool, .bool | .int, .int | .nat, .nat => true
+  | .range l h, .range l' h' => l == l' && h == h'
+  | .def_ i, .def_ j => i == j
+  | .option a, .option b | .set a, .set b | .seq a, .seq b => instBEqTy.beq a b
+  | .map k v, .map k' v' => instBEqTy.beq k k' && instBEqTy.beq v v'
+  | .tuple xs, .tuple ys => instBEqTy.beqList xs ys
+  | .bv s w, .bv s' w' => s == s' && w == w'
+  | _, _ => false
+
+def instBEqTy.beqList : List Ty → List Ty → Bool
+  | [], [] => true
+  | a :: as_, b :: bs => instBEqTy.beq a b && instBEqTy.beqList as_ bs
+  | _, _ => false
+end
+
+instance instBEqTy : BEq Ty := ⟨instBEqTy.beq⟩
+
+theorem Ty.beq_iff_eq (a b : Ty) : (a == b) = true ↔ a = b := by
+  change instBEqTy.beq a b = true ↔ a = b
+  revert b
+  apply Ty.rec (motive_1 := fun x => ∀ y, instBEqTy.beq x y = true ↔ x = y)
+      (motive_2 := fun xs => ∀ ys, instBEqTy.beqList xs ys = true ↔ xs = ys) <;>
+    intros <;> rename_i y <;> cases y <;> simp_all [instBEqTy.beq, instBEqTy.beqList]
+
+instance : LawfulBEq Ty where
+  rfl := (Ty.beq_iff_eq _ _).2 rfl
+  eq_of_beq := (Ty.beq_iff_eq _ _).1
 
 structure Field where
   name : String

@@ -161,6 +161,21 @@ def rangeMem {Φ Γ} (a lo hi : Tm Φ Γ .int) (inclusive : Bool) : E (Tm Φ Γ 
   return Tm.letIn x (Tm.pair a (Tm.pair lo hi))
     (Tm.and (Tm.le l n) (if inclusive then Tm.le n h else Tm.lt n h))
 
+/-- The scrutinee scopes over the arms in both action match translations.
+A dollar sign cannot occur in a source identifier, including a let named `__s`. -/
+def Cx.matchVar (cx : Cx) : Var := cx.name "$s"
+
+/-- `check` resolves `Self` under the impl owner, then restores the outer
+context. A checked binding at a named record type already contains that
+owner. Recover it without assuming the impl is the model's state. -/
+def Cx.letAnnotation (cx : Cx) (te : _root_.Surface.TypeExpr) (sp : SSpan) : E CTy := do
+  if let .mk (.path ⟨[x], _⟩ []) _ := te then
+    if x.text == "Self" then
+      if let some (.def_ id) := cx.tyAtRec cx.unit sp then
+        if let some { kind := .struct _, .. } := cx.st.types[id]? then
+          return .def_ id
+  cx.annTy te
+
 -- One command for the whole block: its match compilation outgrows the default budget.
 set_option maxHeartbeats 1000000 in
 mutual
@@ -579,7 +594,7 @@ def trLetValue : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → Option _root
   | 0, _, _, _, _, _ => fuelErr
   | fuel + 1, Φ, Γ, cx, ann, v => do
     let some te := ann | tr fuel Φ Γ cx v
-    let c ← cx.annTy te
+    let c ← cx.letAnnotation te v.sp
     if natNested c then
       let τ ← cx.lay c
       return ⟨τ, ← trDest fuel Φ Γ cx c τ v⟩
@@ -693,8 +708,8 @@ def typeDom : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → CTy → E (STm 
       return ⟨.set τ, setLit τ (← tyVals fuel Φ Γ cx c τ)⟩
     tyDom fuel Φ Γ cx c
 
-/-- A struct's or a named constructor's fields, in declaration order: given, a local of the
-field's name, or the base's. -/
+/-- A struct's or a named constructor's fields, in declaration order: given explicitly,
+resolved shorthand, or the base's. -/
 def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Surface.Check.Field →
     (ts : List Ty) → List (_root_.Surface.Ident × Option SExpr) → Option (Tm Φ Γ (Front.tupTy ts)) →
     E (List (STm Φ Γ))
@@ -703,16 +718,20 @@ def trFields : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → List _root_.Su
     (fs.zip ts).zipIdx.mapM fun ((f, t), j) => do
       match given.find? (·.1.text == f.name) with
       | some (_, some v) => return ⟨t, ← trDest fuel Φ Γ cx f.ty t v⟩
-      | some (_, none) => match cx.locals.lookup f.name with
+      | some (id, none) => match cx.locals.lookup f.name with
         | some v =>
           if natNested f.ty then
-            let (id, _) := given.find? (·.1.text == f.name) |>.getD (default, none)
             let some src := cx.tyAtRec cx.unit id.span | natNestedErr
             return ⟨t, ← (← natMeet cx src f.ty ⟨t, ← varAt v t⟩).tm.at? t "a field with Nat inside"⟩
           if ← natDest f.ty then
             return ⟨t, ← (← toNat (cx.name s!"__n{fuel}") (← varAt v .int)).at? t "a Nat"⟩
           return ⟨t, ← varAt v t⟩
-        | none => throw s!"translator: no local {f.name} for the field"
+        | none =>
+          -- The checker also resolves a shorthand as a nullary constructor
+          -- using the declared field type as its expected type.
+          if let some (.ctor ..) := cx.resAtRec cx.unit id.span then
+            return ⟨t, ← (← trPath fuel Φ Γ cx id.span).tm.at? t "a field"⟩
+          throw s!"translator: no local {f.name} for the field"
       | none => match base with
         | some b => Tm.field ts j b
         | none => throw s!"translator: no value for the field {f.name}"
@@ -1352,7 +1371,7 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
   | fuel + 1, Φ, Γ, cx, F, alg, out, scrut, arms => do
     let c ← cx.checkTy scrut.sp
     let s ← tr fuel Φ Γ cx scrut
-    let (sv, pv, tmp) := (cx.name "__s", cx.name "__p", cx.name "__m")
+    let (sv, pv, tmp) := (cx.matchVar, cx.name "__p", cx.name "__m")
     let Γs := Γ.extend sv s.ty
     -- A match whose arms are constructors with variables; otherwise arm by arm.
     let flat : E (F Γ) := do

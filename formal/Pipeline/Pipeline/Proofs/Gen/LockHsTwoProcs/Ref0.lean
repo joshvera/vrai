@@ -29,14 +29,14 @@ def specNext : Action :=
       "lock::State::step.p"
       (TypedTLA.Expr.var "next.p")
       (TypedTLA.Action.letAct
-        "lock::State::step.__s"
+        "lock::State::step.$s"
         (TypedTLA.Expr.mapIdx
           (TypedTLA.Expr.fst (TypedTLA.Expr.var "self"))
           (TypedTLA.Expr.var "lock::State::step.p"))
         (TypedTLA.Action.any
           [TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.__s")
+               (TypedTLA.Expr.var "lock::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit true)
                "lock::State::step.__m"
@@ -63,7 +63,7 @@ def specNext : Action :=
                  (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.__s")
+               (TypedTLA.Expr.var "lock::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "lock::State::step.__m"
@@ -93,7 +93,7 @@ def specNext : Action :=
                    (TypedTLA.Expr.intLit 0)))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.__s")
+               (TypedTLA.Expr.var "lock::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "lock::State::step.__m"
@@ -120,7 +120,7 @@ def specNext : Action :=
                  (TypedTLA.Expr.snd (TypedTLA.Expr.var "self")))),
            TypedTLA.Action.req
              (TypedTLA.Expr.matchSum
-               (TypedTLA.Expr.var "lock::State::step.__s")
+               (TypedTLA.Expr.var "lock::State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
                "lock::State::step.__m"

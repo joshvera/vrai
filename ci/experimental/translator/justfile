@@ -1,0 +1,27 @@
+# Experimental manual probe. The launcher needs a GitHub-hosted Linux VM.
+hosted:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    [[ "$GITHUB_REPOSITORY" == joshvera/vrai && "$GITHUB_REF" == refs/heads/main ]]
+    [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+    [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+    [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && $(id -u) != 0 ]]
+    work="$RUNNER_TEMP/translator-work"
+    mkdir "$work"
+    sudo -n /usr/bin/systemd-run --quiet --wait --collect --pipe \
+        --unit=translator-probe.service --slice=system.slice --service-type=exec \
+        --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
+        -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectControlGroups=yes \
+        -p ProtectSystem=strict -p "ReadWritePaths=$work" -p Delegate=no \
+        -p MemoryAccounting=yes -p MemoryMax=12884901888 -p MemorySwapMax=0 \
+        -p OOMPolicy=kill -p KillMode=control-group -p RuntimeMaxSec=18000 -p TimeoutStopSec=30 \
+        /usr/bin/env -i PATH=/usr/bin:/bin HOME="$work" TMPDIR="$work" LC_ALL=C.UTF-8 \
+        LEAN_NUM_THREADS=1 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1 \
+        /usr/bin/python3 -IB verify.py run "$work" </dev/null >/dev/null 2>&1
+
+evidence:
+    @python3 -IB verify.py evidence "$RUNNER_TEMP" "$PROBE_OUTCOME"
+
+test:
+    @python3 -IB test_verify.py

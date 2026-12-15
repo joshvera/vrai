@@ -30,7 +30,6 @@
 
 [
   "struct"
-  "trait"
   "type"
   "trait"
   "effect"
@@ -134,7 +133,8 @@
   name: (identifier) @function)
 
 (constructor_declaration
-  name: (identifier) @constructor)
+  name: (identifier) @constructor
+  (#not-any-of? @constructor "Some" "None"))
 
 (constant_identifier) @constant
 

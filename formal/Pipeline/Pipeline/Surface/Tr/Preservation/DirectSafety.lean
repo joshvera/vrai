@@ -1,0 +1,249 @@
+import Pipeline.Surface.Tr.Preservation.ScalarSafety
+
+/-! # Experimental #249, direct scalar choices without a supplied traversal
+
+These steps have no implicit let or local reads. Each nested choice may
+mix returned literals, checked sums and further choices. Source validity
+supplies all placement, arity and depth evidence.
+-/
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface ChoiceList LocalTail
+open Pipeline (SafeC)
+open ScalarDemo (sourceReach)
+
+namespace DirectSafety
+
+/-- Same relative sites as the overflow arm in Origin. -/
+def sumAt (p : Nat) (a b : Int) : SExpr :=
+  Witness.ret p (p+33) (.mk (.binary .add
+    (.mk (.int a) ⟨p+7,p+26⟩) (.mk (.int b) ⟨p+29,p+30⟩)) ⟨p+7,p+30⟩)
+
+/-- Source shape only. In particular this does not certify that either
+literal fits Int64 or that the addition succeeds. -/
+inductive Arms : List SExpr → Prop where
+  | nil : Arms []
+  | lit {es} (p : Nat) (n : Int) (rest : Arms es) : Arms (result p n :: es)
+  | add {es} (p : Nat) (a b : Int) (rest : Arms es) : Arms (sumAt p a b :: es)
+  | fork {xs es} (p : Span) (children : Arms xs) (rest : Arms es) :
+      Arms (anyAt p xs :: es)
+
+variable {m d k j lo : Nat} {es : List SExpr} {p : Span} {s : Schema} {src : Source}
+
+private def sumWrites (x : Nat) : TypeWrites :=
+  [(⟨x,x+33⟩,.state),(⟨x+7,x+30⟩,.number),(⟨x+29,x+30⟩,.number),(⟨x+7,x+26⟩,.number)]
+
+private theorem sum_arm (x : Nat) (a b : Int) (left : 115 ≤ x) (right : x+33 < 230) :
+    ScopedArm [] m (d+3) (k+10) (sumAt x a b) ⟨sumWrites x,[]⟩ := by
+  constructor
+  · constructor <;> constructor <;>
+      simp [sumAt,Witness.ret,Expr.sp,sumWrites,Syntax.Inside,Mixed.Distinct,
+        List.pairwise_cons,Span.mk.injEq]
+  · intro s h id st slots _
+    rw [Check.stepBranchAt]
+    exact Recording.operand_step (m+21) x (x+33)
+      (.pair _ (.inl rfl) rfl (.lit a _) (.lit b _)) (by omega) slots
+  · intro id cx Δ _ _ hits dispatch _
+    refine .ret _ _ rfl (hits _ (.head _)) (.op _ true (.lit a ?_) (.lit b ?_) ?_ ?_)
+    all_goals apply dispatch; unfold Syntax.Inside; dsimp [Expr.sp]; omega
+
+private theorem lit_arm (x : Nat) (a : Int) (left : 115 ≤ x) (right : x+10 < 230) :
+    ScopedArm [] m (d+2) (k+7) (result x a) ⟨returned x,[]⟩ := by
+  refine ⟨⟨(localResult_fit x).1,by simp [Mixed.LocalRange]⟩,?_,?_⟩
+  · intro s h id st slots _
+    rw [Check.stepBranchAt]
+    exact Recording.result_step (m+21) x a slots
+  · intro id cx Δ _ _ hits dispatch _
+    exact .ret _ _ rfl (hits _ (.head _)) (.lit a (dispatch _ (by
+      unfold Syntax.Inside; dsimp; omega)))
+
+/-- Each descent charges one source level and two checker and translator
+steps. Siblings reuse those budgets but accumulate writes in visit order. -/
+private theorem traverse (shape : Arms es) (ranges : OrderedIn p lo es)
+    (left : 115 ≤ lo) (right : p.hi ≤ 230)
+    (inputs : ∀ e ∈ es, InputIn s [("self",.state)] j d e)
+    (depth : 15 ≤ d+j) (check : 2*d ≤ m) (fuel : 2*d+10 ≤ k) :
+    ∃ ps, ScopedList [] m d k lo p.hi es ⟨ps,[]⟩ := by
+  induction shape generalizing p lo j d m k with
+  | nil => exact ⟨_,.nil⟩
+  | lit x a rest ih =>
+    obtain ⟨_,site,room,next⟩ := ranges.cons
+    obtain ⟨_,_,size⟩ := inputs _ (.head _)
+    have l : lo ≤ x := site.1
+    have r : x+10 < p.hi := room
+    obtain ⟨_,tail⟩ := ih next (show 115 ≤ x+10 by omega) right
+      (fun e h => inputs e (.tail _ h)) depth check fuel
+    obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
+    obtain ⟨k,rfl⟩ : ∃ a, k = a+7 := ⟨k-7,by omega⟩
+    exact ⟨_,.cons (lit_arm x a (by omega) (by omega)) site room tail⟩
+  | add x a b rest ih =>
+    obtain ⟨_,site,room,next⟩ := ranges.cons
+    obtain ⟨_,_,size⟩ := inputs _ (.head _)
+    have l : lo ≤ x := site.1
+    have r : x+33 < p.hi := room
+    obtain ⟨_,tail⟩ := ih next (show 115 ≤ x+33 by omega) right
+      (fun e h => inputs e (.tail _ h)) depth check fuel
+    obtain ⟨d,rfl⟩ : ∃ a, d = a+3 := ⟨d-3,by omega⟩
+    obtain ⟨k,rfl⟩ : ∃ a, k = a+10 := ⟨k-10,by omega⟩
+    exact ⟨_,.cons (sum_arm x a b (by omega) (by omega)) site room tail⟩
+  | fork q children rest inner ih =>
+    obtain ⟨loc,site,room,next⟩ := ranges.cons
+    have first := inputs _ (.head _)
+    have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
+    have l : lo ≤ q.lo := site.1
+    have r : q.hi < p.hi := room
+    have wide : q.lo < q.hi := site.2.1
+    obtain ⟨_,tail⟩ := ih next (show 115 ≤ q.hi by omega) right
+      (fun e h => inputs e (.tail _ h)) depth check fuel
+    obtain ⟨d,rfl⟩ : ∃ a, d = a+1 := ⟨d-1,by omega⟩
+    obtain ⟨m,rfl⟩ : ∃ a, m = a+2 := ⟨m-2,by omega⟩
+    obtain ⟨k,rfl⟩ : ∃ a, k = a+3 := ⟨k-3,by omega⟩
+    obtain ⟨pos,_,each⟩ := first.children
+    have places := choice_ranges loc
+    obtain ⟨_,body⟩ := inner (m := m) (k := k+1) places (by omega) (by omega)
+      each (by omega) (by omega) (by omega)
+    obtain ⟨e,mem⟩ := List.exists_mem_of_length_pos pos
+    obtain ⟨a,b,c⟩ := places.1 e mem
+    have := (Mixed.within a).2.1
+    exact ⟨_,.cons (body.choice (p := q) (by omega)) site room tail⟩
+
+theorem Arms.trace (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ ps, Trace [] (choice es) ps [] := by
+  have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
+    (stepHeader [] (choice es)) (.tail _ (.head _))
+  have ranges := choice_ranges (p := ⟨114,230⟩) (es := es)
+    (placed.tail (stmts := []) (b := ⟨112,233⟩) rfl)
+  obtain ⟨_,_,run,size⟩ := step_depth v
+  simp only [block,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+    Option.bind_eq_some_iff,Option.some.injEq] at run
+  obtain ⟨t,arms,rfl⟩ := run
+  have child := child_depth (x := t.size) (.head [])
+  change (node [t.size]).depth + 3 ≤ 16 at size
+  obtain ⟨_,_,each⟩ := choice_children (p := ⟨114,230⟩) (es := es) (r := 0) arms (by omega)
+  obtain ⟨ps,list⟩ := traverse (j := 0) (m := 99968) (k := 998) shape ranges
+    (by decide) (by decide) each (by decide) (by decide) (by decide)
+  exact ⟨ps,list.empty_scope⟩
+
+private def alternatives (s : Schema) (method : Bool) (d : Nat) (ρ : Locals) (xs : List SExpr) :=
+  xs.foldr (fun x acc => combine (action s method d ρ x) acc) ([],false)
+
+/-- Incoming state never affects these closed leaves. Keep the fold
+intact, including repeated results and the error bit. -/
+private theorem independent (shape : Arms es) (method : Bool) (ρ σ : Locals) :
+    alternatives s method d ρ es = alternatives s method d σ es := by
+  induction shape generalizing d with
+  | nil => rfl
+  | lit x a _ ih | add x a b _ ih =>
+    unfold alternatives at ih ⊢
+    rw [List.foldr_cons,List.foldr_cons,ih]
+    rcases d with _ | (_ | (_ | d)) <;> rfl
+  | fork q _ _ inner ih =>
+    unfold alternatives at ih inner ⊢
+    rw [List.foldr_cons,List.foldr_cons,ih]
+    cases d with
+    | zero => rfl
+    | succ d =>
+      simp only [anyAt,action]
+      rw [inner]
+
+theorem Arms.constant (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src)
+    (r : Record) : successors src r = successors src (row "n" 0) := by
+  unfold successors run
+  rw [next_decl (ss := []) (e := choice es) v]
+  exact independent (s := src.layout) (d := 15) shape (src.next.path.length == 2)
+    [("self",.state r)] [("self",.state (row "n" 0))]
+
+/-- Only the reset output is needed. The error flag is essential even
+when every surviving candidate satisfies the invariant. -/
+theorem Arms.safety (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ ps t, Corresponds (graph [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧
+      ReachTransport src t.model.M ∧
+      (SafeC t.model.M ↔ ∃ ns : List Int,
+        successors src (row "n" 0) = (ns.map (row "n"),false) ∧
+        ns ≠ [] ∧ ∀ n ∈ ns, n < 2) := by
+  obtain ⟨ps,trace⟩ := shape.trace v
+  obtain ⟨t,c,global,paths,iff⟩ := trace.scalar_safety v
+  obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := []) (e := choice es) v
+  have start : sourceReach src (row "n" 0) := by
+    apply TypedTLA.Reachable.init
+    rw [reset]
+    exact ⟨⟨_,rfl,.head _⟩,(preds 0).1⟩
+  refine ⟨ps,t,c,global,paths,?_,?_⟩
+  · intro safe
+    have ok := iff.mpr safe
+    obtain ⟨_,rows,done,nonempty⟩ := ok _ start
+    obtain ⟨_,_,_,_,_,_,_,_,_,_,_,same⟩ := c
+    obtain ⟨ns,raw,_,_⟩ := same 0
+    unfold expansion at done
+    split at done
+    · contradiction
+    rename_i clean
+    have out : successors src (row "n" 0) = (ns.map (row "n"),false) :=
+      Prod.ext raw (Bool.eq_false_iff.mpr clean)
+    refine ⟨ns,out,?_,?_⟩
+    · rintro rfl
+      exact nonempty ((Option.some.inj done).symm.trans raw)
+    · intro n mem
+      have reached : sourceReach src (row "n" n) := by
+        refine .step start (.inl ⟨⟨_,?_,List.mem_map_of_mem mem⟩,(preds n).1⟩)
+        rw [out]
+        rfl
+      exact of_decide_eq_true (Option.some.inj ((preds n).2.symm.trans (ok _ reached).1))
+  · rintro ⟨ns,raw,nonempty,bound⟩
+    have all (r) : expansion (successors src r) = some (ns.map (row "n")) := by
+      rw [shape.constant v r,raw]
+      rfl
+    apply iff.mp
+    intro r reach
+    refine ⟨?_,_,all r,by simpa using nonempty⟩
+    induction reach with
+    | init init =>
+      obtain ⟨⟨_,done,mem⟩,_⟩ := init
+      rw [reset] at done
+      cases done
+      rw [List.mem_singleton.mp mem]
+      exact (preds 0).2
+    | step _ edge ih =>
+      rcases edge with ⟨⟨_,done,mem⟩,_⟩ | rfl
+      · rw [all] at done
+        cases done
+        obtain ⟨n,member,rfl⟩ := List.mem_map.mp mem
+        rw [(preds n).2,decide_eq_true (bound n member)]
+      · exact ih
+
+/-- Siblings touch on both sides of the nested choice and within it. -/
+def touching (q : Int) : List SExpr :=
+  [result 115 0, anyAt ⟨125,170⟩ [sumAt 126 q 1,result 159 0], result 170 1]
+
+private theorem touching_shape (q : Int) : Arms (touching q) :=
+  .lit 115 0 (.fork ⟨125,170⟩ (.add 126 q 1 (.lit 159 0 .nil)) (.lit 170 1 .nil))
+
+/-- Both models have only invariant-satisfying raw candidates. Overflow
+in the middle arm prevents safety even with three surviving candidates. -/
+theorem touching_control :
+    (∃ src ps t, Valid (graph [] (choice (touching 0))) "demo" src ∧
+      Corresponds (graph [] (choice (touching 0))) src ps t ∧
+      successors src (row "n" 0) = ([0,1,0,1].map (row "n"),false) ∧ SafeC t.model.M) ∧
+    (∃ src ps t, Valid (graph [] (choice (touching SpockIR.i64max))) "demo" src ∧
+      Corresponds (graph [] (choice (touching SpockIR.i64max))) src ps t ∧
+      successors src (row "n" 0) = ([0,0,1].map (row "n"),true) ∧ ¬ SafeC t.model.M) := by
+  constructor
+  · have obs : observed (graph [] (choice (touching 0))) 0 ([0,1,0,1].map (row "n"),false) := by
+      rw [observed_iff]
+      decide +kernel
+    obtain ⟨src,v,raw⟩ := obs
+    obtain ⟨ps,t,c,_,_,iff⟩ := (touching_shape 0).safety v
+    exact ⟨src,ps,t,v,c,raw,iff.mpr ⟨[0,1,0,1],raw,by decide,by simp⟩⟩
+  · have obs : observed (graph [] (choice (touching SpockIR.i64max))) 0
+        ([0,0,1].map (row "n"),true) := by
+      rw [observed_iff]
+      decide +kernel
+    obtain ⟨src,v,raw⟩ := obs
+    obtain ⟨ps,t,c,_,_,iff⟩ := (touching_shape SpockIR.i64max).safety v
+    refine ⟨src,ps,t,v,c,raw,fun safe => ?_⟩
+    obtain ⟨_,clean,_⟩ := iff.mp safe
+    simp [raw] at clean
+
+end DirectSafety
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases

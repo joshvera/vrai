@@ -1,0 +1,98 @@
+Self accept ok, all four bodies and settings retained
+Self valid { nodes := 59, depth := 8 }
+Self-annotation Front.run refused: expected `S`, found `Self`
+bare None Front.run refused: None needs a type here, such as a field's or a parameter's
+bare Some Front.run refused: Some needs a type here, such as a field's or a parameter's
+bounds accept ok, all four bodies and settings retained
+bounds valid { nodes := 256, depth := 16 }
+capture accept ok, all four bodies and settings retained
+capture valid { nodes := 59, depth := 8 }
+conflicting span Front.run refused: check: two expressions at this span have different types
+context accept ok, all four bodies and settings retained
+context valid { nodes := 71, depth := 8 }
+effect freeInit accept refused: translator: free init with effects is outside handle tracking
+effect freeInit trFx refused: translator: free init with effects is outside handle tracking
+effect freeNext accept refused: translator: named state parameter of advance with effects is outside handle tracking
+effect freeNext trFx refused: translator: named state parameter of advance with effects is outside handle tracking
+effect named accept refused: translator: named state parameter of step with effects is outside handle tracking
+effect named trFx refused: translator: named state parameter of step with effects is outside handle tracking
+effect predicate accept refused: translator: named state parameter of inv with effects is outside handle tracking
+effect predicate trFx refused: translator: named state parameter of inv with effects is outside handle tracking
+effect receiver accept refused: State::stale: self is a state whose Net moved: put the Net back into it
+effect receiver trFx refused: State::stale: self is a state whose Net moved: put the Net back into it
+effect threaded accept ok
+effect threaded trFx ok
+free accept ok, all four bodies and settings retained
+free valid { nodes := 43, depth := 7 }
+free-next accept ok, all four bodies and settings retained
+free-next valid { nodes := 44, depth := 7 }
+named accept ok, all four bodies and settings retained
+named valid { nodes := 60, depth := 8 }
+named-step accept ok, all four bodies and settings retained
+named-step valid { nodes := 60, depth := 8 }
+ordered-types E, S, Other with Shared at (0,1) and (2,0)
+ordered-types accept ok, all four bodies and settings retained
+ordered-types valid { nodes := 55, depth := 7 }
+rejected 0 alternatives
+rejected 257 nodes
+rejected 33 bytes
+rejected 9 alternatives
+rejected 9 enum types
+rejected 9 fields
+rejected 9 tags
+rejected Self-annotation
+rejected bare None
+rejected bare Some
+rejected conflicting span
+rejected constraints
+rejected contracts
+rejected deadlock off
+rejected depth 17
+rejected empty span
+rejected extra property
+rejected fairness
+rejected invalid identifier
+rejected invariants
+rejected keyword
+rejected literal -9223372036854775809
+rejected literal 9223372036854775808
+rejected missing field
+rejected missing invariant
+rejected missing wildcard
+rejected multiple invariants
+rejected non-ASCII
+rejected non-Boolean predicate
+rejected open init
+rejected properties
+rejected same-type-named-field
+rejected same-type-positional-field
+rejected spec fairness
+rejected spec properties
+rejected step_constraints
+rejected step_properties
+rejected strongly_fair
+rejected symmetry
+rejected terminal
+rejected u8-annotation
+rejected unresolved variable
+rejected view
+rejected weakly_fair
+rejected wrong field type
+renamed accept ok, all four bodies and settings retained
+renamed valid { nodes := 59, depth := 8 }
+same-type E[0] A=0 B=1, init B, next B
+same-type accept ok, all four bodies and settings retained
+same-type valid { nodes := 57, depth := 8 }
+same-type-empty-named E[0] A=0 B=1, init B, next B
+same-type-empty-named accept ok, all four bodies and settings retained
+same-type-empty-named valid { nodes := 57, depth := 8 }
+same-type-empty-positional E[0] A=0 B=1, init B, next B
+same-type-empty-positional accept ok, all four bodies and settings retained
+same-type-empty-positional valid { nodes := 57, depth := 8 }
+self-let accept ok, all four bodies and settings retained
+self-let valid { nodes := 63, depth := 8 }
+shorthand accept ok, all four bodies and settings retained
+shorthand valid { nodes := 71, depth := 8 }
+u8 accept ok, all four bodies and settings retained
+u8 valid { nodes := 59, depth := 8 }
+u8-annotation Front.run refused: expected `u8`, found `u8`

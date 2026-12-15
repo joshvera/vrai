@@ -3,8 +3,8 @@ set positional-arguments
 # Run with --working-directory at a clean Vrai checkout and --justfile pointing to this packet.
 # The workflow ships in the repair commit. Pin its parent and its complete vendor tree.
 pin:
-    @test "$(git rev-parse HEAD^1)" = 9f15c294cf51625aeade186bf23126b269b2be07
-    @test "$(git rev-parse HEAD:spock)" = 317671df425eb649214a05cb3ba117e136555475
+    @test "$(git rev-parse HEAD^1)" = a74a42fcecf7f7e273651fd0312986fa1aa63f23
+    @test "$(git rev-parse HEAD:spock)" = 504f01314580cbd07ed5c2826b169930080495ac
     @git diff --no-ext-diff --exit-code HEAD -- spock research/upstream-parity
     @test -z "$(git ls-files -u)"
 
