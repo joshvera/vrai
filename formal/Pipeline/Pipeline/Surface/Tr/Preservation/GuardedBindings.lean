@@ -32,13 +32,13 @@ inductive Atom (ρ : Context) : Kind → SExpr → LocalWrites → Prop where
   | read (x : Ident) (q sp : Span) {j} (live : x.text ∈ ρ j) :
       Atom ρ j (.mk (.path ⟨[x],q⟩) sp) [(q,x.text)]
 
-inductive Copies : Context → List SStmt → SExpr → Series.Info → Prop where
-  | done {ρ e : _} {a : Series.Info} (arg : Atom ρ .flag e a.marks.names) (size : 1 ≤ a.height) :
-      Copies ρ [] e a
+inductive Copies (result : Kind) : Context → List SStmt → SExpr → Series.Info → Prop where
+  | done {ρ e : _} {a : Series.Info} (arg : Atom ρ result e a.marks.names) (size : 1 ≤ a.height) :
+      Copies result ρ [] e a
   | step (b : Sequential.Binding) {ρ j ann ss e : _} {u v : Series.Info} (ok : Annotated.agrees j ann)
       (arg : Atom ρ j b.value u.marks.names) (size : 1 ≤ u.height)
-      (tail : Copies (push ρ b.binder.text j) ss e v) :
-      Copies ρ (Annotated.stmt b ann :: ss) e (Series.cons u v)
+      (tail : Copies result (push ρ b.binder.text j) ss e v) :
+      Copies result ρ (Annotated.stmt b ann :: ss) e (Series.cons u v)
 
 private theorem atom_flag {xs} (arg : Atom ρ .flag e xs) (locals : LocalsAt ρ cx Δ flags)
     (seen : Mixed.Names cx xs) (pos : 0 < d) (room : 2 ≤ k) :
@@ -46,14 +46,14 @@ private theorem atom_flag {xs} (arg : Atom ρ .flag e xs) (locals : LocalsAt ρ 
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
   obtain ⟨k,rfl⟩ : ∃ n, k = n+2 := ⟨k-2,by omega⟩
   cases arg with
-  | flag b sp => exact ⟨_,.lit sp b⟩
+  | flag b sp => exact ⟨_,.flag sp b⟩
   | read x q sp live =>
     obtain ⟨mem,bound,slot⟩ := locals _ _ live
-    exact ⟨_,.read x mem (seen _ (.head _)) bound slot⟩
+    exact ⟨_,.flagRead x mem (seen _ (.head _)) bound slot⟩
 
 private theorem atom_num {xs} (arg : Atom ρ .num e xs) (locals : LocalsAt ρ cx Δ flags)
     (seen : Mixed.Names cx xs) (pos : 0 < d) (room : 2 ≤ k) (safe : bvAt cx e.sp = none) :
-    ∃ t, Number i cx key Δ d k e t := by
+    ∃ t, ScalarAt i key cx Δ flags .int d k e t := by
   obtain ⟨d,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt pos)
   obtain ⟨k,rfl⟩ : ∃ n, k = n+2 := ⟨k-2,by omega⟩
   cases arg with
@@ -91,18 +91,23 @@ theorem Scanned.step {b : Sequential.Binding} {ann}
   simp only [one,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at name ⊢
   exact ⟨_,name.choose_spec.1,trivial⟩
 
-theorem Copies.guard {inner outer} (tree : Copies ρ ss e a) (locals : LocalsAt ρ cx Δ flags)
+theorem Copies.scalar {inner outer result} (tree : Copies result ρ ss e a) (locals : LocalsAt ρ cx Δ flags)
     (scope : PlainScope cx.st) (unit : cx.unit = 0) (walk : Syntax.SuffixAt d p ss e)
     (run : Scanned s d ss e) (safe : ∀ q, Syntax.Inside p q → bvAt cx q = none)
     (seen : Scope.Seen i cx a.marks) (room : 3*a.height+2 ≤ k) :
-    ∃ t, GuardAt i key cx Δ flags (d+1) k (.mk (.block (.mk ss e inner)) outer) t := by
+    ∃ t, ScalarAt i key cx Δ flags (target result) (d+1) k (.mk (.block (.mk ss e inner)) outer) t := by
   induction tree generalizing cx Δ flags p k with
-  | done arg size =>
+  | @done ρ e a arg size =>
     obtain ⟨k,rfl⟩ : ∃ n, k = n+2 := ⟨k-2,by omega⟩
-    obtain ⟨_,_,tail,_⟩ := walk
-    obtain ⟨_,g⟩ := atom_flag (i := i) (key := key) (k := k) arg locals seen.2
-      (Syntax.Visited.pos ⟨_,tail⟩) (by omega)
-    exact ⟨_,.group outer inner g⟩
+    have pos := Syntax.Visited.pos (d := d) (e := e) ⟨_,walk.choose_spec.choose_spec.1⟩
+    cases result with
+    | flag =>
+      obtain ⟨_,g⟩ := atom_flag (i := i) (key := key) (k := k) arg locals seen.2 pos (by omega)
+      exact ⟨_,.group outer inner g⟩
+    | num =>
+      obtain ⟨_,g⟩ := atom_num (i := i) (key := key) (k := k) arg locals seen.2 pos
+        (by omega) (safe _ (Mixed.within walk.nil))
+      exact ⟨_,.group outer inner g⟩
   | @step b ρ j ann ss e u v ok arg size _ ih =>
     simp only [Series.cons] at room
     obtain ⟨k,rfl⟩ : ∃ n, k = n+3 := ⟨k-3,by omega⟩

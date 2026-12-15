@@ -1690,6 +1690,23 @@ theorem shadow_copy : Built [.require (.mk (.block (.mk
       (.done (.read _ _ _ (by decide)) (by decide))))) rfl) .done) ?_
   decide +kernel
 
+def numericBlock : SExpr :=
+  .mk (.block (.mk [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩)]
+    (localRef "x" 133) ⟨120,139⟩)) ⟨120,139⟩
+def scopedLt : List SStmt :=
+  [.require (.mk (.binary .lt numericBlock (.mk (.int 4) ⟨142,143⟩)) ⟨120,143⟩) ⟨115,145⟩]
+
+theorem numeric_positive : Built scopedLt pair := by
+  let x := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let u := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let v := Series.atom ⟨[(⟨133,134⟩,.number)],[(⟨133,134⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨120,143⟩ (.inl rfl)
+    (.block ⟨120,139⟩ ⟨120,139⟩
+      (.step x (ann := some (ty "Int" 122)) (u := u) (v := v) (j := .num) rfl
+        (.num 3 _) (by decide) (.done (.read _ _ _ (by decide)) (by decide))) rfl)
+    (.lit 4 ⟨142,143⟩)) .done) ?_
+  decide +kernel
+
 theorem reject_stale {cx : Cx} {i : Nat}
     (stale : cx.resAtRec cx.unit ⟨133,134⟩ ≠ some (.local_ "x")) :
     (Builder.build i "n" cx Γ 16 1000 (two (test 148 true "n")) (choice pair ⟨170,228⟩)).isSome ≠ true := by
@@ -3500,10 +3517,18 @@ open Surface
             ``Preservation.Builder.LocalsAt.pushName,
             ``Preservation.Builder.scalar_note,
             ``Preservation.Builder.Scanned.step,
-            ``Preservation.Builder.Copies.guard,
+            ``Preservation.Builder.Copies.scalar,
+            ``Preservation.ScalarAt.translate,
+            ``Preservation.ScalarAt.agrees,
+            ``Preservation.ScalarAt.recombine,
+            ``Preservation.Builder.scalar_ok,
+            ``Preservation.Builder.NumericArg.operand,
+            ``Preservation.Builder.NumericArg.number,
+            ``Preservation.Guard.lit,
             ``Preservation.Builder.Composed.binding,
             ``Reuse.LiteralChoice.GuardExamples.unused_positive,
             ``Reuse.LiteralChoice.GuardExamples.shadow_copy,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_positive,
             ``Reuse.LiteralChoice.GuardExamples.reject_stale]] do
     for name in n () do auditOne name
 

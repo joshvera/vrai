@@ -61,7 +61,7 @@ theorem missing_local {cx : Cx} {i key Δ d k sp ss e} {x y : Ident}
       cases rest with
       | group _ _ arg =>
         cases arg with
-        | read _ live hit =>
+        | flagRead _ live hit =>
           have same : y.text = x.text := by simpa using live
           rw [same] at hit
           exact miss hit

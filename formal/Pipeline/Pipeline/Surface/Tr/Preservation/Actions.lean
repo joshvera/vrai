@@ -76,7 +76,7 @@ theorem Body.scopedGuard {d k} {v : SExpr} {t ss tail} (sp : Span)
           [.let_ (.mk (.path ⟨[x],p⟩) pat) (some ann) v stmt]
           (.mk (.path ⟨[y],q⟩) useSp) inner)) outer) sp :: ss) tail :=
   .require sp (.bindFlag name fresh (by simp [label]) note init
-    (.group outer inner (.read y (by simp [same]) (by rw [same]; exact hit)
+    (.group outer inner (.flagRead y (by simp [same]) (by rw [same]; exact hit)
       (by simp [Cx.bind,Cx.bindVar,Cx.name,same]) (by simp [Cx.bind,Cx.bindVar,Cx.name,same,TyEnv.extend])))) rest
 
 def execute (s : Schema) (d : Nat) (ρ : Locals) (ss : List SStmt) (e : SExpr) :=

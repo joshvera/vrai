@@ -69,33 +69,6 @@ private theorem local_ok {v x} (h : v = some (Check.Res.local_ x)) :
 
 variable (id : Nat) (key : String) (cx : Cx) (Δ : TyEnv)
 
-def number : (d k : Nat) → (e : SExpr) → Checked (∃ t, Number id cx key Δ d k e t)
-  | _+1, _+1, .mk (.int n) sp =>
-    (test (bvAt cx sp = none)).map fun h => ⟨⟨_,.lit n h.down⟩⟩
-  | _+2, _+1, .mk (.unary .neg (.mk (.int n) _)) sp =>
-    both (test (i64 n = true)) (test (bvAt cx sp = none))
-      fun fits plain => ⟨_,.negative n fits plain⟩
-  | _+1, _+2, .mk (.path ⟨[x],p⟩) _ =>
-    both (localName x.text (cx.resAtRec cx.unit p))
-      (test (cx.locals.lookup x.text = some (cx.name x.text) ∧ Δ (cx.name x.text) = some .int))
-      fun hit h => ⟨_,.read x hit h.1 h.2⟩
-  | _+2, _+3, .mk (.field (.mk .selfValue p) x) _ =>
-    both (test (x.text = key ∧ Δ "self" = some .int)) (slot id (cx.tyAtRec cx.unit p))
-      fun h hit => ⟨_,.field x h.1 h.2 hit⟩
-  | d+1, k+3, .mk (.binary .add l r) sp =>
-    both (both (number d k l) (number d k r) And.intro)
-      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
-        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
-        exact ⟨_,.op sp true a b h.1 h.2⟩
-  | d+1, k+3, .mk (.binary .sub l r) sp =>
-    both (both (number d k l) (number d k r) And.intro)
-      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
-        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
-        exact ⟨_,.op sp false a b h.1 h.2⟩
-  | d+1, k+2, .mk (.block (.mk [] e inner)) sp =>
-    (number d k e).map fun h => ⟨h.down.elim fun _ n => ⟨_,.group sp inner n⟩⟩
-  | _, _, _ => none
-
 private theorem fallback (x y : Checked P) :
     (x <|> y).isSome = true ↔ x.isSome = true ∨ y.isSome = true := by
   cases x <;> simp
@@ -109,57 +82,81 @@ private theorem followedBy_ok (x : Checked P) (y : Unit → Checked Q) :
     (followedBy x y).isSome = true ↔ x.isSome = true ∧ (y ()).isSome = true := by
   cases x <;> simp [followedBy]
 
-def conditionAt (id : Nat) (key : String) (cx : Cx) (Δ : TyEnv) (flags : List String) :
-    (d k : Nat) → (e : SExpr) → Checked (∃ t, GuardAt id key cx Δ flags d k e t)
-  | _+1, _+1, .mk (.bool b) sp => some ⟨⟨_,.lit sp b⟩⟩
-  | d+1, k+3, .mk (.binary .lt l r) sp =>
-    both (both (number id key cx Δ d k l) (number id key cx Δ d k r) And.intro)
-      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
-        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
-        exact ⟨_,.lt sp a b h.1 h.2⟩
-  | d+1, k+3, .mk (.binary .and l r) sp =>
-    both (both (conditionAt id key cx Δ flags d k l) (conditionAt id key cx Δ flags d k r) And.intro)
-      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
-        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
-        exact ⟨_,.conj sp a b h.1 h.2⟩
-  | d+1, k+2, .mk (.block (.mk [] e inner)) sp =>
-    (conditionAt id key cx Δ flags d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.group sp inner g⟩⟩
-  | d+1, k+2, .mk (.unary .not e) sp =>
-    (conditionAt id key cx Δ flags d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.neg sp g⟩⟩
-  | d+1, k+3, .mk (.binary .eq l r) sp =>
-    let plain := test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)
-    (both (both (conditionAt id key cx Δ flags d (k+1) l) (conditionAt id key cx Δ flags d k r) And.intro) plain fun args h => by
-        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
-        exact ⟨_,.equal sp a b h.1 h.2⟩) <|>
-    (both (both (number id key cx Δ d (k+1) l) (number id key cx Δ d k r) And.intro) plain
-      fun args h => by
-        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
-        exact ⟨_,.intEq sp a b h.1 h.2⟩)
-  | _+1, _+2, .mk (.path ⟨[x],p⟩) _ =>
-    both (localName x.text (cx.resAtRec cx.unit p))
-      (test (x.text ∈ flags ∧ cx.locals.lookup x.text = some (cx.name x.text) ∧
-        Δ (cx.name x.text) = some .bool)) fun hit h => ⟨_,.read x h.1 hit h.2.1 h.2.2⟩
-  | d+1, k+3, .mk (.block (.mk
+/-- Both results visit the same block spine. The selected sort of the
+initializer determines the extended environment, never the tail sort. -/
+def scalar (id : Nat) (key : String) (cx : Cx) (Δ : TyEnv) (flags : List String) :
+    (ty : Ty) → (d k : Nat) → (e : SExpr) → Checked (∃ t, ScalarAt id key cx Δ flags ty d k e t)
+  | ty, d+1, k+2, .mk (.block (.mk [] e inner)) sp =>
+    (scalar id key cx Δ flags ty d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.group sp inner g⟩⟩
+  | ty, d+1, k+3, .mk (.block (.mk
           (.let_ (.mk (.path ⟨[x],p⟩) _) ann v _ :: ss) e inner)) outer =>
     (both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧
         ann.all (fun a => typeName a == some "Bool") = true))
         (flagType (noteAt .bool cx v.sp ann)) And.intro)
-      (followedBy (conditionAt id key cx Δ flags d k v) fun _ =>
-        conditionAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .bool)
-          (x.text :: flags) (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer))
+      (followedBy (scalar id key cx Δ flags .bool d k v) fun _ =>
+        scalar id key (cx.bind x.text) (Δ.extend (cx.name x.text) .bool)
+          (x.text :: flags) ty (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer))
       fun h args => by
         obtain ⟨⟨_,init⟩,⟨_,rest⟩⟩ := args
         exact ⟨_,.bindFlag h.1.1 h.1.2.1 h.1.2.2 h.2 init rest⟩) <|>
     (both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧
         ann.all (fun a => typeName a == some "Int") = true))
         (intType (noteAt .int cx v.sp ann)) And.intro)
-      (followedBy (number id key cx Δ d k v) fun _ =>
-        conditionAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .int)
-          (x.text :: flags) (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer))
+      (followedBy (scalar id key cx Δ flags .int d k v) fun _ =>
+        scalar id key (cx.bind x.text) (Δ.extend (cx.name x.text) .int)
+          (x.text :: flags) ty (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer))
       fun h args => by
         obtain ⟨⟨_,init⟩,⟨_,rest⟩⟩ := args
         exact ⟨_,.bindInt h.1.1 h.1.2.1 h.1.2.2 h.2 init rest⟩)
-  | _, _, _ => none
+  | .int, _+1, _+1, .mk (.int n) sp =>
+    (test (bvAt cx sp = none)).map fun h => ⟨⟨_,.lit n h.down⟩⟩
+  | .int, _+2, _+1, .mk (.unary .neg (.mk (.int n) _)) sp =>
+    both (test (i64 n = true)) (test (bvAt cx sp = none))
+      fun fits plain => ⟨_,.negative n fits plain⟩
+  | .int, _+1, _+2, .mk (.path ⟨[x],p⟩) _ =>
+    both (localName x.text (cx.resAtRec cx.unit p))
+      (test (cx.locals.lookup x.text = some (cx.name x.text) ∧ Δ (cx.name x.text) = some .int))
+      fun hit h => ⟨_,.read x hit h.1 h.2⟩
+  | .int, _+2, _+3, .mk (.field (.mk .selfValue p) x) _ =>
+    both (test (x.text = key ∧ Δ "self" = some .int)) (slot id (cx.tyAtRec cx.unit p))
+      fun h hit => ⟨_,.field x h.1 h.2 hit⟩
+  | .int, d+1, k+3, .mk (.binary .add l r) sp =>
+    both (both (scalar id key cx Δ flags .int d k l) (scalar id key cx Δ flags .int d k r) And.intro)
+      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
+        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
+        exact ⟨_,.op sp true a b h.1 h.2⟩
+  | .int, d+1, k+3, .mk (.binary .sub l r) sp =>
+    both (both (scalar id key cx Δ flags .int d k l) (scalar id key cx Δ flags .int d k r) And.intro)
+      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
+        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
+        exact ⟨_,.op sp false a b h.1 h.2⟩
+  | .bool, _+1, _+1, .mk (.bool b) sp => some ⟨⟨_,.flag sp b⟩⟩
+  | .bool, d+1, k+3, .mk (.binary .lt l r) sp =>
+    both (both (scalar id key cx Δ flags .int d k l) (scalar id key cx Δ flags .int d k r) And.intro)
+      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
+        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
+        exact ⟨_,.lt sp a b h.1 h.2⟩
+  | .bool, d+1, k+3, .mk (.binary .and l r) sp =>
+    both (both (scalar id key cx Δ flags .bool d k l) (scalar id key cx Δ flags .bool d k r) And.intro)
+      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
+        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
+        exact ⟨_,.conj sp a b h.1 h.2⟩
+  | .bool, d+1, k+2, .mk (.unary .not e) sp =>
+    (scalar id key cx Δ flags .bool d k e).map fun h => ⟨h.down.elim fun _ g => ⟨_,.neg sp g⟩⟩
+  | .bool, d+1, k+3, .mk (.binary .eq l r) sp =>
+    let plain := test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)
+    (both (both (scalar id key cx Δ flags .bool d (k+1) l) (scalar id key cx Δ flags .bool d k r) And.intro) plain fun args h => by
+        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
+        exact ⟨_,.equal sp a b h.1 h.2⟩) <|>
+    (both (both (scalar id key cx Δ flags .int d (k+1) l) (scalar id key cx Δ flags .int d k r) And.intro) plain
+      fun args h => by
+        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
+        exact ⟨_,.intEq sp a b h.1 h.2⟩)
+  | .bool, _+1, _+2, .mk (.path ⟨[x],p⟩) _ =>
+    both (localName x.text (cx.resAtRec cx.unit p))
+      (test (x.text ∈ flags ∧ cx.locals.lookup x.text = some (cx.name x.text) ∧
+        Δ (cx.name x.text) = some .bool)) fun hit h => ⟨_,.flagRead x h.1 hit h.2.1 h.2.2⟩
+  | _, _, _, _ => none
 
 private def each {p : SExpr → Prop} (f : ∀ e, Checked (p e)) :
     (es : List SExpr) → Checked (∀ e ∈ es, p e)
@@ -172,13 +169,13 @@ def build (i : Nat) (label : String) (c : Cx) (env : TyEnv) :
     (d k : Nat) → (ss : List SStmt) → (e : SExpr) → Checked (Body i label c env d k ss e)
   | d+1, k+6, [], .mk (.struct p [] [(x,some e)] none) sp =>
     both (both (test (x.text = label)) (slot i (c.tyAtRec c.unit sp)) And.intro)
-      (number i label c env d k e) fun h n => n.elim fun _ num => .ret p x h.1 h.2 num
+      (scalar i label c env [] .int d k e) fun h n => n.elim fun _ num => .ret p x h.1 h.2 num
   | d, k+2, .require cond sp :: ss, e =>
-    both (conditionAt i label c env [] d k cond) (build i label c env d (k+1) ss e)
+    both (scalar i label c env [] .bool d k cond) (build i label c env d (k+1) ss e)
       fun h rest => h.elim fun _ g' => .require sp g' rest
   | d, k+3, .let_ (.mk (.path ⟨[x],p⟩) pat) none v sp :: ss, e =>
     both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧ c.name x.text ≠ "self"))
-        (number i label c env d k v) And.intro)
+        (scalar i label c env [] .int d k v) And.intro)
       (build i label (c.bind x.text) (env.extend (c.name x.text) .int) d (k+1) ss e)
       fun h rest => h.2.elim fun _ num => .bind x p pat sp h.1.1 h.1.2.1 h.1.2.2 num rest
   | d+1, k+2, [], .mk (.block (.mk ss tail sp)) outer =>
@@ -190,63 +187,58 @@ def build (i : Nat) (label : String) (c : Cx) (env : TyEnv) :
 
 variable {id key cx Δ} {d k : Nat} {ss : List SStmt} {e : SExpr}
 
-private theorem number_ok {t} (ok : Number id cx key Δ d k e t) :
-    (number id key cx Δ d k e).isSome = true := by
+theorem scalar_ok {flags ty t} (ok : ScalarAt id key cx Δ flags ty d k e t) :
+    (scalar id key cx Δ flags ty d k e).isSome = true := by
   induction ok with
-  | lit n plain => rw [number]; simp [test,plain]
-  | group _ _ _ ih => rw [number,Option.isSome_map]; exact ih
-  | negative n fits plain => rw [number,both_ok,test_ok,test_ok]; exact ⟨fits,plain⟩
+  | lit n plain => rw [scalar]; simp [test,plain]
+  | negative n fits plain => rw [scalar,both_ok,test_ok,test_ok]; exact ⟨fits,plain⟩
   | read x hit bound typed =>
-    rw [number,both_ok,test_ok]
+    rw [scalar,both_ok,test_ok]
     exact ⟨local_ok hit,bound,typed⟩
   | field x name typed hit =>
-    rw [number,both_ok,test_ok]
+    rw [scalar,both_ok,test_ok]
     exact ⟨⟨name,typed⟩,slot_ok hit⟩
-  | @op d k x y _ _ sp add _ _ lhs rhs l r =>
+  | @op cx Δ flags d k x y _ _ sp add _ _ lhs rhs l r =>
     cases add with
     | false =>
-      change (number id key cx Δ (d+1) (k+3) (.mk (.binary .sub x y) sp)).isSome = true
-      rw [number,both_ok,both_ok,test_ok]
+      change (scalar id key cx Δ flags .int (d+1) (k+3) (.mk (.binary .sub x y) sp)).isSome = true
+      rw [scalar,both_ok,both_ok,test_ok]
       exact ⟨⟨l,r⟩,lhs,rhs⟩
     | true =>
-      change (number id key cx Δ (d+1) (k+3) (.mk (.binary .add x y) sp)).isSome = true
-      rw [number,both_ok,both_ok,test_ok]
+      change (scalar id key cx Δ flags .int (d+1) (k+3) (.mk (.binary .add x y) sp)).isSome = true
+      rw [scalar,both_ok,both_ok,test_ok]
       exact ⟨⟨l,r⟩,lhs,rhs⟩
-
-private theorem condition_ok {t flags} (ok : GuardAt id key cx Δ flags d k e t) :
-    (conditionAt id key cx Δ flags d k e).isSome = true := by
-  induction ok with
-  | lit => rw [conditionAt]; rfl
-  | read _ live hit bound typed =>
-    rw [conditionAt,both_ok,test_ok]
+  | flag => rw [scalar]; rfl
+  | flagRead _ live hit bound typed =>
+    rw [scalar,both_ok,test_ok]
     exact ⟨local_ok hit,live,bound,typed⟩
   | bindFlag name fresh label note _ _ il ir =>
-    rw [conditionAt,fallback]
+    rw [scalar,fallback]
     left
     rw [both_ok,both_ok,test_ok,followedBy_ok]
     exact ⟨⟨⟨name,fresh,label⟩,flag_ok note⟩,il,ir⟩
-  | bindInt name fresh label note l _ ir =>
-    rw [conditionAt,fallback]
+  | bindInt name fresh label note _ _ il ir =>
+    rw [scalar,fallback]
     right
     rw [both_ok,both_ok,test_ok,followedBy_ok]
-    exact ⟨⟨⟨name,fresh,label⟩,int_ok note⟩,number_ok l,ir⟩
-  | group _ _ _ ih | neg _ _ ih => rw [conditionAt,Option.isSome_map]; exact ih
+    exact ⟨⟨⟨name,fresh,label⟩,int_ok note⟩,il,ir⟩
+  | group _ _ _ ih | neg _ _ ih => rw [scalar,Option.isSome_map]; exact ih
   | equal sp _ _ lhs rhs il ir =>
-    rw [conditionAt,fallback]
+    rw [scalar,fallback]
     left
     rw [both_ok,both_ok,test_ok]
     exact ⟨⟨il,ir⟩,lhs,rhs⟩
-  | intEq sp a b lhs rhs =>
-    rw [conditionAt,fallback]
+  | intEq sp _ _ lhs rhs il ir =>
+    rw [scalar,fallback]
     right
     rw [both_ok,both_ok,test_ok]
-    exact ⟨⟨number_ok a,number_ok b⟩,lhs,rhs⟩
-  | lt sp a b lhs rhs =>
-    rw [conditionAt,both_ok,both_ok,test_ok]
-    exact ⟨⟨number_ok a,number_ok b⟩,lhs,rhs⟩
+    exact ⟨⟨il,ir⟩,lhs,rhs⟩
+  | lt sp _ _ lhs rhs il ir =>
+    rw [scalar,both_ok,both_ok,test_ok]
+    exact ⟨⟨il,ir⟩,lhs,rhs⟩
 
   | conj sp _ _ lhs rhs il ir =>
-    rw [conditionAt,both_ok,both_ok,test_ok]
+    rw [scalar,both_ok,both_ok,test_ok]
     exact ⟨⟨il,ir⟩,lhs,rhs⟩
 
 private theorem each_ok {p : SExpr → Prop} {f : ∀ e, Checked (p e)} {es : List SExpr}
@@ -266,14 +258,14 @@ theorem complete (ok : Body id key cx Δ d k ss e) :
   induction ok with
   | ret p x label hit n =>
     rw [build,both_ok,both_ok,test_ok]
-    exact ⟨⟨label,slot_ok hit⟩,number_ok n⟩
+    exact ⟨⟨label,slot_ok hit⟩,scalar_ok n⟩
   | require sp g _ ih =>
-    have ok := condition_ok g
+    have ok := scalar_ok g
     rw [build,both_ok]
     exact ⟨ok,ih⟩
   | bind x p pat sp name src dst n _ ih =>
     rw [build,both_ok,both_ok,test_ok]
-    exact ⟨⟨⟨name,src,dst⟩,number_ok n⟩,ih⟩
+    exact ⟨⟨⟨name,src,dst⟩,scalar_ok n⟩,ih⟩
   | block sp outer _ ih => rw [build,Option.isSome_map]; exact ih
   | any sp es _ ih => rw [build,Option.isSome_map]; exact each_ok ih
 
