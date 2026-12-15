@@ -46,6 +46,7 @@ STEPS = {
     "footer": "snapshot completion footer validation",
     "finding": "private finding storage",
     "limits": "service limits recheck",
+    "observed": "independent confirmation of the predicted equation pair",
     "result": "final result recording",
 }
 
@@ -195,14 +196,17 @@ def main():
     os.environ.update(NO_COLOR="1", TERM="dumb")
     code = replay(work, selected)
     progress(work, "limits")
-    check_replay_limits()
-    return conclude(work, code)
+    require(check_replay_limits() == selected, "dispatch changed")
+    return conclude(work, code, selected["GITHUB_JOB"])
 
 
-def conclude(work, code):
-    progress(work, "result")
+def conclude(work, code, job):
+    # Only the observer job measures agreement. "pair" comes from a complete
+    # import matching all 65 names and dependencies, never the count alone.
+    observed = job == "observer" and code == "pair"
+    progress(work, "observed" if observed else "result")
     hosted.save(work/"observation.json", code)
-    if code == "exact":
+    if code == "exact" or observed:
         return 0
     print("Veil refusal. " + refusal_reason(code), file=sys.stderr, flush=True)
     return 1
@@ -258,6 +262,16 @@ def stderr_tail(work):
     return tail[-6:] or ["[empty]"]
 
 
+def export_diagnostic(work, selected, category, **fields):
+    # The service can write only inside work. Export one exclusive sibling file.
+    record = dict(head=selected["GITHUB_SHA"], run=selected["GITHUB_RUN_ID"],
+                  attempt=selected["GITHUB_RUN_ATTEMPT"], mode=selected["VEIL_MODE"],
+                  job=selected["GITHUB_JOB"], **fields)
+    record["class"] = category
+    path = work.parent / f"veil-inventory-{record['run']}-{record['attempt']}.json"
+    hosted.save(path, record)
+
+
 def failure_report(work, selected, service_exit, stage, shape_code, status, category):
     require(1 <= service_exit <= 255, "invalid service exit")
     footer = "unconfirmed"
@@ -275,19 +289,12 @@ def failure_report(work, selected, service_exit, stage, shape_code, status, cate
     else:
         stage, reason = "launch", "No valid service progress marker was recorded."
     tail = stderr_tail(work)
-    record = {
-        "head": selected["GITHUB_SHA"], "run": selected["GITHUB_RUN_ID"],
-        "attempt": selected["GITHUB_RUN_ATTEMPT"], "mode": selected["VEIL_MODE"],
-        "stage": stage, "reason": reason, "service_exit": service_exit,
-        "observer_exit": status, "class": category, "build_shape": shape_code,
-        "footer": footer, "stderr_tail": tail,
-    }
     print(f"Veil inventory failed stage={stage} service_exit={service_exit} "
           f"observer_exit={status} class={category}. {reason}", file=sys.stderr)
     print("Veil stderr tail (filtered)", *tail, sep="\n", file=sys.stderr)
-    # The service can write only inside work. Export one exclusive sibling file.
-    path = work.parent / f"veil-inventory-{record['run']}-{record['attempt']}.json"
-    hosted.save(path, record)
+    export_diagnostic(work, selected, category, stage=stage, reason=reason, service_exit=service_exit,
+                      observer_exit=status, build_shape=shape_code, footer=footer,
+                      stderr_tail=tail)
     return 0
 
 
@@ -300,6 +307,8 @@ def explain(observer_only=False, service_exit=None):
     stage = read_code(work/"progress.json", STEPS)
     outcome = "failure" if service_exit is not None else os.environ["REPLAY_OUTCOME"]
     success = result == code == "exact" and outcome == "success" and stage == "result"
+    observed = (selected["GITHUB_JOB"] == "observer" and result == code == "pair"
+                and outcome == "success" and stage == "observed")
     consistent = {
         "exact": {"disagreement"}, "pair": {"pair", "disagreement"},
         "other": {"absent", "non-theorem", "mixed", "extra", "substitution", "disagreement"},
@@ -307,18 +316,26 @@ def explain(observer_only=False, service_exit=None):
     }
     refusal = code in consistent[result] and outcome == "failure" and stage == "result"
     if observer_only or service_exit is not None:
-        decision = code if success or refusal else "invalid"
+        decision = code if success or observed or refusal else "invalid"
         status, category = observer_status.result(work, stage, decision, outcome, read_code)
         if service_exit is not None:
             return failure_report(work, selected, service_exit, stage, result, status, category)
+        passed = status == "0" and category == code and (success or observed)
+        if passed and selected["GITHUB_JOB"] == "observer":
+            reason = inventory.MESSAGES[code]
+            if observed:
+                reason += " Strict inventory refused 65 rows, no adapter verification."
+            export_diagnostic(work, selected, category, stage=stage, reason=reason, service_exit=0,
+                              observer_exit=status, build_shape=result, footer="validated",
+                              strict_inventory="refused" if observed else "exact")
         print(f"exit={status} class={category}")
-        return 0 if status == "0" and category == "exact" else 1
+        return 0 if passed else 1
     if result in SHAPES:
         print(("" if result == "exact" else "::error::") + SHAPES[result])
     if success:
         print(inventory.MESSAGES["exact"])
         return 0
-    if refusal:
+    if refusal or observed:
         print("::error::" + inventory.MESSAGES[code])
     elif result in SHAPES:
         detail = ("Last recorded step was " + STEPS[stage] + "." if stage in STEPS
@@ -338,6 +355,7 @@ if __name__ == "__main__":
             print("Veil inventory failure summary unavailable.", file=sys.stderr)
             sys.exit(1)
     if sys.argv[1:] == ["--observer-status"]:
+        os.umask(0o077)
         try:
             sys.exit(explain(observer_only=True))
         except Exception:

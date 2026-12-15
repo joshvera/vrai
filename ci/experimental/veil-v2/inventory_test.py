@@ -66,10 +66,32 @@ def stream(doc):
 def environment():
     return dict(limits.EXPECTED, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                 GITHUB_REF="refs/heads/codex/veil-recovery", GITHUB_REF_PROTECTED="false",
-                VEIL_MODE="source-only", RECOVERY_HEAD="a"*40, GITHUB_SHA="a"*40)
+                GITHUB_JOB="inventory", VEIL_MODE="source-only", RECOVERY_HEAD="a"*40, GITHUB_SHA="a"*40)
 
 
 class ObserverStatus(unittest.TestCase):
+    def test_pair_requires_successful_observer_job_and_matching_final_markers(self):
+        for job, outcome, stage, shape, status in [
+            ("inventory", "success", "observed", "pair", 0),
+            ("observer", "failure", "observed", "pair", 0),
+            ("observer", "success", "result", "pair", 0),
+            ("observer", "success", "observed", "exact", 0),
+            ("observer", "success", "observed", "pair", 1),
+        ]:
+            with self.subTest(job=job, outcome=outcome, stage=stage, shape=shape, status=status), \
+                    tempfile.TemporaryDirectory() as td:
+                work = Path(td).resolve()/"veil-v2-1-1"
+                work.mkdir()
+                hosted.save(work/"shape.json", shape)
+                hosted.save(work/"observation.json", "pair")
+                replay.progress(work, stage)
+                observer_status.record(work, status, b"")
+                env = dict(environment(), GITHUB_JOB=job, RUNNER_TEMP=str(work.parent),
+                           REPLAY_OUTCOME=outcome)
+                with patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(replay.explain(observer_only=True), 1)
+                self.assertFalse((work.parent/"veil-inventory-1-1.json").exists())
+
     def test_first_error_and_fixed_categories(self):
         for status, raw, expected in [
             (1, b"/tmp/Inventory.lean:1:0: error: unknown module prefix 'X'", "import"),
@@ -163,7 +185,7 @@ class Inventory(unittest.TestCase):
         limits.replay_dispatch(env)
         self.assertRaises(RuntimeError, limits.dispatch, env)
         for key, bad in [("GITHUB_REF", "refs/heads/main"), ("VEIL_MODE", "stock"),
-                         ("GITHUB_SHA", "b"*40), ("RECOVERY_HEAD", ""),
+                         ("GITHUB_JOB", "verify"), ("GITHUB_SHA", "b"*40), ("RECOVERY_HEAD", ""),
                          ("GITHUB_REPOSITORY", "other/repo"), ("GITHUB_EVENT_NAME", "push")]:
             with self.subTest(key=key):
                 self.assertRaises(RuntimeError, limits.replay_dispatch, {**env, key: bad})
@@ -285,6 +307,10 @@ class Inventory(unittest.TestCase):
         for case, names, expected in [
             ("direct", gate.OLD, "exact"),
             ("pair", gate.OLD + PAIR, "pair"),
+            ("observed", gate.OLD + PAIR, "pair"),
+            ("observed-exact", gate.OLD, "exact"),
+            ("one-equation", gate.OLD + PAIR[:1], "extra"),
+            ("changed-deps", gate.OLD + PAIR, "disagreement"),
             ("absent", gate.OLD[:-1], "absent"),
             ("definition", gate.OLD[:-1], "non-theorem"),
             ("extra", gate.OLD + ("InteropVeil.extraProbe",), "extra"),
@@ -355,6 +381,8 @@ class Inventory(unittest.TestCase):
                 self.assertIn("`" + n, source)
             doc = snapshot(env["VEIL_INPUT_SHA256"], gate.OLD if case == "different" else names,
                            case == "definition")
+            if case == "changed-deps":
+                doc["members"][-1]["deps"] = []
             if case == "wrong-binding":
                 doc["inputs"] = "0"*64
             path = directory/"observer.jsonl"
@@ -370,6 +398,8 @@ class Inventory(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0)
 
         env = environment()
+        if case not in ("direct", "pair"):
+            env["GITHUB_JOB"] = "observer"
         stderr = work/"service.stderr"
         with stderr.open("x") as capture, contextlib.redirect_stderr(capture), \
                 patch.object(hosted, "verify", return_value=gate.PINS["git"]), \
@@ -381,21 +411,22 @@ class Inventory(unittest.TestCase):
                 self.assertFalse((work/"observation.json").exists())
                 status = 1
             else:
-                code = replay.replay(work, env)
-                self.assertEqual(code, expected)
-                status = replay.conclude(work, code)
+                with patch.dict(os.environ, env), patch.object(Path, "cwd", return_value=work), \
+                        patch.object(limits, "check_service", side_effect=lambda selected, _: selected), \
+                        patch.object(replay.runner, "provision", return_value=inventory.REVISION):
+                    status = replay.main()
         self.assertFalse(list(work.rglob("verified.json")))
         self.assertFalse(list(work.rglob("complete.json")))
         self.assertFalse((work/"candidate").exists())
-        self.assertEqual(status, 0 if expected == "exact" else 1)
+        self.assertEqual(status, 0 if expected == "exact" or case == "observed" else 1)
         if case == "pair":
             self.assertIn("Expected 63, observed 65", stderr.read_text())
         out = io.StringIO()
         outcome = "failure" if status else "success"
         with patch.dict(os.environ, dict(env, RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME=outcome)), \
                 contextlib.redirect_stdout(out):
-            self.assertEqual(replay.explain(), status)
-        self.assertEqual("::error::" in out.getvalue(), bool(status))
+            self.assertEqual(replay.explain(), int(expected != "exact"))
+        self.assertEqual("::error::" in out.getvalue(), expected != "exact")
         self.assertNotIn("InteropVeil", out.getvalue())
         self.assertNotIn("DO_NOT_EMIT", out.getvalue())
         # A fresh process sees only the persisted status, never the private output.
@@ -432,6 +463,20 @@ class Inventory(unittest.TestCase):
             self.assertNotIn(inventory.MESSAGES["exact"], out.getvalue())
             self.assertEqual("Expected 63, observed 65" in out.getvalue(), names == gate.OLD + PAIR)
             return
+        if case in ("observed", "observed-exact"):
+            summary = json.loads((work.parent/"veil-inventory-1-1.json").read_text())
+            self.assertEqual(summary["job"], "observer")
+            self.assertEqual(summary["head"], env["GITHUB_SHA"])
+            self.assertEqual(summary["class"], expected)
+            self.assertEqual(summary["observer_exit"], "0")
+            self.assertEqual(summary["service_exit"], 0)
+            self.assertEqual(summary["footer"], "validated")
+            self.assertEqual(summary["strict_inventory"], "refused" if case == "observed" else "exact")
+            self.assertNotIn("InteropVeil", json.dumps(summary))
+            self.assertNotIn("stderr_tail", summary)
+            self.assertIn("no adapter verification", summary["reason"])
+            self.assertEqual(json.loads((work/"diagnostic/inputs.json").read_text())["run"]["GITHUB_JOB"],
+                             "observer")
         self.assertIn(inventory.MESSAGES[expected], out.getvalue())
         if case == "stock":
             self.assertFalse((work/"shape.json").exists())

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       observer_only:
-        description: 'Run the imported parent observer once. On failure include filtered inventory diagnostics.'
+        description: 'Run the imported parent observer once. Retain filtered diagnostics even on success. No adapter verification.'
         type: boolean
         required: false
         default: false
@@ -60,7 +60,7 @@ jobs:
           if [[ "$GITHUB_JOB" == observer ]]; then exec >/dev/null 2>&1; fi
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo 'c4bb479124c1b64d20cd6359aa1d149ab82dea32d0a079a3675ca4a8aa25cbdc  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo 'dbae9f9432b89d401abf8a44df6db34c4d9399c39927a3aa431301513cacc31b  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
@@ -136,8 +136,10 @@ jobs:
           fi
           exit "$status"
       - &inventory_diagnostics
-        name: Retain filtered inventory failure diagnostics
-        if: always() && steps.replay.outcome == 'failure' && steps.replay.outputs.diagnostics == 'ready'
+        name: Retain filtered inventory diagnostics
+        if: >-
+          always() && (steps.replay.outputs.diagnostics == 'ready' ||
+          (inputs.observer_only && steps.replay.outcome == 'success' && success()))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
         with:
@@ -170,9 +172,9 @@ jobs:
       # Prior runs retain no module. Use exactly the same cold prerequisite,
       # command, limits and private checks. No candidate or second observation.
       - *parent_probe
-      - *inventory_diagnostics
-      - name: Report only the observer command status and fixed classification
+      - name: Report observer status and retain a successful observation without verification
         if: always() && steps.integrity.outcome == 'success'
         env:
           REPLAY_OUTCOME: ${{ steps.replay.outcome }}
         run: python3 -I -B ci/experimental/veil-v2/replay.py --observer-status
+      - *inventory_diagnostics
