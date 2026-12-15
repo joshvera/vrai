@@ -112,6 +112,8 @@ jobs:
             invocation-cover:
               - "formal/Certificate273/**"
               - "formal/experimental/invocation/**"
+              - "formal/experimental/scalar/**"
+              - "spock/**"
               - "formal/Pipeline/**"
               - "formal/Cert/**"
               - "formal/SpockIR/**"

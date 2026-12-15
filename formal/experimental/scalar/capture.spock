@@ -1,0 +1,18 @@
+type E = | A | B
+struct S { n: Int }
+impl S {
+    action start() -> S { S { n: 0 } }
+    action step(self) -> S {
+    let x   = self.n + 1 + 1;  let x = 1;
+    /* n */ S { n: x } // The second binding determines the next value.
+    }
+    fn allowed(self) -> Bool { true }
+    fn safe(self) -> Bool { self.n < 2 }
+}
+spec behavior { init = S::start; next = S::step; }
+model demo {
+    spec = behavior;
+    constraints = [S::allowed];
+    invariants = [S::safe];
+    deadlock = true;
+}

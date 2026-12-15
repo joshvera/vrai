@@ -1,0 +1,29 @@
+default:
+    @just --list
+
+# Build the observed CLI outside the checkout. OUT must be a fresh absolute path.
+experimental-scalar out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    out={{quote(out)}}
+    [[ "$out" == /* && ! -e "$out" ]]
+    repo=$(git rev-parse --show-toplevel)
+    work=$(mktemp -d "${TMPDIR:-/tmp}/scalar-273.XXXXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    git -C "$repo" archive HEAD spock | tar -x -C "$work"
+    (
+      cd "$work"
+      git apply "$repo/ci/experimental/invocation/observe.patch"
+      cd spock
+      export CARGO_TARGET_DIR="$work/target"
+      cargo +1.97 build --locked -p spock-cli --bin spock
+      cargo +1.97 build --locked -p spock_types --example ast_dump
+    )
+    cd ../../Pipeline
+    lake build Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Lowering.Verdict Cert.Closure Cert.Spock TypedTLA.Inductive
+    lake env python3 -E -s -B ../experimental/scalar/audit.py --experimental "$work/target/debug/spock" "$work/target/debug/examples/ast_dump" "$out"
+
+# Stage the same inputs for guarded single-module Lean runs.
+stage spock ast out:
+    python3 -E -s -B demo.py --experimental {{quote(spock)}} {{quote(ast)}} {{quote(out)}}
