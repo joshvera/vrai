@@ -29,7 +29,7 @@ mod guard;
 use serde::Serialize;
 use serde_json::{Value, json};
 use spock_engine::{
-    Options, Outcome, Report,
+    ErrorKind, Options, Outcome, Report,
     cover::{self, Family},
     requires::RequireGoal,
 };
@@ -156,6 +156,9 @@ pub fn format_text(report: &LintReport) -> String {
             if m.get("without").is_some() && m.get("with").is_some() {
                 out += &format!("  measured without: {}\n", side("without"));
                 out += &format!("  measured with:    {}\n", side("with"));
+                if let Some(error) = m["error"].as_str() {
+                    out += &format!("  measured: rejected by check: {error}\n");
+                }
                 if let Some(d) = m.get("at_depth") {
                     out += &format!(
                         "  measured: {:.1}x fewer states within depth {} ({} vs {}), the deepest \
@@ -295,6 +298,22 @@ fn undeclared(program: &Program, candidate: &symmetry::Candidate, measure: Optio
         with.model.symmetry = declared.clone();
         compare(program, &with, budget)
     });
+    // A failed check is evidence against recommending the change, even when the
+    // static pass found no obstacle (for example, a constant can name one atom).
+    if measured.as_ref().is_some_and(|m| m.get("error").is_some()) {
+        return Lint {
+            span: Some(program.model.span),
+            code: "symmetry-undeclared",
+            severity: "note",
+            class: "verification",
+            message: format!("Could not verify symmetry over {ty} for {model}"),
+            location: None,
+            fix: "Resolve the check error before considering this symmetry".into(),
+            verify: "Rerun the comparison after the check succeeds".into(),
+            breaks: Vec::new(),
+            measured,
+        };
+    }
     Lint {
         code: "symmetry-undeclared",
         severity: "note",
@@ -552,23 +571,41 @@ fn unchecked(measured: &Value) -> String {
     }
 }
 
-/// The two models' searches, each stopped at `budget` distinct states.
+/// An answer includes a counterexample. Neither a budget stop nor a failed
+/// evaluation is an answer, regardless of how many states the engine visited.
+fn complete(report: &Report) -> bool {
+    !matches!(report.outcome, Outcome::Error { .. })
+}
+
+/// Compare the two models with the same distinct-state budget.
 fn compare(without: &Program, with: &Program, budget: u64) -> Value {
     let options = Options { max_distinct: Some(budget), ..Options::exact() };
     let plain = spock_check::check(without, &options, None).report;
     let reduced = spock_check::check(with, &options, None).report;
-    let complete = |r: &Report| r.distinct < budget;
     let both = complete(&plain) && complete(&reduced);
     let mut out = json!({
         "budget": budget,
-        "without": summary(&plain, budget),
-        "with": summary(&reduced, budget),
+        "without": summary(&plain),
+        "with": summary(&reduced),
         "complete": both,
     });
-    if both && reduced.distinct > 0 {
+    // Rejection takes precedence even when the other search ran out of budget.
+    let mut errors = Vec::new();
+    for (side, report) in [("without", &plain), ("with", &reduced)] {
+        if let Outcome::Error { kind, message, .. } = &report.outcome
+            && *kind != ErrorKind::Budget
+        {
+            out[side]["error"] = json!(message);
+            errors.push(format!("{side} symmetry: {message}"));
+        }
+    }
+    if !errors.is_empty() {
+        out["error"] = json!(errors.join("; "));
+    } else if both && reduced.distinct > 0 {
         out["factor"] = json!(plain.distinct as f64 / reduced.distinct as f64);
         out["same_answer"] = json!(answer(&plain.outcome) == answer(&reduced.outcome));
-    } else if let Some((depth, a, b)) = equal_depth(&plain, &reduced, budget)
+    } else if !both
+        && let Some((depth, a, b)) = equal_depth(&plain, &reduced)
         && b > 0
     {
         // The budget stopped a search: compare the states each found within the deepest
@@ -584,24 +621,30 @@ fn compare(without: &Program, with: &Program, budget: u64) -> Value {
 }
 
 /// The deepest level both searches finished, and the distinct states each had found by then.
-fn equal_depth(a: &Report, b: &Report, budget: u64) -> Option<(usize, u64, u64)> {
+fn equal_depth(a: &Report, b: &Report) -> Option<(usize, u64, u64)> {
+    // Only an exhausted frontier can be extended unchanged to later depths.
+    let exhausted = |r: &Report| matches!(r.outcome, Outcome::Ok);
     let at = |r: &Report, i: usize| -> Option<u64> {
         let levels = &r.distinct_by_depth;
-        levels.get(i).copied().or_else(|| levels.last().copied().filter(|_| r.distinct < budget))
+        levels.get(i).copied().or_else(|| levels.last().copied().filter(|_| exhausted(r)))
     };
     let deepest = |r: &Report| r.distinct_by_depth.len();
-    let finished = |r: &Report| if r.distinct < budget { usize::MAX } else { deepest(r) };
+    let finished = |r: &Report| if exhausted(r) { usize::MAX } else { deepest(r) };
     let depth = finished(a).min(finished(b)).min(deepest(a).max(deepest(b)));
     let i = depth.checked_sub(1)?;
     Some((depth, at(a, i)?, at(b, i)?))
 }
 
-fn summary(report: &Report, budget: u64) -> Value {
+fn summary(report: &Report) -> Value {
+    let result = match &report.outcome {
+        Outcome::Error { kind: ErrorKind::Budget, .. } => "budget".into(),
+        outcome => answer(outcome),
+    };
     json!({
         "distinct": report.distinct,
         "depth": report.depth,
-        "complete": report.distinct < budget,
-        "answer": answer(&report.outcome),
+        "complete": complete(report),
+        "answer": result,
         "seconds": report.elapsed.as_secs_f64(),
     })
 }
@@ -672,5 +715,75 @@ fn symmetry_advice_keeps_large_factorials_exact() {
             assert!(message.contains("21! permutations of P"), "{message}");
             assert!(!message.contains("x fewer states"), "{message}");
         }
+    }
+}
+
+#[cfg(test)]
+mod measurement_tests {
+    use super::*;
+
+    fn measure(atoms: usize, budget: u64) -> LintReport {
+        let values = (0..atoms).map(|i| format!("p{i}")).collect::<Vec<_>>().join(", ");
+        let source = format!(
+            "type P;
+             type Q;
+             struct State {{ owner: Option<P>, q: Option<Q> }}
+             impl State {{
+                 action init() -> State {{ State {{ owner: None, q: None }} }}
+                 action next(self) -> State {{ any p: P {{ Self {{ ..self, owner: Some(p) }} }} }}
+             }}
+             model combined {{
+                 type P = {{{values}}};
+                 type Q = {{a, b, c, d}};
+                 init = State::init;
+                 next = State::next;
+                 symmetry = [Q];
+             }}"
+        );
+        let path = "combined.spock";
+        let program = spock_types::load(path, &source, Some("combined")).unwrap();
+        let options = LintOptions { measure: Some(budget), no_search: true, ..Default::default() };
+        lint(path, &source, &program, &options)
+    }
+
+    #[test]
+    fn a_rejected_symmetry_is_not_a_completed_comparison() {
+        for budget in [80, 2] {
+            let report = measure(21, budget);
+            let finding = &report.lints[0];
+            let m = finding.measured.as_ref().unwrap();
+            assert_eq!(m["complete"], false, "{m}");
+            assert_eq!(m["without"]["answer"], if budget == 80 { "ok" } else { "budget" });
+            assert_eq!(m["with"]["answer"], "error");
+            assert_eq!(m["with"]["complete"], false);
+            let reason = m["with"]["error"].as_str().unwrap();
+            assert!(reason.contains("362880 renamings"), "{reason}");
+            assert_eq!(m["error"], format!("with symmetry: {reason}"));
+            for key in ["factor", "same_answer", "at_depth"] {
+                assert!(m.get(key).is_none(), "{m}");
+            }
+            assert_eq!(finding.class, "verification");
+            assert!(!finding.fix.contains("symmetry ="));
+            assert!(format_text(&report).contains(reason));
+        }
+    }
+
+    #[test]
+    fn finishing_at_the_budget_differs_from_stopping_at_it() {
+        let report = measure(2, 3);
+        let m = report.lints[0].measured.as_ref().unwrap();
+        assert_eq!(m["without"]["distinct"], 3);
+        assert_eq!(m["complete"], true, "{m}");
+        assert_eq!(m["same_answer"], true);
+        assert_eq!(m["factor"], 1.5);
+
+        let report = measure(2, 2);
+        let m = report.lints[0].measured.as_ref().unwrap();
+        assert_eq!(m["complete"], false);
+        assert_eq!(m["without"]["answer"], "budget");
+        assert_eq!(m["with"]["complete"], true);
+        assert_eq!(m["at_depth"]["depth"], 1);
+        assert!(m.get("factor").is_none() && m.get("same_answer").is_none());
+        assert!(m.get("error").is_none());
     }
 }
