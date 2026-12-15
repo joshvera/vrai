@@ -22,6 +22,7 @@ import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
+import Pipeline.Surface.Tr.Preservation.ForestBudget
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -197,6 +198,60 @@ example :
   control
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.FlatBudget
+
+-- Keep the root theorem independent of supplied checker records and the
+-- one-short controls specific to the indexed Body construction.
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+open TypedTLA
+open SpockIR (i64max)
+
+example : Forms := forestLift
+
+example {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src)
+    (depth : D ≤ 16) (fuel : K ≤ 1000) :
+    ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
+      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src last t ∧ t.model.S = .int ∧
+      (∀ d k, D ≤ d → K ≤ k →
+        Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ∧
+        Preserves src.layout d k Γ (Capture.stepCx last) "n" [] (choice es)) ∧
+      ∀ k, K ≤ k → ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice es) = .ok a ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next ∧
+          ∀ d, D ≤ d →
+            execute src.layout d (receiver "n" n) [] (choice es) = successors src (row "n" n) ∧
+            Same "n" (execute src.layout d (receiver "n" n) [] (choice es))
+              (evalActionM elabCfg (targetEnv n) a.a) :=
+  forestJoint forest v depth fuel
+
+example :
+    ∃ src st id, Valid (graph [] (choice liftSteps)) "demo" src ∧
+      Front.run (graph [] (choice liftSteps)) "demo" = .ok st ∧
+      st.stateTy = some (.def_ id) ∧
+      Body id "n" (Capture.stepCx st) Γ 7 19 [] (choice liftSteps) ∧
+      ¬ Body id "n" (Capture.stepCx st) Γ 6 19 [] (choice liftSteps) ∧
+      ¬ Body id "n" (Capture.stepCx st) Γ 7 18 [] (choice liftSteps) ∧
+      i64 (i64max-1+2) = false ∧
+      successors src (row "n" (-1)) = ([1,7,7].map (row "n"),false) ∧
+      successors src (row "n" (i64max-1)) = ([7,7].map (row "n"),false) ∧
+      successors src (row "n" i64max) = ([7,7].map (row "n"),true) :=
+  forestControl
+
+example :
+    ∃ src last t, Valid (graph [] (choice liftSteps)) "demo" src ∧
+      Front.run (graph [] (choice liftSteps)) "demo" = .ok last ∧
+      accept (graph [] (choice liftSteps)) "demo" = .ok t ∧ Retains src last t ∧
+      ∀ k, 19 ≤ k → ∃ a : Step,
+        blockTr Γ (Capture.stepCx last) k [] (choice liftSteps) = .ok a ∧
+        evalActionM elabCfg (targetEnv (-1)) a.a = ([.int 1,.int 7,.int 7],false) ∧
+        evalActionM elabCfg (targetEnv (i64max-1)) a.a = ([.int 7,.int 7],false) ∧
+        evalActionM elabCfg (targetEnv i64max) a.a = ([.int 7,.int 7],true) ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next :=
+  forestJointControl
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
 
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Preservation
 open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
@@ -526,6 +581,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.FlatBudget.observe,
       ``ReceiverSafety.Flat.Recursive.FlatBudget.mutant,
       ``ReceiverSafety.Flat.Recursive.FlatBudget.control,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestLift,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestControl,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.append,
       ``ReceiverSafety.Flat.Recursive.compose,
       ``ReceiverSafety.Flat.Recursive.CutExample.firstGroup,
@@ -1077,6 +1137,16 @@ private def checkBudget (label : String) (g : Graph) (es : List SExpr)
 
 open ReceiverSafety.Flat.Recursive in
 private def budgetConsumers : IO Unit := do
+  -- The same duplicate siblings survive a masked child and either overflow.
+  let hi := SpockIR.i64max
+  let guardGraph := graph [] (choice ChoiceOutcomes.liftSteps)
+  let childGraph := graph [] (choice ChoiceOutcomes.sampleArms)
+  let _ ← check "forest active" guardGraph (-1) [1,7,7] false (report := false)
+  let _ ← check "forest masked" guardGraph (hi-1) [7,7] false (report := false)
+  let _ ← check "forest guard overflow" guardGraph hi [7,7] true (report := false)
+  let _ ← check "forest child overflow" childGraph (hi-1) [7,7] true (report := false)
+  let _ ← check "forest strict boundary" childGraph hi [7,7] false (report := false)
+  let _ ← check "forest ordered" childGraph 0 [2,7,7] false (report := false)
   let lo := SpockIR.i64min
   let runNested := checkBudget "budget nested" NestedExample.request NestedExample.steps
     NestedExample.Budget.keys 7 19
