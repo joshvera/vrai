@@ -23,6 +23,7 @@ import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
 import Pipeline.Surface.Tr.Preservation.ForestBudget
+import Pipeline.Surface.Tr.Preservation.ForestSites
 import Pipeline.Surface.Tr.Preservation.ChoiceBridge
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
@@ -271,6 +272,101 @@ example :
   forestJointControl
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface TypedTLA
+open ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+open SpockIR (i64max)
+
+example {ss e ps xs src} (h : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src) :
+    ∃ t, BudgetAgreement ss e ps xs src t :=
+  h.allBudgets v
+
+-- Saturate opposite axes with spare capacity. Combining the two tight
+-- coordinates must recover (7,19), and neither one-short pair works.
+example : ∃ st id, ∀ d k,
+    Body id "n" (Capture.stepCx st) Γ d k [] (choice liftSteps) ↔ 7 ≤ d ∧ 19 ≤ k := by
+  obtain ⟨_,st,id,_,_,_,exactPair,shortD,shortK,_⟩ := forestControl
+  have left := exactPair.recombine 0 8 exactPair
+  have right := exactPair.recombine 5 0 exactPair
+  have joined : Body id "n" (Capture.stepCx st) Γ 7 19 [] (choice liftSteps) :=
+    left.recombine 0 0 right
+  obtain ⟨D,K,bounds⟩ := joined.budgets
+  obtain ⟨hd,hk⟩ := (bounds 7 19).mp joined
+  have dmin : ¬ D ≤ 6 := fun h => shortD ((bounds 6 19).mpr ⟨h,hk⟩)
+  have kmin : ¬ K ≤ 18 := fun h => shortK ((bounds 7 18).mpr ⟨hd,h⟩)
+  have de : D = 7 := by omega
+  have ke : K = 19 := by omega
+  subst D
+  subst K
+  exact ⟨st,id,bounds⟩
+
+-- This trace has a shadowed local and is outside the receiver-only forest.
+example : ∃ src t, Valid (graph [] letChoice) "demo" src ∧
+    BudgetAgreement [] letChoice choiceWrites letNames src t ∧
+    t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 2,.int 1,.int 2,.int 1],false) ∧
+    t.model.M.evA (targetEnv i64max) t.model.M.next = ([.int 1,.int 2,.int 1],true) := by
+  obtain ⟨src,u,v,c,normal,overflow,_⟩ := let_choice_control
+  obtain ⟨t,agree⟩ := let_choice_trace.allBudgets v
+  obtain ⟨_,_,_,_,_,_,_,left,_⟩ := c
+  obtain ⟨_,_,_,_,_,_,_,right,_⟩ := agree.1
+  have eq : u = t := Except.ok.inj (left.symm.trans right)
+  subst u
+  exact ⟨src,t,v,agree,normal,overflow⟩
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive
+open _root_.Surface TypedTLA
+open SpockIR (i64max)
+
+example {es : List SExpr} {src : Source} (shape : SiteChoices es)
+    (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ w ps f t, CheckedBranches w es ps f ∧ BudgetAgreement [] (choice es) ps [] src t ∧
+      ∃ as, t.model.M.next = .any as ∧ ∀ n,
+        sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
+        targetEvents t.model.M.cfg n 15 as = (f n).map Order.typed :=
+  shape.allBudgets v
+
+-- The first return ends at the guard's start. The nested return has
+-- a wider literal, and the two trailing siblings preserve duplicates.
+private def siteSteps (extra : Nat) :=
+  [shiftSite 115 extra 1, guardedAt 134 200 (.add 1 1) [shiftSite 177 2 2],
+    result 201 7, result 211 7]
+
+private theorem siteShape (extra : Nat) : SiteChoices (siteSteps extra) :=
+  .shift 115 extra 1 (.guard 134 200 (.add 1 1) (.shift 177 2 2 .nil) (.lit 201 7 (.lit 211 7 .nil)))
+
+example : ¬ ∃ x : Nat, shiftSite 115 x 1 = shiftSite 115 0 1 ∧
+    shiftSite 177 x 2 = shiftSite 177 2 2 := by
+  rintro ⟨x,h,j⟩
+  have left := congrArg (fun e : SExpr => e.sp.hi) h
+  have right := congrArg (fun e : SExpr => e.sp.hi) j
+  change 115+19+x = 115+19+0 at left
+  change 177+19+x = 177+19+2 at right
+  omega
+
+example : SiteChoices (siteSteps 1) ∧
+    (bounded (graph [] (choice (siteSteps 1))) "demo").isNone = true :=
+  ⟨siteShape 1,by decide +kernel⟩
+
+example : ∃ src w ps f t, Valid (graph [] (choice (siteSteps 0))) "demo" src ∧
+    CheckedBranches w (siteSteps 0) ps f ∧ BudgetAgreement [] (choice (siteSteps 0)) ps [] src t ∧
+    t.model.M.evA (targetEnv (-1)) t.model.M.next = ([.int 0,.int 1,.int 7,.int 7],false) ∧
+    t.model.M.evA (targetEnv (i64max-1)) t.model.M.next = ([.int i64max,.int 7,.int 7],false) ∧
+    t.model.M.evA (targetEnv i64max) t.model.M.next = ([.int 7,.int 7],true) := by
+  have parts : (bounded (graph [] (choice (siteSteps 0))) "demo").map (fun s =>
+      [successors s (row "n" (-1)), successors s (row "n" (i64max-1)), successors s (row "n" i64max)]) =
+      some [([0,1,7,7].map (row "n"),false),([i64max,7,7].map (row "n"),false),
+        ([7,7].map (row "n"),true)] := by decide +kernel
+  obtain ⟨src,bound,hits⟩ := Option.map_eq_some_iff.mp parts
+  simp only [List.cons.injEq] at hits
+  obtain ⟨active,masked,failed,_⟩ := hits
+  have v := bounded_iff.mp bound
+  obtain ⟨w,ps,f,t,h,a,_⟩ := (siteShape 0).allBudgets v
+  exact ⟨src,w,ps,f,t,v,h,a,a.1.outcome active,a.1.outcome masked,a.1.outcome failed⟩
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.ChoiceBridge
 open _root_.Surface TypedTLA
@@ -663,6 +759,15 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.shape_labels,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.preserves,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.overflow_control,
+      ``Number.recombine,
+      ``Guard.recombine,
+      ``Body.recombine,
+      ``Body.budgets,
+      ``Cases.BudgetAgreement,
+      ``Cases.ReceiverSafety.Flat.Recursive.SiteChoices.resolve,
+      ``Cases.ReceiverSafety.Flat.Recursive.SiteChoices.checked,
+      ``Cases.Trace.allBudgets,
+      ``Cases.ReceiverSafety.Flat.Recursive.SiteChoices.allBudgets,
       ``ChoiceBridge.choice_excluded,
       ``ChoiceBridge.add_term,
       ``ChoiceBridge.check_term,
