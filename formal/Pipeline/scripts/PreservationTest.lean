@@ -58,6 +58,35 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRConverse
 import Pipeline.Surface.Tr.Preservation.ScalarIRCover
 import Pipeline.Surface.Tr.Preservation.ScalarIRDual
 
+-- Experimental F0019 Forms statement probe ad9a04a7af277b964f5ec8d19ea25af5
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+open TypedTLA
+open SpockIR (i64min i64max)
+
+def gate (n q b : Int) (children : List Int) : List Int :=
+  if i64 (n + q) then (if n + q < b then children else []) else [n + q]
+
+inductive Forest : List SExpr → Labels → Nat → Nat → Prop where
+  | nil : Forest [] (fun _ => []) 1 3
+  | lit {es f d k} (p : Nat) (b : Int) (fits : i64 b = true) (rest : Forest es f d k) :
+      Forest (result p b :: es) (fun n => b :: f n) (max 3 d) (max 9 k)
+  | shift {es f d k} (p : Nat) (q : Int) (fits : i64 q = true) (rest : Forest es f d k) :
+      Forest (shiftSite p 1 q :: es) (fun n => (n + q) :: f n) (max 5 d) (max 14 k)
+  | guarded {cs es g f dc kc d k} (p r : Nat) (q b : Int)
+      (offset : i64 q = true) (bound : i64 b = true) (nonempty : cs ≠ [])
+      (inside : Forest cs g dc kc) (rest : Forest es f d k) :
+      Forest (guardedAt p r (.add q b) cs :: es) (fun n => gate n q b (g n) ++ f n)
+        (max (max 4 dc + 2) d) (max (max 11 (kc + 1) + 4) k)
+
+def Forms : Prop :=
+  ∀ {es f D K} {src : Source}, Forest es f D K → Valid (graph [] (choice es)) "demo" src →
+    D ≤ 16 → K ≤ 1000 →
+    ∃ ps, CheckedBranches (fun _ => 1) es ps f ∧
+      ∀ {id : Nat} {st : _root_.Surface.Check.St}, Recorded id st ps → Dispatch st →
+        ∀ d k, D ≤ d → K ≤ k → Body id "n" (Capture.stepCx st) Γ d k [] (choice es)
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
 -- Fix the two experimental contracts independently of the runtime checks.
