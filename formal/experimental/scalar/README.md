@@ -4,7 +4,9 @@ From this directory in a clean checkout, run `just experimental-scalar OUT` with
 a fresh absolute path for OUT. Use the repository Lean toolchain, Rust 1.97
 via rustup, Python 3.10+ and just. The recipe builds the debug CLI and parser
 from the committed `spock/` tree with the invocation observer patch in a
-temporary directory. The checkout stays unchanged.
+temporary directory. Git replacement refs are disabled for the archive.
+The recipe checks SHA-256 digests of both `spock` and `ast_dump` before and
+after execution and records them in each receipt. The checkout stays unchanged.
 
 The request selects `demo` and its invariant `S::safe` (`n < 2`). The second
 `let x` in `capture.spock` shadows the first. The two inputs differ only at
@@ -32,8 +34,14 @@ successful expansion, non-deadlock and admitted successors. The #273
 `cover_sound` theorem supplies coverage and IR safety. Admitted reachability
 implies raw reachability in general. The converse here uses the scalar
 family's admitted reset and first edge. `Family.named` then transfers the
-certified IR predicate to the source. The gate inspects proof bodies for the
-dependency on the accepted cover and audits the bridge and scalar axioms.
+certified IR predicate to the source.
+
+The gate requires the exact proof term `named_source accepted` for `S_safe`.
+It checks that `named_source` returns the transfer using the safety proof from
+`ir_sound` and that `ir_sound` returns `cover_sound` with the checked closure.
+A negative control proves the same claim independently and discards
+`named_source accepted` via `And.left`. The gate must reject that proof shape.
+It also audits the bridge and scalar axioms.
 
 The kernel proves claims about the Lean request and IR fixture. The recipe
 trusts the build, observer, binary execution, parser and capture driver.

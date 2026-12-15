@@ -49,8 +49,9 @@ class Capture:
     stdout: bytes
     exit: int
 
-    def receipt(self, binary: str) -> bytes:
-        return encode(dict(binary=binary, observer=OBSERVER, env=ENV, argv=ARGS,
+    def receipt(self, binary: str, ast_dump: str) -> bytes:
+        return encode(dict(binary=binary, ast_dump=ast_dump, observer=OBSERVER,
+                           env=ENV, argv=ARGS,
                            source=digest(self.source), graph=digest(self.graph),
                            stderr=digest(self.stderr), stdout=digest(self.stdout), exit=self.exit))
 
@@ -165,13 +166,11 @@ def stage(spock: Path, ast: Path, out: Path) -> None:
     patch = HERE.parents[2] / "ci/experimental/invocation/observe.patch"
     require(digest(patch.read_bytes()) == OBSERVER, "observer pin")
     binary = digest(spock.read_bytes())
+    parser = digest(ast.read_bytes())
     out.mkdir(mode=0o700)
     one = capture(1, out / "one", spock, ast)
     two = capture(2, out / "two", spock, ast)
-    require(digest(spock.read_bytes()) == binary, "binary changed")
     ir1, ir2 = bind(1, one), bind(2, two)
-    for run, name in ((one, "one"), (two, "two")):
-        (out / name / "receipt.json").write_bytes(run.receipt(binary))
 
     # Keep the false-positive attack separate from the ordinary report swap.
     rejected(lambda: bind(1, swap(one, two)), "swapped violation at q=1")
@@ -179,10 +178,16 @@ def stage(spock: Path, ast: Path, out: Path) -> None:
     cached = cache_hit(spock, out / "cached", one)
     rejected(lambda: bind(2, swap(two, cached)), "stale cache")
 
-    receipt = one.receipt(binary)
+    require(digest(spock.read_bytes()) == binary, "spock changed")
+    require(digest(ast.read_bytes()) == parser, "ast_dump changed")
+    receipt = one.receipt(binary, parser)
+    other = two.receipt(binary, parser)
+    (out / "one/receipt.json").write_bytes(receipt)
+    (out / "two/receipt.json").write_bytes(other)
+
     # Independent candidates from the requested start and shadow literal.
     safe = proposal(out / "one/cover", receipt, [0, 1])
-    bad = proposal(out / "two/cover", two.receipt(binary), [0, 2])
+    bad = proposal(out / "two/cover", other, [0, 2])
     missing = proposal(out / "without-step", receipt, [0])
     no_start = proposal(out / "without-start", receipt, [1])
     duplicate = proposal(out / "same-count", receipt, [0, 0])
@@ -200,11 +205,21 @@ theorem missing_step : check 1 {missing} = false := by decide +kernel
 theorem missing_start : check 1 {no_start} = false := by decide +kernel
 theorem same_count : check 1 {duplicate} = false := by decide +kernel
 
-run_cmd do
-  let some body := (← Lean.getConstInfo ``S_safe).value? (allowOpaque := true)
-    | throwError "missing S_safe proof"
-  for dep in [``named_source, ``accepted] do
-    unless body.getUsedConstants.contains dep do throwError "S_safe bypassed {{dep}}"
+-- This proof keeps both references in an argument that And.left discards.
+theorem direct : Named 1 := by
+  refine ⟨(valid_iff 1).mpr (by decide), fun src valid => ?_⟩
+  obtain ⟨t, h⟩ := family valid
+  exact ⟨h.link.scalar.invariant, h.named.1.mpr (by decide)⟩
+
+theorem discarded : Named 1 := And.left (And.intro direct (named_source accepted))
+
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let expected ← Lean.Meta.mkAppM ``named_source #[Lean.mkConst ``accepted]
+  for (name, wanted) in [(``S_safe, true), (``discarded, false)] do
+    let some body := (← Lean.getConstInfo name).value? (allowOpaque := true)
+      | throwError "missing proof {{name}}"
+    unless (body == expected) == wanted do
+      throwError "unexpected certificate dependency for {{name}}"
 
 #print axioms accepted
 #print axioms S_safe
@@ -212,10 +227,13 @@ run_cmd do
 #print axioms missing_step
 #print axioms missing_start
 #print axioms same_count
+#print axioms direct
+#print axioms discarded
 end {NS}.Certificate
 """
     (out / "Trial.lean").write_text(leaf)
     print(f"Captured spock SHA-256 {binary}")
+    print(f"Captured ast_dump SHA-256 {parser}")
     print("q=2 counterexample", json.loads(two.stdout)["trace"])
 
 

@@ -8,6 +8,7 @@ experimental-scalar out:
     umask 077
     out={{quote(out)}}
     [[ "$out" == /* && ! -e "$out" ]]
+    export GIT_NO_REPLACE_OBJECTS=1
     repo=$(git rev-parse --show-toplevel)
     work=$(mktemp -d "${TMPDIR:-/tmp}/scalar-273.XXXXXXXX")
     trap 'rm -rf -- "$work"' EXIT

@@ -25,14 +25,15 @@ def run(spock: Path, ast: Path, evidence: Path) -> None:
         prove(out, "Certificate273.IRClosure")
         prove_bridge(out)
         audit(compile_module(out, "experimental.scalar.Proof"),
-              "raw_of_irReach admitted_iff local_ok ir_sound named_source two_impossible zero")
+              "raw_of_irReach admitted_iff local_ok parts ir_sound transfer named_source two_impossible zero")
         log = lean(out, "-j1", "-R", str(evidence), str(evidence / "Trial.lean")).decode()
         (evidence / "Trial.log").write_text(log)
-        audit(log, "accepted S_safe violation missing_step missing_start same_count")
+        audit(log, "accepted S_safe violation missing_step missing_start same_count direct discarded")
         print(log, end="")
     print("Experimental q=1 certified at source: demo / S::safe")
     print("q=2 violates S::safe, no scalar cover can validate")
-    print("Rejected three resealed omissions. Audited 9 bridge and 13 scalar proofs.")
+    print("Rejected three resealed omissions and a discarded certificate.")
+    print("Audited 9 bridge and 17 scalar proofs.")
 
 
 if __name__ == "__main__":
