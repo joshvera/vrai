@@ -1,7 +1,7 @@
 name: Invocation cover
 on:
   push:
-    branches: ["codex/execution-binding", "codex/execution-binding-r*"]
+    branches: ["codex/execution-binding", "codex/execution-binding-r*", "codex/plan-b-scalar"]
   workflow_call:
 
 permissions:
@@ -29,3 +29,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE"
           echo "Checking invocation cover at $SOURCE"
           just cover-gate
+      - name: Check the experimental scalar source verdicts
+        working-directory: formal/experimental/scalar
+        run: |
+          rustup toolchain install 1.97 --profile minimal --no-self-update
+          just experimental-scalar "$RUNNER_TEMP/scalar-evidence"
