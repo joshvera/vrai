@@ -45,6 +45,18 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.ConstantOrder.dependencyFirst,
   ``Pipeline.Surface.Tr.ConstantOrder.rejectWrongOrder,
   ``Pipeline.Surface.Tr.ConstantOrder.orderControls,
+  -- #273: ranked dependency forests and per-root work bounds
+  ``Pipeline.Surface.Tr.ConstantOrder.memberWork,
+  ``Pipeline.Surface.Tr.ConstantOrder.appendOrdered,
+  ``Pipeline.Surface.Tr.ConstantOrder.activateValid,
+  ``Pipeline.Surface.Tr.ConstantOrder.finishValid,
+  ``Pipeline.Surface.Tr.ConstantOrder.advanceCons,
+  ``Pipeline.Surface.Tr.ConstantOrder.forest,
+  ``Pipeline.Surface.Tr.ConstantOrder.scheduleAll,
+  ``Pipeline.Surface.Tr.ConstantOrder.scheduleDeclarations,
+  ``Pipeline.Surface.Tr.ConstantOrder.sharedLeaf,
+  ``Pipeline.Surface.Tr.ConstantOrder.noMutualBudget,
+  ``Pipeline.Surface.Tr.ConstantOrder.noShortClock,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,

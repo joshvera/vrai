@@ -463,3 +463,357 @@ theorem orderControls (v : Bool) (p q : Span) (old : History) :
     rejectWrongOrder v p q old [rootKey] (by decide)⟩
 
 end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+/-!
+A budget for each declaration bounds its entire expansion tree. Sharing
+can only save ticks. Each outer visit starts a fresh clock, and the final
+empty-stack check needs one tick. These premises are about the dependency
+rows alone. No execution result is part of the budget.
+-/
+
+abbrev Rows := Nat → List Nat
+abbrev Tasks := List (Nat × Bool)
+abbrev ClockLoop := List Nat → Tasks → Schedule → Check.M (ForInStep Schedule)
+
+def work (w : Nat → Nat) : List Nat → Nat
+  | [] => 0
+  | j :: js => w j + work w js
+
+structure Budget (n : Nat) (deps : Rows) (w : Nat → Nat) : Prop where
+  closed : ∀ j, j < n → ∀ k ∈ deps j, k < n
+  pays : ∀ j, j < n → 2 + work w (deps j) ≤ w j
+
+theorem memberWork (w : Nat → Nat) (xs : List Nat) (j : Nat) (h : j ∈ xs) :
+    w j ≤ work w xs := by
+  induction xs with
+  | nil => cases h
+  | cons k ks ih =>
+    rw [work]
+    rcases List.mem_cons.mp h with e | m
+    · subst j
+      exact Nat.le_add_right _ _
+    · exact Nat.le_trans (ih m) (Nat.le_add_left _ _)
+
+/-- Each index occurs at most once. Every dependency belongs to the
+strict prefix before the index that needs it. -/
+structure Ordered (n : Nat) (deps : Rows) (o : List Nat) : Prop where
+  unique : o.Nodup
+  bound : ∀ j ∈ o, j < n
+  earlier : ∀ j ∈ o, ∃ l r : List Nat, o = l ++ j :: r ∧ ∀ k ∈ deps j, k ∈ l
+
+theorem appendOrdered {n : Nat} {deps : Rows} {o : List Nat} {j : Nat}
+    (good : Ordered n deps o) (idx : j < n) (fresh : j ∉ o)
+    (ready : ∀ k ∈ deps j, k ∈ o) : Ordered n deps (o ++ [j]) := by
+  refine ⟨List.nodup_append.mpr ⟨good.unique, by simp, ?_⟩, ?_, ?_⟩
+  · intro x hx y hy eq
+    rw [eq, List.mem_singleton.mp hy] at hx
+    exact fresh hx
+  · intro x hx
+    rcases List.mem_append.mp hx with h | h
+    · exact good.bound x h
+    · rw [List.mem_singleton.mp h]
+      exact idx
+  · intro x hx
+    rcases List.mem_append.mp hx with h | h
+    · obtain ⟨l, r, e, pre⟩ := good.earlier x h
+      exact ⟨l, r ++ [j], by rw [e, List.append_assoc, List.cons_append], pre⟩
+    · have eq := List.mem_singleton.mp h
+      subst x
+      exact ⟨o, [], rfl, ready⟩
+
+def activate (a : Schedule) (j : Nat) : Schedule := (a.1.set! j (some false), a.2)
+def emitIndex (a : Schedule) (j : Nat) : Schedule := (a.1.set! j (some true), a.2.push j)
+def requests (xs : List Nat) : Tasks := xs.map (fun j => (j, false))
+
+/-- The local equations required of one DFS tick. They never require an
+answer on empty fuel or on a back edge to an active declaration. -/
+structure TickRules (deps : Rows) (run : ClockLoop) : Prop where
+  stop : ∀ t ts a, run (t :: ts) [] a = pure (.yield a)
+  skip : ∀ t ts j rest (a : Schedule), a.1[j]! = some true →
+    run (t :: ts) ((j, false) :: rest) a = run ts rest a
+  enter : ∀ t ts j rest (a : Schedule), a.1[j]! = none →
+    run (t :: ts) ((j, false) :: rest) a =
+      run ts (requests (deps j) ++ (j, true) :: rest) (activate a j)
+  finish : ∀ t ts j rest a,
+    run (t :: ts) ((j, true) :: rest) a = run ts rest (emitIndex a j)
+
+structure Consistent (n : Nat) (deps : Rows) (a : Schedule) : Prop where
+  size : a.1.size = n
+  order : Ordered n deps a.2.toList
+  marked : ∀ j, j < n → (a.1[j]! = some true ↔ j ∈ a.2.toList)
+
+/-- An entire forest leaves the caller's active marks intact. -/
+structure Advances (n : Nat) (deps : Rows) (a : Schedule) (xs : List Nat)
+    (b : Schedule) : Prop where
+  valid : Consistent n deps b
+  keeps : ∀ i ∈ a.2.toList, i ∈ b.2.toList
+  covers : ∀ i ∈ xs, i ∈ b.2.toList
+  active : ∀ i, i < n → (b.1[i]! = some false ↔ a.1[i]! = some false)
+
+variable {n : Nat} {deps : Rows} {w : Nat → Nat} {run : ClockLoop}
+  {a b c : Schedule} {j : Nat} {xs : List Nat}
+
+theorem activateValid (ok : Consistent n deps a) (idx : j < n) (fresh : a.1[j]! = none) :
+    Consistent n deps (activate a j) := by
+  have hj : j < a.1.size := ok.size.symm ▸ idx
+  refine ⟨(Array.size_set! a.1 j (some false)).trans ok.size, ok.order, ?_⟩
+  intro i hi
+  change (a.1.set! j (some false))[i]! = some true ↔ i ∈ a.2.toList
+  rw [← ok.marked i hi]
+  by_cases eq : j = i
+  · subst i
+    rw [Array.getElem!_set!_self _ _ _ hj, fresh]
+    simp
+  · rw [Array.getElem!_set!_ne _ _ _ _ eq]
+
+theorem finishValid (ok : Consistent n deps a) (idx : j < n) (fresh : a.1[j]! = none)
+    (subtree : Advances n deps (activate a j) (deps j) b) :
+    Advances n deps a [j] (emitIndex b j) := by
+  have ha : j < a.1.size := ok.size.symm ▸ idx
+  have hb : j < b.1.size := subtree.valid.size.symm ▸ idx
+  have busy : b.1[j]! = some false :=
+    (subtree.active j idx).mpr (Array.getElem!_set!_self a.1 j (some false) ha)
+  have absent : j ∉ b.2.toList := by
+    intro h
+    have e := (subtree.valid.marked j idx).mpr h
+    rw [busy] at e
+    contradiction
+  have out : (emitIndex b j).2.toList = b.2.toList ++ [j] := Array.toList_push
+  refine ⟨⟨(Array.size_set! b.1 j (some true)).trans subtree.valid.size, ?_, ?_⟩, ?_, ?_, ?_⟩
+  · rw [out]
+    exact appendOrdered subtree.valid.order idx absent subtree.covers
+  · intro i hi
+    rw [out, List.mem_append, List.mem_singleton, ← subtree.valid.marked i hi]
+    change (b.1.set! j (some true))[i]! = some true ↔ _
+    by_cases eq : j = i
+    · subst i
+      rw [Array.getElem!_set!_self _ _ _ hb]
+      exact iff_of_true rfl (Or.inr rfl)
+    · rw [Array.getElem!_set!_ne _ _ _ _ eq, or_iff_left (Ne.symm eq)]
+  · intro i hi
+    rw [out]
+    exact List.mem_append_left _ (subtree.keeps i hi)
+  · intro i hi
+    rw [out]
+    exact List.mem_append_right b.2.toList hi
+  · intro i hi
+    change (b.1.set! j (some true))[i]! = some false ↔ _
+    by_cases eq : j = i
+    · subst i
+      rw [Array.getElem!_set!_self _ _ _ hb, fresh]
+      simp
+    · rw [Array.getElem!_set!_ne _ _ _ _ eq, subtree.active i hi]
+      change (a.1.set! j (some false))[i]! = some false ↔ a.1[i]! = some false
+      rw [Array.getElem!_set!_ne a.1 j i (some false) eq]
+
+theorem advanceCons (first : Advances n deps a [j] b) (later : Advances n deps b xs c) :
+    Advances n deps a (j :: xs) c := by
+  refine ⟨later.valid, fun i h => later.keeps i (first.keeps i h), ?_,
+    fun i hi => (later.active i hi).trans (first.active i hi)⟩
+  exact List.forall_mem_cons.mpr
+    ⟨later.keeps j (first.covers j List.mem_cons_self), later.covers⟩
+
+/-- Remove just this forest from the front of any continuation, charging
+at most the sum of its root budgets. A smaller budget bounds every recursive
+child, while list induction handles siblings, including shared children. -/
+theorem forest (budget : Budget n deps w) (rules : TickRules deps run) :
+    ∀ height : Nat, ∀ (roots : List Nat) (s : Schedule) (ticks : List Nat),
+      Consistent n deps s →
+      (∀ i, i < n → w i < height → s.1[i]! ≠ some false) →
+      (∀ i ∈ roots, i < n ∧ w i < height) →
+      work w roots ≤ ticks.length →
+      ∃ (t : Schedule) (rest : List Nat), Advances n deps s roots t ∧ ticks.length ≤ rest.length + work w roots ∧
+        ∀ tail, run ticks (requests roots ++ tail) s = run rest tail t := by
+  intro height
+  induction height using Nat.strongRecOn with
+  | ind height below =>
+    intro roots
+    induction roots with
+    | nil =>
+      intro s ticks good _ _ _
+      exact ⟨s, ticks,
+        ⟨good, fun _ h => h, fun _ h => False.elim (List.not_mem_nil h), fun _ _ => Iff.rfl⟩,
+        Nat.le_refl _, fun _ => rfl⟩
+    | cons k ks later =>
+      intro s ticks good free valid fuel
+      obtain ⟨⟨hk, low⟩, following⟩ := List.forall_mem_cons.mp valid
+      have pay := budget.pays k hk
+      rw [work] at fuel
+      cases ticks with
+      | nil => simp only [List.length_nil] at fuel; omega
+      | cons tick ts =>
+        rw [List.length_cons] at fuel
+        have first : ∃ (t : Schedule) (rem : List Nat), Advances n deps s [k] t ∧
+            ts.length + 1 ≤ rem.length + w k ∧
+            ∀ tail, run (tick :: ts) ((k, false) :: tail) s = run rem tail t := by
+          cases mark : s.1[k]! with
+          | some flag =>
+            cases flag with
+            | false => exact False.elim (free k hk low mark)
+            | true =>
+              have seen := (good.marked k hk).mp mark
+              refine ⟨s, ts, ⟨good, fun _ h => h, ?_, fun _ _ => Iff.rfl⟩, by omega,
+                fun tail => rules.skip tick ts k tail s mark⟩
+              intro i hi
+              rw [List.mem_singleton.mp hi]
+              exact seen
+          | none =>
+            have clean : ∀ i, i < n → w i < w k → (activate s k).1[i]! ≠ some false := by
+              intro i hi lt
+              have ne : k ≠ i := by intro e; subst i; exact Nat.lt_irrefl _ lt
+              change (s.1.set! k (some false))[i]! ≠ some false
+              rw [Array.getElem!_set!_ne _ _ _ _ ne]
+              exact free i hi (Nat.lt_trans lt low)
+            have smaller : ∀ i ∈ deps k, i < n ∧ w i < w k := by
+              intro i hi
+              have le := memberWork w (deps k) i hi
+              exact ⟨budget.closed k hk i hi, by omega⟩
+            obtain ⟨mid, left, kids, spent, walk⟩ :=
+              below (w k) low (deps k) (activate s k) ts
+                (activateValid good hk mark) clean smaller (by omega)
+            cases left with
+            | nil => simp only [List.length_nil] at spent; omega
+            | cons u us =>
+              rw [List.length_cons] at spent
+              refine ⟨emitIndex mid k, us, finishValid good hk mark kids, by omega, ?_⟩
+              intro tail
+              rw [rules.enter tick ts k tail s mark, walk ((k, true) :: tail), rules.finish]
+        obtain ⟨t, rem, one, spent, walk⟩ := first
+        have clean : ∀ i, i < n → w i < height → t.1[i]! ≠ some false :=
+          fun i hi lt h => free i hi lt ((one.active i hi).mp h)
+        obtain ⟨out, left, others, cost, rest⟩ :=
+          later t rem one.valid clean following (by omega)
+        refine ⟨out, left, advanceCons one others, ?_, ?_⟩
+        · rw [List.length_cons, work]
+          omega
+        · intro tail
+          change run (tick :: ts) ((k, false) :: (requests ks ++ tail)) s = _
+          rw [walk, rest]
+
+/-- Every slot is visited. An experimental DFS with the local tick
+equations and enough fuel per root yields a duplicate-free order covering
+exactly the declaration indices, with all direct dependencies earlier. -/
+theorem scheduleAll (budget : Budget n deps w) (rules : TickRules deps run)
+    (ticks : List Nat) (room : ∀ i, i < n → w i < ticks.length)
+    (m : Marks) (size : m.size = n) (blank : ∀ i, i < n → m[i]! = none) :
+    ∃ result : Schedule,
+      forIn (List.range n) (m, #[]) (fun i s => run ticks [(i, false)] s) = pure result ∧
+      Ordered n deps result.2.toList ∧ (∀ i, i ∈ result.2.toList ↔ i < n) := by
+  have scan : ∀ (roots : List Nat) (s : Schedule), Consistent n deps s →
+      (∀ i, i < n → s.1[i]! ≠ some false) → (∀ i ∈ roots, i < n) →
+      ∃ t : Schedule, forIn roots s (fun i a => run ticks [(i, false)] a) = pure t ∧
+        Advances n deps s roots t := by
+    intro roots
+    induction roots with
+    | nil =>
+      intro s good _ _
+      exact ⟨s, rfl,
+        ⟨good, fun _ h => h, fun _ h => False.elim (List.not_mem_nil h), fun _ _ => Iff.rfl⟩⟩
+    | cons k ks later =>
+      intro s good clean valid
+      obtain ⟨hk, following⟩ := List.forall_mem_cons.mp valid
+      have slack := room k hk
+      have once : ∀ i ∈ [k], i < n ∧ w i < ticks.length := by
+        intro i hi
+        have eq := List.mem_singleton.mp hi
+        subst i
+        exact ⟨hk, slack⟩
+      have oneCost : work w [k] = w k := rfl
+      obtain ⟨mid, left, first, cost, visit⟩ :=
+        forest budget rules ticks.length [k] s ticks good (fun i hi _ => clean i hi)
+          once (by rw [oneCost]; exact Nat.le_of_lt slack)
+      rw [oneCost] at cost
+      have result : run ticks [(k, false)] s = pure (.yield mid) := by
+        cases left with
+        | nil => simp only [List.length_nil] at cost; omega
+        | cons u us => exact (visit []).trans (rules.stop u us mid)
+      have still : ∀ i, i < n → mid.1[i]! ≠ some false :=
+        fun i hi h => clean i hi ((first.active i hi).mp h)
+      obtain ⟨t, done, progress⟩ := later mid first.valid still following
+      refine ⟨t, ?_, advanceCons first progress⟩
+      rw [List.forIn_cons, result, pure_bind]
+      exact done
+  have initial : Consistent n deps (m, #[]) := by
+    refine ⟨size, ⟨List.nodup_nil, ?_, ?_⟩, ?_⟩
+    · intro i hi
+      cases hi
+    · intro i hi
+      cases hi
+    · intro i hi
+      change m[i]! = some true ↔ i ∈ ([] : List Nat)
+      rw [blank i hi]
+      simp
+  have clean : ∀ i, i < n → m[i]! ≠ some false := by
+    intro i hi
+    rw [blank i hi]
+    simp
+  obtain ⟨t, outcome, all⟩ := scan (List.range n) (m, #[]) initial clean
+    (fun _ h => List.mem_range.mp h)
+  exact ⟨t, outcome, all.valid.order, fun i =>
+    ⟨all.valid.order.bound i, fun hi => all.covers i (List.mem_range.mpr hi)⟩⟩
+
+def declarationTicks : List Nat :=
+  let r : Std.Legacy.Range := [:checkDepth]
+  List.range' r.start r.size r.step
+
+/-- Specialize to the declaration array, fresh marks, and the checker's
+actual per-root range. The four local equations remain explicit. -/
+theorem scheduleDeclarations (ds : Array (String × ConstDef)) (rows : Array (List Nat))
+    (shape : rows.size = ds.size) (budget : Budget rows.size (fun i => rows[i]!) w)
+    (rules : TickRules (fun i => rows[i]!) run)
+    (room : ∀ i, i < ds.size → w i < checkDepth) :
+    ∃ result : Schedule,
+      forIn (List.range ds.size) (ds.map (fun _ => (none : Option Bool)), #[])
+        (fun i s => run declarationTicks [(i, false)] s) = pure result ∧
+      Ordered ds.size (fun i => rows[i]!) result.2.toList ∧
+      (∀ i, i ∈ result.2.toList ↔ i < ds.size) := by
+  have depth : declarationTicks.length = checkDepth := by
+    change (List.range' 0 ([:checkDepth] : Std.Legacy.Range).size 1).length = _
+    rw [List.length_range'] <;> rfl
+  rw [shape] at budget
+  refine scheduleAll budget rules declarationTicks (by rw [depth]; exact room)
+    (ds.map (fun _ => (none : Option Bool))) Array.size_map ?_
+  intro i hi
+  have valid : i < (ds.map (fun _ => (none : Option Bool))).size := by
+    rw [Array.size_map]
+    exact hi
+  exact (getElem!_pos (ds.map (fun _ => (none : Option Bool))) i valid).trans
+    (Array.getElem_map (xs := ds) (i := i) (fun _ => (none : Option Bool)) valid)
+
+/-- Arbitrarily many earlier declarations can share the last leaf. -/
+theorem sharedLeaf (last : Nat) :
+    Budget (last + 1) (fun i => if i = last then [] else [last])
+      (fun i => if i = last then 2 else 4) := by
+  constructor
+  · intro i _ k hk
+    by_cases e : i = last
+    · simp [e] at hk
+    · simp [e] at hk
+      omega
+  · intro i _
+    by_cases e : i = last <;> simp [e, work]
+
+theorem noMutualBudget (hj : j < n) (k : Nat) (jk : k ∈ deps j) (kj : j ∈ deps k) :
+    ¬ Budget n deps w := by
+  intro budget
+  have hk := budget.closed j hj k jk
+  have fj := budget.pays j hj
+  have fk := budget.pays k hk
+  have lj := memberWork w (deps j) k jk
+  have lk := memberWork w (deps k) j kj
+  omega
+
+/-- Even one dependency needs at least four work ticks plus the stop.
+This excludes a short budget, without claiming that the actual checker
+must time out when sharing saves work. -/
+theorem noShortClock (budget : Budget n deps w) (hj : j < n)
+    (k : Nat) (jk : k ∈ deps j) : ¬ w j < 4 := by
+  have fj := budget.pays j hj
+  have fk := budget.pays k (budget.closed j hj k jk)
+  have child := memberWork w (deps j) k jk
+  omega
+
+end Pipeline.Surface.Tr.ConstantOrder
