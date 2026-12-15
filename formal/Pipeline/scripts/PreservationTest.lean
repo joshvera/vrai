@@ -227,6 +227,24 @@ example {es f D K} {src : Source}
               (evalActionM elabCfg (targetEnv n) a.a) :=
   forestJoint forest v depth fuel
 
+example {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
+      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src last t ∧ t.model.S = .int ∧
+      (∀ d k, Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ↔ D ≤ d ∧ K ≤ k) ∧
+      (∀ d k, D ≤ d → K ≤ k →
+        Preserves src.layout d k Γ (Capture.stepCx last) "n" [] (choice es)) ∧
+      ∀ k, K ≤ k → ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice es) = .ok a ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next ∧
+          ∀ d, D ≤ d →
+            execute src.layout d (receiver "n" n) [] (choice es) = successors src (row "n" n) ∧
+            Same "n" (execute src.layout d (receiver "n" n) [] (choice es))
+              (evalActionM elabCfg (targetEnv n) a.a) :=
+  forestAll forest v
+
 example :
     ∃ src st id, Valid (graph [] (choice liftSteps)) "demo" src ∧
       Front.run (graph [] (choice liftSteps)) "demo" = .ok st ∧
@@ -614,8 +632,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.FlatBudget.control,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestLift,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestControl,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestFits,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestAll,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect,
