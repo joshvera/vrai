@@ -1,12 +1,13 @@
 """Run both stock builds, then check the four conditional transfer theorems."""
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 from limits import check_limits
-from gate import (ANCHOR, AUDIT, AUDITOR, HEAD, HERE, LOCK, PARENT, PINS, SOURCE, build,
-                  check_audit, checked, compiler, digest, pins, reports, require)
+from gate import (ANCHOR, AUDIT, AUDITOR, DIAGNOSTIC, HEAD, HERE, LOCK, PARENT, PINS,
+                  SOURCE, build, check_audit, checked, compiler, digest, pins, reports, require)
 
 PROJECT = Path("formal/Interop/Veil")
 MATRIX = HERE / "matrix.sh"
@@ -33,7 +34,38 @@ PARSE_STOPS = {
 }
 PARENT_STOPS = frozenset(PARSE_STOPS.values()) | {
     "digest", "parse", "module", "save", "postflight", "compiler-record",
+    "diagnostic-embedded", "diagnostic-admission", "diagnostic-fail",
+    "diagnostic-other", "diagnostic-mixed",
 }
+
+
+def diagnostic_matches(text):
+    for hit in re.finditer(DIAGNOSTIC, text):
+        yield hit
+        # Only error(...): consumes an arbitrary label. Look inside it too,
+        # excluding the terminator so the outer error cannot match again.
+        if hit[0].endswith("):"):
+            yield from re.finditer(DIAGNOSTIC, hit[0][:-2])
+
+
+def diagnostic_stop(raw):
+    # Called only on an already rejected UTF-8 log. Categories describe
+    # lexical matches, never whether a diagnostic was harmless.
+    kinds = set()
+    word = re.compile(r"\bsorry\b", re.I)
+    for hit in diagnostic_matches(raw.decode("utf8")):
+        token = hit[0].lstrip()
+        if re.fullmatch("sorry", token, re.I) and not word.match(hit.string, hit.start()):
+            kinds.add("diagnostic-embedded")
+        elif re.fullmatch("sorry|admitted proof", token, re.I):
+            kinds.add("diagnostic-admission")
+        elif re.fullmatch("FAIL(?:ED)?", token, re.I):
+            kinds.add("diagnostic-fail")
+        else:
+            kinds.add("diagnostic-other")
+        if len(kinds) > 1:
+            return "diagnostic-mixed"
+    return next(iter(kinds), "diagnostic")
 
 
 def git(root, *args):
@@ -165,6 +197,8 @@ def execute(parent, candidate, dest):
             if tag == "parent" and not (dest / "parent-lake-lean.json").exists():
                 if step == "parse" and type(exc) is ValueError:
                     step = next((v for k, v in PARSE_STOPS.items() if str(exc).startswith(k)), step)
+                    if step == "diagnostic":
+                        step = diagnostic_stop(raw)
                 save(dest / "parent-stop.json", dict(check=step, build=stages[tag]["sha256"]))
             raise
         require(compiler(active.decode()) == rev, "Lake compiler drift")
