@@ -36,8 +36,8 @@ def mNext : Action :=
                (TypedTLA.Expr.var "State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit true)
-               "State::step.__m"
-               (TypedTLA.Expr.letIn "_" (TypedTLA.Expr.var "State::step.__m") (TypedTLA.Expr.boolLit false)))
+               "State::step.$m"
+               (TypedTLA.Expr.letIn "_" (TypedTLA.Expr.var "State::step.$m") (TypedTLA.Expr.boolLit false)))
              (TypedTLA.Action.letAct
                "State::step.$s"
                (TypedTLA.Expr.mapIdx
@@ -49,20 +49,20 @@ def mNext : Action :=
                       (TypedTLA.Expr.var "State::step.$s")
                       "_"
                       (TypedTLA.Expr.boolLit true)
-                      "State::step.__m"
+                      "State::step.$m"
                       (TypedTLA.Expr.matchSum
-                        (TypedTLA.Expr.var "State::step.__m")
+                        (TypedTLA.Expr.var "State::step.$m")
                         "_"
                         (TypedTLA.Expr.boolLit false)
-                        "State::step.__m"
+                        "State::step.$m"
                         (TypedTLA.Expr.matchSum
-                          (TypedTLA.Expr.var "State::step.__m")
+                          (TypedTLA.Expr.var "State::step.$m")
                           "_"
                           (TypedTLA.Expr.boolLit false)
-                          "State::step.__m"
+                          "State::step.$m"
                           (TypedTLA.Expr.letIn
                             "_"
-                            (TypedTLA.Expr.var "State::step.__m")
+                            (TypedTLA.Expr.var "State::step.$m")
                             (TypedTLA.Expr.boolLit false)))))
                     (TypedTLA.Action.ret
                       (TypedTLA.Expr.pair
@@ -82,20 +82,20 @@ def mNext : Action :=
                       (TypedTLA.Expr.var "State::step.$s")
                       "_"
                       (TypedTLA.Expr.boolLit false)
-                      "State::step.__m"
+                      "State::step.$m"
                       (TypedTLA.Expr.matchSum
-                        (TypedTLA.Expr.var "State::step.__m")
+                        (TypedTLA.Expr.var "State::step.$m")
                         "_"
                         (TypedTLA.Expr.boolLit true)
-                        "State::step.__m"
+                        "State::step.$m"
                         (TypedTLA.Expr.matchSum
-                          (TypedTLA.Expr.var "State::step.__m")
+                          (TypedTLA.Expr.var "State::step.$m")
                           "_"
                           (TypedTLA.Expr.boolLit false)
-                          "State::step.__m"
+                          "State::step.$m"
                           (TypedTLA.Expr.letIn
                             "_"
-                            (TypedTLA.Expr.var "State::step.__m")
+                            (TypedTLA.Expr.var "State::step.$m")
                             (TypedTLA.Expr.boolLit false)))))
                     (TypedTLA.Action.req
                       (TypedTLA.Expr.eq
@@ -122,20 +122,20 @@ def mNext : Action :=
                       (TypedTLA.Expr.var "State::step.$s")
                       "_"
                       (TypedTLA.Expr.boolLit false)
-                      "State::step.__m"
+                      "State::step.$m"
                       (TypedTLA.Expr.matchSum
-                        (TypedTLA.Expr.var "State::step.__m")
+                        (TypedTLA.Expr.var "State::step.$m")
                         "_"
                         (TypedTLA.Expr.boolLit false)
-                        "State::step.__m"
+                        "State::step.$m"
                         (TypedTLA.Expr.matchSum
-                          (TypedTLA.Expr.var "State::step.__m")
+                          (TypedTLA.Expr.var "State::step.$m")
                           "_"
                           (TypedTLA.Expr.boolLit true)
-                          "State::step.__m"
+                          "State::step.$m"
                           (TypedTLA.Expr.letIn
                             "_"
-                            (TypedTLA.Expr.var "State::step.__m")
+                            (TypedTLA.Expr.var "State::step.$m")
                             (TypedTLA.Expr.boolLit false)))))
                     (TypedTLA.Action.ret
                       (TypedTLA.Expr.pair
@@ -156,20 +156,20 @@ def mNext : Action :=
                       (TypedTLA.Expr.var "State::step.$s")
                       "_"
                       (TypedTLA.Expr.boolLit false)
-                      "State::step.__m"
+                      "State::step.$m"
                       (TypedTLA.Expr.matchSum
-                        (TypedTLA.Expr.var "State::step.__m")
+                        (TypedTLA.Expr.var "State::step.$m")
                         "_"
                         (TypedTLA.Expr.boolLit false)
-                        "State::step.__m"
+                        "State::step.$m"
                         (TypedTLA.Expr.matchSum
-                          (TypedTLA.Expr.var "State::step.__m")
+                          (TypedTLA.Expr.var "State::step.$m")
                           "_"
                           (TypedTLA.Expr.boolLit false)
-                          "State::step.__m"
+                          "State::step.$m"
                           (TypedTLA.Expr.letIn
                             "_"
-                            (TypedTLA.Expr.var "State::step.__m")
+                            (TypedTLA.Expr.var "State::step.$m")
                             (TypedTLA.Expr.boolLit true)))))
                     (TypedTLA.Action.ret
                       (TypedTLA.Expr.pair
@@ -189,25 +189,25 @@ def mNext : Action :=
                (TypedTLA.Expr.var "State::step.$s")
                "_"
                (TypedTLA.Expr.boolLit false)
-               "State::step.__m"
-               (TypedTLA.Expr.letIn "_" (TypedTLA.Expr.var "State::step.__m") (TypedTLA.Expr.boolLit true)))
+               "State::step.$m"
+               (TypedTLA.Expr.letIn "_" (TypedTLA.Expr.var "State::step.$m") (TypedTLA.Expr.boolLit true)))
              (TypedTLA.Action.letAct
-               "State::step.__p"
+               "State::step.$p"
                (TypedTLA.Expr.matchSum
                  (TypedTLA.Expr.var "State::step.$s")
                  "_"
                  (TypedTLA.Expr.choose "_" (TypedTLA.Expr.setEmpty) (TypedTLA.Expr.boolLit true))
-                 "State::step.__m"
+                 "State::step.$m"
                  (TypedTLA.Expr.letIn
-                   "State::step.__p"
-                   (TypedTLA.Expr.var "State::step.__m")
-                   (TypedTLA.Expr.var "State::step.__p")))
+                   "State::step.$p"
+                   (TypedTLA.Expr.var "State::step.$m")
+                   (TypedTLA.Expr.var "State::step.$p")))
                (TypedTLA.Action.letAct
                  "State::step.ctxt"
-                 (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::step.__p"))
+                 (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::step.$p"))
                  (TypedTLA.Action.letAct
                    "State::step.val"
-                   (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::step.__p"))
+                   (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::step.$p"))
                    (TypedTLA.Action.req
                      (TypedTLA.Expr.eq
                        (TypedTLA.Expr.var "State::step.ctxt")
@@ -300,16 +300,16 @@ def mInv1 : Expr :=
                 (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
                 "_"
                 (TypedTLA.Expr.boolLit false)
-                "State::stutters.__m"
+                "State::stutters.$m"
                 (TypedTLA.Expr.letIn
-                  "State::stutters.__p"
-                  (TypedTLA.Expr.var "State::stutters.__m")
+                  "State::stutters.$p"
+                  (TypedTLA.Expr.var "State::stutters.$m")
                   (TypedTLA.Expr.letIn
                     "State::stutters.ctxt"
-                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::stutters.__p"))
+                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::stutters.$p"))
                     (TypedTLA.Expr.letIn
                       "State::stutters.val"
-                      (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::stutters.__p"))
+                      (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::stutters.$p"))
                       (TypedTLA.Expr.and
                         (TypedTLA.Expr.eq
                           (TypedTLA.Expr.var "State::stutters.ctxt")
@@ -327,16 +327,16 @@ def mInv1 : Expr :=
                 (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
                 "_"
                 (TypedTLA.Expr.boolLit false)
-                "State::stutters.__m"
+                "State::stutters.$m"
                 (TypedTLA.Expr.letIn
-                  "State::stutters.__p"
-                  (TypedTLA.Expr.var "State::stutters.__m")
+                  "State::stutters.$p"
+                  (TypedTLA.Expr.var "State::stutters.$m")
                   (TypedTLA.Expr.letIn
                     "State::stutters.ctxt"
-                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::stutters.__p"))
+                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::stutters.$p"))
                     (TypedTLA.Expr.letIn
                       "State::stutters.val"
-                      (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::stutters.__p"))
+                      (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::stutters.$p"))
                       (TypedTLA.Expr.and
                         (TypedTLA.Expr.eq
                           (TypedTLA.Expr.var "State::stutters.ctxt")
@@ -377,16 +377,16 @@ def mInv1 : Expr :=
                 (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.snd (TypedTLA.Expr.var "self"))))
                 "_"
                 (TypedTLA.Expr.boolLit false)
-                "State::stutters.__m"
+                "State::stutters.$m"
                 (TypedTLA.Expr.letIn
-                  "State::stutters.__p"
-                  (TypedTLA.Expr.var "State::stutters.__m")
+                  "State::stutters.$p"
+                  (TypedTLA.Expr.var "State::stutters.$m")
                   (TypedTLA.Expr.letIn
                     "State::stutters.ctxt"
-                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::stutters.__p"))
+                    (TypedTLA.Expr.fst (TypedTLA.Expr.var "State::stutters.$p"))
                     (TypedTLA.Expr.letIn
                       "State::stutters.val"
-                      (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::stutters.__p"))
+                      (TypedTLA.Expr.snd (TypedTLA.Expr.var "State::stutters.$p"))
                       (TypedTLA.Expr.and
                         (TypedTLA.Expr.eq
                           (TypedTLA.Expr.var "State::stutters.ctxt")

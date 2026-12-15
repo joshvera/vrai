@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.Preservation.Actions
+import Pipeline.Surface.Tr.Fuel
 
 /-! # Experimental F0019, the two independent budgets of a recorded body
 
@@ -183,5 +184,47 @@ theorem Body.budgets (h : Body id key cx Δ d k ss e) :
     have joined := hD.recombine (i-D) (j-K) hK
     rw [Nat.sub_add_cancel hd, Nat.sub_add_cancel hk] at joined
     exact joined
+
+variable {D K : Nat} {s : Schema}
+
+theorem blockTr_mono {t} (le : K ≤ k) (hit : blockTr Δ cx K ss e = .ok t) :
+    blockTr Δ cx k ss e = .ok t :=
+  trBlockA_mono le hit
+
+theorem Same.uniqueSource {x y : Raw} {a : List Val × Bool}
+    (hx : Same key x a) (hy : Same key y a) : x = y := by
+  obtain ⟨ns,r,s,f⟩ := hx
+  obtain ⟨ms,u,w,g⟩ := hy
+  have eq : ns = ms := (List.map_inj_right (f := Val.int) (by simp)).mp (s.symm.trans w)
+  subst ms
+  exact Prod.ext (r.trans u.symm) (f.trans g.symm)
+
+/-- The raw error bit includes both arithmetic errors and depth exhaustion.
+The Body witness supplies sufficient depth even when an error is observed. -/
+theorem Body.depthStable (h : Body id key cx Δ D K ss e) (l : Layout s id cx key)
+    {ρ η} (env : RelatedEnv key cx ρ η) (hd : D ≤ d) :
+    execute s d ρ ss e = execute s D ρ ss e := by
+  have larger := h.recombine (d-D) 0 h
+  rw [Nat.sub_add_cancel hd, Nat.zero_add] at larger
+  obtain ⟨a,ha,pa⟩ := h.preserves l
+  obtain ⟨b,hb,pb⟩ := larger.preserves l
+  have eq : b = a := Except.ok.inj (hb.symm.trans ha)
+  subst b
+  exact (pb env).uniqueSource (pa env)
+
+/-- One translated action for the entire rectangle, including the edges. -/
+theorem Body.uniform (h : Body id key cx Δ D K ss e) (l : Layout s id cx key) :
+    ∃ t : Ta .empty Δ .int, (∀ k, K ≤ k → blockTr Δ cx k ss e = .ok t) ∧
+      ∀ d, D ≤ d → ∀ {ρ η}, RelatedEnv key cx ρ η →
+        Same key (execute s d ρ ss e) (evalActionM elabCfg η t.a) := by
+  obtain ⟨t,hit,agree⟩ := h.preserves l
+  refine ⟨t,fun _ hk => blockTr_mono hk hit,fun d hd {ρ η} env => ?_⟩
+  rw [h.depthStable l env hd]
+  exact agree env
+
+theorem Body.preservesAbove (h : Body id key cx Δ D K ss e) (l : Layout s id cx key)
+    (hd : D ≤ d) (hk : K ≤ k) : Preserves s d k Δ cx key ss e := by
+  obtain ⟨t,hit,agree⟩ := h.uniform l
+  exact ⟨t,hit k hk,agree d hd⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation

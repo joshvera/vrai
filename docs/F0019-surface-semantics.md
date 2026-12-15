@@ -871,6 +871,28 @@ Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts tha
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
 
+**Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
+use lexical depth and a role prefixed by `$`, outside the source identifier alphabet.
+Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
+named `__m` or `__p` remain visible in arm bodies.
+
+A speculative match or comprehension retries only after a completed refusal. Exhaustion
+propagates, so increasing the budget cannot switch one successful translation to another.
+For a flat expression match, `matchChain` walks the constructor list structurally. Each
+branch gets the same budget. In both expressions and steps, `fieldLets` builds payload
+projections without spending the arm body's fuel. At the 1,000 units used by `stepIn`,
+a wildcard match still fits after 496 ordinary lets and a `Some(y) => 1 + 1` arm fits
+after 495. The `experimental-preservation` recipe also checks generated matches against
+the budgets accepted at `1943249e` before the fuel changes.
+
+`Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
+for every success and every refusal except exhaustion. This includes the `blockTr` action
+specialization. For a recorded `Body` with its `Layout`, `Body.uniform` gives one action for
+all sufficient depth and fuel pairs. In related environments the ordered rows and error bit
+are stable, including on arithmetic errors. The independent source evaluator also reports
+depth exhaustion as an error, so this depth claim requires a sufficient starting depth.
+The minima in `Body.budgets` are for derivations. The translator may succeed earlier.
+
 **The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
 is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
 model, effect form, refinements, the diff's reading, the symmetric model and refinements,
