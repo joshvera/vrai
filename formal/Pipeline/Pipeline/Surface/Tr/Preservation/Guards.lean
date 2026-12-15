@@ -92,6 +92,11 @@ inductive Guard (id : Nat) (cx : Cx) (key : String) (Δ : TyEnv) :
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
       Guard id cx key Δ (d+1) (k+3) (.mk (.binary .lt l r) sp) (Tm.lt a b)
 
+  | conj {d k l r a b} (sp : Span)
+      (left : Guard id cx key Δ d k l a) (right : Guard id cx key Δ d k r b)
+      (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
+      Guard id cx key Δ (d+1) (k+3) (.mk (.binary .and l r) sp) (Tm.and a b)
+
 variable {Δ : TyEnv} {ρ : Locals} {η : ValEnv} {s : Schema} {id d k : Nat} {cx : Cx} {key : String} {e : SExpr}
 
 private theorem variable_ok {x : String} (slot : Δ x = some .int) :
@@ -135,13 +140,20 @@ theorem Number.term {t} (h : Number id cx key Δ d k e t) (layout : Layout s id 
 theorem Guard.term {t} (h : Guard id cx key Δ d k e t) (layout : Layout s id cx key) :
     tr k .empty Δ cx e = .ok ⟨.bool,t⟩ := by
   have no := layout.target.plain
-  cases h with
+  induction h with
   | lit => rw [tr, no.want]; rfl
   | @lt d k l r a b sp left right vl vr =>
     rw [tr, no.want]
     change trBinary (k+2) .empty Δ cx .lt l r = _
     rw [trBinary]
     simp only [vl, vr, at_int k (left.term layout), at_int k (right.term layout)]
+    rfl
+
+  | @conj d k l r a b sp _ _ vl vr il ir =>
+    rw [tr, no.want]
+    change trBinary (k+2) .empty Δ cx .and l r = _
+    rw [trBinary]
+    simp only [vl, vr, trAt.eq_def, il, ir]
     rfl
 
 theorem Guard.translate {t} (h : Guard id cx key Δ d k e t) (layout : Layout s id cx key) :
@@ -201,7 +213,8 @@ theorem Number.evaluate {t} (h : Number id cx key Δ d k e t) (s : Schema) (env 
 theorem Guard.evaluate {t} (h : Guard id cx key Δ d k e t) (s : Schema) (env : RelatedEnv key cx ρ η) :
     BooleanResult (value s true d ρ (some .bool) e)
       (evalM elabCfg .empty η t.e) := by
-  cases h with
+  generalize some SortTy.bool = want
+  induction h generalizing want with
   | lit => exact .ok _
   | lt _ left right =>
     simp only [value, Tm.lt, evalM]
@@ -209,5 +222,22 @@ theorem Guard.evaluate {t} (h : Guard id cx key Δ d k e t) (s : Schema) (env : 
       rcases (right.evaluate s env (some .int)).casesOf with ⟨j,v⟩ | ⟨_,j,v⟩ <;>
       simp +decide [h,u,j,v,Value.sort,applyBinary] <;>
       first | exact .error | exact .ok _
+
+  | @conj d k l r a b sp _ _ _ _ il ir =>
+    specialize il none
+    specialize ir (some .bool)
+    simp only [value, Tm.and, evalM, show (_root_.Surface.BinaryOp.and == .eq) = false by rfl,
+      Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    generalize value s true d ρ none l = x at il ⊢
+    generalize evalM elabCfg .empty η a.e = y at il ⊢
+    cases il with
+    | error => exact .error
+    | ok x =>
+      cases x
+      · exact .ok false
+      · simp +decide [Value.sort]
+        generalize value s true d ρ (some .bool) r = u at ir ⊢
+        generalize evalM elabCfg .empty η b.e = v at ir ⊢
+        cases ir <;> constructor
 
 end Pipeline.Surface.Tr.Fragment.Preservation

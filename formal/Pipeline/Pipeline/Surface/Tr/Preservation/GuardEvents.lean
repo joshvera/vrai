@@ -74,6 +74,7 @@ theorem lower_test_at {id cx key Δ d k e t g} (guard : Guard id cx key Δ d k e
       Stored cx xs σ env → SelfStored input env →
       SpockIR.evalF n c fuel env x = irTest g := by
   cases guard with
+  | conj => contradiction
   | lit sp b =>
     simp only [testAt,Option.some.injEq] at shape
     subst g

@@ -92,6 +92,11 @@ def condition : (d k : Nat) → (e : SExpr) → Checked (∃ t, Guard id cx key 
       (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
         obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
         exact ⟨_,.lt sp a b h.1 h.2⟩
+  | d+1, k+3, .mk (.binary .and l r) sp =>
+    both (both (condition d k l) (condition d k r) And.intro)
+      (test (bvAt cx l.sp = none ∧ bvAt cx r.sp = none)) fun args h => by
+        obtain ⟨⟨_,a⟩,⟨_,b⟩⟩ := args
+        exact ⟨_,.conj sp a b h.1 h.2⟩
   | _, _, _ => none
 
 private def each {p : SExpr → Prop} (f : ∀ e, Checked (p e)) :
@@ -121,6 +126,9 @@ def build (i : Nat) (label : String) (c : Cx) (env : TyEnv) :
       fun h rest => h.elim fun _ g' => .require sp g' rest
   | d, k+2, .require (.mk (.binary .lt l r) p) sp :: ss, e =>
     both (condition i label c env d k (.mk (.binary .lt l r) p)) (build i label c env d (k+1) ss e)
+      fun h rest => h.elim fun _ g' => .require sp g' rest
+  | d, k+2, .require (.mk (.binary .and l r) p) sp :: ss, e =>
+    both (condition i label c env d k (.mk (.binary .and l r) p)) (build i label c env d (k+1) ss e)
       fun h rest => h.elim fun _ g' => .require sp g' rest
   | d, k+3, .let_ (.mk (.path ⟨[x],p⟩) pat) none v sp :: ss, e =>
     both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧ c.name x.text ≠ "self"))
@@ -160,11 +168,15 @@ private theorem number_ok {t} (ok : Number id cx key Δ d k e t) :
 
 private theorem condition_ok {t} (ok : Guard id cx key Δ d k e t) :
     (condition id key cx Δ d k e).isSome = true := by
-  cases ok with
+  induction ok with
   | lit => rw [condition]; rfl
   | lt sp a b lhs rhs =>
     rw [condition,both_ok,both_ok,test_ok]
     exact ⟨⟨number_ok a,number_ok b⟩,lhs,rhs⟩
+
+  | conj sp _ _ lhs rhs il ir =>
+    rw [condition,both_ok,both_ok,test_ok]
+    exact ⟨⟨il,ir⟩,lhs,rhs⟩
 
 private theorem each_ok {p : SExpr → Prop} {f : ∀ e, Checked (p e)} {es : List SExpr}
     (all : ∀ x ∈ es, (f x).isSome = true) : (each f es).isSome = true := by

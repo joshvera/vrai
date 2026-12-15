@@ -44,7 +44,7 @@ theorem Number.recombine {t} (left : Number id cx key Δ d k e t) (a b : Nat) :
 
 theorem Guard.recombine {t} (left : Guard id cx key Δ d k e t) (a b : Nat) :
     ∀ {i j u}, Guard id cx key Δ i j e u → Guard id cx key Δ (a+d) (b+j) e t := by
-  cases left with
+  induction left with
   | lit sp v =>
     intro _ _ _ other
     cases other
@@ -53,6 +53,11 @@ theorem Guard.recombine {t} (left : Guard id cx key Δ d k e t) (a b : Nat) :
     intro _ _ _ other
     cases other with
     | lt _ x y _ _ => exact .lt sp (l.recombine a b x) (r.recombine a b y) vl vr
+
+  | conj sp _ _ vl vr il ir =>
+    intro _ _ _ other
+    cases other with
+    | conj _ x y _ _ => exact .conj sp (il x) (ir y) vl vr
 
 /-- Padding on the left commutes definitionally with each constructor's
 fixed cost. The two bind continuations use the same extended environment. -/
