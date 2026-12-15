@@ -14,6 +14,19 @@ fragment-build:
 fragment-check exporter mode="complete":
     lake env lean -j1 --run scripts/FragmentTest.lean --experimental-fragment {{quote(exporter)}} {{quote(mode)}}
 
+# Set SLEAN_BIN to the absolute path of the installed slean 4.36.0-slean.1.4.0 bin/lean.
+# Use matching stock imports already built in this checkout. No download or fallback.
+# Experimental single-file feedback via SLEAN_BIN. Acceptance still requires stock Lean.
+experimental-slean leaf:
+    @leaf={{quote(leaf)}}; \
+    case "$leaf" in [[:alnum:]_./]*.lean) test -f "$leaf" ;; *) false ;; esac || \
+        { echo 'Expected one existing .lean source path' >&2; exit 2; }; \
+    case "${SLEAN_BIN:-}" in /*) test -f "$SLEAN_BIN" && test -x "$SLEAN_BIN" ;; *) false ;; esac || \
+        { echo 'Set SLEAN_BIN to the absolute path of an installed slean executable' >&2; exit 2; }; \
+    lib=.lake/build/lib/lean; \
+    LEAN_PATH="$lib:../Surface/$lib:../Cert/$lib:../SpockIR/$lib:../Composed/$lib:../TypedTLA/$lib" \
+        "$SLEAN_BIN" -j1 -M1536 "$leaf"
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
