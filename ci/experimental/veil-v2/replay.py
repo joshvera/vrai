@@ -449,7 +449,12 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--comparison-status"]:
         os.umask(0o077)
         try:
-            sys.exit(explain(comparison=True))
+            status = explain(comparison=True)
+            # An incomplete comparison still has a usable summary. Signal
+            # readiness only after the exclusive export has closed successfully.
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                output.write("diagnostics=ready\n")
+            sys.exit(status)
         except Exception:
             print("Comparison summary unavailable.")
             sys.exit(1)

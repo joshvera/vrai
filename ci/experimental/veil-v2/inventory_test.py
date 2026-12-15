@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import resource
 import subprocess
 import tempfile
 from pathlib import Path
@@ -305,6 +306,37 @@ class Inventory(unittest.TestCase):
             self.assertIn("service limits recheck", out.getvalue())
             self.assertNotIn(inventory.MESSAGES["exact"], out.getvalue())
 
+    def test_failed_comparison_export_never_signals_upload_readiness(self):
+        def interrupt_write():
+            # Limit only the reporter child. The JSON buffer fails on close.
+            resource.setrlimit(resource.RLIMIT_FSIZE, (64, 64))
+
+        for fault in ("collision", "interrupted"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as td:
+                root = Path(td).resolve()
+                work = root/"veil-v2-1-1"
+                work.mkdir()
+                hosted.save(work/"progress.json", "candidate")
+                target = root/"veil-inventory-1-1.json"
+                if fault == "collision":
+                    target.write_bytes(b"old")
+                output = root/"step-output"
+                output.touch()
+                env = dict(environment(), GITHUB_JOB="compare", RUNNER_TEMP=str(root),
+                           REPLAY_OUTCOME="failure", GITHUB_OUTPUT=str(output))
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", replay.__file__, "--comparison-status"],
+                    env=env, capture_output=True,
+                    preexec_fn=interrupt_write if fault == "interrupted" else None)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b"Comparison summary unavailable.", result.stdout)
+                self.assertEqual(output.read_bytes(), b"")
+                if fault == "collision":
+                    self.assertEqual(target.read_bytes(), b"old")
+                else:
+                    self.assertEqual(target.stat().st_size, 64)
+                    self.assertRaises(json.JSONDecodeError, json.loads, target.read_bytes())
+
     def test_paired_replay_requires_two_bound_imports_and_exact_audit(self):
         for fault, reason in [
             ("none", None), ("one-equation", "comparison identities"),
@@ -405,9 +437,13 @@ class Inventory(unittest.TestCase):
         if fault == "lost-marker":
             (work/"candidate-check"/"observer-exit.json").unlink()
         env["REPLAY_OUTCOME"] = "failure" if reason and fault != "lost-marker" else "success"
+        output = work.parent/"step-output"
+        output.touch()
+        env["GITHUB_OUTPUT"] = str(output)
         result = run([sys.executable, "-I", "-B", str(Path(replay.__file__)), "--comparison-status"],
                      env=env, capture_output=True)
         self.assertEqual(result.returncode, int(bool(reason)))
+        self.assertEqual(output.read_text(), "diagnostics=ready\n")
         raw = (work.parent/"veil-inventory-1-1.json").read_bytes()
         self.assertNotIn(b"InteropVeil", raw + result.stdout + result.stderr)
         summary = json.loads(raw)
