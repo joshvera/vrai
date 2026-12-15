@@ -840,6 +840,21 @@ Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts tha
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
 
+**Translation fuel (experimental, #249).** Generated binder names use the lexical depth of
+generated scopes and a role prefixed by `$`, outside the source identifier alphabet. A failed
+strategy can select another translation only after a completed refusal. Exhausting the budget
+during a speculative match or comprehension now propagates the fuel error. In particular,
+a smaller budget can no longer select a different successful translation by abandoning the
+first strategy early.
+
+`Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
+for every success and every refusal except exhaustion. This includes the `blockTr` action
+specialization. For a recorded `Body` with its `Layout`, `Body.uniform` gives one action for
+all sufficient depth and fuel pairs. In related environments the ordered rows and error bit
+are stable, including on arithmetic errors. The independent source evaluator also reports
+depth exhaustion as an error, so this depth claim requires a sufficient starting depth.
+The minima in `Body.budgets` are for derivations. The translator may succeed earlier.
+
 **The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
 is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
 model, effect form, refinements, the diff's reading, the symmetric model and refinements,

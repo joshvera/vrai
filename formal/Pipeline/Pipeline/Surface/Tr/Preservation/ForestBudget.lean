@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.BudgetConsumers
+import Pipeline.Surface.Tr.Preservation.TraceBudget
 
 /-! # Experimental F0019, sufficient budgets for guarded scalar choices
 
@@ -248,35 +248,16 @@ theorem forestPreserves (supply : Forms) {es f D K} {src : Source}
             Same "n" (execute src.layout d (receiver "n" n) [] (choice es))
               (evalActionM elabCfg (targetEnv n) a.a) := by
   obtain ⟨ps,shape,build⟩ := supply forest v depth fuel
-  have trace := checked_traversal shape v
-  obtain ⟨last,id,front,state,layout,reads,_,_,_,disp,_⟩ := trace.front v
-  obtain ⟨t,c⟩ := trace.accepted v
-  obtain ⟨other,_,run,_,_,_,_,acc,typed,kept,ty,retained⟩ := c
-  have ident : other = last := Except.ok.inj (run.symm.trans front)
-  subst other
-  have sel := Witness.select_methods (i := implementation [] (choice es)) v
-  have l : Layout src.layout id (Capture.stepCx last) "n" := by
-    refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
-    rw [sel.state]
-    exact layout.slot
+  obtain ⟨t,c,last,id,d₀,k₀,front,state,reads,disp,_,l,kept,_,_,cost,pres,stable⟩ :=
+    (checked_traversal shape v).allBudgets v
+  obtain ⟨_,_,_,_,_,_,_,acc,typed,_,ty,_⟩ := c
   have forms := build reads disp
-  refine ⟨ps,last,id,t,shape,front,state,reads,disp,l,acc,typed,kept,ty,?_,?_⟩
-  · intro d k hd hk
-    have form := forms d k hd hk
-    exact ⟨form,form.preserves l⟩
-  intro k hk
-  obtain ⟨a,hit,atK⟩ := (forms 16 k depth hk).preserves l
-  refine ⟨a,hit,?_⟩
-  intro n
-  have env := RelatedEnv.start "n" n last
-  have fixed := atK env
-  rw [← selected_execute (ss := []) (e := choice es) v n] at fixed
-  refine ⟨NestedExample.Budget.uniqueTarget fixed (retained n),?_⟩
-  intro d hd
-  obtain ⟨b,tr,atD⟩ := (forms d k hd hk).preserves l
-  have eq : b = a := Except.ok.inj (tr.symm.trans hit)
-  subst b
-  exact ⟨FlatBudget.uniqueSource (atD env) fixed,atD env⟩
+  obtain ⟨hd,hk⟩ := (cost D K).mp (forms D K (Nat.le_refl _) (Nat.le_refl _))
+  refine ⟨ps,last,id,t,shape,front,state,reads,disp,l,acc,typed,kept,ty,
+    fun d k x y => ⟨forms d k x y,pres d k (hd.trans x) (hk.trans y)⟩,?_⟩
+  intro k y
+  obtain ⟨a,hit,atK⟩ := stable k (hk.trans y)
+  exact ⟨a,hit,fun n => ⟨(atK n).1,fun d x => (atK n).2 d (hd.trans x)⟩⟩
 
 /-- One checker run and accepted model for all sufficient budget pairs. -/
 theorem forestJoint {es f D K} {src : Source}
