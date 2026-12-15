@@ -53,26 +53,70 @@ class Limits(unittest.TestCase):
                 self.assertRaises(RuntimeError, inspect)
 
 
+class LakeMode(unittest.TestCase):
+    def test_only_explicit_source_mode_inserts_global_flag(self):
+        stock = {
+            "parent": ("lake", "build"),
+            "candidate": ("lake", "build"),
+            "parent-lake-lean": ("lake", "env", "lean", "--version"),
+            "candidate-lake-lean": ("lake", "env", "lean", "--version"),
+            "prerequisites": ("lake", "build", "+Composed.System", "+Composed.VeilSafety"),
+            "exact": ("lake", "env", "lean", "-j1", "-M", "1536", "-DElab.async=false", str(gate.AUDITOR)),
+        }
+        self.assertEqual(hosted.lake_commands("stock"), stock)
+        self.assertEqual(hosted.lake_commands("source-only"),
+                         {k: ("lake", "--no-cache", *v[1:]) for k, v in stock.items()})
+        for bad in (None, "", "Stock", "source-only ", "--try-cache", "stock\nsource-only"):
+            self.assertRaises(ValueError, hosted.lake_commands, bad)
+
+    def test_early_failure_only_reports_allowed_modes(self):
+        for mode in ("stock", "source-only", "DO_NOT_EMIT", ""):
+            out = io.StringIO()
+            env = dict(RUNNER_TEMP="work", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
+                       OUTCOME="failure", VEIL_MODE=mode)
+            with patch.dict(os.environ, env), patch.object(Path, "open", return_value=nullcontext(out)), \
+                 patch.object(Path, "resolve", lambda p, strict: p), patch.object(Path, "exists", return_value=False), \
+                 patch.object(Path, "is_file", return_value=False), self.assertRaises(SystemExit) as caught:
+                report.main()
+            self.assertEqual(caught.exception.code, 1)
+            data = json.loads(out.getvalue())
+            if mode in ("stock", "source-only"):
+                self.assertEqual((data["mode"], data["status"], data["rows"]), (mode, "failed", {}))
+            else:
+                self.assertEqual(data, {"mode": "invalid", "status": "invalid evidence"})
+
+
 class Evidence(unittest.TestCase):
     def test_failure_does_not_publish_free_text(self):
         files = {"parent-preflight.json": {
-            "subject": gate.PARENT, "stage": "parent", "manifest": gate.LOCK, "git": gate.PINS["git"],
+            "mode": "stock", "subject": gate.PARENT, "stage": "parent",
+            "manifest": gate.LOCK, "git": gate.PINS["git"],
             "source": gate.SOURCE[gate.PARENT], "audit": gate.AUDIT, "compiler": "d"*40,
             "root": "DO_NOT_EMIT"},
-            "prerequisites.json": {"exit": 41, "sha256": "e"*64, "command": ["DO_NOT_EMIT"]}}
+            "prerequisites.json": {"exit": 41, "sha256": "e"*64,
+                                   "command": list(hosted.lake_commands("stock")["prerequisites"])}}
 
         def read(path):
             return files[path.name], "a"*64
 
         with patch.object(report, "record", read), patch.object(Path, "exists", lambda p: p.name in files):
-            data = report.summary(Path("empty"), False)
+            data = report.summary(Path("empty"), False, "stock")
             self.assertEqual(data["status"], "failed")
             self.assertEqual(data["commands"]["prerequisites"]["exit"], 41)
             self.assertEqual(data["preflight"]["parent"]["tree"], gate.PARENT)
             self.assertNotIn("DO_NOT_EMIT", json.dumps(data))
-            self.assertRaises(ValueError, report.summary, Path("empty"), True)
+            self.assertRaises(ValueError, report.summary, Path("empty"), True, "stock")
+            # Even a failed attempt cannot be relabelled. Both the preflight
+            # and the command that actually exited must match the selection.
+            self.assertRaises(ValueError, report.summary, Path("empty"), False, "source-only")
+            with patch.dict(files["parent-preflight.json"], mode="source-only"):
+                self.assertRaises(ValueError, report.summary, Path("empty"), False, "source-only")
+                argv = list(hosted.lake_commands("source-only")["prerequisites"])
+                with patch.dict(files["prerequisites.json"], command=argv):
+                    changed = report.summary(Path("empty"), False, "source-only")
+                    self.assertEqual(changed, dict(data, mode="source-only"))
             files["prerequisites.json"]["sha256"] = "DO_NOT_EMIT"
-            self.assertRaises(ValueError, report.summary, Path("empty"), False)
+            self.assertRaises(ValueError, report.summary, Path("empty"), False, "stock")
 
     def test_diagnostic_categories_preserve_refusals(self):
         for line, category in (
@@ -135,42 +179,51 @@ class Evidence(unittest.TestCase):
         build = {"exit": 0, "sha256": "a"*64, "command": ["DO_NOT_EMIT"]}
         stop = {"check": "origin", "build": build["sha256"]}
         files = {stage+".json": build for stage in report.STAGES[:3]}
+        files["parent.json"] = dict(build, command=["lake", "build"])
         files["parent-stop.json"] = stop
         files["parent-preflight.json"] = {
-            "subject": gate.PARENT, "stage": "parent", "manifest": gate.LOCK, "git": gate.PINS["git"],
+            "mode": "stock", "subject": gate.PARENT, "stage": "parent",
+            "manifest": gate.LOCK, "git": gate.PINS["git"],
             "source": gate.SOURCE[gate.PARENT], "audit": gate.AUDIT, "compiler": "d"*40}
 
         def read(path):
             return files[path.name], "b"*64
 
         with patch.object(report, "record", read), patch.object(Path, "exists", lambda p: p.name in files):
-            data = report.summary(Path("empty"), False)
+            data = report.summary(Path("empty"), False, "stock")
             self.assertEqual(data.get("parent_stop"), "origin")
             self.assertEqual(data["status"], "failed")
             self.assertEqual(data["rows"], {})
             self.assertNotIn("DO_NOT_EMIT", json.dumps(data))
-            self.assertRaises(ValueError, report.summary, Path("empty"), True)
+            self.assertRaises(ValueError, report.summary, Path("empty"), True, "stock")
             for code in ("diagnostic", "diagnostic-embedded", "diagnostic-admission",
                          "diagnostic-fail", "diagnostic-other", "diagnostic-mixed",
                          "diagnostic-fail-status", "diagnostic-fail-warning",
                          "diagnostic-fail-other", "diagnostic-fail-context-mixed"):
                 with self.subTest(code=code), patch.dict(stop, check=code):
-                    self.assertEqual(report.summary(Path("empty"), False), dict(data, parent_stop=code))
-                    self.assertRaises(ValueError, report.summary, Path("empty"), True)
+                    self.assertEqual(report.summary(Path("empty"), False, "stock"), dict(data, parent_stop=code))
+                    self.assertRaises(ValueError, report.summary, Path("empty"), True, "stock")
                     with patch.dict(stop, build="f"*64):
-                        self.assertRaises(ValueError, report.summary, Path("empty"), False)
+                        self.assertRaises(ValueError, report.summary, Path("empty"), False, "stock")
             for changed in ({"check": "diagnostic-fail-warning: DO_NOT_EMIT"},
                             {"check": "diagnostic-DO_NOT_EMIT"}, {"check": ["diagnostic-mixed"]},
                             {"check": "DO_NOT_EMIT"}, {"check": []}, {"build": "f"*64},
                             {"extra": "DO_NOT_EMIT"}):
                 with self.subTest(changed=changed), patch.dict(stop, changed):
-                    self.assertRaises(ValueError, report.summary, Path("empty"), False)
-            with patch.dict(files, {"parent-lake-lean.json": build}):
-                self.assertRaises(ValueError, report.summary, Path("empty"), False)
+                    self.assertRaises(ValueError, report.summary, Path("empty"), False, "stock")
+            later = dict(build, command=["lake", "env", "lean", "--version"])
+            with patch.dict(files, {"parent-lake-lean.json": later}):
+                self.assertRaises(ValueError, report.summary, Path("empty"), False, "stock")
             with patch.dict(build, exit=1):
-                self.assertRaises(ValueError, report.summary, Path("empty"), False)
+                self.assertRaises(ValueError, report.summary, Path("empty"), False, "stock")
 
     def test_report_binds_original_rows(self):
+        for mode in ("stock", "source-only"):
+            with self.subTest(mode=mode):
+                self.check_report(mode)
+
+    def check_report(self, mode):
+        lake = hosted.lake_commands(mode)
         # Keep simulated receipts and reports entirely in memory.
         files = {}
         stages = {"compiler": "d"*40}
@@ -182,18 +235,20 @@ class Evidence(unittest.TestCase):
         for tag, tree in (("parent", gate.PARENT), ("candidate", gate.HEAD)):
             stages[tag+"-pins"] = gate.PINS["git"]
             stages[tag+"-preflight"] = put(tag+"-preflight.json", dict(
-                subject=tree, stage=tag, manifest=gate.LOCK, git=gate.PINS["git"],
+                subject=tree, mode=mode, stage=tag, manifest=gate.LOCK, git=gate.PINS["git"],
                 source=gate.SOURCE[tree], audit=gate.AUDIT, compiler=stages["compiler"]))
         for tag in report.STAGES:
             stages[tag] = dict(exit=0, sha256="e"*64)
+            if tag in lake:
+                stages[tag]["command"] = list(lake[tag])
             put(tag+".json", stages[tag])
         for tag, names in report.ROOTS.items():
             stages[tag+"-rows"] = put(tag+"-rows.json", {n: sorted(gate.ALLOWED) for n in names})
         receipt = put("verified.json", dict(parent=gate.PARENT, candidate=gate.HEAD,
-                                            audit=gate.AUDIT, stages=stages))
-        put("complete.json", dict(receipt=receipt, release=report.RELEASE))
+                                            mode=mode, audit=gate.AUDIT, stages=stages))
+        put("complete.json", dict(mode=mode, receipt=receipt, release=report.RELEASE))
 
-        def publish(code):
+        def publish(code, requested=mode):
             out = io.StringIO()
 
             def access(path, mode):
@@ -203,7 +258,8 @@ class Evidence(unittest.TestCase):
                 self.assertEqual(mode, "rb")
                 return io.BytesIO(files[path.name])
 
-            env = dict(RUNNER_TEMP="work", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", OUTCOME="success")
+            env = dict(RUNNER_TEMP="work", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
+                       OUTCOME="success", VEIL_MODE=requested)
             with patch.dict(os.environ, env), patch.object(Path, "open", access), \
                  patch.object(Path, "resolve", lambda p, strict: p), \
                  patch.object(Path, "exists", lambda p: p.name in files), patch.object(Path, "is_file", return_value=True):
@@ -219,7 +275,26 @@ class Evidence(unittest.TestCase):
         self.assertEqual(positive["status"], "verified")
         name = "InteropVeil.Safety.noThrow_iff"
         self.assertEqual(positive["rows"]["exact"][name], sorted(gate.ALLOWED))
-        refused = {"status": "invalid evidence"}
+        self.assertEqual(positive["mode"], mode)
+        refused = {"status": "invalid evidence", "mode": mode}
+        other = "stock" if mode == "source-only" else "source-only"
+        self.assertEqual(publish(1, other), dict(refused, mode=other))
+        for key in ("parent-preflight.json", "candidate-preflight.json", "complete.json", "verified.json"):
+            with self.subTest(key=key), patch.dict(files):
+                updated = put(key, dict(json.loads(files[key]), mode=other))
+                if key == "verified.json":
+                    put("complete.json", dict(mode=mode, receipt=updated, release=report.RELEASE))
+                self.assertEqual(publish(1), refused)
+        for tag, argv in hosted.lake_commands(other).items():
+            with self.subTest(tag=tag), patch.dict(files):
+                put(tag+".json", dict(stages[tag], command=list(argv)))
+                self.assertEqual(publish(1), refused)
+            with self.subTest(receipt=tag), patch.dict(files):
+                altered = json.loads(files["verified.json"])
+                altered["stages"][tag]["command"] = list(argv)
+                updated = put("verified.json", altered)
+                put("complete.json", dict(mode=mode, receipt=updated, release=report.RELEASE))
+                self.assertEqual(publish(1), refused)
         with patch.dict(files):
             for tag in ("candidate", "exact"):
                 key = tag+"-rows.json"

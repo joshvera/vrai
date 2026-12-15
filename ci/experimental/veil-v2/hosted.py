@@ -1,4 +1,4 @@
-"""Run both stock builds, then check the four conditional transfer theorems."""
+"""Run both builds with the same Lake cache policy, then check the four conditional transfer theorems."""
 import json
 import os
 import re
@@ -152,8 +152,31 @@ def save(path, obj):
     return digest(data)
 
 
-def execute(parent, candidate, dest):
+MODES = ("stock", "source-only")
+
+
+def checked_mode(mode):
+    require(mode in MODES, "unknown Lake mode")
+    return mode
+
+
+def lake_commands(mode):
+    # Only Lake package build caches. Dependency-specific tools and native
+    # archives (e.g. Auto and cvc5) have their own download targets.
+    lake = ("lake", "--no-cache") if checked_mode(mode) == "source-only" else ("lake",)
+    return {
+        "parent": (*lake, "build"),
+        "parent-lake-lean": (*lake, "env", "lean", "--version"),
+        "prerequisites": (*lake, "build", "+Composed.System", "+Composed.VeilSafety"),
+        "candidate": (*lake, "build"),
+        "candidate-lake-lean": (*lake, "env", "lean", "--version"),
+        "exact": (*lake, "env", "lean", "-j1", "-M", "1536", "-DElab.async=false", str(AUDITOR)),
+    }
+
+
+def execute(parent, candidate, dest, mode):
     check_limits()
+    lake = lake_commands(mode)
     for var in ("ELAN_TOOLCHAIN", "LEAN_PATH", "LEAN_SRC_PATH", "LEAN_SYSROOT",
                 "LAKE_PACKAGES_DIR", "LAKE_HOME", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         require(not os.environ.get(var), f"unexpected {var}")
@@ -197,7 +220,7 @@ def execute(parent, candidate, dest):
         if tag == "parent":
             stages["compiler"] = rev
         preflight = dest / (tag + "-preflight.json")
-        save(preflight, dict(stage=tag, subject=subject, root=str(root),
+        save(preflight, dict(stage=tag, mode=mode, subject=subject, root=str(root),
                              git=stages[tag + "-pins"], manifest=LOCK,
                              paths={k: str((cwd / v).resolve(strict=True))
                                     for k, v in PINS["path"].items()},
@@ -206,7 +229,7 @@ def execute(parent, candidate, dest):
                              version=raw.decode().strip(), compiler_record=stages[tag + "-lean"]))
         stages[tag + "-preflight"] = digest(preflight.read_bytes())
         require(rev == stages["compiler"], "compiler drift")
-        raw, code = run(tag, cwd, "lake", "build")
+        raw, code = run(tag, cwd, *lake[tag])
         # Run the unchanged workflow lines 68–71 against the raw, unparsed log.
         checked(MATRIX, MATRIX_SHA)
         run(tag + "-matrix", dest / tag, "bash", "-eo", "pipefail", str(MATRIX))
@@ -222,7 +245,7 @@ def execute(parent, candidate, dest):
             step = "postflight"
             verify(root, subject)
             step = "compiler-record"
-            active, _ = run(tag + "-lake-lean", cwd, "lake", "env", "lean", "--version")
+            active, _ = run(tag + "-lake-lean", cwd, *lake[tag + "-lake-lean"])
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             if tag == "parent" and not (dest / "parent-lake-lean.json").exists():
                 if step == "parse" and type(exc) is ValueError:
@@ -234,13 +257,12 @@ def execute(parent, candidate, dest):
         require(compiler(active.decode()) == rev, "Lake compiler drift")
         if tag == "parent":
             original = rows
-            build(*run("prerequisites", cwd, "lake", "build", "+Composed.System", "+Composed.VeilSafety"))
+            build(*run("prerequisites", cwd, *lake["prerequisites"]))
         for name in ("System", "VeilSafety"):
             artifact(tag + "-" + name, root / "formal/Composed", "Composed/" + name)
         if tag == "candidate":
             check_audit()
-            raw, code = run("exact", cwd, "lake", "env", "lean", "-j1", "-M", "1536",
-                            "-DElab.async=false", str(AUDITOR))
+            raw, code = run("exact", cwd, *lake["exact"])
             exact = reports(raw, code, "audit", rows)
             stages["exact-rows"] = save(dest / "exact-rows.json", exact)
             check_audit()
@@ -251,4 +273,5 @@ def execute(parent, candidate, dest):
         if tag.endswith(("-preflight", "-rows")):
             checked(dest / (tag + ".json"), record)
     checked(MATRIX, MATRIX_SHA)
-    return save(dest / "verified.json", dict(parent=PARENT, candidate=HEAD, audit=AUDIT, stages=stages))
+    return save(dest / "verified.json", dict(parent=PARENT, candidate=HEAD, audit=AUDIT,
+                                             mode=mode, stages=stages))

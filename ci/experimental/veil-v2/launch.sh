@@ -2,6 +2,8 @@
 set -euo pipefail
 umask 077
 
+[[ "$VEIL_MODE" == stock || "$VEIL_MODE" == source-only ]]
+
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted ]]
 [[ "$GITHUB_REPOSITORY" == joshvera/vrai && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
 [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
@@ -22,7 +24,7 @@ exec sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type
   -p RuntimeMaxSec=18000 -p TimeoutStopSec=30 -p KillMode=control-group -p OOMPolicy=kill \
   -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectControlGroups=yes \
   -p ProtectSystem=strict -p ReadWritePaths="$work" -p PrivateTmp=yes \
-  /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$work" \
+  /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$work" VEIL_MODE="$VEIL_MODE" \
   GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
   GITHUB_REF="$GITHUB_REF" GITHUB_REF_PROTECTED="$GITHUB_REF_PROTECTED" \
   GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" \

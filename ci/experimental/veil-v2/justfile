@@ -5,4 +5,4 @@ test:
 
 # The manual job invokes the same entry point without a setup action.
 verify:
-    bash launch.sh
+    VEIL_MODE="${VEIL_MODE-stock}" bash launch.sh
