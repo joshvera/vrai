@@ -15,6 +15,7 @@ import gate
 import hosted
 import inventory
 import limits
+import observer_status
 import replay
 
 PAIR = ("InteropVeil.ofTrans.eq_def", "InteropVeil.toTrans.eq_def")
@@ -58,6 +59,59 @@ def environment():
     return dict(limits.EXPECTED, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                 GITHUB_REF="refs/heads/codex/veil-recovery", GITHUB_REF_PROTECTED="false",
                 VEIL_MODE="source-only", RECOVERY_HEAD="a"*40, GITHUB_SHA="a"*40)
+
+
+class ObserverStatus(unittest.TestCase):
+    def test_first_error_and_fixed_categories(self):
+        for status, raw, expected in [
+            (1, b"/tmp/Inventory.lean:1:0: error: unknown module prefix 'X'", "import"),
+            (1, b"Inventory.lean:9:31: error: unexpected token 'x'\n"
+                b"Inventory.lean:45:2: error: permission denied", "syntax-name"),
+            (1, b"Inventory.lean:34:2: error(lean.unknownIdentifier): Unknown identifier",
+             "resolution-fold"),
+            (1, b"/tmp/Inventory.lean:42:3: error: Invalid field", "resolution-encode"),
+            (1, b"Inventory.lean:45:2: error: permission denied", "storage"),
+            (1, b"Inventory.lean:5:0: error: missing private directory", "environment"),
+            (1, b"\x1b[31mInventory.lean:5:0: error: deterministic timeout\x1b[0m", "heartbeat"),
+            (1, b"Inventory.lean:38:4: error: unknown diagnostic", "lean-binding"),
+            (1, b"input file must be contained in root directory", "module-root"),
+            (1, b"unrecognized option", "arguments"),
+            (1, b"out of memory", "memory"),
+            (1, b"Stack overflow", "stack"),
+            (-9, b"out of memory", "signal"),
+            (137, b"", "empty"),
+            (1, b"X"*1048577, "oversized"),
+            (1, b"\xff\n::error::DO_NOT_EMIT", "unclassified"),
+        ]:
+            with self.subTest(expected=expected):
+                self.assertEqual(observer_status.classify(status, raw), expected)
+                self.assertIn(expected, observer_status.ERRORS)
+
+    def test_untrusted_markers_and_inconsistent_success_fail_closed(self):
+        for status, category, stage, expected in [
+            ("1", "DO_NOT_EMIT\n::error::x", "exit", "exit=1 class=invalid"),
+            ("-9", "memory", "exit", "exit=-9 class=invalid"),
+            ("1", "signal", "exit", "exit=1 class=invalid"),
+            ("1", "memory", "result", "exit=1 class=invalid"),
+            ("999", "memory", "exit", "exit=unavailable class=invalid"),
+            ("1\n::warning::x", "memory", "exit", "exit=unavailable class=invalid"),
+            ("0", "memory", "result", "exit=0 class=invalid"),
+        ]:
+            with self.subTest(status=status, stage=stage), tempfile.TemporaryDirectory() as td:
+                work = Path(td).resolve()/"veil-v2-1-1"
+                work.mkdir()
+                hosted.save(work/"observer-exit.json", status)
+                hosted.save(work/"observer-error.json", category)
+                replay.progress(work, stage)
+                outcome = "success" if stage == "result" else "failure"
+                if stage == "result":
+                    hosted.save(work/"shape.json", "exact")
+                    hosted.save(work/"observation.json", "exact")
+                env = dict(environment(), RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME=outcome)
+                out = io.StringIO()
+                with patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                    self.assertEqual(replay.explain(observer_only=True), 1)
+                self.assertEqual(out.getvalue(), expected + "\n")
 
 
 class Inventory(unittest.TestCase):
@@ -216,6 +270,7 @@ class Inventory(unittest.TestCase):
         for name in ("lean", "lake"):
             (tools/name).write_bytes(name.encode())
         run = subprocess.run
+        invocations = []
         version = f"Lean (version 4.35.0, test, commit {inventory.REVISION}, Release)\n".encode()
 
         def external(args, **kw):
@@ -233,8 +288,11 @@ class Inventory(unittest.TestCase):
                 kw["stdout"].write(build(names))
                 actual = ["lake", "build"] if case == "stock" else args
                 return subprocess.CompletedProcess(actual, 0)
+            invocations.append(list(args))
             if case in ("failed-import", "failed-exact"):
-                raise subprocess.CalledProcessError(1, args, output=b"DO_NOT_EMIT")
+                error = (b"/private/Inventory.lean:24:14: error(lean.typeMismatch): Type mismatch\n"
+                         b"DO_NOT_EMIT\n::warning::DO_NOT_EMIT\n")
+                raise subprocess.CalledProcessError(1, args, output=error)
             if case == "missing-snapshot":
                 return subprocess.CompletedProcess(args, 0, b"")
             env = kw["env"]
@@ -280,6 +338,30 @@ class Inventory(unittest.TestCase):
         self.assertEqual("::error::" in out.getvalue(), bool(status))
         self.assertNotIn("InteropVeil", out.getvalue())
         self.assertNotIn("DO_NOT_EMIT", out.getvalue())
+        # A fresh process sees only the persisted status, never the private output.
+        if case == "failed-import":
+            self.assertEqual(replay.read_code(work/"observer-exit.json", {"1"}), "1")
+            self.assertEqual(replay.read_code(work/"observer-error.json", {"type-describe"}),
+                             "type-describe")
+        command = [sys.executable, "-I", "-B", str(Path(replay.__file__)), "--observer-status"]
+        report = run(command, env=dict(env, RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME=outcome),
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(report.returncode, status)
+        self.assertEqual(report.stderr, b"")
+        if case in ("stock", "missing-module"):
+            self.assertEqual(invocations, [])
+            message = "exit=unavailable class=not-run"
+        else:
+            source = work/"diagnostic"/"Inventory.lean"
+            self.assertEqual(invocations, [["lake", "--no-cache", "env", "lean", "-j1",
+                                            "-M1536", "-DElab.async=false", str(source)]])
+            if case in ("failed-import", "failed-exact"):
+                message = "exit=1 class=type-describe"
+            elif interrupted:
+                message = "exit=0 class=postcheck-failed"
+            else:
+                message = f"exit=0 class={expected}"
+        self.assertEqual(report.stdout, (message + "\n").encode())
         if interrupted:
             self.assertIn(expected, out.getvalue())
             self.assertNotIn(inventory.MESSAGES["pair"], out.getvalue())

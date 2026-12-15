@@ -13,6 +13,7 @@ import gate
 from gate import checked, digest, require
 import hosted
 import inventory
+import observer_status
 from limits import check_replay_limits, replay_dispatch
 import runner
 
@@ -134,9 +135,11 @@ def replay(work, selected):
     try:
         observer = subprocess.run(observe, cwd=project, env=env, check=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except subprocess.CalledProcessError:
+    except subprocess.CalledProcessError as error:
         progress(work, "exit")
+        observer_status.record(work, error.returncode, error.output)
         raise
+    observer_status.record(work, observer.returncode, observer.stdout)
     progress(work, "output")
     if observer.stdout:
         gate.clean_output(observer.stdout, observer.returncode)
@@ -193,7 +196,7 @@ def read_code(path, allowed):
     return "invalid"
 
 
-def explain():
+def explain(observer_only=False):
     selected = replay_dispatch(os.environ)
     work = Path(os.environ["RUNNER_TEMP"])/("veil-v2-" + selected["GITHUB_RUN_ID"]
                                            + "-" + selected["GITHUB_RUN_ATTEMPT"])
@@ -201,17 +204,22 @@ def explain():
     code = read_code(work/"observation.json", inventory.MESSAGES)
     stage = read_code(work/"progress.json", STEPS)
     outcome = os.environ["REPLAY_OUTCOME"]
-    if result in SHAPES:
-        print(("" if result == "exact" else "::error::") + SHAPES[result])
-    if result == code == "exact" and outcome == "success" and stage == "result":
-        print(inventory.MESSAGES["exact"])
-        return 0
+    success = result == code == "exact" and outcome == "success" and stage == "result"
     consistent = {
         "exact": {"disagreement"}, "pair": {"pair", "disagreement"},
         "other": {"absent", "non-theorem", "mixed", "extra", "substitution", "disagreement"},
         "invalid": {"argv"},
     }
-    if code in consistent[result] and outcome == "failure" and stage == "result":
+    refusal = code in consistent[result] and outcome == "failure" and stage == "result"
+    if observer_only:
+        decision = code if success or refusal else "invalid"
+        return observer_status.report(work, stage, decision, outcome, read_code)
+    if result in SHAPES:
+        print(("" if result == "exact" else "::error::") + SHAPES[result])
+    if success:
+        print(inventory.MESSAGES["exact"])
+        return 0
+    if refusal:
         print("::error::" + inventory.MESSAGES[code])
     elif result in SHAPES:
         detail = ("Last recorded step was " + STEPS[stage] + "." if stage in STEPS
@@ -223,6 +231,12 @@ def explain():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--observer-status"]:
+        try:
+            sys.exit(explain(observer_only=True))
+        except Exception:
+            print("exit=unavailable class=invalid")
+            sys.exit(1)
     if sys.argv[1:] == ["--explain"]:
         sys.exit(explain())
     require(len(sys.argv) == 1, "unexpected replay arguments")
