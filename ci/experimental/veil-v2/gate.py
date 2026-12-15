@@ -46,6 +46,10 @@ OLD = tuple(checked(HERE / "roots.txt",
 PINS = json.loads(checked(HERE / "packages.json",
     "c678f69d0d06facd84a136d1ae46367d6530ff7a03559142cf532f5ca73749ab"))
 require(len(set(OLD)) == len(OLD) == 63 and len(set(NEW)) == 4, "inventory")
+EQUATIONS = ("InteropVeil.ofTrans.eq_def", "InteropVeil.toTrans.eq_def")
+SOURCE_PARENT = OLD + EQUATIONS
+require(len(set(SOURCE_PARENT)) == 65 and len(set(SOURCE_PARENT + NEW)) == 69,
+        "source-only inventory")
 
 
 def pins(manifest, observed):
@@ -106,7 +110,7 @@ class ParentInventoryError(ValueError):
                          f"{sorted(self.missing | self.extra)}")
 
 
-def reports(data, code, stage, previous=None):
+def _parse_rows(data, code, stage):
     """Require closed log rows. Only Lean's indented line breaks inside arrays may wrap."""
     require(stage in ("parent", "candidate", "audit"), "stage")
     audit = stage == "audit"
@@ -141,9 +145,36 @@ def reports(data, code, stage, previous=None):
             # Standalone parsing must also refuse changes hidden by axset's normalization.
             require(match[2] == ", ".join(item.strip() for item in match[2].split(",")),
                     "matrix axiom spacing")
+    return rows, passed
+
+
+def source_only_roots(stage):
+    require(stage in ("parent", "candidate"), "foreign subject")
+    return SOURCE_PARENT if stage == "parent" else SOURCE_PARENT + NEW
+
+
+def source_only_rows(data, code, stage, previous, *, mode, argv):
+    """Accept exact build rows only for the receipt-free source-only experiment.
+
+    The imported kernel and both structural equation types still need checking.
+    """
+    require(mode == "source-only" and argv == ["lake", "--no-cache", "build"], "wrong build argv")
+    roots = source_only_roots(stage)
+    require((stage == "parent") == (previous is None), "wrong comparison order")
+    rows, _ = _parse_rows(data, code, stage)
+    require(set(rows) == set(roots), "comparison identities")
+    require(any(rows.values()), "no dependencies reported anywhere")
+    if stage == "candidate":
+        require({n: rows[n] for n in SOURCE_PARENT} == previous, "shared dependencies changed")
+    return rows
+
+
+def reports(data, code, stage, previous=None):
+    """Keep the protected verifier's original 63/67 inventory and four exact audit rows."""
+    rows, passed = _parse_rows(data, code, stage)
     if stage != "parent":
         require(isinstance(previous, dict), "missing preceding stage")
-    if audit:
+    if stage == "audit":
         require(set(previous) == set(OLD + NEW), "wrong candidate inventory")
         require(set(rows) == set(passed) == set(NEW), "missing or extra audit rows")
         require(rows == passed, "PASS and printed axioms disagree")

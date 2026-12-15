@@ -23,11 +23,12 @@ def dispatch(env):
 
 def replay_dispatch(env):
     """Separate admission for the receipt-free experiment only."""
-    branch = "refs/heads/codex/veil-recovery"
+    job = env.get("GITHUB_JOB")
+    branch = ("refs/heads/codex/veil-strict-eqdef" if job == "compare"
+              else "refs/heads/codex/veil-recovery")
     expected = {key: value for key, value in EXPECTED.items() if key != "GITHUB_REF_PROTECTED"}
     expected.update(GITHUB_REF=branch, VEIL_MODE="source-only")
     head = env.get("GITHUB_SHA", "")
-    job = env.get("GITHUB_JOB")
     if (job not in ("inventory", "observer", "compare") or any(env.get(k) != v for k, v in expected.items())
             or not re.fullmatch("[0-9a-f]{40}", head) or env.get("RECOVERY_HEAD") != head):
         raise RuntimeError("expected pinned recovery dispatch")
