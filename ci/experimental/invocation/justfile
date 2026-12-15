@@ -1,0 +1,21 @@
+test:
+    python3 -I -B -m unittest discover -s . -p test_capture.py -v
+
+# Disposable checkout only. The ordinary CLI and the main-only translator job stay unchanged.
+hosted: test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "$RUNNER_OS" == Linux && "$GITHUB_REF" == refs/heads/codex/execution-binding ]]
+    [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+    [[ "$(git log -1 --format=%P)" == 4dcfcd690f3eb02981c73065df9e9923210f48c0 ]]
+    [[ "$(git rev-parse HEAD:spock)" == dbe127b87ae21d4032c0d20b9a6d9be02ec30719 ]]
+    work="$RUNNER_TEMP/invocation-273"
+    mkdir "$work" "$work/evidence"
+    export CARGO_TARGET_DIR="$work/target"
+    git -C ../../.. diff --exit-code HEAD -- spock
+    git -C ../../.. apply ci/experimental/invocation/observe.patch
+    rustup toolchain install 1.97 --profile minimal --no-self-update
+    rustc +1.97 -Vv > "$work/evidence/toolchain.txt"
+    cargo +1.97 -V >> "$work/evidence/toolchain.txt"
+    (cd ../../../spock && cargo +1.97 build --release --locked -p spock-cli --bin spock)
+    python3 -I -B capture.py
