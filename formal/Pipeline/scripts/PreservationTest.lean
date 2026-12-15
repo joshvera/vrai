@@ -34,7 +34,7 @@ import Pipeline.Surface.Tr.Preservation.InlineResolution
 import Pipeline.Surface.Tr.Preservation.MixedActuals
 import Pipeline.Surface.Tr.Preservation.ParamReturn
 import Pipeline.Surface.Tr.Preservation.PrefixSelection
-import Pipeline.Surface.Tr.Preservation.ActionExamples
+import Pipeline.Surface.Tr.Preservation.ActionExtension
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -860,6 +860,11 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ParamReturn.realized,
       ``ParamReturn.return_method,
       ``ParamReturn.parameter_control,
+      ``Composition.Examples.increment_body,
+      ``Composition.Examples.increment_leaf,
+      ``Composition.Examples.fixed_leaf,
+      ``Composition.Examples.extended_choice,
+      ``Composition.Examples.boundaries,
       ``Composition.actual,
       ``Composition.static_scope,
       ``Composition.bindings,
