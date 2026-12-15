@@ -1,0 +1,8 @@
+# Synthetic and offline checks only. No proof result is produced.
+test:
+    python3 -I -B -O controls.py ../../../formal/Interop/Veil/lake-manifest.json
+    python3 -I -B -O failures.py
+
+# The manual job invokes the same entry point without a setup action.
+verify:
+    bash launch.sh

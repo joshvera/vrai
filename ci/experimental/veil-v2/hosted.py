@@ -1,0 +1,154 @@
+"""Run both stock builds, then check the four conditional transfer theorems."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from limits import check_limits
+from gate import (ANCHOR, AUDIT, HEAD, HERE, LOCK, PARENT, PINS, SOURCE, build, checked, compiler,
+                  digest, pins, reports, require)
+
+PROJECT = Path("formal/Interop/Veil")
+AUDITOR = HERE / "AuditV2.lean"
+MATRIX = HERE / "matrix.sh"
+MATRIX_SHA = "71a20e149ff0d57eb5ea9b732bfa1140695b1711b0724fc3e38d8ef58343cdf8"
+WORKFLOW = "cee068677a8187aa1f2b982af09af2f8e66cb0e228872b7690a0bf5bf402703e"
+V1 = "138a02ff416089023ce52a2319987c7119ef6ca23eed83107397bdc6437b4b1d"
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "--no-optional-locks", "-C", str(root), *args],
+                                   text=True).strip()
+
+
+def checkout(root):
+    require(Path(git(root, "rev-parse", "--show-toplevel")).resolve() == root, f"wrong Git root {root}")
+    require(not git(root, "status", "--porcelain", "--untracked-files=all"), f"dirty {root}")
+    return git(root, "rev-parse", "HEAD")
+
+
+def source_tree(root, subject):
+    require(subject in (PARENT, HEAD), "unknown tree")
+    require(git(root, "rev-parse", "--show-toplevel") == str(root), "foreign checkout")
+    require(git(root, "rev-parse", "HEAD") == ANCHOR, "wrong anchor")
+    require(git(root, "write-tree") == subject, "wrong staged tree")
+    git(root, "diff-files", "--quiet")
+    require(not git(root, "ls-files", "--others", "--exclude-standard"), "untracked input")
+
+
+def verify(root, subject, fresh=False):
+    source_tree(root, subject)
+    checked(root / ".github/workflows/lean.yml", WORKFLOW)
+    project = root / PROJECT
+    checked(project / "InteropVeil.lean", SOURCE[subject])
+    checked(project / "lakefile.toml", "a811b5154364dba927f7d91915edce3613e639aed53c67c9e92e6fa388cf5c33")
+    checked(project / "lean-toolchain", "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c")
+    checked(root / "formal/Composed/Composed/VeilSafety.lean", V1)
+    for pkg, location in PINS["path"].items():
+        target = root / "formal" / pkg
+        require((project / location).resolve(strict=True) == target, f"path package {pkg}")
+        require(git(target, "rev-parse", "--show-toplevel") == str(root), f"foreign tree {pkg}")
+    for pkg in (project, root/"formal/Composed", root/"formal/TypedTLA"):
+        require((pkg/".lake").resolve() == pkg/".lake", "shared Lake path")
+        if fresh:
+            require(not (pkg/".lake/build").exists(), f"expected fresh project outputs {pkg}")
+    packages = project / ".lake/packages"
+    revisions = {}
+    for name in PINS["git"]:
+        dep = packages / name
+        require(dep.resolve(strict=True) == dep, f"shared checkout {name}")
+        revisions[name] = checkout(dep)
+    pins((project/"lake-manifest.json").read_bytes(), revisions)
+    return revisions
+
+
+def save(path, obj):
+    with path.open("x") as out:
+        json.dump(obj, out, indent=2, sort_keys=True)
+        out.write("\n")
+
+
+def execute(parent, candidate, dest):
+    check_limits()
+    for var in ("ELAN_TOOLCHAIN", "LEAN_PATH", "LEAN_SRC_PATH", "LEAN_SYSROOT",
+                "LAKE_PACKAGES_DIR", "LAKE_HOME", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        require(not os.environ.get(var), f"unexpected {var}")
+    os.environ.update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1",
+                      GIT_TERMINAL_PROMPT="0", NO_COLOR="1", TERM="dumb")
+    locations = {parent, candidate, dest}
+    require(len(locations) == 3 and not any(x in y.parents for x in locations for y in locations),
+            "overlapping roots")
+    dest.mkdir()
+    checked(AUDITOR, AUDIT)
+    checked(MATRIX, MATRIX_SHA)
+    stages = {}
+
+    def run(tag, cwd, *args):
+        # Preserve the exact build.log name consumed by the pinned interop matrix.
+        if tag in ("parent", "candidate"):
+            (dest / tag).mkdir()
+            log = dest / tag / "build.log"
+        else:
+            log = dest / (tag + ".log")
+        with log.open("xb") as out:
+            proc = subprocess.run(args, cwd=cwd, stdout=out, stderr=subprocess.STDOUT)
+        data = log.read_bytes()
+        stages[tag] = dict(cwd=str(cwd), command=args, exit=proc.returncode,
+                           log=str(log.relative_to(dest)), sha256=digest(data))
+        save(dest / (tag + ".json"), stages[tag])
+        require(proc.returncode == 0, f"{tag} exited {proc.returncode}")
+        return data, proc.returncode
+
+    def artifact(tag, pkg, name):
+        p = pkg / ".lake/build/lib/lean" / (name + ".olean")
+        require(p.resolve(strict=True) == p and p.stat().st_size > 0, f"missing or shared {name}")
+        stages[tag] = digest(p.read_bytes())
+
+    original = None
+    for tag, root, subject in (("parent", parent, PARENT), ("candidate", candidate, HEAD)):
+        cwd = root / PROJECT
+        stages[tag + "-pins"] = verify(root, subject, fresh=True)
+        raw, _ = run(tag + "-lean", cwd, "lean", "--version")
+        rev = compiler(raw.decode())
+        if tag == "parent":
+            stages["compiler"] = rev
+        preflight = dest / (tag + "-preflight.json")
+        save(preflight, dict(stage=tag, subject=subject, root=str(root),
+                             git=stages[tag + "-pins"], manifest=LOCK,
+                             paths={k: str((cwd / v).resolve(strict=True))
+                                    for k, v in PINS["path"].items()},
+                             source=SOURCE[subject], veilSafety=V1, audit=AUDIT,
+                             workflow=WORKFLOW, matrix=MATRIX_SHA, compiler=rev,
+                             version=raw.decode().strip(), compiler_record=stages[tag + "-lean"]))
+        stages[tag + "-preflight"] = digest(preflight.read_bytes())
+        require(rev == stages["compiler"], "compiler drift")
+        raw, code = run(tag, cwd, "lake", "build")
+        # Run the unchanged workflow lines 68–71 against the raw, unparsed log.
+        checked(MATRIX, MATRIX_SHA)
+        run(tag + "-matrix", dest / tag, "bash", "-eo", "pipefail", str(MATRIX))
+        checked(dest / tag / "build.log", stages[tag]["sha256"])
+        rows = reports(raw, code, tag, original)
+        artifact(tag + "-module", cwd, "InteropVeil")
+        save(dest / (tag + "-rows.json"), rows)
+        verify(root, subject)
+        active, _ = run(tag + "-lake-lean", cwd, "lake", "env", "lean", "--version")
+        require(compiler(active.decode()) == rev, "Lake compiler drift")
+        if tag == "parent":
+            original = rows
+            build(*run("prerequisites", cwd, "lake", "build", "+Composed.System", "+Composed.VeilSafety"))
+        for name in ("System", "VeilSafety"):
+            artifact(tag + "-" + name, root / "formal/Composed", "Composed/" + name)
+        if tag == "candidate":
+            checked(AUDITOR, AUDIT)
+            raw, code = run("exact", cwd, "lake", "env", "lean", "-j1", "-M", "1536",
+                            "-DElab.async=false", str(AUDITOR))
+            save(dest / "exact-rows.json", reports(raw, code, "audit", rows))
+            checked(AUDITOR, AUDIT)
+        verify(root, subject)
+    for tag, record in stages.items():
+        if isinstance(record, dict) and "command" in record:
+            checked(dest / record["log"], record["sha256"])
+        if tag.endswith("-preflight"):
+            checked(dest / (tag + ".json"), record)
+    checked(MATRIX, MATRIX_SHA)
+    save(dest / "verified.json", dict(parent=PARENT, candidate=HEAD, audit=AUDIT, stages=stages))

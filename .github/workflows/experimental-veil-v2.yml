@@ -1,0 +1,64 @@
+name: Experimental Veil V2 verification
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'joshvera/vrai' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main' &&
+      github.ref_protected &&
+      github.workflow_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: ci/experimental/veil-v2
+
+      - name: Check the experimental inputs
+        id: integrity
+        working-directory: ci/experimental/veil-v2
+        shell: bash
+        run: |
+          echo 'e3e5d98dae486674fdc3f7049ff8c6355f422ae08d35a974edba378b1d4251e4  inputs.sha256' | sha256sum -c -
+          sha256sum --strict -c inputs.sha256
+
+      - name: Verify the source trees in one bounded service
+        id: pair
+        timeout-minutes: 310
+        working-directory: ci/experimental/veil-v2
+        shell: bash
+        run: bash launch.sh
+
+      - name: Extract only allowlisted verification evidence
+        if: always()
+        env:
+          INTEGRITY: ${{ steps.integrity.outcome }}
+          OUTCOME: ${{ steps.pair.outcome }}
+        shell: bash
+        run: |
+          if [[ "$INTEGRITY" != success ]]; then
+            set -C
+            echo '{"status":"input failure"}' > "$RUNNER_TEMP/veil-v2-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+            exit 1
+          fi
+          python3 -I -B ci/experimental/veil-v2/report.py
+
+      - name: Retain the summary even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: veil-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/veil-v2-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: error
+          retention-days: 7
