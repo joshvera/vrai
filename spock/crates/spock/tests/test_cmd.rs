@@ -31,12 +31,11 @@ const LEDGER_BASE: &str = r#"
 struct State {
     available: Int,
     reserved: Int,
-    #ever_reserved: Bool,
 }
 
 impl State {
     action init() -> State {
-        State { available: 4, reserved: 0, #ever_reserved: false }
+        State { available: 4, reserved: 0 }
     }
 
     action reserve(self) -> State {
@@ -44,7 +43,6 @@ impl State {
         State {
             available: self.available - 1,
             reserved: self.reserved + 1,
-            #ever_reserved: true,
         }
     }
 
@@ -240,7 +238,7 @@ test py_partial_cov_expected {{
     assert_eq!(items[1]["expect"], "diverges");
     assert_eq!(items[2]["expect"], "coverage");
 
-    // 3. Running all 3 tests passes (good passes strict coverage ignoring ghost `#ever_reserved`,
+    // 3. Running all 3 tests passes (good passes strict coverage,
     //    buggy matches `expect = diverges`, partial matches `expect = coverage`).
     let run = run_spock(dir.path(), &["test", "--json"]);
     assert_eq!(run.code, 0, "spock test failed:\n{}\n{}", run.stdout, run.stderr);
@@ -263,6 +261,56 @@ test py_partial_cov_expected {{
     let replay_res: Vec<Value> = serde_json::from_str(&replay.stdout).unwrap();
     assert_eq!(replay_res.len(), 1);
     assert_eq!(replay_res[0]["seeds_run"], 1);
+}
+
+// Ghost support belongs to spock_types and may be enabled by workspace feature unification.
+// Keep the ordinary drive and shrink tests runnable in either build.
+#[test]
+fn strict_coverage_excludes_ghost_fields_when_supported() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("driver.py"), PY_DRIVE_HARNESS).unwrap();
+    let ledger = LEDGER_BASE
+        .replace("reserved: Int,", "reserved: Int, #ever_reserved: Bool,")
+        .replace("reserved: 0", "reserved: 0, #ever_reserved: false")
+        .replace(
+            "reserved: self.reserved + 1,",
+            "reserved: self.reserved + 1, #ever_reserved: true,",
+        );
+    let spec = format!(
+        r#"{ledger}
+test ghost_coverage {{
+    model = ledger;
+    mode = drive;
+    runtime = python;
+    entry = "driver.py";
+    strategy = coverage;
+    seeds = 6;
+    steps = 12;
+    coverage = strict;
+}}
+"#
+    );
+    fs::write(dir.path().join("ghost.spock"), &spec).unwrap();
+    let run = run_spock(dir.path(), &["test", "ghost.spock", "--json"]);
+    let results: Vec<Value> = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(results.len(), 1);
+    let result = &results[0];
+    match spock_types::load("ghost.spock", &spec, Some("ledger")) {
+        Ok(program) => {
+            assert!(program.state_fields().iter().any(|f| f.name == "#ever_reserved"));
+            assert_eq!(run.code, 0, "{result}");
+            assert_eq!(result["passed"], true);
+            assert_eq!(result["fields_total"], 2);
+            assert_eq!(result["fields_covered"], 2);
+        }
+        Err(d) => {
+            assert_eq!(d.message, "unsupported ghost fields");
+            assert_eq!(run.code, 1, "{result}");
+            assert_eq!(result["actual"], "error");
+            assert_eq!(result["seeds_run"], 0);
+            assert!(result["detail"].as_str().unwrap().contains(&d.message));
+        }
+    }
 }
 
 #[test]
