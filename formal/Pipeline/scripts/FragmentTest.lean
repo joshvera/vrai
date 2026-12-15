@@ -11,6 +11,7 @@ import Pipeline.Surface.Tr.FragmentChoicePrefix
 import Pipeline.Surface.Tr.FragmentGuardChoice
 import Pipeline.Surface.Tr.Preservation.GuardedBuilder
 import Pipeline.Surface.Tr.Preservation.BodyBudget
+import Pipeline.Surface.Tr.Preservation.Witness
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1755,6 +1756,52 @@ theorem reject_stale {cx : Cx} {i : Nat}
   exact stale
 
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.GuardExamples
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface TypedTLA
+
+def quiet := choice [result 119 1, disabled]
+
+private theorem quiet_body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] quiet := by
+  apply Body.any
+  intro e mem
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  case' inl => refine .ret _ _ rfl ?_ (.lit 1 ?_)
+  case' inr => refine .block _ _ (.require _ (.flag _ false) (.ret _ _ rfl ?_ (.lit 2 ?_)))
+  all_goals
+    simp only [bvAt, Capture.stepCx, Cx.tyAtRec, mixedTable, Std.HashMap.get?_insert]
+    simp <;> rfl
+
+def sibling (e : SExpr) (err : Bool) : Prop :=
+  (Builder.build 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] e).isSome = true ∧
+    ∃ src a, Valid (graph [] e) "demo" src ∧
+      stepActOf mixedTable .int src.next.resolved Γ true = .ok a ∧
+      successors src (row "n" 0) = ([row "n" 1], err) ∧
+      evalActionM elabCfg (targetEnv 0) a.a = ([.int 1], err)
+
+private theorem sibling_of_body {e err} (out : observed (graph [] e) 0 ([row "n" 1], err))
+    (body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] e) : sibling e err := by
+  obtain ⟨src,v,run⟩ := out
+  have step := next_decl (ss := []) (e := e) v
+  have layout : Witness.Action.Layout 1 (Capture.stepCx mixedTable) :=
+    ⟨⟨rfl,rfl,rfl,rfl⟩,rfl⟩
+  obtain ⟨a,built,eq⟩ := selected_step (i := implementation [] e) v (by rw [step]; rfl)
+    (sp := ⟨112,233⟩) (by rw [step]) layout body
+  refine ⟨Builder.complete body,src,a,v,built,run,?_⟩
+  obtain ⟨ns,raw,vals,flag⟩ := eq 0
+  rw [run] at raw flag
+  obtain _ | ⟨i, _ | ns⟩ := ns <;> simp [row] at raw
+  subst i
+  exact Prod.ext vals flag.symm
+
+/-- The first arm survives in both raw outcomes. Only overflow sets the error bit. -/
+theorem sibling_guard_error : sibling mixed true ∧ sibling quiet false := by
+  refine ⟨sibling_of_body mixed_error mixed_body, sibling_of_body ?_ quiet_body⟩
+  rw [observed_iff]
+  decide +kernel
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases
 
 namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
 open _root_.Surface
@@ -3571,6 +3618,7 @@ open Surface
             ``Reuse.LiteralChoice.GuardExamples.numeric_positive,
             ``Reuse.LiteralChoice.GuardExamples.numeric_mixed,
             ``Reuse.LiteralChoice.GuardExamples.numeric_shadow,
+            ``Preservation.Cases.sibling_guard_error,
             ``Reuse.LiteralChoice.GuardExamples.reject_stale]] do
     for name in n () do auditOne name
 
