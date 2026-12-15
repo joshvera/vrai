@@ -147,9 +147,16 @@ private theorem number_ok {t} (ok : Number id cx key Δ d k e t) :
   | field x name typed hit =>
     rw [number,both_ok,test_ok]
     exact ⟨⟨name,typed⟩,slot_ok hit⟩
-  | op sp add _ _ lhs rhs l r =>
-    cases add <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
-      rw [number,both_ok,both_ok,test_ok] <;> exact ⟨⟨l,r⟩,lhs,rhs⟩
+  | @op d k x y _ _ sp add _ _ lhs rhs l r =>
+    cases add with
+    | false =>
+      change (number id key cx Δ (d+1) (k+3) (.mk (.binary .sub x y) sp)).isSome = true
+      rw [number,both_ok,both_ok,test_ok]
+      exact ⟨⟨l,r⟩,lhs,rhs⟩
+    | true =>
+      change (number id key cx Δ (d+1) (k+3) (.mk (.binary .add x y) sp)).isSome = true
+      rw [number,both_ok,both_ok,test_ok]
+      exact ⟨⟨l,r⟩,lhs,rhs⟩
 
 private theorem condition_ok {t} (ok : Guard id cx key Δ d k e t) :
     (condition id key cx Δ d k e).isSome = true := by
