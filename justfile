@@ -408,3 +408,16 @@ fragment-ci:
     python3 ci/fragment.py "$log" "$exporter"
     sha256sum -c "$RUNNER_TEMP/exporter.sha256"
     git diff --no-ext-diff --exit-code HEAD
+
+# Experimental F0024 proof boundary. Commit the manifest before repair.
+experimental-spec-freeze package module +targets:
+    python3 -B ci/spec_freeze.py --experimental record {{quote(package)}} {{quote(module)}} {{quote(targets)}}
+
+experimental-spec-check:
+    python3 -B ci/spec_freeze.py --experimental check
+
+experimental-spec-ci base:
+    python3 -B ci/spec_freeze.py --experimental ci {{quote(base)}}
+
+experimental-spec-controls:
+    python3 -B ci/spec_freeze_controls.py

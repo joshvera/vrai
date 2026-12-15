@@ -45,6 +45,7 @@ jobs:
       lean: ${{ steps.filter.outputs.lean }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
+      spec-freeze: ${{ steps.filter.outputs.spec-freeze }}
       spock: ${{ steps.filter.outputs.spock }}
       spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
@@ -143,6 +144,12 @@ jobs:
               - "REVIEW.md"
               - "tools/review/**"
               - ".github/workflows/review.yml"
+              - ".github/workflows/gate.yml"
+            spec-freeze:
+              - "formal/**"
+              - "ci/spec_freeze*.py"
+              - "justfile"
+              - ".github/workflows/spec-freeze.yml"
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
@@ -296,6 +303,11 @@ jobs:
     if: needs.changes.outputs.review == 'true'
     uses: ./.github/workflows/review.yml
 
+  spec-freeze:
+    needs: changes
+    if: needs.changes.outputs.spec-freeze == 'true'
+    uses: ./.github/workflows/spec-freeze.yml
+
   spock:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
@@ -339,7 +351,7 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: fragment passed at this head and every other suite passed or was skipped
@@ -353,6 +365,8 @@ jobs:
             .fragment.result == "success" and .fragment.outputs.checked == $head and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
+            (.changes.outputs["spec-freeze"] != "true" or
+              .["spec-freeze"].result == "success") and
             all(.[]; .result == "success" or .result == "skipped")
           ' > /dev/null
 
