@@ -290,11 +290,16 @@ partial def decodeTestValue (j : Json) : D TestValue := do
     let (x, sp) ← pair bool decodeSpan v
     return .bool x sp
   | "Path" => return .path (← decodePath v)
-  | "Call" => return .call (← decodeIdent (← fld v "callee")) (← decodePath (← fld v "arg"))
-      (← decodeSpan (← fld v "span"))
-  | "Map" => return .map (← list (pair decodeIdent decodeTestValue) (← fld v "entries"))
-      (← decodeSpan (← fld v "span"))
-  | "List" => return .list (← list decodeTestValue (← fld v "items")) (← decodeSpan (← fld v "span"))
+  | "Call" =>
+    let callee ← decodeIdent (← fld v "callee")
+    let arg ← decodePath (← fld v "arg")
+    return .call callee arg (← decodeSpan (← fld v "span"))
+  | "Map" =>
+    let entries ← list (pair decodeIdent decodeTestValue) (← fld v "entries")
+    return .map entries (← decodeSpan (← fld v "span"))
+  | "List" =>
+    let items ← list decodeTestValue (← fld v "items")
+    return .list items (← decodeSpan (← fld v "span"))
   | _ => throw s!"unknown TestValue {k}"
 
 def decodeTestEntry (j : Json) : D TestEntry :=
@@ -352,8 +357,11 @@ def decodeItem (j : Json) : D Item := do
     let b := fun x => return ({ param := ← decodeIdent (← fld x "param"), traits := ← list decodePath (← fld x "traits") } : Bound)
     return .impl { typeParams := ← list decodeIdent (← fld v "type_params"), bounds := ← listD b v "bounds", traitPath := ← opt decodePath (← fld v "trait_path"), traitArgs := ← list decodeTypeExpr (← fld v "trait_args"), ty := ← decodeIdent (← fld v "ty"), tyArgs := ← list decodeTypeExpr (← fld v "ty_args"), items := ← list decodeFnItem (← fld v "items"), span }
   | "Fn" => Item.fn <$> decodeFnItem v
-  | "Test" => return .test { name := ← decodeIdent (← fld v "name"), base := ← opt decodeIdent (← fld v "base"),
-                            entries := ← list decodeTestEntry (← fld v "entries"), span }
+  | "Test" =>
+    let name ← decodeIdent (← fld v "name")
+    let base ← opt decodeIdent (← fld v "base")
+    let entries ← list decodeTestEntry (← fld v "entries")
+    return .test { name, base, entries, span }
   | "Spec" => return .spec { name := ← decodeIdent (← fld v "name"), entries := ← list decodeModelEntry (← fld v "entries"), span }
   | "Model" => return .model { name := ← decodeIdent (← fld v "name"), base := ← opt decodeIdent (← fld v "base"), entries := ← list decodeModelEntry (← fld v "entries"), span }
   | "Interface" =>

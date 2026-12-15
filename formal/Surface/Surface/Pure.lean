@@ -286,7 +286,11 @@ structure Case where
   law : FnItem
   inst : TypeExpr
 
-instance : Inhabited Case := ⟨{ ctor := "", law := ⟨false, .fn, default, none, [], default, default, default⟩, inst := default }⟩
+instance : Inhabited Case :=
+  let law : FnItem :=
+    { isSpec := false, kind := .fn, name := default, selfParam := none, params := [],
+      ret := default, body := default, span := default, typeParams := [] }
+  ⟨{ ctor := "", law, inst := default }⟩
 
 structure Desugar where
   file : File
