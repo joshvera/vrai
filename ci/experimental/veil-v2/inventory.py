@@ -12,7 +12,7 @@ KINDS = {"axiomInfo", "defnInfo", "thmInfo", "opaqueInfo", "quotInfo", "inductIn
 # Only fixed messages can leave the service. No exception text, names or counts from logs.
 MESSAGES = {
     "exact": "Exact 63 parent theorems. Inventory only, no adapter verification.",
-    "pair": "Expected 63 parent theorems, observed 65 with the predicted equation pair.",
+    "pair": "Imported namespace independently confirms all 63 roots and the predicted equation pair.",
     "absent": "A missing printed root is absent from the imported kernel.",
     "non-theorem": "A missing printed root exists as a non-theorem in the imported kernel.",
     "mixed": "Missing roots include absent and non-theorem declarations.",
@@ -20,7 +20,6 @@ MESSAGES = {
     "substitution": "Both missing and additional parent theorem identities.",
     "disagreement": "Imported namespace and original build rows disagree.",
     "argv": "Source-only replay refused. Actual Lake build arguments differ.",
-    "invalid": "Inventory replay inconclusive. Check prerequisites and private evidence.",
 }
 
 

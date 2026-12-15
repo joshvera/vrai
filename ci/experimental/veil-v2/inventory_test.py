@@ -131,16 +131,58 @@ class Inventory(unittest.TestCase):
 
     def test_private_outputs_are_not_summary_text(self):
         with tempfile.TemporaryDirectory() as td:
-            work = Path(td)/"veil-v2-1-1"
+            work = Path(td).resolve()/"veil-v2-1-1"
             work.mkdir()
             hosted.save(work/"shape.json", "other")
             hosted.save(work/"observation.json", "DO_NOT_EMIT")
             out = io.StringIO()
-            with patch.dict(os.environ, dict(environment(), RUNNER_TEMP=td, REPLAY_OUTCOME="failure")), \
-                    contextlib.redirect_stdout(out):
+            env = dict(environment(), RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME="failure")
+            with patch.dict(os.environ, env), contextlib.redirect_stdout(out):
                 self.assertEqual(replay.explain(), 1)
             self.assertNotIn("DO_NOT_EMIT", out.getvalue())
             self.assertIn("::error::", out.getvalue())
+
+    def test_pair_refusal_survives_absent_or_untrusted_followup(self):
+        for bad in ("missing", "malformed", "inconsistent", "success", "interrupted"):
+            with self.subTest(case=bad), tempfile.TemporaryDirectory() as td:
+                work = Path(td).resolve()/"veil-v2-1-1"
+                work.mkdir()
+                hosted.save(work/"shape.json", replay.shape(build(gate.OLD + PAIR)))
+                if bad == "malformed":
+                    (work/"observation.json").write_bytes(b"DO_NOT_EMIT")
+                    hosted.save(work/"progress.json", "DO_NOT_EMIT")
+                if bad == "inconsistent":
+                    hosted.save(work/"observation.json", "absent")
+                    hosted.save(work/"progress.json", "result")
+                if bad in ("success", "interrupted"):
+                    hosted.save(work/"observation.json", "pair")
+                    hosted.save(work/"progress.json", "result" if bad == "success" else "invoke")
+                out = io.StringIO()
+                outcome = "success" if bad == "success" else "failure"
+                env = dict(environment(), RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME=outcome)
+                with patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                    self.assertEqual(replay.explain(), 1)
+                text = out.getvalue()
+                self.assertIn("::error::Parent inventory refused. Expected 63, observed 65", text)
+                self.assertIn("predicted equation pair", text)
+                self.assertIn("no valid independent result", text)
+                self.assertNotIn("DO_NOT_EMIT", text)
+                self.assertNotIn("inconclusive", text)
+                self.assertNotIn(inventory.MESSAGES["pair"], text)
+
+    def test_interrupted_followup_cannot_confirm_exact_inventory(self):
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td).resolve()/"veil-v2-1-1"
+            work.mkdir()
+            hosted.save(work/"shape.json", "exact")
+            hosted.save(work/"observation.json", "exact")
+            replay.progress(work, "limits")
+            out = io.StringIO()
+            env = dict(environment(), RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME="success")
+            with patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+                self.assertEqual(replay.explain(), 1)
+            self.assertIn("service limits recheck", out.getvalue())
+            self.assertNotIn(inventory.MESSAGES["exact"], out.getvalue())
 
     def test_parent_replay(self):
         for case, names, expected in [
@@ -154,8 +196,12 @@ class Inventory(unittest.TestCase):
              "substitution"),
             ("different", gate.OLD + PAIR, "disagreement"),
             ("stock", gate.OLD, "argv"),
-            ("failed-import", gate.OLD + PAIR, "import failed"),
-            ("admission", gate.OLD + PAIR, "error or admission"),
+            ("missing-module", gate.OLD + PAIR, "parent module"),
+            ("failed-import", gate.OLD + PAIR, "observer command failure"),
+            ("admission", gate.OLD + PAIR, "observer output policy"),
+            ("missing-snapshot", gate.OLD + PAIR, "snapshot storage"),
+            ("wrong-binding", gate.OLD + PAIR, "snapshot validation"),
+            ("failed-exact", gate.OLD, "observer command failure"),
         ]:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
                 self.exercise(Path(td).resolve()/"veil-v2-1-1", case, names, expected)
@@ -182,12 +228,15 @@ class Inventory(unittest.TestCase):
             if args[-1] == "build":
                 module = cwd/".lake/build/lib/lean/InteropVeil.olean"
                 module.parent.mkdir(parents=True)
-                module.write_bytes(b"fixture")
+                if case != "missing-module":
+                    module.write_bytes(b"fixture")
                 kw["stdout"].write(build(names))
                 actual = ["lake", "build"] if case == "stock" else args
                 return subprocess.CompletedProcess(actual, 0)
-            if case == "failed-import":
-                raise ValueError("import failed")
+            if case in ("failed-import", "failed-exact"):
+                raise subprocess.CalledProcessError(1, args, output=b"DO_NOT_EMIT")
+            if case == "missing-snapshot":
+                return subprocess.CompletedProcess(args, 0, b"")
             env = kw["env"]
             directory = Path(env["VEIL_PRIVATE_DIR"])
             self.assertFalse(directory.is_relative_to(work/"parent"))
@@ -198,6 +247,8 @@ class Inventory(unittest.TestCase):
                 self.assertIn("`" + n, source)
             doc = snapshot(env["VEIL_INPUT_SHA256"], gate.OLD if case == "different" else names,
                            case == "definition")
+            if case == "wrong-binding":
+                doc["inputs"] = "0"*64
             path = directory/"observer.json"
             hosted.save(path, doc)
             path.chmod(0o600)
@@ -207,25 +258,35 @@ class Inventory(unittest.TestCase):
         env = environment()
         with patch.object(hosted, "verify", return_value=gate.PINS["git"]), \
                 patch.object(subprocess, "run", external):
-            if case in ("failed-import", "admission"):
-                self.assertRaisesRegex(ValueError, expected, replay.replay, work, env)
-                self.assertEqual(replay.read_code(work/"shape.json", replay.SHAPES), "pair")
-                return
-            code = replay.replay(work, env)
-        self.assertEqual(code, expected)
+            interrupted = expected not in inventory.MESSAGES
+            if interrupted:
+                with self.assertRaises((ValueError, OSError, subprocess.CalledProcessError)):
+                    replay.replay(work, env)
+                self.assertFalse((work/"observation.json").exists())
+                status = 1
+            else:
+                code = replay.replay(work, env)
+                self.assertEqual(code, expected)
+                status = replay.conclude(work, code)
         self.assertFalse(list(work.rglob("verified.json")))
         self.assertFalse(list(work.rglob("complete.json")))
         self.assertFalse((work/"candidate").exists())
-        status = replay.conclude(work, code)
         self.assertEqual(status, 0 if expected == "exact" else 1)
         out = io.StringIO()
         outcome = "failure" if status else "success"
         with patch.dict(os.environ, dict(env, RUNNER_TEMP=str(work.parent), REPLAY_OUTCOME=outcome)), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(replay.explain(), status)
-        self.assertIn(inventory.MESSAGES[expected], out.getvalue())
         self.assertEqual("::error::" in out.getvalue(), bool(status))
         self.assertNotIn("InteropVeil", out.getvalue())
+        self.assertNotIn("DO_NOT_EMIT", out.getvalue())
+        if interrupted:
+            self.assertIn(expected, out.getvalue())
+            self.assertNotIn(inventory.MESSAGES["pair"], out.getvalue())
+            self.assertNotIn(inventory.MESSAGES["exact"], out.getvalue())
+            self.assertEqual("Expected 63, observed 65" in out.getvalue(), names == gate.OLD + PAIR)
+            return
+        self.assertIn(inventory.MESSAGES[expected], out.getvalue())
         if case == "stock":
             self.assertFalse((work/"shape.json").exists())
             self.assertFalse((work/"diagnostic/finding.json").exists())

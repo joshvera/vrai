@@ -19,9 +19,35 @@ import runner
 TEMPLATE = gate.AUDITOR.with_name("Inventory.lean.in")
 SHAPES = {
     "exact": "Build log has the exact 63 required roots.",
-    "pair": "Build log has all 63 roots plus the two predicted equations.",
-    "other": "Build log has a different parent inventory.",
+    "pair": "Parent inventory refused. Expected 63, observed 65 in the build log "
+            "(all required roots plus the predicted equation pair).",
+    "other": "Parent inventory refused. Build log has a different set of missing or extra roots.",
 }
+
+# Persist the boundary before crossing it. Even a killed observer cannot erase
+# the parser's independent decision. Never expose paths, stderr or exceptions.
+STEPS = {
+    "module": "parent module validation",
+    "compiler": "Lake compiler check",
+    "prepare": "observer preparation",
+    "invoke": "observer invocation",
+    "exit": "observer command failure",
+    "output": "observer output policy",
+    "snapshot": "snapshot storage check",
+    "integrity": "input integrity recheck",
+    "subject": "parent checkout recheck",
+    "compare": "snapshot validation and inventory comparison",
+    "finding": "private finding storage",
+    "limits": "service limits recheck",
+    "result": "final result recording",
+}
+
+
+def progress(work, step):
+    require(step in STEPS, "unknown replay step")
+    pending = work/"progress.next"
+    hosted.save(pending, step)
+    pending.replace(work/"progress.json")
 
 
 def shape(raw):
@@ -76,11 +102,14 @@ def replay(work, selected):
     checked(hosted.MATRIX, hosted.MATRIX_SHA)
     # Preserve the original parser observation even if the independent import fails.
     hosted.save(work/"shape.json", shape(raw))
+    progress(work, "module")
     module = project/".lake/build/lib/lean/InteropVeil.olean"
     require(module.resolve(strict=True) == module and module.stat().st_size > 0, "module")
     module_sha = runner.sha(module)
+    progress(work, "compiler")
     active = subprocess.check_output(commands["parent-lake-lean"], cwd=project)
     require(active == version, "Lake compiler drift")
+    progress(work, "prepare")
     template = TEMPLATE.read_text()
     require(template.count("[ROOTS]") == 1, "observer template")
     source = private/"Inventory.lean"
@@ -101,19 +130,30 @@ def replay(work, selected):
             and stat.S_IMODE(original.st_mode) == 0o700, "observer directory")
     env = dict(os.environ, VEIL_PRIVATE_DIR=str(directory),
                VEIL_INPUT_SHA256=gate.inventory_digest(inputs))
-    observer = subprocess.run(observe, cwd=project, env=env, check=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    progress(work, "invoke")
+    try:
+        observer = subprocess.run(observe, cwd=project, env=env, check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError:
+        progress(work, "exit")
+        raise
+    progress(work, "output")
     if observer.stdout:
         gate.clean_output(observer.stdout, observer.returncode)
+    progress(work, "snapshot")
     evidence = snapshot(directory, original)
+    progress(work, "integrity")
     checked(private/"inputs.json", input_sha)
     checked(gate.HERE/"inputs.sha256", inputs["seals"])
     checked(log, build_sha)
     checked(source, inputs["observer"])
     require(runner.sha(module) == module_sha and binaries == {n: runner.sha(tool/n) for n in binaries},
             "observer input drift")
+    progress(work, "subject")
     hosted.verify(parent, gate.PARENT)
+    progress(work, "compare")
     code = inventory.compare(raw, evidence, inputs)
+    progress(work, "finding")
     hosted.save(private/"finding.json", dict(inputs=gate.inventory_digest(inputs),
                 snapshot=digest(evidence), observation=code))
     return code
@@ -128,11 +168,13 @@ def main():
     # Use the same plain build output policy as hosted.execute.
     os.environ.update(NO_COLOR="1", TERM="dumb")
     code = replay(work, selected)
+    progress(work, "limits")
     check_replay_limits()
     return conclude(work, code)
 
 
 def conclude(work, code):
+    progress(work, "result")
     hosted.save(work/"observation.json", code)
     return 0 if code == "exact" else 1
 
@@ -157,9 +199,11 @@ def explain():
                                            + "-" + selected["GITHUB_RUN_ATTEMPT"])
     result = read_code(work/"shape.json", SHAPES)
     code = read_code(work/"observation.json", inventory.MESSAGES)
+    stage = read_code(work/"progress.json", STEPS)
+    outcome = os.environ["REPLAY_OUTCOME"]
     if result in SHAPES:
-        print(SHAPES[result])
-    if result == code == "exact" and os.environ["REPLAY_OUTCOME"] == "success":
+        print(("" if result == "exact" else "::error::") + SHAPES[result])
+    if result == code == "exact" and outcome == "success" and stage == "result":
         print(inventory.MESSAGES["exact"])
         return 0
     consistent = {
@@ -167,9 +211,14 @@ def explain():
         "other": {"absent", "non-theorem", "mixed", "extra", "substitution", "disagreement"},
         "invalid": {"argv"},
     }
-    if code not in consistent[result] or os.environ["REPLAY_OUTCOME"] != "failure":
-        code = "invalid"
-    print("::error::" + inventory.MESSAGES[code])
+    if code in consistent[result] and outcome == "failure" and stage == "result":
+        print("::error::" + inventory.MESSAGES[code])
+    elif result in SHAPES:
+        detail = ("Last recorded step was " + STEPS[stage] + "." if stage in STEPS
+                  else "No valid progress marker was recorded.")
+        print("::error::Follow-up has no valid independent result. " + detail)
+    else:
+        print("::error::No valid parent build inventory result was recorded.")
     return 1
 
 
