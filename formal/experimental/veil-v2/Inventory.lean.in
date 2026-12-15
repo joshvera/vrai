@@ -37,7 +37,7 @@ run_cmd
     if size > 1048576 then throwError "inventory snapshot too large"
     h.putStrLn line
     return size
-  let mut used ← emit 0 <| Json.mkObj [("case", Json.str "parent"), ("inputs", Json.str bind),
+  let mut used ← emit 0 <| Json.mkObj [("case", Json.str "[CASE]"), ("inputs", Json.str bind),
     ("version", Json.str Lean.versionString), ("revision", Json.str Lean.githash),
     ("literals", Json.arr literals)]
   -- The consumer checks unique structural identities and hashes sorted keys.

@@ -2,6 +2,11 @@ name: Experimental Veil V2 verification
 on:
   workflow_dispatch:
     inputs:
+      compare_candidate:
+        description: 'Compare the pinned parent and candidate with both equation types checked. Source-only diagnostics, no receipt. Leave observer_only off.'
+        type: boolean
+        required: false
+        default: false
       observer_only:
         description: 'Run the imported parent observer once. Retain filtered diagnostics even on success. No adapter verification.'
         type: boolean
@@ -30,6 +35,7 @@ jobs:
       github.repository == 'joshvera/vrai' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
+      inputs.compare_candidate == false &&
       inputs.observer_only == false &&
       inputs.recovery_head == '' &&
       github.event.repository.default_branch == 'main' &&
@@ -60,7 +66,7 @@ jobs:
           if [[ "$GITHUB_JOB" == observer ]]; then exec >/dev/null 2>&1; fi
           audit=formal/experimental/veil-v2/AuditV2.lean
           [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
-          echo 'dbae9f9432b89d401abf8a44df6db34c4d9399c39927a3aa431301513cacc31b  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          echo '50e2f6bb8df0c1d7d5cdfe777e8fff0652e71c4fc219765d252d6f0131c5470b  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
           sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
@@ -101,6 +107,7 @@ jobs:
   inventory:
     name: Experimental parent inventory only
     if: >-
+      inputs.compare_candidate == false &&
       inputs.observer_only == false &&
       github.repository == 'joshvera/vrai' &&
       github.event_name == 'workflow_dispatch' &&
@@ -142,7 +149,7 @@ jobs:
           (inputs.observer_only && steps.replay.outcome == 'success' && success()))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
-        with:
+        with: &diagnostic_files
           name: veil-inventory-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/veil-inventory-${{ github.run_id }}-${{ github.run_attempt }}.json
           if-no-files-found: error
@@ -156,6 +163,7 @@ jobs:
   observer:
     name: Experimental observer command only
     if: >-
+      inputs.compare_candidate == false &&
       inputs.observer_only == true &&
       github.repository == 'joshvera/vrai' &&
       github.event_name == 'workflow_dispatch' &&
@@ -178,3 +186,39 @@ jobs:
           REPLAY_OUTCOME: ${{ steps.replay.outcome }}
         run: python3 -I -B ci/experimental/veil-v2/replay.py --observer-status
       - *inventory_diagnostics
+
+  compare:
+    name: Experimental Veil equation and candidate comparison
+    if: >-
+      inputs.compare_candidate == true &&
+      github.repository == 'joshvera/vrai' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/veil-recovery' &&
+      github.event.repository.default_branch == 'main' &&
+      github.workflow_sha == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 335
+    env: *recovery_env
+    steps:
+      - *recovery_admission
+      - name: Reject conflicting observer-only dispatch
+        if: inputs.observer_only
+        run: exit 1
+      - *checkout
+      - *integrity
+      - name: Compare both cold imports and audit the four additions
+        id: replay
+        timeout-minutes: 310
+        working-directory: ci/experimental/veil-v2
+        shell: bash
+        run: bash launch.sh inventory
+      - name: Report only the comparison outcome or failing stage
+        if: always() && steps.integrity.outcome == 'success'
+        env:
+          REPLAY_OUTCOME: ${{ steps.replay.outcome }}
+        run: python3 -I -B ci/experimental/veil-v2/replay.py --comparison-status
+      - name: Retain the filtered comparison summary
+        if: always() && steps.integrity.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 5
+        with: *diagnostic_files

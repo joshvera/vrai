@@ -20,6 +20,8 @@ FAMILIES = {
     "type": rb"type mismatch|typemismatch|failed to synthesize|application type|invalid dotted",
 }
 SPECIAL = {
+    "equation-type": rb"wrong equation type|wrong structural definition",
+    "equation-missing": rb"missing translation|missing equation|missing structural body",
     "memory": rb"out of memory|memory (?:limit|exhausted)|excessive memory|bad_alloc",
     "heartbeat": rb"heartbeats|deterministic timeout",
     "stack": rb"stack overflow|recursion depth",

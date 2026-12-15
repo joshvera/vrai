@@ -28,9 +28,9 @@ def replay_dispatch(env):
     expected.update(GITHUB_REF=branch, VEIL_MODE="source-only")
     head = env.get("GITHUB_SHA", "")
     job = env.get("GITHUB_JOB")
-    if (job not in ("inventory", "observer") or any(env.get(k) != v for k, v in expected.items())
+    if (job not in ("inventory", "observer", "compare") or any(env.get(k) != v for k, v in expected.items())
             or not re.fullmatch("[0-9a-f]{40}", head) or env.get("RECOVERY_HEAD") != head):
-        raise RuntimeError("expected pinned parent-only recovery dispatch")
+        raise RuntimeError("expected pinned recovery dispatch")
     return run_identity(env, dict(expected, GITHUB_SHA=head, RECOVERY_HEAD=head, GITHUB_JOB=job))
 
 

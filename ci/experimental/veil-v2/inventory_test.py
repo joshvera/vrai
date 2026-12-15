@@ -108,6 +108,8 @@ class ObserverStatus(unittest.TestCase):
             (1, b"input file must be contained in root directory", "module-root"),
             (1, b"unrecognized option", "arguments"),
             (1, b"out of memory", "memory"),
+            (1, b"Inventory.lean:59:0: error: wrong equation type", "equation-type"),
+            (1, b"Inventory.lean:59:0: error: missing structural body", "equation-missing"),
             (1, b"Stack overflow", "stack"),
             (-9, b"out of memory", "signal"),
             (137, b"", "empty"),
@@ -303,6 +305,118 @@ class Inventory(unittest.TestCase):
             self.assertIn("service limits recheck", out.getvalue())
             self.assertNotIn(inventory.MESSAGES["exact"], out.getvalue())
 
+    def test_paired_replay_requires_two_bound_imports_and_exact_audit(self):
+        for fault, reason in [
+            ("none", None), ("one-equation", "comparison identities"),
+            ("substitution", "comparison identities"), ("missing-new", "comparison identities"),
+            ("dependency", "shared dependencies"), ("equation-dependency", "shared dependencies"),
+            ("stale", "foreign observer"), ("missing-type-check", "equation check"),
+            ("unmatched-import", "comparison fingerprint"), ("short-audit", "missing or extra audit"),
+            ("wrong-argv", "wrong build argv"), ("lost-marker", "incomplete"),
+        ]:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as td:
+                self.paired(Path(td).resolve()/"veil-v2-1-1", fault, reason)
+
+    def paired(self, work, fault, reason):
+        # Exercise admission, both matrices, captures, comparisons and the
+        # summary. Only the hosted checkouts and Lean processes are fixtures.
+        for case in ("parent", "candidate"):
+            (work/case/hosted.PROJECT).mkdir(parents=True)
+        (work/"tool/bin").mkdir(parents=True)
+        for binary in ("lean", "lake"):
+            (work/"tool/bin"/binary).write_bytes(binary.encode())
+        env = dict(environment(), GITHUB_JOB="compare", RUNNER_TEMP=str(work.parent))
+        version = f"Lean (version 4.35.0, test, commit {inventory.REVISION}, Release)\n".encode()
+        run = subprocess.run
+        imports = []
+
+        def external(args, **kw):
+            if args[0] == "bash":
+                return run(args, **kw)
+            if args[-1] == "--version":
+                return subprocess.CompletedProcess(args, 0, version)
+            case = kw["cwd"].relative_to(work).parts[0]
+            candidate = case == "candidate"
+            names = gate.OLD + PAIR
+            if candidate:
+                names += gate.NEW
+                if fault == "one-equation":
+                    names = gate.OLD + PAIR[:1] + gate.NEW
+                if fault == "substitution":
+                    names = gate.OLD[:-1] + ("InteropVeil.fake",) + PAIR + gate.NEW
+                if fault == "missing-new":
+                    names = names[:-1]
+            changed = ({"dependency": LAST, "equation-dependency": PAIR[0]}.get(fault)
+                       if candidate else None)
+            if args[-1] == "build":
+                module = kw["cwd"]/".lake/build/lib/lean/InteropVeil.olean"
+                module.parent.mkdir(parents=True)
+                module.write_bytes(case.encode())
+                data = build(names)
+                if changed:
+                    data = data.replace(f"'{changed}' depends on axioms: [propext]".encode(),
+                                        f"'{changed}' depends on axioms: [Quot.sound]".encode())
+                kw["stdout"].write(data)
+                if candidate and fault == "wrong-argv":
+                    args = ["lake", "build"]
+                return subprocess.CompletedProcess(args, 0)
+            if args[-1] == str(gate.AUDITOR):
+                self.assertTrue(candidate)
+                self.assertEqual(list(args[:-1]), ["lake", "--no-cache", "env", "lean", "-j1",
+                                                 "-M3072", "-DElab.async=false"])
+                roots = gate.NEW[:-1] if fault == "short-audit" else gate.NEW
+                data = "".join(f"PASS {n} [propext]\n'{n}' depends on axioms: [propext]\n"
+                               for n in roots).encode()
+                kw["stdout"].write(data)
+                return subprocess.CompletedProcess(args, 0)
+            imports.append(case)
+            self.assertIn("Structural.eqnInfoExt", Path(args[-1]).read_text())
+            binding = kw["env"]["VEIL_INPUT_SHA256"]
+            doc = snapshot(binding, names)
+            doc["case"] = case
+            doc["literals"] = [member["kernel"] for member in doc["members"]]
+            if candidate and fault == "stale":
+                doc["case"] = "parent"
+            for member in doc["members"]:
+                if member["kernel"]["rendered"] == changed:
+                    member["deps"] = ["Quot.sound"]
+            if candidate and fault == "unmatched-import":
+                doc["members"][0]["deps"] = []
+            path = Path(kw["env"]["VEIL_PRIVATE_DIR"])/"observer.jsonl"
+            path.write_bytes(stream(doc))
+            path.chmod(0o600)
+            if not (candidate and fault == "missing-type-check"):
+                kw["stdout"].write(b"VEIL-EQUATIONS-CHECKED\n")
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.dict(os.environ, env), patch.object(Path, "cwd", return_value=work), \
+                patch.object(limits, "check_service", side_effect=lambda selected, _: selected), \
+                patch.object(replay.runner, "provision", return_value=inventory.REVISION), \
+                patch.object(hosted, "verify", return_value=gate.PINS["git"]), \
+                patch.object(subprocess, "run", external), contextlib.redirect_stderr(io.StringIO()):
+            if reason and fault != "lost-marker":
+                with self.assertRaisesRegex(ValueError, reason):
+                    replay.main()
+            else:
+                self.assertEqual(replay.main(), 0)
+                self.assertEqual(imports, ["parent", "candidate"])
+        self.assertFalse(list(work.rglob("verified.json")))
+        self.assertFalse(list(work.rglob("complete.json")))
+        if fault == "lost-marker":
+            (work/"candidate-check"/"observer-exit.json").unlink()
+        env["REPLAY_OUTCOME"] = "failure" if reason and fault != "lost-marker" else "success"
+        result = run([sys.executable, "-I", "-B", str(Path(replay.__file__)), "--comparison-status"],
+                     env=env, capture_output=True)
+        self.assertEqual(result.returncode, int(bool(reason)))
+        raw = (work.parent/"veil-inventory-1-1.json").read_bytes()
+        self.assertNotIn(b"InteropVeil", raw + result.stdout + result.stderr)
+        summary = json.loads(raw)
+        self.assertEqual(summary["class"], "incomplete" if reason else "compared")
+        if not reason:
+            self.assertEqual(summary["strict_inventory"], "refused")
+            self.assertEqual(summary["head"], env["GITHUB_SHA"])
+            self.assertEqual(summary["job"], "compare")
+
     def test_parent_replay(self):
         for case, names, expected in [
             ("direct", gate.OLD, "exact"),
@@ -319,7 +433,7 @@ class Inventory(unittest.TestCase):
              "substitution"),
             ("different", gate.OLD + PAIR, "disagreement"),
             ("stock", gate.OLD, "argv"),
-            ("missing-module", gate.OLD + PAIR, "parent module"),
+            ("missing-module", gate.OLD + PAIR, "subject module"),
             ("failed-import", gate.OLD + PAIR, "observer command failure"),
             ("admission", gate.OLD + PAIR, "observer output policy"),
             ("oversized", gate.OLD + PAIR, "observer output policy"),

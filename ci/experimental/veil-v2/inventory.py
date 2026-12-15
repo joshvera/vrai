@@ -51,17 +51,17 @@ class FooterError(ValueError):
     """The observer did not finish a complete, bound namespace walk."""
 
 
-def observation(raw, binding):
+def observation(raw, binding, case="parent", roots=gate.OLD):
     # Keep the bounded original bytes for the evidence digest, decode one member at a time.
     require(len(raw) <= SNAPSHOT_BYTES and raw.endswith(b"\n"), "truncated or oversize stream")
     lines = io.BytesIO(raw)
     doc = json.loads(lines.readline().decode(), object_pairs_hook=unique)
     require(type(doc) is dict and set(doc) == {"case", "version", "revision", "inputs", "literals"}
-            and doc["case"] == "parent" and doc["version"] == "4.35.0"
+            and doc["case"] == case and doc["version"] == "4.35.0"
             and doc["revision"] == REVISION and doc["inputs"] == binding,
             "foreign observer")
     literals = doc["literals"]
-    require([identity(r) for r in literals] == [tuple(n.split(".")) for n in gate.OLD],
+    require([identity(r) for r in literals] == [tuple(n.split(".")) for n in roots],
             "literal inventory")
     required = {tuple(r["query"]): r for r in literals}
     seen, visible = set(), {}
@@ -96,7 +96,7 @@ def observation(raw, binding):
     for key, row in required.items():
         require(row["present"] == (key in seen), "literal vs fold")
     require(any(visible.values()), "empty observer dependencies")
-    return dict(zip(gate.OLD, literals, strict=True)), gate.inventory_digest(visible)
+    return dict(zip(roots, literals, strict=True)), visible
 
 
 def compare(build, snapshot, inputs):
@@ -105,7 +105,8 @@ def compare(build, snapshot, inputs):
             inputs["argv"] == ["lake", "--no-cache", "build"], "wrong build argv")
     require(inputs["build"] == gate.digest(build), "build drift")
     binding = gate.inventory_digest(inputs)
-    literals, observed = observation(snapshot, binding)
+    literals, visible = observation(snapshot, binding)
+    observed = gate.inventory_digest(visible)
     try:
         parsed = gate.reports(build, 0, "parent")
     except gate.ParentInventoryError as failure:
@@ -124,3 +125,41 @@ def compare(build, snapshot, inputs):
             return "mixed"
         return "absent" if absent else "non-theorem"
     return "exact" if gate.inventory_digest(parsed) == observed else "disagreement"
+
+
+def comparison_roots(case):
+    require(case in ("parent", "candidate"), "foreign subject")
+    return gate.OLD + tuple(sorted(PAIR)) + (gate.NEW if case == "candidate" else ())
+
+
+def comparison_fingerprint(build, case):
+    """Require the exact diagnostic inventory before attempting the import."""
+    roots = comparison_roots(case)
+    # The parent parser already checks every row and fingerprints the entire
+    # unmodified log inventory, including all rejected extras and their axioms.
+    try:
+        gate.reports(build, 0, "parent")
+    except gate.ParentInventoryError as error:
+        require(not error.missing and error.extra == set(roots) - set(gate.OLD),
+                "comparison identities")
+        return error.fingerprint
+    else:
+        raise ValueError("comparison identities")
+
+
+def comparison_rows(build, snapshot, inputs, previous):
+    """Corroborate a strict refusal without changing the receipt-producing parser."""
+    case = inputs["case"]
+    roots = comparison_roots(case)
+    require((case == "parent") == (previous is None), "wrong comparison order")
+    require(inputs["mode"] == "source-only" and inputs["argv"] == ["lake", "--no-cache", "build"],
+            "wrong build argv")
+    require(inputs["build"] == gate.digest(build), "build drift")
+    require(inputs["baseline"] == gate.inventory_digest(previous), "comparison baseline drift")
+    _, rows = observation(snapshot, gate.inventory_digest(inputs), case, roots)
+    require(set(rows) == set(roots) and gate.inventory_digest(rows) == inputs["fingerprint"],
+            "comparison fingerprint")
+    if previous is not None:
+        require({n: rows[n] for n in comparison_roots("parent")} == previous,
+                "shared dependencies changed")
+    return rows
