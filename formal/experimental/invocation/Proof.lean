@@ -1,6 +1,4 @@
-import Pipeline.Lowering.Verdict
-import Cert.Closure
-import Cert.Spock
+import Bridge
 import SpockIR.ValueJson
 
 /-! Experimental #273. An explicit finite safety certificate for the single-process
@@ -124,11 +122,6 @@ def plain (c : Ctx) : Bool :=
     m.inductive_.isEmpty && m.fair.isEmpty && m.refinements.isEmpty &&
     emptyArray m.properties && emptyArray m.fairness && !m.invariants.isEmpty
 
-open LeslieSim (LiveOracle LCert FairSpec always_action_iff)
-
-/-- Cert enumerates lists. Keep failure observable in initOK and nodeOK. -/
-def rows (r : SpockIR.M (List Val)) : List Val := r.toOption.getD []
-
 def initOK (c : Ctx) : Bool :=
   c.initStates.toOption.any fun l =>
     !l.isEmpty && l.all fun x => SpockIR.holds (c.stateIn x)
@@ -141,123 +134,14 @@ def nodeOK (c : Ctx) (x : Val) : Bool :=
   localFacts c x && (c.successors x).toOption.any fun ys =>
     (!c.prog.model.deadlock || !ys.isEmpty) && ys.all fun y => SpockIR.holds (c.inModel x y)
 
-def spec (c : Ctx) : FairSpec Val where
-  init := fun x => x ∈ rows c.initStates ∧ c.stateIn x = .ok true
-  next := fun x y => y ∈ rows (c.successors x) ∧ c.inModel x y = .ok true
-
-/-- The observation must be true at every node. No fairness or refinement claim. -/
-def oracle (c : Ctx) : LiveOracle Val Unit Bool Empty Empty where
-  concrete := spec c
-  abstract := { init := fun _ => True, next := fun _ _ => True }
-  obs_c := nodeOK c
-  obs_a := fun _ => true
-  A := Empty.elim
-  inits := rows c.initStates
-  inits_complete := fun _ h => h.1
-  succ := fun x => rows (c.successors x)
-  succ_complete := fun _ _ h => h.1
-  initB := fun _ => true
-  initB_sound := fun _ _ => trivial
-  nextB := fun _ _ => true
-  nextB_sound := fun _ _ _ => trivial
-  idx := []
-  idx_complete := fun i => nomatch i
-  AB := Empty.elim
-  AB_sound := fun i => nomatch i
-  enB := Empty.elim
-  enB_complete := fun i => nomatch i
-  H := Empty.elim
-  sf := Empty.elim
-  HB := Empty.elim
-  HB_complete := fun i => nomatch i
-  HenB := Empty.elim
-  HenB_sound := fun i => nomatch i
-
-/-- Untrusted positional hints. Missing entries are out of bounds. -/
-structure Links where
-  roots : List Nat
-  edges : List (List Nat)
-
-def graph (xs : List Val) (p : Links) : LCert Val Unit Empty Empty where
-  size := xs.length
-  st := fun n => (xs[n]?).getD default
-  rep := fun _ => ()
-  ini := fun k => p.roots.getD k xs.length
-  tgt := fun n k => (p.edges.getD n []).getD k xs.length
-  seg := fun _ _ => [(), ()]
-  wit := Empty.elim
-  q := Empty.elim
-  strong := Empty.elim
-  depth := 0
-  lv := Empty.elim
-
-/-- Only a producer. Cert checks all indices and full state equality independently. -/
-def propose (c : Ctx) (xs : List Val) : Links :=
-  let locate := fun y => xs.findIdx fun z => decide (z = y)
-  ⟨(rows c.initStates).map locate, xs.map fun x => (rows (c.successors x)).map locate⟩
-
 def admissible (c : Ctx) (xs : List Val) : Bool :=
   plain c && decide xs.Nodup && unrestricted c &&
     (c.prog.model.assumptions.all fun f => SpockIR.holds (Pipeline.IR.closedPred c f)) &&
     c.prog.ownStepProps.isEmpty
 
-def checkWith (c : Ctx) (xs : List Val) (p : Links) : Bool :=
-  admissible c xs && initOK c && (oracle c).safeOK (graph xs p)
-
-def check (c : Ctx) (xs : List Val) : Bool := checkWith c xs (propose c xs)
-
-/-- Every reachable IR state lies on a stutter-extended safety behavior of the oracle. -/
-theorem behavior (h : IRReach c x) :
-    ∃ (e : LeslieSim.exec Val) (t : Nat), (spec c).toSpec.safety_stutter e ∧ e t = x := by
-  induction h with
-  | @init l a eq mem ok =>
-    refine ⟨fun _ => a, 0, ⟨?_, always_action_iff.mpr (fun _ => Or.inr rfl)⟩, rfl⟩
-    change a ∈ rows c.initStates ∧ c.stateIn a = .ok true
-    rw [eq]
-    exact ⟨mem, ok⟩
-  | @step a b l _ eq mem ok ih =>
-    obtain ⟨e, t, ⟨first, steps⟩, last⟩ := ih
-    let f : LeslieSim.exec Val := fun k => if k ≤ t then e k else b
-    have outside : ¬ t + 1 ≤ t := Nat.not_succ_le_self t
-    have endpoint : f (t + 1) = b := ite_eq_right outside
-    refine ⟨f, t + 1, ⟨?_, always_action_iff.mpr ?_⟩, endpoint⟩
-    · change (spec c).init (f 0)
-      rw [show f 0 = e 0 by simp [f]]
-      exact first
-    · intro k
-      change (spec c).next (f k) (f (k + 1)) ∨ f k = f (k + 1)
-      by_cases lt : k < t
-      · simp only [f, ite_eq_left (show k ≤ t by omega), ite_eq_left (show k + 1 ≤ t by omega)]
-        exact always_action_iff.mp steps k
-      by_cases same : k = t
-      · subst k
-        rw [show f t = a by simp [f, last], endpoint]
-        left
-        change b ∈ rows (c.successors a) ∧ c.inModel a b = .ok true
-        rw [eq]
-        exact ⟨mem, ok⟩
-      · right
-        have hk : ¬ k ≤ t := by omega
-        have hk' : ¬ k + 1 ≤ t := by omega
-        exact (show f k = b from ite_eq_right hk).trans (show f (k + 1) = b from ite_eq_right hk').symm
-
-variable {p : Links}
-
-/-- Cert.Closure supplies all path-to-node reasoning, for any proposed indices. -/
-theorem reached (hs : (oracle c).safeOK (graph xs p) = true) (h : IRReach c x) :
-    x ∈ xs ∧ nodeOK c x = true := by
-  obtain ⟨e, t, run, last⟩ := behavior h
-  obtain ⟨n, hn, he⟩ := LiveOracle.run_node hs run t
-  have eq : (graph xs p).st n = x := he.trans last
-  rw [← eq]
-  constructor
-  · change (xs[n]?).getD default ∈ xs
-    have lt : n < xs.length := hn
-    rw [List.getElem?_eq_getElem lt]
-    exact List.getElem_mem lt
-  · have node := LiveOracle.safe_node hs hn
-    simp only [LiveOracle.checkNode, Bool.and_eq_true, decide_eq_true_eq] at node
-    exact node.1.1
+/-- The bridge enumerates only admitted edges. Check raw evaluations before closure. -/
+def check (c : Ctx) (xs : List Val) : Bool :=
+  admissible c xs && initOK c && xs.all (nodeOK c) && Certificate273.closure c xs
 
 theorem answered {α : Type} {r : SpockIR.M α} {p : α → Bool}
     (h : r.toOption.any p = true) : ∃ a, r = .ok a ∧ p a = true := by
@@ -285,18 +169,18 @@ theorem expand_ok (ht : unrestricted c = true) (hp : c.prog.ownStepProps = [])
     · intro _ g hg
       simp [hp] at hg
 
-theorem sound_with (h : checkWith c xs p = true) :
+theorem sound (h : check c xs = true) :
     (∀ x, IRReach c x → x ∈ xs) ∧ IRSafe c := by
-  unfold checkWith admissible at h
+  unfold check admissible at h
   simp only [Bool.and_eq_true, List.all_eq_true, SpockIR.holds_iff, List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨_, _⟩, ht⟩, ha⟩, hp⟩, hi⟩, hs⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨_, _⟩, ht⟩, ha⟩, hp⟩, hi⟩, nodes⟩, hc⟩ := h
+  refine Certificate273.cover_sound hc ha ?_ (fun y hy => expand_ok ht hp (nodes y hy))
   unfold initOK at hi
   obtain ⟨l, hl, ok⟩ := answered hi
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
     List.all_eq_true, SpockIR.holds_iff] at ok
   obtain ⟨ne, initial⟩ := ok
-  refine ⟨fun _ hx => (reached hs hx).1, ha, ⟨l, hl, ?_, ?_⟩,
-    fun _ hx => expand_ok ht hp (reached hs hx).2⟩
+  refine ⟨l, hl, ?_, ?_⟩
   · obtain ⟨y, hy⟩ := List.exists_mem_of_ne_nil l ne
     exact ⟨y, hy, initial y hy⟩
   · intro y hy
@@ -305,10 +189,6 @@ theorem sound_with (h : checkWith c xs p = true) :
     intro excluded
     rw [admitted] at excluded
     cases excluded
-
-theorem sound (h : check c xs = true) :
-    (∀ x, IRReach c x → x ∈ xs) ∧ IRSafe c :=
-  sound_with (p := propose c xs) h
 
 end Pipeline.Lowering.NativeCover
 
@@ -367,20 +247,95 @@ def writeRow : Val := .struct 2 [.int 0, .map [(.atom 0 0, .ctor 1 1 [])], .map 
 def doneRow : Val := .struct 2 [.int 1, .map [(.atom 0 0, .ctor 1 2 [])], .map [(.atom 0 0, .int 0)]]
 def supplied : List Val := [readRow, writeRow, doneRow]
 
+/-- Observed explicit-search inputs plus the requested property and IR deadlock flag.
+    The external replay checks the parsed source separately. -/
+structure Settings where
+  entry : String
+  root : String
+  model : String
+  property : String
+  deadlock : Bool
+  backend : String
+  workers : Nat
+  cache : Bool
+  gpu : Bool
+  progress : Bool
+  coi : Bool
+  por : Bool
+  max_distinct : Option Nat
+  expected_distinct : Option Nat
+  total_actions : List Nat
+  deriving Lean.ToJson
+
+def observed : Settings where
+  entry := "specs/lost_update.spock"
+  root := "specs"
+  model := "one_proc"
+  property := "State::no_lost_update"
+  deadlock := false
+  backend := "Vm"
+  workers := 1
+  cache := false
+  gpu := false
+  progress := false
+  coi := false
+  por := false
+  max_distinct := none
+  expected_distinct := none
+  total_actions := [0]
+
+def explicitProfile (s : Settings) : Bool :=
+  s.entry == "specs/lost_update.spock" && s.root == "specs" &&
+    s.backend == "Vm" && s.workers == 1 && !s.cache && !s.gpu && !s.progress &&
+    !s.coi && !s.por && s.max_distinct.isNone && s.expected_distinct.isNone &&
+    s.total_actions == [0] && !s.deadlock
+
+/-- Bind the selection to the program being loaded, including the name at slot zero. -/
+def selected (s : Settings) (p : SpockIR.Program) : Prop :=
+  p.model.name = s.model ∧ p.model.deadlock = s.deadlock ∧ p.model.invariants = [0] ∧
+    (p.fns[0]?).map (·.name) = some s.property
+
+instance (s : Settings) (p : SpockIR.Program) : Decidable (selected s p) := by
+  unfold selected
+  infer_instance
+
+def verify (s : Settings) (p : SpockIR.Program) (states : List Val) : Bool :=
+  explicitProfile s && decide (selected s p) &&
+    (Ctx.load p).toOption.any fun c => check c states
+
+theorem verify_sound {s : Settings} {p : SpockIR.Program} {states : List Val}
+    (h : verify s p states = true) :
+    explicitProfile s = true ∧ selected s p ∧
+      ∃ c, Ctx.load p = .ok c ∧ (∀ x, IRReach c x → x ∈ states) ∧ IRSafe c := by
+  simp only [verify, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨profile, selection⟩, loaded⟩ := h
+  obtain ⟨c, hc, ok⟩ := answered loaded
+  exact ⟨profile, selection, c, hc, sound ok⟩
+
 /- Cross-check the literal term with the repository decoders as an executable control.
    The kernel proof below uses the constructors and never depends on this computation. -/
 def sameInput : Bool :=
   let raw := "{\"files\":[\"specs/lost_update.spock\",\"specs/rules.spock\"],\"tys\":[\"Bool\",\"Int\",{\"Def\":0},{\"Def\":1},{\"Map\":[2,3]},{\"Map\":[2,1]},{\"Def\":2}],\"types\":[{\"name\":\"Proc\",\"kind\":{\"Atoms\":[\"a\"]},\"span\":{\"file\":0,\"lo\":200,\"hi\":210}},{\"name\":\"Pc\",\"kind\":{\"Variant\":[{\"name\":\"Read\",\"fields\":[],\"span\":{\"file\":0,\"lo\":224,\"hi\":228}},{\"name\":\"Write\",\"fields\":[],\"span\":{\"file\":0,\"lo\":231,\"hi\":236}},{\"name\":\"Done\",\"fields\":[],\"span\":{\"file\":0,\"lo\":239,\"hi\":243}}]},\"span\":{\"file\":0,\"lo\":212,\"hi\":243}},{\"name\":\"State\",\"kind\":{\"Struct\":[{\"name\":\"x\",\"ty\":1,\"span\":{\"file\":0,\"lo\":264,\"hi\":270}},{\"name\":\"pc\",\"ty\":4,\"span\":{\"file\":0,\"lo\":276,\"hi\":293}},{\"name\":\"reg\",\"ty\":5,\"span\":{\"file\":0,\"lo\":299,\"hi\":318}}]},\"span\":{\"file\":0,\"lo\":245,\"hi\":321}}],\"consts\":[],\"fns\":[{\"name\":\"State::no_lost_update\",\"params\":1,\"locals\":[{\"name\":\"self\",\"ty\":6,\"span\":{\"file\":0,\"lo\":974,\"hi\":978}},{\"name\":\"p\",\"ty\":2,\"span\":{\"file\":0,\"lo\":1002,\"hi\":1003}}],\"ret\":0,\"body\":{\"kind\":{\"Binary\":[\"Implies\",{\"kind\":{\"Quant\":{\"exists\":false,\"binders\":[[1,{\"Type\":2}]],\"body\":{\"kind\":{\"Binary\":[\"Eq\",{\"kind\":{\"Index\":[{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":1012,\"hi\":1016}},1]},\"ty\":4,\"span\":{\"file\":0,\"lo\":1012,\"hi\":1019}},{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":1020,\"hi\":1021}}]},\"ty\":3,\"span\":{\"file\":0,\"lo\":1012,\"hi\":1022}},{\"kind\":{\"Ctor\":[1,2,[]]},\"ty\":3,\"span\":{\"file\":0,\"lo\":1026,\"hi\":1030}}]},\"ty\":0,\"span\":{\"file\":0,\"lo\":1012,\"hi\":1030}}}},\"ty\":0,\"span\":{\"file\":0,\"lo\":998,\"hi\":1032}},{\"kind\":{\"Call\":[2,[{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":1049,\"hi\":1053}},0]},\"ty\":1,\"span\":{\"file\":0,\"lo\":1049,\"hi\":1055}},{\"kind\":{\"Builtin\":[\"Len\",[{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":1057,\"hi\":1061}},1]},\"ty\":4,\"span\":{\"file\":0,\"lo\":1057,\"hi\":1064}}]]},\"ty\":1,\"span\":{\"file\":0,\"lo\":1057,\"hi\":1070}}]]},\"ty\":0,\"span\":{\"file\":0,\"lo\":1037,\"hi\":1071}}]},\"ty\":0,\"span\":{\"file\":0,\"lo\":998,\"hi\":1071}},\"recursive\":false,\"span\":{\"file\":0,\"lo\":956,\"hi\":1077}},{\"name\":\"State::terminated\",\"params\":1,\"locals\":[{\"name\":\"self\",\"ty\":6,\"span\":{\"file\":0,\"lo\":1097,\"hi\":1101}},{\"name\":\"p\",\"ty\":2,\"span\":{\"file\":0,\"lo\":1125,\"hi\":1126}}],\"ret\":0,\"body\":{\"kind\":{\"Quant\":{\"exists\":false,\"binders\":[[1,{\"Type\":2}]],\"body\":{\"kind\":{\"Binary\":[\"Eq\",{\"kind\":{\"Index\":[{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":1135,\"hi\":1139}},1]},\"ty\":4,\"span\":{\"file\":0,\"lo\":1135,\"hi\":1142}},{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":1143,\"hi\":1144}}]},\"ty\":3,\"span\":{\"file\":0,\"lo\":1135,\"hi\":1145}},{\"kind\":{\"Ctor\":[1,2,[]]},\"ty\":3,\"span\":{\"file\":0,\"lo\":1149,\"hi\":1153}}]},\"ty\":0,\"span\":{\"file\":0,\"lo\":1135,\"hi\":1153}}}},\"ty\":0,\"span\":{\"file\":0,\"lo\":1121,\"hi\":1155}},\"recursive\":false,\"span\":{\"file\":0,\"lo\":1083,\"hi\":1161}},{\"name\":\"rules::right_count\",\"params\":2,\"locals\":[{\"name\":\"x\",\"ty\":1,\"span\":{\"file\":1,\"lo\":15,\"hi\":16}},{\"name\":\"count\",\"ty\":1,\"span\":{\"file\":1,\"lo\":23,\"hi\":28}}],\"ret\":0,\"body\":{\"kind\":{\"Binary\":[\"Eq\",{\"kind\":{\"Local\":0},\"ty\":1,\"span\":{\"file\":1,\"lo\":45,\"hi\":46}},{\"kind\":{\"Local\":1},\"ty\":1,\"span\":{\"file\":1,\"lo\":50,\"hi\":55}}]},\"ty\":0,\"span\":{\"file\":1,\"lo\":45,\"hi\":55}},\"recursive\":false,\"span\":{\"file\":1,\"lo\":0,\"hi\":57}}],\"actions\":[{\"name\":\"State::init\",\"params\":0,\"locals\":[{\"name\":\"p\",\"ty\":2,\"span\":{\"file\":0,\"lo\":431,\"hi\":432}},{\"name\":\"p\",\"ty\":2,\"span\":{\"file\":0,\"lo\":472,\"hi\":473}}],\"body\":{\"Yield\":{\"kind\":{\"Struct\":[2,[{\"kind\":{\"Int\":0},\"ty\":1,\"span\":{\"file\":0,\"lo\":396,\"hi\":397}},{\"kind\":{\"MapOf\":{\"local\":0,\"domain\":{\"Type\":2},\"value\":{\"kind\":{\"Ctor\":[1,0,[]]},\"ty\":3,\"span\":{\"file\":0,\"lo\":422,\"hi\":426}}}},\"ty\":4,\"span\":{\"file\":0,\"lo\":415,\"hi\":440}},{\"kind\":{\"MapOf\":{\"local\":1,\"domain\":{\"Type\":2},\"value\":{\"kind\":{\"Int\":0},\"ty\":1,\"span\":{\"file\":0,\"lo\":466,\"hi\":467}}}},\"ty\":5,\"span\":{\"file\":0,\"lo\":459,\"hi\":481}}]]},\"ty\":6,\"span\":{\"file\":0,\"lo\":373,\"hi\":492}}},\"span\":{\"file\":0,\"lo\":340,\"hi\":498}},{\"name\":\"State::read\",\"params\":2,\"locals\":[{\"name\":\"self\",\"ty\":6,\"span\":{\"file\":0,\"lo\":516,\"hi\":520}},{\"name\":\"p\",\"ty\":2,\"span\":{\"file\":0,\"lo\":522,\"hi\":523}}],\"body\":{\"If\":{\"cond\":{\"kind\":{\"Binary\":[\"Eq\",{\"kind\":{\"Index\":[{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":558,\"hi\":562}},1]},\"ty\":4,\"span\":{\"file\":0,\"lo\":558,\"hi\":565}},{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":566,\"hi\":567}}]},\"ty\":3,\"span\":{\"file\":0,\"lo\":558,\"hi\":568}},{\"kind\":{\"Ctor\":[1,0,[]]},\"ty\":3,\"span\":{\"file\":0,\"lo\":572,\"hi\":576}}]},\"ty\":0,\"span\":{\"file\":0,\"lo\":558,\"hi\":576}},\"then\":{\"Yield\":{\"kind\":{\"Update\":{\"base\":{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":595,\"hi\":599}},\"updates\":[[[{\"Field\":2},{\"Index\":{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":622,\"hi\":623}}}],{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":625,\"hi\":629}},0]},\"ty\":1,\"span\":{\"file\":0,\"lo\":625,\"hi\":631}}],[[{\"Field\":1},{\"Index\":{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":653,\"hi\":654}}}],{\"kind\":{\"Ctor\":[1,1,[]]},\"ty\":3,\"span\":{\"file\":0,\"lo\":656,\"hi\":661}}]]}},\"ty\":6,\"span\":{\"file\":0,\"lo\":586,\"hi\":664}}},\"otherwise\":\"Stop\"}},\"span\":{\"file\":0,\"lo\":504,\"hi\":670}},{\"name\":\"State::write\",\"params\":2,\"locals\":[{\"name\":\"self\",\"ty\":6,\"span\":{\"file\":0,\"lo\":689,\"hi\":693}},{\"name\":\"p\",\"ty\":2,\"span\":{\"file\":0,\"lo\":695,\"hi\":696}}],\"body\":{\"If\":{\"cond\":{\"kind\":{\"Binary\":[\"Eq\",{\"kind\":{\"Index\":[{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":731,\"hi\":735}},1]},\"ty\":4,\"span\":{\"file\":0,\"lo\":731,\"hi\":738}},{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":739,\"hi\":740}}]},\"ty\":3,\"span\":{\"file\":0,\"lo\":731,\"hi\":741}},{\"kind\":{\"Ctor\":[1,1,[]]},\"ty\":3,\"span\":{\"file\":0,\"lo\":745,\"hi\":750}}]},\"ty\":0,\"span\":{\"file\":0,\"lo\":731,\"hi\":750}},\"then\":{\"Yield\":{\"kind\":{\"Update\":{\"base\":{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":769,\"hi\":773}},\"updates\":[[[{\"Field\":0}],{\"kind\":{\"Binary\":[\"Add\",{\"kind\":{\"Index\":[{\"kind\":{\"Field\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":778,\"hi\":782}},2]},\"ty\":5,\"span\":{\"file\":0,\"lo\":778,\"hi\":786}},{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":787,\"hi\":788}}]},\"ty\":1,\"span\":{\"file\":0,\"lo\":778,\"hi\":789}},{\"kind\":{\"Int\":1},\"ty\":1,\"span\":{\"file\":0,\"lo\":792,\"hi\":793}}]},\"ty\":1,\"span\":{\"file\":0,\"lo\":778,\"hi\":793}}],[[{\"Field\":1},{\"Index\":{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":814,\"hi\":815}}}],{\"kind\":{\"Ctor\":[1,2,[]]},\"ty\":3,\"span\":{\"file\":0,\"lo\":817,\"hi\":821}}]]}},\"ty\":6,\"span\":{\"file\":0,\"lo\":760,\"hi\":824}}},\"otherwise\":\"Stop\"}},\"span\":{\"file\":0,\"lo\":676,\"hi\":830}},{\"name\":\"State::next\",\"params\":1,\"locals\":[{\"name\":\"self\",\"ty\":6,\"span\":{\"file\":0,\"lo\":848,\"hi\":852}},{\"name\":\"p\",\"ty\":2,\"span\":{\"file\":0,\"lo\":877,\"hi\":878}},{\"name\":\"(step)\",\"ty\":6,\"span\":{\"file\":0,\"lo\":905,\"hi\":917}},{\"name\":\"(step)\",\"ty\":6,\"span\":{\"file\":0,\"lo\":919,\"hi\":932}}],\"body\":{\"OneOf\":{\"local\":1,\"domain\":{\"Type\":2},\"then\":{\"Any\":[{\"Bind\":{\"local\":2,\"action\":1,\"args\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":905,\"hi\":909}},{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":915,\"hi\":916}}],\"then\":{\"Yield\":{\"kind\":{\"Local\":2},\"ty\":6,\"span\":{\"file\":0,\"lo\":905,\"hi\":917}}}}},{\"Bind\":{\"local\":3,\"action\":2,\"args\":[{\"kind\":{\"Local\":0},\"ty\":6,\"span\":{\"file\":0,\"lo\":919,\"hi\":923}},{\"kind\":{\"Local\":1},\"ty\":2,\"span\":{\"file\":0,\"lo\":930,\"hi\":931}}],\"then\":{\"Yield\":{\"kind\":{\"Local\":3},\"ty\":6,\"span\":{\"file\":0,\"lo\":919,\"hi\":932}}}}}]}}},\"span\":{\"file\":0,\"lo\":836,\"hi\":950}}],\"state\":2,\"model\":{\"name\":\"one_proc\",\"init\":0,\"next\":3,\"assumptions\":[],\"invariants\":[0],\"step_properties\":[],\"constraints\":[],\"step_constraints\":[],\"properties\":[],\"fairness\":[],\"symmetry\":[],\"view\":null,\"deadlock\":false,\"span\":{\"file\":0,\"lo\":1442,\"hi\":1593}}}"
   let values := "[{\"Struct\":[2,[{\"Int\":0},{\"Map\":[[{\"Atom\":[0,0]},{\"Ctor\":[1,0,[]]}]]},{\"Map\":[[{\"Atom\":[0,0]},{\"Int\":0}]]}]]},{\"Struct\":[2,[{\"Int\":0},{\"Map\":[[{\"Atom\":[0,0]},{\"Ctor\":[1,1,[]]}]]},{\"Map\":[[{\"Atom\":[0,0]},{\"Int\":0}]]}]]},{\"Struct\":[2,[{\"Int\":1},{\"Map\":[[{\"Atom\":[0,0]},{\"Ctor\":[1,2,[]]}]]},{\"Map\":[[{\"Atom\":[0,0]},{\"Int\":0}]]}]]}]"
+  let settings := "{\"backend\":\"Vm\",\"cache\":false,\"coi\":false,\"deadlock\":false,\"entry\":\"specs/lost_update.spock\",\"expected_distinct\":null,\"gpu\":false,\"max_distinct\":null,\"model\":\"one_proc\",\"por\":false,\"progress\":false,\"property\":\"State::no_lost_update\",\"root\":\"specs\",\"total_actions\":[0],\"workers\":1}"
   let decoded : Except String Bool := do
     let p ← SpockIR.decodeProgram (← Lean.Json.parse raw)
     let vs ← (← SpockIR.arr (← Lean.Json.parse values)).mapM SpockIR.decodeVal
-    pure ((SpockIR.encodeProgram p).compress == (SpockIR.encodeProgram program).compress &&
+    let actual ← Lean.Json.parse settings
+    pure (actual.compress == (Lean.toJson observed).compress &&
+      (SpockIR.encodeProgram p).compress == (SpockIR.encodeProgram program).compress &&
       decide (vs = supplied))
   decoded.toOption == some true
 
 #guard sameInput
 #guard check captured supplied
+#guard verify observed program supplied
+#guard !verify { observed with workers := 2 } program supplied
+#guard !verify { observed with cache := true } program supplied
+#guard !verify { observed with backend := "Other" } program supplied
+#guard !verify { observed with property := "State::terminated" } program supplied
+#guard !verify { observed with model := "two_proc" } program supplied
+#guard !verify observed program (supplied.take 2)
 
 theorem load_capture : SpockIR.Ctx.load program = .ok captured := by rfl
 
@@ -394,78 +349,59 @@ theorem read_facts : localFacts captured readRow = true := by decide +kernel
 theorem write_facts : localFacts captured writeRow = true := by decide +kernel
 theorem done_facts : localFacts captured doneRow = true := by decide +kernel
 
-def witness : Links := ⟨[0], [[1], [2], []]⟩
-
-theorem proposed : propose captured supplied = witness := by
-  unfold propose
-  simp only [supplied, List.map_cons, List.map_nil, returnsRows_ok initial_result,
-    returnsRows_ok read_result, returnsRows_ok write_result, returnsRows_ok done_result]
-  rfl
-
-theorem node_of_result {n : Nat} {x : Val} {ys : List Val}
-    (st : (graph supplied witness).st n = x) (facts : localFacts captured x = true)
-    (out : returnsRows (captured.successors x) ys = true)
-    (ok : ((!captured.prog.model.deadlock || !ys.isEmpty) &&
-      ys.all (fun y => SpockIR.holds (captured.inModel x y))) = true)
-    (edges : LeslieSim.allIdx ((oracle captured).checkEdge (graph supplied witness) n) ys 0 = true) :
-    (oracle captured).checkNode (graph supplied witness) n = true := by
-  unfold LeslieSim.LiveOracle.checkNode
-  rw [st]
-  simp only [Bool.and_eq_true, decide_eq_true_eq]
-  refine ⟨⟨?_, rfl⟩, ?_⟩
-  · change nodeOK captured x = true
-    unfold nodeOK
-    rw [Bool.and_eq_true]
-    refine ⟨facts, ?_⟩
-    rw [returnsRows_ok out]
-    exact ok
-  · change LeslieSim.allIdx ((oracle captured).checkEdge (graph supplied witness) n)
-      (rows (captured.successors x)) 0 = true
-    rw [returnsRows_ok out]
-    exact edges
-
-theorem initial_checks {ys : List Val} (hi : returnsRows captured.initStates ys = true)
-    (ok : (!ys.isEmpty && ys.all (fun x => SpockIR.holds (captured.stateIn x))) = true)
-    (roots : LeslieSim.allIdx ((oracle captured).checkInit (graph supplied witness)) ys 0 = true) :
-    initOK captured = true ∧ LeslieSim.allIdx
-      ((oracle captured).checkInit (graph supplied witness)) (rows captured.initStates) 0 = true := by
-  unfold initOK
-  rw [returnsRows_ok hi]
-  exact ⟨ok, roots⟩
+theorem closed_cover : Certificate273.closure captured supplied = true := by
+  decide +kernel
 
 theorem accepted : check captured supplied = true := by
-  have init := initial_checks initial_result rfl rfl
   unfold check
-  rw [proposed]
-  unfold checkWith LeslieSim.LiveOracle.safeOK
   simp only [Bool.and_eq_true]
-  refine ⟨⟨rfl, init.1⟩, init.2, List.all_eq_true.mpr ?_⟩
-  intro n hn
-  have lt : n < 3 := List.mem_range.mp hn
-  have cases3 : n = 0 ∨ n = 1 ∨ n = 2 := by omega
-  rcases cases3 with rfl | rfl | rfl
-  · exact node_of_result (n := 0) rfl read_facts read_result rfl rfl
-  · exact node_of_result (n := 1) rfl write_facts write_result rfl rfl
-  · exact node_of_result (n := 2) rfl done_facts done_result rfl rfl
+  refine ⟨⟨⟨rfl, ?_⟩, ?_⟩, closed_cover⟩
+  · unfold initOK
+    rw [returnsRows_ok initial_result]
+    rfl
+  · change (nodeOK captured readRow && (nodeOK captured writeRow &&
+        (nodeOK captured doneRow && true))) = true
+    unfold nodeOK
+    rw [read_facts, write_facts, done_facts, returnsRows_ok read_result,
+      returnsRows_ok write_result, returnsRows_ok done_result]
+    rfl
 
-/- Hold the state list fixed and attack only Cert's positional checks. -/
-#guard checkWith captured supplied witness
-#guard !checkWith captured supplied ⟨[1], [[1], [2], []]⟩
-#guard !checkWith captured supplied ⟨[0], [[2], [2], []]⟩
-#guard !checkWith captured supplied ⟨[0], [[1], [], []]⟩
-#guard !checkWith captured supplied ⟨[0], [[1], [3], []]⟩
+/- Keep states fixed and alter only the initial or successor indices. -/
+open Certificate273 (graph oracle closure)
+#guard closure captured supplied
+#guard !(oracle captured).safeOK { graph captured supplied with ini := fun _ => 1 }
+#guard !(oracle captured).safeOK { graph captured supplied with tgt := fun _ _ => 2 }
+#guard !(oracle captured).safeOK { graph captured supplied with tgt := fun _ _ => 1 }
+#guard !(oracle captured).safeOK { graph captured supplied with tgt := fun _ _ => 3 }
 
 /- Cert's empty list cannot by itself distinguish a failed enumeration. -/
 def badInit : Ctx :=
   { captured with prog := { program with model := { program.model with init := 99 } } }
 def badNext : Ctx :=
   { captured with prog := { program with model := { program.model with next := 99 } } }
-#guard (oracle badInit).safeOK (graph supplied witness) && !checkWith badInit supplied witness
-#guard (rows (badNext.successors readRow)).isEmpty && !checkWith badNext supplied witness
+#guard closure badInit supplied && !check badInit supplied
+#guard closure badNext supplied && !check badNext supplied
 
 theorem captured_safe :
     (∀ x, IRReach captured x → x ∈ supplied) ∧ IRSafe captured :=
   sound accepted
+
+/-- Factor out the load so checking a concrete witness does not unfold the evaluator. -/
+theorem verify_of_load {c : Ctx} {s : Settings} {p : SpockIR.Program} {states : List Val}
+    (profile : explicitProfile s = true) (sel : selected s p)
+    (loaded : Ctx.load p = .ok c) (ok : check c states = true) :
+    verify s p states = true := by
+  unfold verify
+  rw [loaded, Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨⟨profile, sel⟩, ok⟩
+
+theorem invocation_accepted : verify observed program supplied = true :=
+  verify_of_load rfl ⟨rfl, rfl, rfl, rfl⟩ load_capture accepted
+
+theorem invocation_safe :
+    explicitProfile observed = true ∧ selected observed program ∧
+      ∃ c, Ctx.load program = .ok c ∧ (∀ x, IRReach c x → x ∈ supplied) ∧ IRSafe c :=
+  verify_sound invocation_accepted
 
 def extra : Val := Row.value ⟨2, 1, 9⟩
 
@@ -482,12 +418,14 @@ def extra : Val := Row.value ⟨2, 1, 9⟩
 def strict : Ctx :=
   { captured with prog := { program with model := { program.model with deadlock := true } } }
 #guard !check strict supplied
+#guard !verify observed strict.prog supplied
 
 def changedHelper : Ctx :=
   let fns := program.fns.modify 2 fun f =>
     { f with body := .mk (.binary .ne (.mk (.local_ 0) 1) (.mk (.local_ 1) 1)) 0 }
   { captured with prog := { program with fns := fns } }
 #guard !check changedHelper supplied
+#guard !verify observed changedHelper.prog supplied
 
 def wrongKey : Val :=
   .struct 2 [.int 1, .map [(.atom 1 0, .ctor 1 2 [])], .map [(.atom 0 0, .int 9)]]
@@ -506,13 +444,11 @@ end Pipeline.Lowering.NativeCover
 #print axioms Pipeline.Lowering.NativeCover.fields_ok
 #print axioms Pipeline.Lowering.NativeCover.row_ok
 #print axioms Pipeline.Lowering.NativeCover.valid_type
-#print axioms Pipeline.Lowering.NativeCover.behavior
-#print axioms Pipeline.Lowering.NativeCover.reached
 #print axioms Pipeline.Lowering.NativeCover.answered
 #print axioms Pipeline.Lowering.NativeCover.expand_ok
-#print axioms Pipeline.Lowering.NativeCover.sound_with
 #print axioms Pipeline.Lowering.NativeCover.sound
 #print axioms Pipeline.Lowering.NativeCover.returnsRows_ok
+#print axioms Pipeline.Lowering.NativeCover.verify_sound
 #print axioms Pipeline.Lowering.NativeCover.load_capture
 #print axioms Pipeline.Lowering.NativeCover.initial_result
 #print axioms Pipeline.Lowering.NativeCover.read_result
@@ -521,8 +457,9 @@ end Pipeline.Lowering.NativeCover
 #print axioms Pipeline.Lowering.NativeCover.read_facts
 #print axioms Pipeline.Lowering.NativeCover.write_facts
 #print axioms Pipeline.Lowering.NativeCover.done_facts
-#print axioms Pipeline.Lowering.NativeCover.proposed
-#print axioms Pipeline.Lowering.NativeCover.node_of_result
-#print axioms Pipeline.Lowering.NativeCover.initial_checks
+#print axioms Pipeline.Lowering.NativeCover.closed_cover
 #print axioms Pipeline.Lowering.NativeCover.accepted
 #print axioms Pipeline.Lowering.NativeCover.captured_safe
+#print axioms Pipeline.Lowering.NativeCover.verify_of_load
+#print axioms Pipeline.Lowering.NativeCover.invocation_accepted
+#print axioms Pipeline.Lowering.NativeCover.invocation_safe

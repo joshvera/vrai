@@ -152,7 +152,7 @@ def check_upload(
     )
 
 
-def check_archive(p: Pins, archive: bytes) -> None:
+def check_archive(p: Pins, archive: bytes) -> dict[str, bytes]:
     require(len(archive) <= LIMIT and sha(archive) == p.archive, "archive digest")
     with ZipFile(BytesIO(archive)) as z:
         members = z.infolist()
@@ -188,9 +188,12 @@ def check_archive(p: Pins, archive: bytes) -> None:
             JOB="invocation",
         ),
     )
+    return data
 
 
-def verify(p: Pins, directory: Path) -> None:
+def verify(p: Pins, directory: Path) -> dict[str, bytes]:
+    """Return the verified payloads so downstream checks never reopen the archive."""
+
     def read(name: str) -> bytes:
         path = directory / name
         require(not path.is_symlink() and path.is_file(), name)
@@ -204,7 +207,7 @@ def verify(p: Pins, directory: Path) -> None:
     )
     archive = read("artifact.zip")
     check_host(p, run, job, artifact, read("job.log"), len(archive))
-    check_archive(p, archive)
+    return check_archive(p, archive)
 
 
 if __name__ == "__main__":

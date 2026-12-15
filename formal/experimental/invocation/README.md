@@ -1,39 +1,68 @@
-# Experimental finite cover for invocation 273
+# Experimental finite cover for #273
 
-This checkpoint applies the F0020 IR safety verdict to the single-process
-counter from run 49519565277, attempt 1, artifact 16868163448, at
-`905320967aaaeb434a348598536c4e64826cf59f`.
+The F0020 safety claim here concerns the IR observed in run 49519565277,
+attempt 1, job 152455163776, artifact 16868163448, at
+`905320967aaaeb434a348598536c4e64826cf59f`. The requested invariant is
+`State::no_lost_update` on `one_proc`. The imported `rules::right_count`
+tests equality. The independent candidate contains Read, Write and Done.
 
-## What Lean checks
+## Composition
 
-In `Pipeline.Lowering.NativeCover`, `reached` uses the existing Cert closure
-theorems to put each IR-reachable state in the supplied list and establish
-its node checks. `sound_with` adds the admissibility and initialization
-checks needed for `IRSafe`. The failed-initializer guard demonstrates why
-`safeOK` alone is insufficient. The checker accepts arbitrary list and
-link inputs within a restricted layout (one process, three program
-counters, signed 64-bit integer fields, plain invariants).
+[Proof.lean](Proof.lean) imports `Bridge` from
+[certificate-273](https://github.com/joshvera/vrai/tree/c3fdd413fa6167aedeb29f622eb2d148caa2cc6c/formal/Certificate273).
+That branch owns both `IRClosure` and `Bridge`. In
+`Pipeline.Lowering.NativeCover`, `sound` supplies the four premises of
+`Certificate273.cover_sound` for any accepted context and state list.
 
-`load_capture` loads the literal program. `accepted` checks the proposed
-read, write and done states against the IR evaluator. `captured_safe`
-uses `sound` to prove reachability inclusion and IR safety. The candidate
-was supplied independently of the run's result. Neither the number of
-reported states nor the result is a proof premise. Extra safe states may
-be accepted, so inclusion does not assert that every listed state occurs.
+* Cert checks the admitted graph, including structural equality at targets.
+* Each assumption must evaluate to true.
+* Raw initialization must succeed with an admitted start.
+* Each listed state must pass type and invariant checks. Raw expansion
+  must succeed, respect deadlock checking and admit every successor.
 
-## Correspondence boundary
+This checker conservatively rejects exclusions and step properties.
+The layout fixes one process, three program counters and signed 64-bit
+integer fields. A closed superset is allowed. The reported search counts
+and verdict supply no proof premises. The failed-init and failed-next
+guards demonstrate why closure alone would be insufficient.
 
-The baseline request in `ci/experimental/invocation/request.json` selects
-`one_proc` and `State::no_lost_update`. In the captured IR, invariant 0
-calls `rules::right_count` and deadlock checking is disabled. The executable
-`sameInput` guard compares the decoded IR via re-encoding and compares the
-decoded values with the literal list. File and span annotations are outside
-the Lean program. The kernel theorem concerns that literal context.
+`verify_sound` loads the selected program and connects the explicit search
+profile, model, deadlock flag and sole invariant at slot zero to that same
+context. `invocation_safe` instantiates it for the observed settings, IR and
+cover. It proves successful loading, inclusion of every IR-reachable state
+and `IRSafe`. The profile checks VM execution with one worker, no cache,
+GPU, progress, COI, POR or distinct-state limits, and total actions [0].
 
-The following SHA-256 pins identify external evidence. The host records,
-source resolution, VM backend, one worker, disabled cache and GPU, binary
-identity and association with the reported outcome remain external to the
-theorem. No claim about another invocation or release follows.
+## Reproducing the binding
+
+Use the recipes in [the invocation justfile](../../../ci/experimental/invocation/justfile).
+The host directory must contain independently collected `run.json`
+(attempt 1), `job.json`, `job.log`, `artifact.json` and `artifact.zip`.
+Keep those records private. The certificate commit
+`c3fdd413fa6167aedeb29f622eb2d148caa2cc6c` must be available locally.
+
+1. `test-cover` takes the host directory and exercises substitutions,
+   including a changed setting in both the input and original observation.
+2. `stage-cover` takes that directory and a fresh output path. It verifies
+   host and archive pins, replays the observer on the verified bytes,
+   checks the plan and candidate, and matches the IR, values and settings
+   to the three Lean literals. It stages the pinned proof and both bridge
+   sources. This step runs no Lean code.
+3. With the pinned Lean 4.36.0 Pipeline dependencies and the fresh output
+   first on the Lean path, compile `IRClosure` then `Bridge` to local oleans,
+   then check `Proof`. Require all 33 guards and 35 axiom reports (9 bridge,
+   26 capture). Only `propext`, `Classical.choice` and `Quot.sound` are allowed.
+
+## Trust boundary
+
+`sameInput` checks the decoded IR by re-encoding it and compares the
+decoded cover and serialized settings with the Lean terms. File and span
+annotations are outside the Lean program. This guard and the external
+byte comparisons connect the evidence to the kernel theorem. The theorem
+does not authenticate host records, prove parser or compiler correctness,
+or establish which binary ran. Those connections rely on independent
+retrieval, SHA-256, the observer and the reviewed experimental build.
+There is no release, issuance, liveness or arbitrary-source guarantee.
 
 | Input | SHA-256 |
 | --- | --- |
