@@ -28,14 +28,6 @@ inductive Leaf : SExpr → Prop where
 
 abbrev Arms := ChoiceShape.Forest Leaf anyAt
 
-theorem Arms.nil : Arms [] := ChoiceShape.Forest.nil
-theorem Arms.lit {es} (p : Nat) (n : Int) (rest : Arms es) : Arms (result p n :: es) :=
-  .cons (.lit p n) rest
-theorem Arms.add {es} (p : Nat) (a b : Int) (rest : Arms es) : Arms (sumAt p a b :: es) :=
-  .cons (.add p a b) rest
-theorem Arms.fork {xs es} (p : Span) (children : Arms xs) (rest : Arms es) :
-    Arms (anyAt p xs :: es) := ChoiceShape.Forest.fork p children rest
-
 variable {m d k j lo : Nat} {es : List SExpr} {p : Span} {s : Schema} {src : Source}
 
 private def sumWrites (x : Nat) : TypeWrites :=
@@ -65,9 +57,45 @@ private theorem lit_arm (x : Nat) (a : Int) (left : 115 ≤ x) (right : x+10 < 2
     exact .ret _ _ rfl (hits _ (.head _)) (.lit a (dispatch _ (by
       unfold Syntax.Inside; dsimp; omega)))
 
+private def alternatives (s : Schema) (method : Bool) (d : Nat) (ρ : Locals) (xs : List SExpr) :=
+  xs.foldr (fun x acc => combine (action s method d ρ x) acc) ([],false)
+
+/-- Leaf obligations for direct choices. The forest supplies placement and
+the lower bounds from source validity, independently of the leaf grammar. -/
+structure Closed (e : SExpr) : Prop where
+  arm : ∀ {m d k : Nat}, 115 ≤ e.sp.lo → e.sp.hi < 230 → 4 ≤ d → 10 ≤ k →
+    ∃ ps, ScopedArm [] m d k e ⟨ps,[]⟩
+  independent : ∀ s method d ρ σ, action s method d ρ e = action s method d σ e
+
+def Supports (leaf : SExpr → Prop) : Prop := ∀ {e}, leaf e → Closed e
+
+theorem Supports.union {a b} (left : Supports a) (right : Supports b) :
+    Supports (fun e => a e ∨ b e) :=
+  fun {_} h => h.elim left right
+
+private theorem supported : Supports Leaf := by
+  intro e h
+  constructor
+  · intro m d k l r depth fuel
+    cases h with
+    | lit x a =>
+      obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
+      obtain ⟨k,rfl⟩ : ∃ a, k = a+7 := ⟨k-7,by omega⟩
+      exact ⟨_,lit_arm x a l r⟩
+    | add x a b =>
+      obtain ⟨d,rfl⟩ : ∃ a, d = a+3 := ⟨d-3,by omega⟩
+      obtain ⟨k,rfl⟩ : ∃ a, k = a+10 := ⟨k-10,by omega⟩
+      exact ⟨_,sum_arm x a b l r⟩
+  · intro s method d ρ σ
+    cases h <;> rcases d with _ | (_ | (_ | d)) <;> rfl
+
+section
+variable {leaf : SExpr → Prop} (support : Supports leaf)
+include support
+
 /-- Each descent charges one source level and two checker and translator
 steps. Siblings reuse those budgets but accumulate writes in visit order. -/
-private theorem traverse (shape : Arms es) (ranges : OrderedIn p lo es)
+private theorem traverse (shape : ChoiceShape.Forest leaf anyAt es) (ranges : OrderedIn p lo es)
     (left : 115 ≤ lo) (right : p.hi ≤ 230)
     (inputs : ∀ e ∈ es, InputIn s [("self",.state)] j d e)
     (depth : 15 ≤ d+j) (check : 2*d ≤ m) (fuel : 2*d+10 ≤ k) :
@@ -81,15 +109,8 @@ private theorem traverse (shape : Arms es) (ranges : OrderedIn p lo es)
     obtain ⟨_,tail⟩ := ih next (Nat.le_trans l (Nat.le_of_lt site.2.1)) right
       (fun e h => inputs e (.tail _ h)) depth check fuel
     have r := Nat.lt_of_lt_of_le room right
-    cases head with
-    | lit x a =>
-      obtain ⟨d,rfl⟩ : ∃ a, d = a+2 := ⟨d-2,by omega⟩
-      obtain ⟨k,rfl⟩ : ∃ a, k = a+7 := ⟨k-7,by omega⟩
-      exact ⟨_,.cons (lit_arm x a l r) site room tail⟩
-    | add x a b =>
-      obtain ⟨d,rfl⟩ : ∃ a, d = a+3 := ⟨d-3,by omega⟩
-      obtain ⟨k,rfl⟩ : ∃ a, k = a+10 := ⟨k-10,by omega⟩
-      exact ⟨_,.cons (sum_arm x a b l r) site room tail⟩
+    obtain ⟨_,arm⟩ := (support head).arm (m := m) (d := d) (k := k) l r (by omega) (by omega)
+    exact ⟨_,.cons arm site room tail⟩
   | fork q children rest inner ih =>
     obtain ⟨loc,site,room,next⟩ := ranges.cons
     have first := inputs _ (.head _)
@@ -111,7 +132,7 @@ private theorem traverse (shape : Arms es) (ranges : OrderedIn p lo es)
     have := (Mixed.within a).2.1
     exact ⟨_,.cons (body.choice (p := q) (by omega)) site room tail⟩
 
-theorem Arms.trace (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
+theorem Supports.trace (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graph [] (choice es)) "demo" src) :
     ∃ ps, Trace [] (choice es) ps [] := by
   have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
     (stepHeader [] (choice es)) (.tail _ (.head _))
@@ -124,23 +145,20 @@ theorem Arms.trace (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" sr
   have child := child_depth (x := t.size) (.head [])
   change (node [t.size]).depth + 3 ≤ 16 at size
   obtain ⟨_,_,each⟩ := choice_children (p := ⟨114,230⟩) (es := es) (r := 0) arms (by omega)
-  obtain ⟨ps,list⟩ := traverse (j := 0) (m := 99968) (k := 998) shape ranges
+  obtain ⟨ps,list⟩ := traverse support (j := 0) (m := 99968) (k := 998) shape ranges
     (by decide) (by decide) each (by decide) (by decide) (by decide)
   exact ⟨ps,list.empty_scope⟩
 
-private def alternatives (s : Schema) (method : Bool) (d : Nat) (ρ : Locals) (xs : List SExpr) :=
-  xs.foldr (fun x acc => combine (action s method d ρ x) acc) ([],false)
-
 /-- Incoming state never affects these closed leaves. Keep the fold
 intact, including repeated results and the error bit. -/
-private theorem independent (shape : Arms es) (method : Bool) (ρ σ : Locals) :
+private theorem independent (shape : ChoiceShape.Forest leaf anyAt es) (method : Bool) (ρ σ : Locals) :
     alternatives s method d ρ es = alternatives s method d σ es := by
   induction shape generalizing d with
   | nil => rfl
   | cons head _ ih =>
     unfold alternatives at ih ⊢
     rw [List.foldr_cons,List.foldr_cons,ih]
-    cases head <;> rcases d with _ | (_ | (_ | d)) <;> rfl
+    rw [(support head).independent s method d ρ σ]
   | fork q _ _ inner ih =>
     unfold alternatives at ih inner ⊢
     rw [List.foldr_cons,List.foldr_cons,ih]
@@ -150,22 +168,22 @@ private theorem independent (shape : Arms es) (method : Bool) (ρ σ : Locals) :
       simp only [anyAt,action]
       rw [inner]
 
-theorem Arms.constant (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src)
+theorem Supports.constant (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graph [] (choice es)) "demo" src)
     (r : Record) : successors src r = successors src (row "n" 0) := by
   unfold successors run
   rw [next_decl (ss := []) (e := choice es) v]
-  exact independent (s := src.layout) (d := 15) shape (src.next.path.length == 2)
+  exact independent support (s := src.layout) (d := 15) shape (src.next.path.length == 2)
     [("self",.state r)] [("self",.state (row "n" 0))]
 
 /-- Only the reset output is needed. The error flag is essential even
 when every surviving candidate satisfies the invariant. -/
-theorem Arms.safety (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
+theorem Supports.safety (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graph [] (choice es)) "demo" src) :
     ∃ ps t, Corresponds (graph [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧
       ReachTransport src t.model.M ∧
       (SafeC t.model.M ↔ ∃ ns : List Int,
         successors src (row "n" 0) = (ns.map (row "n"),false) ∧
         ns ≠ [] ∧ ∀ n ∈ ns, n < 2) := by
-  obtain ⟨ps,trace⟩ := shape.trace v
+  obtain ⟨ps,trace⟩ := support.trace shape v
   obtain ⟨t,c,global,paths,iff⟩ := trace.scalar_safety v
   obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed (ss := []) (e := choice es) v
   have start : sourceReach src (row "n" 0) := by
@@ -195,7 +213,7 @@ theorem Arms.safety (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" s
       exact of_decide_eq_true (Option.some.inj ((preds n).2.symm.trans (ok _ reached).1))
   · rintro ⟨ns,raw,nonempty,bound⟩
     have all (r) : expansion (successors src r) = some (ns.map (row "n")) := by
-      rw [shape.constant v r,raw]
+      rw [support.constant shape v r,raw]
       rfl
     apply iff.mp
     intro r reach
@@ -215,12 +233,31 @@ theorem Arms.safety (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" s
         rw [(preds n).2,decide_eq_true (bound n member)]
       · exact ih
 
+end
+
+theorem Arms.trace (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ ps, Trace [] (choice es) ps [] :=
+  supported.trace shape v
+
+theorem Arms.constant (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src)
+    (r : Record) : successors src r = successors src (row "n" 0) :=
+  supported.constant shape v r
+
+theorem Arms.safety (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ ps t, Corresponds (graph [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧
+      ReachTransport src t.model.M ∧
+      (SafeC t.model.M ↔ ∃ ns : List Int,
+        successors src (row "n" 0) = (ns.map (row "n"),false) ∧
+        ns ≠ [] ∧ ∀ n ∈ ns, n < 2) :=
+  supported.safety shape v
+
 /-- Siblings touch on both sides of the nested choice and within it. -/
 def touching (q : Int) : List SExpr :=
   [result 115 0, anyAt ⟨125,170⟩ [sumAt 126 q 1,result 159 0], result 170 1]
 
 private theorem touching_shape (q : Int) : Arms (touching q) :=
-  .lit 115 0 (.fork ⟨125,170⟩ (.add 126 q 1 (.lit 159 0 .nil)) (.lit 170 1 .nil))
+  .cons (Leaf.lit 115 0) (.fork (⟨125,170⟩ : Span)
+    (.cons (Leaf.add 126 q 1) (.cons (Leaf.lit 159 0) .nil)) (.cons (Leaf.lit 170 1) .nil))
 
 /-- Both models have only invariant-satisfying raw candidates. Overflow
 in the middle arm prevents safety even with three surviving candidates. -/
