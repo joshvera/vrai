@@ -424,19 +424,20 @@ private theorem finish_choice {file : SourceFile} {first : IntRecord} {rest : Li
     exact (Prod.mk.inj (Except.ok.inj (slot.symm.trans (r.state_of scalar)))).2
   exact ⟨last,t,r.front,full,r.acceptEq.trans full,typed,kept,state,recorded,run true⟩
 
-/-- Nonempty literal choices, including singleton choices. No prior
-projection, scanner result, checker state or translator run is required.
-The exact selected next action preserves the source order and multiplicity. -/
-theorem complete {first : IntRecord} {rest : List IntRecord}
-    (v : Valid g m src) (init : Initialization src.init.decl.body)
-    (allow : Predicate src.constraint.decl.body) (inv : Predicate src.invariant.decl.body)
+/-- Separate the selected-body traversal from the grammar used for the other
+headers. The exact action and the retained model share one checker state. -/
+theorem complete_with_headers {first : IntRecord} {rest : List IntRecord}
+    (v : Valid g m src)
+    (coverage : ∃ f n, g.files = [f] ∧ (n, src.next.decl) ∈ f.ast.items.flatMap headers ∧
+      headerPath (n, src.next.decl) = src.next.path ∧ src.next.decl.kind = .action ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Guarded.Prior h ∨ h = (n, src.next.decl))
     (shape : src.next.decl.body = .mk [] (choice (first::rest) sp) outer)
     (sites : Sites sp (first::rest)) :
     ∃ n last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
       t.model.M.next = action (first::rest) ∧
       CompareGuards.Recorded src.layout (n,src.next.decl) (marks (first::rest)) last := by
-  obtain ⟨file,n,hf,mem,path,act,others⟩ := other_headers v init allow inv
+  obtain ⟨file,n,hf,mem,path,act,others⟩ := coverage
   let h : Header := (n,src.next.decl)
   obtain ⟨last,t,front,full,ok,typed,kept,state,recorded,step⟩ :=
     finish_choice (h := h) v hf mem act others shape sites
@@ -456,5 +457,19 @@ theorem complete {first : IntRecord} {rest : List IntRecord}
     Except.ok.inj (hit.symm.trans step)
   rw [eq,sameAction]
   exact emitted _ _
+
+/-- Nonempty literal choices, including singleton choices. No prior
+projection, scanner result, checker state or translator run is required.
+The exact selected next action preserves the source order and multiplicity. -/
+theorem complete {first : IntRecord} {rest : List IntRecord}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    (allow : Predicate src.constraint.decl.body) (inv : Predicate src.invariant.decl.body)
+    (shape : src.next.decl.body = .mk [] (choice (first::rest) sp) outer)
+    (sites : Sites sp (first::rest)) :
+    ∃ n last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
+      t.model.M.next = action (first::rest) ∧
+      CompareGuards.Recorded src.layout (n,src.next.decl) (marks (first::rest)) last :=
+  complete_with_headers v (other_headers v init allow inv) shape sites
 
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice

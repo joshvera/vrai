@@ -6,6 +6,7 @@ import Pipeline.Surface.Tr.FragmentReceiverConjunction
 import Pipeline.Surface.Tr.FragmentGuardSequence
 import Pipeline.Surface.Tr.FragmentReuse
 import Pipeline.Surface.Tr.FragmentAnySites
+import Pipeline.Surface.Tr.FragmentChoicePredicates
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1210,6 +1211,175 @@ run_cmd do
 
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
 
+-- Scoped arithmetic and enum comparisons in the same selected model.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.PredicateExamples
+open _root_.Surface Witness Witness.Compare
+def seed : Sequential.Binding :=
+  ⟨ident "x" 300,⟨300,301⟩,⟨300,301⟩,.mk (.int 1) ⟨302,303⟩,⟨299,303⟩⟩
+
+def enumTest : _root_.Surface.Block :=
+  .mk [] (.mk (.binary .eq (ref "A" 265) (ref "B" 268)) ⟨265,269⟩) ⟨263,271⟩
+
+def sumAt (x : String) : SExpr :=
+  .mk (.binary .add (ref x 304) (.mk (.int 1) ⟨306,307⟩)) ⟨304,307⟩
+
+def localTest (x : String) : _root_.Surface.Block :=
+  .mk [seed.stmt] (.mk (.binary .lt
+    (.mk (.block (.mk [] (sumAt x) ⟨304,308⟩)) ⟨304,308⟩)
+    (.mk (.int 2) ⟨309,310⟩)) ⟨304,310⟩) ⟨298,312⟩
+
+theorem enumBody : Comparison.Body enumTest :=
+  .inr ⟨[],.mk (.binary .eq (ref "A" 265) (ref "B" 268)) ⟨265,269⟩,⟨263,271⟩,rfl,
+    .eq ⟨265,269⟩ (.path (Witness.path "A" 265) ⟨265,266⟩)
+      (.path (Witness.path "B" 268) ⟨268,269⟩)⟩
+
+theorem localBody : Comparison.Body (localTest "x") :=
+  .inr ⟨[seed.stmt],.mk (.binary .lt
+    (.mk (.block (.mk [] (sumAt "x") ⟨304,308⟩)) ⟨304,308⟩)
+    (.mk (.int 2) ⟨309,310⟩)) ⟨304,310⟩,⟨298,312⟩,rfl,
+    .bind seed (.lit 1 ⟨302,303⟩)
+      (.lt ⟨304,310⟩ (.group ⟨304,308⟩ ⟨304,308⟩
+        (.add ⟨304,307⟩ (.ref (ident "x" 304) ⟨304,305⟩ ⟨304,305⟩ (.head _))
+          (.lit 1 ⟨306,307⟩))) (.lit 2 ⟨309,310⟩))⟩
+
+theorem strict_gain : ¬ Predicate (localTest "x") := by
+  rintro (⟨_,_,_,h,_⟩ | ⟨_,_,h⟩) <;> cases h
+
+def fileUsing (ss : List IntRecord) (x : String) : SourceFile :=
+  let f := FuelCases.file false
+  let items : List _root_.Surface.Item := f.ast.items.map fun
+    | .impl i => _root_.Surface.Item.impl {i with items := i.items.map fun m =>
+        if m.name.text == "step" then
+          {m with body := .mk [] (choice ss ⟨120,228⟩) ⟨112,233⟩}
+        else if m.name.text == "allowed" then {m with body := enumTest}
+        else if m.name.text == "safe" then {m with body := localTest x}
+        else m}
+    | .spec _ => .spec ⟨ident "behavior" 320, [
+        .set (ident "init" 331) (methodRef "start" 338 346) ⟨331,347⟩,
+        .set (ident "next" 348) (methodRef "step" 353 363) ⟨348,363⟩], ⟨315,365⟩⟩
+    | i => i
+  {f with ast := ⟨items⟩}
+
+def fileWith (ss : List IntRecord) := fileUsing ss "x"
+def graphWith (ss : List IntRecord) := {FuelCases.graph false with files := [fileWith ss]}
+def stepWith (ss : List IntRecord) := ((fileWith ss).ast.items.flatMap headers)[1]'(by change 1 < 4; decide)
+def allowWith (ss : List IntRecord) := ((fileWith ss).ast.items.flatMap headers)[2]'(by change 2 < 4; decide)
+def safeWith (ss : List IntRecord) := ((fileWith ss).ast.items.flatMap headers)[3]'(by change 3 < 4; decide)
+theorem selectedWith {ss : List IntRecord} {src : Source} (v : Valid (graphWith ss) "demo" src) :
+    src.next.resolved = ((stepWith ss).2,0,headerKey (stepWith ss)) := by
+  obtain ⟨f,_,_,_,_,_,id,_,p⟩ := Inventory.prepare v
+  have t := p.plan.targets
+  obtain ⟨o,mem,path⟩ := t.next.header
+  have arity := t.next.arity id
+  rw [ite_eq_right (mt beq_iff_eq.mp t.kinds.distinct)] at arity
+  have only : ∀ h ∈ [FuelCases.item false 0,stepWith ss,allowWith ss,safeWith ss],
+      h.2.kind = .action → parameterTypes id h.2 = [.def_ id] → h = stepWith ss := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ bad => by contradiction,fun _ _ => True.intro,fun bad => by contradiction,
+      fun bad => by contradiction,fun _ bad => bad.elim⟩
+  have eq : fileWith ss = f := List.singleton_inj.mp p.file
+  subst f
+  have chosen := only (o,src.next.decl) mem t.kinds.next arity
+  unfold Binding.resolved
+  rw [← path,chosen]
+  have key : "::".intercalate (headerPath (stepWith ss)) = headerKey (stepWith ss) := rfl
+  rw [key]
+  exact congrArg (fun d => (d,0,headerKey (stepWith ss))) (congrArg Prod.snd chosen)
+theorem other {ss src} (v : Valid (graphWith ss) "demo" src) :
+    Initialization src.init.decl.body ∧ Comparison.Body src.constraint.decl.body ∧
+      Comparison.Body src.invariant.decl.body := by
+  have hf : (graphWith ss).files = [fileWith ss] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  have pred : ∀ h ∈ [FuelCases.item false 0,stepWith ss,allowWith ss,safeWith ss],
+      h.2.kind = .fn → Comparison.Body h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun bad => by contradiction,fun bad => by contradiction,
+      fun _ => enumBody,fun _ => localBody,fun _ bad => bad.elim⟩
+  have init : ∀ h ∈ [FuelCases.item false 0,stepWith ss,allowWith ss,safeWith ss],
+      parameterTypes 0 h.2 = [] → Initialization h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ => .inl ⟨Capture.init,⟨70,84⟩,rfl⟩,fun bad => by contradiction,
+      fun bad => by contradiction,fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨o,mi,_⟩ := t.init.header
+  obtain ⟨c,mc,_⟩ := t.allow.header
+  obtain ⟨a,ma,_⟩ := t.safe.header
+  have arity := t.init.arity 0
+  rw [ite_eq_left (beq_iff_eq.mpr rfl)] at arity
+  exact ⟨init (o,src.init.decl) mi arity,
+    pred (c,src.constraint.decl) mc t.kinds.allow,pred (a,src.invariant.decl) ma t.kinds.safe⟩
+
+open Examples (arm single pair)
+
+def Tested (rs : List IntRecord) (a : TypedTLA.Action) :=
+  ∃ src n st t, Valid (graphWith rs) "demo" src ∧
+    Front.run (graphWith rs) "demo" = .ok st ∧ trFull st = .ok t ∧
+    accept (graphWith rs) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+    Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+    t.model.M.next = a ∧ CompareGuards.Recorded src.layout (n,src.next.decl) (marks rs) st
+
+theorem exercise {first rest}
+    (hit : (bounded (graphWith (first::rest)) "demo").isSome) :
+    Tested (first::rest) (action (first::rest)) := by
+  obtain ⟨src,ok⟩ := Option.isSome_iff_exists.mp hit
+  have v := bounded_iff.mp ok
+  have body : src.next.decl.body = .mk [] (choice (first::rest) ⟨120,228⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨n,st,t,front,full,accepted,typed,kept,_,eq,recorded⟩ :=
+    LiteralChoice.complete_with_comparisons v init allow inv body
+  exact ⟨src,n,st,t,v,front,full,accepted,typed,kept,dropped_invariant src st t,eq,recorded⟩
+
+theorem singleton : Tested single (.any [.ret (.intLit 3)]) := by
+  apply exercise (first := arm 128 3) (rest := [])
+  decide +kernel
+
+theorem ordered : Tested pair (.any [.ret (.intLit 3),.ret (.intLit 7)]) := by
+  apply exercise (first := arm 128 3) (rest := [arm 160 7])
+  decide +kernel
+
+theorem absent : (bounded (graphWith []) "demo").isNone := by decide +kernel
+theorem wrong_label :
+    (bounded (graphWith [arm 128 3,arm 160 7 "z"]) "demo").isNone := by decide +kernel
+
+theorem reversed_source :
+    (bounded (graphWith [arm 160 7,arm 128 3]) "demo").isNone := by decide +kernel
+
+def missingLocal := {FuelCases.graph false with files := [fileUsing pair "z"]}
+
+theorem unbound :
+    wellFormed missingLocal = true ∧ (bounded missingLocal "demo").isNone := by decide +kernel
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.PredicateExamples
+
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+open _root_.Surface
+
+theorem comparison_contract {g : Graph} {m : String} {src : Source} {sp outer : Span}
+    {first : IntRecord} {rest : List IntRecord}
+    (valid : Valid g m src) (initial : Initialization src.init.decl.body)
+    (constraint : Comparison.Body src.constraint.decl.body) (invariant : Comparison.Body src.invariant.decl.body)
+    (nextBody : src.next.decl.body = .mk [] (choice (first::rest) sp) outer) :
+    ∃ n final target, Front.run g m = .ok final ∧ trFull final = .ok target ∧
+      accept g m = .ok target ∧ target.model.M.Typed target.model.S ∧
+      Retains src final target ∧ target.model.S = .int ∧
+      target.model.M.next = action (first::rest) ∧
+      CompareGuards.Recorded src.layout (n,src.next.decl) (marks (first::rest)) final :=
+  complete_with_comparisons valid initial constraint invariant nextBody
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let some (.thmInfo value) := env.find? ``LiteralChoice.complete_with_comparisons | throwError "missing theorem"
+  let some (.thmInfo wanted) := env.find? ``comparison_contract | throwError "missing contract"
+  let some (.thmInfo bad) := env.find? ``weakened | throwError "missing control"
+  let some (.thmInfo old) := env.find? ``LiteralChoice.complete_of_valid | throwError "missing parent"
+  if old.type == wanted.type then throwError "old predicate restriction"
+  unless value.type == wanted.type do throwError "wrong type"
+  if bad.type == wanted.type then throwError "accepted weakening"
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment
 open Surface
 
@@ -1222,10 +1392,15 @@ open Surface
   if n.toString.startsWith "Pipeline.Surface.Tr.Fragment.Reuse." ||
       n == ``Syntax.Located.any_arms then
     let some (.thmInfo _) := (← Lean.getEnv).find? n | throwError "missing theorem {n}"
-    -- The two order contradictions use no axioms. Span placement needs no choice.
+    -- Order contradictions and structural predicate witnesses use no axioms.
+    -- Span placement needs no choice.
     let expected :=
       if n == ``Reuse.LiteralChoice.Examples.order_control ||
-          n == ``Reuse.LiteralChoice.Examples.reversed_sites then []
+          n == ``Reuse.LiteralChoice.Examples.reversed_sites ||
+          n == ``Reuse.Comparison.of_predicate ||
+          n == ``Reuse.LiteralChoice.PredicateExamples.enumBody ||
+          n == ``Reuse.LiteralChoice.PredicateExamples.localBody ||
+          n == ``Reuse.LiteralChoice.PredicateExamples.strict_gain then []
       else if n == ``Reuse.LiteralChoice.Examples.wrong_label_well_placed then
         [``propext, ``Quot.sound]
       else std
@@ -2859,7 +3034,24 @@ open Surface
             ``Reuse.LiteralChoice.Examples.wrong_label,
             ``Reuse.LiteralChoice.Examples.reversed_sites,
             ``Reuse.LiteralChoice.Examples.reversed_source,
-            ``Reuse.LiteralChoice.Examples.wrong_label_well_placed]] do
+            ``Reuse.LiteralChoice.Examples.wrong_label_well_placed],
+      fun () => [``Reuse.LiteralChoice.complete_with_headers,
+            ``Reuse.Comparison.residual,
+            ``Reuse.Comparison.of_predicate,
+            ``Reuse.Comparison.predicate,
+            ``Reuse.Comparison.headers,
+            ``Reuse.LiteralChoice.complete_with_comparisons,
+            ``Reuse.LiteralChoice.comparison_contract,
+            ``Reuse.LiteralChoice.PredicateExamples.enumBody,
+            ``Reuse.LiteralChoice.PredicateExamples.localBody,
+            ``Reuse.LiteralChoice.PredicateExamples.strict_gain,
+            ``Reuse.LiteralChoice.PredicateExamples.exercise,
+            ``Reuse.LiteralChoice.PredicateExamples.singleton,
+            ``Reuse.LiteralChoice.PredicateExamples.ordered,
+            ``Reuse.LiteralChoice.PredicateExamples.absent,
+            ``Reuse.LiteralChoice.PredicateExamples.wrong_label,
+            ``Reuse.LiteralChoice.PredicateExamples.reversed_source,
+            ``Reuse.LiteralChoice.PredicateExamples.unbound]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
