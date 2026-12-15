@@ -1418,6 +1418,7 @@ experimental-preservation:
     reuse = {}
     for required, names in [
         (set(), """
+        ForestSelection.unique
         ForestSelection.body_iff
         ForestSelection.duplicate_control
         ForestSelection.prefix_control
@@ -1504,7 +1505,6 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.edits
         """),
         ({"propext"}, """
-        ForestSelection.unique
         ParamReturn.pick_independent
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_marks
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_append

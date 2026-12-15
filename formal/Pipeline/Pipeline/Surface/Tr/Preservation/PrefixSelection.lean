@@ -18,9 +18,9 @@ theorem unique {src : Source} {xs ys} (left : Selected src xs) (right : Selected
     xs = ys := by
   obtain ⟨_,_,a⟩ := left
   obtain ⟨_,_,b⟩ := right
-  have same := a.symm.trans b
-  simp only [Block.mk.injEq, Expr.mk.injEq, ExprKind.any.injEq, AnyBody.arms.injEq] at same
-  exact same.2.1.1.2
+  have tailEq := (_root_.Surface.Block.mk.inj (a.symm.trans b)).2.1
+  have choiceEq := (_root_.Surface.Expr.mk.inj tailEq).1
+  exact _root_.Surface.AnyBody.arms.inj (_root_.Surface.ExprKind.any.inj choiceEq).2
 
 /-- The index relates the actual prefix and alternatives. An invalid
 statement cannot acquire a Prefix derivation merely from this syntax. -/
