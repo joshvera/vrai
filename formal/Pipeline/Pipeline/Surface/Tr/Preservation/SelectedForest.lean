@@ -1,5 +1,6 @@
 import Pipeline.Surface.Tr.Preservation.ChoiceForest
 import Pipeline.Surface.Tr.Preservation.ChoiceBounds
+import Pipeline.Surface.Tr.Preservation.PrefixSelection
 
 /-! # Experimental F0019 / #249, guarded forests on the selected method
 
@@ -7,72 +8,6 @@ The grammar reads the same request as Valid. The scalar schema, empty ordinary
 parameter list and companion syntax are source restrictions. The caller
 supplies no file order, arm list, span budget, checker state or translation.
 -/
-
-namespace Pipeline.Surface.Tr.Fragment.Preservation.ForestSelection
-open _root_.Surface
-
-/-- The outer spans are unconstrained. Only the selected syntax matters. -/
-def Selected (src : Source) (es : List _root_.Surface.Expr) : Prop :=
-  ∃ sp outer, src.next.decl.body = .mk [] (.mk (.any [] (.arms es)) sp) outer
-
-private def readArms : _root_.Surface.Block → Option (List _root_.Surface.Expr)
-  | .mk [] (.mk (.any [] (.arms es)) _) _ => some es
-  | _ => none
-
-theorem unique {src : Source} {xs ys} (left : Selected src xs) (right : Selected src ys) :
-    xs = ys := by
-  obtain ⟨_,_,a⟩ := left
-  obtain ⟨_,_,b⟩ := right
-  have same : some xs = some ys := congrArg readArms (a.symm.trans b)
-  exact Option.some.inj same
-
-/-- The predicate sees the exact alternatives in the selected block.
-There is no independently supplied arm list or constraint on the two spans. -/
-inductive AtBody (P : List _root_.Surface.Expr → Prop) : _root_.Surface.Block → Prop where
-  | choice {es sp outer} (arms : P es) :
-      AtBody P (.mk [] (.mk (.any [] (.arms es)) sp) outer)
-
-def OnNext (g : Graph) (m : String) (P : List _root_.Surface.Expr → Prop) : Prop :=
-  match Fragment.read g m with
-  | none => False
-  | some src => AtBody P src.next.decl.body
-
-variable {g : Graph} {m : String} {src : Source} {P : List _root_.Surface.Expr → Prop}
-
-theorem body_iff (b : _root_.Surface.Block) :
-    AtBody P b ↔ ∃ es, (∃ sp outer, b = .mk [] (.mk (.any [] (.arms es)) sp) outer) ∧ P es := by
-  constructor
-  · intro hit
-    cases hit with
-    | choice arms => exact ⟨_,⟨_,_,rfl⟩,arms⟩
-  · rintro ⟨es,⟨sp,outer,rfl⟩,arms⟩
-    exact .choice arms
-
-/-- Both directions use the actual source returned by the independent reader. -/
-theorem onNext_iff (valid : Valid g m src) :
-    OnNext g m P ↔ ∃ es, Selected src es ∧ P es := by
-  unfold OnNext
-  rw [valid.1]
-  exact body_iff (P := P) src.next.decl.body
-
-theorem selected_iff {es} (valid : Valid g m src) (sel : Selected src es) :
-    OnNext g m P ↔ P es := by
-  rw [onNext_iff valid]
-  constructor
-  · rintro ⟨xs,selected,ok⟩
-    rw [← unique selected sel]
-    exact ok
-  · exact fun ok => ⟨es,sel,ok⟩
-
-theorem duplicate_control (e : _root_.Surface.Expr) (sp outer : Span) :
-    AtBody (fun es => es = [e,e]) (.mk [] (.mk (.any [] (.arms [e,e])) sp) outer) ∧
-    ¬ AtBody (fun es => es = [e]) (.mk [] (.mk (.any [] (.arms [e,e])) sp) outer) := by
-  refine ⟨.choice rfl,?_⟩
-  intro hit
-  cases hit with
-  | choice eq => cases eq
-
-end Pipeline.Surface.Tr.Fragment.Preservation.ForestSelection
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
 open _root_.Surface TypedTLA ChoiceList ForestSelection

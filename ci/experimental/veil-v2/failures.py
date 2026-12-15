@@ -38,6 +38,11 @@ class Limits(unittest.TestCase):
              patch.object(Path, "resolve", lambda p, strict: p), \
              patch.object(Path, "is_file", return_value=True):
             inspect()
+            with patch.dict(data, {group/"memory.max": "5368709120\n"}):
+                self.assertRaises(RuntimeError, inspect)
+                limits.inspect_group(proc, root, 17, group.name, limits.REPLAY_BYTES)
+            self.assertRaises(RuntimeError, limits.inspect_group, proc, root, 17, group.name,
+                              limits.REPLAY_BYTES)
             for path, bad in [
                 (proc/"status", status.replace("CapEff: 0", "CapEff: 1")),
                 (proc/"status", status.replace("Privs: 1", "Privs: 0")),

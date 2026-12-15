@@ -41,6 +41,7 @@ jobs:
     outputs:
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
+      invocation-cover: ${{ steps.filter.outputs.invocation-cover }}
       lean: ${{ steps.filter.outputs.lean }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
@@ -107,6 +108,19 @@ jobs:
               - ".github/workflows/discipline.yml"
               - ".github/actions/lean/**"
               - "formal/TypedTLA/**"
+              - ".github/workflows/gate.yml"
+            invocation-cover:
+              - "formal/Certificate273/**"
+              - "formal/experimental/invocation/**"
+              - "formal/Pipeline/**"
+              - "formal/Cert/**"
+              - "formal/SpockIR/**"
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
+              - "formal/Surface/**"
+              - "ci/experimental/invocation/**"
+              - ".github/actions/lean/**"
+              - ".github/workflows/invocation-cover.yml"
               - ".github/workflows/gate.yml"
             lean:
               - "formal/Composed/**"
@@ -261,6 +275,11 @@ jobs:
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
     uses: ./.github/workflows/discipline.yml
 
+  invocation-cover:
+    needs: changes
+    if: needs.changes.outputs.invocation-cover == 'true'
+    uses: ./.github/workflows/invocation-cover.yml
+
   lean:
     needs: changes
     if: needs.changes.outputs.lean == 'true'
@@ -319,7 +338,7 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: fragment passed at this head and every other suite passed or was skipped
@@ -331,6 +350,8 @@ jobs:
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" '
             ($head | test("^[0-9a-f]{40}$")) and
             .fragment.result == "success" and .fragment.outputs.checked == $head and
+            (.changes.outputs["invocation-cover"] != "true" or
+              .["invocation-cover"].result == "success") and
             all(.[]; .result == "success" or .result == "skipped")
           ' > /dev/null
 

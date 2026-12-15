@@ -2,6 +2,7 @@
 test:
     python3 -I -B -O controls.py ../../../formal/Interop/Veil/lake-manifest.json
     python3 -I -B -O failures.py
+    python3 -I -B -O inventory_test.py
 
 # The manual job invokes the same entry point without a setup action.
 verify:

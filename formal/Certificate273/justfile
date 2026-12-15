@@ -1,0 +1,59 @@
+default:
+    @just --list
+
+# Use absolute input paths and a fresh output under a private directory.
+_prepare:
+    cd ../Cert && lake build Cert.Closure Cert.Spock SpockIR.Constraint SpockIR.ValueJson TypedTLA.Inductive
+
+test reference capture out: _prepare
+    cd ../Cert && lake env python3 -B ../Certificate273/experiment.py --experimental test {{quote(reference)}} {{quote(capture)}} {{quote(out)}}
+
+verify reference capture candidate out: _prepare
+    cd ../Cert && lake env python3 -B ../Certificate273/experiment.py --experimental verify {{quote(reference)}} {{quote(capture)}} {{quote(out)}} --candidate {{quote(candidate)}}
+
+# Reserve private scratch space for the experimental hosted job.
+hosted-prepare:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trial=$(mktemp -d "$RUNNER_TEMP/certificate-273.XXXXXXXX")
+    echo "TRIAL=$trial" >> "$GITHUB_ENV"
+
+# Only this recipe needs Actions read access. Fetch #316 into a new directory.
+fetch-artifacts out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    mkdir -- "$out"
+    api="repos/joshvera/vrai/actions"
+    run=49206884286
+    attempt=1
+    head=a078f769a65a3d8e309edda547f5646da7961d73
+    gh api "$api/runs/$run/attempts/$attempt" |
+      jq -se --argjson run "$run" --argjson attempt "$attempt" --arg head "$head" '
+        length == 1 and (.[0] |
+        .id == $run and .run_attempt == $attempt and .head_sha == $head and
+        .path == ".github/workflows/invocation-binding.yml" and
+        .event == "push" and .head_branch == "codex/evidence-273" and
+        .status == "completed" and .conclusion == "success")'
+
+    download_artifact() {
+      local kind=$1 id=$2
+      gh api "$api/artifacts/$id" |
+        jq -se --argjson id "$id" --argjson run "$run" --arg head "$head" \
+          --arg name "binding-$kind-$head-$run-$attempt" '
+          length == 1 and (.[0] |
+          .id == $id and .name == $name and .expired == false and
+          .workflow_run.id == $run and .workflow_run.head_sha == $head)'
+      gh api "$api/artifacts/$id/zip" > "$out/$kind.zip"
+    }
+    download_artifact reference 16715406162
+    download_artifact evidence 16714798324
+
+# Offline. Read reference.zip and evidence.zip, then bind inputs in a new directory.
+extract-artifacts archives out:
+    @env -u GH_TOKEN -u GITHUB_TOKEN python3 -B extract.py --experimental {{quote(archives)}} {{quote(out)}}
+
+# Delivery only. Check the existing Pipeline statement on a hosted runner.
+hosted reference capture out:
+    cd ../Pipeline && lake build Cert.Closure Pipeline.Lowering.Verdict SpockIR.ValueJson
+    cd ../Pipeline && lake env python3 -B ../Certificate273/experiment.py --experimental hosted {{quote(reference)}} {{quote(capture)}} {{quote(out)}}
