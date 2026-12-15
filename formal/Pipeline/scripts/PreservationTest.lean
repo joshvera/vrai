@@ -34,6 +34,7 @@ import Pipeline.Surface.Tr.Preservation.InlineResolution
 import Pipeline.Surface.Tr.Preservation.MixedActuals
 import Pipeline.Surface.Tr.Preservation.ParamReturn
 import Pipeline.Surface.Tr.Preservation.PrefixSelection
+import Pipeline.Surface.Tr.Preservation.ActionExamples
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -859,6 +860,32 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ParamReturn.realized,
       ``ParamReturn.return_method,
       ``ParamReturn.parameter_control,
+      ``Composition.actual,
+      ``Composition.static_scope,
+      ``Composition.bindings,
+      ``Composition.scope_layout,
+      ``Composition.uniform,
+      ``Composition.method,
+      ``Composition.picked,
+      ``Composition.free,
+      ``Composition.siblings,
+      ``Composition.choice,
+      ``Composition.forest,
+      ``Composition.bare,
+      ``Composition.guarded,
+      ``Composition.selected,
+      ``Composition.Examples.layout,
+      ``Composition.Examples.put_site,
+      ``Composition.Examples.reset_leaf,
+      ``Composition.Examples.put,
+      ``Composition.Examples.put_leaf,
+      ``Composition.Examples.mismatched,
+      ``Composition.Examples.nested,
+      ``Composition.Examples.running,
+      ``Composition.Examples.observed,
+      ``Composition.Examples.outcomes,
+      ``Composition.Examples.skipped,
+      ``Composition.Examples.insufficient,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,

@@ -79,6 +79,18 @@ bounds independently of what the current translator happens to accept.
 typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
 source graph export or execution of the binary.
 
+**Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
+evaluates positional integer arguments in the caller and runs one resolved helper body
+in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
+builder. Free actions return a parameter in a record. The source declaration at each
+site must agree with the checker’s resolution and declaration tables.
+[ActionForest](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionForest.lean)
+composes these calls under nested binder-free choices and leading `require` statements.
+For a selected receiver step it proves translation and equality of ordered successors
+and the error bit, including overflow. The examples supply checker entries directly.
+This leaves parser acceptance, derivation of those entries and recursive calls open.
+The `experimental-preservation` recipe checks these proofs.
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
