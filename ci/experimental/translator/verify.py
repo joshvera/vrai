@@ -34,6 +34,7 @@ KERNEL_HINTS = {
     "kernel_memory_text": (b"(kernel) excessive memory consumption detected",),
     "kernel_rfl_text": (b"Tactic `rfl` failed",),
 }
+AFTER_CURL = "compiler_after_curl"
 PHASES = (
     "limits",
     "inputs",
@@ -143,6 +144,7 @@ def provision(work: Path) -> Path:
         ],
         check=True,
     )
+    begin(work, AFTER_CURL)
     with archive.open("rb") as stream:
         require(hashlib.file_digest(stream, "sha256").hexdigest() == LINUX)
     subprocess.run(
@@ -254,9 +256,10 @@ def run(work: Path) -> None:
 
 
 def summaries(phase: str, success: bool, runtime: str = "", kernel: str = "") -> dict[str, str]:
-    # An interrupted phase cannot establish its own result.
-    require(phase in PHASES and (not success or phase == "complete"))
-    passed = PHASES[: PHASES.index(phase)]
+    # A successful curl return still leaves compiler verification incomplete.
+    current = "compiler" if phase == AFTER_CURL else phase
+    require(current in PHASES and (not success or phase == "complete"))
+    passed = PHASES[: PHASES.index(current)]
     setup = "".join(
         f"PASS {name}\n" for name in passed if name in ("inputs", "compiler", "imports", "controls")
     )

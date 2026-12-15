@@ -1,6 +1,7 @@
 """Offline refusal controls. No service launch, network or Lean build."""
 
 import contextlib
+import hashlib
 import io
 from pathlib import Path
 import subprocess
@@ -195,6 +196,60 @@ class Evidence(unittest.TestCase):
                 v.provision(Path(work))
             command.assert_called_once()
             self.assertEqual(command.call_args.args[0][0], "curl")
+
+    def test_compiler_checkpoint_never_confirms_compiler(self) -> None:
+        digest = hashlib.sha256(b"fixture").hexdigest()
+        good_git = b"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"
+        for case, error, phase in [
+            ("curl", subprocess.CalledProcessError, "compiler"),
+            ("missing", FileNotFoundError, "compiler_after_curl"),
+            ("digest", ValueError, "compiler_after_curl"),
+            ("githash", ValueError, "compiler_after_curl"),
+            ("version", ValueError, "compiler_after_curl"),
+        ]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                work = root / "translator-work"
+                work.mkdir()
+                v.begin(work, "compiler")
+                if case != "missing":
+                    (work / "lean.tar.zst").write_bytes(b"bad" if case == "digest" else b"fixture")
+                failure = subprocess.CalledProcessError(1, "curl") if case == "curl" else None
+                identity = [
+                    b"wrong" if case == "githash" else good_git,
+                    b"wrong version" if case == "version" else b"Lean (version 4.36.0, fixture)",
+                ]
+                with (
+                    patch.object(v, "LINUX", digest),
+                    patch.object(subprocess, "run", side_effect=failure),
+                    patch.object(subprocess, "check_output", side_effect=identity),
+                    self.assertRaises(error),
+                ):
+                    v.provision(work)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    v.evidence(root, "failure")
+                setup = (root / "translator-public/setup.log").read_text()
+                self.assertEqual(setup, f"PASS inputs\nINCOMPLETE {phase}\n")
+                with self.assertRaises(ValueError):
+                    v.summaries(phase, True, v.RUNTIME, self.kernel)
+
+    def test_interrupted_curl_marker_keeps_last_committed_phase(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "translator-work"
+            work.mkdir()
+            v.begin(work, "compiler")
+            (work / "lean.tar.zst").write_bytes(b"bad")
+            with (
+                patch.object(subprocess, "run"),
+                patch.object(Path, "replace", side_effect=OSError("interrupted")),
+                self.assertRaises((OSError, ValueError)) as caught,
+            ):
+                v.provision(work)
+            self.assertEqual(str(caught.exception), "interrupted")
+            with contextlib.redirect_stdout(io.StringIO()):
+                v.evidence(Path(directory), "failure")
+            setup = (Path(directory) / "translator-public/setup.log").read_text()
+            self.assertEqual(setup, "PASS inputs\nINCOMPLETE compiler\n")
 
     def test_kernel_requires_both_reports(self) -> None:
         names = ("Probe273.concrete", "Probe273.certified")
