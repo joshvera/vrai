@@ -25,14 +25,28 @@ impl<'a> Lowerer<'a> {
         &self,
         deps: &Dependencies,
     ) -> Result<(), Diagnostic> {
+        // steps_to compares the target as a whole, including nested ghost fields.
+        let steps_to_ids: HashSet<ActionId> = self.steps_to.values().copied().collect();
+        let steps_to_ghost = steps_to_ids
+            .iter()
+            .copied()
+            .filter(|aid| {
+                self.program
+                    .actions
+                    .get(aid.index())
+                    .and_then(|action| action.locals.last())
+                    .is_some_and(|target| {
+                        ty_has_ghost(&self.program, target.ty, &mut HashSet::new())
+                    })
+            })
+            .collect();
         let mut direct = Vec::new();
         self.visit_definitions(|owner, value| {
-            if reads_ghost(&self.program, value) {
+            if reads_ghost(&self.program, value, &steps_to_ghost) {
                 direct.push((owner, ()));
             }
         });
-        let ghost_info = deps.propagate(direct);
-        let steps_to_ids: HashSet<ActionId> = self.steps_to.values().copied().collect();
+        let ghost_info = GhostInfo { definitions: deps.propagate(direct), steps_to_ghost };
 
         for (idx, action) in self.program.actions.iter().enumerate() {
             let aid = ActionId(idx as u32);
@@ -92,11 +106,15 @@ fn struct_fields_of(p: &Program, id: TypeId) -> Option<&[ir::Field]> {
     }
 }
 
-type GhostInfo = HashMap<Dependency, ()>;
+struct GhostInfo {
+    definitions: HashMap<Dependency, ()>,
+    steps_to_ghost: HashSet<ActionId>,
+}
 
-fn reads_ghost(p: &Program, e: &Expr) -> bool {
+fn reads_ghost(p: &Program, e: &Expr, steps_to_ghost: &HashSet<ActionId>) -> bool {
     let mut reads = false;
     e.visit(&mut |sub| match &sub.kind {
+        K::Enabled(aid, _) if steps_to_ghost.contains(aid) => reads = true,
         K::Field(base, idx) => {
             if field_is_ghost(p, base.ty, *idx) {
                 reads = true;
@@ -300,7 +318,7 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
         | K::Char(_)
         | K::Str(_)
         | K::Atom(_, _) => false,
-        K::Const(id) => info.contains_key(&Dependency::Constant(*id)),
+        K::Const(id) => info.definitions.contains_key(&Dependency::Constant(*id)),
         K::Local(lid) => tainted.contains(lid),
         K::Field(base, idx) => {
             field_is_ghost(p, base.ty, *idx) || expr_is_tainted(p, info, base, tainted)
@@ -333,7 +351,7 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
             expr_is_tainted(p, info, a, tainted) || expr_is_tainted(p, info, b, tainted)
         }
         K::Ctor(tid, ci, xs) => {
-            info.contains_key(&Dependency::Arm(*tid, *ci))
+            info.definitions.contains_key(&Dependency::Arm(*tid, *ci))
                 || xs.iter().any(|x| expr_is_tainted(p, info, x, tainted))
         }
         K::Set(xs) => {
@@ -344,6 +362,7 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
             builtin_inspects_ghost(p, *b, xs)
                 || xs.iter().any(|x| expr_is_tainted(p, info, x, tainted))
         }
+        K::Enabled(aid, _) if info.steps_to_ghost.contains(aid) => true,
         K::Tuple(xs) | K::Seq(xs) | K::Enabled(_, xs) => {
             xs.iter().any(|x| expr_is_tainted(p, info, x, tainted))
         }
@@ -372,7 +391,7 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
                 })
         }
         K::Call(fid, args) => {
-            info.contains_key(&Dependency::Function(*fid))
+            info.definitions.contains_key(&Dependency::Function(*fid))
                 || args.iter().any(|a| expr_is_tainted(p, info, a, tainted))
         }
         K::If { cond, then, otherwise } => {
@@ -434,7 +453,7 @@ fn domain_is_tainted(
 ) -> bool {
     match d {
         ir::Domain::Set(e) | ir::Domain::Seq(e) => expr_is_tainted(p, info, e, tainted),
-        ir::Domain::Type(ty) => info.contains_key(&Dependency::Domain(*ty)),
+        ir::Domain::Type(ty) => info.definitions.contains_key(&Dependency::Domain(*ty)),
     }
 }
 

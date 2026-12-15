@@ -83,6 +83,20 @@ impl Cache {
         }
     }
 
+    /// Opens a suite-level cache session: reads the store from disk once into an immutable
+    /// snapshot, serves all hits from memory, and merges all `used`/`added` keys in a single
+    /// atomic commit when [`Session::commit`] is called (or when the session is dropped).
+    pub fn session(&self) -> Session<'_> {
+        let snapshot: Store = self.dir.read(STORE).unwrap_or_default();
+        Session {
+            cache: self,
+            snapshot,
+            hints: self.dir.read(HINTS).unwrap_or_default(),
+            pending: Mutex::new(Pending::default()),
+            committed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
     /// Merges what a run used and found into the store as it is on disk now, so that runs side
     /// by side lose as little as possible.
     fn commit(&self, generation: &Generation) {
@@ -115,19 +129,65 @@ impl Cache {
         hints.get(&Cache::hint_key(program)?).copied()
     }
 
-    /// Keeps `distinct` as the count of `program`'s model, unless it is already kept.
-    fn keep_hint(&self, program: &Program, distinct: u64) {
-        let Some(key) = Cache::hint_key(program) else { return };
+    // Merge only this run's updates to preserve other sessions' hints for unrelated models.
+    fn keep_hints(&self, updates: impl IntoIterator<Item = (String, u64)>) {
         let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let mut hints: BTreeMap<String, u64> = self.dir.read(HINTS).unwrap_or_default();
-        if hints.get(&key) == Some(&distinct) {
+        let mut changed = false;
+        for (key, distinct) in updates {
+            if hints.get(&key) == Some(&distinct) {
+                continue;
+            }
+            if hints.len() >= MAX_HINTS {
+                hints.clear();
+            }
+            hints.insert(key, distinct);
+            changed = true;
+        }
+        if changed {
+            self.dir.write(HINTS, &hints);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Pending {
+    reports: Generation,
+    hints: BTreeMap<String, u64>,
+}
+
+/// A suite-scoped snapshot of a [`Cache`] that amortizes disk reads and writes across many models.
+pub struct Session<'a> {
+    cache: &'a Cache,
+    snapshot: Store,
+    hints: BTreeMap<String, u64>,
+    pending: Mutex<Pending>,
+    committed: std::sync::atomic::AtomicBool,
+}
+
+impl Session<'_> {
+    /// Merge reports in one batch, then persist the updated sizing hints.
+    pub fn commit(mut self) {
+        self.flush();
+    }
+
+    fn flush(&mut self) {
+        if self.committed.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return;
         }
-        if hints.len() >= MAX_HINTS {
-            hints.clear();
+        let pending = self.pending.get_mut().unwrap_or_else(|e| e.into_inner());
+        if !pending.reports.is_empty() {
+            self.cache.commit(&pending.reports);
         }
-        hints.insert(key, distinct);
-        self.dir.write(HINTS, &hints);
+        if !pending.hints.is_empty() {
+            self.cache.keep_hints(std::mem::take(&mut pending.hints));
+        }
+    }
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -181,21 +241,66 @@ struct Key<'a> {
     por: bool,
 }
 
+impl Cache {
+    fn report_key(&self, program: &Program, options: &Options) -> Option<Digest> {
+        Digest::try_of(&Key {
+            format: FORMAT,
+            build: self.build,
+            program,
+            max_distinct: options.max_distinct,
+            packing: spock_engine::seen::packing_allowed(),
+            coi: options.coi,
+            por: options.por,
+        })
+    }
+}
+
+/// Checks `program` as `spock_engine::check` does, answered from `session`'s in-memory snapshot
+/// when present and batching cache updates until [`Session::commit`].
+pub fn check_in(program: &Program, options: &Options, session: Option<&Session<'_>>) -> Checked {
+    let Some(session) = session else {
+        return Checked { report: spock_engine::check(program, options), source: Source::Checked };
+    };
+    let key = session.cache.report_key(program, options);
+    let Some(key) = key else {
+        return Checked { report: spock_engine::check(program, options), source: Source::Checked };
+    };
+    if let Some(kept) =
+        session.snapshot.get(&key).and_then(|bytes| postcard::from_bytes::<Kept>(bytes).ok())
+    {
+        session.pending.lock().unwrap_or_else(|e| e.into_inner()).reports.used.push(key);
+        return Checked { report: kept.report, source: Source::Cache { when: kept.when } };
+    }
+    let hint_key = Cache::hint_key(program);
+    let hinted = Options {
+        expected_distinct: options
+            .expected_distinct
+            .or_else(|| hint_key.as_ref().and_then(|key| session.hints.get(key).copied())),
+        ..*options
+    };
+    let report = spock_engine::check(program, &hinted);
+    if report.outcome.is_engine_failure() || report.outcome.is_out_of_memory() {
+        return Checked { report, source: Source::Checked };
+    }
+    let kept = Kept { report, when: SystemTime::now() };
+    let bytes = postcard::to_stdvec(&kept);
+    let mut pending = session.pending.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hint_key) = hint_key {
+        pending.hints.insert(hint_key, kept.report.distinct);
+    }
+    if let Ok(bytes) = bytes {
+        pending.reports.added.push((key, bytes.into()));
+    }
+    Checked { report: kept.report, source: Source::Checked }
+}
+
 /// Checks `program` as `spock_engine::check` does, answered from `cache` when it has the report
 /// of the same build on the same program and options.
 pub fn check(program: &Program, options: &Options, cache: Option<&Cache>) -> Checked {
     let Some(cache) = cache else {
         return Checked { report: spock_engine::check(program, options), source: Source::Checked };
     };
-    let key = Digest::try_of(&Key {
-        format: FORMAT,
-        build: cache.build,
-        program,
-        max_distinct: options.max_distinct,
-        packing: spock_engine::seen::packing_allowed(),
-        coi: options.coi,
-        por: options.por,
-    });
+    let key = cache.report_key(program, options);
     // A program that doesn't serialize can't be keyed: it is checked without the cache.
     let Some(key) = key else {
         return Checked { report: spock_engine::check(program, options), source: Source::Checked };
@@ -215,7 +320,9 @@ pub fn check(program: &Program, options: &Options, cache: Option<&Cache>) -> Che
     if report.outcome.is_engine_failure() || report.outcome.is_out_of_memory() {
         return Checked { report, source: Source::Checked };
     }
-    cache.keep_hint(program, report.distinct);
+    if let Some(hint_key) = Cache::hint_key(program) {
+        cache.keep_hints([(hint_key, report.distinct)]);
+    }
     let kept = Kept { report, when: SystemTime::now() };
     if let Ok(bytes) = postcard::to_stdvec(&kept) {
         cache.commit(&Generation { used: Vec::new(), added: vec![(key, bytes.into())] });

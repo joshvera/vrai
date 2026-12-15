@@ -3,7 +3,7 @@
 //! Architecture & hardening:
 //! - Standard JSON-RPC 2.0 dispatch via `jsonrpc_core::IoHandler` (serving Unix domain sockets
 //!   with `0o600` permissions, plus `--stdio` mode on all platforms).
-//! - Single dedicated engine actor thread owns all Cranelift JIT `Session`s and live trace/drive
+//! - Single dedicated engine actor thread owns all Cranelift JIT `Session`s and model exploration
 //!   sessions (zero cross-thread JIT contention).
 //! - Background `notify::RecommendedWatcher` watches directories of cached/registered `.spock`
 //!   specs and pre-warms modified models automatically the moment a file is saved.
@@ -31,21 +31,19 @@ use std::os::unix::{
 };
 
 use jsonrpc_core::{Error as RpcError, ErrorCode, IoHandler, Params, Value};
-use notify::{Event as NotifyEvent, RecommendedWatcher, RecursiveMode, Watcher as _};
+use notify::{Event as NotifyEvent, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use serde_json::json;
 use spock_engine::trace::{
     GenerateOptions, GenerateStrategy, Options as TraceOptions, Outcome as TraceOutcome, Session,
 };
 use spock_ir::Program;
-use spock_report::{Sources, TraceFile, json as report_json, json::TraceCoverage};
+use spock_report::{Sources, json as report_json, json::TraceCoverage};
 use spock_smt::{ProveOptions, ProveOutcome, Solver};
 
 use crate::daemon::protocol::{
-    CachedModelInfo, CheckParams, CheckResult, CoverageSummary, EnabledStepInfo,
-    GeneratedTraceJson, PingInfo, ProveParams, ProveResult, SessionChooseParams,
-    SessionChooseResult, SessionFinishParams, SessionFinishResult, SessionOpenParams,
-    SessionOpenResult, SessionPushParams, SessionPushResult, SessionStepsParams,
-    SessionStepsResult, SessionSummary, StatusInfo, TraceCheckParams, TraceCheckResult,
+    CachedModelInfo, CheckParams, CheckResult, EnabledStepInfo, GeneratedTraceJson, PingInfo,
+    ProveParams, ProveResult, SessionChooseParams, SessionChooseResult, SessionOpenParams,
+    SessionOpenResult, SessionStepsParams, SessionStepsResult, SessionSummary, StatusInfo,
     TraceGenParams, TraceGenResult, ViolationSummary, WatchParams, WatchResult,
 };
 
@@ -78,7 +76,6 @@ struct CachedModel {
     model_name: String,
     fingerprint: [u8; 32],
     options: TraceOptions,
-    source: String,
     program: Program,
     session: Session,
     compile_ms: f64,
@@ -90,14 +87,11 @@ struct LiveSession {
     name: Option<String>,
     spec: String,
     model: String,
-    source: String,
     program: Program,
     session: Session,
     opened_at: Instant,
     last_touched: Instant,
-    events_ndjson: String,
     status: String,
-    last_outcome: Option<String>,
     action_hits: HashMap<String, usize>,
     rng_state: u64,
 }
@@ -121,6 +115,8 @@ struct EngineState {
 fn build_rpc_handler(tx: mpsc::Sender<EngineMsg>, shutdown: Arc<AtomicBool>) -> IoHandler {
     let mut io = IoHandler::new();
 
+    // Trace validation is local only. Neither transport accepts observed runs or issues
+    // trace verdicts. Keep generation and exploration independent of validation.
     for method in [
         "ping",
         "status",
@@ -128,13 +124,10 @@ fn build_rpc_handler(tx: mpsc::Sender<EngineMsg>, shutdown: Arc<AtomicBool>) -> 
         "watch.add",
         "check",
         "prove",
-        "trace.check",
         "trace.gen",
         "session.open",
         "session.steps",
         "session.choose",
-        "session.push",
-        "session.finish",
         "session.list",
         "violations.list",
     ] {
@@ -258,12 +251,8 @@ pub fn serve_stdio(opts: ServeOptions) -> Result<(), String> {
         Duration::from_millis(150),
         Arc::clone(&shutdown),
     );
-    let (tx, engine_handle) = spawn_engine(
-        opts.socket,
-        opts.initial_watch,
-        opts.max_memory_bytes,
-        Arc::clone(&shutdown),
-    );
+    let (tx, engine_handle) =
+        spawn_engine(opts.socket, opts.initial_watch, opts.max_memory_bytes, Arc::clone(&shutdown));
     let io = build_rpc_handler(tx.clone(), Arc::clone(&shutdown));
 
     let stdin = io::stdin();
@@ -371,7 +360,9 @@ fn spawn_engine(
         .spawn(move || {
             let watcher =
                 notify::recommended_watcher(move |res: Result<NotifyEvent, notify::Error>| {
-                    if let Ok(event) = res {
+                    if let Ok(event) = res
+                        && is_mutation_event(&event.kind)
+                    {
                         for p in event.paths {
                             if p.extension().and_then(|e| e.to_str()) == Some("spock") {
                                 let _ = watch_tx.send(EngineMsg::FileChanged(p));
@@ -448,10 +439,6 @@ impl EngineState {
                 let p: ProveParams = from_val(params)?;
                 to_val(self.handle_prove(p)?)
             }
-            "trace.check" => {
-                let p: TraceCheckParams = from_val(params)?;
-                to_val(self.handle_trace_check(p)?)
-            }
             "trace.gen" => {
                 let p: TraceGenParams = from_val(params)?;
                 to_val(self.handle_trace_gen(p)?)
@@ -467,14 +454,6 @@ impl EngineState {
             "session.choose" => {
                 let p: SessionChooseParams = from_val(params)?;
                 to_val(self.handle_session_choose(p)?)
-            }
-            "session.push" => {
-                let p: SessionPushParams = from_val(params)?;
-                to_val(self.handle_session_push(p)?)
-            }
-            "session.finish" => {
-                let p: SessionFinishParams = from_val(params)?;
-                to_val(self.handle_session_finish(p)?)
             }
             "session.list" => {
                 let list: Vec<SessionSummary> = self
@@ -634,12 +613,17 @@ impl EngineState {
             let _ = self.prewarm_spec_file(&canon);
             return;
         }
+        let Ok(fp) = file_fingerprint(&canon) else {
+            return;
+        };
         for key in matching_keys {
+            if self.cache.get(&key).is_some_and(|entry| entry.fingerprint == fp) {
+                continue;
+            }
             let spec_str = key.spec.to_string_lossy().to_string();
             let root_str = key.root.as_ref().map(|r| r.to_string_lossy().to_string());
-            if self
-                .get_or_compile(&spec_str, key.model.as_deref(), root_str.as_deref(), None)
-                .is_ok()
+            if let Ok((_, false)) =
+                self.get_or_compile(&spec_str, key.model.as_deref(), root_str.as_deref(), None)
             {
                 self.prewarmed_count += 1;
             }
@@ -682,7 +666,7 @@ impl EngineState {
         }
 
         let started = Instant::now();
-        let (source, program) = load_program(&spec_path, model, root_path.as_deref())?;
+        let (_, program) = load_program(&spec_path, model, root_path.as_deref())?;
         let session = Session::open(&program, &opts).map_err(|outcome| match outcome {
             TraceOutcome::Error { message, .. } => message,
             other => format!("failed to compile trace session: {other:?}"),
@@ -697,7 +681,6 @@ impl EngineState {
                 model_name,
                 fingerprint: fp,
                 options: opts,
-                source,
                 program,
                 session,
                 compile_ms,
@@ -874,115 +857,6 @@ impl EngineState {
         })
     }
 
-    fn handle_trace_check(&mut self, p: TraceCheckParams) -> Result<TraceCheckResult, String> {
-        let started = Instant::now();
-        let trace_path_display = p.trace_path.clone().unwrap_or_else(|| "<inline>".to_owned());
-
-        let (entry, cache_hit) =
-            self.get_or_compile(&p.spec, p.model.as_deref(), p.root.as_deref(), p.max_states)?;
-        let trace = spock_types::trace(&entry.program, &trace_path_display, &p.ndjson).map_err(
-            |diags| spock_report::diagnostics(&diags, &trace_path_display, &p.ndjson, false),
-        )?;
-        let report = entry.session.validate(&trace);
-
-        let behavior = match &report.outcome {
-            TraceOutcome::Matches { behavior }
-            | TraceOutcome::InvariantViolated { behavior, .. }
-            | TraceOutcome::PropertyViolated { behavior, .. }
-            | TraceOutcome::Diverges { behavior, .. }
-            | TraceOutcome::Error { behavior, .. } => behavior,
-        };
-        let coverage = Some(TraceCoverage::of(&entry.program, &trace, behavior));
-        let coverage_errors = if matches!(report.outcome, TraceOutcome::Matches { .. }) {
-            coverage.as_ref().map_or_else(Vec::new, |cov| {
-                evaluate_coverage_gates(
-                    cov,
-                    p.require_all_actions,
-                    &p.require_actions,
-                    p.require_all_fields,
-                    &p.require_fields,
-                    p.max_stutters,
-                )
-            })
-        } else {
-            Vec::new()
-        };
-
-        let (outcome_str, exit_code) = match &report.outcome {
-            TraceOutcome::Matches { .. } if coverage_errors.is_empty() => ("matches".to_owned(), 0),
-            TraceOutcome::Matches { .. } => ("coverage_failed".to_owned(), 16),
-            TraceOutcome::InvariantViolated { name, .. } => {
-                (format!("invariant_violated:{name}"), 12)
-            }
-            TraceOutcome::PropertyViolated { name, .. } => {
-                (format!("property_violated:{name}"), 13)
-            }
-            TraceOutcome::Diverges { at, .. } => (format!("diverges_at_event_{at}"), 14),
-            TraceOutcome::Error { message, .. } => (format!("error:{message}"), 150),
-        };
-
-        let sources = Sources {
-            spec: &entry.spec_display,
-            source: &entry.source,
-            program: &entry.program,
-            files: &spock_report::Disk,
-            color: false,
-        };
-        let file = TraceFile { path: &trace_path_display, text: &p.ndjson, trace: &trace };
-        let rendered_report = if exit_code != 0 || !p.want_json_report {
-            Some(spock_report::trace(&sources, &file, &report))
-        } else {
-            None
-        };
-        let json_report = if p.want_json_report {
-            let lines: Vec<u32> = trace.events.iter().map(|e| e.line).collect();
-            Some(report_json::trace_report(
-                &entry.spec_display,
-                &trace_path_display,
-                &entry.program,
-                &lines,
-                &report,
-                None,
-                coverage.as_ref(),
-                &coverage_errors,
-            ))
-        } else {
-            None
-        };
-
-        let cov_summary = coverage.map(coverage_to_summary);
-        let spec_display = entry.spec_display.clone();
-        let model_name = entry.model_name.clone();
-        let passed = exit_code == 0;
-        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-
-        if !passed {
-            let msg = rendered_report
-                .as_deref()
-                .unwrap_or(&outcome_str)
-                .lines()
-                .take(4)
-                .collect::<Vec<_>>()
-                .join(" | ");
-            self.record_violation("trace.check", &spec_display, &model_name, &outcome_str, &msg);
-        }
-
-        Ok(TraceCheckResult {
-            spec: spec_display,
-            model: model_name,
-            outcome: outcome_str,
-            passed,
-            exit_code,
-            matched: report.matched,
-            cache_hit,
-            elapsed_ms,
-            coverage: cov_summary,
-            coverage_errors,
-            report: rendered_report,
-            json_report,
-        })
-    }
-
     fn handle_trace_gen(&mut self, p: TraceGenParams) -> Result<TraceGenResult, String> {
         let started = Instant::now();
         let strategy_str = p.strategy.as_deref().unwrap_or("coverage");
@@ -1040,14 +914,13 @@ impl EngineState {
     fn handle_session_open(&mut self, p: SessionOpenParams) -> Result<SessionOpenResult, String> {
         if self.sessions.len() >= MAX_ACTIVE_SESSIONS {
             return Err(format!(
-                "maximum active sessions reached ({MAX_ACTIVE_SESSIONS}); finish an existing session first"
+                "maximum active sessions reached ({MAX_ACTIVE_SESSIONS}), wait for an idle session to expire"
             ));
         }
         let (entry, cache_hit) =
             self.get_or_compile(&p.spec, p.model.as_deref(), p.root.as_deref(), None)?;
         let spec = entry.spec_display.clone();
         let model = entry.model_name.clone();
-        let source = entry.source.clone();
         let program = entry.program.clone();
         let session = Session::open(&program, &TraceOptions::default()).map_err(|o| match o {
             TraceOutcome::Error { message, .. } => message,
@@ -1063,14 +936,11 @@ impl EngineState {
                 name: p.name,
                 spec: spec.clone(),
                 model: model.clone(),
-                source,
                 program,
                 session,
                 opened_at: now,
                 last_touched: now,
-                events_ndjson: String::new(),
                 status: "active".to_owned(),
-                last_outcome: None,
                 action_hits: HashMap::new(),
                 rng_state: 0x517c_c1b7_2722_0a95 ^ self.next_session_id,
             },
@@ -1177,138 +1047,6 @@ impl EngineState {
             enabled_count,
         })
     }
-
-    fn handle_session_push(&mut self, p: SessionPushParams) -> Result<SessionPushResult, String> {
-        let started = Instant::now();
-        let sess = self
-            .sessions
-            .get_mut(&p.session_id)
-            .ok_or_else(|| format!("unknown session `{}`", p.session_id))?;
-        sess.last_touched = Instant::now();
-        let line = p.event_json.trim();
-        let is_first = sess.session.matched() == 0;
-        let line_no = (sess.session.matched() + 1) as u32;
-        let event =
-            spock_types::trace_json_event(&sess.program, "<session>", line, line_no, is_first)
-                .map_err(|diag| spock_report::diagnostics(&[diag], "<session>", line, false))?;
-        match sess.session.push(&event) {
-            Ok(candidates) => {
-                if !sess.events_ndjson.is_empty() {
-                    sess.events_ndjson.push('\n');
-                }
-                sess.events_ndjson.push_str(line);
-                if let Some((aid, _)) = &event.action
-                    && let Some(act) = sess.program.actions.get(aid.index())
-                {
-                    *sess.action_hits.entry(act.name.clone()).or_insert(0) += 1;
-                }
-                Ok(SessionPushResult {
-                    session_id: sess.id.clone(),
-                    accepted: true,
-                    matched: sess.session.matched(),
-                    candidate_states: candidates,
-                    outcome: "matches".to_owned(),
-                    error: None,
-                    elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-                })
-            }
-            Err(report) => {
-                let outcome = match &report.outcome {
-                    TraceOutcome::InvariantViolated { name, .. } => {
-                        format!("invariant_violated:{name}")
-                    }
-                    TraceOutcome::PropertyViolated { name, .. } => {
-                        format!("property_violated:{name}")
-                    }
-                    TraceOutcome::Diverges { at, .. } => format!("diverges_at_event_{at}"),
-                    TraceOutcome::Error { message, .. } => format!("error:{message}"),
-                    TraceOutcome::Matches { .. } => "matches".to_owned(),
-                };
-                let mut combined = sess.events_ndjson.clone();
-                if !combined.is_empty() {
-                    combined.push('\n');
-                }
-                combined.push_str(line);
-                let rendered = spock_types::trace(&sess.program, "<session>", &combined)
-                    .ok()
-                    .map(|trace| {
-                        let sources = Sources {
-                            spec: &sess.spec,
-                            source: &sess.source,
-                            program: &sess.program,
-                            files: &spock_report::Disk,
-                            color: false,
-                        };
-                        let file = TraceFile { path: "<session>", text: &combined, trace: &trace };
-                        spock_report::trace(&sources, &file, &report)
-                    })
-                    .unwrap_or_else(|| outcome.clone());
-                sess.status = "violated".to_owned();
-                sess.last_outcome = Some(outcome.clone());
-                let spec = sess.spec.clone();
-                let model = sess.model.clone();
-                let matched = sess.session.matched();
-                let id = sess.id.clone();
-                self.record_violation("session.push", &spec, &model, &outcome, &rendered);
-                Ok(SessionPushResult {
-                    session_id: id,
-                    accepted: false,
-                    matched,
-                    candidate_states: 0,
-                    outcome,
-                    error: Some(rendered),
-                    elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-                })
-            }
-        }
-    }
-
-    fn handle_session_finish(
-        &mut self,
-        p: SessionFinishParams,
-    ) -> Result<SessionFinishResult, String> {
-        let mut sess = self
-            .sessions
-            .remove(&p.session_id)
-            .ok_or_else(|| format!("unknown session `{}`", p.session_id))?;
-        let matched = sess.session.matched();
-        let coverage = if sess.status == "active" && matched > 0 {
-            let behavior = sess.session.behavior().ok();
-            let trace = spock_types::trace(&sess.program, "<session>", &sess.events_ndjson).ok();
-            match (trace, behavior) {
-                (Some(t), Some(b)) => Some(TraceCoverage::of(&sess.program, &t, &b)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let coverage_errors = coverage.as_ref().map_or_else(Vec::new, |cov| {
-            evaluate_coverage_gates(
-                cov,
-                p.require_all_actions,
-                &p.require_actions,
-                p.require_all_fields,
-                &p.require_fields,
-                p.max_stutters,
-            )
-        });
-        let passed = sess.status == "active" && coverage_errors.is_empty();
-        let status = if passed {
-            "passed".to_owned()
-        } else if !coverage_errors.is_empty() {
-            "coverage_failed".to_owned()
-        } else {
-            sess.last_outcome.unwrap_or(sess.status)
-        };
-        Ok(SessionFinishResult {
-            session_id: sess.id,
-            passed,
-            matched,
-            status,
-            coverage: coverage.map(coverage_to_summary),
-            coverage_errors,
-        })
-    }
 }
 
 fn next_rng_index(state: &mut u64, len: usize) -> usize {
@@ -1318,18 +1056,6 @@ fn next_rng_index(state: &mut u64, len: usize) -> usize {
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     let val = z ^ (z >> 31);
     if len <= 1 { 0 } else { (val as usize) % len }
-}
-
-fn coverage_to_summary(c: TraceCoverage) -> CoverageSummary {
-    CoverageSummary {
-        actions: c.actions,
-        leaf_actions: c.leaf_actions,
-        missing_actions: c.missing_actions,
-        observed_fields: c.observed_fields,
-        spec_fields: c.spec_fields,
-        missing_fields: c.missing_fields,
-        stutters: c.stutters,
-    }
 }
 
 fn field_is_observed(cov: &TraceCoverage, wanted: &str) -> bool {
@@ -1461,6 +1187,15 @@ fn collect_spock_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Returns true only for filesystem mutations (create/modify/remove).
+///
+/// On Linux `inotify`, `notify` also delivers `EventKind::Access` (`Open` / `Read` /
+/// `Close(NoWrite)`) whenever `spockd` itself or a client reads a watched `.spock` file.
+/// Forwarding access events would trigger an unbounded self-recompilation loop.
+fn is_mutation_event(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_))
+}
+
 fn from_val<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
     serde_json::from_value(v).map_err(|e| format!("invalid RPC params: {e}"))
 }
@@ -1528,5 +1263,22 @@ mod cache_tests {
     #[test]
     fn omitted_and_explicit_default_limits_share_a_session() {
         check_limits([None, Some(TraceOptions::default().max_states), None]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use notify::event::{AccessKind, AccessMode, CreateKind, ModifyKind, RemoveKind};
+
+    #[test]
+    fn watcher_ignores_read_access_events() {
+        assert!(!is_mutation_event(&EventKind::Access(AccessKind::Open(AccessMode::Any))));
+        assert!(!is_mutation_event(&EventKind::Access(AccessKind::Close(AccessMode::Read))));
+        assert!(!is_mutation_event(&EventKind::Access(AccessKind::Read)));
+        assert!(!is_mutation_event(&EventKind::Other));
+        assert!(is_mutation_event(&EventKind::Create(CreateKind::File)));
+        assert!(is_mutation_event(&EventKind::Modify(ModifyKind::Any)));
+        assert!(is_mutation_event(&EventKind::Remove(RemoveKind::File)));
     }
 }

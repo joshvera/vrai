@@ -74,6 +74,12 @@ impl TraceCoverage {
             stutters,
         }
     }
+
+    /// Coverage of the caller's validated prefix. Both entry points count only
+    /// matched events, including observations of derived fields.
+    pub fn of_matched(program: &Program, trace: &Trace, behavior: &[Matched]) -> TraceCoverage {
+        Self::of(program, trace, behavior)
+    }
 }
 
 /// Lists every leaf field path on `State`, expanding nested structs as `p.a`, `p.b`
@@ -1701,5 +1707,35 @@ impl Serialize for DifferenceJson<'_> {
         map.serialize_entry("seen", &seen)?;
         map.serialize_entry("spec", &spec)?;
         map.end()
+    }
+}
+
+#[test]
+fn matched_prefix_credits_a_derived_observation_but_not_the_diverging_state() {
+    let source = "struct State { x: Int, zero: Bool = self.x == 0 }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action next(self) -> State { State { x: self.x + 1 } }
+        }
+        model m { init = State::init; next = State::next; }";
+    let program = spock_types::load("counter.spock", source, Some("m")).unwrap();
+    let input = r#"{"state":{"zero":true}}
+{"state":{"x":42}}"#;
+    let trace = spock_types::trace(&program, "counter.jsonl", input).unwrap();
+    let mut session = trace::Session::open(&program, &trace::Options::default()).unwrap();
+    let report = session.validate(&trace);
+    let trace::Outcome::Diverges { behavior, .. } = &report.outcome else {
+        panic!("expected a valid initial state and divergence on the second event");
+    };
+    assert_eq!(behavior.len(), 1);
+    assert_eq!(behavior[0].event, Some(0));
+    for coverage in [
+        TraceCoverage::of(&program, &trace, behavior),
+        TraceCoverage::of_matched(&program, &trace, behavior),
+    ] {
+        assert_eq!(coverage.observed_fields, ["zero"]);
+        assert_eq!(coverage.missing_fields, ["x"]);
+        assert!(coverage.actions.is_empty());
+        assert_eq!(coverage.stutters, 0);
     }
 }

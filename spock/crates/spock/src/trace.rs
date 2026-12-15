@@ -1058,3 +1058,36 @@ fn absolutize_path(raw: &str) -> String {
     }
     raw.to_owned()
 }
+
+#[cfg(test)]
+mod strict_tests {
+    #[test]
+    fn strict_refusal_rejects_duplicate_action_keys_after_init() {
+        let source = r#"
+            struct S { n: Int }
+            impl S {
+                action init() -> S { S { n: 0 } }
+                action take(self, x: Int) -> S { require self.n > x; self }
+                action next(self) -> S { any i in 0..=0 { self.take(i) } }
+            }
+            model m { init = S::init; next = S::next; deadlock = false; }
+        "#;
+        let p = spock_types::load("probe.spock", source, Some("m")).unwrap();
+        let read = |probe: &str| {
+            let init = r#"{"state":{"n":0}}"#;
+            spock_types::strict_trace(&p, "probe.jsonl", &format!("{init}\n{probe}"))
+        };
+        let (trace, probes) = read(r#"{"refused":true,"action":"S::take","args":[0]}"#).unwrap();
+        assert_eq!(trace.events.len(), 1);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].after, 1);
+
+        // Keep the original JSON text. A map round trip would discard the first key.
+        let duplicate = r#"{"refused":true,"action":"S::take","action":"S::take","args":[0]}"#;
+        let expected = spock_types::check_no_duplicate_json_keys(duplicate).unwrap_err();
+        assert!(expected.contains("duplicate JSON key `action`"), "{expected}");
+        let Err(errors) = read(duplicate) else { panic!("accepted a duplicate refusal action") };
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].message, expected);
+    }
+}

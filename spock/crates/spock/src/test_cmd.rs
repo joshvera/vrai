@@ -31,6 +31,9 @@ use crate::{SPEC_ERROR, in_color, load_with_root, specs};
 pub struct TestArgs {
     /// `.spock` files or directories to search (defaults to `./spec`).
     paths: Vec<PathBuf>,
+    /// Only run or list tests with this exact name.
+    #[arg(long, value_name = "NAME")]
+    test: Option<String>,
     /// Only run or list tests whose name or `spec::name` contains PATTERN.
     #[arg(long, value_name = "PATTERN")]
     filter: Option<String>,
@@ -178,7 +181,7 @@ struct TestResultJson {
 
 pub fn run(args: TestArgs) -> ExitCode {
     let color = !args.json && in_color(&std::io::stderr());
-    let discovered = match discover_tests(
+    let mut discovered = match discover_tests(
         &args.paths,
         args.filter.as_deref(),
         args.runtime.as_deref(),
@@ -193,6 +196,9 @@ pub fn run(args: TestArgs) -> ExitCode {
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    if let Some(exact) = args.test.as_deref() {
+        discovered.retain(|item| item.test.name == exact);
+    }
 
     if args.list {
         return print_list(&discovered, args.json);
@@ -239,16 +245,37 @@ pub fn run(args: TestArgs) -> ExitCode {
         crate::cloud_cmd::Target::Local => None,
     };
 
+    if cloud_client.is_none() && args.snapshot.is_some() {
+        let msg = "`--snapshot` is only supported on `spock cloud` (local snapshot loading is not yet implemented)";
+        if args.json {
+            eprintln!("{}", crate::json_stderr_error(msg));
+        } else {
+            eprintln!("error: {msg}");
+        }
+        return ExitCode::from(2);
+    }
+
     let mut results = Vec::with_capacity(discovered.len());
     let mut all_passed = true;
     let total_start = Instant::now();
 
     for item in &discovered {
-        let res = if let Some(client) = cloud_client.as_mut() {
+        let is_local = cloud_client.is_none();
+        let mut res = if let Some(client) = cloud_client.as_mut() {
             run_one_cloud(item, &args, &entry_bins, client)
         } else {
             run_one(item, &args, &entry_bins, &runtime_cmds, color)
         };
+        if !res.passed
+            && let Some(seed) = res.failed_seed
+        {
+            let steps = args.steps.unwrap_or(item.test.steps);
+            let spec_str = item.spec.to_string_lossy();
+            res.replay =
+                Some(format_replay(&spec_str, &item.test.name, seed, steps, is_local, &args));
+        } else {
+            res.replay = None;
+        }
         if !res.passed {
             all_passed = false;
         }
@@ -472,7 +499,7 @@ impl Worker {
 
         if !saw_done && let Some(mut rc) = self.child.take() {
             let status = rc.child.wait().map_err(|e| format!("wait failed: {e}"))?;
-            if !status.success() && trace_ndjson.is_empty() {
+            if !status.success() {
                 return Err(format!("worker exited with {status} on seed {seed}"));
             }
         }
@@ -579,13 +606,23 @@ fn run_one_cloud(
         Err(e) => return make_err(&spec_str, &item.test, "error", e, None, 0, started),
     };
 
-    let (seed_start, seed_end, single_seed) = if let Some(s) = args.seed {
-        (s, s.saturating_add(1), true)
-    } else {
-        let count = args.seeds.unwrap_or(item.test.seeds);
-        let start = args.seed_start;
-        (start, start.saturating_add(count), false)
+    let seed_range = match resolve_seed_range(args, item.test.seeds) {
+        Ok(r) => r,
+        Err(e) => return make_err(&spec_str, &item.test, "error", e, None, 0, started),
     };
+    let seed_start = *seed_range.start();
+    let Some(seed_end) = seed_range.end().checked_add(1) else {
+        return make_err(
+            &spec_str,
+            &item.test,
+            "error",
+            "cloud seed range cannot include u64::MAX (exclusive end overflow)".to_owned(),
+            None,
+            0,
+            started,
+        );
+    };
+    let single_seed = args.seed.is_some();
     let steps = args.steps.unwrap_or(item.test.steps);
 
     let req = crate::cloud_cmd::CloudTestRequest {
@@ -675,12 +712,9 @@ fn run_one(
         Err(e) => return make_err(&spec_str, &item.test, "error", e, None, 0, started),
     };
 
-    let seed_range: Vec<u64> = if let Some(s) = args.seed {
-        vec![s]
-    } else {
-        let count = args.seeds.unwrap_or(item.test.seeds);
-        let start = args.seed_start;
-        (start..start.saturating_add(count)).collect()
+    let seed_range = match resolve_seed_range(args, item.test.seeds) {
+        Ok(r) => r,
+        Err(e) => return make_err(&spec_str, &item.test, "error", e, None, 0, started),
     };
     let steps = args.steps.unwrap_or(item.test.steps);
 
@@ -692,7 +726,7 @@ fn run_one(
             &mut session,
             &item.test,
             launch,
-            &seed_range,
+            seed_range,
             steps,
             args.seed.is_some(),
             color,
@@ -705,13 +739,31 @@ fn run_one(
             &mut session,
             &item.test,
             &launch,
-            &seed_range,
+            seed_range,
             steps,
             args.seed.is_some(),
             color,
             started,
         ),
     }
+}
+
+fn resolve_seed_range(
+    args: &TestArgs,
+    default_seeds: u64,
+) -> Result<std::ops::RangeInclusive<u64>, String> {
+    if let Some(s) = args.seed {
+        return Ok(s..=s);
+    }
+    let count = args.seeds.unwrap_or(default_seeds);
+    if count == 0 {
+        return Err("`--seeds` must be at least 1".to_owned());
+    }
+    let start = args.seed_start;
+    let end = start.checked_add(count - 1).ok_or_else(|| {
+        format!("seed range overflow: `--seed-start {start}` + `--seeds {count}` exceeds u64::MAX")
+    })?;
+    Ok(start..=end)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -722,7 +774,7 @@ fn run_dst_mode(
     session: &mut Session,
     test: &ResolvedTest,
     launch: LaunchSpec,
-    seed_range: &[u64],
+    seed_range: std::ops::RangeInclusive<u64>,
     steps: u64,
     single_seed: bool,
     color: bool,
@@ -734,11 +786,12 @@ fn run_dst_mode(
     let spec_fields = spock_report::json::state_field_paths(program);
     let mut seen_actions: BTreeSet<String> = BTreeSet::new();
     let mut seen_fields: BTreeSet<String> = BTreeSet::new();
+    let mut coverage_complete = leaf_actions.is_empty() && spec_fields.is_empty();
     let mut seeds_run = 0u64;
 
     let sources = Sources { spec: spec_str, source, program, files: &spock_report::Disk, color };
 
-    for &seed in seed_range {
+    for seed in seed_range {
         seeds_run += 1;
         let ndjson = match worker.run_seed(&test.entry, seed, steps, &faults) {
             Ok(t) => t,
@@ -758,15 +811,19 @@ fn run_dst_mode(
         let report = session.validate(&trace);
         match &report.outcome {
             Outcome::Matches { behavior } => {
-                let cov = TraceCoverage::of(program, &trace, behavior);
-                seen_actions.extend(cov.actions);
-                seen_fields.extend(cov.observed_fields);
+                if !coverage_complete {
+                    let cov = TraceCoverage::of(program, &trace, behavior);
+                    seen_actions.extend(cov.actions);
+                    seen_fields.extend(cov.observed_fields);
+                    coverage_complete = leaf_actions.iter().all(|a| seen_actions.contains(a))
+                        && spec_fields.iter().all(|f| seen_fields.contains(f));
+                }
             }
             Outcome::InvariantViolated { name: inv_name, .. } => {
-                record_prefix_coverage(
+                record_outcome_coverage(
                     program,
-                    session,
-                    &ndjson,
+                    &trace,
+                    &report.outcome,
                     &mut seen_actions,
                     &mut seen_fields,
                 );
@@ -796,10 +853,10 @@ fn run_dst_mode(
                 );
             }
             Outcome::PropertyViolated { name: prop_name, .. } => {
-                record_prefix_coverage(
+                record_outcome_coverage(
                     program,
-                    session,
-                    &ndjson,
+                    &trace,
+                    &report.outcome,
                     &mut seen_actions,
                     &mut seen_fields,
                 );
@@ -829,10 +886,10 @@ fn run_dst_mode(
                 );
             }
             Outcome::Diverges { .. } => {
-                record_prefix_coverage(
+                record_outcome_coverage(
                     program,
-                    session,
-                    &ndjson,
+                    &trace,
+                    &report.outcome,
                     &mut seen_actions,
                     &mut seen_fields,
                 );
@@ -943,7 +1000,7 @@ fn run_drive_mode(
     session: &mut Session,
     test: &ResolvedTest,
     launch: &LaunchSpec,
-    seed_range: &[u64],
+    seed_range: std::ops::RangeInclusive<u64>,
     steps: u64,
     single_seed: bool,
     color: bool,
@@ -984,7 +1041,7 @@ fn run_drive_mode(
 
     let sources = Sources { spec: spec_str, source, program, files: &spock_report::Disk, color };
 
-    for &seed in seed_range {
+    for seed in seed_range {
         seeds_run += 1;
         let mut rng = seed ^ 0x9e37_79b9_7f4a_7c15;
         session.reset();
@@ -1328,14 +1385,16 @@ fn run_drive_mode(
                 if !session.has_hidden() && chosen.enablement == Enablement::All {
                     // The refused call has no event here. Every line so far is valid.
                     let prefix_ndjson = ndjson_lines.join("\n");
-                    record_trace_coverage(
-                        program,
-                        session,
-                        &prefix_ndjson,
-                        "<prefix>",
-                        &mut seen_actions,
-                        &mut seen_fields,
-                    );
+                    if let Ok(trace) = spock_types::trace(program, "<prefix>", &prefix_ndjson) {
+                        let rep = session.validate(&trace);
+                        record_outcome_coverage(
+                            program,
+                            &trace,
+                            &rep.outcome,
+                            &mut seen_actions,
+                            &mut seen_fields,
+                        );
+                    }
                     driver.quit();
                     let actual = "refused_enabled".to_owned();
                     let passed = matches_expect(&test.expect, &actual, None, None);
@@ -1503,7 +1562,15 @@ fn run_drive_mode(
 
         if let Some((steps_before_shrink, mut ndjson, mut rep)) = failed_outcome {
             // Record coverage observed along the valid prefix before failing.
-            record_prefix_coverage(program, session, &ndjson, &mut seen_actions, &mut seen_fields);
+            if let Ok(trace) = spock_types::trace(program, "<drive>", &ndjson) {
+                record_outcome_coverage(
+                    program,
+                    &trace,
+                    &rep.outcome,
+                    &mut seen_actions,
+                    &mut seen_fields,
+                );
+            }
             let orig_len = steps_before_shrink.len();
             let mut shrunk_len = None;
             if test.shrink
@@ -1572,21 +1639,33 @@ fn run_drive_mode(
     )
 }
 
-/// Accumulate coverage from the longest valid prefix of a failing trace so failed runs
-/// report real observed actions and fields instead of `0/2` / `0/0`.
-fn record_prefix_coverage(
+/// Accumulate coverage from the valid matched prefix of an already-validated trace outcome.
+///
+/// - On `Diverges`, reuses the matched `behavior` directly (never drops/revalidates NDJSON,
+///   so trailing bad events after divergence do not zero out coverage).
+/// - On `InvariantViolated` / `PropertyViolated`, excludes the violating final step so
+///   violating transitions do not count as covered.
+fn record_outcome_coverage(
     program: &Program,
-    session: &mut Session,
-    ndjson: &str,
+    trace: &spock_ir::Trace,
+    outcome: &Outcome,
     seen_actions: &mut BTreeSet<String>,
     seen_fields: &mut BTreeSet<String>,
 ) {
-    let lines: Vec<&str> = ndjson.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lines.len() <= 1 {
+    let valid_behavior = match outcome {
+        Outcome::Matches { behavior } => behavior.as_slice(),
+        Outcome::Diverges { behavior, .. } | Outcome::Error { behavior, .. } => behavior.as_slice(),
+        Outcome::InvariantViolated { behavior, .. }
+        | Outcome::PropertyViolated { behavior, .. } => {
+            &behavior[..behavior.len().saturating_sub(1)]
+        }
+    };
+    if valid_behavior.is_empty() {
         return;
     }
-    let prefix = lines[..lines.len() - 1].join("\n");
-    record_trace_coverage(program, session, &prefix, "<prefix>", seen_actions, seen_fields);
+    let cov = TraceCoverage::of_matched(program, trace, valid_behavior);
+    seen_actions.extend(cov.actions);
+    seen_fields.extend(cov.observed_fields);
 }
 
 fn record_trace_coverage(
@@ -1629,6 +1708,55 @@ fn push_refusal(
 // A state-only observation could match a different enabled action.
 fn refusal_line(state: &Value) -> String {
     json!({ "stutter": true, "state": state }).to_string()
+}
+
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b':' | b'=')
+        })
+    {
+        s.to_owned()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+fn format_replay(
+    spec_str: &str,
+    test_name: &str,
+    seed: u64,
+    steps: u64,
+    local: bool,
+    args: &TestArgs,
+) -> String {
+    let mut parts = vec![
+        "spock".to_owned(),
+        "test".to_owned(),
+        shell_quote(spec_str),
+        "--test".to_owned(),
+        shell_quote(test_name),
+    ];
+    if local || args.cloud.local {
+        parts.push("--local".to_owned());
+    }
+    parts.push("--seed".to_owned());
+    parts.push(seed.to_string());
+    parts.push("--steps".to_owned());
+    parts.push(steps.to_string());
+    for kv in &args.entry_bins {
+        parts.push("--entry-bin".to_owned());
+        parts.push(shell_quote(kv));
+    }
+    for kv in &args.runtime_cmds {
+        parts.push("--runtime-cmd".to_owned());
+        parts.push(shell_quote(kv));
+    }
+    if let Some(root) = &args.root {
+        parts.push("--root".to_owned());
+        parts.push(shell_quote(&root.to_string_lossy()));
+    }
+    parts.join(" ")
 }
 
 fn step_outcome(resp: &Value) -> &str {
@@ -1940,8 +2068,7 @@ fn make_err(
     started: Instant,
 ) -> TestResultJson {
     let secs = started.elapsed().as_secs_f64();
-    let replay =
-        failed_seed.map(|s| format!("spock test {spec_str} --filter {} --seed {s}", test.name));
+    let replay = None;
     TestResultJson {
         spec: spec_str.to_owned(),
         name: test.name.clone(),
@@ -2013,11 +2140,7 @@ fn finish_result(
         leaf_actions.iter().filter(|a| !seen_actions.contains(*a)).cloned().collect();
     let missing_fields: Vec<String> =
         spec_fields.iter().filter(|f| !seen_fields.contains(*f)).cloned().collect();
-    let replay = if !passed {
-        failed_seed.map(|s| format!("spock test {spec} --filter {} --seed {s}", test.name))
-    } else {
-        None
-    };
+    let replay = None;
     TestResultJson {
         spec,
         name: test.name.clone(),
@@ -2239,6 +2362,19 @@ fn resolve_launch(
                 cwd: Some(project_dir),
             })
         }
+        "wasm" => {
+            let entry_arg = resolve_entry_path(&project_dir, &test.entry);
+            if let Some(plugin) = find_dst_plugin("wasm") {
+                let mut args = vec![entry_arg];
+                args.extend(test.args.iter().cloned());
+                return Ok(LaunchSpec { program: plugin, args, cwd: Some(project_dir) });
+            }
+            // Built-in deterministic WASI DST host embedded in the `spock` binary.
+            let exe = find_self_spock_binary();
+            let mut args = vec!["x".into(), "dst-wasm".into(), entry_arg];
+            args.extend(test.args.iter().cloned());
+            Ok(LaunchSpec { program: exe, args, cwd: Some(project_dir) })
+        }
         other => {
             let plugin = find_dst_plugin(other).unwrap_or_else(|| format!("spock-dst-{other}"));
             let entry_arg = resolve_entry_path(&project_dir, &test.entry);
@@ -2247,6 +2383,24 @@ fn resolve_launch(
             Ok(LaunchSpec { program: plugin, args, cwd: Some(project_dir) })
         }
     }
+}
+
+fn find_self_spock_binary() -> String {
+    if let Ok(exe) = std::env::current_exe() {
+        let stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if stem == "spock" {
+            return exe.display().to_string();
+        }
+        if let Some(dir) = exe.parent() {
+            for d in [Some(dir), dir.parent()].into_iter().flatten() {
+                let candidate = d.join(if cfg!(windows) { "spock.exe" } else { "spock" });
+                if candidate.is_file() {
+                    return candidate.display().to_string();
+                }
+            }
+        }
+    }
+    "spock".into()
 }
 
 fn project_root_for(spec_path: &Path) -> PathBuf {
@@ -2385,7 +2539,8 @@ if (typeof runFn !== 'function') {
 }
 
 function mulberry32(seed) {
-  let a = (seed >>> 0) || 1;
+  // Note: preserves distinct streams for seed 0 vs seed 1 (seed 0 replay differs from prior `|| 1`).
+  let a = seed >>> 0;
   return () => {
     a |= 0;
     a = (a + 0x6d2b79f5) | 0;
@@ -2674,5 +2829,35 @@ mod refusal_tests {
         session.push(&take).unwrap();
         assert!(disabled_probes(&p, &mut session, &catalog, &empty, &empty, 3).unwrap().is_empty());
         assert_eq!(session.matched(), 2);
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    #[test]
+    fn failed_trace_credits_only_the_matched_derived_observation() {
+        let source = r#"
+            struct S { n: Int, twice: Int = self.n * 2 }
+            impl S {
+                action init() -> S { S { n: 0 } }
+                action inc(self) -> S { S { n: self.n + 1 } }
+                action next(self) -> S { self.inc() }
+            }
+            model m { init = S::init; next = S::next; }
+        "#;
+        let p = spock_types::load("derived.spock", source, Some("m")).unwrap();
+        let text = r#"{"state":{"twice":0}}
+{"action":"S::inc","state":{"n":9}}
+{"state":{"n":2}}"#;
+        let trace = spock_types::trace(&p, "derived.jsonl", text).unwrap();
+        let report = spock_engine::validate(&p, &trace, &Options::default());
+        assert!(matches!(report.outcome, Outcome::Diverges { at: 1, .. }));
+        let mut actions = BTreeSet::new();
+        let mut fields = BTreeSet::new();
+        record_outcome_coverage(&p, &trace, &report.outcome, &mut actions, &mut fields);
+        assert!(actions.is_empty(), "{actions:?}");
+        assert_eq!(fields, BTreeSet::from(["twice".to_owned()]));
     }
 }

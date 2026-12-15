@@ -270,6 +270,10 @@ struct Shared<'a> {
     oom: AtomicBool,
     /// Whether to record the steps explored, for the liveness check (RFD0006).
     record: bool,
+    /// Optional `--max-distinct` cap for early cutoffs during initial and level expansion.
+    max_distinct: Option<u64>,
+    /// Running count of distinct states inserted so far (used only when `max_distinct` is set).
+    distinct_count: AtomicU64,
     /// With `--cover`, each action's first step, found as the levels are explored.
     firsts: Option<Firsts>,
 }
@@ -840,19 +844,24 @@ fn replay_coi_trace(
     report: &mut Report,
     backend: Backend,
 ) {
-    let trace = match &mut report.outcome {
+    let (trace, ending) = match &mut report.outcome {
         Outcome::Ok | Outcome::AssumptionViolated { .. } => return,
+        Outcome::TemporalViolated { trace, ending, .. } => (trace, Some(ending)),
         Outcome::InvariantViolated { trace, .. }
         | Outcome::PropertyViolated { trace, .. }
-        | Outcome::TemporalViolated { trace, .. }
         | Outcome::Deadlock { trace }
-        | Outcome::Error { trace, .. } => trace,
+        | Outcome::Error { trace, .. } => (trace, None),
     };
     if trace.is_empty() {
         return;
     }
-    if let Some(replayed) = replay_projected_trace(original, live_fields, trace, backend) {
+    if let Some((replayed, new_ending)) =
+        replay_projected_trace(original, live_fields, trace, ending.as_deref(), backend)
+    {
         *trace = replayed;
+        if let (Some(slot), Some(value)) = (ending, new_ending) {
+            *slot = value;
+        }
     } else {
         report.outcome =
             internal(format!("{ENGINE_FAILED}: cannot reconstruct a concrete COI trace"));
@@ -863,8 +872,9 @@ fn replay_projected_trace(
     original: &Program,
     live_fields: &[usize],
     projected: &[State],
+    ending: Option<&Ending>,
     backend: Backend,
-) -> Option<Vec<State>> {
+) -> Option<(Vec<State>, Option<Ending>)> {
     threads::on_big_stack(|| {
         let store = Store::new(FIRST_LOG2, 2);
         let mut heap = Heap::new(store.writer(0));
@@ -911,13 +921,15 @@ fn replay_projected_trace(
         .ok()?;
         let mut cur = cur_words?;
         let mut out = Vec::with_capacity(projected.len());
+        let mut visited: Vec<Vec<Word>> = Vec::with_capacity(projected.len());
         out.push(cur_state?);
+        visited.push(cur.clone());
 
-        for target in &projected[1..] {
+        let mut step_to = |cur: &[Word], target: &State| -> Option<(Vec<Word>, State)> {
             let mut next_words: Option<Vec<Word>> = None;
             let mut next_fields: Option<Vec<Value>> = None;
             let mut site: Option<u32> = None;
-            vm.run(&mut heap, &compiled.next, &cur, &mut |heap, words, emit| {
+            vm.run(&mut heap, &compiled.next, cur, &mut |heap, words, emit| {
                 if let Some(full) = matches(heap, words, emit.overflow, target) {
                     next_words = Some(words.to_vec());
                     next_fields = Some(full.fields);
@@ -935,7 +947,7 @@ fn replay_projected_trace(
                 let params = &action.locals[skip..action.params as usize];
                 let layout = &compiled.code.layout;
                 let parent =
-                    Value::Struct(original.state, decode_fields(original, layout, &store, &cur));
+                    Value::Struct(original.state, decode_fields(original, layout, &store, cur));
                 let args = s.args.iter().zip(params).map(|(arg, param)| match arg {
                     Arg::Reg(reg) => decode(original, &store, vm.regs[*reg as usize], param.ty),
                     Arg::Cur => parent.clone(),
@@ -945,10 +957,49 @@ fn replay_projected_trace(
             } else {
                 State { action: None, args: Vec::new(), fields }
             };
-            cur = next_words?;
+            Some((next_words?, state))
+        };
+
+        for target in &projected[1..] {
+            let (nw, state) = step_to(&cur, target)?;
+            cur = nw;
             out.push(state);
+            visited.push(cur.clone());
         }
-        Some(out)
+
+        // For a lasso ending (`Ending::Back`), also replay the closing edge on `original`.
+        // Dead/ghost fields can evolve with a longer period than the live projection, so unroll
+        // the projected cycle until the full concrete state closes cleanly onto a prior state at
+        // the same cycle phase.
+        let new_ending = if let Some(Ending::Back { to, .. }) = ending {
+            let cycle_base = *to;
+            let cycle = projected.get(cycle_base..)?;
+            if cycle.is_empty() {
+                return None;
+            }
+            let max_unroll = 10_000usize;
+            let mut phase = 0usize;
+            let mut closed: Option<Ending> = None;
+            for _ in 0..max_unroll {
+                let target = &cycle[phase];
+                let (nw, state) = step_to(&cur, target)?;
+                if let Some(match_idx) = (cycle_base..visited.len())
+                    .find(|&idx| (idx - cycle_base) % cycle.len() == phase && visited[idx] == nw)
+                {
+                    closed = Some(Ending::Back { to: match_idx, step: state });
+                    break;
+                }
+                cur = nw;
+                out.push(state);
+                visited.push(cur.clone());
+                phase = (phase + 1) % cycle.len();
+            }
+            Some(closed?)
+        } else {
+            None
+        };
+
+        Some((out, new_ending))
     })
     .ok()
     .flatten()
@@ -966,8 +1017,13 @@ fn unflatten_report(report: &mut Report, plan: &spock_ir::sroa::UnflattenPlan) {
             *name = plan.remap_type_violation(name);
             remap_trace(trace);
         }
+        Outcome::TemporalViolated { trace, ending, .. } => {
+            remap_trace(trace);
+            if let Ending::Back { step, .. } = ending {
+                step.fields = plan.unflatten_fields(&step.fields);
+            }
+        }
         Outcome::PropertyViolated { trace, .. }
-        | Outcome::TemporalViolated { trace, .. }
         | Outcome::Deadlock { trace }
         | Outcome::Error { trace, .. } => {
             remap_trace(trace);
@@ -1495,6 +1551,8 @@ fn seed_here<R: Send>(
         budget: crate::memory::Budget::from_max(options.max_memory_bytes),
         oom: AtomicBool::new(false),
         record: false,
+        max_distinct: options.max_distinct,
+        distinct_count: AtomicU64::new(0),
         firsts: None,
     };
     std::thread::scope(|s| {
@@ -1775,6 +1833,8 @@ fn run(
         done: AtomicBool::new(false),
         budget: crate::memory::Budget::from_max(options.max_memory_bytes),
         oom: AtomicBool::new(false),
+        max_distinct: options.max_distinct,
+        distinct_count: AtomicU64::new(0),
         record: !live.properties.is_empty()
             || !branch.formulas.is_empty()
             || past.plan.is_some()
@@ -4067,6 +4127,12 @@ fn find_initial<'c, 's>(
                         return Ok(false);
                     }
                 }
+                if let Some(max) = shared.max_distinct
+                    && shared.distinct_count.fetch_add(1, Ordering::Relaxed) + 1 > max
+                {
+                    cut.fetch_min(emit.pos >> 32, Ordering::Relaxed);
+                    return Ok(false);
+                }
             }
             Inserted::Seen(id) => {
                 if seen.lower_mark(id, emit.pos) && compiled.keyed() {
@@ -4335,6 +4401,7 @@ impl<'s> Look<'_, '_, '_, 's> {
             let fields = shared.fields(heap.store, succ);
             return Ok(Flow::Problem(Problem::Invariant(violation, fields)));
         }
+        let mut exceeded_max_distinct = false;
         if in_model {
             let pos = ((p as u64) << SUCC_BITS) | u64::from(at);
             let found = &mut *self.found;
@@ -4359,6 +4426,11 @@ impl<'s> Look<'_, '_, '_, 's> {
                             return Ok(Flow::Stop);
                         }
                     }
+                    if let Some(max) = shared.max_distinct
+                        && shared.distinct_count.fetch_add(1, Ordering::Relaxed) + 1 > max
+                    {
+                        exceeded_max_distinct = true;
+                    }
                 }
                 Inserted::Seen(id) => {
                     if id.index() >= level.watermarks[id.worker()]
@@ -4381,6 +4453,10 @@ impl<'s> Look<'_, '_, '_, 's> {
                 failing(checks, heap, &compiled.step_properties, cur, Some(succ), Fields::ALL)?
         {
             return Ok(Flow::Problem(Problem::StepProperty(name, succ.to_vec())));
+        }
+        if exceeded_max_distinct {
+            level.cut.fetch_min(p, Ordering::Relaxed);
+            return Ok(Flow::Stop);
         }
         Ok(Flow::Go)
     }
@@ -4824,6 +4900,8 @@ mod tiered_tests {
             budget: crate::memory::Budget::from_max(Some(1)),
             oom: AtomicBool::new(false),
             record: true,
+            max_distinct: None,
+            distinct_count: AtomicU64::new(0),
             firsts: None,
         };
         // Start at the task boundary. A whole search would reject a one-byte

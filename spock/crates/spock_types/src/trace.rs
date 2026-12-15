@@ -259,6 +259,8 @@ enum Given<'g> {
 
 struct Reader<'p> {
     program: &'p Program,
+    /// Memoized parsed JSON state field paths (`"x"`, `"pc[a]"`) reused across every event in a trace.
+    json_paths: std::cell::RefCell<std::collections::HashMap<String, std::rc::Rc<[PathStep]>>>,
     /// Whether a JSON line may have [`ORDER_KEYS`]: a log's, read with others.
     ordered: bool,
     /// Whether a line read so far is the system's own (`{"line": ..}`), and whether the
@@ -269,7 +271,13 @@ struct Reader<'p> {
 
 impl<'p> Reader<'p> {
     fn new(program: &'p Program, ordered: bool) -> Self {
-        Reader { program, ordered, mapped: Cell::new(false), first_mapped: Cell::new(false) }
+        Reader {
+            program,
+            ordered,
+            json_paths: Default::default(),
+            mapped: Cell::new(false),
+            first_mapped: Cell::new(false),
+        }
     }
 
     /// The trace of `events`, read by this reader.
@@ -882,10 +890,13 @@ impl<'p> Reader<'p> {
         else {
             return Ok(None);
         };
-        match object.remove("refused") {
-            None => return Ok(None),
-            Some(serde_json::Value::Bool(true)) => {}
-            Some(_) => return Err(fail("`refused` is `true` on a refused input".to_owned())),
+        let Some(refused) = object.remove("refused") else {
+            return Ok(None);
+        };
+        // Re-encoding the map below would erase duplicates, including nested ones.
+        check_no_duplicate_json_keys(line.text).map_err(fail)?;
+        if refused != serde_json::Value::Bool(true) {
+            return Err(fail("`refused` is `true` on a refused input".to_owned()));
         }
         if first {
             return Err(fail("a refused input comes after the initial state".to_owned()));
@@ -1137,9 +1148,15 @@ impl<'p> Reader<'p> {
     }
 
     /// The path a key of a JSON state names: a field, `x`, or a path, `pc[a]`.
-    fn json_path(&self, key: &str, span: Span) -> R<Vec<PathStep>> {
-        parse_path(key)
-            .map_err(|_| Diagnostic::new(span, format!("`{key}` isn't a field or a path")))
+    fn json_path(&self, key: &str, span: Span) -> R<std::rc::Rc<[PathStep]>> {
+        if let Some(cached) = self.json_paths.borrow().get(key) {
+            return Ok(cached.clone());
+        }
+        let parsed: std::rc::Rc<[PathStep]> = parse_path(key)
+            .map_err(|_| Diagnostic::new(span, format!("`{key}` isn't a field or a path")))?
+            .into();
+        self.json_paths.borrow_mut().insert(key.to_owned(), parsed.clone());
+        Ok(parsed)
     }
 
     /// What the JSON value `j`, at `path` of its line, says of a value of type `ty`.
@@ -1511,15 +1528,16 @@ fn joined(items: &[&str], last: &str) -> String {
 /// Rejects duplicate keys anywhere in a valid JSON text, since `serde_json::Map` silently
 /// keeps only the last value.
 pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
+    use std::borrow::Cow;
     use std::collections::HashSet;
 
-    enum Frame {
-        Object { expect_key: bool, keys: HashSet<String> },
+    enum Frame<'a> {
+        Object { expect_key: bool, keys: HashSet<Cow<'a, str>> },
         Array,
     }
 
     let bytes = text.as_bytes();
-    let mut stack: Vec<Frame> = Vec::new();
+    let mut stack: Vec<Frame<'_>> = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -1550,12 +1568,16 @@ pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
             }
             b'"' => {
                 let start = i;
+                let mut has_escape = false;
+                let mut closed = false;
                 i += 1;
                 while i < bytes.len() {
                     if bytes[i] == b'\\' {
+                        has_escape = true;
                         i += 2;
                     } else if bytes[i] == b'"' {
                         i += 1;
+                        closed = true;
                         break;
                     } else {
                         i += 1;
@@ -1564,12 +1586,19 @@ pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
                 if let Some(Frame::Object { expect_key, keys }) = stack.last_mut()
                     && *expect_key
                 {
-                    let key: String =
-                        serde_json::from_str(text.get(start..i).ok_or("invalid JSON key")?)
-                            .map_err(|e| format!("invalid JSON key: {e}"))?;
-                    if !keys.insert(key.clone()) {
+                    let key: Cow<'_, str> = if !has_escape && closed {
+                        Cow::Borrowed(&text[start + 1..i - 1])
+                    } else {
+                        let end = i.min(bytes.len());
+                        let decoded: String =
+                            serde_json::from_str(text.get(start..end).ok_or("invalid JSON key")?)
+                                .map_err(|e| format!("invalid JSON key: {e}"))?;
+                        Cow::Owned(decoded)
+                    };
+                    if keys.contains(&key) {
                         return Err(format!("duplicate JSON key `{key}`"));
                     }
+                    keys.insert(key);
                 }
             }
             _ => i += 1,
@@ -1602,5 +1631,39 @@ fn parse_text_rational(e: &Expr) -> Option<spock_ir::Rational> {
             spock_ir::Rational::new(num, den)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod strict_probe_tests {
+    #[test]
+    fn strict_probe_rejects_duplicate_keys_before_normalization() {
+        let source = "struct S { x: Int }
+impl S {
+    action init() -> S { S { x: 0 } }
+    action take(self, n: Int) -> S { S { x: n } }
+    action next(self) -> S { self.take(1) }
+}
+model m { init = S::init; next = S::next; }";
+        let program = crate::load("probe.spock", source, None).expect("probe model");
+        let read = |probe: &str| {
+            let text = format!("{{\"state\":{{\"x\":0}}}}\n{probe}\n");
+            crate::strict_trace(&program, "probe.jsonl", &text)
+        };
+        let (trace, probes) = read(r#"{"refused":true,"action":"S::take","args":[1]}"#)
+            .expect("a refusal after the initial state is valid");
+        assert_eq!(trace.events.len(), 1);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].after, 1);
+        for (probe, key) in [
+            (r#"{"refused":true,"action":"bad","action":"S::take","args":[1]}"#, "action"),
+            (r#"{"refused":true,"action":"bad","\u0061ction":"S::take","args":[1]}"#, "action"),
+            (r#"{"refused":false,"refused":true,"action":"S::take","args":[1]}"#, "refused"),
+            (r#"{"refused":true,"action":"S::take","args":[{"n":1,"n":2}]}"#, "n"),
+        ] {
+            let errors = read(probe).expect_err("duplicate key in a strict probe");
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].message, format!("duplicate JSON key `{key}`"));
+        }
     }
 }
