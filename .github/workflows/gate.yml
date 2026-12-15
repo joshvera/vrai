@@ -111,8 +111,7 @@ jobs:
               - ".github/workflows/gate.yml"
             invocation-cover:
               - "formal/Certificate273/**"
-              - "formal/experimental/invocation/**"
-              - "formal/experimental/scalar/**"
+              - "formal/experimental/**"
               - "spock/**"
               - "formal/Pipeline/**"
               - "formal/Cert/**"
