@@ -24,6 +24,8 @@ import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
 import Pipeline.Surface.Tr.Preservation.ForestBudget
 import Pipeline.Surface.Tr.Preservation.ChoiceBridge
+import Pipeline.Surface.Tr.Preservation.ChoiceForest
+import Pipeline.Surface.Tr.Preservation.ChoiceBounds
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -617,6 +619,8 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.Forest.plan,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.translate_preserves_of_forest,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_events,
@@ -654,6 +658,10 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ChoiceBridge.capture_step_block,
       ``ChoiceBridge.translate,
       ``ChoiceBridge.translate_preserves,
+      ``ChoiceBridge.Plan.derive,
+      ``ChoiceBridge.Plan.preserves,
+      ``ChoiceBridge.Arms.valid_bounds,
+      ``ChoiceBridge.translate_preserves_of_valid,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.append,
       ``ReceiverSafety.Flat.Recursive.compose,
       ``ReceiverSafety.Flat.Recursive.CutExample.firstGroup,
