@@ -9,6 +9,8 @@ import Pipeline.Surface.Tr.FragmentAnySites
 import Pipeline.Surface.Tr.FragmentChoicePredicates
 import Pipeline.Surface.Tr.FragmentChoicePrefix
 import Pipeline.Surface.Tr.FragmentGuardChoice
+import Pipeline.Surface.Tr.Preservation.GuardedBuilder
+import Pipeline.Surface.Tr.Preservation.BodyBudget
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1593,6 +1595,67 @@ theorem wrong_field : rejected (two (test 148 true "z")) pair := by decide +kern
 theorem wrong_sort : rejected (two (.mk (.int 1) ⟨148,149⟩)) pair := by decide +kernel
 theorem wrong_arm : rejected oneGuard [arm 180 3 "z"] := by decide +kernel
 theorem empty_arms : rejected oneGuard [] := by decide +kernel
+
+open Preservation
+
+def Built (ss : List SStmt) (rs : List IntRecord) : Prop :=
+  let g := graphWith (route ss (rs.map IntRecord.term))
+  ∃ src last t, ∃ v : Valid g "demo" src, Front.run g "demo" = .ok last ∧
+    accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t ∧
+    (Builder.fromValid v).isSome = true
+
+theorem exercise_builder {ss rs w k} (plan : Builder.Requirements rs ss w k)
+    (ok : (bounded (graphWith (route ss (rs.map IntRecord.term))) "demo").isSome) :
+    Built ss rs := by
+  obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp ok
+  have v := bounded_iff.mp hit
+  have shape : src.next.decl.body = route ss (rs.map IntRecord.term) :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  have has : src.next.decl.selfParam.isSome = true := by
+    rw [show src.next.decl = (stepWith (route ss (rs.map IntRecord.term))).2 from
+      congrArg (fun x => x.1) (selectedWith v)]
+    rfl
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨yes,last,t,_,_,_,front,_,accepted,typed,kept,_⟩ :=
+    Builder.guarded_composed (bs := []) (sp := ⟨170,228⟩) (outer := ⟨112,233⟩)
+      v init (Comparison.of_predicate allow) (Comparison.of_predicate inv) has shape plan
+  exact ⟨src,last,t,v,front,accepted,typed,kept,yes⟩
+
+private theorem local_composed (i : Nat) :
+    Builder.Composed (localBlock i) (blockMarks i) (blockMarks i) 2 := by
+  let b : Sequential.Binding := ⟨ident "x" (i+1),⟨i+1,i+2⟩,⟨i+1,i+2⟩,
+    .mk (.bool true) ⟨i+7,i+11⟩,⟨i+1,i+11⟩⟩
+  exact .binding b (ident "x" (i+13)) ⟨i+13,i+14⟩ ⟨i+13,i+14⟩ ⟨i,i+19⟩ ⟨i,i+19⟩
+    (ann := some (ty "Bool" (i+2))) rfl rfl (.grouped (.lit true ⟨i+7,i+11⟩) (by decide))
+
+theorem scoped_positive : Built (two (test 148 true "n")) pair := by
+  apply exercise_builder (w := schedule) (k := 12)
+  · exact .guard (local_composed 120) (.guard (.grouped (.test _ (.inl rfl)
+      (.plain (.lit _ _)) (.plain (.field .receiver ⟨153,157⟩ (ident "n" 158) ⟨153,159⟩)))
+      (by decide)) .done)
+  · decide +kernel
+
+def conjunction : List SStmt :=
+  [.require (.mk (.binary .and (.mk (.bool true) ⟨123,127⟩)
+    (.mk (.bool false) ⟨130,135⟩)) ⟨123,135⟩) ⟨120,136⟩]
+
+theorem conjunction_positive : Built conjunction pair := by
+  refine exercise_builder (k := 10) (.guard (.conj ⟨123,135⟩
+    (.grouped (.lit true ⟨123,127⟩) (by decide))
+    (.grouped (.lit false ⟨130,135⟩) (by decide))) .done) ?_
+  decide +kernel
+
+theorem scoped_conjunction : Built [.require (.mk (.binary .and (localBlock 120)
+    (localBlock 144)) ⟨120,163⟩) ⟨115,164⟩] pair := by
+  refine exercise_builder (.guard (.conj _ (local_composed 120) (local_composed 144)) .done) ?_
+  decide +kernel
+
+theorem reject_stale {cx : Cx} {i : Nat}
+    (stale : cx.resAtRec cx.unit ⟨133,134⟩ ≠ some (.local_ "x")) :
+    (Builder.build i "n" cx Γ 16 1000 (two (test 148 true "n")) (choice pair ⟨170,228⟩)).isSome ≠ true := by
+  intro yes
+  refine Builder.missing_local ?_ (Builder.sound yes)
+  exact stale
 
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.GuardExamples
 
@@ -3356,7 +3419,40 @@ open Surface
             ``Reuse.LiteralChoice.GuardExamples.wrong_field,
             ``Reuse.LiteralChoice.GuardExamples.wrong_sort,
             ``Reuse.LiteralChoice.GuardExamples.wrong_arm,
-            ``Reuse.LiteralChoice.GuardExamples.empty_arms]] do
+            ``Reuse.LiteralChoice.GuardExamples.empty_arms],
+          fun () => [``Syntax.Visited.pos,
+            ``Syntax.Visited.unary,
+            ``Syntax.Visited.binary,
+            ``Syntax.Visited.tail,
+            ``Syntax.Visited.init,
+            ``Syntax.SuffixAt.visited,
+            ``Reuse.LiteralChoice.complete_guarded_context,
+            ``Preservation.Builder.sound,
+            ``Preservation.Builder.complete,
+            ``Preservation.Builder.preserves,
+            ``Preservation.Builder.fromValid_iff,
+            ``Preservation.Builder.missing_local,
+            ``Preservation.Builder.no_conditional,
+            ``Preservation.Builder.no_second_field,
+            ``Preservation.Builder.Site.pair,
+            ``Preservation.Builder.Site.group,
+            ``Preservation.Builder.Site.neg,
+            ``Preservation.Builder.number_of_grouped,
+            ``Preservation.Builder.guard_of_grouped,
+            ``Preservation.Builder.Composed.tree,
+            ``Preservation.Builder.Composed.guard,
+            ``Preservation.Builder.Requirements.guards,
+            ``Preservation.Builder.guarded_composed,
+            ``Preservation.Guard.term,
+            ``Preservation.Guard.evaluate,
+            ``Preservation.Body.scopedGuard,
+            ``Preservation.Body.preserves,
+            ``Preservation.Body.recombine,
+            ``Reuse.LiteralChoice.GuardExamples.exercise_builder,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_positive,
+            ``Reuse.LiteralChoice.GuardExamples.conjunction_positive,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_conjunction,
+            ``Reuse.LiteralChoice.GuardExamples.reject_stale]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.

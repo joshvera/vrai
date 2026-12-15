@@ -965,3 +965,59 @@ theorem Placed.guardSignature {f : FnItem} (ok : Placed f) :
     ordered,guard,len,lt]
 
 end Pipeline.Surface.Tr.Fragment.Syntax
+
+namespace Pipeline.Surface.Tr.Fragment.Syntax
+open _root_.Surface
+
+/-- Retain the depth used for the span check. In particular, a negative
+literal visits its operand here even though type inference folds the pair. -/
+def Visited (d : Nat) (e : Expr) : Prop := ∃ p, expression d e = some p
+
+theorem Visited.pos {d e} (h : Visited d e) : 0 < d := by
+  obtain ⟨_,run⟩ := h
+  cases d <;> first | contradiction | exact Nat.succ_pos _
+
+theorem Visited.unary {d op e sp} (h : Visited (d+1) (.mk (.unary op e) sp)) :
+    Visited d e := by
+  obtain ⟨_,run⟩ := h
+  rw [expression] at run
+  obtain ⟨_,hit,_⟩ := Option.bind_eq_some_iff.mp run
+  exact ⟨_,hit⟩
+
+theorem Visited.binary {d op l r sp} (h : Visited (d+1) (.mk (.binary op l r) sp)) :
+    Visited d l ∧ Visited d r := by
+  obtain ⟨_,run⟩ := h
+  rw [expression] at run
+  obtain ⟨_,left,_⟩ := child run (.head _)
+  obtain ⟨_,right,_⟩ := child run (.tail _ (.head _))
+  exact ⟨⟨_,left⟩,⟨_,right⟩⟩
+
+theorem Visited.tail {d ss e b sp} (h : Visited (d+1) (.mk (.block (.mk ss e b)) sp)) :
+    Visited d e := by
+  obtain ⟨_,run⟩ := h
+  rw [expression] at run
+  obtain ⟨_,inside,_⟩ := child run (.head _)
+  simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff] at inside
+  exact ⟨_,inside.choose_spec.1⟩
+
+theorem Visited.init {d pat ann v stmt ss e b sp}
+    (h : Visited (d+1) (.mk (.block (.mk (.let_ pat ann v stmt :: ss) e b)) sp)) :
+    Visited d v := by
+  obtain ⟨_,run⟩ := h
+  rw [expression] at run
+  obtain ⟨_,inside,_⟩ := child run (.head _)
+  simp only [block,Option.bind_eq_bind,Option.bind_eq_some_iff] at inside
+  obtain ⟨_,_,_,_,ord⟩ := inside
+  obtain ⟨_,first,_⟩ := child ord (.head _)
+  obtain ⟨_,got,_⟩ := child first (x := expression d v) (by simp)
+  exact ⟨_,got⟩
+
+theorem SuffixAt.visited {d p c sp ss e} (h : SuffixAt d p (.require c sp :: ss) e) :
+    Visited d c := by
+  obtain ⟨_,_,_,ord,_⟩ := h
+  obtain ⟨t,hit,_⟩ := ordered_cons ord
+  change withinSpan sp [expression d c] = some t at hit
+  obtain ⟨_,got,_⟩ := child hit (.head _)
+  exact ⟨_,got⟩
+
+end Pipeline.Surface.Tr.Fragment.Syntax
