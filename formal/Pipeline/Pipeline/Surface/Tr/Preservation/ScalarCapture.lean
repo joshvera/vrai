@@ -233,22 +233,39 @@ theorem safe_ir : IRSafe (ctx .lt) := by
     · exact ⟨_,enabled,here (by apply result; decide +kernel) (by simp)⟩
     · exact ⟨_,disabled,here (by apply result; decide +kernel) (by simp)⟩
 
+theorem checked_at {f : FileSites} {src : Source}
+    (v : Valid (inputAt f) "demo" src) :
+    ∃ t, accept (inputAt f) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+      checkLowering (ctx .lt) t.model.M = true ∧ checkLowering (ctx .le) t.model.M = false ∧
+      IRSafe (ctx .lt) ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
+  obtain ⟨t,a,label,eq,agreement⟩ := exact_target v
+  have pass : checkLowering (ctx .lt) t.model.M = true := by rw [eq]; exact compared
+  have safe := checkLowering_sound pass safe_ir
+  exact ⟨t,a,label,pass,by rw [eq]; exact refused,safe_ir,safe,agreement.mpr safe⟩
+
 theorem checked :
     ∃ src t, Valid input "demo" src ∧ accept input "demo" = .ok t ∧ t.invNames = ["safe"] ∧
       checkLowering (ctx .lt) t.model.M = true ∧ checkLowering (ctx .le) t.model.M = false ∧
       IRSafe (ctx .lt) ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
   obtain ⟨src,v⟩ := valid
-  obtain ⟨t,a,label,eq,agreement⟩ := exact_target v
-  have pass : checkLowering (ctx .lt) t.model.M = true := by rw [eq]; exact compared
-  have safe := checkLowering_sound pass safe_ir
-  exact ⟨src,t,v,a,label,pass,by rw [eq]; exact refused,safe_ir,safe,agreement.mpr safe⟩
+  obtain ⟨t,rest⟩ := checked_at v
+  exact ⟨src, t, v, rest⟩
+
+theorem recognized_at {f : FileSites} {src : Source}
+    (v : Valid (inputAt f) "demo" src) {s} (ok : recognize s = some .lt) :
+    ∃ p c t, decode s = .ok p ∧ SpockIR.Ctx.load p = .ok c ∧
+      accept (inputAt f) "demo" = .ok t ∧ t.invNames = ["safe"] ∧ checkLowering c t.model.M = true ∧
+      IRSafe c ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
+  obtain ⟨t,a,label,pass,_,rest⟩ := checked_at v
+  exact ⟨_,_,t,exact_decode.mp ok,loaded .lt,a,label,pass,rest⟩
 
 theorem recognized {s} (ok : recognize s = some .lt) :
     ∃ p c src t, decode s = .ok p ∧ SpockIR.Ctx.load p = .ok c ∧ Valid input "demo" src ∧
       accept input "demo" = .ok t ∧ t.invNames = ["safe"] ∧ checkLowering c t.model.M = true ∧
       IRSafe c ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
-  obtain ⟨src,t,v,a,label,pass,_,rest⟩ := checked
-  exact ⟨_,_,src,t,exact_decode.mp ok,loaded .lt,v,a,label,pass,rest⟩
+  obtain ⟨src,v⟩ := valid
+  obtain ⟨p,c,t,decoded,loaded,rest⟩ := recognized_at v ok
+  exact ⟨p, c, src, t, decoded, loaded, v, rest⟩
 
 
 /-! Vary only the operand in the strict program term. No decoding or

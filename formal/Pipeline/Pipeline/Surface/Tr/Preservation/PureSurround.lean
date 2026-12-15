@@ -27,6 +27,15 @@ theorem FileAgreement.compare {d o h d' o' h' m u z x stmt ps e es w src t t'}
     Prod.ext rows rfl
   exact (a.outcome raw).trans (b.outcome raw).symm
 
+/-- The surrounding graph, independently of the chosen step. There is
+no validity field. Every instantiation must still pass the actual reader. -/
+structure FileSites where
+  exterior : Outer
+  owner : Nat
+  methods : Surround
+
+def FileSites.wide : FileSites := ⟨.standard, 42, ScalarDemo.Sites.spread⟩
+
 namespace Returns
 
 /-- Precisely the new file placement checks remain. Validity is part of
@@ -58,12 +67,13 @@ def beyond : Returns := {extended with last.hi := 248, sibling := 246}
 
 open ScalarDemo.Sites (across)
 
+def surroundAt (f : FileSites) (m : MethodSites) (c b : Int) : Graph :=
+  beyond.atFile f.exterior f.owner f.methods m ⟨73,250⟩ ⟨140,249⟩ near c 1 b
+
 /-- The two offsets share the same geometry and opposite safety results. -/
 theorem valid_surround :
-    (∃ src, Valid (beyond.atFile .standard 42 ScalarDemo.Sites.spread across
-      ⟨73,250⟩ ⟨140,249⟩ near (-1) 1 4) "demo" src) ∧
-    (∃ src, Valid (beyond.atFile .standard 42 ScalarDemo.Sites.spread across
-      ⟨73,250⟩ ⟨140,249⟩ near 0 1 4) "demo" src) := by
+    (∃ src, Valid (surroundAt .wide across (-1) 4) "demo" src) ∧
+    (∃ src, Valid (surroundAt .wide across 0 4) "demo" src) := by
   simp only [← bounded_iff,← Option.isSome_iff_exists]
   decide +kernel
 
@@ -77,10 +87,8 @@ theorem owner_window (o : Nat) :
   simp [ScalarDemo.Sites.extended,ScalarDemo.Sites.spread] <;> omega
 
 theorem adjacent_overlaps :
-    (¬ ∃ src, Valid (beyond.atFile .standard 42 ScalarDemo.Sites.spread {across with extent.lo := 63}
-      ⟨73,250⟩ ⟨140,249⟩ near 0 1 4) "demo" src) ∧
-    (¬ ∃ src, Valid (beyond.atFile .standard 42 ScalarDemo.Sites.spread {across with extent.hi := 251}
-      ⟨73,250⟩ ⟨140,249⟩ near 0 1 4) "demo" src) := by
+    (¬ ∃ src, Valid (surroundAt .wide {across with extent.lo := 63} 0 4) "demo" src) ∧
+    (¬ ∃ src, Valid (surroundAt .wide {across with extent.hi := 251} 0 4) "demo" src) := by
   simp only [← bounded_iff,← Option.isSome_iff_exists]
   decide +kernel
 
