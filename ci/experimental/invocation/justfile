@@ -1,0 +1,62 @@
+test:
+    python3 -I -B -m unittest discover -s . -p test_capture.py -v
+
+# Disposable checkout only. The ordinary CLI and the main-only translator job stay unchanged.
+hosted: test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [[ "$RUNNER_OS" == Linux && "$GITHUB_REF" == refs/heads/codex/execution-binding ]]
+    [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+    [[ "$(git log -1 --format=%P)" == 4dcfcd690f3eb02981c73065df9e9923210f48c0 ]]
+    [[ "$(git rev-parse HEAD:spock)" == dbe127b87ae21d4032c0d20b9a6d9be02ec30719 ]]
+    work="$RUNNER_TEMP/invocation-273"
+    mkdir "$work" "$work/evidence"
+    export CARGO_TARGET_DIR="$work/target"
+    git -C ../../.. diff --exit-code HEAD -- spock
+    git -C ../../.. apply ci/experimental/invocation/observe.patch
+    rustup toolchain install 1.97 --profile minimal --no-self-update
+    rustc +1.97 -Vv > "$work/evidence/toolchain.txt"
+    cargo +1.97 -V >> "$work/evidence/toolchain.txt"
+    (cd ../../../spock && cargo +1.97 build --release --locked -p spock-cli --bin spock)
+    python3 -I -B capture.py
+
+# Only use independently acquired host records and the separately reviewed manifest.
+provenance directory head run attempt job artifact archive_sha manifest_sha:
+    python3 -I -B provenance.py {{quote(directory)}} {{quote(head)}} {{quote(run)}} {{quote(attempt)}} {{quote(job)}} {{quote(artifact)}} {{quote(archive_sha)}} {{quote(manifest_sha)}}
+
+test-provenance:
+    python3 -I -B -m unittest discover -s . -p test_provenance.py -v
+
+# Build driver copied outside the historical checkout on the disposable runner.
+rebuild:
+    python3 -E -s -B rebuild.py
+
+test-rebuild:
+    python3 -I -B -m unittest discover -s . -p test_rebuild.py -v
+
+# Delivery only, OpenSSL 3+, fresh external directory. Send only recipient.b64.
+recipient vault:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    vault={{quote(vault)}}
+    mkdir -m 700 "$vault"
+    cd "$vault"
+    openssl req -x509 -newkey rsa:3072 -nodes -days 3 -subj /CN=rebuild-273 -keyout recipient.key -out recipient.pem
+    openssl x509 -in recipient.pem -outform DER | openssl base64 -A > recipient.b64
+
+compare vault directory plan head run attempt job artifact:
+    python3 -E -s -B compare.py {{quote(vault)}} {{quote(directory)}} {{quote(plan)}} {{quote(head)}} {{quote(run)}} {{quote(attempt)}} {{quote(job)}} {{quote(artifact)}}
+
+# Offline replay with the private host records and the checked-in proof sources.
+stage-cover host out:
+    python3 -E -s -B cover.py --experimental --stage {{quote(host)}} {{quote(out)}}
+
+test-cover host:
+    python3 -E -s -B cover_controls.py {{quote(host)}}
+
+# The exact-head gate needs only committed inputs. No archived job log or credentials.
+cover-gate:
+    python3 -E -s -B cover.py --experimental --check-sources
+    cd ../../../formal/Pipeline && lake build Pipeline.Lowering.Verdict Cert.Closure Cert.Spock SpockIR.ValueJson TypedTLA.Inductive
+    cd ../../../formal/Pipeline && lake env python3 -E -s -B ../Certificate273/invocation.py --experimental

@@ -1,0 +1,54 @@
+import InteropVeil
+
+-- The replay instantiates the literal names from the sealed inventory.
+open Lean Elab Command in
+run_cmd
+  let env ← getEnv
+  let kernel := env.toKernelEnv
+  let roots : List Name := [ROOTS]
+  let parts := fun (n : Name) => Json.arr <| n.components.toArray.map fun
+    | .str _ s => Json.str s
+    | .num _ i => toJson i
+    | .anonymous => Json.null
+  let kind := fun (c : ConstantInfo) => match c with
+    | .axiomInfo _ => "axiomInfo"
+    | .defnInfo _ => "defnInfo"
+    | .thmInfo _ => "thmInfo"
+    | .opaqueInfo _ => "opaqueInfo"
+    | .quotInfo _ => "quotInfo"
+    | .inductInfo _ => "inductInfo"
+    | .ctorInfo _ => "ctorInfo"
+    | .recInfo _ => "recInfo"
+  let describe := fun (n : Name) (ci : Option ConstantInfo) =>
+    Json.mkObj [("query", parts n), ("present", toJson ci.isSome),
+      ("found", (ci.map fun c => parts c.name).getD Json.null),
+      ("kind", (ci.map fun c => Json.str (kind c)).getD Json.null),
+      ("rendered", Json.str n.toString), ("internal", toJson n.isInternalDetail)]
+  -- Direct lookup of every literal, including absent and wrong-kind names.
+  let literals := roots.toArray.map fun n => describe n (kernel.find? n)
+  let some dir ← IO.getEnv "VEIL_PRIVATE_DIR" | throwError "missing private directory"
+  let some bind ← IO.getEnv "VEIL_INPUT_SHA256" | throwError "missing input binding"
+  unless dir.startsWith "/" do throwError "absolute directory required"
+  -- One bounded JSON line per record. A partial file cannot confirm an inventory.
+  let h ← IO.FS.Handle.mk (System.FilePath.mk dir / "observer.jsonl") .writeNew
+  let emit (used : Nat) (row : Json) : CommandElabM Nat := do
+    let line := row.compress
+    let size := used + line.utf8ByteSize + 1
+    if size > 1048576 then throwError "inventory snapshot too large"
+    h.putStrLn line
+    return size
+  let mut used ← emit 0 <| Json.mkObj [("case", Json.str "[CASE]"), ("inputs", Json.str bind),
+    ("version", Json.str Lean.versionString), ("revision", Json.str Lean.githash),
+    ("literals", Json.arr literals)]
+  -- The consumer checks unique structural identities and hashes sorted keys.
+  let ns := `InteropVeil
+  let mut count := 0
+  for (n, _) in kernel.constants do
+    if ns.isPrefixOf n then
+      let deps := (← collectAxioms n).qsort Name.lt
+      used ← emit used <| Json.mkObj [
+        ("kernel", describe n (kernel.find? n)), ("lookup", describe n (env.find? n)),
+        ("deps", Json.arr (deps.map fun a => Json.str a.toString))]
+      count := count + 1
+  let _ ← emit used <| Json.mkObj [("complete", toJson count), ("inputs", Json.str bind)]
+  h.flush

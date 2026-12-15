@@ -9,10 +9,10 @@ AUDITOR = HERE.parents[2] / "formal/experimental/veil-v2/AuditV2.lean"
 # The subjects are reconstructed Git trees. Neither requires a published commit.
 ANCHOR = "a19a7596b2a54ae3261b6ddfd50ce190d364d464"
 PARENT = "c0be7be5aca4b640aed2624a73fac73e2ec8ee96"
-HEAD = "9c4b8d2d5940abe0ec36fd2ae96efcf574b9b4a7"
+HEAD = "02116f5922f63904eb4577eff7822422648e077a"
 SOURCE = {
     PARENT: "a1a90428b67d505acbe3011791a36af799800bdb0ed1d38b7e6fd6a7cf277ef0",
-    HEAD: "a0e254932f1cf5e2a0cbd1e77c7dd8004caab23980a4d3afee0ee1b4085988b2",
+    HEAD: "bf1bb9a0cc98f6a4b30465fe4747b12d430d4cdee9003a8f9b8b82e2517e31b3",
 }
 AUDIT = "24eb4335d9c0681e2fbda63677682c58e5c1dc958d55144abd518e3d2c780acd"
 LOCK = "742791464d61b87e3c5caa565a648b6e89dcdbdd88a15770de982550a5cf7de7"
@@ -46,6 +46,10 @@ OLD = tuple(checked(HERE / "roots.txt",
 PINS = json.loads(checked(HERE / "packages.json",
     "c678f69d0d06facd84a136d1ae46367d6530ff7a03559142cf532f5ca73749ab"))
 require(len(set(OLD)) == len(OLD) == 63 and len(set(NEW)) == 4, "inventory")
+EQUATIONS = ("InteropVeil.ofTrans.eq_def", "InteropVeil.toTrans.eq_def")
+SOURCE_PARENT = OLD + EQUATIONS
+require(len(set(SOURCE_PARENT)) == 65 and len(set(SOURCE_PARENT + NEW)) == 69,
+        "source-only inventory")
 
 
 def pins(manifest, observed):
@@ -91,7 +95,22 @@ def axset(raw):
     return sorted(names)
 
 
-def reports(data, code, stage, previous=None):
+def inventory_digest(rows):
+    return digest(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode())
+
+
+class ParentInventoryError(ValueError):
+    """Private, already parsed differences. Never expose failed rows as a baseline."""
+
+    def __init__(self, rows):
+        self.missing = set(OLD) - rows.keys()
+        self.extra = rows.keys() - set(OLD)
+        self.fingerprint = inventory_digest(rows)
+        super().__init__(f"wrong parent roots (expected {len(OLD)}, observed {len(rows)}): "
+                         f"{sorted(self.missing | self.extra)}")
+
+
+def _parse_rows(data, code, stage):
     """Require closed log rows. Only Lean's indented line breaks inside arrays may wrap."""
     require(stage in ("parent", "candidate", "audit"), "stage")
     audit = stage == "audit"
@@ -126,15 +145,44 @@ def reports(data, code, stage, previous=None):
             # Standalone parsing must also refuse changes hidden by axset's normalization.
             require(match[2] == ", ".join(item.strip() for item in match[2].split(",")),
                     "matrix axiom spacing")
+    return rows, passed
+
+
+def source_only_roots(stage):
+    require(stage in ("parent", "candidate"), "foreign subject")
+    return SOURCE_PARENT if stage == "parent" else SOURCE_PARENT + NEW
+
+
+def source_only_rows(data, code, stage, previous, *, mode, argv):
+    """Accept exact build rows only for the receipt-free source-only experiment.
+
+    The imported kernel and both structural equation types still need checking.
+    """
+    require(mode == "source-only" and argv == ["lake", "--no-cache", "build"], "wrong build argv")
+    roots = source_only_roots(stage)
+    require((stage == "parent") == (previous is None), "wrong comparison order")
+    rows, _ = _parse_rows(data, code, stage)
+    require(set(rows) == set(roots), "comparison identities")
+    require(any(rows.values()), "no dependencies reported anywhere")
+    if stage == "candidate":
+        require({n: rows[n] for n in SOURCE_PARENT} == previous, "shared dependencies changed")
+    return rows
+
+
+def reports(data, code, stage, previous=None):
+    """Keep the protected verifier's original 63/67 inventory and four exact audit rows."""
+    rows, passed = _parse_rows(data, code, stage)
     if stage != "parent":
         require(isinstance(previous, dict), "missing preceding stage")
-    if audit:
+    if stage == "audit":
         require(set(previous) == set(OLD + NEW), "wrong candidate inventory")
         require(set(rows) == set(passed) == set(NEW), "missing or extra audit rows")
         require(rows == passed, "PASS and printed axioms disagree")
         require(rows == {n: previous[n] for n in NEW}, "build and exact audit disagree")
     else:
         expected = set(OLD) | (set(NEW) if stage == "candidate" else set())
+        if stage == "parent" and set(rows) != expected:
+            raise ParentInventoryError(rows)
         require(set(rows) == expected, f"wrong {stage} roots {sorted(set(rows) ^ expected)}")
         require(any(rows.values()), "no dependencies reported anywhere")
         if stage == "candidate":
