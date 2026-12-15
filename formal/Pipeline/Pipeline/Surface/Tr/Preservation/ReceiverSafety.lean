@@ -2154,36 +2154,87 @@ private theorem guard_fit {c : Limit} {t} (cap : d+4 ≤ 16)
     obtain ⟨_,_,_,_,_,arg,_⟩ := sum_input (.inr rfl) lhs
     exact ⟨literal_fit arg,literal_fit rhs⟩
 
+-- Both inductions consume the same independent expression and size evidence.
+private theorem leafInput (a : Arm) (fields : s.fields = [("n",.int)])
+    (first : InputIn s [("self",.state)] j d (codeAt w a)) (depth : 15 ≤ d+j) :
+    ∃ u, d = u+4 ∧ i64 a.literal = true := by
+  have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
+  obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
+  have one := size_walk (j := j) (d := d+4) (ForestAt.leaf (w := w) a .nil) fields
+    (by simpa only [List.forall_mem_singleton] using first) depth
+  exact ⟨d,rfl,one.bounds.2 a (.head _)⟩
+
+private theorem guardInput (p r : Nat) (b : Limit)
+    (first : InputIn s [("self",.state)] j d (guardedAt p r b cs))
+    (depth : 15 ≤ d+j) (cap : d ≤ 15) :
+    ∃ u, d = u+5 ∧ b.fits (u+4) ∧ 1 ≤ cs.length ∧
+      ∀ e ∈ cs, InputIn s [("self",.state)] (j+1+1) (u+3) e := by
+  have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
+  obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
+  unfold guardedAt at first
+  obtain ⟨_,check,size⟩ := InputIn.block first
+  obtain ⟨d,rfl⟩ : ∃ x, d = x+1 := ⟨d-1,by omega⟩
+  obtain ⟨_,_,_,req,loop,_,t,tail,smaller⟩ := statement_loop_tail check
+  simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
+  obtain ⟨_,hit,rest⟩ := loop
+  obtain ⟨_,read,rfl⟩ := req _ _ _ _ _ hit
+  simp only [List.forIn_nil,pure,Option.some.injEq] at rest
+  subst_vars
+  have sub : InputIn s [("self",.state)] (j+1) (d+4) (anyAt ⟨p+b.width+1,r⟩ cs) :=
+    ⟨t,tail,by omega⟩
+  obtain ⟨pos,_,each⟩ := sub.children
+  exact ⟨d,rfl,guard_fit (by omega) read,pos,each⟩
+
 private theorem descend (shape : CheckedBranches w es ps f) (fields : s.fields = [("n",.int)])
     (inputs : ∀ e ∈ es, InputIn s [("self",.state)] j d e)
     (depth : 15 ≤ d+j) (cap : d ≤ 15) : Walk w d es ps f := by
   induction shape generalizing j d with
   | nil => exact .nil
   | leaf a rest ih =>
-    have first := inputs _ (.head _)
-    have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
-    obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
-    have one := size_walk (j := j) (d := d+4) (ForestAt.leaf (w := w) a .nil) fields
-      (by simpa only [List.forall_mem_singleton] using first) depth
-    exact .leaf a (one.bounds.2 a (.head _)) (ih (fun e m => inputs e (.tail _ m)) depth cap)
+    obtain ⟨d,rfl,fit⟩ := leafInput (w := w) a fields (inputs _ (.head _)) depth
+    exact .leaf a fit (ih (fun e m => inputs e (.tail _ m)) depth cap)
   | @guard cs es qs ps g f p r b inside rest child ih =>
-    have first := inputs _ (.head _)
-    have bound : j ≤ 11 := by obtain ⟨_,_,size⟩ := first; omega
-    obtain ⟨d,rfl⟩ : ∃ x, d = x+4 := ⟨d-4,by omega⟩
-    unfold guardedAt at first
-    obtain ⟨_,check,size⟩ := InputIn.block first
-    obtain ⟨d,rfl⟩ : ∃ x, d = x+1 := ⟨d-1,by omega⟩
-    obtain ⟨_,_,_,req,loop,_,t,tail,smaller⟩ := statement_loop_tail check
-    simp only [List.forIn_cons,Option.bind_eq_bind,Option.bind_eq_some_iff] at loop
-    obtain ⟨_,hit,rest⟩ := loop
-    obtain ⟨_,read,rfl⟩ := req _ _ _ _ _ hit
-    simp only [List.forIn_nil,pure,Option.some.injEq] at rest
-    subst_vars
-    have sub : InputIn s [("self",.state)] (j+1) (d+4) (anyAt ⟨p+b.width+1,r⟩ cs) :=
-      ⟨t,tail,by omega⟩
-    obtain ⟨pos,_,each⟩ := sub.children
-    refine .guard p r b ?_ pos (child each (by omega) (by omega)) (ih (fun e m => inputs e (.tail _ m)) depth cap)
-    exact guard_fit (by omega) read
+    obtain ⟨d,rfl,fit,pos,each⟩ :=
+      guardInput (cs := cs) p r b (inputs _ (.head _)) depth cap
+    exact .guard p r b fit pos (child each (by omega) (by omega))
+      (ih (fun e m => inputs e (.tail _ m)) depth cap)
+
+/-- Just the return and checked-add guard syntax. The children may even be
+empty and the literals need not fit until independent validity is supplied. -/
+inductive AddChoices (w : Nat → Nat) : List SExpr → Prop where
+  | nil : AddChoices w []
+  | leaf {es : List SExpr} (a : Arm) (rest : AddChoices w es) : AddChoices w (codeAt w a :: es)
+  | guard {cs es : List SExpr} (p r : Nat) (q b : Int) (inside : AddChoices w cs) (rest : AddChoices w es) :
+      AddChoices w (guardedAt p r (.add q b) cs :: es)
+
+/-- Induct below the root using the source inputs at their actual depths.
+A disabled guard does not excuse an ill-formed child. -/
+theorem AddChoices.induct_valid {P : List SExpr → Prop}
+    (shape : AddChoices w es) (v : Valid (graph [] (choice es)) "demo" src)
+    (empty : P [])
+    (leaf : ∀ {xs} (a : Arm), i64 a.literal = true → P xs → P (codeAt w a :: xs))
+    (guarded : ∀ {ys xs} (p r : Nat) (q b : Int), i64 q = true → i64 b = true →
+      ys ≠ [] → P ys → P xs → P (guardedAt p r (.add q b) ys :: xs)) : P es := by
+  have fields := (Witness.select_methods (i := implementation [] (choice es)) v).fields
+  have go : ∀ {xs}, AddChoices w xs → ∀ j d : Nat,
+      (∀ e ∈ xs, InputIn src.layout [("self",.state)] j d e) →
+      15 ≤ d+j → d ≤ 15 → P xs := by
+    intro xs syntaxOnly
+    induction syntaxOnly with
+    | nil => exact fun _ _ _ _ _ => empty
+    | leaf a _ ih =>
+      intro j d inputs depth cap
+      obtain ⟨_,_,fit⟩ := leafInput (w := w) a fields (inputs _ (.head _)) depth
+      exact leaf a fit (ih j d (fun e m => inputs e (.tail _ m)) depth cap)
+    | @guard cs es p r q b _ _ child rest =>
+      intro j d inputs depth cap
+      obtain ⟨u,rfl,fit,pos,each⟩ :=
+        guardInput (cs := cs) p r (.add q b) (inputs _ (.head _)) depth cap
+      change i64 q = true ∧ i64 b = true at fit
+      exact guarded p r q b fit.1 fit.2 (List.length_pos_iff.mp pos)
+        (child (j+1+1) (u+3) each (by omega) (by omega))
+        (rest j (u+5) (fun e m => inputs e (.tail _ m)) depth cap)
+  exact go shape 0 15 (root_inputs v).2.2 (by decide) (by decide)
 
 private theorem root (shape : CheckedBranches w es ps f) (v : Valid (graph [] (choice es)) "demo" src) :
     Walk w 15 es ps f ∧ OrderedIn ⟨114,230⟩ 115 es := by

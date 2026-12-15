@@ -270,6 +270,58 @@ example :
         ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next :=
   forestJointControl
 
+example {es} {src : Source} (v : Valid (graph [] (choice es)) "demo" src) :
+    AddChoices (fun _ => 1) es ↔ ∃ f D K, Forest es f D K :=
+  forestSyntax v
+
+-- No supplied labels, budgets, literal bounds or checker receipts.
+example {es} {src : Source} (syntaxOnly : AddChoices (fun _ => 1) es)
+    (v : Valid (graph [] (choice es)) "demo" src) :
+    ∃ f D K, Forest es f D K ∧
+    ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
+      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src last t ∧ t.model.S = .int ∧
+      (∀ d k, Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ↔ D ≤ d ∧ K ≤ k) ∧
+      (∀ d k, D ≤ d → K ≤ k →
+        Preserves src.layout d k Γ (Capture.stepCx last) "n" [] (choice es)) ∧
+      ∀ k, K ≤ k → ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice es) = .ok a ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next ∧
+          ∀ d, D ≤ d →
+            execute src.layout d (receiver "n" n) [] (choice es) = successors src (row "n" n) ∧
+            Same "n" (execute src.layout d (receiver "n" n) [] (choice es))
+              (evalActionM elabCfg (targetEnv n) a.a) := by
+  obtain ⟨f,D,K,indexed⟩ := (forestSyntax v).mp syntaxOnly
+  exact ⟨f,D,K,indexed,forestAll indexed v⟩
+
+private def replaceChild (cs : List SExpr) :=
+  [guardedAt 115 180 (.add 1 1) cs, result 185 7, result 206 7]
+
+private theorem replaceShape {cs} (child : AddChoices (fun _ => 1) cs) :
+    AddChoices (fun _ => 1) (replaceChild cs) :=
+  .guard 115 180 1 1 child (.leaf (.lit 185 7) (.leaf (.lit 206 7) .nil))
+
+example : ∃ src f D K, Valid (graph [] (choice liftSteps)) "demo" src ∧
+    Forest liftSteps f D K ∧ D ≤ 16 ∧ K ≤ 1000 := by
+  obtain ⟨src,_,_,v,_⟩ := forestControl
+  have shape : AddChoices (fun _ => 1) liftSteps :=
+    replaceShape (cs := [shiftSite 158 1 2]) (.leaf (.shift 158 2) .nil)
+  obtain ⟨f,D,K,h⟩ := (forestSyntax v).mp shape
+  exact ⟨src,f,D,K,v,h,forestFits h v⟩
+
+-- Both malformed children still meet the syntax premise. The false guard
+-- at reset cannot hide either invalid subtree from independent validation.
+example : AddChoices (fun _ => 1) (replaceChild []) ∧
+    (bounded (graph [] (choice (replaceChild []))) "demo").isNone = true :=
+  ⟨replaceShape .nil, by decide +kernel⟩
+
+example : AddChoices (fun _ => 1) (replaceChild [shiftSite 158 1 (i64max+1)]) ∧
+    gate 0 1 1 [i64max+1] = [] ∧
+    (bounded (graph [] (choice (replaceChild [shiftSite 158 1 (i64max+1)]))) "demo").isNone = true :=
+  ⟨replaceShape (cs := [shiftSite 158 1 (i64max+1)]) (.leaf (.shift 158 (i64max+1)) .nil),
+    by decide, by decide +kernel⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.ChoiceBridge
@@ -636,6 +688,8 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestAll,
+      ``ReceiverSafety.Flat.Recursive.AddChoices.induct_valid,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestSyntax,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms,
       ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect,
