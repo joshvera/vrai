@@ -38,7 +38,7 @@ private theorem equality {d : Nat} {l r : _root_.Surface.Expr} {st t : St}
     (exprBodyAt (d+7) (.mk (.binary .eq l r) sp) want).run st = .ok ({ty := .bool}, t) := by
   rw [exprBodyAt] <;> try solve | rcases context with rfl | rfl <;> simp
   simp only [Expr.k]
-  rw [binaryAt, defaultBinaryAt] <;> try solve | simp
+  simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.run_bind, both, ok_bind]
   rw [binaryValuesAt]
   rfl

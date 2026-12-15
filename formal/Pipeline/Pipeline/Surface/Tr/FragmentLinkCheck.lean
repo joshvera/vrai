@@ -68,7 +68,7 @@ theorem equalityIf {P : St → Prop} (frame : KeptByWrite P) {i j} (sp : Span) {
   apply fresh_bool_step here (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
   simp only [Expr.k]
-  rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   have pair : (pairAt (d+4) l r).run st =
       .ok (({ty := .bool},{ty := .bool}),write id (headerKey h) st
         (Wrapped.order 16 l r u v).types (Wrapped.order 16 l r u v).names) := by

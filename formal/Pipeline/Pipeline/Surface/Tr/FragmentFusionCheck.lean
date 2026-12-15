@@ -59,7 +59,7 @@ theorem groupedPair {op : _root_.Surface.BinaryOp} {l r u v lf rf i j} (sp : Spa
   apply fresh_bool_step slots.mark.1 (by simp [Expr.k]) ctx
   rw [exprBodyAt] <;> try solve | rcases ctx with rfl | rfl <;> simp
   simp only [Expr.k]
-  rcases opKind with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  rcases opKind with rfl | rfl <;> simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   all_goals
     simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
     rw [binaryValuesAt]
