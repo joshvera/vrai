@@ -323,6 +323,25 @@ The note follows RFD0001, and the engine where RFD0001 is silent; each is a reco
    exhaustive with it (above).
 9. Constants are evaluated once, before anything else; an erroring constant fails the model.
 
+### Experimental integer collections (#249)
+
+The [collection proofs](../formal/Pipeline/Pipeline/Surface/Tr/Collections/Image.lean)
+use the finite interval binder's ordered enumeration and lexical extension.
+For a single named integer binder, the source image keeps each selected body
+value in order. A failed filter or selected body fails the image. Sets sort
+and deduplicate the result. A map comprehension with the binder as key pairs
+each distinct key with its own unfiltered value, including repeated values.
+An integer sequence literal evaluates every element and retains positions
+and duplicates. Indexing starts at zero. Missing keys, negative positions
+and positions at or beyond the length give evaluation errors.
+
+The theorems assume the scalar layout, local checker facts and bounded scalar
+derivations in related environments. They connect the source operations to
+the typed translator and evaluator. Frontend acceptance, IR lowering and
+engine execution remain separate obligations. The Pipeline recipe
+`experimental-preservation` runs `experimental-collections` for the concrete
+translation controls and axiom audit.
+
 ### Explicit initialization (#170)
 
 For `pipeline verdict`, a checked model without declared or inherited behavior checks its
