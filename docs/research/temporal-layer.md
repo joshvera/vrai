@@ -1,188 +1,230 @@
 # Temporal properties across the Spock pipeline
 
-**Recommendation.** Use stuttering-invariant linear temporal logic (LTL)
-over the intermediate representation (IR). Prove preservation once. Check
-ranks for response claims and replay lassos for violations on the same
-labeled transition system. Keep search untrusted.
+Use one contract for source, Typed TLA and the exported intermediate
+representation (IR). Prove preservation of fair traces once. Check ranks for
+positive results and replay loops for violations. Keep search untrusted.
 
-At `ff9f3f96`, the [scope ledger][ledger] counts 151 temporal requests across
-106 models. Of 110 [translated requests][inventory], 105 occur under
-declared fairness.
+## 1. Which semantics and which checker?
 
-| Model settings | Translated | Refused | Total |
-|---|---:|---:|---:|
-| Declared fairness | 105 | 8 | 113 |
-| No declared fairness | 5 | 33 | 38 |
-| Total | 110 | 41 | 151 |
+Adopt [`Temp.Holds`][holds] on total, unconstrained models. Use linear
+temporal logic without the next-time operator. Every fair infinite path
+from an admitted start must satisfy the formula. Paths take `next` steps
+or stutter anywhere. The [engine][engine] adds no implicit weak fairness
+of `next`.
 
-Only 55 requests are established in the [CLI census][census].
-[Alternating bit][ab] quantifies a response over data values
-under two weak and two strong conditions. Its constraint currently blocks
-the general [property checker][verify].
+* Keep [`LeadsTo` and `Stab`][legacy] out of the general route. They assume
+  `WF(next)` and ignore declared fairness. Reuse [`verifyLeadsIR_sound`][oldIR]
+  only for plain models where every admitted fair path provably satisfies
+  `WF(next)`. With no fairness an enabled move can wait forever.
+* Run Pipeline's [`exitB`][exit] on submitted ranks. [`LGraph.check_iff`][rank]
+  proves existence of passing ranks for Cert's closed graphs exactly when
+  they have no fair bad path. Pipeline has no such completeness bridge for
+  `exitB`. [PR #24][pr24] converted [flat ranks to lexicographic ranks][flat]
+  and added [chunked LiveOracle checks][chunk] with recombination.
+* Reserve a generalized Büchi product for formulas left after proved
+  decompositions. As in [Rust][engine], combine the graph with a monitor
+  for the negation. Prove monitor equivalence including stutters. A reachable
+  fair loop meeting every acceptance set refutes the goal. Success needs
+  full product coverage and exclusion of all such cycles.
 
-## 1. What should be shared?
+The [ledger][ledger] describes `0e5269a3`. Across 106 models, 110 of 151
+temporal requests translated and 41 were refused. Of 113 under declared
+fairness, 105 translated. The [CLI census][census] established 55.
 
-| Approach | What it buys | What remains to prove |
-|---|---|---|
-| LTL without next | [TypedTLA][tla] gives infinite behaviors. Leslie-style [fair refinement][obs] relates different step counts. | Match observations and prove progress for each condition. Safety simulation alone permits stalls. |
-| Lexicographic ranks | [`Goal.exit` and `exitB_sound`][props] handle response and stabilization. Cert proves [ranking existence for graph progress][rank]. [PR #24][pr24] adds chunked checks. | Validate labels and reduce each goal to progress. Strong fairness uses [nested classes][progress]. |
-| Generalized Büchi product | Pair states with a monitor for the negated property, as in the [engine][engine]. A reachable fair loop visiting every acceptance set witnesses failure. | Prove monitor equivalence including stutters. Success requires full product coverage and exclusion of all fair accepting cycles. |
+| Static classification of the 110 [translated occurrences][inventory] | Count |
+|---|---:|
+| Direct [`Temp.shape`][shape] match | 70 |
+| Additional matches after [`Temp.goals`][goals] splits conjunctions and universal binders | 30 |
+| Unmatched even after splitting | 10 |
 
-Use the grammar of [`Temp`][temp] for Boolean connectives, finite quantifiers,
-`always`, `eventually` and `leads_to`. Interpret atoms per representation.
-Keep formula IDs and fairness instances separate from the safety state.
-Add a product checker when goal decomposition runs out. Refuse bounded,
-past, branching and probability requests explicitly in this profile.
-History monitors would have to distinguish paths reaching the same state.
+These are syntax counts from matching source bodies against [`trTemp`][tr]
+and the shape rules, assuming binder domains evaluate. Direct matches
+comprise 35 `ev`, 24 `leads`, six `invFrom`, four `stab` and one `inf`.
+The CLI reported five shape misses. Three more were marked slow and two
+blocked by constraints. Try [`reliable_chan`][channel] for the product.
+It nests an existential under `always`. A bare initial predicate needs
+only a start check.
 
-## 2. From requests to fair behaviors (#248)
+## 2. From a request to a path (#248 and #249)
 
-Extend the independent [source judgment][fragment], which currently requires
-a constraint and excludes extra entries, with a temporal profile.
-Check names, types, binder domains, step placement and structural bounds on
-the parsed graph. Derive sufficient fuel from those bounds. Prove the actual
-[translator][full] returns [typed formulas][tr] for every valid input in
-scope, with no ignored fairness or properties and no property errors.
-Index each effective request by model, declaration and occurrence. Preserve
-order, duplicates and the link from each split goal to its request. Account
-for every sibling on refusal too.
+Extend the [independent source judgment][fragment] with a temporal profile.
+Resolve inheritance, names, signatures, binder domains and step placement.
+Bound expanded bodies and derive fuel. Prove [translation][full] yields
+typed formulas from validity without property errors or ignored fairness.
+Index requests by model, declaration and occurrence, retaining duplicates.
+Link split goals to that identity and account for siblings on refusal.
+Keep bounded, past, branching and probabilistic operators outside this profile.
 
-Expand [fairness settings][fair] into one condition per binder assignment.
-Retain strength, action, arguments and optional `changes:` view. A fairness
-formula requested as a **property** stays a goal. Moving it into assumptions
-could make its own failure invisible.
+Expand [fairness][fair] per binder assignment. Keep strength, action,
+arguments and view. A fairness property stays a goal. A step counts when
+`A(s,t) ∧ v(s) ≠ v(t)`, with full state as the default view. Enabled means
+some such successor exists, even off path. Taken tests the actual pair.
+Weak fairness requires infinitely many takes if continuously enabled from
+some point. Strong fairness requires them if enabled infinitely often.
+Block [`changes:`][views] until both tests respect the projection.
 
-For each instance, let `v` default to the full state. A step counts when
-`A(s,t) ∧ v(s) ≠ v(t)`. Enabled means some such successor exists, including
-off the observed path. Taken means the actual pair counts. Weak fairness
-requires infinitely many takes if continuously enabled from some point.
-Strong fairness requires them if enabled infinitely often. Conjoin all
-instances, with no implicit fairness of `next`.
+At source, mirror [the engine][deadlock] on the complete, error-free
+expansion before pruning. With checking on, zero successors require a true
+`terminal` predicate. With `deadlock = false` skip that check. Neither
+setting removes moves, ends time or waives fairness. A stuck state can
+continue by stuttering only, and that suffix must still be fair.
 
-Start unconstrained, with identity views. Keep [projected fairness][views]
-blocked until both tests honor the view, even with no properties. For
-constraints, target [`EngineBehavior`][constraints]. It restricts legal edges
-but tests enabledness before pruning. Restricting both can admit additional
-fair counterexamples.
+**Dependency.** #249 needs general safety correspondence. The [named IR
+proof][named] covers a demo family. Extend the independent [source
+evaluator][source]. At each boundary match starts and steps both ways,
+retaining order, multiplicity, errors and constraint decisions before
+projection. Preserve state equality,
+binder values, state and step predicates, enabledness and takes. Prove
+satisfaction at matching suffixes by formula induction. Follow [step
+polarity][polarity] through negation and implication. Stutters satisfy
+boxed steps and cannot witness diamond steps. Refuse unguarded steps.
 
-## 3. What must cross each boundary (#249)?
+* For success, represent **every fair source path** in IR.
+* For a violation, lift **the reported fair IR path** to a legal fair source
+  path falsifying the same request. Prove full-state loop closure or an
+  infinite lift.
 
-Define satisfaction over the independent [source evaluator][source]. Consider
-all infinite fair paths from admitted starts, allowing stutters anywhere.
-`leads_to(P,Q)` requires a current or later `Q` at every occurrence of `P`.
-Preserve [step polarity][rfd] through negation and implication.
-A stutter satisfies a step atom under `always` and cannot witness one under
-`eventually`. Reject unguarded step atoms.
+Start in lockstep. Later reductions need [guarded stutter invariance][stutter]
+and separate [fair simulation][obs] with progress for each counting action.
 
-Have safety proofs expose local facts at both boundaries, source to typed
-and typed to IR. Match starts and steps both ways. Retain ordered outcomes,
-duplicates, constraints, deadlocks and errors before projecting to a relation.
-Prove agreement of state and step predicates, binder values, state equality,
-enabledness and taken labels. Lift to paths and prove equivalent satisfaction
-at corresponding suffixes by induction on the formula.
+## 3. What #273 must check
 
-- **Success** needs every fair source path represented in IR, so a universal
-  IR proof covers it.
-- **Violation** needs a legal fair source path lifting the reported IR path
-  and falsifying the same request. Check full-state loop closure or prove
-  an infinite lift.
+Bind [one invocation][capture] to source, imports, graph, settings, bounds,
+binaries, cache inputs, Rust IR, request identities, raw verdict, JSON and
+exit status. Keep `expect` separate. Parsing, export and execution remain
+trusted. The [current cover][cover] excludes fairness, properties and terminals.
 
-Start with lockstep encoding. For reductions, require an unbounded matching
-of observations up to stuttering and a separate fairness transfer.
-[`Temp.sat_stutterRefines`][stutter] applies to guarded formulas.
-[`FairObsSim.refines`][obs] needs progress hypotheses and its actions must
-already exclude non-counting steps.
+**Validate the actual export.** [`liftModel`][lift] and [`modelEq`][eq]
+cover safety including terminal and step checks, but omit fairness and
+temporal properties. Factor out the `Init` and `Next` equalities proved
+inside `safeC_iff`. Its conclusion exposes only safety equivalence.
+[`AgreeV`][agree] relates outcome membership, so prove order and multiplicity
+separately. [`LowersFair`][generated] is a premise for a particular context.
+Its generated-program proof cannot certify a Rust export.
 
-## 4. Evidence for one invocation (#273)
+Extend the lift and comparison with strictly decoded [`model.fair`][json]
+and [property trees][trees]. Malformed fairness can decode as empty.
+Check raw entries before expansion, then match each instance, strength,
+action body, arguments and optional view. Lift state and step functions
+under their actual binder environments. Prove label agreement with the
+IR evaluator. Reject a missing condition or a changed predicate even when
+the capture hashes have been recomputed.
 
-Bind the [invocation evidence][capture] to source and imports, exported graph,
-settings, bounds, binaries, actual IR, request identities, cache inputs and
-raw verdict through JSON and exit status. Separate expected outcomes.
-Parsing, export and release provenance remain trust assumptions.
+**Check totality before using labels.** If evaluating `p` fails,
+[`Temp.Sat`][sat] can satisfy `¬p`. [`succs`][legacy] drops error flags.
+Guard defaults as in Cert's [`World.total`][total]. Check initialization
+and every state in the cover or replayed lasso. Require successful successor
+enumeration, domains, arguments, predicates, full fairness expansions and
+views of all their outcomes, including off-path successors.
+An error beside a valid branch blocks reuse.
 
-The [existing cover][cover] excludes temporal requests and fairness.
-[`checkLowering_sound`][lower] transfers safety. For captured IR, strictly
-decode and reconcile [property JSON and fairness][json]. Malformed fairness
-can decode to an empty list. Reject a missing instance even with fresh hashes.
-[`IR.view_fair`][ir] requires a lowering proof for that exact context.
-The [generated IR][generated] uses predicate functions and null property
-JSON. Its proof cannot identify the requests in a Rust export.
+* **Success.** Check safety, a nonempty start set, coverage of all starts,
+  successor closure and [machine closure][verify] (every legal prefix has
+  a fair continuation). For each liveness goal derive [`Goal.exit`][goal].
+  Apply `exitB_sound` to checked regions, depths and rank vectors on the
+  validated typed model. Check safety goals directly. Missing evidence or
+  a failed rank leaves the claim open.
+* **Violation.** Replay the stem from a start and a nonempty cycle including
+  its closing edge via [`fairLassoB_iff`][lasso]. Skip the extra
+  `WF(next)` test in `refuteLeads`. An untaken condition must be disabled
+  somewhere on the cycle for weak fairness, everywhere for strong. Check
+  formula failure separately. [A fair violation stands][priority] even if
+  another prefix has no fair continuation.
 
-Recompute labels with checked arithmetic. Require total evaluations,
-including [off-path action successors and views][instances]. Preserve an
-error beside a successful branch. Never use an error as false or disabled.
+**Open for 19 constrained requests.** [`EngineBehavior`][constraints] prunes
+edges but tests enabledness before pruning. [`MachineClosedC`][pruned] uses
+pruned enabledness, so its sub-action shortcut cannot justify success.
+Require a checked path to a fair cycle from every reachable state. Prove
+that appending it extends any prefix under engine labels. Adapt rank and
+replay checks to admitted edges too.
 
-- **Positive.** Require an admitted start and a finite cover containing
-  every start. Check safety, successor closure and [machine closure][mc]
-  (every legal prefix has a fair continuation). Verify each requested goal.
-  For a response, check the submitted region, depth bound and per-state rank
-  vectors against recomputed transitions, accounting for stutters. Report
-  antecedent reachability separately.
-- **Negative.** Replay the reported stem and nonempty cycle from an admitted
-  start, including the closing edge. If a condition is never taken on the
-  cycle, it must be disabled somewhere (weak) or everywhere (strong).
-  For response, check `P` at a witness index and `¬Q` there, throughout
-  the remaining stem and on the entire cycle. Use [`fairLassoB_iff`][lasso].
-  `refuteLeads` also requires `WF(next)` and can miss indefinite stuttering
-  despite an available move when no fairness was requested.
+For [alternating bit][ab], even a full queue permits a fair continuation.
+Drain both queues using loss. Resend if unacknowledged, otherwise send
+a fresh value. Receive it, send the acknowledgment and receive that.
+Repeat fresh rounds. Each queue needs one slot. Both receives and ack
+sends recur, and resend is disabled after each round. This establishes
+closure on paper. The response and general Lean bridge remain open.
 
-Keep invalid input, unsupported requests, evaluation failures and incomplete
-checks distinct. A failed rank check leaves the claim open. Withhold aggregate
-success on any missing request, ignored fairness or exhausted budget.
+## 4. First milestone and the next case
 
-### First milestone and extensibility test
+Target **two requests** in [`tide_ferry.spock`][ferry]. The single-`Int`
+[family][int] contributes zero in scope. Generalize to finite nullary tags,
+one field, guarded receiver calls, conditional updates, ordered choice,
+terminal tests and inherited settings. Prove response for total state
+predicates. Seed `¬Q` at every `P ∧ ¬Q` for `leads_to(P,Q)`, or at initial
+`¬Q` states for `eventually(Q)`. A violation stays in `¬Q` from a seed.
 
-Prove both #249 transfers for `leads_to(P,Q)` from the local facts above,
-for arbitrary total state predicates and finite lists of weak or strong
-conditions on unreduced finite models. Instantiate a new #248 profile with
-one integer field, guarded literal updates, constant comparisons and named
-fair actions. Count requests within the [256-node and depth-16 bounds][bounds].
-For #273, seed a checked cover's `¬Q` region at every `P ∧ ¬Q` state and
-close it under steps staying in `¬Q`. A rank excludes an infinite fair stay.
-Retain enabledness from the full graph, including exits.
+Require the same theorem on both captured exports, from parsed validity
+through typed actions and IR to the named source result. Discharge all
+local premises, including safety correspondence. The inventory's safety
+comparisons and one established verdict cannot substitute.
 
-Start at 0 with edges `0 → 1 → 0`, `0 → 2` and `2 → 2`. Request that 0
-leads to 2. With weak fairness of `1 → 0` and `0 → 2`, the alternating loop
-is a fair violation. Strengthen only `0 → 2` to strong fairness. Avoiding 2
-now requires infinitely many visits to 0 or permanent stuttering at 1,
-both unfair. Drop the return condition and stuttering at 1 becomes fair.
+* In `recurring_windows`, avoiding Across forces infinitely many turns by
+  weak fairness. Infinitely many Open states then force a sail by strong fairness.
+  Check [ranks][tags] `Open ↦ [2]`, `Closed ↦ [2,1]`. The outer class
+  uses strong `sail`, the inner one weak `turn`. Across permits fair stuttering.
+* In `windows_missed`, replay `Closed → Open → Closed` forever. Weak
+  `sail` permits this because it is disabled at Closed. Reject that loop
+  under strong fairness and reject the strong-case ranks here.
 
-Then add `eventually(Q)`. Seed only initial states lacking `Q` and require
-the violation to start there. Compare new obligations with a standalone
-proof. Require fewer by reusing path lifting, fairness, ranks and replay
-without editing existing code or proofs. On `0 → 1 → 1` with `Q` true only
-at 0, eventuality holds but `leads_to(true,Q)` fails. Seeding every reachable
-`¬Q` state must fail this test.
+**Extensibility test.** Add source-to-IR support for infinitely many
+nonstuttering `A` steps (`□◇⟨A⟩`), as in [`always_tick`][tick]. Pipeline
+already has `inf`. Transfer the step predicate and exclude counting edges
+from the bad suffix. Let `A` mean equal phases or arrival at Open. With
+only weakly fair `turn` from Closed, the claim holds. With sailing, the
+ferry can stutter forever at Across. Counting stutters as takes hides
+this violation.
 
-[ledger]: scope-ledger.md
-[inventory]: ../../research/translation-gaps/inventory.jsonl
-[census]: ../../research/translation-gaps/README.md
-[ab]: ../../spock/specs/alternating_bit.spock#L95
-[verify]: ../../formal/Pipeline/Pipeline/Surface/Verify.lean#L518
-[tla]: ../../formal/TypedTLA/TypedTLA/Temporal.lean
-[props]: ../../formal/Pipeline/Pipeline/Props.lean
-[progress]: ../../formal/Pipeline/Pipeline/Fair.lean
-[temp]: ../../formal/Pipeline/Pipeline/Temp.lean
-[obs]: ../../formal/Cert/Cert/ObsFair.lean#L252
+Compare this addition with the same case on the pre-milestone base.
+Score one obligation per fresh proof across six claims, regardless of
+lemma count. They are request retention, atom agreement, the two fair-path
+directions, rank soundness and lasso characterization. Require a lower
+score, reuse of both path proofs and no edits to existing code or proofs.
+
+[holds]: ../../formal/Pipeline/Pipeline/Props.lean#L74
+[sat]: ../../formal/Pipeline/Pipeline/Props.lean#L55
+[engine]: ../../spock/crates/spock_engine/src/live.rs#L1
+[legacy]: ../../formal/Pipeline/Pipeline/Live.lean#L363
+[oldIR]: ../../formal/Pipeline/Pipeline/IR/Live.lean#L144
+[exit]: ../../formal/Pipeline/Pipeline/Props.lean#L313
 [rank]: ../../formal/Cert/Cert/Live.lean#L938
 [pr24]: https://github.com/joshvera/vrai/pull/24
-[engine]: ../../spock/crates/spock_engine/src/live.rs
-[fragment]: ../../formal/Pipeline/Pipeline/Surface/Tr/Fragment.lean#L277
-[bounds]: ../../formal/Pipeline/Pipeline/Surface/Tr/Fragment.lean#L351
-[full]: ../../formal/Pipeline/Pipeline/Surface/Tr/Full.lean
-[tr]: ../../formal/Pipeline/Pipeline/Surface/Tr/Props.lean
+[flat]: ../../formal/Cert/Cert/Flat.lean#L29
+[chunk]: ../../formal/Cert/Cert/LiveChunk.lean#L31
+[ledger]: scope-ledger.md
+[census]: ../../research/translation-gaps/README.md
+[inventory]: ../../research/translation-gaps/inventory.jsonl
+[shape]: ../../formal/Pipeline/Pipeline/Props.lean#L98
+[goals]: ../../formal/Pipeline/Pipeline/Props.lean#L131
+[tr]: ../../formal/Pipeline/Pipeline/Surface/Tr/Props.lean#L44
+[channel]: ../../spock/specs/bcast_folklore.spock#L133
+[fragment]: ../../formal/Pipeline/Pipeline/Surface/Tr/Fragment.lean#L351
+[full]: ../../formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L150
 [fair]: ../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L143
 [views]: fairness-views.md
-[constraints]: ../../formal/Pipeline/Pipeline/Constrained.lean#L623
+[deadlock]: ../../spock/crates/spock_engine/src/search.rs#L3918
+[named]: ../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ScalarIRNamed.lean#L63
 [source]: ../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/Source.lean
-[rfd]: ../../spock/docs/rfds/RFD0006-liveness.md#L102
+[polarity]: ../../spock/crates/spock_engine/src/live.rs#L715
 [stutter]: ../../formal/Pipeline/Pipeline/FxLive.lean#L236
+[obs]: ../../formal/Cert/Cert/ObsFair.lean#L252
 [capture]: ../../formal/experimental/scalar/README.md
 [cover]: ../../formal/experimental/invocation/Proof.lean#L120
-[lower]: ../../formal/Pipeline/Pipeline/Lowering/Check.lean#L60
+[lift]: ../../formal/Pipeline/Pipeline/Lowering/Verdict.lean#L78
+[eq]: ../../formal/Pipeline/Pipeline/Lowering/Transfer.lean#L64
+[agree]: ../../formal/Pipeline/Pipeline/Lowering/SimS.lean#L61
+[generated]: ../../formal/Pipeline/Pipeline/IR/Model.lean#L211
 [json]: ../../formal/SpockIR/SpockIR/Json.lean#L274
-[ir]: ../../formal/Pipeline/Pipeline/IR/Refine.lean#L27
-[generated]: ../../formal/Pipeline/Pipeline/IR/Model.lean#L106
-[instances]: ../../formal/Cert/Cert/Spock.lean#L193
-[mc]: ../../formal/Pipeline/Pipeline/MachineClosure.lean#L43
+[trees]: ../../formal/Pipeline/Pipeline/Surface/Diff.lean#L232
+[total]: ../../formal/Cert/Cert/Spock.lean#L181
+[verify]: ../../formal/Pipeline/Pipeline/Surface/Verify.lean#L518
+[goal]: ../../formal/Pipeline/Pipeline/Props.lean#L416
 [lasso]: ../../formal/Pipeline/Pipeline/LiveRefute.lean#L78
+[priority]: ../../spock/crates/spock_engine/src/search.rs#L1887
+[ferry]: ../../spock/examples/tide_ferry.spock
+[int]: ../../spock/specs/fair_recovery.spock
+[tags]: ../../formal/Pipeline/Pipeline/Refine.lean#L132
+[tick]: ../../spock/specs/hour_clock.spock#L30
+[constraints]: ../../formal/Pipeline/Pipeline/Constrained.lean#L623
+[pruned]: ../../formal/Pipeline/Pipeline/Constrained.lean#L505
+[ab]: ../../spock/specs/alternating_bit.spock#L38
