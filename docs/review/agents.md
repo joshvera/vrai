@@ -14,6 +14,12 @@ author. Only a human can [sign off on a headline claim](../../REVIEW.md).
 
 ## What to check
 
+**Extensibility.** Before accepting a refactor or abstraction, ask for a test
+that adds a case within its intended scope. Verify that adding the case
+requires fewer new obligations than on the base and leaves existing proofs
+and code untouched. Wrappers that preserve the old interface do not count
+as a new case. Treat line count and diff size as secondary evidence only.
+
 **Proofs.** State the input family, bounds, independent premises and conclusion.
 Verify that public statements and their meaning are unchanged unless the
 brief calls for a change. Unfold definitions to find circular premises or
