@@ -51,12 +51,22 @@ def irTest : Except Int Bool → SpockIR.M SpockIR.Val
   | .ok b => .ok (.bool b)
   | .error i => .error (overflow i)
 
-theorem no_recs {id cx key Δ d k e t} (num : Number id cx key Δ d k e t) :
+private theorem scalar_no_recs {id cx key Δ flags ty d k e t} (num : ScalarAt id key cx Δ flags ty d k e t) :
     recsE t.e = [] := by
   induction num with
   | op _ add _ _ _ _ l r =>
     cases add <;> simp [Tm.add,Tm.sub,recsE,l,r]
+  | group _ _ _ ih => exact ih
+  | bindFlag _ _ _ _ _ _ l r | bindInt _ _ _ _ _ _ l r =>
+    simp [Tm.letIn,recsE,l,r]
+  | lt _ _ _ _ _ l r => simp [Tm.lt,recsE,l,r]
+  | conj _ _ _ _ _ l r => simp [Tm.and,recsE,l,r]
+  | equal _ _ _ _ _ l r | intEq _ _ _ _ _ l r => simp [Tm.eq,recsE,l,r]
+  | neg _ _ ih => simp [Tm.not,recsE,ih]
   | _ => rfl
+
+theorem no_recs {id cx key Δ d k e t} (num : Number id cx key Δ d k e t) :
+    recsE t.e = [] := scalar_no_recs num
 
 private theorem checked_lt (x y : Int) :
     (do SpockIR.binaryVals .lt (← SpockIR.chk x) (← SpockIR.chk y)) = irTest (compareInt x y) := by
@@ -74,14 +84,15 @@ theorem lower_test_at {id cx key Δ d k e t g} (guard : Guard id cx key Δ d k e
       Stored cx xs σ env → SelfStored input env →
       SpockIR.evalF n c fuel env x = irTest g := by
   cases guard with
-  | lit sp b =>
+  | conj | group | neg | equal | intEq | flagRead | bindFlag | bindInt => contradiction
+  | flag sp b =>
     simp only [testAt,Option.some.injEq] at shape
     subst g
     refine ⟨fun _ eq => (by cases eq), rfl, fun _ _ _ => rfl, Pipeline.IR.mk (.bool b), rfl, ?_⟩
     rintro (_|n) h c fuel env stored recv
     · omega
     · rw [Pipeline.IR.mk, SpockIR.evalF]; rfl
-  | @lt d k l r a b sp left right _ _ =>
+  | @lt _ _ _ d k l r a b sp left right _ _ =>
     simp [testAt,Option.bind_eq_some_iff] at shape
     obtain ⟨x,hx,y,hy,rfl⟩ := shape
     obtain ⟨tx,u,lu,eu⟩ := lower_at left slots slot hx N T

@@ -10,7 +10,9 @@ fragment-build:
         Pipeline.Surface.Tr.FragmentReceiverConjunction Pipeline.Surface.Tr.FragmentGuardSequence \
         Pipeline.Surface.Tr.FragmentReuse Pipeline.Surface.Tr.FragmentAnySites \
         Pipeline.Surface.Tr.FragmentChoicePredicates \
-        Pipeline.Surface.Tr.FragmentChoicePrefix Pipeline.Surface.Tr.FragmentGuardChoice Surface.Json
+        Pipeline.Surface.Tr.FragmentChoicePrefix Pipeline.Surface.Tr.FragmentGuardChoice \
+        Pipeline.Surface.Tr.Preservation.GuardedBuilder Pipeline.Surface.Tr.Preservation.BodyBudget \
+        Pipeline.Surface.Tr.Preservation.Witness Surface.Json
 
 # For an already built, matching Lean environment.
 fragment-check exporter mode="complete":
@@ -375,6 +377,7 @@ experimental-preservation:
     Cases.LexicalGuard.Operand.translate Cases.LexicalGuard.Operand.evaluate Cases.LexicalGuard.comparison
     Cases.LexicalGuard.shadow Cases.LexicalGuard.require_scope Cases.LexicalGuard.retained
     Cases.LexicalGuard.accepted Cases.LexicalGuard.action_accepted Cases.LexicalGuard.outside_trace
+    Cases.LexicalGuard.pure_trace
     Cases.LexicalGuard.block_boundary Cases.LexicalGuard.block_arm Cases.LexicalGuard.visible
     Cases.LexicalGuard.failed
     Cases.BlockAt.MethodSites.realize_file Cases.Corresponds.local_iff Cases.Corresponds.scalar_safety
@@ -1753,7 +1756,7 @@ experimental-preservation:
             reuse[name] = required
     audits.extend(reuse)
 
-    if len(reuse) != 321 or len(set(audits)) != 1491 or len(set(observations)) != 709:
+    if len(reuse) != 321 or len(set(audits)) != 1492 or len(set(observations)) != 709:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
