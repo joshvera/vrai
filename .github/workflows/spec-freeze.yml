@@ -29,12 +29,9 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/freeze" "$BASE"
           cd "$RUNNER_TEMP/freeze"
           test "$(git rev-parse HEAD)" = "$BASE"
-          # Keep the recipe, Python import directory and extractor together.
-          # Restore the head including additions and deletions of the manifest.
-          git restore --source="$SOURCE" --staged --worktree -- . \
-            ':(exclude)justfile' ':(exclude)ci' ':(exclude)formal/SpecFreeze.lean'
-          git diff --no-ext-diff --quiet "$BASE" -- justfile ci formal/SpecFreeze.lean
-          just --justfile justfile experimental-spec-ci "$BASE"
-      - name: Exercise proof edits and contract changes
+          just --justfile justfile experimental-spec-ci "$BASE" "$GITHUB_WORKSPACE"
+      - name: Exercise proof and isolation controls from the base
         working-directory: ${{ runner.temp }}/freeze
-        run: just --justfile justfile experimental-spec-controls
+        run: |
+          just --justfile justfile experimental-spec-controls
+          just --justfile justfile experimental-spec-isolation-controls

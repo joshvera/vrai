@@ -45,7 +45,7 @@ jobs:
       lean: ${{ steps.filter.outputs.lean }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
-      spec-freeze: ${{ steps.filter.outputs.spec-freeze }}
+      spec-freeze: ${{ steps.freeze.outputs.changed }}
       spock: ${{ steps.filter.outputs.spock }}
       spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
@@ -73,6 +73,29 @@ jobs:
       verdicts-key: ${{ steps.memo.outputs.verdicts-key }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The PR files API is bounded. Only a complete local comparison may skip the freeze.
+      - name: Compare the formal tree
+        id: freeze
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --is-shallow-repository)" = false
+          start="$BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            start=$(git merge-base --all "$BASE" "$SOURCE")
+            [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- formal; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: suites whose inputs already passed (ci/memo.py)
         id: memo
         env:
@@ -146,9 +169,6 @@ jobs:
               - "tools/review/**"
               - ".github/workflows/review.yml"
               - ".github/workflows/gate.yml"
-            spec-freeze:
-              # Includes formal/spec-freeze.json. The checker comes from the base.
-              - "formal/**"
             spock:
               - "spock/**"
               - "README.md"
@@ -363,8 +383,9 @@ jobs:
             .fragment.result == "success" and .fragment.outputs.checked == $head and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
-            (.changes.outputs["spec-freeze"] != "true" or
-              .["spec-freeze"].result == "success") and
+            .changes.result == "success" and
+            (.changes.outputs["spec-freeze"] == "false" or
+              (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
             all(.[]; .result == "success" or .result == "skipped")
           ' > /dev/null
 

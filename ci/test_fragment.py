@@ -20,13 +20,15 @@ OTHER = "b" * 40
 
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
-                 cover: str | None = None, freeze: str | None = None) -> bool:
+                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false") -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
         needs = {"changes": {"result": "success"}, "spock": {"result": other}}
+        if decision is not None:
+            needs["changes"]["outputs"] = {"spec-freeze": decision}
         if cover is not None:
-            needs["changes"]["outputs"] = {"invocation-cover": "true"}
+            needs["changes"]["outputs"]["invocation-cover"] = "true"
             needs["invocation-cover"] = {"result": cover}
         if freeze is not None:
             needs["changes"]["outputs"] = {"spec-freeze": "true"}
@@ -56,6 +58,11 @@ class FragmentGate(unittest.TestCase):
         for result in ("", "skipped", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required("success", freeze=result))
+
+    def test_missing_freeze_decision_blocks_required(self):
+        for decision in (None, "", "unknown"):
+            with self.subTest(decision=decision):
+                self.assertFalse(self.required("success", decision=decision))
 
     def test_no_missing_or_skipped_fragment(self):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):

@@ -40,16 +40,28 @@ in the import graph or a new import for a tactic changes the freeze.
 Run `just experimental-spec-controls` to exercise the boundary on a disposable
 Lake package, including invalid proofs in the target and an imported helper.
 
-Gate runs the freeze only for changes under `formal/`, including the manifest.
-It uses the base commit's `justfile`, `ci/` and Lean extractor with the rest of
-the head tree. On pushes to main, the previous tip supplies those tools.
+Gate compares the complete Git history locally for changes under `formal/`,
+including the manifest. It compares a PR head with its merge base and a push
+to main with the previous tip. An incomplete comparison blocks the gate.
 Removing or replacing a base manifest fails the check.
-Without a base pin, a new manifest establishes only
-consistency with the head. Compare it to the independently retained digest before
-accepting the first freeze. Changes to the contract, toolchain or freeze mechanism
-require separate approval. This check trusts Lean, Lake, the checker and CI. It
-does not establish that a Lean statement describes the deployed program or
-replace the model and observation checks above.
+
+The CI recipe runs in a clean worktree at the PR base (the previous tip on
+push). It takes only regular Lean sources from the head. The package and its
+local dependencies must already have matching TOML configuration, manifests
+and toolchain pins on the base. A network-disabled Linux container builds the
+candidate without access to the checker. After it exits, a second container
+runs the base extractor directly with stock Lean and read-only module data.
+The host compares the resulting audit and digest to the pin. Run
+`just experimental-spec-isolation-controls` on a Linux runner with Docker to
+check this boundary. The local record and check recipes assume trusted inputs.
+
+Without a base pin, a new manifest establishes only consistency with the head.
+Compare it to the independently retained digest before accepting the first freeze.
+Changes to the contract, toolchain or freeze mechanism require separate approval.
+The check trusts the workflow, runner, container runtime and image, Lean's
+compiled-module reader, kernel and base checker. It verifies compiled declarations.
+It does not certify compiler provenance, establish that a Lean statement describes
+the deployed program or replace the model and observation checks above.
 
 ## 2. Sunday's demonstration includes a client failure
 

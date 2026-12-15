@@ -5,8 +5,7 @@ The gate runs a suite only when a change touches one of the paths its filter lis
 the suite reads but its filter leaves out lets a breaking change skip the suite. This checks the
 inputs that can be found mechanically:
 
-  1. the suite's workflow and `.github/workflows/gate.yml` are listed, except for the
-     base-sourced spec freeze, whose entire input filter must be `formal/**`;
+  1. the suite's workflow and `.github/workflows/gate.yml` are listed;
   2. every local composite action the workflow uses (`uses: ./.github/actions/X`) is listed;
   3. every Lake package under formal/ that the workflow names, and every local package it
      requires (transitively, from its lake-manifest.json), is listed as `formal/<Pkg>/**`
@@ -96,9 +95,6 @@ def main():
     gate = sys.argv[1] if len(sys.argv) > 1 else os.path.join(WORKFLOWS, "gate.yml")
     text = open(gate).read()
     filters = parse_filters(text)
-    if filters.get("spec-freeze") != ["formal/**"]:
-        print("spec-freeze: expected exactly formal/** (includes the freeze manifest)")
-        return 1
     calls = suite_workflows(text)
     missing = []
     for suite, patterns in sorted(filters.items()):
@@ -107,7 +103,7 @@ def main():
             missing.append((suite, "(no job calls a local workflow for this filter)"))
             continue
         wf_text = "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in open(wf).read().splitlines())
-        need = set() if suite == "spec-freeze" else {wf, gate}
+        need = {wf, gate}
         need |= {a.rstrip("/") + "/" for a in re.findall(r"uses:\s*\./(\.github/actions/[\w.-]+)", wf_text)}
         for pkg in sorted(packages_named(wf_text)):
             need |= {f"formal/{d}/" for d in lake_deps(pkg)}
