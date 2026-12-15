@@ -27,6 +27,47 @@ experimental-slean leaf:
     LEAN_PATH="$lib:../Surface/$lib:../Cert/$lib:../SpockIR/$lib:../Composed/$lib:../TypedTLA/$lib" \
         "$SLEAN_BIN" -j1 -M1536 "$leaf"
 
+# Pass dotted names such as Pipeline.Surface.Tr.FragmentSyntax and Pipeline.Surface.Tr.Fragment.
+# Each check reads existing stock imports. Earlier modules in the list do not refresh them.
+# Experimental SLEAN_BIN feedback in argument order. Acceptance still requires stock Lean.
+[positional-arguments]
+experimental-slean-modules +modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for module in "$@"; do
+        if [[ ! "$module" =~ ^Pipeline(\.[A-Za-z_][A-Za-z0-9_]*)*$ ]]; then
+            echo "Expected a dotted Pipeline module name, got '$module'" >&2
+            exit 2
+        fi
+    done
+    for module in "$@"; do
+        echo "Checking $module"
+        just experimental-slean "${module//.//}.lean"
+    done
+
+# Exercise the installed compiler with two valid modules and a false proof.
+[private]
+experimental-slean-modules-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp justfile "$tmp/"
+    cd "$tmp"
+    mkdir -p Pipeline/Test
+    printf '%s\n' 'theorem firstProof : True := trivial' '#check firstProof' > Pipeline/Test/First.lean
+    printf '%s\n' 'theorem secondProof : True := trivial' '#check secondProof' > Pipeline/Test/Second.lean
+    echo 'example : (1 : Nat) = 2 := by rfl' > Pipeline/Test/Bad.lean
+    just experimental-slean-modules Pipeline.Test.First Pipeline.Test.Second | tee valid.log
+    grep -q 'firstProof' valid.log
+    grep -q 'secondProof' valid.log
+    if just experimental-slean-modules Pipeline.Test.Bad Pipeline.Test.Second > bad.log 2>&1 ||
+       ! grep -q 'Bad.lean:.*rfl' bad.log || grep -q 'secondProof' bad.log; then
+        cat bad.log
+        echo 'Expected the false proof to stop module feedback' >&2
+        exit 1
+    fi
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
