@@ -131,7 +131,7 @@ def main() -> None:
     out = args.out.resolve()
     out.mkdir()
     (out / "Pin.lean").write_bytes(lean(out, "--run", "Export.lean", data=capture["ir.json"]))
-    for module in ("Pin", "Check", "Pilot"):
+    for module in ("Pin", "IRClosure", "Check", "Pilot"):
         prove(out, module)
     round_trip(out, capture["ir.json"])
     if args.mode == "verify":

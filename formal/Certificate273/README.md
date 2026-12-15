@@ -68,9 +68,13 @@ the compiled term must match the pinned JSON modulo files and spans.
 `OUT/Supplied.lean`. The interpreter selects a proof goal. The kernel must
 prove either `check ctx supplied = true` or `check ctx supplied = false`.
 
-[Check.lean](Check.lean) proves coverage by induction on
-`TypedTLA.Reachable` using admitted IR starts and steps, allowing stutter.
-`Checked.start` requires a successful raw initialization and an admitted
+[IRClosure.lean](IRClosure.lean) instantiates `LeslieSim.LiveOracle.safeOK` on the
+admitted IR starts and steps. Node positions come from structural equality.
+Cert checks the bounds and values at those positions. Its `run_node` theorem
+covers every finite prefix extended with stuttering. [Verdict.lean](Verdict.lean)
+transports `IRReach` and supplies the remaining `IRSafe` obligations. The
+abstract state is Unit and both fairness index types are empty.
+[Check.lean](Check.lean) keeps raw checks separate. `Checked.start` requires a successful raw initialization and an admitted
 start. `Checked.expand` checks each member's admission, full state shape,
 integer bounds, predicate, error-free raw expansion and deadlock before
 filtering. Each raw candidate must have a defined constraint result.
@@ -85,22 +89,24 @@ and identifies the only invariant at slot 0.
   rejection. A failed build cannot satisfy a negative test.
 * Ten resealed binding mutations change a worker setting, claim, executable
   digest, source, graph, IR, verdict, unchecked list, exit or run identity.
-* [Controls.lean](Controls.lean) has 15 kernel checks including mixed
+* [Controls.lean](Controls.lean) has 21 kernel checks including mixed
   success/error branches, no admitted start, bad constraints, unsafe
   excluded starts and successors, a safe filtered successor, deadlock,
-  a false invariant and a wrong atom type.
+  a false invariant and a wrong atom type. Six isolate Cert closure from
+  the raw checks. Errors and unsafe exclusions can leave the admitted
+  graph closed, so closure alone cannot establish safety.
 
-One local arm64 sample with warm dependencies and two Lean threads took
+Before the Cert change, one local arm64 sample with warm dependencies and two Lean threads took
 0.1803 s to generate and seal, 0.5757 s to validate including decoding
 (0.2201 s for Accept), and 0.2399 s for [Direct.lean](Direct.lean) to
 search and check the same exported IR in the kernel. These wall times include
 process startup and exclude common setup. Direct verification was cheaper
-here. This comparison uses the same checker on both paths. The existing
+here. Both paths used the previous checker. The Cert version needs new timings. The existing
 F0018 typed and re-lowered models have different inputs.
 
 ## Residual trust and checks outstanding
 
-The local focused proofs report only `propext`, `Classical.choice` and
+The earlier focused proofs reported only `propext`, `Classical.choice` and
 `Quot.sound`. Trust the kernel, imported definitions, byte pins, SHA-256,
 filesystem isolation, Python, codecs, term printing, builds and execution
 environment. The parser, graph resolution, separate IR export, effective VM
@@ -110,7 +116,7 @@ needs authenticated executable bytes and evidence that the search used
 the bound IR and settings. Connecting to source still needs #248 and #249.
 Witness replay and fairness need separate evidence.
 
-The local bridge smoke test used the relevant declarations extracted from
+The earlier local bridge smoke test used the relevant declarations extracted from
 the pinned Pipeline sources. The actual Pipeline import, full build, axiom
 audit, differential and corpus CI, executable rehash and independent High
 review remain outstanding. No headline claim changes.

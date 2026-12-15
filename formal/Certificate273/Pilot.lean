@@ -18,7 +18,7 @@ def explore (c : Ctx) : Nat → List Val → List Val → Option (List Val)
   | _, [], seen => some seen
   | 0, _ :: _, _ => none
   | n + 1, x :: queue, seen => do
-    if member seen x then explore c n queue seen
+    if SpockCert.memB x seen then explore c n queue seen
     else
       let ys ← (c.successors x).toOption
       explore c n (queue ++ ys) (x :: seen)

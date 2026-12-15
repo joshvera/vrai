@@ -3,13 +3,13 @@ default:
 
 # Use absolute input paths and a fresh output under a private directory.
 _prepare:
-    cd ../SpockIR && lake build SpockIR.Constraint SpockIR.ValueJson TypedTLA.Inductive
+    cd ../Cert && lake build Cert.Closure Cert.Spock SpockIR.Constraint SpockIR.ValueJson TypedTLA.Inductive
 
 test reference capture out: _prepare
-    cd ../SpockIR && lake env python3 -B ../Certificate273/experiment.py --experimental test {{quote(reference)}} {{quote(capture)}} {{quote(out)}}
+    cd ../Cert && lake env python3 -B ../Certificate273/experiment.py --experimental test {{quote(reference)}} {{quote(capture)}} {{quote(out)}}
 
 verify reference capture candidate out: _prepare
-    cd ../SpockIR && lake env python3 -B ../Certificate273/experiment.py --experimental verify {{quote(reference)}} {{quote(capture)}} {{quote(out)}} --candidate {{quote(candidate)}}
+    cd ../Cert && lake env python3 -B ../Certificate273/experiment.py --experimental verify {{quote(reference)}} {{quote(capture)}} {{quote(out)}} --candidate {{quote(candidate)}}
 
 # Reserve private scratch space for the experimental hosted job.
 hosted-prepare:
@@ -55,5 +55,5 @@ extract-artifacts archives out:
 
 # Delivery only. Check the existing Pipeline statement on a hosted runner.
 hosted reference capture out:
-    cd ../Pipeline && lake build Pipeline.Lowering.Verdict SpockIR.ValueJson
+    cd ../Pipeline && lake build Cert.Closure Pipeline.Lowering.Verdict SpockIR.ValueJson
     cd ../Pipeline && lake env python3 -B ../Certificate273/experiment.py --experimental hosted {{quote(reference)}} {{quote(capture)}} {{quote(out)}}

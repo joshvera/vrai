@@ -67,4 +67,16 @@ example : check ctx (state 0 2 :: supplied) = false := by decide +kernel
 example : check ctx (.struct 2 [.int 1, .map [(.atom 9 0, .ctor 1 2 [])],
     .map [(.atom 0 0, .int 0)]] :: supplied) = false := by decide +kernel
 
+/-- Distinguish the Cert graph check from the raw evaluator obligations. -/
+example : closure (changed program.model.next err) supplied = true := by decide +kernel
+example : closure (excluding program.model.next) supplied = true := by decide +kernel
+example : closure beforeDone [state 0 0, state 0 1] = true := by decide +kernel
+
+/-- Cert must reject a missing start or target, even with the right number
+of nodes. The wrong key differs only by its atom type. -/
+example : closure ctx [state 0 1, state 1 2] = false := by decide +kernel
+example : closure ctx [state 0 0, state 1 2, state 1 2] = false := by decide +kernel
+example : closure ctx [state 0 0, state 0 1, .struct 2 [.int 1,
+    .map [(.atom 9 0, .ctor 1 2 [])], .map [(.atom 0 0, .int 0)]]] = false := by decide +kernel
+
 end Certificate273.Controls
