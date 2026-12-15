@@ -47,9 +47,9 @@ variable {w : Nat → Nat} {ps : TypeWrites} {f : Labels} {src : Source}
 
 /-- Only the common comparison uses a maximum. Actual replay and the
 enclosing step use the original path, its residual depth and its frames. -/
-theorem history_step (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem history_step {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out ∧
       ∀ i j, ∃ depth k xs ys putS putT,
         locate sourceFrame i j es path = some (xs,putS) ∧

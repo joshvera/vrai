@@ -27,7 +27,7 @@ def step (q : Int) : Step :=
 
 variable {src : Source} {q : Int}
 
-theorem fixed {ss e} (v : Valid (graph ss e) "demo" src) :
+theorem fixed {req : InputFile} {ss e} (v : Valid (graphAt req ss e) req.key src) :
     initial src = ([row "n" 0], false) ∧ src.constraint.path = ["S","allowed"] ∧
     src.invariant.path = ["S","safe"] ∧ ∀ n,
       predicate src.layout src.constraint (row "n" n) = some true ∧
@@ -41,7 +41,7 @@ theorem fixed {ss e} (v : Valid (graph ss e) "demo" src) :
     | some (.state r) => ([r],false)
     | _ => ([],true)) = _
   unfold buildRecord
-  rw [(Witness.select_methods (i := implementation ss e) v).fields]
+  rw [(Witness.select_methods (i := implementation ss e) (template v)).fields]
   rfl
 
 private theorem forms (q : Int) {id st}

@@ -49,7 +49,9 @@ private theorem same_size_check (q : Int) (fit : i64 q = true) :
       [(Capture.start "val").2,(stepHeader (stmts a) useX).2,Capture.allowed.2,Capture.safe.2] := rfl
   unfold bounded
   rw [wf]
-  unfold request graph Witness.withMethods read
+  unfold request
+  simp only [original_graph]
+  unfold Witness.withMethods read
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
     List.mapM_cons,List.mapM_nil,Option.bind_some,pure,methods,size_step q fit,
     Option.isSome_filter,Option.any_bind,Function.comp_def,Option.any_some]

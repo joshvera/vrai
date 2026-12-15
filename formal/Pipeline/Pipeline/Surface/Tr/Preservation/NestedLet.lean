@@ -24,14 +24,14 @@ def nestedNames (w : Writes) := (letNames ++ w.names) ++ incrementWrites.names
 
 variable {src : Source} {s : Schema} {e : SExpr} {w flat : Writes} {q : Int} {n d : Nat}
 
-theorem step_input {ss tail} (v : Valid (graph ss tail) "demo" src) :
+theorem step_input {req : InputFile} {ss tail} (v : Valid (graphAt req ss tail) req.key src) :
     ∃ t, block src.layout true (expr src.layout true 16) [("self",.state)] true
       (some .state) (.mk ss tail ⟨112,233⟩) = some t := by
-  obtain ⟨t,run,_⟩ := body_inputs v (f := Witness.fileOf (implementation ss tail)) rfl
+  obtain ⟨t,run,_⟩ := body_inputs v (f := sourceAt req (implementation ss tail)) rfl
     (stepHeader ss tail) (.tail _ (.head _))
   exact ⟨t,run⟩
 
-theorem first_branch_input {ss} (v : Valid (graph [] (withSiblings ss)) "demo" src) :
+theorem first_branch_input {req : InputFile} {ss} (v : Valid (graphAt req [] (withSiblings ss)) req.key src) :
     ∃ t, block src.layout true (expr src.layout true 14) [("self",.state)] true
       (some .state) (.mk ss useX ⟨116,181⟩) = some t := by
   obtain ⟨t,run⟩ := step_input v
@@ -155,21 +155,21 @@ theorem nested_ranges (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,1
   · exact (Mixed.local_join (outer := ⟨89,233⟩) (by unfold Syntax.Inside; decide)
       (by unfold Syntax.Inside; decide) (by decide) ln (Mixed.local_join a b (by decide) nw rn).1).1
 
-theorem nested_trace (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
-    (v : Valid (graph (nestedBlock q e) useX) "demo" src) :
+theorem nested_trace {req : InputFile} (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
+    (v : Valid (graphAt req (nestedBlock q e) useX) req.key src) :
     Trace (nestedBlock q e) useX (nestedWrites w) (nestedNames w) := by
   obtain ⟨_,run⟩ := step_input v
-  have input := initializer_input (d:=14) (Witness.select_methods v).fields run
+  have input := initializer_input (d:=14) (Witness.select_methods (template v)).fields run
   obtain ⟨ty,names⟩ := nested_ranges tree loc
   have outer : Syntax.Inside ⟨89,233⟩ ⟨89,181⟩ := by unfold Syntax.Inside; decide
   exact (nested_suffix q tree loc input 99959 9 975).trace
     ⟨fun p h => outer.trans (ty.inside p h),ty.unique⟩ names
 
-theorem nested_choice_trace (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
-    (v : Valid (graph [] (withSiblings (nestedBlock q e))) "demo" src) :
+theorem nested_choice_trace {req : InputFile} (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
+    (v : Valid (graphAt req [] (withSiblings (nestedBlock q e))) req.key src) :
     Trace [] (withSiblings (nestedBlock q e)) (siblings ++ nestedWrites w) (nestedNames w) := by
   obtain ⟨_,run⟩ := first_branch_input v
-  have input := initializer_input (d:=12) (Witness.select_methods v).fields run
+  have input := initializer_input (d:=12) (Witness.select_methods (template v)).fields run
   obtain ⟨ty,names⟩ := nested_ranges tree loc
   have right : Mixed.Range ⟨185,225⟩ siblings := by
     constructor <;> simp [siblings,returned,Mixed.Distinct,List.pairwise_cons,Syntax.Inside,Span.mk.injEq]
@@ -179,23 +179,24 @@ theorem nested_choice_trace (tree : Operand e w flat n) (loc : Syntax.Located �
 
 /-- The actual final local resolutions supplement Corresponds, which includes
 the type recordings, acceptance, retention and all integer raw outcomes. -/
-def Resolved (g : Graph) (src : Source) (ps : TypeWrites) (xs : LocalWrites) : Prop :=
-  (∃ last, Front.run g "demo" = .ok last ∧ Mixed.Names (Capture.stepCx last) xs) ∧
-  ∃ t, Corresponds g src ps t
+def Resolved (g : Graph) (src : Source) (ps : TypeWrites) (xs : LocalWrites)
+    (name : String := "demo") : Prop :=
+  (∃ last, Front.run g name = .ok last ∧ Mixed.Names (Capture.stepCx last) xs) ∧
+  ∃ t, Corresponds (name := name) g src ps t
 
-theorem Trace.resolved {ss e ps xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) : Resolved (graph ss e) src ps xs := by
+theorem Trace.resolved {req : InputFile} {ss e ps xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) : Resolved (name := req.key) (graphAt req ss e) src ps xs := by
   obtain ⟨last,_,front,_,_,_,_,_,_,_,names,_⟩ := trace.front v
   exact ⟨⟨last,front,names⟩,trace.accepted v⟩
 
-theorem nested_accepted (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
-    (v : Valid (graph (nestedBlock q e) useX) "demo" src) :
-    Resolved (graph (nestedBlock q e) useX) src (nestedWrites w) (nestedNames w) :=
+theorem nested_accepted {req : InputFile} (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
+    (v : Valid (graphAt req (nestedBlock q e) useX) req.key src) :
+    Resolved (name := req.key) (graphAt req (nestedBlock q e) useX) src (nestedWrites w) (nestedNames w) :=
   (nested_trace tree loc v).resolved v
 
-theorem nested_choice_accepted (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
-    (v : Valid (graph [] (withSiblings (nestedBlock q e))) "demo" src) :
-    Resolved (graph [] (withSiblings (nestedBlock q e))) src (siblings ++ nestedWrites w)
+theorem nested_choice_accepted {req : InputFile} (tree : Operand e w flat n) (loc : Syntax.Located ⟨162,168⟩ e)
+    (v : Valid (graphAt req [] (withSiblings (nestedBlock q e))) req.key src) :
+    Resolved (name := req.key) (graphAt req [] (withSiblings (nestedBlock q e))) src (siblings ++ nestedWrites w)
       (nestedNames w) :=
   (nested_choice_trace tree loc v).resolved v
 

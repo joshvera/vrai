@@ -144,9 +144,9 @@ theorem Along.reopen {d} (h : Along s cfg d es as path pick out) (i j : Nat) :
 /-- The second edit runs on the first result, without requiring a fresh
 translation or alignment of the inserted arms. Check the two local transitions
 separately at the same input and residual depth, even under disabled guards. -/
-theorem successive_step (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem successive_step {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out ∧
       ∀ i j, ∃ depth k xs ys putS putT,
         locate sourceFrame i j es path = some (xs,putS) ∧

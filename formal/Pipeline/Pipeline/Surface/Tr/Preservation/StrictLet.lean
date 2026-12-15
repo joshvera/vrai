@@ -349,9 +349,9 @@ theorem return_value {s : Schema} (d : Nat) (fields : s.fields = [("n",.int)]) (
   rw [fields]
   rfl
 
-theorem selected_execute {ss e} (v : Valid (graph ss e) "demo" src) (n : Int) :
+theorem selected_execute {req : InputFile} {ss e} (v : Valid (graphAt req ss e) req.key src) (n : Int) :
     successors src (row "n" n) = execute src.layout 16 (receiver "n" n) ss e := by
-  have sel := Witness.select_methods (i := implementation ss e) v
+  have sel := Witness.select_methods (i := implementation ss e) (template v)
   have decl := next_decl v
   have params : src.next.decl.params = [] := by rw [decl]; rfl
   have body : src.next.decl.body = .mk ss e ⟨112,233⟩ := by rw [decl]

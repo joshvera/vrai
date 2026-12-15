@@ -86,16 +86,16 @@ private theorem translate (layout : Layout s id (Capture.stepCx st) "n")
       exact ⟨a,hit,rfl⟩
     | succ i => exact lookup i x pos
 
-private theorem retained (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ t as, Corresponds (graph [] (choice es)) src ps t ∧
+private theorem retained {req : InputFile} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ t as, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Arms src.layout t.model.M.cfg es as ∧
       t.model.M.cfg = elabCfg ∧ ∃ last id, Layout src.layout id (Capture.stepCx last) "n" ∧
         ∀ (i : Nat) e, es[i]? = some e → ∃ a : Step,
           Body id "n" (Capture.stepCx last) Γ 15 998 [] e ∧
           stepTr Γ (Capture.stepCx last) 997 e = .ok a ∧ as[i]? = some a.a := by
   obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
-  have sel := Witness.select_methods (i := implementation [] (choice es)) v
+  have sel := Witness.select_methods (i := implementation [] (choice es)) (template v)
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
     rw [sel.state]
@@ -106,7 +106,7 @@ private theorem retained (trace : Trace [] (choice es) ps xs)
   have built : stepActOf last .int src.next.resolved Γ true = .ok (Ta.any ts) := by
     have decl := next_decl (ss := []) (e := choice es) v
     rw [selected_block (st := last) (i := implementation [] (choice es))
-      (ss := []) (e := choice es) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
+      (ss := []) (e := choice es) (sp := ⟨112,233⟩) (template v) (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
     unfold blockTr choice
     rw [trBlockA.eq_def]
@@ -128,18 +128,18 @@ private theorem retained (trace : Trace [] (choice es) ps xs)
   exact ⟨a,forms e (List.mem_of_getElem? pos),hit,atIndex⟩
 
 /-- The per-arm witnesses belong to the actual accepted next action. -/
-theorem retained_arms (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ t as, Corresponds (graph [] (choice es)) src ps t ∧
+theorem retained_arms {req : InputFile} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ t as, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Arms src.layout t.model.M.cfg es as := by
   obtain ⟨t,as,c,next,arms,_⟩ := retained trace v
   exact ⟨t,as,c,next,arms⟩
 
 /-- Recover both sides of every cut from the checker trace. In particular
 a disabled arm still occupies one slot in the retained action list. -/
-theorem retained_cuts (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ t as, Corresponds (graph [] (choice es)) src ps t ∧
+theorem retained_cuts {req : InputFile} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ t as, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Cuts src.layout t.model.M.cfg es as := by
   obtain ⟨t,as,c,next,arms⟩ := retained_arms trace v
   exact ⟨t,as,c,next,arms.cuts⟩
@@ -168,9 +168,9 @@ theorem CheckedBranches.append (a : CheckedBranches w left ps f)
 
 /-- Only the assembled request needs to be valid. Each group may contain
 nested arithmetic guards and contribute both errors and repeated rows. -/
-theorem compose (a : CheckedBranches w left ps f) (b : CheckedBranches w right qs g)
-    (v : Valid (graph [] (choice (left ++ right))) "demo" src) :
-    ∃ t as, Corresponds (graph [] (choice (left ++ right))) src (qs ++ ps) t ∧
+theorem compose {req : InputFile} (a : CheckedBranches w left ps f) (b : CheckedBranches w right qs g)
+    (v : Valid (graphAt req [] (choice (left ++ right))) req.key src) :
+    ∃ t as, Corresponds (name := req.key) (graphAt req [] (choice (left ++ right))) src (qs ++ ps) t ∧
       t.model.M.next = .any as ∧ Cuts src.layout t.model.M.cfg (left ++ right) as ∧
       ∀ n, let ns := (outputs (f n)).1 ++ (outputs (g n)).1
            let err := (outputs (f n)).2 || (outputs (g n)).2
@@ -236,10 +236,10 @@ private theorem open_guard {last id d k as}
 
 /-- Find the retained guard and children by slot, using only the source
 grammar, validity and position in the outer choice. -/
-theorem retained_guard (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src)
+theorem retained_guard {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (pos : es[i]? = some (guardedAt p r b cs)) :
-    ∃ t as test bs, Corresponds (graph [] (choice es)) src ps t ∧
+    ∃ t as test bs, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ as[i]? = some (.req test (.any bs)) ∧
       Guarded src.layout t.model.M.cfg p b cs test bs := by
   obtain ⟨t,as,c,next,_,cfg,last,id,layout,lookup⟩ :=
@@ -313,9 +313,9 @@ private theorem follow {last id d k as} (layout : Layout s id (Capture.stepCx la
     obtain ⟨out,h⟩ := ih children sub
     exact ⟨_,.step pos slot cond arms.cuts h⟩
 
-theorem retained_path (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem retained_path {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out := by
   obtain ⟨t,as,c,next,arms,cfg,last,id,layout,lookup⟩ :=
     Reuse.retained (checked_traversal shape v) v
@@ -872,9 +872,9 @@ theorem Along.reconstruct {d as out} (h : Along s cfg d es as path pick out)
 
 /-- Recover the original step on both sides for every slice at the end
 of the selected path, including empty or truncated slices. -/
-theorem reconstructed_step (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem reconstructed_step {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out ∧
       ∀ n i j, let x := successors src (row "n" n)
                let y := t.model.M.evA (targetEnv n) t.model.M.next
@@ -1034,9 +1034,9 @@ theorem Along.replacement {d} (h : Along s cfg d es as path pick out) (i j : Nat
 
 /-- Lift local replacement to the original source successors and the
 accepted model's step. The replacement lists need not have the same size. -/
-theorem replacement_step (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem replacement_step {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out ∧
       ∀ i j, ∃ depth xs ys putS putT,
         locate sourceFrame i j es path = some (xs,putS) ∧

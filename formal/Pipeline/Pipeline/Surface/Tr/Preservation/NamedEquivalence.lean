@@ -24,12 +24,12 @@ private theorem source_hops {start ls last}
     exact ⟨n :: ns, rfl, .step ⟨ok, rfl⟩ rest⟩
 
 variable {ss : List SStmt} {e : SExpr} {ps : TypeWrites} {xs : LocalWrites}
-variable (trace : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src)
+variable {req : InputFile} (trace : Trace ss e ps xs) (v : Valid (graphAt req ss e) req.key src)
 include trace v
 
 /-- Instantiate both directions with the same accepted model and reset. -/
 private theorem Trace.named_replay :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.invNames = ["safe"] ∧
       src.invariant.path = ["S", "safe"] ∧ admitted src (initial src) (row "n" 0) ∧
       ForwardNamed src t.model.M 0 ∧
       ∀ tr i, replayNamedInvC t.model.M tr i = true → NamedFailure src 0 tr i := by
@@ -77,7 +77,7 @@ private theorem Trace.named_replay :
 
 /-- Every admitted path yields a clean trace, including a failing endpoint. -/
 theorem Trace.forward_named :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.invNames = ["safe"] ∧
       src.invariant.path = ["S", "safe"] ∧ admitted src (initial src) (row "n" 0) ∧
       ForwardNamed src t.model.M 0 := by
   obtain ⟨t, c, names, safe, init, forward, _⟩ := trace.named_replay v
@@ -85,7 +85,7 @@ theorem Trace.forward_named :
 
 /-- Every successful named replay reflects an admitted source violation. -/
 theorem Trace.reflect_named :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.invNames = ["safe"] ∧
       src.invariant.path = ["S", "safe"] ∧
       ∀ tr i, replayNamedInvC t.model.M tr i = true → NamedFailure src 0 tr i := by
   obtain ⟨t, c, names, safe, _, _, reflect⟩ := trace.named_replay v
@@ -95,7 +95,7 @@ theorem Trace.reflect_named :
 The reversed trace records reset and precisely the destinations of an
 admitted execution. Only traversed origins need a complete expansion. -/
 theorem Trace.named_iff :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.invNames = ["safe"] ∧
       src.invariant.path = ["S", "safe"] ∧
       ∀ tr i, replayNamedInvC t.model.M tr i = true ↔ NamedFailure src 0 tr i := by
   obtain ⟨t, c, names, safe, _, forward, reflect⟩ := trace.named_replay v

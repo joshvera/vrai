@@ -14,10 +14,10 @@ open ReceiverSafety.Flat.Recursive
 
 /-- One accepted target and one pair of least Body indices. For a given
 translation fuel, the translated action is shared by all source depths. -/
-def BudgetAgreement (ss : List SStmt) (e : SExpr) (ps : TypeWrites) (xs : LocalWrites)
+def BudgetAgreement (req : InputFile) (ss : List SStmt) (e : SExpr) (ps : TypeWrites) (xs : LocalWrites)
     (src : Source) (t : TFull) : Prop :=
-  Corresponds (graph ss e) src ps t ∧
-  ∃ last id D K, Front.run (graph ss e) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+  Corresponds (name := req.key) (graphAt req ss e) src ps t ∧
+  ∃ last id D K, Front.run (graphAt req ss e) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
     Recorded id last ps ∧ Dispatch last ∧ Mixed.Names (Capture.stepCx last) xs ∧
     Layout src.layout id (Capture.stepCx last) "n" ∧ Retains src last t ∧
     D ≤ 16 ∧ K ≤ 1000 ∧
@@ -30,15 +30,15 @@ def BudgetAgreement (ss : List SStmt) (e : SExpr) (ps : TypeWrites) (xs : LocalW
           Same "n" (execute src.layout d (receiver "n" n) ss e)
             (evalActionM elabCfg (targetEnv n) a.a)
 
-theorem Trace.allBudgets {ss e ps xs} {src : Source} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) : ∃ t, BudgetAgreement ss e ps xs src t := by
+theorem Trace.allBudgets {req : InputFile} {ss e ps xs} {src : Source} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) : ∃ t, BudgetAgreement req ss e ps xs src t := by
   obtain ⟨last,id,front,state,layout,reads,_,_,_,disp,locals,_⟩ := trace.front v
   obtain ⟨t,c⟩ := trace.accepted v
   refine ⟨t,c,?_⟩
   obtain ⟨other,_,run,_,_,_,_,_,_,kept,_,retained⟩ := c
   have ident : other = last := Except.ok.inj (run.symm.trans front)
   subst other
-  have sel := Witness.select_methods (i := implementation ss e) v
+  have sel := Witness.select_methods (i := implementation ss e) (template v)
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
     rw [sel.state]

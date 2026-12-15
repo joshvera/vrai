@@ -142,9 +142,9 @@ structure EndAgreement (src : Source) (m : Model) : Prop where
     expansion (successors src r) = none ∨ expansion (successors src r) = some []) ↔
     clean m tr = true ∧ replayC m tr = true
 
-theorem Trace.finite_deadlock {ss e ps xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
+theorem Trace.finite_deadlock {req : InputFile} {ss e ps xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
       EndAgreement src t.model.M := by
   obtain ⟨t,c,h,start,_,atState⟩ := trace.deadlock v
   obtain ⟨u,next,d,_,model⟩ := trace.replay_model v

@@ -8,10 +8,10 @@ open _root_.Surface
 
 /-- Reuse the previous replay theorem without its raw-result premise.
 Only membership of the violating candidate in the syntax labels is needed. -/
-theorem Trace.ordered_replay {es ps xs src is} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src) (shape : es.mapM Order.label = some is)
+theorem Trace.ordered_replay {req : InputFile} {es ps xs src is} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (shape : es.mapM Order.label = some is)
     (hit : 2 ∈ is) (N : Nat) :
-    ∃ t, Corresponds (graph [] (choice es)) src ps t ∧ Order.Next src es is t.model.M N ∧
+    ∃ t, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ Order.Next src es is t.model.M N ∧
       t.invNames = ["safe"] ∧ ReplayAtTwo t.model.M (is.filter i64) (is.any (fun i => !i64 i)) := by
   obtain ⟨t,c,ordered⟩ := trace.ordered_next v shape N
   obtain ⟨u,other,names,replay,_⟩ := trace.replay_two v (ordered.1 0)

@@ -88,8 +88,8 @@ private theorem transport {next}
 
 /-- Safety transport uses only the proved correspondence and exact model.
 It applies also when the original Body evidence cannot express the step. -/
-theorem Corresponds.scalar_safety {ss e ps t next}
-    (c : Corresponds (graph ss e) src ps t) (v : Valid (graph ss e) "demo" src)
+theorem Corresponds.scalar_safety {req : InputFile} {ss e ps t next}
+    (c : Corresponds (name := req.key) (graphAt req ss e) src ps t) (v : Valid (graphAt req ss e) req.key src)
     (model : t.model.M = Capture.target next) :
     t.model.M.GlobalC ∧ ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →
@@ -122,9 +122,9 @@ theorem Corresponds.scalar_safety {ss e ps t next}
 /-- The actual accepted model has the global obligations independently
 of safety. Transport reaches exactly the states needed by LocalC.
 All source premises on the left are independent of the translator. -/
-theorem Trace.scalar_safety {ss e ps xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.model.M.GlobalC ∧
+theorem Trace.scalar_safety {req : InputFile} {ss e ps xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.model.M.GlobalC ∧
       ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →
         predicate src.layout src.invariant r = some true ∧

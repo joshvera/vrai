@@ -57,26 +57,26 @@ variable {src : Source} {add : Bool} {q : Int}
 
 /-- The effective resolutions after all bodies and requests, for either
 trace. A matching name alone cannot distinguish two different x values. -/
-def LocalReadings (g : Graph) (ps : TypeWrites) : Prop :=
-  ∃ last id, Front.run g "demo" = .ok last ∧
+def LocalReadings (g : Graph) (ps : TypeWrites) (name : String := "demo") : Prop :=
+  ∃ last id, Front.run g name = .ok last ∧
     last.stateTy = some (.def_ id) ∧ Recorded id last ps ∧
     (Capture.stepCx last).resAtRec 0 ⟨153,154⟩ = some (.local_ "x") ∧
     (Capture.stepCx last).resAtRec 0 ⟨163,164⟩ = some (.local_ "x") ∧
     (Capture.stepCx last).resAtRec 0 ⟨165,166⟩ = some (.local_ "y") ∧
     (Capture.stepCx last).resAtRec 0 ⟨175,176⟩ = some (.local_ "x")
 
-theorem Trace.local_readings {ss e ps} (t : Trace ss e ps localNames)
-    (v : Valid (graph ss e) "demo" src) : LocalReadings (graph ss e) ps := by
+theorem Trace.local_readings {req : InputFile} {ss e ps} (t : Trace ss e ps localNames)
+    (v : Valid (graphAt req ss e) req.key src) : LocalReadings (name := req.key) (graphAt req ss e) ps := by
   obtain ⟨last,id,front,state,_,reads,_,_,_,_,names,_⟩ := t.front v
   exact ⟨last,id,front,state,reads,names _ (.tail _ (.tail _ (.tail _ (.head _)))),
     names _ (.tail _ (.tail _ (.head _))),names _ (.tail _ (.head _)),names _ (.head _)⟩
 
-theorem local_recordings (v : Valid (graph (localBlock add q) useX) "demo" src) :
-    LocalReadings (graph (localBlock add q) useX) localWrites :=
+theorem local_recordings {req : InputFile} (v : Valid (graphAt req (localBlock add q) useX) req.key src) :
+    LocalReadings (name := req.key) (graphAt req (localBlock add q) useX) localWrites :=
   (local_trace add q).local_readings v
 
-theorem local_choice_recordings (v : Valid (graph [] (withSiblings (localBlock add q))) "demo" src) :
-    LocalReadings (graph [] (withSiblings (localBlock add q))) (siblings ++ localWrites) :=
+theorem local_choice_recordings {req : InputFile} (v : Valid (graphAt req [] (withSiblings (localBlock add q))) req.key src) :
+    LocalReadings (name := req.key) (graphAt req [] (withSiblings (localBlock add q))) (siblings ++ localWrites) :=
   (local_choice_trace add q).local_readings v
 
 def pairResult (add : Bool) (x y : Int) := if add then x+y else x-y
@@ -118,29 +118,29 @@ theorem local_execute {s : Schema} (fields : s.fields = [("n",.int)]) (add : Boo
   unfold checked
   cases i64 (pairResult add (n+1+1) (n+1+1+q)) <;> simp [return_value (d+2) fields]
 
-theorem local_source (v : Valid (graph (localBlock add q) useX) "demo" src) (n : Int) :
+theorem local_source {req : InputFile} (v : Valid (graphAt req (localBlock add q) useX) req.key src) (n : Int) :
     successors src (row "n" n) =
       ((localOutcome add q n).1.map (row "n"),(localOutcome add q n).2) := by
   rw [selected_execute v]
-  exact local_execute (Witness.select_methods v).fields add q n 12
+  exact local_execute (Witness.select_methods (template v)).fields add q n 12
 
-theorem local_outcomes (v : Valid (graph (localBlock add q) useX) "demo" src) :
-    ∃ t, Corresponds (graph (localBlock add q) useX) src localWrites t ∧ ∀ n,
+theorem local_outcomes {req : InputFile} (v : Valid (graphAt req (localBlock add q) useX) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req (localBlock add q) useX) src localWrites t ∧ ∀ n,
       t.model.M.evA (targetEnv n) t.model.M.next =
         ((localOutcome add q n).1.map TypedTLA.Val.int,(localOutcome add q n).2) := by
   obtain ⟨t,c⟩ := (local_trace add q).accepted v
   exact ⟨t,c,fun n => c.outcome (local_source v n)⟩
 
-theorem local_choice_source (v : Valid (graph [] (withSiblings (localBlock add q))) "demo" src)
+theorem local_choice_source {req : InputFile} (v : Valid (graphAt req [] (withSiblings (localBlock add q))) req.key src)
     (n : Int) :
     successors src (row "n" n) =
       (((localOutcome add q n).1 ++ [1,2,1]).map (row "n"),(localOutcome add q n).2) := by
-  have fields := (Witness.select_methods v).fields
+  have fields := (Witness.select_methods (template v)).fields
   rw [selected_execute v,sibling_execute fields,local_execute fields add q n 10]
   simp [combine]
 
-theorem local_choice_outcomes (v : Valid (graph [] (withSiblings (localBlock add q))) "demo" src) :
-    ∃ t, Corresponds (graph [] (withSiblings (localBlock add q))) src (siblings ++ localWrites) t ∧
+theorem local_choice_outcomes {req : InputFile} (v : Valid (graphAt req [] (withSiblings (localBlock add q))) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req [] (withSiblings (localBlock add q))) src (siblings ++ localWrites) t ∧
       ∀ n, t.model.M.evA (targetEnv n) t.model.M.next =
         (((localOutcome add q n).1 ++ [1,2,1]).map TypedTLA.Val.int,(localOutcome add q n).2) := by
   obtain ⟨t,c⟩ := (local_choice_trace add q).accepted v
