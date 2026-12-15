@@ -63,6 +63,94 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRDual
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
 
+namespace Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
+open TypedTLA
+
+-- A raw translation input, deliberately outside the Body grammar.
+def ctx : Cx :=
+  { st := { units := #[], model := default,
+            tyAt := ({} : Std.HashMap (Nat × Nat × Nat) _root_.Surface.Check.Ty).insert (0,8,9) .int }
+    unit := 0
+    fn := "f" }
+
+def ignored : List SStmt :=
+  [.let_ (.mk .wild ⟨4,5⟩) none (.mk (.int 0) ⟨8,9⟩) ⟨0,10⟩]
+
+def lastExpr : SExpr := .mk (.int 1) ⟨11,12⟩
+
+def binder : Except String Step → Option String
+  | .error _ => none
+  | .ok t => match t.a with
+    | .letAct x _ _ => some x
+    | _ => none
+
+def outOfFuel {α} : Except String α → Bool
+  | .error msg => msg == "translator: out of fuel"
+  | .ok _ => false
+
+-- Executable checks only. None feed any theorem.
+#guard outOfFuel (blockTr Γ ctx 4 ignored lastExpr)
+#guard binder (blockTr Γ ctx 5 ignored lastExpr) == some "f.$l0"
+#guard binder (blockTr Γ ctx 6 ignored lastExpr) == some "f.$l0"
+
+-- Check the dependence on lexical capture, using the real target evaluator.
+def readBack (x : String) (k : Nat) : Option Int := do
+  let st := { ctx.st with resAt := ctx.st.resAt.insert (0,11,15) (.local_ x) }
+  let cx := ({ ctx with st := st } : Cx).bind x
+  let e : SExpr := .mk (.path ⟨[⟨x,⟨11,15⟩⟩],⟨11,15⟩⟩) ⟨11,15⟩
+  let .ok t := blockTr (Γ.extend (ctx.name x) .int) cx k ignored e | none
+  let ρ := ValEnv.extend (fun _ => none) (ctx.name x) (.int 7)
+  let ([.int n],false) := evalActionM elabCfg ρ t.a | none
+  return n
+
+#guard readBack "__l4" 6 == some 7
+#guard readBack "__l4" 7 == some 7
+#guard readBack "__l5" 6 == some 7
+#guard readBack "__l5" 7 == some 7
+
+-- A pure match inside a named initializer. Check the shape independently of names.
+def armCtx : Cx :=
+  let entries := ({} : Std.HashMap (Nat × Nat × Nat) _root_.Surface.Check.Ty)
+    |>.insert (0,8,30) .int |>.insert (0,14,18) (.option .int)
+  { ctx with st := { ctx.st with tyAt := entries }, self := some "self" }
+
+def arm : SExpr :=
+  .mk (.match_ (.mk .selfValue ⟨14,18⟩)
+    [.mk (.mk .wild ⟨21,22⟩) (.mk (.int 1) ⟨26,27⟩) ⟨21,27⟩]) ⟨8,30⟩
+
+def armStmts : List SStmt :=
+  [.let_ (.mk (.path ⟨[⟨"x",⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none arm ⟨0,31⟩]
+
+def armRun (k : Nat) :=
+  blockTr (TyEnv.extend (fun _ => none) "self" (.sum .bool .int)) armCtx k armStmts (.mk (.int 0) ⟨32,33⟩)
+
+def shape {Δ : TyEnv} : Except String (Ta .empty Δ .int) → Option Bool
+  | .error _ => none
+  | .ok t => match t.a with
+    | .letAct _ (.letIn ..) _ => some false
+    | .letAct _ (.matchSum ..) _ => some true
+    | _ => none
+
+#guard outOfFuel (armRun 7)
+#guard outOfFuel (armRun 8)
+#guard shape (armRun 9) == some true
+#guard shape (armRun 10) == some true
+
+-- A nested payload must leave both variables in scope.
+
+def nestedNames : Option (List String) := do
+  let path (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨0,1⟩⟩],⟨0,1⟩⟩
+  let somePat (p : _root_.Surface.Pattern) : _root_.Surface.Pattern :=
+    .mk (.positional (path "Some") [p]) ⟨0,1⟩
+  let pat := somePat (somePat (.mk (.path (path "x")) ⟨0,1⟩))
+  let ty := Ty.sum .bool (.sum .bool .int)
+  let .ok r := matchPat (Φ := .empty) 12 ctx pat (.option (.option .int)) ty
+      (fun _ => varAt "self" ty) | none
+  return r.lets.map (·.x)
+
+#guard nestedNames == some ["f.$p0", "f.$p1", "f.x"]
+end Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
+
 -- Fix the two experimental contracts independently of the runtime checks.
 -- In particular, keep both budget quantifiers and the retained evaluator.
 namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget

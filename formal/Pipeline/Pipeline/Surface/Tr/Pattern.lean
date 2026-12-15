@@ -159,12 +159,12 @@ def payload {Φ} : Nat → Cx → Var → (pts : List Ty) → Nat → List _root
     List (Nat × _root_.Surface.Pattern) → (τ : Ty) → Open Φ τ → E (PRes Φ)
   | 0, _, _, _, _, _, _, _, _ => fuelErr
   | fuel + 1, cx, tmp, pts, i, fs, subs, τ, v => do
-    let pv := cx.name s!"__p{fuel}"
+    let pv := cx.temp "p"
     let ts ← fs.mapM (cx.lay ·.ty)
     let P := pts.getD i .bool
     let pvO : Open Φ (Front.tupTy ts) := fun Γ => varAt pv (Front.tupTy ts)
-    let r ← subPats fuel cx ts pvO (subs.map fun (j, q) => (j, q, (fs.getD j default).ty))
-      { cond := trueO, isTrue := true, lets := [], cx }
+    let r ← subPats fuel cx.deeper ts pvO (subs.map fun (j, q) => (j, q, (fs.getD j default).ty))
+      { cond := trueO, isTrue := true, lets := [], cx := cx.deeper }
     let sv : Open Φ (Front.sumTy pts) := fun Γ => do (← v Γ).at? (Front.sumTy pts) "a variant"
     let bindP : PLet Φ := ⟨pv, P, payloadAt tmp pv pts i sv P⟩
     let inner : Open Φ .bool := if r.isTrue then r.cond else fun Γ => do
@@ -183,8 +183,8 @@ def bindPat {Φ} (fuel : Nat) (cx : Cx) (pat : _root_.Surface.Pattern) (c : CTy)
   | .mk (.path ⟨[x], _⟩) _ => return (cx.name x.text, [], cx.bind x.text)
   | .mk .wild _ => return ("_", [], cx)
   | pat =>
-    let x := cx.name s!"__b{fuel}"
-    let r ← matchPat (Φ := Φ) fuel cx pat c τ (fun _ => varAt x τ)
+    let x := cx.temp "b"
+    let r ← matchPat (Φ := Φ) fuel cx.deeper pat c τ (fun _ => varAt x τ)
     if !r.isTrue then throw "translator: a binder with a pattern that may not match"
     return (x, r.lets, r.cx)
 
