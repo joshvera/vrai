@@ -12,10 +12,10 @@ from an admitted start must satisfy the formula. Paths take `next` steps
 or stutter anywhere. The [engine][engine] adds no implicit weak fairness
 of `next`.
 
-* Keep [`LeadsTo` and `Stab`][legacy] out of the general route. They assume
-  `WF(next)` and ignore declared fairness. Reuse [`verifyLeadsIR_sound`][oldIR]
-  only for plain models where every admitted fair path provably satisfies
-  `WF(next)`. With no fairness an enabled move can wait forever.
+* Retire [`verifyLeadsIR_sound`][oldIR] from this design. Its conclusion
+  uses [`LeadsTo`][legacy], which, like `Stab`, assumes `WF(next)` and
+  ignores declared fairness. Even plain models go through `Temp.Holds`.
+  With no fairness an enabled move can wait forever.
 * Run Pipeline's [`exitB`][exit] on submitted ranks. [`LGraph.check_iff`][rank]
   proves existence of passing ranks for Cert's closed graphs exactly when
   they have no fair bad path. Pipeline has no such completeness bridge for
@@ -40,10 +40,15 @@ fairness, 105 translated. The [CLI census][census] established 55.
 These are syntax counts from matching source bodies against [`trTemp`][tr]
 and the shape rules, assuming binder domains evaluate. Direct matches
 comprise 35 `ev`, 24 `leads`, six `invFrom`, four `stab` and one `inf`.
-The CLI reported five shape misses. Three more were marked slow and two
-blocked by constraints. Try [`reliable_chan`][channel] for the product.
-It nests an existential under `always`. A bare initial predicate needs
-only a start check.
+
+| CLI outcome | Ten misses by file and property |
+|---|---|
+| Shape (5) | `sensor_trace.starts_empty`, `real_time_hour_clock.error_temporal`, `coffee_can.termination_hypothesis` (`hundred_beans`), `sync_termination_detection.quiescence`, `nbacg_guer01.termination_ltl` |
+| Slow (3) | `coffee_can.termination_hypothesis` (`thousand_beans`, `three_thousand_beans`), `bcast_folklore.reliable_chan` |
+| Constraints (2) | `async_termination_detection.quiescence`, `huang.safe` |
+
+Try [`reliable_chan`][channel] for the product. It nests an existential
+under `always`. A bare initial predicate needs only a start check.
 
 ## 2. From a request to a path (#248 and #249)
 
@@ -63,21 +68,24 @@ Weak fairness requires infinitely many takes if continuously enabled from
 some point. Strong fairness requires them if enabled infinitely often.
 Block [`changes:`][views] until both tests respect the projection.
 
-At source, mirror [the engine][deadlock] on the complete, error-free
-expansion before pruning. With checking on, zero successors require a true
-`terminal` predicate. With `deadlock = false` skip that check. Neither
-setting removes moves, ends time or waives fairness. A stuck state can
-continue by stuttering only, and that suffix must still be fair.
+At source, [count every emitted successor][emitted] before pruning, even
+a return of the current state. Implicit temporal stutters do not count.
+After an error-free expansion with no emissions, [deadlock checking][deadlock]
+requires a true `terminal` predicate. With `deadlock = false` skip that check.
+Neither setting removes moves, ends time or waives fairness.
 
 **Dependency.** #249 needs general safety correspondence. The [named IR
 proof][named] covers a demo family. Extend the independent [source
 evaluator][source]. At each boundary match starts and steps both ways,
 retaining order, multiplicity, errors and constraint decisions before
-projection. Preserve state equality,
-binder values, state and step predicates, enabledness and takes. Prove
-satisfaction at matching suffixes by formula induction. Follow [step
-polarity][polarity] through negation and implication. Stutters satisfy
-boxed steps and cannot witness diamond steps. Refuse unguarded steps.
+projection. Preserve state equality, binder values, enabledness and takes.
+
+In the first milestone, prove equivalent satisfaction at matching suffixes
+by induction over **all [`Temp` constructors][temp]**, parameterized by
+agreement of the formula's state and step atoms. Handle both [step polarities][polarity]
+through negation and implication. Stutters satisfy boxed steps and cannot
+witness diamond steps. Refuse unguarded steps. The first source instances
+use only state atoms. Later cases supply their own atom proofs.
 
 * For success, represent **every fair source path** in IR.
 * For a violation, lift **the reported fair IR path** to a legal fair source
@@ -167,13 +175,21 @@ comparisons and one established verdict cannot substitute.
   `sail` permits this because it is disabled at Closed. Reject that loop
   under strong fairness and reject the strong-case ranks here.
 
-**Extensibility test.** Add source-to-IR support for infinitely many
-nonstuttering `A` steps (`□◇⟨A⟩`), as in [`always_tick`][tick]. Pipeline
-already has `inf`. Transfer the step predicate and exclude counting edges
-from the bad suffix. Let `A` mean equal phases or arrival at Open. With
-only weakly fair `turn` from Closed, the claim holds. With sailing, the
-ferry can stutter forever at Across. Counting stutters as takes hides
-this violation.
+**Extensibility test.** Add two new test models using the ferry declarations.
+Both set `init = State::init`, `terminal = State::across`,
+`fairness = [weakly_fair(State::turn)]` and `properties = [State::turn_progress]`.
+Define `turn_progress() -> Temporal` with the body
+`always(eventually(|s: State, t: State| s.phase == t.phase || t.phase == Open))`.
+
+* `turn_only` sets `next = State::turn`. Weak fairness forces infinitely
+  many turns from Closed to Open, so the property holds.
+* `turn_or_sail` sets `next = State::next`. Replay Closed → Open → Across,
+  then stutter forever. Both actions are disabled at Across. Counting
+  stutters as takes hides the violation.
+
+Prove step-atom agreement through IR and instantiate the existing induction.
+Use `inf` as in [`always_tick`][tick] to exclude counting edges from the
+bad suffix.
 
 Compare this addition with the same case on the pre-milestone base.
 Score one obligation per fresh proof across six claims, regardless of
@@ -202,9 +218,11 @@ score, reuse of both path proofs and no edits to existing code or proofs.
 [full]: ../../formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L150
 [fair]: ../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L143
 [views]: fairness-views.md
+[emitted]: ../../spock/crates/spock_engine/src/search.rs#L3847
 [deadlock]: ../../spock/crates/spock_engine/src/search.rs#L3918
 [named]: ../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ScalarIRNamed.lean#L63
 [source]: ../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/Source.lean
+[temp]: ../../formal/Pipeline/Pipeline/Temp.lean#L18
 [polarity]: ../../spock/crates/spock_engine/src/live.rs#L715
 [stutter]: ../../formal/Pipeline/Pipeline/FxLive.lean#L236
 [obs]: ../../formal/Cert/Cert/ObsFair.lean#L252
@@ -216,7 +234,7 @@ score, reuse of both path proofs and no edits to existing code or proofs.
 [generated]: ../../formal/Pipeline/Pipeline/IR/Model.lean#L211
 [json]: ../../formal/SpockIR/SpockIR/Json.lean#L274
 [trees]: ../../formal/Pipeline/Pipeline/Surface/Diff.lean#L232
-[total]: ../../formal/Cert/Cert/Spock.lean#L181
+[total]: ../../formal/Cert/Cert/Spock.lean#L226
 [verify]: ../../formal/Pipeline/Pipeline/Surface/Verify.lean#L518
 [goal]: ../../formal/Pipeline/Pipeline/Props.lean#L416
 [lasso]: ../../formal/Pipeline/Pipeline/LiveRefute.lean#L78
@@ -227,4 +245,4 @@ score, reuse of both path proofs and no edits to existing code or proofs.
 [tick]: ../../spock/specs/hour_clock.spock#L30
 [constraints]: ../../formal/Pipeline/Pipeline/Constrained.lean#L623
 [pruned]: ../../formal/Pipeline/Pipeline/Constrained.lean#L505
-[ab]: ../../spock/specs/alternating_bit.spock#L38
+[ab]: ../../spock/specs/alternating_bit.spock#L95
