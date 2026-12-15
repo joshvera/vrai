@@ -1053,6 +1053,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Operand.translate, ``LexicalGuard.Operand.evaluate, ``LexicalGuard.comparison,
       ``LexicalGuard.shadow, ``LexicalGuard.require_scope, ``LexicalGuard.retained,
       ``LexicalGuard.accepted, ``LexicalGuard.action_accepted, ``LexicalGuard.outside_trace,
+      ``LexicalGuard.pure_trace,
       ``LexicalGuard.block_boundary, ``LexicalGuard.block_arm, ``LexicalGuard.visible,
       ``LexicalGuard.failed,
       ``BlockAt.MethodSites.realize_file, ``Corresponds.local_iff, ``Corresponds.scalar_safety,
