@@ -5939,6 +5939,273 @@ theorem complete {stmt b}
   exact ⟨ranges plan loc,fun ready plain => checkResolved resolved loc has room ready plain,
     fun scope plain scalar safe seen fuel => renderResolved resolved loc has scope plain scalar safe seen fuel⟩
 
+
+/-! A sufficient source grammar for receiver projections in action sequences.
+The indices count the longest charged path, including statement suffixes.
+No production consults a picker, a checker table or a translation result. -/
+open Annotated.ArithmeticCoverage (Annotation)
+open DualTail (Kind)
+
+inductive ScalarTerm (label : String) (ρ : Context) : SExpr → Nat → Prop where
+  | int {i sp} : ScalarTerm label ρ (.mk (.int i) sp) 1
+  | path {x : Ident} {p sp} (localName : x.text ∈ ρ .num) :
+      ScalarTerm label ρ (.mk (.path ⟨[x],p⟩) sp) 1
+  | field {f : Ident} {base sp} (same : f.text = label) :
+      ScalarTerm label ρ (receiverField base f sp) 2
+  | pair {l r u v sp} {op : _root_.Surface.BinaryOp} (kind : op = .add ∨ op = .sub)
+      (left : ScalarTerm label ρ l u) (right : ScalarTerm label ρ r v) :
+      ScalarTerm label ρ (.mk (.binary op l r) sp) (max u v + 1)
+
+/-- The field spelling belongs to the receiver of the enclosing projection.
+Its declaration is checked independently by Valid. -/
+inductive FieldTest (label : String) : SExpr → Nat → Prop where
+  | direct (r : FieldLt) {op : _root_.Surface.BinaryOp} (rev : Bool)
+      (same : r.field.text = label) (kind : op = .lt ∨ op = .eq) :
+      FieldTest label (comparisonTerm op rev r) 3
+  | neg (r : FieldLt) {op : _root_.Surface.BinaryOp} (rev : Bool) (sp : Span)
+      (same : r.field.text = label) (kind : op = .lt ∨ op = .eq) :
+      FieldTest label (.mk (.unary .not (comparisonTerm op rev r)) sp) 4
+
+inductive FieldValue (label : String) (ρ : Context) : SExpr → Kind → Nat → Prop where
+  | number {e n} (term : ScalarTerm label ρ e n) : FieldValue label ρ e .num n
+  | test {e n} (term : FieldTest label e n) : FieldValue label ρ e .flag n
+
+/-- Initializers see the incoming context. The suffix alone sees the new name. -/
+inductive FieldLine (label : String) : Context → List SStmt → SExpr → Nat → Prop where
+  | done {ρ e n} (tail : ScalarTerm label ρ e n) : FieldLine label ρ [] e n
+  | bind (b : Sequential.Binding) {ρ j ann ss e n m}
+      (safe : b.binder.text ≠ "self") (note : Annotation j ann)
+      (init : FieldValue label ρ b.value j n)
+      (rest : FieldLine label (push ρ b.binder.text j) ss e m) :
+      FieldLine label ρ (Annotated.stmt b ann :: ss) e (max n m + 1)
+
+variable {f : Ident} {n : Nat} {j : Kind}
+
+private theorem ScalarTerm.recognized {d} (t : ScalarTerm f.text ρ e n) (room : n ≤ d) :
+    sameFields f.text d e ∧ ∃ a, numbers (ρ .num) d e = some a ∧ a.height = n := by
+  induction t generalizing d with
+  | int => cases d with
+    | zero => omega
+    | succ => exact ⟨rfl,_,rfl,rfl⟩
+  | path mem =>
+    cases d with
+    | zero => omega
+    | succ => simp [sameFields,numbers,mem,Series.atom]
+  | field same =>
+    cases d with
+    | zero => omega
+    | succ => simp [receiverField,sameFields,same,numbers]
+  | pair kind _ _ left right =>
+    cases d with
+    | zero => omega
+    | succ d =>
+      obtain ⟨lab,u,run,hu⟩ := left (d := d) (by omega)
+      obtain ⟨tag,v,hit,hv⟩ := right (d := d) (by omega)
+      refine ⟨by simp [sameFields,lab,tag],?_⟩
+      rcases kind with rfl | rfl <;> simp [numbers,run,hit,joinNumbers,hu,hv] <;> split <;> rfl
+
+private abbrev sibling (select : Series.Parse → Annotated.Picker) (f : Ident) :=
+  select (enclosed (selectWalk select) true f 15)
+
+private theorem FieldTest.miss (t : FieldTest f.text e n) (ρ : Context) :
+    Annotated.typedPick 15 ρ e = none ∧
+      ∀ walk, mixedValue (enclosed walk true f 15) ρ e = none := by
+  cases t with
+  | direct r rev same kind =>
+    rcases kind with rfl | rfl <;> cases rev <;> refine ⟨rfl,fun walk => ?_⟩ <;>
+      simp only [comparisonTerm, mixedValue, enclosed, sameFields, same, beq_self_eq_true,
+        Bool.true_and, Bool.false_eq_true, ↓reduceIte,numbers] <;> rfl
+  | neg r rev _ _ kind =>
+    rcases kind with rfl | rfl <;> cases rev <;> exact ⟨rfl,fun _ => rfl⟩
+
+/-- When a prior selection exists, the two choices agree on every entry. -/
+private def Follows (old new : Option (Kind × Series.Info)) (j : Kind) (n : Nat) :=
+  ∃ a, new = some (j,a) ∧ a.height = n ∧ (old = none ∨ old = some (j,a))
+
+private theorem FieldTest.chosen (t : FieldTest f.text e n) (ρ : Context) :
+    Follows (sibling (testedValue f) f ρ e) (sibling (negatedValue f) f ρ e) .flag n := by
+  have miss := (t.miss ρ).2
+  simp only [sibling,negatedValue,testedValue,extendPick,miss]
+  cases t with
+  | direct r rev same kind =>
+    rcases kind with rfl | rfl <;> cases rev <;>
+      simp [Follows,guard,comparisonTerm,fieldTest,comparisonOp,sameFields,same,numbers,
+        Series.test,Series.atom]
+  | neg r rev sp same kind =>
+    rcases kind with rfl | rfl <;> cases rev <;>
+      simp [Follows,guard,comparisonTerm,fieldTest,comparisonOp,sameFields,same,numbers,
+        notInfo,Series.test,Series.atom]
+
+private theorem ScalarTerm.chosen (t : ScalarTerm f.text ρ e n) (room : n ≤ 15) :
+    Follows (sibling (testedValue f) f ρ e) (sibling (negatedValue f) f ρ e) .num n := by
+  have lab := (t.recognized (d := 16) (by omega)).1
+  obtain ⟨_,a,hit,height⟩ := t.recognized room
+  have select (walk) : enclosed walk true f 15 ρ e = some a := by
+    rw [enclosed]
+    dsimp only
+    rw [ite_eq_left lab]
+    exact hit
+  refine ⟨a,?_,height,.inr ?_⟩ <;>
+    simp only [sibling,negatedValue,testedValue,extendPick,mixedValue,select]
+
+private theorem FieldValue.chosen (v : FieldValue f.text ρ e j n) (room : n ≤ 15) :
+    Follows (sibling (testedValue f) f ρ e) (sibling (negatedValue f) f ρ e) j n := by
+  cases v with
+  | number t => exact t.chosen room
+  | test t => exact t.chosen ρ
+
+private theorem note_ok {ann} (note : Annotation j ann) : Annotated.agrees j ann := by
+  cases note <;> simp [Annotated.agrees]
+
+private theorem FieldLine.chosen (line : FieldLine f.text ρ ss e n) (room : n ≤ 15) :
+    ss.all keepsSelf ∧
+    Follows (Annotated.scan (sibling (testedValue f) f) ρ ss e)
+      (Annotated.scan (sibling (negatedValue f) f) ρ ss e) .num n := by
+  induction line with
+  | done t => exact ⟨rfl,t.chosen room⟩
+  | @bind b ctx k ann rest tail h m safe note init _ ih =>
+    obtain ⟨all,v,next,hv,older⟩ := ih (by omega)
+    obtain ⟨u,first,hu,prior⟩ := init.chosen (f := f) (by omega)
+    have agree := note_ok note
+    refine ⟨by simp [Annotated.stmt,keepsSelf,safe,all],Series.cons u v,?_,?_,?_⟩
+    · simp only [Annotated.stmt,Annotated.scan,first,Option.bind_eq_bind,Option.bind_some,
+        agree,↓reduceIte,next]
+      rfl
+    · simp [Series.cons,hu,hv]
+    · rcases prior with bad | old
+      · left
+        simp only [Annotated.stmt,Annotated.scan,bad,Option.bind_eq_bind,Option.bind_none]
+      · simp only [Annotated.stmt,Annotated.scan,old,Option.bind_eq_bind,Option.bind_some,
+          agree,↓reduceIte]
+        rcases older with bad | good
+        · left; rw [bad]; rfl
+        · right; rw [good]; rfl
+
+/-- A comparison first makes the receiver dependency explicit. The rest
+can freely alternate comparisons, copies and arithmetic in lexical order.
+The block itself takes the sixteenth level of the prefix allowance. -/
+inductive FieldBlock (label : String) (ρ : Context) : SExpr → Nat → Prop where
+  | mk (b : Sequential.Binding) {ann ss tail u v} (body sp : Span)
+      (safe : b.binder.text ≠ "self") (note : Annotation .flag ann)
+      (first : FieldTest label b.value u)
+      (rest : FieldLine label (push ρ b.binder.text .flag) ss tail v)
+      (room : max u v + 1 ≤ 15) :
+      FieldBlock label ρ (.mk (.block (.mk (Annotated.stmt b ann :: ss) tail body)) sp)
+        (max u v + 2)
+
+private theorem enclosed_block {select : Series.Parse → Annotated.Picker}
+    {b : SStmt} {body p} (safe : (b::ss).all keepsSelf) :
+    enclosed (selectWalk select) true f 16 ρ (.mk (.block (.mk (b::ss) e body)) p) =
+      (match Annotated.scan (sibling select f) ρ (b::ss) e with
+       | some (.num,a) => some (Series.enclose p a)
+       | _ => none) := by
+  rw [enclosed]
+  simp only [sameFields,Bool.false_eq_true,↓reduceIte,Bool.true_and,safe]
+  unfold selectWalk
+  change (match Annotated.scan (sibling select f) ρ (b::ss) e with
+          | some (.num,a) => some a | _ => none).map _ = _
+  cases Annotated.scan (sibling select f) ρ (b::ss) e with
+  | none => rfl
+  | some pair => rcases pair with ⟨_|_,_⟩ <;> rfl
+
+private theorem FieldBlock.chosen (block : FieldBlock f.text ρ e n) :
+    prefixPick (some f) ρ e = none ∧ n ≤ 16 ∧
+      ∃ a, checkedPrefixPick .negated true (some f) ρ e = some (.num,a) ∧ a.height = n := by
+  cases block with
+  | @mk b ann ss tail u v body root safe note first rest room =>
+    have line := FieldLine.bind b safe note (.test first) rest
+    obtain ⟨all,a,chosen,size,old⟩ := line.chosen (f := f) room
+    have noLocal := (first.miss ρ).1
+    have noMix : sibling mixedValue f ρ b.value = none := (first.miss ρ).2 _
+    let expr : SExpr := .mk (.block (.mk (Annotated.stmt b ann :: ss) tail body)) root
+    have prior : prefixPick (some f) ρ expr = none := by
+      unfold expr
+      rw [prefixPick,Annotated.typedPick]
+      simp only [Annotated.stmt,Annotated.scan,
+        noLocal,Option.bind_eq_bind,Option.bind_none,sameFields,Bool.false_eq_true,↓reduceIte]
+    refine ⟨prior,by omega,Series.enclose root a,?_,by simp [Series.enclose,size,Nat.add_assoc]⟩
+    have miss : Annotated.scan (sibling mixedValue f) ρ (Annotated.stmt b ann :: ss) tail = none := by
+      simp only [Annotated.stmt,Annotated.scan,noMix,Option.bind_eq_bind,Option.bind_none]
+    unfold expr at prior
+    rcases old with prev | prev <;>
+      simp only [checkedPrefixPick,extendPick,testedPick,scopedPick,prior,ArithmeticRoots.walk,
+        ArithmeticRoots.bind,enclosed_block all,miss,chosen,prev,Option.map_none,Option.map_some]
+
+private theorem FieldBlock.prefix {b : Sequential.Binding} {ann}
+    (block : FieldBlock f.text ρ b.value n) (safe : b.binder.text ≠ "self")
+    (note : Annotation .num ann) (base : Span) :
+    ∃ ps, receiverNumbers f base ρ [Annotated.stmt b ann] = some (ps,3*(n-1)) := by
+  obtain ⟨prior,bound,a,chosen,height⟩ := block.chosen
+  have eligible : eligiblePrefix .negated (some f) ρ b.value true := by simp [eligiblePrefix,prior]
+  unfold receiverNumbers
+  simp [Annotated.stmt,scanGroups,note_ok note,safe,chosen,height,bound,eligible]
+
+/-- Action bodies assembled from integer bindings, local arithmetic guards
+and projections with a mixed numeric initializer. Only the new integer
+binding escapes the projection. -/
+inductive FieldSequence : Context → List SStmt → Prop where
+  | done {ρ : _} : FieldSequence ρ []
+  | seed {ρ ss : _} (x : Ident) (lhs pat : Span) (i : Int) (lit pos : Span) {ann}
+      (safe : x.text ≠ "self") (note : Annotation .num ann)
+      (rest : FieldSequence (push ρ x.text .num) ss) :
+      FieldSequence ρ (Annotated.stmt ⟨x,lhs,pat,.mk (.int i) lit,pos⟩ ann :: ss)
+  | requireStep {ρ ss l r : _} {op : _root_.Surface.BinaryOp} (root pos : Span)
+      (kind : op = .lt ∨ op = .eq)
+      (left : Annotated.ArithmeticCoverage.Tree Annotated.ArithmeticCoverage.Atom ρ 15 l)
+      (right : Annotated.ArithmeticCoverage.Tree Annotated.ArithmeticCoverage.Atom ρ 15 r)
+      (rest : FieldSequence ρ ss) :
+      FieldSequence ρ (.require (.mk (.binary op l r) root) pos :: ss)
+  | project {ρ ss n ann inner : _} (x : Ident) (lhs pat base body group : Span)
+      (f : Ident) (proj pos : Span) (b : Sequential.Binding)
+      (safe : x.text ≠ "self") (note : Annotation .num ann)
+      (validName : b.binder.text ≠ "self") (localType : Annotation .num inner)
+      (init : FieldBlock f.text ρ b.value n)
+      (rest : FieldSequence (push ρ x.text .num) ss) :
+      FieldSequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        localField base body group [Annotated.stmt b inner] f proj,pos⟩ ann :: ss)
+
+private theorem FieldSequence.steps (seq : FieldSequence ρ ss) (sp : Span) :
+    ∃ w k, Proposed sp ρ ss w k := by
+  induction seq with
+  | done => exact ⟨_,_,.done⟩
+  | seed x lhs pat i lit pos safe note _ ih =>
+    obtain ⟨w,k,tail⟩ := ih
+    exact ⟨_,_,.letStep ⟨x,lhs,pat,.mk (.int i) lit,pos⟩ (note_ok note) safe .number rfl tail⟩
+  | requireStep root pos kind left right _ ih =>
+    obtain ⟨w,k,tail⟩ := ih
+    obtain ⟨a,ok⟩ := left.operators (d := 15) root kind right (Annotated.ArithmeticCoverage.typed_atoms 15)
+    refine ⟨_,_,.requireStep (a := a) (.inl ?_) tail⟩
+    rw [Annotated.typedPick]
+    dsimp only
+    rw [ok]
+  | project x lhs pat base body group f proj pos b safe note validName localType init _ ih =>
+    obtain ⟨w,k,tail⟩ := ih
+    obtain ⟨ps,run⟩ := init.prefix validName localType base
+    exact ⟨_,_,.fieldStep x lhs pat base body group f proj pos run (note_ok note) safe rfl tail⟩
+
+/-- Source-only coverage. Both the writes and the cost are outputs. -/
+theorem FieldSequence.recognized (seq : FieldSequence ρ ss) (sp : Span) :
+    ∃ w b, analyze sp ρ ss = some (w,b) := by
+  obtain ⟨w,b,plan⟩ := seq.steps sp
+  exact ⟨w,b,plan.analyzed⟩
+
+/-- Eliminate the scanner premise from action completeness for the grammar.
+Validity still supplies the schema, range, body and request obligations. -/
+theorem FieldSequence.complete {stmt} (seq : FieldSequence empty (stmt :: ss))
+    (v : Valid g m src) (hf : g.files = [file]) (mem : h ∈ file.ast.items.flatMap headers)
+    (act : h.2.kind = .action)
+    (shape : h.2.body = .mk (stmt :: ss) (.mk .selfValue sp) outer)
+    (others : ∀ j ∈ file.ast.items.flatMap headers, Guarded.Prior j ∨ j = h) :
+    ∃ w b, analyze sp empty (stmt :: ss) = some (w,b) ∧ b ≤ 768 ∧
+      ∃ last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
+      Recorded src.layout h w last ∧
+      (∀ k, b ≤ k → ∃ u, atFuel h last (stmt :: ss) sp k = .ok u) ∧
+      stepActOf last .int (h.2,0,headerKey h) (Model.selfTy .int) true =
+        atFuel h last (stmt :: ss) sp 1000 := by
+  obtain ⟨w,b,hit⟩ := seq.recognized sp
+  exact ⟨w,b,hit,ActionScope.complete hit v hf mem act shape others⟩
+
 end Pipeline.Surface.Tr.Fragment.ActionScope
 
 namespace Pipeline.Surface.Tr.Fragment.Witness.ActionLocals
@@ -9186,5 +9453,40 @@ theorem fieldNot_complete (shadow annotated rev : Bool) :
   refine ⟨src,st,t,v,run,full,accepted,typed,retained,state,recorded,fuel,?_⟩
   rw [Compare.selectedWith v]
   exact entry
+
+/-- Both existing regression families inhabit the source grammar.
+The incoming integer is still visible to the copy after binding t. -/
+theorem siblingSyntax (shadow annotated rev neg : Bool) :
+    ActionScope.FieldSequence DualTail.empty
+      (if neg then fieldNot shadow annotated rev else fieldCompare shadow annotated rev) := by
+  let cmp : FieldLt := ⟨⟨142,146⟩,ident "n" 147,⟨142,148⟩,2,⟨149,150⟩,⟨142,150⟩⟩
+  have safe : ActionLocals.localName shadow ≠ "self" := by cases shadow <;> decide
+  cases neg <;>
+    refine .seed (ident "x" 114) _ _ 1 _ _ (by decide) (.explicit _ _ _) ?_ <;>
+    refine .requireStep _ _ (.inl rfl) (.atom (.numRef _ _ _ (by decide) (by decide)))
+      (.atom (.int _ _)) ?_ <;>
+    refine .project (n := 6) (ident (ActionLocals.localName shadow) 131) _ _ _ _ _ (ident "n" 166)
+      _ _ ⟨ident "x" 136,_,_,_,_⟩ safe ?_ (by change "x" ≠ "self"; decide) .inferred ?_ ?_
+  all_goals
+    first
+    | solve
+      | cases annotated
+        · exact .inferred
+        · exact .explicit _ _ _
+    | solve
+      | refine .requireStep _ _ (.inl rfl) (.atom (.numRef _ _ _ ?_ ?_)) (.atom (.int _ _)) .done
+        all_goals cases shadow <;> decide
+    | refine .mk (v := 4) ⟨ident "t" 137,_,_,_,_⟩ _ _ (by decide) (.explicit _ _ _)
+        (.direct cmp false rfl (.inl rfl)) ?_ ?_
+    | refine .mk (v := 4) ⟨ident "t" 137,_,_,_,_⟩ _ _ (by decide) .inferred
+        (.neg cmp false ⟨141,150⟩ rfl (.inl rfl)) ?_ ?_
+  all_goals
+    first
+    | decide
+    | refine .bind (m := 3) ⟨ident "x" 150,_,_,_,_⟩ (by decide) .inferred (.number (.path (by decide))) ?_
+      cases rev <;> first
+        | refine .done (.pair (.inr rfl) (.field ?_) (.path ?_))
+        | refine .done (.pair (.inr rfl) (.path ?_) (.field ?_))
+      all_goals first | rfl | decide
 
 end Pipeline.Surface.Tr.Fragment.Witness.ActionField

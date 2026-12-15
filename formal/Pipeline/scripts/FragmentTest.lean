@@ -1547,7 +1547,10 @@ open Surface
             ``Witness.ActionField.fieldNot_schedule,
             ``Witness.ActionField.fieldNot_wrong,
             ``Witness.ActionField.fieldNot_valid,
-            ``Witness.ActionField.fieldNot_complete]] do
+            ``Witness.ActionField.fieldNot_complete,
+            ``ActionScope.FieldSequence.recognized,
+            ``ActionScope.FieldSequence.complete,
+            ``Witness.ActionField.siblingSyntax]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
