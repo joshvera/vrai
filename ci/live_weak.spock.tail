@@ -5,8 +5,8 @@
 model live_weak {
     ..live;
     fairness = [
-        all p: Proc { weakly_fair(|s: State| s.rsp_or_do_rd(p)) },
-        all p: Proc { weakly_fair(|s: State| s.rd_miss_or_do_wr(p)) },
+        all p: Proc { weakly_fair(fn(s: State) { s.rsp_or_do_rd(p) }) },
+        all p: Proc { weakly_fair(fn(s: State) { s.rd_miss_or_do_wr(p) }) },
         weakly_fair(State::serve_mem_q),
     ];
 }
