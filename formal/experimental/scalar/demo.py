@@ -12,13 +12,13 @@ HERE = Path(__file__).resolve().parent
 ENV = {"SPOCK_VM": "1", "SPOCK_PACK": "0", "SPOCK_SROA": "0", "SPOCK_FLAT": "0"}
 ARGS = ("check capture.spock --root . --model demo --workers 1 --no-config "
         "--no-cache --no-gpu --ignore-expect --json").split()
-# Independent ast_dump --inventory pins from FragmentScalarPins.lean.
+# Spock 0.18 ast_dump --inventory bytes for the two FragmentScalarPins inputs.
 GRAPHS = {
-    1: "33f671be9087d4c660a78a4a6f234bdfa7f1f146eeace7f8db723e017b71c68a",
-    2: "155efd4199908098adde62a92e47144f616353667d7d022d134f6497957fd476",
+    1: "eafb6980120931dd4c189ccdaf1258d87e54f60c51b8a75f18da06adc95c23ad",
+    2: "ea5f765577fa46202d262d4259e1dfb69f0b65172b05652d497b8ecd54aaed39",
 }
 SOURCE = "73c3325daf281b7653f92a719c6be0e9df9f347de53ade4ce1fb692943df60e5"
-OBSERVER = "44270ae8c75bf86e58de1c24c15435341b5810f460a268aba27e569cfc2400d4"
+OBSERVER = "66f86c9744e7752d0bfd3c104f6fc0702d0f0669ab6af613ae3dd5488cd5bd4d"
 NS = "Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo"
 
 
@@ -83,7 +83,7 @@ def bind(q: int, run: Capture) -> bytes:
     expected = dict(entry="capture.spock", root=".", source=source(q).decode(), model="demo",
                     workers=1, backend="Vm", gpu=False, progress=False, cache=False,
                     coi=False, por=False, max_distinct=None, expected_distinct=None,
-                    total_actions=[0, 1])
+                    max_memory_bytes=None, total_actions=[0, 1])
     require(encode(settings) == encode(expected), "execution settings")
     require(ir["files"] == ["capture.spock"] and ir["model"]["invariants"] == [1]
             and ir["fns"][1]["name"] == "S::safe", "selected invariant")
@@ -163,7 +163,7 @@ def cache_hit(spock: Path, root: Path, one: Capture) -> Capture:
 
 
 def stage(spock: Path, ast: Path, out: Path) -> None:
-    patch = HERE.parents[2] / "ci/experimental/invocation/observe.patch"
+    patch = HERE / "observe.patch"
     require(digest(patch.read_bytes()) == OBSERVER, "observer pin")
     binary = digest(spock.read_bytes())
     parser = digest(ast.read_bytes())
@@ -172,6 +172,7 @@ def stage(spock: Path, ast: Path, out: Path) -> None:
     two = capture(2, out / "two", spock, ast)
     ir1, ir2 = bind(1, one), bind(2, two)
 
+    rejected(lambda: bind(1, replace(one, graph=two.graph)), "source graph")
     # Keep the false-positive attack separate from the ordinary report swap.
     rejected(lambda: bind(1, swap(one, two)), "swapped violation at q=1")
     rejected(lambda: bind(2, swap(two, one)), "swapped success at q=2")
