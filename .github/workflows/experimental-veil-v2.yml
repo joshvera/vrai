@@ -22,15 +22,20 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: ci/experimental/veil-v2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ci/experimental/veil-v2/
+            /formal/experimental/veil-v2/
+            /formal/Interop/Veil/lake-manifest.json
 
       - name: Check the experimental inputs
         id: integrity
-        working-directory: ci/experimental/veil-v2
         shell: bash
         run: |
-          echo 'e249f1a5fd19dfc38ebae10689054b5b0303622bd36996e4e6c65973e48ff392  inputs.sha256' | sha256sum -c -
-          sha256sum --strict -c inputs.sha256
+          audit=formal/experimental/veil-v2/AuditV2.lean
+          [[ -f "$audit" && "$(realpath "$audit")" == "$PWD/$audit" ]]
+          echo '8ce706d6fb648fd0f7f94d04fd717ce30dcf9cabe03482ddcd92128293be7fde  ci/experimental/veil-v2/inputs.sha256' | sha256sum -c -
+          sha256sum --strict -c ci/experimental/veil-v2/inputs.sha256
 
       - name: Verify the source trees in one bounded service
         id: pair

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+AUDITOR = HERE.parents[2] / "formal/experimental/veil-v2/AuditV2.lean"
 # The subjects are reconstructed Git trees. Neither requires a published commit.
 ANCHOR = "a19a7596b2a54ae3261b6ddfd50ce190d364d464"
 PARENT = "c0be7be5aca4b640aed2624a73fac73e2ec8ee96"
@@ -33,6 +34,11 @@ def checked(path, expected):
     data = path.read_bytes()
     require(digest(data) == expected, f"digest mismatch for {path}")
     return data
+
+
+def check_audit():
+    require(AUDITOR.is_file() and AUDITOR.resolve(strict=True) == AUDITOR, "missing or linked audit")
+    checked(AUDITOR, AUDIT)
 
 
 OLD = tuple(checked(HERE / "roots.txt",

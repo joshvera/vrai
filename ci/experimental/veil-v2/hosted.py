@@ -5,11 +5,10 @@ import subprocess
 from pathlib import Path
 
 from limits import check_limits
-from gate import (ANCHOR, AUDIT, HEAD, HERE, LOCK, PARENT, PINS, SOURCE, build, checked, compiler,
-                  digest, pins, reports, require)
+from gate import (ANCHOR, AUDIT, AUDITOR, HEAD, HERE, LOCK, PARENT, PINS, SOURCE, build,
+                  check_audit, checked, compiler, digest, pins, reports, require)
 
 PROJECT = Path("formal/Interop/Veil")
-AUDITOR = HERE / "AuditV2.lean"
 MATRIX = HERE / "matrix.sh"
 MATRIX_SHA = "71a20e149ff0d57eb5ea9b732bfa1140695b1711b0724fc3e38d8ef58343cdf8"
 WORKFLOW = "cee068677a8187aa1f2b982af09af2f8e66cb0e228872b7690a0bf5bf402703e"
@@ -81,7 +80,7 @@ def execute(parent, candidate, dest):
     require(len(locations) == 3 and not any(x in y.parents for x in locations for y in locations),
             "overlapping roots")
     dest.mkdir()
-    checked(AUDITOR, AUDIT)
+    check_audit()
     checked(MATRIX, MATRIX_SHA)
     stages = {}
 
@@ -141,12 +140,12 @@ def execute(parent, candidate, dest):
         for name in ("System", "VeilSafety"):
             artifact(tag + "-" + name, root / "formal/Composed", "Composed/" + name)
         if tag == "candidate":
-            checked(AUDITOR, AUDIT)
+            check_audit()
             raw, code = run("exact", cwd, "lake", "env", "lean", "-j1", "-M", "1536",
                             "-DElab.async=false", str(AUDITOR))
             exact = reports(raw, code, "audit", rows)
             stages["exact-rows"] = save(dest / "exact-rows.json", exact)
-            checked(AUDITOR, AUDIT)
+            check_audit()
         verify(root, subject)
     for tag, record in stages.items():
         if isinstance(record, dict) and "command" in record:

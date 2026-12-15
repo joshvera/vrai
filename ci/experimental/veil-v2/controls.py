@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gate import AUDIT, HERE, NEW, OLD, PINS, build, checked, compiler, pins, reports
+from gate import AUDIT, HERE, NEW, OLD, PINS, build, check_audit, checked, compiler, pins, reports
 
 count = 0
 
@@ -23,7 +23,7 @@ def reject(name, reason, f, *args):
 
 manifest = Path(sys.argv[1]).read_bytes()
 pins(manifest, PINS["git"])
-checked(HERE/"AuditV2.lean", AUDIT)
+check_audit()
 reject("wrong audit", "digest mismatch", checked, HERE/"roots.txt", AUDIT)
 reject("lock changed", "wrong manifest", pins, manifest+b" ", PINS["git"])
 for package in PINS["git"]:
