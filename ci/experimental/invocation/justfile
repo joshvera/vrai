@@ -26,3 +26,24 @@ provenance directory head run attempt job artifact archive_sha manifest_sha:
 
 test-provenance:
     python3 -I -B -m unittest discover -s . -p test_provenance.py -v
+
+# Build driver copied outside the historical checkout on the disposable runner.
+rebuild:
+    python3 -E -s -B rebuild.py
+
+test-rebuild:
+    python3 -I -B -m unittest discover -s . -p test_rebuild.py -v
+
+# Delivery only, OpenSSL 3+, fresh external directory. Send only recipient.b64.
+recipient vault:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    vault={{quote(vault)}}
+    mkdir -m 700 "$vault"
+    cd "$vault"
+    openssl req -x509 -newkey rsa:3072 -nodes -days 3 -subj /CN=rebuild-273 -keyout recipient.key -out recipient.pem
+    openssl x509 -in recipient.pem -outform DER | openssl base64 -A > recipient.b64
+
+compare vault directory plan head run attempt job artifact:
+    python3 -E -s -B compare.py {{quote(vault)}} {{quote(directory)}} {{quote(plan)}} {{quote(head)}} {{quote(run)}} {{quote(attempt)}} {{quote(job)}} {{quote(artifact)}}

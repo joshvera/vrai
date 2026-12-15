@@ -63,11 +63,27 @@ def fields(record: dict, **expected: object) -> None:
 
 
 def check_host(p: Pins, run: dict, job: dict, artifact: dict, log: bytes, size: int) -> None:
+    check_upload(
+        p,
+        run,
+        job,
+        artifact,
+        log,
+        size,
+        "invocation",
+        "One observed check. Request matches baseline only. Manifest SHA256 ",
+    )
+
+
+def check_upload(
+    p: Pins, run: dict, job: dict, artifact: dict, log: bytes, size: int, job_name: str, marker: str
+) -> None:
+    """Bind an upload to a specific job. The caller fixes the job and digest marker."""
     require(all(type(n) is int and n > 0 for n in (p.run, p.attempt, p.job, p.artifact)), "identity")
     require(re.fullmatch("[a-f0-9]{40}", p.head) is not None, "head")
     require(all(re.fullmatch("[a-f0-9]{64}", h) for h in (p.archive, p.manifest)), "digest")
     api = f"https://api.github.com/repos/{REPO}/actions"
-    name = f"invocation-273-{p.run}-{p.attempt}"
+    name = f"{job_name}-273-{p.run}-{p.attempt}"
     for key in ("repository", "head_repository"):
         fields(run[key], full_name=REPO, id=REPO_ID)
     for record in (run, job):
@@ -90,7 +106,7 @@ def check_host(p: Pins, run: dict, job: dict, artifact: dict, log: bytes, size: 
     fields(
         job,
         id=p.job,
-        name="invocation",
+        name=job_name,
         workflow_name=WORKFLOW,
         run_id=p.run,
         run_url=run["url"],
@@ -114,9 +130,9 @@ def check_host(p: Pins, run: dict, job: dict, artifact: dict, log: bytes, size: 
         head_branch=BRANCH,
     )
     # The artifact API has no attempt field. Require this exact job to record
-    # both the reviewed manifest and the upload of this archive, in order.
+    # both the payload digest and the upload of this archive, in order.
     markers = (
-        "One observed check. Request matches baseline only. Manifest SHA256 ",
+        marker,
         "SHA256 digest of uploaded artifact zip is ",
         "Artifact " + name + ".zip successfully finalized. Artifact ID ",
         "Artifact download URL: ",

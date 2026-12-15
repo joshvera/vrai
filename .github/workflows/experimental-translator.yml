@@ -2,6 +2,11 @@ name: Experimental translator verification
 
 on:
   workflow_dispatch:
+    inputs:
+      recipient:
+        description: "Rebuild branch only, public X.509 recipient certificate (base64 DER)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -53,7 +58,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  invocation:
+  rebuild:
     if: >-
       github.repository == 'joshvera/vrai' &&
       github.event_name == 'workflow_dispatch' &&
@@ -65,17 +70,31 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ github.sha }}
+          path: driver
+          sparse-checkout: ci/experimental/invocation
+          persist-credentials: false
+      - name: Keep the driver outside the historical checkout
+        run: |
+          test "$(git -C driver rev-parse HEAD)" = "$GITHUB_SHA"
+          cp -R driver/ci/experimental/invocation "$RUNNER_TEMP/build-driver"
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: 905320967aaaeb434a348598536c4e64826cf59f
           fetch-depth: 2
           persist-credentials: false
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
         with:
           just-version: '1.50.0'
-      - name: Capture one experimental imported check and compare two evidence mutations
-        working-directory: ci/experimental/invocation
-        run: just hosted
+      - name: Rebuild once and seal the unexecuted CLI
+        env:
+          PUBLIC_RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          cd "$RUNNER_TEMP/build-driver"
+          just rebuild
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: invocation-273-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/invocation-273/evidence/
+          name: rebuild-273-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/invocation-273/spock.cms
+          compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
