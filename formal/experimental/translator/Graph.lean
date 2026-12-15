@@ -17,17 +17,17 @@ private def state (n : Nat) (v : Expr) (hi : Nat) : Expr :=
 
 def literal : Graph :=
   let start : FnItem := ⟨false, .action, idAt "start" 57, none, [], ty "S" 68,
-    .mk [] (state 72 (.mk (.int 0) ⟨79,80⟩) 82) ⟨70,84⟩, ⟨50,84⟩⟩
+    .mk [] (state 72 (.mk (.int 0) ⟨79,80⟩) 82) ⟨70,84⟩, ⟨50,84⟩, []⟩
   let inc : Expr := .mk (.binary .add (field 128) (.mk (.int 1) ⟨137,138⟩)) ⟨128,138⟩
   let step : FnItem := ⟨false, .action, idAt "step" 96, some ⟨.move,101,105⟩, [], ty "S" 110,
     .mk [.let_ (.mk (.path (path "x" 122)) ⟨122,123⟩) none
            (.mk (.binary .add inc (.mk (.int 1) ⟨141,142⟩)) ⟨128,142⟩) ⟨118,143⟩,
          .let_ (.mk (.path (path "x" 149)) ⟨149,150⟩) none (.mk (.int 2) ⟨153,154⟩) ⟨145,155⟩]
-      (state 168 (.mk (.path (path "x" 175)) ⟨175,176⟩) 178) ⟨112,233⟩, ⟨89,233⟩⟩
+      (state 168 (.mk (.path (path "x" 175)) ⟨175,176⟩) 178) ⟨112,233⟩, ⟨89,233⟩, []⟩
   let allowed : FnItem := ⟨false, .fn, idAt "allowed" 241, some ⟨.move,249,253⟩, [], ty "Bool" 258,
-    .mk [] (.mk (.bool true) ⟨265,269⟩) ⟨263,271⟩, ⟨238,271⟩⟩
+    .mk [] (.mk (.bool true) ⟨265,269⟩) ⟨263,271⟩, ⟨238,271⟩, []⟩
   let safe : FnItem := ⟨false, .fn, idAt "safe" 279, some ⟨.move,284,288⟩, [], ty "Bool" 293,
-    .mk [] (.mk (.binary .lt (field 300) (.mk (.int 2) ⟨309,310⟩)) ⟨300,310⟩) ⟨298,312⟩, ⟨276,312⟩⟩
+    .mk [] (.mk (.binary .lt (field 300) (.mk (.int 2) ⟨309,310⟩)) ⟨300,310⟩) ⟨298,312⟩, ⟨276,312⟩, []⟩
   let file : File := ⟨[
     .type ⟨idAt "E" 5, [], .variant [⟨idAt "A" 11,.none,11,12⟩,⟨idAt "B" 15,.none,15,16⟩], 0,16⟩,
     .struct ⟨idAt "S" 24, [], [⟨idAt "n" 28, ty "Int" 31, 28,34⟩], [], 17,36⟩,

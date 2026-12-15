@@ -38,10 +38,10 @@ def three : FieldLt := ⟨⟨293,297⟩, ident "count" 298, ⟨293,303⟩, 3, �
 def four : FieldLt := ⟨⟨335,339⟩, ident "count" 340, ⟨335,345⟩, 4, ⟨348,349⟩, ⟨335,349⟩⟩
 
 def allow : _root_.Surface.FnItem := ⟨false, .fn, ident "__law_x" 269, receiver 277, [],
-  ty "Bool" 286, .mk [] (three.term .selfValue) ⟨291,309⟩, ⟨266,309⟩⟩
+  ty "Bool" 286, .mk [] (three.term .selfValue) ⟨291,309⟩, ⟨266,309⟩, []⟩
 
 def safe : _root_.Surface.FnItem := ⟨false, .fn, ident "plain" 313, receiver 319, [],
-  ty "Bool" 328, .mk [] (four.term .selfValue) ⟨333,351⟩, ⟨310,351⟩⟩
+  ty "Bool" 328, .mk [] (four.term .selfValue) ⟨333,351⟩, ⟨310,351⟩, []⟩
 
 def impl : ImplItem :=
   { ty := ident "Box" 260, typeParams := [], traitPath := none, traitArgs := [], tyArgs := []

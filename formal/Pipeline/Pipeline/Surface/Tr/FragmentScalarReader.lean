@@ -230,7 +230,10 @@ private def method : Read FnItem := do
     else do
       token (chunk% "{\"mode\":\"Move\"")
       pure (some (SelfParam.mk .move (← endSpan)))
-  return ⟨false,k,x,self,[],ret,.mk ss tail p,← endSpan⟩
+  token (chunk% ",\"span\":")
+  let extent ← span
+  token (chunk% ",\"type_params\":[]}")
+  return ⟨false,k,x,self,[],ret,.mk ss tail p,extent,[]⟩
 
 private def ctor : Read CtorDecl := do
   token (chunk% "{\"name\":")

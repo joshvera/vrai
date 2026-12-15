@@ -30,17 +30,17 @@ def binding : LocalRecord :=
 def actions : ImplItem :=
   {pairedMethods with span := ⟨37,157⟩, items := [
     ⟨false, .action, ident "step" 57, none, [.mk (ident "A" 62) (ty "S" 65) ⟨62,66⟩],
-      ty "S" 71, copy.body param.kind ⟨73,100⟩, ⟨50,100⟩⟩,
+      ty "S" 71, copy.body param.kind ⟨73,100⟩, ⟨50,100⟩, []⟩,
     ⟨false, .action, ident "start" 112, none, [], ty "S" 123,
-      binding.body ⟨125,150⟩, ⟨105,150⟩⟩]}
+      binding.body ⟨125,150⟩, ⟨105,150⟩, []⟩]}
 
 def predicates : ImplItem :=
   {pairedMethods with ty := ident "S" 341, span := ⟨336,423⟩, items := [
     ⟨false, .fn, ident "allowed" 352, receiver 360, [], ty "Bool" 369,
-      .mk [] (.mk (.unary .not (.mk (.bool false) ⟨377,382⟩)) ⟨376,382⟩) ⟨374,384⟩, ⟨349,384⟩⟩,
+      .mk [] (.mk (.unary .not (.mk (.bool false) ⟨377,382⟩)) ⟨376,382⟩) ⟨374,384⟩, ⟨349,384⟩, []⟩,
     ⟨false, .fn, ident "safe" 392, receiver 397, [], ty "Bool" 406,
       .mk [] (.mk (.unary .not (.mk (.unary .not (.mk (.bool true) ⟨415,419⟩)) ⟨414,419⟩))
-        ⟨413,419⟩) ⟨411,421⟩, ⟨389,421⟩⟩]}
+        ⟨413,419⟩) ⟨411,421⟩, ⟨389,421⟩, []⟩]}
 
 def file : SourceFile :=
   {splitFile with ast := ⟨splitFile.ast.items.take 1 ++ [
