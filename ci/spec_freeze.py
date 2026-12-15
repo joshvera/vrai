@@ -38,7 +38,7 @@ def digest(spec: dict, output: Path, recording: bool) -> str:
     if audit == "sorryAx" and recording:
         print("Recording an unfinished proof. The check will require it to be complete.")
     elif audit != "ok":
-        raise ValueError(f"proof axiom audit failed: {audit}")
+        raise ValueError(f"proof audit failed: {audit}")
     result = sha256(encode(spec))
     with (output / "records").open("rb") as stream:
         for chunk in iter(lambda: stream.read(65536), b""):

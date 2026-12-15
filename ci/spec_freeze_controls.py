@@ -26,6 +26,18 @@ CHANGES = {
 }
 
 
+def unchecked(name: str, proposition: str) -> str:
+    """Insert True.intro directly, even when the declared type is False."""
+    return f"""set_option debug.skipKernelTC true in
+run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl (.thmDecl {{
+  name := `{name}
+  levelParams := []
+  type := Lean.mkConst `{proposition}
+  value := Lean.mkConst `True.intro
+}})
+"""
+
+
 def fixture(root: Path) -> Path:
     formal = root / "formal"
     package = formal / "Fixture"
@@ -40,6 +52,40 @@ def fixture(root: Path) -> Path:
 
 
 class FreezeControls(unittest.TestCase):
+    def test_kernel_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            formal = fixture(Path(tmp))
+            sources = formal / "Fixture/Fixture"
+            model = sources / "Model.lean"
+            goal = sources / "Goal.lean"
+            imports = "import Fixture.Model\n"
+            spec = freeze.request("Fixture", "Fixture.Goal", ["Proof.target"])
+            model.write_text("import Lean\n")
+            goal.write_text(imports + "theorem Proof.target : False := by sorry\n")
+            freeze.record(formal, spec)
+            for name, imported, proof in (
+                ("Proof.target", "", unchecked("Proof.target", "False")),
+                ("Proof.helper", unchecked("Proof.helper", "False"),
+                 "theorem Proof.target : False := Proof.helper\n"),
+            ):
+                with self.subTest(declaration=name):
+                    model.write_text("import Lean\n" + imported)
+                    goal.write_text(imports + proof)
+                    with self.assertRaisesRegex(ValueError, "kernel replay failed") as error:
+                        freeze.check(formal)
+                    self.assertIn(f"while replaying declaration '{name}'", str(error.exception))
+                    print(f"Kernel rejected {name}", flush=True)
+
+    def test_valid_direct_declaration(self) -> None:
+        # Reject invalid terms, not the use of a particular elaboration option.
+        with tempfile.TemporaryDirectory() as tmp:
+            formal = fixture(Path(tmp))
+            goal = formal / "Fixture/Fixture/Goal.lean"
+            goal.write_text("import Lean\ntheorem Proof.target : True := trivial\n")
+            freeze.record(formal, freeze.request("Fixture", "Fixture.Goal", ["Proof.target"]))
+            goal.write_text("import Lean\n" + unchecked("Proof.target", "True"))
+            freeze.check(formal)
+
     def test_repair(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

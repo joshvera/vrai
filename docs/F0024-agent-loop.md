@@ -30,11 +30,15 @@ manifest. A missing manifest, unfinished proof or digest mismatch fails the chec
 Lean reads the compiled module and follows constants from the elaborated theorem
 types through referenced types, definition bodies, inductive constructors and
 recursor rules. SHA-256 covers these terms, the target selection, Lean version,
-transitive import edges and declared axiom names. Proof terms may change. A
-separate traversal through proofs allows only `propext`, `Classical.choice` and
-`Quot.sound` at verification. Even an unused new axiom in the import graph or
-a new import for a tactic changes the freeze. Run `just experimental-spec-controls`
-to exercise the boundary on a disposable Lake package.
+transitive import edges and declared axiom names. Proof terms may change.
+During recording and verification, Lean replays the selected declarations and
+their proof dependencies through the kernel. The checker starts from its own
+Lean environment and reuses only matching declarations. It rejects unsafe and
+partial dependencies that replay would skip. Only `propext`, `Classical.choice`
+and `Quot.sound` are allowed axioms at verification. Even an unused new axiom
+in the import graph or a new import for a tactic changes the freeze.
+Run `just experimental-spec-controls` to exercise the boundary on a disposable
+Lake package, including invalid proofs in the target and an imported helper.
 
 For PRs touching `formal/`, Gate checks the head and rejects removal or replacement
 of a manifest on the base. Without a base pin, a new manifest establishes only

@@ -67,7 +67,7 @@ private def payload (c : ConstantInfo) : Json :=
       toJson (d.rules.map fun r => Json.arr #[name r.ctor, toJson r.nfields, term r.rhs])]
 
 /-- Follow types, definitions (including opaque bodies), constructors and
-reduction rules. Only the separate axiom audit descends into theorem proofs. -/
+reduction rules. Only the separate kernel audit descends into theorem proofs. -/
 private def closure (env : Environment) (roots : List Name) (proofs : Bool) : IO (Array Name) := do
   let mut seen : NameSet := {}
   let mut todo := roots
@@ -77,7 +77,7 @@ private def closure (env : Environment) (roots : List Name) (proofs : Bool) : IO
     if seen.contains n then continue
     seen := seen.insert n
     let some c := env.find? n | throw <| IO.userError s!"missing declaration {n}"
-    if !proofs || c matches .axiomInfo _ then names := names.push n
+    names := names.push n
     let deps := if !proofs && c.isTheorem then c.type.getUsedConstantsAsSet else c.getUsedConstantsAsSet
     todo := deps.toList ++ todo
     if let .recInfo d := c then
@@ -85,7 +85,35 @@ private def closure (env : Environment) (roots : List Name) (proofs : Bool) : IO
     if let .inductInfo d := c then todo := d.all ++ todo
   return names.qsort Name.lt
 
-private def extract (dir : System.FilePath) : IO Unit := do
+/-- The checker imports Lean, never the target module. Reuse only identical
+constants from that environment. In particular, replaying a theorem against
+its own imports would trust any unchecked helper it used. -/
+private def audit (trusted : Kernel.Environment) (env : Environment)
+    (roots : List Name) : IO String := do
+  let mut additions : Std.HashMap Name ConstantInfo := {}
+  let mut unfinished := false
+  for n in ← closure env roots true do
+    let some c := env.find? n | throw <| IO.userError s!"missing declaration {n}"
+    -- Kernel.Environment.replay skips unsafe and partial declarations.
+    if c.isUnsafe || c.isPartial then return s!"cannot replay {n}"
+    if c.isAxiom then
+      unless [``propext, ``Quot.sound, ``Classical.choice, ``sorryAx].contains n do
+        return s!"unapproved axiom: {n}"
+      if n == ``sorryAx then unfinished := true
+    if let some original := trusted.find? n then
+      unless original == c do return s!"conflicting trusted declaration: {n}"
+    else
+      if c.isAxiom then return s!"untrusted axiom: {n}"
+      additions := additions.insert n c
+  try
+    let checked ← trusted.replay additions
+    for (n, _) in additions do
+      unless (checked.find? n).isSome do return s!"missing replayed declaration: {n}"
+  catch e =>
+    return s!"kernel replay failed: {e}"
+  return if unfinished then "sorryAx" else "ok"
+
+private def extract (dir : System.FilePath) (trusted : Kernel.Environment) : IO Unit := do
   let input ← IO.FS.readFile (dir / "targets")
   let mod :: targets := input.trimAscii.toString.splitOn "\n"
     | throw <| IO.userError "missing module"
@@ -93,12 +121,10 @@ private def extract (dir : System.FilePath) : IO Unit := do
   let roots := targets.map String.toName
   for n in roots do
     let some (.thmInfo _) := env.find? n | throw <| IO.userError s!"expected theorem {n}"
+  let result ← audit trusted env roots
+  IO.FS.writeFile (dir / "audit") result
+  unless result == "ok" || result == "sorryAx" do return
   let deps ← closure env roots false
-  let axioms ← closure env roots true
-  for ax in axioms do
-    unless [``propext, ``Quot.sound, ``Classical.choice, ``sorryAx].contains ax do
-      IO.FS.writeFile (dir / "audit") s!"unapproved axiom: {ax}"
-      return
   IO.FS.withFile (dir / "records") .write fun out => do
     out.putStrLn versionString
     for m in env.header.moduleNames, data in env.header.moduleData do
@@ -113,11 +139,10 @@ private def extract (dir : System.FilePath) : IO Unit := do
       let some idx := env.getModuleIdxFor? n | throw <| IO.userError s!"no module for {n}"
       out.putStrLn (Json.arr #[name env.header.moduleNames[idx.toNat]!, name n,
         toJson (c.levelParams.map name), toJson c.isUnsafe, term c.type, payload c]).compress
-  IO.FS.writeFile (dir / "audit") (if axioms.contains ``sorryAx then "sorryAx" else "ok")
   IO.println s!"Read {deps.size} declarations across {env.header.moduleNames.size} modules"
 
 #eval show Lean.CoreM Unit from do
   let file : System.FilePath := (← read).fileName
-  extract (file.parent.getD ".")
+  extract (file.parent.getD ".") (← getEnv).toKernelEnv
 
 end SpecFreeze
