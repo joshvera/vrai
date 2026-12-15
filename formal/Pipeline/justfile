@@ -8,7 +8,8 @@ experimental-fragment exporter mode="complete": fragment-build
 fragment-build:
     lake build Pipeline.Surface.Tr.FragmentComplete Pipeline.Surface.Tr.FragmentReceiverWitness \
         Pipeline.Surface.Tr.FragmentReceiverConjunction Pipeline.Surface.Tr.FragmentGuardSequence \
-        Pipeline.Surface.Tr.FragmentReuse Pipeline.Surface.Tr.FragmentAnySites Surface.Json
+        Pipeline.Surface.Tr.FragmentReuse Pipeline.Surface.Tr.FragmentAnySites \
+        Pipeline.Surface.Tr.FragmentChoicePredicates Surface.Json
 
 # For an already built, matching Lean environment.
 fragment-check exporter mode="complete":
