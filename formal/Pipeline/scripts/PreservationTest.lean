@@ -175,13 +175,24 @@ def boundary (k : Nat) :=
 #guard (boundary 1000).isOk
 #guard (boundary 1001).isOk
 
+def pathAt (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨30,33⟩⟩],⟨30,33⟩⟩
+
+def someY : _root_.Surface.Pattern :=
+  .mk (.positional (pathAt "Some") [.mk (.path (pathAt "y")) ⟨26,27⟩]) ⟨21,28⟩
+
+def sumArm : SExpr := .mk (.binary .add lastExpr lastExpr) ⟨30,35⟩
+
+-- 495 lets leave ten units for let x = match self.o { Some(y) => 1 + 1, _ => 1 }; self.
+def boundBoundary (k : Nat) :=
+  optionStep k ((List.range 495).map fun i => namedLet s!"a{i}" (.mk (.int 0) ⟨8,9⟩))
+    [.mk someY sumArm ⟨21,35⟩, wildcard lastExpr] []
+
+#guard (boundBoundary 1000).isOk
+
 -- let __m = 7; let x = match self.o { _ => __m }; require x == 7; self
 -- Also exercise the payload binder with Some(y) => __p.
 def capture (name : String) (payload : Bool) : Bool := Id.run do
-  let path (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨30,33⟩⟩],⟨30,33⟩⟩
-  let read : SExpr := .mk (.path (path name)) ⟨30,33⟩
-  let someY := _root_.Surface.Pattern.mk (.positional (path "Some")
-    [.mk (.path (path "y")) ⟨26,27⟩]) ⟨21,28⟩
+  let read : SExpr := .mk (.path (pathAt name)) ⟨30,33⟩
   let arms : List _root_.Surface.Arm :=
     if payload then [.mk someY read ⟨21,33⟩, wildcard lastExpr] else [wildcard read]
   let x : SExpr := .mk (.path ⟨[⟨"x",⟨50,51⟩⟩],⟨50,51⟩⟩) ⟨50,51⟩

@@ -241,8 +241,6 @@ private class Step (f : Side → Nat) : Prop where
     monotone (fun j => Tr.trMatchA (f j) Φ Γ cx F alg (out j) scrut arms)
   trArmsSeqA : ∀ Φ Γ cx F alg (out : Side → Out Φ F) c sty v arms, monotone out →
     monotone (fun j => Tr.trArmsSeqA (f j) Φ Γ cx F alg (out j) c sty v arms)
-  trBindsA : ∀ Φ Γ cx F alg (out : Side → Out Φ F) ts pv binds body, monotone out →
-    monotone (fun j => Tr.trBindsA (f j) Φ Γ cx F alg (out j) ts pv binds body)
   inlineA : ∀ Φ Γ cx F alg key recv args (out : Side → Out Φ F), monotone out →
     monotone (fun j => Tr.inlineA (f j) Φ Γ cx F alg key recv args (out j))
   bindParamsA : ∀ Φ Γ cx callee F alg params pcs ptys args (out : Side → Out Φ F) stmts tail, monotone out →
@@ -254,7 +252,7 @@ attribute [local partial_fixpoint_monotone]
   Step.trBound Step.tyDom Step.tyVals Step.variantVals Step.typeDom Step.trFields Step.trArms
   Step.trArmsSeq Step.trBinds Step.trSeqOf Step.binderDom Step.trUnion Step.trQuant Step.trMethod
   Step.trCall Step.trArgs Step.inlineFn Step.unpack Step.bindParams Step.trA Step.trBlockA
-  Step.trLet Step.trOneOfMaps Step.trPicks Step.trAny Step.trMatchA Step.trArmsSeqA Step.trBindsA
+  Step.trLet Step.trOneOfMaps Step.trPicks Step.trAny Step.trMatchA Step.trArmsSeqA
   Step.inlineA Step.bindParamsA
 
 @[local partial_fixpoint_monotone]
@@ -273,7 +271,7 @@ private theorem base : Step (level 0) := by
     trFields.eq_1, trArms.eq_1, trArmsSeq.eq_1, trBinds.eq_1, trSeqOf.eq_1, binderDom.eq_1,
     trUnion.eq_1, trQuant.eq_1, trMethod.eq_1, trCall.eq_1, trArgs.eq_1, inlineFn.eq_1,
     unpack.eq_1, bindParams.eq_1, trA.eq_1, trBlockA.eq_1, trLet.eq_1, trOneOfMaps.eq_1,
-    trPicks.eq_1, trAny.eq_1, trMatchA.eq_1, trArmsSeqA.eq_1, trBindsA.eq_1, inlineA.eq_1,
+    trPicks.eq_1, trAny.eq_1, trMatchA.eq_1, trArmsSeqA.eq_1, inlineA.eq_1,
     bindParamsA.eq_1]
 
 -- Unfold exactly one layer. The smaller calls are discharged by Step.
@@ -341,7 +339,6 @@ private theorem advance (n : Nat) [Step (level n)] : Step (level (n+1)) := by
     all_goals apply monotone_of_monotone_apply; intro; monotonicity; assumption
   · intros; lift_fuel trMatchA.eq_def
   · intros; lift_fuel trArmsSeqA.eq_def
-  · intros; lift_fuel trBindsA.eq_def
   · intros; lift_fuel inlineA.eq_def
   · intros; lift_fuel bindParamsA.eq_def
 

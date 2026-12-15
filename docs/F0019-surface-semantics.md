@@ -848,8 +848,11 @@ named `__m` or `__p` remain visible in arm bodies.
 A speculative match or comprehension retries only after a completed refusal. Exhaustion
 propagates, so increasing the budget cannot switch one successful translation to another.
 For a flat expression match, `matchChain` walks the constructor list structurally. Each
-branch gets the same budget and arms without field bindings translate their bodies directly.
-This keeps a wildcard match after 496 ordinary lets within the 1,000 units used by `stepIn`.
+branch gets the same budget. In both expressions and steps, `fieldLets` builds payload
+projections without spending the arm body's fuel. At the 1,000 units used by `stepIn`,
+a wildcard match still fits after 496 ordinary lets and a `Some(y) => 1 + 1` arm fits
+after 495. The `experimental-preservation` recipe also checks generated matches against
+the budgets accepted at `1943249e` before the fuel changes.
 
 `Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
 for every success and every refusal except exhaustion. This includes the `blockTr` action

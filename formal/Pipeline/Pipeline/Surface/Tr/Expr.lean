@@ -186,6 +186,16 @@ def seqFold {α Φ t te} (a xv : Var) (xs : List α) (acc : Open Φ (.seq te))
     let r ← next Γ
     return Tm.letIn a (← prior Γ) (Tm.letIn xv (← read x (Γ.extend a (.seq te))) r)) acc
 
+/-- Flat patterns already give field indices and names. Build their projections
+like sequential patterns, leaving the entire arm budget for the body. -/
+def fieldLets {Φ} (cx : Cx) (ts : List Ty) (pv : Var) (binds : List (Nat × String)) :
+    List (PLet Φ) × Cx :=
+  let v : Open Φ (Front.tupTy ts) := fun _ => varAt pv (Front.tupTy ts)
+  let lets := binds.map fun (i, name) =>
+    let t := ts.getD i .bool
+    (⟨cx.name name, t, fieldO ts i v t⟩ : PLet Φ)
+  (lets, binds.foldl (fun scope b => scope.bind b.2) cx)
+
 /-- Build the sum eliminator structurally. Sibling constructors share the same
 translation budget, even when a single wildcard covers the entire sum. -/
 def matchChain {Φ τ} (tmp : Var)
@@ -776,9 +786,8 @@ def trArms : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (t
       let (binds, body) ← ctorArm k.1 names fuel arms
       let ts ← k.2.mapM (cx.lay ·.ty)
       let x := if binds.isEmpty then "_" else pv
-      -- No field projections are needed for a wildcard or a nullary constructor.
-      let b ← if binds.isEmpty then trAt fuel Φ (Γ'.extend x p) cx τ body
-        else trBinds fuel Φ (Γ'.extend x p) cx τ ts x binds body
+      let (ls, scope) := fieldLets (Φ := Φ) cx ts x binds
+      let b ← wrapLets ls (Γ'.extend x p) fun Δ => trAt fuel Φ Δ scope τ body
       return ⟨x, b⟩
     matchChain tmp branch Γ ctors s
 
@@ -799,7 +808,7 @@ def trArmsSeq : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) →
       if r.isTrue then return b
       return Tm.ite (← r.cond Γ) b (← trArmsSeq fuel Φ Γ cx τ c sty v rest)
 
-/-- An arm's body under its bound fields: `let v = fld i n pv` for each, in order. -/
+/-- A tuple-keyed map comprehension under its bound fields: `let v = fld i n pv` for each, in order. -/
 def trBinds : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (τ : Ty) → (ts : List Ty) → Var →
     List (Nat × String) → SExpr → E (Tm Φ Γ τ)
   | 0, _, _, _, _, _, _, _, _ => fuelErr
@@ -1395,8 +1404,9 @@ def trMatchA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv →
         let P := pts.getD i .bool
         let b ← if binds.isEmpty then trA fuel Φ Γs cx F alg out body else do
           let Γp := Γs.extend pv P
+          let (ls, scope) := fieldLets (Φ := Φ) cx ts pv binds
           pure (alg.letAct pv (← payloadAt tmp pv pts i svO P Γs)
-            (← trBindsA fuel Φ Γp cx F alg out ts pv binds body))
+            (← wrapLetsA alg ls Γp fun Δ => trA fuel Φ Δ scope F alg out body))
         return alg.req (← isCtor tmp pts i svO Γs) b
       return alg.letAct sv s.tm (alg.any branches)
     tryTranslation flat pure fun _ => do
@@ -1422,18 +1432,6 @@ def trArmsSeqA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv �
       let cond ← r.cond Γ
       return alg.any [alg.req cond b,
                       alg.req (Tm.not cond) (← trArmsSeqA fuel Φ Γ cx F alg out c sty v rest)]
-
-/-- An arm's step under its bound fields: `let v = fld i n pv` for each, in order. -/
-def trBindsA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → Type) → Alg Φ F → Out Φ F → (ts : List Ty) →
-    Var → List (Nat × String) → SExpr → E (F Γ)
-  | 0, _, _, _, _, _, _, _, _, _, _ => fuelErr
-  | fuel + 1, Φ, Γ, cx, F, alg, out, ts, pv, binds, body => do
-    match binds with
-    | [] => trA fuel Φ Γ cx F alg out body
-    | (i, v) :: rest =>
-      let f ← Tm.field ts i (← varAt (Φ := Φ) (Γ := Γ) pv (Front.tupTy ts))
-      let x := cx.name v
-      return alg.letAct x f.tm (← trBindsA fuel Φ (Γ.extend x f.ty) (cx.bind v) F alg out ts pv rest body)
 
 /-- A call of an action, inlined (`Elab.inlineA`): `self` bound if it is not a variable, then
 each argument, then the action's body, each of whose steps goes on with `out`. -/
