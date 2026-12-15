@@ -30,4 +30,14 @@ theorem Forest.append {F : Type} {leaf : SExpr → Prop} {wrap : F → List SExp
   | cons head _ ih => exact .cons head ih
   | fork f children _ _ ih => exact .fork f children ih
 
+/-- Lift a property of individual expressions through nested choices. -/
+theorem Forest.all {F : Type} {leaf : SExpr → Prop} {wrap : F → List SExpr → SExpr}
+    {es} (shape : Forest leaf wrap es) {P : SExpr → Prop}
+    (one : ∀ {e}, leaf e → P e)
+    (nest : ∀ f xs, (∀ e ∈ xs, P e) → P (wrap f xs)) : ∀ e ∈ es, P e := by
+  induction shape with
+  | nil => simp
+  | cons head _ ih => exact List.forall_mem_cons.mpr ⟨one head, ih⟩
+  | fork f _ _ inner ih => exact List.forall_mem_cons.mpr ⟨nest f _ inner, ih⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.ChoiceShape

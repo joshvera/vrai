@@ -343,7 +343,9 @@ experimental-preservation:
     Cases.Corresponds.reachable_end Cases.Trace.reachable_replay Cases.Trace.refute_at
     Cases.Receiver.reachable_overflow
     Cases.Trace.scalar_safety Cases.ChoiceList.safe_cycle Cases.survivor_gap
-    Cases.DirectSafety.Arms.trace Cases.DirectSafety.Arms.constant Cases.DirectSafety.Arms.safety
+    ChoiceShape.Forest.append ChoiceShape.Forest.all Cases.ForestStep.plain Cases.ForestStep.selected
+    Cases.DirectSafety.Supports.trace Cases.DirectSafety.Supports.constant Cases.DirectSafety.Supports.safety
+    Cases.DirectSafety.supported Cases.DirectSafety.withGuard Cases.DirectSafety.guarded_control
     Cases.DirectSafety.touching_control
     Cases.ReceiverSafety.traversal Cases.ReceiverSafety.fits Cases.ReceiverSafety.raw
     Cases.ReceiverSafety.safety Cases.ReceiverSafety.control

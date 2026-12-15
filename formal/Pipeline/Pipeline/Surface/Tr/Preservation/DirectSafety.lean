@@ -1,5 +1,4 @@
-import Pipeline.Surface.Tr.Preservation.ScalarSafety
-import Pipeline.Surface.Tr.Preservation.ChoiceShape
+import Pipeline.Surface.Tr.Preservation.ForestStep
 
 /-! # Experimental #249, direct scalar choices without a supplied traversal
 
@@ -25,8 +24,6 @@ literal fits Int64 or that the addition succeeds. -/
 inductive Leaf : SExpr → Prop where
   | lit (p : Nat) (n : Int) : Leaf (result p n)
   | add (p : Nat) (a b : Int) : Leaf (sumAt p a b)
-
-abbrev Arms := ChoiceShape.Forest Leaf anyAt
 
 variable {m d k j lo : Nat} {es : List SExpr} {p : Span} {s : Schema} {src : Source}
 
@@ -73,7 +70,7 @@ theorem Supports.union {a b} (left : Supports a) (right : Supports b) :
     Supports (fun e => a e ∨ b e) :=
   fun {_} h => h.elim left right
 
-private theorem supported : Supports Leaf := by
+theorem supported : Supports Leaf := by
   intro e h
   constructor
   · intro m d k l r depth fuel
@@ -235,27 +232,11 @@ theorem Supports.safety (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (g
 
 end
 
-theorem Arms.trace (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ ps, Trace [] (choice es) ps [] :=
-  supported.trace shape v
-
-theorem Arms.constant (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src)
-    (r : Record) : successors src r = successors src (row "n" 0) :=
-  supported.constant shape v r
-
-theorem Arms.safety (shape : Arms es) (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ ps t, Corresponds (graph [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧
-      ReachTransport src t.model.M ∧
-      (SafeC t.model.M ↔ ∃ ns : List Int,
-        successors src (row "n" 0) = (ns.map (row "n"),false) ∧
-        ns ≠ [] ∧ ∀ n ∈ ns, n < 2) :=
-  supported.safety shape v
-
 /-- Siblings touch on both sides of the nested choice and within it. -/
 def touching (q : Int) : List SExpr :=
   [result 115 0, anyAt ⟨125,170⟩ [sumAt 126 q 1,result 159 0], result 170 1]
 
-private theorem touching_shape (q : Int) : Arms (touching q) :=
+private theorem touching_shape (q : Int) : ChoiceShape.Forest Leaf anyAt (touching q) :=
   .cons (Leaf.lit 115 0) (.fork (⟨125,170⟩ : Span)
     (.cons (Leaf.add 126 q 1) (.cons (Leaf.lit 159 0) .nil)) (.cons (Leaf.lit 170 1) .nil))
 
@@ -273,14 +254,14 @@ theorem touching_control :
       rw [observed_iff]
       decide +kernel
     obtain ⟨src,v,raw⟩ := obs
-    obtain ⟨ps,t,c,_,_,iff⟩ := (touching_shape 0).safety v
+    obtain ⟨ps,t,c,_,_,iff⟩ := supported.safety (touching_shape 0) v
     exact ⟨src,ps,t,v,c,raw,iff.mpr ⟨[0,1,0,1],raw,by decide,by simp⟩⟩
   · have obs : observed (graph [] (choice (touching SpockIR.i64max))) 0
         ([0,0,1].map (row "n"),true) := by
       rw [observed_iff]
       decide +kernel
     obtain ⟨src,v,raw⟩ := obs
-    obtain ⟨ps,t,c,_,_,iff⟩ := (touching_shape SpockIR.i64max).safety v
+    obtain ⟨ps,t,c,_,_,iff⟩ := supported.safety (touching_shape SpockIR.i64max) v
     refine ⟨src,ps,t,v,c,raw,fun safe => ?_⟩
     obtain ⟨_,clean,_⟩ := iff.mp safe
     simp [raw] at clean
