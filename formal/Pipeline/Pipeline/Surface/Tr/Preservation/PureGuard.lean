@@ -126,9 +126,10 @@ structure MethodAgreement (m : BlockAt.MethodSites) (u z : Span) (x : Nat) (stmt
 structure FileAgreement (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround)
     (m : BlockAt.MethodSites) (u z : Span) (x : Nat) (stmt : Span) (ps : TypeWrites) (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
     (src : Source) (t : TFull) : Prop where
-  names : ∃ last, Front.run (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) "demo" = .ok last ∧
+  names : ∃ last, Front.run (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) d.selection.key = .ok last ∧
     Mixed.Names (Capture.stepCx last) w.names
-  accepted : BlockAt.MethodSites.CorrespondsIn m.extent (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) src (w.types ++ ps) t
+  accepted : BlockAt.MethodSites.CorrespondsIn (name := d.selection.key) m.extent
+    (d.graph (m.ownedDecl o h u [bindSite x stmt e] (anyAt z es))) src (w.types ++ ps) t
   ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
   global : t.model.M.GlobalC
   paths : ReachTransport src t.model.M
@@ -140,9 +141,10 @@ structure FileAgreement (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround)
 structure ThresholdAgreement (limit : Int) (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround)
     (m : BlockAt.MethodSites) (u z : Span) (x : Nat) (stmt : Span) (ps : TypeWrites) (e : SExpr) (es : List SExpr) (w : LocalTail.Writes)
     (src : Source) (t : TFull) : Prop where
-  names : ∃ last, Front.run (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) "demo" = .ok last ∧
+  names : ∃ last, Front.run (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) d.selection.key = .ok last ∧
     Mixed.Names (Capture.stepCx last) w.names
-  accepted : BlockAt.MethodSites.CorrespondsIn m.extent (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) src (w.types ++ ps) t
+  accepted : BlockAt.MethodSites.CorrespondsIn (name := d.selection.key) m.extent
+    (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) src (w.types ++ ps) t
   ordered : OrderedFrom e src.layout es t.model.M.cfg t.model.M.next
   global : t.model.M.GlobalC
   paths : ReachTransport src t.model.M
@@ -164,7 +166,8 @@ theorem ThresholdAgreement.two {m u z x stmt ps e es w t}
 
 variable {limit : Int}
 
-private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalTail.Writes} (v : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) "demo" src)
+private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalTail.Writes}
+    (v : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e] (anyAt z es))) d.selection.key src)
     (walk : BlockAt.MethodSites.Traversal m u [bindSite x stmt e] (anyAt z es)
       (w.types ++ ps) w.names)
     (make : ∀ {id st}, Mixed.Reads id (Capture.stepCx st) (w.types ++ ps) →
@@ -183,7 +186,8 @@ private theorem close {m : BlockAt.MethodSites} {u z x stmt ps e es} {w : LocalT
   rw [exactModel]
   exact ordered
 
-theorem Returns.accepted_threshold {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src) :
+theorem Returns.accepted_threshold {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int}
+    (v : Valid (r.atThreshold limit d o h m u z p c q b) d.selection.key src) :
     ∃ t, ThresholdAgreement limit d o h m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
   obtain ⟨_,_,_,a⟩ := Returns.threshold_room v
   apply close v (a.traverse_decl (m := m) u)
@@ -201,7 +205,8 @@ theorem Returns.accepted_threshold {m : BlockAt.MethodSites} {u z : Span} {r : R
   obtain ⟨_,form⟩ := init
   exact composeChoice z p.binder p.stmt layout form (a.preserves_arms reads dispatch names layout)
 
-theorem Returns.accepted_file {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
+theorem Returns.accepted_file {m : BlockAt.MethodSites} {u z : Span} {r : Returns} {p : ActionSites} {c : Int}
+    (v : Valid (r.atFile d o h m u z p c q b) d.selection.key src) :
     ∃ t, FileAgreement d o h m u z p.binder p.stmt p.totals (p.init c) (r.arms p q b) (r.writes p) src t := by
   obtain ⟨t,a⟩ := Returns.accepted_threshold (limit := 2) (d := d) (o := o) (h := h)
     (m := m) (u := u) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v

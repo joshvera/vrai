@@ -40,19 +40,21 @@ theorem moved_valid : requestAt moved 1 ≠ graph ∧
     decide +kernel
 
 /-- Exercise cover and refutation on the same surrounding file. The
-second operand changes the graph and must be read and accepted afresh. -/
+second operand changes the graph and must be read and accepted afresh.
+The unary IR comparison is semantic. It uses the fixed reference IR
+and does not identify the source token with a captured IR name. -/
 def Outcomes (f : FileSites) : Prop :=
-  (∃ src t, Valid (requestAt f 1) "demo" src ∧ accept (requestAt f 1) "demo" = .ok t ∧
+  (∃ src t, Valid (requestAt f 1) f.exterior.selection.key src ∧ accept (requestAt f 1) f.exterior.selection.key = .ok t ∧
     checkLowering (Unary.run 1) t.model.M = true ∧
     checkCover src t.model.M 1 [[.int 0],[.int 1,.int 0]] = true ∧
     SourceSafe src ∧ SafeC t.model.M ∧ IRSafe (Unary.run 1)) ∧
-  (∃ src t, Valid (requestAt f 0) "demo" src ∧ accept (requestAt f 0) "demo" = .ok t ∧
+  (∃ src t, Valid (requestAt f 0) f.exterior.selection.key src ∧ accept (requestAt f 0) f.exterior.selection.key = .ok t ∧
     checkLowering (Unary.run 0) t.model.M = true ∧
     let tr := [Val.int 2,.int 1,.int 0]
     clean t.model.M tr = true ∧ replayC t.model.M tr = true ∧
     replayNamedInvC t.model.M tr 0 = true ∧ ¬ SourceSafe src)
 
-theorem outcomes {f : FileSites} (base : ∃ src, Valid (requestAt f 1) "demo" src) :
+theorem outcomes {f : FileSites} (base : ∃ src, Valid (requestAt f 1) f.exterior.selection.key src) :
     Outcomes f := by
   obtain ⟨s,v⟩ := (window_at base 0).mpr (by decide)
   obtain ⟨src,good⟩ := base

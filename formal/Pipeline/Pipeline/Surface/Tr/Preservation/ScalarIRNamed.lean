@@ -32,8 +32,8 @@ private theorem replay_test (m : Model) (tr : List Val) (i : Nat) :
 /-- Both truth values at the same checked endpoint. No relation between
 endpoint predicates is assumed. The validity and acceptance equations
 select the source request and the corresponding translated model. -/
-theorem named_results (v : Valid (requestAt f k) "demo" src)
-    (ok : accept (requestAt f k) "demo" = .ok t) (tr : List Val) (b : Bool) :
+theorem named_results (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (tr : List Val) (b : Bool) :
     let hit := SourceEnd src tr (fun r => predicate src.layout src.invariant r = some b)
     (hit ↔ CheckedEnd t.model.M tr (fun s => ∃ p, t.model.M.invs[0]? = some p ∧
       t.model.M.ev (Model.env s) p = .ok (.bool b))) ∧
@@ -60,8 +60,8 @@ theorem named_results (v : Valid (requestAt f k) "demo" src)
 
 /-- One accepted translation for all submitted traces and all indices.
 An out-of-range index cannot identify either a source or an IR violation. -/
-theorem named_iff (v : Valid (requestAt f k) "demo" src) :
-    ∃ t, accept (requestAt f k) "demo" = .ok t ∧ src.invariant.path = ["S","safe"] ∧
+theorem named_iff (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ src.invariant.path = ["S","safe"] ∧
       t.invNames = ["safe"] ∧ SpockIR.Ctx.load (Unary.program k) = .ok (Unary.run k) ∧
       Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       (Unary.run k).prog.model.invariants = [1] ∧
@@ -91,8 +91,8 @@ theorem named_iff (v : Valid (requestAt f k) "demo" src) :
 /-- A false named predicate and a failed expansion are different tests.
 At zero adjustment the two-step witness ends cleanly. For every k > 1
 some trace ends in overflow while the invariant holds there. -/
-theorem named_cases (v : Valid (requestAt f k) "demo" src)
-    (ok : accept (requestAt f k) "demo" = .ok t) :
+theorem named_cases (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) :
     let c := Unary.run k
     ((∃ tr i, replayNamedInvC t.model.M tr i = true) ↔ k = 0) ∧
     (k = 0 → replayNamedInvC t.model.M [.int 2,.int 1,.int 0] 0 = true ∧

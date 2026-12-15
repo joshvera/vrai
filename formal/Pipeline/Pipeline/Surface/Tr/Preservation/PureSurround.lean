@@ -42,8 +42,8 @@ namespace Returns
 the conclusion because acceptance alone does not enforce these spans. -/
 theorem move_file_iff {r : Returns} {d : Outer} {o : Nat} {h : Surround} {m : MethodSites}
     {u z : Span} {p : ActionSites} {c q b : Int} {src}
-    (v : Valid (r.atFile d o h m u z p c q b) "demo" src) (d' : Outer) (o' : Nat) (region : Span) :
-    (Valid (r.atFile d' o' {h with extent := region} m u z p c q b) "demo" src ∧
+    (v : Valid (r.atFile d o h m u z p c q b) d.selection.key src) (d' : Outer) (o' : Nat) (region : Span) :
+    (Valid (r.atFile d' o' {h with extent := region} m u z p c q b) d'.selection.key src ∧
       ∃ t t', FileAgreement d o h m u z p.binder p.stmt p.totals (p.init c)
           (r.arms p q b) (r.writes p) src t ∧
         FileAgreement d' o' {h with extent := region} m u z p.binder p.stmt p.totals (p.init c)
@@ -55,7 +55,7 @@ theorem move_file_iff {r : Returns} {d : Outer} {o : Nat} {h : Surround} {m : Me
   have move := MethodSites.move_file (d := d) (o := o) (p := h) (m := m) (b := u)
     (ss := [p.binding c]) (e := ChoiceList.anyAt z (r.arms p q b)) v d' o' region
   refine ⟨fun moved => move.mp moved.1,fun fit => ?_⟩
-  have v' : Valid (r.atFile d' o' {h with extent := region} m u z p c q b) "demo" src :=
+  have v' : Valid (r.atFile d' o' {h with extent := region} m u z p c q b) d'.selection.key src :=
     move.mpr fit
   obtain ⟨t,a⟩ := accepted_file v
   obtain ⟨t',a'⟩ := accepted_file v'

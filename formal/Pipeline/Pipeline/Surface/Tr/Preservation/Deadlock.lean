@@ -39,8 +39,8 @@ theorem Corresponds.expansion_agreement {key : String} (c : Corresponds (name :=
   obtain ⟨_,_,_,_,_,_,_,_,_,kept,_,agree⟩ := c
   exact retained_expansion kept agree
 
-theorem BlockAt.MethodSites.CorrespondsIn.expansion_agreement {region}
-    (c : BlockAt.MethodSites.CorrespondsIn region g src ps t) :
+theorem BlockAt.MethodSites.CorrespondsIn.expansion_agreement {region} {key : String}
+    (c : BlockAt.MethodSites.CorrespondsIn region g src ps t key) :
     ExpansionAgreement src t.model.M := by
   obtain ⟨_,_,_,_,_,_,_,_,_,kept,_,agree⟩ := c
   exact retained_expansion kept agree

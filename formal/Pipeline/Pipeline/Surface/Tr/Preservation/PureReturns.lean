@@ -99,7 +99,7 @@ theorem fixed (a : p.Placed c q b) : (standard p).Placed p c q b :=
 /-- All ordered writes stay in the method. The final expression must
 also leave room for the closing delimiter of this particular block. -/
 theorem threshold_room {limit : Int} {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
-    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src) :
+    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atThreshold limit d o h m u z p c q b) d.selection.key src) :
     m.Between h u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
       r.Within p m.extent z c q b := by
   obtain ⟨order,seq,_,_,inner,strictEnd,body⟩ := BlockAt.MethodSites.placed_threshold (k := limit)
@@ -127,7 +127,7 @@ theorem threshold_room {limit : Int} {d : BlockAt.Outer} {o : Nat} {h : BlockAt.
   exact Nat.le_trans inside.2.2 stop
 
 theorem file_room {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
-    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
+    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atFile d o h m u z p c q b) d.selection.key src) :
     m.Between h u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
       r.Within p m.extent z c q b :=
   threshold_room (limit := 2) (d := d) (o := o) (h := h) (m := m) (u := u)

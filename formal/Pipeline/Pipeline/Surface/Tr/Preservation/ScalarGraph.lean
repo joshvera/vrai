@@ -42,7 +42,7 @@ private def unary (k : Int) : SExpr :=
 private def init := unary 1
 
 /-- Vary the file and the operand independently. The step sites remain
-fixed. The exterior still selects a single model named demo. -/
+fixed. The exterior supplies the selected model name. -/
 def requestAt (f : FileSites) (k : Int) : Graph :=
   f.exterior.graph (step.threshold 2 f.owner f.methods ⟨112,286⟩
     [bindSite sites.binder sites.stmt (unary k)] (anyAt ⟨155,280⟩ (returns.arms sites 1 2)))
@@ -95,7 +95,7 @@ private theorem placement : returns.Within sites step.extent z (-1) 1 2 := by
 
 variable {f : FileSites} {k : Int} {src : Source}
 
-theorem operand_bounds (v : Valid (requestAt f k) "demo" src) :
+theorem operand_bounds (v : Valid (requestAt f k) f.exterior.selection.key src) :
     0 ≤ k ∧ i64 k = true ∧ i64 (-k) = true := by
   obtain ⟨_,_,_,_,arg,_⟩ := Returns.inferred (d := f.exterior) (o := f.owner) (h := f.methods)
     (m := step) (limit := 2) (u := u) (x := sites.binder) (stmt := sites.stmt)
@@ -166,7 +166,7 @@ private theorem build {k : Int} (fit : i64 k = true) {s : Schema} {id st} (hits 
 
 /-- The checker visits both unary sites before the binding. Keep the actual
 resolutions and the precise translated model in addition to ordered events. -/
-theorem agreement_at (v : Valid (requestAt f k) "demo" src) :
+theorem agreement_at (v : Valid (requestAt f k) f.exterior.selection.key src) :
     ∃ t, ThresholdAgreement 2 f.exterior f.owner f.methods step u z sites.binder sites.stmt
       start (unary k) (returns.arms sites 1 2) marks src t ∧ t.model.M = targetAt (-k) := by
   obtain ⟨t,next,c,label,model,⟨order,eq⟩,resolved⟩ := MethodSites.realize_threshold
@@ -210,8 +210,8 @@ theorem recognized {s} (ok : Dump.recognize s = some .lt) :
 
 /-- The range comes from the independent syntax check, including the
 positive operand. A representable result alone would allow -2^63. -/
-theorem window_at (base : ∃ src, Valid (requestAt f 1) "demo" src) (k : Int) :
-    (∃ src, Valid (requestAt f k) "demo" src) ↔ 0 ≤ k ∧ k ≤ SpockIR.i64max := by
+theorem window_at (base : ∃ src, Valid (requestAt f 1) f.exterior.selection.key src) (k : Int) :
+    (∃ src, Valid (requestAt f k) f.exterior.selection.key src) ↔ 0 ≤ k ∧ k ≤ SpockIR.i64max := by
   constructor
   · rintro ⟨_,v⟩
     obtain ⟨lo,fit,_⟩ := operand_bounds v
@@ -244,7 +244,7 @@ theorem window_at (base : ∃ src, Valid (requestAt f 1) "demo" src) (k : Int) :
       rfl
     obtain ⟨src,v⟩ := base
     have wf : wellFormed (requestAt f k) := v.2.1
-    have eq : (bounded (requestAt f k) "demo").isSome = (bounded (requestAt f 1) "demo").isSome := by
+    have eq : (bounded (requestAt f k) f.exterior.selection.key).isSome = (bounded (requestAt f 1) f.exterior.selection.key).isSome := by
       have items (a : Int) : (step.threshold 2 f.owner f.methods u [bindingAt a] choice).items =
           [f.methods.start.2,(step.header u [bindingAt a] choice).2,f.methods.allowed.2,
             (f.methods.safeAt 2).2] := rfl
@@ -257,7 +257,7 @@ theorem window_at (base : ∃ src, Valid (requestAt f 1) "demo" src) (k : Int) :
         Option.any_bind,Function.comp_def,Option.any_some]
       rfl
     obtain ⟨a,hit⟩ := Option.isSome_iff_exists.mp (eq.trans (by
-      change (bounded (requestAt f 1) "demo").isSome = true
+      change (bounded (requestAt f 1) f.exterior.selection.key).isSome = true
       rw [bounded_iff.mpr v]; rfl))
     exact ⟨a,bounded_iff.mp hit⟩
 
@@ -267,7 +267,7 @@ theorem window (k : Int) :
 
 /-- Only source evaluation can erase the unary site. The operand must
 succeed before negation and the two additions still check separately. -/
-theorem rows_at (v : Valid (requestAt f k) "demo" src) (n : Int) :
+theorem rows_at (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int) :
     successors src (row "n" n) =
       if i64 (n+1) && i64 (n+1 + -k) then
         if i64 (n+1 + -k + 1) then
@@ -301,7 +301,7 @@ open ScalarDemo (sourceReach typedReach admitted)
 
 /-- On every complete expansion the restored last arm advances by
 1 - k. The fixed Int64 interval forces that stride to vanish. -/
-theorem stationary_at (v : Valid (requestAt f k) "demo" src)
+theorem stationary_at (v : Valid (requestAt f k) f.exterior.selection.key src)
     (clean : ∀ n, sourceReach src (row "n" n) → expansion (successors src (row "n" n)) ≠ none) :
     k = 1 := by
   obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed
@@ -334,7 +334,7 @@ theorem stationary_at (v : Valid (requestAt f k) "demo" src)
 
 /-- The only safe operand is exactly the captured one. For every other
 valid operand some complete path reaches a failing expansion. -/
-theorem classified (v : Valid (requestAt f k) "demo" src) :
+theorem classified (v : Valid (requestAt f k) f.exterior.selection.key src) :
     ∃ t, ThresholdAgreement 2 f.exterior f.owner f.methods step u z sites.binder sites.stmt
         start (unary k) (returns.arms sites 1 2) marks src t ∧ t.model.M = targetAt (-k) ∧
       (SourceSafe src ↔ k = 1) ∧ (Pipeline.SafeC t.model.M ↔ k = 1) ∧
@@ -391,7 +391,7 @@ theorem two :
 
 /-- The second arm remains enabled throughout the descent. Each source
 step uses a complete expansion and an admitted destination. -/
-theorem descend (v : Valid (requestAt f 2) "demo" src) :
+theorem descend (v : Valid (requestAt f 2) f.exterior.selection.key src) :
     sourceReach src (row "n" SpockIR.i64min) ∧
     predicate src.layout src.invariant (row "n" SpockIR.i64min) = some true ∧
     successors src (row "n" SpockIR.i64min) = ([],true) := by
@@ -460,7 +460,7 @@ theorem underflow :
 
 /-- Collection preserves the full ordered list when clean. A source error
 corresponds to an actual checked overflow, even with surviving returns. -/
-theorem expansions (v : Valid (requestAt f k) "demo" src) (n : Int) :
+theorem expansions (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int) :
     (∃ ns : List Int, expansion (successors src (row "n" n)) = some (ns.map (row "n")) ∧
       (Dump.Unary.run k).successors (state n) = .ok (ns.map state)) ∨
     (expansion (successors src (row "n" n)) = none ∧
@@ -477,7 +477,7 @@ theorem expansions (v : Valid (requestAt f k) "demo" src) (n : Int) :
 
 /-- Only complete source expansions advance the path. The actual IR
 constraint admits every destination and source stuttering adds no edge. -/
-theorem ir_path (v : Valid (requestAt f k) "demo" src) {n : Int}
+theorem ir_path (v : Valid (requestAt f k) f.exterior.selection.key src) {n : Int}
     (path : sourceReach src (row "n" n)) : IRReach (Dump.Unary.run k) (state n) := by
   have v2 := v
   unfold requestAt at v2
@@ -510,8 +510,8 @@ theorem ir_path (v : Valid (requestAt f k) "demo" src) {n : Int}
 /-- Exact classification for the independently valid unary family. The
 named invariant alone misses all the expansion failures at k > 1.
 Only the k = 1 direction uses a positive IR safety proof. -/
-theorem classified_ir (v : Valid (requestAt f k) "demo" src) :
-    ∃ t, accept (requestAt f k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem classified_ir (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       t.model.M = targetAt (-k) ∧
       SpockIR.Ctx.load (Dump.Unary.program k) = .ok (Dump.Unary.run k) ∧
       checkLowering (Dump.Unary.run k) t.model.M = true ∧
@@ -548,7 +548,7 @@ open SpockIR (i64max)
 
 /-- Reflect every constrained IR state, including an origin where the
 next expansion fails. Only incoming edges must have collected cleanly. -/
-theorem ir_reflect (v : Valid (requestAt f k) "demo" src) {s} (h : IRReach (Dump.Unary.run k) s) :
+theorem ir_reflect (v : Valid (requestAt f k) f.exterior.selection.key src) {s} (h : IRReach (Dump.Unary.run k) s) :
     ∃ n, s = state n ∧ sourceReach src (row "n" n) := by
   have v2 := v
   unfold requestAt at v2
@@ -567,7 +567,7 @@ theorem ir_reflect (v : Valid (requestAt f k) "demo" src) {s} (h : IRReach (Dump
       exact ⟨j,rfl,.step path (.inl ⟨⟨_,clean,List.mem_map_of_mem hj⟩,(preds j).1⟩)⟩
     · rw [err] at eq; contradiction
 
-theorem ir_iff (v : Valid (requestAt f k) "demo" src) (n : Int) :
+theorem ir_iff (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int) :
     IRReach (Dump.Unary.run k) (state n) ↔ sourceReach src (row "n" n) := by
   refine ⟨fun h => ?_,ir_path v⟩
   obtain ⟨j,eq,path⟩ := ir_reflect v h
@@ -576,7 +576,7 @@ theorem ir_iff (v : Valid (requestAt f k) "demo" src) (n : Int) :
 
 /-- The only raw survivors of a dirty choice occur at zero adjustment
 and MAX-1. The initializer can fail too, but leaves no candidates. -/
-private theorem dirty (v : Valid (requestAt f k) "demo" src) {n j : Int}
+private theorem dirty (v : Valid (requestAt f k) f.exterior.selection.key src) {n j : Int}
     (err : (successors src (row "n" n)).2 = true)
     (mem : row "n" j ∈ (successors src (row "n" n)).1) :
     k = 0 ∧ n = i64max-1 ∧ (j = 1 ∨ j = i64max) := by
@@ -598,7 +598,7 @@ private theorem dirty (v : Valid (requestAt f k) "demo" src) {n j : Int}
     rw [ite_eq_right bad] at mem
     cases mem
 
-private theorem upto (v : Valid (requestAt f 0) "demo" src) :
+private theorem upto (v : Valid (requestAt f 0) f.exterior.selection.key src) :
     sourceReach src (row "n" (i64max-1)) ∧ sourceReach src (row "n" 1) := by
   have v2 := v
   unfold requestAt at v2
@@ -640,7 +640,7 @@ theorem max_excluded : ¬ IRReach (Dump.Unary.run 0) (state i64max) := by
 
 /-- Typed NextC uses raw membership. A step from a failed expansion
 can add MAX at k = 0. That state has no raw successor of its own. -/
-private theorem typed_cover (v : Valid (requestAt f k) "demo" src) {m : Pipeline.Model}
+private theorem typed_cover (v : Valid (requestAt f k) f.exterior.selection.key src) {m : Pipeline.Model}
     (model : m = targetAt (-k))
     (agree : ∀ n, Same "n" (successors src (row "n" n)) (m.evA (targetEnv n) m.next))
     {s} (h : typedReach m s) :
@@ -682,8 +682,8 @@ private theorem typed_cover (v : Valid (requestAt f k) "demo" src) {m : Pipeline
 
 /-- Sharp boundary for ordinary typed reachability. The extra typed
 state is real, even though no complete source or IR edge leads to it. -/
-theorem typed_iff (v : Valid (requestAt f k) "demo" src) {t}
-    (ok : accept (requestAt f k) "demo" = .ok t) (s : Val) :
+theorem typed_iff (v : Valid (requestAt f k) f.exterior.selection.key src) {t}
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (s : Val) :
     typedReach t.model.M s ↔
       (∃ n, s = .int n ∧ IRReach (Dump.Unary.run k) (state n)) ∨
         (k = 0 ∧ s = .int i64max) := by
@@ -712,8 +712,8 @@ theorem typed_iff (v : Valid (requestAt f k) "demo" src) {t}
 /-- Classify failing origins separately from clean destinations.
 Every reachable IR state has both a source row and an accepted typed
 state. The extra typed state also fails on expansion. -/
-theorem reachable (v : Valid (requestAt f k) "demo" src) :
-    ∃ t, accept (requestAt f k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem reachable (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       t.model.M = targetAt (-k) ∧ checkLowering (Dump.Unary.run k) t.model.M = true ∧
       (∀ s, IRReach (Dump.Unary.run k) s ↔
         ∃ n, s = state n ∧ sourceReach src (row "n" n) ∧ typedReach t.model.M (.int n)) ∧

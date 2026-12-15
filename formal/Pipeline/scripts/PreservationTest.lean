@@ -21,6 +21,7 @@ import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
 import Pipeline.Surface.Tr.Preservation.SelectorControl
 import Pipeline.Surface.Tr.Preservation.SelectionReplay
+import Pipeline.Surface.Tr.Preservation.SelectionLayout
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
@@ -667,6 +668,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``template, ``SelectorControl.selected, ``SelectorControl.stale_selector,
       ``bounded_at, ``reselect, ``SelectorControl.crossed_export, ``SelectorControl.replay,
       ``SelectorControl.shadow, ``SelectorControl.duplicate,
+      ``SelectorControl.moved_replay, ``SelectorControl.moved_outcomes,
       ``Corresponds.expansion_agreement,
       ``BlockAt.MethodSites.CorrespondsIn.expansion_agreement,
       ``ExpansionAgreement.deadlock, ``ExpansionAgreement.enabled,

@@ -194,6 +194,16 @@ theorem exact_target {f : FileSites} {src} (v : Valid (inputAt f) "demo" src) :
       t.model.M = target ∧ (SourceSafe src ↔ Pipeline.SafeC t.model.M) := by
   change Valid (beyond.atThreshold 2 f.exterior f.owner f.methods across
     ⟨73,250⟩ ⟨140,249⟩ near (-1) 1 2) "demo" src at v
+  -- The captured signed fixture fixes the name. Admission of this
+  -- single-model graph forces that selection before we reuse the generic proof.
+  have key : f.exterior.selection.key = "demo" := by
+    by_cases ne : f.exterior.selection.key = "demo"
+    · exact ne
+    have h := v.1
+    simp only [Returns.atThreshold,BlockAt.Outer.graph,BlockAt.Outer.file,read,
+      List.filterMap_cons,List.filterMap_nil] at h
+    simp [show f.exterior.model.name.text = f.exterior.selection.key from rfl,ne,guard,failure] at h
+  rw [← key] at v ⊢
   obtain ⟨t,agree⟩ := Returns.accepted_threshold v
   obtain ⟨last,id,front,_,layout,reads,_,accepted,_,kept,intTy,_⟩ := agree.accepted
   obtain ⟨other,h,names⟩ := agree.names

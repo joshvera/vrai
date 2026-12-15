@@ -12,7 +12,7 @@ open BlockAt (MethodSites Surround Outer)
 
 variable {d : Outer} {o : Nat} {p : Surround} {m : MethodSites} {b : Span} {a : Sites} {q : Int} {src : Source}
 
-theorem fits_file (v : Valid (a.atFile d o p m b q) "demo" src) : i64 q = true := by
+theorem fits_file (v : Valid (a.atFile d o p m b q) d.selection.key src) : i64 q = true := by
   have run : read (m.owned o p b (a.body q) a.result) "demo" = some src := (d.read_eq _).symm.trans v.1
   unfold MethodSites.owned Witness.withMethods read at run
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
@@ -67,14 +67,14 @@ private theorem size_eq (m : MethodSites) (b : Span) (a : Sites) (q : Int) (fit 
   rfl
 
 theorem valid_file (a : Sites) (d : Outer) (o : Nat) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :
-    (∃ src, Valid (a.atFile d o p m b q) "demo" src) ↔ wellFormed (a.atFile d o p m b q) ∧ i64 q = true := by
+    (∃ src, Valid (a.atFile d o p m b q) d.selection.key src) ↔ wellFormed (a.atFile d o p m b q) ∧ i64 q = true := by
   constructor
   · rintro ⟨src,v⟩
     exact ⟨v.2.1,fits_file v⟩
   · rintro ⟨wf,fit⟩
     have wf' : wellFormed (a.atFile d o p m b q) = wellFormed (request 0) :=
       Eq.trans wf (by decide +kernel)
-    have ok : (bounded (a.atFile d o p m b q) "demo").isSome = (bounded (request 0) "demo").isSome := by
+    have ok : (bounded (a.atFile d o p m b q) d.selection.key).isSome = (bounded (request 0) "demo").isSome := by
       have methods (o : Nat) (p : Surround) (m : MethodSites) (b ss e) : (m.ownedDecl o p b ss e).items =
           [p.start.2,(m.header b ss e).2,p.allowed.2,p.safe.2] := rfl
       change _ = (bounded (MethodSites.standard.owned 42 .standard ⟨112,233⟩ (stmts 0) useX) "demo").isSome
@@ -97,7 +97,7 @@ theorem valid_owned (a : Sites) (o : Nat) (p : Surround) (m : MethodSites) (b : 
 /-- Reuse one successful structural walk for every integer literal and
 every enclosing position. The overwritten initializer stays strict. -/
 theorem file_window (wf : wellFormed (a.atFile d o p m b 0)) (d' : Outer) (o' : Nat) (t : Span) (q : Int) :
-    (∃ src, Valid (a.atFile d' o' {p with extent := t} m b q) "demo" src) ↔
+    (∃ src, Valid (a.atFile d' o' {p with extent := t} m b q) d'.selection.key src) ↔
       i64 q = true ∧ MethodSites.FitsFile d' p o' t := by
   rw [valid_file, and_comm]
   have same : wellFormed (a.atFile d o p m b q) := wf
@@ -198,10 +198,10 @@ theorem trace (wf : wellFormed (a.input q)) :
     Trace (a.body q) a.result a.writes a.paths :=
   trace_at (b := ⟨112,233⟩) wf
 
-theorem accepted_file (v : Valid (a.atFile d o p m b q) "demo" src) :
-    ∃ t, MethodSites.CorrespondsIn m.extent (a.atFile d o p m b q) src a.writes t ∧ t.invNames = ["safe"] ∧
+theorem accepted_file (v : Valid (a.atFile d o p m b q) d.selection.key src) :
+    ∃ t, MethodSites.CorrespondsIn (name := d.selection.key) m.extent (a.atFile d o p m b q) src a.writes t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target (step q) ∧
-      ∃ last, Front.run (a.atFile d o p m b q) "demo" = .ok last ∧
+      ∃ last, Front.run (a.atFile d o p m b q) d.selection.key = .ok last ∧
         (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") := by
   obtain ⟨t,c,names,model,last,front,locals⟩ :=
     MethodSites.accepted_file (trace_file v.2.1) v (next := step q)

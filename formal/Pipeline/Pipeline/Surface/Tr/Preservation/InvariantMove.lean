@@ -141,14 +141,14 @@ theorem placement (wf : wellFormed (a.atFile d o p m b q)) (c : Comparison) :
     exact MethodSites.file_checks.mpr ⟨i,s,l,(placed p c r).mpr fit,f,order⟩
 
 /-- No second selection, typing derivation or well-formedness premise. -/
-theorem valid (v : Valid (a.atFile d o p m b q) "demo" src) (c : Comparison) :
-    Valid (a.atFile d o (c.put p) m b q) "demo" (a.rebind (c.put p) m b q src) ↔
+theorem valid (v : Valid (a.atFile d o p m b q) d.selection.key src) (c : Comparison) :
+    Valid (a.atFile d o (c.put p) m b q) d.selection.key (a.rebind (c.put p) m b q src) ↔
       c.Fits p.invariant.block :=
   (valid_rebind v _ _ _ _ _ _).trans (placement v.2.1 c)
 
 /-- The same model, with the actual retained declarations at each site.
 The reverse implication uses target validity. Raw checker refusal is separate. -/
-theorem relocate (v : Valid (a.atFile d o p m b q) "demo" src) (c : Comparison) :
+theorem relocate (v : Valid (a.atFile d o p m b q) d.selection.key src) (c : Comparison) :
     let other := a.rebind (c.put p) m b q src
     (∃ u w, PreservedFile a d o p m b q src u ∧
       PreservedFile a d o (c.put p) m b q other w ∧ u.model.M = w.model.M ∧
@@ -190,7 +190,7 @@ theorem overlap (q : Int) (fit : i64 q = true) :
   intro g
   constructor
   · unfold g
-    rw [read_methods original _ q .standard _ 42 _ .standard _ .standard _ ⟨112,233⟩ _,v.1]
+    erw [read_methods original _ q .standard .standard 42 _ .standard _ .standard _ ⟨112,233⟩ _,v.1]
     rfl
   · cases hb : bounded g "demo" with
     | none => rfl
