@@ -30,6 +30,7 @@ import Pipeline.Surface.Tr.Preservation.ChoiceBounds
 import Pipeline.Surface.Tr.Preservation.SelectedForest
 import Pipeline.Surface.Tr.Preservation.StateEntry
 import Pipeline.Surface.Tr.Preservation.HelperArgs
+import Pipeline.Surface.Tr.Preservation.InlineResolution
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -812,6 +813,19 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``HelperArgs.bind_evaluates,
       ``HelperArgs.missing_actual,
       ``HelperArgs.argument_control,
+      ``InlineResolution.Found.read,
+      ``InlineResolution.wrong_instance,
+      ``InlineResolution.dispatch,
+      ``InlineResolution.Layouts.params,
+      ``InlineResolution.Ready.lookup,
+      ``InlineResolution.resolve,
+      ``InlineResolution.free_call,
+      ``InlineResolution.self_call,
+      ``InlineResolution.missing_receiver,
+      ``InlineResolution.missing_signature,
+      ``InlineResolution.shifted_method,
+      ``InlineResolution.shifted_eval,
+      ``InlineResolution.overflow_control,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,
