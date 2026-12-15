@@ -8,7 +8,7 @@ from gate import require
 
 REVISION = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
 SNAPSHOT_BYTES = 1 << 20
-PAIR = {"InteropVeil.toTrans.eq_def", "InteropVeil.ofTrans.eq_def"}
+PAIR = frozenset(gate.EQUATIONS)
 KINDS = {"axiomInfo", "defnInfo", "thmInfo", "opaqueInfo", "quotInfo", "inductInfo",
          "ctorInfo", "recInfo"}
 # Only fixed messages can leave the service. No exception text, names or counts from logs.
@@ -127,39 +127,21 @@ def compare(build, snapshot, inputs):
     return "exact" if gate.inventory_digest(parsed) == observed else "disagreement"
 
 
-def comparison_roots(case):
-    require(case in ("parent", "candidate"), "foreign subject")
-    return gate.OLD + tuple(sorted(PAIR)) + (gate.NEW if case == "candidate" else ())
-
-
-def comparison_fingerprint(build, case):
-    """Require the exact diagnostic inventory before attempting the import."""
-    roots = comparison_roots(case)
-    # The parent parser already checks every row and fingerprints the entire
-    # unmodified log inventory, including all rejected extras and their axioms.
-    try:
-        gate.reports(build, 0, "parent")
-    except gate.ParentInventoryError as error:
-        require(not error.missing and error.extra == set(roots) - set(gate.OLD),
-                "comparison identities")
-        return error.fingerprint
-    else:
-        raise ValueError("comparison identities")
-
-
 def comparison_rows(build, snapshot, inputs, previous):
-    """Corroborate a strict refusal without changing the receipt-producing parser."""
+    """Require the independent kernel walk to match the complete source-only build."""
     case = inputs["case"]
-    roots = comparison_roots(case)
+    roots = gate.source_only_roots(case)
     require((case == "parent") == (previous is None), "wrong comparison order")
     require(inputs["mode"] == "source-only" and inputs["argv"] == ["lake", "--no-cache", "build"],
             "wrong build argv")
     require(inputs["build"] == gate.digest(build), "build drift")
     require(inputs["baseline"] == gate.inventory_digest(previous), "comparison baseline drift")
-    _, rows = observation(snapshot, gate.inventory_digest(inputs), case, roots)
+    literals, rows = observation(snapshot, gate.inventory_digest(inputs), case, roots)
+    require(all(r["present"] and r["kind"] == "thmInfo" and not r["internal"]
+                for r in literals.values()), "expected theorem")
     require(set(rows) == set(roots) and gate.inventory_digest(rows) == inputs["fingerprint"],
             "comparison fingerprint")
     if previous is not None:
-        require({n: rows[n] for n in comparison_roots("parent")} == previous,
+        require({n: rows[n] for n in gate.SOURCE_PARENT} == previous,
                 "shared dependencies changed")
     return rows

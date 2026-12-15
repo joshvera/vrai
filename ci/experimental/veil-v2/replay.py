@@ -129,7 +129,8 @@ def replay(root, selected, case="parent", previous=None):
     # Preserve the original parser observation even if the independent import fails.
     progress(work, "parse")
     if comparing:
-        fingerprint = inventory.comparison_fingerprint(raw, case)
+        rows = gate.source_only_rows(raw, build.returncode, case, previous, mode=mode, argv=argv)
+        fingerprint = gate.inventory_digest(rows)
     else:
         hosted.save(work/"shape.json", shape(raw))
     del raw
@@ -146,7 +147,7 @@ def replay(root, selected, case="parent", previous=None):
     template = template.replace("[CASE]", case)
     roots = gate.OLD
     if comparing:
-        roots = inventory.comparison_roots(case)
+        roots = gate.source_only_roots(case)
         template += TEMPLATE.with_name("Equations.lean.in").read_text()
     source = private/"Inventory.lean"
     with source.open("x") as out:
@@ -190,7 +191,7 @@ def replay(root, selected, case="parent", previous=None):
     if output:
         gate.clean_output(output, observer.returncode)
     if comparing:
-        require(output.splitlines().count(b"VEIL-EQUATIONS-CHECKED") == 1, "equation check")
+        require(output.splitlines().count(b"VEIL-STRICT-EQUATIONS-CHECKED") == 1, "equation check")
     del output
     progress(work, "snapshot")
     evidence = snapshot(directory, original)
@@ -392,15 +393,15 @@ def comparison_status(work, selected):
         for error in extra["build_errors"]:
             print(f"Candidate build diagnostic: {error}")
     if success:
-        print("Compared 65 parent and 69 candidate theorems. Both equation types, shared "
-              "dependencies and four audited additions matched. Strict inventory still refused.")
+        print("Strict source-only inventory accepted 65 parent and 69 candidate theorems. Both equation types, "
+              "shared dependencies and four audited additions matched. Experimental only, no receipt.")
     else:
         print(f"Comparison incomplete subject={subject} stage={stage} exit={status} class={category}")
     export_diagnostic(work, selected, "compared" if success else "incomplete", stage=stage,
                       subject=subject, parent=gate.PARENT, candidate=gate.HEAD, audit=gate.AUDIT,
                       observer_exit=status if subject != "service" else None,
                       observer_class=category if subject != "service" else None,
-                      strict_inventory="refused" if success else "unconfirmed", **extra)
+                      strict_inventory="accepted" if success else "unconfirmed", **extra)
     return 0 if success else 1
 
 
