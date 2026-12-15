@@ -21,6 +21,9 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
   let cases : List (Expr × Option Ty × Ty) := [
     (make [n, n], none, .rational),
     (decimal "0.1", some .rational, .rational),
+    (decimal "-1.5", some .rational, .rational),
+    (decimal "-9223372036854775808.0", some .rational, .rational),
+    (decimal "-1.0f32", none, .float 32),
     (decimal "2e+1", some (.float 32), .float 32),
     (decimal "1.0f16", none, .float 16),
     (.mk (.charLit 'O') default, none, .char),
@@ -38,6 +41,8 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
   let invalid : List (Expr × Option Ty) := [
     (make [n], none), (make [n, b], none),
     (decimal "1.0f16", some .rational), (decimal "1.0f16", some (.float 32)),
+    (decimal "9223372036854775808.0", some .rational),
+    (decimal "-9223372036854775809.0", some .rational), (decimal "--1.5", none),
     (decimal "1e19", some .rational), (decimal "1e-19", some .rational),
     (decimal "1e39", some .rational), (decimal "1.2.3", none),
     (.mk (.binary .add (decimal "0.5f32") b) default, none),

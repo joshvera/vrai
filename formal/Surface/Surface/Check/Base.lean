@@ -475,7 +475,11 @@ def decimalType? (raw : String) (want : Option Ty) : Option Ty := do
       let e := if e.startsWith "+" then (e.drop 1).toString else e
       pure (m, ← e.toInt?)
     | _ => none
-  let (whole, frac) ← match mantissa.splitOn "." with
+  -- The parser folds a leading minus into the Float token, including in
+  -- Rational context. Keep its sign for the asymmetric signed i64 limits.
+  let negative := mantissa.startsWith "-"
+  let magnitude := if negative then (mantissa.drop 1).toString else mantissa
+  let (whole, frac) ← match magnitude.splitOn "." with
     | [w] => some (w, "")
     | [w, f] => some (w, f)
     | _ => none
@@ -491,7 +495,8 @@ def decimalType? (raw : String) (want : Option Ty) : Option Ty := do
       let den := 10 ^ (-scale).toNat
       guard (num < 2^127)
       let common := Nat.gcd num den
-      guard (num / common < 2^63 && den / common < 2^63)
+      let limit : Nat := if negative then 2^63 else 2^63 - 1
+      guard (num / common <= limit && den / common < 2^63)
     return .rational
   let fallback := match want with | some (.float w) => w | _ => 64
   return .float (width.getD fallback)

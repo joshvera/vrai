@@ -17,8 +17,10 @@ for seed in $(seq "$first" "$last"); do
   ./target/release/examples/ast_dump --types $(cat "$work/list.txt") > "$work/$seed.jsonl"
   python3 ../tools/surface/mutants.py --clean $(cat "$work/files.txt")
   "$surface" d0 "$work/$seed.jsonl" 150 > "$work/$seed.txt" || status=1
+  grep -E '^D0 ' "$work/$seed.txt" || true
   echo "seed $seed: $(tail -1 "$work/$seed.txt")"
   "$surface" d05 "$work/$seed.jsonl" 1000 2>/dev/null > "$work/$seed-types.txt" || status=1
+  grep -E '^type ' "$work/$seed-types.txt" || true
   echo "seed $seed: $(tail -1 "$work/$seed-types.txt")"
 done
 exit $status
