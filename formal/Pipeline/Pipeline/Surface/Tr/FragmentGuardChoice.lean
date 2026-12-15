@@ -199,6 +199,8 @@ private theorem finish {file : SourceFile} {ρ : Fragment.Env}
     (small : charge src.layout h ss ≤ 256) :
     k ≤ 770 ∧ ∃ last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
+      PlainScope last ∧ NamedLt.Plain last ∧
+      (∀ j, last.names.get? src.layout.state = some (.def_ j) → Scalar src.layout j last) ∧
       LocalGuards.Recorded src.layout h w last ∧
       (∀ d, k ≤ d → ∃ a, atChoice h last ss rs sp d = .ok a ∧
         Emits (NamedLt.bound h last) rs ss d a.a) ∧
@@ -279,13 +281,14 @@ private theorem finish {file : SourceFile} {ρ : Fragment.Env}
     obtain ⟨_,_,_,_,_,_,_,_,_,_,_,names,_⟩ := kept
     have slot := (r.lower.result.full_layout full names).1
     exact (Prod.mk.inj (Except.ok.inj (slot.symm.trans (r.state_of scalar)))).2
-  exact ⟨limit,last,t,r.front,full,r.acceptEq.trans full,typed,kept,state,recorded,run,entry⟩
+  refine ⟨limit,last,t,r.front,full,r.acceptEq.trans full,typed,kept,state,scope,r.plain,?_,recorded,run,entry⟩
+  intro j hit
+  cases owner.symm.trans hit
+  exact scalar
 
-/-- Extend the list endpoint to any number of supported guards in a
-receiver action. Validity supplies the binder check, arm and site facts,
-guard inferences and total budget. The model keeps every request and
-emits the guard spine followed by the exact ordered literal alternatives. -/
-theorem complete_guarded {bs : List _root_.Surface.Binder}
+/-- Retain the selected path, final annotation scope and concrete scalar
+layout for consumers that reconstruct a preservation derivation. -/
+theorem complete_guarded_context {bs : List _root_.Surface.Binder}
     (v : Valid g m src) (init : Initialization src.init.decl.body)
     (allow : Comparison.Body src.constraint.decl.body) (inv : Comparison.Body src.invariant.decl.body)
     (has : src.next.decl.selfParam.isSome = true)
@@ -293,6 +296,8 @@ theorem complete_guarded {bs : List _root_.Surface.Binder}
     (seq : Guards rs ss w k) :
     k ≤ 770 ∧ ∃ n last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
+      headerPath (n,src.next.decl) = src.next.path ∧ PlainScope last ∧ NamedLt.Plain last ∧
+      (∀ j, last.names.get? src.layout.state = some (.def_ j) → Scalar src.layout j last) ∧
       LocalGuards.Recorded src.layout (n,src.next.decl) w last ∧
       Emits (NamedLt.bound (n,src.next.decl) last) rs ss 1000 t.model.M.next := by
   obtain ⟨file,n,hf,mem,path,act,others⟩ := Comparison.headers v init allow inv
@@ -310,9 +315,9 @@ theorem complete_guarded {bs : List _root_.Surface.Binder}
   have placed := (header_ranges v.2.1 hf).1 h mem
   have sites : Sites sp rs := sites_of_location (sp := sp) (rs := rs) (placed.tail shape)
   obtain ⟨len,inputs⟩ := seq.inputs ((signature_inputs v hf).typed h mem) has line
-  obtain ⟨limit,last,t,front,full,ok,typed,kept,state,recorded,run,entry⟩ :=
+  obtain ⟨limit,last,t,front,full,ok,typed,kept,state,scope,plain,scalar,recorded,run,entry⟩ :=
     finish (h := h) (sp := sp) (outer := outer) (rs := rs) v hf mem act others has shape arms sites seq inputs (by omega)
-  refine ⟨limit,n,last,t,front,full,ok,typed,kept,state,recorded,?_⟩
+  refine ⟨limit,n,last,t,front,full,ok,typed,kept,state,path,scope,plain,scalar,recorded,?_⟩
   have key : src.next.resolved = (h.2,0,headerKey h) := by
     unfold Binding.resolved
     rw [← path]
@@ -327,5 +332,24 @@ theorem complete_guarded {bs : List _root_.Surface.Binder}
   have same : next = a := Except.ok.inj (hit.symm.trans (entry.trans success))
   rw [eq,same]
   exact order
+
+/-- Extend the list endpoint to any number of supported guards in a
+receiver action. Validity supplies the binder check, arm and site facts,
+guard inferences and total budget. The model keeps every request and
+emits the guard spine followed by the exact ordered literal alternatives. -/
+theorem complete_guarded {bs : List _root_.Surface.Binder}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    (allow : Comparison.Body src.constraint.decl.body) (inv : Comparison.Body src.invariant.decl.body)
+    (has : src.next.decl.selfParam.isSome = true)
+    (shape : src.next.decl.body = .mk ss (.mk (.any bs (.arms (rs.map IntRecord.term))) sp) outer)
+    (seq : Guards rs ss w k) :
+    k ≤ 770 ∧ ∃ n last t, Front.run g m = .ok last ∧ trFull last = .ok t ∧ accept g m = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
+      LocalGuards.Recorded src.layout (n,src.next.decl) w last ∧
+      Emits (NamedLt.bound (n,src.next.decl) last) rs ss 1000 t.model.M.next := by
+  obtain ⟨limit,n,last,t,front,full,ok,typed,kept,state,_,_,_,_,recorded,order⟩ :=
+    complete_guarded_context (rs := rs) (ss := ss) (sp := sp) (outer := outer)
+      v init allow inv has shape seq
+  exact ⟨limit,n,last,t,front,full,ok,typed,kept,state,recorded,order⟩
 
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice

@@ -39,6 +39,15 @@ private def localName (x : String) : (v : Option Check.Res) → Checked (v = som
   | some (.local_ y) => (test (y = x)).map fun h => ⟨by rw [h.down]⟩
   | _ => none
 
+private def flagType : (v : E Check.Ty) → Checked (v = .ok .bool)
+  | .ok .bool => some ⟨rfl⟩
+  | _ => none
+
+private theorem flag_ok {v : E Check.Ty} (h : v = .ok .bool) :
+    (flagType v).isSome = true := by
+  subst v
+  rfl
+
 private theorem slot_ok {v i} (h : v = some (Check.Ty.def_ i)) :
     (slot i v).isSome = true := by
   subst v
@@ -97,8 +106,21 @@ def build (i : Nat) (label : String) (c : Cx) (env : TyEnv) :
   | d+1, k+6, [], .mk (.struct p [] [(x,some e)] none) sp =>
     both (both (test (x.text = label)) (slot i (c.tyAtRec c.unit sp)) And.intro)
       (number i label c env d k e) fun h n => n.elim fun _ num => .ret p x h.1 h.2 num
-  | d, k+2, .require g sp :: ss, e =>
-    both (condition i label c env d k g) (build i label c env d (k+1) ss e)
+  | d+2, k+7, .require (.mk (.block (.mk
+          [.let_ (.mk (.path ⟨[x],p⟩) _) (some ann) v _]
+          (.mk (.path ⟨[y],q⟩) _) _)) _) sp :: ss, e =>
+    both (both (test (one ⟨[x],p⟩ = some x.text ∧ y.text = x.text ∧ typeName ann = some "Bool"))
+        (both (flagType (c.letAnnotation ann v.sp))
+          (localName x.text (c.resAtRec c.unit q)) And.intro) And.intro)
+      (both (condition i label c env (d+1) (k+2) v)
+        (build i label c env (d+2) (k+6) ss e) And.intro)
+      fun h rhs => rhs.1.elim fun _ g =>
+        .scopedGuard sp h.1.1 h.1.2.1 h.1.2.2 h.2.1 h.2.2 g rhs.2
+  | d, k+2, .require (.mk (.bool b) p) sp :: ss, e =>
+    both (condition i label c env d k (.mk (.bool b) p)) (build i label c env d (k+1) ss e)
+      fun h rest => h.elim fun _ g' => .require sp g' rest
+  | d, k+2, .require (.mk (.binary .lt l r) p) sp :: ss, e =>
+    both (condition i label c env d k (.mk (.binary .lt l r) p)) (build i label c env d (k+1) ss e)
       fun h rest => h.elim fun _ g' => .require sp g' rest
   | d, k+3, .let_ (.mk (.path ⟨[x],p⟩) pat) none v sp :: ss, e =>
     both (both (test (one ⟨[x],p⟩ = some x.text ∧ x.text ≠ "self" ∧ c.name x.text ≠ "self"))
@@ -126,7 +148,8 @@ private theorem number_ok {t} (ok : Number id cx key Δ d k e t) :
     rw [number,both_ok,test_ok]
     exact ⟨⟨name,typed⟩,slot_ok hit⟩
   | op sp add _ _ lhs rhs l r =>
-    cases add <;> rw [number,both_ok,both_ok,test_ok] <;> exact ⟨⟨l,r⟩,lhs,rhs⟩
+    cases add <;> simp only [Bool.false_eq_true, ↓reduceIte] <;>
+      rw [number,both_ok,both_ok,test_ok] <;> exact ⟨⟨l,r⟩,lhs,rhs⟩
 
 private theorem condition_ok {t} (ok : Guard id cx key Δ d k e t) :
     (condition id key cx Δ d k e).isSome = true := by
@@ -155,8 +178,11 @@ theorem complete (ok : Body id key cx Δ d k ss e) :
     rw [build,both_ok,both_ok,test_ok]
     exact ⟨⟨label,slot_ok hit⟩,number_ok n⟩
   | require sp g _ ih =>
-    rw [build,both_ok]
-    exact ⟨condition_ok g,ih⟩
+    have ok := condition_ok g
+    cases g <;> rw [build,both_ok] <;> exact ⟨ok,ih⟩
+  | scopedGuard sp name same label note hit init _ ih =>
+    rw [build,both_ok,both_ok,test_ok,both_ok,both_ok]
+    exact ⟨⟨⟨name,same,label⟩,flag_ok note,local_ok hit⟩,condition_ok init,ih⟩
   | bind x p pat sp name src dst n _ ih =>
     rw [build,both_ok,both_ok,test_ok]
     exact ⟨⟨⟨name,src,dst⟩,number_ok n⟩,ih⟩

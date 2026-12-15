@@ -46,22 +46,17 @@ theorem fromValid_iff (v : Valid g m src) :
   rw [Option.isSome_map,hit,selected,Option.isSome_map]
   exact complete proof
 
-/-- A blocker independent of either fuel, every recording and the
-initial environment. Guard accepts a literal or a less-than test only. -/
-theorem block_guard_impossible {i key cx Δ d k b p q ss e} :
-    ¬ Body i key cx Δ d k (.require (.mk (.block b) p) q :: ss) e := by
+/-- A spelling match cannot replace the checker's scoped lookup. -/
+theorem missing_local {cx : Cx} {i key Δ d k sp ss e} {x y : Ident}
+    {p pat ann v stmt q useSp inner outer}
+    (miss : cx.resAtRec cx.unit q ≠ some (.local_ x.text)) :
+    ¬ Body i key cx Δ d k (.require (.mk (.block (.mk
+          [.let_ (.mk (.path ⟨[x],p⟩) pat) (some ann) v stmt]
+          (.mk (.path ⟨[y],q⟩) useSp) inner)) outer) sp :: ss) e := by
   intro body
   cases body with
   | require _ cond _ => cases cond
-
-theorem no_block_guard (v : Valid g m src) {b p q ss e outer}
-    (shape : src.next.decl.body = .mk (.require (.mk (.block b) p) q :: ss) e outer) :
-    (fromValid v).isSome ≠ true := by
-  intro hit
-  obtain ⟨i,field,cx,_,proof⟩ := (fromValid_iff v).mp hit
-  rw [shape] at proof
-  simp only [statementsOf,tailOf] at proof
-  exact block_guard_impossible proof
+  | scopedGuard _ _ _ _ _ hit _ _ => exact miss hit
 
 theorem no_conditional (s : Schema) (method : Bool) (d : Nat) (env : Fragment.Env)
     (want : Option SortTy) (c : SExpr) (yes : SBlock) (no : SExpr) (p : Span) :

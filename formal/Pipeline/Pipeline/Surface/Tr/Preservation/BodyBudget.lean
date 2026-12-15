@@ -67,6 +67,13 @@ theorem Body.recombine (left : Body id key cx Δ d k ss e) (a b : Nat) :
     intro _ _ other
     cases other with
     | require _ cond rest => exact .require sp (test.recombine a b cond) (ih rest)
+    | scopedGuard => cases test
+  | scopedGuard sp name same label note hit init _ ih =>
+    intro _ _ other
+    cases other with
+    | require _ cond _ => cases cond
+    | scopedGuard _ _ _ _ _ _ rhs tail =>
+      exact .scopedGuard sp name same label note hit (init.recombine a b rhs) (ih tail)
   | bind x p pat stmt name src dst init _ ih =>
     intro _ _ other
     cases other with

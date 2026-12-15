@@ -132,21 +132,23 @@ theorem Number.term {t} (h : Number id cx key Δ d k e t) (layout : Layout s id 
     tr k .empty Δ cx e = .ok ⟨.int,t⟩ := by
   simpa only [Nat.zero_add] using h.translate layout 0
 
+theorem Guard.term {t} (h : Guard id cx key Δ d k e t) (layout : Layout s id cx key) :
+    tr k .empty Δ cx e = .ok ⟨.bool,t⟩ := by
+  have no := layout.target.plain
+  cases h with
+  | lit => rw [tr, no.want]; rfl
+  | @lt d k l r a b sp left right vl vr =>
+    rw [tr, no.want]
+    change trBinary (k+2) .empty Δ cx .lt l r = _
+    rw [trBinary]
+    simp only [vl, vr, at_int k (left.term layout), at_int k (right.term layout)]
+    rfl
+
 theorem Guard.translate {t} (h : Guard id cx key Δ d k e t) (layout : Layout s id cx key) :
     trAt (k+1) .empty Δ cx .bool e = .ok t := by
-  have no := layout.target.plain
-  have term : tr k .empty Δ cx e = .ok ⟨.bool,t⟩ := by
-    cases h with
-    | lit => rw [tr, no.want]; rfl
-    | @lt d k l r a b sp left right vl vr =>
-      rw [tr, no.want]
-      change trBinary (k+2) .empty Δ cx .lt l r = _
-      rw [trBinary]
-      simp only [vl, vr, at_int k (left.term layout), at_int k (right.term layout)]
-      rfl
   rw [trAt.eq_def]
   change (do let v ← tr k .empty Δ cx e; v.at .bool "an expression") = _
-  rw [term]
+  rw [h.term layout]
   rfl
 
 inductive IntegerResult : Option Value → EvalRes → Prop
