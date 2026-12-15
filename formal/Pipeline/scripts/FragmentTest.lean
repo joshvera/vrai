@@ -1707,6 +1707,46 @@ theorem numeric_positive : Built scopedLt pair := by
     (.lit 4 ⟨142,143⟩)) .done) ?_
   decide +kernel
 
+theorem numeric_mixed : Built [.require (.mk (.binary .lt (.mk (.block (.mk
+    [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩),
+     NestedAnn.bind "b" "Bool" 130 141 (.mk (.bool true) ⟨137,141⟩)]
+    (localRef "x" 153) ⟨120,156⟩)) ⟨120,156⟩) (.mk (.int 4) ⟨159,160⟩))
+    ⟨120,160⟩) ⟨115,161⟩] pair := by
+  let a := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let b := localBinder "b" 130 141 (.mk (.bool true) ⟨137,141⟩)
+  let u := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let v := Sorted.flagInfo ⟨[(⟨137,141⟩,.flag)],[]⟩ 1
+  let w := Series.atom ⟨[(⟨153,154⟩,.number)],[(⟨153,154⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨120,160⟩ (.inl rfl)
+    (.block ⟨120,156⟩ ⟨120,156⟩
+      (.step a (ann := some (ty "Int" 122)) (u := u) (j := .num) rfl (.num 3 _) (by decide)
+      (.step b (ann := some (ty "Bool" 131)) (u := v) (v := w) (j := .flag) rfl
+        (.flag true _) (by decide) (.done (.read _ _ _ (by decide)) (by decide)))) rfl)
+    (.lit 4 ⟨159,160⟩)) .done) ?_
+  decide +kernel
+
+theorem numeric_shadow : Built [.require (.mk (.binary .eq (.mk (.int 3) ⟨117,118⟩)
+    (.mk (.block (.mk
+      [NestedAnn.bind "x" "Bool" 121 132 (.mk (.bool true) ⟨128,132⟩),
+       NestedAnn.bind "x" "Int" 134 141 (.mk (.int 3) ⟨140,141⟩),
+       NestedAnn.bind "x" "Int" 143 150 (localRef "x" 149)]
+      (localRef "x" 153) ⟨120,156⟩)) ⟨120,156⟩)) ⟨117,156⟩) ⟨113,157⟩] pair := by
+  let a := localBinder "x" 121 132 (.mk (.bool true) ⟨128,132⟩)
+  let b := localBinder "x" 134 141 (.mk (.int 3) ⟨140,141⟩)
+  let c := localBinder "x" 143 150 (localRef "x" 149)
+  let t := Sorted.flagInfo ⟨[(⟨128,132⟩,.flag)],[]⟩ 1
+  let u := Series.atom ⟨[(⟨140,141⟩,.number)],[]⟩
+  let v := Series.atom ⟨[(⟨149,150⟩,.number)],[(⟨149,150⟩,"x")]⟩
+  let w := Series.atom ⟨[(⟨153,154⟩,.number)],[(⟨153,154⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨117,156⟩ (.inr rfl) (.lit 3 ⟨117,118⟩)
+    (.block ⟨120,156⟩ ⟨120,156⟩
+      (.step a (ann := some (ty "Bool" 122)) (u := t) (j := .flag) rfl (.flag true _) (by decide)
+      (.step b (ann := some (ty "Int" 135)) (u := u) (j := .num) rfl (.num 3 _) (by decide)
+      (.step c (ann := some (ty "Int" 144)) (u := v) (v := w) (j := .num) rfl
+        (.read _ _ _ (by decide)) (by decide)
+        (.done (.read _ _ _ (by decide)) (by decide))))) rfl)) .done) ?_
+  decide +kernel
+
 theorem reject_stale {cx : Cx} {i : Nat}
     (stale : cx.resAtRec cx.unit ⟨133,134⟩ ≠ some (.local_ "x")) :
     (Builder.build i "n" cx Γ 16 1000 (two (test 148 true "n")) (choice pair ⟨170,228⟩)).isSome ≠ true := by
@@ -3529,6 +3569,8 @@ open Surface
             ``Reuse.LiteralChoice.GuardExamples.unused_positive,
             ``Reuse.LiteralChoice.GuardExamples.shadow_copy,
             ``Reuse.LiteralChoice.GuardExamples.numeric_positive,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_mixed,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_shadow,
             ``Reuse.LiteralChoice.GuardExamples.reject_stale]] do
     for name in n () do auditOne name
 
