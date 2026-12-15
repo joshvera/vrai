@@ -273,23 +273,57 @@ private theorem selected_front {file : SourceFile}
 
 end
 
-/-- One selected forest and one valid input determine a checked state and
-a translated action for every checked64 receiver. The two event lists
-keep failed occurrences before either fold collapses errors to a bit. -/
-theorem translate_preserves_of_selected_forest
-    (forest : SelectedForest g m f D K) (v : Valid g m src) :
-    ∃ (es : List SExpr) (last : Check.St) (id : Nat) (a : ChoiceBridge.Step) (tree : LabelTree),
-      Selected src es ∧ Forest es f D K ∧
+/-- The block rule only needs the result of its tail inference. Keep the
+recursive reader opaque while removing the empty statement list. -/
+private theorem empty_tail {infer : Infer} {e : SExpr} {t : Typed}
+    (hit : block s true infer [("self",.state)] true (some .state) (.mk [] e outer) = some t)
+    (size : t.size.depth + 3 ≤ 16) :
+    ∃ u, infer [("self",.state)] true (some .state) e = some u ∧ u.size.depth ≤ 12 := by
+  simp only [block,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
+    Option.bind_eq_some_iff,Option.some.injEq] at hit
+  obtain ⟨u,run,rfl⟩ := hit
+  have smaller := child_depth (x := u.size) (.head [])
+  change (node [u.size]).depth + 3 ≤ 16 at size
+  exact ⟨u,run,by omega⟩
+
+private theorem choice_inputs {d : Nat} {t : Typed}
+    (hit : block s true (expr s true (d+1)) [("self",.state)] true (some .state)
+      (.mk [] (anyAt sp es) outer) = some t)
+    (size : t.size.depth + 3 ≤ 16) :
+    1 ≤ es.length ∧ es.length ≤ 8 ∧ ∀ e ∈ es, InputIn s [("self",.state)] 0 d e := by
+  obtain ⟨_,tail,bound⟩ := empty_tail hit size
+  exact choice_children (r := 0) tail bound
+
+/-- Expose exactly one evaluator equation before specializing the depth.
+The child actions stay under the ordered fold. -/
+private theorem choice_fold (d : Nat) (ρ : Locals) :
+    action s true (d+1) ρ (.mk (.any [] (.arms es)) sp) =
+      es.foldr (fun a r => combine (action s true d ρ a) r) ([],false) := by
+  rw [action]
+
+private theorem selected_fold (two : src.next.path.length = 2)
+    (args : src.next.decl.params = [])
+    (shape : src.next.decl.body = .mk [] (.mk (.any [] (.arms es)) sp) outer) (n : Int) :
+    successors src (row "n" n) =
+      es.foldr (fun a r => combine (action src.layout true 15 (receiver "n" n) a) r)
+        ([],false) := by
+  simp only [successors,run,two,entry,args,shape,statements]
+  exact choice_fold (s := src.layout) (es := es) (sp := sp) 15 (receiver "n" n)
+
+/-- Finish the source and checker traversal before introducing the production
+translator. The same writes supply the arm derivation and the same labels
+describe the uncollapsed source events and the successor fold. -/
+private theorem selected_walk (v : Valid g m src) (fileForm : ReceiverFile src)
+    (shape : src.next.decl.body = .mk [] (.mk (.any [] (.arms es)) sp) outer)
+    (branches : Forest es f D K) :
+    src.next.decl.selfParam.isSome = true ∧
+    ∃ (last : Check.St) (id : Nat) (tree : LabelTree),
       Front.run g m = .ok last ∧ last.stateTy = some (.def_ id) ∧
-      stepActOf last .int src.next.resolved ChoiceBridge.env true = .ok a ∧
-      a.a = .any tree.arms ∧ tree.height ≤ 6 ∧
-      ∀ (cfg : Cfg), cfg.ints = .checked64 → ∀ (n : Int) (below : Nat → List Action → List Event),
-        let events := layers cfg (Model.env (.int n)) below 7 15 tree.arms
-        let result := evalActionM cfg (Model.env (.int n)) a.a
-        tree.labels n = f n ∧ sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
-        events = (f n).map Order.typed ∧ GuardedChoiceEvents.collect events = result ∧
-        Same "n" (successors src (row "n" n)) result := by
-  obtain ⟨fileForm,es,⟨sp,outer,shape⟩,branches⟩ := (selected_arms v).mp forest
+      ChoiceBridge.Layout (ChoiceBridge.context src.next last) id ∧
+      ChoiceBridge.Arms (ChoiceBridge.context src.next last) id es tree ∧
+      (∀ n, tree.labels n = f n) ∧
+      ∀ n, sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
+        successors src (row "n" n) = ((outputs (f n)).1.map (row "n"),(outputs (f n)).2) := by
   obtain ⟨file,i,o,c,a,hf,mem,path,kinds,all⟩ := Reuse.selected_headers v
   let header : Header := (o,src.next.decl)
   have args := fileForm.args
@@ -298,15 +332,9 @@ theorem translate_preserves_of_selected_forest
   obtain ⟨method,t,blockOk,size⟩ :=
     method_input (h := header) v hf mem moved args kinds.next
   have two : src.next.path.length = 2 := by rw [← path] <;> exact method
-  change block src.layout true (expr src.layout true 16) [("self",.state)] true
-    (some .state) src.next.decl.body = some t at blockOk
-  rw [shape] at blockOk
-  simp only [block,List.forIn_nil,pure,Option.bind_eq_bind,Option.bind_some,
-    Option.bind_eq_some_iff,Option.some.injEq] at blockOk
-  obtain ⟨u,hit,rfl⟩ := blockOk
-  have smaller := child_depth (x := u.size) (.head [])
-  change (node [u.size]).depth + 3 ≤ 16 at size
-  obtain ⟨pos,_,inputs⟩ := choice_children (d := 15) (p := sp) (es := es) (r := 0) hit (by omega)
+  have body : header.2.body = .mk [] (anyAt sp es) outer := shape
+  rw [body] at blockOk
+  obtain ⟨pos,_,inputs⟩ := choice_inputs (d := 15) blockOk size
   have loc : Syntax.Located header.2.span (anyAt sp es) :=
     ((header_ranges v.2.1 hf).1 header mem).tail shape
   obtain ⟨ps,checked,plan⟩ := branches.plan (choice_ranges loc)
@@ -329,6 +357,30 @@ theorem translate_preserves_of_selected_forest
   rcases plan.derive reads with ⟨empty,_⟩ | ⟨tree,form,_,_,labels⟩
   · rw [empty] at pos
     exact (Nat.not_succ_le_zero 0 pos).elim
+  refine ⟨recv,last,id,tree,front,state,layout,form,labels,?_⟩
+  intro n
+  obtain ⟨each,rows⟩ := source n
+  exact ⟨each,(selected_fold two args shape n).trans rows⟩
+
+/-- One selected forest and one valid input determine a checked state and
+a translated action for every checked64 receiver. The two event lists
+keep failed occurrences before either fold collapses errors to a bit. -/
+theorem translate_preserves_of_selected_forest
+    (forest : SelectedForest g m f D K) (v : Valid g m src) :
+    ∃ (es : List SExpr) (last : Check.St) (id : Nat) (a : ChoiceBridge.Step) (tree : LabelTree),
+      Selected src es ∧ Forest es f D K ∧
+      Front.run g m = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      stepActOf last .int src.next.resolved ChoiceBridge.env true = .ok a ∧
+      a.a = .any tree.arms ∧ tree.height ≤ 6 ∧
+      ∀ (cfg : Cfg), cfg.ints = .checked64 → ∀ (n : Int) (below : Nat → List Action → List Event),
+        let events := layers cfg (Model.env (.int n)) below 7 15 tree.arms
+        let result := evalActionM cfg (Model.env (.int n)) a.a
+        tree.labels n = f n ∧ sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
+        events = (f n).map Order.typed ∧ GuardedChoiceEvents.collect events = result ∧
+        Same "n" (successors src (row "n" n)) result := by
+  obtain ⟨fileForm,es,⟨sp,outer,shape⟩,branches⟩ := (selected_arms v).mp forest
+  obtain ⟨recv,last,id,tree,front,state,layout,form,labels,source⟩ :=
+    selected_walk v fileForm shape branches
   obtain ⟨act,translated,body,observe⟩ :=
     ChoiceBridge.translate_preserves_of_valid v recv shape layout form
   refine ⟨es,last,id,act,tree,⟨sp,outer,shape⟩,branches,front,state,translated,body,
@@ -338,11 +390,7 @@ theorem translate_preserves_of_selected_forest
   obtain ⟨ordered,fold,result⟩ := observe cfg mode n below
   rw [labels n] at ordered result
   refine ⟨labels n,each,ordered,fold,?_⟩
-  have selected : successors src (row "n" n) =
-      ((outputs (f n)).1.map (row "n"),(outputs (f n)).2) := by
-    simp only [successors,run,two,entry,args,shape]
-    exact rows
-  rw [selected,result]
+  rw [rows,result]
   exact ⟨(f n).filter i64,rfl,rfl,rfl⟩
 
 private theorem demo_file (v : Valid (graph [] (choice liftSteps)) "demo" src) :
