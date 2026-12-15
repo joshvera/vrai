@@ -325,6 +325,32 @@ theorem forestAll {es f D K} {src : Source}
     exact ⟨fun h => forestMinimum forest h,fun h => (forms d k h.1 h.2).1⟩
   · exact fun d k hd hk => (forms d k hd hk).2
 
+/-- For a valid root, the unindexed syntax describes exactly the indexed
+forests. In particular, the caller need not provide the label function,
+the costs, literal range proofs or proofs that the child lists are nonempty. -/
+theorem forestSyntax {es} {src : Source} (v : Valid (graph [] (choice es)) "demo" src) :
+    AddChoices (fun _ => 1) es ↔ ∃ f D K, Forest es f D K := by
+  constructor
+  · intro shape
+    refine shape.induct_valid (P := fun xs => ∃ f D K, Forest xs f D K) v
+      ⟨_,_,_,Forest.nil⟩ ?_ ?_
+    · intro xs a fit rest
+      obtain ⟨_,_,_,tail⟩ := rest
+      cases a with
+      | lit p b => exact ⟨_,_,_,Forest.lit p b fit tail⟩
+      | shift p q => exact ⟨_,_,_,Forest.shift p q fit tail⟩
+    · intro ys xs p r q b offset bound nonempty inside rest
+      obtain ⟨_,_,_,child⟩ := inside
+      obtain ⟨_,_,_,tail⟩ := rest
+      exact ⟨_,_,_,Forest.guarded p r q b offset bound nonempty child tail⟩
+  · rintro ⟨f,D,K,forest⟩
+    clear v
+    induction forest with
+    | nil => exact .nil
+    | lit p b _ _ ih => exact .leaf (.lit p b) ih
+    | shift p q _ _ ih => exact .leaf (.shift p q) ih
+    | guarded p r q b _ _ _ _ _ child tail => exact .guard p r q b child tail
+
 /-- Transfer the three source observations from forestControl to one action
 per fuel. The false guard masks an overflowing child, while guard overflow
 keeps both equal siblings and sets the error bit. -/
