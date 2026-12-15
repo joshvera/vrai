@@ -36,6 +36,8 @@ PARENT_STOPS = frozenset(PARSE_STOPS.values()) | {
     "digest", "parse", "module", "save", "postflight", "compiler-record",
     "diagnostic-embedded", "diagnostic-admission", "diagnostic-fail",
     "diagnostic-other", "diagnostic-mixed",
+    "diagnostic-fail-status", "diagnostic-fail-warning",
+    "diagnostic-fail-other", "diagnostic-fail-context-mixed",
 }
 
 
@@ -48,10 +50,27 @@ def diagnostic_matches(text):
             yield from re.finditer(DIAGNOSTIC, hit[0][:-2])
 
 
+def fail_context(text, previous_end, start, previous):
+    # Search disjoint gaps. A second token on this physical line cannot
+    # start a status line, but a warning prefix applies to the whole line.
+    line = text.rfind("\n", previous_end, start) + 1
+    if previous_end and not line:
+        return previous if previous == "diagnostic-fail-warning" else "diagnostic-fail-other"
+    while line < start and text[line] in " \t":
+        line += 1
+    if line == start:
+        return "diagnostic-fail-status"
+    if text.startswith(("warning: ", "warning:\t"), line, start):
+        return "diagnostic-fail-warning"
+    return "diagnostic-fail-other"
+
+
 def diagnostic_stop(raw):
     # Called only on an already rejected UTF-8 log. Categories describe
     # lexical matches, never whether a diagnostic was harmless.
     kinds = set()
+    contexts = set()
+    previous_end, previous = 0, None
     word = re.compile(r"\bsorry\b", re.I)
     for hit in diagnostic_matches(raw.decode("utf8")):
         token = hit[0].lstrip()
@@ -65,6 +84,17 @@ def diagnostic_stop(raw):
             kinds.add("diagnostic-other")
         if len(kinds) > 1:
             return "diagnostic-mixed"
+        if "diagnostic-fail" in kinds:
+            # The regex can consume a delimiter, including the LF itself.
+            start = hit.end() - len(token)
+            previous = fail_context(hit.string, previous_end, start, previous)
+            previous_end = hit.end()
+            contexts.add(previous)
+    # A later non-FAIL diagnostic must still win over mixed contexts.
+    if len(contexts) > 1:
+        return "diagnostic-fail-context-mixed"
+    if contexts:
+        return previous
     return next(iter(kinds), "diagnostic")
 
 

@@ -79,7 +79,7 @@ class Evidence(unittest.TestCase):
             ("Built Example.SorryExample", "embedded"),
             ("xSorry\nSorryName", "embedded"),
             ("sorry\nadmitted proof", "admission"),
-            ("FAIL Controls\nfailed", "fail"),
+            ("FAIL Controls\nfailed", "fail-status"),
             ("error(foo): bad\nFatal: bad", "other"),
             ("error(SorryName): bad", "mixed"),
             ("error(\nSorryName\n): bad", "mixed"),
@@ -98,6 +98,38 @@ class Evidence(unittest.TestCase):
         self.assertEqual(hosted.diagnostic_stop(plain), "diagnostic")
         self.assertRaises(ValueError, gate.clean_output, b"SorryName\r\n", 0)
         self.assertRaises(UnicodeDecodeError, gate.clean_output, b"SorryName\xff\n", 0)
+
+    def test_fail_context_is_lexical_and_line_local(self):
+        for line, category in (
+            ("FAIL", "fail-status"),
+            ("prefix\nFAILED", "fail-status"),
+            (" \tfail: bad\n\tFAILED", "fail-status"),
+            ("warning: FAIL FAILED\n \twarning:\tprobe failed", "fail-warning"),
+            ("warning: \u2003FAIL", "fail-warning"),
+            ("Warning: FAIL\nwarning:\u00a0FAILED", "fail-other"),
+            ("note warning: FAIL\nwarning:x FAILED", "fail-other"),
+            ("\u2003FAIL\n\vFAILED\n\u00a0warning: FAIL", "fail-other"),
+            ("prefix\u2028FAIL\u0085failed", "fail-other"),
+            ("FAIL FAIL", "fail-context-mixed"),
+            ("warning: FAIL\nFAILED", "fail-context-mixed"),
+            ("FAILED\nwarning: FAIL", "fail-context-mixed"),
+            ("warning: FAIL\nnote failed", "fail-context-mixed"),
+            ("note failed\nwarning: FAIL", "fail-context-mixed"),
+            ("FAIL FAIL\nerror(SorryName): bad", "mixed"),
+            ("error: bad\nFAIL FAIL", "mixed"),
+            ("Build failed\nfailed to build", "other"),
+            ("FAIL\nfailed to build", "mixed"),
+            ("warning: " + "FAIL " * 4096, "fail-warning"),
+            ("FAIL " * 4096 + "\nfatal: bad", "mixed"),
+        ):
+            with self.subTest(sample=line[:48], category=category):
+                raw = (line + "\n").encode()
+                with self.assertRaisesRegex(ValueError, "^error or admission in log$"):
+                    gate.clean_output(raw, 0)
+                self.assertEqual(hosted.diagnostic_stop(raw), "diagnostic-" + category)
+        clean = b"preFAIL failure failed_again warning:FAIL\n"
+        self.assertEqual(gate.clean_output(clean, 0), clean.decode())
+        self.assertEqual(hosted.diagnostic_stop(clean), "diagnostic")
 
     def test_failed_parent_interval_exposes_only_a_bound_code(self):
         build = {"exit": 0, "sha256": "a"*64, "command": ["DO_NOT_EMIT"]}
@@ -119,13 +151,16 @@ class Evidence(unittest.TestCase):
             self.assertNotIn("DO_NOT_EMIT", json.dumps(data))
             self.assertRaises(ValueError, report.summary, Path("empty"), True)
             for code in ("diagnostic", "diagnostic-embedded", "diagnostic-admission",
-                         "diagnostic-fail", "diagnostic-other", "diagnostic-mixed"):
+                         "diagnostic-fail", "diagnostic-other", "diagnostic-mixed",
+                         "diagnostic-fail-status", "diagnostic-fail-warning",
+                         "diagnostic-fail-other", "diagnostic-fail-context-mixed"):
                 with self.subTest(code=code), patch.dict(stop, check=code):
                     self.assertEqual(report.summary(Path("empty"), False), dict(data, parent_stop=code))
                     self.assertRaises(ValueError, report.summary, Path("empty"), True)
                     with patch.dict(stop, build="f"*64):
                         self.assertRaises(ValueError, report.summary, Path("empty"), False)
-            for changed in ({"check": "diagnostic-DO_NOT_EMIT"}, {"check": ["diagnostic-mixed"]},
+            for changed in ({"check": "diagnostic-fail-warning: DO_NOT_EMIT"},
+                            {"check": "diagnostic-DO_NOT_EMIT"}, {"check": ["diagnostic-mixed"]},
                             {"check": "DO_NOT_EMIT"}, {"check": []}, {"build": "f"*64},
                             {"extra": "DO_NOT_EMIT"}):
                 with self.subTest(changed=changed), patch.dict(stop, changed):
