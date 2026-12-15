@@ -26,22 +26,29 @@ run_cmd
       ("rendered", Json.str n.toString), ("internal", toJson n.isInternalDetail)]
   -- Direct lookup of every literal, including absent and wrong-kind names.
   let literals := roots.toArray.map fun n => describe n (kernel.find? n)
-  let ns := `InteropVeil
-  let names := kernel.constants.fold (init := #[]) fun acc n _ =>
-    if ns.isPrefixOf n then acc.push n else acc
-  let mut members : Array Json := #[]
-  for n in names.qsort Name.lt do
-    let deps := (← collectAxioms n).qsort Name.lt
-    members := members.push <| Json.mkObj [
-      ("kernel", describe n (kernel.find? n)), ("lookup", describe n (env.find? n)),
-      ("deps", Json.arr (deps.map fun a => Json.str a.toString))]
   let some dir ← IO.getEnv "VEIL_PRIVATE_DIR" | throwError "missing private directory"
   let some bind ← IO.getEnv "VEIL_INPUT_SHA256" | throwError "missing input binding"
   unless dir.startsWith "/" do throwError "absolute directory required"
-  let data := Json.mkObj [("case", Json.str "parent"), ("inputs", Json.str bind),
+  -- One bounded JSON line per record. A partial file cannot confirm an inventory.
+  let h ← IO.FS.Handle.mk (System.FilePath.mk dir / "observer.jsonl") .writeNew
+  let emit (used : Nat) (row : Json) : CommandElabM Nat := do
+    let line := row.compress
+    let size := used + line.utf8ByteSize + 1
+    if size > 1048576 then throwError "inventory snapshot too large"
+    h.putStrLn line
+    return size
+  let mut used ← emit 0 <| Json.mkObj [("case", Json.str "parent"), ("inputs", Json.str bind),
     ("version", Json.str Lean.versionString), ("revision", Json.str Lean.githash),
-    ("literals", Json.arr literals), ("members", Json.arr members)]
-  -- The owner supplies a fresh, prevalidated, disjoint 0700 directory. No cwd fallback.
-  IO.FS.withFile (System.FilePath.mk dir / "observer.json") .writeNew fun h => do
-    h.putStrLn data.compress
-    h.flush
+    ("literals", Json.arr literals)]
+  -- The consumer checks unique structural identities and hashes sorted keys.
+  let ns := `InteropVeil
+  let mut count := 0
+  for (n, _) in kernel.constants do
+    if ns.isPrefixOf n then
+      let deps := (← collectAxioms n).qsort Name.lt
+      used ← emit used <| Json.mkObj [
+        ("kernel", describe n (kernel.find? n)), ("lookup", describe n (env.find? n)),
+        ("deps", Json.arr (deps.map fun a => Json.str a.toString))]
+      count := count + 1
+  let _ ← emit used <| Json.mkObj [("complete", toJson count), ("inputs", Json.str bind)]
+  h.flush

@@ -7,12 +7,13 @@ import hosted
 # Subprocess return codes on the Linux runner. A negative value denotes a signal
 # delivered to the launched process. Do not infer a signal from a Lake exit of 137.
 EXITS = frozenset(str(n) for n in range(-64, 256))
+OUTPUT_BYTES = 1 << 20
 
 # The sealed template expands its roots on one line. Only disclose a fixed source
 # region and the first error family, never a path, location, token or diagnostic.
 REGIONS = ((1, "import"), (8, "setup"), (12, "name"), (21, "kind"),
-           (26, "describe"), (31, "lookup"), (37, "fold"), (40, "binding"),
-           (43, "encode"), (47, "write"))
+           (26, "describe"), (28, "lookup"), (31, "binding"), (39, "write"),
+           (42, "encode"), (52, "fold"), (54, "write"))
 FAMILIES = {
     "syntax": rb"unexpected (?:token|identifier|end of input)|expected token|invalid syntax",
     "resolution": rb"unknown (?:identifier|constant|namespace)|invalid field|unknownidentifier",
@@ -39,7 +40,7 @@ def classify(status, data):
         return "signal"
     if not data:
         return "empty"
-    if len(data) > 1048576:
+    if len(data) > OUTPUT_BYTES:
         return "oversized"
     text = re.sub(rb"\x1b\[[0-9;]*m", b"", data).lower()
     error = re.search(rb"(?m)^(?:[^\n]*[/\\])?inventory\.lean:([0-9]{1,6}):[0-9]+: error\b", text)

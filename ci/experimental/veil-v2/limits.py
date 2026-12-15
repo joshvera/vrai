@@ -5,6 +5,7 @@ import re
 import sys
 
 MAX_BYTES = 12 * 1024**3
+REPLAY_BYTES = 5 * 1024**3
 
 
 EXPECTED = {
@@ -46,20 +47,20 @@ def check_limits():
 
 
 def check_replay_limits():
-    return check_service(replay_dispatch(os.environ))
+    return check_service(replay_dispatch(os.environ), REPLAY_BYTES)
 
 
-def check_service(selected):
+def check_service(selected, memory_max=MAX_BYTES):
     if (sys.platform != "linux" or os.uname().machine != "x86_64"
             or os.geteuid() == 0 or os.getuid() != os.geteuid()
             or os.getegid() == 0):
         raise RuntimeError("expected an unprivileged hosted Linux x64 process")
     unit = f"veil-v2-{selected['GITHUB_RUN_ID']}-{selected['GITHUB_RUN_ATTEMPT']}.service"
-    inspect_group(Path("/proc/self"), Path("/sys/fs/cgroup"), os.getpid(), unit)
+    inspect_group(Path("/proc/self"), Path("/sys/fs/cgroup"), os.getpid(), unit, memory_max)
     return selected
 
 
-def inspect_group(proc, hierarchy, pid, unit):
+def inspect_group(proc, hierarchy, pid, unit, memory_max=MAX_BYTES):
     status = dict(line.split(":", 1) for line in (proc/"status").read_text().splitlines()
                   if ":" in line)
     if status["NoNewPrivs"].strip() != "1" or any(
@@ -71,6 +72,6 @@ def inspect_group(proc, hierarchy, pid, unit):
     group = hierarchy/"system.slice"/unit
     if (group.resolve(strict=True) != group or (group/"cgroup.type").read_text() != "domain\n"
             or str(pid) not in (group/"cgroup.procs").read_text().splitlines()
-            or (group/"memory.max").read_text() != f"{MAX_BYTES}\n"
+            or (group/"memory.max").read_text() != f"{memory_max}\n"
             or (group/"memory.swap.max").read_text() != "0\n"):
         raise RuntimeError("wrong cgroup membership or memory limits")

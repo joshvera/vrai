@@ -60,7 +60,7 @@ def shape(raw):
 
 
 def snapshot(directory, original):
-    path = directory/"observer.json"
+    path = directory/"observer.jsonl"
     require(directory.resolve(strict=True) == directory and
             os.path.samestat(original, directory.lstat()) and list(directory.iterdir()) == [path],
             "observer storage changed")
@@ -68,8 +68,8 @@ def snapshot(directory, original):
         info = os.fstat(f.fileno())
         require(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
                 and info.st_uid == os.getuid() and info.st_nlink == 1, "observer ownership")
-        data = f.read(1048577)
-        require(len(data) == info.st_size <= 1048576 and os.path.samestat(info, path.lstat()),
+        data = f.read(inventory.SNAPSHOT_BYTES + 1)
+        require(len(data) == info.st_size <= inventory.SNAPSHOT_BYTES and os.path.samestat(info, path.lstat()),
                 "observer changed")
     return data
 
@@ -103,6 +103,7 @@ def replay(work, selected):
     checked(hosted.MATRIX, hosted.MATRIX_SHA)
     # Preserve the original parser observation even if the independent import fails.
     hosted.save(work/"shape.json", shape(raw))
+    del raw
     progress(work, "module")
     module = project/".lake/build/lib/lean/InteropVeil.olean"
     require(module.resolve(strict=True) == module and module.stat().st_size > 0, "module")
@@ -116,7 +117,9 @@ def replay(work, selected):
     source = private/"Inventory.lean"
     with source.open("x") as out:
         out.write(template.replace("[ROOTS]", "[" + ", ".join("`"+n for n in gate.OLD) + "]"))
-    observe = [*commands["parent-lake-lean"][:-1], "-j1", "-M1536", "-DElab.async=false", str(source)]
+    # One Lean worker inside the smaller 5 GiB replay service. Allow import
+    # headroom above the previous 1536 MiB allocation limit.
+    observe = [*commands["parent-lake-lean"][:-1], "-j1", "-M3072", "-DElab.async=false", str(source)]
     inputs = dict(case="parent", run=selected, nonce=secrets.token_hex(32), mode=mode, argv=argv,
                   tree=gate.PARENT, source=gate.SOURCE[gate.PARENT], lock=gate.LOCK,
                   release=runner.RELEASE, binaries=binaries, version=digest(version),
@@ -132,23 +135,27 @@ def replay(work, selected):
     env = dict(os.environ, VEIL_PRIVATE_DIR=str(directory),
                VEIL_INPUT_SHA256=gate.inventory_digest(inputs))
     progress(work, "invoke")
-    try:
-        observer = subprocess.run(observe, cwd=project, env=env, check=True,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except subprocess.CalledProcessError as error:
+    # Avoid retaining an unbounded diagnostic pipe alongside the imported environment.
+    with tempfile.TemporaryFile(dir=private) as capture:
+        observer = subprocess.run(observe, cwd=project, env=env, stdout=capture,
+                                  stderr=subprocess.STDOUT)
+        capture.seek(0)
+        output = capture.read(observer_status.OUTPUT_BYTES + 1)
+    if observer.returncode:
         progress(work, "exit")
-        observer_status.record(work, error.returncode, error.output)
-        raise
-    observer_status.record(work, observer.returncode, observer.stdout)
+    observer_status.record(work, observer.returncode, output)
+    observer.check_returncode()
     progress(work, "output")
-    if observer.stdout:
-        gate.clean_output(observer.stdout, observer.returncode)
+    require(len(output) <= observer_status.OUTPUT_BYTES, "oversize observer output")
+    if output:
+        gate.clean_output(output, observer.returncode)
+    del output
     progress(work, "snapshot")
     evidence = snapshot(directory, original)
     progress(work, "integrity")
     checked(private/"inputs.json", input_sha)
     checked(gate.HERE/"inputs.sha256", inputs["seals"])
-    checked(log, build_sha)
+    raw = checked(log, build_sha)
     checked(source, inputs["observer"])
     require(runner.sha(module) == module_sha and binaries == {n: runner.sha(tool/n) for n in binaries},
             "observer input drift")

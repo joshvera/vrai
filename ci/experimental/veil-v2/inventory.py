@@ -1,4 +1,5 @@
 """Experimental failure analysis only. A diagnostic must never become proof evidence."""
+import io
 import json
 import re
 
@@ -6,6 +7,7 @@ import gate
 from gate import require
 
 REVISION = "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"
+SNAPSHOT_BYTES = 1 << 20
 PAIR = {"InteropVeil.toTrans.eq_def", "InteropVeil.ofTrans.eq_def"}
 KINDS = {"axiomInfo", "defnInfo", "thmInfo", "opaqueInfo", "quotInfo", "inductInfo",
          "ctorInfo", "recInfo"}
@@ -46,23 +48,36 @@ def identity(row):
 
 
 def observation(raw, binding):
-    doc = json.loads(raw.decode(), object_pairs_hook=unique)
-    require(set(doc) == {"case", "version", "revision", "inputs", "literals", "members"}
+    # Keep the bounded original bytes for the evidence digest, decode one member at a time.
+    require(len(raw) <= SNAPSHOT_BYTES and raw.endswith(b"\n"), "truncated or oversize stream")
+    lines = io.BytesIO(raw)
+    doc = json.loads(lines.readline().decode(), object_pairs_hook=unique)
+    require(type(doc) is dict and set(doc) == {"case", "version", "revision", "inputs", "literals"}
             and doc["case"] == "parent" and doc["version"] == "4.35.0"
             and doc["revision"] == REVISION and doc["inputs"] == binding,
             "foreign observer")
     literals = doc["literals"]
     require([identity(r) for r in literals] == [tuple(n.split(".")) for n in gate.OLD],
             "literal inventory")
-    seen, visible = {}, {}
-    for member in doc["members"]:
+    required = {tuple(r["query"]): r for r in literals}
+    seen, visible = set(), {}
+    for line in lines:
+        member = json.loads(line.decode(), object_pairs_hook=unique)
+        require(type(member) is dict, "invalid member")
+        if "complete" in member:
+            require(set(member) == {"complete", "inputs"} and member["inputs"] == binding
+                    and type(member["complete"]) is int and member["complete"] == len(seen)
+                    and not lines.read(1), "invalid snapshot end")
+            break
         require(set(member) == {"kernel", "lookup", "deps"}, "member fields")
         row = member["kernel"]
         key = identity(row)
         require(row["present"] and key not in seen and
                 gate.inventory_digest(row) == gate.inventory_digest(member["lookup"]),
                 "ambiguous lookup")
-        seen[key] = row
+        if key in required:
+            require(required[key] == row, "literal vs fold")
+        seen.add(key)
         deps = member["deps"]
         require(type(deps) is list and len(set(deps)) == len(deps)
                 and set(deps) <= gate.ALLOWED, "unexpected namespace dependencies")
@@ -71,9 +86,10 @@ def observation(raw, binding):
             require(name not in visible and re.fullmatch(r"[\w.]+", name) and
                     key == tuple(name.split(".")), "ambiguous rendering")
             visible[name] = sorted(deps)
-    for row in literals:
-        key = tuple(row["query"])
-        require(seen.get(key) == row if row["present"] else key not in seen, "literal vs fold")
+    else:
+        raise ValueError("missing snapshot end")
+    for key, row in required.items():
+        require(row["present"] == (key in seen), "literal vs fold")
     require(any(visible.values()), "empty observer dependencies")
     return dict(zip(gate.OLD, literals, strict=True)), gate.inventory_digest(visible)
 

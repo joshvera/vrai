@@ -9,10 +9,12 @@ umask 077
 if [[ $# == 0 ]]; then
   [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true ]]
   driver=runner.py
+  memory=12884901888
 elif [[ $# == 1 && "$1" == inventory ]]; then
   [[ "$GITHUB_REF" == refs/heads/codex/veil-recovery && "$VEIL_MODE" == source-only ]]
   [[ "$RECOVERY_HEAD" =~ ^[0-9a-f]{40}$ && "$RECOVERY_HEAD" == "$GITHUB_SHA" ]]
   driver=replay.py
+  memory=5368709120
 else
   exit 1
 fi
@@ -29,7 +31,7 @@ mkdir "$work"
 exec </dev/null >"$work/service.log" 2>&1
 exec sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --service-type=exec \
   --unit="$unit.service" --uid="$(id -u)" --gid="$(id -g)" --working-directory="$work" \
-  -p MemoryAccounting=yes -p MemoryMax=12884901888 -p MemorySwapMax=0 \
+  -p MemoryAccounting=yes -p MemoryMax="$memory" -p MemorySwapMax=0 \
   -p RuntimeMaxSec=18000 -p TimeoutStopSec=30 -p KillMode=control-group -p OOMPolicy=kill \
   -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectControlGroups=yes \
   -p ProtectSystem=strict -p ReadWritePaths="$work" -p PrivateTmp=yes \

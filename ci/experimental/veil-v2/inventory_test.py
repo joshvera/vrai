@@ -55,6 +55,14 @@ def snapshot(binding, names, definition=False):
                 literals=[row(n, kinds.get(n)) for n in gate.OLD], members=members)
 
 
+def stream(doc):
+    header = doc.copy()
+    members = header.pop("members")
+    end = dict(complete=len(members), inputs=header["inputs"])
+    return b"".join((json.dumps(row, separators=(",", ":"))+"\n").encode()
+                    for row in (header, *members, end))
+
+
 def environment():
     return dict(limits.EXPECTED, GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                 GITHUB_REF="refs/heads/codex/veil-recovery", GITHUB_REF_PROTECTED="false",
@@ -67,13 +75,14 @@ class ObserverStatus(unittest.TestCase):
             (1, b"/tmp/Inventory.lean:1:0: error: unknown module prefix 'X'", "import"),
             (1, b"Inventory.lean:9:31: error: unexpected token 'x'\n"
                 b"Inventory.lean:45:2: error: permission denied", "syntax-name"),
-            (1, b"Inventory.lean:34:2: error(lean.unknownIdentifier): Unknown identifier",
+            (1, b"Inventory.lean:48:2: error(lean.unknownIdentifier): Unknown identifier",
              "resolution-fold"),
             (1, b"/tmp/Inventory.lean:42:3: error: Invalid field", "resolution-encode"),
             (1, b"Inventory.lean:45:2: error: permission denied", "storage"),
             (1, b"Inventory.lean:5:0: error: missing private directory", "environment"),
             (1, b"\x1b[31mInventory.lean:5:0: error: deterministic timeout\x1b[0m", "heartbeat"),
-            (1, b"Inventory.lean:38:4: error: unknown diagnostic", "lean-binding"),
+            (1, b"Inventory.lean:30:4: error: unknown diagnostic", "lean-binding"),
+            (1, b"Inventory.lean:53:4: error: unknown diagnostic", "lean-write"),
             (1, b"input file must be contained in root directory", "module-root"),
             (1, b"unrecognized option", "arguments"),
             (1, b"out of memory", "memory"),
@@ -115,6 +124,24 @@ class ObserverStatus(unittest.TestCase):
 
 
 class Inventory(unittest.TestCase):
+    def test_only_complete_bound_streams_can_confirm_a_pair(self):
+        data = build(gate.OLD + PAIR)
+        inputs = dict(mode="source-only", argv=["lake", "--no-cache", "build"],
+                      build=gate.digest(data))
+        binding = gate.inventory_digest(inputs)
+        doc = snapshot(binding, (*PAIR, *reversed(gate.OLD)))
+        raw = stream(doc)
+        self.assertEqual(inventory.compare(data, raw, inputs), "pair")
+        rows = raw.splitlines(keepends=True)
+        for bad in (raw[:-1], b"".join(rows[:-1]), b"".join(rows[:1]+rows[2:]),
+                    raw+rows[-1], raw+rows[1], raw+b"\n", rows[0]+raw,
+                    raw.replace(b'"complete":65', b'"complete":64'),
+                    raw.replace(b'"complete":65', b'"complete":true'),
+                    raw.replace(b'"complete":65', b'"complete":65,"complete":65'),
+                    raw[:-len(rows[-1])]+rows[-1].replace(binding.encode(), b"stale"),
+                    b" "*1048576+raw):
+            self.assertRaises(ValueError, inventory.compare, data, bad, inputs)
+
     def test_replay_cannot_verify_or_relabel_a_dispatch(self):
         env = environment()
         limits.replay_dispatch(env)
@@ -156,7 +183,7 @@ class Inventory(unittest.TestCase):
                     doc["inputs"] = gate.inventory_digest(record)
                 if case == "invented":
                     doc["literals"][-1]["present"] = False
-                self.assertRaises(ValueError, inventory.compare, data, json.dumps(doc).encode(), record)
+                self.assertRaises(ValueError, inventory.compare, data, stream(doc), record)
 
     def test_early_parse_refusals_take_precedence(self):
         for raw, reason in [(build(gate.OLD + PAIR + PAIR), "duplicate row"),
@@ -171,7 +198,7 @@ class Inventory(unittest.TestCase):
             observer = root/"observer"
             observer.mkdir()
             original = observer.lstat()
-            path = observer/"observer.json"
+            path = observer/"observer.jsonl"
             path.write_bytes(b"{}")
             path.chmod(0o600)
             os.link(path, root/"alias")
@@ -253,6 +280,8 @@ class Inventory(unittest.TestCase):
             ("missing-module", gate.OLD + PAIR, "parent module"),
             ("failed-import", gate.OLD + PAIR, "observer command failure"),
             ("admission", gate.OLD + PAIR, "observer output policy"),
+            ("oversized", gate.OLD + PAIR, "observer output policy"),
+            ("memory", gate.OLD + PAIR, "observer command failure"),
             ("missing-snapshot", gate.OLD + PAIR, "snapshot storage"),
             ("wrong-binding", gate.OLD + PAIR, "snapshot validation"),
             ("failed-exact", gate.OLD, "observer command failure"),
@@ -289,10 +318,14 @@ class Inventory(unittest.TestCase):
                 actual = ["lake", "build"] if case == "stock" else args
                 return subprocess.CompletedProcess(actual, 0)
             invocations.append(list(args))
+            if case == "memory":
+                kw["stdout"].write(b"out of memory\nDO_NOT_EMIT\n")
+                return subprocess.CompletedProcess(args, 134)
             if case in ("failed-import", "failed-exact"):
                 error = (b"/private/Inventory.lean:24:14: error(lean.typeMismatch): Type mismatch\n"
                          b"DO_NOT_EMIT\n::warning::DO_NOT_EMIT\n")
-                raise subprocess.CalledProcessError(1, args, output=error)
+                kw["stdout"].write(error)
+                return subprocess.CompletedProcess(args, 1)
             if case == "missing-snapshot":
                 return subprocess.CompletedProcess(args, 0, b"")
             env = kw["env"]
@@ -307,11 +340,14 @@ class Inventory(unittest.TestCase):
                            case == "definition")
             if case == "wrong-binding":
                 doc["inputs"] = "0"*64
-            path = directory/"observer.json"
-            hosted.save(path, doc)
+            path = directory/"observer.jsonl"
+            path.write_bytes(stream(doc))
             path.chmod(0o600)
-            output = b"declaration uses sorry\n" if case == "admission" else b""
-            return subprocess.CompletedProcess(args, 0, output)
+            if case == "admission":
+                kw["stdout"].write(b"declaration uses sorry\n")
+            if case == "oversized":
+                kw["stdout"].write(b"X"*1048576 + b"\n")
+            return subprocess.CompletedProcess(args, 0)
 
         env = environment()
         with patch.object(hosted, "verify", return_value=gate.PINS["git"]), \
@@ -354,9 +390,11 @@ class Inventory(unittest.TestCase):
         else:
             source = work/"diagnostic"/"Inventory.lean"
             self.assertEqual(invocations, [["lake", "--no-cache", "env", "lean", "-j1",
-                                            "-M1536", "-DElab.async=false", str(source)]])
+                                            "-M3072", "-DElab.async=false", str(source)]])
             if case in ("failed-import", "failed-exact"):
                 message = "exit=1 class=type-describe"
+            elif case == "memory":
+                message = "exit=134 class=memory"
             elif interrupted:
                 message = "exit=0 class=postcheck-failed"
             else:
@@ -375,7 +413,7 @@ class Inventory(unittest.TestCase):
             return
         result = json.loads((work/"diagnostic/finding.json").read_text())
         self.assertEqual(result["observation"], expected)
-        self.assertEqual(result["snapshot"], gate.digest(next(work.rglob("observer.json")).read_bytes()))
+        self.assertEqual(result["snapshot"], gate.digest(next(work.rglob("observer.jsonl")).read_bytes()))
 
 
 if __name__ == "__main__":
