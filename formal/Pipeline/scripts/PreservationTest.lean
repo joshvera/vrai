@@ -23,6 +23,7 @@ import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
 import Pipeline.Surface.Tr.Preservation.ForestBudget
+import Pipeline.Surface.Tr.Preservation.ChoiceBridge
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -252,6 +253,36 @@ example :
   forestJointControl
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.ChoiceBridge
+open _root_.Surface TypedTLA
+open Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents
+
+-- The action witness precedes all evaluator inputs and observation budgets.
+example {id : Nat} {s : Binding} {st : Check.St} {xs tree sp outer}
+    (recv : s.decl.selfParam.isSome = true)
+    (shape : s.decl.body = .mk [] (.mk (.any [] (.arms xs)) sp) outer)
+    (layout : Layout (context s st) id) (form : Arms (context s st) id xs tree)
+    (room : 12 + 5 * tree.height ≤ 997) (fit : tree.Fits) :
+    ∃ a : Step, stepActOf st .int s.resolved env true = .ok a ∧ a.a = .any tree.arms ∧
+      ∀ (c : Cfg), c.ints = .checked64 → ∀ (n : Int) (below : Nat → List Action → List Event)
+        (k d : Nat), tree.height ≤ k → 2 * tree.height ≤ d →
+        let ρ := Model.env (.int n)
+        let xs := tree.labels n
+        let events := layers c ρ below (k+1) d tree.arms
+        let result := evalActionM c ρ a.a
+        events = xs.map mark ∧ collect events = result ∧
+        result = ((xs.filter inI64b).map Val.int, xs.any fun i => !inI64b i) :=
+  translate_preserves recv shape layout form room fit
+
+-- The second consumer has a nonempty statement list and needs no body result.
+example (x : String) (S : TypedTLA.Ty) (Γ : TyEnv) {st : Check.St} (plain : st.effects = []) :
+    stepActOf st S (Capture.actionBehavior x).next Γ true =
+      trBlockA 1000 .empty Γ (Capture.stepCx st) _ (Alg.act .empty S) (Out.top S)
+        [Capture.binding x] (Capture.choice x) :=
+  capture_step_block x S Γ plain
+
+end Pipeline.Surface.Tr.Fragment.Preservation.ChoiceBridge
 
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Preservation
 open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
@@ -586,6 +617,43 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_events,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_marks,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.guarded_choice,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.occurrence_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.guard_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.singleton_return,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_append,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_returns,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_returns,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_inspect,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_eval,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.depth_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.ordered,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_append,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.fold,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.preserves,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_choice,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_labels,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_depth_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_guard_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.select_labels,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.shape_labels,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.preserves,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.overflow_control,
+      ``ChoiceBridge.choice_excluded,
+      ``ChoiceBridge.add_term,
+      ``ChoiceBridge.check_term,
+      ``ChoiceBridge.wrap,
+      ``ChoiceBridge.gate_arm,
+      ``ChoiceBridge.Arms.render,
+      ``ChoiceBridge.receiver_bind_block,
+      ``ChoiceBridge.stepActOf_receiver_block,
+      ``ChoiceBridge.capture_step_block,
+      ``ChoiceBridge.translate,
+      ``ChoiceBridge.translate_preserves,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.append,
       ``ReceiverSafety.Flat.Recursive.compose,
       ``ReceiverSafety.Flat.Recursive.CutExample.firstGroup,
