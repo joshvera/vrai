@@ -1,0 +1,2 @@
+# Experimental rule mutants that survive the named differential suite.
+# Each entry is a stable ID followed by a reason. A new kill makes its entry stale.

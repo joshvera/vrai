@@ -408,3 +408,14 @@ fragment-ci:
     python3 ci/fragment.py "$log" "$exporter"
     sha256sum -c "$RUNNER_TEMP/exporter.sha256"
     git diff --no-ext-diff --exit-code HEAD
+
+# Experimental. List translation-rule mutants without building either implementation.
+experimental-rule-list:
+    python3 -B ci/rule_mutation.py --experimental
+
+experimental-rule-controls:
+    python3 -B ci/test_rule_mutation.py
+
+# Hosted only. Rebuild one mutated translator at a time in a disposable checkout.
+experimental-rule-mutation shard report:
+    python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
