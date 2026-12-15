@@ -16,7 +16,7 @@ CGROUP = "/system.slice/translator-probe.service"
 MEMORY = 12 * 1024**3
 ASSET = "https://api.github.com/repos/leanprover/lean4/releases/assets/755416458"
 LINUX = "2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"
-INPUTS = "b7baf1296ce3a6904ba21f1c188094be4efc065027d38fa4fd3e5297fe516c2f"
+INPUTS = "e6f6dad178fc99ebc97c82515806b6f6286efffc19913cb5479464538156b4a3"
 WITNESS = "d51ea61dcdc46f460bfaad7dafb46462c3cdb02e324e28a08fd980d94c714c23"
 CONTROL = (
     "CONTROL PASS graph round-trip, inventory, AST, baseline, request, key, predicate, "
@@ -33,6 +33,11 @@ KERNEL_HINTS = {
     "kernel_depth_text": (b"maximum recursion depth has been reached", b"(kernel) deep recursion detected"),
     "kernel_memory_text": (b"(kernel) excessive memory consumption detected",),
     "kernel_rfl_text": (b"Tactic `rfl` failed",),
+}
+OUTER_CONTROLS = "'Probe273.outerControls' does not depend on any axioms\n"
+OUTER_HINTS = {
+    "kernel_rfl_outer_ok": "DIAGNOSTIC outer ok by reflexivity\n",
+    "kernel_rfl_outer_rfl_text": "DIAGNOSTIC outer rfl error text\n",
 }
 AFTER_CURL = "compiler_after_curl"
 PHASES = (
@@ -206,10 +211,37 @@ def check_results(work: Path, invoke: Callable[..., str]) -> None:
             verify_service()
             begin(work, phase)
 
+    def diagnose_outer() -> None:
+        # Both checks run in the same bounded service. Keep the original failure on interruption.
+        try:
+            report = checked("kernel_rfl_text", "final_limits", "Outer.lean")
+        except subprocess.CalledProcessError as error:
+            # Look one byte beyond the header limit so a truncated word cannot look complete.
+            limit = 8192
+            match = re.match(
+                re.escape(OUTER_CONTROLS.encode())
+                + rb"Outer\.lean:[0-9]+:[0-9]+: error(?:\([^\r\n)]*\))?: Tactic `rfl` failed(?=[:\s]|$)",
+                (error.output or b"")[: limit + 1],
+            )
+            if error.returncode > 0 and match and match.end() <= limit:
+                begin(work, "kernel_rfl_outer_rfl_text")
+        else:
+            if report == OUTER_CONTROLS + "'Probe273.outerOk' does not depend on any axioms\n":
+                begin(work, "kernel_rfl_outer_ok")
+
     runtime = checked("runtime", "runtime_limits", "--run", "Runtime.lean")
     require(runtime == RUNTIME)
     (work / "runtime.out").write_text(runtime)
-    kernel = checked("kernel", "final_limits", "Kernel.lean")
+    try:
+        kernel = checked("kernel", "final_limits", "Kernel.lean")
+    except subprocess.CalledProcessError as error:
+        if kernel_failure(error) == "kernel_rfl_text":
+            try:
+                diagnose_outer()
+            except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
+                # A failed service recheck leaves final_limits as the last checkpoint.
+                pass
+        raise
     begin(work, "kernel_report")
     check_axioms(kernel, ("Probe273.concrete", "Probe273.certified"))
     begin(work, "kernel_record")
@@ -256,6 +288,9 @@ def run(work: Path) -> None:
 
 
 def summaries(phase: str, success: bool, runtime: str = "", kernel: str = "") -> dict[str, str]:
+    diagnostic = OUTER_HINTS.get(phase, "")
+    if diagnostic:
+        phase = "kernel_rfl_text"
     # A successful curl return still leaves compiler verification incomplete.
     current = "compiler" if phase == AFTER_CURL else phase
     require(current in PHASES and (not success or phase == "complete"))
@@ -277,7 +312,7 @@ def summaries(phase: str, success: bool, runtime: str = "", kernel: str = "") ->
         "kernel.log": (
             "PASS concrete and certified on the literal graph\n" + kernel
             if success
-            else "Kernel proof unconfirmed\n"
+            else "Kernel proof unconfirmed\n" + diagnostic
         ),
     }
 
