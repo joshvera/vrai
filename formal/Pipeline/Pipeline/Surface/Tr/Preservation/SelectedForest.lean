@@ -319,10 +319,13 @@ theorem translate_preserves_of_selected_forest
     · exact .inr rfl
     · exact .inl (fileForm.allow c)
     · exact .inl (fileForm.safe a)
-  have step := advance_choice (h := header) (sp := sp) (es := es) (outer := outer)
-    fileForm.state fileForm.fields kinds.next shape range (visit outer)
+  have step : Variant.Advance src.layout header
+      (TypedChain.After header (CompareGuards.Recorded src.layout header ps)) := by
+    intro id st hs ready scalar basis ds
+    exact advance_choice (h := header) (sp := sp) (es := es) (outer := outer)
+      fileForm.state fileForm.fields kinds.next shape range (visit outer) ready scalar basis ds
   obtain ⟨last,id,front,state,layout,reads⟩ :=
-    selected_front (h := header) v fileForm hf mem path others step
+    selected_front (h := header) (ps := ps) v fileForm hf mem path others step
   rcases plan.derive reads with ⟨empty,_⟩ | ⟨tree,form,_,_,labels⟩
   · rw [empty] at pos
     exact (Nat.not_succ_le_zero 0 pos).elim
