@@ -154,8 +154,8 @@ theorem Number.derive (tree : Number syntaxRule e w lf n) {d want t label}
       refine ⟨by omega,fun _ => k,fun _ => ?_⟩
       first | exact .pair sp arith single (bl i) (br j) | exact .more sp arith single (bl i) (br j)
 
-private theorem result (more : Tree ns ss e w) {m env action want sizes t}
-    (run : scanAt 16 s m env action want sizes ss e = some t) :
+theorem Tree.resultAt {level : Nat} (more : Tree ns ss e w) {m env action want sizes t}
+    (run : scanAt (level+1) s m env action want sizes ss e = some t) :
     t.ty = .bool ∧ ss.length + (sizes.map (·.nodes)).sum ≤ t.size.nodes := by
   induction more generalizing env sizes with
   | done test =>
@@ -176,11 +176,12 @@ private theorem result (more : Tree ns ss e w) {m env action want sizes t}
     simp only [node,List.map_cons,List.sum_cons,List.length_cons] at len ⊢
     omega
 
-
-theorem Tree.derive (more : Tree ns ss e w) {action want sizes t label}
+/-- Nested guards consume a level before the statement scan. The same
+induction checks predicate bodies at the full independent depth. -/
+theorem Tree.deriveAt {level : Nat} (lim : level+1 ≤ 16) (more : Tree ns ss e w) {action want sizes t label}
     (placed : Syntax.Placed h.2) (sig : Signature s h) (kind : h.2.kind = .fn)
     (fields : s.fields = [(label,.int)])
-    (run : scanAt 16 s h.1.isSome (Sequential.locals h ns) action want sizes ss e = some t) :
+    (run : scanAt (level+1) s h.1.isSome (Sequential.locals h ns) action want sizes ss e = some t) :
     Checked s h ns ss e w := by
   induction more generalizing sizes with
   | done test =>
@@ -203,7 +204,14 @@ theorem Tree.derive (more : Tree ns ss e w) {action want sizes t label}
     obtain ⟨_,init,rest⟩ := scanAt_step b run
     obtain ⟨small,ty,build⟩ := tree.derive placed sig kind fields init
     rw [ty anchor] at rest
-    exact .step b (build (ty anchor)) small (ih rest)
+    exact .step b (build (ty anchor)) (by omega) (ih rest)
+
+theorem Tree.derive (more : Tree ns ss e w) {action want sizes t label}
+    (placed : Syntax.Placed h.2) (sig : Signature s h) (kind : h.2.kind = .fn)
+    (fields : s.fields = [(label,.int)])
+    (run : scanAt 16 s h.1.isSome (Sequential.locals h ns) action want sizes ss e = some t) :
+    Checked s h ns ss e w :=
+  more.deriveAt (level := 15) (by decide) placed sig kind fields run
 
 variable (f : Sequential.Form)
 
@@ -220,7 +228,7 @@ theorem inputs (tree : BlockMath.Tree f.first.value ps qs xs i)
   obtain ⟨_,first,rest⟩ := scanAt_step (d := 16) (s := s) (m := h.1.isSome)
     (env := Sequential.locals h []) (action := h.2.kind == .action)
     (want := some (resultSort h.2)) (sizes := []) (ss := f.rest) (e := f.test) (t := t) f.first run
-  obtain ⟨bool,bound⟩ := result more rest
+  obtain ⟨bool,bound⟩ := more.resultAt (level := 15) rest
   have kind : h.2.kind = .fn := by
     simp only [bool,resultSort] at ty
     cases k : h.2.kind <;> simp [k] at ty ⊢ <;> contradiction
@@ -264,12 +272,15 @@ theorem Test.ranges (test : Test ns rule e w n) (loc : Syntax.Located outer e) :
     obtain ⟨a,b⟩ := operands loc
     exact (pair_fit loc (left.ranges a).1 (right.ranges b).1 .flag).1
 
-theorem Tree.ranges (more : Tree ns ss e w) (loc : Syntax.Suffix p ss e) : Fits p w := by
+theorem Tree.rangesAt {level : Nat} (more : Tree ns ss e w) (loc : Syntax.SuffixAt level p ss e) : Fits p w := by
   induction more generalizing p with
   | done test => exact widen (test.ranges loc.nil) (within loc.nil)
   | step b _ tree _ ih =>
-    obtain ⟨l,_,sub,sep,r⟩ := binding_location (b := b) loc
+    obtain ⟨l,_,sub,sep,r⟩ := binding_at (b := b) loc
     exact (tree.ranges l).1.concat (ih r) (within l) sub sep
+
+theorem Tree.ranges (more : Tree ns ss e w) (loc : Syntax.Suffix p ss e) : Fits p w :=
+  more.rangesAt loc
 
 theorem ranges (tree : BlockMath.Tree f.first.value ps qs xs i)
     (more : Tree [f.first.binder.text] f.rest f.test v)

@@ -1,15 +1,26 @@
 import Lean
 import Surface.Json
 import Pipeline.Surface.Tr.FragmentComplete
+import Pipeline.Surface.Tr.FragmentReceiverWitness
+import Pipeline.Surface.Tr.FragmentReceiverConjunction
+import Pipeline.Surface.Tr.FragmentGuardSequence
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment
 open Surface
 
-#eval show Lean.CoreM Unit from do
+-- Keep the per-name check separate from the large literal to bound code generation.
+@[noinline] private def auditOne (n : Lean.Name) : Lean.CoreM Unit := do
   let std := [``propext, ``Classical.choice, ``Quot.sound]
-  for n in [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
+  let axs ← Lean.collectAxioms n
+  for a in axs do
+    unless std.contains a do throwError "{n} depends on {a}"
+  IO.println s!"{n}: {axs.toList}"
+
+#eval show Lean.CoreM Unit from do
+  -- Compile the audit inventory in chunks, keeping one ordered traversal.
+  for n in [fun () => [``wellFormed_file, ``request_keys, ``request_paths, ``resolve_model,
             ``pure_read, ``no_lift, ``no_interfaces, ``resolve_plain, ``single_unit,
             ``front_plain, ``run_root, ``declare_types, ``declaration_passes, ``schema_fields,
             ``named_type, ``bool_type, ``int_type, ``check_fields, ``allocated_fields,
@@ -420,11 +431,1171 @@ open Surface
             ``Inventory.many_reads, ``Witness.Series.prepend, ``Witness.Series.forms,
             ``Witness.Series.valid, ``Witness.Series.outside, ``Witness.Series.comparison,
             ``Witness.Series.recordings, ``Inventory.complete_many, ``Witness.Series.family,
-            ``Witness.Series.complete] do
-    let axs ← Lean.collectAxioms n
-    for a in axs do
-      unless std.contains a do throwError "{n} depends on {a}"
-    IO.println s!"{n}: {axs.toList}"
+            ``Witness.Series.complete,
+            ``Many.Tree.entry, ``Many.Value.traces, ``Many.integer_path, ``Many.copy_lt,
+            ``Many.Body.scan, ``Many.Body.traces, ``Many.Tree.bounds, ``Many.Checked.block,
+            ``Many.Tree.advance, ``Many.Tree.predicate, ``Inventory.EntryFuel.advance,
+            ``Inventory.entry_loop, ``Inventory.Targets.entry_fields, ``Inventory.entry_fuel,
+            ``Inventory.entry_terms, ``Inventory.entry_reads, ``Inventory.complete_entry,
+            ``Witness.Entry.value, ``Witness.Entry.valid, ``Witness.Entry.forms,
+            ``Witness.Entry.outside_first, ``Witness.Entry.outside_direct, ``Witness.Entry.refused,
+            ``Witness.Entry.shared, ``Witness.Entry.initial_tree, ``Witness.Entry.direct_tree,
+            ``Witness.Entry.recordings, ``Witness.Entry.family, ``Witness.Entry.complete,
+            ``Copy.group_input, ``Copy.Read.resolve, ``Copy.Demand.integer, ``Copy.demanded,
+            ``Copy.local_only, ``Copy.no_first, ``Copy.Read.derive, ``Copy.Body.result,
+            ``Copy.Body.derive, ``Copy.Body.entry, ``Copy.Init.ranges, ``Copy.Checked.ranges,
+            ``Copy.Checked.bounds, ``Copy.Init.run, ``Copy.Checked.visit, ``Copy.Checked.block,
+            ``Copy.Init.translate, ``Copy.Checked.translate, ``Copy.Checked.advance,
+            ``Copy.Checked.predicate, ``Inventory.CopyFuel.advance, ``Inventory.copy_loop,
+            ``Inventory.Targets.copy_fields, ``Inventory.copy_fuel, ``Inventory.copy_terms,
+            ``Inventory.copy_reads, ``Inventory.complete_copy, ``Witness.Copies.valid,
+            ``Witness.Copies.outside, ``Witness.Copies.refused, ``Witness.Copies.constraint,
+            ``Witness.Copies.invariant, ``Witness.Copies.forms, ``Witness.Copies.shadow_breaks,
+            ``Witness.Copies.collisions, ``Witness.Copies.unused, ``Witness.Copies.terminal,
+            ``Witness.Copies.family, ``Witness.Copies.complete,
+            ``Flow.Edge.operands, ``Flow.Use.integer, ``Flow.Need.integer, ``Flow.demanded,
+            ``Flow.Value.derive, ``Flow.Body.result, ``Flow.Body.derive, ``Flow.Body.entry,
+            ``Inventory.CopyForm.demand, ``Inventory.WithCopy.demand, ``Inventory.CopyFuel.demand,
+            ``Inventory.DemandFuel.advance, ``Inventory.demand_loop,
+            ``Inventory.Targets.demand_fields, ``Inventory.demand_fuel, ``Inventory.demand_terms,
+            ``Inventory.demand_reads, ``Inventory.complete_demand, ``Witness.Sums.valid,
+            ``Witness.Sums.outside, ``Witness.Sums.refused, ``Witness.Sums.passive,
+            ``Witness.Sums.beyond_lt, ``Witness.Sums.constraint, ``Witness.Sums.invariant,
+            ``Witness.Sums.forms, ``Witness.Sums.family, ``Witness.Sums.complete,
+            ``Stack.PathTo.integer, ``Stack.Need.integer, ``Stack.Form.derive, ``Stack.Body.result,
+            ``Stack.Body.derive, ``Stack.Body.entry, ``Stack.Trace.ranges, ``Stack.Checked.ranges,
+            ``Stack.Checked.bounds, ``Stack.Trace.runs, ``Stack.Trace.lookups, ``Stack.Checked.visit,
+            ``Stack.Checked.block, ``Stack.Trace.translate, ``Stack.Checked.translate,
+            ``Stack.Checked.advance, ``Stack.Checked.predicate, ``Inventory.DemandForm.stack,
+            ``Inventory.WithDemand.stack, ``Inventory.DemandFuel.stack,
+            ``Inventory.StackFuel.advance, ``Inventory.stack_loop, ``Inventory.Targets.stack_fields,
+            ``Inventory.stack_fuel, ``Inventory.stack_terms, ``Inventory.stack_reads,
+            ``Inventory.complete_stack, ``Witness.Frames.valid, ``Witness.Frames.refused,
+            ``Witness.Frames.outside, ``Witness.Frames.alternate_valid, ``Witness.Frames.returned,
+            ``Witness.Frames.protected_parameter, ``Witness.Frames.inward, ``Witness.Frames.nested,
+            ``Witness.Frames.invariant, ``Witness.Frames.forms, ``Witness.Frames.family,
+            ``Witness.Frames.complete,
+            ``Operands.int_context, ``Operands.Fixed.integer, ``Operands.Value.derive,
+            ``Operands.Body.result, ``Operands.Body.derive, ``Operands.Body.entry,
+            ``Operands.Trace.ranges, ``Operands.Test.ranges, ``Operands.Init.ranges,
+            ``Operands.Checked.ranges, ``Operands.Checked.bounds, ``Operands.Trace.probe,
+            ``Operands.Trace.runs, ``Operands.Trace.lookups, ``Operands.Test.run,
+            ``Operands.Init.runs, ``Operands.Checked.visit, ``Operands.Checked.block,
+            ``Operands.Trace.translate, ``Operands.Test.translate, ``Operands.Init.translate,
+            ``Operands.Checked.translate, ``Operands.Checked.advance, ``Operands.Checked.predicate,
+            ``Inventory.StackForm.operands, ``Inventory.WithStack.operands,
+            ``Inventory.StackFuel.operands, ``Inventory.OperandsFuel.advance,
+            ``Inventory.operands_loop, ``Inventory.Targets.operands_fields,
+            ``Inventory.operands_fuel, ``Inventory.operands_terms, ``Inventory.operands_reads,
+            ``Inventory.complete_operands, ``Witness.Folds.valid, ``Witness.Folds.positions,
+            ``Witness.Folds.timing, ``Witness.Folds.refused, ``Witness.Folds.outside,
+            ``Witness.Folds.nested, ``Witness.Folds.arithmetic, ``Witness.Folds.demand,
+            ``Witness.Folds.invariant, ``Witness.Folds.forms, ``Witness.Folds.family,
+            ``Witness.Folds.complete,
+            ``Operands.sizes_of, ``Operands.charge, ``Witness.Folds.layer, ``Witness.Folds.old_tree,
+            ``Witness.Folds.old_body, ``Witness.Folds.old_stack, ``Joint.Form.derive,
+            ``Joint.Body.result, ``Joint.Body.derive, ``Joint.Body.entry, ``Joint.Trace.ranges,
+            ``Joint.Test.ranges, ``Joint.Checked.ranges, ``Joint.Checked.bounds, ``Joint.Trace.probe,
+            ``Joint.Trace.runs, ``Joint.Trace.lookups, ``Joint.Test.run, ``Joint.Checked.visit,
+            ``Joint.Checked.block, ``Joint.Trace.translate, ``Joint.Test.translate,
+            ``Joint.Checked.translate, ``Joint.Checked.advance, ``Joint.Checked.predicate,
+            ``Inventory.OperandsForm.joint, ``Inventory.WithOperands.joint,
+            ``Inventory.OperandsFuel.joint, ``Inventory.JointFuel.advance, ``Inventory.joint_loop,
+            ``Inventory.Targets.joint_fields, ``Inventory.joint_fuel, ``Inventory.joint_terms,
+            ``Inventory.joint_reads, ``Inventory.complete_joint, ``Witness.Weave.valid,
+            ``Witness.Weave.tail_valid, ``Witness.Weave.boundary, ``Witness.Weave.refused,
+            ``Witness.Weave.outside, ``Witness.Weave.nested, ``Witness.Weave.arithmetic,
+            ``Witness.Weave.enclosing, ``Witness.Weave.invariant, ``Witness.Weave.forms,
+            ``Witness.Weave.family, ``Witness.Weave.complete,
+            ``Wrapped.Fixed.integer, ``Wrapped.Form.derive, ``Wrapped.Body.result,
+            ``Wrapped.Body.derive, ``Wrapped.Body.entry, ``Wrapped.Trace.probeAt,
+            ``Wrapped.Trace.probe, ``Wrapped.check_pair, ``Wrapped.arithmetic, ``Wrapped.first_flat,
+            ``Wrapped.compare, ``Wrapped.Trace.ranges, ``Wrapped.Test.ranges,
+            ``Wrapped.Checked.ranges, ``Wrapped.Checked.bounds, ``Wrapped.Trace.runs,
+            ``Wrapped.Trace.lookups, ``Wrapped.Test.run, ``Wrapped.Checked.visit,
+            ``Wrapped.Checked.block, ``Wrapped.Trace.translate, ``Wrapped.Test.translate,
+            ``Wrapped.Checked.translate, ``Wrapped.Checked.advance, ``Wrapped.Checked.predicate,
+            ``Inventory.JointForm.wrapped, ``Inventory.WithJoint.wrapped,
+            ``Inventory.JointFuel.wrapped, ``Inventory.WrappedFuel.advance, ``Inventory.wrapped_loop,
+            ``Inventory.Targets.wrapped_fields, ``Inventory.wrapped_fuel, ``Inventory.wrapped_terms,
+            ``Inventory.wrapped_reads, ``Inventory.complete_wrapped, ``Witness.Parens.valid,
+            ``Witness.Parens.positions, ``Witness.Parens.boundary, ``Witness.Parens.refused,
+            ``Witness.Parens.directions, ``Witness.Parens.outside, ``Witness.Parens.grouped,
+            ``Witness.Parens.anchored, ``Witness.Parens.invariant, ``Witness.Parens.forms,
+            ``Witness.Parens.family, ``Witness.Parens.complete,
+            ``Wrapped.fits_order, ``Wrapped.group_runs, ``Wrapped.restore, ``Wrapped.seen_order,
+            ``Wrapped.advance_of, ``Wrapped.predicate_of, ``Grouped.Form.derive,
+            ``Grouped.Body.result, ``Grouped.Body.derive, ``Grouped.Body.entry,
+            ``Grouped.Trace.ranges, ``Grouped.Test.ranges, ``Grouped.Checked.ranges,
+            ``Grouped.Checked.bounds, ``Grouped.Trace.probeAt, ``Grouped.Trace.probe,
+            ``Grouped.Trace.runs, ``Grouped.Trace.lookups, ``Grouped.Trace.initializer,
+            ``Grouped.Test.run, ``Grouped.Checked.visit, ``Grouped.Checked.block,
+            ``Grouped.Trace.translate, ``Grouped.Test.translate, ``Grouped.Checked.translate,
+            ``Grouped.Checked.advance, ``Grouped.Checked.predicate, ``Inventory.WrappedForm.grouped,
+            ``Inventory.WithWrapped.grouped, ``Inventory.WrappedFuel.grouped,
+            ``Inventory.GroupedFuel.advance, ``Inventory.grouped_loop,
+            ``Inventory.Targets.grouped_fields, ``Inventory.grouped_fuel, ``Inventory.grouped_terms,
+            ``Inventory.grouped_reads, ``Inventory.complete_grouped, ``Witness.Parens.old_tree,
+            ``Witness.Parens.old_body, ``Witness.Parens.old_joint, ``Witness.Shadows.valid,
+            ``Witness.Shadows.positions, ``Witness.Shadows.boundary, ``Witness.Shadows.timing,
+            ``Witness.Shadows.outside, ``Witness.Shadows.arithmetic, ``Witness.Shadows.initializer,
+            ``Witness.Shadows.enclosing, ``Witness.Shadows.invariant, ``Witness.Shadows.forms,
+            ``Witness.Shadows.family, ``Witness.Shadows.complete,
+            ``Anchored.Fixed.integer, ``Anchored.equality, ``Anchored.Body.result,
+            ``Anchored.Body.derive, ``Anchored.Body.entry, ``Inventory.GroupedForm.anchored,
+            ``Inventory.WithGrouped.anchored, ``Inventory.GroupedFuel.anchored,
+            ``Inventory.AnchoredFuel.advance, ``Inventory.anchored_loop,
+            ``Inventory.Targets.anchored_fields, ``Inventory.anchored_fuel,
+            ``Inventory.anchored_terms, ``Inventory.anchored_reads, ``Inventory.complete_anchored,
+            ``Witness.Links.excludes_block, ``Witness.Pivots.valid, ``Witness.Pivots.positions,
+            ``Witness.Pivots.boundary, ``Witness.Pivots.selection, ``Witness.Pivots.enumTail,
+            ``Witness.Pivots.timing, ``Witness.Pivots.outside, ``Witness.Pivots.outer,
+            ``Witness.Pivots.localTail, ``Witness.Pivots.invariant, ``Witness.Pivots.forms,
+            ``Witness.Pivots.family, ``Witness.Pivots.complete,
+            ``Inference.source_traces, ``Inference.source_checked, ``Inference.of_valid,
+            ``Inference.source_steps, ``Inference.reads, ``Inventory.step_of_checked,
+            ``Inventory.AnchoredFuel.toStep, ``Inventory.step_loop, ``Inventory.step_terms,
+            ``Inventory.anchored_steps, ``Inventory.step_reads, ``Inventory.complete_steps,
+            ``Inventory.complete_inferred, ``Witness.Trial.valid, ``Witness.Trial.numeric,
+            ``Witness.Trial.constructors, ``Witness.Trial.limits, ``Witness.Trial.inputs,
+            ``Witness.Trial.split_inputs, ``Witness.Trial.family, ``Witness.Trial.complete,
+            ``Witness.Trial.split,
+            ``Variant.tables, ``Variant.Aligned.choose, ``Variant.Bare.select,
+            ``Variant.of_expr, ``Variant.enter, ``Variant.Tables.transfer,
+            ``Variant.start, ``Variant.record, ``Variant.Trace.runs,
+            ``Variant.reads, ``Variant.Reads.transfer, ``Variant.inject,
+            ``Variant.Reads.translate, ``Variant.of_scan, ``Variant.Basis.scope,
+            ``Variant.Basis.write, ``Variant.Agrees.push, ``Variant.write_names,
+            ``Variant.Tail.visit,
+            ``Variant.Tail.bounds, ``Variant.preserved, ``Variant.Tail.block,
+            ``Variant.outer_fresh, ``Variant.Reads.enclose, ``Variant.of_operand,
+            ``Variant.of_equality, ``Variant.of_valid, ``Variant.emit_names,
+            ``Variant.Operand.runs,
+            ``Witness.Tags.valid, ``Witness.Tags.direction, ``Witness.Tags.traces,
+            ``Witness.Tags.erasure, ``Witness.Tags.shadow,
+            ``Variant.SameAt.trans, ``Variant.Frame.trans, ``Variant.Frame.widen,
+            ``Variant.Frame.refl, ``Variant.Frame.earlier, ``Variant.type_frame,
+            ``Variant.write_frame, ``Variant.Operand.frame, ``Variant.SameAt.update,
+            ``Variant.SameAt.mark, ``Variant.SameAt.replay, ``Variant.SameAt.type_other,
+            ``Variant.SameAt.note_other, ``Variant.SameAt.resolved, ``Variant.SameAt.typed,
+            ``Variant.Operand.probe, ``Variant.Input.restrict, ``Variant.Input.after,
+            ``Variant.Tail.order, ``Variant.History.transfer, ``Variant.identical,
+            ``Variant.Operand.one, ``Variant.pair, ``Variant.Equality.input,
+            ``Variant.Frame.suffix, ``Variant.children, ``Variant.Unchanged.trans,
+            ``Variant.Equality.advance, ``Variant.Tail.before, ``Variant.Tail.prefix,
+            ``Variant.Tail.translate, ``Variant.variant_not_bv, ``Variant.Operand.translate,
+            ``Variant.Equality.saved, ``Variant.History.recorded, ``Variant.covered,
+            ``Variant.numeric, ``Variant.visit, ``Variant.loop,
+            ``Variant.terms, ``Variant.complete, ``Witness.Tags.inputs,
+            ``Witness.Tags.complete, ``Witness.Tags.Early.complete,
+            ``Variant.same_sort, ``Variant.equality_cases, ``Variant.path_probe,
+            ``Variant.Operand.side, ``Variant.pair_of_sides, ``Variant.bool_of_pair,
+            ``Variant.numeric_prefix, ``Variant.at_sum, ``Variant.terms_of_visits,
+            ``Variant.Deep.Keeps.move, ``Variant.Deep.Region.restrict, ``Variant.Deep.Region.numeric,
+            ``Variant.Deep.Keeps.cons, ``Variant.Deep.input_scope, ``Variant.Deep.input_push,
+            ``Variant.Deep.strip, ``Variant.Deep.Chain.visit, ``Variant.Deep.Chain.block,
+            ``Variant.Deep.Tree.side, ``Variant.Deep.Tree.run, ``Variant.Deep.direct,
+            ``Variant.Deep.fresh, ``Variant.Deep.saved, ``Variant.Deep.Region.inner,
+            ``Variant.Deep.wrap, ``Variant.Deep.render_side, ``Variant.Deep.join,
+            ``Variant.Deep.deriveChain, ``Variant.Deep.deriveTree, ``Variant.Deep.derive,
+            ``Variant.Deep.enter_input, ``Variant.Deep.suffix, ``Variant.Deep.predicate,
+            ``Variant.Deep.visit, ``Variant.Deep.visits, ``Witness.Tags.Nested.valid,
+            ``Witness.Tags.Nested.direction, ``Witness.Tags.Nested.negative, ``Witness.Tags.Nested.captured,
+            ``Variant.Deep.complete, ``Witness.Tags.Nested.inputs, ``Witness.Tags.Nested.complete,
+            ``Classify.terminal, ``Classify.endpoint, ``Classify.scan_end,
+            ``Classify.constructor_tag, ``Classify.path_sort, ``Classify.side_iff,
+            ``Classify.path_tail, ``Classify.side_sort, ``Classify.eq_inputs,
+            ``Classify.classify_eq, ``Classify.classify, ``Classify.of_previous,
+            ``Classify.previous, ``Classify.marked, ``Classify.fields,
+            ``Classify.source, ``Classify.cases_iff, ``Witness.Lexical.valid,
+            ``Witness.Lexical.coverage, ``Witness.Lexical.falsifier, ``Witness.Lexical.selected,
+            ``Witness.Lexical.mixed_refused, ``Witness.Lexical.outside, ``Witness.Lexical.missing_producer,
+            ``Classify.complete, ``Witness.Lexical.complete,
+            ``Variant.pair_def_rhs, ``Variant.loop_with,
+            ``Variant.terms_with, ``Classify.fields_of_actions,
+            ``TagLet.Shape.unique, ``TagLet.Shape.excludes,
+            ``TagLet.local_sort, ``TagLet.derive,
+            ``TagLet.ReadsLocal.move, ``TagLet.probe,
+            ``TagLet.one, ``TagLet.compare,
+            ``TagLet.ReadsLocal.excludes, ``TagLet.ReadsLocal.lookup,
+            ``TagLet.ReadsLocal.no_bv, ``TagLet.render,
+            ``TagLet.block, ``TagLet.visit,
+            ``TagLet.previous, ``TagLet.cover,
+            ``TagLet.visits, ``Witness.TagCopies.copyB,
+            ``Witness.TagCopies.valid, ``Witness.TagCopies.shape,
+            ``Witness.TagCopies.gain, ``Witness.TagCopies.later,
+            ``Witness.TagCopies.refused, ``Witness.TagCopies.reverse_boundary,
+            ``TagLet.complete, ``Witness.TagCopies.complete,
+            ``Sequential.scan_induction, ``TypedChain.Matches.push,
+            ``TypedChain.Matches.atom, ``TypedChain.derivePrefix,
+            ``TypedChain.Side.derive, ``TypedChain.equality,
+            ``TypedChain.derive, ``Witness.TypedCopies.shape,
+            ``Witness.TypedCopies.planned, ``Witness.TypedCopies.selection,
+            ``Witness.TypedCopies.boundary],
+            fun () => [``Variant.advance_loop, ``TypedChain.replay_scope,
+            ``TypedChain.Preserves.restrict, ``TypedChain.Preserves.before,
+            ``TypedChain.Output.widen, ``TypedChain.Output.join,
+            ``TypedChain.Output.strip, ``TypedChain.Context.restrict,
+            ``TypedChain.Context.slot, ``TypedChain.Context.after,
+            ``TypedChain.Context.scope, ``TypedChain.Context.push,
+            ``TypedChain.local_run, ``TypedChain.Atom.run,
+            ``TypedChain.Atom.probe, ``TypedChain.framed,
+            ``TypedChain.visit_cons, ``TypedChain.Chain.visit,
+            ``TypedChain.Chain.block, ``TypedChain.Operand.length,
+            ``TypedChain.Operand.probe, ``TypedChain.returned,
+            ``TypedChain.Operand.run, ``TypedChain.framed_close,
+            ``TypedChain.order_split, ``TypedChain.two,
+            ``TypedChain.pair, ``TypedChain.compared,
+            ``TypedChain.Context.enter, ``TypedChain.Read.rebase,
+            ``TypedChain.advance, ``TypedChain.previous,
+            ``TypedChain.fields, ``TypedChain.step,
+            ``TypedChain.front, ``Witness.TypedCopies.coverage,
+            ``Witness.TypedCopies.checked,
+            ``TypedChain.step_with, ``TypedChain.produced,
+            ``TypedChain.Visible.push, ``TypedChain.local_term,
+            ``TypedChain.Atom.render, ``TypedChain.Chain.render,
+            ``TypedChain.render_return, ``TypedChain.Operand.root,
+            ``TypedChain.Operand.render, ``TypedChain.AsTag.unique,
+            ``TypedChain.render_equal, ``TypedChain.render_body,
+            ``TypedChain.Plan.translated, ``TypedChain.terms,
+            ``TypedChain.complete, ``Witness.TypedCopies.complete,
+            ``TypedChain.Operand.atDepth, ``TypedChain.Operand.scoped,
+            ``TypedChain.Operand.writes_eq, ``TypedChain.advance_chain,
+            ``TypedChain.produced_for, ``TypedChain.render_pair,
+            ``TypedChain.render_chain, ``TypedChain.Scoped.Form.derive,
+            ``TypedChain.Scoped.equality, ``TypedChain.Scoped.derive,
+            ``TypedChain.Scoped.prefix_length, ``TypedChain.Scoped.Tree.length,
+            ``TypedChain.Scoped.Tree.probe, ``TypedChain.Scoped.framed_unwind,
+            ``TypedChain.Scoped.flat, ``TypedChain.Scoped.Tree.run,
+            ``TypedChain.Scoped.framed_close, ``TypedChain.Scoped.order_split,
+            ``TypedChain.Scoped.two, ``TypedChain.Scoped.pair,
+            ``TypedChain.Scoped.compared, ``TypedChain.Scoped.Tree.root,
+            ``TypedChain.Scoped.Tree.positive, ``TypedChain.Scoped.inner_depth,
+            ``TypedChain.Scoped.Tree.term, ``TypedChain.Scoped.Tree.render,
+            ``TypedChain.Scoped.prefix_map, ``TypedChain.Scoped.of_side,
+            ``TypedChain.Scoped.lift_shape, ``TypedChain.Scoped.previous,
+            ``TypedChain.Scoped.advance, ``TypedChain.Scoped.step,
+            ``TypedChain.Scoped.Plan.translated, ``TypedChain.Scoped.terms,
+            ``Witness.NestedCopies.shape, ``Witness.NestedCopies.valid,
+            ``Witness.NestedCopies.boundary, ``Witness.NestedCopies.coverage,
+            ``Witness.NestedCopies.endpoint, ``Witness.NestedCopies.gain,
+            ``TypedChain.Scoped.complete, ``Witness.NestedCopies.complete,
+            ``TypedChain.Scoped.Tree.prepared, ``TypedChain.Scoped.two_ready,
+            ``TypedChain.Scoped.pair_ready, ``TypedChain.Scoped.compare_ready,
+            ``TypedChain.advance_block, ``TypedChain.Branch.scan,
+            ``TypedChain.Branch.Form.derive, ``TypedChain.Branch.equality,
+            ``TypedChain.Branch.derive, ``TypedChain.Branch.Spine.perm,
+            ``TypedChain.Branch.Value.perm, ``TypedChain.Branch.Plan.perm,
+            ``TypedChain.Branch.replay_append, ``TypedChain.Branch.Spine.visit,
+            ``TypedChain.Branch.Spine.block, ``TypedChain.Branch.Value.probe,
+            ``TypedChain.Branch.Value.run, ``TypedChain.Branch.Value.prepared,
+            ``TypedChain.Branch.framed_close, ``TypedChain.Branch.compared,
+            ``TypedChain.Branch.advance, ``TypedChain.Branch.Spine.render,
+            ``TypedChain.Branch.term, ``TypedChain.Branch.Value.root,
+            ``TypedChain.Branch.Value.render, ``TypedChain.Branch.render_pair,
+            ``TypedChain.Branch.render_body, ``TypedChain.Branch.previous,
+            ``TypedChain.Branch.step, ``TypedChain.Branch.Plan.translated,
+            ``TypedChain.Branch.terms, ``Witness.Initializers.key_form,
+            ``Witness.Initializers.shape, ``Witness.Initializers.valid,
+            ``Witness.Initializers.boundary, ``Witness.Initializers.coverage,
+            ``Witness.Initializers.path_first, ``Witness.Initializers.outside,
+            ``Witness.Initializers.gain, ``Witness.Initializers.split_init,
+            ``Witness.Initializers.terminal, ``Witness.Initializers.inside,
+            ``Witness.Initializers.path, ``Witness.Initializers.localMark,
+            ``Witness.Initializers.qualified, ``Witness.Initializers.key_order,
+            ``Witness.Initializers.order, ``Witness.Initializers.order_of_plan,
+            ``TypedChain.Branch.complete, ``Witness.Initializers.complete,
+            ``TypedChain.path_atom, ``TypedChain.visit_literal_cons,
+            ``TypedChain.Scoped.Prepared.equip, ``TypedChain.Scoped.two_with,
+            ``TypedChain.Scoped.pair_with, ``TypedChain.Scoped.compare_with,
+            ``TypedChain.Branch.Spine.line, ``TypedChain.Branch.Value.tree,
+            ``TypedChain.Branch.Line.perm, ``TypedChain.Branch.Tree.perm,
+            ``TypedChain.Branch.Integers.enter, ``TypedChain.Branch.after_bind,
+            ``TypedChain.Branch.Entry.run, ``TypedChain.Branch.Line.visit,
+            ``TypedChain.Branch.Line.block, ``TypedChain.Branch.Tree.probe,
+            ``TypedChain.Branch.Tree.run, ``TypedChain.Branch.Tracks.push,
+            ``TypedChain.Branch.scan_mixed, ``TypedChain.Branch.Equal.pairOf,
+            ``TypedChain.Branch.Allowed.derive, ``TypedChain.Branch.mixed_equality,
+            ``TypedChain.Branch.schedule, ``TypedChain.Branch.Schedule.perm,
+            ``TypedChain.Branch.Tree.equipped, ``TypedChain.Branch.compared_line,
+            ``TypedChain.Branch.advance_line, ``TypedChain.Branch.Bound.push,
+            ``TypedChain.Branch.Entry.render, ``TypedChain.Branch.Line.render,
+            ``TypedChain.Branch.tree_term, ``TypedChain.Branch.Tree.root,
+            ``TypedChain.Branch.Tree.render, ``TypedChain.Branch.render_equality,
+            ``TypedChain.Branch.render_line, ``TypedChain.Branch.include_previous,
+            ``TypedChain.Branch.mixed_step, ``TypedChain.Branch.Schedule.translated,
+            ``TypedChain.Branch.mixed_terms, ``Witness.Interleave.shape,
+            ``Witness.Interleave.valid, ``Witness.Interleave.boundary,
+            ``Witness.Interleave.wrong_sort, ``Witness.Interleave.coverage,
+            ``Witness.Interleave.prefix_tail, ``Witness.Interleave.split,
+            ``Witness.Interleave.not_number, ``Witness.Interleave.outside,
+            ``Witness.Interleave.gain, ``Witness.Interleave.next_entry,
+            ``Witness.Interleave.tail, ``Witness.Interleave.path,
+            ``Witness.Interleave.inside, ``Witness.Interleave.qualified_init,
+            ``Witness.Interleave.hit_init, ``Witness.Interleave.num_init,
+            ``Witness.Interleave.literal_init, ``Witness.Interleave.order,
+            ``TypedChain.Branch.mixed_complete, ``Witness.Interleave.complete,
+            ``Witness.Interleave.restored,
+            ``TypedChain.Branch.Walk.line, ``TypedChain.Branch.Line.atTail,
+            ``TypedChain.Branch.Entry.perm, ``TypedChain.Branch.Line.visitFlags,
+            ``TypedChain.Branch.Line.blockFlags, ``TypedChain.Branch.Entry.checked,
+            ``TypedChain.Branch.Returns.endpoint, ``TypedChain.Branch.Checks.executes,
+            ``TypedChain.Branch.Series.map, ``TypedChain.Branch.Allowed.blocks,
+            ``TypedChain.Branch.Interleaved.blocks, ``TypedChain.Branch.basic,
+            ``TypedChain.Branch.scanWith, ``TypedChain.Branch.numeric,
+            ``TypedChain.Branch.Side.deriveWith, ``TypedChain.Branch.equalityWith,
+            ``TypedChain.Branch.scheduleWith, ``TypedChain.Branch.Line.renderWith,
+            ``TypedChain.Branch.include_mixed, ``TypedChain.Branch.block_step,
+            ``TypedChain.Branch.block_terms, ``Witness.IntScope.shape,
+            ``Witness.IntScope.valid, ``Witness.IntScope.flags,
+            ``Witness.IntScope.boundary, ``Witness.IntScope.coverage,
+            ``Witness.IntScope.outside, ``Witness.IntScope.last_site,
+            ``Witness.IntScope.no_group, ``Witness.IntScope.gain,
+            ``Witness.IntScope.endpoint, ``Witness.IntScope.intBlock,
+            ``Witness.IntScope.intGroup, ``Witness.IntScope.order,
+            ``TypedChain.Branch.blocks_complete, ``Witness.IntScope.complete,
+            ``TypedChain.Branch.number_block, ``TypedChain.Branch.path_tags,
+            ``TypedChain.Branch.tag_block, ``TypedChain.Branch.equalityBy,
+            ``TypedChain.Branch.scheduleBy, ``TypedChain.Branch.prefix_series,
+            ``TypedChain.Branch.recognized_series, ``TypedChain.Branch.class_cases,
+            ``TypedChain.Branch.prefix_binding, ``TypedChain.Branch.Numeric.classified,
+            ``TypedChain.Branch.Series.classified, ``TypedChain.Branch.Side.classified,
+            ``TypedChain.Branch.BlockShape.recognized, ``TypedChain.Branch.classified_traces,
+            ``TypedChain.Branch.schedule_recognized, ``TypedChain.Branch.include_blocks,
+            ``TypedChain.Branch.structural_step, ``TypedChain.Branch.structural_terms,
+            ``Witness.Derived.shape, ``Witness.Derived.valid,
+            ``Witness.Derived.selection, ``Witness.Derived.boundary,
+            ``Witness.Derived.coverage, ``Witness.Derived.outside,
+            ``Witness.Derived.first_kind, ``Witness.Derived.excluded,
+            ``Witness.Derived.gain, ``Witness.Derived.bareMark,
+            ``Witness.Derived.number_order, ``Witness.Derived.order,
+            ``TypedChain.Branch.structural_complete, ``Witness.Derived.complete,
+            ``Fuel.nest, ``Fuel.descent,
+            ``Fuel.suffix, ``Fuel.predicate_bound,
+            ``Fuel.step_inputs, ``Fuel.Exact.enough,
+            ``Fuel.Exact.short, ``Fuel.at_bool,
+            ``Fuel.translate, ``Fuel.pred_run,
+            ``Fuel.prepend, ``Fuel.self_run,
+            ``Fuel.step_run, ``Fuel.context_plain,
+            ``Fuel.pred_exact, ``Fuel.step_exact,
+            ``Fuel.selected_pred, ``Fuel.selected_step,
+            ``Fuel.selected, ``Witness.FuelCases.depth,
+            ``Witness.FuelCases.length, ``Witness.FuelCases.shallow,
+            ``Witness.FuelCases.deep, ``Witness.FuelCases.cutoffs,
+            ``Witness.FuelCases.inputs, ``Witness.FuelCases.boundaries,
+            ``Syntax.SuffixAt.require, ``Guarded.derive,
+            ``Guarded.Trace.positions, ``Guarded.push,
+            ``Guarded.consume, ``Guarded.Trace.strip,
+            ``Guarded.frame, ``Guarded.Trace.run,
+            ``Guarded.entries, ``Guarded.ordered,
+            ``Guarded.bool_read, ``Guarded.Trace.advance,
+            ``Guarded.previous, ``Guarded.prior_action,
+            ``Guarded.outside, ``Guarded.fields,
+            ``Guarded.advance, ``Guarded.Form.translated,
+            ``Guarded.terms, ``Witness.FuelCases.coverage,
+            ``Witness.FuelCases.outside, ``Witness.FuelCases.positions,
+            ``Guarded.complete, ``Witness.FuelCases.complete,
+            ``Syntax.Placed.guardSignature, ``Guarded.Prior.translated,
+            ``CompareGuards.previous, ``CompareGuards.key,
+            ``CompareGuards.context, ``CompareGuards.derive,
+            ``CompareGuards.Plan.range, ``CompareGuards.ordered,
+            ``CompareGuards.push, ``CompareGuards.consume,
+            ``CompareGuards.Plan.run, ``CompareGuards.Plan.render,
+            ``CompareGuards.entry, ``CompareGuards.Recorded.render,
+            ``CompareGuards.preserve, ``CompareGuards.Plan.advance,
+            ``CompareGuards.fields, ``CompareGuards.advance,
+            ``CompareGuards.Post.finish, ``CompareGuards.Final.translated,
+            ``CompareGuards.terms, ``Witness.Compare.valid,
+            ``Witness.Compare.forms, ``Witness.Compare.coverage,
+            ``Witness.Compare.fresh, ``Witness.Compare.outside,
+            ``Witness.Compare.positions, ``CompareGuards.complete,
+            ``Witness.Compare.selected, ``Witness.Compare.complete,
+            ``Scope.Tree.resultAt, ``Scope.Tree.deriveAt,
+            ``Scope.Tree.rangesAt, ``Scope.Checked.visitDepth,
+            ``Scope.Checked.translateAt, ``CompareGuards.scan,
+            ``CompareGuards.fields_of, ``CompareGuards.terms_for,
+            ``LocalGuards.previous, ``LocalGuards.Condition.check,
+            ``LocalGuards.derive, ``LocalGuards.Guard.range,
+            ``LocalGuards.Plan.range, ``LocalGuards.block_run,
+            ``LocalGuards.Guard.consume, ``LocalGuards.Plan.run,
+            ``LocalGuards.ordered, ``LocalGuards.Guard.render,
+            ``LocalGuards.Plan.render, ``LocalGuards.Recorded.render,
+            ``LocalGuards.Plan.advance, ``LocalGuards.advance,
+            ``LocalGuards.terms, ``Witness.LocalGuard.valid,
+            ``Witness.LocalGuard.isolation, ``Witness.LocalGuard.forms,
+            ``Witness.LocalGuard.coverage, ``Witness.LocalGuard.fresh,
+            ``Witness.LocalGuard.outside, ``Witness.LocalGuard.positions,
+            ``Witness.Compare.selectedWith, ``LocalGuards.complete,
+            ``Witness.LocalGuard.complete,
+            ``BoolTail.previous, ``BoolTail.Formula.derive,
+            ``BoolTail.Tree.derive, ``BoolTail.Formula.ranges,
+            ``BoolTail.Tree.ranges, ``BoolTail.conjunction,
+            ``BoolTail.Formula.probe, ``BoolTail.Formula.runs,
+            ``BoolTail.Checked.visitDepth, ``BoolTail.atBool,
+            ``BoolTail.Formula.translate, ``BoolTail.Checked.translateAt,
+            ``LocalGuards.Boolean.previous, ``LocalGuards.Boolean.liftChecked,
+            ``LocalGuards.Boolean.liftGuard, ``LocalGuards.Boolean.liftPlan,
+            ``LocalGuards.Boolean.Condition.check, ``LocalGuards.Boolean.derive,
+            ``LocalGuards.Boolean.Guard.range, ``LocalGuards.Boolean.Plan.range,
+            ``LocalGuards.Boolean.block_run, ``LocalGuards.Boolean.Guard.consume,
+            ``LocalGuards.Boolean.Plan.run, ``LocalGuards.Boolean.Guard.render,
+            ``LocalGuards.Boolean.Plan.render, ``LocalGuards.Recorded.renderFormula,
+            ``LocalGuards.Boolean.Plan.advance, ``LocalGuards.Family.advance,
+            ``LocalGuards.Family.terms, ``LocalGuards.Boolean.terms,
+            ``Witness.BoolGuard.valid, ``Witness.BoolGuard.operand_sort,
+            ``Witness.BoolGuard.forms, ``Witness.BoolGuard.coverage,
+            ``Witness.BoolGuard.fresh, ``Witness.BoolGuard.outside,
+            ``Witness.BoolGuard.positions, ``LocalGuards.Family.complete,
+            ``LocalGuards.Boolean.complete, ``Witness.BoolGuard.complete,
+            ``FlagTail.Use.depth, ``FlagTail.Suffix.derive,
+            ``FlagTail.Tree.derive, ``FlagTail.Use.ranges,
+            ``FlagTail.Suffix.ranges, ``FlagTail.Tree.ranges,
+            ``FlagTail.Live.push, ``FlagTail.Use.run,
+            ``FlagTail.Suffix.visit, ``FlagTail.Checked.visitDepth,
+            ``FlagTail.Flags.push, ``FlagTail.Use.translate,
+            ``FlagTail.Suffix.translate, ``FlagTail.Checked.translateAt,
+            ``LocalGuards.Flags.previous, ``LocalGuards.Flags.liftGuard,
+            ``LocalGuards.Flags.liftPlan, ``LocalGuards.Flags.Condition.check,
+            ``LocalGuards.Flags.derive, ``LocalGuards.Flags.Guard.range,
+            ``LocalGuards.Flags.Plan.range, ``LocalGuards.Flags.block_run,
+            ``LocalGuards.Flags.Guard.consume, ``LocalGuards.Flags.Plan.run,
+            ``LocalGuards.Flags.Guard.render, ``LocalGuards.Flags.Plan.render,
+            ``LocalGuards.Recorded.renderFlags, ``LocalGuards.Flags.Plan.advance,
+            ``LocalGuards.Engine.advance, ``LocalGuards.Engine.terms,
+            ``LocalGuards.Flags.terms, ``Witness.FlagGuard.direct,
+            ``Witness.FlagGuard.valid, ``Witness.FlagGuard.sorts,
+            ``Witness.FlagGuard.forms, ``Witness.FlagGuard.coverage,
+            ``Witness.FlagGuard.fresh, ``Witness.FlagGuard.outside,
+            ``Witness.FlagGuard.positions, ``LocalGuards.Engine.complete,
+            ``LocalGuards.Flags.complete, ``Witness.FlagGuard.complete,
+            ``ScalarExport.characters, ``ScalarExport.primary_read,
+            ``ScalarExport.control_read, ``ScalarExport.decode_of_read,
+            ``ScalarExport.exact_export, ``ScalarExport.decode_utf8,
+            ``ScalarExport.exact_bytes, ``ScalarExport.graph_eq,
+            ``ScalarExport.request_injective, ``ScalarExport.request_iff,
+            ``ScalarExport.no_swap, ``ScalarExport.distinct,
+            ``ScalarExport.selected,
+            ``BoolTail.ByLookup.stop, ``BoolTail.ByLookup.conjunction,
+            ``FlagTail.readFlag, ``FlagTail.visitFlag,
+            ``LinkTail.Formula.depth, ``LinkTail.Suffix.derive,
+            ``LinkTail.Tree.derive, ``LinkTail.Formula.ranges,
+            ``LinkTail.Suffix.ranges, ``LinkTail.Tree.ranges,
+            ``LinkTail.Formula.probe, ``LinkTail.equality,
+            ``LinkTail.Formula.runs, ``LinkTail.Formula.run,
+            ``LinkTail.Suffix.visit, ``LinkTail.Checked.visitDepth,
+            ``LinkTail.Formula.translate, ``LinkTail.Suffix.translate,
+            ``LinkTail.Checked.translateAt, ``LocalGuards.Links.previous,
+            ``LocalGuards.Links.liftGuard, ``LocalGuards.Links.liftPlan,
+            ``LocalGuards.Links.Condition.check, ``LocalGuards.Links.derive,
+            ``LocalGuards.Links.Guard.range, ``LocalGuards.Links.Plan.range,
+            ``LocalGuards.Links.block_run, ``LocalGuards.Links.Guard.consume,
+            ``LocalGuards.Links.Plan.run, ``LocalGuards.Links.Guard.render,
+            ``LocalGuards.Links.Plan.render, ``LocalGuards.Recorded.renderLinks,
+            ``LocalGuards.Links.Plan.advance, ``LocalGuards.Driver.advance,
+            ``LocalGuards.Driver.terms, ``LocalGuards.Links.terms,
+            ``Witness.LinkGuard.valid, ``Witness.LinkGuard.rejected,
+            ``Witness.LinkGuard.forms, ``Witness.LinkGuard.cover,
+            ``Witness.LinkGuard.coverage, ``Witness.LinkGuard.equalityOrder,
+            ``Witness.LinkGuard.groupedInput, ``Witness.LinkGuard.fresh,
+            ``Witness.LinkGuard.outside, ``Witness.LinkGuard.positions,
+            ``LocalGuards.Driver.complete, ``LocalGuards.Links.complete,
+            ``Witness.LinkGuard.complete,
+            ``DualTail.push_hit, ``DualTail.number,
+            ``DualTail.test, ``DualTail.number_depth,
+            ``DualTail.Value.depth, ``DualTail.Chain.derive,
+            ``DualTail.Tree.derive, ``DualTail.Value.ranges,
+            ``DualTail.Chain.ranges, ``DualTail.Tree.ranges,
+            ``DualTail.Live.push, ``DualTail.Live.numbers,
+            ``DualTail.Value.boolean, ``DualTail.Chain.visit,
+            ``DualTail.Checked.visitDepth, ``DualTail.Env.push,
+            ``DualTail.Env.numbers, ``DualTail.Value.translate,
+            ``DualTail.Chain.translate, ``DualTail.Checked.translateAt,
+            ``LocalGuards.Blend.previous, ``LocalGuards.Blend.liftGuard,
+            ``LocalGuards.Blend.liftPlan, ``LocalGuards.Blend.Condition.check,
+            ``LocalGuards.Blend.derive, ``LocalGuards.Blend.Guard.range,
+            ``LocalGuards.Blend.Plan.range, ``LocalGuards.Blend.block_run,
+            ``LocalGuards.Blend.Guard.consume, ``LocalGuards.Blend.Plan.run,
+            ``LocalGuards.Blend.Guard.render, ``LocalGuards.Blend.Plan.render,
+            ``LocalGuards.Recorded.renderBlend, ``LocalGuards.Blend.Plan.advance,
+            ``LocalGuards.Execution.advance, ``LocalGuards.Execution.terms,
+            ``LocalGuards.Blend.terms, ``Witness.LinkGuard.unstep,
+            ``Witness.LinkGuard.pairMark, ``Witness.BlendGuard.valid,
+            ``Witness.BlendGuard.rejected, ``Witness.BlendGuard.forms,
+            ``Witness.BlendGuard.cover, ``Witness.BlendGuard.coverage,
+            ``Witness.BlendGuard.fresh, ``Witness.BlendGuard.reverseInput,
+            ``Witness.BlendGuard.outside, ``Witness.BlendGuard.positions,
+            ``LocalGuards.Execution.complete, ``LocalGuards.Blend.complete,
+            ``Witness.BlendGuard.complete,
+            ``LinkTail.equalityBy, ``Fusion.Formula.lift,
+            ``Fusion.Value.lift, ``Fusion.Chain.lift,
+            ``Fusion.Formula.depth, ``Fusion.Value.depth,
+            ``Fusion.Chain.derive, ``Fusion.Tree.derive,
+            ``Fusion.Formula.ranges, ``Fusion.Value.ranges,
+            ``Fusion.Chain.ranges, ``Fusion.Tree.ranges,
+            ``Fusion.Formula.probes, ``Fusion.Formula.runs,
+            ``Fusion.Value.boolean, ``Fusion.Chain.visit,
+            ``Fusion.Checked.visitDepth, ``Fusion.Formula.translate,
+            ``Fusion.Value.translate, ``Fusion.Chain.translate,
+            ``Fusion.Checked.translateAt, ``LocalGuards.Leaves.previous,
+            ``LocalGuards.Leaves.liftGuard, ``LocalGuards.Leaves.liftPlan,
+            ``LocalGuards.Leaves.Condition.check, ``LocalGuards.Leaves.derive,
+            ``LocalGuards.Leaves.Guard.range, ``LocalGuards.Leaves.Plan.range,
+            ``LocalGuards.Leaves.block_run, ``LocalGuards.Leaves.Guard.consume,
+            ``LocalGuards.Leaves.Plan.run, ``LocalGuards.Leaves.Guard.render,
+            ``LocalGuards.Leaves.Plan.render, ``LocalGuards.Recorded.renderLeaves,
+            ``LocalGuards.Leaves.Plan.advance, ``LocalGuards.Leaves.terms,
+            ``Witness.LeafGuard.valid, ``Witness.LeafGuard.rejected,
+            ``Witness.LeafGuard.paired, ``Witness.LeafGuard.forms,
+            ``Witness.LeafGuard.cover, ``Witness.LeafGuard.coverage,
+            ``Witness.LeafGuard.fresh, ``Witness.LeafGuard.equalityOrder,
+            ``Witness.LeafGuard.groupedInput, ``Witness.LeafGuard.outside,
+            ``Witness.LeafGuard.positions, ``LocalGuards.Leaves.complete,
+            ``Witness.LeafGuard.complete,
+            ``Fusion.Side.trace, ``Fusion.Side.depth,
+            ``Fusion.Side.ranges, ``Witness.SideGuard.valid,
+            ``Witness.SideGuard.rejected, ``Witness.SideGuard.fresh,
+            ``Witness.SideGuard.coverage, ``Witness.SideGuard.positions,
+            ``Witness.SideGuard.equalityOrder, ``Witness.SideGuard.nestedInput,
+            ``Witness.LeafGuard.finish, ``Witness.SideGuard.complete,
+            ``Fusion.ungrouped, ``Fusion.Side.unique,
+            ``Fusion.Formula.lt_unique, ``Fusion.Side.rangesBoth,
+            ``Witness.SideGuard.coverTest, ``Witness.SideGuard.ltMarks,
+            ``Witness.SumGuard.valid, ``Witness.SumGuard.rejected,
+            ``Witness.SumGuard.fresh, ``Witness.SumGuard.order,
+            ``Witness.SumGuard.coverage, ``Witness.SumGuard.positions,
+            ``Witness.SumGuard.complete,
+            ``Fusion.Side.plain, ``Fusion.Value.numeric,
+            ``Fusion.side_of_arithmetic, ``Fusion.lt_of_arithmetic,
+            ``Fusion.Chain.prepend, ``Fusion.Chain.of_testAfter,
+            ``Witness.LeafGuard.coverNumbers, ``Witness.LeafGuard.oldPrefix,
+            ``Witness.LeafGuard.split, ``Witness.LeafGuard.pathMark,
+            ``Witness.LeafGuard.prefixMarks, ``Witness.RhsGuard.valid,
+            ``Witness.RhsGuard.rejected, ``Witness.RhsGuard.fresh,
+            ``Witness.RhsGuard.coverage, ``Witness.RhsGuard.order,
+            ``Witness.RhsGuard.positions, ``Witness.RhsGuard.complete,
+            ``Fusion.Side.anchor, ``Fusion.Side.context,
+            ``Fusion.Side.inner, ``Witness.RhsGuard.arithmeticMarks,
+            ``Witness.InnerGuard.valid, ``Witness.InnerGuard.fresh,
+            ``Witness.InnerGuard.rejected, ``Witness.InnerGuard.coverage,
+            ``Witness.InnerGuard.order, ``Witness.InnerGuard.positions,
+            ``Witness.InnerGuard.complete,
+            ``Fusion.groupedPair, ``LocalGuards.Leaves.popVisit,
+            ``LocalGuards.Leaves.consumeBlock, ``LocalGuards.advanceRecorded,
+            ``LocalGuards.Measured.advance, ``LocalGuards.Measured.terms,
+            ``LocalGuards.Measured.complete, ``Series.walk_sound,
+            ``Series.Spine.size, ``Series.Spine.trace,
+            ``Series.Operand.block, ``Series.Operand.pair,
+            ``Series.number_sound, ``Series.finish_sound,
+            ``Series.inspect_sound, ``Series.Result.size,
+            ``Series.Guard.size, ``Series.Result.range,
+            ``Series.Spine.range, ``Series.Guard.range,
+            ``Series.Result.run, ``Series.Spine.visit,
+            ``Series.Result.translate, ``Series.Spine.translate,
+            ``Series.derive, ``Series.Plan.range,
+            ``Series.Guard.consume, ``Series.Plan.run,
+            ``Series.Guard.render, ``Series.Plan.render,
+            ``Series.Plan.advance, ``Series.Plan.finish,
+            ``Series.conditions, ``Series.Plan.exact,
+            ``Witness.SeriesGuard.cover, ``Witness.SeriesGuard.valid,
+            ``Witness.SeriesGuard.order, ``Witness.SeriesGuard.missed,
+            ``Witness.SeriesGuard.rejected, ``Witness.SeriesGuard.finish,
+            ``Witness.SeriesGuard.complete,
+            ``Series.Scanner.derive, ``Series.Scanner.Plan.range,
+            ``Series.Scanner.Plan.run, ``Series.Scanner.Plan.render,
+            ``Series.Scanner.Plan.advance, ``Series.Scanner.Plan.finish,
+            ``Series.Scanner.conditions, ``Series.Scanner.Plan.exact,
+            ``Series.Plan.shared, ``Series.same_cost,
+            ``Sorted.Value.flag, ``Sorted.choose_sound,
+            ``Sorted.walk_sound, ``Sorted.Line.range,
+            ``Sorted.push_access, ``Sorted.Line.visit,
+            ``Sorted.Line.translate, ``Sorted.Line.size,
+            ``Sorted.Numeric.direct, ``Sorted.Numeric.probe,
+            ``Sorted.Numeric.old, ``Sorted.group_runs,
+            ``Sorted.Line.enclosed, ``Sorted.Numeric.block,
+            ``Sorted.Numeric.group, ``Sorted.Numeric.pair,
+            ``Sorted.number_sound, ``Sorted.comparison,
+            ``Sorted.result, ``Sorted.finish_sound,
+            ``Sorted.inspect_sound, ``Sorted.Guard.size,
+            ``Sorted.Guard.range, ``Sorted.Guard.consume,
+            ``Sorted.Guard.render, ``Witness.SortedGuard.cover,
+            ``Witness.SortedGuard.valid, ``Witness.SortedGuard.missed,
+            ``Witness.SortedGuard.outside, ``Witness.SortedGuard.order,
+            ``Witness.SortedGuard.rejected, ``Witness.SortedGuard.finish,
+            ``Witness.SortedGuard.complete, ``Witness.SeriesGuard.same_analysis,
+            ``Sorted.Initializers.walk_sound, ``Sorted.Initializers.number_sound,
+            ``Sorted.Initializers.finish_sound, ``Sorted.Initializers.inspect_sound,
+            ``LinkTail.Formula.nodes, ``Sorted.formula_sound,
+            ``Sorted.formula_value, ``Sorted.pickFormula_sound,
+            ``Sorted.keep_pick, ``Sorted.keep_walk,
+            ``Sorted.keep_number, ``Sorted.keep_finish,
+            ``Sorted.keep_inspect, ``Sorted.analysis_of,
+            ``Sorted.coverage_of, ``Sorted.keep_analysis,
+            ``Sorted.keep_coverage, ``Witness.FormulaGuard.valid,
+            ``Witness.FormulaGuard.missed, ``Witness.FormulaGuard.outside,
+            ``Witness.FormulaGuard.order, ``Witness.FormulaGuard.rejected,
+            ``Witness.FormulaGuard.complete,
+            ``Sorted.lessThan, ``Sorted.walk_of,
+            ``Sorted.number_of, ``Sorted.finish_of,
+            ``Sorted.inspect_of, ``Sorted.comparisonInit_sound,
+            ``Sorted.pickComparison_sound, ``Sorted.formula_numbers,
+            ``Sorted.formula_pick_kept, ``Sorted.layer_pick_kept,
+            ``Sorted.comparison_inspect, ``Sorted.comparison_analysis,
+            ``Sorted.comparison_coverage, ``Witness.CompareInit.valid,
+            ``Witness.CompareInit.missed, ``Witness.CompareInit.outside,
+            ``Witness.CompareInit.order, ``Witness.CompareInit.second_layer,
+            ``Witness.CompareInit.rejected, ``Witness.CompareInit.complete,
+            ``LinkTail.equalityAt, ``LinkTail.negBy,
+            ``LinkTail.groupBy, ``Sorted.operand15,
+            ``Sorted.formula_pick_of, ``Sorted.Logic.nodes,
+            ``Sorted.Logic.ranges, ``Sorted.Logic.probes,
+            ``Sorted.Logic.runs, ``Sorted.Logic.translate,
+            ``Sorted.Logic.value, ``Sorted.logic_sound,
+            ``Sorted.pickLogic_sound, ``Sorted.logical_pick,
+            ``Sorted.logical_number, ``Sorted.logical_inspect,
+            ``Sorted.logical_analysis, ``Sorted.logical_coverage,
+            ``Witness.LogicInit.valid, ``Witness.LogicInit.missed,
+            ``Witness.LogicInit.outside, ``Witness.LogicInit.order,
+            ``Witness.LogicInit.rejected, ``Witness.LogicInit.complete,
+            ``Sorted.compareAt, ``Sorted.compareValue,
+            ``Sorted.logicWith_sound, ``Sorted.pickWith_sound,
+            ``Sorted.comparison_pick_of, ``Sorted.logic_preserved,
+            ``Sorted.Logic.numbers, ``Sorted.equality_pick,
+            ``Sorted.equality_number, ``Sorted.equality_inspect,
+            ``Sorted.equality_analysis, ``Sorted.equality_coverage,
+            ``Witness.EqualityInit.valid, ``Witness.EqualityInit.missed,
+            ``Witness.EqualityInit.outside, ``Witness.EqualityInit.order,
+            ``Witness.EqualityInit.rejected, ``Witness.EqualityInit.complete,
+            ``Sorted.Initializers.inspectWith_sound, ``Sorted.inspectWith_of,
+            ``Sorted.Initializers.finalFlag_sound, ``Sorted.Initializers.keep_final,
+            ``Sorted.Initializers.final_inspect, ``Sorted.Initializers.final_analysis,
+            ``Sorted.Initializers.final_coverage, ``Witness.FinalGuard.valid,
+            ``Witness.FinalGuard.missed, ``Witness.FinalGuard.outside,
+            ``Witness.FinalGuard.order, ``Witness.FinalGuard.rejected,
+            ``Witness.FinalGuard.complete,
+            ``Sorted.Line.flagBlock, ``Sorted.LogicTree.nodes,
+            ``Sorted.LogicTree.ranges, ``Sorted.LogicTree.probes,
+            ``Sorted.LogicTree.runs, ``Sorted.LogicTree.translate,
+            ``Sorted.LogicTree.value, ``Sorted.logicAt_sound,
+            ``Sorted.Initializers.scopedFlag_sound, ``Sorted.Initializers.scoped_inspect,
+            ``Sorted.Initializers.scoped_analysis, ``Sorted.Initializers.scoped_coverage,
+            ``Witness.ScopedFlag.valid, ``Witness.ScopedFlag.missed,
+            ``Witness.ScopedFlag.outside, ``Witness.ScopedFlag.order,
+            ``Witness.ScopedFlag.rejected, ``Witness.ScopedFlag.complete,
+            ``Sorted.pickWith_keep, ``Sorted.binding_pick,
+            ``Sorted.binding_number, ``Sorted.bindingTail_sound,
+            ``Sorted.binding_inspect, ``Sorted.binding_analysis,
+            ``Sorted.binding_coverage, ``Witness.ScopedInit.valid,
+            ``Witness.ScopedInit.missed, ``Witness.ScopedInit.outside,
+            ``Witness.ScopedInit.order, ``Witness.ScopedInit.rejected,
+            ``Witness.ScopedInit.complete,
+            ``Syntax.SuffixAt.letCons, ``TypedChain.produced_scoped,
+            ``LocalGuards.advanceScoped, ``Annotated.shape,
+            ``Annotated.scope_write, ``Annotated.resolve,
+            ``Annotated.visit_cons, ``Annotated.let_value,
+            ``Annotated.location, ``Annotated.scan_step,
+            ``Annotated.Line.range, ``Annotated.Line.visit,
+            ``Annotated.Line.translate, ``Annotated.Line.size,
+            ``Annotated.Guard.size, ``Annotated.Guard.range,
+            ``Annotated.Guard.consume, ``Annotated.Guard.render,
+            ``Annotated.walk_sound, ``Annotated.sound,
+            ``Annotated.walk_keep, ``Annotated.inspect_keep,
+            ``Annotated.derive, ``Annotated.Plan.range,
+            ``Annotated.Plan.run, ``Annotated.Plan.render,
+            ``Annotated.Plan.advance, ``Annotated.Plan.finish,
+            ``Annotated.conditions, ``Annotated.Plan.exact,
+            ``Annotated.analyze_keep, ``Annotated.coverage_keep,
+            ``Annotated.advance, ``Annotated.terms,
+            ``Witness.AnnotatedGuard.valid, ``Witness.AnnotatedGuard.missed,
+            ``Witness.AnnotatedGuard.outside, ``Witness.AnnotatedGuard.order,
+            ``Witness.AnnotatedGuard.rejected, ``Witness.AnnotatedGuard.cover,
+            ``Annotated.complete, ``Witness.AnnotatedGuard.finish,
+            ``Witness.AnnotatedGuard.complete,
+            ``Annotated.ScopedValue.ofValue, ``Annotated.Line.lift,
+            ``Annotated.Chain.range, ``Annotated.Chain.visit,
+            ``Annotated.Chain.translate, ``Annotated.Chain.size,
+            ``Annotated.Guard.lift, ``Annotated.ScopedGuard.size,
+            ``Annotated.ScopedGuard.range, ``Annotated.ScopedGuard.consume,
+            ``Annotated.ScopedGuard.render, ``Annotated.Chain.block,
+            ``Annotated.scan_sound, ``Annotated.leaf_sound,
+            ``Annotated.nested_sound, ``Annotated.nested_guard,
+            ``Annotated.nested_keep, ``Annotated.analyze_outer,
+            ``Annotated.coverage_outer, ``Witness.NestedAnn.valid,
+            ``Witness.NestedAnn.missed, ``Witness.NestedAnn.outside,
+            ``Witness.NestedAnn.order, ``Witness.NestedAnn.rejected,
+            ``Witness.NestedAnn.complete,
+            ``BoolTail.ByLookup.Direct.restrict, ``BoolTail.ByLookup.Flat.restrict,
+            ``BoolTail.ByLookup.stopIf, ``BoolTail.ByLookup.conjunctionIf,
+            ``LinkTail.equalityIf, ``LinkTail.negIf,
+            ``LinkTail.groupIf, ``Annotated.Chain.flagBlock,
+            ``Annotated.Formula.nodes, ``Annotated.Formula.ranges,
+            ``Annotated.Formula.probes, ``Annotated.Formula.runs,
+            ``Annotated.Formula.translate, ``Annotated.Formula.value,
+            ``Annotated.operators_sound, ``Annotated.formula_sound,
+            ``Annotated.formula_guard, ``Annotated.formula_keep,
+            ``Annotated.analyze_blocks, ``Annotated.coverage_blocks,
+            ``Witness.AnnOps.valid, ``Witness.AnnOps.missed,
+            ``Witness.AnnOps.outside, ``Witness.AnnOps.order,
+            ``Witness.AnnOps.rejected, ``Witness.AnnOps.complete,
+            ``Wrapped.check_pairIf, ``Sorted.Numeric.input,
+            ``Sorted.compareAtIf, ``Sorted.translateComparison,
+            ``Annotated.Chain.numBlock, ``Annotated.numberAt_sound,
+            ``Annotated.compareValue, ``Annotated.numericPair_sound,
+            ``Annotated.operatorsWith_sound, ``Annotated.comparison_sound,
+            ``Annotated.compare_guard, ``Annotated.compare_keep,
+            ``Annotated.analyze_operators, ``Annotated.coverage_operators,
+            ``Witness.AnnCmp.valid, ``Witness.AnnCmp.missed,
+            ``Witness.AnnCmp.outside, ``Witness.AnnCmp.order,
+            ``Witness.AnnCmp.rejected, ``Witness.AnnCmp.complete,
+            ``LocalTail.Lookup.more_flatIf, ``LocalTail.Lookup.longerIf,
+            ``Wrapped.arithmeticIf, ``Wrapped.first_flatIf,
+            ``Sorted.Numeric.restrict, ``Sorted.NumericIf.forget,
+            ``Sorted.NumericIf.probe, ``Sorted.group_runsIf,
+            ``Sorted.NumericIf.group, ``Sorted.NumericIf.pair,
+            ``Annotated.Chain.arithmetic, ``Annotated.arithmetic_operand,
+            ``Annotated.arithmetic_sound, ``Annotated.pairBy_sound,
+            ``Annotated.operatorsBy_sound, ``Annotated.pickWith_sound,
+            ``Annotated.arithmeticPick_sound, ``Annotated.arithmetic_guard,
+            ``Annotated.arithmetic_keep, ``Annotated.analyze_comparisons,
+            ``Annotated.coverage_comparisons, ``Witness.AnnArith.valid,
+            ``Witness.AnnArith.missed, ``Witness.AnnArith.outside,
+            ``Witness.AnnArith.order, ``Witness.AnnArith.rejected,
+            ``Witness.AnnArith.complete,
+            ``Annotated.arithmetic_value, ``Annotated.typedPick_sound,
+            ``Annotated.typed_guard, ``Annotated.typed_keep,
+            ``Annotated.analyze_arithmetic, ``Annotated.coverage_arithmetic,
+            ``Witness.NumInit.valid, ``Witness.NumInit.missed,
+            ``Witness.NumInit.outside, ``Witness.NumInit.order,
+            ``Witness.NumInit.rejected, ``Witness.NumInit.complete,
+            ``Annotated.ScopedGuard.value, ``Annotated.ScopedValue.consume,
+            ``Annotated.ScopedValue.render, ``Annotated.root_guard,
+            ``Annotated.root_keep, ``Annotated.analyze_typed,
+            ``Annotated.coverage_typed, ``Witness.RootFlag.valid,
+            ``Witness.RootFlag.missed, ``Witness.RootFlag.outside,
+            ``Witness.RootFlag.order, ``Witness.RootFlag.rejected,
+            ``Witness.RootFlag.complete,
+            ``Annotated.ArithmeticCoverage.Tree.weaken,
+            ``Annotated.ArithmeticCoverage.Body.recognized,
+            ``Annotated.ArithmeticCoverage.Tree.recognized,
+            ``Annotated.ArithmeticCoverage.Tree.checked,
+            ``Annotated.ArithmeticCoverage.atom_picks,
+            ``Annotated.ArithmeticCoverage.Tree.comparison,
+            ``Annotated.ArithmeticCoverage.Tree.operators,
+            ``Annotated.ArithmeticCoverage.Tree.picked,
+            ``Annotated.ArithmeticCoverage.Example.mixed,
+            ``Annotated.ArithmeticCoverage.Example.comparison,
+            ``Annotated.ArithmeticCoverage.Example.controls,
+            ``Annotated.ArithmeticCoverage.typed_atoms,
+            ``Annotated.ArithmeticCoverage.Tree.typedInitializer,
+            ``Annotated.ArithmeticCoverage.Tree.typedComparison,
+            ``Annotated.ArithmeticCoverage.Example.typedComparison,
+            ``Annotated.ArithmeticCoverage.Example.typedScan,
+            ``Annotated.ArithmeticCoverage.Example.typedControls,
+            ``Witness.ArithmeticLimit.placed,
+            ``Witness.ArithmeticLimit.located,
+            ``Witness.ArithmeticLimit.operand,
+            ``Witness.ArithmeticLimit.recognized,
+            ``Witness.ArithmeticLimit.controls,
+            ``ReceiverGuards.annotated,
+            ``ReceiverGuards.comparisons,
+            ``ReceiverGuards.budget_bound,
+            ``ReceiverGuards.budget_annotated,
+            ``ReceiverGuards.Head.exact,
+            ``ReceiverGuards.Plan.exact,
+            ``ReceiverGuards.derive,
+            ``ReceiverGuards.Head.range,
+            ``ReceiverGuards.Head.consume,
+            ``ReceiverGuards.Head.render,
+            ``ReceiverGuards.Plan.visit,
+            ``ReceiverGuards.Plan.advance,
+            ``ReceiverGuards.Plan.finish,
+            ``ReceiverGuards.advance,
+            ``ReceiverGuards.complete,
+            ``Witness.ReceiverGuard.valid,
+            ``Witness.ReceiverGuard.forms,
+            ``Witness.ReceiverGuard.coverage,
+            ``Witness.ReceiverGuard.active,
+            ``Witness.ReceiverGuard.outside,
+            ``Witness.ReceiverGuard.order,
+            ``Witness.ReceiverGuard.rejected,
+            ``Witness.ReceiverGuard.complete,
+            ``ReceiverConjunction.GuardTree.ranges,
+            ``ReceiverConjunction.GuardTree.runs,
+            ``ReceiverConjunction.GuardTree.render,
+            ``ReceiverConjunction.GuardTree.consume,
+            ``ReceiverConjunction.GuardTree.visit,
+            ``ReceiverConjunction.GuardTree.complete,
+            ``Witness.ReceiverConjunction.original,
+            ``Witness.ReceiverConjunction.localTree,
+            ``Witness.ReceiverConjunction.testTree,
+            ``Witness.ReceiverConjunction.tree,
+            ``Witness.ReceiverConjunction.valid,
+            ``Witness.ReceiverConjunction.active,
+            ``Witness.ReceiverConjunction.outside,
+            ``Witness.ReceiverConjunction.rejected,
+            ``Witness.ReceiverConjunction.recording,
+            ``Witness.ReceiverConjunction.complete,
+            ``ReceiverConjunction.GuardTree.height,
+            ``ReceiverConjunction.Sequence.derive,
+            ``ReceiverConjunction.Sequence.bound,
+            ``ReceiverConjunction.Sequence.visit,
+            ``ReceiverConjunction.Sequence.complete,
+            ``Witness.GuardSequence.sequence,
+            ``Witness.GuardSequence.valid,
+            ``Witness.GuardSequence.outside,
+            ``Witness.GuardSequence.rejected,
+            ``Witness.GuardSequence.complete,
+            ``ReceiverConjunction.suffix_chain,
+            ``Witness.GuardSequence.other_headers,
+            ``Witness.GuardBinding.sequence,
+            ``Witness.GuardBinding.valid,
+            ``Witness.GuardBinding.outside,
+            ``Witness.GuardBinding.rejected,
+            ``Witness.GuardBinding.complete,
+            ``ActionScope.Plan.derive,
+            ``ActionScope.Plan.range,
+            ``ActionScope.analyze_sound,
+            ``ActionScope.Plan.check,
+            ``ActionScope.Plan.render,
+            ``ActionScope.complete,
+            ``Witness.ActionLocals.schedule,
+            ``Witness.ActionLocals.valid,
+            ``Witness.ActionLocals.outside,
+            ``Witness.ActionLocals.rejected,
+            ``Witness.ActionLocals.complete,
+            ``ActionScope.Plan.bind,
+            ``ActionScope.Plan.analyzed,
+            ``Witness.ActionTypes.schedule,
+            ``Witness.ActionTypes.valid,
+            ``Witness.ActionTypes.rejected,
+            ``Witness.ActionTypes.complete,
+            ``ActionScope.derive,
+            ``ActionScope.Steps.analyzed,
+            ``ActionScope.keep,
+            ``Witness.ActionField.schedule,
+            ``Witness.ActionField.gain,
+            ``Witness.ActionField.valid,
+            ``Witness.ActionField.rejected,
+            ``Witness.ActionField.complete,
+            ``ActionScope.keep_forward,
+            ``Witness.ActionField.ordered_schedule,
+            ``Witness.ActionField.reverse_gain,
+            ``Witness.ActionField.ordered_valid,
+            ``Witness.ActionField.ordered_rejected,
+            ``Witness.ActionField.ordered_complete,
+            ``ActionScope.keep_less,
+            ``Witness.ActionField.comparison_schedule,
+            ``Witness.ActionField.equality_gain,
+            ``Witness.ActionField.comparison_valid,
+            ``Witness.ActionField.comparison_rejected,
+            ``Witness.ActionField.comparison_complete,
+            ``ActionScope.keep_literal,
+            ``Witness.ActionField.path_schedule,
+            ``Witness.ActionField.path_gain,
+            ``Witness.ActionField.path_valid,
+            ``Witness.ActionField.path_rejected,
+            ``Witness.ActionField.path_hidden,
+            ``Witness.ActionField.path_complete,
+            ``ActionScope.keep_equality,
+            ``Witness.ActionField.pair_schedule,
+            ``Witness.ActionField.less_gain,
+            ``Witness.ActionField.pair_valid,
+            ``Witness.ActionField.pair_rejected,
+            ``Witness.ActionField.pair_hidden,
+            ``Witness.ActionField.pair_complete,
+            ``ActionScope.keep_path,
+            ``Witness.ActionField.sum_gain,
+            ``Witness.ActionField.sum_schedule,
+            ``Witness.ActionField.sum_valid,
+            ``Witness.ActionField.sum_rejected,
+            ``Witness.ActionField.sum_hidden,
+            ``Witness.ActionField.sum_complete,
+            ``ActionScope.keep_sum,
+            ``Witness.ActionField.receiverSum_gain,
+            ``Witness.ActionField.receiverSum_schedule,
+            ``Witness.ActionField.receiverSum_valid,
+            ``Witness.ActionField.receiverSum_rejected,
+            ``Witness.ActionField.receiverSum_hidden,
+            ``Witness.ActionField.receiverSum_complete,
+            ``ActionScope.keep_ordered,
+            ``Witness.ActionField.receiverEq_gain,
+            ``Witness.ActionField.receiverOp_schedule,
+            ``Witness.ActionField.receiverOp_valid,
+            ``Witness.ActionField.receiverOp_rejected,
+            ``Witness.ActionField.receiverOp_hidden,
+            ``Witness.ActionField.receiverOp_complete,
+            ``ActionScope.keep_receiver,
+            ``Witness.ActionField.sumEq_gain,
+            ``Witness.ActionField.sumOp_schedule,
+            ``Witness.ActionField.sumOp_valid,
+            ``Witness.ActionField.sumOp_rejected,
+            ``Witness.ActionField.sumOp_hidden,
+            ``Witness.ActionField.sumOp_complete,
+            ``ActionScope.keep_arithmetic,
+            ``Witness.ActionField.sums_gain,
+            ``Witness.ActionField.sums_schedule,
+            ``Witness.ActionField.sums_valid,
+            ``Witness.ActionField.sums_rejected,
+            ``Witness.ActionField.sums_hidden,
+            ``Witness.ActionField.sums_complete,
+            ``ActionScope.keep_both,
+            ``Witness.ActionField.groups_gain,
+            ``Witness.ActionField.groups_schedule,
+            ``Witness.ActionField.groups_valid,
+            ``Witness.ActionField.groups_rejected,
+            ``Witness.ActionField.groups_hidden,
+            ``Witness.ActionField.groups_complete,
+            ``ActionScope.keep_groups,
+            ``Witness.ActionField.innerInt_gain,
+            ``Witness.ActionField.innerInt_schedule,
+            ``Witness.ActionField.innerInt_valid,
+            ``Witness.ActionField.innerInt_rejected,
+            ``Witness.ActionField.innerInt_hidden,
+            ``Witness.ActionField.innerInt_complete,
+            ``ActionScope.keep_inner,
+            ``Witness.ActionField.mixedInner_gain,
+            ``Witness.ActionField.mixedInner_schedule,
+            ``Witness.ActionField.mixedInner_valid,
+            ``Witness.ActionField.mixedInner_rejected,
+            ``Witness.ActionField.mixedInner_hidden,
+            ``Witness.ActionField.mixedInner_complete,
+            ``ActionScope.keep_mixed,
+            ``Witness.ActionField.nestedTest_gain,
+            ``Witness.ActionField.nestedTest_schedule,
+            ``Witness.ActionField.nestedTest_valid,
+            ``Witness.ActionField.nestedTest_rejected,
+            ``Witness.ActionField.nestedTest_hidden,
+            ``Witness.ActionField.nestedTest_complete,
+            ``ActionScope.keep_field,
+            ``Witness.ActionField.negatedTest_gain,
+            ``Witness.ActionField.negatedTest_schedule,
+            ``Witness.ActionField.negatedTest_valid,
+            ``Witness.ActionField.negatedTest_rejected,
+            ``Witness.ActionField.negatedTest_hidden,
+            ``Witness.ActionField.negatedTest_complete,
+            ``ActionScope.keep_neg,
+            ``Witness.ActionField.joinedTest_gain,
+            ``Witness.ActionField.joinedTest_schedule,
+            ``Witness.ActionField.joinedTest_valid,
+            ``Witness.ActionField.joinedTest_rejected,
+            ``Witness.ActionField.joinedTest_hidden,
+            ``Witness.ActionField.joinedTest_complete,
+            ``ActionScope.keep_join,
+            ``Witness.ActionField.equalTest_gain,
+            ``Witness.ActionField.equalTest_schedule,
+            ``Witness.ActionField.equalTest_valid,
+            ``Witness.ActionField.equalTest_rejected,
+            ``Witness.ActionField.equalTest_hidden,
+            ``Witness.ActionField.equalTest_complete,
+            ``ActionScope.keep_equal,
+            ``Witness.ActionField.groupTest_gain,
+            ``Witness.ActionField.groupTest_schedule,
+            ``Witness.ActionField.groupTest_valid,
+            ``Witness.ActionField.groupTest_rejected,
+            ``Witness.ActionField.groupTest_hidden,
+            ``Witness.ActionField.groupTest_complete,
+            ``ActionScope.keep_grouped,
+            ``Witness.ActionField.localTest_gain,
+            ``Witness.ActionField.localTest_schedule,
+            ``Witness.ActionField.localTest_valid,
+            ``Witness.ActionField.localTest_rejected,
+            ``Witness.ActionField.localTest_hidden,
+            ``Witness.ActionField.localTest_complete,
+            ``ActionScope.keep_bound,
+            ``Witness.ActionField.leafTest_gain,
+            ``Witness.ActionField.leafTest_schedule,
+            ``Witness.ActionField.leafTest_valid,
+            ``Witness.ActionField.leafTest_rejected,
+            ``Witness.ActionField.leafTest_hidden,
+            ``Witness.ActionField.leafTest_complete,
+            ``ActionScope.keep_leaf,
+            ``Witness.ActionField.wrapped_gain,
+            ``Witness.ActionField.wrapped_schedule,
+            ``Witness.ActionField.wrapped_valid,
+            ``Witness.ActionField.wrapped_hidden,
+            ``Witness.ActionField.wrapped_complete,
+            ``ActionScope.keep_operator,
+            ``Witness.ActionField.numericBlock_gain,
+            ``Witness.ActionField.numericBlock_schedule,
+            ``Witness.ActionField.numericBlock_valid,
+            ``Witness.ActionField.numericBlock_hidden,
+            ``Witness.ActionField.numericBlock_complete,
+            ``ActionScope.keep_comparison,
+            ``Witness.ActionField.numericInit_gain,
+            ``Witness.ActionField.numericInit_schedule,
+            ``Witness.ActionField.numericInit_valid,
+            ``Witness.ActionField.numericInit_hidden,
+            ``Witness.ActionField.numericInit_complete,
+            ``ActionScope.keep_nested,
+            ``Witness.ActionField.directInit_gain,
+            ``Witness.ActionField.directInit_schedule,
+            ``Witness.ActionField.directInit_valid,
+            ``Witness.ActionField.directInit_hidden,
+            ``Witness.ActionField.directInit_complete,
+            ``ActionScope.Steps.guard,
+            ``ActionScope.keep_guards,
+            ``Witness.ActionField.directGuard_gain,
+            ``Witness.ActionField.directGuard_schedule,
+            ``Witness.ActionField.directGuard_valid,
+            ``Witness.ActionField.directGuard_hidden,
+            ``Witness.ActionField.directGuard_complete,
+            ``ActionScope.keep_roots,
+            ``ActionScope.analyze_projection,
+            ``Witness.ActionField.projection_gain,
+            ``Witness.ActionField.projection_schedule,
+            ``Witness.ActionField.projection_wrong,
+            ``Witness.ActionField.projection_valid,
+            ``Witness.ActionField.projection_complete,
+            ``ActionScope.keep_receivers,
+            ``Witness.ActionField.adjacent_gain,
+            ``Witness.ActionField.adjacent_schedule,
+            ``Witness.ActionField.adjacent_wrong,
+            ``Witness.ActionField.adjacent_valid,
+            ``Witness.ActionField.adjacent_complete,
+            ``ActionScope.keep_alias,
+            ``ActionScope.analyze_alias,
+            ``Witness.ActionField.aliasEq_gain,
+            ``Witness.ActionField.aliasEq_schedule,
+            ``Witness.ActionField.aliasEq_wrong,
+            ``Witness.ActionField.aliasEq_valid,
+            ``Witness.ActionField.aliasEq_complete,
+            ``ActionScope.keep_literal_alias,
+            ``ActionScope.analyze_alias_equality,
+            ``Witness.ActionField.flipped_gain,
+            ``Witness.ActionField.flipped_schedule,
+            ``Witness.ActionField.flipped_wrong,
+            ``Witness.ActionField.flipped_valid,
+            ``Witness.ActionField.flipped_complete,
+            ``ActionScope.keep_grouped_int,
+            ``ActionScope.analyze_grouped_int,
+            ``Witness.ActionField.groupedInt_gain,
+            ``Witness.ActionField.groupedInt_schedule,
+            ``Witness.ActionField.groupedInt_wrong,
+            ``Witness.ActionField.groupedInt_valid,
+            ``Witness.ActionField.groupedInt_complete,
+            ``ActionScope.keep_wrapped,
+            ``ActionScope.analyze_wrapped,
+            ``Witness.ActionField.doubleGroup_gain,
+            ``Witness.ActionField.doubleGroup_schedule,
+            ``Witness.ActionField.doubleGroup_wrong,
+            ``Witness.ActionField.doubleGroup_valid,
+            ``Witness.ActionField.doubleGroup_complete,
+            ``ActionScope.keep_locals,
+            ``ActionScope.analyze_locals,
+            ``Witness.ActionField.letGroup_gain,
+            ``Witness.ActionField.letGroup_schedule,
+            ``Witness.ActionField.letGroup_wrong,
+            ``Witness.ActionField.letGroup_valid,
+            ``Witness.ActionField.letGroup_complete,
+            ``ActionScope.keep_copies,
+            ``ActionScope.analyze_copies,
+            ``Witness.ActionField.copyGroup_gain,
+            ``Witness.ActionField.copyGroup_schedule,
+            ``Witness.ActionField.copyGroup_wrong,
+            ``Witness.ActionField.copyGroup_valid,
+            ``Witness.ActionField.copyGroup_complete,
+            ``ActionScope.keep_copyGroups,
+            ``ActionScope.analyze_groups,
+            ``Witness.ActionField.groupedCopy_gain,
+            ``Witness.ActionField.groupedCopy_schedule,
+            ``Witness.ActionField.groupedCopy_wrong,
+            ``Witness.ActionField.groupedCopy_valid,
+            ``Witness.ActionField.groupedCopy_complete,
+            ``ActionScope.keep_groupedArithmetic,
+            ``Witness.ActionField.sumCopy_gain,
+            ``Witness.ActionField.sumCopy_schedule,
+            ``Witness.ActionField.sumCopy_wrong,
+            ``Witness.ActionField.sumCopy_valid,
+            ``Witness.ActionField.sumCopy_complete,
+            ``ActionScope.keep_bareArithmetic,
+            ``Witness.ActionField.bareSum_gain,
+            ``Witness.ActionField.bareSum_schedule,
+            ``Witness.ActionField.bareSum_wrong,
+            ``Witness.ActionField.bareSum_valid,
+            ``Witness.ActionField.bareSum_complete,
+            ``ActionScope.keep_fieldArithmetic,
+            ``Witness.ActionField.fieldSum_gain,
+            ``Witness.ActionField.fieldSum_schedule,
+            ``Witness.ActionField.fieldSum_wrong,
+            ``Witness.ActionField.fieldSum_valid,
+            ``Witness.ActionField.fieldSum_complete,
+            ``ActionScope.keep_enclosedFields,
+            ``Witness.ActionField.fieldChain_gain,
+            ``Witness.ActionField.fieldChain_schedule,
+            ``Witness.ActionField.fieldChain_wrong,
+            ``Witness.ActionField.fieldChain_valid,
+            ``Witness.ActionField.fieldChain_complete,
+            ``ActionScope.keep_nestedFields,
+            ``Witness.ActionField.fieldLet_gain,
+            ``Witness.ActionField.fieldLet_schedule,
+            ``Witness.ActionField.fieldLet_wrong,
+            ``Witness.ActionField.fieldLet_valid,
+            ``Witness.ActionField.fieldLet_complete,
+            ``ActionScope.keep_mixedFields,
+            ``Witness.ActionField.fieldMixed_gain,
+            ``Witness.ActionField.fieldMixed_schedule,
+            ``Witness.ActionField.fieldMixed_wrong,
+            ``Witness.ActionField.fieldMixed_valid,
+            ``Witness.ActionField.fieldMixed_complete,
+            ``ActionScope.keep_testedFields,
+            ``Witness.ActionField.fieldCompare_gain,
+            ``Witness.ActionField.fieldCompare_schedule,
+            ``Witness.ActionField.fieldCompare_wrong,
+            ``Witness.ActionField.fieldCompare_valid,
+            ``Witness.ActionField.fieldCompare_complete,
+            ``ActionScope.keep_negatedFields,
+            ``Witness.ActionField.fieldNot_gain,
+            ``Witness.ActionField.fieldNot_schedule,
+            ``Witness.ActionField.fieldNot_wrong,
+            ``Witness.ActionField.fieldNot_valid,
+            ``Witness.ActionField.fieldNot_complete,
+            ``ActionScope.FieldSequence.recognized,
+            ``ActionScope.FieldSequence.complete,
+            ``Witness.ActionField.siblingSyntax]] do
+    for name in n () do auditOne name
+
+-- Exercise the actual picker at the two different arithmetic limits.
+-- The mixed initializer has depth four before adding empty groups.
+namespace ArithmeticControl
+open Annotated ArithmeticCoverage.Example
+
+private def grouped : Nat → Expr
+  | 0 => lhs "Int" "t" "y"
+  | n+1 => .mk (.block (.mk [] (grouped n) ⟨0,40⟩)) ⟨0,40⟩
+
+private def compareAt (n : Nat) : Expr :=
+  .mk (.binary .lt (grouped n) rhs) ⟨0,45⟩
+
+example : (typedPick 16 scope (grouped 12)).map Prod.fst = some .num := rfl
+example : typedPick 16 scope (grouped 13) = none := rfl
+example : (typedPick 16 scope (compareAt 11)).map Prod.fst = some .flag := rfl
+example : typedPick 16 scope (compareAt 12) = none := rfl
+
+-- The older scan misses the typed initializer. An incorrect annotation
+-- or a reference to the initializer's inner t must still fail.
+private def scanSort (pick : Picker) (ann : String) (op : BinaryOp) (name : String) :=
+  (scan pick DualTail.empty (statements ann) (comparisonTail op name)).map Prod.fst
+
+example : scanSort (arithmeticPick 16) "Int" .lt "z" = none := rfl
+example : scanSort (typedPick 16) "Int" .lt "z" = some .flag := rfl
+example : scanSort (typedPick 16) "Int" .eq "z" = some .flag := rfl
+example : scanSort (typedPick 16) "Bool" .eq "z" = none := rfl
+example : scanSort (typedPick 16) "Int" .lt "t" = none := rfl
+
+end ArithmeticControl
+
+-- In the pinned comparison the left x comes from outside. The right
+-- operand binds its own x and must work even with no incoming locals.
+section
+open Annotated Witness.ArithmeticLimit
+
+example : (typedPick 16 scope comparison).map Prod.fst = some .flag := rfl
+example : typedPick 16 DualTail.empty comparison = none := rfl
+example : typedPick 16 (DualTail.push scope "x" .flag) comparison = none := rfl
+example : (typedPick 16 DualTail.empty rhs).map Prod.fst = some .num := rfl
+example : (arithmetic (typedPick 15) 2 scope rhs).isSome = true := rfl
+example : arithmetic (typedPick 15) 1 scope rhs = none := rfl
+
+end
 
 -- The other root conditions alone admit this interface redirection.
 -- The fragment starts with an empty dispatch table and preserves it.
@@ -483,6 +1654,1030 @@ example : (Check.Ty.tuple [.tuple [], .option (.bv false 32)] ==
 private def ensure (ok : Bool) (msg : String) : IO Unit := do
   unless ok do throw (IO.userError msg)
 
+section
+open Witness.ReceiverGuard
+
+-- Pin chronological order separately from the plan. Even in 2 < self.n
+-- the checker must record the receiver and field before the literal.
+example : (marks false).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨119,139⟩,.flag),
+     (⟨150,154⟩,.state), (⟨150,156⟩,.number), (⟨160,161⟩,.number),
+     (⟨150,161⟩,.flag), (⟨173,178⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (marks true).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨119,139⟩,.flag),
+     (⟨155,159⟩,.state), (⟨155,161⟩,.number), (⟨150,151⟩,.number),
+     (⟨150,161⟩,.flag), (⟨173,178⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (marks false).names = [(⟨133,134⟩,"x")] := rfl
+example : (marks true).names = [(⟨133,134⟩,"x")] := rfl
+example : ReceiverGuards.budget (guards false) = 51 := rfl
+example : ReceiverGuards.budget (guards true) = 51 := rfl
+
+private def receiverTest (rev : Bool) : TypedTLA.Expr :=
+  if rev then .lt (.intLit 2) (.var "self") else .lt (.var "self") (.intLit 2)
+
+private def localTest := TypedTLA.Expr.letIn "step.x" (.boolLit true) (.var "step.x")
+
+-- Test the actual final recording, then perturb only the receiver type
+-- or the scoped reference. Both translation entry points must notice.
+private def checkReceiverRecordings (label : String) (g : Graph) (writes : LocalTail.Writes)
+    (lo x fuel : Nat) (target : TypedTLA.Action) (absent : List Span := []) : IO Unit := do
+  let some src := bounded g "demo" | throw (IO.userError s!"invalid guard {label}")
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
+  let some (.def_ id) := st.names.get? "S" | throw (IO.userError s!"missing S for {label}")
+  let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
+  let expected := writes.types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
+  ensure (rows == expected) s!"wrong guard recording order for {label}"
+  let cx := Fuel.context st src.next
+  for (_,p,t) in expected do
+    ensure (cx.tyAtRec 0 p == some t) s!"wrong type at {p.lo}-{p.hi} for {label}"
+  for p in absent do
+    ensure ((cx.tyAtRec 0 p).isNone && (cx.resAtRec 0 p).isNone)
+      s!"unexpected recording at {p.lo}-{p.hi} for {label}"
+  let some (.local_ "x") := cx.resAtRec 0 ⟨x,x+1⟩
+    | throw (IO.userError s!"missing guard local for {label}")
+  ensure (cx.locals.lookup "x").isNone s!"guard local escaped for {label}"
+  let step := fun s => Fuel.stepAt s .int src.next 1000
+  let action ← IO.ofExcept (Fuel.stepAt st .int src.next fuel)
+  let accepted ← IO.ofExcept (accept g "demo")
+  ensure (decide (accepted.model.M.next = target ∧ action.a = target))
+    s!"wrong translated guard order for {label}"
+  let base := (0,lo,lo+4)
+  let useX := (0,x,x+1)
+  let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
+    let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
+    ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
+  for (changed,reason) in [
+      ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{lo+4}"),
+      ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct"),
+      ({st with resAt := st.resAt.erase useX}, s!"translator: no resolution at {x}-{x+1}"),
+      ({st with resAt := st.resAt.insert useX (.local_ "absent")}, "translator: no local absent")] do
+    refused (step changed) reason
+    refused (trFull changed) reason
+
+private def receiverRecordings (rev : Bool) : IO Unit := do
+  let g := graph rev
+  let label := if rev then "2 < self.n" else "self.n < 2"
+  let target : TypedTLA.Action :=
+    .req (.not localTest) (.req (receiverTest rev) (.req (.boolLit false) (.ret (.var "self"))))
+  let lo := if rev then 155 else 150
+  checkReceiverRecordings label g (marks rev) lo 133 (ReceiverGuards.budget (guards rev)) target
+
+end
+
+section
+open Witness.ReceiverConjunction
+
+-- Flattening skips the intermediate conjunction at 120..145. The outer one
+-- at 120..170 survives. The left and right children trade places, but
+-- the receiver always precedes the literal in checker order.
+private def conjunctionWrites (swap rev : Bool) :=
+  ReceiverConjunction.result (marks swap rev) ⟨180,184⟩
+
+example : (conjunctionWrites false false).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨141,145⟩,.flag),
+     (⟨150,154⟩,.state), (⟨150,156⟩,.number), (⟨160,161⟩,.number), (⟨150,161⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (conjunctionWrites false true).types.reverse =
+    [(⟨127,131⟩,.flag), (⟨133,134⟩,.flag), (⟨120,139⟩,.flag), (⟨141,145⟩,.flag),
+     (⟨155,159⟩,.state), (⟨155,161⟩,.number), (⟨150,151⟩,.number), (⟨150,161⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (conjunctionWrites true false).types.reverse =
+    [(⟨120,124⟩,.state), (⟨120,126⟩,.number), (⟨130,131⟩,.number), (⟨120,131⟩,.flag),
+     (⟨141,145⟩,.flag), (⟨157,161⟩,.flag), (⟨163,164⟩,.flag), (⟨150,169⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example : (conjunctionWrites true true).types.reverse =
+    [(⟨125,129⟩,.state), (⟨125,131⟩,.number), (⟨120,121⟩,.number), (⟨120,131⟩,.flag),
+     (⟨141,145⟩,.flag), (⟨157,161⟩,.flag), (⟨163,164⟩,.flag), (⟨150,169⟩,.flag),
+     (⟨120,170⟩,.flag), (⟨180,184⟩,.state)] := rfl
+example (rev : Bool) : (conjunctionWrites false rev).names = [(⟨133,134⟩,"x")] := rfl
+example (rev : Bool) : (conjunctionWrites true rev).names = [(⟨163,164⟩,"x")] := rfl
+
+private def conjunctionRecordings (swap rev : Bool) : IO Unit := do
+  let (l,r) := if swap then (receiverTest rev,localTest) else (localTest,receiverTest rev)
+  let target : TypedTLA.Action := .req (.and (.and l (.boolLit true)) r) (.ret (.var "self"))
+  let i := if swap then 120 else 150
+  let other := if rev then i else i+5
+  checkReceiverRecordings s!"conjunction swap={swap} rev={rev}" (graph swap rev)
+    (conjunctionWrites swap rev) (if rev then i+5 else i) (if swap then 163 else 133)
+    17 target [⟨120,145⟩,⟨other,other+4⟩]
+
+end
+
+section
+open Witness.GuardSequence
+
+-- A repeated spelling has two distinct resolutions. Both guards check
+-- the receiver before the literal, despite their opposite source orders.
+example (late : Bool) : (marks late).names.reverse = [(⟨128,129⟩,"x"),(⟨172,173⟩,"x")] := by
+  cases late <;> rfl
+
+example (late : Bool) : (marks late).types.reverse =
+    (if late then [(⟨113,114⟩,.flag)] else []) ++
+    [(⟨122,126⟩,.flag),(⟨128,129⟩,.flag),(⟨115,134⟩,.flag),
+     (⟨135,139⟩,.state),(⟨135,141⟩,.number),(⟨145,146⟩,.number),
+     (⟨135,146⟩,.flag),(⟨115,146⟩,.flag),
+     (⟨152,156⟩,.state),(⟨152,158⟩,.number),(⟨147,148⟩,.number),
+     (⟨147,158⟩,.flag),(⟨166,170⟩,.flag),(⟨172,173⟩,.flag),
+     (⟨159,178⟩,.flag),(⟨147,178⟩,.flag)] ++
+    (if late then [] else [(⟨179,180⟩,.flag)]) ++ [(⟨180,184⟩,.state)] := by
+  cases late <;> rfl
+
+private def sequenceRecordings (late : Bool) : IO Unit := do
+  let a := TypedTLA.Expr.and localTest (receiverTest false)
+  let b := TypedTLA.Expr.and (receiverTest true) localTest
+  let c := TypedTLA.Expr.boolLit true
+  let tail := TypedTLA.Action.ret (.var "self")
+  let target : TypedTLA.Action :=
+    if late then .req c (.req a (.req b tail)) else .req a (.req b (.req c tail))
+  let label := s!"guard sequence late={late}"
+  for (base,x) in [(135,128),(152,172)] do
+    checkReceiverRecordings label (graph late) (marks late) base x (budget late) target
+      [⟨140,144⟩,⟨147,151⟩,if late then ⟨179,180⟩ else ⟨113,114⟩]
+  let some src := bounded (graph late) "demo" | throw (IO.userError label)
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run (graph late) "demo")
+  -- First successes for these graphs only. The theorem gives sufficient fuel.
+  let cut := if late then 13 else 12
+  let .error "translator: out of fuel" := Fuel.stepAt st .int src.next (cut-1)
+    | throw (IO.userError s!"{label} failed to distinguish the suffix cost")
+  let atCut ← IO.ofExcept (Fuel.stepAt st .int src.next cut)
+  ensure (decide (atCut.a = target)) s!"{label} wrong action at fuel {cut}"
+  let bad := Witness.Compare.graphWith (guards late "x")
+  ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+    s!"{label} unresolved field"
+
+private def sequenceScope : IO Unit := do
+  let [a,b,c] := guards false | throw (IO.userError "expected three guards")
+  let leak := Witness.Compare.graphWith [a,b,.require (Witness.ref "x" 179) ⟨179,180⟩]
+  ensure (wellFormed leak && (read leak "demo").isNone && (accept leak "demo" matches .error _))
+    "guard local leaked into a later statement"
+  let reversed := Witness.Compare.graphWith [b,a,c]
+  ensure ((read reversed "demo").isSome && !wellFormed reversed && (bounded reversed "demo").isNone)
+    "out-of-order sibling spans admitted"
+
+end
+
+section
+open Witness.GuardBinding
+
+-- The initializer's inner block pops before the receiver is read. Then
+-- the enclosing x appears, and its block pops before the second guard.
+example (rev : Bool) : (marks rev).names.reverse = [(⟨133,134⟩,"x"),(⟨172,173⟩,"x")] := by
+  cases rev <;> rfl
+
+example (rev : Bool) : (marks rev).types.reverse =
+    [(⟨127,131⟩,.flag),(⟨133,134⟩,.flag),(⟨120,139⟩,.flag),(⟨141,145⟩,.flag)] ++
+    (if rev then [(⟨155,159⟩,.state),(⟨155,161⟩,.number),(⟨150,151⟩,.number)]
+     else [(⟨150,154⟩,.state),(⟨150,156⟩,.number),(⟨160,161⟩,.number)]) ++
+    [(⟨150,161⟩,.flag),(⟨120,170⟩,.flag),(⟨172,173⟩,.flag),(⟨113,174⟩,.flag),
+     (⟨176,180⟩,.flag),(⟨180,184⟩,.state)] := by
+  cases rev <;> rfl
+
+private def bindingRecordings (rev : Bool) : IO Unit := do
+  let value := TypedTLA.Expr.and (.and localTest (.boolLit true)) (receiverTest rev)
+  let target : TypedTLA.Action := .req (.letIn "step.x" value (.var "step.x"))
+    (.req (.boolLit true) (.ret (.var "self")))
+  let label := s!"scoped guard initializer rev={rev}"
+  let base := if rev then 155 else 150
+  let ann := some (Witness.ty "Bool" 115)
+  for a in [ann,none] do
+    let g := Witness.Compare.graphWith (guards rev "n" a)
+    for x in [133,172] do
+      checkReceiverRecordings label g (marks rev) base x 20 target
+        [⟨114,115⟩,⟨115,119⟩,⟨120,145⟩]
+    let some src := bounded g "demo" | throw (IO.userError label)
+    let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
+    let .error "translator: out of fuel" := Fuel.stepAt st .int src.next 15
+      | throw (IO.userError s!"{label} fuel 15")
+    let action ← IO.ofExcept (Fuel.stepAt st .int src.next 16)
+    ensure (decide (action.a = target)) s!"{label} fuel 16"
+  let leak : List SStmt := [.require (guardExpr rev "n" ann) ⟨112,175⟩,
+    .require (Witness.ref "x" 176) ⟨175,180⟩]
+  let early := {binder rev "n" with value := Witness.ref "x" 120}
+  let premature : SExpr := .mk (.block (.mk [Annotated.stmt early ann]
+    (Witness.ref "x" 172) ⟨113,174⟩)) ⟨113,174⟩
+  for (reason,ss) in [("field collision",guards rev "x"),("leak",leak),
+      ("annotation",guards rev "n" (some (Witness.ty "Int" 115))),
+      ("self reference",[.require premature ⟨112,175⟩,.require (.mk (.bool true) ⟨176,180⟩) ⟨175,180⟩])] do
+    let g := Witness.Compare.graphWith ss
+    ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+      s!"{label} {reason}"
+
+end
+
+section
+open Witness.ActionLocals
+
+-- Distinguish the inferred operand from its source position. The last
+-- guard must see the Boolean after the inner integer scope has popped.
+example : (marks false).types.reverse[4]? = some (⟨135,136⟩,.number) := rfl
+example : (marks true).types.reverse[4]? = some (⟨139,140⟩,.number) := rfl
+example : (marks true).types.reverse[8]? = some (⟨158,159⟩,.number) := rfl
+example : (marks true).types.reverse[12]? = some (⟨171,172⟩,.flag) := rfl
+example : (marks false).names =
+    [(⟨171,172⟩,"y"),(⟨158,159⟩,"y"),(⟨135,136⟩,"x"),(⟨122,123⟩,"x")] := rfl
+example : (marks true).names =
+    [(⟨171,172⟩,"x"),(⟨158,159⟩,"x"),(⟨139,140⟩,"x"),(⟨122,123⟩,"x")] := rfl
+
+-- Projection, literal and comparison follow the receiver. None is a local.
+example : ((Witness.ActionField.marks true).types.reverse.drop 4).take 4 =
+    [(⟨135,139⟩,.state),(⟨135,141⟩,.number),(⟨144,145⟩,.number),(⟨135,145⟩,.flag)] := rfl
+example : (Witness.ActionField.marks false).names =
+    [(⟨171,172⟩,"y"),(⟨158,159⟩,"y"),(⟨122,123⟩,"x")] := rfl
+example : (Witness.ActionField.marks true).names =
+    [(⟨171,172⟩,"x"),(⟨158,159⟩,"x"),(⟨122,123⟩,"x")] := rfl
+
+-- A literal on the left defers to the right-hand projection.
+example : ((Witness.ActionField.orderedMarks true true).types.reverse.drop 4).take 4 =
+    [(⟨139,143⟩,.state),(⟨139,145⟩,.number),(⟨135,136⟩,.number),(⟨135,145⟩,.flag)] := rfl
+example (shadow : Bool) : (Witness.ActionField.orderedMarks true shadow).names =
+    (Witness.ActionField.marks shadow).names := rfl
+
+private def receiverComparison (equality rev : Bool) : TypedTLA.Expr :=
+  if equality then
+    if rev then .eq (.intLit 2) (.var "self") else .eq (.var "self") (.intLit 2)
+  else receiverTest rev
+
+private def checkActionLocals (shadow : Bool) (g : Graph) (label : String)
+    (annotations : List Span) (receiverOrder : Option Bool := none) (equality := false)
+    (pathOperand := false) (sumOperand := false) (bothSums := false) (grouped := false)
+    (innerInt := false) (mixedInner := false) (nestedTest := false) (negatedTest := false)
+    (joinedTest := false) (equalTest := false) (groupTest := false) (localBlock := false)
+    (mixedLeaf := false) (wrapper : Option Witness.ActionField.Wrapper := none)
+    (numericBlock : Option Bool := none)
+    (numericInit : Option Bool := none) (directInit : Option Bool := none)
+    (directGuard : Option Bool := none) (projection := false)
+    (adjacent : Option Bool := none) (literalAlias := false) (double := false)
+    (withLets := false) (withCopies := false) (groupedPath := false) (sumCopy := false) (bareSum := false)
+    (fieldSum := false) (fieldChain : Option Bool := none) (nestedChain := false)
+    (mixedChain := false) (testedChain := false) (inferredNeg := false) : IO Unit := do
+  let testedChain := testedChain || inferredNeg
+  let projection := projection || adjacent.isSome
+  let paired := joinedTest || equalTest
+  let some src := bounded g "demo" | throw (IO.userError label)
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run g "demo")
+  let some (.def_ id) := st.names.get? "S" | throw (IO.userError label)
+  let cx := Fuel.context st src.next
+  for p in annotations do
+    ensure ((cx.tyAtRec 0 p).isNone && (cx.resAtRec 0 p).isNone)
+      s!"{label} unexpected annotation recording at {p.lo}"
+  let writes := match receiverOrder with
+    | some rev =>
+        if inferredNeg then Witness.ActionField.fieldNotMarks shadow rev
+        else if testedChain then Witness.ActionField.fieldCompareMarks shadow rev
+        else if mixedChain then Witness.ActionField.fieldMixedMarks shadow rev
+        else if nestedChain then Witness.ActionField.fieldLetMarks shadow rev
+        else if fieldChain.isSome then Witness.ActionField.fieldChainMarks shadow rev
+        else if fieldSum then Witness.ActionField.fieldSumMarks shadow
+        else if bareSum then Witness.ActionField.bareSumMarks shadow
+        else if sumCopy then Witness.ActionField.sumCopyMarks shadow
+        else if groupedPath then Witness.ActionField.groupedCopyMarks shadow
+        else if withCopies then Witness.ActionField.copyGroupMarks shadow
+        else if withLets then Witness.ActionField.letMarks shadow
+        else if double then Witness.ActionField.doubleMarks shadow
+        else if literalAlias then Witness.ActionField.flippedMarks shadow
+        else if let some aliasState := adjacent then Witness.ActionField.adjacentMarks shadow aliasState
+        else if projection then Witness.ActionField.projectionMarks shadow
+        else if let some later := directGuard then Witness.ActionField.directGuardMarks shadow later
+        else if let some copy := directInit then Witness.ActionField.directInitMarks copy shadow
+        else if let some copy := numericInit then Witness.ActionField.numericInitMarks copy shadow
+        else if let some copy := numericBlock then Witness.ActionField.numericBlockMarks copy shadow
+        else if let some op := wrapper then Witness.ActionField.wrappedMarks op shadow
+        else if mixedLeaf then Witness.ActionField.leafTestMarks rev shadow
+        else if localBlock then Witness.ActionField.localTestMarks rev shadow
+        else if groupTest then Witness.ActionField.groupTestMarks rev shadow
+        else if paired then Witness.ActionField.joinedTestMarks rev shadow
+        else if negatedTest then Witness.ActionField.negatedTestMarks rev shadow
+        else if nestedTest then Witness.ActionField.nestedTestMarks rev shadow
+        else if mixedInner then Witness.ActionField.mixedInnerMarks shadow
+        else if innerInt then Witness.ActionField.innerIntMarks shadow
+        else if grouped then Witness.ActionField.groupsMarks shadow
+        else if bothSums then Witness.ActionField.sumsMarks shadow
+        else if sumOperand then
+          if rev then Witness.ActionField.sumMarks shadow else Witness.ActionField.receiverMarks shadow
+        else if pathOperand then Witness.ActionField.pathMarks rev shadow
+        else Witness.ActionField.orderedMarks rev shadow
+    | none => marks shadow
+  let rows := st.typed.toList.filter fun (_,p,_) => 112 ≤ p.lo && p.hi ≤ 233
+  let expected := writes.types.reverse.map fun (p,k) => ("capture.spock",p,k.ty id)
+  ensure (rows == expected) s!"{label} type order"
+  for (_,p,t) in expected do
+    ensure (cx.tyAtRec 0 p == some t) s!"{label} wrong type at {p.lo}"
+  let key := "step." ++ localName shadow
+  let first := TypedTLA.Expr.lt (.var "step.x") (.intLit 2)
+  let init : TypedTLA.Expr := match receiverOrder with
+    | some rev =>
+      if testedChain || mixedChain then
+        let x := TypedTLA.Expr.var "step.x"
+        let self := TypedTLA.Expr.var "self"
+        let pair := if rev then TypedTLA.Expr.sub x self else .sub self x
+        let flag := if testedChain then TypedTLA.Expr.lt self (.intLit 2) else .boolLit true
+        let flag := if inferredNeg then TypedTLA.Expr.not flag else flag
+        .letIn "step.x" (.letIn "step.t" flag (.letIn "step.x" x pair)) self
+      else if let some sub := fieldChain then
+        let op := if sub then TypedTLA.Expr.sub else TypedTLA.Expr.add
+        let x := TypedTLA.Expr.var "step.x"
+        let self := TypedTLA.Expr.var "self"
+        let pair := if rev then op x self else op self x
+        let rhs := op pair (.intLit 1)
+        .letIn "step.x" (if nestedChain then .letIn "step.t" (.intLit 1) rhs else rhs) self
+      else if fieldSum then
+        .letIn "step.t" (.add (.var "self") (.intLit 1)) (.var "self")
+      else if sumCopy || bareSum then
+        .letIn "step.x" (.intLit 5) (.letIn "step.t" (.add (.var "step.x") (.intLit 1)) (.var "self"))
+      else if withCopies || groupedPath then .letIn "step.x" (.intLit 5) (.letIn "step.t" (.var "step.x") (.var "self"))
+      else if withLets then .letIn "step.t" (.intLit 1) (.var "self")
+      else if projection then .var "self"
+      else if directGuard.isSome then
+        let name := if shadow then "step.x" else "step.t"
+        .not (.letIn name (.var "step.x") (.lt (.var "self") (.var name)))
+      else if let some copy := directInit.orElse (fun _ => numericInit) then
+        let x := TypedTLA.Expr.var "step.x"
+        let t := TypedTLA.Expr.var "step.t"
+        let rhs := if copy then TypedTLA.Expr.letIn "step.u" x (.var "step.u") else x
+        let body := TypedTLA.Expr.letIn "step.t" rhs (.lt (.var "self") t)
+        if directInit.isSome then .not body
+        else .lt (.letIn "step.b" (if copy then body else .not body) x) x
+      else if let some copy := numericBlock then
+        let x := TypedTLA.Expr.var "step.x"
+        let t := TypedTLA.Expr.var "step.t"
+        let rhs := if copy then TypedTLA.Expr.letIn "step.x" t x else t
+        let body := TypedTLA.Expr.letIn "step.t" x (.lt (.var "self") rhs)
+        .lt (.letIn "step.b" (if copy then body else .not body) x) x
+      else if let some op := wrapper then
+        let x := TypedTLA.Expr.var "step.x"
+        let rhs := TypedTLA.Expr.letIn "step.t" x (.lt (.var "self") (.var "step.t"))
+        let value := match op with
+          | .neg => TypedTLA.Expr.not rhs
+          | .conj => .and (.boolLit true) rhs
+          | .equal => .eq (.boolLit true) rhs
+        .lt (.letIn "step.b" value x) x
+      else if mixedLeaf then
+        let x := TypedTLA.Expr.var "step.x"
+        let t := TypedTLA.Expr.var "step.t"
+        let test := TypedTLA.Expr.lt (.var "self") (.intLit 2)
+        let (l,r) := if rev then (test,t) else (t,test)
+        let value := if equality then TypedTLA.Expr.eq l r else .and l r
+        .lt (.letIn "step.b" (.letIn "step.t" (.boolLit true) value) x) x
+      else if localBlock then
+        let x := TypedTLA.Expr.var "step.x"
+        let t := TypedTLA.Expr.var "step.t"
+        let state := TypedTLA.Expr.var "self"
+        let (l,r) := if rev then (t,state) else (state,t)
+        let test := if equality then TypedTLA.Expr.eq l r else .lt l r
+        .lt (.letIn "step.b" (.letIn "step.t" x test) x) x
+      else if groupTest then
+        let x := TypedTLA.Expr.var "step.x"
+        .lt (.letIn "step.b" (receiverComparison equality rev) x) x
+      else if paired then
+        let x := TypedTLA.Expr.var "step.x"
+        let flag := receiverComparison equality false
+        let pair := if equalTest then TypedTLA.Expr.eq else TypedTLA.Expr.and
+        let value := if rev then pair flag (.boolLit true) else pair (.boolLit true) flag
+        .lt (.letIn "step.b" value x) x
+      else if nestedTest || negatedTest then
+        let x := TypedTLA.Expr.var "step.x"
+        let flag := receiverComparison equality rev
+        let value := if negatedTest then TypedTLA.Expr.not flag else flag
+        .lt (.letIn "step.b" value (.letIn "step.x" x x)) x
+      else if mixedInner then
+        let x := TypedTLA.Expr.var "step.x"
+        let lhs := TypedTLA.Expr.letIn "step.x" (.var "self") (.letIn "step.b" (.boolLit true) x)
+        if equality then .eq lhs x else .lt lhs x
+      else if innerInt then
+        let x := TypedTLA.Expr.var "step.x"
+        let nested := TypedTLA.Expr.letIn "step.x" (.var "self") x
+        let lhs := TypedTLA.Expr.sub nested x
+        if equality then .eq lhs x else .lt lhs x
+      else if pathOperand then
+        let x := TypedTLA.Expr.var "step.x"
+        let operand := if sumOperand then TypedTLA.Expr.add x (.intLit 1) else x
+        let state := TypedTLA.Expr.var "self"
+        let receiver := if bothSums then TypedTLA.Expr.add state (.intLit 1) else state
+        let (lhs,rhs) := if rev then (operand,receiver) else (receiver,operand)
+        if equality then .eq lhs rhs else .lt lhs rhs
+      else receiverComparison equality rev
+    | none => if shadow then TypedTLA.Expr.lt (.intLit 2) (.var "step.x") else first
+  let inner := TypedTLA.Expr.letIn key (.intLit 1) (.lt (.var key) (.intLit 2))
+  let tailAction := TypedTLA.Action.ret (.var "self")
+  let rest : TypedTLA.Action := match directGuard with
+    | some later => .req init (if later then .req first tailAction else tailAction)
+    | none => if projection then
+        let cmp := if equality then TypedTLA.Expr.eq else TypedTLA.Expr.lt
+        let test := if literalAlias then cmp (.intLit 2) (.var key) else cmp (.var key) (.intLit 2)
+        .letAct key init (.req test tailAction)
+        else .letAct key init (.req inner (.req (.var key) tailAction))
+  let target := TypedTLA.Action.letAct "step.x" (.intLit 1) (.req first rest)
+  let accepted ← IO.ofExcept (accept g "demo")
+  ensure (decide (accepted.model.M.next = target)) s!"{label} accepted action"
+  let short := if equalTest then
+      (if equality then 19 else 20) - (if receiverOrder == some true then 1 else 0)
+    else if joinedTest then (if equality then 19 else 20)
+    else if inferredNeg then 21
+    else if testedChain || mixedChain then (if receiverOrder == some true then 20 else 19)
+    else if let some sub := fieldChain then
+      let base := if sub then (if receiverOrder == some true then 20 else 19) else 21
+      if nestedChain then base+1 else base
+    else if fieldSum || bareSum then 16
+    else if sumCopy then 18
+    else if groupedPath then 15
+    else if withCopies then 13
+    else if withLets then 11
+    else if double then 12
+    else if literalAlias then 13
+    else if adjacent == some true then (if equality then 12 else 13)
+    else if projection then 11
+    else if directGuard.isSome then 15
+    else if directInit.isSome then 16
+    else if let some copy := numericInit then (if copy then 20 else 22)
+    else if let some copy := numericBlock then (if copy then 22 else 23)
+    else if let some op := wrapper then (match op with | .neg => 22 | _ => 23)
+    else if mixedLeaf then (if equality && receiverOrder == some true then 22 else 23)
+    else if localBlock then (if equality && receiverOrder == some false then 19 else 20)
+    else if negatedTest || groupTest then (if equality && receiverOrder == some false then 18 else 19)
+    else if nestedTest then (if equality && receiverOrder == some false then 16 else 17)
+    else if innerInt then (if equality then 15 else 16) else if grouped then 16 else 14
+  let .error "translator: out of fuel" := Fuel.stepAt st .int src.next short
+    | throw (IO.userError s!"{label} fuel {short}")
+  let probes : List Nat :=
+    if testedChain || mixedChain || nestedChain then [short+1,32]
+    else if fieldChain.isSome then [short+1,29]
+    else if fieldSum then [short+1,23]
+    else if bareSum then [short+1,22]
+    else if sumCopy then [short+1,25]
+    else if groupedPath then [short+1,22]
+    else if withCopies then [short+1,19]
+    else if double || withLets then [short+1,17]
+    else if let some aliasState := adjacent then [short+1,Witness.ActionField.adjacentBudget aliasState]
+    else if projection then [short+1,13]
+    else if directGuard.isSome then [short+1,23]
+    else if directInit.isSome then [short+1,24]
+    else if let some copy := numericInit then [short+1,Witness.ActionField.numericInitBudget copy]
+      else if mixedLeaf || wrapper.isSome || numericBlock.isSome then [short+1,33]
+    else if localBlock then [short+1,30]
+    else if negatedTest || paired || groupTest then [short+1,27]
+    else if nestedTest then [short+1,24] else if mixedInner then [15,21] else if innerInt then [short+1,24] else if grouped then [17,21] else [15,19]
+  for k in probes do
+    let step ← IO.ofExcept (Fuel.stepAt st .int src.next k)
+    ensure (decide (step.a = target)) s!"{label} fuel {k}"
+  let refused {α : Type} (r : Except String α) (reason : String) : IO Unit := do
+    let .error msg := r | throw (IO.userError s!"{label} accepted despite {reason}")
+    ensure (msg == reason) s!"{label} expected {reason}, got {msg}"
+  if let some rev := receiverOrder then
+    let lo := if literalAlias then 163
+      else if let some aliasState := adjacent then (if aliasState then 158 else 135)
+      else if projection || directGuard.isSome || directInit.isSome || numericInit.isSome then 136
+      else if numericBlock.isSome then 135
+      else if wrapper.isSome then 137
+      else if mixedLeaf then (if rev then 134 else 137)
+      else if paired then (if rev then 138 else 139)
+      else if negatedTest || groupTest || localBlock then (if rev then 139 else 138)
+      else if nestedTest then (if rev then 134 else 133) else if rev then 139 else 135
+    let hi := if testedChain then 165 else if mixedChain || fieldChain.isSome || fieldSum || sumCopy || bareSum then 154 else if groupedPath then 153 else if withCopies then 151 else if withLets then 144 else if double then 143 else if literalAlias then 164
+      else if let some aliasState := adjacent then (if aliasState then 159 else 141) else lo + 4
+    let base := (0,lo,hi)
+    let other : Span := if rev then ⟨135,136⟩ else ⟨144,145⟩
+    let roots : List Span :=
+      if projection then [⟨131,132⟩,⟨158,163⟩]
+      else if let some later := directGuard then
+        [⟨131,132⟩,⟨132,135⟩,⟨136,143⟩,⟨131,146⟩,⟨130,146⟩] ++
+          (if later then [⟨158,163⟩] else [])
+      else if let some copy := directInit then
+        [⟨128,129⟩,⟨131,132⟩,⟨136,143⟩,⟨131,146⟩,⟨130,146⟩] ++
+          (if copy then [⟨132,133⟩,⟨132,136⟩] else [⟨132,135⟩])
+      else if let some copy := numericInit then
+        [⟨129,130⟩,⟨131,132⟩,⟨136,143⟩,⟨130,146⟩,⟨129,149⟩,⟨129,150⟩] ++
+          (if copy then [⟨132,133⟩,⟨132,136⟩] else [⟨132,135⟩,⟨131,146⟩])
+      else if let some copy := numericBlock then
+        [⟨129,130⟩,⟨131,132⟩,⟨130,146⟩,⟨129,149⟩,⟨129,150⟩] ++
+          (if copy then [⟨141,142⟩,⟨141,145⟩,⟨135,145⟩] else [⟨141,144⟩,⟨135,144⟩,⟨131,146⟩])
+      else if wrapper.isSome then [⟨129,130⟩,⟨130,131⟩,⟨131,132⟩,⟨137,144⟩,
+        ⟨131,146⟩,⟨130,146⟩,⟨129,149⟩,⟨129,150⟩]
+      else if mixedLeaf then [⟨129,130⟩,⟨130,131⟩,⟨131,132⟩,⟨lo+6,lo+7⟩,⟨lo,lo+7⟩,
+        ⟨134,145⟩,⟨130,146⟩,⟨129,149⟩,⟨129,150⟩]
+      else if localBlock then [⟨129,130⟩,⟨135,136⟩,⟨138,145⟩,⟨134,146⟩,⟨129,149⟩,⟨129,150⟩]
+      else if groupTest then [⟨129,130⟩,⟨138,145⟩,⟨137,146⟩,⟨129,149⟩,⟨129,150⟩,
+        if rev then ⟨138,139⟩ else ⟨144,145⟩]
+      else if paired then [⟨129,130⟩,⟨lo+6,lo+7⟩,⟨lo,lo+7⟩,⟨138,146⟩,⟨129,149⟩,⟨129,150⟩,
+        if rev then ⟨145,146⟩ else ⟨138,139⟩]
+      else if negatedTest then [⟨132,133⟩,⟨145,146⟩,⟨138,145⟩,⟨137,145⟩,⟨132,149⟩,⟨132,150⟩,
+        if rev then ⟨138,139⟩ else ⟨144,145⟩]
+      else if nestedTest then [⟨132,133⟩,⟨140,141⟩,⟨133,140⟩,⟨132,148⟩,⟨132,149⟩,
+        if rev then ⟨133,134⟩ else ⟨139,140⟩]
+      else if mixedInner then [⟨135,136⟩,⟨145,146⟩,⟨146,147⟩,⟨135,149⟩,⟨135,150⟩]
+      else if innerInt then [⟨135,136⟩,⟨135,147⟩,⟨135,148⟩,⟨135,149⟩]
+      else if grouped then [⟨146,147⟩,⟨139,147⟩,⟨138,148⟩,⟨135,148⟩]
+      else if bothSums then [⟨146,147⟩,⟨139,147⟩,⟨135,147⟩] else [⟨135,145⟩]
+    let bare : List Span :=
+      if testedChain then
+        (if inferredNeg then [⟨141,150⟩] else []) ++
+        [⟨131,132⟩,⟨136,137⟩,⟨137,138⟩,⟨142,146⟩,⟨142,148⟩,⟨142,150⟩,⟨147,148⟩,⟨149,150⟩,
+         ⟨150,151⟩,⟨137,160⟩,⟨152,159⟩,⟨160,164⟩,⟨135,165⟩,⟨135,167⟩,⟨166,167⟩,⟨169,174⟩] ++
+          (if rev then [⟨153,157⟩,⟨153,159⟩,⟨158,159⟩] else [⟨152,156⟩,⟨152,158⟩,⟨157,158⟩])
+      else if mixedChain then
+        [⟨131,132⟩,⟨136,137⟩,⟨137,138⟩,⟨138,139⟩,⟨139,140⟩,⟨137,149⟩,⟨141,148⟩,
+         ⟨149,153⟩,⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩] ++
+          (if rev then [⟨142,146⟩,⟨142,148⟩,⟨147,148⟩] else [⟨141,145⟩,⟨141,147⟩,⟨146,147⟩])
+      else if nestedChain then
+        [⟨131,132⟩,⟨136,137⟩,⟨137,138⟩,⟨138,139⟩,⟨137,149⟩,⟨139,146⟩,⟨147,148⟩,⟨139,148⟩,
+         ⟨149,153⟩,⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩] ++
+          (if rev then [⟨140,144⟩,⟨140,146⟩,⟨145,146⟩] else [⟨139,143⟩,⟨139,145⟩,⟨144,145⟩])
+      else if fieldChain.isSome then
+        [⟨131,132⟩,⟨136,137⟩,⟨137,149⟩,⟨138,146⟩,⟨147,148⟩,⟨138,148⟩,⟨149,153⟩,
+         ⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩] ++
+          (if rev then [⟨140,144⟩,⟨140,146⟩,⟨145,146⟩] else [⟨138,142⟩,⟨138,144⟩,⟨143,144⟩])
+      else if fieldSum then [⟨131,132⟩,⟨136,137⟩,⟨140,144⟩,⟨140,146⟩,⟨145,146⟩,⟨147,148⟩,
+          ⟨140,148⟩,⟨149,153⟩,⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩]
+      else if sumCopy || bareSum then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨147,148⟩,⟨145,148⟩,
+          ⟨144,149⟩,⟨149,153⟩,⟨135,154⟩,⟨135,156⟩,⟨155,156⟩,⟨158,163⟩]
+      else if groupedPath then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨144,147⟩,⟨148,152⟩,⟨135,153⟩,⟨135,155⟩,⟨154,155⟩,⟨158,163⟩]
+      else if withCopies then [⟨131,132⟩,⟨136,137⟩,⟨141,142⟩,⟨143,144⟩,⟨146,150⟩,⟨135,151⟩,⟨135,153⟩,⟨152,153⟩,⟨158,163⟩]
+      else if withLets then [⟨131,132⟩,⟨136,137⟩,⟨137,138⟩,⟨139,143⟩,⟨135,144⟩,⟨135,146⟩,⟨145,146⟩,⟨158,163⟩]
+      else if double then [⟨131,132⟩,⟨137,141⟩,⟨136,142⟩,⟨135,143⟩,⟨135,145⟩,⟨144,145⟩,⟨158,163⟩]
+      else if literalAlias then [⟨131,132⟩,⟨136,140⟩,⟨158,159⟩,⟨163,166⟩,⟨165,166⟩,⟨158,166⟩]
+      else if let some aliasState := adjacent then
+        [⟨131,132⟩,⟨136,140⟩] ++ (if aliasState then [⟨158,161⟩,⟨160,161⟩,⟨158,164⟩]
+          else [⟨135,141⟩,⟨135,143⟩,⟨142,143⟩,⟨158,163⟩])
+      else ⟨lo,lo+4⟩ :: ⟨lo,lo+6⟩ :: roots
+    let noNames := if sumOperand then
+        if rev then ⟨137,138⟩ :: ⟨135,138⟩ :: bare else ⟨144,145⟩ :: ⟨142,145⟩ :: bare
+      else if pathOperand || innerInt || mixedInner || nestedTest || negatedTest || paired || groupTest || localBlock || mixedLeaf || wrapper.isSome || numericBlock.isSome || numericInit.isSome || directInit.isSome || directGuard.isSome || projection then bare else other :: bare
+    for p in noNames do
+      ensure (cx.resAtRec 0 p).isNone s!"{label} unexpected resolution at {p.lo}-{p.hi}"
+    for (changed,reason) in [
+        ({st with tyAt := st.tyAt.erase base}, s!"translator: no type at {lo}-{hi}"),
+        ({st with tyAt := st.tyAt.insert base .bool}, "translator: not a struct")] do
+      refused (Fuel.stepAt changed .int src.next 1000) reason
+      refused (trFull changed) reason
+    if fieldChain.isSome then
+      let pair := if nestedChain then 139 else 138
+      ensure (cx.tyAtRec 0 ⟨pair,146⟩).isNone s!"{label} unexpected flattened pair"
+    if testedChain || mixedChain || fieldSum || fieldChain.isSome then
+      let operand := if testedChain then (if rev then 153 else 152)
+        else if mixedChain then (if rev then 142 else 141)
+        else if fieldSum || rev then 140 else if nestedChain then 139 else 138
+      for start in (if testedChain then [142,operand] else [operand]) do
+        let innerBase := (0,start,start+4)
+        for (changed,reason) in [
+            ({st with tyAt := st.tyAt.erase innerBase}, s!"translator: no type at {start}-{start+4}"),
+            ({st with tyAt := st.tyAt.insert innerBase .bool}, "translator: not a struct")] do
+          refused (Fuel.stepAt changed .int src.next 1000) reason
+          refused (trFull changed) reason
+  for (p,x) in writes.names do
+    let some (.local_ name) := cx.resAtRec 0 p | throw (IO.userError s!"{label} local at {p.lo}")
+    ensure (name == x && (cx.locals.lookup x).isNone) s!"{label} local scope at {p.lo}"
+    let slot := (0,p.lo,p.hi)
+    for (changed,reason) in [
+        ({st with resAt := st.resAt.erase slot}, s!"translator: no resolution at {p.lo}-{p.hi}"),
+        ({st with resAt := st.resAt.insert slot (.local_ "absent")}, "translator: no local absent")] do
+      refused (Fuel.stepAt changed .int src.next 1000) reason
+      refused (trFull changed) reason
+
+private def actionRecordings (shadow : Bool) : IO Unit := do
+  let label := s!"action locals shadow={shadow}"
+  checkActionLocals shadow (graph shadow) label []
+  for both in [false,true] do
+    let ss := Witness.ActionTypes.body shadow both
+    let spans : List Span := if both then [⟨115,118⟩,⟨131,135⟩] else [⟨115,118⟩]
+    checkActionLocals shadow (Witness.Compare.graphWith ss) s!"{label} annotated both={both}" spans
+  for equality in [false,true] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
+    for rev in [false,true] do
+      let body := @Witness.ActionField.comparisonBody op rev shadow
+      let field := Witness.Compare.graphWith (body "n" "Bool")
+      let context := s!"{label} receiver equality={equality} rev={rev}"
+      checkActionLocals shadow field context [⟨115,118⟩,⟨131,135⟩] (some rev) equality
+      for ss in [body "x" "Bool", body "n" "Int"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{context} invalid receiver initializer"
+      let path := @Witness.ActionField.pathComparison op rev shadow
+      checkActionLocals shadow (Witness.Compare.graphWith (path "n" "Bool" "x"))
+        s!"{context} local operand" [⟨115,118⟩,⟨131,135⟩] (some rev) equality true
+      for ss in [path "x" "Bool" "x",path "n" "Int" "x",path "n" "Bool" "y"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{context} invalid path initializer"
+  for (equality,rev) in [(false,false),(false,true),(true,false),(true,true)] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
+    let sum (field ann name : String) :=
+      if rev then Witness.ActionField.sumOp op shadow field ann name
+      else Witness.ActionField.receiverOp op shadow field ann name
+    checkActionLocals shadow (Witness.Compare.graphWith (sum "n" "Bool" "x"))
+      s!"{label} sum first={rev} equality={equality}" [⟨115,118⟩,⟨131,135⟩] (some rev) equality true true
+    for ss in [sum "x" "Bool" "x",sum "n" "Int" "x",sum "n" "Bool" "y"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid sum initializer first={rev} equality={equality}"
+  for equality in [false,true] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
+    let sums (field ann name : String) := Witness.ActionField.sums op shadow field ann name
+    checkActionLocals shadow (Witness.Compare.graphWith (sums "n" "Bool" "x"))
+      s!"{label} two sums equality={equality}" [⟨115,118⟩,⟨131,135⟩] (some true) equality true true true
+    for ss in [sums "x" "Bool" "x",sums "n" "Int" "x",sums "n" "Bool" "y"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid two-sum initializer equality={equality}"
+  for equality in [false,true] do
+    let op : _root_.Surface.BinaryOp := if equality then .eq else .lt
+    let groups (field ann name : String) := Witness.ActionField.groups op shadow field ann name
+    checkActionLocals shadow (Witness.Compare.graphWith (groups "n" "Bool" "x"))
+      s!"{label} grouped sum equality={equality}" [⟨115,118⟩,⟨131,135⟩] (some true) equality true true true true
+    for ss in [groups "x" "Bool" "x",groups "n" "Int" "x",groups "n" "Bool" "y"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid grouped initializer equality={equality}"
+    let localBlock := Witness.ActionField.innerInt op shadow
+    checkActionLocals shadow (Witness.Compare.graphWith localBlock)
+      s!"{label} nested Int equality={equality}" [⟨115,118⟩,⟨131,135⟩,⟨136,139⟩]
+      (some true) equality (innerInt := true)
+    for ss in [Witness.ActionField.innerInt op shadow "x" "x" "Int" "x",
+        Witness.ActionField.innerInt op shadow "x" "x" "Bool",
+        Witness.ActionField.innerInt op shadow "t" "t"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid nested Int equality={equality}"
+    let mixedBlock := Witness.ActionField.mixedInner op shadow
+    checkActionLocals shadow (Witness.Compare.graphWith mixedBlock)
+      s!"{label} mixed block equality={equality}" [⟨115,118⟩,⟨131,135⟩,⟨136,139⟩]
+      (some true) equality (mixedInner := true)
+    for ss in [Witness.ActionField.mixedInner op shadow "x",
+        Witness.ActionField.mixedInner op shadow "b" "b",
+        Witness.ActionField.mixedInner op shadow "b" "x" "b",
+        Witness.ActionField.mixedInner op shadow "b" "x" "x" "x"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} invalid mixed block equality={equality}"
+    for rev in [false,true] do
+      let nested b t u f := Witness.ActionField.nestedTest op rev shadow b t u f
+      let tag := s!"{label} inner receiver equality={equality} reversed={rev}"
+      checkActionLocals shadow (Witness.Compare.graphWith (nested "b" "x" "x" "n"))
+        tag [⟨115,118⟩] (some rev) equality (nestedTest := true)
+      for ss in [nested "x" "x" "x" "n",nested "b" "b" "x" "n",
+          nested "b" "x" "b" "n",nested "b" "x" "x" "x"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid block"
+      let negated b t u f ann := Witness.ActionField.negatedTest op rev shadow b t u f ann
+      checkActionLocals shadow (Witness.Compare.graphWith (negated "b" "x" "x" "n" "Bool"))
+        s!"{tag} negated" [⟨115,118⟩,⟨133,137⟩] (some rev) equality (negatedTest := true)
+      for ss in [negated "x" "x" "x" "n" "Bool",negated "b" "b" "x" "n" "Bool",
+          negated "b" "x" "b" "n" "Bool",negated "b" "x" "x" "x" "Bool",
+          negated "b" "x" "x" "n" "Int"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid negated block"
+      let joined b t u f ann := Witness.ActionField.joinedTest op rev shadow b t u f ann
+      checkActionLocals shadow (Witness.Compare.graphWith (joined "b" "x" "x" "n" "Bool"))
+        s!"{tag} joined" [⟨115,118⟩,⟨130,134⟩] (some rev) equality (joinedTest := true)
+      for ss in [joined "x" "x" "x" "n" "Bool",joined "b" "b" "x" "n" "Bool",
+          joined "b" "x" "b" "n" "Bool",joined "b" "x" "x" "x" "Bool",
+          joined "b" "x" "x" "n" "Int"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid joined block"
+      let equal b t u f ann := Witness.ActionField.equalTest op rev shadow b t u f ann false
+      checkActionLocals shadow (Witness.Compare.graphWith (equal "b" "x" "x" "n" "Bool"))
+        s!"{tag} Boolean equality" [⟨115,118⟩,⟨130,134⟩] (some rev) equality (equalTest := true)
+      for ss in [equal "x" "x" "x" "n" "Bool",equal "b" "b" "x" "n" "Bool",
+          equal "b" "x" "b" "n" "Bool",equal "b" "x" "x" "x" "Bool",
+          equal "b" "x" "x" "n" "Int",Witness.ActionField.equalTest op rev shadow (mixed := true)] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid Boolean equality"
+      let group b t u f ann := Witness.ActionField.groupTest op rev shadow b t u f ann
+      checkActionLocals shadow (Witness.Compare.graphWith (group "b" "x" "x" "n" "Bool"))
+        s!"{tag} grouped comparison" [⟨115,118⟩,⟨130,134⟩] (some rev) equality (groupTest := true)
+      for ss in [group "x" "x" "x" "n" "Bool",group "b" "b" "x" "n" "Bool",
+          group "b" "x" "b" "n" "Bool",group "b" "x" "x" "x" "Bool",
+          group "b" "x" "x" "n" "Int"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid grouped comparison"
+      let scopeCase b t u f ann x := Witness.ActionField.localTest op rev shadow b t u f ann x
+      checkActionLocals shadow (Witness.Compare.graphWith (scopeCase "b" "x" "x" "n" "Bool" "x"))
+        s!"{tag} scoped comparison" [⟨115,118⟩,⟨130,134⟩] (some rev) equality (localBlock := true)
+      for ss in [scopeCase "x" "x" "x" "n" "Bool" "x",scopeCase "b" "b" "x" "n" "Bool" "x",
+          scopeCase "b" "x" "b" "n" "Bool" "x",scopeCase "b" "x" "x" "x" "Bool" "x",
+          scopeCase "b" "x" "x" "n" "Int" "x",scopeCase "b" "x" "x" "n" "Bool" "t",
+          scopeCase "b" "t" "x" "n" "Bool" "x",scopeCase "b" "x" "t" "n" "Bool" "x"] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid scoped comparison"
+      let logicOp : _root_.Surface.BinaryOp := if equality then .eq else .and
+      let leaf b t u f name early := Witness.ActionField.leafTest logicOp rev shadow b t u f name early
+      checkActionLocals shadow (Witness.Compare.graphWith (leaf "b" "x" "x" "n" "t" false))
+        s!"{tag} mixed Boolean leaf" [⟨115,118⟩] (some rev) equality (mixedLeaf := true)
+      for ss in [leaf "x" "x" "x" "n" "t" false,leaf "b" "b" "x" "n" "t" false,
+          leaf "b" "x" "b" "n" "t" false,leaf "b" "x" "x" "x" "t" false,
+          leaf "b" "x" "x" "n" "x" false,leaf "b" "x" "x" "n" "t" true,
+          leaf "b" "t" "x" "n" "t" false,leaf "b" "x" "t" "n" "t" false] do
+        let bad := Witness.Compare.graphWith ss
+        ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+          s!"{tag} admitted invalid mixed Boolean leaf"
+  for op in [Witness.ActionField.Wrapper.neg,.conj,.equal] do
+    let wrap b last other fieldName initial wrong :=
+      Witness.ActionField.wrapped op shadow b last other fieldName initial wrong
+    checkActionLocals shadow (Witness.Compare.graphWith (Witness.ActionField.wrapped op shadow))
+      s!"{label} scoped operand" [⟨115,118⟩] (some false) (wrapper := some op)
+    for ss in [wrap "x" "x" "x" "n" "x" false,wrap "b" "b" "x" "n" "x" false,
+        wrap "b" "x" "b" "n" "x" false,wrap "b" "x" "x" "x" "x" false,
+        wrap "b" "x" "x" "n" "t" false,wrap "b" "t" "x" "n" "x" false,
+        wrap "b" "x" "t" "n" "x" false,wrap "b" "x" "x" "n" "x" true] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{label} admitted invalid scoped operand"
+  for copy in [false,true] do
+    let block b last other fieldName initial wrong useName :=
+      Witness.ActionField.numericBlock copy shadow b last other fieldName initial wrong useName
+    let tag := s!"{label} scoped numeric operand copy={copy}"
+    checkActionLocals shadow (Witness.Compare.graphWith (block "b" "x" "x" "n" "x" false "t"))
+      tag [⟨115,118⟩] (some false) (numericBlock := some copy)
+    for ss in [block "x" "x" "x" "n" "x" false "t",block "b" "b" "x" "n" "x" false "t",
+        block "b" "x" "b" "n" "x" false "t",block "b" "x" "x" "x" "x" false "t",
+        block "b" "x" "x" "n" "t" false "t",block "b" "t" "x" "n" "x" false "t",
+        block "b" "x" "t" "n" "x" false "t",block "b" "x" "x" "n" "x" true "t",
+        block "b" "x" "x" "n" "x" false "b"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{tag} admitted invalid numeric operand"
+  for copy in [false,true] do
+    let block b last other fieldName initial wrong useName :=
+      Witness.ActionField.numericInit copy shadow b last other fieldName initial wrong useName
+    let tag := s!"{label} grouped numeric initializer copy={copy}"
+    checkActionLocals shadow (Witness.Compare.graphWith (block "b" "x" "x" "n" "x" false "t"))
+      tag [⟨115,118⟩] (some false) (numericInit := some copy)
+    for ss in [block "x" "x" "x" "n" "x" false "t",block "b" "b" "x" "n" "x" false "t",
+        block "b" "x" "b" "n" "x" false "t",block "b" "x" "x" "x" "x" false "t",
+        block "b" "x" "x" "n" "t" false "t",block "b" "t" "x" "n" "x" false "t",
+        block "b" "x" "t" "n" "x" false "t",block "b" "x" "x" "n" "x" true "t",
+        block "b" "x" "x" "n" "x" false "b",block "b" "x" "x" "n" "u" false "t",
+        block "b" "x" "x" "n" "x" false "u"] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{tag} admitted invalid grouped numeric initializer"
+  for copy in [false,true] do
+    let block f x wrong useName last := Witness.ActionField.directInit copy shadow f x wrong useName last
+    let tag := s!"{label} direct initializer copy={copy}"
+    checkActionLocals shadow (Witness.Compare.graphWith (Witness.ActionField.directInit copy shadow))
+      tag [⟨115,118⟩] (some false) (directInit := some copy)
+    for ss in [block "z" "x" false "t" none,block "n" "t" false "t" none,
+        block "n" "u" false "t" none,block "n" "x" true "t" none,
+        block "n" "x" false "u" none,block "n" "x" false "z" none,
+        block "n" "x" false "t" (some "t"),block "n" "x" false "t" (some "u")] do
+      let bad := Witness.Compare.graphWith ss
+      ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+        s!"{tag} admitted invalid direct initializer"
+  for later in [false,true] do
+    let tag := s!"{label} direct guard later={later}"
+    checkActionLocals shadow (Witness.Compare.graphWith (Witness.ActionField.directGuard shadow later))
+      tag [⟨115,118⟩] (some false) (directGuard := some later)
+    let bad f x wrong rhs := Witness.ActionField.directGuard shadow later f x wrong rhs none
+    for ss in [bad "z" "x" false none, bad "n" "t" false none, bad "n" "z" false none,
+        bad "n" "x" true none, bad "n" "x" false (some "z")] ++
+        (if later then [Witness.ActionField.directGuard shadow true (last := some "t")] else []) do
+      let g := Witness.Compare.graphWith ss
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted invalid guard"
+  for annotated in [false,true] do
+    let tag := s!"{label} field binding annotated={annotated}"
+    let spans : List Span := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+    let ss := Witness.ActionField.projectionBody shadow annotated
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false) (projection := true)
+    let ann := if annotated then some "Int" else none
+    let wrong := Witness.ActionField.projectionBody shadow annotated "z"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 13)
+      s!"{tag} wrong field escaped the resolution control"
+    for bad in [wrong, Witness.ActionField.projected shadow "n" ann (some "z")] do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted an unresolved field or local"
+  let mismatch := Witness.ActionField.projected shadow "n" (some "Bool")
+  let g := Witness.Compare.graphWith mismatch
+  ensure (wellFormed g && (ActionScope.analyze ⟨180,184⟩ DualTail.empty mismatch).isNone &&
+    (read g "demo").isNone && (accept g "demo" matches .error _))
+    s!"{label} admitted Boolean annotation on integer field"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.doubleGroup shadow annotated
+    let tag := s!"{label} double group annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+    let ss := binding "n" none "Int"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (double := true)
+    let wrong := binding "z" none "Int"
+    let missing := binding "n" (some "z") "Int"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 17 &&
+      (ActionScope.analyze ⟨180,184⟩ DualTail.empty missing).isNone)
+      s!"{tag} field and local resolution"
+    for bad in [wrong,missing] ++ (if annotated then [binding "n" none "Bool"] else []) do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted wrong field, annotation or local"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.letGroup shadow annotated
+    let tag := s!"{label} receiver let annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+    let ss := binding "n" none "Int"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (withLets := true)
+    let wrong := binding "z" none "Int"
+    let missing := binding "n" (some "t") "Int"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 17 &&
+      (ActionScope.analyze ⟨180,184⟩ DualTail.empty missing).isNone)
+      s!"{tag} field and local resolution"
+    for bad in [wrong,missing] ++ (if annotated then [binding "n" none "Bool"] else []) do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted wrong field, annotation or local"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.copyGroup shadow annotated
+    let tag := s!"{label} receiver copy annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩,⟨137,140⟩] else [⟨115,118⟩,⟨137,140⟩]
+    let ss := binding "n" none "Int" "x"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (withCopies := true)
+    let wrong := binding "z" none "Int" "x"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 19)
+      s!"{tag} field eligibility"
+    let invalid := [binding "n" (some "t") "Int" "x",binding "n" none "Int" "t",
+        binding "n" none "Int" "z",binding "n" none "Bool" "x"]
+    for bad in invalid do
+      ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid copy scan"
+    for bad in wrong :: invalid do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted invalid scope, annotation or field"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.groupedCopy shadow annotated
+    let tag := s!"{label} grouped receiver copy annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩,⟨137,140⟩] else [⟨115,118⟩,⟨137,140⟩]
+    let ss := binding "n" none "Int" "x"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (groupedPath := true)
+    let wrong := binding "z" none "Int" "x"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 22)
+      s!"{tag} field eligibility"
+    let invalid := [binding "n" (some "t") "Int" "x",binding "n" none "Int" "t",
+        binding "n" none "Int" "z",binding "n" none "Bool" "x"]
+    for bad in invalid do
+      ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid copy scan"
+    for bad in wrong :: invalid do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted invalid scope, annotation or field"
+  for annotated in [false,true] do
+    for bare in [false,true] do
+      let binding := fun f last sort name =>
+        if bare then Witness.ActionField.bareSum shadow annotated f last sort name
+        else Witness.ActionField.sumCopy shadow annotated f last sort name
+      let tag := s!"{label} receiver arithmetic bare={bare} annotated={annotated}"
+      let spans := if annotated then [⟨115,118⟩,⟨132,135⟩,⟨137,140⟩] else [⟨115,118⟩,⟨137,140⟩]
+      let ss := binding "n" none "Int" "x"
+      checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+        (adjacent := some false) (sumCopy := !bare) (bareSum := bare)
+      let wrong := binding "z" none "Int" "x"
+      ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some (if bare then 22 else 25))
+        s!"{tag} field eligibility"
+      let invalid := [binding "n" (some "t") "Int" "x",binding "n" none "Int" "t",
+          binding "n" none "Int" "z",binding "n" none "Bool" "x"]
+      for bad in invalid do
+        ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid arithmetic scan"
+      for bad in wrong :: invalid do
+        let g := Witness.Compare.graphWith bad
+        ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+          s!"{tag} admitted invalid scope, annotation or field"
+  for annotated in [false,true] do
+    let binding := @Witness.ActionField.fieldSum shadow annotated
+    let tag := s!"{label} receiver field sum annotated={annotated}"
+    let spans := if annotated then [⟨115,118⟩,⟨132,135⟩,⟨137,140⟩] else [⟨115,118⟩,⟨137,140⟩]
+    let ss := binding "n" none "Int" "n"
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some false)
+      (adjacent := some false) (fieldSum := true)
+    let unknown := binding "z" none "Int" "z"
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty unknown).map Prod.snd == some 23)
+      s!"{tag} field agreement alone must leave schema checking to independent inference"
+    let invalid := [binding "n" (some "t") "Int" "n",binding "z" none "Int" "n",
+        binding "n" none "Int" "z"]
+    for bad in invalid do
+      ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid field or scope"
+    for bad in unknown :: invalid do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted invalid receiver arithmetic"
+  for nested in [false,true] do
+    for annotated in [false,true] do
+      for sub in [false,true] do
+        for rev in [false,true] do
+          let binding (label name : String) (last : Option String) (outer : String) :=
+            if nested then Witness.ActionField.fieldLet shadow annotated sub rev label name last outer
+            else Witness.ActionField.fieldChain shadow annotated sub rev label name last outer
+          let tag := s!"{label} grouped receiver chain nested={nested} annotated={annotated} sub={sub} localFirst={rev}"
+          let spans := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+          let ss := binding "n" "x" none "n"
+          checkActionLocals shadow (Witness.Compare.graphWith ss) tag spans (some rev)
+            (adjacent := some false) (fieldChain := some sub) (nestedChain := nested)
+          let unknown := binding "z" "x" none "z"
+          ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty unknown).map Prod.snd == some (if nested then 32 else 29))
+            s!"{tag} missing independent field check"
+          let invalid := [binding "n" (if nested then "u" else "t") none "n",binding "z" "x" none "n",
+            binding "n" "x" none "z",binding "n" "x" (some "t") "n"]
+          for bad in invalid do
+            ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid field or name"
+          for bad in unknown :: invalid do
+            let g := Witness.Compare.graphWith bad
+            ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+              s!"{tag} admitted invalid receiver chain"
+  for annotated in [false,true] do
+    for rev in [false,true] do
+      let binding := @Witness.ActionField.fieldMixed shadow annotated rev
+      let tag := s!"{label} mixed receiver block annotated={annotated} localFirst={rev}"
+      let spans := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+      checkActionLocals shadow (Witness.Compare.graphWith (binding "n" "x" none "n")) tag spans
+        (some rev) (adjacent := some false) (mixedChain := true)
+      let unknown := binding "z" "x" none "z"
+      ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty unknown).map Prod.snd == some 32)
+        s!"{tag} missing independent field check"
+      let invalid := [binding "n" "u" none "n",binding "n" "t" none "n",binding "z" "x" none "n",
+        binding "n" "x" none "z",binding "n" "x" (some "t") "n"]
+      for bad in invalid do
+        ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid field or local"
+      for bad in unknown :: invalid do
+        let g := Witness.Compare.graphWith bad
+        ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+          s!"{tag} admitted invalid mixed receiver block"
+  for neg in [false,true] do
+    for annotated in [false,true] do
+      for rev in [false,true] do
+        let binding (label name : String) (last : Option String) (outer : String) :=
+          if neg then Witness.ActionField.fieldNot shadow annotated rev label name last outer
+          else Witness.ActionField.fieldCompare shadow annotated rev label name last outer
+        let tag := s!"{label} receiver comparison negated={neg} annotated={annotated} localFirst={rev}"
+        let spans : List Span := if annotated then [⟨115,118⟩,⟨132,135⟩] else [⟨115,118⟩]
+        let spans : List Span := if neg then spans else spans ++ [⟨138,142⟩]
+        checkActionLocals shadow (Witness.Compare.graphWith (binding "n" "x" none "n")) tag spans
+          (some rev) (adjacent := some false) (testedChain := true) (inferredNeg := neg)
+        let unknown := binding "z" "x" none "z"
+        ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty unknown).map Prod.snd == some 32)
+          s!"{tag} missing independent field check"
+        let invalid := [binding "n" "u" none "n",binding "n" "t" none "n",binding "z" "x" none "n",
+          binding "n" "x" none "z",binding "n" "x" (some "t") "n",
+          if neg then Witness.ActionField.fieldNot shadow annotated rev "n" "x" none "n" true
+          else Witness.ActionField.fieldCompare shadow annotated rev "n" "x" none "n" "Int"]
+        for bad in invalid do
+          ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone s!"{tag} invalid field, local or sort"
+        for bad in unknown :: invalid do
+          let g := Witness.Compare.graphWith bad
+          ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+            s!"{tag} admitted invalid receiver comparison"
+  let grouped := @Witness.ActionField.groupedInt shadow
+  let tag := s!"{label} annotated grouped projection"
+  let ss := grouped "n" none "Int"
+  checkActionLocals shadow (Witness.Compare.graphWith ss) tag [⟨115,118⟩,⟨132,135⟩]
+    (some false) (adjacent := some false)
+  let wrong := grouped "z" none "Int"
+  ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd == some 15)
+    s!"{tag} skipped independent field resolution"
+  let mismatch := grouped "n" none "Bool"
+  let missing := grouped "n" (some "z") "Int"
+  for bad in [mismatch,missing] do
+    ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone
+      s!"{tag} scheduled wrong annotation or missing local"
+  for bad in [wrong,mismatch,missing] do
+    let g := Witness.Compare.graphWith bad
+    ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+      s!"{tag} admitted wrong field, annotation or local"
+  for (aliasState,eq,rev) in [(false,false,false),(true,false,false),(true,true,false),(true,true,true)] do
+    let tag := s!"{label} receiver alias={aliasState} equality={eq} literal-first={rev}"
+    let body := fun f last => if rev then Witness.ActionField.flipAlias shadow f last
+      else if eq then Witness.ActionField.aliasEquality shadow f last
+      else Witness.ActionField.adjacent shadow aliasState f last
+    let ss := body "n" none
+    checkActionLocals shadow (Witness.Compare.graphWith ss) tag [⟨115,118⟩] (some false)
+      (equality := eq) (adjacent := some aliasState) (literalAlias := rev)
+    let wrong := body "z" none
+    ensure ((ActionScope.analyze ⟨180,184⟩ DualTail.empty wrong).map Prod.snd ==
+      some (Witness.ActionField.adjacentBudget aliasState)) s!"{tag} skipped field resolution"
+    let missing := body "n" (some "z")
+    let stale := body "n" (some (Witness.ActionLocals.localName (!shadow)))
+    for bad in (if aliasState then [wrong,missing,stale] else [wrong,missing]) do
+      let g := Witness.Compare.graphWith bad
+      ensure (wellFormed g && (read g "demo").isNone && (accept g "demo" matches .error _))
+        s!"{tag} admitted wrong field, missing local or non-state receiver"
+    if aliasState then
+      for bad in [missing,stale] do
+        ensure (ActionScope.analyze ⟨180,184⟩ DualTail.empty bad).isNone
+          s!"{tag} matched the wrong receiver binder"
+  for ss in [Witness.ActionTypes.statements shadow (some "Int"),
+      Witness.ActionTypes.statements shadow (some "Bool") "y"] do
+    let bad := Witness.Compare.graphWith ss
+    ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+      s!"{label} invalid annotated binding"
+  for ss in [guards false "y", guards false "x" (some "x"), guards true "x" (some "y")] do
+    let bad := Witness.Compare.graphWith ss
+    ensure (wellFormed bad && (read bad "demo").isNone && (accept bad "demo" matches .error _))
+      s!"{label} invalid local use"
+
+end
+
 private def parsed (exporter file : String) : IO Graph := do
   let out ← IO.Process.output { cmd := exporter, args := #[file] }
   ensure (out.exitCode == 0) out.stderr
@@ -517,6 +2712,13 @@ private def invalid (name : String) (g : Graph) : IO Unit := do
   IO.println s!"rejected {name}"
 
 private def controls (g limit : Graph) : IO Unit := do
+  for rev in [false, true] do receiverRecordings rev
+  for swap in [false, true] do
+    for rev in [false, true] do conjunctionRecordings swap rev
+  for late in [false,true] do sequenceRecordings late
+  sequenceScope
+  for rev in [false,true] do bindingRecordings rev
+  for rev in [false,true] do actionRecordings rev
   let extra := body limit "allowed" neg
   let deep := body g "safe" fun e => Nat.repeat neg 10 e
   ensure ((read extra "demo").map (·.size) == some ⟨257,16⟩) "wrong node neighbor"

@@ -6,7 +6,8 @@ experimental-fragment exporter mode="complete": fragment-build
 
 [private]
 fragment-build:
-    lake build Pipeline.Surface.Tr.FragmentComplete Surface.Json
+    lake build Pipeline.Surface.Tr.FragmentComplete Pipeline.Surface.Tr.FragmentReceiverWitness \
+        Pipeline.Surface.Tr.FragmentReceiverConjunction Pipeline.Surface.Tr.FragmentGuardSequence Surface.Json
 
 # For an already built, matching Lean environment.
 fragment-check exporter mode="complete":

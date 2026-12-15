@@ -61,16 +61,75 @@ theorem Targets.direct_fields (t : Targets f src sp mo)
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
   cases (Direct.inputs tree shape input placed sig).1.symm.trans t.kinds.init
 
-theorem Targets.many_fields (t : Targets f src sp mo)
-    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMany h)
+theorem Targets.anchored_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h)
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
     ∃ label, src.layout.fields = [(label,.int)] := by
   obtain ⟨_,mem,_⟩ := t.init.header
   obtain ⟨placed,input,sig,_⟩ := ready.inputs _ mem
-  rcases forms _ mem with (old | ⟨_,_,shape,_,_,_,_,tree⟩) | ⟨r,shape,⟨_,_,_,_,tree⟩,_,test⟩
+  rcases forms _ mem with
+      (((old | ⟨_,_,shape,_,_,_,_,tree⟩) | ⟨r,shape,⟨_,_,_,_,tree⟩,_,test⟩) |
+        ⟨_,_,_,shape,body⟩) | ⟨_,_,_,shape,body⟩
   · exact init_math_fields t mem old ready
   · cases (Direct.inputs tree shape input placed sig).1.symm.trans t.kinds.init
   · cases (Many.inputs r tree test shape input placed sig).1.symm.trans t.kinds.init
+  · obtain ⟨_,tree⟩ := body.traces shape input
+    cases (tree.entry shape input placed sig).1.symm.trans t.kinds.init
+  · cases (body.entry shape input placed sig).1.symm.trans t.kinds.init
+
+theorem Targets.grouped_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.anchored_fields (fun k mem => (forms k mem).anchored) ready
+
+theorem Targets.wrapped_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithWrapped src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.grouped_fields (fun k mem => (forms k mem).grouped) ready
+
+theorem Targets.joint_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithJoint src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.wrapped_fields (fun k mem => (forms k mem).wrapped) ready
+
+theorem Targets.operands_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithOperands src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.joint_fields (fun k mem => (forms k mem).joint) ready
+
+theorem Targets.stack_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithStack src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.operands_fields (fun k mem => (forms k mem).operands) ready
+
+theorem Targets.demand_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithDemand src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.stack_fields (fun k mem => (forms k mem).stack) ready
+
+theorem Targets.copy_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithCopy src.layout h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.demand_fields (fun k mem => (forms k mem).demand) ready
+
+theorem Targets.entry_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithEntry h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.copy_fields (fun k mem => .inl (forms k mem)) ready
+
+theorem Targets.many_fields (t : Targets f src sp mo)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMany h)
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st) :
+    ∃ label, src.layout.fields = [(label,.int)] := by
+  exact t.entry_fields (fun k mem => .inl (forms k mem)) ready
 
 theorem Targets.inner_fields (t : Targets f src sp mo)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithInner h)
@@ -226,17 +285,115 @@ theorem direct_fuel (v : Valid g m src) (hf : g.files = [f])
   · exact .inl (math_of_budget old budget placed input sig)
   · exact .inr ⟨direct,budget⟩
 
+private theorem many_of_budget {h : Header} (form : WithMany h)
+    (budget : Sequential.Budget src.layout h) (placed : Syntax.Placed h.2)
+    (input : BodyInput src.layout h) (sig : Signature src.layout h) : ManyFuel src.layout h := by
+  rcases form with (old | direct) | mixed
+  · exact .inl (.inl (math_of_budget old budget placed input sig))
+  · exact .inl (.inr ⟨direct,budget⟩)
+  · exact .inr ⟨mixed,budget⟩
+
+private theorem entry_of_budget {h : Header} (form : WithEntry h)
+    (budget : Sequential.Budget src.layout h) (placed : Syntax.Placed h.2)
+    (input : BodyInput src.layout h) (sig : Signature src.layout h) : EntryFuel src.layout h :=
+  form.imp (fun old => many_of_budget old budget placed input sig) (fun body => ⟨body,budget⟩)
+
+theorem anchored_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, AnchoredFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem grouped_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, GroupedFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem wrapped_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithWrapped src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, WrappedFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem joint_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithJoint src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, JointFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem operands_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithOperands src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, OperandsFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem stack_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithStack src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, StackFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem demand_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithDemand src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, DemandFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem copy_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithCopy src.layout h) :
+    ∀ h ∈ f.ast.items.flatMap headers, CopyFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact (forms h mem).imp (fun old => entry_of_budget old budget placed input sig)
+    (fun body => ⟨body,budget⟩)
+
+theorem entry_fuel (v : Valid g m src) (hf : g.files = [f])
+    (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
+    (forms : ∀ h ∈ f.ast.items.flatMap headers, WithEntry h) :
+    ∀ h ∈ f.ast.items.flatMap headers, EntryFuel src.layout h := by
+  intro h mem
+  have budget := Sequential.budgets v hf h mem
+  obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
+  exact entry_of_budget (forms h mem) budget placed input sig
+
 theorem many_fuel (v : Valid g m src) (hf : g.files = [f])
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
     (forms : ∀ h ∈ f.ast.items.flatMap headers, WithMany h) :
     ∀ h ∈ f.ast.items.flatMap headers, ManyFuel src.layout h := by
   intro h mem
-  have budget := Sequential.budgets v hf h mem
   obtain ⟨placed,input,sig,_⟩ := ready.inputs h mem
-  rcases forms h mem with (old | direct) | mixed
-  · exact .inl (.inl (math_of_budget old budget placed input sig))
-  · exact .inl (.inr ⟨direct,budget⟩)
-  · exact .inr ⟨mixed,budget⟩
+  exact many_of_budget (forms h mem) (Sequential.budgets v hf h mem) placed input sig
 
 theorem inner_fuel (v : Valid g m src) (hf : g.files = [f])
     (ready : LoopReady src.layout id (f.ast.items.flatMap headers) st)
@@ -286,18 +443,19 @@ theorem nested_fuel (v : Valid g m src) (hf : g.files = [f])
 
 /-- The recorded visits supply translations on the same final state.
 A shared predicate can be selected twice without checking it twice. -/
-theorem many_terms (v : Valid g m src)
-    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMany h) :
+theorem step_terms {label} (v : Valid g m src) (hf : g.files = [f])
+    (fields : src.layout.fields = [(label,.int)])
+    (steps : ∀ h ∈ f.ast.items.flatMap headers, Step src.layout h) :
     ∃ f mo sp xs ys ps id st checked last,
       Checked g m f src mo sp xs ys ps id st checked last ∧
       Translations f id last ∧ Terms src id last := by
   obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
   have ready := recording_start v p.file p.start
-  have cases := forms file (by rw [p.file]; exact .head _)
-  obtain ⟨label,fields⟩ := p.plan.targets.many_fields cases ready
+  have eq := List.singleton_inj.mp (hf.symm.trans p.file)
+  subst f
   have scalar := p.scalar label fields
   obtain ⟨checked,loop,cur,mode,table,frame,sites⟩ :=
-    many_loop ready scalar p.start.fresh.synthetic (many_fuel v p.file ready cases) []
+    step_loop ready scalar p.start.fresh.synthetic steps []
   have bodies : Check.defineCallables.run st = .ok ([], checked) := by
     rw [p.start.traversal, loop]
   let last := ps.lowered id checked
@@ -314,6 +472,87 @@ theorem many_terms (v : Valid g m src)
     obtain ⟨mid,earlier,saved⟩ := sites h mem
     exact saved last (body_at mem earlier r.lower.stable r.lower.reads) r.plain layout
   exact ⟨file,mo,sp,xs,ys,ps,id,st,checked,last,r,all,r.selected_terms layout unit all⟩
+
+theorem anchored_steps (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
+    ∃ f label, g.files = [f] ∧ src.layout.fields = [(label,.int)] ∧
+      ∀ h ∈ f.ast.items.flatMap headers, Step src.layout h := by
+  obtain ⟨file,mo,sp,xs,ys,ps,id,st,p⟩ := prepare v
+  have ready := recording_start v p.file p.start
+  have cases := forms file (by rw [p.file]; exact .head _)
+  obtain ⟨label,fields⟩ := p.plan.targets.anchored_fields cases ready
+  exact ⟨file,label,p.file,fields,fun h mem => (anchored_fuel v p.file ready cases h mem).toStep⟩
+
+theorem anchored_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithAnchored src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  obtain ⟨_,_,hf,fields,steps⟩ := anchored_steps v forms
+  exact step_terms v hf fields steps
+
+theorem grouped_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithGrouped src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact anchored_terms v (fun f hf h mem => (forms f hf h mem).anchored)
+
+theorem wrapped_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithWrapped src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact grouped_terms v (fun f hf h mem => (forms f hf h mem).grouped)
+
+theorem joint_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithJoint src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact wrapped_terms v (fun f hf h mem => (forms f hf h mem).wrapped)
+
+theorem operands_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithOperands src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact joint_terms v (fun f hf h mem => (forms f hf h mem).joint)
+
+theorem stack_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithStack src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact operands_terms v (fun f hf h mem => (forms f hf h mem).operands)
+
+theorem demand_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithDemand src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact stack_terms v (fun f hf h mem => (forms f hf h mem).stack)
+
+theorem copy_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithCopy src.layout h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact demand_terms v (fun f hf h mem => (forms f hf h mem).demand)
+
+theorem entry_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithEntry h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact copy_terms v (fun f hf h mem => .inl (forms f hf h mem))
+
+theorem many_terms (v : Valid g m src)
+    (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithMany h) :
+    ∃ f mo sp xs ys ps id st checked last,
+      Checked g m f src mo sp xs ys ps id st checked last ∧
+      Translations f id last ∧ Terms src id last := by
+  exact entry_terms v (fun f hf h mem => .inl (forms f hf h mem))
 
 theorem inner_terms (v : Valid g m src)
     (forms : ∀ f ∈ g.files, ∀ h ∈ f.ast.items.flatMap headers, WithInner h) :

@@ -177,9 +177,9 @@ theorem Test.translate (test : Test ns (resolved s h ns) e w n)
       simp only [safe _ (within a),safe _ (within b),lhs,Bind.bind,Except.bind,at_int d rhs]
       rfl
 
-theorem Checked.translate (ok : Checked s h ns ss e w)
+theorem Checked.translateAt {level : Nat} (ok : Checked s h ns ss e w)
     (env : VisibleAt h ns Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
-    (sub : Syntax.Inside outer p) (loc : Syntax.Suffix p ss e)
+    (sub : Syntax.Inside outer p) (loc : Syntax.SuffixAt level p ss e)
     (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none) (saved : Seen id cx w)
     (fuel : Nat) (depth : ss.length + 50 ≤ fuel) :
     ∃ t : Tm .empty Γ .bool, trBlock fuel .empty Γ cx ss e = .ok ⟨.bool,t⟩ := by
@@ -192,7 +192,7 @@ theorem Checked.translate (ok : Checked s h ns ss e w)
     exact run
   | step b tree small _ ih =>
     obtain ⟨d,rfl⟩ : ∃ j, fuel = j+2 := ⟨fuel-2,by omega⟩
-    obtain ⟨l,q,inside,_,r⟩ := binding_location (b := b) loc
+    obtain ⟨l,q,inside,_,r⟩ := binding_at (b := b) loc
     obtain ⟨i,run⟩ := tree.translate env plain scalar (raiseLoc sub l) safe (.inl saved.seq.1)
       d (by omega)
     obtain ⟨t,tail⟩ := ih (env.push b.binder.text) plain scalar (sub.trans inside) r safe
@@ -201,6 +201,14 @@ theorem Checked.translate (ok : Checked s h ns ss e w)
     rw [trBlock.eq_def]
     simp only [Sequential.Binding.stmt,trLetValue,run,Bind.bind,Except.bind,tail]
     rfl
+
+theorem Checked.translate (ok : Checked s h ns ss e w)
+    (env : VisibleAt h ns Γ cx) (plain : NamedLt.Plain cx.st) (scalar : Scalar s id cx.st)
+    (sub : Syntax.Inside outer p) (loc : Syntax.Suffix p ss e)
+    (safe : ∀ p, Syntax.Inside outer p → bvAt cx p = none) (saved : Seen id cx w)
+    (fuel : Nat) (depth : ss.length + 50 ≤ fuel) :
+    ∃ t : Tm .empty Γ .bool, trBlock fuel .empty Γ cx ss e = .ok ⟨.bool,t⟩ :=
+  ok.translateAt env plain scalar sub loc safe saved fuel depth
 
 theorem predicate (f : Sequential.Form) (tree : BlockMath.Tree f.first.value ps qs xs i)
     (more : Tree [f.first.binder.text] f.rest f.test v) (budget : Budget s h)
