@@ -8,6 +8,7 @@ import Pipeline.Surface.Tr.FragmentReuse
 import Pipeline.Surface.Tr.FragmentAnySites
 import Pipeline.Surface.Tr.FragmentChoicePredicates
 import Pipeline.Surface.Tr.FragmentChoicePrefix
+import Pipeline.Surface.Tr.FragmentGuardChoice
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1489,6 +1490,112 @@ theorem ordered : Examples.Tested Examples.pair (.any [.ret (.intLit 3),.ret (.i
   exact ⟨src,n,st,t,v,front,full,accepted,typed,kept,dropped_invariant src st t,eq,recorded⟩
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.PrefixExamples
 
+-- The first guard binds x only inside its own block. The second reads
+-- the receiver, and the literal arms follow both guards in source order.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.GuardExamples
+open _root_.Surface Witness LocalTail
+open PrefixExamples (fileWith graphWith stepWith selectedWith route)
+open Examples (arm)
+open Witness.ReceiverConjunction (localBlock localTree blockMarks test testTree testMarks)
+
+theorem other {ss src} (v : Valid (graphWith ss) "demo" src) :
+    Initialization src.init.decl.body ∧ Predicate src.constraint.decl.body ∧
+      Predicate src.invariant.decl.body := by
+  have hf : (graphWith ss).files = [fileWith ss] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  have pred : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .fn → Predicate h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    refine ⟨fun bad => by contradiction,fun bad => by contradiction,fun _ => .inl ?_,
+      fun _ => .inl ?_,fun _ bad => bad.elim⟩
+    · exact ⟨.mk (.bool true) ⟨265,269⟩,⟨263,271⟩,_,rfl,.lit _ _⟩
+    · exact ⟨.mk (.block (.mk [] (FuelCases.negations 302 1) ⟨300,309⟩)) ⟨300,309⟩,
+        ⟨298,312⟩,_,rfl,.group _ _ (.neg _ (.lit _ _))⟩
+  have init : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      parameterTypes 0 h.2 = [] → Initialization h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ => .inl ⟨Capture.init,⟨70,84⟩,rfl⟩,fun bad => by contradiction,
+      fun bad => by contradiction,fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨o,mi,_⟩ := t.init.header
+  obtain ⟨c,mc,_⟩ := t.allow.header
+  obtain ⟨a,ma,_⟩ := t.safe.header
+  have arity := t.init.arity 0
+  rw [ite_eq_left (beq_iff_eq.mpr rfl)] at arity
+  exact ⟨init (o,src.init.decl) mi arity,
+    pred (c,src.constraint.decl) mc t.kinds.allow,pred (a,src.invariant.decl) ma t.kinds.safe⟩
+
+def Outcome (ss : List SStmt) (rs : List IntRecord) (w : Writes) : Prop :=
+  let g := graphWith (route ss (rs.map IntRecord.term))
+  ∃ src n st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+    trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+    Retains src st t ∧ ¬ Retains src st {t with invNames := []} ∧
+    LocalGuards.Recorded src.layout (n,src.next.decl) w st ∧
+    Emits (NamedLt.bound (n,src.next.decl) st) rs ss 1000 t.model.M.next
+
+theorem exercise {ss rs w k} (plan : Guards rs ss w k)
+    (ok : (bounded (graphWith (route ss (rs.map IntRecord.term))) "demo").isSome) :
+    Outcome ss rs w := by
+  obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp ok
+  have v := bounded_iff.mp hit
+  have decl : src.next.decl = (stepWith (route ss (rs.map IntRecord.term))).2 :=
+    congrArg (fun a => a.1) (selectedWith v)
+  have shape : src.next.decl.body = route ss (rs.map IntRecord.term) :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  have has : src.next.decl.selfParam.isSome = true := by
+    rw [decl]
+    rfl
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨_,n,st,t,front,full,accepted,typed,kept,_,recorded,order⟩ :=
+    complete_guarded (bs := []) (rs := rs) (ss := ss) (sp := ⟨170,228⟩) (outer := ⟨112,233⟩)
+      v init (Comparison.of_predicate allow) (Comparison.of_predicate inv) has shape plan
+  exact ⟨src,n,st,t,v,front,full,accepted,typed,kept,dropped_invariant src st t,recorded,order⟩
+
+def oneGuard : List SStmt := [.require (.mk (.bool true) ⟨128,132⟩) ⟨120,133⟩]
+
+theorem singleton : Outcome oneGuard [arm 180 3]
+    ⟨[(⟨180,190⟩,.state),(⟨187,188⟩,.number),(⟨128,132⟩,.flag)],[]⟩ := by
+  apply exercise (k := 10)
+  · exact .guard (.grouped (.lit true ⟨128,132⟩) (by decide)) .done
+  · decide +kernel
+
+def two (c : SExpr) : List SStmt :=
+  [.require (localBlock 120) ⟨115,140⟩,.require c ⟨141,165⟩]
+
+def pair := [arm 180 3,arm 204 7]
+
+def schedule : Writes :=
+  (blockMarks 120).thenWrite ((testMarks 148 true).thenWrite ⟨marks pair,[]⟩)
+
+theorem scoped_guards : Outcome (two (test 148 true "n")) pair schedule := by
+  apply exercise (k := 12)
+  · exact .guard (localTree 120) (.guard (testTree 148 true "n") .done)
+  · decide +kernel
+
+theorem dropped_guard (cx : Cx) :
+    ¬ Emits cx pair oneGuard 1000 (action pair) := by
+  intro bad
+  unfold oneGuard action at bad
+  cases bad
+
+theorem wrong_order :
+    schedule.types ≠ (testMarks 148 true).types ++ marks pair ++ (blockMarks 120).types := by
+  intro eq
+  have first := congrArg (fun ps : TypeWrites => ps.head?.map (fun w => w.1.lo)) eq
+  change some 204 = some 148 at first
+  exact (by decide : (some 204 : Option Nat) ≠ some 148) first
+
+def rejected (ss : List SStmt) (rs : List IntRecord) : Bool :=
+  PrefixExamples.Rejected ss (rs.map IntRecord.term)
+
+theorem leakage : rejected (two (Witness.ref "x" 148)) pair := by decide +kernel
+theorem wrong_field : rejected (two (test 148 true "z")) pair := by decide +kernel
+theorem wrong_sort : rejected (two (.mk (.int 1) ⟨148,149⟩)) pair := by decide +kernel
+theorem wrong_arm : rejected oneGuard [arm 180 3 "z"] := by decide +kernel
+theorem empty_arms : rejected oneGuard [] := by decide +kernel
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.GuardExamples
+
 namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
 open _root_.Surface
 
@@ -1516,12 +1623,28 @@ theorem endpoint_contract {p q : Span} {binders : List _root_.Surface.Binder}
       CompareGuards.Recorded src.layout (owner,src.next.decl) (marks literals) final :=
   complete_from_lists valid initial constraint invariant body
 
+theorem guarded_contract {ss : List SStmt} {w : LocalTail.Writes} {k : Nat}
+    {sp outer : Span} {rs : List IntRecord} {g : Graph} {m : String} {src : Source}
+    {bs : List _root_.Surface.Binder}
+    (valid : Valid g m src) (initial : Initialization src.init.decl.body)
+    (constraint : Comparison.Body src.constraint.decl.body)
+    (invariant : Comparison.Body src.invariant.decl.body)
+    (self : src.next.decl.selfParam.isSome = true)
+    (body : src.next.decl.body = .mk ss (.mk (.any bs (.arms (rs.map IntRecord.term))) sp) outer)
+    (plan : Guards rs ss w k) :
+    k ≤ 770 ∧ ∃ owner final target, Front.run g m = .ok final ∧ trFull final = .ok target ∧
+      accept g m = .ok target ∧ target.model.M.Typed target.model.S ∧ Retains src final target ∧
+      target.model.S = .int ∧ LocalGuards.Recorded src.layout (owner,src.next.decl) w final ∧
+      Emits (NamedLt.bound (owner,src.next.decl) final) rs ss 1000 target.model.M.next :=
+  complete_guarded valid initial constraint invariant self body plan
+
 open Lean in
 run_cmd do
   let env ← getEnv
   let some (.thmInfo bad) := env.find? ``weakened | throwError "missing mutation"
   for (actual, spec) in [(``LiteralChoice.prefix_of_valid, ``input_contract),
-                        (``LiteralChoice.complete_from_lists, ``endpoint_contract)] do
+                        (``LiteralChoice.complete_from_lists, ``endpoint_contract),
+                        (``LiteralChoice.complete_guarded, ``guarded_contract)] do
     let some (.thmInfo value) := env.find? actual | throwError "missing theorem"
     let some (.thmInfo wanted) := env.find? spec | throwError "missing proposition"
     unless value.type == wanted.type do throwError "unexpected type"
@@ -1550,7 +1673,8 @@ open Surface
           n == ``Reuse.LiteralChoice.PredicateExamples.enumBody ||
           n == ``Reuse.LiteralChoice.PredicateExamples.localBody ||
           n == ``Reuse.LiteralChoice.PredicateExamples.strict_gain ||
-          n == ``Reuse.LiteralChoice.PrefixExamples.strict_gain then []
+          n == ``Reuse.LiteralChoice.PrefixExamples.strict_gain ||
+          n == ``Reuse.LiteralChoice.GuardExamples.wrong_order then []
       else if n == ``Reuse.LiteralChoice.Examples.wrong_label_well_placed then
         [``propext, ``Quot.sound]
       else std
@@ -3218,7 +3342,21 @@ open Surface
             ``Reuse.LiteralChoice.PrefixExamples.unbound_arm,
             ``Reuse.LiteralChoice.PrefixExamples.wrong_field,
             ``Reuse.LiteralChoice.PrefixExamples.no_arms,
-            ``Reuse.LiteralChoice.PrefixExamples.ordered]] do
+            ``Reuse.LiteralChoice.PrefixExamples.ordered],
+      fun () => [``Reuse.LiteralChoice.choice_terminal,
+            ``Reuse.LiteralChoice.Guards.bound,
+            ``Reuse.LiteralChoice.complete_guarded,
+            ``Reuse.LiteralChoice.guarded_contract,
+            ``Reuse.LiteralChoice.GuardExamples.exercise,
+            ``Reuse.LiteralChoice.GuardExamples.singleton,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_guards,
+            ``Reuse.LiteralChoice.GuardExamples.dropped_guard,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_order,
+            ``Reuse.LiteralChoice.GuardExamples.leakage,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_field,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_sort,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_arm,
+            ``Reuse.LiteralChoice.GuardExamples.empty_arms]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
