@@ -1,4 +1,5 @@
 import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Preservation.RecordReordered
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
@@ -34,6 +35,7 @@ import Pipeline.Surface.Tr.Preservation.InlineResolution
 import Pipeline.Surface.Tr.Preservation.MixedActuals
 import Pipeline.Surface.Tr.Preservation.ParamReturn
 import Pipeline.Surface.Tr.Preservation.PrefixSelection
+import Pipeline.Surface.Tr.Preservation.ActionExtension
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -671,6 +673,18 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Corresponds.reachable_end, ``Trace.reachable_replay, ``Trace.refute_at,
       ``Receiver.reachable_overflow,
       ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap,
+      ``IntLayout.Layout.installed, ``IntLayout.Layout.lay, ``IntLayout.layout_fields, ``IntLayout.row_lookup,
+      ``IntLayout.index, ``IntLayout.field_term, ``IntLayout.field_value, ``IntLayout.construct_source,
+      ``IntLayout.update_source, ``IntLayout.okOfWp, ``IntLayout.variable_term, ``IntLayout.variable_at,
+      ``IntLayout.fields_run, ``IntLayout.packaged, ``IntLayout.at_shape, ``IntLayout.self_term,
+      ``IntLayout.construct_wp, ``IntLayout.update_wp, ``IntLayout.project_wp, ``IntLayout.literal,
+      ``IntLayout.construct, ``IntLayout.update, ``IntLayout.receiver, ``IntLayout.project,
+      ``IntLayout.ordinary_projection, ``IntLayout.unchanged, ``IntLayout.rejects, ``IntLayout.Example.plain,
+      ``IntLayout.Example.integer, ``IntLayout.Example.declared, ``IntLayout.Example.receiver_input,
+      ``IntLayout.Example.entries, ``IntLayout.Example.patch, ``IntLayout.Example.pair_layout,
+      ``IntLayout.Example.pair_construct, ``IntLayout.Example.pair_project, ``IntLayout.Example.pair_self,
+      ``IntLayout.Example.pair_update, ``IntLayout.Example.pair_swapped,
+      ``IntLayout.Example.reordered,
       ``ChoiceShape.Forest.append, ``ChoiceShape.Forest.all, ``ForestStep.plain, ``ForestStep.selected,
       ``ForestStep.withPair, ``ForestStep.paired, ``ForestStep.receiver_control, ``ForestStep.error_control,
       ``DirectSafety.Supports.trace, ``DirectSafety.Supports.constant, ``DirectSafety.Supports.safety,
@@ -859,6 +873,37 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ParamReturn.realized,
       ``ParamReturn.return_method,
       ``ParamReturn.parameter_control,
+      ``Composition.Examples.increment_body,
+      ``Composition.Examples.increment_leaf,
+      ``Composition.Examples.fixed_leaf,
+      ``Composition.Examples.extended_choice,
+      ``Composition.Examples.boundaries,
+      ``Composition.actual,
+      ``Composition.static_scope,
+      ``Composition.bindings,
+      ``Composition.scope_layout,
+      ``Composition.uniform,
+      ``Composition.method,
+      ``Composition.picked,
+      ``Composition.free,
+      ``Composition.siblings,
+      ``Composition.choice,
+      ``Composition.forest,
+      ``Composition.bare,
+      ``Composition.guarded,
+      ``Composition.selected,
+      ``Composition.Examples.layout,
+      ``Composition.Examples.put_site,
+      ``Composition.Examples.reset_leaf,
+      ``Composition.Examples.put,
+      ``Composition.Examples.put_leaf,
+      ``Composition.Examples.mismatched,
+      ``Composition.Examples.nested,
+      ``Composition.Examples.running,
+      ``Composition.Examples.observed,
+      ``Composition.Examples.outcomes,
+      ``Composition.Examples.skipped,
+      ``Composition.Examples.insufficient,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
       ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,
