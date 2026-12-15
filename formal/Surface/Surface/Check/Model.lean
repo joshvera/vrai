@@ -453,6 +453,7 @@ def declareCallables : M Unit := do
           let key ← q i.ty.text
           modify fun s => { s with genericImpls := s.genericImpls.insert key ((s.genericImpls.getD key []) ++ [(u, i)]) }
       for (owner, iface, f) in ← fnItems do
+        unless f.typeParams.isEmpty do err f.name.span "unsupported generic function"
         let key ← callableKey owner f iface
         if (← get).callables.contains key then err f.name.span s!"{key} is defined twice"
         if let some ⟨[i], _⟩ := iface then

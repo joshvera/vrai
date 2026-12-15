@@ -632,6 +632,7 @@ def mentions (params : List String) : Nat → TypeExpr → Bool
   | 0, _ => false
   | n + 1, .mk (.path p args) _ =>
     (match p.segments with | [h] => params.contains h.text | _ => false) || args.any (mentions params n)
+  | n + 1, .mk (.fnType ts r) _ => ts.any (mentions params n) || mentions params n r
   | n + 1, .mk (.tuple ts) _ => ts.any (mentions params n)
   | _, _ => false
 
@@ -686,6 +687,8 @@ def namesIn (e : Expr) : List String :=
       | .binary _ l r => ex l ++ ex r
       | .range lo hi _ => ex lo ++ ex hi
       | .if_ c t o => ex c ++ bl t ++ (o.map ex).getD []
+      | .try_ v | .lambda _ _ _ v => ex v
+      | .guardedMatch s arms => ex s ++ arms.flatMap fun (.mk _ b _, g) => (g.map ex).getD [] ++ ex b
       | .match_ s arms => ex s ++ arms.flatMap fun (.mk _ b _) => ex b
       | .block b | .within _ b => bl b
       | .quant _ bs b => bs.flatMap bd ++ bl b

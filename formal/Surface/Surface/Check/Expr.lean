@@ -293,6 +293,7 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
     do
       match t with
       | .mk (.tuple items) _ => return .tuple (← items.mapM ty)
+      | .mk (.fnType ..) sp => err sp "unsupported function type"
       | .mk (.anyTrait p args) sp =>
         if (← get).cur == 0 && args.isEmpty then
           if let some t := (← get).plain.lookup (pathText p) then
@@ -926,6 +927,9 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       | .any .. => err span "`any` chooses steps, in an action; for a Boolean quantifier write `exists x: T { .. }`"
       | .random .. => err span "`random` is a terminal step of the model's next action, not a pure expression"
       | .within .. => err span "within(k) bounds a temporal property, not a value"
+      | .guardedMatch .. => err span "unsupported guarded match"
+      | .try_ .. => err span "unsupported try expression"
+      | .lambda .. => err span "unsupported closure form"
       | .closure .. => err span "a closure is a predicate of a temporal property or a fairness"
 
 /-- `same_type`: items of one type, `want` or the one they share. -/
