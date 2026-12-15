@@ -1531,10 +1531,10 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.uniqueTarget
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.uniqueSource
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.readRows
-        Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.append
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
         """),
         ({"propext", "Classical.choice", "Quot.sound"}, """
+        Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.append
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay_eq
         Cases.ReceiverSafety.Flat.Recursive.SliceExample.grouped
         Cases.ReceiverSafety.Flat.Recursive.NestedExample.grouped_guard
@@ -1763,6 +1763,7 @@ experimental-preservation:
     expected = Counter(prefix + name for name in audits)
     expected.update(observations + [mutation])
     seen = Counter()
+    mismatches = []
     for line in sys.stdin:
         print(line, end="")
         line = line.rstrip("\n")
@@ -1775,9 +1776,11 @@ experimental-preservation:
                 sys.exit(f"Unexpected axiom: {line}")
             required = reuse.get(name.removeprefix(prefix))
             if required is not None and Counter(used) != Counter(required):
-                sys.exit(f"Expected {sorted(required)} for {name}, got {deps}")
+                mismatches.append(f"Expected {sorted(required)} for {name}, got {deps}")
             line = name
         seen[line] += 1
+    if mismatches:
+        sys.exit("\n".join(mismatches))
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     print(f"Verified {len(audits)} preservation audits, {len(observations)} observations and the guard mutation")
