@@ -1,11 +1,6 @@
-"""Experimental translation-rule mutation. Only --shard builds anything.
-
-Enumerate a bounded grammar of translation sites, not arbitrary operator tokens
-in proofs, comments, types or diagnostic strings. A selector must identify one
-production. Changing the layout or adding an ambiguous production fails closed.
-"""
+"""Experimental translation-rule mutation. Only --shard builds anything."""
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -19,81 +14,24 @@ from typing import Callable
 import backenddiff
 import elabdiff
 import walkdiff
+from rule_sites import Mutant, PIPELINE, inventory
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPR = "formal/Pipeline/Pipeline/Surface/Tr/Expr.lean"
-SHARDS = ("operators", "values", "ir", "walk", "packed")
-TARGETS = {
-    "ir": ("spock_types/src/lower.rs", "BinaryOp", "O", ("Add", "Lt")),
-    "walk": ("spock_engine/src/compile.rs", "BinOp", "Op2", ("Add",)),
-    "packed": ("spock_gpu/src/lower.rs", "BinOp", "PBinOp", ("Lt",)),
-}
-SWAPS = {"Add": "Sub", "Lt": "Le"}
+SUITES = ("operators", "values", "ir", "walk", "packed")
 
 
-@dataclass(frozen=True)
-class Mutant:
-    id: str
-    shard: str
-    path: str
-    line: int
-    before: str
-    after: str
-
-    @property
-    def op(self) -> str:
-        return self.id.split(".")[1]
-
-    def apply(self, source: str) -> str:
-        lines = source.splitlines(keepends=True)
-        hits = [i for i, line in enumerate(lines) if line.strip() == self.before]
-        if len(hits) != 1:
-            raise ValueError(f"{self.id}: expected one rule, found {len(hits)}")
-        i = hits[0]
-        lines[i] = lines[i].replace(self.before, self.after)
-        return "".join(lines)
-
-
-def sites():
-    """A selector matches a complete production. Only rewrite its output side."""
-    for op, other in SWAPS.items():
-        name = f"{op}-{other}".lower()
-        ty = "int" if op == "Add" else "bool"
-        lhs = rf"(\| \.{op.lower()} => let \(\w+, \w+\) ← ints; return ⟨\.{ty}, Tm\.)"
-        yield "operators", f"expr.{name}", EXPR, lhs + op.lower() + r"( \w+ \w+⟩)", rf"\1{other.lower()}\2"
-        for shard, (file, source, target, ops) in TARGETS.items():
-            if op in ops:
-                pattern = rf"({source}::{op} => {target}::){op},"
-                yield shard, f"{shard}.{name}", "spock/crates/"+file, pattern, rf"\1{other},"
-
-    yield ("operators", "expr.negate", EXPR,
-           r"(return ⟨\.bool, if op == \.eq then (\w+) else )Tm\.not \2⟩", r"\1\2⟩")
-    yield ("operators", "expr.drop-conjunct", EXPR,
-           r"(\| \.and => let \(\w+, \w+\) ← bools; return ⟨\.bool, )Tm\.and (\w+) \w+⟩", r"\1\2⟩")
-    yield ("values", "expr.swap-branches", EXPR,
-           r"(return ⟨τ, Tm\.ite \w+) (\w+) (\w+)⟩", r"\1 \3 \2⟩")
-    for op, sign in [("plus-one", "+"), ("minus-one", "-")]:
-        yield ("values", f"expr.{op}", EXPR,
-               r"(return ⟨\.int, Tm\.intLit )(\w+)⟩", rf"\1(\2 {sign} 1)⟩")
-
-
-def inventory(root: Path) -> list[Mutant]:
-    rows = []
-    for shard, name, path, pattern, replacement in sites():
-        rule = re.compile(pattern)
-        lines = (root / path).read_text().splitlines()
-        hits = [(n, m) for n, line in enumerate(lines, 1) if (m := rule.fullmatch(line.strip()))]
-        if len(hits) != 1:
-            raise ValueError(f"{name}: expected one site in {path}, got {len(hits)}")
-        line, match = hits[0]
-        before, after = match.group(), match.expand(replacement)
-        if before == after:
-            raise ValueError(f"{name}: no change")
-        rows.append(Mutant(name, shard, path, line, before, after))
-    if len({m.id for m in rows}) != len(rows) or {m.shard for m in rows} != set(SHARDS):
-        raise ValueError("duplicate rule ID or empty shard")
-    return sorted(rows, key=lambda m: m.id)
+def plan(rows: list[Mutant]) -> dict[str, list[Mutant]]:
+    """Reuse a clean control for at most five mutations per 100-minute job."""
+    jobs = {}
+    if {m.suite for m in rows} != set(SUITES):
+        raise ValueError("unexpected or empty suite")
+    for suite in SUITES:
+        group = sorted((m for m in rows if m.suite == suite), key=lambda m: m.id)
+        for i in range(0, len(group), 5):
+            name = suite if not i else f"{suite}-{i//5+1}"
+            jobs[name] = group[i:i+5]
+    return jobs
 
 
 def ledger(text: str, ids: set[str]) -> dict[str, str]:
@@ -135,6 +73,8 @@ def trial(root: Path, mutant: Mutant, compare: Callable[[], str | None]) -> tupl
     try:
         witness = compare()
         return ("killed", witness) if witness else ("survived", "")
+    except BuildError as exc:
+        return "build-error", str(exc)
     except subprocess.TimeoutExpired as exc:
         return "timeout", str(exc)
     except (subprocess.CalledProcessError, ValueError, OSError, KeyError) as exc:
@@ -178,13 +118,37 @@ def parity(output: str, code: int) -> str | None:
 
 CARGO = ["cargo", "+1.97", "build", "--profile", "gate", "--locked"]
 DUMP = Path("target/gate/examples")
-PIPELINE = Path("formal/Pipeline")
 FAST = ["specs_hour_clock__hc2", "specs_history_idioms__clean",
         "specs_increment_seq__seq_threads", "specs_lost_update__two_procs"]
 
 
+class BuildError(RuntimeError):
+    """Compiler exited unsuccessfully. No comparison took place."""
+
+
+def build(cwd: Path, argv: list[str], timeout=900) -> str:
+    # Keep toolchain discovery, discard caller-supplied wrappers, flags, paths
+    # and build settings. Cargo's target and intermediate dirs are independent.
+    env = {k: os.environ[k] for k in ("HOME", "PATH", "USER", "LANG", "RUSTUP_HOME", "ELAN_HOME")
+           if k in os.environ}
+    cwd = cwd.resolve()
+    env["TMPDIR"] = str(cwd)
+    if argv[0] == "cargo":
+        for directory in (cwd / "target", cwd / ".cargo-home"):
+            if directory.is_symlink():
+                raise ValueError(f"unsafe cargo output link: {directory}")
+        target = str(cwd / "target")
+        env.update(CARGO_HOME=str(cwd / ".cargo-home"), CARGO_TARGET_DIR=target,
+                   CARGO_BUILD_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=target)
+        argv = [*argv, "--target-dir", target]
+    try:
+        return command(cwd, argv, timeout, env=env)[1]
+    except subprocess.CalledProcessError as exc:
+        raise BuildError(str(exc)) from exc
+
+
 def build_ir(spock: Path, dest: Path, specs: list[str]):
-    command(spock, CARGO + ["-p", "spock_types", "--example", "ir_dump"])
+    build(spock, CARGO + ["-p", "spock_types", "--example", "ir_dump"])
     dest.mkdir()
     command(spock, [DUMP / "ir_dump", dest, *specs])
 
@@ -201,7 +165,7 @@ def executable_only(package: Path) -> None:
     config.write_text(text.replace(setting, "precompileModules = false"))
 
 
-def translation(root: Path, work: Path, shard: str):
+def translation(root: Path, work: Path, suite: str):
     """Freeze the graph and model inventory before mutating either translator."""
     spock = root / "spock"
     pipeline = root / PIPELINE / ".lake/build/bin/pipeline"
@@ -209,8 +173,8 @@ def translation(root: Path, work: Path, shard: str):
                    for f in (spock / d).rglob("*.spock"))
     graphs, ir, baseline = work / "graphs", work / "ir", work / "baseline"
     executable_only(root / PIPELINE)
-    command(root / PIPELINE, ["lake", "build", "pipeline"], 1800)
-    command(spock, CARGO + ["-p", "spock_types", "--example", "ast_dump"])
+    build(root / PIPELINE, ["lake", "build", "pipeline"], 1800)
+    build(spock, CARGO + ["-p", "spock_types", "--example", "ast_dump"])
     _, exported = command(spock, [DUMP / "ast_dump", *specs])
     elabdiff.split_graphs(exported.splitlines(), graphs)
     build_ir(spock, ir, specs)
@@ -233,11 +197,11 @@ def translation(root: Path, work: Path, shard: str):
 
     def compare(out: Path):
         current = ir
-        if shard == "ir":
+        if suite == "ir":
             current = out / "ir"
             build_ir(spock, current, specs)
         else:
-            command(root / PIPELINE, ["lake", "build", "pipeline"], 900)
+            build(root / PIPELINE, ["lake", "build", "pipeline"], 900)
         # Same pipeline diff and bounds. Stop only at a concrete witness.
         # A mutant cannot shrink the census by refusing a model.
         for name in order:
@@ -258,15 +222,18 @@ def translation(root: Path, work: Path, shard: str):
 def walks(root: Path, work: Path):
     """Shared bytecode can fool both backends. Also check against Lean on clean IR."""
     spock = root / "spock"
-    spec = "specs/hour_clock.spock"
+    # The clock exercises addition. The cat turns at next_box == BOXES,
+    # distinguishing < from <= even when VM and machine code agree.
+    specs = ["specs/hour_clock.spock", "specs/cat.spock"]
     ir = work / "ir"
-    build_ir(spock, ir, [spec])
-    command(root / "formal/Cert", ["lake", "build", "spockwalk"], 1800)
+    build_ir(spock, ir, specs)
+    build(root / "formal/Cert", ["lake", "build", "spockwalk"], 1800)
     exe = root / "formal/Cert/.lake/build/bin/spockwalk"
     names = {f"specs_hour_clock__{model}" for model in ("hc", "hc2", "live")}
+    names.update({"specs_cat__odd_boxes", "specs_cat__even_boxes"})
 
     def compare(out: Path):
-        command(spock, CARGO + ["-p", "spock_engine", "--example", "walk_dump"])
+        build(spock, CARGO + ["-p", "spock_engine", "--example", "walk_dump"])
         machine, vm = out / "machine", out / "vm"
         for directory in (machine, vm):
             directory.mkdir()
@@ -274,7 +241,7 @@ def walks(root: Path, work: Path):
             env.pop("SPOCK_VM", None)
             if directory == vm:
                 env["SPOCK_VM"] = "1"
-            command(spock, [DUMP / "walk_dump", directory, "20", "40", spec], 120, env=env)
+            command(spock, [DUMP / "walk_dump", directory, "20", "40", *specs], 120, env=env)
             if backenddiff.models(directory) != names:
                 raise ValueError("missing walk dump")
         for name in sorted(names):
@@ -296,6 +263,19 @@ def walks(root: Path, work: Path):
     return compare
 
 
+def packed_binary(log: str, spock: Path) -> Path:
+    binaries = []
+    for line in log.splitlines():
+        if line.startswith("{"):
+            msg = json.loads(line)
+            if (msg.get("reason") == "compiler-artifact" and msg["target"]["name"] == "rule_cpu"
+                    and msg.get("executable")):
+                binaries.append(Path(msg["executable"]).resolve(strict=True))
+    if len(binaries) != 1 or not binaries[0].is_relative_to(spock.resolve() / "target"):
+        raise ValueError("expected one scratch-local rule_cpu executable")
+    return binaries[0]
+
+
 def packed(root: Path):
     # Hosted Linux has no CUDA device. Stage the CPU half of the existing parity
     # test in the disposable checkout, identically for control and mutant.
@@ -308,40 +288,55 @@ def packed(root: Path):
     (tests / "rule_cpu.rs").write_text(src.replace(native, "#[cfg(any())]"))
 
     def compare(out: Path):
-        code, raw = command(spock, ["cargo", "+1.97", "test", "--profile", "gate", "--locked",
-                                    "-p", "spock_gpu", "--test", "rule_cpu", "--", "--exact",
-                                    PACKED_TEST], 1200, check=False)
+        log = build(spock, ["cargo", "+1.97", "test", "--profile", "gate", "--locked",
+                            "-p", "spock_gpu", "--test", "rule_cpu", "--no-run",
+                            "--message-format=json-render-diagnostics"], 1200)
+        # Run only the just-built libtest. A compiler exit 101 cannot be a kill.
+        binary = packed_binary(log, spock)
+        code, raw = command(spock, [binary, "--exact", PACKED_TEST], 120, check=False)
         return parity(raw, code)
     return compare
 
 
-def prepare(root: Path, work: Path, shard: str):
-    if shard != "packed":
+def prepare(root: Path, work: Path, suite: str):
+    if suite != "packed":
         examples = root / "spock/crates/spock_types/examples"
         shutil.copyfile(root / "tools/spock/ir_dump.rs", examples / "ir_dump.rs")
-    if shard in ("walk", "packed"):
-        compare = walks(root, work) if shard == "walk" else packed(root)
+    if suite in ("walk", "packed"):
+        compare = walks(root, work) if suite == "walk" else packed(root)
         (work / "baseline").mkdir()
         witness = compare(work / "baseline")
         if witness:
-            raise ValueError(f"clean {shard} mismatch: {witness}")
+            raise ValueError(f"clean {suite} mismatch: {witness}")
         return compare
-    return translation(root, work, shard)
+    return translation(root, work, suite)
 
 
 def checkout(work: Path, head: str) -> Path:
     root = work / "checkout"
-    command(work, ["git", "clone", "--quiet", "--local", "--no-checkout", ROOT, root])
-    command(root, ["git", "checkout", "--quiet", "--detach", head])
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    command(work, ["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", ROOT, root], env=env)
+    command(root, ["git", "checkout", "--quiet", "--detach", head], env=env)
     # No hardlinks into the caller's builds. Lake rechecks dependencies.
     for src in (ROOT / "formal").glob("*/.lake"):
-        shutil.copytree(src, root / src.relative_to(ROOT), symlinks=True)
+        dest = root / src.relative_to(ROOT)
+        if src.is_symlink() or not dest.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"unsafe cache link: {src}")
+        shutil.copytree(src, dest, symlinks=True)
+        for entry in dest.rglob("*"):
+            if entry.is_symlink():
+                try:
+                    resolved = entry.resolve(strict=True)
+                except (RuntimeError, OSError) as exc:
+                    raise ValueError(f"broken cache link: {entry}") from exc
+                if not resolved.is_relative_to(dest.resolve()):
+                    raise ValueError(f"escaping cache link: {entry}")
     return root
 
 
 def run(shard: str, report: Path, rows: list[Mutant], expected: dict[str, str]) -> bool:
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    chosen = [m for m in rows if m.shard == shard]
+    chosen = plan(rows)[shard]
     with report.open("x") as log, tempfile.TemporaryDirectory() as scratch:
         def emit(**data):
             line = json.dumps(dict(head=head, shard=shard, **data), ensure_ascii=False)
@@ -354,7 +349,10 @@ def run(shard: str, report: Path, rows: list[Mutant], expected: dict[str, str]) 
             root = checkout(work, head)
             if inventory(root) != rows:
                 raise ValueError("working rules differ from HEAD")
-            compare = prepare(root, work, shard)
+            compare = prepare(root, work, chosen[0].suite)
+        except BuildError as exc:
+            emit(baseline="build-error", detail=str(exc))
+            return False
         except (ValueError, OSError, subprocess.SubprocessError, KeyError) as exc:
             emit(baseline="error", detail=str(exc))
             return False
@@ -374,19 +372,30 @@ def run(shard: str, report: Path, rows: list[Mutant], expected: dict[str, str]) 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experimental", required=True, action="store_true")
-    parser.add_argument("--shard", choices=SHARDS)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--shard")
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--exclusions", action="store_true")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
-    rows = inventory(ROOT)
+    excluded = []
+    rows = inventory(ROOT, excluded)
+    jobs = plan(rows)
     expected = ledger((ROOT / "ci/rule_survivors.txt").read_text(), {m.id for m in rows})
-    if not args.shard and not args.report:
-        for row in rows:
-            print(json.dumps(asdict(row), ensure_ascii=False))
-    elif args.shard and args.report:
+    if args.shard is not None or args.report is not None:
+        if args.shard not in jobs or not args.report:
+            parser.error("supply a shard from --plan and a fresh --report")
         if not run(args.shard, args.report, rows, expected):
             raise SystemExit(1)
+    elif args.plan:
+        print(json.dumps(list(jobs)))
+    elif args.exclusions:
+        for entry in excluded:
+            print(json.dumps(entry, ensure_ascii=False))
     else:
-        parser.error("supply both --shard and a fresh --report")
+        assignment = {m.id: name for name, group in jobs.items() for m in group}
+        for row in rows:
+            print(json.dumps(dict(shard=assignment[row.id], **asdict(row)), ensure_ascii=False))
 
 
 if __name__ == "__main__":
