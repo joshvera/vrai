@@ -151,6 +151,9 @@ def main() -> None:
         os.environ["LEAN_PATH"] = os.pathsep.join([str(out), os.environ["LEAN_PATH"]])
         omissions(out, transcript, states)
         if args.mode == "hosted":
+            prove(out, "Bridge", "node_eq", "node_mem", "initial_mem", "successor_mem",
+                  "reachable_run", "closure_covers", "irReach_mem", "irSafe_of_closure",
+                  "cover_sound")
             prove(out, "Verdict", "irSafe")
     print("experimental one_proc IR safety checked, binary correspondence unknown")
 

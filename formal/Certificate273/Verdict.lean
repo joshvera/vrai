@@ -1,30 +1,11 @@
-import Pipeline.Lowering.Verdict
+import Bridge
 import Accept
 
 /-! Hosted integration with F0020's existing IR verdict. -/
 
 namespace Certificate273
 open SpockIR
-open Pipeline.Lowering (IRReach IRHolds IRSafe)
-
-/-- No profile premise is needed to transport IR reachability to Cert. -/
-theorem irReach_mem {c : Ctx} {states : List Val} {x : Val} (hc : closure c states = true)
-    (hr : IRReach c x) : x ∈ states := by
-  have reach : TypedTLA.Reachable (Init c) (Next c) x := by
-    induction hr with
-    | init he hm hin => exact .init ⟨_, he, hm, hin⟩
-    | step _ he hm hin ih => exact .step ih (.inl ⟨_, he, hm, hin⟩)
-  exact closure_covers hc reach
-
-/-- Cert discharges reachability. IR-specific obligations still include raw
-errors, excluded candidates, deadlock and the applicable step properties. -/
-theorem irSafe_of_closure {c : Ctx} {states : List Val} (hc : closure c states = true)
-    (ha : ∀ f ∈ c.prog.model.assumptions, Pipeline.IR.closedPred c f = .ok true)
-    (hi : ∃ l, c.initStates = .ok l ∧ (∃ x ∈ l, c.stateIn x = .ok true) ∧
-      ∀ x ∈ l, (∃ b, c.stateIn x = .ok b) ∧ (c.stateIn x = .ok false → IRHolds c x))
-    (rows : ∀ x ∈ states, ∃ l, c.successors x = .ok l ∧ Pipeline.Lowering.IRLocal c x l) :
-    IRSafe c :=
-  ⟨ha, hi, fun x hr => rows x (irReach_mem hc hr)⟩
+open Pipeline.Lowering (IRHolds IRSafe)
 
 theorem Good.holds {x : Val} (h : Good ctx x) : IRHolds ctx x := by
   constructor
@@ -45,7 +26,7 @@ theorem Covered.valid {states x r} (h : Covered ctx states x r) :
   · exact ⟨⟨false, rfl⟩, fun _ => hg.holds⟩
 
 theorem irSafe : IRSafe ctx := by
-  refine irSafe_of_closure certificate.closed ?_ ?_ ?_
+  refine (cover_sound certificate.closed ?_ ?_ ?_).2
   · intro f hf
     exact nomatch (show f ∈ ([] : List FnId) from hf)
   · obtain ⟨xs, he, hne, hall⟩ := certificate.start

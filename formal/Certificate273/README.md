@@ -71,11 +71,19 @@ prove either `check ctx supplied = true` or `check ctx supplied = false`.
 [IRClosure.lean](IRClosure.lean) instantiates `LeslieSim.LiveOracle.safeOK` on the
 admitted IR starts and steps. Node positions come from structural equality.
 Cert checks the bounds and values at those positions. Its `run_node` theorem
-covers every finite prefix extended with stuttering. [Verdict.lean](Verdict.lean)
-transports `IRReach` and supplies the remaining `IRSafe` obligations. The
-abstract state is Unit and both fairness index types are empty.
-[Check.lean](Check.lean) keeps raw checks separate. `Checked.start` requires a successful raw initialization and an admitted
-start. `Checked.expand` checks each member's admission, full state shape,
+covers every finite prefix extended with stuttering. The abstract state is
+Unit and both fairness index types are empty.
+
+[Bridge.lean](Bridge.lean) imports no pilot inputs. For any IR context and
+candidate list, `cover_sound` proves that every `IRReach` state belongs to
+the list and that `IRSafe` holds. It requires Cert closure, true assumptions,
+successful initialization with an admitted start and checks on excluded
+starts, and successful expansion with `IRLocal` for each listed state.
+[Verdict.lean](Verdict.lean) supplies those premises for the pinned export.
+
+[Check.lean](Check.lean) keeps raw checks separate. `Checked.start` requires
+a successful raw initialization and an admitted start. `Checked.expand`
+checks each member's admission, full state shape,
 integer bounds, predicate, error-free raw expansion and deadlock before
 filtering. Each raw candidate must have a defined constraint result.
 Admitted values must be members, excluded values must still be well shaped
@@ -106,7 +114,7 @@ F0018 typed and re-lowered models have different inputs.
 
 ## Residual trust and checks outstanding
 
-The earlier focused proofs reported only `propext`, `Classical.choice` and
+The focused proofs reported only `propext`, `Classical.choice` and
 `Quot.sound`. Trust the kernel, imported definitions, byte pins, SHA-256,
 filesystem isolation, Python, codecs, term printing, builds and execution
 environment. The parser, graph resolution, separate IR export, effective VM
@@ -116,7 +124,8 @@ needs authenticated executable bytes and evidence that the search used
 the bound IR and settings. Connecting to source still needs #248 and #249.
 Witness replay and fairness need separate evidence.
 
-The earlier local bridge smoke test used the relevant declarations extracted from
-the pinned Pipeline sources. The actual Pipeline import, full build, axiom
-audit, differential and corpus CI, executable rehash and independent High
-review remain outstanding. No headline claim changes.
+The local check imported `Pipeline.Lowering.Verdict` using cached dependencies
+and archived `Pin` and `Supplied` terms. The hosted recipe regenerates the
+terms from the pinned archives and audits the bridge and pilot proofs.
+The focused check does not cover the full Pipeline build and axiom audit,
+differential or corpus CI, executable rehash or independent review.
