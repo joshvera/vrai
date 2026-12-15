@@ -817,3 +817,273 @@ theorem noShortClock (budget : Budget n deps w) (hj : j < n)
   omega
 
 end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+/-!
+# The experimental declaration pass
+
+Each view below is indexed by the action it exposes. Its constructor
+only accepts the corresponding bind or loop. This keeps the anonymous
+checker bodies in the proof without a second implementation of the DFS.
+-/
+
+set_option maxHeartbeats 1500000
+set_option maxRecDepth 3000
+
+abbrev Overrides := List (String × Expr)
+abbrev Defs := Array (String × ConstDef)
+abbrev Edges := Array (List Nat)
+abbrev Visit := Nat → Schedule → Check.M (ForInStep Schedule)
+
+structure Stage (α : Type) (action : Check.M Unit) where
+  read : Check.M α
+  next : α → Check.M Unit
+  split : action = (read >>= next)
+
+def stage {α : Type} (x : Check.M α) (k : α → Check.M Unit) :
+    Stage α (x >>= k) := ⟨x, k, rfl⟩
+
+def initialStage : Stage St (Check.declareConsts true) := by
+  unfold Check.declareConsts
+  exact stage (get : Check.M St) _
+
+def overrideStage (s : St) : Stage Overrides (initialStage.next s) := by
+  dsimp only [initialStage, stage]
+  exact stage (α := Overrides) _ _
+
+def definitionStage (s : St) (g : Overrides) :
+    Stage Defs ((overrideStage s).next g) := by
+  dsimp only [overrideStage, stage]
+  exact stage (α := Defs) _ _
+
+def rowStage (s : St) (g : Overrides) (ds : Defs) :
+    Stage Edges ((definitionStage s g).next ds) := by
+  dsimp only [definitionStage, stage]
+  exact stage (α := Edges) _ _
+
+def scanStage (s : St) (g : Overrides) (ds : Defs) (rows : Edges) :
+    Stage Schedule ((rowStage s g ds).next rows) := by
+  dsimp only [rowStage, stage]
+  exact stage (α := Schedule) _ _
+
+abbrev outerScan (ds : Defs) (visit : Visit) : Check.M Schedule :=
+  forIn (List.range ds.size) (ds.map (fun _ => (none : Option Bool)), #[]) visit
+
+structure ScanView (ds : Defs) (action : Check.M Schedule) where
+  visit : Visit
+  eqn : action = outerScan ds visit
+
+def asScan (ds : Defs) (v : Visit) : ScanView ds (outerScan ds v) := ⟨v, rfl⟩
+
+def actualScan (s : St) (g : Overrides) (ds : Defs) (rows : Edges) :
+    ScanView ds (scanStage s g ds rows).read := by
+  dsimp only [scanStage, stage]
+  exact asScan ds _
+
+-- Lean threads the four variables in declaration order.
+abbrev Frame := Marks × Array Nat × Tasks × Bool
+abbrev Tick := Nat → Frame → Check.M (ForInStep Frame)
+abbrev Resume := Frame → Check.M (ForInStep Schedule)
+
+abbrev atRoot (tick : Tick) (resume : Resume) (i : Nat) (a : Schedule) :
+    Check.M (ForInStep Schedule) :=
+  forIn ([:checkDepth] : Std.Legacy.Range) (a.1, a.2, [(i, false)], false) tick >>= resume
+
+structure BodyView (visit : Visit) where
+  tick : Tick
+  resume : Resume
+  eqn : visit = atRoot tick resume
+
+def asBody (tick : Tick) (resume : Resume) : BodyView (atRoot tick resume) :=
+  ⟨tick, resume, rfl⟩
+
+def actualBody (s : St) (g : Overrides) (ds : Defs) (rows : Edges) :
+    BodyView (actualScan s g ds rows).visit := by
+  dsimp only [actualScan, asScan]
+  exact asBody _ _
+
+/-- Expose arbitrary suffixes of the checker clock and arbitrary continuation
+stacks, using the checker's own tick and post-loop continuation. -/
+def drive (s : St) (g : Overrides) (ds : Defs) (rows : Edges) : ClockLoop :=
+  fun ticks stack a =>
+    let body := actualBody s g ds rows
+    forIn ticks (a.1, a.2, stack, false) body.tick >>= body.resume
+
+theorem realVisit (s : St) (g : Overrides) (ds : Defs) (rows : Edges) :
+    (actualScan s g ds rows).visit =
+      fun i a => drive s g ds rows declarationTicks [(i, false)] a := by
+  rw [(actualBody s g ds rows).eqn]
+  funext i a
+  unfold atRoot
+  erw [Std.Legacy.Range.forIn_eq_forIn_range'] <;> rfl
+
+/-- Remove just one iteration under the final bind. The remaining ticks,
+continuation, and checker state are arbitrary. -/
+theorem yieldStep (tick : Tick) (resume : Resume) (t : Nat) (ts : List Nat)
+    (a b : Frame) (step : tick t a = pure (.yield b)) (u : St) :
+    (forIn (t :: ts) a tick >>= resume).run u =
+      (forIn ts b tick >>= resume).run u := by
+  simp only [List.forIn_cons, step, pure_bind]
+
+theorem doneStep (tick : Tick) (resume : Resume) (t : Nat) (ts : List Nat)
+    (a b : Frame) (step : tick t a = pure (.done b)) (u : St) :
+    (forIn (t :: ts) a tick >>= resume).run u = (resume b).run u := by
+  simp only [List.forIn_cons, step, pure_bind]
+
+theorem realTicks (s : St) (g : Overrides) (ds : Defs) (rows : Edges) :
+    TickRules (fun i => rows[i]!) (drive s g ds rows) := by
+  let body := actualBody s g ds rows
+  constructor
+  · intro t ts a
+    apply StateT.ext
+    intro u
+    exact doneStep body.tick body.resume t ts (a.1, a.2, [], false)
+      (a.1, a.2, [], true) rfl u
+  · intro t ts j rest a done
+    have step : body.tick t (a.1, a.2, (j, false) :: rest, false) =
+        pure (.yield (a.1, a.2, rest, false)) := by
+      conv => lhs; fun; fun; whnf
+      simp only [Bool.false_eq_true, ↓reduceIte, done]
+    exact StateT.ext (yieldStep body.tick body.resume t ts _ _ step)
+  · intro t ts j rest a fresh
+    have step : body.tick t (a.1, a.2, (j, false) :: rest, false) =
+        pure (.yield (a.1.set! j (some false), a.2,
+          requests rows[j]! ++ (j, true) :: rest, false)) := by
+      conv => lhs; fun; fun; whnf
+      simp only [Bool.false_eq_true, ↓reduceIte, fresh, requests]
+    exact StateT.ext (yieldStep body.tick body.resume t ts _ _ step)
+  · intro t ts j rest a
+    exact StateT.ext (yieldStep body.tick body.resume t ts
+      (a.1, a.2, (j, true) :: rest, false)
+      (a.1.set! j (some true), a.2.push j, rest, false) rfl)
+
+/-- The actual anonymous outer loop, after the checker has bound its inputs.
+No step equation or successful evaluation is a premise. -/
+theorem realScan (s : St) (g : Overrides) (ds : Defs) (rows : Edges)
+    (shape : rows.size = ds.size) (w : Nat → Nat)
+    (budget : Budget rows.size (fun i => rows[i]!) w)
+    (room : ∀ i, i < ds.size → w i < checkDepth) :
+    ∃ result : Schedule, (scanStage s g ds rows).read = pure result ∧
+      Ordered ds.size (fun i => rows[i]!) result.2.toList ∧
+      (∀ i, i ∈ result.2.toList ↔ i < ds.size) := by
+  rw [(actualScan s g ds rows).eqn, realVisit]
+  exact scheduleDeclarations ds rows shape budget (realTicks s g ds rows) room
+
+/-- Install one pair at its emitted declaration index. -/
+def installAt (ds : Defs) (s : St) (i : Nat) : St :=
+  {s with consts := s.consts.insert ds[i]!.1 ds[i]!.2,
+          constOrder := s.constOrder ++ [ds[i]!.1]}
+
+theorem installedKeys (ds : Defs) (is : List Nat) (u : St) :
+    (is.foldl (installAt ds) u).constOrder = u.constOrder ++ is.map (fun i => ds[i]!.1) := by
+  induction is generalizing u with
+  | nil => exact (List.append_nil _).symm
+  | cons i rest ih =>
+    rw [List.foldl_cons, ih, List.map_cons]
+    change (u.constOrder ++ [ds[i]!.1]) ++ _ = _
+    rw [List.append_assoc] <;> rfl
+
+/-- The last loop is the scan continuation itself. Retain the full
+resulting state as well as the projection onto the ordered keys. -/
+theorem installRun (s : St) (g : Overrides) (ds : Defs) (rows : Edges)
+    (a : Schedule) (u : St) :
+    ((scanStage s g ds rows).next a).run u =
+      .ok ((), a.2.toList.foldl (installAt ds) u) := by
+  let emit : Array Nat → Check.M Unit := fun order => do
+    for i in order do
+      let (k, d) := ds[i]!
+      modify fun st => {st with consts := st.consts.insert k d, constOrder := st.constOrder ++ [k]}
+  change (emit a.2).run u = _
+  unfold emit
+  rw [← Array.forIn_toList]
+  generalize eq : (fun (_ : Nat) (_ : PUnit) => _) = step
+  have single : ∀ i st, (step i ()).run st = .ok (.yield (), installAt ds st i) := by
+    intro i st
+    rw [← eq]
+    dsimp only [installAt]
+    cases h : ds[i]! with
+    | mk key d => rfl
+  have walk : ∀ (ids : List Nat) (st : St),
+      (forIn ids () step).run st = .ok ((), ids.foldl (installAt ds) st) := by
+    intro ids
+    induction ids with
+    | nil => intro st; rfl
+    | cons i rest ih =>
+      intro st
+      rw [List.forIn_cons, StateT.run_bind, single]
+      exact ih (installAt ds st i)
+  first
+  | exact walk a.2.toList u
+  | rw [StateT.run_bind, walk] <;> rfl
+
+/-- Discharge the initial state read before exposing any continuation. -/
+theorem afterGet {action : Check.M Unit} (a : Stage St action)
+    (reads : a.read = get) (s : St) :
+    action.run s = (a.next s).run s := by
+  refine (congrArg (fun x : Check.M Unit => x.run s) a.split).trans ?_
+  rw [reads, StateT.run_bind, StateT.run_get, pure_bind]
+
+def collectStages {action : Check.M Unit} (b : Stage Overrides action)
+    (c : ∀ g, Stage Defs (b.next g))
+    (d : ∀ g ds, Stage Edges ((c g).next ds)) : Check.M (Overrides × Defs × Edges) :=
+  b.read >>= fun g => (c g).read >>= fun ds =>
+    (d g ds).read >>= fun rows => pure (g, ds, rows)
+
+/-- Reassociate the prefix with its continuation still abstract. Each
+split is used once, independently of what follows the last read. -/
+theorem joinStages {action : Check.M Unit} (b : Stage Overrides action)
+    (c : ∀ g, Stage Defs (b.next g))
+    (d : ∀ g ds, Stage Edges ((c g).next ds)) :
+    action = (collectStages b c d >>= fun p => (d p.1 p.2.1).next p.2.2) := by
+  refine b.split.trans ?_
+  simp only [collectStages, bind_assoc, pure_bind]
+  refine congrArg (fun k : Overrides → Check.M Unit => b.read >>= k) (funext fun g => ?_)
+  refine (c g).split.trans ?_
+  exact congrArg (fun k : Defs → Check.M Unit => (c g).read >>= k)
+    (funext fun ds => (d g ds).split)
+
+/-- The exact three input actions of declareConsts after its initial get. -/
+def prepare (s : St) : Check.M (Overrides × Defs × Edges) :=
+  collectStages (overrideStage s) (definitionStage s) (rowStage s)
+
+theorem factor (s : St) :
+    (Check.declareConsts true).run s =
+      (prepare s >>= fun p => (rowStage s p.1 p.2.1).next p.2.2).run s :=
+  (afterGet initialStage rfl s).trans
+    (congrArg (fun x : Check.M Unit => x.run s)
+      (joinStages (overrideStage s) (definitionStage s) (rowStage s)))
+
+/-- An error in input collection propagates unchanged. Whenever collection
+yields rows with a sufficient structural budget, the experimental checker
+installs exactly the declarations in a dependency-first order. -/
+theorem declareOrdered (s : St)
+    (ranked : ∀ (g : Overrides) (ds : Defs) (rows : Edges) (u : St),
+      (prepare s).run s = .ok ((g, ds, rows), u) →
+      rows.size = ds.size ∧ ∃ w : Nat → Nat,
+        Budget rows.size (fun i => rows[i]!) w ∧ ∀ i, i < ds.size → w i < checkDepth) :
+    match (prepare s).run s with
+    | .error d => (Check.declareConsts true).run s = .error d
+    | .ok ((_, ds, rows), u) =>
+      ∃ (ids : List Nat) (out : St), (Check.declareConsts true).run s = .ok ((), out) ∧
+        Ordered ds.size (fun i => rows[i]!) ids ∧ (∀ i, i ∈ ids ↔ i < ds.size) ∧
+        out = ids.foldl (installAt ds) u ∧
+        out.constOrder = u.constOrder ++ ids.map (fun i => ds[i]!.1) := by
+  have fact := factor s
+  rw [StateT.run_bind] at fact
+  cases h : (prepare s).run s with
+  | error d =>
+    rw [h] at fact
+    exact fact
+  | ok pair =>
+    obtain ⟨⟨g, ds, rows⟩, u⟩ := pair
+    rw [h] at fact
+    obtain ⟨shape, w, budget, room⟩ := ranked g ds rows u h
+    obtain ⟨a, scan, ordered, covers⟩ := realScan s g ds rows shape w budget room
+    change (Check.declareConsts true).run s = ((rowStage s g ds).next rows).run u at fact
+    rw [(scanStage s g ds rows).split, scan, pure_bind] at fact
+    exact ⟨a.2.toList, _, fact.trans (installRun s g ds rows a u),
+      ordered, covers, rfl, installedKeys ds a.2.toList u⟩
+
+end Pipeline.Surface.Tr.ConstantOrder

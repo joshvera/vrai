@@ -57,6 +57,18 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.ConstantOrder.sharedLeaf,
   ``Pipeline.Surface.Tr.ConstantOrder.noMutualBudget,
   ``Pipeline.Surface.Tr.ConstantOrder.noShortClock,
+  -- #273: the experimental declaration pass and its actual dependency loop
+  ``Pipeline.Surface.Tr.ConstantOrder.realVisit,
+  ``Pipeline.Surface.Tr.ConstantOrder.yieldStep,
+  ``Pipeline.Surface.Tr.ConstantOrder.doneStep,
+  ``Pipeline.Surface.Tr.ConstantOrder.realTicks,
+  ``Pipeline.Surface.Tr.ConstantOrder.realScan,
+  ``Pipeline.Surface.Tr.ConstantOrder.installedKeys,
+  ``Pipeline.Surface.Tr.ConstantOrder.installRun,
+  ``Pipeline.Surface.Tr.ConstantOrder.afterGet,
+  ``Pipeline.Surface.Tr.ConstantOrder.joinStages,
+  ``Pipeline.Surface.Tr.ConstantOrder.factor,
+  ``Pipeline.Surface.Tr.ConstantOrder.declareOrdered,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
