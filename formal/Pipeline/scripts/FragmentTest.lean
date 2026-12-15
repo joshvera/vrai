@@ -56,6 +56,125 @@ theorem missingInvariant (src : Source) (st : _root_.Surface.Check.St) (t : TFul
     ¬ Retains src st { t with invNames := [] } :=
   dropped_invariant src st t
 
+theorem literalStep {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss : List _root_.Surface.Stmt} {tail : _root_.Surface.Expr} {outer : Span}
+    {ρ : DualTail.Context} {suffix : List SStmt} {ann : Option _root_.Surface.TypeExpr}
+    {b : SStmt} {bs : List SStmt} {base body group : Span} {field : Ident} {proj pos : Span}
+    (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotated.ArithmeticCoverage.Annotation .num ann)
+    (locals : LiteralLocals (b::bs)) (rest : Sequence (DualTail.push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧
+      (∃ method env value, expr src.layout method 15 env false (some .state)
+        (.mk (.block (.mk (b::bs) (.mk .selfValue base) body)) group) = some value ∧
+          value.size.depth = 4) ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) :=
+  Sequence.local_of_valid v init x lhs pat shape occurs safe note locals rest
+
+theorem copyStep {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss : List _root_.Surface.Stmt} {tail : _root_.Surface.Expr} {outer : Span}
+    {ρ : DualTail.Context} {suffix : List SStmt} {ann : Option _root_.Surface.TypeExpr}
+    {b : SStmt} {bs : List SStmt} {base body group : Span} {field : Ident} {proj pos : Span}
+    (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotated.ArithmeticCoverage.Annotation .num ann)
+    (locals : CopyLocals ρ (b::bs)) (rest : Sequence (DualTail.push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧
+      (∃ method env value, expr src.layout method 15 env false (some .state)
+        (.mk (.block (.mk (b::bs) (.mk .selfValue base) body)) group) = some value ∧
+          value.size.depth = 4) ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) :=
+  Sequence.copies_of_valid v init x lhs pat shape occurs safe note locals rest
+
+theorem groupStep {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss : List _root_.Surface.Stmt} {tail : _root_.Surface.Expr} {outer : Span}
+    {ρ : DualTail.Context} {suffix : List SStmt} {ann : Option _root_.Surface.TypeExpr}
+    {b : SStmt} {bs : List SStmt} {base body group : Span} {field : Ident} {proj pos : Span}
+    (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotated.ArithmeticCoverage.Annotation .num ann)
+    (locals : GroupLocals ρ (b::bs)) (rest : Sequence (DualTail.push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧ GroupLocals.tallest (b::bs) ≤ 14 ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) :=
+  Sequence.groups_of_valid v init x lhs pat shape occurs safe note locals rest
+
+theorem groupScan {ρ : DualTail.Context} {ss : List SStmt}
+    (line : GroupLocals ρ ss) (base : Span) (room : GroupLocals.tallest ss ≤ 16) :
+    ActionScope.receiverGroups base ρ ss =
+      some (GroupLocals.writes base ss,3*(GroupLocals.tallest ss-1)) :=
+  GroupLocals.scanned line base room
+
+theorem treeStep {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss : List _root_.Surface.Stmt} {tail : _root_.Surface.Expr} {outer : Span}
+    {ρ : DualTail.Context} {suffix : List SStmt} {ann : Option _root_.Surface.TypeExpr}
+    {b : SStmt} {bs : List SStmt} {base body group : Span} {field : Ident} {proj pos : Span}
+    (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotated.ArithmeticCoverage.Annotation .num ann)
+    (locals : TreeLocals ρ (b::bs)) (rest : Sequence (DualTail.push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧ TreeLocals.tallest (b::bs) ≤ 14 ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) :=
+  Sequence.trees_of_valid v init x lhs pat shape occurs safe note locals rest
+
+theorem treeScan {ρ : DualTail.Context} {ss : List SStmt}
+    (line : TreeLocals ρ ss) (base : Span) (room : TreeLocals.tallest ss ≤ 16) :
+    ActionScope.receiverGroups base ρ ss =
+      some (TreeLocals.writes base ss,3*(TreeLocals.tallest ss-1)) :=
+  TreeLocals.scanned line base room
+
+theorem fieldStep {g : Graph} {m : String} {src : Source}
+    (v : Valid g m src) (init : Initialization src.init.decl.body)
+    {ss : List _root_.Surface.Stmt} {tail : _root_.Surface.Expr} {outer : Span}
+    {ρ : DualTail.Context} {suffix : List SStmt} {ann : Option _root_.Surface.TypeExpr}
+    {b : SStmt} {bs : List SStmt} {base body group : Span} {field : Ident} {proj pos : Span}
+    (x : Ident) (lhs pat : Span)
+    (shape : src.next.decl.body = .mk ss tail outer)
+    (occurs : Annotated.stmt ⟨x,lhs,pat,
+      ActionScope.localField base body group (b::bs) field proj,pos⟩ ann ∈ ss)
+    (safe : x.text ≠ "self") (note : Annotated.ArithmeticCoverage.Annotation .num ann)
+    (locals : FieldLocals ρ (b::bs)) (rest : Sequence (DualTail.push ρ x.text .num) suffix) :
+    src.layout.fields = [(field.text,.int)] ∧ FieldLocals.tallest (b::bs) ≤ 14 ∧
+      (∀ k ∈ FieldLocals.keys (b::bs), k = field.text) ∧
+      Sequence ρ (Annotated.stmt ⟨x,lhs,pat,
+        ActionScope.localField base body group (b::bs) field proj,pos⟩ ann :: suffix) :=
+  Sequence.fields_of_valid v init x lhs pat shape occurs safe note locals rest
+
+theorem fieldScan {ρ : DualTail.Context} {ss : List SStmt}
+    (line : FieldLocals ρ ss) (f : Ident) (base : Span) (room : FieldLocals.tallest ss ≤ 16)
+    (labels : ∀ k ∈ FieldLocals.keys ss, k = f.text) :
+    ActionScope.receiverNumbers f base ρ ss =
+      some (FieldLocals.writes base ss,3*(FieldLocals.tallest ss-1)) :=
+  FieldLocals.scanned line f base room labels
+
+theorem fieldContext {ρ : DualTail.Context} {e : SExpr} {d k : Nat} (tree : FieldTree ρ e)
+    (room : FieldTree.height e ≤ d) (more : d ≤ k) :
+    needsContext d e = needsContext k e :=
+  FieldTree.context tree room more
+
+theorem fieldCombine {ρ : DualTail.Context} {l r : SExpr} {d : Nat}
+    (left : FieldTree ρ l) (right : FieldTree ρ r)
+    (hl : FieldTree.height l ≤ d) (hr : FieldTree.height r ≤ d) (lim : d ≤ 16)
+    (op : _root_.Surface.BinaryOp) (sp : Span) :
+    Series.combine d op sp l r (FieldTree.info l) (FieldTree.info r) =
+      FieldTree.info (.mk (.binary op l r) sp) :=
+  FieldTree.combine left right hl hr lim op sp
+
 open Lean in
 run_cmd do
   let env ← getEnv
@@ -65,7 +184,17 @@ run_cmd do
       (``Inside.numeric_iff, ``Contract.numericExit),
       (``projection_fields, ``Contract.fields),
       (``Sequence.project_of_valid, ``Contract.projectionStep),
-      (``dropped_invariant, ``Contract.missingInvariant)] do
+      (``dropped_invariant, ``Contract.missingInvariant),
+      (``Sequence.local_of_valid, ``Contract.literalStep),
+      (``Sequence.copies_of_valid, ``Contract.copyStep),
+      (``Sequence.groups_of_valid, ``Contract.groupStep),
+      (``GroupLocals.scanned, ``Contract.groupScan),
+      (``Sequence.trees_of_valid, ``Contract.treeStep),
+      (``TreeLocals.scanned, ``Contract.treeScan),
+      (``Sequence.fields_of_valid, ``Contract.fieldStep),
+      (``FieldLocals.scanned, ``Contract.fieldScan),
+      (``FieldTree.context, ``Contract.fieldContext),
+      (``FieldTree.combine, ``Contract.fieldCombine)] do
     let some (.thmInfo actual) := env.find? claim | throwError "missing theorem {claim}"
     let some (.thmInfo wanted) := env.find? contract | throwError "missing contract {contract}"
     unless actual.type == wanted.type do throwError "wrong statement for {claim}"
@@ -170,6 +299,755 @@ theorem boundary :
   decide +kernel
 
 end Pipeline.Surface.Tr.Fragment.Reuse.Checks
+
+-- A grouped operand inside a receiver binding must preserve both the
+-- outer scope and the order of the scanner's type and name writes.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.Enclosed
+open _root_.Surface Witness Witness.Compare
+open Pipeline.Surface.Tr.Fragment.Reuse.Checks (supported active_init)
+
+theorem positive {ss} (v : ∃ src, Valid (graphWith ss) "demo" src) (form : Statements ss) :
+    ∃ src st t, Valid (graphWith ss) "demo" src ∧ Front.run (graphWith ss) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graphWith ss) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st { t with invNames := [] } := by
+  obtain ⟨src,v⟩ := v
+  obtain ⟨st,t,run,full,ok,typed,kept⟩ := fragment_translate v (supported v form)
+  exact ⟨src,st,t,v,run,full,ok,typed,kept,dropped_invariant src st t⟩
+
+theorem result {ss w k} (v : ∃ src, Valid (graphWith ss) "demo" src)
+    (form : Statements ss) (nonempty : ss ≠ [])
+    (hit : ActionScope.analyze ⟨180,184⟩ DualTail.empty ss = some (w,k)) :
+    ∃ src st t, Valid (graphWith ss) "demo" src ∧ Supported src ∧
+      Front.run (graphWith ss) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith ss) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+      LocalGuards.Recorded src.layout (stepWith ss) w st ∧ k ≤ 768 ∧
+      ∀ fuel, k ≤ fuel → ∃ u, CompareGuards.atFuel (stepWith ss) st ss ⟨180,184⟩ fuel = .ok u := by
+  cases ss with
+  | nil => contradiction
+  | cons b bs =>
+    obtain ⟨src,st,t,ok,run,full,accepts,typed,kept,missing⟩ := positive v form
+    obtain ⟨bound,st',_,other,_,_,_,_,_,recorded,fuel,_⟩ :=
+      ActionScope.complete (h := stepWith (b::bs)) (file := fileWith (b::bs))
+        (outer := ⟨112,233⟩) hit ok rfl (.tail _ (.head _)) rfl rfl
+        (GuardSequence.other_headers (b::bs))
+    cases run.symm.trans other
+    exact ⟨_,_,_,ok,supported ok form,run,full,accepts,typed,kept,missing,recorded,bound,fuel⟩
+
+def one := ActionLocals.binding "x" 114 (.mk (.bool true) ⟨118,122⟩)
+
+def localOne := ActionLocals.binding "t" 119 (.mk (.int 1) ⟨123,124⟩)
+def copyT := ActionLocals.binding "u" 125
+  (.mk (.binary .add
+    (.mk (.block (.mk []
+      (ActionScope.receiverField ⟨130,134⟩ (ident "n" 135) ⟨130,136⟩) ⟨129,137⟩)) ⟨129,137⟩)
+    (.mk (.int 1) ⟨138,139⟩)) ⟨129,139⟩)
+def localReceiver := ActionLocals.binding "x" 114
+  (.mk (.field (.mk (.block (.mk [localOne,copyT] (.mk .selfValue ⟨140,144⟩) ⟨118,145⟩)) ⟨118,145⟩)
+    (ident "n" 146)) ⟨118,147⟩)
+def residual := localReceiver
+theorem residual_valid : ∃ src, Valid (graphWith [residual]) "demo" src := by
+  simp only [← bounded_iff,← Option.isSome_iff_exists]
+  decide +kernel
+
+def sumKey (k : String) := ActionLocals.binding "u" 125
+  (.mk (.binary .add
+    (.mk (.block (.mk []
+      (ActionScope.receiverField ⟨130,134⟩ (ident k 135) ⟨130,136⟩) ⟨129,137⟩)) ⟨129,137⟩)
+    (.mk (.int 1) ⟨138,139⟩)) ⟨129,139⟩)
+open LocalTail
+def project (label : String) := ActionLocals.binding "x" 114
+  (ActionScope.localField ⟨140,144⟩ ⟨118,145⟩ ⟨118,145⟩ [localOne,sumKey label] (ident label 146) ⟨118,147⟩)
+def first (nm : String) (init : Option String) :=
+  ActionLocals.binding nm 132
+    (match init with
+     | some k => .mk (.binary .add (ref k 133) (.mk (.int 1) ⟨135,136⟩)) ⟨133,136⟩
+     | none => .mk (.int 1) ⟨134,135⟩)
+def second (nm : String) (a : Option String) :=
+  Annotated.stmt ⟨ident "u" 136,⟨136,137⟩,⟨136,137⟩,
+    .mk (.binary .add (ref nm 141)
+      (.mk (.block (.mk []
+        (ActionScope.receiverField ⟨143,147⟩ (ident "n" 148) ⟨143,149⟩) ⟨142,150⟩)) ⟨142,150⟩)) ⟨141,150⟩,⟨136,150⟩⟩
+    (a.map fun s => ty s (if s = "Bool" then 137 else 138))
+def third (nm : String) := ActionLocals.binding "u" 150 (.mk (.binary .sub (.mk (.int 2) ⟨151,152⟩) (ref nm 153)) ⟨151,154⟩)
+def proj (nm key : String) (ann inside : Option String)
+    (init : Option String := none) (fromName := nm) (lastName := "u") :=
+  Annotated.stmt ⟨ident "y" 124,⟨124,125⟩,⟨124,125⟩,
+    ActionScope.localField ⟨154,158⟩ ⟨130,159⟩ ⟨130,159⟩
+      [first nm init,second fromName inside,third lastName]
+      (ident key 160) ⟨130,161⟩,⟨124,161⟩⟩ (ann.map fun s => ty s 126)
+def checkX (x : String) : SStmt := .require (ref x 164) ⟨161,166⟩
+def later (x : String) : SStmt := .require (ActionLocals.test x 172 false) ⟨167,179⟩
+def note (a : Bool) := if a then some "Int" else none
+def mixed (shadow a : Bool) (label := "n") :=
+  [one,proj (if shadow then "x" else "t") label (note a) (note a),checkX "x",later "y"]
+
+-- The one-group action costs 25. Its suffix crosses the reader limit at depth 17.
+namespace Bounds
+
+def testDepth (n : Nat) := [residual,FuelCases.checkAt 148 n]
+
+theorem coverage {ss src} (v : Valid (graphWith (residual::ss)) "demo" src)
+    (after : Sequence (DualTail.push DualTail.empty "x" .num) ss) :
+    src.layout.fields = [("n",.int)] ∧ Statements (residual::ss) := by
+  have body : src.next.decl.body = .mk (residual::ss) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨label,_,_,seq⟩ := Sequence.fields_of_valid v (active_init v)
+    (ρ := DualTail.empty) (suffix := ss) (ann := none) (b := localOne) (bs := [copyT])
+    (base := ⟨140,144⟩) (body := ⟨118,145⟩) (group := ⟨118,145⟩) (field := ident "n" 146)
+    (proj := ⟨118,147⟩) (pos := ⟨114,147⟩) (ident "x" 114) ⟨114,115⟩ ⟨114,115⟩
+    body (.head _) (by decide) .inferred
+    (.bind (ident "t" 119) ⟨119,120⟩ ⟨119,120⟩ ⟨119,124⟩ (by decide) .inferred (.leaf (.int 1 ⟨123,124⟩))
+      (.bind (ident "u" 125) ⟨125,126⟩ ⟨125,126⟩ ⟨125,139⟩ (by decide) .inferred
+        (.pair (op := .add) ⟨129,139⟩ (.inl rfl)
+          (.group ⟨129,137⟩ ⟨129,137⟩ (.field ⟨130,134⟩ (ident "n" 135) ⟨130,136⟩))
+          (.leaf (.int 1 ⟨138,139⟩))) .done)) after
+  exact ⟨label,.inr (.inl seq)⟩
+
+def single : Writes :=
+  ⟨[(⟨180,184⟩,.state),(⟨118,147⟩,.number),(⟨118,145⟩,.state),(⟨140,144⟩,.state),(⟨129,139⟩,.number),
+    (⟨138,139⟩,.number),(⟨129,137⟩,.number),(⟨130,136⟩,.number),(⟨130,134⟩,.state),(⟨123,124⟩,.number)],[]⟩
+
+theorem original :
+    ∃ src st t, Valid (graphWith [residual]) "demo" src ∧ Supported src ∧
+      src.layout.fields = [("n",.int)] ∧
+      Front.run (graphWith [residual]) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith [residual]) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st {t with invNames := []} ∧
+      LocalGuards.Recorded src.layout (stepWith [residual]) single st ∧
+      ∀ fuel, 25 ≤ fuel → ∃ u, CompareGuards.atFuel (stepWith [residual]) st
+        [residual] ⟨180,184⟩ fuel = .ok u := by
+  obtain ⟨src,v⟩ := residual_valid
+  have form := (coverage v .done).2
+  obtain ⟨src',st,t,ok,sup,front,full,yes,typed,kept,bad,marks,_,fuel⟩ :=
+    result (ss := [residual]) (k := 25) (w := single) ⟨src,v⟩ form (by simp) rfl
+  exact ⟨_,_,_,ok,sup,(coverage ok .done).1,front,full,yes,typed,kept,bad,marks,fuel⟩
+
+def full := testDepth 10
+theorem at_limit :
+    ∃ src st t, Valid (graphWith full) "demo" src ∧ Supported src ∧
+      Front.run (graphWith full) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith full) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st {t with invNames := []} := by
+  have v : ∃ src, Valid (graphWith full) "demo" src := by
+    simp only [← bounded_iff,← Option.isSome_iff_exists]
+    decide +kernel
+  obtain ⟨src,ok⟩ := v
+  have body : src.next.decl.body = .mk full (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith ok)
+  have after : Sequence (DualTail.push DualTail.empty "x" .num) [FuelCases.checkAt 148 10] := by
+    refine .guard ⟨148,171⟩ ?_ .done
+    repeat' refine .neg _ ?_ (by decide)
+    exact .flag (.bool _ _)
+  have sup := supported ok (coverage ok after).2
+  obtain ⟨st,t,run,tr,acc,typed,kept⟩ := fragment_translate ok sup
+  exact ⟨_,_,_,ok,sup,run,tr,acc,typed,kept,dropped_invariant src st t⟩
+
+theorem boundary :
+    (bounded (graphWith [residual]) "demo").map Source.size = some ⟨63,14⟩ ∧
+    (bounded (graphWith (testDepth 9)) "demo").map Source.size = some ⟨74,15⟩ ∧
+    (bounded (graphWith full) "demo").map Source.size = some ⟨75,16⟩ ∧
+    (read (graphWith (testDepth 11)) "demo").map Source.size = some ⟨76,17⟩ ∧
+    wellFormed (graphWith (testDepth 11)) ∧ (bounded (graphWith (testDepth 11)) "demo").isNone := by
+  decide +kernel
+
+theorem cost :
+    (ActionScope.analyze ⟨180,184⟩ DualTail.empty (testDepth 9)).map Prod.snd = some 34 ∧
+    (ActionScope.analyze ⟨180,184⟩ DualTail.empty full).map Prod.snd = some 37 ∧
+    (ActionScope.analyze ⟨180,184⟩ DualTail.empty (testDepth 11)).map Prod.snd = some 40 :=
+  ⟨rfl,rfl,rfl⟩
+
+end Bounds
+
+-- Each of the two groups around self.n must leave a distinct type mark.
+namespace Layered
+
+def layers : Nat → SExpr
+  | 0 => ActionScope.receiverField ⟨140,144⟩ (ident "n" 145) ⟨140,146⟩
+  | k+1 => .mk (.block (.mk [] (layers k) ⟨139-k,147+k⟩)) ⟨139-k,147+k⟩
+def more (k : Nat) := ActionLocals.binding "u" 125
+  (.mk (.binary .add (layers k) (.mk (.int 1) ⟨152,153⟩)) ⟨140-k,153⟩)
+def term (k : Nat) := ActionLocals.binding "x" 114 (ActionScope.localField
+  ⟨154,158⟩ ⟨118,159⟩ ⟨118,159⟩ [localOne,more k] (ident "n" 160) ⟨118,161⟩)
+def twice := term 2
+theorem two_valid : ∃ src, Valid (graphWith [twice]) "demo" src := by
+  simp only [← bounded_iff,← Option.isSome_iff_exists]
+  decide +kernel
+
+theorem distance :
+    (bounded (graphWith [twice]) "demo").map Source.size = some ⟨65,16⟩ ∧
+    (read (graphWith [term 3]) "demo").map Source.size = some ⟨67,18⟩ ∧
+    wellFormed (graphWith [term 3]) ∧ (bounded (graphWith [term 3]) "demo").isNone := by
+  decide +kernel
+
+theorem coverage {ss src} (v : Valid (graphWith (twice::ss)) "demo" src)
+    (after : Sequence (DualTail.push DualTail.empty "x" .num) ss) :
+    src.layout.fields = [("n",.int)] ∧ Statements (twice::ss) := by
+  have body : src.next.decl.body = .mk (twice::ss) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨label,_,_,seq⟩ := Sequence.fields_of_valid v (active_init v)
+    (ρ := DualTail.empty) (suffix := ss) (ann := none) (b := localOne) (bs := [more 2])
+    (base := ⟨154,158⟩) (body := ⟨118,159⟩) (group := ⟨118,159⟩) (field := ident "n" 160)
+    (proj := ⟨118,161⟩) (pos := ⟨114,161⟩) (ident "x" 114) ⟨114,115⟩ ⟨114,115⟩
+    body (.head _) (by decide) .inferred
+    (.bind (ident "t" 119) ⟨119,120⟩ ⟨119,120⟩ ⟨119,124⟩ (by decide) .inferred (.leaf (.int 1 ⟨123,124⟩))
+      (.bind (ident "u" 125) ⟨125,126⟩ ⟨125,126⟩ ⟨125,153⟩ (by decide) .inferred
+        (.pair (op := .add) ⟨138,153⟩ (.inl rfl)
+          (.group ⟨138,148⟩ ⟨138,148⟩
+            (.group ⟨139,147⟩ ⟨139,147⟩ (.field ⟨140,144⟩ (ident "n" 145) ⟨140,146⟩)))
+          (.leaf (.int 1 ⟨152,153⟩))) .done)) after
+  exact ⟨label,.inr (.inl seq)⟩
+
+def single : Writes :=
+  ⟨[(⟨180,184⟩,.state),(⟨118,161⟩,.number),(⟨118,159⟩,.state),(⟨154,158⟩,.state),(⟨138,153⟩,.number),
+    (⟨152,153⟩,.number),(⟨138,148⟩,.number),(⟨139,147⟩,.number),(⟨140,146⟩,.number),
+    (⟨140,144⟩,.state),(⟨123,124⟩,.number)],[]⟩
+
+theorem original :
+    ∃ src st t, Valid (graphWith [twice]) "demo" src ∧ Supported src ∧
+      src.layout.fields = [("n",.int)] ∧
+      Front.run (graphWith [twice]) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith [twice]) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st {t with invNames := []} ∧
+      LocalGuards.Recorded src.layout (stepWith [twice]) single st ∧
+      ∀ fuel, 28 ≤ fuel → ∃ u, CompareGuards.atFuel (stepWith [twice]) st
+        [twice] ⟨180,184⟩ fuel = .ok u := by
+  obtain ⟨src,v⟩ := two_valid
+  have form := (coverage v .done).2
+  obtain ⟨src',st,t,ok,sup,front,full,yes,typed,kept,bad,marks,_,fuel⟩ :=
+    result (ss := [twice]) (k := 28) (w := single) ⟨src,v⟩ form (by simp) rfl
+  exact ⟨_,_,_,ok,sup,(coverage ok .done).1,front,full,yes,typed,kept,bad,marks,fuel⟩
+
+theorem lost_group :
+    let hit := ActionScope.analyze ⟨180,184⟩ DualTail.empty [twice]
+    hit ≠ some ({single with types := single.types.eraseIdx 6},28) ∧
+    hit ≠ some ({single with types := single.types.eraseIdx 7},28) ∧
+    hit ≠ some (single,25) := by
+  have h : ActionScope.analyze ⟨180,184⟩ DualTail.empty [twice] = some (single,28) := rfl
+  dsimp only
+  rw [h]
+  simp [single,List.eraseIdx]
+
+end Layered
+
+-- Additional sums change the height and cost without adding local reads.
+namespace Nested
+
+def tower : Nat → SExpr
+  | 0 => .mk (.block (.mk [] (ActionScope.receiverField ⟨140,144⟩ (ident "n" 145) ⟨140,146⟩) ⟨139,147⟩)) ⟨139,147⟩
+  | n+1 =>
+    let sp : Span := ⟨139,149+2*n⟩
+    .mk (.binary .add (tower n) (.mk (.int 1) ⟨148+2*n,149+2*n⟩)) sp
+def tallCopy (n : Nat) := ActionLocals.binding "u" 125 (tower n)
+def high (n : Nat) := [ActionLocals.binding "x" 114 (ActionScope.localField
+    ⟨164,168⟩ ⟨118,169⟩ ⟨118,169⟩ [localOne,tallCopy n] (ident "n" 170) ⟨118,171⟩)]
+
+theorem tall_grammar (n : Nat) :
+    FieldTree (DualTail.push DualTail.empty "t" .num) (tower n) ∧ FieldTree.height (tower n) = n+3 := by
+  induction n with
+  | zero => exact ⟨.group ⟨139,147⟩ ⟨139,147⟩ (.field ⟨140,144⟩ (ident "n" 145) ⟨140,146⟩),rfl⟩
+  | succ n ih =>
+    constructor
+    · exact .pair (op := .add) _ (.inl rfl) ih.1 (.leaf (.int _ _))
+    · rw [tower,FieldTree.height,ih.2]; simp [FieldTree.height]
+
+theorem tall_form {n src} (v : Valid (graphWith (high n)) "demo" src) :
+    n+3 ≤ 14 ∧ Statements (high n) := by
+  have body : src.next.decl.body = .mk (high n) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨_,size,_,seq⟩ := Sequence.fields_of_valid v (active_init v)
+    (ρ := DualTail.empty) (suffix := []) (ann := none) (b := localOne) (bs := [tallCopy n])
+    (base := ⟨164,168⟩) (body := ⟨118,169⟩) (group := ⟨118,169⟩) (field := ident "n" 170)
+    (proj := ⟨118,171⟩) (pos := ⟨114,171⟩) (ident "x" 114) ⟨114,115⟩ ⟨114,115⟩
+    body (.head _) (by decide) .inferred
+    (.bind (ident "t" 119) ⟨119,120⟩ ⟨119,120⟩ ⟨119,124⟩ (by decide) .inferred (.leaf (.int 1 ⟨123,124⟩))
+      (.bind (ident "u" 125) ⟨125,126⟩ ⟨125,126⟩ ⟨125,(tower n).sp.hi⟩ (by decide) .inferred
+        (tall_grammar n).1 .done)) .done
+  refine ⟨?_,.inr (.inl seq)⟩
+  change max 1 (max (FieldTree.height (tower n)) 0) ≤ 14 at size
+  rw [(tall_grammar n).2] at size
+  omega
+
+theorem tower_keys (n : Nat) : FieldTree.keys (tower n) = ["n"] := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [tower,FieldTree.keys,ih]; rfl
+theorem tall_scan (n : Nat) (room : n+3 ≤ 16) :
+    ActionScope.receiverNumbers (ident "n" 170) ⟨164,168⟩ DualTail.empty [localOne,tallCopy n] =
+      some (FieldLocals.writes ⟨164,168⟩ [localOne,tallCopy n],3*(n+2)) := by
+  have line : FieldLocals DualTail.empty [localOne,tallCopy n] :=
+    .bind (ident "t" 119) ⟨119,120⟩ ⟨119,120⟩ ⟨119,124⟩ (by decide) .inferred (.leaf (.int 1 ⟨123,124⟩))
+      (.bind (ident "u" 125) ⟨125,126⟩ ⟨125,126⟩ ⟨125,(tower n).sp.hi⟩ (by decide) .inferred
+        (tall_grammar n).1 .done)
+  have h : FieldLocals.tallest [localOne,tallCopy n] = n+3 := by
+    change max 1 (max (FieldTree.height (tower n)) 0) = n+3
+    rw [(tall_grammar n).2]
+    omega
+  rw [line.scanned (ident "n" 170) _ (by omega) (by
+    change ∀ k ∈ ([] ++ (FieldTree.keys (tower n) ++ [])), k = "n"
+    simp [tower_keys]),h]
+  rfl
+def highMarks : Writes :=
+  ⟨[(⟨180,184⟩,.state),(⟨118,171⟩,.number),(⟨118,169⟩,.state),(⟨164,168⟩,.state),
+    (⟨139,153⟩,.number),(⟨152,153⟩,.number),(⟨150,151⟩,.number),(⟨148,149⟩,.number),
+    (⟨139,147⟩,.number),(⟨140,146⟩,.number),(⟨140,144⟩,.state),
+    (⟨123,124⟩,.number)],[]⟩
+
+theorem tall_boundary :
+    (bounded (graphWith (high 2)) "demo").map Source.size = some ⟨65,15⟩ ∧
+    (bounded (graphWith (high 3)) "demo").map Source.size = some ⟨67,16⟩ ∧
+    (read (graphWith (high 4)) "demo").map Source.size = some ⟨69,17⟩ ∧
+    wellFormed (graphWith (high 4)) ∧ (bounded (graphWith (high 4)) "demo").isNone := by
+  decide +kernel
+
+theorem tall_kept :
+    ∃ src st t, Valid (graphWith (high 3)) "demo" src ∧ Supported src ∧
+      Front.run (graphWith (high 3)) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith (high 3)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+      LocalGuards.Recorded src.layout (stepWith (high 3)) highMarks st ∧ 31 ≤ 768 ∧
+      ∀ fuel, 31 ≤ fuel → ∃ u, CompareGuards.atFuel (stepWith (high 3)) st
+        (high 3) ⟨180,184⟩ fuel = .ok u := by
+  obtain ⟨src,good,_⟩ := Option.map_eq_some_iff.mp tall_boundary.2.1
+  have v := bounded_iff.mp good
+  exact result (ss := high 3) (w := highMarks) (k := 31) ⟨src,v⟩
+    (tall_form v).2 (by simp [high]) rfl
+
+theorem moved_read :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (high 3) ≠
+      some ({highMarks with names := [(⟨139,153⟩,"t")]},31) ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (high 3) ≠
+      some ({highMarks with types := highMarks.types.take 6 ++ [(⟨139,151⟩,.number)] ++ highMarks.types.drop 6},31) := by
+  have exactScan : ActionScope.analyze ⟨180,184⟩ DualTail.empty (high 3) =
+      some (highMarks,31) := rfl
+  rw [exactScan]
+  simp [highMarks]
+
+end Nested
+
+-- Check fresh and shadowed bindings with both inferred and explicit Int annotations.
+theorem mixed_form (shadow a : Bool) {src} (v : Valid (graphWith (mixed shadow a)) "demo" src) :
+    src.layout.fields = [("n",.int)] ∧ Statements (mixed shadow a) := by
+  let nm := if shadow then "x" else "t"
+  have body : src.next.decl.body = .mk (mixed shadow a) (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun z => z.1.body) (selectedWith v)
+  have after : Sequence (DualTail.push (DualTail.push DualTail.empty "x" .flag) "y" .num)
+      [checkX "x",later "y"] :=
+    .guard ⟨161,166⟩ (.flag (.flagRef (ident "x" 164) ⟨164,165⟩ ⟨164,165⟩ (by decide)))
+      (.guard ⟨167,179⟩ (.compare (op := .lt) ⟨172,177⟩ (.inl rfl)
+        (.atom (.numRef (ident "y" 172) ⟨172,173⟩ ⟨172,173⟩ (by decide) (by decide)))
+        (.atom (.int _ _))) .done)
+  have annotation (p : Nat) : Annotated.ArithmeticCoverage.Annotation .num ((note a).map fun s => ty s p) := by
+    cases a
+    · exact .inferred
+    · exact .explicit ⟨p,p+3⟩ ⟨p,p+3⟩ ⟨p,p+3⟩
+  have line : FieldLocals (DualTail.push DualTail.empty "x" .flag)
+      [first nm none,second nm (note a),third "u"] := by
+    refine .bind (ident nm 132) ⟨132,133⟩ ⟨132,133⟩ ⟨132,135⟩
+      (by unfold nm; cases shadow <;> decide) .inferred (.leaf (.int 1 ⟨134,135⟩)) ?_
+    refine .bind (ident "u" 136) ⟨136,137⟩ ⟨136,137⟩ ⟨136,150⟩ (by decide)
+      (by cases a; exact .inferred; exact .explicit ⟨138,141⟩ ⟨138,141⟩ ⟨138,141⟩)
+      (.pair (op := .add) ⟨141,150⟩ (.inl rfl)
+        (.leaf (.path (ident nm 141) (ident nm 141).span (ident nm 141).span ?_ ?_))
+        (.group ⟨142,150⟩ ⟨142,150⟩ (.field ⟨143,147⟩ (ident "n" 148) ⟨143,149⟩)))
+      (.bind (ident "u" 150) ⟨150,151⟩ ⟨150,151⟩ ⟨150,154⟩ (by decide) .inferred
+        (.pair (op := .sub) ⟨151,154⟩ (.inr rfl) (.leaf (.int 2 ⟨151,152⟩))
+          (.leaf (.path (ident "u" 153) ⟨153,154⟩ ⟨153,154⟩ ?_ ?_))) .done)
+    all_goals unfold nm; cases shadow <;> decide
+  obtain ⟨label,_,_,seq⟩ := Sequence.fields_of_valid v (active_init v)
+    (ρ := DualTail.push DualTail.empty "x" .flag) (suffix := [checkX "x",later "y"])
+    (ann := (note a).map fun s => ty s 126) (b := first nm none) (bs := [second nm (note a),third "u"])
+    (base := ⟨154,158⟩) (body := ⟨130,159⟩) (group := ⟨130,159⟩) (field := ident "n" 160)
+    (proj := ⟨130,161⟩) (pos := ⟨124,161⟩) (ident "y" 124) ⟨124,125⟩ ⟨124,125⟩
+    body (.tail _ (.head _)) (by decide) (annotation 126) line after
+  exact ⟨label,.inr (.inl (.bind ⟨ident "x" 114,⟨114,115⟩,⟨114,115⟩,.mk (.bool true) ⟨118,122⟩,⟨114,122⟩⟩
+    (by decide) .inferred (.flag (.bool _ _)) seq))⟩
+def marks (shadow : Bool) : Writes :=
+  ⟨[(⟨180,184⟩,.state),(⟨172,177⟩,.flag),(⟨176,177⟩,.number),(⟨172,173⟩,.number),
+    (⟨164,165⟩,.flag),(⟨130,161⟩,.number),(⟨130,159⟩,.state),(⟨154,158⟩,.state),
+    (⟨151,154⟩,.number),(⟨151,152⟩,.number),(⟨153,154⟩,.number),(⟨141,150⟩,.number),
+    (⟨142,150⟩,.number),(⟨143,149⟩,.number),(⟨143,147⟩,.state),(⟨141,142⟩,.number),
+    (⟨134,135⟩,.number),(⟨118,122⟩,.flag)],
+    [(⟨172,173⟩,"y"),(⟨164,165⟩,"x"),(⟨153,154⟩,"u"),(⟨141,142⟩,if shadow then "x" else "t")]⟩
+theorem schedule (shadow a : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (mixed shadow a) = some (marks shadow,29) ∧
+    ActionScope.beforeEnclosedFields ActionScope.initializer ⟨180,184⟩ DualTail.empty
+      (mixed shadow a) = none := by
+  cases shadow <;> cases a <;> exact ⟨rfl,rfl⟩
+
+theorem mixed_kept (shadow a : Bool) :
+    let ss := mixed shadow a
+    ∃ src st t, Valid (graphWith ss) "demo" src ∧ Supported src ∧
+      src.layout.fields = [("n",.int)] ∧ Front.run (graphWith ss) "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (graphWith ss) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+      LocalGuards.Recorded src.layout (stepWith ss) (marks shadow) st ∧
+      ∀ fuel, 29 ≤ fuel → ∃ u, CompareGuards.atFuel (stepWith ss) st ss ⟨180,184⟩ fuel = .ok u := by
+  have good : ∃ src, Valid (graphWith (mixed shadow a)) "demo" src := by
+    simp only [← bounded_iff,← Option.isSome_iff_exists]
+    cases shadow <;> cases a <;> decide +kernel
+  obtain ⟨src,st,t,v,sup,front,full,ok,typed,kept,bad,mem,_,fuel⟩ :=
+    result good (mixed_form shadow a good.choose_spec).2 (by simp [mixed]) (schedule shadow a).1
+  exact ⟨_,_,_,v,sup,(mixed_form shadow a v).1,front,full,ok,typed,kept,bad,mem,fuel⟩
+
+theorem mutations (shadow a : Bool) :
+    let scan := ActionScope.analyze ⟨180,184⟩ DualTail.empty (mixed shadow a)
+    let w := marks shadow
+    scan ≠ some (marks (!shadow),29) ∧
+    scan ≠ some ({w with names := w.names.eraseIdx 3},29) ∧
+    scan ≠ some ({w with names := w.names.take 2 ++ (w.names.drop 2).reverse},29) ∧
+    scan ≠ some ({w with names := w.names.reverse},29) ∧
+    scan ≠ some ({w with types := w.types.eraseIdx 8},29) ∧
+    scan ≠ some ({w with types := w.types.eraseIdx 6},29) ∧
+    scan ≠ some ({w with types := w.types.take 8 ++
+      [(⟨141,150⟩,.number),(⟨142,150⟩,.number),(⟨143,149⟩,.number),
+       (⟨143,147⟩,.state),(⟨141,142⟩,.number),(⟨151,154⟩,.number),
+       (⟨151,152⟩,.number),(⟨153,154⟩,.number)] ++ w.types.drop 16},29) ∧
+    scan ≠ some ({w with types := w.types.take 9 ++ [(⟨153,154⟩,.number),(⟨151,152⟩,.number)] ++ w.types.drop 11},29) ∧
+    scan ≠ some ({w with types := w.types.take 12 ++
+      [(⟨141,142⟩,.number),(⟨142,150⟩,.number),
+       (⟨143,149⟩,.number),(⟨143,147⟩,.state)] ++ w.types.drop 16},29) ∧
+    scan ≠ some (w,28) := by
+  dsimp only
+  rw [(schedule shadow a).1]
+  cases shadow <;> simp [marks,List.eraseIdx]
+
+-- The initializer sees the outer binding before the new one takes effect.
+def seed := ActionLocals.binding "x" 114 (.mk (.int 3) ⟨118,119⟩)
+def fromOuter := proj "x" "n" none none (some "x")
+def withOuter := [seed,fromOuter,later "x"]
+def uses : Writes :=
+  ⟨[(⟨180,184⟩,.state),(⟨172,177⟩,.flag),(⟨176,177⟩,.number),(⟨172,173⟩,.number),
+    (⟨130,161⟩,.number),(⟨130,159⟩,.state),(⟨154,158⟩,.state),
+    (⟨151,154⟩,.number),(⟨151,152⟩,.number),(⟨153,154⟩,.number),(⟨141,150⟩,.number),
+    (⟨142,150⟩,.number),(⟨143,149⟩,.number),(⟨143,147⟩,.state),(⟨141,142⟩,.number),
+    (⟨133,136⟩,.number),(⟨135,136⟩,.number),(⟨133,134⟩,.number),(⟨118,119⟩,.number)],
+    [(⟨172,173⟩,"x"),(⟨153,154⟩,"u"),(⟨141,142⟩,"x"),(⟨133,134⟩,"x")]⟩
+theorem incoming :
+    ∃ src st t, Valid (graphWith withOuter) "demo" src ∧ Supported src ∧
+      Front.run (graphWith withOuter) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith withOuter) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+      LocalGuards.Recorded src.layout (stepWith withOuter) uses st ∧
+      ∀ fuel, 29 ≤ fuel → ∃ u, CompareGuards.atFuel (stepWith withOuter) st withOuter ⟨180,184⟩ fuel = .ok u := by
+  have good : ∃ src, Valid (graphWith withOuter) "demo" src := by
+    simp only [← bounded_iff,← Option.isSome_iff_exists]
+    decide +kernel
+  obtain ⟨s,v⟩ := good
+  have body : s.next.decl.body = .mk withOuter (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun z => z.1.body) (selectedWith v)
+  have line : FieldLocals (DualTail.push DualTail.empty "x" .num)
+      [first "x" (some "x"),second "x" none,third "u"] := by
+    refine .bind (ident "x" 132) ⟨132,133⟩ ⟨132,133⟩ ⟨132,136⟩ (by decide) .inferred
+      (.pair (op := .add) ⟨133,136⟩ (.inl rfl)
+        (.leaf (.path (ident "x" 133) ⟨133,134⟩ ⟨133,134⟩ (by decide) (by decide)))
+        (.leaf (.int 1 ⟨135,136⟩))) ?_
+    exact .bind (ident "u" 136) ⟨136,137⟩ ⟨136,137⟩ ⟨136,150⟩ (by decide) .inferred
+      (.pair (op := .add) ⟨141,150⟩ (.inl rfl)
+        (.leaf (.path (ident "x" 141) ⟨141,142⟩ ⟨141,142⟩ (by decide) (by decide)))
+        (.group ⟨142,150⟩ ⟨142,150⟩ (.field ⟨143,147⟩ (ident "n" 148) ⟨143,149⟩)))
+      (.bind (ident "u" 150) ⟨150,151⟩ ⟨150,151⟩ ⟨150,154⟩ (by decide) .inferred
+        (.pair (op := .sub) ⟨151,154⟩ (.inr rfl) (.leaf (.int 2 ⟨151,152⟩))
+          (.leaf (.path (ident "u" 153) ⟨153,154⟩ ⟨153,154⟩ (by decide) (by decide)))) .done)
+  obtain ⟨_,_,_,seq⟩ := Sequence.fields_of_valid v (active_init v)
+    (ρ := DualTail.push DualTail.empty "x" .num) (suffix := [later "x"])
+    (ann := none) (b := first "x" (some "x")) (bs := [second "x" none,third "u"])
+    (base := ⟨154,158⟩) (body := ⟨130,159⟩) (group := ⟨130,159⟩) (field := ident "n" 160)
+    (proj := ⟨130,161⟩) (pos := ⟨124,161⟩) (ident "y" 124) ⟨124,125⟩ ⟨124,125⟩
+    body (.tail _ (.head _)) (by decide) .inferred line
+    (.guard ⟨167,179⟩ (.compare (op := .lt) ⟨172,177⟩ (.inl rfl)
+      (.atom (.numRef (ident "x" 172) ⟨172,173⟩ ⟨172,173⟩ (by decide) (by decide)))
+      (.atom (.int _ _))) .done)
+  have form : Statements withOuter :=
+    .inr (.inl (.bind ⟨ident "x" 114,⟨114,115⟩,⟨114,115⟩,.mk (.int 3) ⟨118,119⟩,⟨114,119⟩⟩
+      (by decide) .inferred (.number (.atom (.int _ _))) seq))
+  obtain ⟨src,st,t,h,sup,front,full,ok,typed,kept,bad,mem,_,fuel⟩ :=
+    result (ss := withOuter) (w := uses) (k := 29) ⟨s,v⟩ form (by simp [withOuter]) rfl
+  exact ⟨_,_,_,h,sup,front,full,ok,typed,kept,bad,mem,fuel⟩
+theorem without_outer :
+    wellFormed (graphWith [fromOuter]) ∧ (read (graphWith [fromOuter]) "demo").isNone ∧
+    (ActionScope.analyze ⟨180,184⟩ DualTail.empty [fromOuter]).isNone := by
+  exact ⟨by decide +kernel,by decide +kernel,rfl⟩
+
+-- A shallow context probe on {None} reverses the subtraction traversal.
+namespace ContextOrder
+
+def startNone := Sequential.Binding.stmt ⟨ident "None" 119,⟨119,123⟩,⟨119,123⟩,.mk (.int 1) ⟨124,125⟩,⟨119,125⟩⟩
+def leftSum : SExpr := .mk (.binary .add (.mk (.int 1) ⟨130,131⟩) (ref "None" 132)) ⟨130,136⟩
+def localArg : SExpr := .mk (.block (.mk [] (ref "None" 138) ⟨137,143⟩)) ⟨137,143⟩
+def rhsField : SExpr := .mk (.block (.mk [] (ActionScope.receiverField
+  ⟨145,149⟩ (ident "n" 150) ⟨145,151⟩) ⟨144,152⟩)) ⟨144,152⟩
+def rightSub : SExpr := .mk (.binary .sub localArg rhsField) ⟨137,152⟩
+def combined : SExpr := .mk (.binary .add leftSum rightSub) ⟨130,152⟩
+def treeBind := ActionLocals.binding "u" 126 combined
+def branch := [ActionLocals.binding "x" 114 (ActionScope.localField
+    ⟨153,157⟩ ⟨118,158⟩ ⟨118,158⟩ [startNone,treeBind] (ident "n" 159) ⟨118,160⟩)]
+
+theorem structure_exact :
+    FieldTree (DualTail.push DualTail.empty "None" .num) combined ∧
+    FieldTree.height combined = 5 ∧ (FieldTree.info combined).height = 5 := by
+  refine ⟨.pair (op := .add) _ (.inl rfl)
+    (.pair (op := .add) _ (.inl rfl) (.leaf (.int _ _))
+      (.leaf (.path (ident "None" 132) ⟨132,136⟩ ⟨132,136⟩ (by decide) (by decide))))
+    (.pair (op := .sub) _ (.inr rfl)
+      (.group _ _ (.leaf (.path (ident "None" 138) ⟨138,142⟩ ⟨138,142⟩ (by decide) (by decide))))
+      (.group _ _ (.field _ _ _))),rfl,rfl⟩
+
+theorem short_probe : needsContext 1 localArg = false ∧ needsContext 2 localArg = true ∧
+    needsContext 16 localArg = true ∧ needsContext 16 rhsField = false ∧
+    (Series.combine 1 .sub ⟨137,152⟩ localArg rhsField (FieldTree.info localArg)
+      (FieldTree.info rhsField)).marks.types ≠ (FieldTree.info rightSub).marks.types := by
+  refine ⟨rfl,rfl,rfl,rfl,fun h => ?_⟩
+  have diff := congrArg (List.map (fun p => p.1.lo)) h
+  contradiction
+
+def written : Writes :=
+  ⟨[(⟨180,184⟩,.state),(⟨118,160⟩,.number),(⟨118,158⟩,.state),(⟨153,157⟩,.state),
+    (⟨130,152⟩,.number),(⟨137,152⟩,.number),(⟨137,143⟩,.number),(⟨138,142⟩,.number),
+    (⟨144,152⟩,.number),(⟨145,151⟩,.number),(⟨145,149⟩,.state),(⟨132,136⟩,.number),
+    (⟨130,131⟩,.number),(⟨124,125⟩,.number)],[(⟨138,142⟩,"None"),(⟨132,136⟩,"None")]⟩
+theorem branch_ok :
+    ∃ src st t, Valid (graphWith branch) "demo" src ∧ Supported src ∧
+      Front.run (graphWith branch) "demo" = .ok st ∧ trFull st = .ok t ∧
+      accept (graphWith branch) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+      LocalGuards.Recorded src.layout (stepWith branch) written st ∧ 28 ≤ 768 ∧
+      ∀ fuel, 28 ≤ fuel → ∃ u, CompareGuards.atFuel (stepWith branch) st
+        branch ⟨180,184⟩ fuel = .ok u := by
+  have good : ∃ src, Valid (graphWith branch) "demo" src := by
+    simp only [← bounded_iff,← Option.isSome_iff_exists]
+    decide +kernel
+  obtain ⟨src,v⟩ := good
+  have body : src.next.decl.body = .mk branch (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨_,_,_,seq⟩ := Sequence.fields_of_valid v (active_init v)
+    (ρ := DualTail.empty) (suffix := []) (ann := none) (b := startNone) (bs := [treeBind])
+    (base := ⟨153,157⟩) (body := ⟨118,158⟩) (group := ⟨118,158⟩) (field := ident "n" 159)
+    (proj := ⟨118,160⟩) (pos := ⟨114,160⟩) (ident "x" 114) ⟨114,115⟩ ⟨114,115⟩
+    body (.head _) (by decide) .inferred
+    (.bind (ident "None" 119) ⟨119,123⟩ ⟨119,123⟩ ⟨119,125⟩ (by decide) .inferred (.leaf (.int 1 ⟨124,125⟩))
+      (.bind (ident "u" 126) ⟨126,127⟩ ⟨126,127⟩ ⟨126,152⟩ (by decide) .inferred
+        structure_exact.1 .done)) .done
+  exact result (ss := branch) (w := written) (k := 28) ⟨src,v⟩
+    (.inr (.inl seq)) (by simp [branch]) rfl
+
+theorem bad_writes :
+    let hit := ActionScope.analyze ⟨180,184⟩ DualTail.empty branch
+    hit ≠ some ({written with names := written.names.reverse},28) ∧
+    hit ≠ some ({written with types := written.types.eraseIdx 8},28) ∧
+    hit ≠ some ({written with types := written.types.take 6 ++
+      [(⟨144,152⟩,.number),(⟨145,151⟩,.number),(⟨145,149⟩,.state),
+       (⟨137,143⟩,.number),(⟨138,142⟩,.number)] ++ written.types.drop 11},28) ∧
+    hit ≠ some ({written with types := written.types.take 11 ++
+      [(⟨130,131⟩,.number),(⟨132,136⟩,.number)] ++ written.types.drop 13},28) := by
+  have h : ActionScope.analyze ⟨180,184⟩ DualTail.empty branch = some (written,28) := rfl
+  dsimp only
+  rw [h]
+  simp [written,List.eraseIdx]
+
+end ContextOrder
+
+-- Distinguish a wrong inner key, a wrong outer key and a consistent schema rename.
+theorem schedule_typo (shadow a : Bool) :
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (mixed shadow a "z") = none ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty (mixed shadow a "n") =
+      some (marks shadow,29) := by cases shadow <;> cases a <;> exact ⟨rfl,rfl⟩
+def innerWrong := ActionLocals.binding "x" 114
+  (ActionScope.localField ⟨140,144⟩ ⟨118,145⟩ ⟨118,145⟩ [localOne,sumKey "z"] (ident "n" 146) ⟨118,147⟩)
+theorem bad_inner :
+    FieldLocals DualTail.empty [localOne,sumKey "z"] ∧
+    wellFormed (graphWith [innerWrong]) ∧ (read (graphWith [innerWrong]) "demo").isNone ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty [innerWrong] = none := by
+  refine ⟨?_,by decide +kernel,by decide +kernel,rfl⟩
+  exact .bind (ident "t" 119) ⟨119,120⟩ ⟨119,120⟩ ⟨119,124⟩ (by decide) .inferred (.leaf (.int 1 ⟨123,124⟩))
+      (.bind (ident "u" 125) ⟨125,126⟩ ⟨125,126⟩ ⟨125,139⟩ (by decide) .inferred
+        (.pair (op := .add) ⟨129,139⟩ (.inl rfl) (.group ⟨129,137⟩ ⟨129,137⟩ (.field ⟨130,134⟩ (ident "z" 135) ⟨130,136⟩))
+          (.leaf (.int 1 ⟨138,139⟩))) .done)
+
+-- The same scanner result can accompany different independent reader results.
+namespace Rename
+
+def recd (key : String) : IntRecord := {Capture.init with field := ident key 76}
+def renameFile (key access : String) : SourceFile :=
+  let f := fileWith [project access]
+  let items := f.ast.items.map fun
+    | .struct s => _root_.Surface.Item.struct {s with fields := s.fields.map fun d => {d with name := ident key 28}}
+    | .impl i => .impl {i with items := i.items.map fun fn =>
+        if fn.name.text == "start" then {fn with body := .mk [] (recd key).term ⟨70,84⟩} else fn}
+    | i => i
+  {f with ast := ⟨items⟩}
+def renamed (key access : String) :=
+  {graphWith [project access] with files := [renameFile key access]}
+
+theorem changed_key :
+    ∃ src st t, Valid (renamed "z" "z") "demo" src ∧ Supported src ∧
+      src.layout.fields = [("z",.int)] ∧ Front.run (renamed "z" "z") "demo" = .ok st ∧
+      trFull st = .ok t ∧ accept (renamed "z" "z") "demo" = .ok t ∧
+      t.model.M.Typed t.model.S ∧ Retains src st t ∧ ¬ Retains src st {t with invNames := []} := by
+  have existsSrc : ∃ src, Valid (renamed "z" "z") "demo" src := by
+    simp only [← bounded_iff,← Option.isSome_iff_exists]
+    decide +kernel
+  obtain ⟨src,v⟩ := existsSrc
+  have hf : (renamed "z" "z").files = [renameFile "z" "z"] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  let start : Header := (some (ident "S" 42),
+    {(FuelCases.item false 0).2 with body := .mk [] (recd "z").term ⟨70,84⟩})
+  have pred : ∀ h ∈ [start,stepWith [project "z"],FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .fn → Predicate h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    refine ⟨fun bad => by contradiction,fun bad => by contradiction,fun _ => .inl ?_,
+      fun _ => .inl ?_,fun _ bad => bad.elim⟩
+    · exact ⟨.mk (.bool true) ⟨265,269⟩,⟨263,271⟩,_,rfl,.lit _ _⟩
+    · exact ⟨.mk (.block (.mk [] (FuelCases.negations 302 1) ⟨300,309⟩)) ⟨300,309⟩,
+        ⟨298,312⟩,_,rfl,.group _ _ (.neg _ (.lit _ _))⟩
+  have init : ∀ h ∈ [start,stepWith [project "z"],FuelCases.item false 2,FuelCases.item false 3],
+      parameterTypes 0 h.2 = [] → Initialization h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ => .inl ⟨recd "z",⟨70,84⟩,rfl⟩,fun bad => by contradiction,
+      fun bad => by contradiction,fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨o,mi,_⟩ := t.init.header
+  obtain ⟨c,mc,_⟩ := t.allow.header
+  obtain ⟨a,ma,_⟩ := t.safe.header
+  have arity := t.init.arity 0
+  rw [ite_eq_left (beq_iff_eq.mpr rfl)] at arity
+  have sel : ∀ h ∈ [start,stepWith [project "z"],FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .action → parameterTypes 0 h.2 = [.def_ 0] →
+      h.2.body = .mk [project "z"] (.mk .selfValue ⟨180,184⟩) ⟨112,233⟩ := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ bad => by contradiction,fun _ _ => rfl,fun bad => by contradiction,
+      fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨n,mn,_⟩ := t.next.header
+  have args := t.next.arity 0
+  rw [ite_eq_right (mt beq_iff_eq.mp t.kinds.distinct)] at args
+  have body := sel (n,src.next.decl) mn t.kinds.next args
+  have startForm := init (o,src.init.decl) mi arity
+  obtain ⟨label,_,_,seq⟩ := Sequence.fields_of_valid v startForm
+    (ρ := DualTail.empty) (suffix := []) (ann := none) (b := localOne) (bs := [sumKey "z"])
+    (base := ⟨140,144⟩) (body := ⟨118,145⟩) (group := ⟨118,145⟩) (field := ident "z" 146)
+    (proj := ⟨118,147⟩) (pos := ⟨114,147⟩) (ident "x" 114) ⟨114,115⟩ ⟨114,115⟩
+    body (.head _) (by decide) .inferred
+    (.bind (ident "t" 119) ⟨119,120⟩ ⟨119,120⟩ ⟨119,124⟩ (by decide) .inferred (.leaf (.int 1 ⟨123,124⟩))
+      (.bind (ident "u" 125) ⟨125,126⟩ ⟨125,126⟩ ⟨125,139⟩ (by decide) .inferred
+        (.pair (op := .add) ⟨129,139⟩ (.inl rfl)
+          (.group ⟨129,137⟩ ⟨129,137⟩ (.field ⟨130,134⟩ (ident "z" 135) ⟨130,136⟩))
+          (.leaf (.int 1 ⟨138,139⟩))) .done)) .done
+  have sup : Supported src :=
+    ⟨init (o,src.init.decl) mi arity,⟨_,_,_,body,.inr (.inl seq)⟩,
+      pred (c,src.constraint.decl) mc t.kinds.allow,pred (a,src.invariant.decl) ma t.kinds.safe⟩
+  obtain ⟨st,t,front,full,ok,typed,kept⟩ := fragment_translate v sup
+  exact ⟨_,_,_,v,sup,label,front,full,ok,typed,kept,dropped_invariant src st t⟩
+
+theorem wrong_key :
+    wellFormed (renamed "z" "n") ∧ (read (renamed "z" "n") "demo").isNone ∧
+    ActionScope.analyze ⟨180,184⟩ DualTail.empty [project "z"] =
+      ActionScope.analyze ⟨180,184⟩ DualTail.empty [project "n"] :=
+  ⟨by decide +kernel,by decide +kernel,rfl⟩
+
+end Rename
+
+-- Keep reader rejection independent of the scanner. All 16 graphs are well formed.
+def badCases := [
+  [one,proj "t" "n" none none (some "u"),checkX "x",later "y"],
+  [one,proj "t" "n" none none (some "t"),checkX "x",later "y"],
+  [one,proj "t" "n" none none none "u",checkX "x",later "y"],
+  [one,proj "t" "n" none none none "t" "y",checkX "x",later "y"],
+  [one,proj "t" "n" none (some "Int") none "x",checkX "x",later "y"],
+  [one,proj "t" "n" none none,checkX "x",later "t"],
+  [one,proj "x" "n" none none,checkX "x",later "x"],
+  [one,proj "t" "n" none none,checkX "x",later "u"],
+  [one,proj "x" "n" none none,checkX "y",later "y"],
+  [one,proj "t" "n" (some "Bool") none,checkX "x",later "y"],
+  [one,proj "x" "n" none (some "Bool"),checkX "x",later "y"]]
+def casesInOrder := badCases ++ [[project "z"],
+  mixed false false "z", mixed true false "z", mixed false true "z", mixed true true "z"]
+
+def annotationName : Option _root_.Surface.TypeExpr → String
+  | some (.mk (.path ⟨[x],_⟩ []) _) => x.text
+  | _ => "-"
+
+def readName : SExpr → String
+  | .mk (.binary _ l r) _ => readName l ++ readName r
+  | .mk (.block (.mk [] e _)) _ => readName e
+  | .mk (.path ⟨[x],_⟩) _ => x.text
+  | _ => "-"
+def localTag : SStmt → List String
+  | .let_ (.mk (.path ⟨[x],_⟩) _) a rhs _ => [x.text,annotationName a,readName rhs]
+  | _ => []
+def coord : SStmt → List String
+  | .let_ _ ann (.mk (.field (.mk (.block (.mk ss _ _)) _) f) _) _ =>
+      annotationName ann :: f.text :: ss.flatMap localTag
+  | .require (.mk (.binary .lt (.mk (.path ⟨[x],_⟩) _) _) _) _ => ["lt",x.text]
+  | .require (.mk (.path ⟨[x],_⟩) _) _ => ["use",x.text]
+  | _ => []
+def coordinates (ss : List SStmt) := ss.map coord
+example : casesInOrder.length = 16 ∧ casesInOrder.Nodup := by
+  constructor
+  · rfl
+  · apply List.Pairwise.of_map (S := (· ≠ ·)) coordinates (fun _ _ ne eq => ne (congrArg coordinates eq))
+    change (casesInOrder.map coordinates).Nodup
+    decide +kernel
+
+def invalid (ss : List SStmt) : Prop :=
+  wellFormed (graphWith ss) ∧ (read (graphWith ss) "demo").isNone
+
+-- Check reads before binding and a Boolean read in numeric position.
+namespace EarlyReads
+
+theorem rejects : ∀ ss ∈ (badCases.take 5), invalid ss := by
+  simp [badCases,invalid]
+  repeat' first | apply And.intro | decide +kernel
+
+theorem independent (ss : List SStmt) (mem : ss ∈ (badCases.take 5)) :
+    ¬ ∃ src, Valid (graphWith ss) "demo" src := by
+  rintro ⟨src,ok⟩
+  have bad := (rejects _ mem).2
+  rw [ok.1] at bad
+  contradiction
+
+theorem lexical : ∀ ss ∈ (badCases.take 5), ActionScope.analyze ⟨180,184⟩ DualTail.empty ss = none := by
+  simp only [badCases,List.take,List.forall_mem_cons,List.not_mem_nil]
+  exact ⟨rfl,rfl,rfl,rfl,rfl,fun _ h => h.elim⟩
+
+end EarlyReads
+
+-- Reject leaking locals, wrong sorts and bad annotations.
+namespace ScopeExit
+
+theorem rejects : ∀ ss ∈ (badCases.drop 5), invalid ss := by
+  simp [badCases,invalid]
+  repeat' first | apply And.intro | decide +kernel
+
+theorem independent (ss : List SStmt) (mem : ss ∈ (badCases.drop 5)) :
+    ¬ ∃ src, Valid (graphWith ss) "demo" src := by
+  rintro ⟨src,ok⟩
+  have bad := (rejects _ mem).2
+  rw [ok.1] at bad
+  contradiction
+
+theorem lexical : ∀ ss ∈ (badCases.drop 5), ActionScope.analyze ⟨180,184⟩ DualTail.empty ss = none := by
+  simp only [badCases,List.drop,List.forall_mem_cons,List.not_mem_nil]
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,fun _ h => h.elim⟩
+
+end ScopeExit
+
+-- A matching inner and outer key can still disagree with the schema.
+namespace WrongKey
+
+theorem rejects : ∀ ss ∈ (casesInOrder.drop 11), invalid ss := by
+  simp [casesInOrder,badCases,invalid]
+  repeat' first | apply And.intro | decide +kernel
+
+theorem independent (ss : List SStmt) (mem : ss ∈ (casesInOrder.drop 11)) :
+    ¬ ∃ src, Valid (graphWith ss) "demo" src := by
+  rintro ⟨src,ok⟩
+  have bad := (rejects _ mem).2
+  rw [ok.1] at bad
+  contradiction
+
+end WrongKey
+
+end Pipeline.Surface.Tr.Fragment.Reuse.Enclosed
 
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment
 open Surface
@@ -1747,7 +2625,54 @@ open Surface
             ``Reuse.fragment_translate,
             ``Reuse.dropped_invariant,
             ``Reuse.Checks.accepted,
-            ``Reuse.Checks.boundary]] do
+            ``Reuse.Checks.boundary],
+      fun () => [``Reuse.LiteralLocals.scanned,
+            ``Reuse.CopyLocals.scanned,
+            ``Reuse.GroupLocals.trees,
+            ``Reuse.TreeLocals.scanned,
+            ``Reuse.GroupLocals.scanned,
+            ``Reuse.FieldTree.info_height,
+            ``Reuse.FieldTree.context,
+            ``Reuse.FieldTree.combine,
+            ``Reuse.FieldLocals.scanned,
+            ``Reuse.Sequence.copies_of_valid,
+            ``Reuse.Sequence.local_of_valid,
+            ``Reuse.LocalTree.height_bound,
+            ``Reuse.Sequence.trees_of_valid,
+            ``Reuse.Sequence.groups_of_valid,
+            ``Reuse.FieldTree.resolved,
+            ``Reuse.Sequence.fields_of_valid],
+      fun () => [``Reuse.Enclosed.Bounds.original,
+            ``Reuse.Enclosed.Bounds.at_limit,
+            ``Reuse.Enclosed.Bounds.boundary,
+            ``Reuse.Enclosed.Bounds.cost,
+            ``Reuse.Enclosed.Layered.original,
+            ``Reuse.Enclosed.Layered.distance,
+            ``Reuse.Enclosed.Layered.lost_group,
+            ``Reuse.Enclosed.Nested.tall_scan,
+            ``Reuse.Enclosed.Nested.tall_boundary,
+            ``Reuse.Enclosed.Nested.tall_kept,
+            ``Reuse.Enclosed.Nested.moved_read,
+            ``Reuse.Enclosed.schedule,
+            ``Reuse.Enclosed.mixed_kept,
+            ``Reuse.Enclosed.mutations,
+            ``Reuse.Enclosed.incoming,
+            ``Reuse.Enclosed.without_outer,
+            ``Reuse.Enclosed.ContextOrder.short_probe,
+            ``Reuse.Enclosed.ContextOrder.branch_ok,
+            ``Reuse.Enclosed.ContextOrder.bad_writes,
+            ``Reuse.Enclosed.schedule_typo,
+            ``Reuse.Enclosed.bad_inner,
+            ``Reuse.Enclosed.Rename.changed_key,
+            ``Reuse.Enclosed.Rename.wrong_key,
+            ``Reuse.Enclosed.EarlyReads.rejects,
+            ``Reuse.Enclosed.EarlyReads.independent,
+            ``Reuse.Enclosed.EarlyReads.lexical,
+            ``Reuse.Enclosed.ScopeExit.rejects,
+            ``Reuse.Enclosed.ScopeExit.independent,
+            ``Reuse.Enclosed.ScopeExit.lexical,
+            ``Reuse.Enclosed.WrongKey.rejects,
+            ``Reuse.Enclosed.WrongKey.independent]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
