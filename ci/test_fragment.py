@@ -84,6 +84,30 @@ class FragmentBuild(unittest.TestCase):
             self.assertIn(f"source={HEAD} surface_ast_dump SHA256={digest}", log.splitlines())
 
 
+class LeanBuildLog(unittest.TestCase):
+    def check_log(self, log: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "build.log"
+            path.write_text(log)
+            return subprocess.run([sys.executable, "-B", "ci/lean_axioms.py", str(path)],
+                                  capture_output=True, text=True)
+
+    def test_composed_and_interop_count_wrapped_and_flat_reports(self):
+        report = "info: 'Example' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+        result = self.check_log(report + report.replace(", ", ",\n "))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2 depends on axioms: [propext, Classical.choice, Quot.sound]\n")
+
+    def test_valid_report_cannot_mask_bad_or_incomplete_reports(self):
+        valid = "info: 'Good' depends on axioms: [propext]\n"
+        for bad in ("[propext,\n unsafeAxiom]", "[propext,\n sorryAx]", "[propext,", "[]"):
+            with self.subTest(bad=bad):
+                result = self.check_log(valid + f"info: 'Bad' depends on axioms: {bad}\n")
+                self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(self.check_log("Build completed successfully.\n").returncode, 0)
+        self.assertNotEqual(self.check_log(valid + "declaration uses 'sorry'\n").returncode, 0)
+
+
 class Transcript(unittest.TestCase):
     def setUp(self):
         self.exporter = "/work/spock/target/release/examples/surface_ast_dump"

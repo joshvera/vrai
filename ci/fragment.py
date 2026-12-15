@@ -6,9 +6,10 @@ from pathlib import Path
 import re
 import sys
 
+from lean_axioms import check_axioms, check_build
+
 HARNESS = Path("formal/Pipeline/scripts/FragmentTest.lean")
 CONTROLS = Path(__file__).with_name("fragment_expected.txt")
-STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 COMMAND = "lake env lean -j1 --run scripts/FragmentTest.lean --experimental-fragment "
 
 
@@ -21,13 +22,6 @@ def declarations(source: str) -> list[str]:
             for n in names]
 
 
-def check_axioms(value: str) -> None:
-    if not re.fullmatch(r"\[(?:[\w.]+(?:, [\w.]+)*)?\]", value):
-        raise ValueError(f"malformed axiom report: {value}")
-    if value != "[]" and not set(value[1:-1].split(", ")) <= STANDARD:
-        raise ValueError(f"unexpected axioms: {value}")
-
-
 def check(log: str, exporter: str, names: list[str]) -> list[str]:
     lines = log.splitlines()
     if any("sorryAx" in line or ("declaration uses" in line and "sorry" in line) for line in lines):
@@ -36,18 +30,8 @@ def check(log: str, exporter: str, names: list[str]) -> list[str]:
     if len(markers) != 1 or lines[markers[0]] != f"{COMMAND}'{exporter}' 'complete'":
         raise ValueError("expected exactly one complete invocation with the built exporter")
     start = markers[0]
-    build = iter(lines[:start])
-    for line in build:
-        if "depends on axioms: " in line:
-            # Lean 4.37 wraps long #print axioms lists after a comma. Only
-            # consume indented continuations within the build output.
-            value = line.split("depends on axioms: ", 1)[1]
-            while value.endswith(","):
-                continuation = next(build, "")
-                if not continuation.startswith(" "):
-                    raise ValueError(f"malformed axiom report: {value}")
-                value += continuation
-            check_axioms(value)
+    check_build(lines[:start])
+    for line in lines[:start]:
         if (re.search(r"\b\w+(?:\.\w+)+: \[.*\]$", line) or line.startswith(("rejected ", "effect "))
                 or any(key in line for key in (" valid {", " accept ok,", " Front.run ", " failed:",
                                                " E[0] ", "ordered-types E,", "source unexpectedly accepted"))):
