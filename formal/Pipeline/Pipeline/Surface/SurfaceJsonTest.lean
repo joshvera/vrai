@@ -11,6 +11,18 @@ private def checks : Except String Unit := do
   let n : Ident := ⟨"x", sp⟩
   let one : Expr := .mk (.int 1) sp
   let two : Expr := .mk (.int 2) sp
+  -- The parser sends Float as a string, even when the suffix determines its type.
+  let literals : List ExprKind := [.floatLit "0.10f32", .charLit 'λ', .strLit "OK"]
+  for k in literals do
+    let raw := encExpr (.mk k sp)
+    let value ← decodeExpr raw
+    unless (encExpr value).compress == raw.compress do throw "scalar literal round trip"
+    if (SurfaceErase.expr value).isOk then throw "unsupported scalar literal erased"
+  let .floatLit "0.10f32" ← decodeExprKind "Float" (.str "0.10f32")
+    | throw "float spelling lost"
+  if (decodeExprKind "Float" (jint 1)).isOk then throw "numeric Float payload accepted"
+  for bad in ["", "ab"] do
+    if (decodeExprKind "Char" (.str bad)).isOk then throw "invalid Char length accepted"
   let arm : Arm := .mk (.mk .wild sp) one sp
   let fallback : Arm := .mk (.mk .wild sp) two sp
   let cond : Expr := .mk (.bool false) sp

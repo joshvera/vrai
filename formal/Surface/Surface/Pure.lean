@@ -159,6 +159,7 @@ mutual
       let es := fun (acc : Array TypeExpr) (xs : List Expr) => xs.foldl e acc
       let args := fun (acc : Array TypeExpr) (xs : List Arg) => xs.foldl (fun acc (.mk _ v) => e acc v) acc
       match k with
+      | .floatLit _ | .charLit _ | .strLit _ => acc
       | .bool _ | .int _ | .bitVec _ | .path _ | .selfValue | .hole => acc
       | .genericPath _ ts _ => ts.foldl (walkTy fuel) acc
       | .tuple xs | .set xs | .seq xs => es acc xs

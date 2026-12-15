@@ -283,12 +283,32 @@ fn unbound_problem(case: &Case) -> FileProblem {
     FileProblem { detail: format!("{}: {message}\n", case.spec), message, location: None }
 }
 
+// Ordinary local checks promise a full-state result. The engine can also search
+// a view quotient, which need not preserve the model's properties. Pure-past
+// safety already refuses views with a more specific error before search.
+fn view_refusal(program: &Program) -> Option<&'static str> {
+    let model = &program.model;
+    model.view.as_ref()?;
+    if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
+        return None;
+    }
+    Some("spock check doesn't check views on the full state graph")
+}
+
 fn explicit(
     loaded: Loaded,
     options: &Options,
     cache: Option<&spock_check::Session<'_>>,
     gpu: bool,
 ) -> CaseRun {
+    if let Some(message) = view_refusal(&loaded.program) {
+        let problem = FileProblem {
+            message: message.to_owned(),
+            detail: format!("{}: {message}\n", loaded.program.model.name),
+            location: None,
+        };
+        return CaseRun::not_run(problem, NotRunCause::Source);
+    }
     let mut notes = Vec::new();
     let gpu_report = if gpu { check_on_gpu(&loaded.program, options, &mut notes) } else { None };
     let (report, cached) = match gpu_report {

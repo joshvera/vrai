@@ -101,6 +101,9 @@ mutual
   def exprKind : Surface.ExprKind → E Pipeline.Surface.Expr
     | .bool b => return .bool b
     | .int n => return .int n
+    | .floatLit _ => throw "Unsupported: float literal"
+    | .charLit _ => throw "Unsupported: char literal"
+    | .strLit _ => throw "Unsupported: string literal"
     | .bitVec s => return .bitvec s
     | .path p => return .path (path p)
     | .genericPath .. => throw "Unsupported: turbofish path"

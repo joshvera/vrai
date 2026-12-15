@@ -58,6 +58,10 @@ mutual
   inductive ExprKind where
     | bool (b : Bool)
     | int (n : Int)
+    /-- Preserve the parser's exact decimal spelling and optional width suffix. -/
+    | floatLit (raw : String)
+    | charLit (value : Char)
+    | strLit (value : String)
     | bitVec (lit : String)
     | path (p : Path)
     | genericPath (path : Path) (typeArgs : List TypeExpr) (member : Option Ident)

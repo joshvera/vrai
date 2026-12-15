@@ -765,6 +765,9 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       | .int n =>
         if let some t ← bvWant n want span then return { ty := t }
         return { ty := .int, lit := some n }
+      | .floatLit _ => err span "unsupported float literal"
+      | .charLit _ => err span "unsupported char literal"
+      | .strLit _ => err span "unsupported string literal"
       | .bitVec raw => match bvLiteral? raw with
         | some t => return { ty := t }
         | none => err span "expected a fixed-width integer type (u8..u64 or i8..i64)"

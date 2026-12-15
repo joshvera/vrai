@@ -174,6 +174,11 @@ mutual
     match k with
       | "Bool" => ExprKind.bool <$> bool v
       | "Int" => ExprKind.int <$> int v
+      | "Float" => ExprKind.floatLit <$> str v
+      | "Char" =>
+        let [c] := (← str v).toList | throw "expected one character"
+        return .charLit c
+      | "Str" => ExprKind.strLit <$> str v
       | "BitVec" => ExprKind.bitVec <$> str v
       | "Path" => ExprKind.path <$> decodePath v
       | "GenericPath" => return .genericPath (← decodePath (← fld v "path")) (← list decodeTypeExpr (← fld v "type_args")) (← opt decodeIdent (← fld v "member"))
@@ -475,6 +480,9 @@ mutual
       let kind := match k with
         | .bool b => tag "Bool" (.bool b)
         | .int n => tag "Int" (jint n)
+        | .floatLit raw => tag "Float" (.str raw)
+        | .charLit c => tag "Char" (.str (String.singleton c))
+        | .strLit x => tag "Str" (.str x)
         | .bitVec l => tag "BitVec" (.str l)
         | .path p => tag "Path" (encPath p)
         | .genericPath p ts m => tag "GenericPath" (obj [("path", encPath p), ("type_args", jlist encTypeExpr ts), ("member", jopt encIdent m)])

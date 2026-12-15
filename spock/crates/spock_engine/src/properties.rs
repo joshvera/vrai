@@ -159,10 +159,14 @@ impl Needs {
     }
 
     /// The setting of `program`'s model `spock check` refuses a property of this kind with,
-    /// if any: [`Needs::refused_by`], where symmetry renames something when the state has
+    /// if any. The ordinary CLI refuses a view quotient before liveness and branching.
+    /// Otherwise use [`Needs::refused_by`], where symmetry renames something when the state has
     /// fields. (The search asks its compiled symmetry, which a state of no slots lacks: one of
     /// maps over empty domains alone differs, and nothing checks such a state's liveness.)
     pub fn check_refuses(self, program: &Program) -> Option<Setting> {
+        if self != Needs::Past && program.model.view.is_some() {
+            return Some(Setting::View);
+        }
         self.refused_by(&program.model, !program.state_fields().is_empty())
     }
 
@@ -199,16 +203,23 @@ impl Needs {
 
 /// `unchecked`'s [`CheckRefuses`]: `spock check` refuses the whole model for the first
 /// refusal it meets, so every property of the list is undecided then, not only the one named.
-/// As in the search, past properties come first, then liveness, then branching.
-/// Name the first property of the refused kind.
+/// Past safety comes first. A view then stops the ordinary CLI check for the
+/// entire model, before the engine's liveness and branching checks.
 fn refused_by_check(unchecked: &mut [Unchecked], program: &Program) {
     let kind = |needs: Needs| {
         let setting = needs.check_refuses(program)?;
         let u = unchecked.iter().find(|u| u.needs == needs)?;
         Some(CheckRefuses { setting, property: u.name.clone() })
     };
-    let first =
-        kind(Needs::Past).or_else(|| kind(Needs::Liveness)).or_else(|| kind(Needs::Branching));
+    let view = || {
+        program.model.view.as_ref()?;
+        let property = unchecked.first()?.name.clone();
+        Some(CheckRefuses { setting: Setting::View, property })
+    };
+    let first = kind(Needs::Past)
+        .or_else(view)
+        .or_else(|| kind(Needs::Liveness))
+        .or_else(|| kind(Needs::Branching));
     for u in unchecked {
         u.check_refuses = first.clone();
     }
