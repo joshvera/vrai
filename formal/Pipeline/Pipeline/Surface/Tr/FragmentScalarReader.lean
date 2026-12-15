@@ -232,7 +232,11 @@ private def method : Read FnItem := do
       pure (some (SelfParam.mk .move (← endSpan)))
   token (chunk% ",\"span\":")
   let extent ← span
-  token (chunk% ",\"type_params\":[]}")
+  -- The pinned exports predate function type parameters. In 0.18 only
+  -- the empty list represents the same monomorphic declaration.
+  if (← peek) == ',' then
+    token (chunk% ",\"type_params\":[]")
+  token (chunk% "}")
   return ⟨false,k,x,self,[],ret,.mk ss tail p,extent,[]⟩
 
 private def ctor : Read CtorDecl := do
