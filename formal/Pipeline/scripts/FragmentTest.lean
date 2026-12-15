@@ -700,13 +700,13 @@ theorem mutations (shadow a : Bool) :
     scan ≠ some ({w with types := w.types.eraseIdx 8},29) ∧
     scan ≠ some ({w with types := w.types.eraseIdx 6},29) ∧
     scan ≠ some ({w with types := w.types.take 8 ++
-      [(⟨141,150⟩,.number),(⟨142,150⟩,.number),(⟨143,149⟩,.number),(⟨143,147⟩,.state),
-       (⟨141,142⟩,.number),(⟨151,154⟩,.number),(⟨151,152⟩,.number),(⟨153,154⟩,.number)] ++
-      w.types.drop 16},29) ∧
+      [(⟨141,150⟩,.number),(⟨142,150⟩,.number),(⟨143,149⟩,.number),
+       (⟨143,147⟩,.state),(⟨141,142⟩,.number),(⟨151,154⟩,.number),
+       (⟨151,152⟩,.number),(⟨153,154⟩,.number)] ++ w.types.drop 16},29) ∧
     scan ≠ some ({w with types := w.types.take 9 ++ [(⟨153,154⟩,.number),(⟨151,152⟩,.number)] ++ w.types.drop 11},29) ∧
     scan ≠ some ({w with types := w.types.take 12 ++
-      [(⟨141,142⟩,.number),(⟨142,150⟩,.number),(⟨143,149⟩,.number),(⟨143,147⟩,.state)] ++
-      w.types.drop 16},29) ∧
+      [(⟨141,142⟩,.number),(⟨142,150⟩,.number),
+       (⟨143,149⟩,.number),(⟨143,147⟩,.state)] ++ w.types.drop 16},29) ∧
     scan ≠ some (w,28) := by
   dsimp only
   rw [(schedule shadow a).1]
@@ -836,8 +836,8 @@ theorem bad_writes :
     hit ≠ some ({written with names := written.names.reverse},28) ∧
     hit ≠ some ({written with types := written.types.eraseIdx 8},28) ∧
     hit ≠ some ({written with types := written.types.take 6 ++
-      [(⟨144,152⟩,.number),(⟨145,151⟩,.number),(⟨145,149⟩,.state),(⟨137,143⟩,.number),(⟨138,142⟩,.number)] ++
-      written.types.drop 11},28) ∧
+      [(⟨144,152⟩,.number),(⟨145,151⟩,.number),(⟨145,149⟩,.state),
+       (⟨137,143⟩,.number),(⟨138,142⟩,.number)] ++ written.types.drop 11},28) ∧
     hit ≠ some ({written with types := written.types.take 11 ++
       [(⟨130,131⟩,.number),(⟨132,136⟩,.number)] ++ written.types.drop 13},28) := by
   have h : ActionScope.analyze ⟨180,184⟩ DualTail.empty branch = some (written,28) := rfl
