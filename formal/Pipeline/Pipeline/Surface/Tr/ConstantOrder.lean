@@ -1364,22 +1364,35 @@ theorem rowOfEdge (ds : Defs) (t : St) (resolve : Nat → String → String)
     rw [getElem!_pos ds j h]
   · simp [h]
 
+/-- Membership describes the graph. The work bound also counts occurrences. -/
+def RowsNodup (rows : Edges) : Prop := ∀ i, i < rows.size → rows[i]!.Nodup
+
+/-- Repeated mentions still select each declaration index at most once. -/
+theorem rowOfNodup (ds : Defs) (resolve : Nat → String → String) (d : ConstDef) :
+    (rowOf ds resolve d).Nodup := by
+  unfold rowOf
+  exact List.Nodup.sublist List.filter_sublist List.nodup_range
+
 /-- No success or resolution hypothesis on the checker, even for aliases. -/
 theorem actualRows (s : St) (g : Overrides) (ds : Defs) (t : St) :
-    ∃ rows, ((rowStage s g ds).read).run t = .ok (rows, t) ∧ DependencyRows ds rows t := by
+    ∃ rows, ((rowStage s g ds).read).run t = .ok (rows, t) ∧
+      DependencyRows ds rows t ∧ RowsNodup rows := by
   let resolve := fun u n =>
     Classical.choose (qualificationTotal {t with cur := u} (depPath n))
   have read : ∀ u name, (Check.qualify (depPath name)).run {t with cur := u} =
       .ok (resolve u name, {t with cur := u}) :=
     fun u name => Classical.choose_spec (qualificationTotal {t with cur := u} (depPath name))
   let f := fun p : String × ConstDef => rowOf ds resolve p.2
-  refine ⟨ds.map f, ?_, Array.size_map, ?_⟩
+  refine ⟨ds.map f, ?_, ⟨Array.size_map, ?_⟩, ?_⟩
   · rw [rowAction]
     exact arrayReadOnly t (rowRead ds) f (rowOfRead ds t resolve read) ds
   · intro i hi j
     have hr : i < (ds.map f).size := by simpa using hi
     rw [getElem!_pos _ i hr, Array.getElem_map, getElem!_pos ds i hi]
     exact rowOfEdge ds t resolve read _ j
+  · intro i hi
+    rw [getElem!_pos _ i hi, Array.getElem_map]
+    exact rowOfNodup ds resolve _
 
 /-- A successful bind necessarily ran its continuation. -/
 theorem ranContinuation {α β : Type} {s t : St} {f : Check.M α} {k : α → Check.M β}
@@ -1402,7 +1415,7 @@ theorem preparedRows {s : St} {g : Overrides} {ds : Defs} {rows : Edges} {u : St
   unfold prepare collectStages at collected
   obtain ⟨given, v, defs⟩ := ranContinuation collected
   obtain ⟨items, w, last⟩ := ranContinuation defs
-  obtain ⟨actual, ran, spec⟩ := actualRows s given items w
+  obtain ⟨actual, ran, spec, _⟩ := actualRows s given items w
   rw [StateT.run_bind, ran] at last
   change (Except.ok ((given, items, actual), w) : Except Check.Diag _) =
     .ok ((g, ds, rows), u) at last
@@ -1720,19 +1733,19 @@ theorem inlineDefinitions {s : St} (src : InlineSource s) :
 
 theorem prepareInline {s : St} (src : InlineSource s) :
     ∃ rows, (prepare s).run s = .ok (([], sourceDefs s, rows), s) ∧
-      DependencyRows (sourceDefs s) rows s := by
-  obtain ⟨rows, read, deps⟩ := actualRows s [] (sourceDefs s) s
-  refine ⟨rows, ?_, deps⟩
+      DependencyRows (sourceDefs s) rows s ∧ RowsNodup rows := by
+  obtain ⟨rows, read, deps, unique⟩ := actualRows s [] (sourceDefs s) s
+  refine ⟨rows, ?_, deps, unique⟩
   unfold prepare collectStages
   refine runNext [] (emptyOverrides src) ?_
   refine runNext (sourceDefs s) (inlineDefinitions src) ?_
   exact runNext rows read rfl
 
 /-- An independent work bound for the graph described by the source.
-This quantifies over rows satisfying the edge specification, without
-assuming the declaration pass or even its collection prefix succeeds. -/
+Only duplicate-free rows are relevant: the checker filters a range of
+indices, while work counts every occurrence. No run is assumed. -/
 def SourceBudget (s : St) : Prop :=
-  ∀ rows, DependencyRows (sourceDefs s) rows s →
+  ∀ rows, DependencyRows (sourceDefs s) rows s → RowsNodup rows →
     ∃ w : Nat → Nat, Budget rows.size (fun i => rows[i]!) w ∧
       ∀ i, i < (sourceDefs s).size → w i < checkDepth
 
@@ -1742,14 +1755,14 @@ theorem declareInline {s : St} (src : InlineSource s) (empty : s.constOrder = []
       DependencyRows (sourceDefs s) rows s ∧ KeyOrder (sourceDefs s) rows s out ∧
       out.constOrder.Nodup ∧ ∀ k ∈ out.constOrder, ∃ i, i < (sourceDefs s).size ∧
         keyAt (sourceDefs s) i = k ∧ out.consts.get? k = some (sourceDefs s)[i]!.2 := by
-  obtain ⟨rows, collected, deps⟩ := prepareInline src
+  obtain ⟨rows, collected, deps, unique⟩ := prepareInline src
   have result := declareDependencies s (by
     intro g ds graph t h
     rw [collected] at h
     simp only [Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨⟨_, hd, hg⟩, ht⟩ := h
     subst ds graph t
-    exact ranked _ deps)
+    exact ranked _ deps unique)
   rw [collected] at result
   obtain ⟨out, ran, order, _⟩ := result
   exact ⟨rows, out, ran, deps, order, initializerKeys order empty (sourceUnique src)⟩
@@ -1817,5 +1830,166 @@ theorem inlineAgreement {s : St} (src : InlineSource s) (empty : s.constOrder = 
   rw [aKey] at schedule
   rw [bKey] at before
   exact ⟨after, checked, wrote, l, r, schedule, before⟩
+
+end Pipeline.Surface.Tr.ConstantOrder
+
+namespace Pipeline.Surface.Tr.ConstantOrder
+open _root_.Surface _root_.Surface.Check
+
+theorem workPerm (w : Nat → Nat) {xs ys : List Nat} (p : List.Perm xs ys) :
+    work w xs = work w ys := by
+  induction p with
+  | nil => rfl
+  | cons x _ ih => simp only [work, ih]
+  | swap x y xs => simp only [work]; omega
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+
+/-- One duplicate-free representation suffices. Every other duplicate-free
+representation has the same work by permutation, independently of DFS. -/
+theorem sourceBudgetOfRows {s : St} {actual : Edges}
+    (spec : DependencyRows (sourceDefs s) actual s) (unique : RowsNodup actual)
+    (w : Nat → Nat) (budget : Budget actual.size (fun i => actual[i]!) w)
+    (room : ∀ i, i < (sourceDefs s).size → w i < checkDepth) : SourceBudget s := by
+  intro rows other distinct
+  refine ⟨w, ⟨?_, ?_⟩, room⟩
+  · intro i hi j hj
+    rw [other.size] at hi ⊢
+    exact ((other.edge i hi j).mp hj).1
+  · intro i hi
+    have bound : i < (sourceDefs s).size := by rw [← other.size]; exact hi
+    have inside : i < actual.size := by rw [spec.size]; exact bound
+    have perm : List.Perm rows[i]! actual[i]! := by
+      apply (List.perm_ext_iff_of_nodup (distinct i hi) (unique i inside)).mpr
+      intro j
+      exact (other.edge i bound j).trans (spec.edge i bound j).symm
+    change 2 + work w rows[i]! ≤ w i
+    rw [workPerm w perm]
+    exact budget.pays i inside
+
+theorem edgeInlineSource (v : Bool) (p q : Span) (old : History) :
+    InlineSource (edgeStart v p q old) := by
+  constructor
+  · intro e he
+    change e ∈ ([] : List ModelEntry) at he
+    cases he
+  · intro u hu c hc
+    change u < 1 at hu
+    have eq : u = 0 := by omega
+    subst u
+    change c ∈ [dependentItem p, literalItem v q] at hc
+    rcases List.mem_cons.mp hc with first | second
+    · subst c
+      exact ⟨bRef p, rfl⟩
+    · have last := List.mem_singleton.mp second
+      subst c
+      exact ⟨.mk (.bool v) q, rfl⟩
+  · intro u hu
+    change u < 1 at hu
+    have eq : u = 0 := by omega
+    subst u
+    change ["a", "b"].Nodup
+    decide
+  · intro u hu k hk different
+    change u < 1 at hu
+    change k < 1 at hk
+    exact False.elim (different (by omega))
+
+theorem edgeDescription (v : Bool) (p q : Span) (old : History) :
+    DependencyRows (sourceDefs (edgeStart v p q old)) #[[1], []] (edgeStart v p q old) := by
+  have collected : (prepare (edgeStart v p q old)).run (edgeStart v p q old) =
+      .ok (([], (edgeDefs v p q).toArray, #[[1], []]), edgeStart v p q old) := by
+    unfold prepare collectStages
+    refine runNext ([] : Overrides) ?_ ?_
+    · rfl
+    refine runNext (edgeDefs v p q).toArray ?_ ?_
+    · rfl
+    refine runNext (#[[1], []] : Edges) ?_ rfl
+    rw [rowAction]
+    simp only [Array.map, Array.mapM_eq_mapM_toList, edgeDefs, List.mapM_cons, List.mapM_nil,
+      rowRead, mentions, parentDef, childDef, Option.map_some, Option.getD_some,
+      literalNames, referenceNames, depPath, splitReference, List.map_cons, List.map_nil,
+      qualifySingle, pure_bind] <;> rfl
+  exact preparedRows collected
+
+/-- The original membership test accepts even 49999 copies of the edge.
+The extra condition excludes this whole family without expanding the list. -/
+theorem rejectRepeatedEdge (v : Bool) (p q : Span) (old : History) (n : Nat) (many : 1 < n) :
+    DependencyRows (sourceDefs (edgeStart v p q old)) #[List.replicate n 1, []]
+      (edgeStart v p q old) ∧ ¬ RowsNodup #[List.replicate n 1, []] := by
+  have spec := edgeDescription v p q old
+  refine ⟨⟨spec.size, ?_⟩, ?_⟩
+  · intro i hi j
+    refine Iff.trans ?_ (spec.edge i hi j)
+    rw [← spec.size] at hi
+    change i < 2 at hi
+    have casesTwo : i = 0 ∨ i = 1 := by omega
+    rcases casesTwo with rfl | rfl
+    · change j ∈ List.replicate n 1 ↔ j ∈ [1]
+      rw [List.mem_replicate, List.mem_singleton]
+      exact and_iff_right (by omega)
+    · exact Iff.rfl
+  · intro unique
+    have h : (List.replicate n (1 : Nat)).Nodup := unique 0 (by change 0 < 2; decide)
+    exact Nat.not_le_of_lt many (List.nodup_replicate.mp h)
+
+/-- The parent pays four ticks and the leaf pays two. -/
+theorem edgeSourceBudget (v : Bool) (p q : Span) (old : History) :
+    SourceBudget (edgeStart v p q old) := by
+  have two (i : Nat) (hi : i < 2) : i = 0 ∨ i = 1 := by omega
+  refine sourceBudgetOfRows (edgeDescription v p q old) ?_
+    (fun i => if i = 1 then 2 else 4) ?_ ?_
+  · intro i hi
+    rcases two i hi with rfl | rfl
+    · change ([1] : List Nat).Nodup
+      decide
+    · exact List.nodup_nil
+  · constructor
+    · intro i hi k hk
+      rcases two i hi with rfl | rfl
+      · change k ∈ [1] at hk
+        change k < 2
+        rw [List.mem_singleton.mp hk]
+        decide
+      · change k ∈ ([] : List Nat) at hk
+        cases hk
+    · intro i hi
+      rcases two i hi with rfl | rfl
+      · exact (sharedLeaf 1).pays 0 (by decide)
+      · exact (sharedLeaf 1).pays 1 (by decide)
+  · intro i _
+    change (if i = 1 then 2 else 4) < checkDepth
+    split <;> decide
+
+def edgeCached (v : Bool) (p q : Span) (old : History) : St :=
+  let t := edgeTable v p q old
+  {t with constTys := t.constTys.insert childKey .bool}
+
+/-- Exercise the combined theorem on a real forward reference, including
+the later read. The only supplied type information is a Boolean cache entry. -/
+theorem edgeInlineAgreement (v : Bool) (p q : Span) (old : History) :
+    (Check.declareConsts true).run (edgeStart v p q old) = .ok ((), edgeTable v p q old) ∧
+    ∃ after : St,
+      (pathExprAt 2 ⟨[⟨"b", p⟩], p⟩ (some .bool)).run (edgeCached v p q old) =
+        .ok ({ty := .bool}, after) ∧
+      after.resAt.get? (0, p.lo, p.hi) = some (.const childKey) ∧
+      ∃ l r : List String, (edgeTable v p q old).constOrder = l ++ rootKey :: r ∧ childKey ∈ l := by
+  have ha : dependentItem p ∈ itemsAt (edgeStart v p q old) 0 := by
+    change dependentItem p ∈ [dependentItem p, literalItem v q]
+    exact List.mem_cons_self
+  have hb : literalItem v q ∈ itemsAt (edgeStart v p q old) 0 := by
+    change literalItem v q ∈ [dependentItem p, literalItem v q]
+    exact List.mem_cons.mpr (.inr (List.mem_singleton_self _))
+  obtain ⟨out, ran, _, check⟩ :=
+    inlineAgreement (edgeInlineSource v p q old) rfl (edgeSourceBudget v p q old)
+      0 (by change 0 < 1; decide) (dependentItem p) (literalItem v q) ha hb
+      ⟨"b", p⟩ p p rfl rfl splitReference
+  rw [dependencyFirst] at ran
+  have same : edgeTable v p q old = out := (Prod.mk.inj (Except.ok.inj ran)).2
+  subst out
+  have cached : (edgeCached v p q old).constTys.get? childKey = some .bool := by
+    change ((edgeTable v p q old).constTys.insert childKey .bool).get? childKey = _
+    rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert_self]
+  exact ⟨dependencyFirst v p q old,
+    check (edgeCached v p q old) rfl rfl rfl rfl rfl rfl rfl .bool cached (some .bool) 0⟩
 
 end Pipeline.Surface.Tr.ConstantOrder

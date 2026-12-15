@@ -86,6 +86,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.ConstantOrder.rowAction,
   ``Pipeline.Surface.Tr.ConstantOrder.rowOfRead,
   ``Pipeline.Surface.Tr.ConstantOrder.rowOfEdge,
+  ``Pipeline.Surface.Tr.ConstantOrder.rowOfNodup,
   ``Pipeline.Surface.Tr.ConstantOrder.actualRows,
   ``Pipeline.Surface.Tr.ConstantOrder.ranContinuation,
   ``Pipeline.Surface.Tr.ConstantOrder.preparedRows,
@@ -109,6 +110,14 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.ConstantOrder.rejectSourceAlias,
   ``Pipeline.Surface.Tr.ConstantOrder.sourceSlot,
   ``Pipeline.Surface.Tr.ConstantOrder.inlineAgreement,
+  -- #273: duplicate-free rows and a cached Boolean forward reference
+  ``Pipeline.Surface.Tr.ConstantOrder.workPerm,
+  ``Pipeline.Surface.Tr.ConstantOrder.sourceBudgetOfRows,
+  ``Pipeline.Surface.Tr.ConstantOrder.edgeInlineSource,
+  ``Pipeline.Surface.Tr.ConstantOrder.edgeDescription,
+  ``Pipeline.Surface.Tr.ConstantOrder.rejectRepeatedEdge,
+  ``Pipeline.Surface.Tr.ConstantOrder.edgeSourceBudget,
+  ``Pipeline.Surface.Tr.ConstantOrder.edgeInlineAgreement,
   -- M3: the lowering to spock_ir and its adequacy, and the verdicts through the IR
   ``Pipeline.IR.cmp_enc, ``Pipeline.IR.enc_inj, ``Pipeline.IR.EnvRel.put_fresh,
   ``Pipeline.IR.sim_e, ``Pipeline.IR.sim_a, ``Pipeline.IR.lowerModel_lowers,
