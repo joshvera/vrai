@@ -73,6 +73,34 @@ class Evidence(unittest.TestCase):
             files["prerequisites.json"]["sha256"] = "DO_NOT_EMIT"
             self.assertRaises(ValueError, report.summary, Path("empty"), False)
 
+    def test_failed_parent_interval_exposes_only_a_bound_code(self):
+        build = {"exit": 0, "sha256": "a"*64, "command": ["DO_NOT_EMIT"]}
+        stop = {"check": "origin", "build": build["sha256"]}
+        files = {stage+".json": build for stage in report.STAGES[:3]}
+        files["parent-stop.json"] = stop
+        files["parent-preflight.json"] = {
+            "subject": gate.PARENT, "stage": "parent", "manifest": gate.LOCK, "git": gate.PINS["git"],
+            "source": gate.SOURCE[gate.PARENT], "audit": gate.AUDIT, "compiler": "d"*40}
+
+        def read(path):
+            return files[path.name], "b"*64
+
+        with patch.object(report, "record", read), patch.object(Path, "exists", lambda p: p.name in files):
+            data = report.summary(Path("empty"), False)
+            self.assertEqual(data.get("parent_stop"), "origin")
+            self.assertEqual(data["status"], "failed")
+            self.assertEqual(data["rows"], {})
+            self.assertNotIn("DO_NOT_EMIT", json.dumps(data))
+            self.assertRaises(ValueError, report.summary, Path("empty"), True)
+            for changed in ({"check": "DO_NOT_EMIT"}, {"check": []}, {"build": "f"*64},
+                            {"extra": "DO_NOT_EMIT"}):
+                with self.subTest(changed=changed), patch.dict(stop, changed):
+                    self.assertRaises(ValueError, report.summary, Path("empty"), False)
+            with patch.dict(files, {"parent-lake-lean.json": build}):
+                self.assertRaises(ValueError, report.summary, Path("empty"), False)
+            with patch.dict(build, exit=1):
+                self.assertRaises(ValueError, report.summary, Path("empty"), False)
+
     def test_report_binds_original_rows(self):
         # Keep simulated receipts and reports entirely in memory.
         files = {}
@@ -109,7 +137,7 @@ class Evidence(unittest.TestCase):
             env = dict(RUNNER_TEMP="work", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1", OUTCOME="success")
             with patch.dict(os.environ, env), patch.object(Path, "open", access), \
                  patch.object(Path, "resolve", lambda p, strict: p), \
-                 patch.object(Path, "exists", return_value=True), patch.object(Path, "is_file", return_value=True):
+                 patch.object(Path, "exists", lambda p: p.name in files), patch.object(Path, "is_file", return_value=True):
                 if code:
                     with self.assertRaises(SystemExit) as exit_status:
                         report.main()

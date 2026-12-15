@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gate import ANCHOR, AUDIT, HEAD, LOCK, NEW, OLD, PARENT, PINS, SOURCE, ALLOWED, digest, require
+from hosted import PARENT_STOPS
 from runner import RELEASE
 from limits import MAX_BYTES
 
@@ -57,6 +58,17 @@ def summary(work, success):
             require(type(code) is int and -255 <= code <= 255 and
                     re.fullmatch("[0-9a-f]{64}", data["sha256"]), "invalid command record")
             result["commands"][tag] = {"exit": code, "log_sha256": data["sha256"]}
+    stop = checks/"parent-stop.json"
+    if stop.exists():
+        data, _ = record(stop)
+        commands = result["commands"]
+        code = data["check"]
+        require(not success and set(result["preflight"]) == {"parent"}
+                and set(commands) == set(STAGES[:3]) and all(c["exit"] == 0 for c in commands.values())
+                and type(code) is str and code in PARENT_STOPS
+                and data == {"check": code, "build": commands["parent"]["log_sha256"]},
+                "invalid parent stop")
+        result["parent_stop"] = code
     if success:
         require(len(result["started"]) == 5, "missing stage marker")
         final, _ = record(work/"complete.json")
