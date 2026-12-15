@@ -10,7 +10,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 ENV = {"SPOCK_VM": "1", "SPOCK_PACK": "0", "SPOCK_SROA": "0", "SPOCK_FLAT": "0"}
-ARGS = ("check capture.spock --root . --model demo --workers 1 --no-config "
+ARGS = ("check capture.spock --root . --model demo --workers 1 --local --no-config "
         "--no-cache --no-gpu --ignore-expect --json").split()
 # Spock 0.18 ast_dump --inventory bytes for the two FragmentScalarPins inputs.
 GRAPHS = {
