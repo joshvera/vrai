@@ -344,6 +344,7 @@ experimental-preservation:
     Cases.Receiver.reachable_overflow
     Cases.Trace.scalar_safety Cases.ChoiceList.safe_cycle Cases.survivor_gap
     ChoiceShape.Forest.append ChoiceShape.Forest.all Cases.ForestStep.plain Cases.ForestStep.selected
+    Cases.ForestStep.withPair Cases.ForestStep.paired Cases.ForestStep.receiver_control Cases.ForestStep.error_control
     Cases.DirectSafety.Supports.trace Cases.DirectSafety.Supports.constant Cases.DirectSafety.Supports.safety
     Cases.DirectSafety.supported Cases.DirectSafety.withGuard Cases.DirectSafety.guarded_control
     Cases.DirectSafety.touching_control
@@ -1682,7 +1683,7 @@ experimental-preservation:
             reuse[name] = required
     audits.extend(reuse)
 
-    if len(reuse) != 255 or len(set(audits)) != 1418 or len(set(observations)) != 709:
+    if len(reuse) != 255 or len(set(audits)) != 1429 or len(set(observations)) != 709:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}

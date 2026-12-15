@@ -663,6 +663,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Receiver.reachable_overflow,
       ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap,
       ``ChoiceShape.Forest.append, ``ChoiceShape.Forest.all, ``ForestStep.plain, ``ForestStep.selected,
+      ``ForestStep.withPair, ``ForestStep.paired, ``ForestStep.receiver_control, ``ForestStep.error_control,
       ``DirectSafety.Supports.trace, ``DirectSafety.Supports.constant, ``DirectSafety.Supports.safety,
       ``DirectSafety.supported, ``DirectSafety.withGuard, ``DirectSafety.guarded_control,
       ``DirectSafety.touching_control,
