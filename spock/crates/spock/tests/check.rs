@@ -59,6 +59,42 @@ fn a_report_counts_the_states_of_each_depth() {
 }
 
 #[test]
+fn a_distinct_budget_finishes_initial_enumeration_on_every_worker_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("initial.spock");
+    std::fs::write(
+        &spec,
+        "struct State { n: Int }
+         impl State {
+             action init() -> State { any n in 0..8 { State { n: n } } }
+             action next(self) -> State { self }
+         }
+         model m { init = State::init; next = State::next; }",
+    )
+    .unwrap();
+    for workers in ["1", "4"] {
+        let run = Command::new(env!("CARGO_BIN_EXE_spock"))
+            .arg("check")
+            .arg(&spec)
+            .args([
+                "--workers",
+                workers,
+                "--max-distinct",
+                "1",
+                "--no-cache",
+                "--json",
+                "--ignore-expect",
+            ])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(run.status.code(), Some(20), "{report}");
+        assert_eq!(report["outcome"]["cause"], "budget");
+        assert_eq!(report["distinct_by_depth"], json!([8]), "{workers} workers: {report}");
+    }
+}
+
+#[test]
 fn a_complete_run_says_how_much_it_explored() {
     let run = spock(&["check", "specs/two_phase.spock"]);
     assert_eq!(run.code, 0, "{}", run.stderr);

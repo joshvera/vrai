@@ -87,26 +87,53 @@ fn write_spec(dir: &Path) -> std::path::PathBuf {
 #[test]
 fn trace_gen_and_check_roundtrip_all_strategies() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let spec = write_spec(tmp.path());
+    let spec = write_transport_spec(tmp.path());
+    roundtrip(tmp.path(), &spec);
+}
 
+#[test]
+fn ghost_traces_follow_the_lowering_profile() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let spec = write_spec(tmp.path());
+    match spock_types::load("ledger.spock", LEDGER_SPEC, Some("small")) {
+        Ok(program) => {
+            assert!(program.state_fields().iter().any(|f| f.name == "#ever_reserved"));
+            roundtrip(tmp.path(), &spec);
+        }
+        Err(d) => {
+            assert_eq!(d.message, "unsupported ghost fields");
+            for strategy in ["coverage", "random", "bfs"] {
+                let out = generate(&spec, strategy);
+                assert_eq!(out.status.code(), Some(150));
+                assert!(String::from_utf8_lossy(&out.stderr).contains(&d.message));
+                assert!(out.stdout.is_empty(), "unexpected trace for {strategy}");
+            }
+        }
+    }
+}
+
+fn generate(spec: &Path, strategy: &str) -> std::process::Output {
+    Command::new(spock_bin())
+        .args(["trace", "gen"])
+        .arg(spec)
+        .args([
+            "--strategy",
+            strategy,
+            "--count",
+            "1",
+            "--steps",
+            "10",
+            "--seed",
+            "42",
+            "--no-daemon",
+        ])
+        .output()
+        .expect("run spock trace gen")
+}
+
+fn roundtrip(dir: &Path, spec: &Path) {
     for strategy in ["coverage", "random", "bfs"] {
-        let out = Command::new(spock_bin())
-            .args([
-                "trace",
-                "gen",
-                spec.to_str().unwrap(),
-                "--strategy",
-                strategy,
-                "--count",
-                "1",
-                "--steps",
-                "10",
-                "--seed",
-                "42",
-                "--no-daemon",
-            ])
-            .output()
-            .expect("run spock trace gen");
+        let out = generate(spec, strategy);
         assert!(
             out.status.success(),
             "trace gen ({strategy}) failed: {}",
@@ -136,7 +163,7 @@ fn trace_gen_and_check_roundtrip_all_strategies() {
     }
 
     // Legacy `spock trace <spec> <trace>` (without `check` subcommand) must keep working.
-    let trace_file = tmp.path().join("legacy.ndjson");
+    let trace_file = dir.join("legacy.ndjson");
     fs::write(
         &trace_file,
         "{\"action\":\"State::init\",\"state\":{\"free\":2,\"held\":0}}\n\
@@ -162,7 +189,6 @@ fn trace_gen_and_check_roundtrip_all_strategies() {
 }
 
 // Keep transport checks independent of experimental ghost fields.
-#[cfg(unix)]
 fn write_transport_spec(dir: &Path) -> std::path::PathBuf {
     let path = dir.join("ledger.spock");
     fs::write(
