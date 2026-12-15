@@ -1426,6 +1426,8 @@ struct ShardResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ExecCmdRequest {
+    // Public routes supply the command. Internal execution still validates it.
+    #[serde(default)]
     command: String, // "check" | "prove"
     files: Vec<ArtifactRef>,
     #[serde(default)]
@@ -1446,6 +1448,134 @@ struct ExecCmdRequest {
     tags: Vec<String>,
     #[serde(default)]
     min_spock_version: Option<String>,
+}
+
+// The public check endpoint accepts the same structured selectors as the
+// cloud runner. Internal execution and older mesh clients use argv instead.
+#[derive(Deserialize)]
+struct DistributedCheck {
+    #[serde(flatten)]
+    request: ExecCmdRequest,
+    #[serde(default)]
+    json: bool,
+    #[serde(default)]
+    quiet: bool,
+    #[serde(default)]
+    ignore_expect: bool,
+    #[serde(default)]
+    no_cache: bool,
+    workers: Option<u64>,
+    max_distinct: Option<u64>,
+    #[serde(default)]
+    symbolic: bool,
+    depth: Option<usize>,
+    solver: Option<String>,
+    timeout: Option<u64>,
+    #[serde(default)]
+    dump_smt: bool,
+    #[serde(default)]
+    exact: bool,
+    #[serde(default)]
+    coi: bool,
+    #[serde(default)]
+    por: bool,
+    #[serde(default)]
+    no_coi: bool,
+    #[serde(default)]
+    no_por: bool,
+}
+
+impl DistributedCheck {
+    // Normalize once, before placement. The serialized peer request carries
+    // the same argv as local execution and no second copy of the selectors.
+    fn into_exec(mut self) -> ExecCmdRequest {
+        let mut args = Vec::new();
+        for (enabled, flag) in [
+            (self.json, "--json"),
+            (self.quiet, "--quiet"),
+            (self.ignore_expect, "--ignore-expect"),
+            (self.no_cache, "--no-cache"),
+        ] {
+            if enabled {
+                args.push(flag.to_owned());
+            }
+        }
+        if let Some(workers) = self.workers {
+            args.extend(["--workers".to_owned(), workers.to_string()]);
+        }
+        if let Some(limit) = self.max_distinct {
+            args.extend(["--max-distinct".to_owned(), limit.to_string()]);
+        }
+        if self.symbolic {
+            args.push("--symbolic".to_owned());
+            if let Some(depth) = self.depth {
+                args.extend(["--depth".to_owned(), depth.to_string()]);
+            }
+            if let Some(solver) = self.solver {
+                args.extend(["--solver".to_owned(), solver]);
+            }
+            if let Some(timeout) = self.timeout {
+                args.extend(["--timeout".to_owned(), timeout.to_string()]);
+            }
+            if self.dump_smt {
+                args.push("--dump-smt".to_owned());
+            }
+        } else if self.exact {
+            args.push("--exact".to_owned());
+        } else {
+            if self.no_coi {
+                args.push("--no-coi".to_owned());
+            } else if self.coi {
+                args.push("--coi".to_owned());
+            }
+            if self.no_por {
+                args.push("--no-por".to_owned());
+            } else if self.por {
+                args.push("--por".to_owned());
+            }
+        }
+        args.append(&mut self.request.args);
+        self.request.args = args;
+        self.request
+    }
+}
+
+fn decode_distributed_cmd(command: &str, body: &[u8]) -> Result<ExecCmdRequest, serde_json::Error> {
+    let mut req = if command == "check" {
+        serde_json::from_slice::<DistributedCheck>(body)?.into_exec()
+    } else {
+        serde_json::from_slice(body)?
+    };
+    req.command = command.to_owned();
+    Ok(req)
+}
+
+fn command_args(req: &ExecCmdRequest, work: &Path) -> Result<Vec<String>, String> {
+    let mut args = vec![req.command.clone(), "--local".to_owned()];
+    if !req.paths.is_empty() {
+        for p in &req.paths {
+            let abs = safe_join(work, p)?;
+            args.push(abs.to_string_lossy().into_owned());
+        }
+    } else if !req.spec.is_empty() {
+        let spec_path = safe_join(work, &req.spec)?;
+        args.push(spec_path.to_string_lossy().into_owned());
+    }
+    if let Some(ref model) = req.model {
+        args.push("--model".to_owned());
+        args.push(model.clone());
+    }
+    if let Some(ref filter) = req.filter {
+        args.push("--filter".to_owned());
+        args.push(filter.clone());
+    }
+    if let Some(ref root) = req.root {
+        let r = safe_join(work, root)?;
+        args.push("--root".to_owned());
+        args.push(r.to_string_lossy().into_owned());
+    }
+    args.extend(req.args.iter().cloned());
+    Ok(args)
 }
 
 // ---------------------------------------------------------------------------
@@ -1944,30 +2074,7 @@ fn execute_cmd_locally(state: &MeshState, req: &ExecCmdRequest) -> Result<Value,
     let work = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
     materialize_files(state, work.path(), &req.files, &[])?;
 
-    let mut args = vec![req.command.clone(), "--local".to_owned()];
-    if !req.paths.is_empty() {
-        for p in &req.paths {
-            let abs = safe_join(work.path(), p)?;
-            args.push(abs.to_string_lossy().into_owned());
-        }
-    } else if !req.spec.is_empty() {
-        let spec_path = safe_join(work.path(), &req.spec)?;
-        args.push(spec_path.to_string_lossy().into_owned());
-    }
-    if let Some(ref model) = req.model {
-        args.push("--model".to_owned());
-        args.push(model.clone());
-    }
-    if let Some(ref filter) = req.filter {
-        args.push("--filter".to_owned());
-        args.push(filter.clone());
-    }
-    if let Some(ref root) = req.root {
-        let r = safe_join(work.path(), root)?;
-        args.push("--root".to_owned());
-        args.push(r.to_string_lossy().into_owned());
-    }
-    args.extend(req.args.iter().cloned());
+    let args = command_args(req, work.path())?;
 
     let (exit_code, stdout, stderr) = run_spock_subprocess(
         state,
@@ -2368,36 +2475,16 @@ fn route_distributed_cmd(
     body: &[u8],
     state: &MeshState,
 ) -> io::Result<()> {
-    let mut req: ExecCmdRequest = match serde_json::from_slice(body) {
-        Ok(r) => r,
-        Err(_) => {
-            // Also accept CloudCheckRequest / CloudProveRequest without `command` field.
-            let val: Value = match serde_json::from_slice(body) {
-                Ok(v) => v,
-                Err(e) => {
-                    return write_http_json(
-                        stream,
-                        400,
-                        &json!({ "error": format!("invalid JSON: {e}") }),
-                    );
-                }
-            };
-            ExecCmdRequest {
-                command: command.to_owned(),
-                files: serde_json::from_value(val["files"].clone()).unwrap_or_default(),
-                spec: val["spec"].as_str().unwrap_or("").to_owned(),
-                paths: serde_json::from_value(val["paths"].clone()).unwrap_or_default(),
-                model: val["model"].as_str().map(str::to_owned),
-                filter: val["filter"].as_str().map(str::to_owned),
-                root: val["root"].as_str().map(str::to_owned),
-                args: serde_json::from_value(val["args"].clone()).unwrap_or_default(),
-                node: val["node"].as_str().map(str::to_owned),
-                tags: serde_json::from_value(val["tags"].clone()).unwrap_or_default(),
-                min_spock_version: val["min_spock_version"].as_str().map(str::to_owned),
-            }
+    let req = match decode_distributed_cmd(command, body) {
+        Ok(req) => req,
+        Err(e) => {
+            return write_http_json(
+                stream,
+                400,
+                &json!({ "error": format!("invalid {command} request: {e}") }),
+            );
         }
     };
-    req.command = command.to_owned();
 
     let filter = PlacementFilter {
         node: req.node.clone(),
@@ -2945,4 +3032,133 @@ fn write_file_0600(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod check_routing_tests {
+    use super::*;
+
+    // Exercise the public JSON boundary and the actual serialized peer hop.
+    fn check_args(body: Value) -> Vec<String> {
+        let req = decode_distributed_cmd("check", &serde_json::to_vec(&body).unwrap()).unwrap();
+        let work = Path::new("work");
+        let local = command_args(&req, work).unwrap();
+        let peer: ExecCmdRequest =
+            serde_json::from_slice(&serde_json::to_vec(&req).unwrap()).unwrap();
+        assert_eq!(command_args(&peer, work).unwrap(), local);
+        assert_eq!(&local[..2], ["check", "--local"]);
+        local.into_iter().skip(2).collect()
+    }
+
+    #[test]
+    fn mesh_preserves_opt_ins_and_overrides() {
+        for (coi, por, expected) in [
+            (false, false, vec!["--exact"]),
+            (true, false, vec!["--coi", "--no-por"]),
+            (false, true, vec!["--no-coi", "--por"]),
+            (true, true, vec!["--coi", "--por"]),
+        ] {
+            let body = json!({
+                "files": [], "coi": coi, "por": por,
+                "no_coi": !coi, "no_por": !por, "exact": !coi && !por,
+                "depth": 10, "solver": "z3", "timeout": 30
+            });
+            assert_eq!(check_args(body), expected);
+        }
+        assert!(check_args(json!({"files": [], "no_coi": false, "no_por": false})).is_empty());
+        assert_eq!(check_args(json!({"files": [], "coi": true, "no_coi": true})), ["--no-coi"]);
+        assert_eq!(check_args(json!({"files": [], "por": true, "no_por": true})), ["--no-por"]);
+        assert_eq!(
+            check_args(json!({"files": [], "coi": true, "por": true, "exact": true})),
+            ["--exact"]
+        );
+    }
+
+    #[test]
+    fn mesh_preserves_symbolic_and_suite_settings_without_reductions() {
+        let args = check_args(json!({
+            "files": [], "command": "check", "json": true, "ignore_expect": true, "no_cache": true,
+            "workers": 2, "max_distinct": 13, "symbolic": true, "solver": "cvc5",
+            "depth": 17, "timeout": 42, "dump_smt": true, "exact": true
+        }));
+        assert_eq!(
+            args,
+            [
+                "--json",
+                "--ignore-expect",
+                "--no-cache",
+                "--workers",
+                "2",
+                "--max-distinct",
+                "13",
+                "--symbolic",
+                "--depth",
+                "17",
+                "--solver",
+                "cvc5",
+                "--timeout",
+                "42",
+                "--dump-smt",
+            ]
+        );
+    }
+
+    #[test]
+    fn mesh_retains_raw_args_and_placement() {
+        let body = br#"{
+            "files": [], "spec": "m.spock", "args": ["--por"],
+            "node": "peer", "tags": ["a"], "min_spock_version": "0.18.0"
+        }"#;
+        let req = decode_distributed_cmd("check", body).unwrap();
+        assert_eq!(req.node.as_deref(), Some("peer"));
+        assert_eq!(req.tags, ["a"]);
+        assert_eq!(req.min_spock_version.as_deref(), Some("0.18.0"));
+        assert_eq!(
+            command_args(&req, Path::new("")).unwrap(),
+            ["check", "--local", "m.spock", "--por"]
+        );
+        let prove =
+            decode_distributed_cmd("prove", br#"{"files":[],"coi":true,"args":["--json"]}"#)
+                .unwrap();
+        assert_eq!(command_args(&prove, Path::new("")).unwrap(), ["prove", "--local", "--json"]);
+    }
+
+    #[test]
+    fn structured_check_keeps_target_selection_across_the_peer_hop() {
+        let body = json!({
+            "files": [{"path": "models/spec.spock", "hash": "a".repeat(64)}],
+            "paths": ["models/spec.spock"], "root": "models", "model": "Demo",
+            "quiet": true, "filter": "demo", "coi": true, "args": ["--no-cache"]
+        });
+        let args = check_args(body);
+        let root = Path::new("work").join("models");
+        let model = root.join("spec.spock");
+        assert_eq!(
+            args,
+            [
+                model.to_str().unwrap(),
+                "--model",
+                "Demo",
+                "--filter",
+                "demo",
+                "--root",
+                root.to_str().unwrap(),
+                "--quiet",
+                "--coi",
+                "--no-cache"
+            ]
+        );
+    }
+
+    #[test]
+    fn malformed_selectors_do_not_fall_back_to_default_check() {
+        for body in [
+            r#"{"files":[],"coi":"true"}"#,
+            r#"{"files":[],"symbolic":1}"#,
+            r#"{"files":[],"workers":-1}"#,
+            r#"{"files":[],"args":"--coi"}"#,
+        ] {
+            assert!(decode_distributed_cmd("check", body.as_bytes()).is_err(), "{body}");
+        }
+    }
 }
