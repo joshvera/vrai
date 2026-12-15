@@ -1,5 +1,5 @@
 diff --git a/formal/Interop/Veil/InteropVeil.lean b/formal/Interop/Veil/InteropVeil.lean
-index dd33dae171a427c14aff467ff039cd5932551e1d..b8650f91e43a89c689d9d5c1ff63f3c0d9335ad0 100644
+index dd33dae171a427c14aff467ff039cd5932551e1d..c53385b42a44ae1c2d072e160bea48d529d03082 100644
 --- a/formal/Interop/Veil/InteropVeil.lean
 +++ b/formal/Interop/Veil/InteropVeil.lean
 @@ -6,0 +7 @@ import Composed.Lentil
@@ -52,7 +52,7 @@ index dd33dae171a427c14aff467ff039cd5932551e1d..b8650f91e43a89c689d9d5c1ff63f3c0
 +    {b : TypedTLA.Behavior σ} (hb : (image r init act calls).IsBehavior b) :
 +    ∀ k, safe (b k) ∧ nt (b k) ∧ (image r init act calls).ErrFree (b k) := by
 +  refine Composed.VeilSafety.transfer r init reach safe nt
-+    (calls.map fun c => toTrans (act c.1 c.2)) (base ha) ?_ cert ?_ hb
++    (calls.map fun (c : Sigma Arg) => toTrans (act c.1 c.2)) (base ha) ?_ cert ?_ hb
 +  · intro p hp s t hs edge
 +    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hp
 +    obtain ⟨l, forward⟩ := labels c hc
