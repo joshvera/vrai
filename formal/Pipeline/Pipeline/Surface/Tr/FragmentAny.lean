@@ -280,6 +280,34 @@ private theorem translate_arms {cx : Cx} {state label : String}
     simp only [Bind.bind,Except.bind,ih names later]
     rfl
 
+private theorem render_choice {last : St} (n : Nat) (next : Bool)
+    (info : ∀ r ∈ rs, Matches s h r)
+    (plain : NamedLt.Plain last) (scalar : CoveredBody.Scalar s id last)
+    (seen : Mixed.Reads id (context next h last) (marks rs)) :
+    trBlockA (n+9) .empty (Witness.Action.env next) (context next h last) _
+      (Alg.act .empty .int) (Out.top .int) [] (choice rs sp) =
+      .ok (Ta.any (returns (Witness.Action.env next) rs)) := by
+  obtain ⟨label,fields,slot⟩ := scalar.layout
+  have labels : ∀ r ∈ rs, r.field.text = label := by
+    intro r mem
+    have eq := (info r mem).2
+    exact (Prod.mk.inj (List.cons.inj (eq.symm.trans fields)).1).1
+  have layout : FieldLayout id (context next h last) s.state label := by
+    constructor
+    · rw [(context_frame next h last).1]; exact plain
+    · rw [(context_frame next h last).1]; exact slot
+  have arms := translate_arms n (Witness.Action.env next) layout labels seen
+  unfold choice
+  rw [trBlockA.eq_def]
+  change trA (n+8) .empty (Witness.Action.env next) (context next h last) _
+    (Alg.act .empty .int) (Out.top .int) (.mk (.any [] (.arms (rs.map IntRecord.term))) sp) = _
+  rw [trA.eq_def]
+  change trAny (n+7) .empty (Witness.Action.env next) (context next h last) _
+    (Alg.act .empty .int) (Out.top .int) [] (.arms (rs.map IntRecord.term)) = _
+  rw [trAny.eq_def]
+  simp only [arms]
+  rfl
+
 /-- Width does not consume translation depth. Every arm runs with the
 same six calls available after the outer block, action and choice. -/
 theorem translate {last : St} (n : Nat) (next : Bool)
@@ -295,15 +323,6 @@ theorem translate {last : St} (n : Nat) (next : Bool)
     have eq := Option.some.inj (key.symm.trans owner)
     injection eq
   subst j
-  obtain ⟨label,fields,slot⟩ := scalar.layout
-  have labels : ∀ r ∈ rs, r.field.text = label := by
-    intro r mem
-    have eq := (inputs (ready.inputs _ (.head _)).2.1 shape r mem).2
-    exact (Prod.mk.inj (List.cons.inj (eq.symm.trans fields)).1).1
-  have layout : FieldLayout id (context next h last) s.state label := by
-    constructor
-    · rw [(context_frame next h last).1]; exact plain
-    · rw [(context_frame next h last).1]; exact slot
   have seen : Mixed.Reads id (context next h last) (marks rs) := by
     intro w mem
     have hit := reads w mem
@@ -313,17 +332,7 @@ theorem translate {last : St} (n : Nat) (next : Bool)
     simp only [Cx.tyAtRec,context_key,(context_frame next h last).1,
       (context_frame next h last).2]
     exact hit
-  have arms := translate_arms n (Witness.Action.env next) layout labels seen
-  unfold choice
-  rw [trBlockA.eq_def]
-  change trA (n+8) .empty (Witness.Action.env next) (context next h last) _
-    (Alg.act .empty .int) (Out.top .int) (.mk (.any [] (.arms (rs.map IntRecord.term))) sp) = _
-  rw [trA.eq_def]
-  change trAny (n+7) .empty (Witness.Action.env next) (context next h last) _
-    (Alg.act .empty .int) (Out.top .int) [] (.arms (rs.map IntRecord.term)) = _
-  rw [trAny.eq_def]
-  simp only [arms]
-  rfl
+  exact render_choice (sp := sp) n next (inputs (ready.inputs _ (.head _)).2.1 shape) plain scalar seen
 
 def action (rs : List IntRecord) : TypedTLA.Action :=
   .any (rs.map fun r => .ret (.intLit r.value))
@@ -471,5 +480,35 @@ theorem complete {first : IntRecord} {rest : List IntRecord}
       t.model.M.next = action (first::rest) ∧
       CompareGuards.Recorded src.layout (n,src.next.decl) (marks (first::rest)) last :=
   complete_with_headers v (other_headers v init allow inv) shape sites
+
+/-- Consume a choice as the remaining suffix, with arbitrary preceding
+writes. The checker uses fresh slots, while translation only needs the
+arm reads on the final state. No whole-body equality is needed. -/
+theorem choice_terminal {p : Span} {ρ : Fragment.Env}
+    (arms : ∀ r ∈ rs, ∃ a, Fragment.expr s h.1.isSome 15 ρ true (some .state) r.term = some a)
+    (loc : Syntax.Suffix p [] (choice rs sp)) (sites : Sites sp rs) :
+    LocalTail.Fits p ⟨marks rs,[]⟩ ∧
+    (∀ {st id outer}, Mixed.Ready s h id st (marks rs) → PlainScope st →
+      st.body.owner = receiver id h.1.isSome → st.names.get? s.state = some (.def_ id) →
+      (Check.stepBlock (.mk [] (choice rs sp) outer) (.def_ id)).run st =
+        .ok ((),write id (headerKey h) st (marks rs) [])) ∧
+    (∀ {last id} (n : Nat), NamedLt.Plain last → CoveredBody.Scalar s id last →
+      Mixed.Reads id (NamedLt.bound h last) (marks rs) →
+      ∃ t, trBlockA (n+9) .empty (Model.selfTy .int) (NamedLt.bound h last) _
+        (Alg.act .empty .int) (Out.top .int) [] (choice rs sp) = .ok t ∧ t.a = action rs) := by
+  have info : ∀ r ∈ rs, Matches s h r := by
+    intro r mem
+    obtain ⟨_,ok⟩ := arms r mem
+    exact arm_input ok
+  have sub : Syntax.Inside p sp := by
+    have placed := loc.nil
+    unfold choice at placed
+    exact placed.span
+  refine ⟨⟨⟨fun w m => sub.trans (sites.range.inside w m),sites.range.unique⟩,
+    ⟨by simp,List.Pairwise.nil⟩⟩,?_,?_⟩
+  · intro st id outer slots scope own hit
+    exact checked_choice sites info slots scope own hit
+  · intro last id n plain scalar reads
+    exact ⟨_,render_choice (sp := sp) n true info plain scalar reads,emitted _ _⟩
 
 end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
