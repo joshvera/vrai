@@ -63,13 +63,15 @@ class PropertyComparison(unittest.TestCase):
         self.graphs()
 
     def graphs(self):
-        data = subprocess.check_output([EXPORT, "specs/check.spock"], cwd=self.root)
+        specs = sorted(p.relative_to(self.root) for p in (self.root / "specs").glob("*.spock"))
+        data = subprocess.check_output([EXPORT, *specs], cwd=self.root)
         (self.root / "graphs").write_bytes(data)
         subprocess.run([sys.executable, DIFF, "graphs", "graphs", "src"], cwd=self.root,
                        check=True, capture_output=True)
 
-    def compare(self, rows=ROWS, *, error=None, only=None, rust=SPOCK, pipeline=PIPELINE):
-        (self.root / "ledger").write_text("".join(f"specs/check.spock {r}\n" for r in rows))
+    def compare(self, rows=ROWS, *, extra=(), error=None, only=None, rust=SPOCK, pipeline=PIPELINE):
+        ledger = [f"specs/check.spock {r}" for r in rows]
+        (self.root / "ledger").write_text("".join(f"{r}\n" for r in [*ledger, *extra]))
         cmd = [sys.executable, DIFF, "props", pipeline, "src", ".", "ledger",
                "--spock-bin", rust, "--exporter", EXPORT]
         if only:
@@ -89,6 +91,25 @@ class PropertyComparison(unittest.TestCase):
 
     def test_subset_is_investigative(self):
         self.assertIn("investigative subset", self.compare(only="mixed"))
+
+    def test_source_only_inventory_requires_both_refusals_and_all_claims(self):
+        # trcensus requires a concrete model. Keep the ordinary batch and its verdicts.
+        ghost = self.source.with_name("ghost.spock")
+        source = (ROOT / "spock/examples/escrow_ghost.spock").read_text().split("model leaked_fee")[0]
+        ghost.write_text(source)
+        self.graphs()
+        model = ("specs/ghost.spock conserved_escrow | model | unlowered constrained | unsupported:a `let` binds "
+                 "a name or a tuple of names; use `match` for the rest | unsupported:unsupported ghost fields")
+        claim = ("specs/ghost.spock conserved_escrow | invariant State::conserved | inventory"
+                 + " | unchecked:no concrete IR" * 2)
+        self.compare(extra=[model, claim])
+        self.compare(extra=[model], error="invariant State::conserved")
+        for old in ("unsupported:a `let`", "unsupported:unsupported ghost fields"):
+            self.compare(extra=[model.replace(old, "ok"), claim], error="property regression")
+        self.compare(extra=[model.replace("unlowered", "run"), claim], error="no concrete IR")
+        ghost.write_text(source.replace("invariants =", "properties = [eventually(State::conserved)]; invariants ="))
+        self.graphs()
+        self.compare(extra=[model, claim], error="unsupported setting properties")
 
     def test_missing_model(self):
         self.compare([r for r in ROWS if not r.startswith("safety ")], error="specs/check.spock safety")
@@ -174,6 +195,29 @@ r.returncode = 13
                      error="unexpected anonymous property")
         self.compare(rows, only="mixed", pipeline=self.lean_report(
             f"p[-1]['property'] = 'property 3@{first}'"), error=f"missing ['property 3@{third}']")
+
+    def test_pointwise_diff_checks_inline_shape_and_state_predicate(self):
+        # Freeze real Rust IR, then change just the inline request on the Lean side.
+        source = self.source.read_text().replace("State::can_stay", "eventually(State::on)")
+        self.source.write_text(source)
+        subprocess.run([EXPORT.with_name("ir_dump"), ".", "specs/check.spock"], cwd=self.root,
+                       check=True, capture_output=True)
+        cmd = [PIPELINE, "diff", "src/specs_check.json", "mixed", "specs_check__mixed.json",
+               "10", "0", "1"]
+        self.graphs()
+        match = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(match.returncode, 0, match.stdout + match.stderr)
+        for request, evidence in [
+            ("always(State::on)", "property property 2: spock's formula has another shape"),
+            ("eventually(State::off)", "property property 2.eventually: spock false, elab true"),
+        ]:
+            with self.subTest(request=request):
+                self.source.write_text(source.replace(
+                    "State::stays_off, eventually(State::on)", f"State::stays_off, {request}"))
+                self.graphs()
+                diff = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(diff.returncode, 1, diff.stdout + diff.stderr)
+                self.assertIn(evidence, diff.stdout)
 
     def lean_report(self, mutation, model="mixed"):
         # Corrupt only the real command's result at the subprocess boundary.

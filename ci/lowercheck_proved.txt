@@ -1,5 +1,9 @@
 # F0020: models the proved check accepts (checkLowering_sound: the IR's verdict is the typed translator's).
 # ci/lowercheck.py --proved fails when this list and the check disagree.
+examples_effects_init_order__m
+examples_effects_keyed_log__mem
+examples_effects_keyed_log__tail
+examples_effects_two_counters__m
 examples_lease_deadline__one_change
 examples_lease_deadline__two_changes
 examples_museum_capacity__open_door
@@ -50,6 +54,8 @@ specs_asynch_interface__three_data
 specs_barrier__six
 specs_barriers__six
 specs_bcast_byz__four
+specs_bcast_byz__no_bcast
+specs_bcast_folklore__four
 specs_btree__mc
 specs_car_talk_puzzle__model_1
 specs_car_talk_puzzle__model_2
@@ -69,6 +75,13 @@ specs_consensus__inductive
 specs_consensus__live
 specs_consensus__three_values
 specs_crdt__mc
+specs_ddmin__ddmin_dual_minimal
+specs_ddmin__ddmin_monotone
+specs_ddmin__ddmin_protocol
+specs_ddmin__ddmin_protocol_singleton
+specs_ddmin__ddmin_protocol_tight
+specs_ddmin__ddmin_stateful
+specs_ddmin__ddmin_tight_budget
 specs_die_hard__die_hard
 specs_die_harder__three_and_five
 specs_dijkstra_mutex__four
@@ -76,6 +89,8 @@ specs_dijkstra_mutex__three
 specs_dining_philosophers__anim
 specs_dining_philosophers__five
 specs_dining_philosophers_pcal__five
+specs_dst_spock_cache_dst__spock_cache_dst
+specs_dst_spock_check_dst__spock_check_dst
 specs_echo__three_nodes
 specs_elevator__liveness_large
 specs_elevator__liveness_medium

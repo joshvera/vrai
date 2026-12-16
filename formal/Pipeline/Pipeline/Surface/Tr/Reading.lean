@@ -51,7 +51,7 @@ def trReading (fx : Bool) (g : _root_.Surface.Graph) (m : String) : E Reading :=
   else
     let t ← trFull st
     disciplineOf st file m
-    return reading st t
+    reading st t
 
 /-- **The typed translator as a front end**, over the exporter's source graph of the entry
 file: `check` records each model (`Front.run`) and the translator gives it, refused where
