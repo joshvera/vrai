@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 180
     container:
       image: ubuntu:24.04
