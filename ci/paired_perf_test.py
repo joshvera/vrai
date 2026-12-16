@@ -1,4 +1,5 @@
 from argparse import Namespace
+import json
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
@@ -53,3 +54,27 @@ echo '{{"model":"m","outcome":{{"kind":"ok"}},"seconds":1,"distinct":1,"depth":1
             searches(self.binaries, "jit", 3, self.root)
         self.assertEqual(self.log.read_text().splitlines(), ["base", "head"] * 6 +
                          ["head", "base"] * 3 + ["base", "head"] * 3)
+
+
+class Rq1Execution(unittest.TestCase):
+    def wrapper(self, code, kind, seconds):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "spock"
+            row = {"model": "m", "outcome": {"kind": kind}}
+            if seconds is not None:
+                row["seconds"] = seconds
+            binary.write_text(f"#!/bin/sh\necho '{json.dumps(row)}'\nexit {code}\n")
+            binary.chmod(0o700)
+            return rq1.run(str(binary), "example.spock", "m", "vm", 1, tmp)
+
+    def test_rejects_invalid_samples_even_with_a_matching_json_row(self):
+        for case in [(1, "ok", 1), (150, "error", 1), (0, "error", 1),
+                     (0, "unknown", 1), (0, "ok", None), (0, "ok", 0),
+                     (0, "ok", -1), (0, "ok", True), (0, "ok", "1")]:
+            with self.subTest(case=case), self.assertRaises(SystemExit):
+                self.wrapper(*case)
+
+    def test_accepts_counterexample_only_with_its_raw_exit(self):
+        self.assertEqual(self.wrapper(12, "invariant", 1)["verdict"], "invariant")
+        with self.assertRaises(SystemExit):
+            self.wrapper(0, "invariant", 1)
