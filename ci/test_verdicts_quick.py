@@ -48,7 +48,7 @@ class VerdictWorkflow(unittest.TestCase):
         (self.root / "src/specs_demo.json").write_text(self.export.read_text())
         self.census = self.root / "census"
         self.census.write_text("".join(json.dumps(dict(spec="src/specs_demo.json", model=f"m{i}",
-                                                      ok=i != 18, error="unsupported")) + "\n"
+                                                      ok=i != 18, assumptions_only=False, error="unsupported")) + "\n"
                                       for i in range(19)))
         (ci / "elab_refused.txt").write_text("specs_demo__m18\n")
         executable(self.root / "formal/Pipeline/.lake/build/bin/pipeline", """
@@ -136,6 +136,16 @@ printf '{"model":"%s","outcome":{"kind":"ok"},"distinct":1,"generated":0,"depth"
         result = self.verdict(unknown="m0")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("quick models without agreement", result.stderr)
+
+    def test_full_cannot_count_a_stateful_verdict_without_a_census_marker(self):
+        rows = [json.loads(line) for line in self.census.read_text().splitlines()]
+        del rows[0]["assumptions_only"]
+        self.census.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        result = self.verdict(full=True)
+        self.assertNotEqual(result.returncode, 0)
+        report = json.loads((self.root / "work-verdicts/verdicts.json").read_text())
+        self.assertEqual(report["summary"]["agree"], 17)
+        self.assertEqual(report["summary"]["protocol_error"], 1)
 
     def test_full_accounts_for_unknowns(self):
         result = self.verdict(full=True, unknown="m0")
