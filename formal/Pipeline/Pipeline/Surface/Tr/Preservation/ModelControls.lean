@@ -17,7 +17,7 @@ def result (pos n : Nat) (initial : Bool) : SExpr :=
 
 def action (name : String) (pos n : Nat) : _root_.Surface.FnItem :=
   ⟨false,.action,ident name pos,if n == 0 then none else receiver (pos+8),[],ty "S" (pos+17),
-    .mk [] (result (pos+21) n (n == 0)) ⟨pos+19,pos+49⟩,⟨pos-7,pos+49⟩⟩
+    .mk [] (result (pos+21) n (n == 0)) ⟨pos+19,pos+49⟩,⟨pos-7,pos+49⟩,[]⟩
 
 def fair (strong : Bool) (pos : Nat) : Entry :=
   let kind := if strong then "strongly_fair" else "weakly_fair"
