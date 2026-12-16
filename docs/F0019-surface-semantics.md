@@ -91,6 +91,24 @@ and the error bit, including overflow. The examples supply checker entries direc
 This leaves parser acceptance, derivation of those entries and recursive calls open.
 The `experimental-preservation` recipe checks these proofs.
 
+**Experimental first-match actions (#249).** [FirstMatch.dispatch](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/MatchDispatch.lean)
+aligns the source's first written match with the translator's branch for each
+nullary constructor. The arm list must cover the tags, possibly with a final
+wildcard. A selected arm that runs `require false` produces no successors and
+no error. A later wildcard cannot run in its place.
+[FirstMatch.preserves](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/MatchPreservation.lean)
+lifts this result to a single integer field and a constructor path at the head
+of `S::step`. It needs matching source and checker lookups and evidence for
+each arm body. The `experimental-preservation` recipe exercises real checker
+recordings on synthetic two- and three-tag trees. Deriving the recordings
+from arbitrary accepted graphs remains open.
+
+The result preserves the selected body's ordered candidates and error bit.
+If a nested choice mixes candidates and errors, Lean retains both in its raw
+result and rejects expansion on error. Serial Spock search stops at the first
+error, as described in the [scope ledger](research/scope-ledger.md). This
+theorem makes no claim about serial search order.
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
