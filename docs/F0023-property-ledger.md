@@ -62,6 +62,20 @@ Distinguish unsupported reasons `translation`, `shape` and `setting`. A translat
 
 Require replay against the same model, settings and named predicate before promoting a reported violation to `refuted`. Validate reachability and the violating state or step, or the fair infinite continuation for a temporal claim. Branching and probability witnesses need their own semantic validators (`R/spock_report/src/json.rs:216–228,327–365`). Preserve an unvalidated violation as `unknown` with the raw report. Existing Lean negative routes include fair lassos for stabilization and refinement (`S/Verify.lean:318–347`).
 
+The experimental `just experimental-temporal-replay` checks fresh Rust reports
+for the 21 violation requests in the property inventory ([#177](https://github.com/joshvera/vrai/issues/177)).
+Lean resolves the qualified property on the same exported model, decodes
+states in the translator's layout and checks the initial state, edges,
+closing edge and fairness before evaluating the formula on the lasso.
+An initial state alone suffices for a state predicate without fairness.
+A formula the translator refuses remains outside the fragment. Results
+describe the state witness only. They neither validate action labels nor
+promote the production ledger or issue a theorem.
+
+For inline refusals the producer returns the effective property position
+and source byte offset together. The comparison requires a bijection with
+the resolved requests, independent of response order.
+
 A failed induction step can start in an unreachable state (`R/spock/src/suite/assess.rs:315–336`). An aggregate safety refutation establishes `¬ SafeC` without identifying every failed predicate (`S/Cli.lean:150–165`). Never distribute either result across individual claims.
 
 ## 3. Dependencies
