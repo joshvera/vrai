@@ -52,6 +52,7 @@ def functions (file : SourceFile) (key : String) : List SFn :=
 structure Installed (file : SourceFile) (st : Check.St) (r : Occurrence) : Prop where
   source : functions file r.key = [r.decl]
   name : r.decl.name.text = r.key
+  uniqueSite : st.resClash.contains (none,0,r.site.lo,r.site.hi) = false
   site : st.resAt.get? (0,r.site.lo,r.site.hi) = some (.fn r.key)
   table : st.fnDefs.get? r.key = some (r.decl,0)
   signature : st.callables.get? r.key = some (.fn [] .bool)
@@ -80,6 +81,8 @@ structure FromAssumptions (ds : List Atoms.Binding) (cs : List Constants.Binding
     (Atoms.declarations f).Perm (ds.map (·.ty.text)) ∧
     (Constants.declarations f).Perm (cs.map (·.item)) ∧
     ∀ r ∈ a.roots, Assumptions.Installed f p.st r
+  clearRoots : ∀ r ∈ p.init :: p.next :: p.predicates,
+    p.st.resClash.contains (none,0,r.pathSpan.lo,r.pathSpan.hi) = false
   recorded : Assumptions.Recorded g m p.st a
   distinct : (ds.map (·.ty.text)).Nodup
   ids : (ds.map (·.id)).Nodup

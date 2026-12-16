@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.AssumptionFrame
+import Pipeline.Surface.Tr.Whole.Records.AssumptionReads
 
 /-! Ordered closed roots. A body rule is independent of the containing
 frame. Its read list is indexed by the source walk, including nested reads. -/
@@ -17,6 +17,11 @@ structure ClosedSound (A : ClosedGrammar) : Prop where
       (let .mk ss tail _ := r.decl.body
        trBlockAt 1000 .empty (fun _ => none) (r.cx st) .bool ss tail) = .ok t
 
+/-- The grammar proves the translation and verifies the reads, but cannot
+choose their number, order, binding, context or fuel. -/
+def Assumptions.CheckedBlock (A : ClosedGrammar) : ClosedGrammar := fun ds cs st r xs =>
+  Assumptions.sourceSites cs st r = some xs ∧ A ds cs st r xs
+
 def ValueCoverageA (A : ClosedGrammar) (p : Input) (ds : List Atoms.Binding)
     (cs : List Constants.Binding) (a : Request) (uses : List Site) :=
   ∃ (defs : Constants.Binding → List Site) (first later : List Site)
@@ -24,9 +29,23 @@ def ValueCoverageA (A : ClosedGrammar) (p : Input) (ds : List Atoms.Binding)
     (∀ b ∈ cs, Constants.Bound p ds cs b (defs b)) ∧
     Constants.Action ds cs (p.init.cx p.st) p.init first ∧
     Constants.Action ds cs (receiverCx p p.next) p.next later ∧
-    (∀ r ∈ a.roots, A ds cs p.st r (closed r)) ∧
+    (∀ r ∈ a.roots, Assumptions.CheckedBlock A ds cs p.st r (closed r)) ∧
     (∀ r ∈ p.predicates, Constants.Predicate ds cs (receiverCx p r) r.decl.body (tests r)) ∧
     uses = cs.flatMap defs ++ first ++ later ++ a.roots.flatMap closed ++ p.predicates.flatMap tests
+
+/-- Every occurrence's source walk appears contiguously in the complete
+read list. The equation in ValueCoverageA also fixes their relative order. -/
+theorem ValueCoverageA.segment {A p ds cs a uses r}
+    (v : ValueCoverageA A p ds cs a uses) (mem : r ∈ a.roots) :
+    ∃ xs, Assumptions.sourceSites cs p.st r = some xs ∧ A ds cs p.st r xs ∧
+      ∃ pre post, uses = pre ++ xs ++ post := by
+  obtain ⟨defs,i,n,closed,tests,_,_,_,cov,_,rfl⟩ := v
+  obtain ⟨src,rule⟩ := cov r mem
+  obtain ⟨l,u,parts⟩ := List.append_of_mem mem
+  refine ⟨_,src,rule,cs.flatMap defs ++ i ++ n ++ l.flatMap closed,
+    u.flatMap closed ++ p.predicates.flatMap tests,?_⟩
+  rw [parts]
+  simp only [List.flatMap_append,List.flatMap_cons,List.append_assoc]
 
 namespace Assumptions
 
@@ -48,7 +67,7 @@ theorem Installed.lookup {r} (h : Installed file st r) :
 theorem ordered (rules : ClosedSound A) (plain : NamedLt.Plain st)
     (tables : Atoms.Tables st ds) (slots : ∀ b ∈ cs, Slot st b)
     (installed : ∀ r ∈ rs, Installed file st r) {sites : Occurrence → List Site}
-    (covered : ∀ r ∈ rs, A ds cs st r (sites r)) :
+    (covered : ∀ r ∈ rs, CheckedBlock A ds cs st r (sites r)) :
     ConstantReads st cs (rs.flatMap sites) ∧ ∃ ts, AlignedA st rs ts ∧
       (rs.map Occurrence.expr).mapM (assumption st) = .ok ts := by
   induction rs with
@@ -56,7 +75,7 @@ theorem ordered (rules : ClosedSound A) (plain : NamedLt.Plain st)
   | cons r rs ih =>
     obtain ⟨reads,ts,pairs,eq⟩ := ih (fun x hx => installed x (.tail _ hx))
       (fun x hx => covered x (.tail _ hx))
-    obtain ⟨uses,t,body⟩ := rules.block (covered r (.head _)) plain tables slots
+    obtain ⟨uses,t,body⟩ := rules.block (covered r (.head _)).2 plain tables slots
     have h := installed r (.head _)
     have term : assumption st r.expr = .ok t := by
       rw [assumption,h.lookup]
