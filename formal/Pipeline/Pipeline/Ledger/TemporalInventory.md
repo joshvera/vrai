@@ -120,3 +120,30 @@ A proof of the model's other invariants does not earn temporal credit.
 [fairness]: ../../../../spock/crates/spock_types/src/lower.rs#L8339-L8344
 [prob]: ../../../../spock/crates/spock_engine/src/search/probability_check.rs#L19-L51
 [smt]: ../../../../spock/crates/spock_smt/src/encode.rs#L1653-L1739
+
+## Experimental Lean check
+
+[TemporalRequests](TemporalRequests.lean) reads the effective property list
+alongside the existing translation. It keeps the order, duplicates and
+refusals. It recognizes the five shapes in ranks 1 and 2 on unrestricted
+graphs. A batch requires a nonempty list and success for every request.
+The original translation and ignored keys are unchanged.
+
+[TemporalSafety](TemporalSafety.lean) proves equivalence to indexed past
+formulas or bounded response on progress paths. [TemporalCover](TemporalCover.lean)
+checks initial nodes, every successor and stuttering. [TemporalCheck](TemporalCheck.lean)
+also requires defined initial, step and atom evaluation. The proposal depth
+limits discovery only. An incomplete cover earns no credit. The theorem
+`read_sound` relates success to the recognized source shapes interpreted
+through the existing state predicate translation. It does not establish
+general source translation correctness, equivalence to the Rust binary or
+whole-model safety.
+
+[Kernel controls](TemporalControls.lean) pair good and broken examples for
+each shape. [Replay](TemporalReplay.lean) takes the 14 complete source graphs
+from the table, including model siblings. Eight checks succeed on five
+models. Six have a bad node in a closed, evaluable product, matching the
+recorded violations on `unsigned_release`, `missing_signoff`, `skip_native`,
+`revise_ready_native`, `ship_held_native` and `one_change`. The remaining
+28 requests stay outside this check, including the already translated
+liveness sibling. A negative checker result alone is never a counterexample.
