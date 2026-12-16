@@ -51,7 +51,7 @@ jobs:
           path: |
             spock/target/release/spock
             spock/target/release/COMMIT
-          key: spock-perf-upstream-bin-${{ env.UPSTREAM_REF }}-rust1.97-${{ vars.CI_RUNNER || 'ubuntu-latest' }}-${{ runner.os }}-${{ runner.arch }}
+          key: spock-perf-upstream-bin-${{ env.UPSTREAM_REF }}-rust1.97-${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}-${{ runner.os }}-${{ runner.arch }}
       - uses: Swatinem/rust-cache@v2
         if: steps.upstream-bin.outputs.cache-hit != 'true'
         with:
