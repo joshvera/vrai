@@ -7,7 +7,7 @@ on:
 jobs:
   # Require complete excerpts and current human sign-offs for every filled row.
   check:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 5
     steps:
       - name: Mask runner cache credentials

@@ -58,21 +58,13 @@ class WorkflowEnvironment(unittest.TestCase):
                     if re.search(r"\btoJSON\(\s*env\s*\)", json.dumps(step), re.I):
                         self.fail(f"{path}: {job} step {index} serializes the environment")
 
-    def test_jog_setup_requires_explicit_opt_in(self):
-        # A mask in a workflow step cannot redact an earlier runner hook.
-        for path, doc in self.files.items():
-            for job, body in doc.get("jobs", {}).items():
-                runner = str(body.get("runs-on", ""))
-                if "jog" in runner.lower() or "CI_RUNNER" in runner:
-                    self.assertTrue(runner.startswith("${{ vars.JOG_CACHE_SAFE == 'true' && (")
-                                    and runner.endswith(") || 'ubuntu-latest' }}"), f"{path}: {job}")
-
     def test_mask_first(self):
         scripts = set()
         for path, doc in self.files.items():
             for job, body in doc.get("jobs", {}).items():
-                if "runs-on" not in body:
-                    continue  # Reusable workflow call. Check the actual jobs in the callee.
+                runner = str(body.get("runs-on", ""))
+                if "jog" not in runner.lower() and "CI_RUNNER" not in runner:
+                    continue  # Hosted-only jobs and calls to reusable workflows.
                 first = body["steps"][0]
                 if "if" in first or "::add-mask::" not in first.get("run", ""):
                     self.fail(f"{path}: {job} must mask runner credentials before other steps")

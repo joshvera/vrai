@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   agreement:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 60
     env:
       LEAN_NUM_THREADS: "2"

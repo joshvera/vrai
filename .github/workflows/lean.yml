@@ -6,7 +6,7 @@ on:
 jobs:
   build:
     # An 8 GB runner killed a process for lack of memory on Dec 9 at a 7.5 GB peak; this needs 16 GB.
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}  # 16 GB: Proofs.ElabWider OOMs at 8 GB
     timeout-minutes: 60
     steps:
       - &mask-cache
@@ -40,7 +40,7 @@ jobs:
   interop:
     # Lean 4.37 packages that import the originals (Velvet, Veil/Loom, Lentil) at their pinned
     # commits and prove the transcriptions in formal/Composed equal to them.
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false

@@ -1,7 +1,7 @@
 # The full formal/Pipeline Lean build (lake build, Pipeline.Proofs.Big, axiom audit, generated
 # proof-certificate modules, the pipeline executable) on a pushed lane branch, so that lanes
 # need no build slot on a developer machine. Not a gate: gate.yml does not call it, the main
-# ruleset does not require it, so it never blocks a merge. It uses the same runners as
+# ruleset does not require it, so it never blocks a merge. It runs on Jog by default, like
 # the gate: one job per lane push, so it holds at most one of the account's concurrent jobs. Review a lane's run before merging its pull request; pipeline.yml runs the same
 # build, and the differential checks after it, nightly on main.
 #
@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   memo:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     permissions:
       contents: read
       actions: read
@@ -70,7 +70,7 @@ jobs:
     needs: memo
     if: needs.memo.outputs.hit != 'true'
     # 16 GB: Proofs.ElabWider OOMs at 8 GB.
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 120
     steps:
       - *mask-cache

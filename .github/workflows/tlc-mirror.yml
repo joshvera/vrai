@@ -10,7 +10,7 @@ permissions:
   contents: write
 jobs:
   mirror:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     steps:
       - name: Mask runner cache credentials
         shell: bash

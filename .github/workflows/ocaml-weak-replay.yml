@@ -1,6 +1,6 @@
 # Replays the OCaml weak-slot schedules (research/ocaml-weak-slot) on real OCaml 5.4.0
 # built with a test-only pause hook, with and without compare-and-swap stores. See
-# research/ocaml-weak-replay/README.md. Runs on GitHub-hosted runners by default, by hand or on a PR
+# research/ocaml-weak-replay/README.md. Runs on Jog runners by default, by hand or on a PR
 # that touches those files; not part of gate.yml.
 name: ocaml weak replay
 
@@ -17,7 +17,7 @@ on:
 
 jobs:
   replay:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false

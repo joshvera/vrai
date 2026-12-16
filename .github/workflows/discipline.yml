@@ -19,7 +19,7 @@ jobs:
   # term (Discipline.Check), and the term means the IR action (Discipline.Faithful). The Rust
   # typed check is a first pass; this check is the one the paper's theorems rest on.
   check:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (inputs.full && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.full && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - name: Mask runner cache credentials

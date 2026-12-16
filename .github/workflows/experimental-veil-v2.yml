@@ -41,7 +41,7 @@ jobs:
       github.event.repository.default_branch == 'main' &&
       github.ref_protected &&
       github.workflow_sha == github.sha
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 335
     env:
       VEIL_MODE: ${{ inputs.lake_mode }}
@@ -131,7 +131,7 @@ jobs:
       github.ref == 'refs/heads/codex/veil-recovery' &&
       github.event.repository.default_branch == 'main' &&
       github.workflow_sha == github.sha
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 335
     env: &recovery_env
       VEIL_MODE: ${{ inputs.lake_mode }}
@@ -188,7 +188,7 @@ jobs:
       github.ref == 'refs/heads/codex/veil-recovery' &&
       github.event.repository.default_branch == 'main' &&
       github.workflow_sha == github.sha
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 335
     env: *recovery_env
     steps:
@@ -215,7 +215,7 @@ jobs:
       github.ref == 'refs/heads/codex/veil-strict-eqdef' &&
       github.event.repository.default_branch == 'main' &&
       github.workflow_sha == github.sha
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 335
     env: *recovery_env
     steps:

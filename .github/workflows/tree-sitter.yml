@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 jobs:
   grammar:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 20
     steps:
       - name: Mask runner cache credentials

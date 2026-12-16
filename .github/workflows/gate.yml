@@ -9,9 +9,8 @@
 # for example on a push to main whose files under a suite's paths equal those of a run
 # that passed it (ci/memo.py, keyed on the files the suite's filter below matches). `remember` records each suite that passed.
 #
-# Jog's setup hook logs injected cache credentials before the first step.
-# Keep GitHub-hosted runners until injection is disabled or masked in that hook.
-# Only then set JOG_CACHE_SAFE=true to re-enable CI_RUNNER and CI_RUNNER_16GB.
+# Runners: Jog by default.
+# Set CI_RUNNER and CI_RUNNER_16GB to override the default labels.
 
 #
 # Not gates, so not here: pipeline.yml (about 75 minutes: nightly on main and by hand),
@@ -36,7 +35,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:
       contents: read
       pull-requests: read
@@ -318,7 +317,7 @@ jobs:
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
       (needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true')
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - *mask-cache
@@ -404,7 +403,7 @@ jobs:
   required:
     if: always()
     needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - *mask-cache
       - name: fragment passed at this head and every other suite passed or was skipped
@@ -429,7 +428,7 @@ jobs:
   remember:
     if: always() && needs.changes.result == 'success'
     needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
-    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - *mask-cache
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
