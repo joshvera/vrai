@@ -1,6 +1,10 @@
 Self accept ok, all four bodies and settings retained
 Self valid { nodes := 59, depth := 8 }
 Self-annotation Front.run refused: expected `S`, found `Self`
+Verified down(1, 7) returns 7 with formal __args
+Verified fair(1, x) preserves the quantified value 7
+Verified send clears node 0 while the handler sends to node 1
+Verified the suspended caller reads 7 after relay
 bare None Front.run refused: None needs a type here, such as a field's or a parameter's
 bare Some Front.run refused: Some needs a type here, such as a field's or a parameter's
 bounds accept ok, all four bodies and settings retained

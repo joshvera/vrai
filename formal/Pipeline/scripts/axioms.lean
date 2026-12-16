@@ -39,6 +39,12 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.RangeState.Clock.admitHc,
   ``Pipeline.Surface.Tr.RangeState.Clock.admitHc2,
   ``Pipeline.Surface.Tr.RangeState.Clock.rejectPlusTwo,
+  ``Pipeline.Surface.Tr.LiveClock.fairness,
+  ``Pipeline.Surface.Tr.LiveClock.alwaysSteps,
+  ``Pipeline.Surface.Tr.LiveClock.allHours,
+  ``Pipeline.Surface.Tr.LiveClock.admitLive,
+  ``Pipeline.Surface.Tr.LiveClock.rejectStrong,
+  ``Pipeline.Surface.Tr.LiveClock.rejectChangedProperties,
   -- F0019 / #249: model extension, including the two negative controls
   ``Pipeline.Surface.Tr.Fragment.Preservation.Extension.extend,
   ``Pipeline.Surface.Tr.Fragment.Preservation.Extension.winner,

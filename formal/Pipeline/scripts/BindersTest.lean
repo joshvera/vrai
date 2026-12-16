@@ -14,7 +14,8 @@ private def table : Check.St :=
   { units := #[], model := ⟨Witness.model.name, Witness.model.span, Witness.model.entries⟩
     types := #[⟨"S", Capture.state⟩]
     patTy := ((∅ : Std.HashMap (Nat × Nat × Nat) Check.Ty).insert (0,4,5) .int).insert (0,104,105) .int
-    resAt := (∅ : Std.HashMap (Nat × Nat × Nat) Check.Res).insert (0,40,41) (.local_ "x")
+    resAt := ((∅ : Std.HashMap (Nat × Nat × Nat) Check.Res).insert (0,40,41) (.local_ "x")).insert
+      (0,50,51) (.local_ "y")
     tyAt := ((((∅ : Std.HashMap (Nat × Nat × Nat) Check.Ty).insert (0,0,90) (.set .int)).insert
       (0,0,91) (.map .int .int)).insert (0,0,92) (.seq .int)).insert (0,110,150) (.def_ 0) }
 
@@ -22,6 +23,9 @@ private def schema : Schema := ⟨"S", [], [("n", .int)]⟩
 private def ctx := (Capture.stepCx table).bind "x"
 private def outer := Γ.extend "step.x" .int
 private def inner := outer.extend "step.x" .int
+private def qcx := ctx.quantVar "x"
+private def qinner := outer.extend (qcx.name "x") .int
+#guard qcx.name "x" != ctx.name "x"
 private def ρ : Locals := ("x", .scalar (.int 12)) :: receiver "n" 0
 private def η := (targetEnv 0).extend "step.x" (.int 12)
 private def top : Int := 9223372036854775807
@@ -40,9 +44,9 @@ private def ret : SExpr := .mk (.struct (path "S" 110) [] [(ident "n" 113, some 
 private def test := expr .lt add (lit top)
 
 local macro "sites" : tactic => `(tactic|
-  simp [Std.HashMap.getElem_insert, Std.HashMap.getElem?_insert, bvAt, Cx.tyAtRec, Cx.patTyRec, Cx.resAtRec, ctx, Capture.stepCx,
-    Cx.bind, Cx.bindVar, table, add, expr, x, lit, ref, path, ident, _root_.Surface.Expr.sp, keys3,
-    Domains.Endpoint.expr, site, show "x".utf8ByteSize = 1 from rfl])
+  simp [Std.HashMap.getElem_insert, Std.HashMap.getElem?_insert, bvAt, Cx.tyAtRec, Cx.patTyRec, Cx.resAtRec,
+    qcx, Cx.quantVar, ctx, Capture.stepCx, Cx.bind, Cx.bindVar, table, add, expr, x, lit, ref, path, ident, _root_.Surface.Expr.sp, keys3,
+    Domains.Endpoint.expr, site, show "x".utf8ByteSize = 1 from rfl, show "y".utf8ByteSize = 1 from rfl])
 
 private theorem layout : Layout schema 0 ctx "n" := ⟨rfl, ⟨⟨rfl,rfl,rfl,rfl⟩,rfl⟩,rfl⟩
 private theorem env : RelatedEnv "n" ctx ρ η :=
@@ -53,8 +57,11 @@ private theorem reads : Reads ctx site := ⟨by decide, by decide, by sites⟩
 private theorem readX {d k : Nat} :
     Number 0 (ctx.bind "x") "n" inner (d+1) (k+2) x v :=
   .read (ident "x" 40) (by sites) rfl rfl
-private theorem guard : Guard 0 (ctx.bind "x") "n" inner 3 9 test (Tm.lt addTerm (Tm.intLit top)) :=
-  .lt _ (.op _ true readX (.lit top (by sites)) (by sites) (by sites))
+
+private def qv : Tm .empty qinner .int := varTerm (x := qcx.name "x") (by rfl)
+private theorem guard : Domains.QuantGuard 0 ctx "x" "n" outer 3 9 test
+    (Tm.lt (Tm.add qv (Tm.intLit top)) (Tm.intLit top)) :=
+  .lt _ (.op _ true (.read (ident "x" 40) (by sites) rfl rfl) (.lit top (by sites)) (by sites) (by sites))
     (.lit top (by sites)) (by sites) (by sites)
 
 def Answer (b : SBinder) (all : Bool) (out : EvalRes) : Prop :=
@@ -189,15 +196,49 @@ theorem rejectMutations :
   constructor <;> rintro ⟨⟨b,tb,eb⟩,_⟩ <;> rw [ta] at tb <;> cases tb <;>
     rw [ea] at eb <;> contradiction
 
+/-- The same translated `all x in 0..=1 { x < y }` shadows x = 12 and
+reads step.y. The last visit returns true at y = 2 and false at y = 1. -/
+theorem shadowAndOuter :
+    let b := { keys3 with lo := .lit 0 ⟨9,11⟩ }
+    ∃ t, trAt 15 .empty (outer.extend "step.y" .int) (ctx.bind "y") .bool
+      (.mk (.quant .all [b.binder] (.mk [] (expr .lt x (ref "y" 50)) ⟨40,63⟩)) ⟨0,64⟩) = .ok t ∧
+      evalM elabCfg .empty (η.extend "step.y" (.int 2)) t.e = .ok (.bool true) ∧
+      evalM elabCfg .empty (η.extend "step.y" (.int 1)) t.e = .ok (.bool false) := by
+  intro b
+  let c := ctx.bind "y"
+  let Δ := outer.extend "step.y" .int
+  let q := c.quantVar "x"
+  have dom : Domains.Derivation schema 0 "n" c Δ 8 b :=
+    Domains.derive ⟨rfl, ⟨⟨rfl,rfl,rfl,rfl⟩,rfl⟩,rfl⟩
+      ⟨by decide, by decide, by unfold b c; sites, by unfold b c; sites, by unfold b c; sites, rfl, rfl⟩
+  obtain ⟨y,readY,_⟩ := Domains.outerRead (cx := c) (Δ := Δ) (id := 0) (key := "n")
+    (x := "x") (d := 1) (k := 4) (p := ⟨50,51⟩) (sp := ⟨50,51⟩)
+    (ident "y" 50) (by decide) (by unfold c; sites) rfl rfl
+  have body : Domains.QuantGuard 0 c "x" "n" Δ 3 9 (expr .lt x (ref "y" 50))
+      (Tm.lt (varTerm (x := q.name "x") (by rfl)) y) :=
+    .lt _ (.read (ident "x" 40) (by unfold c; sites) rfl rfl)
+      readY
+      (by unfold c; sites) (by unfold c; sites)
+  obtain ⟨t,tr,ev⟩ := quantifier true (interval dom) body ⟨40,63⟩ ⟨0,64⟩
+  have result {r b} (h : BooleanResult (some (.scalar (.bool b))) r) : r = .ok (.bool b) := by
+    cases h; rfl
+  refine ⟨t,tr,?_,?_⟩
+  · have v : BooleanResult (some (.scalar (.bool true))) _ :=
+      ev (env.extend (x := "y") (by decide) (by decide) 2)
+    exact result v
+  · have v : BooleanResult (some (.scalar (.bool false))) _ :=
+      ev (env.extend (x := "y") (by decide) (by decide) 1)
+    exact result v
+
 private def audited : List Lean.Name := [
   ``Visits.choice, ``Visits.quantifier, ``ordered, ``interval, ``fromSet,
   ``Binders.choice, ``quantifier, ``comprehension, ``mapKeys, ``elementSet, ``sequenceElements,
   ``decreasing, ``keysNotValues, ``reordered, ``empty, ``predicateFault, ``domainFault, ``original,
-  ``rejectMutations]
+  ``rejectMutations, ``Domains.outerRead, ``Domains.quantExtend, ``shadowAndOuter]
 
 #eval show Lean.CoreM Unit from do
-  unless audited.length == 19 && audited.eraseDups.length == 19 do
-    throwError "expected 19 distinct binder declarations"
+  unless audited.length == 22 && audited.eraseDups.length == 22 do
+    throwError "expected 22 distinct binder declarations"
   for name in audited do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
