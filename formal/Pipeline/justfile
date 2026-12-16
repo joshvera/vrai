@@ -79,6 +79,13 @@ experimental-collections:
     lake build Pipeline.Surface.Tr.Collections.Set Pipeline.Surface.Tr.Collections.Map Pipeline.Surface.Tr.Collections.Sequence
     lake env lean -j1 scripts/CollectionsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 collection axiom reports'
 
+# Experimental #248. Exercise pure calls and the collection receiver bridge.
+experimental-calls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Calls.Comprehensions
+    lake env lean -j1 scripts/CallsTest.lean | tee /dev/stderr | grep -Fx 'Verified 18 call axiom reports'
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
@@ -88,6 +95,7 @@ experimental-preservation:
     lake build Pipeline.Surface.Tr.Domains.Choice Pipeline.Surface.Tr.Domains.Universal
     lake env lean -j1 scripts/DomainsTest.lean
     just experimental-collections
+    just experimental-calls
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
