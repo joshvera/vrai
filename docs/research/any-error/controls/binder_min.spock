@@ -1,0 +1,15 @@
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: -9223372036854775807 } }
+    action next(self) -> S {
+        require self.n == -9223372036854775807;
+        any i in 1..=2 {
+            S { n: self.n - i }
+        }
+    }
+}
+model test {
+    init = S::init;
+    next = S::next;
+    deadlock = false;
+}

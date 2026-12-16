@@ -373,6 +373,29 @@ lower70-perf:
     sudo systemd-run --scope --quiet -p MemoryMax=14G -p MemorySwapMax=0 \
         sudo -u "$(id -un)" env PATH="$PATH" GIT_NO_REPLACE_OBJECTS=1 python3 -B research/lower70/measure.py
 
+discipline-corpus-test:
+    python3 -B ci/discipline_corpus_test.py
+
+# Run after the discipline workflow's checker build and original IR mutant suite.
+discipline-corpus: discipline-corpus-test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    grep -Fx '42/42 as expected' discipline-controls.log
+    mkdir -p discipline/corpus
+    cd spock
+    log=../discipline/corpus/rust-controls.log
+    cargo +1.97 test --locked -p spock_types --lib effects::cases:: | tee "$log"
+    cargo +1.97 test --locked -p spock_types --test traits --test effects | tee -a "$log"
+    for test in effects::cases::each_half_decides_each_case_as_pinned \
+        commit_rule_closes_interprocedural_one_of_and_partial_trait_loopholes \
+        spell_effects_rewrites_effects_and_keeps_pure_traits \
+        only_explicit_conversion_opts_plain_traits_into_operation_tracing; do
+        grep -Fx "test $test ... ok" "$log"
+    done
+    cargo +1.97 build --locked --release -p spock_types --example ast_dump
+    cargo +1.97 build --locked --release --bin spock
+    python3 -B ../ci/discipline_corpus.py ../discipline/corpus
+
 # Fresh isolated checkouts and binaries for the F0014 migration audit.
 effect-optin-build work candidate="HEAD":
     GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B tools/effect_optin/build.py {{quote(work)}} {{quote(candidate)}}
@@ -411,9 +434,10 @@ fragment-ci:
     read -r digest _ < "$RUNNER_TEMP/exporter.sha256"
     printf 'source=%s surface_ast_dump SHA256=%s\n' "$SOURCE" "$digest"
     log="$RUNNER_TEMP/fragment.log"
-    (cd formal/Pipeline && just range-state-census "$exporter")
     (cd formal/Pipeline && just experimental-fragment "$exporter" complete) 2>&1 | tee "$log"
     python3 ci/fragment.py "$log" "$exporter"
+    (cd formal/Pipeline && lake env lean --version && just whole-model-refusals "$exporter" "$RUNNER_TEMP/refusals.jsonl")
+    test "$(wc -l < "$RUNNER_TEMP/refusals.jsonl")" -eq 264
     sha256sum -c "$RUNNER_TEMP/exporter.sha256"
     git diff --no-ext-diff --exit-code HEAD
 
