@@ -24,9 +24,13 @@ jobs:
           export SPOCK_CORPUS="$(find specs examples -name '*.spock' ! -path examples/effects/token_ring.spock | sort)"
           if cargo test --locked -p spock_engine --test negated_guards guard_inventory -- --ignored > missing.log 2>&1; then exit 1; fi
           grep 'legacy effect exclusions changed' missing.log
-      - name: Establish M1 does not yet emit experimental cases
+      - name: Check opt-in and model witness cases
+        working-directory: spock
+        run: cargo test --locked -p spock-cli --test check negated_guards
+      - name: Verify existing CLI, generation and reporting
+        if: success() || failure()
         working-directory: spock
         run: |
-          cargo build --locked -p spock-cli
-          if target/debug/spock check examples/effects/keyed_log.spock --model mem --experimental-negated-guards --cover negated-guards --json --cases "$RUNNER_TEMP/cases" >out.json 2>err; then exit 1; fi
-          grep -F "unexpected argument '--experimental-negated-guards'" err
+          cargo test --locked -p spock-cli --test check --test generate -- --skip negated_guards
+          cargo test --locked -p spock-cli --bin spock cases::
+          cargo test --locked -p spock_report
