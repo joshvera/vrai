@@ -143,8 +143,10 @@ enum Command {
 }
 
 /// What `spock check --cover` covers.
-#[derive(clap::ValueEnum, Clone, Copy)]
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
 enum Cover {
+    /// Experimental whole-action refusals. Requires --experimental-negated-guards.
+    NegatedGuards,
     /// Each guard of each action of `next` (`require`s, a conjunction's parts apart): a
     /// state where that guard alone disables an input (RFD0016). Unproven: the testbed eval
     /// (3c and its addendum) had too few targets to show its witnesses find bugs sooner than
@@ -242,6 +244,9 @@ struct CheckArgs {
         conflicts_with_all = ["symbolic", "gpu"]
     )]
     cover: Vec<Cover>,
+    /// Experimental. Allow --cover negated-guards to search for concrete model refusals.
+    #[arg(long, requires = "cover")]
+    experimental_negated_guards: bool,
     /// With `--cover`, write each reached goal's case to DIR as `<goal id>.json`: its
     /// inputs, each expected taken or refused, for implementation tests; and the manifest
     /// `goals.json`, every goal with its status and case. A case already there is never
@@ -453,6 +458,17 @@ fn load_mode(
     load_mode_with_color(spec, model, root, mode, in_color(&std::io::stderr()))
 }
 
+// RFD0020 infers imports from the invocation path, before resolving links.
+fn source_root(
+    spec: &str,
+    root: Option<&std::path::Path>,
+) -> Result<spock_types::SourceRoot, spock_types::SourceRootError> {
+    match root {
+        Some(dir) => Ok(spock_types::SourceRoot::new(dir)),
+        None => spock_types::SourceRoot::infer_on_disk(spec),
+    }
+}
+
 fn load_mode_with_color(
     spec: &str,
     model: Option<&str>,
@@ -465,14 +481,11 @@ fn load_mode_with_color(
         message: err.to_string(),
         location: None,
     })?;
-    let root = match root {
-        Some(dir) => spock_types::SourceRoot::new(dir),
-        None => spock_types::SourceRoot::infer_on_disk(spec).map_err(|error| NotLoaded {
-            text: format!("{spec}: {error}\n"),
-            message: error.to_string(),
-            location: None,
-        })?,
-    };
+    let root = source_root(spec, root).map_err(|error| NotLoaded {
+        text: format!("{spec}: {error}\n"),
+        message: error.to_string(),
+        location: None,
+    })?;
     let entry =
         spock_types::Entry { path: spec, source: &source, root: &root, files: &spock_report::Disk };
     let loaded = match mode {
@@ -507,6 +520,16 @@ fn load_mode_with_color(
 }
 
 fn check(args: CheckArgs) -> ExitCode {
+    if args.cover.contains(&Cover::NegatedGuards) {
+        if !args.experimental_negated_guards {
+            eprintln!("error: --cover negated-guards requires --experimental-negated-guards");
+            return ExitCode::from(2);
+        }
+        if args.walk_seed.is_some() || args.walk_seeds.is_some() || args.walk_plans.is_some() {
+            eprintln!("error: --cover negated-guards does not support walks");
+            return ExitCode::from(2);
+        }
+    }
     let defaults = match config::load(&args.config) {
         Ok(defaults) => defaults,
         Err(error) => {
@@ -713,7 +736,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     }
     if !args.cover.is_empty() {
         let cases = args.cases.as_deref();
-        return check_cover(spec, &source, &program, &options, &args.cover, cases, suite.json);
+        return check_cover(spec, &source, &program, &options, &args.cover, cases, &suite);
     }
     check_arms(spec, &source, &program, &options, suite.json)
 }
@@ -763,12 +786,17 @@ fn check_cover(
     options: &Options,
     cover: &[Cover],
     cases: Option<&std::path::Path>,
-    json_out: bool,
+    suite: &suite::SuiteArgs,
 ) -> ExitCode {
     use spock_engine::cover::Family;
     let families = families(cover);
     let started = std::time::Instant::now();
-    let searched = spock_engine::cover::cover(program, options, &families);
+    let negated = cover.contains(&Cover::NegatedGuards);
+    let searched = if negated {
+        spock_engine::cover::negated_guards::cover(program, options, &families)
+    } else {
+        spock_engine::cover::cover(program, options, &families)
+    };
     let (report, covered) = match searched {
         // The goals' search failed: report it, as a failed check, with no coverage.
         (_, Some(spock_engine::cover::Covered { failure: Some(failed), .. })) => (failed, None),
@@ -787,7 +815,7 @@ fn check_cover(
     };
     let mut written = None;
     if let (Some(dir), Some(c)) = (cases, &covered) {
-        let names: Vec<&str> = families
+        let mut names: Vec<&str> = families
             .iter()
             .map(|f| match f {
                 Family::Actions => "action",
@@ -795,7 +823,10 @@ fn check_cover(
                 Family::Writes => "write",
             })
             .collect();
-        match cases::write(dir, spec, &program.model.name, &names, &value["coverage"]) {
+        if negated {
+            names.push("negated_guard");
+        }
+        match cases::write(dir, spec, suite.root.as_deref(), program, &names, &value["coverage"]) {
             Ok(w) => {
                 // A goal the budget didn't reach has no case yet; a larger budget adds it.
                 let missed = count_status(&value["coverage"], "budget_exhausted");
@@ -808,7 +839,7 @@ fn check_cover(
             }
         }
     }
-    if json_out {
+    if suite.json {
         if let (Some(w), Some(dir), Some(cov)) =
             (&written, cases, value.get_mut("coverage").and_then(|c| c.as_object_mut()))
         {
@@ -817,6 +848,27 @@ fn check_cover(
         println!("{}", serde_json::to_string(&value).expect("a report is JSON"));
     } else {
         print!("{}", cover_text(&sources, &report, covered.as_ref()));
+        if let Some(goals) = value["coverage"]["negated_guards"].as_array() {
+            let reached = goals.iter().filter(|g| g["status"] == "reached").count();
+            println!("experimental negated guards: {reached} of {} reached", goals.len());
+            for goal in goals {
+                let action = goal["action"].as_str().unwrap_or_default();
+                let status = goal["status"].as_str().unwrap_or_default();
+                print!("  {action}: {status}");
+                if let Some(reason) = goal["reason"].as_str() {
+                    print!(" ({reason})");
+                } else if let Some(depth) = goal["searched_depth"].as_u64() {
+                    print!(" (searched depth {depth})");
+                } else if let Some(trace) = goal["trace"].as_array() {
+                    print!(
+                        " (refused {} after {} steps)",
+                        goal["probe"]["args"],
+                        trace.len().saturating_sub(1)
+                    );
+                }
+                println!();
+            }
+        }
     }
     if let Some(w) = written.as_ref().filter(|w| !w.conflicts.is_empty()) {
         eprintln!(
@@ -832,14 +884,15 @@ fn check_cover(
     ExitCode::from(u8::try_from(report.outcome.exit_code()).unwrap_or(SPEC_ERROR))
 }
 
-/// The families `--cover` asks for, in order, each once.
+/// Legacy families in engine order. Experimental refusals use a separate entry point.
 fn families(cover: &[Cover]) -> Vec<spock_engine::cover::Family> {
     use spock_engine::cover::Family;
     let mut families: Vec<Family> = cover
         .iter()
-        .map(|c| match c {
-            Cover::Guards => Family::Guards,
-            Cover::Writes => Family::Writes,
+        .filter_map(|c| match c {
+            Cover::Guards => Some(Family::Guards),
+            Cover::Writes => Some(Family::Writes),
+            Cover::NegatedGuards => None,
         })
         .collect();
     families.sort();
@@ -895,6 +948,21 @@ fn cover_value(
                 .collect();
             let text = json::writes_report(spec, program, report, actions, &entries, None);
             cov.insert("writes".into(), family(text, "writes"));
+        }
+        if let Some(goals) = &c.negated_guards {
+            let mut entries = Vec::new();
+            for goal in goals {
+                let mut conditions = Vec::new();
+                for &span in &goal.spans {
+                    let condition = require_text(sources, span)
+                        .ok_or("missing source text for negated guard identity")?;
+                    conditions.push(serde_json::json!({
+                        "condition": condition, "at": span_location(sources, span)
+                    }));
+                }
+                entries.push(json::negated_guard(program, goal, conditions));
+            }
+            cov.insert("negated_guards".into(), entries.into());
         }
         cov.insert("searches".into(), c.searches.into());
         cov.insert("seconds".into(), cover_seconds.into());
@@ -960,7 +1028,7 @@ fn family_key(f: spock_engine::cover::Family) -> &'static str {
 /// How many goals of every family in a coverage report have `status`, with the actions
 /// the budget left unreached.
 fn count_status(coverage: &serde_json::Value, status: &str) -> usize {
-    let goals = ["guards", "writes"]
+    let goals = ["guards", "writes", "negated_guards"]
         .iter()
         .flat_map(|k| coverage[*k].as_array().into_iter().flatten())
         .filter(|g| g["status"] == status)

@@ -18,8 +18,12 @@ fn cache() -> &'static PathBuf {
 }
 
 fn spock(args: &[&str]) -> Run {
+    spock_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")), args)
+}
+
+fn spock_in(dir: &std::path::Path, args: &[&str]) -> Run {
     let output = Command::new(env!("CARGO_BIN_EXE_spock"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .current_dir(dir)
         .env("SPOCK_CACHE_DIR", cache())
         .args(args)
         .args(["--workers", "2"])
@@ -790,11 +794,16 @@ fn cases_check_says_which_input_the_spec_now_takes_differently() {
     let (code, report) = json(&["cases", "check", c]);
     assert_eq!(code, 21, "{report}");
     let conflicts = report["conflicts"].as_array().unwrap();
-    assert_eq!(conflicts.len(), 1, "{report}");
-    for conflict in conflicts {
-        let why = conflict["why"].as_str().unwrap();
-        assert!(why.contains("(State::stop []) expects taken, but the model refuses it"), "{why}");
-    }
+    // The other case still ends in a refusal, but its recorded guard is gone.
+    assert_eq!(conflicts.len(), 2, "{report}");
+    let reasons: Vec<_> = conflicts.iter().map(|c| c["why"].as_str().unwrap()).collect();
+    assert!(
+        reasons
+            .iter()
+            .any(|why| why.contains("(State::stop []) expects taken, but the model refuses it")),
+        "{report}"
+    );
+    assert!(reasons.iter().any(|why| why.contains("mismatched refusal probe")), "{report}");
 }
 
 #[test]
@@ -1117,6 +1126,27 @@ fn cover_under_a_constraint_reports_unreachable_within_it() {
             .iter()
             .all(|g| g["status"] == "reached")
     );
+    let (code, report) = json(&[
+        "check",
+        spec,
+        "--model",
+        "bounded",
+        "--experimental-negated-guards",
+        "--cover",
+        "negated-guards",
+    ]);
+    assert_eq!(code, 0, "{report}");
+    let coverage = &report["coverage"];
+    assert_eq!(coverage["constrained"], true);
+    let tick = coverage["negated_guards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["action"] == "State::tick")
+        .unwrap();
+    assert_eq!(tick["status"], "unreachable_within_constraints");
+    assert!(tick.get("probe").is_none());
+
     const SPEC: &str = r#"// A counter that steps by one, and an action enabled only past 3. The constraint keeps the
 // search at counter <= 2, so the jump's guard holds of no state it explores.
 struct State {
@@ -1649,4 +1679,70 @@ fn a_refinement_whose_spec_errs_at_an_image_is_an_error() {
     }
     let (code, report) = json(&["check", fixture, "--model", "clean"]);
     assert_eq!((code, &report["outcome"]), (0, &json!({ "kind": "ok" })), "{report}");
+}
+
+#[path = "check/negated_guards.rs"]
+mod negated_guards;
+
+fn regenerate_with_absolute_spec(family: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = dir.path().to_str().unwrap();
+    let relative = "specs/lock.spock";
+    let absolute = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(relative)
+        .canonicalize()
+        .unwrap();
+    let absolute = absolute.to_str().unwrap();
+    let generate = |spec: &str| {
+        let mut args = vec!["check", spec, "--cover", family, "--cases", cases];
+        if family == "negated-guards" {
+            args.push("--experimental-negated-guards");
+        }
+        let run = spock(&args);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+    };
+    generate(relative);
+    let manifest_path = dir.path().join("goals.json");
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let file = manifest["goals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|g| g["case"].as_str())
+        .expect("a reached goal");
+    let path = dir.path().join(file);
+    let original = std::fs::read(&path).unwrap();
+    generate(absolute);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let replay = || {
+        let checked = spock(&["cases", "check", cases]);
+        assert_eq!(checked.code, 0, "{}{}", checked.stderr, checked.stdout);
+    };
+    replay();
+    assert_eq!(manifest["spec"], absolute);
+    // A case generated before canonicalization is kept across a new run too.
+    let mut old: Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(old["spec"], absolute);
+    old["spec"] = relative.into();
+    let text = old.to_string();
+    std::fs::write(&path, &text).unwrap();
+    generate(absolute);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    replay();
+}
+
+#[test]
+fn guard_cases_keep_spec_identity() {
+    regenerate_with_absolute_spec("guards");
+}
+
+#[test]
+fn write_cases_keep_spec_identity() {
+    regenerate_with_absolute_spec("writes");
+}
+
+#[test]
+fn negated_guard_cases_keep_spec_identity() {
+    regenerate_with_absolute_spec("negated-guards");
 }
