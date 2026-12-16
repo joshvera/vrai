@@ -16,14 +16,21 @@ visit to Z ([ledger](approximation-ledger.tsv#L92), rows 92, 125, 128, 131, 134)
 | Z, Z | `([0,0], false)` | 0, 0 | ok, 5 |
 | X, Z under `require false` | `([], false)` | none | ok, 1 |
 
-Predictions use `d909990f`. Spock 0.15.0 (`2bd1c24`) ran uncached CPU
-`check`, one worker, deadlock off, no invariants. JSON `generated` includes
-init and all levels (Z,Z runs at MAX and 0). Only the last column is measured.
+Predictions use `d909990f`. Only the last column is measured. Spock 0.15.0
+(`2bd1c24`) ran uncached with one worker, deadlock off and no invariants
+for these rows. JSON `generated` includes init and all levels (Z,Z runs twice).
+
+The [12 specs](any-error/) cover four table rows, X,X, three invariant
+cases, constraint and init errors, and two nested choices.
+[`just docs/research/any-error/replay`](any-error/justfile) compares
+[recorded results](any-error/observed.tsv) with the [release build](../../README.md#build)
+or a supplied absolute Spock path.
 
 ## What survives in Lean
 
-Lean filenames below are relative to [Surface/Tr](../../formal/Pipeline/Pipeline/Surface/Tr/),
-with [Preservation](../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/) as the default.
+`Fragment.lean`, `Expr.lean`, `FragmentGuardChoice.lean` and `Domains/` are in
+[Surface/Tr](../../formal/Pipeline/Pipeline/Surface/Tr/). Other unlinked Lean
+files are in [Preservation](../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/).
 
 * **Explicit arms.** `Raw` concatenates candidates and ORs failure bits.
   Failed returns and guards give `([], true)`, false guards `([], false)`.
@@ -41,27 +48,25 @@ with [Preservation](../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/) as 
   [Mode.lean:385–402](../../formal/TypedTLA/TypedTLA/Mode.lean#L385),
   [Actions.lean:113–123](../../formal/TypedTLA/TypedTLA/Actions.lean#L113)).
 
-**Why the verdict agrees.** Source `expansion` rejects the entire failed
-batch, even its good prefix. Erasing post-fault candidates therefore
-preserves `sourceReach` exactly (`Source.lean:182–184`, `ScalarReach.lean:15–20`).
-Typed `NextC` can follow survivors. But on any path, the first faulty
-origin is reachable by identical clean steps either way. Its bit alone
-falsifies `LocalC`, hence `SafeC`. If no such origin exists, all reachable
-steps agree (`ScalarSafety.lean:18–24`, [Constrained.lean:115–133](../../formal/Pipeline/Pipeline/Constrained.lean#L115)).
-Thus extra states can change reachability, counts and diagnostics without
-changing safety.
+**Why the verdict agrees.** Source `expansion` rejects the whole failed
+batch, so erasing later candidates preserves `sourceReach`
+(`Source.lean:182–184`, `ScalarReach.lean:15–20`). Typed `NextC` can follow
+survivors. Both policies reach the first faulty origin by identical clean
+steps. Its bit falsifies `LocalC`, hence `SafeC`, regardless of extra states.
+Without reachable faults all steps on reachable paths agree
+(`ScalarSafety.lean:18–24`, [Constrained.lean:115–133](../../formal/Pipeline/Pipeline/Constrained.lean#L115)).
 
-Explicitly partial actions can disable a branch on a failed precondition.
-Angelic choice can ask only for one witness. Silently disabling overflow
-would prune behavior and mask #363's safety failure ([RFD0001:663–666][rfd]).
+Partial actions can disable a branch on a failed precondition. Angelic choice
+needs one witness. Disabling overflow would prune behavior and mask #363's
+safety failure ([RFD0001:663–666][rfd]).
 
 | Proof | Dependence on full enumeration |
 |---|---|
 | #353 | `complete_guarded` proves translation for 1–8 fitting literal records, excluding X. It makes no guard totality claim (`Fragment.lean:183,209–215`, `FragmentGuardChoice.lean:340–349`). |
-| #358 | `prepare` and `prefix_run` distinguish failure, disabling and reaching the fold. Helper binding is independent of order among arms. Even unused actuals can fault (`PrefixSelection.lean:89–97,149–162,201–204`, `ParamReturn.lean:189–207,220–228`). |
+| #358 | `prepare` and `prefix_run` distinguish failure, disabling and fold entry. Unused actuals can fault before the fold (`PrefixSelection.lean:89–97,149–162,201–204`, `ParamReturn.lean:189–207,220–228`). |
 | #363 | `ForestStep.selected` preserves both components given leaf evidence. For closed demo leaves `Supports.safety` requires nonempty, bounded, clean results. Nested overflow leaves `([0,0,1], true)`, unsafe (`ForestStep.lean:52–57`, `DirectSafety.lean:177–182,235–251`). |
 | #366 | `Domains.choice` uses `Same.append` for the entire suffix. `derive` and `universal` are independent (`Domains/Choice.lean:39–59`, `Domains/Interval.lean:136`, `Domains/Universal.lean:11–16,40–46`). |
-| #371 | With checker premises, `siblings` and `selected` preserve the fold through resolved helpers and nesting. The true guard at MAX gives `([7], true)` (`ActionComposition.lean:28–46`, `ActionForest.lean:43–64,151–157`, `ActionExamples.lean:154–166`). |
+| #371 | Given checker premises, `siblings` and `selected` preserve the fold through helpers and nesting. At MAX the example keeps `([7], true)` (`ActionComposition.lean:28–46`, `ActionForest.lean:43–64,151–157`, `ActionExamples.lean:154–166`). |
 
 ## Which error does Spock report?
 
@@ -75,12 +80,11 @@ addition. Ordinary `enabled` can stop at Z. Under symmetry or for actions
 marked exhaustive by refinements, it continues because success can hide errors
 depending on order (`compile.rs:1758–1766,3047–3049`).
 
-Breadth-first search flushes earlier yields first. Across workers the
-earliest (frontier index, successor index) wins. A new state's invariant
-result wins ties with an error. The winning event ends the run. A winning
-generation error carries kind, message, span and trace to the parent
-(`search.rs:3912–3946,3242–3283,3301–3324,1748–1750`). Use 3912–3917
-for successor errors in place of [Eval.lean:423][collect]'s stale 1832–1876.
+Breadth-first search flushes earlier yields first. Across workers the earliest
+problem by (frontier index, successor index) ends the run. New-state invariant violations win
+ties with errors. Generation errors carry kind, message, span and parent
+trace (`search.rs:3912–3946,3242–3283,3301–3324,1748–1750`). Use 3912–3917
+instead of [Eval.lean:423][collect]'s stale 1832–1876.
 
 **Neither direction of “run reports Error iff a reachable arm faults” holds.**
 
@@ -92,8 +96,8 @@ for successor errors in place of [Eval.lean:423][collect]'s stale 1832–1876.
   admission requires `some true`, so predicate failure adds no edge
   (`ScalarReach.lean:17`). Division by zero in init failed before any step.
   Invariant and terminal checks can also error (`search.rs:1633–1648,3276,3679,3928–3932`).
-  Resource limits and search budgets are separate causes. Partial order
-  reduction can substitute `por_succs` for full enumeration
+  Limits and budgets are distinct errors. Partial order reduction can
+  replace full enumeration with `por_succs`
   (`rt.rs:37–41`, `search.rs:1788–1795,3821–3826`).
 
 ## TLC and TLA+
@@ -143,12 +147,14 @@ projection above from actual plain-target `actionProg` for guarded mixtures
 of literals and `self.n + k`. Exhibit X,Z at MAX and MAX−1 to ensure
 the premises admit both. Only the plain target lowers (`OrderedLowering.lean:52`).
 
-**Extensibility test.** Add nested `any`, rejected at `OrderedArms.lean:277`.
-For Z,(X,Z),Z expect three zeros and a set bit at MAX but just one zero
-before failure. At MAX−1 expect `[0,MAX,0,0]` and no fault. Require only
-child composition and budget evidence beyond standard premises. Fail if
-existing cases need edits, projection needs reproving, or either order
-or multiplicity is lost.
+**Extensibility test.** Freeze the flat proof. In a new module add nested
+`any` (rejected at `OrderedArms.lean:277`). Prove that its events equal
+the concatenated child events for arbitrary supported children. Apply the
+unchanged projection theorem with zero new proofs about individual
+returns, guards or first-fault selection.
+For Z,(X,Z),Z check `([0,0,0], true)` and prefix `[0, fault]` at MAX,
+then `[0,MAX,0,0]` without error at MAX−1. Moving X past the inner Z
+must fail the prefix check. Dropping the final Z must fail the list check.
 
 **Rust bridge.** Differentially replay those inputs with a VM sink accepting
 every yield. Compare ordered prefixes and normalized first faults (Lean

@@ -1,0 +1,31 @@
+# Compare the note's CLI observations, including expected nonzero exits.
+replay $spock="../../../spock/target/release/spock":
+    #!/usr/bin/env python3
+    import json
+    import os
+    import subprocess
+    from difflib import unified_diff
+    from pathlib import Path
+
+    binary = os.environ["spock"]
+    subprocess.run([binary, "--version"], check=True)
+    expected = Path("observed.tsv").read_text().splitlines()
+    actual = ["spec\texit\tkind\tgenerated\tdistinct\tcause\tline:column\tdetail"]
+    for spec in sorted(Path(".").glob("*.spock")):
+        run = subprocess.run(
+            [binary, "check", "--json", "--no-config", "--workers", "1",
+             "--ignore-expect", "--no-cache", spec.name],
+            stdout=subprocess.PIPE, text=True,
+        )
+        report = json.loads(run.stdout)
+        outcome = report["outcome"]
+        loc = outcome.get("location")
+        row = (spec.name, run.returncode, outcome["kind"], report["generated"],
+               report["distinct"], outcome.get("cause", "-"),
+               f"{loc['line']}:{loc['column']}" if loc else "-",
+               outcome.get("message", outcome.get("name", "-")))
+        actual.append("\t".join(map(str, row)))
+    if actual != expected:
+        print("\n".join(unified_diff(expected, actual, "observed.tsv", "replay", lineterm="")))
+        raise SystemExit(1)
+    print(f"{len(actual) - 1} cases matched observed.tsv")
