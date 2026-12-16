@@ -257,7 +257,7 @@ pub(crate) fn ladder(
         };
         let (mut report, found) = crate::search::cover_from(&p, options, &seeds);
         p.actions.truncate(program.actions.len());
-        covered.searches += 1;
+        covered.history_searches += 1;
         stage.distinct = report.distinct;
         let Some(found) = found else {
             covered.failure = Some(report);
