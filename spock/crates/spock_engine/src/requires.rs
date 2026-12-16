@@ -143,11 +143,14 @@ pub(crate) struct Goal {
 /// Only original, visible actions can lead to probes. An action that does
 /// an operation must finish once it has (F0014), even inside a wrapper.
 fn can_probe(program: &Program, id: ActionId, base: usize) -> bool {
+    visible(program, id, base) && !program.does_op(id)
+}
+
+fn visible(program: &Program, id: ActionId, base: usize) -> bool {
     id.index() < base
         && id != program.model.init
         && !program.model.role(id).hidden()
         && program.actions[id.index()].op.is_none()
-        && !program.does_op(id)
 }
 
 /// A probe stutters by yielding the receiver. Free actions can forward the
@@ -168,11 +171,13 @@ struct Call {
     current: Vec<LocalId>,
 }
 
+type Eligible = fn(&Program, ActionId, usize) -> bool;
+
 impl Call {
-    fn follows(&self, program: &Program, base: usize) -> bool {
+    fn follows(&self, program: &Program, base: usize, eligible: Eligible) -> bool {
         let a = &program.actions[self.action.index()];
         let method = a.locals.first().is_some_and(|l| l.name == "self");
-        (!method || self.current.contains(&LocalId(0))) && can_probe(program, self.action, base)
+        (!method || self.current.contains(&LocalId(0))) && eligible(program, self.action, base)
     }
 }
 
@@ -219,6 +224,10 @@ fn visit_tails(step: &mut Step, current: &[LocalId], visit: &mut impl FnMut(&mut
 /// Methods that can name an input, including outer methods with their own
 /// guards. The sole parameter of next is current regardless of its spelling.
 pub(crate) fn guarded(program: &Program, base: usize) -> Vec<ActionId> {
+    methods(program, base, can_probe)
+}
+
+fn methods(program: &Program, base: usize, eligible: Eligible) -> Vec<ActionId> {
     let mut pending = vec![Call { action: program.model.next, current: vec![LocalId(0)] }];
     let mut visited = HashSet::new();
     let mut bound = Vec::new();
@@ -228,7 +237,7 @@ pub(crate) fn guarded(program: &Program, base: usize) -> Vec<ActionId> {
         }
         let mut body = program.actions[caller.action.index()].body.clone();
         visit_tails(&mut body, &caller.current, &mut |_, call| {
-            if call.follows(program, base) {
+            if call.follows(program, base, eligible) {
                 if probeable(program, call.action) {
                     bound.push(call.action);
                 }
@@ -375,6 +384,7 @@ struct Wraps<'a> {
     base: usize,
     entries: &'a [(ActionId, ActionId)],
     made: HashMap<Call, Option<ActionId>>,
+    eligible: Eligible,
 }
 
 impl Wraps<'_> {
@@ -384,10 +394,21 @@ impl Wraps<'_> {
         }
         self.made.insert(caller.clone(), None);
         let mut wrapper = self.program.actions[caller.action.index()].clone();
+        if !self.project(&mut wrapper.body, &caller.current) {
+            return None;
+        }
+        let id = ActionId(self.program.actions.len() as u32);
+        wrapper.name = format!("{}>probes@{}", wrapper.name, id.0);
+        self.program.actions.push(wrapper);
+        self.made.insert(caller, Some(id));
+        Some(id)
+    }
+
+    fn project(&mut self, body: &mut Step, current: &[LocalId]) -> bool {
         let mut reached = false;
-        stop_returns(&mut wrapper.body);
-        visit_tails(&mut wrapper.body, &caller.current, &mut |step, inner| {
-            if !inner.follows(self.program, self.base) {
+        stop_returns(body);
+        visit_tails(body, current, &mut |step, inner| {
+            if !inner.follows(self.program, self.base, self.eligible) {
                 *step = Step::Stop;
                 return;
             }
@@ -402,14 +423,7 @@ impl Wraps<'_> {
                 reached = true;
             }
         });
-        if !reached {
-            return None;
-        }
-        let id = ActionId(self.program.actions.len() as u32);
-        wrapper.name = format!("{}>probes@{}", wrapper.name, id.0);
-        self.program.actions.push(wrapper);
-        self.made.insert(caller, Some(id));
-        Some(id)
+        reached
     }
 }
 
@@ -434,9 +448,9 @@ pub(crate) fn bind_called_goals(
     }
     let next = program.model.next.index();
     let mut body = program.actions[next].body.clone();
-    let mut wraps = Wraps { program, base, entries, made: HashMap::new() };
+    let mut wraps = Wraps { program, base, entries, made: HashMap::new(), eligible: can_probe };
     visit_tails(&mut body, &[LocalId(0)], &mut |step, call| {
-        if call.follows(wraps.program, base)
+        if call.follows(wraps.program, base, wraps.eligible)
             && let Some(id) = wraps.wrap(call)
         {
             add_alternatives(step, std::iter::once(id));
