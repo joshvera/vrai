@@ -105,6 +105,7 @@ private def observe (q : Bool) : Except String Unit := do
   let some (.fn "colors") := (testCx st).resAtRec 0 ⟨270,276⟩ | throw "callee resolution"
   let some (fn,0) := st.fnDefs.get? "colors" | throw "callee definition"
   let some (.fn [] (.set (.def_ 0))) := st.callables.get? "colors" | throw "callee signature"
+  let startCx := Siblings.initCx st
   let shadowed := (shadowCx st).bind "LIMIT"
   let some (.local_ "LIMIT") := shadowed.resAtRec 0 ⟨329,334⟩ | throw "shadow resolution"
   unless shadowed.tyAtRec 0 ⟨329,334⟩ == some .bool &&
@@ -113,7 +114,7 @@ private def observe (q : Bool) : Except String Unit := do
       encFnItem fn == encFnItem colors && agrees st file (model q) && plain st &&
       st.boundExprs.isEmpty && inventory file st ds && bindingsOK file st cs &&
       requestOK st q && (refs p).all (installed st) && st.stateTy == some (.def_ 2) &&
-      st.typeUnits[2]? == some 0 && (initCx st).tyAtRec 0 ⟨168,189⟩ == some (.def_ 2) &&
+      st.typeUnits[2]? == some 0 && startCx.tyAtRec 0 ⟨168,189⟩ == some (.def_ 2) &&
       st.atoms.get? "shared" == some [(0,1),(1,0)] && cs.all (fun b => valueOK (Siblings.closed st b.key) cs b) do
     throw "checker recording, declarations or requests"
   unless exactSites st (uses st q) && (uses st q).all (fun s =>
@@ -147,9 +148,9 @@ private def observe (q : Bool) : Except String Unit := do
       observed (setter staleTy q) || tables swapped ds || observed pretend ||
       exactSites st [setter st q,direct st q] then throw "type, resolution, labels, shadow or omitted read"
   let e := pathAt (Witness.ident "LIMIT" 182) ⟨182,187⟩
-  let .ok n := tr 5 .empty empty (initCx st) e | throw "sufficient fuel"
-  let .error msg := tr 4 .empty empty (initCx st) e | throw "insufficient fuel accepted"
-  let .error cycle := tr 5 .empty empty {initCx st with consts := [b.key]} e | throw "active read"
+  let .ok n := tr 5 .empty empty startCx e | throw "sufficient fuel"
+  let .error msg := tr 4 .empty empty startCx e | throw "insufficient fuel accepted"
+  let .error cycle := tr 5 .empty empty {startCx with consts := [b.key]} e | throw "active read"
   unless n.tm.e == (Tm.intLit (Φ := .empty) (Γ := empty) (number q)).e && msg == exhausted &&
       cycle == "translator: the constant LIMIT needs itself" do throw "fuel boundary or cycle"
 
