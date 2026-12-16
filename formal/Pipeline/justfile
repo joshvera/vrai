@@ -79,6 +79,13 @@ experimental-collections:
     lake build Pipeline.Surface.Tr.Collections.Set Pipeline.Surface.Tr.Collections.Map Pipeline.Surface.Tr.Collections.Sequence
     lake env lean -j1 scripts/CollectionsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 collection axiom reports'
 
+# Experimental #249. Check the binder controls even on a warm Lake cache.
+experimental-binders:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Binders.Consumers Pipeline.Surface.Tr.Binders.Images Pipeline.Surface.Tr.Binders.Sequence
+    lake env lean -j1 scripts/BindersTest.lean | tee /dev/stderr | grep -Fx 'Verified 19 binder axiom reports'
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
@@ -89,6 +96,7 @@ experimental-preservation:
     lake build Pipeline.Surface.Tr.Domains.Choice Pipeline.Surface.Tr.Domains.Universal
     lake env lean -j1 scripts/DomainsTest.lean
     just experimental-collections
+    just experimental-binders
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
