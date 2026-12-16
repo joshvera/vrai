@@ -18,22 +18,26 @@ jobs:
       - run: just negated-guards-test
         env:
           RUSTUP_TOOLCHAIN: '1.97'
-      - name: Require the missing witness in a disposable baseline checkout
+      - name: Engine coverage regressions
+        working-directory: spock
         run: |
-          git worktree add --detach "$RUNNER_TEMP/red" HEAD
-          cd "$RUNNER_TEMP/red/spock"
-          cat >> crates/spock_engine/tests/negated_guards.rs <<'RS'
-          #[test]
-          fn campaign_refusal_after_removal() {
-              let p = common::load(MEMBERSHIP, "m");
-              let options = Options { workers: 1, progress: false, ..Options::exact() };
-              let (_, covered) = cover::cover(&p, &options, &[Family::Guards]);
-              let goals = covered.unwrap().guards.unwrap();
-              assert!(goals.iter().any(|g| p.actions[g.action.index()].name == "State::campaign"
-                  && g.witness.is_some()), "missing campaign refusal after removal");
-          }
-          RS
+          cargo +1.97 test --locked -p spock_engine --test cover --test effects --test probe
+          SPOCK_VM=1 cargo +1.97 test --locked -p spock_engine --test negated_guards
+      - uses: actions/checkout@v5
+        with:
+          ref: 279a5db8add905f3fa835ca195e4c4bd5303007a
+          path: before
+      - name: Compare legacy guard output against M0
+        run: |
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/spock/target"
-          if cargo +1.97 test --locked -p spock_engine --test negated_guards campaign_refusal_after_removal >red.log 2>&1; then exit 1; fi
-          tail -20 red.log
-          grep -F 'missing campaign refusal after removal' red.log
+          for version in before/spock spock; do
+            (cd "$version" && cargo +1.97 build --locked -p spock-cli)
+            tag=$(dirname "$version")
+            for fixture in specs/paxos.spock:three_acceptors specs/dijkstra_mutex.spock:three examples/effects/keyed_log.spock:mem; do
+              out="$tag/$(basename "$fixture").json"
+              SPOCK_CACHE_DIR="$RUNNER_TEMP/$tag/cache" "$CARGO_TARGET_DIR/debug/spock" check "spock/${fixture%:*}" --model "${fixture#*:}" --workers 1 --ignore-expect --cover guards --json > "$out"
+              jq -c .coverage.guards "$out" > "$out.guards"
+              sha256sum "$out.guards"
+            done
+          done
+          for f in *.json.guards; do cmp "$f" "before/$f"; done

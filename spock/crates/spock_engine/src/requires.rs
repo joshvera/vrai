@@ -384,7 +384,9 @@ struct Wraps<'a> {
     base: usize,
     entries: &'a [(ActionId, ActionId)],
     made: HashMap<Call, Option<ActionId>>,
-    eligible: Eligible,
+    // Refusal wrappers may traverse effectful tail calls, but must stop before
+    // a non-tail operation. Record which inputs have a safe caller path.
+    refusals: Option<&'a mut HashSet<ActionId>>,
 }
 
 impl Wraps<'_> {
@@ -406,16 +408,23 @@ impl Wraps<'_> {
 
     fn project(&mut self, body: &mut Step, current: &[LocalId]) -> bool {
         let mut reached = false;
-        stop_returns(body);
+        let eligible: Eligible = if self.refusals.is_some() { visible } else { can_probe };
+        stop_returns(body, self.refusals.is_some().then_some(self.program));
         visit_tails(body, current, &mut |step, inner| {
-            if !inner.follows(self.program, self.base, self.eligible) {
+            if !inner.follows(self.program, self.base, eligible) {
                 *step = Step::Stop;
                 return;
             }
             let action = inner.action;
             let nested = self.wrap(inner);
             let direct = self.entries.iter().filter(|(a, _)| *a == action).map(|(_, entry)| *entry);
-            let branches = alternatives(step, direct.chain(nested));
+            let mut branches = alternatives(step, direct);
+            if !branches.is_empty()
+                && let Some(bound) = &mut self.refusals
+            {
+                bound.insert(action);
+            }
+            branches.extend(alternatives(step, nested.into_iter()));
             if branches.is_empty() {
                 *step = Step::Stop;
             } else {
@@ -428,11 +437,16 @@ impl Wraps<'_> {
 }
 
 /// A tail bind's yield returns its probe's state and must remain intact.
-fn stop_returns(step: &mut Step) {
+fn stop_returns(step: &mut Step, before_ops: Option<&Program>) {
     match step {
         Step::Yield(_) | Step::Random { .. } => *step = Step::Stop,
         Step::Bind { local, then, .. } if returns(then, *local) => {}
-        _ => each_child_mut(step, &mut stop_returns),
+        Step::Bind { action, .. }
+            if before_ops.is_some_and(|p| p.commits(*action) || p.does_op(*action)) =>
+        {
+            *step = Step::Stop;
+        }
+        _ => each_child_mut(step, &mut |s| stop_returns(s, before_ops)),
     }
 }
 
@@ -448,15 +462,50 @@ pub(crate) fn bind_called_goals(
     }
     let next = program.model.next.index();
     let mut body = program.actions[next].body.clone();
-    let mut wraps = Wraps { program, base, entries, made: HashMap::new(), eligible: can_probe };
+    let mut wraps = Wraps { program, base, entries, made: HashMap::new(), refusals: None };
     visit_tails(&mut body, &[LocalId(0)], &mut |step, call| {
-        if call.follows(wraps.program, base, wraps.eligible)
+        if call.follows(wraps.program, base, can_probe)
             && let Some(id) = wraps.wrap(call)
         {
             add_alternatives(step, std::iter::once(id));
         }
     });
     program.actions[next].body = body;
+}
+
+/// Include effectful methods and callers in the inventory. Only the projection
+/// below may bind these probes, never the ordinary guard/write binder.
+pub(crate) fn refusal_inputs(program: &Program) -> impl Iterator<Item = ActionId> + '_ {
+    methods(program, program.actions.len(), visible)
+        .into_iter()
+        .filter(|&id| program.model.role(id).input())
+}
+
+/// Project the original next as a sibling of the ordinary search, so even
+/// operations in next itself cannot occur on a synthetic path.
+pub(crate) fn bind_refusals(
+    original: &Program,
+    program: &mut Program,
+    entries: &[(ActionId, ActionId)],
+) -> HashSet<ActionId> {
+    let mut bound = HashSet::new();
+    if entries.is_empty() {
+        return bound;
+    }
+    let next = original.model.next.index();
+    let mut body = original.actions[next].body.clone();
+    let mut wraps = Wraps {
+        program,
+        base: original.actions.len(),
+        entries,
+        made: HashMap::new(),
+        refusals: Some(&mut bound),
+    };
+    if wraps.project(&mut body, &[LocalId(0)]) {
+        let ordinary = &mut program.actions[next].body;
+        *ordinary = Step::Any(vec![std::mem::replace(ordinary, Step::Stop), body]);
+    }
+    bound
 }
 
 /// The actions `step` binds.
@@ -469,7 +518,7 @@ pub(crate) fn binds(step: &Step, out: &mut Vec<ActionId>) {
 
 /// The spans of the requires of `step`, in the order they're written: an `if` whose `else`
 /// stops.
-fn requires(step: &Step, out: &mut Vec<Span>) {
+pub(crate) fn requires(step: &Step, out: &mut Vec<Span>) {
     if let Step::If { cond, otherwise, .. } = step
         && matches!(**otherwise, Step::Stop)
     {

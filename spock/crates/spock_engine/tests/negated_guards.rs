@@ -144,3 +144,152 @@ fn guard_inventory() {
         paths.lines().count()
     );
 }
+
+use spock_engine::cover::negated_guards::{self, Refusal};
+use spock_engine::walk::{Expect, Replay};
+use spock_engine::{Status, Value};
+
+fn options(workers: usize) -> Options {
+    Options { workers, progress: false, ..Options::exact() }
+}
+
+#[test]
+fn campaign_refusal_after_removal() {
+    let p = common::load(MEMBERSHIP, "m");
+    let families = [Family::Guards, Family::Writes];
+    let (ordinary, legacy) = cover::cover(&p, &options(1), &families);
+    let legacy = legacy.unwrap();
+    assert!(legacy.negated_guards.is_none());
+    let mut first = None;
+    for workers in [1, 4] {
+        let (report, covered) = negated_guards::cover(&p, &options(workers), &families);
+        assert_eq!(report.outcome, Outcome::Ok);
+        assert_eq!(report.distinct, ordinary.distinct);
+        let covered = covered.unwrap();
+        assert!(covered.failure.is_none(), "{:?}", covered.failure);
+        assert_eq!(covered.searches, 2);
+        assert_eq!(covered.guards, legacy.guards);
+        let goals = covered.negated_guards.unwrap();
+        assert_eq!(goals.len(), 2);
+        let goal =
+            goals.iter().find(|g| p.actions[g.action.index()].name == "State::campaign").unwrap();
+        assert_eq!(goal.spans.len(), 1);
+        let Refusal::Reached { prefix, probe } = &goal.result else { panic!("{goal:?}") };
+        assert_eq!(prefix.len(), 2);
+        assert_eq!(p.actions[prefix[1].action.unwrap().index()].name, "State::remove");
+        assert_eq!(prefix[1].args, [Value::Int(1)]);
+        assert_eq!(probe.args, prefix[1].args);
+        assert_eq!(probe.action, Some(goal.action));
+        assert_eq!(probe.fields, prefix[1].fields);
+        let steps = [&prefix[1], probe];
+        let replay = Replay {
+            expect: &[Expect::Taken, Expect::Refused],
+            matches: &|i, id, args| Some(id) == steps[i].action && args == steps[i].args,
+            found: Default::default(),
+        };
+        let replayed = spock_engine::replay(&p, &options(workers), &replay);
+        assert_eq!(replayed.outcome, Outcome::Ok);
+        assert_eq!(*replay.found.lock().unwrap(), None);
+        assert_eq!(first.get_or_insert_with(|| goals.clone()), &goals);
+    }
+}
+
+fn model(body: &str) -> String {
+    format!(
+        "
+        struct State {{ n: Int }}
+        impl State {{
+            action init() -> State {{ State {{ n: 0 }} }}
+            action try_it(self, x: Int) -> State {{ {body} }}
+            action offer(self) -> State {{ let s = self; s.try_it(2) }}
+            action next(self) -> State {{ self.offer() }}
+        }}
+        model m {{ init = State::init; next = State::next; deadlock = false; }}
+    "
+    )
+}
+
+fn refusal(p: &Program, opts: &Options) -> Refusal {
+    let (_, covered) = negated_guards::cover(p, opts, &[]);
+    let covered = covered.unwrap();
+    assert!(covered.failure.is_none(), "{:?}", covered.failure);
+    let mut goals = covered.negated_guards.unwrap();
+    assert_eq!(goals.len(), 1);
+    goals.remove(0).result
+}
+
+#[test]
+fn first_false_whole_guard_stops_before_undefined_expressions() {
+    let p =
+        common::load(&model("require x == 0 && self.n == 1; require 1 / self.n == 0; self"), "m");
+    let planned = negated_guards::plan(&p, &[]).negated_guards.unwrap();
+    assert_eq!(planned.len(), 1);
+    assert_eq!(planned[0].spans.len(), 2);
+    assert_eq!(planned[0].result, Refusal::Planned);
+    let Refusal::Reached { prefix, probe } = refusal(&p, &options(1)) else {
+        panic!("missing refusal")
+    };
+    assert_eq!(prefix.len(), 1);
+    assert_eq!(probe.args, [Value::Int(2)]);
+}
+
+#[test]
+fn alternative_acceptance_and_empty_choices_are_not_refusals() {
+    for body in [
+        "any i in {1, 2} { require x == i; self }",
+        "any i in 0..0 { require x == i; self }",
+        "require x == 2; self",
+    ] {
+        let p = common::load(&model(body), "m");
+        assert_eq!(refusal(&p, &options(1)), Refusal::Missed(Status::Unreachable), "{body}");
+    }
+}
+
+#[test]
+fn only_visible_inputs_have_goals() {
+    for role in ["hidden = [State::try_it];", "inputs = [];"] {
+        let source = model("require x == 0; self").replace("deadlock = false;", role);
+        let p = common::load(&source, "m");
+        assert_eq!(negated_guards::plan(&p, &[]).negated_guards, Some(vec![]));
+    }
+}
+
+#[test]
+fn constraints_bound_the_prefix_and_budget_stops_are_incomplete() {
+    let source = model("require self.n == 0; State { n: 1 }").replace(
+        "action next",
+        "
+        fn low(self) -> Bool { self.n == 0 }
+        fn keep(self, after: State) -> Bool { after.n == self.n }
+        action next",
+    );
+    for rule in ["constraints = [State::low];", "step_constraints = [State::keep];"] {
+        let p = common::load(&format!("{source} model limited {{ ..m; {rule} }}"), "limited");
+        assert_eq!(refusal(&p, &options(1)), Refusal::Missed(Status::UnreachableWithinConstraints));
+    }
+    let p = common::load(&source, "m");
+    let limited = Options { max_distinct: Some(0), ..options(1) };
+    assert!(matches!(refusal(&p, &limited), Refusal::Missed(Status::BudgetExhausted { .. })));
+}
+
+#[test]
+fn a_guard_after_a_commit_is_only_inventoried() {
+    // The front end rejects this order. Exercise the planner on lowered IR alone.
+    use spock_ir::Step;
+    let mut p = common::load(MEMBERSHIP, "m");
+    let campaign = p.actions.iter_mut().find(|a| a.name == "State::campaign").unwrap();
+    let Step::If { cond, then, otherwise } = campaign.body.clone() else { panic!("guard") };
+    let Step::Bind { local, action, args, then } = *then else { panic!("save") };
+    campaign.body =
+        Step::Bind { local, action, args, then: Box::new(Step::If { cond, then, otherwise }) };
+    let goals = negated_guards::plan(&p, &[]).negated_guards.unwrap();
+    let goal =
+        goals.iter().find(|g| p.actions[g.action.index()].name == "State::campaign").unwrap();
+    assert!(matches!(goal.result, Refusal::Unsupported(_)));
+}
+
+#[test]
+fn all_choices_must_refuse_the_same_arguments() {
+    let p = common::load(&model("any i in {0, 1} { require x == i; self }"), "m");
+    assert!(matches!(refusal(&p, &options(1)), Refusal::Reached { .. }));
+}
