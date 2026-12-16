@@ -50,3 +50,11 @@ jobs:
           name: keep-reference-${{ github.run_id }}-${{ github.run_attempt }}
           path: research/vrai-symmetry/results/
           if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [registration-digest, keep-reference]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

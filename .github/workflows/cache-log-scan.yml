@@ -1,0 +1,22 @@
+name: Check runner logs
+on:
+  workflow_call:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  scan:
+    # The API cannot return this job's own log until it exits. Keep it off Jog
+    # and do not forward any cache credentials to it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/scan_cache_logs.py
+          sparse-checkout-cone-mode: false
+      - name: Scan completed job logs including runner setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/scan_cache_logs.py
