@@ -38,6 +38,7 @@ import Pipeline.Surface.Tr.ConstantOrder
 import Pipeline.Surface.Tr.Preservation.ModelBodies
 import Pipeline.Surface.Tr.Preservation.ModelControls
 import Pipeline.Surface.Tr.Preservation.ModelLayout
+import Pipeline.Surface.Tr.TideFerry.Census
 import Pipeline.Surface.Tr.RangeState.Census
 import Pipeline.Surface.Tr.LiveClock.Census
 import Pipeline.Surface.Tr.SumsEven.Census
