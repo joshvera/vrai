@@ -461,7 +461,11 @@ jobs:
   # A push result can be superseded while the other suites run. Every PR,
   # including same-repository lanes, builds its exact head within this Gate.
   fragment:
-    permissions: *scan-permissions
+    # The scan reads job logs and the build pulls the pinned GHCR image.
+    permissions:
+      contents: read
+      actions: read
+      packages: read
     uses: ./.github/workflows/fragment.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
