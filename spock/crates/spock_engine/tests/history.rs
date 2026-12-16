@@ -277,7 +277,14 @@ mod ladder {
                 "aux: Aux { ..self.aux, #tag: 1 - self.aux.#tag }",
                 "aux: [Aux { ..self.aux.head(), #tag: 1 - self.aux.head().#tag }]",
             );
-        for model in [source, &sequence] {
+        let map = source
+            .replace("aux: Aux,", "aux: Map<Bool, Aux>,")
+            .replace("aux: Aux { n: 0, #tag: 0 }", "aux: {false -> Aux { n: 0, #tag: 0 }}")
+            .replace(
+                "aux: Aux { ..self.aux, #tag: 1 - self.aux.#tag }",
+                "aux: self.aux.update(false, Aux { ..self.aux[false], #tag: 1 - self.aux[false].#tag })",
+            );
+        for model in [source, &sequence, &map] {
             for workers in [1, 4] {
                 let p = common::load(model, "m");
                 let a = stages(&p, workers, 4, 10);

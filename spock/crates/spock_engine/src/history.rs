@@ -12,14 +12,102 @@ use crate::{
 };
 
 use spock_ir::{
-    Action, ActionId, Builtin, CarrierPath, CoverGoal, Domain, Expr, ExprKind, Local, LocalId,
-    Program, Step, Type,
+    Action, ActionId, Builtin, CarrierPath, CoverGoal, Domain, Expr, ExprKind, Field, Local,
+    LocalId, Program, Step, Ty, Type, TypeDefKind,
 };
 
 pub(crate) struct Seeds<'a> {
     pub probe: Option<ActionId>,
     pub limit: usize,
     pub roots: Option<&'a [State]>,
+}
+
+/// Plan once per stage. Keep the raw-slot fast path for fields whose entire
+/// type is visible. A boxed value can hide ghosts just as a flat struct can.
+pub(crate) struct Projection {
+    fields: Vec<(usize, bool)>,
+}
+
+impl Projection {
+    pub fn new(p: &Program) -> Self {
+        fn nested(p: &Program, ty: Ty, seen: &mut rustc_hash::FxHashSet<Ty>) -> bool {
+            if !seen.insert(ty) {
+                return false;
+            }
+            match p.ty(ty) {
+                Type::Def(id) => {
+                    let mut hidden = |f: &Field| f.is_ghost() || nested(p, f.ty, seen);
+                    match &p.def(*id).kind {
+                        TypeDefKind::Struct(fs) => fs.iter().any(&mut hidden),
+                        TypeDefKind::Variant(cs) => cs.iter().flat_map(|c| &c.fields).any(hidden),
+                        TypeDefKind::Atoms(_) | TypeDefKind::Abstract => false,
+                    }
+                }
+                Type::Seq(t) | Type::Set(t) => nested(p, *t, seen),
+                Type::Map(k, v) => nested(p, *k, seen) || nested(p, *v, seen),
+                Type::Tuple(ts) => ts.iter().any(|&t| nested(p, t, seen)),
+                _ => false,
+            }
+        }
+        let fields = p
+            .state_fields()
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| !f.is_ghost())
+            .map(|(i, f)| (i, nested(p, f.ty, &mut Default::default())))
+            .collect();
+        Self { fields }
+    }
+
+    pub fn key(
+        &self,
+        p: &Program,
+        layout: &Layout,
+        heap: &mut Heap,
+        state: &[Word],
+    ) -> Result<Vec<Word>, String> {
+        let mut key = Vec::new();
+        for &(i, nested) in &self.fields {
+            if nested {
+                let value = crate::report::decode_field(p, layout, heap.store, state, &[], i);
+                key.push(crate::trace::encode(heap, &erase(p, value))?);
+            } else {
+                key.extend_from_slice(layout.slots(i, state));
+            }
+        }
+        Ok(key)
+    }
+}
+
+// Only projection keys use these values. Never replay an erased state.
+// Re-encoding canonicalizes sets after erasure. Treat a map as its set of
+// pairs because two formerly distinct keys can have the same projection.
+fn erase(p: &Program, value: Value) -> Value {
+    let visible = |fields: &[Field], parts: Vec<Value>| {
+        fields.iter().zip(parts).filter(|(f, _)| !f.is_ghost()).map(|(_, v)| erase(p, v)).collect()
+    };
+    let all = |vs: Vec<Value>| vs.into_iter().map(|v| erase(p, v)).collect();
+    match value {
+        Value::Struct(id, parts) => {
+            let TypeDefKind::Struct(fields) = &p.def(id).kind else {
+                return Value::Struct(id, parts);
+            };
+            Value::Tuple(visible(fields, parts))
+        }
+        Value::Ctor(id, tag, parts) => {
+            let TypeDefKind::Variant(cs) = &p.def(id).kind else {
+                return Value::Ctor(id, tag, parts);
+            };
+            Value::Ctor(id, tag, visible(&cs[tag as usize].fields, parts))
+        }
+        Value::Tuple(vs) => Value::Tuple(all(vs)),
+        Value::Set(vs) => Value::Set(all(vs)),
+        Value::Seq(vs) => Value::Seq(all(vs)),
+        Value::Map(pairs) => Value::Set(
+            pairs.into_iter().map(|(k, v)| Value::Tuple(vec![erase(p, k), erase(p, v)])).collect(),
+        ),
+        scalar => scalar,
+    }
 }
 
 /// Inverse of report::decode_fields, including nested flattened structs and
