@@ -23,6 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed={}", lock.display());
     println!("cargo:rustc-env=SPOCK_LOCKFILE={}", lock.display());
 
+    println!("cargo:rerun-if-changed=SKILL.md");
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     for watched in [".git/HEAD", ".git/index", "crates"] {
         println!("cargo:rerun-if-changed={root}/{watched}");

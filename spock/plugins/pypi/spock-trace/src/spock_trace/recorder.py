@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from .coverage import CoverageTracker
 from .runner import TraceReport, assert_conforms, check_trace, resolve_strict_coverage
@@ -177,6 +177,11 @@ class SpockLogHandler(logging.Handler):
             self.handleError(record)
 
 
+class _RunnerOptions(TypedDict, total=False):
+    daemon: bool
+    socket: str | Path
+
+
 class Recorder:
     """Thread-safe and async-safe trace recorder with logging & callback bridges.
 
@@ -208,6 +213,8 @@ class Recorder:
         log_level: int = logging.DEBUG,
         log_mapper: LogMapper | None = None,
         sanitize: bool = True,
+        daemon: bool | None = None,
+        socket: str | Path | None = None,
     ) -> None:
         self.spec = Path(spec) if spec is not None else None
         self.model = model
@@ -225,6 +232,8 @@ class Recorder:
         self.spock_bin = spock_bin
         self.timeout = timeout
         self.coverage = coverage
+        self.daemon = daemon
+        self.socket = socket
         self._log_level = log_level
         self._log_mapper = log_mapper
         if isinstance(loggers, str):
@@ -391,6 +400,15 @@ class Recorder:
 
         return _acb
 
+    def _runner_options(self) -> _RunnerOptions:
+        # Older local runners accept neither keyword. Never drop an explicit request.
+        options: _RunnerOptions = {}
+        if self.daemon is not None:
+            options["daemon"] = self.daemon
+        if self.socket is not None:
+            options["socket"] = self.socket
+        return options
+
     def check(self, spec: str | Path | None = None, *, model: str | None = None) -> TraceReport:
         """Run `spock trace` on the recorded trace with effective coverage options."""
         target_spec = spec if spec is not None else self.spec
@@ -418,6 +436,7 @@ class Recorder:
             require_fields=self.require_fields,
             max_stutters=eff_stutters,
             coverage=self.coverage,
+            **self._runner_options(),
         )
 
     def assert_conforms(
@@ -448,6 +467,7 @@ class Recorder:
             require_fields=self.require_fields,
             max_stutters=self.max_stutters,
             coverage=self.coverage,
+            **self._runner_options(),
         )
 
     def __enter__(self) -> Recorder:
@@ -491,6 +511,8 @@ def expect(
     log_level: int = logging.DEBUG,
     log_mapper: LogMapper | None = None,
     sanitize: bool = True,
+    daemon: bool | None = None,
+    socket: str | Path | None = None,
 ) -> Recorder:
     """Create a Recorder context manager that verifies conformance on exit.
 
@@ -519,4 +541,6 @@ def expect(
         log_level=log_level,
         log_mapper=log_mapper,
         sanitize=sanitize,
+        daemon=daemon,
+        socket=socket,
     )

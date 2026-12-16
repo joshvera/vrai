@@ -79,7 +79,7 @@ fn run(mode: &str, capture: bool) -> (TempDir, Value) {
     } else if matches!(mode, "safety" | "liveness") {
         let op = if mode == "safety" { "always" } else { "eventually" };
         let source = CACHE.replace("impl State {", &format!(
-            "impl State {{ fn tracked() -> Temporal {{ {op}(|s: State| s.durable == s.durable) }}"))
+            "impl State {{ fn tracked() -> Temporal {{ {op}(fn(s: State) {{ s.durable == s.durable }}) }}"))
             .replace("model hook {", "model hook { properties = [State::tracked];");
         fs::write(root.join("cache.spock"), source).unwrap();
     } else if mode == "imports" {
@@ -135,8 +135,11 @@ fn run(mode: &str, capture: bool) -> (TempDir, Value) {
     let eof = received.exists();
     let done = if eof { read(&received)["done"].take() } else { Value::Null };
     assert!(!root.join("sealed").exists());
-    let revision = Command::new("git").args(["rev-parse", "HEAD"]).output().unwrap();
-    let revision = String::from_utf8(revision.stdout).unwrap();
+    let revision = Command::new("git").args(["rev-parse", "HEAD"]).output().ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .filter(|s| s.len() == 40)
+        .unwrap_or_else(|| "0".repeat(40));
     let mut receipt = json!({
         "done": done, "done_count": usize::from(eof), "eof": eof,
         "checker_exit": status.code(), "adapter_exit": adapter_status.code(),

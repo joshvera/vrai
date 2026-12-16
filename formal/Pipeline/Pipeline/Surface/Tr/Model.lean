@@ -60,6 +60,8 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
     | .nat => return some fun Γ => do
       return Tm.le (Tm.intLit 0) (← (← v Γ).at .int "an integer")
     | .bv .. => return none
+    | .rational | .float _ | .char | .str =>
+      throw "translator: static scalar has no proof layout"
     | .range lo hi =>
       return some fun Γ => do
         let (l, _) ← trBound 1000 Φ Γ cx lo
@@ -164,7 +166,7 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
     | .mk (.quant .all (.mk pat dom _ :: bs) body) sp' =>
       let (d, c, _) ← binderDom 1000 .empty Γ cx pat.sp dom
       let t ← setElem "fairness" d.ty
-      let (v, lets, cx') ← bindPat (Φ := .empty) 1000 cx pat c t
+      let (v, lets, cx') ← bindPat (Φ := .empty) 1000 (cx.quantScope pat) pat c t
       if !lets.isEmpty then throw "translator: fairness over a pattern"
       let elems : List (Tm .empty Γ t) ← closedElems "fairness" t d.tm.e
       let inner ← trFairIn sp fuel (Γ.extend v t) cx' (.mk (.quant .all bs body) sp')
@@ -177,7 +179,7 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
         throw s!"translator: fairness: {key} takes parameters"
       let .mk stmts tail _ := f.body
       if !stmts.isEmpty then throw s!"translator: fairness: {key} has statements"
-      trFairIn sp fuel Γ { cx with unit := u, key, fn := f.name.text } tail
+      trFairIn sp fuel Γ { cx with unit := u, key, fn := cx.freshScope f.name.text } tail
     | _ => throw "translator: fairness: not a list of fairness conditions"
 
 def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (TFair .empty Γ S)) :=
@@ -247,23 +249,47 @@ def behaviorOf (st : _root_.Surface.Check.St) : E Behavior := do
   let some initRef := settingIn entries "init" | throw "translator: the model has no init"
   let some nextRef := settingIn entries "next" | throw "translator: the model has no next"
   let init ← action initRef
+  -- Handles.settingActs only follows qualified state actions.
+  if !st.effects.isEmpty then
+    if let .mk (.path ⟨[_], _⟩) _ := initRef then
+      throw "translator: free init with effects is outside handle tracking"
   -- Keep the state name used by spock, including generic instances like Ring<Node>.
   let state := match initRef with
     | .mk (.genericPath _ _ (some m)) _ => (init.2.2.dropEnd (m.text.length + 2)).toString
+    | .mk (.path ⟨[_], _⟩) _ =>
+      -- A free init has no textual owner. Use the checked result type.
+      match st.stateTy with
+      | some (.def_ id) => (st.types[id]?.map (·.name)).getD ""
+      | _ => ""
     | .mk (.path p) _ => (p.segments.dropLast.getLast?.map (·.text)).getD ""
     | _ => ""
   return ⟨unit, state, init, ← action nextRef⟩
 
-/-- A predicate of the state, `fn f(self) -> Bool` of a function `check` resolved, over `self`
-(`elabPred`). -/
+/-- The checker includes a receiver in the parameter list of a callable.
+A single named parameter occupies the same state slot in a checked next
+action or state predicate. The source name is local to the body. -/
+def Cx.bindState (cx : Cx) (f : SFn) : Cx :=
+  match f.selfParam, f.params with
+  | none, [.mk x _ _] => cx.bindVar x.text "self"
+  | _, _ => { cx with self := some "self" }
+
+/-- Handles.action and Handles.function track a syntactic receiver only.
+Both the plain and ambient translations retain the checked effects here. -/
+def Cx.checkedState (cx : Cx) (f : SFn) : E Cx := do
+  if !cx.st.effects.isEmpty && f.selfParam.isNone then
+    throw s!"translator: named state parameter of {f.name.text} with effects is outside handle tracking"
+  return cx.bindState f
+
+/-- A checked predicate over the current record (`elabPred`). -/
 def statePredFn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv)
     (fu : _root_.Surface.FnItem × Nat × String) : E (Tm .empty (Γ.extend "self" S) .bool) := do
   let (f, u, key) := fu
-  if f.selfParam.isNone || !f.params.isEmpty then throw s!"translator: {f.name.text} is not a predicate"
+  unless f.selfParam.toList.length + f.params.length == 1 do
+    throw s!"translator: {f.name.text} is not a predicate"
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, key, fn := fname, self := some "self", stack := [fname] }
+  let cx : Cx := { st, unit := u, key, fn := fname, stack := [fname] }
   let .mk stmts tail _ := f.body
-  trBlockAt 1000 .empty (Γ.extend "self" S) cx .bool stmts tail
+  trBlockAt 1000 .empty (Γ.extend "self" S) (← cx.checkedState f) .bool stmts tail
 
 /-- The predicate a setting names, `Owner::f`. -/
 def statePredIn (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (Γ : TyEnv) (ref : SExpr) :
@@ -276,18 +302,18 @@ def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
 
 /-- The step a function `check` resolved takes, read by `sp`. -/
 def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnItem × Nat × String)
-    (Γ : TyEnv) (withSelf : Bool) : E (sp.F Γ) := do
+    (Γ : TyEnv) (withSelf : Bool) (scope : Cx → Cx) : E (sp.F Γ) := do
   let (f, u, key) := fu
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, key, fn := fname, self := if withSelf then some "self" else none,
-                   stack := [fname] }
+  let cx := scope { st, unit := u, key, fn := fname, stack := [fname] }
+  let cx ← if withSelf then cx.checkedState f else pure cx
   let .mk stmts tail _ := f.body
   trBlockA 1000 .empty Γ cx _ sp.alg sp.out stmts tail
 
 /-- The action of a function `check` resolved. -/
 def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat × String)
     (Γ : TyEnv) (withSelf : Bool) : E (Ta .empty Γ S) :=
-  stepIn (Steps.act S) st fu Γ withSelf
+  stepIn (Steps.act S) st fu Γ withSelf (fun cx => cx)
 
 /-- A predicate of a step, `fn f(self, next: State) -> Bool` of a function `check` resolved,
 over `self` and `next` (`elabStepPred`). -/

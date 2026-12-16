@@ -20,7 +20,7 @@ with TLC on the translated corpus; historical runs do not validate a newer build
 $ cargo install --locked spock-cli
 ```
 
-This skill targets Spock 0.15.0. Keep the CLI and specs at that release; do not mix the
+This skill targets Spock 0.18.0. Keep the CLI and specs at that release; do not mix the
 `Nat`, `exists` or rooted-import examples below with a 0.13.0 binary.
 
 Or from npm / Bun (prebuilt binaries for macOS, Linux and Windows): `bun add -D spock-cli`
@@ -31,16 +31,19 @@ In 0.14.0, `spock check` and `spock prove` share recursive file/directory
 selection, exact `--model`, substring `--filter`, one total `--workers` budget and grading
 against `expect`. Full output includes expected failing traces; `--quiet` prints dots/E,
 then unexpected details and a summary. Check/prove `--json` emits actual reports as JSON
-lines with `expected`, `expectation_matched` and `passed`. `spock test` was removed:
-use `spock check` with the same arguments.
+lines with `expected`, `expectation_matched` and `passed`. `spock test` discovers and runs
+`test name { .. }` blocks against real implementations (`mode = dst` or `mode = drive` with
+automatic `ddmin` counterexample shrinking); use `spock check` to model-check specs.
 Use `--ignore-expect` for raw actual-outcome exits in debugging and oracle comparisons.
 Unknown, unchecked, empty proof scope and errors do not pass expectation grading.
 Proof progress reports phases, elapsed time and real obligation counts on stderr, never
 states explored; quiet/JSON suppress it. An induction CTI may be unreachable, not a bug.
 These suite changes, `Nat`, `exists` and rooted imports are new in 0.14.0.
 `spock skill` prints this file. `spock check --help`, `spock prove --help`,
-`spock trace --help`, `spock generate --help` and `spock fmt --help` list every option. [Moving from 0.13.0 to 0.14.0](../../docs/migration.md) explains the syntax,
-import and exit-code migration.
+`spock test --help`, `spock trace --help`, `spock lint --help`, `spock migrate --help`,
+`spock daemon --help`, `spock mcp --help` and `spock fmt --help` list every option.
+[Moving from 0.13.0 to 0.14.0](../../docs/migration.md) explains the syntax, import and
+exit-code migration.
 
 ## Work in this order
 
@@ -115,7 +118,7 @@ impl State {
     }
 
     fn all_done() -> Temporal {
-        eventually(|s: State| s.done.len() == JOBS)
+        eventually(fn(s: State) { s.done.len() == JOBS })
     }
 }
 
@@ -136,7 +139,7 @@ model finishes {
     init = State::init;
     next = State::next;
     properties = [State::all_done];
-    fairness = [weakly_fair(|s: State| s.next())];
+    fairness = [weakly_fair(fn(s: State) { s.next() })];
     deadlock = false;
 }
 ```
@@ -285,14 +288,15 @@ action receive(self, p: Proc) -> State {
 - **Effects, opaque `any Effect` fields, and linearity:** Declare a component with state as an
   effect, `effect Net { action init() -> Self; fn pending(&self) -> Int; spec fn in_flight(&self) -> Set<Msg>; action send(self, m: Msg) -> (Self, Ack); }`,
   implement it with `impl Net for GoodNet { .. }`, and hold it in state as `net: any Net`.
-  `effect` is a keyword only at the start of an item. Leo's spelling `trait Net { .. }` means
-  the same; `spock lint` notes it (`trait-effect`) and `spock fmt --effects` rewrites it, since
-  `trait` is for pure traits (`fn`s and laws, used as bounds).
-  Actions can only call methods declared on the trait (`spec fn` is invariant/property-only);
-  `self` consumes the handle linearly (requiring the returned handle back in `State` and
-  forbidding `require` after the call), while `&self` borrows read-only. Models that leave
-  `Net` unpinned expand automatically across every `impl Net` in scope (`m[Net=GoodNet]`,
-  `m[Net=ShittyNet]`), or pin one with `type Net = GoodNet;`. Wrapper structs compose over
+  `effect` is contextual at the start of an item. Plain `trait` keeps upstream opacity,
+  move and commit rules. A consuming call moves the handle and commits the action.
+  Unpinned plain traits expand over the implementations in scope. A pure trait
+  (`fn`s and laws) can be used as a bound.
+  Experimental `effect` adds handler identity checks and operation tracing.
+  Use `type Net = GoodNet;` to pin an implementation or `type Net = any Net;` to
+  enumerate implementations. The experimental `spock lint --experimental-trait-effect`
+  note is advisory. `spock fmt --effects` opts non-pure plain declarations in and can
+  change acceptance. Wrapper structs compose over
   concrete impls (`struct Flaky { inner: Mem }`).
 - **Generics (`<T>`):** `type` (variants and aliases), `struct`, `effect`, `impl`, and
   `any Net<..>` accept explicit type parameters (`type Res<T, E> = | Ok(T) | Err(E)`,
@@ -359,14 +363,14 @@ fn safe(self) -> Bool { .. }                      // an invariant
 fn grows(self, next: State) -> Bool { .. }        // a step property, of every step
 fn progress() -> Temporal {                       // a temporal property
     all p: Proc {
-        leads_to(|s: State| s.pc[p] == Wait, |s: State| s.pc[p] == Critical)
+        leads_to(fn(s: State) { s.pc[p] == Wait }, fn(s: State) { s.pc[p] == Critical })
     }
 }
 ```
 
 Temporal formulas are built with `always(..)`, `eventually(..)`, `leads_to(a, b)`, `!`, `&&`,
-`||` and `==>`, over closures of a state, `|s: State| ..`. A closure of a step,
-`|s: State, next: State| ..`, needs `always` or `eventually` around it.
+`||` and `==>`, over closures of a state, `fn(s: State) { .. }`. A closure of a step,
+`fn(s: State, next: State) { .. }`, needs `always` or `eventually` around it.
 
 For questions about alternative futures, a branching-time property is checked at **every
 initial state** on the complete graph. `possibly(P)` means some path reaches `P`;
@@ -410,7 +414,7 @@ A model picks the values to check with and what must hold. A file may have sever
 | `invariants = [State::safe];` | functions of a state that must hold in every state reached |
 | `step_properties = [State::grows];` | functions of a step that must hold of every step |
 | `properties = [State::all_done];` | temporal properties |
-| `fairness = [weakly_fair(\|s: State\| s.next())];` | which actions must eventually take a step |
+| `fairness = [weakly_fair(fn(s: State) { s.next() })];` | which actions must eventually take a step |
 | `assumptions = [enough_jobs];` | `fn() -> Bool` of the constants, checked first |
 | `constraints = [State::bounded];` | states outside one are checked, but not explored |
 | `step_constraints = [State::fair_step];` | a step outside one is checked, but the state it reaches isn't explored |
@@ -427,7 +431,7 @@ A model picks the values to check with and what must hold. A file may have sever
 - **Fairness.** `weakly_fair(a)` is TLA+'s `WF`: an action that stays enabled eventually
   takes a step. `strongly_fair(a)` is `SF`: an action enabled again and again eventually
   takes one. For each process, write
-  `fairness = [all p: Proc { weakly_fair(|s: State| s.step(p)) }];`.
+  `fairness = [all p: Proc { weakly_fair(fn(s: State) { s.step(p) }) }];`.
 - **Deadlock and terminal states.** Deadlock is checked by default: a reachable state with
   no step is a violation. Set `terminal = State::is_done;` when valid terminal states may
   stop (without writing a manual `action done` stutter) while unexpected deadlocks must
@@ -473,11 +477,11 @@ commands do not read this configuration, and it does not relocate `./spec` or im
 
 `spock lsp` runs a stdio authoring server: compiler diagnostics, hover, inlay types,
 formatting, document symbols and definitions, including unsaved imported buffers. It never
-checks or proves models. Neovim one-line install:
-`return { { "leostera/spock", lazy = false } }`. Highlighting works without the binary;
+checks or proves models. The Neovim plugin lives in `editors/spock.nvim` (see its README
+for the lazy.nvim `config` hook adding it to `rtp`). Highlighting works without the binary;
 the repository's VS Code integration is not a published Marketplace package.
 
-The [ten integration demos](../../integrations/README.md) cover Go, pytest, Jest, Ruby,
+The [ecosystem plugins](../../plugins/README.md) cover Jest, Go, pytest, Ruby,
 Elixir, Erlang, Gleam, Kotlin, C# and Swift. They are unpublished examples, not integration
 packages. Replay model-selected inputs and record independently observed implementation
 post-state; never use model predictions as observations.
@@ -491,29 +495,37 @@ post-state; never use model predictions as observations.
 | `spock check [PATHS...]` | checks every selected model in files/directories against `expect`, including multi-model files |
 | `spock check FILE --model NAME` | checks one model of several |
 | `spock check FILE --gpu` | GPU-accelerated exact-state check (Apple Silicon Metal / Linux CUDA; automatic CPU fallback) |
+| `spock check FILE --exact` | keeps the default unreduced search even with `--coi`, `--por` or `--reduce` |
 | `spock check FILE --symbolic --depth N` | bounded symbolic model checking via SMT up to N steps |
 | `spock prove [PATHS...] [--model NAME]` | proves the selected models' applicable obligations (in-process EPR + Z3/cvc5), then grades their expectations |
-| `spock trace FILE TRACE` | checks a run log (file or `-` for stdin) against a model |
+| `spock trace FILE TRACE` | checks a run log locally (file or `-` for stdin) against a model |
 | `spock types FILE [--model NAME]` | writes TypeScript declarations for that model's JSON trace events to stdout; `--driver` adds an `Action` union, an async `Driver` interface, `dispatch` and `Action.all()`; `--lang rust` writes Rust types and a `Driver` trait |
+| `spock test [PATHS]` | discovers and runs `test name { .. }` blocks (`mode = dst` WASI/native DST or `mode = drive` + `ddmin`) |
+| `spock test --list --json` | lists discovered `test` blocks without running them |
+| `spock trace gen FILE` | generates concrete valid NDJSON traces (`--strategy coverage\|random\|bfs`) |
+| `spock lint [PATHS...]` | finds modeling bugs and state-space bloat, with concrete fixes and verification hints |
+| `spock migrate FILE.tla [FILE.cfg]` | migrates a TLA+ (`.tla` + `.cfg`) or Quint (`.qnt`) spec into typed `.spock` |
 | `spock fmt [PATHS...]` | formats files/directories recursively; defaults to `./spec`, including helper libraries |
 | `spock fmt --check [PATHS...]` | does not write; exits 1 if any selected source needs formatting |
 | `spock fmt -` | formats stdin to stdout, without loading imports or checking models |
-| `spock generate FILE --model NAME --json` | lists model-derived action/guard/write opportunities without searching |
-| `spock generate FILE --model NAME --search --json` | searches within its state budget; unreached/unsupported work remains visible |
-| `--filter SUBSTR` | check/prove: select models whose `FILE MODEL` contains SUBSTR |
+| `spock daemon start\|status\|watch\|stop` | manages the local Spock daemon (warm Cranelift JIT cache, file-watching pre-warmer, OOM watchdog) |
+| `spock mcp [--root DIR]` | serves MCP tools over stdio, excluding trace validation |
+| `spock x ir\|types\|dump-smt\|memory` | hidden developer utilities (lowered IR, TypeScript trace types, SMT-LIB2 dumps, host RAM stats) |
+| `--filter SUBSTR` | check/prove/lint: select models whose `FILE MODEL` contains SUBSTR |
 | `--workers N` | one total suite search/solver budget; default `$SPOCK_WORKERS`, otherwise available cores |
-| `--root DIR` | fixed module root for check/prove/trace/types/generate; without suite paths, also selects DIR |
-| `--quiet` | check/prove: dots/E, unexpected details and summary; grading is unchanged |
-| `--ignore-expect` | check/prove: use raw actual-outcome exits instead of expectation grading |
+| `--root DIR` | fixed module root for check/prove/test/trace/lint; without suite paths, also selects DIR |
+| `--quiet` | check/prove/lint: compact summary output; grading is unchanged |
 | `--max-distinct N` | stops with an error after N distinct states |
-| `--json` | check/prove: actual-report JSONL plus assessment metadata; trace/generate emit their own document formats; types writes TypeScript |
+| `--max-memory SIZE` | stops cleanly with `"Out of available memory"` above SIZE (e.g. `16G`, `4096M`, `75%`; host safety reserve is always enforced) |
+| `--json` | check/prove: actual-report JSONL plus assessment metadata; trace/test/lint/migrate emit structured JSON |
 | `--no-cache` | checks again, even when the cache has the answer |
 
 | Default interface | Exit policy in 0.14.0 |
 |---|---|
 | `check` / `prove` | 0: all expectations match completely; 1: unexpected semantic answer; 15: unknown/incomplete scope; 150: source/checker/infrastructure error |
 | `fmt --check` | 0: already formatted; 1: differs; 150: selection/syntax/I/O failure |
-| Invalid command line, including the removed `spock test` | 2 |
+| `test` | 0: all selected `test` blocks match their expectation; 1: failure or coverage gate miss; 150: spec error |
+| Invalid command line | 2 |
 
 For raw check/prove exits, pass `--ignore-expect`: 0/actual success, 10/false assumptions
 or failed `init_nonempty` in proof mode (including automatic proofs),
@@ -591,7 +603,7 @@ them as `unchecked` (the warning above) and checks the rest; `--require-all-prop
 that a failure (exit 16).
 
 To catch misspelled actions and wrong argument tuples in TypeScript, generate the types
-with `spock types jobs.spock --model finishes > jobs-trace.ts`. Use `satisfies InitEvent`
+with `spock x types jobs.spock --model finishes > jobs-trace.ts`. Use `satisfies InitEvent`
 for the first line and `satisfies StepEvent` for later lines, importing the types from
 that file. This checks the shape of an observation, not whether the step is possible;
 still pass the recorded lines to `spock trace`.
@@ -616,7 +628,7 @@ still pass the recorded lines to `spock trace`.
   (with a concrete witness) or not found within N steps. The latter leaves reachability
   beyond the bound unresolved; it does not prove the CTI unreachable.
 
-In a Rust test, with `spock_trace = "0.15"` and `serde_json = "1"`:
+In a Rust test, with `spock_trace = "0.18"` and `serde_json = "1"`:
 
 ```rust
 use serde_json::json;
@@ -640,8 +652,8 @@ and engine, depend on `spock_trace` with `default-features = false`.
 ## Mistakes to avoid
 
 - **A state space that never ends.** A field of type `Int` or `Nat` that only grows makes the check
-  run until memory runs out. Give the field a range, add a constraint, or pass
-  `--max-distinct`.
+  hit the host memory safety limit (`Out of available memory`). Give the field a range, add a
+  constraint, or pass `--max-distinct` / `--max-memory`.
 - **Forgetting `terminal = State::is_done;` or `deadlock = false;`** for a system that is
   meant to stop. Use `terminal` when only valid final states may stop (and unexpected
   deadlocks should still fail), or `deadlock = false;` when any state may stop.
@@ -653,14 +665,122 @@ and engine, depend on `spock_trace` with `default-features = false`.
   the check may miss states, as in TLC.
 - **Untyped empty values.** `{}`, `[]` and `None` need a place that gives their type. Write
   `let e: Set<Int> = {};`, or put them in a field, a parameter or a result.
-- **Braces around one value make a set.** `|s: State| { s.x > 0 }` is a set of one `Bool`.
-  Write `|s: State| s.x > 0`, and group with parentheses. In a `match` arm, braces start a
+- **Braces around one value make a set.** `let x = { s.x > 0 };` is a set of one `Bool`
+  (outside `fn(...) { ... }`, `if`, `match`, `all`/`exists`, and `any` blocks). Group expressions
+  with parentheses. In a `match` arm, braces start a
   block, so a set there is `({ .. })`.
 - **Sequences index from 0,** and there is no sequence comprehension. Subset is `<=`.
 - **Atoms belong to models.** A spec can't name a model's atoms, such as `w1`, but a model's
   `const` can. `min` and `max` take only integers.
 - **`_` is a value only in traces,** where it means unknown.
-- **Views.** `view = ..` isn't supported by the engine yet.
+- **Views.** `view = State::my_view;` projects states for deduplication (RFD0007); note views
+  apply to explicit-state safety/deadlock checking and require CPU checking.
+
+## Test real implementations (`spock test`, experimental)
+
+Declare `test name { .. }` blocks alongside models in `.spock` files and run them with
+`spock test` (defaults to recursive `./spec`). `..base;` inherits from another `test` block.
+
+### `mode = dst` (universal WASI / deterministic simulation)
+
+Compile your service (or a thin simulation harness) to WASI Preview 1 or Preview 2 (`.wasm`) —
+or use a built-in native runtime (`rust`, `go`, `bun`, `node`, `python`, `ruby`, `beam`, `exec`)
+— and point `entry` at it relative to the project root (the parent of `spec/` or manifest dir):
+
+```spock
+test wal_wasi_dst {
+    model = wal_durable;
+    mode = dst;
+    runtime = wasm;               // built-in deterministic WASI P1/P2 host inside `spock`
+    entry = "build/wal.wasm";     // path from project root
+    seeds = 50;
+    steps = 30;
+    faults = { crash: 20, drop: 15 };
+    coverage = strict;            // `strict` (all actions + non-ghost fields) or `partial`
+    expect = ok;                  // ok | diverges | coverage | invariant(Name) | property(Name)
+}
+
+test wal_bug_no_fsync {
+    ..wal_wasi_dst;               // inherit base test and inject a bug flag
+    args = ["--bug-no-fsync"];
+    expect = diverges;
+}
+```
+
+How `mode = dst` runs each seed:
+- Spock injects `SPOCK_SEED`, `SPOCK_STEPS`, and `SPOCK_FAULTS` (JSON object) into the guest.
+- Inside `runtime = wasm`, Spock's built-in WASI host (`spock x dst-wasm`, no separate binary
+  needed) exposes deterministic virtual clocks, VFS (power loss, torn writes, corruption),
+  virtual network (partitions, drops, reordering), host SQLite snapshots, and the
+  `/dev/spock_ctl` JSON-lines control plane (`{"op":"ping"}`, `{"op":"time.advance","ms":100}`,
+  `{"op":"vfs.power_loss"}`, `{"op":"faults.chaos","intensity":"medium"}`, etc.).
+- Your simulation writes observed NDJSON lines to stdout (`{"state":{...}}` for init, then
+  `{"action":"...","args":[...],"state":{...}}` per step); Spock validates every seed against
+  the model. Replay any seed deterministically with
+  `spock test FILE --test NAME --local --seed N --steps S`.
+
+### `mode = drive` (model-driven stdio testing + `ddmin` shrinking)
+
+```spock
+test ledger_drive {
+    model = conserved;
+    mode = drive;               // model-driven search + automatic ddmin counterexample shrinking
+    runtime = bun;              // rust | js | bun | node | python | ruby | go | beam | exec
+    entry = "driver/ledger.ts"; // resolved from project root
+    args = ["--flag"];          // optional extra args passed to entry
+    strategy = coverage;        // `coverage` (state-novelty + epsilon-random) or `random`
+    seeds = 50;
+    steps = 30;
+    faults = { drop: 10, reorder: 20 }; // percentages 0..=100
+    shrink = true;              // ddmin counterexample shrinking (default true in mode = drive)
+    disabled_every = 4;         // optional: probe strictly-disabled inputs every N steps (F0022)
+    coverage = strict;          // `strict` (all actions + non-ghost fields) or `partial`
+    expect = ok;                // ok | diverges | refused_enabled | coverage | invariant(Name) | property(Name)
+}
+```
+
+In `mode = drive`, `spock test` spawns your driver once and exchanges
+one JSON object per line on stdin/stdout:
+
+```text
+-> {"op":"reset","run":0,"seed":0,"faults":{}}
+<- {"state":{"free":2,"held":0}}
+-> {"op":"step","action":"State::reserve","args":[]}
+<- {"outcome":"took","state":{"free":1,"held":1},"saw":[]}
+-> {"op":"quit"}
+```
+
+- `action` is the **qualified** spec action name (e.g. `"State::reserve"`; drivers may match on
+  the short suffix after `"::"`).
+- `outcome` is optional (default `"took"`): `"took"` applied the step, `"refused"` rejected it
+  (must leave `state` unchanged; refusing an `All`-enabled step fails with `refused_enabled`),
+  and `"unsupported"` drops that `(action, args)` for the rest of the run.
+- `saw` is optional: intermediate states observed mid-call (via callbacks/hooks). Spock checks
+  every intermediate state and that the final `state` follows from the last one via `mark`/`rewind`.
+- Return `{"error":"..."}` if an operation fails unexpectedly. During `ddmin` shrinking, Spock
+  only replays model-enabled actions (`require` guards hold) and truncates to the minimal
+  failing prefix preserving the original failure class.
+- Replay any failing seed deterministically with `spock test FILE --filter NAME --seed N`.
+
+### Language SDKs & how to install them
+
+Every language plugin supports `spock trace`, `mode = drive`, and `mode = dst` (`DstEnv`,
+SplitMix64 `DstRng`, NDJSON `DstEmitter`, and `/dev/spock_ctl` `DstCtl`). Only `spock_trace`
+(crates.io) and `spock-cli` / `vitest-spock` / `tear-spock` (npm) are published to registries
+today; install the rest directly from `https://github.com/leostera/spock`:
+
+| Language | Package / SDK | How to install |
+|---|---|---|
+| **Rust** | `spock_trace` (`spock_trace::dst`) | `cargo add spock_trace` (crates.io) |
+| **JS / TS** | `vitest-spock`, `tear-spock`, `spock-trace`, `jest-spock` | `npm i -D vitest-spock` (npm); `spock-trace`/`jest-spock` from `plugins/npm/*` on GitHub |
+| **Go** | `spocktest` + `spocktest/dst` | Clone/vendor `plugins/go/spocktest` (or `replace` in `go.mod`) |
+| **Python** | `spock-trace` + `pytest-spock` (`spock_trace.dst`) | `pip install "git+https://github.com/leostera/spock.git#subdirectory=plugins/pypi/spock-trace"` (and `pytest-spock`) |
+| **Ruby** | `spock-trace` + `minitest-spock` (`Spock::Dst`) | `gem "spock-trace", git: "https://github.com/leostera/spock", glob: "plugins/rubygems/spock-trace/*.gemspec"` |
+| **Elixir / Erlang** | `spock` + `ex_unit_spock` (`spock_dst`) | `{:ex_unit_spock, git: "https://github.com/leostera/spock", sparse: "plugins/hexpm/ex_unit_spock"}` |
+| **Gleam** | `gleeunit_spock` (`gleeunit_spock/dst`) | Local path dep to `plugins/hexpm/gleeunit_spock` from a checkout |
+| **Swift** | `xctest-spock` (`SpockTrace`, `SpockDrive`, `DstCtl`) | Local SwiftPM package path to `plugins/swiftpm/xctest-spock` |
+| **Kotlin / JVM** | `spock-trace` + `spock-junit5` (`SpockDrive`, `DstCtl`) | Clone & run `./gradlew :spock-trace:publishToMavenLocal :spock-junit5:publishToMavenLocal` in `plugins/maven/` |
+| **C# / .NET** | `Spock.Trace` + `Spock.Xunit` (`SpockDrive`, `DstCtl`) | Clone & `dotnet pack` or `dotnet add reference` to `plugins/nuget/Spock.Trace` |
 
 ## Coming from TLA+
 

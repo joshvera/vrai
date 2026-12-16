@@ -1,0 +1,62 @@
+# No paths, tree memo or cancellation on a newer lane push. Rust alone can
+# change the source graph consumed by the experimental Lean harness.
+name: experimental-fragment
+on:
+  push:
+    branches: ["codex/**", "claude/**"]
+  workflow_call:
+    outputs:
+      checked:
+        description: Commit whose full experimental recipe passed
+        value: ${{ jobs.build.outputs.checked }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    container:
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    env:
+      SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+      GIT_NO_REPLACE_OBJECTS: "1"
+      LEAN_NUM_THREADS: "2"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      checked: ${{ steps.complete.outputs.checked }}
+    steps:
+      - name: Prepare disposable runner
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+            pkg-config libssl-dev python3 xz-utils unzip zstd z3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          curl -fsSL https://github.com/casey/just/releases/download/1.50.0/just-1.50.0-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz -C "$HOME/.cargo/bin" just
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+
+      - name: Check complete experimental fragment
+        id: complete
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          (cd formal/Pipeline && elan toolchain install "$(cat lean-toolchain)")
+          just fragment-ci
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          echo "checked=$SOURCE" >> "$GITHUB_OUTPUT"

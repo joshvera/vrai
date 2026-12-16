@@ -1,0 +1,26 @@
+struct State { x: (Int, Int) }
+
+impl State {
+    action init() -> State { State { x: (0, 1) } }
+    action next(self) -> State { State { x: (1, 2) } }
+
+    fn bounded() -> Temporal {
+        always(fn(State { x: (a, b) }) -> Bool { a + 1 == b })
+    }
+
+    fn unchanged() -> Temporal {
+        always(fn(State { x: (a, b) }) -> Bool { a == 0 && b == 1 })
+    }
+}
+
+model pair {
+    init = State::init;
+    next = State::next;
+    properties = [State::bounded];
+}
+
+model changed_pair {
+    init = State::init;
+    next = State::next;
+    properties = [State::unchanged];
+}

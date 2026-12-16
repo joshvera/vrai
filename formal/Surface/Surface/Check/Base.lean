@@ -47,8 +47,43 @@ inductive Ty where
   | seq (t : Ty)
   | map (k v : Ty)
   | tuple (ts : List Ty)
+  | rational | float (bits : Nat) | char | str
   | bv (signed : Bool) (bits : Nat)
-  deriving BEq, Inhabited, Repr
+  deriving Inhabited, Repr
+
+-- Deriving BEq for the nested occurrence in tuple would make the comparison
+-- partial. Recurse on the first type and its list of tuple elements together.
+mutual
+def instBEqTy.beq : Ty → Ty → Bool
+  | .bool, .bool | .int, .int | .nat, .nat => true
+  | .range l h, .range l' h' => l == l' && h == h'
+  | .def_ i, .def_ j => i == j
+  | .option a, .option b | .set a, .set b | .seq a, .seq b => instBEqTy.beq a b
+  | .map k v, .map k' v' => instBEqTy.beq k k' && instBEqTy.beq v v'
+  | .tuple xs, .tuple ys => instBEqTy.beqList xs ys
+  | .rational, .rational | .char, .char | .str, .str => true
+  | .float w, .float v => w == v
+  | .bv s w, .bv s' w' => s == s' && w == w'
+  | _, _ => false
+
+def instBEqTy.beqList : List Ty → List Ty → Bool
+  | [], [] => true
+  | a :: as_, b :: bs => instBEqTy.beq a b && instBEqTy.beqList as_ bs
+  | _, _ => false
+end
+
+instance instBEqTy : BEq Ty := ⟨instBEqTy.beq⟩
+
+theorem Ty.beq_iff_eq (a b : Ty) : (a == b) = true ↔ a = b := by
+  change instBEqTy.beq a b = true ↔ a = b
+  revert b
+  apply Ty.rec (motive_1 := fun x => ∀ y, instBEqTy.beq x y = true ↔ x = y)
+      (motive_2 := fun xs => ∀ ys, instBEqTy.beqList xs ys = true ↔ xs = ys) <;>
+    intros <;> rename_i y <;> cases y <;> simp_all [instBEqTy.beq, instBEqTy.beqList]
+
+instance : LawfulBEq Ty where
+  rfl := (Ty.beq_iff_eq _ _).2 rfl
+  eq_of_beq := (Ty.beq_iff_eq _ _).1
 
 structure Field where
   name : String
@@ -141,9 +176,36 @@ inductive Ctx where
   | formula
   deriving BEq, Inhabited
 
+/-- Like Rust's `Opaque`, this tracks the trait used for dispatch separately
+from the concrete type. Tuple components can carry different traits. -/
+inductive Opaque where
+  | none
+  | iface (name : String)
+  | tuple (items : List Opaque)
+  deriving Inhabited
+
+def Opaque.pack (items : List Opaque) : Opaque :=
+  if items.all (fun | .none => true | _ => false) then .none else .tuple items
+
+def Opaque.component (value : Opaque) (i : Nat) : Opaque :=
+  match value with
+  | .tuple items => items[i]?.getD .none
+  | _ => .none
+
+/-- `type_expr_opaque` on the supported local, non-generic trait fragment. -/
+def Opaque.ofType (t : TypeExpr) (self : Opaque := .none) : Opaque := go checkDepth t
+where
+  go : Nat → TypeExpr → Opaque
+    | 0, _ => .none
+    | _ + 1, .mk (.path ⟨[i], _⟩ []) _ => if i.text == "Self" then self else .none
+    | _ + 1, .mk (.anyTrait ⟨[i], _⟩ []) _ => .iface i.text
+    | n + 1, .mk (.tuple ts) _ => .pack (ts.map (go n))
+    | _ + 1, _ => .none
+
 structure Body where
-  /-- Innermost scope first; within a scope, latest binding first. -/
-  scopes : List (List (String × Ty)) := [[]]
+  /-- Innermost scope first, latest binding first. Each local retains its concrete
+  type and, for an opaque receiver, the plain trait used for method lookup. -/
+  scopes : List (List (String × Ty × Opaque)) := [[]]
   hasSelf : Bool := false
   selfTy : Ty := .bool
   owner : Option Ty := none
@@ -213,6 +275,10 @@ structure St where
   constTys : Std.HashMap String Ty := {}
   constStack : List String := []
   atoms : Std.HashMap String (List (Nat × Nat)) := {}
+  /-- Local plain trait selections. A shared concrete type need not imply shared methods. -/
+  plain : Effects.Subst := []
+  plainFields : Std.HashMap (Nat × String) Opaque := {}
+  plainReturns : Std.HashMap String Opaque := {}
   callables : Std.HashMap String Callable := {}
   callableOrder : List String := []
   specs : Std.HashMap String (SpecItem × Nat) := {}
@@ -231,6 +297,8 @@ structure St where
   boundNames : Std.HashMap String String := {}
   /-- Every expression's type, with its file and span, when `record` (D0.5). -/
   record : Bool := false
+  /-- Extra 0.18 typing rules for the differential only. Proof front ends leave this off. -/
+  staticOnly : Bool := false
   typed : Array (String × Span × Ty) := #[]
   /-- Every expression's type by its unit and span, when `record`: what `elab` reads (S4e).
   Two expressions of one unit at one span with different types are an error, so this is a
@@ -339,8 +407,14 @@ def scopedPath (p : Path) : M (Nat × List Ident) := do
     | r => (u, r)
   return go s.cur p.segments
 
+def implOwner (ty iface : String) : String := s!"<{ty} as {iface}>"
+
 def qualify (p : Path) : M String := do
   let (u, rest) ← scopedPath p
+  if u == 0 then
+    if let [i, m] := rest then
+      if let some t := (← get).plain.lookup i.text then
+        return s!"{implOwner t i.text}::{m.text}"
   return (← get).units[u]!.pre ++ "::".intercalate (rest.map (·.text))
 
 def defOf (id : Nat) : M TypeDef := return (← get).types[id]!
@@ -348,6 +422,10 @@ def defOf (id : Nat) : M TypeDef := return (← get).types[id]!
 def showTy (t : Ty) : M String := do
   match t with
   | .bool => return "Bool" | .int => return "Int" | .nat => return "Nat"
+  | .rational => return "Rational"
+  | .float w => return s!"f{w}"
+  | .char => return "Char"
+  | .str => return "String"
   | .bv s b => return s!"{if s then "i" else "u"}{b}"
   | .range lo hi =>
     let n := (← get).boundNames
@@ -364,6 +442,64 @@ def showQ (t : Ty) : M String := return s!"`{← showTy t}`"
 def isInt : Ty → Bool
   | .int | .range .. | .nat => true
   | _ => false
+
+def isDecimal : Ty → Bool
+  | .rational | .float _ => true
+  | _ => false
+
+def floatWidth? : String → Option Nat
+  | "f8" => some 8 | "f16" => some 16 | "f32" => some 32 | "f64" => some 64
+  | _ => none
+
+def scalarType? (name : String) : M (Option Ty) := do
+  let st ← get
+  let key ← q name
+  if !st.staticOnly || st.names.contains key || st.genericTypes.contains key ||
+      st.genericStructs.contains key || (st.tySubst.lookup name).isSome then return none
+  return match name with
+    | "Rational" => some .rational
+    | "String" => some .str
+    | "Char" => some .char
+    | _ => (floatWidth? name).map Ty.float
+
+/-- Type a parser decimal without rounding through the host's floating point.
+Rational.parse_decimal scales in i128, then requires both reduced parts to fit i64. -/
+def decimalType? (raw : String) (want : Option Ty) : Option Ty := do
+  let (body, width) ← match (raw.replace "_" "").splitOn "f" with
+    | [body] => some (body, none)
+    | [body, w] => do pure (body, some (← floatWidth? ("f" ++ w)))
+    | _ => none
+  let (mantissa, exponent) ← match (body.replace "E" "e").splitOn "e" with
+    | [m] => some (m, (0 : Int))
+    | [m, e] => do
+      let e := if e.startsWith "+" then (e.drop 1).toString else e
+      pure (m, ← e.toInt?)
+    | _ => none
+  -- The parser folds a leading minus into the Float token, including in
+  -- Rational context. Keep its sign for the asymmetric signed i64 limits.
+  let negative := mantissa.startsWith "-"
+  let magnitude := if negative then (mantissa.drop 1).toString else mantissa
+  let (whole, frac) ← match magnitude.splitOn "." with
+    | [w] => some (w, "")
+    | [w, f] => some (w, f)
+    | _ => none
+  guard (!whole.isEmpty && whole.toList.all Char.isDigit && frac.toList.all Char.isDigit)
+  if want == some .rational then
+    guard (width.isNone && exponent >= -(2^31) && exponent < 2^31)
+    let digits := (frac.toList.reverse.dropWhile (· == '0')).reverse
+    let n ← (whole ++ String.ofList digits).toNat?
+    if n != 0 then
+      let scale := exponent - Int.ofNat digits.length
+      guard (scale.natAbs <= 38)
+      let num := n * 10 ^ scale.toNat
+      let den := 10 ^ (-scale).toNat
+      guard (num < 2^127)
+      let common := Nat.gcd num den
+      let limit : Nat := if negative then 2^63 else 2^63 - 1
+      guard (num / common <= limit && den / common < 2^63)
+    return .rational
+  let fallback := match want with | some (.float w) => w | _ => 64
+  return .float (width.getD fallback)
 
 def isBv : Ty → Bool
   | .bv .. => true
@@ -501,6 +637,8 @@ it built: whether it is an integer literal (`ExprKind::Int`), and whether it is 
 positive literal (`Unary(Neg, Int(n > 0))`). -/
 structure V where
   ty : Ty
+  /-- Trait of an opaque field or local, independent of its concrete IR type. -/
+  plain : Opaque := .none
   lit : Option Int := none
   /-- `-n` for a negated positive literal `Unary(Neg, Int(n))`. -/
   negLit : Option Int := none
@@ -529,7 +667,7 @@ def finite (t : Ty) : M Bool := do
     let go (t : Ty) (open_ : List Nat) := go t open_ n
     match t with
     | .bool | .range .. => return true
-    | .int | .nat | .seq _ | .bv .. => return false
+    | .rational | .float .. | .char | .str | .int | .nat | .seq _ | .bv .. => return false
     | .set t => go t open_
     | .map k v => return (← go k open_) && (← go v open_)
     | .tuple ts => ts.allM (go · open_)
@@ -545,12 +683,12 @@ def finite (t : Ty) : M Bool := do
 
 /-! ## Bodies -/
 
-def bind (name : String) (t : Ty) : M Unit :=
+def bind (name : String) (t : Ty) (plain : Opaque := .none) : M Unit :=
   modify fun s => { s with body := { s.body with scopes := match s.body.scopes with
-    | sc :: rest => ((name, t) :: sc) :: rest
-    | [] => [[(name, t)]] } }
+    | sc :: rest => ((name, t, plain) :: sc) :: rest
+    | [] => [[(name, t, plain)]] } }
 
-def lookup (name : String) : M (Option Ty) := do
+def lookup (name : String) : M (Option (Ty × Opaque)) := do
   let b := (← get).body
   return b.scopes.findSome? fun sc => sc.lookup name
 
@@ -593,6 +731,7 @@ def mentions (params : List String) : Nat → TypeExpr → Bool
   | 0, _ => false
   | n + 1, .mk (.path p args) _ =>
     (match p.segments with | [h] => params.contains h.text | _ => false) || args.any (mentions params n)
+  | n + 1, .mk (.fnType ts r) _ => ts.any (mentions params n) || mentions params n r
   | n + 1, .mk (.tuple ts) _ => ts.any (mentions params n)
   | _, _ => false
 
@@ -647,6 +786,8 @@ def namesIn (e : Expr) : List String :=
       | .binary _ l r => ex l ++ ex r
       | .range lo hi _ => ex lo ++ ex hi
       | .if_ c t o => ex c ++ bl t ++ (o.map ex).getD []
+      | .try_ v | .lambda _ _ _ v => ex v
+      | .guardedMatch s arms => ex s ++ arms.flatMap fun (.mk _ b _, g) => (g.map ex).getD [] ++ ex b
       | .match_ s arms => ex s ++ arms.flatMap fun (.mk _ b _) => ex b
       | .block b | .within _ b => bl b
       | .quant _ bs b => bs.flatMap bd ++ bl b
@@ -682,26 +823,24 @@ def V.negative (v : V) : Option Int :=
   | none, some n => if n < 0 then some n else none
   | none, none => none
 
-/-- `bound_text`: a range bound's name, as `lower.rs` writes it in types it shows. -/
-def boundText (e : Expr) (minusOne : Bool) : String :=
-  let rec text : Nat → Expr → String
-    | 0, _ => ".."
-    | _ + 1, .mk (.int n) _ => toString n
-    | _ + 1, .mk (.path p) _ => pathText p
-    | d + 1, .mk (.unary .neg x) _ => s!"-{text d x}"
-    | d + 1, .mk (.binary op l r) _ =>
-      let side (e : Expr) : String := match e with
-        | .mk (.binary ..) _ => s!"({text d e})"
-        | _ => text d e
-      s!"{side l} {opSym op} {side r}"
-    | _ + 1, _ => ".."
-  let text := text checkDepth
-  match e, minusOne with
-  | .mk (.int n) _, true => toString (n - 1)
-  | .mk (.binary ..) _, true => s!"({text e}) - 1"
-  | _, true => s!"{text e} - 1"
-  | _, false => text e
+/-- `bound_text`: render paths in the declaring unit, while it is still current.
+The display name is separate from the key computed by `canon`. -/
+def boundText (e : Expr) (minusOne : Bool) : M String := do
+  if !minusOne then return ← text checkDepth e
+  if let .mk (.int n) _ := e then return toString (n - 1)
+  return s!"{side e (← text checkDepth e)} - 1"
 where
+  side (e : Expr) (name : String) : String := match e with
+    | .mk (.binary ..) _ => s!"({name})"
+    | _ => name
+  text : Nat → Expr → M String
+    | 0, _ => return ".."
+    | _ + 1, .mk (.int n) _ => return toString n
+    | _ + 1, .mk (.path p) _ => qualify p
+    | d + 1, .mk (.unary .neg x) _ => return s!"-{side x (← text d x)}"
+    | d + 1, .mk (.binary op l r) _ =>
+      return s!"{side l (← text d l)} {opSym op} {side r (← text d r)}"
+    | _ + 1, _ => return ".."
   opSym : BinaryOp → String
     | .implies => "==>" | .or => "||" | .and => "&&" | .eq => "==" | .ne => "!="
     | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .in_ => "in" | .union => "|"

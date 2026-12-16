@@ -1,6 +1,6 @@
 # F0014 - Effects, certificates and effect traces in Spock
 
-- Status: Draft, rev 2.20 (`effect` declarations, §1; rev 2.19 generic and imported traits under the effect checks, §1); rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
+- Status: Draft, rev 2.21 (explicit effect opt-in, §1), rev 2.20 (contextual keyword, §1), rev 2.19 (generic and imported traits under the effect checks, §1); rev 2.18 (type parameters renamed apart before the effect checks, §1; rev 2.17 the Lean discipline check translates reads, §1; rev 2.16 several fields of one interface, §1 and §3; rev 2.15 effects are traits, §1; rev 2.14 the Lean discipline check covers several interfaces, §1; rev 2.13 the walk diff covers what a certificate reads, §2; rev 2.12 an exact machine-closure test, §2; rev 2.11 added binary certificates and chunk-local loading, rev 2.10 §4, the raft-rs case study). All three parts are built; this text describes what is built, and
   "Not yet" lists what isn't. Fork RFD; not proposed upstream.
 - Retired in part (F0018 M12): the certificate route of §2 is deleted. `spockcert`, `certify`
   and its theorems, the kernel-checked files, binary certificates, `certificates.yml` and
@@ -29,7 +29,7 @@
 
 ## Summary
 
-1. **User-defined effects.** `interface` declarations, handler structs with ordinary actions,
+1. **User-defined effects.** `effect` declarations, handler structs with ordinary actions,
    and a per-model binding `type Net = Bag;`. Operations return `(Self, T)`; a failure is a
    result. The front end checks opacity, linearity and the commit rule on the file as
    written, then substitutes the model's handler. The engine checks the commit rule again at
@@ -53,18 +53,27 @@ how Spock implements them.
 
 ### Syntax
 
-Rev 2.14 (Dec 10, Josh: unify on Leo's trait syntax): an effect is a trait of the model's file
-with no type parameters. `interface` is gone; the parser points at `effect`.
+Rev 2.21. The contextual keyword `effect` introduced in rev 2.20 now opts a declaration
+into F0014. It remains an ordinary name outside item position. The syntax tree records
+the keyword and `spock fmt` preserves it. Explicitly using `spock fmt --effects` can
+change acceptance and operation traces by converting non-pure traits to effects.
+The keyword belongs to the declaration and survives imports and generic instantiation.
+A plain `trait` keeps Spock's opacity, move and commit rules for `any I`. It can exchange
+two fields of the same interface if both values move exactly once. Unpinned plain traits
+expand across their in-scope implementations. They contribute no handler identity tags,
+operation marks or reads to the extra checks. Lean Discipline consumes exported marks
+and does not infer effects from the shape of a plain field.
 
-Rev 2.20 (Dec 11, Josh: soft rename): an effect is declared `effect Net { .. }`. `effect` is a
-keyword only at the start of an item, so it stays a name elsewhere. `trait Net { .. }`, Leo's
-spelling, still parses to the same declaration and gets the same checks, so upstream files
-need no change; the syntax tree records which word was written (`TraitItem::keyword`), so
-`spock fmt` and the parser round trip keep it. `trait` is reserved for pure traits
-(`docs/pure-traits.md`): `spock lint` reports an effect written `trait` (`trait-effect`) and
-`spock fmt --effects` rewrites it. A declaration written `effect` is never pure: laws in it
-are an error. The rest of the surface (`any Net`, `impl Net for Bag`, `type Net = Bag;`)
-is unchanged.
+The same name cannot bind both kinds in one scope, including through imports. Distinct
+qualified names may coexist. Laws belong to pure `trait` declarations. The `trait-effect`
+lint is advisory and disabled unless lint runs with `--experimental-trait-effect`.
+The loader checks local, glob and aliased bindings before pure desugaring and lifting.
+Both sides of `type I = any I;` must resolve to the same interface and arguments.
+Range arguments use closed bounds in expanded model names. For instance, `0..3`
+matches `0..=2` and differs from `0..4`. Pins, fields and implementations use the
+same keys. Surface uses the selected concrete type for local non-generic plain
+traits and keeps callable identities such as `<Bit as Cell>::new` separate from
+`Bit::new`. This resolution creates no effect marks.
 
 ```rust
 effect Net {
@@ -81,7 +90,7 @@ model bag { type Net = Bag; .. }
 model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net=Fifo]`, ..
 ```
 
-- `trait I { .. }` declares the operations, `action op(self, ..) -> R` with `R` `Self` or
+- `effect I { .. }` declares the operations, `action op(self, ..) -> R` with `R` `Self` or
   `(Self, T)`. The constructor has no `self` and any name: `action new(..) -> Self;`. Its op
   mark says so (`OpSite::ctor`).
 - A read, `fn r(&self, ..) -> T` or a nondeterministic `action r(&self, ..) -> T`, gives a value
@@ -94,30 +103,19 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
   effect unbound is an error. `type I = any I;` asks for one model per implementation in the
   file, named `m[I=H]` (Leo's expansion, opt-in here: a model binds one handler unless it asks).
 - `effects::traits::lift` reads the trait form as the interface form the checks below were
-  written for (`any I` as `I`, `impl I for H` as `impl H`). It lifts the traits of the model's
+  written for (`any I` as `I`, `impl I for H` as `impl H`). It lifts the explicit effects of the model's
   own file with no type parameters.
-- Rev 2.19 (Dec 10): a trait with type parameters, or one a file imports, lowers as a trait
-  (`lower/traits.rs`, `lower/generics.rs`), and is an effect all the same. After lowering,
-  `Lowerer::trait_effects` marks each trait some struct field holds (`any I<..>`, or
-  `Map<K, any I<..>>` for one instance per key) as the lift's resolve marks an interface:
-  the bound implementation's consuming actions get an `OpSite` (named `I<args>` by the
-  argument types, `m::I` for another module's trait), its `&self` methods are reads, and its
-  fields are tagged. The typed checks below (opacity, linearity, `declarations`), the commit
-  rule across actions, and the Lean discipline on the IR then apply unchanged. What the source
-  walk alone decides (the walk runs on the entry file only) is not checked for these traits;
-  `effects::cases::generic_and_imported_twins_decide_as_the_case` rewrites each of the 130
-  check cases with a generic and with an imported trait and pins that both twins decide as
-  the case. Two differ: the walk refuses `any k: 0..3` after an operation as a range that may
-  be empty, and the commit rule on the IR sees it isn't; and lowering refuses `any Net` inside
-  a `Set` in any declaration, while the effect checks refuse only what a model reaches (rev
-  2.12), so an unread constant `Set<any Net>` is refused for a lowered trait only. The typed
-  `declarations` check skips what no model reaches, as the walk does.
-- Rev 2.19: Vrai's rules replace Leo's where they differ, for all traits: an implementation may
-  have helper actions and functions besides the trait's methods; invariants and properties
-  read an implementation's fields through `any I` (actions don't: typed opacity); a field
-  `Map<K, any I>` holds an instance per key. Leo's opacity and
-  linearity checks still run on lowered traits; on the twins they refuse nothing the effect
-  checks accept.
+- Generic and imported effects lower as traits. After binding, `Lowerer::trait_effects`
+  selects only fields of declared effects (`any I<..>` or `Map<K, any I<..>>`). It marks
+  the bound implementation's consuming actions and constructors, records its reads and
+  tags its fields. The typed checks, cross-action commit check and Lean Discipline use
+  these marks. The source walk covers local non-generic effects only.
+  `effects::cases::generic_and_imported_twins_decide_as_the_case` exercises all 136
+  cases as generic and imported effects. Two differences from the local walk are pinned.
+  The walk treats `any k: 0..3` after an operation as potentially empty. Lowering rejects
+  even an unreachable `Set<any Net>`.
+- Effects allow handler helpers, direct property reads of handler fields and per-key
+  instances in `Map<K, any I>`. Plain traits retain Spock's restrictions on all three.
 - A model binds one implementation of each trait it uses: pinned (`type I = H;`), named
   (`m[I=H]`, from `type I = any I;`), or, for a trait lowering binds, the only one in scope.
   Lowering with abstract types (`spock prove`, `check --symbolic`) no longer binds the first
@@ -127,14 +125,67 @@ model each { ..bag; type Net = any Net; }   // checks `each[Net=Bag]`, `each[Net
 - Spock has no generic variants, so a result type is a variant the spec declares
   (`type Sent = | Delivered | Lost;`), matched with `match`.
 
+### Opt-in migration evidence
+
+Run `just effect-optin WORK [CANDIDATE]` at the repository root with a new directory
+outside the checkout. The candidate defaults to HEAD. The recipe builds fresh isolated
+checkouts of `f1b270cfed6e13128662cba4662e0021a3de6836` and the resolved commit,
+ignores Git replacement refs and runs the Python checks with optimization level 2.
+Both engines read the same RQ1 sources. The reduction comparison requires byte-identical
+sources at both commits.
+
+The base already includes 322 declarations in 277 files migrated by #128. The narrowing
+opts in six further declarations in five files. Together they cover 328 declarations
+in 282 files (238 with one, 42 with
+two, two with three). The import-only library is exercised through `imported_ring`.
+`WORK/audit/migration.tsv` records counts and SHA-256 per file. The other TSVs give
+each model's disposition and mark counts. The comparison checks action names and
+full operation records, including constructors. These are static counts. Rows overlap.
+
+| Observation | Before | After |
+| --- | ---: | ---: |
+| Migration reports, accepted / refused | 150 / 200 | 150 / 200 |
+| Marked actions, constructors / consuming | 159 / 324 | 159 / 324 |
+| Generic log and imported ring, models / marks | 4 / 12 | 4 / 12 |
+| Local walk, cases / refused | 136 / 92 | 136 / 92 |
+| Typed check alone, cases / refused | 136 / 91 | 136 / 91 |
+| Both checks, cases / refused | 136 / 92 | 136 / 92 |
+| Generic twins, cases / refused | 136 / 92 | 136 / 92 |
+| Imported twins, cases / refused | 136 / 92 | 136 / 92 |
+| Discipline inputs, models / marks | 43 / 148 | 43 / 148 |
+| Actions passing both WT and SCommittedR, calls / reads | 304, 446 / 12 | 304, 446 / 12 |
+| Plain benchmark exports, models / marks | 12 / 49 | 12 / 0 |
+
+No refused fixture became accepted. Three syntax refusals are included in the 200.
+Two additional plain benchmark
+reports refuse unbound abstract inputs. Discipline retains the three dual-pipeline
+models through a separate explicit-effect copy. All 12 plain exports now have zero
+marks and no Discipline layout. The targeted Lean runs evaluate the deciders on
+exports. They provide no proof that Rust always exports the right marks.
+
+The reduction comparison checks 151 migrated files and five plain files against
+the same paths at the base. All seven runs agree on identities and dispositions
+for 213 reports (103 non-error, 106 errors, four budget stops). Four typed fixtures
+increment an unbounded integer. For these alone every mode checks a prefix with
+a 10,000 distinct-state limit. A timeout fails the recipe. The controls also require
+rejection of an empty inventory, a missing export and an exact-mode run missing
+`dual_20`. The Surface D0 and D0.5 controls use raw ASTs for plain ordered, swapped,
+enumerated and dual-pipeline models. Two more controls check the exact calls recorded
+for translation when an inherent method and a trait share a name, and when two traits
+on one struct share constructor and receiver names. They follow receivers through
+conditionals, matches, tuple components, destructuring and calls returning tuples.
+The range tests reload both expanded models for each comparison and nested match
+bound and check the concrete type of each state field.
+Rust rejects the explicit-effect swap. Surface
+type checking alone is wider and does not enforce the field identity rule.
+
 ### Checks (front end, `spock_types/src/effects/`)
 
-The checks run on the file before substitution, so they are about the interface, not a
-handler. A **carrier** is a struct with an interface field.
+The source checks run on the file before handler substitution. A **carrier** is a struct with an interface field.
 
 The checks and the substitution match type names by their text, before names are resolved.
 So that this respects scope, every type parameter that spells the name of a trait, struct or
-type of the file (`struct Cell<Net> { v: Net }` beside `trait Net`) is first renamed apart, to
+type of the file (`struct Cell<Net> { v: Net }` beside `effect Net`) is first renamed apart, to
 the name with a prime (`Net'`), which no identifier can spell (`effects/hygiene.rs`; the Lean
 mirror is `Surface.Effects.renameBound`). A parameter shadows the item it spells, so the
 renaming changes no program; before it, such a parameter was read as the trait, its handler or

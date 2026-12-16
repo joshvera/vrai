@@ -1,0 +1,37 @@
+name: Spec freeze
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+      BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Install elan for a clean build
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check the experimental F0024 freeze against the PR base
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git worktree add --detach "$RUNNER_TEMP/freeze" "$BASE"
+          cd "$RUNNER_TEMP/freeze"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          just --justfile justfile experimental-spec-ci "$BASE" "$GITHUB_WORKSPACE"
+      - name: Exercise proof and isolation controls from the base
+        working-directory: ${{ runner.temp }}/freeze
+        run: |
+          just --justfile justfile experimental-spec-controls
+          just --justfile justfile experimental-spec-isolation-controls

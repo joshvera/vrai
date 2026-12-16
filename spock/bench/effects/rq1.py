@@ -67,9 +67,9 @@ VARIANTS = ("effect", "wrapped", "inline")
 def unwrap(text: str, binding: dict) -> str:
     """The effect file with its effect traits removed and renamed to their handlers."""
     for iface, handler in binding.items():
-        m = re.search(r"^trait\s+" + iface + r"\s*\{", text, re.M)
+        m = re.search(r"^(?:trait|effect)\s+" + re.escape(iface) + r"\s*\{", text, re.M)
         if not m:
-            raise SystemExit(f"no trait {iface}")
+            raise SystemExit(f"no effect or trait {iface}")
         depth, i = 0, m.end() - 1
         while True:
             depth += {"{": 1, "}": -1}.get(text[i], 0)
@@ -142,6 +142,8 @@ def main():
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--backends", default="jit,vm")
     ap.add_argument("--only", default="")
+    ap.add_argument("--ir-only", action="store_true",
+                    help="check effect and wrapped IR on every selected model without timing searches")
     ap.add_argument("--skip-refused", action="store_true",
                     help="skip, and list, benchmarks the engine refuses to load")
     ap.add_argument("--out", default="rq1-out")
@@ -152,6 +154,8 @@ def main():
     only = set(filter(None, a.only.split(",")))
     benches = [b for b in BENCHES if not only or b[0] in only]
 
+    if not benches or a.repeats < 1 or only - {b[0] for b in benches}:
+        ap.error("expected known benchmarks and a positive repeat count")
     results = []
     skipped = []
     failed = False
@@ -172,6 +176,11 @@ def main():
             wfile.write_text(unwrap(efile.read_text(), binding))
             try:
                 same_ir = strip(ir(spock, efile, emodel, ROOT)) == strip(ir(spock, wfile, emodel, ROOT))
+                if a.ir_only:
+                    if not same_ir:
+                        raise SystemExit(f"{name}: wrapped IR differs")
+                    results.append({"bench": name, "model": emodel, "same_ir": same_ir})
+                    continue
                 files = {"effect": (efile, emodel), "wrapped": (wfile, emodel), "inline": (ifile, imodel)}
                 for backend in a.backends.split(","):
                     runs = {v: [] for v in VARIANTS}
@@ -204,6 +213,11 @@ def main():
                 wfile.unlink()
 
     (out / "rq1.json").write_text(json.dumps({"results": results, "skipped": skipped}, indent=1))
+    if a.ir_only:
+        if len(results) != len(benches):
+            raise SystemExit("IR comparison requires every selected benchmark")
+        print(f"{len(results)} RQ1 models with matching wrapped IR")
+        return
     lines = ["| benchmark | backend | distinct states | same states | same IR (effect = wrapped) | effect s | wrapped s | inline s | effect/wrapped | effect/inline |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:

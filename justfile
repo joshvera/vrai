@@ -1,8 +1,32 @@
 review-render:
     python3 tools/review/review.py render
 
+scope-counts exporter:
+    python3 -B docs/research/scope_counts.py {{quote(exporter)}}
+
+approximation-ledger:
+    python3 -B docs/research/check_approximation.py
+    python3 -B -m unittest discover -s ci -p 'test_approximation_ledger.py'
+
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
+
+# Experimental. List translation-rule mutants without building either implementation.
+experimental-rule-list:
+    python3 -B ci/rule_mutation.py --experimental
+
+experimental-rule-plan:
+    python3 -B ci/rule_mutation.py --experimental --plan
+
+experimental-rule-exclusions:
+    python3 -B ci/rule_mutation.py --experimental --exclusions
+
+experimental-rule-controls:
+    python3 -B ci/rule_mutation_controls.py
+
+# Hosted only. Rebuild one mutated translator at a time in a disposable checkout.
+experimental-rule-mutation shard report:
+    python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
@@ -365,3 +389,87 @@ lower70-perf:
     # Limit all descendants together, including parallel rustc processes.
     sudo systemd-run --scope --quiet -p MemoryMax=14G -p MemorySwapMax=0 \
         sudo -u "$(id -un)" env PATH="$PATH" GIT_NO_REPLACE_OBJECTS=1 python3 -B research/lower70/measure.py
+
+discipline-corpus-test:
+    python3 -B ci/discipline_corpus_test.py
+
+# Run after the discipline workflow's checker build and original IR mutant suite.
+discipline-corpus: discipline-corpus-test
+    #!/usr/bin/env bash
+    set -euo pipefail
+    grep -Fx '42/42 as expected' discipline-controls.log
+    mkdir -p discipline/corpus
+    cd spock
+    log=../discipline/corpus/rust-controls.log
+    cargo +1.97 test --locked -p spock_types --lib effects::cases:: | tee "$log"
+    cargo +1.97 test --locked -p spock_types --test traits --test effects | tee -a "$log"
+    for test in effects::cases::each_half_decides_each_case_as_pinned \
+        commit_rule_closes_interprocedural_one_of_and_partial_trait_loopholes \
+        spell_effects_rewrites_effects_and_keeps_pure_traits \
+        only_explicit_conversion_opts_plain_traits_into_operation_tracing; do
+        grep -Fx "test $test ... ok" "$log"
+    done
+    cargo +1.97 build --locked --release -p spock_types --example ast_dump
+    cargo +1.97 build --locked --release --bin spock
+    python3 -B ../ci/discipline_corpus.py ../discipline/corpus
+
+# Fresh isolated checkouts and binaries for the F0014 migration audit.
+effect-optin-build work candidate="HEAD":
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B tools/effect_optin/build.py {{quote(work)}} {{quote(candidate)}}
+
+# Use the two isolated checkouts created by effect-optin-build.
+effect-optin-reduce work:
+    cd {{quote(absolute_path(work))}}/head/spock && GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -B {{quote(justfile_directory())}}/spock/redteam/engine/effects_reduce_diff.py --base-root ../../base/spock --base ../../base/spock/target/gate/spock --spock target/gate/spock --timeout 180
+
+# Compare all migration exports and exercise real negative controls.
+effect-optin-compare work:
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -Bu tools/effect_optin/compare.py {{quote(work)}} {{quote(work / "audit")}}
+    GIT_NO_REPLACE_OBJECTS=1 PYTHONOPTIMIZE=2 python3 -Bu tools/effect_optin/controls.py {{quote(work)}} {{quote(work / "audit")}}
+
+# Run the complete pinned F0014 opt-in comparison in a new directory.
+effect-optin work candidate="HEAD": (effect-optin-build work candidate) (effect-optin-compare work) (effect-optin-reduce work)
+
+# Experimental #248. Run only in a fresh hosted checkout.
+[private]
+fragment-ci:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${RUNNER_TEMP:?requires a fresh hosted runner}"
+    test ! -e spock/target
+    test ! -e formal/Pipeline/.lake
+    git diff --no-ext-diff --exit-code HEAD
+    exporter="$PWD/spock/target/release/examples/surface_ast_dump"
+    (
+        cd spock
+        # pipeline.yml builds this example from the checked-in ast_dump.rs.
+        cmp crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs
+        cargo +1.97 build --locked --release -p spock_types --example surface_ast_dump
+    )
+    test -x "$exporter"
+    git diff --no-ext-diff --exit-code HEAD
+    sha256sum "$exporter" > "$RUNNER_TEMP/exporter.sha256"
+    read -r digest _ < "$RUNNER_TEMP/exporter.sha256"
+    printf 'source=%s surface_ast_dump SHA256=%s\n' "$SOURCE" "$digest"
+    log="$RUNNER_TEMP/fragment.log"
+    (cd formal/Pipeline && just experimental-fragment "$exporter" complete) 2>&1 | tee "$log"
+    python3 ci/fragment.py "$log" "$exporter"
+    (cd formal/Pipeline && lake env lean --version && just whole-model-refusals "$exporter" "$RUNNER_TEMP/refusals.jsonl")
+    test "$(wc -l < "$RUNNER_TEMP/refusals.jsonl")" -eq 264
+    sha256sum -c "$RUNNER_TEMP/exporter.sha256"
+    git diff --no-ext-diff --exit-code HEAD
+
+# Experimental F0024 proof boundary. Commit the manifest before repair.
+experimental-spec-freeze package module +targets:
+    python3 -B ci/spec_freeze.py --experimental record {{quote(package)}} {{quote(module)}} {{quote(targets)}}
+
+experimental-spec-check:
+    python3 -B ci/spec_freeze.py --experimental check
+
+experimental-spec-ci base subject:
+    python3 -B ci/spec_freeze.py --experimental ci {{quote(base)}} {{quote(subject)}}
+
+experimental-spec-isolation-controls:
+    python3 -B ci/spec_freeze_isolation_controls.py
+
+experimental-spec-controls:
+    python3 -B ci/spec_freeze_controls.py

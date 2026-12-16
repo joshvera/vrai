@@ -31,7 +31,9 @@ No dependencies beyond Python 3 and git.
 
 import argparse
 import fnmatch
+import functools
 import hashlib
+import itertools
 import json
 import os
 import subprocess
@@ -55,11 +57,21 @@ def gate_filters(path):
         return parse_filters(f.read())
 
 
+@functools.lru_cache
+def globstar_variants(pattern: str) -> tuple[str, ...]:
+    """Each standalone ** can independently match zero directory components.
+
+    fnmatch already crosses slashes for nonempty matches. Keep that conservative
+    behavior and also drop the separator when a globstar matches no directories.
+    """
+    parts = [(part, None) if part == "**" else (part,) for part in pattern.split("/")]
+    return tuple("/".join(p for p in variant if p is not None)
+                 for variant in itertools.product(*parts))
+
+
 def matches(path, patterns):
-    """picomatch's `**/x` also matches a top-level `x`; fnmatch's `*` crosses `/`, which only
-    widens a match (more inputs, never fewer)."""
-    return any(fnmatch.fnmatchcase(path, p) or (p.startswith("**/") and fnmatch.fnmatchcase(path, p[3:]))
-               for p in patterns)
+    return any(fnmatch.fnmatchcase(path, variant)
+               for pattern in patterns for variant in globstar_variants(pattern))
 
 
 def tree_entries(suite, prefixes, patterns=None):
@@ -86,7 +98,8 @@ def suite_key(suite, extra_excludes, filters=None):
     prefixes = tuple(p.rstrip("/") for p in DEFAULT_EXCLUDED + tuple(extra_excludes))
     h = hashlib.sha256()
     if patterns is not None:
-        h.update(b"memo v2 paths\0")
+        # A deletion can otherwise hit an old key that never included the file.
+        h.update(b"memo v3 paths\0")
         for p in patterns:
             h.update(b"path " + p.encode() + b"\0")
     else:

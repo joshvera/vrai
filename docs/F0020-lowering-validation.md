@@ -22,6 +22,11 @@ check reads the IR that `tools/spock/ir_dump.rs` already exports. No certificate
 What it adds over today's `elabdiff.py diff`: the diff compares the two sides on at most 300
 reachable states and 200 sampled ones. The check, once proved, covers every state.
 
+The [experimental scalar certificate](../formal/experimental/scalar/README.md)
+uses the recognized scalar export and #273 coverage to prove the named source
+invariant for one request. The recipe checks the captured IR outside the kernel
+and trusts binary execution. The scalar admission proof is specific to this family.
+
 ## Why not compare the two IRs
 
 The proved lowering `IR.lowerModel` (F0018 M3) maps Typed TLA to `spock_ir`, so a first idea is

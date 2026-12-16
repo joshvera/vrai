@@ -17,6 +17,7 @@ mod order;
 mod pure;
 pub use pure::{effects_written_trait, spell_effects};
 pub mod symmetry;
+mod tests_check;
 mod trace;
 
 use std::fmt;
@@ -30,7 +31,12 @@ pub use lower::{
     lower, lower_abstract, lower_with_expect, lower_with_expect_abstract, lower_with_expect_files,
 };
 pub use spock_syntax::{Disk, FileIdentity, FileIdentityError, Files, SourceRoot, SourceRootError};
-pub use trace::{Probe, check_no_duplicate_json_keys, strict_trace, trace, trace_line};
+pub use tests_check::{
+    CoverageMode, DriveStrategy, FaultProfile, ResolvedTest, TestExpect, TestMode, resolve_tests,
+};
+pub use trace::{
+    Probe, check_no_duplicate_json_keys, strict_trace, trace, trace_json_event, trace_line,
+};
 
 #[inline(always)]
 pub(crate) fn grow_stack<R>(f: impl FnOnce() -> R) -> R {
@@ -101,7 +107,7 @@ pub struct Warning {
     pub verify: String,
 }
 
-/// `file` with its effect traits read as the interfaces the effect checks know (`trait Net`
+/// `file` with its effect traits read as the interfaces the effect checks know (`effect Net`
 /// as `interface Net`, `any Net` as `Net`, `impl Net for Bag` as `impl Bag`), or `None` when
 /// it declares none. For tools that read the syntax tree in that form (the Lean mirrors).
 pub fn lift_effect_traits(file: &ast::File) -> Option<ast::File> {
@@ -113,8 +119,8 @@ pub fn lift_effect_traits(file: &ast::File) -> Option<ast::File> {
     }
 }
 
-/// The names of the file's models, in order. A model that says `type Net = any Net;` expands
-/// across all implementations of `Net` in the file (e.g. `ring[Net=GoodNet]`).
+/// The names of the file's models, in order. Unpinned plain traits expand across their
+/// implementations. For effects, `type Net = any Net;` requests this expansion.
 pub fn models(file: &ast::File) -> Vec<String> {
     match pure::desugar(file) {
         Ok(Some(p)) => lower::traits::expand_models(&p.file),
@@ -202,8 +208,19 @@ pub fn load_entry(
     constants: Constants,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     let file = spock_syntax::parse(entry.source).map_err(|d| vec![d])?;
+    load_parsed(&file, entry, model, constants)
+}
+
+/// Lowers `model` from an already-parsed `file` and its `entry` metadata, avoiding repeated
+/// parsing when lowering multiple models from the same source file.
+pub fn load_parsed(
+    file: &spock_syntax::ast::File,
+    entry: Entry<'_>,
+    model: Option<&str>,
+    constants: Constants,
+) -> Result<Loaded, Vec<Diagnostic>> {
     let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
-    lower::lower_graph(&file, &origin, model, constants == Constants::Abstract)
+    lower::lower_graph(file, &origin, model, constants == Constants::Abstract)
 }
 
 /// F0026 experimental request. IDs refer to the accompanying program, after

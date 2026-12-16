@@ -246,10 +246,7 @@ fn module_paths_are_names_under_the_root() {
         error("use lib::a.spock;"),
         "a module path separates its names with `::` and leaves out `.spock`: write `use lib::a;`"
     );
-    assert_eq!(
-        error("use lib::model;"),
-        "expected a name after `::`, found the keyword `model`"
-    );
+    assert_eq!(error("use lib::model;"), "expected a name after `::`, found the keyword `model`");
     let Ok(file) = spock_syntax::parse("use lib::net::a as x;") else { panic!("parses") };
     let Some(spock_syntax::ast::Item::Use(u)) = file.items.first() else { panic!("a use") };
     assert_eq!(u.module.text(), "lib::net::a");
@@ -506,4 +503,152 @@ model m {
     let mem5 = Memory::new(&[("spec/app.spock", &bad_item), ("spec/base/net.spock", net_src)]);
     let err = first_error(load("spec/app.spock", &root, &mem5));
     assert_eq!(err.message, "module base::net has no item `Nope`");
+}
+
+#[cfg(not(feature = "experimental-upstream"))]
+#[test]
+fn an_unused_import_cannot_hide_an_excluded_declaration() {
+    for (decl, message) in [
+        ("fn bad<T>(x: T) -> Bool { missing }", "unsupported generic functions"),
+        ("struct Log { #history: Int }", "unsupported ghost fields"),
+    ] {
+        let entry = "mem/spec/main.spock";
+        let module = "mem/spec/lib.spock";
+        let source = format!("use lib;\n{MODEL}");
+        let files = Memory::new(&[(entry, &source), (module, decl)]);
+        let error = first_error(load(entry, &SourceRoot::infer(entry), &files));
+        assert_eq!(error.message, message);
+        assert_eq!(error.file.as_deref(), Some(module));
+    }
+}
+
+#[test]
+fn an_unused_import_cannot_hide_a_generic_trait_method() {
+    let entry = "mem/spec/main.spock";
+    let module = "mem/spec/lib.spock";
+    let source = format!("use lib;\n{MODEL}");
+    let decl = "trait Cell<T> { action new<U>() -> Self; }";
+    let files = Memory::new(&[(entry, &source), (module, decl)]);
+    let error = first_error(load(entry, &SourceRoot::infer(entry), &files));
+    assert_eq!(error.message, "unsupported generic trait methods");
+    assert_eq!(error.file.as_deref(), Some(module));
+}
+
+#[test]
+fn a_module_alias_takes_precedence_over_a_builtin_constructor() {
+    let entry = "mem/spec/main.spock";
+    let source =
+        format!("use lib as Rational;\nfn ratio() -> Int {{ Rational::new(1, 2) }}\n{MODEL}");
+    let files = Memory::new(&[
+        (entry, &source),
+        ("mem/spec/lib.spock", "fn new(a: Int, b: Int) -> Int { a }"),
+    ]);
+    let p = load(entry, &SourceRoot::infer(entry), &files).unwrap();
+    let ratio = p.fns.iter().find(|f| f.name == "ratio").unwrap();
+    assert!(matches!(ratio.body.kind, spock_ir::ExprKind::Call(_, _)));
+}
+
+#[test]
+fn imported_slot_bit_vector_names_round_trip() {
+    let lib = "type R = Bool; trait Cell<T> { fn new() -> Self; fn read(&self) -> Bool; }
+        struct Slot<T> { v: Bool }
+        impl Cell<R> for Slot<u8> { fn new() -> Self { Self { v: false } } fn read(&self) -> Bool { self.v } }
+        impl Cell<R> for Slot<Int> { fn new() -> Self { Self { v: true } } fn read(&self) -> Bool { self.v } }
+        type Hidden<T> = any Cell<T>;";
+    let src = "use lib; type R = Int; struct S { a: lib::Hidden<lib::R> }
+        impl S { action init() -> S { let a = lib::Cell::<lib::R>::new(); S { a } }
+        action next(self) -> S { require self.a.read(); self } }
+        model m { init = S::init; next = S::next; }";
+    check_imported_slots(
+        src,
+        lib,
+        "lib::R",
+        "Bool",
+        [("lib::Slot<u8>", "lib::Slot<u8>"), ("lib::Slot<Int>", "lib::Slot<Int>")],
+    );
+
+    // A trait argument written in the imported unit keeps its existing
+    // display name. The two distinct structs still use short choices.
+    let lib = lib
+        .replace("Cell<R>", "Cell<u8>")
+        .replace("any Cell<T>", "any Cell<u8>")
+        .replace("Slot<Int>", "Other")
+        .replace("struct Slot<T>", "struct Other { v: Bool } struct Slot<T>");
+    let src = src.replace("::<lib::R>", "::<u8>");
+    check_imported_slots(
+        &src,
+        &lib,
+        "lib::u8",
+        "u8",
+        [("lib::Slot", "lib::Slot<u8>"), ("lib::Other", "lib::Other")],
+    );
+}
+
+fn check_imported_slots(
+    src: &str,
+    lib: &str,
+    display: &str,
+    arg: &str,
+    expected: [(&str, &str); 2],
+) {
+    let path = "spec/main.spock";
+    let files = Memory::new(&[(path, src), ("spec/lib.spock", lib)]);
+    let root = SourceRoot::infer(path);
+    let entry = || Entry { path, source: src, root: &root, files: &files };
+    let names = spock_types::models_in_entry(&spock_syntax::parse(src).unwrap(), entry());
+    assert_eq!(names.len(), 2);
+    for (name, (choice, target)) in names.iter().zip(expected) {
+        let p = load_entry(entry(), Some(name), Constants::Bound).unwrap().program;
+        assert_eq!(&p.model.name, name);
+        assert_eq!(name, &format!("m[lib::Cell<{display}>={choice}]"));
+        let spock_ir::TypeDefKind::Struct(fields) = &p.def(p.state).kind else {
+            panic!("missing state")
+        };
+        let a = fields.iter().find(|f| f.name == "a").unwrap();
+        assert_eq!(p.show(a.ty), target);
+        let spock_ir::Step::Let { value, .. } = &p.actions[p.model.init.index()].body else {
+            panic!("missing init binding")
+        };
+        let mut expr = value;
+        while let spock_ir::ExprKind::Let { value, .. } = &expr.kind {
+            expr = value;
+        }
+        let spock_ir::ExprKind::Call(id, _) = &expr.kind else {
+            panic!("missing constructor call")
+        };
+        assert_eq!(p.fns[id.index()].name, format!("<{target} as lib::Cell<{arg}>>::new"));
+    }
+}
+
+#[test]
+fn selective_import_takes_precedence_over_a_bit_vector_name() {
+    let src = "use lib::{R as u8};
+        trait Cell<T> { action new() -> Self; }
+        struct Bit { v: Bool }
+        struct Other { v: Bool }
+        impl Cell<Bool> for Bit { action new() -> Self { Bit { v: false } } }
+        impl Cell<Bool> for Other { action new() -> Self { Other { v: true } } }
+        struct S { a: any Cell<u8> }
+        impl S { action init() -> S { let a = Cell::<Bool>::new(); S { a } }
+        action next(self) -> S { self } }
+        model m { init = S::init; next = S::next; }";
+    let path = "spec/main.spock";
+    let files = Memory::new(&[(path, src), ("spec/lib.spock", "type R = Bool;")]);
+    let root = SourceRoot::infer(path);
+    let entry = || Entry { path, source: src, root: &root, files: &files };
+    let names = spock_types::models_in_entry(&spock_syntax::parse(src).unwrap(), entry());
+    assert_eq!(names, ["m[Cell<lib::R>=Bit]", "m[Cell<lib::R>=Other]"]);
+    for (name, target) in names.iter().zip(["Bit", "Other"]) {
+        let p = load_entry(entry(), Some(name), Constants::Bound).unwrap().program;
+        assert_eq!(&p.model.name, name);
+        let spock_ir::TypeDefKind::Struct(fields) = &p.def(p.state).kind else {
+            panic!("missing state")
+        };
+        let a = fields.iter().find(|f| f.name == "a").unwrap();
+        assert_eq!(p.show(a.ty), target);
+        let spock_ir::Step::Bind { action, .. } = &p.actions[p.model.init.index()].body else {
+            panic!("missing constructor")
+        };
+        assert_eq!(p.actions[action.index()].name, format!("<{target} as Cell<Bool>>::new"));
+    }
 }

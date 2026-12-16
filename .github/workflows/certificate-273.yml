@@ -1,0 +1,42 @@
+name: Experimental one_proc safety certificate
+
+on:
+  push:
+    branches: [codex/certificate-273]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  certificate:
+    if: github.repository == 'joshvera/vrai' && github.event.deleted == false && github.ref == 'refs/heads/codex/certificate-273'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: formal/Certificate273
+    steps:
+      - name: Require GitHub-hosted Linux before checkout
+        working-directory: .
+        run: '[[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      - name: Reserve a private trial directory
+        run: just hosted-prepare
+      - name: Download the pinned collector artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: just fetch-artifacts "$TRIAL/archives"
+      - name: Verify both ZIPs and bind the certificate inputs offline
+        run: just extract-artifacts "$TRIAL/archives" "$TRIAL/inputs"
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: "false"
+      - name: Check the experimental certificate against Pipeline.Lowering.Verdict
+        run: just hosted "$TRIAL/inputs/reference" "$TRIAL/inputs/evidence/capture" "$TRIAL/proof"

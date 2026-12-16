@@ -10,12 +10,11 @@
 //! an entry's words stay valid for the store's life. Publishing a slot with Release makes
 //! the entry's words visible to a reader that loads it with Acquire.
 //!
-//! The table grows only when no other thread uses the store ([`Store::grow`]): the search
-//! grows it between levels, while its workers wait.
+//! Search grows between levels while workers wait. During live growth, readers may still
+//! probe older tables, which stay allocated until a quiescent grow or the store is dropped.
 
 use std::{
     alloc::{Layout, alloc_zeroed, dealloc},
-    cell::UnsafeCell,
     sync::{
         Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
@@ -42,11 +41,27 @@ pub enum Kind {
     Map = 5,
     /// A fixed-width scalar: `[type_code, raw_bits]` (neither is a tagged word).
     BitVec = 6,
+    /// A UTF-8 string: `[byte_len, packed_le_u64s...]`.
+    String = 7,
+    /// A sized floating-point scalar: `[type_code, canonical_bits]`.
+    Float = 8,
+    /// An exact canonical rational: `[num_bits, den_bits]`.
+    Rational = 9,
 }
 
 impl Kind {
-    const ALL: [Kind; 7] =
-        [Kind::Big, Kind::Data, Kind::Tuple, Kind::Set, Kind::Seq, Kind::Map, Kind::BitVec];
+    const ALL: [Kind; 10] = [
+        Kind::Big,
+        Kind::Data,
+        Kind::Tuple,
+        Kind::Set,
+        Kind::Seq,
+        Kind::Map,
+        Kind::BitVec,
+        Kind::String,
+        Kind::Float,
+        Kind::Rational,
+    ];
 
     pub fn tag(self) -> Tag {
         match self {
@@ -57,6 +72,9 @@ impl Kind {
             Kind::Seq => Tag::Seq,
             Kind::Map => Tag::Map,
             Kind::BitVec => Tag::BitVec,
+            Kind::String => Tag::String,
+            Kind::Float => Tag::Float,
+            Kind::Rational => Tag::Rational,
         }
     }
 }
@@ -78,6 +96,33 @@ const ID_BITS: u32 = 48;
 const ID_MASK: u64 = (1 << ID_BITS) - 1;
 /// An entry's header holds its length in these bits, under its kind.
 pub(crate) const LEN_MASK: u64 = (1 << 32) - 1;
+/// Per-writer direct-mapped L1 cache for small (len <= 6) compound values (records, messages,
+/// tuples, short sets/seqs/maps): 256 * 64B = 16 KiB (one cache line per entry), avoiding
+/// global `Store` table probes, atomics, and `Store::entry` pointer chasing on hits.
+const SMALL_L1_SIZE: usize = 512;
+const SMALL_L1_MASK: usize = SMALL_L1_SIZE - 1;
+const SMALL_L1_HASH_MASK: u64 = (1u64 << 56) - 1;
+const SMALL_L1_MAX_LEN: usize = 6;
+
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct SmallL1 {
+    /// Bits 0..56: low 56 bits of hash; bits 56..60: `Kind`; bits 60..64: `len + 1` (2..=7).
+    /// Zero means empty (valid entries are always non-zero).
+    meta: u64,
+    word: Word,
+    w: [Word; SMALL_L1_MAX_LEN],
+}
+
+impl SmallL1 {
+    const EMPTY: SmallL1 =
+        SmallL1 { meta: 0, word: Word::ABSENT, w: [Word::ABSENT; SMALL_L1_MAX_LEN] };
+}
+
+#[inline(always)]
+fn small_l1_meta(kind: Kind, len: usize, hash: u64) -> u64 {
+    (((len as u64) + 1) << 60) | ((kind as u64) << 56) | (hash & SMALL_L1_HASH_MASK)
+}
 
 #[repr(align(128))]
 struct Arena {
@@ -94,9 +139,48 @@ struct Arena {
     in_intern: AtomicBool,
 }
 
+/// Heap-allocated slot table wrapper so readers can load a thin pointer atomically
+/// without `SeqCst` barriers on read hits.
+struct SlotTable {
+    slots: Box<[AtomicU64]>,
+    /// Older tables still visible to read-only probes. Each growth at least doubles capacity.
+    previous: *mut SlotTable,
+}
+
+impl SlotTable {
+    fn allocate(slots: Box<[AtomicU64]>, previous: *mut Self) -> Result<*mut Self, NoMemory> {
+        let no = NoMemory { len: 1, of: "slot headers" };
+        #[cfg(test)]
+        if tests::NO_MEMORY.get() == Some(no.of) {
+            return Err(no);
+        }
+        // SAFETY: nonzero layout, checked for allocation failure before initialization.
+        let ptr = unsafe { std::alloc::alloc(Layout::new::<Self>()) }.cast::<Self>();
+        if ptr.is_null() {
+            return Err(no);
+        }
+        // SAFETY: fresh, aligned storage for one table. Only Store owns this allocation.
+        unsafe { ptr.write(Self { slots, previous }) };
+        Ok(ptr)
+    }
+
+    /// # Safety
+    ///
+    /// The caller owns this chain and no reader can access it.
+    unsafe fn reclaim(mut ptr: *mut Self) {
+        while !ptr.is_null() {
+            // SAFETY: allocate used the global allocator with this exact layout. Take
+            // exclusive ownership only now, once the last reader has finished.
+            let table = unsafe { Box::from_raw(ptr) };
+            ptr = table.previous;
+        }
+    }
+}
+
 pub struct Store {
-    /// Replaced only by `grow` (or `grow_live`, which quiesces all `in_intern` writers first).
-    slots: UnsafeCell<Box<[AtomicU64]>>,
+    /// Published with Release. Until all readers park, live growth links the old table
+    /// into the new one without taking exclusive ownership of the old slots.
+    table: AtomicPtr<SlotTable>,
     /// Atomic mirror of `slots.len()`, safe to read outside `in_intern` (e.g. `needs_growth`).
     capacity: AtomicUsize,
     arenas: Box<[Arena]>,
@@ -110,9 +194,9 @@ pub struct Store {
     grow_cv: Condvar,
 }
 
-// SAFETY: every field but `slots` and `tables` is Sync. `slots` is read through shared
-// references, and replaced only by `grow`, whose caller guarantees no other thread uses the
-// store meanwhile. `tables` points into `arenas`, which are Sync, and is never written.
+// SAFETY: table headers are immutable after publication. Live growth excludes inserts,
+// retains all old tables for readers, and serializes with other live growth. Only a
+// quiescent grow or drop frees them. The tables of chunk pointers never move.
 unsafe impl Sync for Store {}
 // SAFETY: as above; nothing in the store belongs to a thread.
 unsafe impl Send for Store {}
@@ -153,9 +237,13 @@ unsafe fn zeroed<T>(len: usize, of: &'static str) -> Result<Box<[T]>, NoMemory> 
     Ok(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len)) })
 }
 
+fn slot_count(log2: u32) -> Result<usize, NoMemory> {
+    1usize.checked_shl(log2).ok_or(NoMemory { len: usize::MAX, of: "slots" })
+}
+
 pub(crate) fn try_zeroed_slots(log2: u32) -> Result<Box<[AtomicU64]>, NoMemory> {
     // SAFETY: zero is a valid AtomicU64, which has 8 bytes, and 2^log2 isn't 0.
-    unsafe { zeroed(1 << log2, "slots") }
+    unsafe { zeroed(slot_count(log2)?, "slots") }
 }
 
 pub(crate) fn zeroed_slots(log2: u32) -> Box<[AtomicU64]> {
@@ -176,8 +264,7 @@ impl Store {
     /// sessions may run out of it for a new one's store.
     pub fn try_new(log2: u32, writers: usize) -> Result<Store, NoMemory> {
         assert!(writers > 0 && writers <= 256, "1 to 256 writers");
-        // SAFETY: zero is a valid AtomicU64, which has 8 bytes, and 2^log2 isn't 0.
-        let slots = unsafe { zeroed(1 << log2, "slots") }?;
+        let slots = try_zeroed_slots(log2)?;
         let arena = || {
             Ok(Arena {
                 // SAFETY: zero is a null AtomicPtr and a 0 AtomicUsize, neither is zero-sized,
@@ -192,8 +279,9 @@ impl Store {
         };
         let arenas = (0..writers).map(|_| arena()).collect::<Result<Box<[Arena]>, _>>()?;
         let tables = arenas.iter().map(|a| a.chunks.as_ptr()).collect();
+        let table = SlotTable::allocate(slots, std::ptr::null_mut())?;
         Ok(Store {
-            slots: UnsafeCell::new(slots),
+            table: AtomicPtr::new(table),
             capacity: AtomicUsize::new(1usize << log2),
             arenas,
             tables,
@@ -213,9 +301,11 @@ impl Store {
         self.tables.as_ptr()
     }
 
+    #[inline(always)]
     fn slots(&self) -> &[AtomicU64] {
-        // SAFETY: `grow` is the only writer of the box, and it runs alone.
-        unsafe { &*self.slots.get() }
+        // SAFETY: `table` points to a live `SlotTable` that stays allocated until `Drop`
+        // or a quiescent `grow` when no worker accesses the store.
+        unsafe { &(*self.table.load(Ordering::Acquire)).slots }
     }
 
     /// The writer for arena `writer`, from where its last one left off, so the entries it
@@ -226,7 +316,15 @@ impl Store {
         let claimed = arena.claimed.swap(true, Ordering::AcqRel);
         assert!(!claimed, "store arena {writer} has a writer already");
         let (chunk, offset, next_chunk) = *arena.left.lock().expect("the arena's position");
-        StoreWriter { store: self, writer, chunk, offset, next_chunk }
+        StoreWriter {
+            store: self,
+            writer,
+            chunk,
+            offset,
+            next_chunk,
+            empty_words: [Word::ABSENT; 10],
+            small_l1: Box::new([SmallL1::EMPTY; SMALL_L1_SIZE]),
+        }
     }
 
     /// How many entries the store holds.
@@ -263,7 +361,9 @@ impl Store {
         let writer = (id >> WRITER_SHIFT) as usize;
         let chunk = ((id >> OFFSET_BITS) as usize) & (CHUNKS - 1);
         let offset = (id as usize) & (CHUNK - 1);
-        let base = self.arenas[writer].chunks[chunk].load(Ordering::Acquire);
+        // SAFETY: any reader holding `id` obtained it after the slot/state publish that
+        // synchronized-with the `Release` store of `chunks[chunk]`.
+        let base = self.arenas[writer].chunks[chunk].load(Ordering::Relaxed);
         debug_assert!(!base.is_null());
         // SAFETY: `id` came from a published slot (or this writer's own staged entry), so
         // the header and words were written before it was published, and chunks never move.
@@ -293,12 +393,21 @@ impl Store {
     ///
     /// No other thread may use the store while this runs.
     pub unsafe fn try_grow(&self, log2: u32, threads: usize) -> Result<(), NoMemory> {
-        if self.slots().len() >= 1 << log2 {
+        // SAFETY: all readers are quiescent.
+        unsafe { self.grow_inner(log2, threads, true) }
+    }
+
+    /// # Safety
+    ///
+    /// No other grow or insert may run. Reclaim only when slot table readers are quiescent.
+    unsafe fn grow_inner(&self, log2: u32, threads: usize, reclaim: bool) -> Result<(), NoMemory> {
+        let old_ptr = self.table.load(Ordering::Acquire);
+        let old = self.slots();
+        if old.len() >= slot_count(log2)? {
             return Ok(());
         }
         let new = try_zeroed_slots(log2)?;
         let mask = new.len() - 1;
-        let old = self.slots();
         in_parallel(threads, old.len().div_ceil(REHASH_RUN), |run| {
             let end = (run * REHASH_RUN + REHASH_RUN).min(old.len());
             for slot in &old[run * REHASH_RUN..end] {
@@ -310,9 +419,14 @@ impl Store {
             }
         });
         let new_len = new.len();
-        // SAFETY: the caller guarantees nothing else reads the slots meanwhile.
-        unsafe { *self.slots.get() = new };
+        let previous = if reclaim { std::ptr::null_mut() } else { old_ptr };
+        let new_ptr = SlotTable::allocate(new, previous)?;
+        self.table.store(new_ptr, Ordering::Release);
         self.capacity.store(new_len, Ordering::Release);
+        if reclaim {
+            // SAFETY: the caller excluded readers, and the new table has no previous link.
+            unsafe { SlotTable::reclaim(old_ptr) };
+        }
         Ok(())
     }
 
@@ -330,7 +444,7 @@ impl Store {
     /// With no memory for the bigger table, the store is as it was, and other writers go on.
     fn grow_live(&self, target_log2: u32) -> Result<(), NoMemory> {
         let _guard = self.grow_mu.lock().expect("store grow lock");
-        if self.slots().len() >= (1usize << target_log2) {
+        if self.slots().len() >= slot_count(target_log2)? {
             return Ok(());
         }
         self.growing.store(true, Ordering::SeqCst);
@@ -340,9 +454,9 @@ impl Store {
             }
         }
         let threads = self.arenas.len().min(8);
-        // SAFETY: `growing` is true (blocking new entries into `intern`) and every arena has
-        // `in_intern == false`, so no other thread can access `self.slots`.
-        let grown = unsafe { self.try_grow(target_log2, threads) };
+        // SAFETY: all probes that could insert have parked. Read-only probes may
+        // still be running, so retain the old table until a quiescent grow or drop.
+        let grown = unsafe { self.grow_inner(target_log2, threads, false) };
         self.growing.store(false, Ordering::Release);
         self.grow_cv.notify_all();
         grown
@@ -351,6 +465,8 @@ impl Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
+        // SAFETY: drop has exclusive access to the store and all retired tables.
+        unsafe { SlotTable::reclaim(*self.table.get_mut()) };
         for arena in &mut self.arenas {
             // An arena's writers make its chunks in order, and the last one left off before
             // chunk `made`. The cells from it on were never written, and macOS brings a page
@@ -418,6 +534,10 @@ pub struct StoreWriter<'s> {
     chunk: Option<usize>,
     offset: usize,
     next_chunk: usize,
+    /// Per-writer cache of empty compound values (`words.is_empty()`), indexed by `Kind`.
+    empty_words: [Word; 10],
+    /// Per-writer 32 KiB cache-line-aligned L1 cache for `1 <= words.len() <= 6` values.
+    small_l1: Box<[SmallL1; SMALL_L1_SIZE]>,
 }
 
 impl Drop for StoreWriter<'_> {
@@ -430,8 +550,28 @@ impl Drop for StoreWriter<'_> {
     }
 }
 
+/// Inline word-slice equality avoiding libc `memcmp` PLT overhead on short compound values.
+#[inline(always)]
+fn words_eq(a: &[Word], b: &[Word]) -> bool {
+    let n = a.len();
+    if n != b.len() {
+        return false;
+    }
+    let pa = a.as_ptr();
+    let pb = b.as_ptr();
+    // SAFETY: both slices have length `n`.
+    unsafe {
+        for i in 0..n {
+            if *pa.add(i) != *pb.add(i) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// The hash of an entry.
-#[inline]
+#[inline(always)]
 pub fn entry_hash(kind: Kind, words: &[Word]) -> u64 {
     let seed = 0xa076_1d64_78bd_642f ^ ((kind as u64) << 32) ^ words.len() as u64;
     crate::hash::words64(seed, words.len(), |i| words[i].raw())
@@ -452,9 +592,169 @@ impl<'s> StoreWriter<'s> {
     }
 
     /// The word of the value `kind` and `words` make, stored once.
+    #[inline]
     pub fn intern(&mut self, kind: Kind, words: &[Word]) -> Word {
+        let len = words.len();
+        if len == 0 {
+            let cached = self.empty_words[kind as usize];
+            if cached != Word::ABSENT {
+                return cached;
+            }
+            let hash = entry_hash(kind, words);
+            let word = self.intern_uncached(kind, words, hash);
+            self.empty_words[kind as usize] = word;
+            return word;
+        }
         let hash = entry_hash(kind, words);
+        if len <= SMALL_L1_MAX_LEN {
+            let idx = (hash as usize) & SMALL_L1_MASK;
+            let meta = small_l1_meta(kind, len, hash);
+            let cached = &self.small_l1[idx];
+            if cached.meta == meta {
+                let hit = match len {
+                    1 => cached.w[0] == words[0],
+                    2 => cached.w[0] == words[0] && cached.w[1] == words[1],
+                    3 => {
+                        cached.w[0] == words[0]
+                            && cached.w[1] == words[1]
+                            && cached.w[2] == words[2]
+                    }
+                    4 => {
+                        cached.w[0] == words[0]
+                            && cached.w[1] == words[1]
+                            && cached.w[2] == words[2]
+                            && cached.w[3] == words[3]
+                    }
+                    5 => {
+                        cached.w[0] == words[0]
+                            && cached.w[1] == words[1]
+                            && cached.w[2] == words[2]
+                            && cached.w[3] == words[3]
+                            && cached.w[4] == words[4]
+                    }
+                    _ => {
+                        cached.w[0] == words[0]
+                            && cached.w[1] == words[1]
+                            && cached.w[2] == words[2]
+                            && cached.w[3] == words[3]
+                            && cached.w[4] == words[4]
+                            && cached.w[5] == words[5]
+                    }
+                };
+                if hit {
+                    return cached.word;
+                }
+            }
+            let word = self.intern_uncached(kind, words, hash);
+            let slot = &mut self.small_l1[idx];
+            slot.meta = meta;
+            slot.word = word;
+            slot.w[..len].copy_from_slice(words);
+            return word;
+        }
+        self.intern_uncached(kind, words, hash)
+    }
+
+    /// Uncached insertion needs the shared protocol whenever another arena exists.
+    /// A coordinator and an inline worker can hold writers at the same time.
+    fn intern_uncached(&mut self, kind: Kind, words: &[Word], hash: u64) -> Word {
+        let store = self.store;
+        if store.arenas.len() != 1 {
+            return self.intern_shared(kind, words, hash);
+        }
+
+        // Store::writer claims the only arena until this writer drops. No other
+        // writer can probe or replace the slot table during that lifetime.
         let tag = (hash >> ID_BITS) | 1;
+        let arena = &store.arenas[self.writer];
+        let mut can_grow = true;
+        loop {
+            let slots = store.slots();
+            let mask = slots.len() - 1;
+            let mut i = hash as usize & mask;
+            let mut probes = 0usize;
+            let mut need_grow = false;
+
+            let result = loop {
+                let slot = slots[i].load(Ordering::Relaxed);
+                if slot == 0 {
+                    let id = self.stage(kind, words);
+                    slots[i].store((tag << ID_BITS) | id, Ordering::Relaxed);
+                    self.commit(words.len());
+                    let prev = arena.count.load(Ordering::Relaxed);
+                    arena.count.store(prev + 1, Ordering::Relaxed);
+                    if (prev & 0xfff) == 0xfff && store.len() * 2 > slots.len() {
+                        need_grow = true;
+                    }
+                    break Some(Word::compound(kind.tag(), id));
+                }
+                if slot >> ID_BITS == tag {
+                    let id = slot & ID_MASK;
+                    let (k, w) = store.entry(id);
+                    if k == kind && words_eq(w, words) {
+                        break Some(Word::compound(kind.tag(), id));
+                    }
+                }
+                i = (i + 1) & mask;
+                probes += 1;
+                if !can_grow {
+                    assert!(probes <= mask, "the store's table is full, with no memory to grow it");
+                } else if probes >= (mask >> 1).max(1)
+                    || (probes >= 256 && store.len() * 2 > slots.len())
+                {
+                    need_grow = true;
+                    break None;
+                }
+            };
+
+            if need_grow {
+                let target_log2 = slots.len().trailing_zeros() + 1;
+                // SAFETY: the sole writer has finished its probe. Readers of
+                // published values use the arenas, which are never relocated.
+                can_grow = unsafe { store.grow_inner(target_log2, 1, true) }.is_ok();
+            }
+            if let Some(word) = result {
+                return word;
+            }
+        }
+    }
+
+    /// Multi-worker path: fence-free read-hit fast path, falling back to quiesced insert on miss.
+    fn intern_shared(&mut self, kind: Kind, words: &[Word], hash: u64) -> Word {
+        let tag = (hash >> ID_BITS) | 1;
+        let store = self.store;
+        // Fast read-only probe: zero `SeqCst` barriers, zero writes to `in_intern`.
+        // Prior tables stay allocated until quiescent grow/drop, and an
+        // existing entry's `(kind, words) -> id` is immutable forever.
+        {
+            let slots = store.slots();
+            let mask = slots.len() - 1;
+            let mut i = hash as usize & mask;
+            let mut probes = 0usize;
+            loop {
+                let slot = slots[i].load(Ordering::Acquire);
+                if slot == 0 {
+                    break;
+                }
+                if slot >> ID_BITS == tag {
+                    let id = slot & ID_MASK;
+                    let (k, w) = store.entry(id);
+                    if k == kind && words_eq(w, words) {
+                        return Word::compound(kind.tag(), id);
+                    }
+                }
+                i = (i + 1) & mask;
+                probes += 1;
+                if probes >= 256 {
+                    break;
+                }
+            }
+        }
+        self.intern_shared_insert(kind, words, hash, tag)
+    }
+
+    #[cold]
+    fn intern_shared_insert(&mut self, kind: Kind, words: &[Word], hash: u64, tag: u64) -> Word {
         let store = self.store;
         let arena = &store.arenas[self.writer];
         let mut staged: Option<u64> = None;
@@ -614,7 +914,9 @@ pub(crate) mod tests {
         // 2^61 slots take 16 EiB, more than an address space holds.
         let no = Store::try_new(61, 1).err().expect("no memory for 16 EiB");
         assert_eq!(no.to_string(), format!("out of memory for a table of {} slots", 1u64 << 61));
-        for (table, len) in [("slots", 256), ("chunks", CHUNKS), ("chunks' sizes", CHUNKS)] {
+        for (table, len) in
+            [("slot headers", 1), ("slots", 256), ("chunks", CHUNKS), ("chunks' sizes", CHUNKS)]
+        {
             NO_MEMORY.set(Some(table));
             let no = Store::try_new(8, 2).err().expect("no memory");
             NO_MEMORY.set(None);
@@ -818,5 +1120,103 @@ pub(crate) mod tests {
         for other in &words[1..] {
             assert_eq!(other, &words[0], "every writer got the same words");
         }
+    }
+
+    #[test]
+    fn denied_growth_preserves_ids_until_a_successful_retry() {
+        for writers in [1, 2] {
+            let store = Store::new(4, writers);
+            let mut writer = store.writer(0);
+            // Force a long probe, even in this small table.
+            let values: Vec<_> = (0..4096)
+                .map(|i| [Word::int(i)])
+                .filter(|words| entry_hash(Kind::Seq, words) & 15 == 0)
+                .take(12)
+                .collect();
+            assert_eq!(values.len(), 12);
+            NO_MEMORY.set(Some("slots"));
+            let ids: Vec<_> = values.iter().map(|v| writer.intern(Kind::Seq, v)).collect();
+            drop(writer);
+            // SAFETY: no other user of the store.
+            let failed = unsafe { store.try_grow(6, 1) };
+            assert_eq!(failed.unwrap_err().to_string(), "out of memory for a table of 64 slots");
+            NO_MEMORY.set(Some("slot headers"));
+            // SAFETY: no other user of the store. Fail after rehash, before publication.
+            let failed = unsafe { store.try_grow(6, 1) };
+            assert_eq!(
+                failed.unwrap_err().to_string(),
+                "out of memory for a table of 1 slot headers"
+            );
+            assert_eq!((store.capacity(), store.len()), (16, 12));
+            {
+                let mut reader = store.writer(writers - 1);
+                for (value, id) in values.iter().zip(&ids) {
+                    assert_eq!(store.words(*id), value);
+                    assert_eq!(reader.intern(Kind::Seq, value), *id);
+                }
+            }
+            NO_MEMORY.set(None);
+            // SAFETY: no other user of the store.
+            unsafe { store.try_grow(6, 1) }.unwrap();
+            assert_eq!(store.capacity(), 64);
+            // Force table lookups with a fresh writer's empty caches.
+            let mut reader = store.writer(writers - 1);
+            for (value, id) in values.iter().zip(&ids) {
+                assert_eq!(reader.intern(Kind::Seq, value), *id);
+            }
+            assert_eq!(store.len(), 12);
+        }
+    }
+
+    #[test]
+    fn coordinator_and_inline_worker_share_values_across_growth() {
+        // A one-worker search still has two live writers, even on one thread.
+        let store = Store::new(4, 2);
+        let mut coordinator = store.writer(0);
+        let mut worker = store.writer(1);
+        let empty = coordinator.intern(Kind::Seq, &[]);
+        let small = worker.intern(Kind::Seq, &[Word::TRUE]);
+        let mut ids = Vec::new();
+        for i in 0..128 {
+            let words = [Word::int(i); 7];
+            let id = coordinator.intern(Kind::Tuple, &words);
+            assert_eq!(worker.intern(Kind::Tuple, &words), id);
+            ids.push(id);
+        }
+        assert!(store.capacity() > 16);
+        assert_eq!(worker.intern(Kind::Seq, &[]), empty);
+        assert_eq!(coordinator.intern(Kind::Seq, &[Word::TRUE]), small);
+        drop(worker);
+        let mut replacement = store.writer(1);
+        for (i, id) in ids.into_iter().enumerate() {
+            assert_eq!(replacement.intern(Kind::Tuple, &[Word::int(i as i32); 7]), id);
+        }
+        assert_eq!(store.len(), 130);
+    }
+
+    #[test]
+    fn live_growth_preserves_shared_values_for_fresh_writers() {
+        let store = Store::new(4, 2);
+        let words = |i| [Word::int(i); 7];
+        let results = std::thread::scope(|scope| {
+            let run = |worker| {
+                let mut writer = store.writer(worker);
+                (0..256).map(|i| writer.intern(Kind::Tuple, &words(i))).collect::<Vec<_>>()
+            };
+            let second = scope.spawn(move || run(1));
+            (run(0), second.join().unwrap())
+        });
+        assert_eq!(results.0, results.1);
+        assert!(store.capacity() > 16);
+        assert_eq!(store.len(), 256);
+        // SAFETY: both writers have finished.
+        unsafe { store.try_grow(store.capacity().trailing_zeros() + 1, 2) }.unwrap();
+        let mut reader = store.writer(0);
+        for (i, id) in results.0.into_iter().enumerate() {
+            let value = words(i as i32);
+            assert_eq!(store.words(id), &value);
+            assert_eq!(reader.intern(Kind::Tuple, &value), id);
+        }
+        assert_eq!(store.len(), 256);
     }
 }

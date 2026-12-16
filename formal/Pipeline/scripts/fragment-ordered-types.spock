@@ -1,0 +1,11 @@
+type E = | First | Shared {} | Last()
+struct S { e: E, other: Other }
+type Other = | Shared() | End {}
+impl S {
+    action start() -> S { S { e: E::Shared, other: Other::Shared } }
+    action step(self) -> S { S { e: self.e, other: self.other } }
+    fn allowed(self) -> Bool { true }
+    fn safe(self) -> Bool { self.e == E::Shared }
+}
+spec behavior { init = S::start; next = S::step; }
+model demo { spec = behavior; constraints = [S::allowed]; invariants = [S::safe]; }

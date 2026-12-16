@@ -26,15 +26,15 @@ pub struct CoiProgram {
 }
 
 /// Computes the cone of influence of `program` and projects out provably dead `State` fields.
-/// Returns `None` if COI is inapplicable (liveness/fairness/step properties/symmetry/view) or
-/// if every `State` field is live (or all fields would be eliminated).
+///
+/// On pure safety + deadlock models, any provably dead field may be projected out.
+/// On liveness / fairness / symmetry models, non-ghost fields stay pinned live while provably
+/// dead `#field` ghost fields (not read by any invariant, temporal formula, or fairness spec,
+/// and never the sole modified field of a transition when temporal/fairness formulas exist)
+/// are still projected out.
 pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
     let m = &program.model;
-    // Exact bisimulation for safety + deadlock only: liveness/fairness are stuttering-sensitive,
-    // and symmetry/view/step-properties/step-constraints observe state identity directly.
-    if !m.properties.is_empty()
-        || !m.fairness.is_empty()
-        || !m.step_properties.is_empty()
+    if !m.step_properties.is_empty()
         || !m.step_constraints.is_empty()
         || m.view.is_some()
         || !m.symmetry.is_empty()
@@ -54,6 +54,22 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         _ => return None,
     };
     let nfields = state_fields.len();
+
+    let has_temporal_or_sym =
+        !m.properties.is_empty() || !m.fairness.is_empty() || !m.symmetry.is_empty();
+    let ghost_only = if has_temporal_or_sym {
+        if !state_fields.iter().any(|f| f.is_ghost()) {
+            return None;
+        }
+        // Only allow ghost-only COI on plain LTL state properties (no Branch/Past/Step/Prob).
+        if !m.properties.iter().all(|p| temporal_is_state_only(&p.formula)) {
+            return None;
+        }
+        true
+    } else {
+        false
+    };
+
     let field_ranges: Vec<Option<(i64, i64)>> =
         state_fields.iter().map(|f| range_bounds(program, f.ty)).collect();
 
@@ -62,9 +78,40 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         state_ty,
         state_ty_id,
         field_ranges,
+        local_ranges: HashMap::new(),
+        safe_locals: HashSet::new(),
         live: vec![false; nfields],
         changed: false,
     };
+
+    if ghost_only {
+        // Pin every non-ghost field live so the observable transition graph, symmetry orbits,
+        // and non-ghost stuttering behavior are preserved 1:1.
+        for (i, f) in state_fields.iter().enumerate() {
+            if !f.is_ghost() {
+                analyzer.mark_live(i);
+            }
+        }
+        // Seed any ghost field read by temporal predicates or fairness views.
+        for prop in &m.properties {
+            analyzer.mark_temporal_reads(&prop.formula);
+        }
+        for fair in &m.fairness {
+            if let Some(changes) = fair.changes {
+                analyzer.mark_fn_reads_all_live(changes);
+            }
+            analyzer.seed_action_hazards(fair.action);
+        }
+        // If temporal or fairness formulas are present, a yield that modifies ONLY ghost
+        // fields could distinguish stuttering vs non-stuttering steps: mark such ghost
+        // fields live so erasing dead `#field`s never creates new stuttering loops.
+        if !m.properties.is_empty() || !m.fairness.is_empty() {
+            analyzer.mark_ghost_only_stutter_writes(m.next, state_fields);
+            for fair in &m.fairness {
+                analyzer.mark_ghost_only_stutter_writes(fair.action, state_fields);
+            }
+        }
+    }
 
     // 1. Seed LIVE from all directly observable model predicates.
     for &inv in m.invariants.iter().chain(&m.inductive) {
@@ -92,6 +139,12 @@ pub fn project_dead_fields(program: &Program) -> Option<CoiProgram> {
         analyzer.propagate_action(m.init, &mut seen);
         seen.clear();
         analyzer.propagate_action(m.next, &mut seen);
+        if ghost_only {
+            for fair in &m.fairness {
+                seen.clear();
+                analyzer.propagate_action(fair.action, &mut seen);
+            }
+        }
         if !analyzer.changed {
             break;
         }
@@ -143,6 +196,8 @@ struct CoiAnalyzer<'p> {
     state_ty: Ty,
     state_ty_id: TypeId,
     field_ranges: Vec<Option<(i64, i64)>>,
+    local_ranges: HashMap<LocalId, (i64, i64)>,
+    safe_locals: HashSet<LocalId>,
     live: Vec<bool>,
     changed: bool,
 }
@@ -225,7 +280,11 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Atom(_, _)
             | ExprKind::Const(_)
             | ExprKind::Local(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
                 self.mark_expr_reads(e, state_locals, seen_fns);
             }
@@ -249,9 +308,24 @@ impl<'p> CoiAnalyzer<'p> {
                 self.mark_expr_reads(otherwise, state_locals, seen_fns);
             }
             ExprKind::Match { scrutinee, arms } => {
-                self.mark_expr_reads(scrutinee, state_locals, seen_fns);
-                for (_, body) in arms {
-                    self.mark_expr_reads(body, state_locals, seen_fns);
+                if matches!(scrutinee.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                    && arms
+                        .iter()
+                        .all(|(p, _)| state_struct_pat_fields(p, self.state_ty_id).is_some())
+                {
+                    for (pat, body) in arms {
+                        if let Some(fields) = state_struct_pat_fields(pat, self.state_ty_id) {
+                            for idx in fields {
+                                self.mark_live(idx);
+                            }
+                        }
+                        self.mark_expr_reads(body, state_locals, seen_fns);
+                    }
+                } else {
+                    self.mark_expr_reads(scrutinee, state_locals, seen_fns);
+                    for (_, body) in arms {
+                        self.mark_expr_reads(body, state_locals, seen_fns);
+                    }
                 }
             }
             ExprKind::Map(ps) => {
@@ -369,10 +443,27 @@ impl<'p> CoiAnalyzer<'p> {
                 local_defs.remove(local);
                 val_fails | then_haz
             }
-            Step::OneOf { domain, then, .. } => {
+            Step::OneOf { local, domain, then } => {
                 let mut sf = HashSet::new();
                 self.mark_domain_reads(domain, state_locals, &mut sf);
+                let prev = domain_range(self.p, domain, self.state_ty, state_locals)
+                    .map(|r| (*local, self.local_ranges.insert(*local, r)));
+                let added_safe =
+                    matches!(domain, Domain::Type(_)) && self.safe_locals.insert(*local);
                 self.seed_step_hazards(act, then, state_locals, local_defs, seen_actions);
+                if added_safe {
+                    self.safe_locals.remove(local);
+                }
+                if let Some((l, old)) = prev {
+                    match old {
+                        Some(r) => {
+                            self.local_ranges.insert(l, r);
+                        }
+                        None => {
+                            self.local_ranges.remove(&l);
+                        }
+                    }
+                }
                 true
             }
             Step::Random { domain, outcome, .. } => {
@@ -412,8 +503,22 @@ impl<'p> CoiAnalyzer<'p> {
                         || step_has_stop_or_nondet(self.p, b);
                 }
                 if haz {
-                    let mut sf = HashSet::new();
-                    self.mark_expr_reads(scrutinee, state_locals, &mut sf);
+                    if matches!(scrutinee.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                        && arms
+                            .iter()
+                            .all(|(p, _)| state_struct_pat_fields(p, self.state_ty_id).is_some())
+                    {
+                        for (pat, _) in arms {
+                            if let Some(fields) = state_struct_pat_fields(pat, self.state_ty_id) {
+                                for idx in fields {
+                                    self.mark_live(idx);
+                                }
+                            }
+                        }
+                    } else {
+                        let mut sf = HashSet::new();
+                        self.mark_expr_reads(scrutinee, state_locals, &mut sf);
+                    }
                 }
                 haz
             }
@@ -443,8 +548,13 @@ impl<'p> CoiAnalyzer<'p> {
                         haz = true;
                         self.mark_all_live();
                     } else {
-                        haz |=
-                            self.seed_step_hazards(act, then, state_locals, local_defs, seen_actions);
+                        haz |= self.seed_step_hazards(
+                            act,
+                            then,
+                            state_locals,
+                            local_defs,
+                            seen_actions,
+                        );
                     }
                 }
                 haz
@@ -480,7 +590,8 @@ impl<'p> CoiAnalyzer<'p> {
                 haz
             }
             ExprKind::Update { base, updates } if base.ty == self.state_ty => {
-                let mut haz = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
+                let mut haz = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                {
                     false
                 } else {
                     self.check_yield_expr_hazards(base, state_locals, local_defs)
@@ -557,33 +668,461 @@ impl<'p> CoiAnalyzer<'p> {
             TypeDefKind::Struct(fs) => fs[field_idx].ty,
             _ => return false,
         };
-        match self.p.ty(fty) {
-            Type::Bool | Type::Int => true,
-            Type::Def(tid) => matches!(
-                self.p.types[tid.index()].kind,
-                TypeDefKind::Atoms(_) | TypeDefKind::Abstract
-            ) || matches!(
-                &self.p.types[tid.index()].kind,
-                TypeDefKind::Variant(ctors) if ctors.iter().all(|c| c.fields.is_empty())
-            ),
-            Type::Range { .. } => {
-                let Some((lo, hi)) = range_bounds(self.p, fty) else {
-                    return false;
-                };
-                expr_in_range(
-                    self.p,
-                    val,
-                    lo,
-                    hi,
-                    self.state_ty,
+        expr_is_type_safe(
+            self.p,
+            val,
+            fty,
+            self.state_ty,
+            state_locals,
+            &self.field_ranges,
+            &self.local_ranges,
+            &self.safe_locals,
+            local_defs,
+            0,
+        )
+    }
+
+    fn mark_temporal_reads(&mut self, t: &crate::Temporal) {
+        use crate::Temporal as T;
+        match t {
+            T::State(fid, _) => self.mark_fn_reads_all_live(*fid),
+            T::Not(a) | T::Always(a) | T::Eventually(a) | T::All(_, _, a) | T::Any(_, _, a) => {
+                self.mark_temporal_reads(a);
+            }
+            T::And(xs) | T::Or(xs) => {
+                for x in xs {
+                    self.mark_temporal_reads(x);
+                }
+            }
+            T::Implies(a, b) | T::LeadsTo(a, b) => {
+                self.mark_temporal_reads(a);
+                self.mark_temporal_reads(b);
+            }
+            T::Step(..) | T::Branch(..) | T::Past(..) | T::Probability(..) => {
+                self.mark_all_live();
+            }
+        }
+    }
+
+    fn mark_ghost_only_stutter_writes(&mut self, aid: ActionId, state_fields: &[crate::Field]) {
+        let mut seen = HashSet::new();
+        let mut stack = vec![aid];
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let act = &self.p.actions[id.index()];
+            let state_locals = state_action_locals(act, self.state_ty);
+            let mut local_defs: HashMap<LocalId, &Expr> = HashMap::new();
+            let mut conds: Vec<(&Expr, bool)> = Vec::new();
+            self.mark_ghost_only_step(
+                &act.body,
+                &state_locals,
+                state_fields,
+                &mut local_defs,
+                &mut conds,
+                &mut stack,
+            );
+        }
+    }
+
+    fn mark_ghost_only_step<'a>(
+        &mut self,
+        step: &'a Step,
+        state_locals: &HashSet<LocalId>,
+        state_fields: &[crate::Field],
+        local_defs: &mut HashMap<LocalId, &'a Expr>,
+        conds: &mut Vec<(&'a Expr, bool)>,
+        stack: &mut Vec<ActionId>,
+    ) {
+        match step {
+            Step::Stop | Step::Random { .. } => {}
+            Step::Bind { action, then, .. } => {
+                stack.push(*action);
+                self.mark_ghost_only_step(
+                    then,
                     state_locals,
-                    &self.field_ranges,
+                    state_fields,
                     local_defs,
+                    conds,
+                    stack,
+                );
+            }
+            Step::Yield(e) => {
+                self.mark_ghost_only_yield_expr(e, state_locals, state_fields, local_defs, conds);
+            }
+            Step::Let { local, value, then } => {
+                let prev = local_defs.insert(*local, value);
+                self.mark_ghost_only_step(
+                    then,
+                    state_locals,
+                    state_fields,
+                    local_defs,
+                    conds,
+                    stack,
+                );
+                if let Some(old) = prev {
+                    local_defs.insert(*local, old);
+                } else {
+                    local_defs.remove(local);
+                }
+            }
+            Step::OneOf { then, .. } => {
+                self.mark_ghost_only_step(
+                    then,
+                    state_locals,
+                    state_fields,
+                    local_defs,
+                    conds,
+                    stack,
+                );
+            }
+            Step::Any(bs) => {
+                for b in bs {
+                    self.mark_ghost_only_step(
+                        b,
+                        state_locals,
+                        state_fields,
+                        local_defs,
+                        conds,
+                        stack,
+                    );
+                }
+            }
+            Step::If { cond, then, otherwise } => {
+                conds.push((cond, true));
+                self.mark_ghost_only_step(
+                    then,
+                    state_locals,
+                    state_fields,
+                    local_defs,
+                    conds,
+                    stack,
+                );
+                conds.pop();
+                conds.push((cond, false));
+                self.mark_ghost_only_step(
+                    otherwise,
+                    state_locals,
+                    state_fields,
+                    local_defs,
+                    conds,
+                    stack,
+                );
+                conds.pop();
+            }
+            Step::Match { arms, .. } => {
+                for (_, b) in arms {
+                    self.mark_ghost_only_step(
+                        b,
+                        state_locals,
+                        state_fields,
+                        local_defs,
+                        conds,
+                        stack,
+                    );
+                }
+            }
+        }
+    }
+
+    fn is_self_field_expr(&self, val: &Expr, idx: usize, state_locals: &HashSet<LocalId>) -> bool {
+        matches!(
+            &val.kind,
+            ExprKind::Field(base, f)
+                if *f as usize == idx
+                    && base.ty == self.state_ty
+                    && matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))
+        )
+    }
+
+    /// Returns `true` iff `val` is statically guaranteed to differ from `self.<idx>` under the
+    /// active path conditions `conds`.
+    fn expr_provably_differs_from_field<'a>(
+        &self,
+        val: &'a Expr,
+        idx: usize,
+        state_locals: &HashSet<LocalId>,
+        local_defs: &HashMap<LocalId, &'a Expr>,
+        conds: &[(&'a Expr, bool)],
+        depth: usize,
+    ) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        match &val.kind {
+            ExprKind::Local(l) => local_defs.get(l).is_some_and(|def| {
+                self.expr_provably_differs_from_field(
+                    def,
+                    idx,
+                    state_locals,
+                    local_defs,
+                    conds,
+                    depth + 1,
+                )
+            }),
+            ExprKind::Unary(UnOp::Not, inner) => self.is_self_field_expr(inner, idx, state_locals),
+            ExprKind::Binary(BinOp::Add | BinOp::Sub, lhs, rhs) => {
+                self.is_self_field_expr(lhs, idx, state_locals)
+                    && matches!(rhs.kind, ExprKind::Int(k) if k != 0)
+            }
+            ExprKind::If { cond, then, otherwise } => {
+                let mut c_then = conds.to_vec();
+                c_then.push((cond, true));
+                let mut c_else = conds.to_vec();
+                c_else.push((cond, false));
+                self.expr_provably_differs_from_field(
+                    then,
+                    idx,
+                    state_locals,
+                    local_defs,
+                    &c_then,
+                    depth + 1,
+                ) && self.expr_provably_differs_from_field(
+                    otherwise,
+                    idx,
+                    state_locals,
+                    local_defs,
+                    &c_else,
+                    depth + 1,
                 )
             }
-            _ => matches!(&val.kind, ExprKind::Field(base, i) if *i as usize == field_idx
-                && base.ty == self.state_ty
-                && matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))),
+            ExprKind::Let { local, value, body } => {
+                let mut defs2 = local_defs.clone();
+                defs2.insert(*local, value);
+                self.expr_provably_differs_from_field(
+                    body,
+                    idx,
+                    state_locals,
+                    &defs2,
+                    conds,
+                    depth + 1,
+                )
+            }
+            ExprKind::Int(c) => conds
+                .iter()
+                .any(|&(cond, branch)| self.cond_excludes_int(cond, branch, idx, *c, state_locals)),
+            ExprKind::Bool(b) => conds.iter().any(|&(cond, branch)| {
+                self.cond_excludes_bool(cond, branch, idx, *b, state_locals)
+            }),
+            ExprKind::Atom(tid, a) => conds.iter().any(|&(cond, branch)| {
+                self.cond_excludes_atom(cond, branch, idx, *tid, *a, state_locals)
+            }),
+            _ => false,
+        }
+    }
+
+    fn cond_excludes_int(
+        &self,
+        cond: &Expr,
+        branch: bool,
+        idx: usize,
+        c: i64,
+        state_locals: &HashSet<LocalId>,
+    ) -> bool {
+        match &cond.kind {
+            ExprKind::Unary(UnOp::Not, inner) => {
+                self.cond_excludes_int(inner, !branch, idx, c, state_locals)
+            }
+            ExprKind::Binary(BinOp::And, a, b) if branch => {
+                self.cond_excludes_int(a, true, idx, c, state_locals)
+                    || self.cond_excludes_int(b, true, idx, c, state_locals)
+            }
+            ExprKind::Binary(op, lhs, rhs) if self.is_self_field_expr(lhs, idx, state_locals) => {
+                let ExprKind::Int(k) = rhs.kind else {
+                    return false;
+                };
+                match (op, branch) {
+                    (BinOp::Eq, true) | (BinOp::Ne, false) => c != k,
+                    (BinOp::Ne, true) | (BinOp::Eq, false) => c == k,
+                    (BinOp::Lt, true) | (BinOp::Ge, false) => c >= k,
+                    (BinOp::Le, true) | (BinOp::Gt, false) => c > k,
+                    (BinOp::Gt, true) | (BinOp::Le, false) => c <= k,
+                    (BinOp::Ge, true) | (BinOp::Lt, false) => c < k,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn cond_excludes_bool(
+        &self,
+        cond: &Expr,
+        branch: bool,
+        idx: usize,
+        b: bool,
+        state_locals: &HashSet<LocalId>,
+    ) -> bool {
+        match &cond.kind {
+            ExprKind::Unary(UnOp::Not, inner) => {
+                self.cond_excludes_bool(inner, !branch, idx, b, state_locals)
+            }
+            ExprKind::Binary(BinOp::And, a, x) if branch => {
+                self.cond_excludes_bool(a, true, idx, b, state_locals)
+                    || self.cond_excludes_bool(x, true, idx, b, state_locals)
+            }
+            _ if self.is_self_field_expr(cond, idx, state_locals) => branch != b,
+            ExprKind::Binary(BinOp::Eq, lhs, rhs)
+                if self.is_self_field_expr(lhs, idx, state_locals) =>
+            {
+                matches!(rhs.kind, ExprKind::Bool(k) if (branch && k != b) || (!branch && k == b))
+            }
+            ExprKind::Binary(BinOp::Ne, lhs, rhs)
+                if self.is_self_field_expr(lhs, idx, state_locals) =>
+            {
+                matches!(rhs.kind, ExprKind::Bool(k) if (branch && k == b) || (!branch && k != b))
+            }
+            _ => false,
+        }
+    }
+
+    fn cond_excludes_atom(
+        &self,
+        cond: &Expr,
+        branch: bool,
+        idx: usize,
+        tid: TypeId,
+        a: u32,
+        state_locals: &HashSet<LocalId>,
+    ) -> bool {
+        match &cond.kind {
+            ExprKind::Unary(UnOp::Not, inner) => {
+                self.cond_excludes_atom(inner, !branch, idx, tid, a, state_locals)
+            }
+            ExprKind::Binary(BinOp::And, l, r) if branch => {
+                self.cond_excludes_atom(l, true, idx, tid, a, state_locals)
+                    || self.cond_excludes_atom(r, true, idx, tid, a, state_locals)
+            }
+            ExprKind::Binary(BinOp::Eq, lhs, rhs)
+                if self.is_self_field_expr(lhs, idx, state_locals) =>
+            {
+                matches!(rhs.kind, ExprKind::Atom(t2, a2) if t2 == tid && ((branch && a2 != a) || (!branch && a2 == a)))
+            }
+            ExprKind::Binary(BinOp::Ne, lhs, rhs)
+                if self.is_self_field_expr(lhs, idx, state_locals) =>
+            {
+                matches!(rhs.kind, ExprKind::Atom(t2, a2) if t2 == tid && ((branch && a2 == a) || (!branch && a2 != a)))
+            }
+            _ => false,
+        }
+    }
+
+    fn mark_ghost_only_yield_expr<'a>(
+        &mut self,
+        e: &'a Expr,
+        state_locals: &HashSet<LocalId>,
+        state_fields: &[crate::Field],
+        local_defs: &mut HashMap<LocalId, &'a Expr>,
+        conds: &mut Vec<(&'a Expr, bool)>,
+    ) {
+        match &e.kind {
+            ExprKind::Update { base, updates }
+                if base.ty == self.state_ty
+                    && matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) =>
+            {
+                let mut provably_changes_non_ghost = false;
+                let mut ghost_indices = Vec::new();
+                for (path, val) in updates {
+                    if let Some(PathStep::Field(f)) = path.first() {
+                        let idx = *f as usize;
+                        if state_fields[idx].is_ghost() {
+                            if !self.is_self_field_expr(val, idx, state_locals) {
+                                ghost_indices.push(idx);
+                            }
+                        } else if path.len() == 1
+                            && self.expr_provably_differs_from_field(
+                                val,
+                                idx,
+                                state_locals,
+                                local_defs,
+                                conds,
+                                0,
+                            )
+                        {
+                            provably_changes_non_ghost = true;
+                        }
+                    }
+                }
+                if !provably_changes_non_ghost {
+                    for idx in ghost_indices {
+                        self.mark_live(idx);
+                    }
+                }
+            }
+            ExprKind::Struct(tid, fields) if *tid == self.state_ty_id => {
+                let mut provably_changes_non_ghost = false;
+                let mut ghost_indices = Vec::new();
+                for (idx, val) in fields.iter().enumerate() {
+                    if self.is_self_field_expr(val, idx, state_locals) {
+                        continue;
+                    }
+                    if state_fields[idx].is_ghost() {
+                        ghost_indices.push(idx);
+                    } else if self.expr_provably_differs_from_field(
+                        val,
+                        idx,
+                        state_locals,
+                        local_defs,
+                        conds,
+                        0,
+                    ) {
+                        provably_changes_non_ghost = true;
+                    }
+                }
+                if !provably_changes_non_ghost {
+                    for idx in ghost_indices {
+                        self.mark_live(idx);
+                    }
+                }
+            }
+            ExprKind::If { cond, then, otherwise } => {
+                conds.push((cond, true));
+                self.mark_ghost_only_yield_expr(
+                    then,
+                    state_locals,
+                    state_fields,
+                    local_defs,
+                    conds,
+                );
+                conds.pop();
+                conds.push((cond, false));
+                self.mark_ghost_only_yield_expr(
+                    otherwise,
+                    state_locals,
+                    state_fields,
+                    local_defs,
+                    conds,
+                );
+                conds.pop();
+            }
+            ExprKind::Let { local, value, body } => {
+                let prev = local_defs.insert(*local, value);
+                self.mark_ghost_only_yield_expr(
+                    body,
+                    state_locals,
+                    state_fields,
+                    local_defs,
+                    conds,
+                );
+                if let Some(old) = prev {
+                    local_defs.insert(*local, old);
+                } else {
+                    local_defs.remove(local);
+                }
+            }
+            ExprKind::Match { arms, .. } => {
+                for (_, body) in arms {
+                    self.mark_ghost_only_yield_expr(
+                        body,
+                        state_locals,
+                        state_fields,
+                        local_defs,
+                        conds,
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -657,7 +1196,21 @@ impl<'p> CoiAnalyzer<'p> {
                     }
                 }
                 if any_live {
-                    self.mark_deps_live(scrutinee, state_locals, let_deps);
+                    if matches!(scrutinee.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                        && arms
+                            .iter()
+                            .all(|(p, _)| state_struct_pat_fields(p, self.state_ty_id).is_some())
+                    {
+                        for (pat, _) in arms {
+                            if let Some(fields) = state_struct_pat_fields(pat, self.state_ty_id) {
+                                for idx in fields {
+                                    self.mark_live(idx);
+                                }
+                            }
+                        }
+                    } else {
+                        self.mark_deps_live(scrutinee, state_locals, let_deps);
+                    }
                 }
                 any_live
             }
@@ -708,7 +1261,8 @@ impl<'p> CoiAnalyzer<'p> {
                 writes_live
             }
             ExprKind::Update { base, updates } if base.ty == self.state_ty => {
-                let mut writes_live = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) {
+                let mut writes_live = if matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                {
                     false
                 } else {
                     self.propagate_yield_expr(base, state_locals, let_deps)
@@ -819,7 +1373,13 @@ impl<'p> CoiAnalyzer<'p> {
                 }
                 if !callee_state.is_empty() && seen_fns.insert(*fid) {
                     let empty = HashMap::new();
-                    self.collect_expr_deps_inner(&callee.body, &callee_state, &empty, seen_fns, out);
+                    self.collect_expr_deps_inner(
+                        &callee.body,
+                        &callee_state,
+                        &empty,
+                        seen_fns,
+                        out,
+                    );
                 }
             }
             ExprKind::Enabled(..) => {
@@ -837,7 +1397,11 @@ impl<'p> CoiAnalyzer<'p> {
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
             | ExprKind::Const(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
                 self.collect_expr_deps_inner(e, state_locals, let_deps, seen_fns, out);
             }
@@ -861,9 +1425,24 @@ impl<'p> CoiAnalyzer<'p> {
                 self.collect_expr_deps_inner(otherwise, state_locals, let_deps, seen_fns, out);
             }
             ExprKind::Match { scrutinee, arms } => {
-                self.collect_expr_deps_inner(scrutinee, state_locals, let_deps, seen_fns, out);
-                for (_, b) in arms {
-                    self.collect_expr_deps_inner(b, state_locals, let_deps, seen_fns, out);
+                if matches!(scrutinee.kind, ExprKind::Local(l) if state_locals.contains(&l))
+                    && arms
+                        .iter()
+                        .all(|(p, _)| state_struct_pat_fields(p, self.state_ty_id).is_some())
+                {
+                    for (pat, b) in arms {
+                        if let Some(fields) = state_struct_pat_fields(pat, self.state_ty_id) {
+                            for idx in fields {
+                                out.insert(idx);
+                            }
+                        }
+                        self.collect_expr_deps_inner(b, state_locals, let_deps, seen_fns, out);
+                    }
+                } else {
+                    self.collect_expr_deps_inner(scrutinee, state_locals, let_deps, seen_fns, out);
+                    for (_, b) in arms {
+                        self.collect_expr_deps_inner(b, state_locals, let_deps, seen_fns, out);
+                    }
                 }
             }
             ExprKind::Map(ps) => {
@@ -1034,6 +1613,19 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
                         | Builtin::Subsets
                         | Builtin::Maps
                         | Builtin::BitVec(_)
+                        | Builtin::Float(crate::float::FloatOp::ToInt)
+                        | Builtin::Text(crate::TextOp::StrIndex | crate::TextOp::StrSlice)
+                        | Builtin::Rational(
+                            crate::RationalOp::New
+                                | crate::RationalOp::Add
+                                | crate::RationalOp::Sub
+                                | crate::RationalOp::Mul
+                                | crate::RationalOp::Div
+                                | crate::RationalOp::Neg
+                                | crate::RationalOp::Abs
+                                | crate::RationalOp::Ceil
+                                | crate::RationalOp::Round,
+                        )
                 ) {
                     fails = true;
                 }
@@ -1071,7 +1663,49 @@ fn expr_can_fail_inner(p: &Program, expr: &Expr, seen_fns: &mut HashSet<FnId>) -
 fn expr_is_small_int(p: &Program, e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(v) => v.abs() <= 1_000_000,
-        _ => matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.abs() <= 1_000_000 && hi.abs() <= 1_000_000),
+        _ => {
+            matches!(range_bounds(p, e.ty), Some((lo, hi)) if lo.abs() <= 1_000_000 && hi.abs() <= 1_000_000)
+        }
+    }
+}
+
+/// Returns `true` iff `ty` contains no `Type::Range` (including `Nat`) anywhere inside it,
+/// meaning any well-typed value of type `ty` is statically guaranteed to satisfy the field's
+/// type invariant without a runtime `TypeViolation` check.
+fn type_is_unconstrained(p: &Program, ty: Ty) -> bool {
+    let mut seen = HashSet::new();
+    type_is_unconstrained_inner(p, ty, &mut seen)
+}
+
+fn type_is_unconstrained_inner(p: &Program, ty: Ty, seen: &mut HashSet<TypeId>) -> bool {
+    match p.ty(ty) {
+        Type::Bool
+        | Type::Int
+        | Type::BitVec(_)
+        | Type::Float(_)
+        | Type::Rational
+        | Type::Char
+        | Type::String => true,
+        Type::Range { .. } | Type::Nat => false,
+        Type::Set(e) | Type::Seq(e) => type_is_unconstrained_inner(p, *e, seen),
+        Type::Map(k, v) => {
+            type_is_unconstrained_inner(p, *k, seen) && type_is_unconstrained_inner(p, *v, seen)
+        }
+        Type::Tuple(es) => es.iter().all(|&e| type_is_unconstrained_inner(p, e, seen)),
+        Type::Def(tid) => {
+            if !seen.insert(*tid) {
+                return true;
+            }
+            match &p.types[tid.index()].kind {
+                TypeDefKind::Atoms(_) | TypeDefKind::Abstract => true,
+                TypeDefKind::Struct(fs) => {
+                    fs.iter().all(|f| type_is_unconstrained_inner(p, f.ty, seen))
+                }
+                TypeDefKind::Variant(ctors) => ctors
+                    .iter()
+                    .all(|c| c.fields.iter().all(|f| type_is_unconstrained_inner(p, f.ty, seen))),
+            }
+        }
     }
 }
 
@@ -1086,15 +1720,35 @@ fn expr_in_range(
     state_ty: Ty,
     state_locals: &HashSet<LocalId>,
     field_ranges: &[Option<(i64, i64)>],
+    local_ranges: &HashMap<LocalId, (i64, i64)>,
     local_defs: &HashMap<LocalId, &Expr>,
 ) -> bool {
     match &expr.kind {
         ExprKind::Int(v) => *v >= lo && *v <= hi,
+        ExprKind::Const(cid) => matches!(const_int(p, *cid), Some(v) if v >= lo && v <= hi),
         ExprKind::Local(l) => {
+            if let Some(&(a, b)) = local_ranges.get(l)
+                && a >= lo
+                && b <= hi
+            {
+                return true;
+            }
             if let Some(def) = local_defs.get(l) {
-                expr_in_range(p, def, lo, hi, state_ty, state_locals, field_ranges, local_defs)
+                expr_in_range(
+                    p,
+                    def,
+                    lo,
+                    hi,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    local_defs,
+                )
             } else {
-                matches!(range_bounds(p, expr.ty), Some((a, b)) if a >= lo && b <= hi)
+                // Parameters with Range/Nat types behave as Int at call sites (RFD0001) and are
+                // NOT runtime-validated at call entry, so never trust `expr.ty` alone.
+                false
             }
         }
         ExprKind::Field(base, idx) if base.ty == state_ty => {
@@ -1106,22 +1760,62 @@ fn expr_in_range(
         }
         ExprKind::If { cond, then, otherwise } => {
             let then_ok = expr_in_range_under_cond(
-                p, cond, true, then, lo, hi, state_ty, state_locals, field_ranges, local_defs,
+                p,
+                cond,
+                true,
+                then,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_ranges,
+                local_defs,
             );
             let else_ok = expr_in_range_under_cond(
-                p, cond, false, otherwise, lo, hi, state_ty, state_locals, field_ranges, local_defs,
+                p,
+                cond,
+                false,
+                otherwise,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_ranges,
+                local_defs,
             );
             then_ok && else_ok
         }
         ExprKind::Match { arms, .. } => arms.iter().all(|(_, b)| {
-            expr_in_range(p, b, lo, hi, state_ty, state_locals, field_ranges, local_defs)
+            expr_in_range(
+                p,
+                b,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_ranges,
+                local_defs,
+            )
         }),
         ExprKind::Let { local, value, body } => {
             let mut defs2 = local_defs.clone();
             defs2.insert(*local, value);
-            expr_in_range(p, body, lo, hi, state_ty, state_locals, field_ranges, &defs2)
+            expr_in_range(
+                p,
+                body,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_ranges,
+                &defs2,
+            )
         }
-        _ => matches!(range_bounds(p, expr.ty), Some((a, b)) if a >= lo && b <= hi),
+        _ => false,
     }
 }
 
@@ -1136,9 +1830,20 @@ fn expr_in_range_under_cond(
     state_ty: Ty,
     state_locals: &HashSet<LocalId>,
     field_ranges: &[Option<(i64, i64)>],
+    local_ranges: &HashMap<LocalId, (i64, i64)>,
     local_defs: &HashMap<LocalId, &Expr>,
 ) -> bool {
-    if expr_in_range(p, body, lo, hi, state_ty, state_locals, field_ranges, local_defs) {
+    if expr_in_range(
+        p,
+        body,
+        lo,
+        hi,
+        state_ty,
+        state_locals,
+        field_ranges,
+        local_ranges,
+        local_defs,
+    ) {
         return true;
     }
     if branch
@@ -1148,7 +1853,17 @@ fn expr_in_range_under_cond(
         && let ExprKind::Binary(BinOp::Add, alhs, arhs) = &body.kind
         && let ExprKind::Int(1) = arhs.kind
         && same_expr_ignoring_spans(lhs, alhs)
-        && expr_in_range(p, lhs, lo, hi, state_ty, state_locals, field_ranges, local_defs)
+        && expr_in_range(
+            p,
+            lhs,
+            lo,
+            hi,
+            state_ty,
+            state_locals,
+            field_ranges,
+            local_ranges,
+            local_defs,
+        )
     {
         return true;
     }
@@ -1159,11 +1874,59 @@ fn expr_in_range_under_cond(
         && let ExprKind::Binary(BinOp::Sub, slhs, srhs) = &body.kind
         && let ExprKind::Int(1) = srhs.kind
         && same_expr_ignoring_spans(lhs, slhs)
-        && expr_in_range(p, lhs, lo, hi, state_ty, state_locals, field_ranges, local_defs)
+        && expr_in_range(
+            p,
+            lhs,
+            lo,
+            hi,
+            state_ty,
+            state_locals,
+            field_ranges,
+            local_ranges,
+            local_defs,
+        )
     {
         return true;
     }
     false
+}
+
+fn domain_range(
+    p: &Program,
+    dom: &Domain,
+    state_ty: Ty,
+    state_locals: &HashSet<LocalId>,
+) -> Option<(i64, i64)> {
+    match dom {
+        Domain::Type(ty) => range_bounds(p, *ty),
+        Domain::Seq(_) => None,
+        Domain::Set(e) => match &e.kind {
+            ExprKind::Builtin(Builtin::RangeSet, args) if args.len() == 2 => {
+                if let (ExprKind::Int(a), ExprKind::Int(b)) = (&args[0].kind, &args[1].kind) {
+                    Some((*a, *b))
+                } else {
+                    None
+                }
+            }
+            ExprKind::Builtin(Builtin::RangeSetExcl, args) if args.len() == 2 => {
+                if let (ExprKind::Int(a), ExprKind::Int(b)) = (&args[0].kind, &args[1].kind) {
+                    Some((*a, b.checked_sub(1)?))
+                } else {
+                    None
+                }
+            }
+            ExprKind::Field(base, _)
+                if base.ty == state_ty
+                    && matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l)) =>
+            {
+                match p.ty(e.ty) {
+                    Type::Set(elem) => range_bounds(p, *elem),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+    }
 }
 
 fn same_expr_ignoring_spans(a: &Expr, b: &Expr) -> bool {
@@ -1270,6 +2033,28 @@ fn reachable_items(p: &Program) -> (HashSet<FnId>, HashSet<ActionId>) {
     for &a in &[m.init, m.next] {
         if actions.insert(a) {
             act_queue.push(a);
+        }
+    }
+    for prop in &m.properties {
+        collect_temporal_calls(
+            &prop.formula,
+            &mut fns,
+            &mut fn_queue,
+            &mut actions,
+            &mut act_queue,
+        );
+    }
+    for fair in &m.fairness {
+        if actions.insert(fair.action) {
+            act_queue.push(fair.action);
+        }
+        if let Some(changes) = fair.changes
+            && fns.insert(changes)
+        {
+            fn_queue.push(changes);
+        }
+        for arg in &fair.args {
+            collect_expr_calls(arg, &mut fns, &mut fn_queue, &mut actions, &mut act_queue);
         }
     }
     for c in &p.consts {
@@ -1442,9 +2227,7 @@ fn rewrite_step(
         Step::Match { scrutinee, arms } => {
             rewrite_expr(p, scrutinee, state_ty, state_ty_id, live_fields, old_to_new, ok);
             for (pat, b) in arms {
-                if pat_mentions_ctor(pat) {
-                    // Safe unless matching State (State is a struct, not a variant).
-                }
+                rewrite_pat(pat, state_ty_id, live_fields, old_to_new, ok);
                 rewrite_step(p, b, state_ty, state_ty_id, live_fields, old_to_new, ok);
             }
         }
@@ -1457,11 +2240,75 @@ fn rewrite_step(
     }
 }
 
-fn pat_mentions_ctor(pat: &Pattern) -> bool {
+/// If `pat` matches `State` via a struct pattern (or wildcard), returns the indices of all
+/// fields with non-wildcard subpatterns. Returns `None` if `pat` captures the whole `State`
+/// (e.g. `Pattern::Bind`) or uses another pattern shape.
+fn state_struct_pat_fields(pat: &Pattern, state_ty_id: TypeId) -> Option<Vec<usize>> {
     match pat {
-        Pattern::Ctor(_, _, _) => true,
-        Pattern::Tuple(ps) | Pattern::Or(ps) => ps.iter().any(pat_mentions_ctor),
-        _ => false,
+        Pattern::Wild => Some(Vec::new()),
+        Pattern::Struct(id, ps) if *id == state_ty_id => {
+            let mut used = Vec::new();
+            for (i, sub) in ps.iter().enumerate() {
+                if !matches!(sub, Pattern::Wild) {
+                    used.push(i);
+                }
+            }
+            Some(used)
+        }
+        Pattern::Or(ps) => {
+            let mut used = Vec::new();
+            for sub in ps {
+                used.extend(state_struct_pat_fields(sub, state_ty_id)?);
+            }
+            Some(used)
+        }
+        _ => None,
+    }
+}
+
+/// Projects `Pattern::Struct(state_ty_id, ps)` to keep only `live_fields`, setting `*ok = false`
+/// if any dead field has a non-wildcard subpattern.
+fn rewrite_pat(
+    pat: &mut Pattern,
+    state_ty_id: TypeId,
+    live_fields: &[usize],
+    old_to_new: &[Option<usize>],
+    ok: &mut bool,
+) {
+    if !*ok {
+        return;
+    }
+    match pat {
+        Pattern::Struct(id, ps) if *id == state_ty_id => {
+            for (i, sub) in ps.iter().enumerate() {
+                if old_to_new.get(i).copied().flatten().is_none() && !matches!(sub, Pattern::Wild) {
+                    *ok = false;
+                    return;
+                }
+            }
+            let mut kept = Vec::with_capacity(live_fields.len());
+            for &old_idx in live_fields {
+                let mut sub = ps[old_idx].clone();
+                rewrite_pat(&mut sub, state_ty_id, live_fields, old_to_new, ok);
+                kept.push(sub);
+            }
+            *ps = kept;
+        }
+        Pattern::Struct(_, ps) | Pattern::Ctor(_, _, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
+            for sub in ps {
+                rewrite_pat(sub, state_ty_id, live_fields, old_to_new, ok);
+            }
+        }
+        Pattern::Wild
+        | Pattern::Bind(_)
+        | Pattern::Bool(_)
+        | Pattern::Int(_)
+        | Pattern::Atom(_, _)
+        | Pattern::BitVec(_)
+        | Pattern::Float(_)
+        | Pattern::Rational(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_) => {}
     }
 }
 
@@ -1542,7 +2389,11 @@ fn rewrite_expr(
         | ExprKind::Atom(_, _)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => {}
+        | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Rational(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => {}
         ExprKind::Unary(_, e) | ExprKind::Field(e, _) | ExprKind::Component(e, _) => {
             rewrite_expr(p, e, state_ty, state_ty_id, live_fields, old_to_new, ok);
         }
@@ -1569,7 +2420,8 @@ fn rewrite_expr(
         }
         ExprKind::Match { scrutinee, arms } => {
             rewrite_expr(p, scrutinee, state_ty, state_ty_id, live_fields, old_to_new, ok);
-            for (_, b) in arms {
+            for (pat, b) in arms {
+                rewrite_pat(pat, state_ty_id, live_fields, old_to_new, ok);
                 rewrite_expr(p, b, state_ty, state_ty_id, live_fields, old_to_new, ok);
             }
         }
@@ -1613,8 +2465,7 @@ fn rewrite_expr(
             }
             rewrite_expr(p, body, state_ty, state_ty_id, live_fields, old_to_new, ok);
         }
-        ExprKind::SetOf { binders, filter, value }
-        | ExprKind::SeqOf { binders, filter, value } => {
+        ExprKind::SetOf { binders, filter, value } | ExprKind::SeqOf { binders, filter, value } => {
             for (_, d) in binders {
                 if let Some(e) = d.expr_mut() {
                     rewrite_expr(p, e, state_ty, state_ty_id, live_fields, old_to_new, ok);
@@ -1711,4 +2562,387 @@ fn step_uses_local(step: &Step, target: LocalId) -> bool {
         }
     }
     false
+}
+
+fn temporal_is_state_only(t: &crate::Temporal) -> bool {
+    use crate::Temporal as T;
+    match t {
+        T::State(..) => true,
+        T::Not(a) | T::Always(a) | T::Eventually(a) | T::All(_, _, a) | T::Any(_, _, a) => {
+            temporal_is_state_only(a)
+        }
+        T::And(xs) | T::Or(xs) => xs.iter().all(temporal_is_state_only),
+        T::Implies(a, b) | T::LeadsTo(a, b) => {
+            temporal_is_state_only(a) && temporal_is_state_only(b)
+        }
+        T::Step(..) | T::Branch(..) | T::Past(..) | T::Probability(..) => false,
+    }
+}
+
+fn collect_temporal_calls(
+    t: &crate::Temporal,
+    fns: &mut HashSet<FnId>,
+    fn_q: &mut Vec<FnId>,
+    acts: &mut HashSet<ActionId>,
+    act_q: &mut Vec<ActionId>,
+) {
+    use crate::Temporal as T;
+    match t {
+        T::State(fid, args) | T::Step(fid, args) => {
+            if fns.insert(*fid) {
+                fn_q.push(*fid);
+            }
+            for a in args {
+                collect_expr_calls(a, fns, fn_q, acts, act_q);
+            }
+        }
+        T::Not(a) | T::Always(a) | T::Eventually(a) => {
+            collect_temporal_calls(a, fns, fn_q, acts, act_q);
+        }
+        T::All(_, dom, a) | T::Any(_, dom, a) => {
+            if let Some(e) = dom.expr() {
+                collect_expr_calls(e, fns, fn_q, acts, act_q);
+            }
+            collect_temporal_calls(a, fns, fn_q, acts, act_q);
+        }
+        T::And(xs) | T::Or(xs) => {
+            for x in xs {
+                collect_temporal_calls(x, fns, fn_q, acts, act_q);
+            }
+        }
+        T::Implies(a, b) | T::LeadsTo(a, b) => {
+            collect_temporal_calls(a, fns, fn_q, acts, act_q);
+            collect_temporal_calls(b, fns, fn_q, acts, act_q);
+        }
+        T::Probability(_, fid) => {
+            if fns.insert(*fid) {
+                fn_q.push(*fid);
+            }
+        }
+        T::Branch(..) | T::Past(..) => {}
+    }
+}
+
+/// Type-guided static proof that `val` cannot violate `fty`'s TypeOK invariants (including
+/// `Range`, `Nat`, and collections containing them such as `Seq<Proc>`, `Set<Proc>`,
+/// `Map<Proc, Ticket>`).
+#[allow(clippy::too_many_arguments)]
+fn expr_is_type_safe(
+    p: &Program,
+    val: &Expr,
+    fty: Ty,
+    state_ty: Ty,
+    state_locals: &HashSet<LocalId>,
+    field_ranges: &[Option<(i64, i64)>],
+    local_ranges: &HashMap<LocalId, (i64, i64)>,
+    safe_locals: &HashSet<LocalId>,
+    local_defs: &HashMap<LocalId, &Expr>,
+    depth: usize,
+) -> bool {
+    if depth > 12 {
+        return false;
+    }
+    if type_is_unconstrained(p, fty) {
+        return true;
+    }
+    // Reading an existing field of `self` with the exact same type is already TypeOK.
+    if let ExprKind::Field(base, _) = &val.kind
+        && val.ty == fty
+        && base.ty == state_ty
+        && matches!(base.kind, ExprKind::Local(l) if state_locals.contains(&l))
+    {
+        return true;
+    }
+    // Only locals explicitly validated by a typed domain binder (`any x: T`) or whose `let` RHS
+    // is proven type-safe can be trusted against `fty`. Function/action parameters behave as
+    // unchecked `Int` per RFD0001 and must NOT be trusted from `val.ty == fty` alone.
+    if let ExprKind::Local(l) = &val.kind {
+        if let Some(def) = local_defs.get(l) {
+            return expr_is_type_safe(
+                p,
+                def,
+                fty,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_ranges,
+                safe_locals,
+                local_defs,
+                depth + 1,
+            );
+        }
+        if val.ty == fty && safe_locals.contains(l) {
+            return true;
+        }
+    }
+    if let ExprKind::If { then, otherwise, .. } = &val.kind
+        && !matches!(p.ty(fty), Type::Range { .. } | Type::Nat)
+    {
+        return expr_is_type_safe(
+            p,
+            then,
+            fty,
+            state_ty,
+            state_locals,
+            field_ranges,
+            local_ranges,
+            safe_locals,
+            local_defs,
+            depth + 1,
+        ) && expr_is_type_safe(
+            p,
+            otherwise,
+            fty,
+            state_ty,
+            state_locals,
+            field_ranges,
+            local_ranges,
+            safe_locals,
+            local_defs,
+            depth + 1,
+        );
+    }
+    match p.ty(fty).clone() {
+        Type::Range { .. } => {
+            let Some((lo, hi)) = range_bounds(p, fty) else {
+                return false;
+            };
+            expr_in_range(
+                p,
+                val,
+                lo,
+                hi,
+                state_ty,
+                state_locals,
+                field_ranges,
+                local_ranges,
+                local_defs,
+            )
+        }
+        Type::Nat => {
+            matches!(&val.kind, ExprKind::Builtin(Builtin::Len, _))
+                || expr_in_range(
+                    p,
+                    val,
+                    0,
+                    i64::MAX,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    local_defs,
+                )
+        }
+        Type::Seq(elem_ty) => match &val.kind {
+            ExprKind::Seq(es) => es.iter().all(|e| {
+                expr_is_type_safe(
+                    p,
+                    e,
+                    elem_ty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }),
+            ExprKind::Builtin(Builtin::Push, args) if args.len() == 2 => {
+                expr_is_type_safe(
+                    p,
+                    &args[0],
+                    fty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                ) && expr_is_type_safe(
+                    p,
+                    &args[1],
+                    elem_ty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }
+            ExprKind::Builtin(Builtin::Tail | Builtin::Slice, args) if !args.is_empty() => {
+                expr_is_type_safe(
+                    p,
+                    &args[0],
+                    fty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }
+            ExprKind::Binary(BinOp::Concat, a, b) => {
+                expr_is_type_safe(
+                    p,
+                    a,
+                    fty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                ) && expr_is_type_safe(
+                    p,
+                    b,
+                    fty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }
+            _ => false,
+        },
+        Type::Set(elem_ty) => match &val.kind {
+            ExprKind::Set(es) => es.iter().all(|e| {
+                expr_is_type_safe(
+                    p,
+                    e,
+                    elem_ty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }),
+            ExprKind::Binary(BinOp::Union | BinOp::Intersect | BinOp::Diff, a, b) => {
+                expr_is_type_safe(
+                    p,
+                    a,
+                    fty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                ) && expr_is_type_safe(
+                    p,
+                    b,
+                    fty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }
+            _ => false,
+        },
+        Type::Map(kty, vty) => match &val.kind {
+            ExprKind::Map(pairs) => pairs.iter().all(|(k, v)| {
+                expr_is_type_safe(
+                    p,
+                    k,
+                    kty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                ) && expr_is_type_safe(
+                    p,
+                    v,
+                    vty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }),
+            ExprKind::Update { base, updates } => {
+                expr_is_type_safe(
+                    p,
+                    base,
+                    fty,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                ) && updates.iter().all(|(path, v)| {
+                    if let [PathStep::Index(k)] = path.as_slice() {
+                        expr_is_type_safe(
+                            p,
+                            k,
+                            kty,
+                            state_ty,
+                            state_locals,
+                            field_ranges,
+                            local_ranges,
+                            safe_locals,
+                            local_defs,
+                            depth + 1,
+                        ) && expr_is_type_safe(
+                            p,
+                            v,
+                            vty,
+                            state_ty,
+                            state_locals,
+                            field_ranges,
+                            local_ranges,
+                            safe_locals,
+                            local_defs,
+                            depth + 1,
+                        )
+                    } else {
+                        false
+                    }
+                })
+            }
+            _ => false,
+        },
+        Type::Tuple(ts) => match &val.kind {
+            ExprKind::Tuple(es) if es.len() == ts.len() => es.iter().zip(ts).all(|(e, t)| {
+                expr_is_type_safe(
+                    p,
+                    e,
+                    t,
+                    state_ty,
+                    state_locals,
+                    field_ranges,
+                    local_ranges,
+                    safe_locals,
+                    local_defs,
+                    depth + 1,
+                )
+            }),
+            _ => false,
+        },
+        _ => false,
+    }
 }

@@ -65,7 +65,7 @@ fn an_operation_then_no_step_is_an_error() {
 /// A model whose `look` reads a flag through an operation and doesn't move `n`, while `flip`
 /// moves `n` forever: with `look` weakly fair, every behavior takes it.
 const FAIR_LOOK: &str = "
-trait Flag {
+effect Flag {
     action new() -> Self;
     action load(self) -> (Self, Bool);
 }
@@ -109,8 +109,8 @@ impl State {
         any { self.flip(), self.look(), self.spin() }
     }
 
-    fn sees() -> Temporal { eventually(|s: State| s.seen == 1) }
-    fn never() -> Temporal { eventually(|s: State| s.seen == 7) }
+    fn sees() -> Temporal { eventually(fn(s: State) { s.seen == 1 }) }
+    fn never() -> Temporal { eventually(fn(s: State) { s.seen == 7 }) }
 }
 
 model fair { type Flag = Sc; init = State::init; next = State::next; properties = [State::sees]; fairness = [weakly_fair(State::look)]; }

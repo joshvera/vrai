@@ -9,7 +9,7 @@
 // fn (Params::merge), a law, or an invariant. And a model binds one impl per interface, while the
 // Garage row needs nine CRDT instances at once. This file is the first form.
 
-trait Crdt {
+effect Crdt {
     fn merge(&self, o: Self) -> Self;
 }
 struct MaxInt { v: Int }

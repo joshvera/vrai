@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { builtins, keywords, punctuation, root, types } from '../scripts/generate';
@@ -10,9 +11,9 @@ const grammar: unknown = JSON.parse(readFileSync(resolve(grammarDir, 'src/gramma
 const highlights = readFileSync(resolve(grammarDir, 'queries/highlights.scm'), 'utf8');
 
 // Words the grammar reads only in one place, which the lexer leaves as names: `refines = [..]`
-// and `via` in a model, `random x in S { .. }` and `sum x in S { .. }` (parser.rs
-// `model_item`, `refinement`, `primary`).
-const contextual = ['effect', 'law', 'random', 'refines', 'sum', 'via'];
+// and `via` in a model, `random x in S { .. }` and `sum x in S { .. }`, and top-level `test`
+// (parser.rs `model_item`, `refinement`, `primary`, `test_item`).
+const contextual = ['effect', 'law', 'random', 'refines', 'sum', 'test', 'via'];
 // Tokens the lexer makes of two: adjacent `<` `<` and `>` `>` shift (parser.rs `infix`).
 // `//` starts a line comment, which the lexer skips.
 const composed = ['<<', '>>', '//'];
@@ -63,6 +64,21 @@ describe('Tree-sitter grammar', () => {
 
   test("its punctuation is the lexer's", () => {
     expect(sorted(tokens.filter(t => !isWord(t)))).toEqual(sorted([...punctuation, ...composed]));
+  });
+
+  test('each constructor declaration has exactly one highlight', () => {
+    const source = 'type E = | A | None | Some\n';
+    // Inspect raw captures before an editor chooses between overlapping highlights.
+    const output = execFileSync('tree-sitter', ['query', 'queries/highlights.scm'], {
+      cwd: grammarDir, input: source, encoding: 'utf8',
+    });
+    const captures = [...output.matchAll(/capture: \d+ - ([\w.]+), start: \(0, (\d+)\), end: \(0, (\d+)\)/g)];
+    for (const name of ['A', 'None', 'Some']) {
+      const groups = captures
+        .filter(([, , start, end]) => source.slice(Number(start), Number(end)) === name)
+        .map(([, group]) => group);
+      expect(groups, name).toEqual([name === 'A' ? 'constructor' : 'constant.builtin']);
+    }
   });
 
   test('highlights every keyword', () => {

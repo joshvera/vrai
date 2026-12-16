@@ -31,7 +31,7 @@ jobs:
     env:
       FULL: ${{ github.workflow != 'Gate' || inputs.full }}
     # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
-    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest') }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || ((github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest')) }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
