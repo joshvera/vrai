@@ -1,5 +1,5 @@
 # linux/amd64. Keep the toolchain outside HOME, which Actions mounts at runtime.
-FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+FROM ghcr.io/vrai-lang/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
 ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup ELAN_HOME=/opt/elan
 ENV PATH="/opt/cargo/bin:/opt/elan/bin:${PATH}"
