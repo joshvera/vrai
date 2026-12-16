@@ -69,7 +69,15 @@ jobs:
       - name: tests of the crates F0014 changes
         working-directory: spock
         run: |
-          sudo apt-get install -y -q z3
+          # A mirror can change between fetching the index and the packages.
+          for attempt in 1 2 3; do
+            if sudo apt-get update --error-on=any &&
+              sudo apt-get install -y -q z3; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((5 * attempt))"
+          done
           rustup toolchain install 1.97 --profile minimal
           cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock-cli -p spock_trace
           cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking

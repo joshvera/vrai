@@ -74,9 +74,16 @@ jobs:
       - name: Prepare disposable runner
         run: |
           export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
-            pkg-config libssl-dev python3 xz-utils unzip zstd z3
+          # A mirror can change between fetching the index and the packages.
+          for attempt in 1 2 3; do
+            if apt-get update --error-on=any &&
+              apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
+                pkg-config libssl-dev python3 xz-utils unzip zstd z3; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep "$((5 * attempt))"
+          done
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
           curl -fsSL https://github.com/casey/just/releases/download/1.50.0/just-1.50.0-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz -C "$HOME/.cargo/bin" just

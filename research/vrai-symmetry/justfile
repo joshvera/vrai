@@ -1,0 +1,26 @@
+# The two SHA-256 values registered at 216573898c5fdde55ba9002f6775ba6c4f77f207.
+registration-digest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sha256sum -c - <<'V0'
+    e7c0242b4f2c8a2eddb7b032e0b7855c85949d1151c96f0fadd13ff57cb7fbbb  PREREGISTRATION.md
+    76fe1a9668200421abf70100ba3308d0d59efdd58b5398ec3b327516aceef778  keep_protocol.spock
+    V0
+
+build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir results
+    {
+        echo "revision=$GITHUB_SHA run=$GITHUB_RUN_ID attempt=$GITHUB_RUN_ATTEMPT"
+        echo "runner=ubuntu-24.04 memory=12g cache=none"
+        rustc +1.97 -Vv
+        cargo +1.97 -V
+        python3 --version
+        sha256sum PREREGISTRATION.md keep_protocol.spock schedules.py ../../spock/Cargo.lock
+    } | tee results/environment.txt
+    (cd ../../spock && cargo +1.97 build --release --locked -p spock-cli) 2>&1 | tee results/build.log
+    sha256sum ../../spock/target/release/spock | tee -a results/environment.txt
+
+keep-reference: registration-digest
+    python3 -B schedules.py ../../spock/target/release/spock results
