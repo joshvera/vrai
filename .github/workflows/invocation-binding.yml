@@ -1,0 +1,61 @@
+name: Experimental invocation binding
+
+on:
+  push:
+    branches: [codex/evidence-273]
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    if: github.event.deleted == false && github.ref == 'refs/heads/codex/evidence-273'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: pilot/research/invocation-binding
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: pilot
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 7ec8ff3e15a7bc481f47def366422fc67339653e
+          path: base
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Check the base and reserve fresh private paths
+        id: prepare
+        run: just hosted-prepare
+      - name: Check path, version and failure controls
+        run: |
+          root="$RUNNER_TEMP/invocation-binding"
+          just test-hosted "$GITHUB_WORKSPACE/base" "$GITHUB_WORKSPACE/pilot" "$root/checks" 2>&1 |
+            tee "$root/evidence/hosted.log"
+      - name: Build and pin the CLI and graph exporter
+        run: just hosted-build
+      - name: Exercise controls and bind one fresh invocation
+        run: just reproduce "$RUNNER_TEMP/invocation-binding"
+      - name: Package only the reference and experiment directories
+        id: pack
+        if: always() && steps.prepare.outcome == 'success'
+        run: just pack "$RUNNER_TEMP/invocation-binding"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.pack.outcome == 'success'
+        with:
+          name: binding-reference-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/invocation-binding/reference.tar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.pack.outcome == 'success'
+        with:
+          name: binding-evidence-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/invocation-binding/evidence.tar
+          if-no-files-found: error

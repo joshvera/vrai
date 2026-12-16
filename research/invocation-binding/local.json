@@ -1,0 +1,9 @@
+{
+  "provenance": "local-pin",
+  "revision": "2820aa0996ee7efcf5306a0b59ce1c318b0d0927",
+  "version": "spock 0.15.0 (unknown)",
+  "release_sha256": "1ffaa37dc257495182cc7e61d33aae8a6609c7c0fd82bf468d8497b1a8195cce",
+  "executable_sha256": "1ffaa37dc257495182cc7e61d33aae8a6609c7c0fd82bf468d8497b1a8195cce",
+  "ast_revision": "8fa28feb63178f2a4ad68dd500343afe10a7ba20",
+  "ast_sha256": "00ccd61189e35029b0788342a99b47e06ec644dfa1e4ece32939e8dd5c641f3a"
+}
