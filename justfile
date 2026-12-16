@@ -410,8 +410,8 @@ fragment-ci:
     sha256sum "$exporter" > "$RUNNER_TEMP/exporter.sha256"
     read -r digest _ < "$RUNNER_TEMP/exporter.sha256"
     printf 'source=%s surface_ast_dump SHA256=%s\n' "$SOURCE" "$digest"
-    (cd formal/Pipeline && just range-state-census "$exporter")
     log="$RUNNER_TEMP/fragment.log"
+    (cd formal/Pipeline && just range-state-census "$exporter")
     (cd formal/Pipeline && just experimental-fragment "$exporter" complete) 2>&1 | tee "$log"
     python3 ci/fragment.py "$log" "$exporter"
     sha256sum -c "$RUNNER_TEMP/exporter.sha256"
