@@ -11,7 +11,8 @@ result. Emit `certified` with the verdict, scope and evidence identity
 only on acceptance. Otherwise emit `uncertified: <reason>`. In particular,
 a certified violation is still a violation. A caller requiring certification
 must check the certification field, even for exit zero. Missing output,
-a killed checker or an unknown result is never acceptance.
+abnormal termination and unknown results are explicit collector failures.
+The parent reports the failure and withholds certification.
 
 ## Statement to review
 
@@ -22,6 +23,15 @@ the required conclusions independently of the checker.
 
 ```lean
 open Pipeline Pipeline.Surface
+
+structure CoverOK (c : SpockIR.Ctx) (states : List SpockIR.Val) : Prop where
+  closed : Certificate273.closure c states = true
+  assumes : ∀ f ∈ c.prog.model.assumptions, IR.closedPred c f = .ok true
+  init : ∃ l, c.initStates = .ok l ∧ (∃ x ∈ l, c.stateIn x = .ok true) ∧
+    ∀ x ∈ l, (∃ b, c.stateIn x = .ok b) ∧
+      (c.stateIn x = .ok false → Lowering.IRHolds c x)
+  rows : ∀ x ∈ states, ∃ l,
+    c.successors x = .ok l ∧ Lowering.IRLocal c x l
 
 theorem certified_run_sound (q : Request) (e : Observation)
     (ok : certify q e = .ok ()) :
@@ -36,10 +46,12 @@ theorem certified_run_sound (q : Request) (e : Observation)
       Lowering.checkLowering c t.model.M = true ∧
       (match e.actual with
        | .pass =>
+           CoverOK c e.cover ∧
            (∀ x, Lowering.IRReach c x → x ∈ e.cover) ∧
            Lowering.IRSafe c ∧ SafeC t.model.M
-       | .invariant key rows =>
+       | .invariant origin key rows =>
            let tr := (rows.map (Lowering.bk e.program)).reverse
+           origin.model = q.model ∧ origin = q.invocation ∧
            ∃ i φ s,
              RequestedAt q st t key i φ ∧
              t.model.M.invs[i]? = some φ ∧
@@ -60,6 +72,12 @@ theorem certified_run_sound (q : Request) (e : Observation)
   entry and instance, allowed effective options, and agreement of raw
   outcome, public report and exit. Equality here concerns decoded fields
   and digests. The trusted collector binds those to the actual bytes.
+* `q.invocation` is the identity fixed independently of the report. Its
+  model field is `q.model`. The invariant case carries a separate `origin`
+  attached to the raw witness at capture. Check the model and concrete
+  bindings first, then the entire identity including entry, source graph
+  digest, effective settings, tool identities and fresh run identifier.
+  Missing origin is a refusal, even when the path replays.
 * `Retained` requires equality of the ordered effective request inventory
   from the selected graph, the typed translation and the loaded program.
   Expand inheritance, spec settings, bindings and defaults first. Check
@@ -89,20 +107,34 @@ IR layout. An empty export, truncation, duplicates or disagreement with
 the fresh distinct count fails collection. Counts and fingerprints cannot
 supply missing states. Treat every supplied state as untrusted.
 
-Recompute the obligations of [`Certificate273.cover_sound`](../formal/Certificate273/Bridge.lean)
-in Lean, including its Cert closure check. Check closed assumptions,
-error-free initialization, at least one
-admitted start and closure under admitted transitions. For every row check
-declared ranges, invariants, successful raw expansion, constraint evaluation,
+Derive `h : CoverOK c e.cover` from the executable checks on the supplied
+list. Check closed assumptions, error-free initialization, at least one
+admitted start and closure under admitted transitions. For **every** row,
+including any unreachable row, check declared ranges, invariants,
+successful raw expansion, constraint evaluation,
 deadlock on the **raw** successor list with the terminal exemption, and
 step properties on changing edges. Check invariants and types even on
 excluded initial states and successors. An evaluator error cannot become
-an empty list. Derive `IRSafe` from those checks and apply
-[`checkLowering_sound`](../formal/Pipeline/Pipeline/Lowering/Check.lean).
-The cover may overapproximate reachability. Its acceptance proves no claim
-about exact visit counts, ordering or the search implementation.
+an empty list. Keep `h` in the conclusion. Apply
+[`Certificate273.cover_sound`](../formal/Certificate273/Bridge.lean)
+to `h.closed h.assumes h.init h.rows` to obtain reachability coverage and
+`IRSafe c`. Feed that safety proof to
+[`checkLowering_sound`](../formal/Pipeline/Pipeline/Lowering/Check.lean)
+to derive `SafeC`. Neither safety predicate requires `IRLocal` at every
+extra row in a proposed cover. A valid cover may overapproximate
+reachability. Its acceptance proves no claim about exact visit counts,
+ordering or the search implementation.
 
-**Violation.** Decode the raw report's chronological state fields against
+**Violation.** Rust's `InvariantViolated` contains a name and a trace.
+Two models can share both. At the search boundary record the model and
+bindings actually loaded, along with the observed invocation identity,
+and pair them with the returned witness before packaging it. Include
+this pair in the collector's separate receipt. Never reconstruct the
+origin from the destination request, the outer packet label or a legal
+path. Compare the captured origin against the caller's frozen selection
+before resolving the property or replaying the trace.
+
+Decode the raw report's chronological state fields against
 the selected program, validating shape, field order, types and tags. Reject
 lossy or ambiguous conversions. Reconcile these rows with the public trace,
 map them to the typed layout and reverse once. Use
@@ -160,11 +192,20 @@ is separate from the existing refinement `--certificate` option.
 
 * **Kernel.** The generic theorem must compile under stock Lean with an
   axiom audit limited to `propext`, `Quot.sound` and `Classical.choice`.
-  Each file uses the compiled Lean checker. Applying the theorem to that
-  observation trusts the Lean compiler, runtime and checker executable.
+  Exclude `native_decide` from the generic theorem, its proof dependencies
+  and all per-file certification evidence. No native evaluation axiom is
+  allowed. Applying the theorem to each compiled checker result trusts
+  the Lean compiler, runtime and checker executable.
   Record that evidence tier explicitly. A per-file kernel reduction
   would be stronger evidence and must be labelled separately.
-* **F0019.** Acceptance entails a successful
+* **Source meaning.** Trust the [F0019 typed translator](../formal/Pipeline/Pipeline/Surface/Tr/Accept.lean)
+  and the [Typed TLA semantics](../formal/TypedTLA/TypedTLA/Eval.lean)
+  as the definition of what the selected source means. In particular,
+  [`SafeC` and constrained traces](../formal/Pipeline/Pipeline/Constrained.lean)
+  use that evaluator's values, errors and transitions. The proof is relative
+  to these definitions. Typing and a successful lowering comparison cannot
+  detect a shared mistake in the intended meaning.
+* **F0019 recording.** Acceptance entails a successful
   [recording check](../formal/Pipeline/Pipeline/Surface/Front.lean) on
   this graph and model, `trFull` on that same state, handle discipline
   and typing. It does not imply that every valid source translates.
@@ -199,11 +240,29 @@ file and model without new Lean proofs. Check each refusal by reason.
 | Change a reachable guard in the captured IR while retaining the graph and request | Lowering mismatch |
 | Drop a requested invariant from the IR | Missing request, with its qualified key |
 | Substitute a real cache hit for a fresh report | Stale cache |
-| Attach another model's witness | Witness model mismatch |
-| Relabel a trace with an impossible edge for the selected model | Illegal trace |
+| Attach another model's witness with its original captured identity | Witness model mismatch |
+| Cross two distinct models with the same legal failing path and preserve the foreign origin | Witness model mismatch before replay |
+| Use the selected origin with a relabelled trace containing an impossible edge | Illegal trace |
 | Select a different predicate true at that endpoint | Reported invariant did not fail |
 | Remove a reachable successor from the supplied cover, keeping syntactic checks satisfied | Cover not closed |
+| Add unreachable state `2` to the passing scalar cover `[0, 1]` | Row `2` violates `S::safe` |
 | Leave a temporal request ignored or an engine check incomplete | Ignored request or unchecked obligation |
+
+For the bad-row control, first accept `[0, 1]` at scalar parameter 1.
+Check `[0, 1, 2]` with consistent test counts and receipt. Cert closure
+must still pass since all three rows step to `1`. Require the local invariant
+failure at `2`, even though the real run never reaches it. A count or
+receipt rejection does not exercise this obligation.
+
+For the identity control, use two model names in the same graph with the
+same actions, bindings and `S::safe`. Capture both violations and verify
+that each trace `0 → 2` replays against **both** typed models. Keep the
+first request, program and outer report identity. Substitute the second
+witness with its captured origin intact. Use a matching test receipt for
+the crossed packet. Require rejection on the model field before a run ID,
+digest or path check can reject it. Separately, keep the selected origin
+and change `0 → 2` to `0 → 3`. The endpoint still violates `S::safe`,
+but the step is illegal. This must reach the trace checker.
 
 Run the new modules and audit in the hosted gate, plus `lean-full` and
 `verdicts` on the same head. Time the Lean cover check separately. Stop
@@ -214,5 +273,10 @@ model. The limit never yields a positive result.
 separate-receipt pattern and substitution tests. This design supersedes
 its fixed invocation profile. [Draft #317](https://github.com/joshvera/vrai/pull/317)
 supplies wrong-property and illegal-step controls. This design supersedes
-its hand-transcribed Python model for certification. Its experimental
-clock lasso remains outside this theorem and #177 stays open.
+its hand-transcribed Python model for certification. The
+[standalone clock-lasso replay](https://github.com/joshvera/vrai/tree/1ab9efaf875cc03596ffa9680ca33ae35f27b786/research/refutation-replay)
+remains available at its original revision. Use its `replay` and `test`
+recipes there with the pinned clock source. The Spock 0.18 source at
+`826428a7` fails that digest check. The historical Python result applies
+only to the archived temporal witness. This theorem makes no temporal
+claim. #177 stays open.
