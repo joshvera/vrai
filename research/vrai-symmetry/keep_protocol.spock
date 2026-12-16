@@ -1,0 +1,264 @@
+// Experimental V0. Independent reconstruction from RFD0007 and RFD0004.
+// The reduction under study is absent from this model. See PREREGISTRATION.md.
+
+type Panel = | Drop | Find | BothBad | BothGood | Separate | Seen | Split | Descent | Roots;
+type Slot = | Three | Five | Seven | Nine;
+type Key = | K | L;
+type Rep = | A | B;
+type Parent = | Initial | P | Q;
+type Worker = | Left | Right;
+type Phase = | Ready | Open | Closed | Inspected;
+
+struct Position { outer: Int, inner: Int }
+struct Discovery { pos: Position, parent: Parent, key: Key, rep: Rep }
+struct Delivery { worker: Worker, item: Discovery }
+struct Row { item: Discovery, violated: Bool }
+struct Report {
+    prior: Set<Row>,
+    frontier: Seq<Row>,
+    witness: Seq<Row>, // empty or the single reported violation
+}
+
+fn slots(f: Panel) -> Set<Slot> {
+    if f == Split || f == Descent || f == Roots {
+        {Three, Five, Seven, Nine}
+    } else {
+        {Three, Nine}
+    }
+}
+
+fn position(s: Slot) -> Position {
+    match s {
+        Three => Position { outer: 0, inner: 0 },
+        Five => Position { outer: 0, inner: 1 },
+        Seven => Position { outer: 0, inner: 2 },
+        Nine => Position { outer: 1, inner: 0 },
+    }
+}
+
+fn delivery(f: Panel, s: Slot) -> Delivery {
+    let pos = position(s);
+    let parent = if f == Roots { Initial } else if s == Nine { Q } else { P };
+    let second = match f {
+        Split => s == Five || s == Nine,
+        Roots => s == Three || s == Seven,
+        Separate => s == Nine,
+        Seen => s == Nine,
+        _ => false,
+    };
+    let b = match f {
+        Split => s == Five || s == Seven,
+        Roots => s == Three || s == Nine,
+        Descent => s == Seven || s == Nine,
+        _ => s == Nine,
+    };
+    let key = if second { L } else { K };
+    let rep = if b { B } else { A };
+    let worker = if s == Nine { Right } else { Left };
+    Delivery { worker, item: Discovery { pos, parent, key, rep } }
+}
+
+fn prior(f: Panel) -> Set<Row> {
+    if f == Seen {
+        let old = Discovery { pos: position(Nine), parent: Initial, key: K, rep: B };
+        {Row { item: old, violated: false }}
+    } else {
+        {}
+    }
+}
+
+// Drop and Find project away an ordinary tag. They are view cases only.
+fn violates(f: Panel, d: Discovery) -> Bool {
+    match f {
+        Drop => d.rep == B,
+        Find => d.rep == A,
+        Separate => d.key == L,
+        BothBad => true,
+        Descent => true,
+        Roots => true,
+        _ => false,
+    }
+}
+
+fn earlier(a: Position, b: Position) -> Bool {
+    a.outer < b.outer || (a.outer == b.outer && a.inner < b.inner)
+}
+
+fn fresh(old: Set<Row>, k: Key) -> Bool {
+    all r in old { r.item.key != k }
+}
+
+// A set query on completed input. At most two keys survive.
+fn ordered(rows: Set<Row>) -> Seq<Row> {
+    if rows.len() == 0 {
+        []
+    } else {
+        let first = choose r in rows {
+            all t in rows { !earlier(t.item.pos, r.item.pos) }
+        };
+        if rows.len() == 1 { [first] } else { [first, choose r in rows { r != first }] }
+    }
+}
+
+fn publish(f: Panel, old: Set<Row>, items: Set<Discovery>) -> Report {
+    let winners = { d for d in items if fresh(old, d.key) &&
+        (all e in items { e.key != d.key || !earlier(e.pos, d.pos) }) };
+    let rows = { Row { item: d, violated: violates(f, d) } for d in winners };
+    let failures = ordered({ r for r in rows if r.violated });
+    let witness = if failures.len() == 0 { [] } else { [failures[0]] };
+    Report { prior: old, frontier: ordered(rows), witness }
+}
+
+effect Keep {
+    action new() -> Self;
+    action begin(self, old: Set<Row>) -> Self;
+    action submit(self, f: Panel, event: Delivery) -> (Self, Set<Row>);
+    action finish(self, f: Panel) -> Self;
+    fn report(&self) -> Report;
+}
+
+struct Batch { arrivals: Seq<Delivery>, result: Report }
+
+impl Keep for Batch {
+    action new() -> Self {
+        Batch { arrivals: [], result: Report { prior: {}, frontier: [], witness: [] } }
+    }
+
+    action begin(self, old: Set<Row>) -> Self {
+        Batch { arrivals: [], result: Report { prior: old, frontier: [], witness: [] } }
+    }
+
+    action submit(self, f: Panel, event: Delivery) -> (Self, Set<Row>) {
+        // Only an insertion has a provisional result. Never feed it to publish.
+        let d = event.item;
+        let first = fresh(self.result.prior, d.key) &&
+            (all i in 0..self.arrivals.len() { self.arrivals[i].item.key != d.key });
+        let checked = if first { {Row { item: d, violated: violates(f, d) }} } else { {} };
+        (Batch { ..self, arrivals: self.arrivals.push(event) }, checked)
+    }
+
+    action finish(self, f: Panel) -> Self {
+        let items = { self.arrivals[i].item for i in 0..self.arrivals.len() };
+        Batch { ..self, result: publish(f, self.result.prior, items) }
+    }
+
+    fn report(&self) -> Report { self.result }
+}
+
+struct State {
+    phase: Phase,
+    panel: Panel,
+    pending: Set<Slot>,
+    batch: any Keep,
+    provisional: Set<Row>,
+    observed: Report,
+}
+
+impl State {
+    action init() -> State {
+        let batch = Keep::new();
+        State {
+            phase: Ready, panel: BothGood, pending: {}, batch, provisional: {},
+            observed: Report { prior: {}, frontier: [], witness: [] },
+        }
+    }
+
+    action begin_level(self, f: Panel) -> State {
+        require self.phase == Ready;
+        let batch = self.batch.begin(prior(f));
+        Self { ..self, phase: Open, panel: f, pending: slots(f), batch }
+    }
+
+    action discover(self, s: Slot) -> State {
+        require self.phase == Open && s in self.pending;
+        let (batch, checked) = self.batch.submit(self.panel, delivery(self.panel, s));
+        Self { ..self, pending: self.pending - {s}, provisional: self.provisional | checked, batch }
+    }
+
+    action finish_level(self) -> State {
+        require self.phase == Open && self.pending.len() == 0;
+        let batch = self.batch.finish(self.panel);
+        Self { ..self, phase: Closed, provisional: {}, batch }
+    }
+
+    action inspect(self) -> State {
+        require self.phase == Closed;
+        let observed = self.batch.report();
+        Self { ..self, phase: Inspected, observed }
+    }
+
+    action next(self) -> State {
+        any {
+            any f: Panel { self.begin_level(f) },
+            any s: Slot { self.discover(s) },
+            self.finish_level(),
+            self.inspect(),
+        }
+    }
+
+    fn done(self) -> Bool { self.phase == Inspected }
+
+    fn insertion_checks(self) -> Bool {
+        let log = self.batch.arrivals;
+        let first = { i for i in 0..log.len() if fresh(prior(self.panel), log[i].item.key) &&
+            (all j in 0..i { log[j].item.key != log[i].item.key }) };
+        if self.phase == Open {
+            self.provisional == { Row { item: log[i].item, violated: violates(self.panel, log[i].item) }
+                for i in first }
+        } else {
+            self.provisional.len() == 0
+        }
+    }
+
+    // Check against the fixture, independently of the handler's input log.
+    fn key_coverage(self) -> Bool {
+        let out = self.observed.frontier;
+        let inputs = { delivery(self.panel, s).item for s in slots(self.panel) };
+        self.done() ==> (all k: Key {
+            let indices = { i for i in 0..out.len() if out[i].item.key == k };
+            let needed = fresh(prior(self.panel), k) && (exists d in inputs { d.key == k });
+            indices.len() == (if needed { 1 } else { 0 })
+        })
+    }
+
+    fn provenance(self) -> Bool {
+        let out = self.observed.frontier;
+        let inputs = { delivery(self.panel, s).item for s in slots(self.panel) };
+        self.done() ==> (all i in 0..out.len() {
+            let d = out[i].item;
+            d in inputs && out[i].violated == violates(self.panel, d) &&
+            (all e in inputs { e.key != d.key || e == d || earlier(d.pos, e.pos) })
+        })
+    }
+
+    fn publication(self) -> Bool {
+        let out = self.observed.frontier;
+        self.done() ==> (self.observed.prior == prior(self.panel) &&
+            (all i in 0..out.len(), j in 0..out.len() {
+                i < j ==> earlier(out[i].item.pos, out[j].item.pos)
+            }))
+    }
+
+    fn first_problem(self) -> Bool {
+        let out = self.observed.frontier;
+        let w = self.observed.witness;
+        self.done() ==> (if w.len() == 0 {
+            all i in 0..out.len() { !out[i].violated }
+        } else {
+            w.len() == 1 && w[0].violated && (exists i in 0..out.len() {
+                w[0] == out[i] && (all j in 0..i { !out[j].violated })
+            })
+        })
+    }
+}
+
+model keep_protocol {
+    type Keep = Batch;
+    init = State::init;
+    next = State::next;
+    terminal = State::done;
+    invariants = [
+        State::insertion_checks, State::key_coverage, State::provenance,
+        State::publication, State::first_problem,
+    ];
+}
