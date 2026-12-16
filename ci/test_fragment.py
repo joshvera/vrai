@@ -63,7 +63,7 @@ class FragmentGate(unittest.TestCase):
         self.assertNotRegex(job, r"(?m)^ +(?:if|continue-on-error|ref):")
         self.assertIn("uses: actions/checkout@", job)
         self.assertIn("working-directory: formal/Pipeline", job)
-        # The lowercase pipeline executable does not import Ledger.
+        # Require the library directly, independent of executable dependencies.
         self.assertRegex(job, r"(?m)^ +run: lake build Pipeline$")
 
     def test_invocation_changes_require_the_cover_job(self):

@@ -2,7 +2,7 @@
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
 # copy). The experimental fragment always needs a successful run at the exact head.
-# The Pipeline library always builds on the PR merge commit or main push.
+# The Pipeline library always builds on the PR merge commit, merge group or main push.
 # Other suites may skip for paths or memo hits. A failed suite always blocks
 # the merge. A change to this file runs every suite except the formal-only freeze.
 #
@@ -10,9 +10,9 @@
 # for example on a push to main whose files under a suite's paths equal those of a run
 # that passed it (ci/memo.py, keyed on the files the suite's filter below matches). `remember` records each suite that passed.
 #
-# Runners: GitHub's ubuntu-latest by default (free for this public repository: 4 vCPU, 16 GB).
-# Set the repository variables CI_RUNNER and CI_RUNNER_16GB (for example to jog and jog-4vcpu)
-# to move the gate's jobs without a code change.
+# Runners: Jog by default.
+# Set CI_RUNNER and CI_RUNNER_16GB to override the default labels.
+
 #
 # Not gates, so not here: pipeline.yml (about 75 minutes: nightly on main and by hand),
 # paper.yml (builds and commits draft PDFs), effects-eval.yml and engine-perf.yml
@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:
       contents: read
       pull-requests: read
@@ -300,7 +300,7 @@ jobs:
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
       (needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true')
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -382,11 +382,11 @@ jobs:
   fragment:
     uses: ./.github/workflows/fragment.yml
 
-  # The pipeline executable in verdicts imports only part of the library.
+  # Verdicts can skip on paths or memo hits.
   # Build Pipeline.lean and its transitive imports (including Ledger) on the
   # merge result, in parallel with fragment's separate check of the PR head.
   pipeline-root:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -403,7 +403,7 @@ jobs:
   required:
     if: always()
     needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment, pipeline-root]
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: Pipeline passed on the gate revision, fragment on the head and all other suites passed or skipped
         env:
@@ -428,7 +428,7 @@ jobs:
   remember:
     if: always() && needs.changes.result == 'success'
     needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'
