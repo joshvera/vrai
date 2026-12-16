@@ -4,6 +4,25 @@ from subprocess import CompletedProcess
 import unittest
 
 from discipline_corpus import assess, decoder_refusal, exact, semantic_ir
+from discipline_mutants import matches_refusal
+
+
+class MutantTests(unittest.TestCase):
+    def test_same_rejected_action_with_another_mutants_reason(self):
+        action = "State::pass"
+        commit = "the term is not committed (SCommittedR)"
+        stale = "the term is not well typed (WT)"
+
+        def guard(refused):
+            return matches_refusal("guard-after-op", action, refused)
+
+        self.assertTrue(guard({action: commit, "State::next": commit}))
+        self.assertTrue(matches_refusal("stale-yield", action, {action: stale}))
+        for wrong in ({action: stale, "State::next": stale}, {action: commit + " extra"},
+                      {action: commit, "State::next": stale}, {"State::next": commit},
+                      {action: commit, "State::init": commit}):
+            with self.subTest(refused=wrong):
+                self.assertFalse(guard(wrong))
 
 
 class CorpusTests(unittest.TestCase):

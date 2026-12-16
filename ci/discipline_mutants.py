@@ -10,8 +10,9 @@ of a `Map<K, H>` carrier, and the carrier filled from the constructor's handler)
 of them per key, and an operation on an instance after an operation on the other field), and
 `State::bump_left` / `State::bump_right` / `State::init` of the two counters (three carrier fields
 of one interface), and `State::left_publish` of Leo's dual pipeline (a read, `fn is_ready(&self)`,
-in a condition before an operation). Each mutant breaks one rule; the checker must refuse the mutated action (and
-`next`, which inlines it) and nothing else. The unmutated program is the control and must be accepted.
+in a condition before an operation). Each mutant breaks one rule. The checker must refuse
+the mutated action for that reason and may also refuse `next` when it inlines that action.
+The unmutated program is the control and must be accepted.
 
 usage: discipline_mutants.py DISCIPLINE_BIN IR_DIR WORK_DIR
 """
@@ -149,7 +150,7 @@ def mutants_ring(p):
 
 
 def mutants_layout(p):
-    """Models that must fall outside the calculus, with the reason's prefix."""
+    """Models that must fall outside the calculus, with the exact reason."""
     out = {}
     m = copy.deepcopy(p)
     for a in m["actions"]:
@@ -459,6 +460,51 @@ def run(binary, path):
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
+# A refusal for another rule can mask a regression in the rule under test.
+# `next` may inline the action. In that case it must fail for the same reason.
+ACTION_REASONS = {
+    "op-twice": "an operation on a handler that an earlier operation consumed",
+    "stale-yield": "the term is not well typed (WT)",
+    "guard-after-op": "the term is not committed (SCommittedR)",
+    "one-of-after-op": "the term is not committed (SCommittedR)",
+    "read-handler": "a condition reads a handler",
+    "handler-as-argument": "an operation argument reads a handler",
+    "carrier-from-expression": "a yield that puts an expression in the carrier field",
+    "next-bound-by-handler": "a condition reads a handler",
+    "next-retyped": "not an action of the state",
+    "handler-reused": "the term is not well typed (WT)",
+    "keyed-op-twice": "an operation on a handler that an earlier operation consumed",
+    "keyed-stale-yield": "the term is not well typed (WT)",
+    "keyed-other-key": "a yield that puts an expression back at a key that is not a local",
+    "keyed-key-reads-handler": "an operation at a key that is not a local, or in a value that is not a state",
+    "fill-from-data": "a per-key carrier filled with an expression that is not a local",
+    "keyed-chain-twice": "an operation on an instance that an earlier operation consumed",
+    "keyed-chain-stale": "the term is not well typed (WT)",
+    "multi-op-twice": "an operation on a carrier field that an earlier operation consumed",
+    "multi-not-put-back": "a yield that does not put back a carrier field an operation took",
+    "multi-wrong-field": "a yield that puts a value back at a key that is not the instance an operation at that key returned",
+    "multi-read-other-carrier": "a condition reads a handler",
+    "multi-stale-receiver": "an operation on a carrier field that an earlier operation consumed",
+    "multi-old-instance": "a yield that puts back an instance a later operation consumed",
+    "multi-ctor-twice": "a constructor that is not one of a row of constructors, one per carrier field",
+    "same-wrong-field": "a yield that puts an instance into another carrier field",
+    "same-other-field": "a yield that puts an instance into another carrier field",
+    "same-stale-receiver": "an operation on a carrier field that an earlier operation consumed",
+    "same-ctor-missing": "a constructor that is not one of a row of constructors, one per carrier field",
+    "order-one-instance-twice": "a yield that puts an instance into another carrier field",
+    "order-consumed-instance": "a yield that puts back an instance a later operation consumed",
+    "read-stale-receiver": "an operation on a carrier field that an earlier operation consumed",
+    "read-guard-after-op": "the term is not committed (SCommittedR)",
+    "read-handler-argument": "a read argument reads a handler",
+}
+
+
+def matches_refusal(name: str, action: str, refused: dict[str, str]) -> bool:
+    expected = ACTION_REASONS[name]
+    return (action in refused and set(refused) <= {action, "State::next"}
+            and all(why == expected for why in refused.values()))
+
+
 def main():
     binary, ir_dir, work = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)
@@ -485,13 +531,17 @@ def main():
     du = json.load(open(os.path.join(ir_dir, "bench_traits_dual_pipeline_traits__dual_8.json")))
     cases.append(("control-read", du, None))
     cases += [(k, m, a) for k, (m, a) in mutants_read(du).items()]
+    names = [name for name, _, action in cases if action is not None]
+    if sorted(names) != sorted(ACTION_REASONS):
+        raise SystemExit(f"mutant names changed: {names}")
     bad = 0
     for name, (prog, why) in layouts.items():
         path = os.path.join(work, f"{name}.json")
         json.dump(prog, open(path, "w"))
         got = run(binary, path).get("layout", "")
-        ok = got.startswith(why)
-        print(f"{'ok  ' if ok else 'FAIL'} {name}: outside: {got}")
+        ok = got == why
+        print(f"ok   {name}: outside: {got}" if ok
+              else f"FAIL {name}: expected layout {why!r}, got {got!r}")
         bad += not ok
     for name, prog, action in cases:
         path = os.path.join(work, f"{name}.json")
@@ -503,10 +553,9 @@ def main():
             print(f"{'ok  ' if ok else 'FAIL'} {name}: accepted {len(v)}/{len(v)}" if ok
                   else f"FAIL {name}: refused {refused}")
         else:
-            # `next` inlines the mutated action, so it is refused with it, and nothing else is.
-            ok = action in refused and set(refused) <= {action, "State::next"}
-            print(f"{'ok  ' if ok else 'FAIL'} {name}: refused {action}: {refused.get(action)}"
-                  if ok else f"FAIL {name}: expected {action} (and next) refused, got {refused}")
+            ok = matches_refusal(name, action, refused)
+            print(f"ok   {name}: refused {action}: {refused[action]}" if ok
+                  else f"FAIL {name}: expected {action} refusal {ACTION_REASONS[name]!r}, got {refused}")
         bad += not ok
     total = len(cases) + len(layouts)
     print(f"{total - bad}/{total} as expected")
