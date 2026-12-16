@@ -115,8 +115,12 @@ def replay (r : Input) : Except String String := do
   let errors := t.propErrs.filter (·.1 == alias)
   if let ([], [(_, why)]) := (props, errors) then return "out of fragment: " ++ why
   let ([(_, φ)], []) := (props, errors) | throw "missing property"
+  -- Hidden action labels control external log matching. They cannot affect
+  -- a property evaluated solely on the reported initial state.
+  let initialOnly := (φ matches .state _) && !(r.report.getObjVal? "back_to").isOk
   unless t.constraintNames.isEmpty && t.stepConstraintNames.isEmpty &&
-      t.stepPropNames.isEmpty && t.ignored.all (· == "expect") do throw "unsupported settings"
+      t.stepPropNames.isEmpty && t.ignored.all (fun k =>
+        k == "expect" || (initialOnly && k == "hidden")) do throw "unsupported settings"
   let M := t.model
   let init := M.evA (fun _ => none) M.init
   unless !init.2 && M.assumes.all (fun p => isTrue (M.ev (fun _ => none) p)) do throw "init error"

@@ -29,6 +29,10 @@ def capture(spec: str, model: str, prop: str) -> dict:
 
 
 def controls(case: dict) -> list[tuple[str, dict, str]]:
+    if case["spec"] == "examples/sensor_trace.spock":
+        wrong = deepcopy(case)
+        wrong["report"]["trace"][0]["state"]["buffered"] = False
+        return [("wrong initial value", wrong, "error: not initial")]
     if case["spec"] == "examples/tide_ferry.spock":
         strong = deepcopy(case)
         strong["report"]["model"] = strong["model"] = "recurring_windows"
@@ -71,7 +75,7 @@ def main(out: Path) -> None:
                 require(ident not in expected, f"duplicate {ident}")
                 expected[ident] = result
                 print(json.dumps(dict(data, id=ident)), file=sink)
-    require(len(expected) == 28, "missing replay controls")
+    require(len(expected) == 29, "missing replay controls")
     replay = subprocess.check_output(["lake", "env", "lean", "--run", "scripts/replay_temporal.lean",
                                       str(inputs.resolve())], cwd="formal/Pipeline", timeout=600)
     actual = unique(map(decode, replay.splitlines()), "replay")
