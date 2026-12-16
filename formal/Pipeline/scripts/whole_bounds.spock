@@ -1,0 +1,20 @@
+const END: Int = 3;
+
+fn end_value() -> Int { END }
+fn upper() -> Int { let x = end_value(); x + 1 }
+fn shadow() -> Int { let END = 4; END }
+
+struct Cell { n: Int }
+impl Cell {
+    action start() -> Cell { Cell { n: 0 } }
+    action stay(self) -> Cell { self }
+    fn valid(self) -> Bool {
+        (all i: 0..upper() { self.n <= i }) && (all i: 0..shadow() { self.n <= i })
+    }
+}
+
+model test {
+    init = Cell::start;
+    next = Cell::stay;
+    invariants = [Cell::valid];
+}

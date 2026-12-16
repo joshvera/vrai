@@ -10,6 +10,7 @@ open BindingChecks
   let audited := [``constantsComplete,``interleave,``expansion,``lookup,``readings,``ignored,
     ``Label.term,``Labels.terms,``Translated.dest,``Read.ofSource,``Source.sound,
     ``Walk.reads,``Predicate.reads,``collect,``initial,``siblings,
+    ``Bounds.scan_iff,``BoundRead.path,``literalBounds,``literalBound,
     ``rejectsBound,``rejectsMissing,``rejectsDuplicate,``rejectsRequest,``rejectsDefinition,
     ``rejectsType,``rejectsShadow,``rejectsUseType,``rejectsLabel,
     ``rejectsActive,``rejectsOmission,``rejectsSilentPath,``rejectsFour,
@@ -159,6 +160,54 @@ private def observe (q : Bool) : Except String Unit := do
   IO.println "Checked both constant siblings, 3 reads each, shadow, callee, active key and fuel 4/5"
   IO.println "Rejected missing, duplicate, crossed, provenance, value, type, resolution, label, omission and request mutations"
 
+-- A caller without instance-specific entries uses the ordinary recording.
+-- Enumerate every override (including derived-field receiver types), plus
+-- a fallback longer than any such key. A truncated traversal is inconclusive.
+private def boundReads (st : Check.St) (u : Nat) (e : SExpr) (depth := 1000) :
+    Except String (List String) := do
+  let keys := ((st.monoRes.keys ++ st.monoTy.keys).map Prod.fst).eraseDups
+  let fallback := (keys.foldl (fun a b => if a.length < b.length then b else a) "").push '#'
+  let hits := (fallback :: keys).flatMap fun key => Bounds.scan st depth ⟨key,u,e,[]⟩
+  if hits.contains none then throw "incomplete bound traversal"
+  return (hits.filterMap id).eraseDups.mergeSort
+
+private def boundControl (g : Graph) : Except String Unit := do
+  let st ← Front.run g "test"
+  let some d := st.consts.get? "END" | throw "missing initialized constant"
+  let upper := "(upper() - 1)"
+  let shadow := "(shadow() - 1)"
+  let some (e,0,true) := st.boundExprs.get? upper | throw "missing helper bound"
+  let some (s,0,true) := st.boundExprs.get? shadow | throw "missing shadow bound"
+  unless !d.fromModel && d.item.value.isSome && (← boundReads st 0 e) == ["END"] &&
+      (← boundReads st 0 s).isEmpty do throw "transitive bound or lexical shadow"
+  let cx : Cx := { st, unit := 0, key := "Cell::valid", fn := "valid" }
+  for key in [upper,shadow] do
+    let .ok (_,true) := trBound 1000 .empty empty cx key | throw s!"bound translation {key}"
+  -- The helper switches owner. An override at the caller cannot mask its read.
+  let mask := fun owner => {st with monoRes := st.monoRes.insert (owner,0,45,48) (.local_ "END")}
+  let recursive := {st with monoRes := st.monoRes.insert ("upper",0,79,88) (.fn "upper")}
+  unless (← boundReads (mask "upper") 0 e) == ["END"] &&
+      (← boundReads (mask "end_value") 0 e).isEmpty &&
+      (← boundReads recursive 0 e).isEmpty do throw "bound owner or recursion"
+  let .error "incomplete bound traversal" := boundReads st 0 e 1 | throw "short traversal"
+
+private def checkBounds (st : Check.St) (entry : String) : Except String Bool := do
+  let mut reads := []
+  for (key,(e,u,excl)) in st.boundExprs.toList do
+    let names ← boundReads st u e
+    reads := names ++ reads
+    if entry == "specs/fifo.spock" then
+      let .mk (.int n) _ := e | throw "expected FIFO literal"
+      let cx : Cx := { st, unit := 0, fn := "type_ok" }
+      let .ok (term,false) := trBound 3 .empty empty cx key | throw "FIFO trBound"
+      unless u == 0 && !excl && key == toString n && names.isEmpty &&
+          term.e == (Tm.intLit (Φ := .empty) (Γ := empty) n).e do throw "FIFO endpoint"
+  if entry == "specs/fifo.spock" && st.boundExprs.keys.mergeSort != ["0","1"] then
+    throw "FIFO must have both recorded endpoints"
+  if entry == "specs/hanoi.spock" && reads.mergeSort != ["D","N"] then
+    throw "expected both Hanoi constant reads"
+  return !reads.isEmpty
+
 private def bucket (g : Graph) (m : String) : Except String (Option (String × String)) := do
   if (select? g m).isSome then return none
   let some f := g.files.head? | throw "missing entry"
@@ -181,14 +230,7 @@ private def bucket (g : Graph) (m : String) : Except String (Option (String × S
   let remaining := rest.map Check.modelKey
   if let some extra := remaining.find? (fun k => !expected.contains k) then return stop extra
   if remaining != expected then return stop "order"
-  if g.entry == "specs/hanoi.spock" then
-    for key in ["D","N"] do
-      unless st.boundExprs.toList.any (fun
-          | (_,(.mk (.path loc) _,0,_)) => match st.resAt.get? (0,loc.span.lo,loc.span.hi) with
-            | some (.const k) => k == key
-            | _ => false
-          | _ => false) do throw s!"missing Hanoi range read {key}"
-  if !st.boundExprs.isEmpty then return stop "range bounds"
+  if ← checkBounds st g.entry then return stop "BoundRead"
   if (Atoms.bindings mo.entries).isEmpty then
     unless (Atoms.declarations f).isEmpty && st.atomBases.isEmpty do return stop "atom declarations"
   else unless domains st f do return stop "atom tables"
@@ -200,7 +242,10 @@ private def bucket (g : Graph) (m : String) : Except String (Option (String × S
   let some ⟨_,.struct [⟨_,.int⟩]⟩ := st.types[id]? | return stop "record shape"
   return stop "layout review"
 
-def run (graphs fixture : String) : IO Unit := do
+def run (graphs fixture bounds : String) : IO Unit := do
+  let helper ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile bounds) >>= decodeGraph)
+  IO.ofExcept (boundControl helper)
+  IO.println "Checked initialized constant through two helpers, shadow, instance key, recursion and truncation"
   let parsed ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile fixture) >>= decodeGraph)
   unless encGraph parsed == encGraph Siblings.graph do throw <| IO.userError "whole_constants.spock drift"
   let mut counts : Std.HashMap (String × String) Nat := {}
@@ -212,17 +257,17 @@ def run (graphs fixture : String) : IO Unit := do
     for m in g.models do
       total := total + 1
       let some (group,why) ← IO.ofExcept (bucket g m) | continue
-      if g.entry == "specs/hanoi.spock" && why == "range bounds" then hanoi := m :: hanoi
+      if g.entry == "specs/hanoi.spock" && why == "BoundRead" then hanoi := m :: hanoi
       if why == "record shape" then reached := (g.entry,m) :: reached
       counts := counts.insert (group,why) (counts.getD (group,why) 0 + 1)
       if !why.startsWith "set " then IO.println s!"Constant candidate {g.entry} {m} ({why})"
   let expected : List (String × List (String × Nat)) := [
     ("constants first",[("set assumptions",39),("set properties",10),("set step_properties",4),
       ("set fairness",1),("set hidden",1),("set inductive",1),("set log",1),("set terminal",1),
-      ("order",1),("range bounds",5)]),
+      ("order",1),("BoundRead",5)]),
     ("after atoms",[("set assumptions",36),("set properties",7),("set step_properties",1),
-      ("set fairness",2),("set symmetry",3),("refines",1),("range bounds",1),("value",3),
-      ("record shape",1)])]
+      ("set fairness",2),("set symmetry",3),("refines",1),("value",3),
+      ("record shape",2)])]
   for (cohort,rows) in expected do
     for (why,n) in rows do
       let actual := counts.getD (cohort,why) 0
@@ -230,12 +275,13 @@ def run (graphs fixture : String) : IO Unit := do
       unless actual == n do throw <| IO.userError s!"review changed count, expected {n}"
       counts := counts.erase (cohort,why)
   unless counts.isEmpty && total == 264 && hanoi.mergeSort == ["five_disks","three_disks"] &&
-      reached == [("specs/missionaries_and_cannibals.spock","three_each")] do
+      reached.mergeSort (fun a b => a.1 <= b.1) == [("specs/fifo.spock","three_messages"),
+        ("specs/missionaries_and_cannibals.spock","three_each")] do
     throw <| IO.userError "review changed constants candidates before counting admissions"
-  IO.println "Constants 119/264 (64 first + 55 after atoms), 1 reached shape, 0 layout, 0 body, 0 new admissions"
+  IO.println "Constants 119/264 (64 first + 55 after atoms), 2 reached shape, 0 layout, 0 body, 0 new admissions"
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.Constants.Controls
 
 def main : List String → IO Unit
-  | [graphs,fixture] => Pipeline.Surface.Tr.Fragment.Whole.Records.Constants.Controls.run graphs fixture
-  | _ => throw <| IO.userError "expected graphs and constants fixture"
+  | [graphs,fixture,bounds] => Pipeline.Surface.Tr.Fragment.Whole.Records.Constants.Controls.run graphs fixture bounds
+  | _ => throw <| IO.userError "expected graphs, constants and bounds fixtures"
