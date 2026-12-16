@@ -886,6 +886,8 @@ def verdicts(a):
         return {mode: spock_report(a.spock_bin, a.spock, spec, model, flags, a.timeout, env)
                 for mode, (flags, env) in MODES.items()}
 
+    decided = ("safe", "unsafe", "no_states", "empty_init")
+
     def lean_verdict(job):
         spec, model, stateless = job
         t0 = time.time()
@@ -895,7 +897,7 @@ def verdicts(a):
             lean = last_json(r)
             if lean.get("model") != model:
                 lean = {"rejected": f"no verdict for {model} (exit {r.returncode}): {lean}"}
-            elif lean.get("verdict") in ("safe", "unsafe", "no_states", "empty_init"):
+            elif lean.get("verdict") in decided:
                 expected_exit = 150 if lean["verdict"] == "empty_init" else 0
                 if r.returncode != expected_exit:
                     lean["protocol_error"] = (
@@ -910,6 +912,8 @@ def verdicts(a):
                 elif lean["verdict"] == "safe" and (
                         type(lean.get("distinct")) is not int or lean["distinct"] < 1):
                     lean["protocol_error"] = "Lean safe requires at least one distinct state"
+                elif "rejected" in lean:
+                    lean["protocol_error"] = f"Lean returned both {lean['verdict']} and rejected"
         except subprocess.TimeoutExpired:
             lean = {"verdict": "unknown", "why": f"over {a.timeout} s"}
         if lean.get("verdict") == "no_states" and "protocol_error" not in lean:
@@ -928,13 +932,11 @@ def verdicts(a):
         spec, model, _ = job
         row = {"spec": spec, "model": model, "lean": lean, "seconds": seconds}
         problems = []
-        engine = None
-        if "rejected" not in lean and lean.get("verdict") in ("safe", "unsafe", "no_states", "empty_init"):
-            engine = engine_reports(spec, model)
-        if engine is None:
+        if lean.get("verdict") not in decided:
             row["class"] = "lean_unknown"
         else:
-            # Keep all three comparisons even when the verdict's exit status is wrong.
+            # A rejected key must never suppress a verdict's protocol error or comparisons.
+            engine = engine_reports(spec, model)
             if "protocol_error" in lean:
                 problems.append(lean["protocol_error"])
             row["timeouts"] = [mode for mode, rep in engine.items() if rep is None]
