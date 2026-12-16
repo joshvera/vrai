@@ -181,6 +181,69 @@ eight reach record checks. That raises the combined count from 53 to 61
 of 264. None of the eight has the fixture grammar's single atom field.
 [The design](research/whole-atoms-frame.md) describes the proof boundary.
 
+**Model-bound constants (#248, experimental).**
+[Records.constantsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantFrame.lean)
+combines checked constant and optional atom bindings with independent layout,
+initializer, step and predicate proofs. The [frame](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean)
+matches each root declaration lacking a value exactly once. It retains original
+positions, source values, declaration units, binding provenance and the full
+entry list. It rejects any recorded range bound, even a literal. Otherwise
+`trBound` could read a constant outside the expression walk, as it does for
+`D` and `N` in both [Hanoi models](../spock/specs/hanoi.spock).
+
+[ValueCoverage](research/whole-constants-frame.md) checks all bindings in a
+closed context, then visits every selected body and supported callee. The
+value rules cover Boolean and integer literals, typed atom labels, finite
+sets of labels and references. Body traversal also handles a single explicit
+field, receivers, locals, equality, nullary pure calls and a single predicate
+`let`. Unsupported forms have no rule. Each [read](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantValues.lean)
+fixes the recorded function key, unit, span, active stack and remaining fuel.
+Induction gives the exact typed destination and path terms.
+
+The [sibling proofs](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantExample.lean)
+use recording facts to derive initial fields 1 and 2 and three reads each.
+The two set reads use Color indices 1 and 0, including one inside a helper.
+A local named `LIMIT` contributes no constant read. `experimental-whole-model`
+checks the recording and translations on both fixtures and audits the proofs.
+
+`whole-model-refusals` checks 119 of the same 264 identities. Of 64 that
+first encounter constants, 58 stop at other requests, one at ordering and
+five at range bounds. Of 55 after atoms, 50 stop at other entries, one at
+range bounds and three at unsupported values. Only
+`missionaries_and_cannibals.three_each` reaches the one-integer-field check.
+It fails there. That brings the combined count reaching record checks to
+62 of 264. No new model reaches layout or body review or gains admission.
+[Issue #440](https://github.com/vrai-lang/vrai/issues/440) tracks family body rules.
+
+**Closed assumptions (#248, #249, experimental).**
+[Records.assumptionsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionModel.lean)
+takes a checked inline frame, body coverage and uniform grammar proofs.
+It retains every nullary Boolean declaration and path in source order,
+including repeats. Each constraint and invariant also needs
+[BooleanAt](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean)
+for its checked state parameter, whether a receiver or a named argument.
+The old assembly theorem specializes the assumption list to empty.
+
+[Records.assumptionsPreserved](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionSemantics.lean)
+equates the ordered source results with evaluation of the translated
+assumptions. Safety, the global cover check and clean replay each require
+all results to be true. False and runtime error remain distinct. The
+[first closed grammar](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionBlocks.lean)
+covers Boolean literals and checked integer equality with an optional
+quotient on the left. Its source evaluator selects integer literals and
+literal model bindings independently. Unsupported blocks yield no source
+observation. These results concern assumptions only and give no action
+preservation or Rust execution claim.
+
+`experimental-whole-model` audits the proofs. `whole-model-refusals` checks
+[the sibling controls](../formal/Pipeline/scripts/whole_assumptions.spock)
+and [pins the ordered names and next refusals](../formal/Pipeline/scripts/whole_assumptions.tsv).
+Of the 119 constant candidates, 75 pass assumption selection. Only 23 clear
+request shape, then 19 stop at range bounds and four at constant values.
+Three more atom models pass assumption selection. Two stop at properties
+and one at record shape. The [recount](research/whole-assumptions-frame.md#recount)
+adds no complete admission.
+
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
 prefix disjoint from live target names, including aliases, the receiver and
