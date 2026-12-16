@@ -253,6 +253,7 @@ def bindRight (D : List Var) (x : Var) (e : Expr) (a : Action) : Action :=
   | .var z => if z ∈ D then substA x z a else .letAct x e a
   | _ => .letAct x e a
 
+mutual
 /-- Work inside out, so the body is normalized in its original scope.
 The extended scope is reached only after the binding succeeds. -/
 def eliminate (D : List Var) : Action → Action
@@ -260,7 +261,20 @@ def eliminate (D : List Var) : Action → Action
   | .letAct x e a => bindRight D x (eliminateLets D e) (eliminate (x :: D) a)
   | .req p a => .req (eliminateLets D p) (eliminate D a)
   | .oneOf x d a => .oneOf x (eliminateLets D d) (eliminate (x :: D) a)
-  | .any bs => .any (bs.map (eliminate D))
+  | .any bs => .any (eliminateList D bs)
+
+/-- Recurse structurally through choices so kernel reduction can also decide
+negative comparisons, which must evaluate the normalizer. -/
+def eliminateList (D : List Var) : List Action → List Action
+  | [] => []
+  | a :: as => eliminate D a :: eliminateList D as
+end
+
+private theorem eliminateList_eq_map (D : List Var) (bs : List Action) :
+    eliminateList D bs = bs.map (eliminate D) := by
+  induction bs with
+  | nil => rfl
+  | cons a as ih => simp only [eliminateList, List.map_cons, ih]
 
 theorem eval_eliminate (c : Cfg) (a : Action) (D : List Var) (ρ : ValEnv)
     (hD : ∀ z ∈ D, ρ z ≠ none) :
@@ -269,7 +283,7 @@ theorem eval_eliminate (c : Cfg) (a : Action) (D : List Var) (ρ : ValEnv)
   | ret e => simp only [eliminate, evalActionM, eval_eliminateLets c _ e D ρ hD]
   | req p a ih => simp only [eliminate, evalActionM, eval_eliminateLets c _ p D ρ hD, ih D ρ hD]
   | any bs ih =>
-    simp only [eliminate]
+    simp only [eliminate, eliminateList_eq_map]
     induction bs with
     | nil => rfl
     | cons b bs rest =>
