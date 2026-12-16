@@ -24,24 +24,29 @@ The larger named sibling groups (`replicated_log` 8, `acp_nb` 6, `acp_sb` 5,
 `ewd998` 4) all require atoms or constants. Leave those inputs and
 `FromInline` to fragment-preservation. Keep this rule in a separate module.
 
-## Proposed statement and count
+## Statement and count
 
-Require unique source selection, a successful recording check, and independent
-layout, body and resolution evidence for both units. Tie the sole source
-refinement to `st.refined[0]?`, including the imported spec, action keys and
-mapping signature. Parameterize the earlier layout proofs by unit and type
-IDs. The imported spec supplies its own actions and generated checks.
-It must not inherit the sibling model's deadlock override or user invariant.
+The [selection](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Frame.lean)
+requires the recording checker to connect a single source refinement to
+the imported spec, both pairs of action keys and the receiver mapping.
+The [proof tactic](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Replay.lean)
+replays individual table reads using the translator’s equation lemmas.
+This shares layout and body proofs across units without changing the
+translator. Each target is written separately from the input tables.
 
-Derive exact typed `accept` output with [`ignored = ["refines"]`](../../formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L138)
-**and** [`trRefine st 0`](../../formal/Pipeline/Pipeline/Surface/Tr/Refine.lean#L67)
-success with that same concrete model, the independently specified abstract
-model and the exact typed mapping. Neither success is a premise. Test missing
-resolution, a changed mapping and a dropped refinement on the original graphs.
+[Admitted](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Model.lean)
+requires exact typed acceptance with `ignored = ["refines"]` and
+`trRefine st 0` success with the same concrete model, the expected
+abstract spec and the exact typed mapping. The imported increment keeps
+the default deadlock check. Lock contributes no sibling model invariant.
+The racy increment can still lose an update.
 
-Count only paired successes in a separate census. Projected delta is +1,
-then +2 cumulative. [Whole.Records](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L45)
-still requires an empty ignored list and stays at 2/264 including queued #434.
-The claim concerns translation only. The racy increment can lose an update.
-If review requires zero ignored entries even with a separate refinement proof,
-the sole independent candidate is `transitive_closure.up_to_three`.
+The paired census adds one witness for `increment_racy.two_threads` and
+one for `peterson.two_procs`, totaling 2/264. The separate
+[Whole.Records](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean)
+count stays at 2/264 with #434. The [controls](../../formal/Pipeline/scripts/WholeRefinementTest.lean)
+run in `whole-model-refusals` on both original graphs. Changing only the
+mapping or removing the refinement leaves the concrete model unchanged.
+The first mutation changes the translated mapping and the second removes
+the refinement. Missing action and mapping resolutions also fail their
+respective translations.
