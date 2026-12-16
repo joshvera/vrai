@@ -671,7 +671,10 @@ impl<'e, 'f> Walk<'e, 'f> {
             self.slots[slot].holder = Holder::Local(name.clone());
             self.slots[slot].span = value.span;
             self.locals.insert(name, slot);
-            self.committed.get_or_insert(value.span);
+            // A ghost slot is threaded linearly but never commits a driver operation.
+            if !self.slots[slot].field.is_some_and(|field| field.starts_with('#')) {
+                self.committed.get_or_insert(value.span);
+            }
             return Ok(());
         }
         // `let x = one_of(s);`
