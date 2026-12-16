@@ -370,6 +370,7 @@ for the full proof build and CI checks.
 - Write another spec with the [examples](spock/examples/README.md) and [language guide](spock/docs/rfds/RFD0001-spock-language.md).
 - Check a real run with [trace validation](spock/docs/rfds/RFD0008-trace-validation.md) and [in-process driving](docs/F0022-in-process-driving.md).
 - Model a network or disk with [effects](docs/F0014-effects-and-certificates.md#1-effects).
+- Check a function's [contract](docs/F0026-contracts.md#standalone-contract-checks) on all 256 byte inputs. Run `just provider` in `research/contracts` for a worked example.
 - Understand the language through [surface semantics](docs/F0019-surface-semantics.md) and [Typed TLA](formal/TypedTLA/README.md).
 - Read the proofs and their design in [Pipeline](formal/Pipeline/README.md), [lowering validation](docs/F0020-lowering-validation.md) and the [verification plan](docs/F0018-verified-pipeline-plan.md).
 - Contribute with the [working guide](AGENTS.md) and [review guide](docs/review/review-guide.md).

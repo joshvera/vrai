@@ -1018,7 +1018,7 @@ private def resolveContracts (e : Expr) : M (List Contract) := do
       | err item.sp "expected a contract triple (subject, admission, promise)"
     let (subject, args, result) ← contractFn f
     if requests.any (·.subject == subject) then err f.sp "duplicate contract for this function"
-    if args != [.bv false 8] then err f.sp "experimental contracts require one u8 input"
+    if args != [.bv false 8] then err f.sp "contracts require one u8 input"
     let admission ← contractPredicate p "admission" args
     let promise ← contractPredicate q "promise" (args ++ [result])
     requests := { subject, admission, promise } :: requests
@@ -1131,7 +1131,7 @@ def lowerModel (experimental : Bool) : M ModelInfo := do
     match e with
     | .set k v _ =>
       if k.text == "contracts" then
-        unless experimental do err k.span "contracts requires --experimental-contract-feasibility"
+        unless experimental do err k.span "`contracts` requires --contract-feasibility"
         info := { info with contracts := ← resolveContracts v }
         continue
       if !settingKeys.contains k.text then
@@ -1346,9 +1346,12 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
   -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
   -- inside `resolve`, as `effects::resolve` does.
   let ast ← (Pure.read entry.ast).mapError diag
-  -- Model enumeration supplies a concrete selection as m[I=H,...].
+  -- Contracts materializes m[I=H,...] as a child carrying the effect pins.
+  -- Only split a selector when there is no such model in the tree.
   let (model, named) : String × Effects.Subst := match model.splitOn "[" with
-    | [base, tail] => (base, ((tail.dropEnd 1).toString.splitOn ", ").filterMap fun (pair : String) =>
+    | [base, tail] =>
+      if (Effects.models ast).any (·.name.text == model) then (model, [])
+      else (base, ((tail.dropEnd 1).toString.splitOn ", ").filterMap fun (pair : String) =>
         match pair.splitOn "=" with
         | [i, h] => some (i, h)
         | _ => none)
@@ -1371,7 +1374,7 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
     (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
   return (info, { st with effects })
 
-/-- Ordinary consumers cannot silently accept an experimental request. -/
+/-- Ordinary consumers cannot silently accept a contract request. -/
 def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St :=
   (checkModelInfo g model record false).map Prod.snd
 
