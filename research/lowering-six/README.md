@@ -1,6 +1,6 @@
 # Experimental lowering fixtures for F0020 and #249
 
-The corrected translation inventory has **six models and eight action pairs**
+The historical translation inventory has **six models and eight action pairs**
 where the spike comparison matches and the proved comparison rejects. The
 eight pairs comprise five `init` and three `next` actions. Both parts fail
 in each keyed-log model. In the full inventory of 264 models, 188 pass the
@@ -113,7 +113,61 @@ This lane exercises binaries and reduced evaluator cases. It adds no
 theorem and establishes neither safety for these six models nor the general
 semantic preservation goal in [#249](https://github.com/vrai-lang/vrai/issues/249).
 
-## Reproduce
+## Hosted regeneration
+
+Run [Experimental lowering fixtures](../../.github/workflows/lowering-fixtures.yml)
+on GitHub. It also runs on lane and main pushes touching the fixture code or
+data, corrected inventory, shared build actions, Pipeline toolchain, CLI entry
+point or lowering modules. Each job starts without Lake products and runs the
+full Pipeline build, including `Pipeline.Proofs.Big`, the axiom audit, generated
+proof checks and executable. The `experimental-fresh` recipe uses that build's
+Lake environment. Both jobs rebuild the Rust exporters and 153 source graphs
+from the integration base above. [inputs.json](inputs.json) pins the SHA-256
+of the manifest of both exporter streams and all 264 IR files.
+
+- `pinned` reproduces the historical comparisons with Lean 4.36. It checks the
+  regenerated `expected.json` as typed JSON, allowing only the three duration
+  fields to vary, and `pairs.jsonl` byte for byte.
+- `current` runs the branch's Pipeline on the same bytes. Since `23ea2065`,
+  the proved whole-model comparison must accept exactly the six additional
+  alias models (194 passes). The raw `aeqA` probe, actions, reduced fixtures
+  and controls must stay identical. The artifact calls this inventory
+  `current.json` to keep it separate from the historical baseline.
+
+Both sweeps check model identities, exits and both routes against the
+[corrected inventory](../translation-gaps/inventory.jsonl), including refusal
+reasons and ordered differences. See the `lowering-pinned` and
+`lowering-current` artifacts for tool hashes, measured timings, census and
+per-model evidence. The nightly Pipeline workflow separately covers the
+moving corpus.
+
+### Pinned evidence for [#285](https://github.com/vrai-lang/vrai/issues/285)
+
+The [pinned job](https://github.com/vrai-lang/vrai/actions/runs/49919180939/job/153852910209)
+at driver `0bbe3374e5e37ff74749330fdb7a106407f88b35` built
+`4fa98e78bc2a4c14d9b78d8ad7ccc82bb107d9fa` on Linux x86-64. Build, audit
+(533 listed results and 53 non-vacuity theorems), generation checks and
+sweep exited 0. All 264 models matched their historical dispositions.
+The exploratory route returned 233 matches (exit 0), seven differences
+(exit 1) and 24 lift refusals (exit 3). The proved route returned 188 passes,
+68 lift refusals and eight comparison failures. The separate current job
+in that first run exposed the Lean 4.37 `Expr` ambiguity in the fixture
+driver. The [rerun](https://github.com/vrai-lang/vrai/actions/runs/49933894901)
+at `146a9bb5cc3f9b887901811c80e9bf4408cd4bce` uses explicit `TypedTLA.Expr`
+annotations and checks the full export manifest against the first run.
+
+The pinned job recorded these binary hashes.
+
+| Tool | SHA-256 |
+|---|---|
+| `lean` | `db7f559d05795e7af52e42bc966c90240a39dcb9712161c54c97afa546e20c00` |
+| `pipeline` | `f6abef984c8cc2333b2b0ac2ecd6f3e7af09c19680278a1d86dd482533dfc81f` |
+| `rustc` | `d3a664c970a9fd8361b64194861bebc1ae37b9054e5ee3400dc1c9e691797eea` |
+| `cargo` | `828980723df339d62434390e9fb8ef8831036583343ae2316b7ab5646b5c1953` |
+| `ast_dump` | `1783e76a6791666c11df8a4fca48dc55fd05738f4b174fd2220382343507a39c` |
+| `ir_dump` | `283617ff3c9a104eb977b5829bfbe4bb59745403be8eae82819acdfe6073ec79` |
+
+## Historical cached replay
 
 Run the directory-local `prepare D` and then `experimental-replay D CACHE`
 recipes. Use a fresh private directory `D` under `/private/tmp`. `CACHE` is
@@ -257,12 +311,5 @@ missing, unknown or repeated keys, wrong types, changed values, flipped flags, a
 `init` and `next` enum values. The duration mutations use negative integers
 and wrong types because valid durations vary across runs.
 
-## Shortcuts
-
-- A fresh Lean build, full proof target, axiom audit and new 264-model
-  sweep are deferred. The research lane uses pinned Lean artifacts under
-  the serialized build schedule. See the
-  [F0020 closure criteria](../../docs/F0020-lowering-validation.md#shortcuts)
-  and [issue #285](https://github.com/vrai-lang/vrai/issues/285).
-- Reviews #24, #26, #28, #31 and #33 required changes. Independent Sol
-  acceptance of this revision is pending.
+[PR #290](https://github.com/vrai-lang/vrai/pull/290) records the independent
+review of the historical replay after rounds #24, #26, #28, #31 and #33.
