@@ -79,6 +79,51 @@ bounds independently of what the current translator happens to accept.
 typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
 source graph export or execution of the binary.
 
+### Experimental whole-model composition (#248)
+
+[Whole.combined](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Extension.lean)
+proves that a graph satisfying `Whole.Valid` and `Covered Actions Tests` passes
+the recording frontend, `trFull` and `accept`. The resulting typed model satisfies
+[Retains](../formal/Pipeline/Pipeline/Surface/Tr/FragmentComplete.lean).
+It uses the selected init and next actions, one constraint and one invariant,
+their names and deadlock checking. The request plan permits an explicit true
+deadlock setting or the default. It excludes other settings, even empty
+fairness lists. No extra or ignored requests remain.
+
+[Valid](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Frame.lean) requires one file,
+one model without a base, one explicit spec and one record with field `n: Int`.
+It checks declarations, placement and the effective requests independently of
+translation. It also requires successful `Surface.Check.checkModel` with recording,
+an effect-free context and agreement of specific checker tables with the source.
+Deriving those facts from raw syntax alone remains open. Extra helper declarations
+are allowed. Coverage concerns the selected bodies and their called helpers.
+
+The closed initializer constructs the record from an i64 literal. The other
+entries take a moved receiver and have a single tail expression. The next action
+can mix finite integer choices and calls to declared action methods under nested
+alternatives. Calls use the `S` layout, integer literal or shifted-field arguments
+and a body accepted by the scalar body builder. The two tests can independently
+use scalar guards or integer membership in a filtered or unfiltered comprehension.
+The entry budget is 1000, with each descent charged by the grammar. Body and
+scalar builders start at depth 16. This judgment does not use the older
+`Fragment.Valid` size metric. The result makes no claim about choice errors
+or successor semantics. The translator and its handling of errors are unchanged.
+
+In `formal/Pipeline`, `experimental-preservation` includes `experimental-whole-model`.
+It audits the proofs and runs the mixed example and a missing-resolution control.
+[Example.instanceOf](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Example.lean)
+proves the example's selection and body coverage conditional on the frontend run,
+table facts and builder checks. The concrete run is an executable observation.
+`whole-model-census` takes the path to `surface_ast_dump`, compares the parsed
+fixture to the Lean graph and matches exported model names against the inventory.
+
+At `d909990f`, **0 of 264** corpus models qualify. The first failing
+[necessary conditions](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Census.lean)
+were file count (43), model list (142), spec count (66) and record layout (13).
+The last group contains twelve multi-field records and one record whose only
+field is `pc`. No model reached body analysis. The census stops for
+individual analysis if a model passes all these preliminary checks.
+
 **Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
 evaluates positional integer arguments in the caller and runs one resolved helper body
 in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
