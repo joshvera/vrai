@@ -92,6 +92,12 @@ fn goal_keys(coverage: &Value) -> Vec<(&'static str, Vec<String>)> {
             vec![s(&e["action"]), code(&e["expression"]), s(&e["op"]), code(&e["with"])],
         ));
     }
+    for e in coverage["negated_guards"].as_array().into_iter().flatten() {
+        let mut parts = vec![s(&e["action"])];
+        let conditions = e["conditions"].as_array().into_iter().flatten();
+        parts.extend(conditions.map(|c| code(&c["condition"])));
+        keys.push(("negated_guard", parts));
+    }
     keys
 }
 
@@ -132,14 +138,9 @@ pub(crate) fn add_ids(model: &str, coverage: &mut Value) -> Result<(), String> {
         }
     };
     // `get_mut`, not indexing: indexing a missing family would add it as `null`.
-    let mut family =
-        |key: &str| coverage.get_mut(key).and_then(Value::as_array_mut).map(std::mem::take);
-    let (mut guards, mut writes) = (family("guards"), family("writes"));
-    guards.iter_mut().flatten().for_each(&mut set);
-    writes.iter_mut().flatten().for_each(&mut set);
-    for (key, goals) in [("guards", guards), ("writes", writes)] {
-        if let Some(goals) = goals {
-            coverage[key] = Value::Array(goals);
+    for key in ["guards", "arms", "writes", "negated_guards"] {
+        if let Some(goals) = coverage.get_mut(key).and_then(Value::as_array_mut) {
+            goals.iter_mut().for_each(&mut set);
         }
     }
     Ok(())
