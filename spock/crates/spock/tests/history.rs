@@ -44,6 +44,28 @@ fn opt_in_walks_empty_inventory_and_lint() {
         run(d, &["check", "--cover", "history", "m.spock"], 2)
             .contains("requires --experimental-history-goals")
     );
+    assert!(
+        run(d, &["check", "--experimental-history-goals", "--cover", "guards", "m.spock"], 2)
+            .contains("requires --cover history")
+    );
+    for flag in ["--history-seeds", "--history-stage-max-distinct"] {
+        assert!(
+            run(
+                d,
+                &[
+                    "check",
+                    "--experimental-history-goals",
+                    "--cover",
+                    "history",
+                    flag,
+                    "0",
+                    "m.spock"
+                ],
+                2
+            )
+            .contains(flag)
+        );
+    }
     for (walk, value) in
         [("--walk-seed", "1"), ("--walk-seeds", "1..3"), ("--walk-plans", "missing")]
     {

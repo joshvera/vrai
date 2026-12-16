@@ -523,3 +523,4 @@ history-cases:
 history-cli:
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test history -- --nocapture
     cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test check
+    cd spock && cargo +1.97 test --locked -p spock-cli --test check
