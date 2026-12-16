@@ -147,6 +147,14 @@ without a spec reference reach record checks, raising the combined count
 from 47 to 53 of 264. None of the six has the checked Nat/Bool layout required
 by the fixture grammar. This adds no whole-model admissions to that grammar.
 
+The experimental [checked-body scan](research/whole-bodies.md#executable-scan-and-controls)
+for #440 requires a checked Boolean result for every selected invariant and
+constraint. It reports Option constructors written as struct literals under
+`OptionStruct`. The checker records specialized action keys at the base path
+and the translator generates fresh subset binders. The controls run in
+`experimental-whole-batch`. General checker-to-translation soundness remains
+a proposed statement.
+
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The
 other 217 models lacked an explicit spec reference. No model qualified.

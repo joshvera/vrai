@@ -1,6 +1,6 @@
 # Checker rules for [checkedCases](whole-bodies.md#statement-for-review)
 
-This is the case split for #440 at main `72cfa79c`. It covers the ordinary
+This is the case split for #440 with the specialized action recording repair in `4258bee5`. It covers the ordinary
 [recording checker](../../formal/Surface/Surface/Check/Model.lean#L1378)
 on graphs, including inputs the parser would never build. The unit of
 coverage is a successful typing branch of a reached body, including helper
@@ -32,7 +32,9 @@ Use both successful error checks, including the drain after `lowerModel`,
 and show `markRecursion` preserves the needed facts.
 
 `lowerModel` supplies the selected behavior and ordered state predicates via
-the request frame. `stateFormulaAt`, `historyPredicateAt`, `fairnessInAt`,
+the request frame. Require `BooleanAt` for each selected invariant and
+constraint, since `lowerModel.predicates` checks only the argument types.
+An incorrect result is a frame refusal. `stateFormulaAt`, `historyPredicateAt`, `fairnessInAt`,
 `temporalAt` and `fairAt` check other request classes. The frame must discharge
 their exclusion, along with refinements, handlers and stateless requests,
 before applying this inventory. A declaration elsewhere in the graph need
@@ -71,7 +73,7 @@ step dispatch below.
 | `.map`, `.index` | Value by separate key and value inference or expected map. Empty pairs require both types. Index Map(K,V) with K to get V, Seq(T) with Int to get T. |
 | `.setOf`, `.seqOf` | Value after ordered binders, optional Bool filter and projection. `EmptySetOf` only for the set case. For sequences use literal traversal or required closed enumeration, subject to `SequenceBinder`, `SequenceDomain` and `OpenEnumeration`. Empty sequence binder list emits the filtered singleton or empty sequence. |
 | `.mapOf`, `mapOfAt` | Value with single binder as key, or comprehension over the tuple of binder names in order. Apply `MapKey` before invoking the set comprehension rule. |
-| `.struct`, `structExprAt` | Value by declared row for Self, named, inferred or specialized struct with optional base, or named variant payload. Explicit slots use destination conversion. Shorthand splits local, constructor, `ConstantShorthand`, `AtomShorthand` and `NestedNatShorthand`. |
+| `.struct`, `structExprAt` | `OptionStruct` for recorded Option, including `None {}`. Value by declared row for Self, named, inferred or specialized struct with optional base, or named variant payload. Explicit slots use destination conversion. Shorthand splits local, constructor, `ConstantShorthand`, `AtomShorthand` and `NestedNatShorthand`. |
 | `.field`, `derivedField` | Value by stored projection or call of checked derived function with the base as receiver. |
 | `.call`, `callExprAt`, `callArgsAt`, `positional` | Call a named or specialized function, inject the resolved constructor with ordered payload, or use the call table. Reject computed callees, named arguments, wrong arity, formulas and actions as values. |
 | `.method`, `methodExprAt` | Call the resolved receiver declaration, use the method table or call the selected pure implementation. Check `ReceiverForm` and `ForeignMethod`, plus `RecursiveSignature` and `NatRecursion` on recursive pure calls. A method name alone never selects an intrinsic. |
@@ -95,7 +97,7 @@ step dispatch below.
 | `bindersAt`, `namesAt` | Check left-to-right extension by a name or tuple, recorded pattern types and restrictions on dependent tuple parts. The names-only wrapper checks the parts list. |
 | `.all`, `.exists_` | Value from Boolean block under set or type binders. The empty list returns the block. |
 | `.choose`, `.sum` | Choice returns the bound type under a Bool predicate. Sum returns Nat on Nat, Int on Int or range. Apply `QuantifierBinder`, then `SequenceSum` on a sequence domain. Set sums may use symbolic recursion. |
-| `actionCallAt` | Call by checked receiver, plain path or specialized member. Preserve argument order, callee scope and result. Apply `ReceiverForm`, `ActionCycle` and `NatActionResult`. A miss falls through to value checking. |
+| `actionCallAt` | Call by checked receiver, plain path or specialized member. A specialized action records the instantiated function key at the base path span after argument checking. Preserve argument order, callee scope and result. Apply `ReceiverForm`, `ActionCycle` and `NatActionResult`. A miss falls through to value checking. |
 | `stepBlockAt`, `stepStmtAt` on `.let_` | Step by ordered scoped extension. Split choice, bound action returning a name or destructured tuple, and ordinary value binding. Check `ChoiceName`, `NatChoice`, `RefutableBinding` and `AnnotationScope` at the applicable branches. |
 | `.require`, `.requireLet` | Step by Bool guard or refutable pattern with bindings visible to the suffix. Reject both in value blocks. |
 | `stepBranchAt`, `stepAt` | Step block directly, else dispatch to random, any, if with mandatory else, exhaustive match, action call or value at the state type. Reject `.all` and `.exists_` as steps. |
@@ -136,7 +138,7 @@ and remainder. Use the sibling join for mixed union and concatenation.
 | `.sub` | I, I | Int |
 | `.add`, `.sub`, `.mul`, `.div`, `.rem`, `.intersect`, `.union`, `.xor`, `.shl`, `.shr` | B, B | B |
 | `.in_` | P(T), Set(T) | Bool. Also cover left-driven inference and literal sets at Int or B. |
-| `.le` | Set(T), Set(T) after pairing | Bool by subset |
+| `.le` | Set(T), Set(T) after pairing | Bool by subset with fresh `subsetS` and `subsetX` temporaries |
 | `.sub`, `.intersect`, `.union` | paired sets, including the probe for difference and intersection | set at left type or joined union type |
 | `.concat` | paired sequences | sequence at joined type |
 

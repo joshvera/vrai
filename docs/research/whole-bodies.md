@@ -16,19 +16,29 @@ requires success, so we need **both** of these theorems (proposed signatures).
 
 ```lean
 theorem checkedCases (hc : Check.checkModel g m true = .ok st)
-    (h : RequestRoots g m st roots) :
+    (h : RequestFrame g m st roots)
+    (selected : BodyLimits.roots st = .ok roots) :
     (∃ p, InputFor roots st p ∧ Covered checkedBodies p) ∨
     (∃ l, BodyLimit st roots l)
 
 theorem checkedSound : Sound checkedBodies
 ```
 
-`RequestRoots` comes from the request frame. It fixes the source state
+`RequestFrame` comes from the model selection proof. It fixes the source state
 declaration, initializer, successor and every ordered predicate occurrence
 by checked identity. It says nothing about their internal syntax, layout
 success or fuel. `InputFor` copies exactly those roots and the recording
 state, deriving `p.S` from the checked field types. This split starts before
 there is a typed input, so a recursive layout must get a diagnostic too.
+
+[RequestRoots](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean)
+retains each predicate occurrence with a proof of `BooleanAt`, namely
+`st.callables.get? r.key = some (.fn [state] .bool)`. Require this in the
+frame for **both** constraints and invariants. The
+[ordinary check](../../formal/Surface/Surface/Check/Model.lean#L1191)
+checks only their parameters. The selection equation ties the list to
+the actual entries, including duplicates. An Int result fails the request
+frame before body analysis. The existing `Records.Valid` stays unchanged.
 
 Define the grammar fields as the corresponding checked roots within the
 limits. Each carries its checker provenance, signature and context. Layout
@@ -39,8 +49,8 @@ projections separately. A predicate judgment is indexed by its actual reference.
 Derive the judgments from the checker. Never require a hand-built expression
 tree, a target term, `tr*` success, `accept`, or a translation error as evidence.
 
-Define `BodyLimit` by independent rules on reachable checked sites. Implement
-a scan returning the first witnessed limit in root and source order. Prove
+Define `BodyLimit` by independent rules on reachable checked sites. The
+experimental scan reports the first problem it encounters. Prove
 under `hc` and `h` that the branches are disjoint and that the scan returns
 an error exactly when a limit holds. In particular, any failed `First`,
 `Later` or test obligation on selected checked input implies a named limit
@@ -145,6 +155,7 @@ succeeds would reintroduce the premise we need to prove.
 | `SequenceBinder`, `SequenceDomain` | A sequence comprehension binder is not a simple name, or its expression domain has sequence type but is not a literal sequence. A set domain uses the closed enumeration rule. |
 | `QuantifierBinder`, `SequenceSum` | A choice or sum lacks exactly one simple name binder, or a sum ranges over a sequence. |
 | `EmptySetOf`, `EmptyLiteralType` | A set comprehension has zero binders, or an empty sequence or set literal has an incompatible checked layout as defined below. |
+| `OptionStruct` | The node is `.struct` and its recorded type is `.option _`. This includes an empty field list. Paths and calls have separate rules. |
 | `ConstantShorthand`, `AtomShorthand`, `NestedNatShorthand` | An omitted field value resolves to a constant or model atom, or resolves to a local at a nested Nat destination. For the last case `valueOf` checks a synthesized path directly, so the field name gets resolution but no expression-type write. Exclude an independent effective type write at that site. |
 | `BitPattern`, `NestedAlternative`, `RefutableBinding` | Explicit bit-vector pattern, an or-pattern outside arm expansion, or a plain let or binder read as a constructor test. A binding with the same spelling as a constructor needs a separate lookup check. |
 | `BitDigits`, `BitNot`, `InferredQualifiedSome` | Missing numeric prefix of a fixed-width literal, logical negation on a fixed-width operand, or the inference branch for `Option::Some` with no expected option. |
@@ -153,15 +164,40 @@ succeeds would reintroduce the premise we need to prove.
 | `ConstantCycle`, `ActionCycle`, `RecursiveSignature` | A constant or action re-enters its active stack, or a recursive call changes its packed signature. Ordinary typed pure recursion stays in scope. |
 | `NatChoice`, `NatActionResult`, `NatRecursion` | A Nat-containing annotation on a choice or bound step (through tuple, option, set, sequence or map), an action returning Nat, or a recursive pure function with a top-level Nat parameter or result. |
 
-### Four checked boundaries
+### Executable scan and controls
+
+[BodyLimits.scanModel](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyLimits.lean)
+runs the recording checker and preserves its diagnostic. Given a checked
+state, `scan` selects the behavior in the spec's unit (unit zero for inline
+actions), and the requested predicates in unit zero. It checks state layout
+and bounds, init, next and predicates in entry order. A call follows the
+recorded key to its definition. Actuals stay in the caller's scope. The
+callee uses its own unit and instance overrides. The walk never calls
+`trModel` or classifies a translation error.
+
+Each problem identifies the unit, key, span and detail. Only `.limit tag`
+is a body limit. `.missingRoot` and `.predicateSignature` describe request
+failures. A `.missingRecord` on valid input is a defect to investigate.
+The scanner assumes the remaining frame obligations, including source
+identity and exclusion of unrelated settings.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
-runs in `experimental-whole-batch`. Each pair shares a one-field state,
-initializer and identity successor. All eleven graphs must pass recording
-and supply the indicated site facts. Six must translate and five must give
-the specified translator diagnostic. The tests observe today's behavior.
-Once the scan exists, assert its witness on each negative graph and its
-absence on the partner, independently of the translation assertions.
+runs in `experimental-whole-batch`. Of 31 controls, one preserves a checker
+error and two fail the Boolean signature condition. The other 28 separately
+check scanner and translator results. Seventeen translate and eleven have
+a specific limit and translator diagnostic. The controls include 496 versus
+497 lets at production fuel, four versus ten closed map keys after 494 lets,
+and open, closed and unquotable domains. A literal sequence may read a local
+even when a set containing the same local cannot be enumerated.
+
+| Review case | Control and expected result |
+| --- | --- |
+| [Specialized action](../../formal/Surface/Surface/Check/Expr.lean#L2663) | `G::<Int>::make()` records `.fn "G<Int>::make"` at the base path and translates. An incompatible empty literal in that body reports the specialization key. An unused function with the same limit is skipped. |
+| `OptionStruct` | The checker accepts both `None {}` and `None` at Option(Int). Only the brace form incurs the limit. |
+| [Subset hygiene](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L568) | `let __s = 1` followed by `{__s} <= {1}` translates just like the `abc` control. The generated set and element use distinct `$` temporaries. Descend one level under the set binding. |
+| Predicate signature | For each request kind the Boolean function translates. Changing the result and body to Int passes the checker and fails the frame at the reference span. |
+
+The original eleven controls cover these four additional boundaries.
 
 | Source predicate on a reached site | Rejected graph | Translating control |
 | --- | --- | --- |
@@ -171,6 +207,15 @@ absence on the partner, independently of the translation assertions.
 | `EmptySetOf` is [`.setOf value [] filter`](../../formal/Surface/Surface/Check/Expr.lean#L845) for either filter option. No parser premise. | Constant projection `1`, no binders, no filter, recorded as `Set<Int>`. | Same projection and type with one unused name over `{1}`. Zero binders in `.seqOf` instead reach the append case. |
 
 ### Proof boundary
+
+The scanner is experimental. A clean scan supplies no translation premise.
+[BodyDomains](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean)
+computes cardinalities for finite type products and integer ranges, follows
+constants and detects direct free reads and unquotable elements. It does
+not yet evaluate arbitrary user functions in closed domains. Agreement on
+such evaluations, conflicting writes, recursive retries and exact costs of
+all fallback paths remains to be established along with `checkedCases`.
+The controls sample the tags and do not establish exhaustiveness.
 
 For an unreachable tag, prove impossibility from the ordinary checker.
 Effect operations, handler discipline, stateless models and unsupported
