@@ -35,7 +35,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -299,7 +299,7 @@ jobs:
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
       (needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true')
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -384,7 +384,7 @@ jobs:
   required:
     if: always()
     needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: fragment passed at this head and every other suite passed or was skipped
         env:
@@ -408,7 +408,7 @@ jobs:
   remember:
     if: always() && needs.changes.result == 'success'
     needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'
