@@ -646,6 +646,13 @@ errors separately from safety agreements. A backend timeout prevents agreement. 
 disagreement observed on another backend still fails the comparison unless explicitly
 allowed, and the report records which backends timed out.
 
+The Rust and Lean checkers accept the bare expectation `expect = empty_init;` on stateful
+models. The explicit search reports the typed cause `empty_init` for either empty case.
+The differential reads this cause independently of the diagnostic wording. The Lean
+expectation grader matches that outcome only for this expectation with no unchecked
+requests. The raw `pipeline verdict` still exits 150. The focused cases run in
+`just init-constrained-diff`.
+
 ## The differential
 
 For Spock 0.18, `Check.checkStatic` widens static typing for the 13 models in

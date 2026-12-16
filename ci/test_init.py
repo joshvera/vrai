@@ -41,17 +41,6 @@ class Initialization(unittest.TestCase):
             row, = result["models"]
             return code, row, result["summary"]
 
-    def test_empty_init_depends_on_the_cause_not_the_message(self):
-        error = dict(kind="error", cause="empty_init", message="different wording")
-        code, row, summary = self.compare("empty_init", error, error, error)
-        self.assertEqual(row["class"], "empty_init")
-        self.assertEqual(code, 0)
-        self.assertEqual(summary["agree"], 0)
-        internal = dict(kind="error", cause="internal", message="no initial state was generated")
-        code, row, _ = self.compare("empty_init", internal, internal, internal)
-        self.assertEqual(row["class"], "disagree")
-        self.assertEqual(code, 1)
-
     def test_disagreements(self):
         error = dict(kind="error", cause="empty_init", message="no initial state was generated")
         ok = dict(kind="ok")
@@ -107,6 +96,17 @@ class Initialization(unittest.TestCase):
         code, row, _ = self.compare("missing", None, None, None, floor=1)
         self.assertEqual(code, 1)
         self.assertEqual(row["class"], "lean_unknown")
+
+    def test_empty_init_depends_on_the_cause_not_the_message(self):
+        error = dict(kind="error", cause="empty_init", message="different wording")
+        code, row, summary = self.compare("empty_init", error, error, error)
+        self.assertEqual(row["class"], "empty_init")
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["agree"], 0)
+        internal = dict(kind="error", cause="internal", message="no initial state was generated")
+        code, row, _ = self.compare("empty_init", internal, internal, internal)
+        self.assertEqual(row["class"], "disagree")
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

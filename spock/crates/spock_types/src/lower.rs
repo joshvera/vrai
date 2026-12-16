@@ -7919,17 +7919,17 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// `expect = ok | deadlock | assumption[(f)] | invariant[(f)] | step_property[(f)]
+    /// `expect = ok | empty_init | deadlock | assumption[(f)] | invariant[(f)] | step_property[(f)]
     /// | property[(f)]`: what a suite (`spock check`, `spock prove`) expects the model to produce.
     fn expect_setting(&self, value: &Expr, m: &ir::Model) -> R<crate::Expect> {
-        let help = "expect is `ok`, `deadlock`, `assumption`, `invariant`, `step_property` or \
+        let help = "expect is `ok`, `empty_init`, `deadlock`, `assumption`, `invariant`, `step_property` or \
                     `property`";
         let (kind, arg) = match &value.kind {
             ExprKind::Path(p) if p.segments.len() == 1 => (p.segments[0].text.as_str(), None),
             ExprKind::Call { callee, args } => match &callee.kind {
                 ExprKind::Path(p) if p.segments.len() == 1 => {
                     let kind = p.segments[0].text.as_str();
-                    if matches!(kind, "ok" | "deadlock") {
+                    if matches!(kind, "ok" | "empty_init" | "deadlock") {
                         return err(value.span, format!("`{kind}` takes no name"));
                     }
                     if !matches!(kind, "assumption" | "invariant" | "step_property" | "property") {
@@ -7959,6 +7959,12 @@ impl<'a> Lowerer<'a> {
         };
         match (kind, arg) {
             ("ok", None) => Ok(crate::Expect::Ok),
+            ("empty_init", None) => {
+                if m.assumptions_only {
+                    return err(value.span, "`empty_init` requires a stateful model");
+                }
+                Ok(crate::Expect::EmptyInit)
+            }
             ("deadlock", None) => {
                 if !m.deadlock {
                     return err(

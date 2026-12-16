@@ -352,6 +352,7 @@ Estimates are [guess] unless a measurement is cited.
 - [impl] Tests: `spock_smt/tests/constrained.rs` (new, in CI); `nat.rs`, `sum_expansion.rs`, `prove_and_symbolic.rs` and the CLI's `prove.rs`, `proof_progress.rs` updated for the bounds VCs. `spock_smt` `progress::triage_reports_each_failure_and_every_depth_it_searches` fails before and after this change.
 - **Left.** i64 typing of collection elements. RFD 0018's wording on `Nat` predates checked integers.
 - **Implemented since M1c.** By default, `spock prove` checks constrained initialization (NV0) before induction or ranking. Each admitted valuation needs a witness. A missing witness fails `init_nonempty`. A timeout leaves it unknown. The SMT check supplies no Lean certificate witness.
+- **Suite grading ([#164](https://github.com/vrai-lang/vrai/issues/164)).** A stateful fixture can declare `expect = empty_init;`. With no unchecked requests, the suite matches a failed NV0 obligation or the explicit checker's empty initial set. The failure remains in the report. Contradictory assumptions, skipped nonvacuity checks and unknown results cannot satisfy this expectation.
 
 **ML-S. Liveness, mode S, against `four` (2 to 3 weeks, after M1c).**
 
@@ -627,5 +628,4 @@ run discharges independent replay.
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
 - [#163](https://github.com/vrai-lang/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
-- [#164](https://github.com/vrai-lang/vrai/issues/164): no `expect` form matches an `init_nonempty` failure.
 - [#165](https://github.com/vrai-lang/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.

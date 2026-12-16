@@ -105,6 +105,14 @@ model requirements are identified, not silently promoted to a complete model pro
 Models with no applicable obligations are explicitly identified, not counted as proved.
 A vacuity failure is not safety proof success.
 
+A stateful model can use `expect = empty_init;` without a target. With no unchecked
+requirements, this matches an explicit search with no admitted initial state or a
+proof whose sole failure is `init_nonempty`. The explicit report keeps `kind = error`
+and uses `cause = empty_init` for both a raw empty initializer and an initial set
+excluded by constraints. The proof report keeps `kind = failed`. Raw exits remain
+150 and 10 respectively. Failed assumptions use the separate `assumption` expectation.
+Skipping nonvacuity or passing a bounded symbolic check cannot establish emptiness.
+
 An induction counterexample may be unreachable. A model's `expect = invariant(...)`
 requires a known reachable violation (e.g. an initiation failure), not merely a matching
 name on an inductive-step CTI. The current grader recognizes matching initiation
