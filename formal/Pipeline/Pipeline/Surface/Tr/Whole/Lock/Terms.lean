@@ -44,7 +44,7 @@ theorem Sites.localVar (h : Sites cx.st) {x v w} (unit : cx.unit = 0)
     rw [Cx.res,unit]
     simp only [path,ident,width,h.lookup site]; rfl
   rw [Lock.localVar,tr,h.plain.want,trPath,r]
-  simp only [pure,Except.pure,Bind.bind,Except.bind,name]
+  simp only [Bind.bind,Except.bind,name]
   exact Preservation.IntLayout.variable_term p
 
 theorem Scope.receiver (c : Scope cx Δ) (x) :

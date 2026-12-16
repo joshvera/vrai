@@ -73,7 +73,6 @@ def observe (g : _root_.Surface.Graph) : Except String Unit := do
 
 
 namespace LockCheck
-open Lock
 
 private def agrees : Option Check.Res → Option Check.Res → Bool
   | none, none => true
@@ -97,11 +96,11 @@ private def recorded (st : Check.St) : Except String Unit := do
       throw s!"wrong lock bound {key}"
   for ((i,j),t) in Lock.types do
     unless st.tyAt.get? (0,i,j) == some t do throw s!"wrong lock type at {i}..{j}"
-  for ((i,j),r) in resolutions do
+  for ((i,j),r) in Lock.resolutions do
     unless agrees (st.resAt.get? (0,i,j)) r do throw s!"wrong resolution at {i}..{j}"
-  for i in patterns do
-    unless st.patTy.get? (0,i,i+1) == some Proc do throw s!"wrong Proc binder at {i}"
-  for f in [step Lock.free,helper] do
+  for i in Lock.patterns do
+    unless st.patTy.get? (0,i,i+1) == some Lock.Proc do throw s!"wrong Proc binder at {i}"
+  for f in [Lock.step Lock.free,Lock.helper] do
     let some (decl,0) := st.fnDefs.get? ("State::" ++ f.name.text) | throw "missing method"
     unless encFnItem decl == encFnItem f do throw s!"wrong body for {f.name.text}"
   let some (.action [.def_ 1,.range "1" "2"] (.def_ 1)) := st.callables.get? "State::step"
@@ -115,9 +114,9 @@ private def retained (t : TFull) : Bool := Id.run do
   let some [ind] := t.inductiveInv | return false
   let .ok [] := t.rankings | return false
   let expected : Pipeline.Model :=
-    { init := initAct.a, next := nextAct.a, invs := [generated.e,invTerm.e],
+    { init := Lock.initAct.a, next := Lock.nextAct.a, invs := [Lock.generated.e,Lock.invTerm.e],
       deadlock := true, cfg := elabCfg }
-  return t.model.M == expected && ind.e == generated.e && t.state == "State" &&
+  return t.model.M == expected && ind.e == Lock.generated.e && t.state == "State" &&
     t.invNames == [typesName,"lock_inv"] && t.constraintNames.isEmpty && t.ignored.isEmpty &&
     t.stabs.isEmpty && t.props.isEmpty && t.propErrs.isEmpty && t.leads.isEmpty &&
     t.stepConstraintNames.isEmpty && t.stepPropNames.isEmpty && t.terminalName.isNone
@@ -127,7 +126,7 @@ def observe (g : _root_.Surface.Graph) : Except String Unit := do
   let [.type _,.type _,.struct decl,.impl impl,.spec _,.model _] := file.ast.items
     | throw "lock declarations"
   let st ← Front.run g "two_procs"
-  let p := input st decl
+  let p := Lock.input st decl
   let .spec q _ :: rest := m.entries | throw "missing lock spec"
   let .ok ((actual,0),_) := (Check.findSpec q).run {st with cur := 0} | throw "lock spec resolution"
   unless g.files.length == 1 && m.base.isNone && st.units[0]?.map (·.path) == some file.path &&
@@ -137,22 +136,22 @@ def observe (g : _root_.Surface.Graph) : Except String Unit := do
       s.entries.map encModelEntry == p.actions.map encModelEntry &&
       encItem (.spec actual) == encItem (.spec s) && decl.name.text == "State" &&
       decl.fields.map (·.name.text) == ["pc","lock"] && impl.ty.text == "State" &&
-      impl.items.map encFnItem == [initial,step Lock.free,later,helper,invMethod].map encFnItem &&
-      installed st p.init && installed st p.next && installed st invRef do
+      impl.items.map encFnItem == [Lock.initial,Lock.step Lock.free,Lock.later,Lock.helper,Lock.invMethod].map encFnItem &&
+      installed st p.init && installed st p.next && installed st Lock.invRef do
     throw "lock source or resolution"
   recorded st
   let t ← accept g "two_procs"
   unless retained t do throw "lock target"
   let .error "wrong resolution at 976..980" := recorded {st with resAt := st.resAt.erase (0,976,980)}
     | throw "missing step resolution went unnoticed"
-  let changed := step (.mk (.binary .eq (flag 668) (num 0 681)) ⟨668,682⟩)
+  let changed := Lock.step (.mk (.binary .eq (Lock.flag 668) (Lock.num 0 681)) ⟨668,682⟩)
   let altered := {impl with items := impl.items.set 1 changed}
   let edit := fun i item => {g with files := [{file with ast := ⟨file.ast.items.set i item⟩}]}
   let guardEdit ← accept (edit 3 (.impl altered)) "two_procs"
   unless guardEdit.model.M.next != t.model.M.next && guardEdit.model.M.invs == t.model.M.invs &&
       !retained guardEdit do throw "changed lock guard went unnoticed"
   let dropped ← accept (edit 5 (.model {m with entries := m.entries.take 1})) "two_procs"
-  unless dropped.model.M.invs == [generated.e] && dropped.invNames == [typesName] &&
+  unless dropped.model.M.invs == [Lock.generated.e] && dropped.invNames == [typesName] &&
       dropped.model.M.next == t.model.M.next && !retained dropped do throw "lost lock_inv went unnoticed"
 
 end LockCheck
