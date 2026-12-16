@@ -1,24 +1,33 @@
 # A checked frame for models with inline actions (#248)
 
-Proposed for statement review. A model can give its behavior directly. Requiring
-a named spec hides these models before we inspect their records. Keep the named
-case, including `lock.two_procs`, unchanged.
+**Proposed for statement review.** Six more models would reach record checks
+with the current request grammar. Keep the named-spec case, including
+`lock.two_procs`, unchanged.
 
-## Effective spec
+## Effective spec and checked identity
 
-For a model without a base or a spec reference, the effective entries are its
-entire source entry list in unit zero. Require one explicit `init` and one
-explicit `next`. Preserve every remaining request, including its span, order
-and repeated predicate occurrences. An absent `deadlock` means true. A Boolean
-setting keeps its value, including false. Never manufacture a spec declaration,
-fill in a missing action or infer behavior from an assumption-only model.
+For a model without a base or a spec reference, the effective spec is its
+complete source entry list in unit zero. Require exactly one explicit `init`
+and one explicit `next`. Preserve all requests, spans, order and repeated
+predicate occurrences. Missing `deadlock` means true. An explicit Boolean keeps
+its value. Never synthesize a spec or infer actions for an assumption-only model.
+
+Require the graph to list the requested name. Its first file must have the
+entry path and exactly one model of that name. Require a successful recording
+check, [Whole.Identity](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Selection.lean)
+(unit-zero path, model identifier and declaration span), an empty root prefix
+and exact equality of source and checked entries. For each action and predicate
+check its unit-zero path span in `resAt`, declaration and unit in `fnDefs`, and
+source header. Selection uses no translator result or target term.
 
 ## Proposed statement
 
-Add `FromInline` beside the existing [record frame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean).
-Prove `fromInline : FrameSound FromInline`. Its two conclusions are
-`entriesIn p.st = .ok (p.entries, 0)` with `p.unit = 0`, and
-`stateless p.st = false`. Derive both from source and checker evidence.
+Add `FromInline` as a [Whole.Records frame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean).
+Require `p.unit = 0` and `mo.entries = p.entries`. The latter fixes the order
+to `init`, `next`, optional constraints, optional invariants and optional
+deadlock. Reject extra entries, even empty fairness. Prove
+`fromInline : FrameSound FromInline` by deriving
+`entriesIn p.st = .ok (p.entries, p.unit)` and `stateless p.st = false`.
 Then specialize [Records.complete](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean).
 
 ```lean
@@ -27,26 +36,30 @@ Sound grammar → Valid FromInline g m p → Covered grammar p →
     t.model.S = p.S ∧ t.model.M.Typed t.model.S ∧ Retains p t
 ```
 
-Use the [whole-frame identity checks](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Selection.lean).
-The first file has the entry path, the graph lists the requested name, and
-exactly one declaration in that file has that name. Require a successful
-recording check, matching unit-zero path and root prefix, model identifier,
-declaration span and complete entries. Check every action and predicate
-occurrence at its unit-zero path span against `resAt`, its declaration and
-unit against `fnDefs`, and the corresponding source header. Translation
-success and target terms supply no selection evidence.
-
-Require exact equality with `p.entries` in the existing record grammar:
-`init`, `next`, then optional constraint and invariant lists and an optional
-deadlock flag, in that order. Reject extra entries, even empty fairness.
 Keep `NamedLt.Plain`, state type, record ownership and field order, generated
-type checks, all body coverage and ordered predicate alignment. Keep
-`Whole.Valid`, `Whole.complete` and their scalar premises unchanged.
+type checks, body coverage and ordered predicate alignment. Leave `Whole.Valid`
+and `Whole.complete` intact. Test both deadlock modes. Require rejection proofs
+for a stale identity or site, missing actions and dropped or reordered requests.
 
-## Review checks
+## Hosted projection
 
-Distinguish checked inline selection from fitting the request grammar and
-from full coverage. Test a default-on model and an explicit false flag.
-Rejection proofs should catch a stale identity or site, a missing action,
-a named spec, and lost or reordered requests. A target mutation must catch
-a flipped deadlock bit or dropped invariant.
+[Main at 13a0872d](https://github.com/vrai-lang/vrai/actions/runs/49845230448/attempts/2)
+stopped 217 of 264 at selection, 32 at field layout and 15 at record count.
+[The diagnostic at c763f4d8](https://github.com/vrai-lang/vrai/actions/runs/49845765203)
+used the same inventory and recording checker in `whole-model-refusals`.
+
+| First check among the 217 | Stopped | Remaining |
+|---|---:|---:|
+| No inherited base | 50 | 167 |
+| Both actions present exactly once | 7 | 160 |
+| Checked model identity and entries | 5 | 155 |
+| Exact request grammar | 149 | 6 |
+| Plain context and recorded declaration sites | 0 | 6 |
+
+Of the 149, the first extra entry was an atom declaration in 75, a constant
+in 64 and another request in 10. Dropping those entries would lose model
+inputs. The six survivors raise the projected record-check count from 47 to
+53. Four use default deadlock checking (`die_hard.die_hard`, `hour_clock.hc`,
+`sliding_puzzles.klotski`, `two_phase_handshake.mc`). Two disable it
+(`fair_recovery.plant`, `packet_sequence.wrapped`). The projection stops before
+layout and body coverage. The existing whole-model filter still admits 0/264.
