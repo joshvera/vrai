@@ -173,6 +173,17 @@ experimental-whole-batch:
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
 
+# Experimental #248. Check stateless assembly and the assumption mutations.
+experimental-sums-even:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.SumsEven.Census
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/SumsEvenTest.lean | tee "$log"
+    grep -Fxq 'Verified sums_even axiom reports' "$log"
+    grep -Fxq 'Checked sums_even mutations and child override' "$log"
+
 # Run the baseline feature census and inspect every new two-action candidate.
 whole-model-refusals exporter output: experimental-whole-batch
     #!/usr/bin/env bash
@@ -184,7 +195,9 @@ whole-model-refusals exporter output: experimental-whole-batch
     just whole-model-graphs "$dump" > "$tmp/graphs"
     lake build Pipeline.Surface.Tr.TideFerry.Census
     lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
-    lake build Pipeline.Surface.Tr.RangeState.Census
+    lake build Pipeline.Surface.Tr.RangeState.Census Pipeline.Surface.Tr.SumsEven.Census
+    lake env lean -j1 --run scripts/SumsEvenTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl | tee "$tmp/sums"
+    grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
@@ -220,6 +233,7 @@ experimental-preservation:
     just experimental-binders
     just experimental-whole-model
     just experimental-whole-batch
+    just experimental-sums-even
     just experimental-calls
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
