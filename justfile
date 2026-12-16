@@ -60,6 +60,13 @@ init-constrained-controls:
 init-constrained-pair:
     python3 ci/init_test.py -v Initialization.test_filtered_initial_states
 
+spock-cli-lint:
+    cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock -- -D warnings
+
+diagnostics-help:
+    cd spock && cargo +1.97 test --locked -p spock-cli --test diagnostics_cli
+    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --test diagnostics_cli
+
 # Compare the ordinary CLI with a clean base worktree, in both feature configurations.
 [private]
 diagnostics-m0 base:
