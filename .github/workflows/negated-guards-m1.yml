@@ -29,14 +29,21 @@ jobs:
           path: before
       - name: Compare legacy guard output against M0
         run: |
-          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/spock/target"
           for version in before/spock spock; do
+            export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/$version/target"
             (cd "$version" && cargo +1.97 build --locked -p spock-cli)
             tag=$(dirname "$version")
             for fixture in specs/paxos.spock:three_acceptors specs/dijkstra_mutex.spock:three examples/effects/keyed_log.spock:mem; do
               out="$tag/$(basename "$fixture").json"
               SPOCK_CACHE_DIR="$RUNNER_TEMP/$tag/cache" "$CARGO_TARGET_DIR/debug/spock" check "spock/${fixture%:*}" --model "${fixture#*:}" --workers 1 --ignore-expect --cover guards --json > "$out"
-              jq -c .coverage.guards "$out" > "$out.guards"
+              python3 - "$out" > "$out.guards" <<'PY'
+          import json, pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text()
+          start = re.search(r'"guards"\s*:\s*\[', text).end() - 1
+          guards, end = json.JSONDecoder().raw_decode(text, start)
+          assert guards == json.loads(text)["coverage"]["guards"]
+          sys.stdout.write(text[start:end])
+          PY
               sha256sum "$out.guards"
             done
           done

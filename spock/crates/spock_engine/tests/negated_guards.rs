@@ -3,8 +3,10 @@ mod common;
 
 use std::collections::HashSet;
 
+use spock_engine::cover::negated_guards::{self, Refusal};
 use spock_engine::cover::{self, Family};
-use spock_engine::{Options, Outcome};
+use spock_engine::walk::{Expect, Replay};
+use spock_engine::{Options, Outcome, Status, Value};
 use spock_ir::{ActionId, Program};
 
 const MEMBERSHIP: &str = "
@@ -128,10 +130,15 @@ fn guard_inventory() {
             }
             let relaxed = guarded(&copy);
             assert!(current.is_subset(&relaxed));
+            let inventory = negated_guards::plan(&program, &[]).negated_guards.unwrap();
             for &id in relaxed.difference(&current) {
                 let name = &program.actions[id.index()].name;
                 assert!(program.does_op(id), "{path} {model} {name} has no committing operation");
                 assert!(program.model.role(id).input(), "{path} {model} {name} is not an input");
+                assert!(
+                    inventory.iter().any(|g| g.action == id && g.result == Refusal::Planned),
+                    "{path} {model} {name} has no experimental refusal probe"
+                );
                 println!("{path} {model} {name}");
                 excluded += 1;
             }
@@ -144,10 +151,6 @@ fn guard_inventory() {
         paths.lines().count()
     );
 }
-
-use spock_engine::cover::negated_guards::{self, Refusal};
-use spock_engine::walk::{Expect, Replay};
-use spock_engine::{Status, Value};
 
 fn options(workers: usize) -> Options {
     Options { workers, progress: false, ..Options::exact() }
@@ -292,4 +295,21 @@ fn a_guard_after_a_commit_is_only_inventoried() {
 fn all_choices_must_refuse_the_same_arguments() {
     let p = common::load(&model("any i in {0, 1} { require x == i; self }"), "m");
     assert!(matches!(refusal(&p, &options(1)), Refusal::Reached { .. }));
+}
+
+#[test]
+fn an_effectful_alternative_must_be_decidable_before_save() {
+    let source = MEMBERSHIP
+        .replace("require self.member[n] || self.leader == n;", "any i: Node { require i == n;")
+        .replace("leader: n, disk }", "leader: n, disk } }")
+        .replace("require self.member[n];", "");
+    let p = common::load(&source, "m");
+    // One choice fails and the other commits a total save for each node.
+    assert_eq!(refusal(&p, &options(1)), Refusal::Missed(Status::Unreachable));
+    let blocked = source.replace("Disk { last: n }", "require n == 0; Disk { last: n }");
+    let p = common::load(&blocked, "m");
+    assert_eq!(
+        refusal(&p, &options(1)),
+        Refusal::Unsupported(negated_guards::Unsupported::EffectInAlternative)
+    );
 }
