@@ -1749,6 +1749,10 @@ fn run(
         &mut heap,
         backend,
         CompileOptions {
+            history: match mode {
+                Mode::CoverFrom(seeds) => seeds.probe,
+                _ => None,
+            },
             arms: arms.is_some(),
             gates,
             ops: false,
@@ -1842,7 +1846,7 @@ fn run(
             || !branch.formulas.is_empty()
             || past.plan.is_some()
             || lowered.cert.is_some(),
-        firsts: matches!(mode, Mode::Cover | Mode::CoverFrom(_))
+        firsts: (matches!(mode, Mode::Cover | Mode::CoverFrom(_)) && compiled.history.is_none())
             .then(|| Firsts::new(program.actions.len())),
     };
     let por_active = !compiled.por_candidates.is_empty();
@@ -1931,7 +1935,7 @@ fn run(
             // A search the budget stopped still covers what it reached; what it didn't is
             // reported as not reached within the budget, not as unreachable.
             if cover && (outcome == Outcome::Ok || search.budget_spent) {
-                match search.cover() {
+                match search.cover(mode) {
                     Ok(mut found) => {
                         found.complete = !search.budget_spent;
                         found.depth = depth as usize;
@@ -3069,11 +3073,81 @@ impl<'a> Search<'a, '_> {
         }
     }
 
+    /// Visit the kept frontiers in BFS order, including the last complete
+    /// frontier at a budget stop. Each state is distinct and contributes at
+    /// most one hit, even when several map keys satisfy the read.
+    fn history_cover(&mut self, limit: usize) -> Result<Coverage, String> {
+        let shared = self.shared;
+        let compiled = shared.compiled;
+        let probe = compiled.history.as_ref().ok_or("missing history probe")?;
+        let layout = &compiled.code.layout;
+        let visible: Vec<_> = shared
+            .program
+            .state_fields()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| (!f.is_ghost()).then_some(i))
+            .collect();
+        let mut projected = rustc_hash::FxHashSet::default();
+        let mut coverage = Coverage::default();
+        for level in 0..self.frontiers.len() {
+            let frontier = self.frontiers[level].clone();
+            for (index, &id) in frontier.iter().enumerate() {
+                if index.is_multiple_of(4096) && !shared.check_memory(0) {
+                    return Err(crate::memory::OUT_OF_MEMORY.to_string());
+                }
+                // SAFETY: this frontier contains only IDs in this stage's seen set.
+                let got = unsafe { shared.seen.state(id) };
+                let cur = &as_words(&got)[..compiled.vars];
+                projected.insert(
+                    visible.iter().flat_map(|&i| layout.slots(i, cur)).copied().collect::<Vec<_>>(),
+                );
+                if coverage.witnesses.len() == limit {
+                    continue;
+                }
+                let mut hit = None;
+                self.walk
+                    .run(&mut self.heap, probe, cur, &mut |_, _, emitted| {
+                        let site = &compiled.code.sites[emitted.site as usize];
+                        let action = ActionId(site.action);
+                        let args = match site.args.as_slice() {
+                            [] => vec![],
+                            [Arg::Reg(r)] => {
+                                let ty = shared.program.actions[action.index()].locals[1].ty;
+                                vec![decode(
+                                    shared.program,
+                                    shared.store,
+                                    emitted.regs[*r as usize],
+                                    ty,
+                                )]
+                            }
+                            _ => return Err(Error::new("invalid history probe arguments")),
+                        };
+                        hit = Some((action, args));
+                        Ok(false)
+                    })
+                    .map_err(|e| e.message)?;
+                if let Some((action, args)) = hit {
+                    let mut trace = self.trace(level, id);
+                    trace.push(State { action: Some(action), args, fields: self.fields(cur) });
+                    coverage.witnesses.push((action, trace));
+                }
+            }
+        }
+        coverage.projected_distinct = Some(projected.len() as u64);
+        Ok(coverage)
+    }
+
     /// For each action a step of `next` can be named by, the step of least position that takes
     /// it, and a shortest behavior through it; and the actions no reachable state takes. It
     /// runs `next` again on each level's states in TLC's order, stopping once every action has
     /// a step, so a model whose actions are all reachable early costs little.
-    fn cover(&mut self) -> Result<Coverage, String> {
+    fn cover(&mut self, mode: Mode<'_>) -> Result<Coverage, String> {
+        if let Mode::CoverFrom(seeds) = mode
+            && seeds.probe.is_some()
+        {
+            return self.history_cover(seeds.limit);
+        }
         let shared = self.shared;
         let (program, compiled) = (shared.program, shared.compiled);
         // Under a symmetry each level holds one state of each key: the state found at its least

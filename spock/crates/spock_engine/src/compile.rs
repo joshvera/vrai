@@ -481,6 +481,7 @@ pub(crate) struct CompileOptions {
     pub(crate) ops: bool,
     /// Compile the ample-set candidates of partial-order reduction (`crate::por`).
     pub(crate) por: bool,
+    pub(crate) history: Option<ActionId>,
 }
 
 /// Whether the state's struct fields are laid out as their fields (`crate::layout`): not
@@ -517,7 +518,7 @@ pub(crate) fn compile_with_options(
     opts: CompileOptions,
     tiered: bool,
 ) -> R<Compiled> {
-    let CompileOptions { arms, gates, ops, por } = opts;
+    let CompileOptions { arms, gates, ops, por, history } = opts;
     let model = &program.model;
     for def in &program.types {
         if matches!(def.kind, TypeDefKind::Abstract) {
@@ -559,6 +560,7 @@ pub(crate) fn compile_with_options(
     c.gates = gates;
     let next = c.action_entry(model.next, true)?;
     c.gates = None;
+    let history = history.map(|id| c.action_entry(id, true)).transpose()?;
     let log = model.log.map(|id| c.log_entry(id)).transpose()?;
     // Arms are the steps' decisions: the checks below (invariants, properties, constraints)
     // compile none. A recursive function, compiled once below, has its arms whoever calls it.
@@ -632,6 +634,7 @@ pub(crate) fn compile_with_options(
         [&assumptions, &invariants, &initial, &step_properties, &constraints, &step_constraints];
     let entries = [init, next]
         .into_iter()
+        .chain(history)
         .chain(log.iter().map(|p| p.entry))
         .chain(
             por_candidates.iter().flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
@@ -656,6 +659,7 @@ pub(crate) fn compile_with_options(
         vars,
         init,
         next,
+        history,
         log,
         assumptions,
         types,

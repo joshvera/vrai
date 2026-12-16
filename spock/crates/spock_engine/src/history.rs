@@ -8,7 +8,14 @@ use crate::{
     word::Word,
 };
 
+use spock_ir::{
+    Action, ActionId, Builtin, CarrierPath, CoverGoal, Domain, Expr, ExprKind, Local, LocalId,
+    Program, Step, Type,
+};
+
 pub(crate) struct Seeds<'a> {
+    pub probe: Option<ActionId>,
+    pub limit: usize,
     pub roots: Option<&'a [State]>,
 }
 
@@ -57,6 +64,71 @@ pub(crate) fn encode(layout: &Layout, heap: &mut Heap, state: &State) -> Result<
     Ok(slots)
 }
 
+/// Compile an observation separately from next. It can neither enable a
+/// deadlocked workload nor interfere with its real step constraints.
+fn augment(p: &mut Program, goal: &CoverGoal) -> ActionId {
+    let span = goal.span;
+    let state = p.intern(Type::Def(p.state));
+    let this = Expr { kind: ExprKind::Local(LocalId(0)), ty: state, span };
+    let mut locals = vec![Local { name: "self".into(), ty: state, span }];
+    let (CarrierPath::Field(i) | CarrierPath::Keyed(i)) = goal.carrier;
+    let ty = p.state_fields()[i as usize].ty;
+    let field = Expr { kind: ExprKind::Field(Box::new(this.clone()), i), ty, span };
+    let mut domain = None;
+    let receiver = if let Type::Map(key, value) = *p.ty(ty) {
+        locals.push(Local { name: "key".into(), ty: key, span });
+        domain = Some(Domain::Set(Expr {
+            kind: ExprKind::Builtin(Builtin::Keys, vec![field.clone()]),
+            ty: p.intern(Type::Set(key)),
+            span,
+        }));
+        let k = Expr { kind: ExprKind::Local(LocalId(1)), ty: key, span };
+        Expr { kind: ExprKind::Index(Box::new(field), Box::new(k)), ty: value, span }
+    } else {
+        field
+    };
+    let boolean = p.intern(Type::Bool);
+    let read = Expr { kind: ExprKind::Call(goal.pred, vec![receiver]), ty: boolean, span };
+    let cond = Expr { kind: ExprKind::Builtin(Builtin::Defined, vec![read]), ty: boolean, span };
+    let probe = ActionId(p.actions.len() as u32);
+    p.actions.push(Action {
+        name: format!("{}@history", goal.name),
+        params: locals.len() as u32,
+        locals: locals.clone(),
+        body: Step::If {
+            cond,
+            then: Box::new(Step::Yield(this.clone())),
+            otherwise: Box::new(Step::Stop),
+        },
+        span,
+        op: None,
+    });
+    let Some(domain) = domain else { return probe };
+    // The tail call exposes the winning key as the stutter's argument.
+    let entry = ActionId(p.actions.len() as u32);
+    let key = Expr { kind: ExprKind::Local(LocalId(1)), ty: locals[1].ty, span };
+    locals.push(Local { name: "observed".into(), ty: state, span });
+    let result = Expr { kind: ExprKind::Local(LocalId(2)), ty: state, span };
+    p.actions.push(Action {
+        name: format!("{}@keys", goal.name),
+        params: 1,
+        locals,
+        body: Step::OneOf {
+            local: LocalId(1),
+            domain,
+            then: Box::new(Step::Bind {
+                local: LocalId(2),
+                action: probe,
+                args: vec![this, key],
+                then: Box::new(Step::Yield(result)),
+            }),
+        },
+        span,
+        op: None,
+    });
+    entry
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,8 +154,11 @@ mod tests {
             [8, 3, 3].map(|n| State { fields: vec![Value::Int(n)], action: None, args: vec![] });
         for workers in [1, 4] {
             let options = Options { workers, progress: false, ..Options::exact() };
-            let (report, _) =
-                crate::search::cover_from(&p, &options, &Seeds { roots: Some(&roots) });
+            let (report, _) = crate::search::cover_from(
+                &p,
+                &options,
+                &Seeds { roots: Some(&roots), probe: None, limit: 1 },
+            );
             assert_eq!(report.outcome, Outcome::Ok);
             assert_eq!(report.distinct, 2);
         }
