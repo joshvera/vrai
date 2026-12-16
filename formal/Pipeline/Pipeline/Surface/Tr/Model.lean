@@ -166,7 +166,7 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
     | .mk (.quant .all (.mk pat dom _ :: bs) body) sp' =>
       let (d, c, _) ← binderDom 1000 .empty Γ cx pat.sp dom
       let t ← setElem "fairness" d.ty
-      let (v, lets, cx') ← bindPat (Φ := .empty) 1000 cx pat c t
+      let (v, lets, cx') ← bindPat (Φ := .empty) 1000 (cx.quantScope pat) pat c t
       if !lets.isEmpty then throw "translator: fairness over a pattern"
       let elems : List (Tm .empty Γ t) ← closedElems "fairness" t d.tm.e
       let inner ← trFairIn sp fuel (Γ.extend v t) cx' (.mk (.quant .all bs body) sp')
@@ -179,7 +179,7 @@ def trFairIn (sp : Steps) : Nat → (Γ : TyEnv) → Cx → SExpr → E (List (T
         throw s!"translator: fairness: {key} takes parameters"
       let .mk stmts tail _ := f.body
       if !stmts.isEmpty then throw s!"translator: fairness: {key} has statements"
-      trFairIn sp fuel Γ { cx with unit := u, key, fn := f.name.text } tail
+      trFairIn sp fuel Γ { cx with unit := u, key, fn := cx.freshScope f.name.text } tail
     | _ => throw "translator: fairness: not a list of fairness conditions"
 
 def trFair (S : Ty) (fuel : Nat) (Γ : TyEnv) (cx : Cx) (e : SExpr) : E (List (TFair .empty Γ S)) :=
@@ -302,10 +302,10 @@ def statePred (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (ref : SExpr) :
 
 /-- The step a function `check` resolved takes, read by `sp`. -/
 def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnItem × Nat × String)
-    (Γ : TyEnv) (withSelf : Bool) : E (sp.F Γ) := do
+    (Γ : TyEnv) (withSelf : Bool) (scope : Cx → Cx) : E (sp.F Γ) := do
   let (f, u, key) := fu
   let fname := f.name.text
-  let cx : Cx := { st, unit := u, key, fn := fname, stack := [fname] }
+  let cx := scope { st, unit := u, key, fn := fname, stack := [fname] }
   let cx ← if withSelf then cx.checkedState f else pure cx
   let .mk stmts tail _ := f.body
   trBlockA 1000 .empty Γ cx _ sp.alg sp.out stmts tail
@@ -313,7 +313,7 @@ def stepIn (sp : Steps) (st : _root_.Surface.Check.St) (fu : _root_.Surface.FnIt
 /-- The action of a function `check` resolved. -/
 def stepActOf (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) (fu : _root_.Surface.FnItem × Nat × String)
     (Γ : TyEnv) (withSelf : Bool) : E (Ta .empty Γ S) :=
-  stepIn (Steps.act S) st fu Γ withSelf
+  stepIn (Steps.act S) st fu Γ withSelf (fun cx => cx)
 
 /-- A predicate of a step, `fn f(self, next: State) -> Bool` of a function `check` resolved,
 over `self` and `next` (`elabStepPred`). -/

@@ -1,0 +1,8 @@
+struct Cell { enabled: Bool, count: Int }
+impl Cell {
+    action begin() -> Cell { Cell { count: 0, enabled: true } }
+    action reset() -> Cell { Cell { enabled: false, count: 7 } }
+    action keep(self) -> Cell { self }
+}
+spec normal { init = Cell::begin; next = Cell::keep; }
+spec alternate { init = Cell::reset; next = Cell::keep; }

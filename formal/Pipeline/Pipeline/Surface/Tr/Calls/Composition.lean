@@ -15,6 +15,14 @@ key alone does not protect caller variables in a synthetic scope. -/
 def CallerVar (cx : Cx) (v : Var) : Prop :=
   v ∈ cx.locals.map Prod.snd ∨ cx.self = some v
 
+/-- Inlining obtains the disjointness premise from the actual scope. -/
+theorem enter_avoids (cx : Cx) (key : String) (u : Nat) (x : String) :
+    ¬ CallerVar cx ((enter cx key u).name x) := by
+  intro hit
+  apply cx.freshScope_avoids key x
+  apply List.mem_append_left
+  simpa [CallerVar, enter, Cx.name] using hit
+
 mutual
 inductive Form : Cx → (Δ : TyEnv) → Nat → SExpr → Term Δ → Prop where
   | int {cx : Cx} {Δ : TyEnv} {k s} (n : Int) (plain : cx.wantAtRec cx.unit s = none)

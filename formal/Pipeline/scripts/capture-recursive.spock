@@ -1,0 +1,12 @@
+fn down(__args: Int, y: Int) -> Int {
+    if __args == 0 { y } else { down(__args - 1, y) }
+}
+struct S { n: Int }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action next(self) -> S { S { n: down(1, 7) } }
+}
+model mc {
+    init = S::init;
+    next = S::next;
+}

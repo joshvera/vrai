@@ -16,15 +16,85 @@ visit to Z ([ledger](approximation-ledger.tsv#L92), rows 92, 125, 128, 131, 134)
 | Z, Z | `([0,0], false)` | 0, 0 | ok, 5 |
 | X, Z under `require false` | `([], false)` | none | ok, 1 |
 
-Predictions use `d909990f`. Only the last column is measured. Spock 0.15.0
-(`2bd1c24`) ran uncached with one worker, deadlock off and no invariants
-for these rows. JSON `generated` includes init and all levels (Z,Z runs twice).
+The original predictions used `d909990f`. Only the last column was measured
+in that experiment. Spock 0.15.0 (`2bd1c24`) ran uncached with one worker,
+deadlock off and no invariants for these rows.
+JSON `generated` includes init and all levels (Z,Z runs twice).
 
 The [12 specs](any-error/) cover four table rows, X,X, three invariant
 cases, constraint and init errors, and two nested choices.
 [`just docs/research/any-error/replay`](any-error/justfile) compares
 [recorded results](any-error/observed.tsv) with the [release build](../../README.md#build)
 or a supplied absolute Spock path.
+
+## Spock 0.18 differential
+
+[Experimental run](https://github.com/joshvera/vrai/actions/runs/49716226533) on
+[f53860cc](https://github.com/joshvera/vrai/commit/f53860cc7283fb2e05f1980771b41edfb14e29b4), based on
+`d8c90c30`. Run [`just docs/research/any-error/agreement`](any-error/justfile)
+on a hosted Linux runner with Rust 1.97 and the repository’s Lean toolchain.
+It builds the release CLI and both export tools before adding a test-only VM
+sink in the disposable build. The original 12 [observations](any-error/observed.tsv)
+remain the 0.15 baseline.
+
+**Safety.** The default and interpreted CLI runs, IR replay and source
+replay agreed on pass/fail for all 20 fixtures. The CLI ran with one worker,
+caching off, reductions off and deadlock checks off. All 12 original cases
+matched the recorded exit, outcome, counts, cause, location and detail.
+
+**Diagnostic.** The [driver](any-error/agreement.py) reads the ordered IR
+events in search order, including checks of successors that constraints
+exclude. Both CLI modes matched the first outcome of the replay
+in all 20 cases.
+
+| First outcome | Fixtures |
+| --- | --- |
+| Safe | `zz`, `off`, `nestedok`, `binder_fit`, `binder_empty`, `binder_disabled`, `excluded_clean` |
+| Overflow in next | `xz`, `zx`, `xx`, `nested`, `posxz`, `mixed`, `binder_first`, `binder_last`, `binder_min` |
+| Invariant failure | `poszx`, `excluded` |
+| Division by zero | `init` during initialization, `constraint` evaluating the successor constraint |
+
+The source fault bit cannot identify the first failure. For example, both
+`posxz` and `poszx` have `([0], true)`. The CLI reports overflow for the
+first and the violated invariant for the second. In `excluded`, 0 still
+violates the invariant even though the constraint keeps it out of the queue.
+In `excluded_clean`, both arms yield 0 and there is no invariant. The CLI
+counts three generated states (init plus two zeros) and one distinct state.
+
+**Candidate order.** The [VM sink](../../spock/crates/spock_engine/bench/choice_probe.rs)
+accepts every yield during initialization and the first expansion. Its
+values equal the IR prefix before the first error, including duplicates.
+The [Lean probe](../../formal/Pipeline/ChoiceAgreement.lean) also checks
+`runAction` against the first error or the complete list on success.
+For integer overflow we compare the error kind without the computed
+out-of-range integer in Lean’s message.
+
+| First expansion | VM yields before overflow | Source values with fault bit set |
+| --- | --- | --- |
+| `xz`, `posxz` | none | 0 |
+| `nested` | 0 | 0, 0, 0 |
+| `mixed` | 2 | 2, 3 |
+| `binder_first` | none | MAX |
+
+The other 15 agree on yielded values at the first expansion or init failure.
+In `xx` both arms fault. Only the IR event list exposes both faults.
+In `binder_first`, subtracting −1 from MAX overflows, then subtracting
+0 returns MAX. Clearing only the source fault bit makes that self-loop
+spuriously safe. The comparison rejects this mutation
+at the safety check, before comparing lists.
+
+**Scope.** The source side runs `Source.lean`’s ordered evaluation and
+`Domains.choose` on the parser graph. For these inline models the probe
+handles literal division in init and the two predicate shapes explicitly.
+It compares the predicate results with `Ctx.predicate`. The IR side runs
+`actionProg` on the independently exported program. A small driver explores
+the fixture states from init. [Hand-derived cases](any-error/cases.py) bound
+the state inputs and pin the event order. Reaching an unlisted value fails.
+This is fixture evidence for keeping faults fatal. It proves no general
+equivalence and admits no models. The 206 binder models overlap the 228
+nonliteral cases. [#383](https://github.com/joshvera/vrai/pull/383) did not refresh
+the whole-model census, so there is no measured marginal admission count
+at `d8c90c30`.
 
 ## What survives in Lean
 

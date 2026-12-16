@@ -124,6 +124,113 @@ The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
 
+**Lexical binding (#387).** Helper arguments read the caller's locals even
+after translation has introduced earlier formals. The inliner reserves a
+prefix disjoint from live target names, including aliases, the receiver and
+locals needed when suspended callers resume. Nested actions inherit those
+reservations without inheriting the caller's source lookup table. A recursive
+call unpacks its arguments from a temporary whose name contains `$`, outside
+the source identifier alphabet.
+Resolution and recursion still use the original function key. Quantifiers
+translate their domain in the outer scope and give a shadowing binder a
+fresh target. In [capture.spock](../formal/Pipeline/scripts/capture.spock),
+the second argument of `fair(1, x)` must read the quantified 7.
+[capture-relay.spock](../formal/Pipeline/scripts/capture-relay.spock)
+reads that 7 after a nested action binds its own `x`.
+[capture-recursive.spock](../formal/Pipeline/scripts/capture-recursive.spock)
+returns 7 even with a formal named `__args`. The `experimental-fragment`
+recipe evaluates these next and fairness actions. The Pipeline recipe
+`binder-graphs` takes the path to `surface_ast_dump` and compares the corpus
+against the translator at `d8c90c30`. It reports exact matches separately
+from changes to bound names and checks that both captured fairness cases
+fail the comparison.
+
+The integer guard proofs distinguish a fresh quantifier binding from
+locals retained in the enclosing scope. [Domains.outerRead](../formal/Pipeline/Pipeline/Surface/Tr/Domains/Universal.lean)
+preserves the original target of each unrelated local using its recorded
+resolution, lookup and type. The `experimental-binders` recipe checks
+`all x in 0..=1 { x < y }` with an outer `x = 12`. The same translated
+term returns true for `y = 2` and false for `y = 1`.
+
+Effect substitution puts the suspended workload under handler bindings.
+The translator reserves the handler's hidden names for init, next and
+fairness, including nested actions. Both translation and the direct reading
+check `wfB` and `fwfB` before exposing the substituted model. In
+[capture-effect.spock](../formal/Pipeline/scripts/capture-effect.spock),
+`experimental-fragment` checks that both readings clear node 0 while
+the handler sends to node 1. It also checks that a typed collision in
+either next or fairness prevents a direct reading.
+
+**Experimental graph batches (#248).** [Whole2.combined](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Composition.lean)
+runs `accept` in input order and pairs every output with the corresponding
+source request. [Job.original](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Batch.lean)
+uses `Whole.combined` unchanged. The second case checks each selected model
+against its original graph. A claim about one model gives no guarantee for
+an unchecked sibling. Files, models and specs can coexist. A model selects
+one spec, possibly imported, or supplies its actions directly.
+
+[Selection](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Selection.lean)
+requires the checked entries to agree with a model without a base. The new
+plan consists of qualified init and next references in order and an optional
+deadlock flag. It checks the declarations, recording sites, spec lookup and
+owning unit. [Kept](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Model.lean)
+fixes both translated actions, deadlock, state spelling and all remaining
+metadata. It allows no ignored setting or extra predicate.
+
+[Mixed layouts](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Layout.lean)
+use #379. Integers, booleans and nullary variants do not generate implicit
+range predicates. The initializer currently supports integer and Boolean
+literals, with one write per field in any order. Next can return the receiver.
+For a single integer field it can also match the field against integer
+patterns and a final wildcard. Arms can nest unbound alternatives, return the
+receiver, or call a method constructing the record from an integer parameter.
+This is translation coverage only. Choice errors and successor semantics
+are unchanged.
+
+[Pair.both](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Pair.lean)
+covers two models using different specs from a second file. The two
+initializers differ in order and values. The deadlock settings differ too.
+[Plant.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Plant.lean)
+covers `specs/fair_recovery.spock plant`, including all three calls to
+`State::move_to`. The theorem leaves unused declarations in place.
+Both results require the recording checker run and explicit table facts.
+The executable checks observe these inputs and the parser agreement.
+None of the proofs assumes translator success.
+
+The [controls](../formal/Pipeline/scripts/Whole2Test.lean) run with
+`experimental-whole-batch` under `experimental-preservation`. For the full
+census, `whole-model-refusals` takes the matching `surface_ast_dump` path
+and a JSONL output path in `formal/Pipeline`. It checks the two-file fixture
+and the complete plant graph against the parser and removes a helper
+resolution to check that translation fails. Of 264 inventory models,
+**one** survives the two-action filter and has a coverage witness. The two
+imported test models are outside the inventory.
+
+The [diagnostic](research/whole_model.py) records all applicable baseline
+structural refusals and feature families per model. It follows effective
+settings and reachable helper bodies. The 229 spec-count refusals comprise
+214 without a declared spec and 15 with multiple specs. Two more models
+declare a spec but supply inline actions. Counts overlap across columns.
+The old record test rejects 190 layouts and 74 record counts.
+There are 168 multiple-model and 43 multi-file cases.
+
+For planning, count each distinct feature family once and exclude the 104
+models with observed ignored requests. Enumerate unions of requirements
+through cost 19. An optimal bundle needs no feature outside the union of
+the models it unlocks. These are projections at the diagnostic's granularity.
+They do not establish sufficiency, translation cost or a theorem for the
+other models.
+
+| Families | Maximum projected models | Example |
+| --- | ---: | --- |
+| 7 | 1 | `sums_even.mc` (stateless) |
+| 8 | 1 | `fair_recovery.plant` or `die_hard.die_hard` (stateful) |
+| 11 | 2 | `hour_clock.hc` and `hc2` |
+| 13 | 3 | `ab_correctness.two_data`, `asynch_interface.three_data`, `channel.three_data` |
+| 15 | 4 | Previous three plus `die_hard.die_hard` |
+| 17 | 5 | Add `hour_clock.hc` |
+| 19 | 6 | Add `hour_clock.hc2` |
+
 **Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
 evaluates positional integer arguments in the caller and runs one resolved helper body
 in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
