@@ -87,8 +87,21 @@ spock-cli-lint:
     cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
 
 diagnostics-help:
-    cd spock && cargo +1.97 test --locked -p spock-cli --test diagnostics_cli
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --test diagnostics_cli
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    name=diagnostics_require_the_experimental_feature
+    check_help() {
+        # Cargo also succeeds when the integration target contains no matching test.
+        cargo +1.97 test --locked -p spock-cli --test diagnostics_cli "$@" -- --exact "$name" --format pretty --color never |
+            awk -v expected="test $name ... ok" '
+                { print }
+                $0 == expected { passed = 1 }
+                END { if (!passed) { print "Missing test result: " expected > "/dev/stderr"; exit 1 } }
+            '
+    }
+    check_help
+    check_help --features experimental-diagnostics
 
 # Compare the ordinary CLI with a clean base worktree, in both feature configurations.
 [private]
