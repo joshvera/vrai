@@ -155,8 +155,11 @@ model m {
         let source = FORK
             .replace("any Reads", "Map<Key, any Reads>")
             .replace("n: 0, #reads: h", "n: 0, #reads: { k -> h for k: Key }")
-            .replace("self.#reads.record", "self.#reads[2].record")
-            .replace("#reads: h }", "#reads: self.#reads.update(2, h) }")
+            .replace(
+                "let (h, _) = self.#reads.record",
+                "let at = 2; let (h, _) = self.#reads[at].record",
+            )
+            .replace("#reads: h }", "#reads: self.#reads.update(at, h) }")
             .replace("Reads::started, Reads::done", "Reads::empty, Reads::empty, Reads::done");
         let p = common::load(&source, "m");
         let a = stages(&p, 1, 1, 10);
@@ -203,5 +206,39 @@ model m {
         let p = common::load(&source, "m");
         let c = cover::cover(&p, &options(1, 10), &[Family::History]).1.unwrap();
         assert_eq!(c.unsupported, [(Family::History, Unsupported::Symmetry)]);
+    }
+
+    const TOY: &str = include_str!("fixtures/history_read_index.spock");
+
+    #[test]
+    fn ladder_beats_flat_at_the_same_total_budget() {
+        let p = common::load(TOY, "m");
+        let mut flat = p.clone();
+        flat.model.covers.drain(..3);
+        let budget = 125;
+        assert!(matches!(
+            stages(&flat, 1, 1, 4 * budget)[0].status,
+            Status::BudgetExhausted { .. }
+        ));
+        for k in [8, 16, 24, 32, 48, 64, 96] {
+            let a = stages(&p, 1, k, budget);
+            for goal in &a {
+                println!(
+                    "k {k} stage {} {:?} depth {} distinct {} projected {} hits {}",
+                    goal.stage,
+                    goal.status,
+                    goal.depth,
+                    goal.distinct,
+                    goal.projected_distinct,
+                    goal.witnesses.len()
+                );
+            }
+            if let Some(w) = a[3].witnesses.first() {
+                assert_eq!(a, stages(&p, 4, k, budget));
+                replay(&p, &w.trace);
+                return;
+            }
+        }
+        panic!("ladder missed the stale answer");
     }
 }

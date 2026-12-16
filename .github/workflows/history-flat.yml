@@ -16,6 +16,7 @@ on:
       - spock/crates/spock_check/tests/ghost_carriers.rs
       - spock/specs/history_read_index.spock
       - spock/crates/spock_engine/tests/history.rs
+      - spock/crates/spock_engine/tests/fixtures/history_read_index.spock
       - .github/workflows/history-flat.yml
 permissions:
   contents: read
