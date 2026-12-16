@@ -169,6 +169,23 @@ resolution to check that translation fails. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
 
+**Experimental stateless model (#248).**
+[SumsEven.complete](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Model.lean)
+covers the original `specs/sums_even.spock mc` graph with variable integer
+bound and divisor. Given a successful recording check and the
+[table facts](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Source.lean),
+it proves acceptance and exact typed output. The effective model supplies
+both reads of `MAX_NAT` and the two ordered assumptions. The second quantifies
+over an inclusive range and calls `even` with the bound variable added to itself.
+The result has no state actions, ignored requests or property errors.
+This proves translation only. It does not enumerate the
+range or establish either assumption.
+
+`experimental-sums-even` audits the theorem and exercises mutations, including
+a child overriding an inherited value. `whole-model-refusals` checks the
+parser graph and recording facts before counting this instance separately
+from the two-action filter. Synthetic models never enter the count.
+
 The [diagnostic](research/whole_model.py) records all applicable baseline
 structural refusals and feature families per model. It follows effective
 settings and reachable helper bodies. The 229 spec-count refusals comprise
