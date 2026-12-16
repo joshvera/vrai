@@ -261,6 +261,13 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Verified 20 assumption axiom reports' "$tmp/assumptions"
     grep -Fxq 'Checked ordered assumptions, outcomes, mutations and 8 predicate signatures' "$tmp/assumptions"
     grep -Fxq 'Assumptions 75/119 (39 first + 36 after atoms), 3 atom only, 0 new admissions' "$tmp/assumptions"
+    lake build Pipeline.Surface.Tr.Whole.Records.TemporalAssembly
+    sed -E '/(action advance|fn ok|fn edge)\(/ { s/\(self/(s: State/; s/self\./s./g; }' scripts/whole_temporal.spock > "$tmp/named.spock"
+    "$dump" scripts/whole_temporal.spock > "$tmp/receiver"
+    (cd "$tmp" && "$dump" named.spock) > "$tmp/named"
+    lake env lean -j1 --run scripts/WholeTemporalTest.lean "$tmp/graphs" "$tmp/receiver" "$tmp/named" | tee "$tmp/temporal"
+    grep -Fxq 'Checked four temporal receiver pairs, Boolean result, mixed requests and mutations' "$tmp/temporal"
+    grep -Fxq '67/264 reached record checks (61 prior + 6 temporal), no new whole-model proofs counted' "$tmp/temporal"
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.Families.RecordMatchModel Pipeline.Surface.Tr.Families.Flat Pipeline.Surface.Tr.Whole.Example
