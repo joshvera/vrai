@@ -1164,7 +1164,8 @@ def inlineFn : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → String → Opt
         | none => pure none
       let ⟨a', arg⟩ ← packed Φ' self'
       if h : a' = a then
-        let xa := callee.name "__args"
+        -- The tuple remains live while its components become source formals.
+        let xa := callee.temp "args"
         let names : List (Var × Option String) :=
           (match f.selfParam with | some _ => [(callee.name "self", none)] | none => []) ++
           f.params.map fun (.mk p _ _) => (callee.name p.text, some p.text)
@@ -1454,8 +1455,11 @@ def inlineA : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → (F : TyEnv → 
     let ret ← cx.lay retC
     if ← natDest retC then throw s!"translator: not yet the action {fname} to Nat"
     let argCs := match f.selfParam with | some _ => params.drop 1 | none => params
+    -- Nested actions wrap the caller's continuation in their own lets.
+    -- Reserve the whole chain even when this callee has no parameters.
     let callee : Cx := { st := cx.st, unit := u, key, fn := cx.freshScope rid, stack := rid :: fname :: cx.stack,
-                         recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts }
+                         recs := cx.recs, tempDepth := cx.tempDepth, consts := cx.consts,
+                         reserved := cx.live }
     let .mk stmts tail _ := f.body
     match f.selfParam, recv, ptys with
     | some _, some recv, _ :: pts =>

@@ -18,7 +18,10 @@ def CallerVar (cx : Cx) (v : Var) : Prop :=
 /-- Inlining obtains the disjointness premise from the actual scope. -/
 theorem enter_avoids (cx : Cx) (key : String) (u : Nat) (x : String) :
     ¬ CallerVar cx ((enter cx key u).name x) := by
-  simpa [CallerVar, enter, Cx.name, Cx.live] using cx.freshScope_avoids key x
+  intro hit
+  apply cx.freshScope_avoids key x
+  apply List.mem_append_left
+  simpa [CallerVar, enter, Cx.name] using hit
 
 mutual
 inductive Form : Cx → (Δ : TyEnv) → Nat → SExpr → Term Δ → Prop where

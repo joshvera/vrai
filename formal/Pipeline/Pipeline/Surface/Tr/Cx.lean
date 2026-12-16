@@ -51,6 +51,9 @@ structure Cx where
   key : String := ""
   /-- Lexical depth of generated scopes, independent of the recursion allowance. -/
   tempDepth : Nat := 0
+  /-- Variables needed when an enclosing action resumes. They constrain
+  allocation without making the caller's locals visible in the callee. -/
+  reserved : List Var := []
 
 mutual
 /-- Whether a type mentions `Nat` other than through a named type. -/
@@ -91,9 +94,8 @@ def wantAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
 
 def name (cx : Cx) (x : String) : Var := cx.fn ++ "." ++ x
 
-/-- The target variables a later argument can still read. Include aliases,
-not just the names obtained by prefixing the source spellings. -/
-def live (cx : Cx) : List Var := cx.locals.map Prod.snd ++ cx.self.toList
+/-- Targets a later argument or suspended continuation can still read. -/
+def live (cx : Cx) : List Var := cx.locals.map Prod.snd ++ cx.self.toList ++ cx.reserved
 
 /-- Reserve a whole namespace before inlining. Keep existing names when
 possible. On collision use more dollars than any live target contains.

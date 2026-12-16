@@ -62,7 +62,7 @@ structure Target where
 def Target.context (d : Target) (cx : Cx) : Cx :=
   { st := cx.st, unit := d.unit, key := d.key, fn := cx.freshScope d.key,
     stack := d.key :: d.decl.name.text :: cx.stack, recs := cx.recs, consts := cx.consts,
-    tempDepth := cx.tempDepth }
+    tempDepth := cx.tempDepth, reserved := cx.live }
 
 structure Definition (cx : Cx) (d : Target) : Prop where
   entry : cx.st.fnDefs.get? d.key = some (d.decl,d.unit)

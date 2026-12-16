@@ -18,6 +18,36 @@ fragment-build:
 fragment-check exporter mode="complete":
     lake env lean -j1 --run scripts/FragmentTest.lean --experimental-fragment {{quote(exporter)}} {{quote(mode)}}
 
+# Compare #387 with its merge base on exactly the same parser graphs.
+binder-graphs exporter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=d8c90c3047b03e6fe24544a18af82e616c9a197b
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    dump=$(realpath {{quote(exporter)}})
+    (cd ../../spock && git ls-files -z -- 'examples/*.spock' 'specs/*.spock' > "$tmp/files" && xargs -0 "$dump" < "$tmp/files") > "$tmp/graphs"
+    test "$(tr -cd '\0' < "$tmp/files" | wc -c)" -eq "$(wc -l < "$tmp/graphs")"
+    "$dump" scripts/capture.spock scripts/capture-relay.spock > "$tmp/controls"
+    test "$(wc -l < "$tmp/controls")" -eq 2
+    lake build Pipeline.Surface.Tr.Fx Surface.Json
+    # Put the old translator in its own namespace. Qualify Base's Expr
+    # because importing Fx also brings the erased surface Expr into scope.
+    {
+        echo 'import Pipeline.Surface.Tr.Fx'
+        echo 'import Surface.Json'
+        echo 'open Pipeline.Surface.Tr (alphaEq alphaFuel)'
+        for mod in Base Cx Pattern Expr Model Props Full Fx; do
+            git show "$base:formal/Pipeline/Pipeline/Surface/Tr/$mod.lean" |
+                sed -e '/^import /d' -e 's/^  e : Expr$/  e : TypedTLA.Expr/' \
+                    -e 's/^namespace Pipeline\.Surface\.Tr$/namespace Pipeline.Surface.Before/' \
+                    -e 's/^end Pipeline\.Surface\.Tr$/end Pipeline.Surface.Before/'
+            echo
+        done
+        cat scripts/BinderGraphs.lean
+    } > "$tmp/Compare.lean"
+    lake env lean -j1 --run "$tmp/Compare.lean" "$tmp/graphs" "$tmp/controls"
+
 # Set SLEAN_BIN to the absolute path of the installed slean 4.36.0-slean.1.4.0 bin/lean.
 # Use matching stock imports already built in this checkout. No download or fallback.
 # Experimental single-file feedback via SLEAN_BIN. Acceptance still requires stock Lean.
