@@ -33,7 +33,9 @@ def pattern (c : Cx) (binding : Bool) : Nat → CTy → Pattern → Result
       for ((p,a),i) in xs.zipIdx do pattern c binding (n-cost-i) a p
       budget c s (n+1-cost-xs.length) "pattern fields"
     match k with
-    | .wild | .int _ | .bool _ => pure ()
+    | .wild =>
+      if binding && (ctors c t).any (·.name == "_") then stop c s .refutableBinding "_"
+    | .int _ | .bool _ => pure ()
     | .bitVec raw => stop c s .bitPattern raw
     | .or _ => stop c s .nestedAlternative "alternative outside arm expansion"
     | .path p =>
@@ -57,37 +59,40 @@ private def boundedPow (base exponent : Nat) : Nat :=
   if base < 2 then base ^ exponent else cap (base ^ min exponent 13)
 
 private def sizeOfDomain (c : Cx) (s : Span) :
-    Nat → CTy → Except Problem (Option Nat)
+    Nat → CTy → Except Problem Nat
   | 0, _ => stop c s .bodyFuel "type domain"
   | n+1, t => do
     let size := sizeOfDomain c s n
     let productOf (ts : List CTy) := do
-      let mut acc := some 1
+      let mut acc := 1
       for a in ts do
         let b ← sizeOfDomain c s (n-1) a
-        acc := (fun x y => cap (x*y)) <$> acc <*> b
-      if acc.any (· > maxTyVals) then stop c s .productSize s!"product exceeds {maxTyVals}"
+        acc := cap (acc*b)
+      if acc > maxTyVals then stop c s .productSize s!"product exceeds {maxTyVals}"
       pure acc
     match t with
-    | .bool => return some 2
-    | .range lo hi => return (fun l h => cap (h-l+1).toNat) <$> boundValue c lo <*> boundValue c hi
-    | .set a => return boundedPow 2 <$> (← size a)
+    | .bool => return 2
+    | .range lo hi =>
+      let some l := boundValue c lo | stop c s .openEnumeration lo
+      let some h := boundValue c hi | stop c s .openEnumeration hi
+      return cap (h-l+1).toNat
+    | .set a => return boundedPow 2 (← size a)
     | .map k v =>
       let x ← size k
       let y ← size v
-      return (fun keys vals => boundedPow (vals+1) keys) <$> x <*> y
+      return boundedPow (y+1) x
     | .tuple ts => productOf ts
     | .option _ | .def_ _ =>
       if let .def_ i := t then
         match c.st.types[i]? with
         | some {kind := .struct fs, ..} => return ← productOf (fs.map (·.ty))
-        | some {kind := .atoms xs, ..} => return some xs.length
+        | some {kind := .atoms xs, ..} => return xs.length
         | some {kind := .variant _, ..} => pure ()
         | _ => stop c s .unenumerableType s!"type {i}"
-      let mut total := some 0
+      let mut total := 0
       for k in ctors c t do
         let a ← productOf (k.fields.map (·.ty))
-        total := (fun x y => cap (x+y)) <$> total <*> a
+        total := cap (total+a)
       return total
     | _ => stop c s .unenumerableType "no finite domain rule"
 
@@ -137,7 +142,7 @@ def domains (visit : ValueVisit) (c : Cx) (fuel : Nat) (mode : Mode) (bs : List 
     | .type _ =>
       bounds visit c s none (n-2) t
       let size ← sizeOfDomain c s (n-2) t
-      if mode == .sequence && size == some 0 then return false
+      if mode == .sequence && size == 0 then return false
     | .in_ e =>
       if let some (.seq _) := typed c e.sp then
         if mode == .sum then stop c e.sp .sequenceSum "sum over Seq"
@@ -149,9 +154,9 @@ def domains (visit : ValueVisit) (c : Cx) (fuel : Nat) (mode : Mode) (bs : List 
       visit c (n-2) e
       if mode == .sequence then
         match enumeration c e with
-        | .error msg => stop c e.sp .openEnumeration msg
-        | .ok (some 0) => return false
-        | .ok _ => pure ()
+        | .error msg | .ok (.fallback msg) => stop c e.sp .openEnumeration msg
+        | .ok (.closed 0) => return false
+        | .ok (.closed _) => pure ()
   return true
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits

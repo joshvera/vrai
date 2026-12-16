@@ -182,6 +182,11 @@ experimental-whole-batch:
     grep -Fxq 'Checked reached bodies and the production budget' "$log"
     grep -Fxq 'Checked mandatory enumeration and map choices' "$log"
     grep -Fxq 'Checked closed domain evaluation' "$log"
+    grep -Fxq 'Checked computed spreads, wildcards, mandatory domains and resolution writes' "$log"
+    grep -Fxq 'Checked unknown enumerations' "$log"
+    grep -Fxq 'Checked instance resolution collisions' "$log"
+    grep -Fxq 'Checked intrinsic classification' "$log"
+    grep -Fxq 'Checked 45 generated binder roles' "$log"
 
 # Experimental #248. Audit both stateless proofs and check the sums_even mutations.
 experimental-sums-even:

@@ -33,7 +33,7 @@ private def dest (go : Visit) (c : Cx) (fuel : Nat) (t : CTy) (e : Expr) : Resul
 
 private def pathValue (go : Visit) (c : Cx) (n : Nat) (p : Path) : Result := do
   budget c p.span n "path"
-  match resolved c p.span with
+  match ← resolution c p.span with
   | some (.const k) =>
     if c.consts.contains k then stop c p.span .constantCycle k
     let some d := c.st.consts.get? k | missing c p.span k
@@ -54,7 +54,7 @@ private def record (go : Visit) (c : Cx) (n : Nat) (s : Span) (p : Path)
     match v with
     | some e => dest go c (n-1) f.ty e
     | none =>
-      match resolved c x.span with
+      match ← resolution c x.span with
       | some (.const k) => stop c x.span .constantShorthand k
       | some (.atom ..) => stop c x.span .atomShorthand x.text
       | some (.local_ _) =>
@@ -65,14 +65,14 @@ private def record (go : Visit) (c : Cx) (n : Nat) (s : Span) (p : Path)
       | _ => missing c x.span "shorthand resolution"
   if let some b := base then atType go c n b
 
-private def actionKey (c : Cx) (e : Expr) : Option String := do
+private def actionKey (c : Cx) (e : Expr) : Except Problem (Option String) := do
   let s ← match e.k with
-    | .method _ m _ => some m.span
-    | .call (.mk (.path p) _) _ | .call (.mk (.genericPath p _ (some _)) _) _ => some p.span
-    | _ => none
-  let .fn k ← resolved c s | none
-  let .action .. ← c.st.callables.get? k | none
-  return k
+    | .method _ m _ => pure m.span
+    | .call (.mk (.path p) _) _ | .call (.mk (.genericPath p _ (some _)) _) _ => pure p.span
+    | _ => return none
+  let some (.fn k) ← resolution c s | return none
+  let some (.action ..) := c.st.callables.get? k | return none
+  return some k
 
 /-- Calls are visited in caller scope up to the declaration edge. Pure
 recursion cuts the edge at the active signature. Actions cannot do so. -/
@@ -115,7 +115,7 @@ private def call (go : Visit) (c : Cx) (n : Nat) (s : Span) (callee : Expr)
   let p ← match callee.k with
     | .path p | .genericPath p _ (some _) => pure p
     | _ => missing c s "callee path"
-  match resolved c p.span with
+  match ← resolution c p.span with
   | some (.fn k) => invoke go c (n-1) p.span k none args
   | some (.ctor t i) =>
     let some k := (ctors c t)[i]? | missing c s "constructor"
@@ -129,7 +129,7 @@ private def call (go : Visit) (c : Cx) (n : Nat) (s : Span) (callee : Expr)
       go c n (.action a)
       value go c (n-1) target
     | "maps", [.mk _ d,.mk _ r] => value go c (n-1) d; value go c (n-1) r
-    | _, _ => missing c s "call resolution"
+    | _, _ => stop c p.span .unclassifiedIntrinsic (Check.pathText p)
 
 private def flatChild (p : Pattern) : Bool :=
   match p with
@@ -204,7 +204,10 @@ tightest budget. The continuation uses the caller's original allowance. -/
 private def picks (go : Visit) (c : Cx) (n : Nat) (d r : Expr) : Result := do
   value go c (n-1) d
   value go c (n-1) r
-  if let .ok (some count) := enumeration c d then
+  match enumeration c d with
+  | .error msg => stop c d.sp .openEnumeration msg
+  | .ok (.fallback _) => pure ()
+  | .ok (.closed count) =>
     budget c d.sp (n-1-count) "closed map keys"
     if count > 0 then atType go c (n-1-count) r
 
@@ -232,7 +235,7 @@ private def block (go : Visit) (c : Cx) (fuel : Nat) (step : Bool) (b : Block) :
             | none => value go c (n-1) d
             n := n-1
             continue
-        if let some key := actionKey c e then
+        if let some key := ← actionKey c e then
           let _ ← annotation c true ann e
           if let some (.action _ t) := c.st.callables.get? key then pattern c true (n-2) t p
           go c (n-1) (.action e)
@@ -272,10 +275,10 @@ private def action (go : Visit) (c : Cx) (n : Nat) (e : Expr) : Result := do
     | .arms xs => for x in xs do go c left (.action x)
     | .block b => go c left (.block true b)
   | .method recv m args =>
-    if let some key := actionKey c e then invoke go c n m.span key (some recv) args
+    if let some key := ← actionKey c e then invoke go c n m.span key (some recv) args
     else value go c n e
   | .call _ args =>
-    if let some key := actionKey c e then invoke go c n e.sp key none args
+    if let some key := ← actionKey c e then invoke go c n e.sp key none args
     else value go c n e
   | _ => value go c n e
 
@@ -301,6 +304,24 @@ private def binary (go : Visit) (c : Cx) (n : Nat) (op : BinaryOp) (a b : Expr) 
   | .xor | .shl | .shr =>
     atType go c n a
     atType go c n b
+
+/-- A missing declaration alone is insufficient evidence of an intrinsic.
+Check the receiver, method and arity against the ordinary checker rules. -/
+private def intrinsic (t : CTy) (name : String) (arity : Nat) : Bool :=
+  let cast := name.startsWith "to_" && (Check.bvType? (name.drop 3).toString).isSome
+  match t, name, arity with
+  | .bv .., "to_int", 0 => true
+  | .bv .., _, 1 => (Check.bvModifier name).isSome
+  | .int, "to_nat", 0 | .range .., "to_nat", 0 => true
+  | .set _, "len", 0 | .set _, "is_empty", 0 | .set _, "subsets", 0
+  | .set (.set _), "flatten", 0 => true
+  | .set a, "min", 0 | .set a, "max", 0 => Check.isInt a
+  | .map .., "len", 0 | .map .., "is_empty", 0 | .map .., "keys", 0
+  | .map .., "contains_key", 1 | .map .., "remove", 1 | .map .., "update", 2
+  | .seq _, "len", 0 | .seq _, "is_empty", 0 | .seq _, "head", 0 | .seq _, "tail", 0
+  | .seq _, "elements", 0 | .seq _, "push", 1 | .seq _, "update", 2 | .seq _, "slice", 2 => true
+  | _, _, 0 => (Check.isBv t || Check.isInt t) && cast
+  | _, _, _ => false
 
 private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result := do
   let s := e.sp
@@ -331,7 +352,7 @@ private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result :=
     budget c s (n-xs.length) "map entries"
   | .struct p _ fs base => record go c n s p fs base
   | .field x f =>
-    if let some (.fn key) := resolved c f.span then
+    if let some (.fn key) := ← resolution c f.span then
       v x
       invoke go c n f.span key (some x) []
     else expected x
@@ -355,9 +376,12 @@ private def expression (go : Visit) (c : Cx) (left : Nat) (e : Expr) : Result :=
         atType go c (n-1) hi
         return
     value go c (n-1) recv
-    if let some (.fn key) := resolved c m.span then
+    if let some (.fn key) := ← resolution c m.span then
       invoke go c (n-1) m.span key (some recv) args
-    else for .mk _ x in args do atType go c (n-1) x
+    else
+      unless (typed c recv.sp).any (intrinsic · m.text args.length) do
+        stop c m.span .unclassifiedIntrinsic m.text
+      for .mk _ x in args do atType go c (n-1) x
   | .block b => go c n (.block false b)
   | .if_ cond yes (some no) => expected cond; go c (n-1) (.block false yes); expected no
   | .match_ x arms => matching go c n false x arms

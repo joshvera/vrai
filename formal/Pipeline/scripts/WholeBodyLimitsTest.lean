@@ -243,4 +243,142 @@ private def domainCall (denom : Int) : Graph :=
   observe "short-circuited local" (comprehension false skipped) (typeAt 134 145 (.set .bool))
   IO.println "Checked closed domain evaluation"
 
+-- A computed spread extends the target environment while evaluating the
+-- override. If the Bool local is captured by the Int base, the guard fails.
+private def spread (name : String) : Graph :=
+  let bind := Stmt.let_ (.mk (.path (path name 104)) (ident name 104).span) none
+    (.mk (.bool true) ⟨117,121⟩) ⟨100,122⟩
+  let base := Expr.mk (.struct (path "State" 156) []
+    [(ident "x" 162, some (.mk (.int 1) ⟨165,166⟩))] none) ⟨156,167⟩
+  let x := Expr.mk (.if_ (ref name 135) (.mk [] (.mk (.int 7) ⟨146,147⟩) ⟨145,148⟩)
+    (some (.mk (.int 0) ⟨152,153⟩))) ⟨132,153⟩
+  let tail := Expr.mk (.struct (path "State" 123) [] [(ident "x" 129, some x)] (some base)) ⟨123,168⟩
+  graph (ty "Int" 45) none (initBody := some (.mk [bind] tail ⟨99,174⟩))
+
+#eval observe "spread partner" (spread "normal") (typeAt 135 141 .bool)
+#eval observe "spread capture" (spread "__base") (typeAt 135 141 .bool)
+
+private def wildcard (tuple : Bool) : Graph :=
+  let p := Pattern.mk .wild ⟨118,119⟩
+  let v := Expr.mk (.int 7) ⟨124,125⟩
+  let pat := if tuple then Pattern.mk (.tuple [p,.mk (.path (path "a" 120)) ⟨120,121⟩]) ⟨117,122⟩ else p
+  let val := if tuple then Expr.mk (.tuple [v,.mk (.int 0) ⟨126,127⟩]) ⟨123,128⟩ else v
+  let bind := Stmt.let_ pat none val ⟨116,129⟩
+  graph (ty "Int" 45) (some (.mk (.block (.mk [bind] (ref "_" 135) ⟨115,138⟩)) ⟨115,138⟩))
+
+#eval observe "wildcard let" (wildcard false) (typeAt 135 136 .int)
+#eval observe "tuple wildcard" (wildcard true) (typeAt 135 136 .int)
+
+private def indexed (index : Int) : Graph :=
+  let seq := Expr.mk (.seq [.mk (.int 1) ⟨136,137⟩]) ⟨135,138⟩
+  comprehension false (.mk (.index seq (.mk (.int index) ⟨139,140⟩)) ⟨135,141⟩)
+
+#eval observe "bad closed index" (indexed 1) (typeAt 134 145 (.set .int))
+  (some (.openEnumeration, "translator: a sequence comprehension: not a closed set"))
+
+-- Equal types, equal path span, distinct resolution writes. The expression
+-- spans are intentionally distinct from the path spans.
+private def writes (second : String) : Graph :=
+  let bind (x : String) (o : Nat) := Stmt.let_ (.mk (.path (path x o)) ⟨o,o+1⟩)
+    none (.mk (.int 1) ⟨o+2,o+3⟩) ⟨o,o+4⟩
+  let lhs := Expr.mk (.path (path "a" 134)) ⟨133,135⟩
+  let rhs := Expr.mk (.path (path second 134)) ⟨138,140⟩
+  let body := Block.mk [bind "a" 117,bind "b" 123] (.mk (.binary .add lhs rhs) ⟨133,140⟩) ⟨115,142⟩
+  graph (ty "Int" 45) (some (.mk (.block body) ⟨115,142⟩))
+
+#eval observe "same resolution twice" (writes "a") (typeAt 133 135 .int)
+#eval show IO Unit from do
+  let .ok st := Check.checkModel (writes "b") "demo" true
+    | throw <| IO.userError "expected same-typed resolution collision to pass recording"
+  let .error {kind := .limit .siteConflict, unit := 0, span := ⟨134,135⟩, ..} := scan st
+    | throw <| IO.userError "ordinary resolution collision went undetected"
+  IO.println "Checked computed spreads, wildcards, mandatory domains and resolution writes"
+
+#eval observe "valid closed index" (indexed 0) (typeAt 134 145 (.set .int))
+
+-- A projection translates, but its value is outside the scanner's evaluator.
+-- The unknown must propagate even if a later let would discard that value.
+#eval show IO Unit from do
+  let pair := Expr.mk (.tuple [.mk (.int 1) ⟨136,137⟩, .mk (.int 2) ⟨138,139⟩]) ⟨135,140⟩
+  let x := Expr.mk (.component pair 0 ⟨141,142⟩) ⟨135,142⟩
+  let bind := Stmt.let_ (.mk (.path (path "j" 131)) ⟨131,132⟩) none x ⟨130,143⟩
+  let discardX := Expr.mk (.block (.mk [bind] (.mk (.int 1) ⟨143,144⟩) ⟨130,145⟩)) ⟨130,145⟩
+  for v in [x, discardX] do
+    let .ok st := Check.checkModel (comprehension false v) "demo" true
+      | throw <| IO.userError "expected checked projection"
+    let .ok _ := Pipeline.Surface.Tr.trModel st
+      | throw <| IO.userError "expected translatable projection"
+    let .error {kind := .limit .openEnumeration, ..} := scan st
+      | throw <| IO.userError "unknown closed value passed enumeration"
+  IO.println "Checked unknown enumerations"
+
+#eval show IO Unit from do
+  let .ok st := Check.checkModel (writes "a") "demo" true
+    | throw <| IO.userError "expected ordinary recording"
+  let put (s : Check.St) (x : String) := (Check.noteRes ⟨134,135⟩ (.local_ x)).run s
+  for synthetic in [false,true] do
+    let ctx := { st with cur := 0, within := some "State::init", synthetic, inMono := !synthetic }
+    let .ok (_, a) := put ctx "b" | throw <| IO.userError "first write"
+    let .ok (_, b) := put a "b" | throw <| IO.userError "same write"
+    let .ok (_, c) := put { b with within := some "other" } "a" | throw <| IO.userError "other owner"
+    let .ok (_, d) := put { c with within := ctx.within, cur := 1 } "a"
+      | throw <| IO.userError "other unit"
+    let .ok () := scan d | throw <| IO.userError "unrelated keys collided"
+    let .ok (_, clash) := put { d with cur := 0 } "a" | throw <| IO.userError "conflict"
+    let .ok (_, restored) := put clash "b" | throw <| IO.userError "repeat first value"
+    let .error {kind := .limit .siteConflict, span := ⟨134,135⟩, ..} := scan restored
+      | throw <| IO.userError "missed conflicting instance writes"
+  let .ok (_, clash) := (Check.noteRes ⟨240,251⟩ (.fn "State::next")).run { st with cur := 0 }
+    | throw <| IO.userError "root write"
+  let .ok (_, restored) := (Check.noteRes ⟨240,251⟩ (.fn "State::init")).run clash
+    | throw <| IO.userError "root restore"
+  let .error {kind := .limit .siteConflict, span := ⟨240,251⟩, ..} := scan restored
+    | throw <| IO.userError "restoring the ordinary root erased the collision"
+  IO.println "Checked instance resolution collisions"
+
+#eval show IO Unit from do
+  let seq := Expr.mk (.seq [.mk (.int 1) ⟨116,117⟩]) ⟨115,118⟩
+  let len := Expr.mk (.method seq (ident "len" 119) []) ⟨115,124⟩
+  observe "known intrinsic" (graph (ty "Int" 45) (some len)) (typeAt 115 124 .int)
+  -- Mutate a recorded call to test the failure boundary, without claiming
+  -- that the current checker ever emits such a table.
+  let .ok st := Check.checkModel (domainCall 1) "demo" true
+    | throw <| IO.userError "missing checked call"
+  let .error {kind := .limit .unclassifiedIntrinsic, ..} :=
+      scan { st with resAt := st.resAt.erase (0,135,138) }
+    | throw <| IO.userError "unclassified call treated as an intrinsic"
+  IO.println "Checked intrinsic classification"
+
+-- Put each generated role between a live local and its read. Equal types
+-- force us to check the actual value rather than just successful typing.
+open Pipeline.Surface.Tr TypedTLA in
+#eval show IO Unit from do
+  let cx : Cx := { st := { units := #[], model := default }, unit := 0, fn := "a.b%$" }
+  let roles := [
+    ("natElement1","__c1"), ("natOption1","__d1"), ("natValue1","__m1"),
+    ("natTuple1","__t1"), ("natMap","__nm"), ("minX","__x"), ("minY","__y"),
+    ("minSet","__s"), ("sumChoice","__c"), ("base","__base"), ("mapKey","__k"),
+    ("mapDomain","__d"), ("seq","__a"), ("seqIndex","__i"), ("removeKey","__x"),
+    ("removeMap","__m"), ("updateSeq","__q"), ("updateIndex","__i"), ("pick0","x#0"),
+    ("receiver","self"), ("args","__args"), ("n","__n"), ("sum","__sum"), ("sa","__sa"),
+    ("ms","__ms"), ("subsetX","__x"), ("subsetS","__s"), ("l","__l0"), ("keys","__keys"),
+    ("q","__q"), ("t","__t"), ("r","__r"), ("p","__p"), ("b","__b")]
+  let slots := roles.map (fun (role,x) => (cx.temp role,x)) ++ [
+    (generated "s","__s"), (generated "p","__p"), (generated "m","__m"),
+    (generated "bounds","__bounds"), (generated "range","__range"), (generated "ignore","_"),
+    (generated "type" "1","1"), (generated "typeSeq" "1","s1"),
+    (generated "typeIndex" "1","i1"), (generated "typePayload" "1","p1"),
+    (generated "typeMatch" "1","m1")]
+  unless (slots.map Prod.fst).eraseDups.length == slots.length do
+    throw <| IO.userError "temporary roles overlap"
+  for (slot,old) in slots do
+    for x in [cx.name old, cx.name slot, "type_ok." ++ old, "self", "next"] do
+      let env := TyEnv.extend (fun _ => none) x .int
+      let .ok read := varAt (Φ := .empty) (Γ := env.extend slot .int) x .int
+        | throw <| IO.userError s!"lost local {x} under {slot}"
+      let term := Tm.letIn slot (Tm.intLit 0) read
+      let .ok (.int 7) := evalM {ints := .checked64} .empty (ValEnv.extend (fun _ => none) x (.int 7)) term.e
+        | throw <| IO.userError s!"captured local {x} under {slot}"
+  IO.println s!"Checked {slots.length} generated binder roles"
+
 end WholeBodyLimits
