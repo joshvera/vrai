@@ -1,0 +1,32 @@
+// Two contenders from specs/lock.spock. Zero means free.
+// contracts.rs::check_input and Check/Contracts.lean::enumerate bind the
+// original byte and a Boolean decision to the promise in that order.
+fn can_enter(owner: u8) -> Bool { owner == 0 }
+fn known(owner: u8) -> Bool { owner <= 2 }
+fn exclusive(before: u8, granted: Bool) -> Bool { granted == (before == 0) }
+
+struct State { owner: u8, left: Bool, right: Bool }
+impl State {
+    action init() -> State { State { owner: 0, left: false, right: false } }
+    action acquire(self) -> State {
+        require can_enter(self.owner);
+        any {
+            State { ..self, owner: 1, left: true },
+            State { ..self, owner: 2, right: true },
+        }
+    }
+    action release(self) -> State {
+        require self.owner != 0;
+        State { owner: 0, left: false, right: false }
+    }
+    action next(self) -> State { any { self.acquire(), self.release() } }
+    fn mutex(self) -> Bool { !(self.left && self.right) }
+}
+
+model lock {
+    init = State::init;
+    next = State::next;
+    invariants = [State::mutex];
+    contracts = [(can_enter, known, exclusive)];
+    expect = ok;
+}

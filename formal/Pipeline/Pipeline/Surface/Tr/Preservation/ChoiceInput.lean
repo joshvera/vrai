@@ -12,7 +12,8 @@ namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ChoiceList
 open _root_.Surface LocalTail
 
 def choiceOf (es : List SExpr) : SExpr := .mk (.any [] (.arms es)) ⟨142,230⟩
-def model (es : List SExpr) := graph [lexicalLet] (choiceOf es)
+def modelFor (req : InputFile) (es : List SExpr) := graphAt req [lexicalLet] (choiceOf es)
+def model (es : List SExpr) := modelFor .demo es
 def blockAt (p : Span) (b : List SStmt × SExpr) : SExpr :=
   .mk (.block (.mk b.1 b.2 p)) p
 
@@ -401,7 +402,7 @@ theorem InputIn.block {b} (input : InputIn s env j (d+1) (blockAt p b)) :
 
 end
 
-theorem inputs {es src} (v : Valid (model es) "demo" src) :
+theorem inputs {req : InputFile} {es src} (v : Valid (modelFor req es) req.key src) :
     src.layout.enums = [("E",["A","B"])] ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
     ∀ e ∈ es, Input src.layout e := by
   obtain ⟨enums,_,run,depth⟩ := step_depth v

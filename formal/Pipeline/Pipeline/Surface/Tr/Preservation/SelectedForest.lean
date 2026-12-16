@@ -328,9 +328,9 @@ theorem translate_preserves_of_selected_forest
   rw [rows,result]
   exact ⟨(f n).filter i64,rfl,rfl,rfl⟩
 
-private theorem demo_file (v : Valid (graph [] (choice liftSteps)) "demo" src) :
+private theorem lift_file {req : InputFile} (v : Valid (graphAt req [] (choice liftSteps)) req.key src) :
     ReceiverFile src := by
-  have sel := Witness.select_methods (i := implementation [] (choice liftSteps)) v
+  have sel := Witness.select_methods (i := implementation [] (choice liftSteps)) (template v)
   have companion (b : Binding) (member : b.decl ∈ (implementation [] (choice liftSteps)).items)
       (other : b.decl.name.text ≠ "step") (o : Option Ident) : Classify.Form (o,b.decl) := by
     change b.decl ∈ [_,_,_,_] at member
@@ -353,20 +353,20 @@ private theorem demo_file (v : Valid (graph [] (choice liftSteps)) "demo" src) :
 
 /-- A singleton sibling is itself a valid forest. Substituting its labels
 on the same selected graph would give the same source trace two lengths. -/
-theorem selected_control :
-    (∃ src, Valid (graph [] (choice liftSteps)) "demo" src ∧
+theorem selected_control (req : InputFile := .demo) :
+    (∃ src, Valid (graphAt req [] (choice liftSteps)) req.key src ∧
       Selected src liftSteps ∧ ¬ Selected src [result 185 7]) ∧
-    SelectedForest (graph [] (choice liftSteps)) "demo"
+    SelectedForest (graphAt req [] (choice liftSteps)) req.key
       (fun n => gate n 1 1 [n+2] ++ [7,7]) 7 19 ∧
     Forest [result 185 7] (fun _ => [7]) 3 9 ∧
-    ¬ SelectedForest (graph [] (choice liftSteps)) "demo" (fun _ => [7]) 3 9 := by
-  obtain ⟨src,_,_,v,_⟩ := forestControl
+    ¬ SelectedForest (graphAt req [] (choice liftSteps)) req.key (fun _ => [7]) 3 9 := by
+  obtain ⟨src,_,_,v,_⟩ := forestControl req
   have selected : Selected src liftSteps := by
     refine ⟨⟨114,230⟩,⟨112,233⟩,?_⟩
     rw [next_decl (ss := []) (e := choice liftSteps) v] <;> rfl
-  have full : SelectedForest (graph [] (choice liftSteps)) "demo"
+  have full : SelectedForest (graphAt req [] (choice liftSteps)) req.key
       (fun n => gate n 1 1 [n+2] ++ [7,7]) 7 19 := by
-    refine (selected_arms v).mpr ⟨demo_file v,liftSteps,selected,?_⟩
+    refine (selected_arms v).mpr ⟨lift_file v,liftSteps,selected,?_⟩
     have child := Forest.shift 158 2 (by decide) .nil
     have rest := Forest.lit 185 7 (by decide) (.lit 206 7 (by decide) .nil)
     exact Forest.guarded 115 180 1 1 (by decide) (by decide) (by simp) child rest

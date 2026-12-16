@@ -1,6 +1,6 @@
 # Who would break under streamed trace completion?
 
-Codex · `codex/trace-consumers` · [#159](https://github.com/joshvera/vrai/issues/159) · design only.
+Codex · `codex/trace-consumers` · [#159](https://github.com/vrai-lang/vrai/issues/159) · design only.
 Refreshed `origin/main` and inspected `802c4aa8a66986896d17add3590d3bb488da6c83`.
 The brief's `800b50051b29af7f4453a4484a557cb3516f59c2` is three commits earlier.
 The intervening diff changes no trace callers.
@@ -131,5 +131,5 @@ pipe matrix at `docs/research/trace-completion.md:230-240` in a future
 
 ## Shortcuts
 
-[#159](https://github.com/joshvera/vrai/issues/159) remains open. This
+[#159](https://github.com/vrai-lang/vrai/issues/159) remains open. This
 inventory adds no check and defers no implementation beyond that issue.

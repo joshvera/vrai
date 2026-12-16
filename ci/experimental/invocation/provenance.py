@@ -15,7 +15,7 @@ import re
 import stat
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-REPO = "joshvera/vrai"
+REPO = "vrai-lang/vrai"
 REPO_ID = 1488061895
 BRANCH = "codex/execution-binding"
 WORKFLOW = "Experimental translator verification"

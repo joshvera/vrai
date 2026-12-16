@@ -111,7 +111,7 @@ undefined-source control.
 `checkLowering_sound` given a passing proved check and `IRSafe`.
 This lane exercises binaries and reduced evaluator cases. It adds no
 theorem and establishes neither safety for these six models nor the general
-semantic preservation goal in [#249](https://github.com/joshvera/vrai/issues/249).
+semantic preservation goal in [#249](https://github.com/vrai-lang/vrai/issues/249).
 
 ## Reproduce
 
@@ -263,6 +263,6 @@ and wrong types because valid durations vary across runs.
   sweep are deferred. The research lane uses pinned Lean artifacts under
   the serialized build schedule. See the
   [F0020 closure criteria](../../docs/F0020-lowering-validation.md#shortcuts)
-  and [issue #285](https://github.com/joshvera/vrai/issues/285).
+  and [issue #285](https://github.com/vrai-lang/vrai/issues/285).
 - Reviews #24, #26, #28, #31 and #33 required changes. Independent Sol
   acceptance of this revision is pending.

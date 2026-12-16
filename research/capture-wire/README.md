@@ -1,7 +1,7 @@
 # Experimental F0024 capture and the saw field
 
 On replay M1 `2526236`, only omission sealed. Under
-[#234](https://github.com/joshvera/vrai/issues/234), an empty array also
+[#234](https://github.com/vrai-lang/vrai/issues/234), an empty array also
 means zero hook observations. This matrix extends #240.
 
 ## Reproduce

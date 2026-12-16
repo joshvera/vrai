@@ -28,6 +28,14 @@ experimental-rule-controls:
 experimental-rule-mutation shard report:
     python3 -B ci/rule_mutation.py --experimental --shard {{quote(shard)}} --report {{quote(report)}}
 
+# Use the release Spock CLI, source ast_dump and pipeline executable.
+experimental-temporal-replay:
+    python3 -B ci/replay_temporal.py temporal-replay
+
+experimental-temporal-controls:
+    python3 -B -m unittest discover -s ci -p 'test_prop_identity.py'
+    SPOCK_EXPORT="$PWD/spock/target/release/examples/ast_dump" python3 -B ci/props_test.py
+
 # Kernel and native search on the same model with opposite initial constraints.
 init-constrained-test:
     cd formal/Pipeline && lake build Pipeline.Proofs.ConstrainedRefine

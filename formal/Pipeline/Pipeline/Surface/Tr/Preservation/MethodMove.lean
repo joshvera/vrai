@@ -305,8 +305,8 @@ def rebind (a : Sites) (p : Surround) (m : MethodSites) (b : Span) (q : Int) (s 
 
 theorem read_methods (a a' : Sites) (q : Int) (d d' : Outer) (o o' : Nat)
     (p p' : Surround) (m m' : MethodSites) (b b' : Span) :
-    read (a'.atFile d' o' p' m' b' q) "demo" =
-      (read (a.atFile d o p m b q) "demo").map (a'.rebind p' m' b' q) := by
+    read (a'.atFile d' o' p' m' b' q) d'.selection.key =
+      (read (a.atFile d o p m b q) d.selection.key).map (a'.rebind p' m' b' q) := by
   unfold atFile
   rw [d.read_eq,d'.read_eq]
   unfold Witness.withMethods read
@@ -316,9 +316,9 @@ theorem read_methods (a a' : Sites) (q : Int) (d d' : Outer) (o o' : Nat)
     List.mapM_cons,List.mapM_nil,Option.bind_eq_bind,Option.map_bind,Function.comp_def,Option.bind_some,pure,Option.map_some]
   rfl
 
-theorem valid_rebind (v : Valid (a.atFile d o p m b q) "demo" src)
+theorem valid_rebind (v : Valid (a.atFile d o p m b q) d.selection.key src)
     (a' : Sites) (d' : Outer) (o' : Nat) (p' : Surround) (m' : MethodSites) (b' : Span) :
-    Valid (a'.atFile d' o' p' m' b' q) "demo" (a'.rebind p' m' b' q src) ↔
+    Valid (a'.atFile d' o' p' m' b' q) d'.selection.key (a'.rebind p' m' b' q src) ↔
       wellFormed (a'.atFile d' o' p' m' b' q) := by
   unfold Valid
   rw [read_methods a a' q d d' o o' p p' m m' b b',v.1,Option.map_some,and_iff_right rfl]
@@ -327,7 +327,7 @@ theorem valid_rebind (v : Valid (a.atFile d o p m b q) "demo" src)
 /-- The local resolution, type recordings and retained translation
 belong to the same final state, even after changing the step region. -/
 theorem PreservedFile.recording {u : TFull} (h : PreservedFile a d o p m b q src u) :
-    ∃ last id, Front.run (a.atFile d o p m b q) "demo" = .ok last ∧
+    ∃ last id, Front.run (a.atFile d o p m b q) d.selection.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ MethodSites.RecordedIn m.extent id last a.writes ∧
       (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") ∧
       trFull last = .ok u ∧ Retains src last u := by
@@ -338,7 +338,7 @@ theorem PreservedFile.recording {u : TFull} (h : PreservedFile a d o p m b q src
 
 /-- For arbitrary changes to expression sites the target still needs
 its syntax walk, but no second source, size or typing premise. -/
-theorem relocate_rebind (v : Valid (a.atFile d o p m b q) "demo" src)
+theorem relocate_rebind (v : Valid (a.atFile d o p m b q) d.selection.key src)
     {a' : Sites} {d' : Outer} {o' : Nat} {p' : Surround} {m' : MethodSites} {b' : Span}
     (wf : wellFormed (a'.atFile d' o' p' m' b' q)) :
     let other := a'.rebind p' m' b' q src
@@ -347,9 +347,9 @@ theorem relocate_rebind (v : Valid (a.atFile d o p m b q) "demo" src)
       ∀ n, successors src (row "n" n) = successors other (row "n" n) :=
   relocate_file v ((valid_rebind v a' d' o' p' m' b').mpr wf)
 
-theorem valid_methods (v : Valid (a.atFile d o p m b q) "demo" src)
+theorem valid_methods (v : Valid (a.atFile d o p m b q) d.selection.key src)
     (r : Declarations) (d' : Outer) (o' : Nat) (t : Span) :
-    Valid (a.atFile d' o' (r.apply p t) r.step r.body q) "demo"
+    Valid (a.atFile d' o' (r.apply p t) r.step r.body q) d'.selection.key
       (a.rebind (r.apply p t) r.step r.body q src) ↔
       Envelope d' o' t ∧ a.FitsMethods p r o' t :=
   (valid_rebind v _ _ _ _ _ _).trans (method_placement v.2.1 r d' o' t)
@@ -364,7 +364,7 @@ def Replayed (a : Sites) (d : Outer) (o : Nat) (p : Surround) (m : MethodSites) 
     PreservedFile a d' o' p' r.step r.body q other v ∧ u.model.M = v.model.M ∧
     ∀ n, successors src (row "n" n) = successors other (row "n" n)
 
-theorem move_methods_iff (v : Valid (a.atFile d o p m b q) "demo" src)
+theorem move_methods_iff (v : Valid (a.atFile d o p m b q) d.selection.key src)
     (r : Declarations) (d' : Outer) (o' : Nat) (t : Span) :
     a.Replayed d o p m b q src r d' o' t ↔ Envelope d' o' t ∧ a.FitsMethods p r o' t := by
   constructor
@@ -374,7 +374,7 @@ theorem move_methods_iff (v : Valid (a.atFile d o p m b q) "demo" src)
     exact relocate_rebind v ((method_placement v.2.1 r d' o' t).mpr fit)
 
 /-- When only methods move, no exterior check remains. -/
-theorem internal_iff (v : Valid (a.atFile d o p m b q) "demo" src) (r : Declarations) :
+theorem internal_iff (v : Valid (a.atFile d o p m b q) d.selection.key src) (r : Declarations) :
     a.Replayed d o p m b q src r d o p.extent ↔ a.FitsMethods p r o p.extent := by
   obtain ⟨_,_,_,_,⟨items,l,x,_,_,h⟩,_⟩ := MethodSites.file_checks.mp v.2.1
   exact (move_methods_iff v r d o p.extent).trans (and_iff_right ⟨items,l,x,h⟩)

@@ -1,0 +1,37 @@
+// A frame provider and consumer as in examples/protocol_frames.spock.
+// contracts.rs::check_input and Check/Contracts.lean::enumerate must call
+// the selected provider. Both admit every byte and differ only at 255.
+fn deliver(tag: u8) -> u8 { tag }
+fn corrupt(tag: u8) -> u8 { if tag == 255 { 0u8 } else { tag } }
+fn allowed(tag: u8) -> Bool { tag <= 255 }
+fn intact(sent: u8, received: u8) -> Bool { received == sent }
+
+struct State { tag: u8, seen: u8 }
+impl State {
+    action init() -> State { State { tag: 254, seen: 254 } }
+    action read(self) -> State {
+        let tag = self.tag.wrapping_add(1);
+        State { tag, seen: deliver(tag) }
+    }
+    action read_bad(self) -> State {
+        let tag = self.tag.wrapping_add(1);
+        State { tag, seen: corrupt(tag) }
+    }
+    fn matches(self) -> Bool { self.seen == self.tag }
+}
+
+model frames {
+    init = State::init;
+    next = State::read;
+    invariants = [State::matches];
+    contracts = [(deliver, allowed, intact)];
+    expect = ok;
+}
+
+model corrupt_frame {
+    init = State::init;
+    next = State::read_bad;
+    invariants = [State::matches];
+    contracts = [(corrupt, allowed, intact)];
+    expect = invariant(State::matches);
+}

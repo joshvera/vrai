@@ -36,19 +36,19 @@ theorem guard_trace (x y : Int) : Trace [] (choice (guardedArms x y)) guardedWri
       all_goals apply dispatch; unfold Syntax.Inside; dsimp [Expr.sp] <;> decide
   exact Origin.between_trace arm (by unfold Syntax.Inside; dsimp [branch,Expr.sp]; decide)
 
-def GuardControl (x y : Int) (o : Option Int) : Prop :=
+def GuardControl (req : InputFile) (x y : Int) (o : Option Int) : Prop :=
   let es := guardedArms x y
   let os := [some 2,o,some 1,some 2]
-  ∃ src t a p, Valid (graph [] (choice es)) "demo" src ∧
-    Corresponds (graph [] (choice es)) src guardedWrites t ∧
+  ∃ src t a p, Valid (graphAt req [] (choice es)) req.key src ∧
+    Corresponds (name := req.key) (graphAt req [] (choice es)) src guardedWrites t ∧
     t.model.M = Capture.target a ∧ GuardedNext src es os t.model.M 1 ∧
     Equivalent t.model.M (plainTarget a) ∧ Pipeline.IR.lowerModel (plainTarget a) 1 = some p ∧
     ∀ s, outs (actionProg (Pipeline.IR.ctxOf p) maxDepth p.model.next [s]) = (live os).map event
 
-private theorem guard_control {x y o}
-    (bound : (bounded (graph [] (choice (guardedArms x y))) "demo").isSome)
+private theorem guard_control (req : InputFile) {x y o}
+    (bound : (bounded (graphAt req [] (choice (guardedArms x y))) req.key).isSome)
     (shape : (guardedArms x y).mapM (scan 15 []) = some [some 2,o,some 1,some 2]) :
-    GuardControl x y o := by
+    GuardControl req x y o := by
   obtain ⟨src,h⟩ := Option.isSome_iff_exists.mp bound
   have v := bounded_iff.mp h
   obtain ⟨t,a,p,c,_,model,step,eq,lower,_,run⟩ :=
@@ -57,10 +57,10 @@ private theorem guard_control {x y o}
 
 /-- Equality at the strict boundary disables only the second arm.
 Overflow there preserves the same successes and emits a failure between them. -/
-theorem guard_controls :
-    GuardControl 0 1 none ∧ GuardControl 0 2 (some 2) ∧ GuardControl i64max 1 (some (i64max+1)) := by
-  refine ⟨guard_control (by decide +kernel) ?_,guard_control (by decide +kernel) ?_,
-    guard_control (by decide +kernel) ?_⟩
+theorem guard_controls (req : InputFile) :
+    GuardControl req 0 1 none ∧ GuardControl req 0 2 (some 2) ∧ GuardControl req i64max 1 (some (i64max+1)) := by
+  refine ⟨guard_control req (by rw [bounded_at]; decide +kernel) ?_,guard_control req (by rw [bounded_at]; decide +kernel) ?_,
+    guard_control req (by rw [bounded_at]; decide +kernel) ?_⟩
   all_goals simp only [guardedArms,branch,result,Witness.ret,List.mapM_cons,List.mapM_nil,
     scan,label,Ordered.test,condition,Ordered.arithmetic] <;> rfl
 

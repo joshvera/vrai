@@ -1,6 +1,6 @@
 //! Static and state-space lints for Spock models.
 //!
-//! Adapted from Josh Vera's `spock lint` work in `joshvera/vrai` (MIT).
+//! Adapted from Josh Vera's `spock lint` work in `vrai-lang/vrai` (MIT).
 //!
 //! Each finding has a stable `code`, a `class` naming what kind of edit the fix is, a source
 //! `location`, a `fix`, how to `verify` it, what the fix costs elsewhere (`breaks`), and an

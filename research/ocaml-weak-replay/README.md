@@ -42,7 +42,7 @@ build, `OK` everywhere else.
 ## Results
 
 GitHub-hosted `ubuntu-24.04`, 20 runs per mode and build
-([run](https://github.com/joshvera/vrai/actions/runs/49044540463), head e711ec2):
+([run](https://github.com/vrai-lang/vrai/actions/runs/49044540463), head e711ec2):
 
 | mode | hook only (5.4.0 stores) | hook + CAS |
 |---|---|---|
