@@ -420,8 +420,11 @@ experimental-spec-freeze package module +targets:
 experimental-spec-check:
     python3 -B ci/spec_freeze.py --experimental check
 
-experimental-spec-ci base:
-    python3 -B ci/spec_freeze.py --experimental ci {{quote(base)}}
+experimental-spec-ci base subject:
+    python3 -B ci/spec_freeze.py --experimental ci {{quote(base)}} {{quote(subject)}}
+
+experimental-spec-isolation-controls:
+    python3 -B ci/spec_freeze_isolation_controls.py
 
 experimental-spec-controls:
     python3 -B ci/spec_freeze_controls.py
