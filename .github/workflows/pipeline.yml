@@ -15,7 +15,7 @@ jobs:
   # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
   # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:
       contents: read
       actions: read
@@ -68,9 +68,9 @@ jobs:
     # verdicts for the shapes the checker decides, compared with `spock check` on the corpus.
     # F0019 S3c: the handle discipline (Pipeline/Surface/Handles) inside elabFx, against spock's
     # effect test cases.
-    # GitHub's runner (16 GB on a public repository: Proofs.ElabWider OOMs at 8 GB), not Jog:
-    # heavy runs stay off Jog. Its Lake cache, saved on main, is the one lean-full.yml restores.
-    runs-on: ubuntu-latest
+    # 16 GB: Proofs.ElabWider OOMs at 8 GB;
+    # Its Lake cache, saved on main, is the one lean-full.yml restores.
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5
