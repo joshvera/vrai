@@ -56,5 +56,14 @@ jobs:
           single = check('single')
           print('binary controls', imported.returncode, single.returncode)
           print(imported.stdout, imported.stderr, single.stdout, single.stderr)
-          assert (imported.returncode, single.returncode) == (0, 0)
+          assert (imported.returncode, single.returncode) == (150, 0)
+          assert "regenerate these cases" in imported.stderr
+          assert "2 of 2" in single.stdout
           PY
+      - name: Check replay and CLI families
+        if: success() || failure()
+        working-directory: spock
+        run: |
+          cargo test --locked -p spock-cli --test check
+          cargo test --locked -p spock-cli --bin spock cases::
+          cargo test --locked -p spock-cli --test generate
