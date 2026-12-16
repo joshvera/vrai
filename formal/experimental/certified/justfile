@@ -29,3 +29,7 @@ build out:
     )
     git diff --quiet "$(head -1 "$out/build.txt")" -- formal spock
     cat "$out/build.txt"
+
+# Run the opt-in public command and the capture substitution controls.
+gate out: (build out)
+    python3 -I -B -u controls.py {{quote(out)}}

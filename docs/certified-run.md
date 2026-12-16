@@ -1,11 +1,11 @@
 # Experimental certified runs for #273
 
-**Design for statement review.** One selected model of a user-supplied
+One selected model of a user-supplied
 file, one fresh explicit search, one check of its actual answer. The claim
 is about the [F0019](F0019-surface-semantics.md) typed meaning of that
 request. Translation alone does not establish the answer.
 
-The proposed `spock check --experimental-certified-run` mode keeps the
+The experimental `spock check --experimental-certified-run` mode keeps the
 actual verdict, trace and exit status separate from the certification
 result. Emit `certified` with the verdict, scope and evidence identity
 only on acceptance. Otherwise emit `uncertified: <reason>`. In particular,
@@ -14,11 +14,33 @@ must check the certification field, even for exit zero. Missing output,
 abnormal termination and unknown results are explicit collector failures.
 The parent reports the failure and withholds certification.
 
-## Statement to review
+## Running the experiment
+
+Use the [build recipe](../formal/experimental/certified/justfile) in
+`formal/experimental/certified` with a fresh absolute output directory.
+Keep the resulting `spock`, `ast_dump`, `certified-check` and `build.txt`
+together. The opt-in binary requires Python 3.10 or newer. Pass
+`check --experimental-certified-run FILE --model NAME` to that binary.
+An optional `--root DIR` fixes the import root. Otherwise the nearest
+`spec` ancestor or the file's own directory supplies it. The parent
+rejects other options. The JSON output carries the original report and
+exit when available. Certification covers the state path and predicate
+or typed safety. Evidence from this command uses compiled Lean.
+
+The [gate recipe](../formal/experimental/certified/justfile) builds the
+same tools, audits the theorem and runs the acceptance controls. It also
+checks both `three_data` models, `lost_update/one_proc` and `die_hard`.
+The checker process has a 600-second limit including decoding, recording
+and lowering. The reported cover or replay time excludes those stages.
+
+## Statement
 
 The public theorem takes a decoded request and a decoded observation.
 Its only hypothesis is success of the executable check. The following
-is Lean notation for the proposed interface. The relations below specify
+expands `Answer` in the [theorem](../formal/experimental/certified/CertifiedRun/Proof.lean).
+The [request checker](../formal/experimental/certified/CertifiedRun/Request.lean)
+keeps the observed declaration sites separately because the standard IR
+decoder drops spans. The relations below specify
 the required conclusions independently of the checker.
 
 ```lean
@@ -41,7 +63,7 @@ theorem certified_run_sound (q : Request) (e : Observation)
       Tr.trFull st = .ok t ∧
       Tr.accept q.graph q.model = .ok t ∧
       t.model.M.Typed t.model.S ∧
-      Retained q st t e.program ∧
+      Retained q st t e.program e.sites ∧
       SpockIR.Ctx.load e.program = .ok c ∧
       Lowering.checkLowering c t.model.M = true ∧
       (match e.actual with
@@ -188,7 +210,7 @@ The inputs are parameterized by the selected file and model. There is
 no fixture allowlist or fallback to a different Lean search. The feature
 is separate from the existing refinement `--certificate` option.
 
-## Trust list for statement review
+## Trust list
 
 * **Kernel.** The generic theorem must compile under stock Lean with an
   axiom audit limited to `propext`, `Quot.sound` and `Classical.choice`.
@@ -228,7 +250,7 @@ is separate from the existing refinement `--certificate` option.
   of the typed verdict. The observer's report of what the binary actually
   ran and returned remains trusted.
 
-## Hosted acceptance plan
+## Hosted acceptance checks
 
 Use the same opt-in path for the [#364 scalar file](../formal/experimental/scalar/capture.spock)
 and its one-byte change. Require a certified pass for `demo` at 1 and a
@@ -269,12 +291,12 @@ Run the new modules and audit in the hosted gate, plus `lean-full` and
 and report the model and stage if it exceeds ten minutes on a corpus
 model. The limit never yields a positive result.
 
-[Draft #316](https://github.com/joshvera/vrai/pull/316) supplies the
+[Draft #316](https://github.com/vrai-lang/vrai/pull/316) supplies the
 separate-receipt pattern and substitution tests. This design supersedes
-its fixed invocation profile. [Draft #317](https://github.com/joshvera/vrai/pull/317)
+its fixed invocation profile. [Draft #317](https://github.com/vrai-lang/vrai/pull/317)
 supplies wrong-property and illegal-step controls. This design supersedes
 its hand-transcribed Python model for certification. The
-[standalone clock-lasso replay](https://github.com/joshvera/vrai/tree/1ab9efaf875cc03596ffa9680ca33ae35f27b786/research/refutation-replay)
+[standalone clock-lasso replay](https://github.com/vrai-lang/vrai/tree/1ab9efaf875cc03596ffa9680ca33ae35f27b786/research/refutation-replay)
 remains available at its original revision. Use its `replay` and `test`
 recipes there with the pinned clock source. The Spock 0.18 source at
 `826428a7` fails that digest check. The historical Python result applies
