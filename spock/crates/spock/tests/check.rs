@@ -1117,6 +1117,27 @@ fn cover_under_a_constraint_reports_unreachable_within_it() {
             .iter()
             .all(|g| g["status"] == "reached")
     );
+    let (code, report) = json(&[
+        "check",
+        spec,
+        "--model",
+        "bounded",
+        "--experimental-negated-guards",
+        "--cover",
+        "negated-guards",
+    ]);
+    assert_eq!(code, 0, "{report}");
+    let coverage = &report["coverage"];
+    assert_eq!(coverage["constrained"], true);
+    let tick = coverage["negated_guards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["action"] == "State::tick")
+        .unwrap();
+    assert_eq!(tick["status"], "unreachable_within_constraints");
+    assert!(tick.get("probe").is_none());
+
     const SPEC: &str = r#"// A counter that steps by one, and an action enabled only past 3. The constraint keeps the
 // search at counter <= 2, so the jump's guard holds of no state it explores.
 struct State {
@@ -1650,3 +1671,6 @@ fn a_refinement_whose_spec_errs_at_an_image_is_an_error() {
     let (code, report) = json(&["check", fixture, "--model", "clean"]);
     assert_eq!((code, &report["outcome"]), (0, &json!({ "kind": "ok" })), "{report}");
 }
+
+#[path = "check/negated_guards.rs"]
+mod negated_guards;

@@ -184,13 +184,20 @@ fn goals(coverage: &Value) -> Vec<Goal> {
             inputs,
         })
     };
-    for e in coverage["guards"].as_array().into_iter().flatten() {
-        let inputs = (!e["probe"].is_null()).then(|| {
-            let mut steps = trace(e);
-            steps.push(input(&e["probe"], "refused"));
-            steps
-        });
-        goal(e, &e["action"], "guard", e["condition"].clone(), inputs);
+    for (key, family) in [("guards", "guard"), ("negated_guards", "negated_guard")] {
+        for e in coverage[key].as_array().into_iter().flatten() {
+            let inputs = (!e["probe"].is_null()).then(|| {
+                let mut steps = trace(e);
+                steps.push(input(&e["probe"], "refused"));
+                steps
+            });
+            let describes = if let Some(conditions) = e["conditions"].as_array() {
+                Value::Array(conditions.iter().map(|c| c["condition"].clone()).collect())
+            } else {
+                e["condition"].clone()
+            };
+            goal(e, &e["action"], family, describes, inputs);
+        }
     }
     for e in coverage["writes"].as_array().into_iter().flatten() {
         let inputs = (!e["input"].is_null()).then(|| {
