@@ -1077,11 +1077,25 @@ pub fn history(
     for g in goals {
         let (CarrierPath::Field(i) | CarrierPath::Keyed(i)) = g.goal.carrier;
         let field = &program.state_fields()[i as usize];
-        let span = program.fns[g.goal.pred.index()].body.span;
+        // Lowering gives a let chain the span of its tail. Recover the
+        // original block from the bound function, including every initializer.
+        let span = program.fns[g.goal.pred.index()].span;
         let (_, source) = sources.source(span).ok_or("missing history predicate source")?;
-        let body = source
+        let declaration = source
             .get(span.lo as usize..span.hi as usize)
             .ok_or("invalid history predicate span")?;
+        let parsed = spock_syntax::parse(declaration)
+            .map_err(|_| "cannot parse history predicate declaration")?;
+        let [spock_syntax::ast::Item::Fn(predicate)] = parsed.items.as_slice() else {
+            return Err("expected one history predicate declaration".into());
+        };
+        // Keep expression-only IDs stable. A block with statements needs its
+        // braces so the case canonicalizer parses the whole block as one expression.
+        let block = &predicate.body;
+        let body_span = if block.stmts.is_empty() { block.tail.span } else { block.span };
+        let body = declaration
+            .get(body_span.lo as usize..body_span.hi as usize)
+            .ok_or("invalid history predicate body span")?;
         let mut entry = json!({
             "goal": g.goal.name, "body": body, "carrier": field.name,
             "keyed": matches!(g.goal.carrier, CarrierPath::Keyed(_)),
