@@ -18,3 +18,11 @@ measurements with noise reported. The test-only bridge waits for READY.
 The [published seal](https://github.com/vrai-lang/vrai/issues/431#issuecomment-7779122315)
 predates this change and pins engine source at `13a0872d`. D3 does not change
 that pin or any registered hypothesis, metric, bound, control or threshold.
+
+## D3 runner budget extension
+
+After the partial corpus run 49913262625, Josh authorized two more aggregate
+runner-hours for one final sharded D3 corpus run. This changes the campaign
+cap from eight hours to ten. The [ledger](RUNNER-LEDGER.md) records the
+prior spend and shard plan. Stop after that run even if coverage is incomplete.
+The frozen registration and comparison criteria remain unchanged.
