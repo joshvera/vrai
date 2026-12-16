@@ -269,8 +269,9 @@ theorem compared (fit : i64 k = true) :
   let receiver : TypedTLA.Expr := .add (.var "self") (.intLit 1)
   let sub : TypedTLA.Expr := .sub (.intLit 0) (.intLit k)
   let lit : TypedTLA.Expr := .intLit (-k)
-  change (((ceq cfgE sub lit || ceq cfgE (.add receiver sub) (.add receiver lit)) &&
-    true || false || false) && true && true && true && true && true) = true
+  -- The direct comparison succeeds before the alias-normalized alternative.
+  change ((((ceq cfgE sub lit || ceq cfgE (.add receiver sub) (.add receiver lit)) &&
+    true || false || false) || _) && true && true && true && true && true) = true
   suffices h : ceq cfgE sub lit = true by rw [h]; rfl
   unfold ceq
   change decide (TypedTLA.evalM cfgE .empty (fun _ => none) sub =
