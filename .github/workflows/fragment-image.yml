@@ -1,0 +1,50 @@
+name: Publish fragment image
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - ci/fragment-image/Dockerfile
+      - formal/Pipeline/lean-toolchain
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'vrai-lang/vrai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            ci/fragment-image/Dockerfile
+            formal/Pipeline/lean-toolchain
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: image
+        with:
+          context: .
+          file: ci/fragment-image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/vrai-lang/fragment-ci:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/vrai-lang/vrai
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record the immutable reference for fragment.yml
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "ghcr.io/vrai-lang/fragment-ci@$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
