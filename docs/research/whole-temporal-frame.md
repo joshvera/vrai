@@ -50,6 +50,10 @@ in recovery_routes). [hour_clock.hc2 and live](../../spock/specs/hour_clock.spoc
 add one step property and, separately, one weak action and two temporal
 properties. The six candidates together have **11 source fairness clauses,
 20 weak instances, 11 temporal requests and one step property**.
+The receiver check below leaves all six candidates in the projection.
+Two fairness paths name receiver-only actions and nine clauses use
+one-state closures. All 11 named formulas take no arguments. The step
+property has a receiver and one explicit state parameter.
 The projected ceiling is 61 + 4 + 2 = 67 at record checks, with zero new
 whole-model proofs claimed. The 119 constant rows (64 first, 55 after
 atoms) are separate. Of these, 65 mention a new key, 21 need no further
@@ -134,6 +138,33 @@ group only. With all three absent the construction must specialize to
 the old result on its original inputs.
 
 ## What each occurrence contributes
+
+### Check the declaration before admitting a path
+
+[The checker](../../formal/Surface/Surface/Check/Model.lean#L479)
+prepends the receiver type to the explicit parameter types in `callables`.
+Thus `advance(self)` and `advance(s: State)` can have the same checked
+signature. For every path below, `RequestCovered` must also inspect
+`selfParam` and `params` on the exact source declaration matched in
+`fnDefs`. Require both columns, with `State` the selected checker type.
+
+| Use | Required source header | Checked callable |
+| --- | --- | --- |
+| Weak or strong fairness action path | `action a(self) -> State`, no explicit parameters | `.action [State] State` |
+| Named temporal request | `fn p() -> Temporal`, no receiver or explicit parameters | `.formula p false 0` |
+| State predicate path inside a formula | `fn q(self) -> Bool`, no explicit parameters | `.fn [State] .bool` |
+| Step predicate path inside a formula or in `step_properties` | `fn e(self, t: State) -> Bool`, exactly one explicit parameter | `.fn [State, State] .bool` |
+
+Here `self` requires `selfParam.isSome` on the selected state's method.
+The explicit parameter's spelling is immaterial. A mismatch gives a
+source-side signature refusal with the occurrence, declaration site,
+role, expected shape and actual receiver, parameter list and result.
+Apply this check recursively under binders and modalities, before deriving
+any translation equation. Closures use their own parameter rules. Keep
+the existing [named state slot](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L268)
+for ordinary next actions and base state predicates.
+
+### Translate the checked requests
 
 **Fairness.** Start with lists of `weakly_fair(A)` and
 `strongly_fair(A)`, including `all` over checked finite atom domains
@@ -222,6 +253,15 @@ depends on modal polarity.
    under successful fairness. Preserve order and duplicates in both
    projections. Neither replaces the full formula list.
 
+**Follow-up obligation.** Direct composition with the constants and
+assumptions frames remains unproved. Their entry projections cannot
+independently consume this same mixed list. A joint frame must partition
+and reconstruct the full list once, prove the winning settings on the
+same recording state, cover constant reads through assumptions, fair
+actions, domains and predicate bodies, and retain the ordered
+`Checks.assumes` alongside the temporal results. Require a joint
+retention theorem and recount mixed models before crediting them.
+
 ## Independent obligations and discriminating controls
 
 * **Translation ([#255](https://github.com/vrai-lang/vrai/issues/255)).**
@@ -256,6 +296,31 @@ depends on modal polarity.
   A closed idle model starting off satisfies `on leads_to off` vacuously.
   Add a reachable on-state and a fair return as the positive control.
   Neither result follows from translation or discharges the property.
+
+### Paired signature controls
+
+Use separate inline models with a Boolean field `b`, initially false,
+and a fixed `next` that flips it. For each pair change only the receiver
+to an ordinary first parameter and rename its uses from `self` to `s`.
+Require successful recording checks and identical flattened argument
+and result types on both sides. Require exact retention on the left and
+a signature refusal at the indicated path on the right.
+
+| Request | Admit | Refuse |
+| --- | --- | --- |
+| `weakly_fair(State::advance)`, no properties | `action advance(self)` flips the bit | `action advance(s: State)` |
+| Named property with `always(State::ok)` | `fn ok(self)` reads the bit | `fn ok(s: State)` |
+| Named property with `always(State::edge)` | `fn edge(self, t: State)` compares the bits | `fn edge(s: State, t: State)` |
+| `step_properties = [State::edge]` | Same receiver edge, retained in `stepProps` | Same two named parameters |
+
+As a separate diagnostic, exercise the translator on the right-hand
+cases. [Fairness supplies a receiver](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L157)
+that [inlineA](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1464)
+rejects. [trTemp](../../formal/Pipeline/Pipeline/Surface/Tr/Props.lean#L62)
+dispatches one explicit parameter to [stepPredFn](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L320),
+which requires a receiver. Two explicit parameters exceed both paths'
+arity. Check the failing component directly. Safety acceptance can
+survive an ignored fairness setting or a property error.
 
 For implementation, run `whole-model-refusals` with separate counts for
 source fit, checked sites, layout, body coverage and complete retention.
