@@ -27,7 +27,7 @@ or when a declaration under a signed-off claim has changed since the commit it w
 
 | Source | Commit | Note |
 |---|---|---|
-| joshvera/vrai `origin/main` | `b6941261834f606c7b8f46737684cdbeb38e430a` | C1 to C7, local tracking ref at this refresh |
+| vrai-lang/vrai `origin/main` | `b6941261834f606c7b8f46737684cdbeb38e430a` | C1 to C7, local tracking ref at this refresh |
 | joshvera/conformance-testbed `main` | `4fe6f53` | C8, C10 |
 | joshvera/conformance-testbed `main` | `21f8d8c` | C9, historical pin in main's history |
 
