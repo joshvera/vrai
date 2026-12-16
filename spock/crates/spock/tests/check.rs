@@ -18,8 +18,12 @@ fn cache() -> &'static PathBuf {
 }
 
 fn spock(args: &[&str]) -> Run {
+    spock_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")), args)
+}
+
+fn spock_in(dir: &std::path::Path, args: &[&str]) -> Run {
     let output = Command::new(env!("CARGO_BIN_EXE_spock"))
-        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .current_dir(dir)
         .env("SPOCK_CACHE_DIR", cache())
         .args(args)
         .args(["--workers", "2"])

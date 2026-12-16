@@ -1,4 +1,4 @@
-use super::{case_inputs, json, manifest_goal, spock};
+use super::{case_inputs, json, manifest_goal, spock, spock_in};
 use std::fs;
 
 const FLAG: &str = "--experimental-negated-guards";
@@ -351,22 +351,93 @@ mod import_root {
         generate(root, "sub/token_ring.spock", false, 150);
         assert_eq!(fs::read_to_string(&manifest).unwrap(), goals.to_string());
 
-        // A legacy manifest infers the root from its own original spelling.
+        // A retained symlink spelling cannot recover an explicit --root either.
         for (path, data) in [(&manifest, &mut goals), (&case, &mut record)] {
             data["spec"] = root.join("token_ring.spock").to_str().unwrap().into();
             fs::write(path, data.to_string()).unwrap();
         }
-        replay(root, 0);
-        generate(root, "sub/token_ring.spock", false, 150);
-        assert_eq!(fs::read_to_string(&manifest).unwrap(), goals.to_string());
-        generate(root, "sub/token_ring.spock", true, 0);
-        replay(root, 0);
-
-        // The same check applies to an old case kept under a newer manifest.
-        record["spec"] = root.join("sub/token_ring.spock").to_str().unwrap().into();
-        fs::write(&case, record.to_string()).unwrap();
         replay(root, 150);
-        generate(root, "token_ring.spock", false, 150);
+        generate(root, "sub/token_ring.spock", true, 150);
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), goals.to_string());
         assert_eq!(fs::read_to_string(case).unwrap(), record.to_string());
     }
+}
+
+// Before roots were recorded, both the manifest and each case kept only the
+// command-line spelling of the entry, even with an explicit --root.
+fn legacy_record(path: &std::path::Path, spec: &str) {
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("root");
+    record["spec"] = spec.into();
+    fs::write(path, record.to_string()).unwrap();
+}
+
+#[test]
+fn relative_imported_cases_cannot_recover_an_explicit_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let spec = "sub/token_ring.spock";
+    let module = include_str!("../../../../examples/effects/ring_spec.spock");
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join(spec), include_str!("../../../../examples/effects/token_ring.spock"))
+        .unwrap();
+    fs::write(root.join("ring_spec.spock"), module).unwrap();
+    fs::write(root.join("sub/ring_spec.spock"), module.replace("n == 0", "n == 1")).unwrap();
+    let generate = [
+        "check",
+        spec,
+        "--root",
+        ".",
+        "--model",
+        "bag",
+        FLAG,
+        "--cover",
+        "negated-guards",
+        "--cases",
+        "cases",
+    ];
+    let check = ["cases", "check", "cases"];
+    let run = spock_in(root, &generate);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(spock_in(root, &check).code, 0);
+    let manifest = root.join("cases/goals.json");
+    let goal = manifest_goal(&root.join("cases"), "negated_guard", "State::pass", None).unwrap();
+    let case = root.join("cases").join(goal["case"].as_str().unwrap());
+    let reject = |args: &[&str]| {
+        let run = spock_in(root, args);
+        assert_eq!(run.code, 150, "{}{}", run.stdout, run.stderr);
+        assert!(run.stderr.contains("regenerate these cases"), "{}", run.stderr);
+    };
+    // A current manifest cannot vouch for a retained rootless case.
+    legacy_record(&case, spec);
+    reject(&check);
+    reject(&generate);
+    legacy_record(&manifest, spec);
+    reject(&check);
+    reject(&generate);
+    reject(&["cases", "check", "cases", "--spec", spec]);
+    // Report the lost root even if the inferred module cannot be read.
+    fs::remove_file(root.join("sub/ring_spec.spock")).unwrap();
+    reject(&check);
+}
+
+#[test]
+fn relative_legacy_cases_without_imports_still_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let spec = "keyed_log.spock";
+    fs::write(root.join(spec), include_str!("../../../../examples/effects/keyed_log.spock"))
+        .unwrap();
+    let run = spock_in(
+        root,
+        &["check", spec, "--model", "mem", FLAG, "--cover", "negated-guards", "--cases", "cases"],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    for file in fs::read_dir(root.join("cases")).unwrap() {
+        legacy_record(&file.unwrap().path(), spec);
+    }
+    let run = spock_in(root, &["cases", "check", "cases", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let report: serde_json::Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(report["agree"].as_array().unwrap().len(), 2);
 }

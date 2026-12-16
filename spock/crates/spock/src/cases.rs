@@ -305,16 +305,14 @@ impl SpecIdentity {
         Ok(Self { spec, root })
     }
 
-    fn recorded(spec: &str, root: Option<&str>, imported: bool) -> Result<Self, String> {
-        let identity = Self::resolve(spec, root.map(Path::new), imported)?;
-        // Earlier writers resolved the entry symlink but discarded its import
-        // root. Only a retained invocation spelling can recover that context.
-        if imported && root.is_none() && identity.spec == spec {
-            return Err(format!(
-                "{spec} imports modules but its legacy case identity lacks an import root. Regenerate in a fresh directory from the original invocation path"
-            ));
+    // No entry spelling can tell us whether generation used --root.
+    fn require_root(root: Option<&str>, imported: bool) -> Result<(), &'static str> {
+        if imported && root.is_none() {
+            return Err(
+                "missing import root for an imported model. Please regenerate these cases in a fresh directory with the original import root",
+            );
         }
-        Ok(identity)
+        Ok(())
     }
 
     fn record(&self, value: &mut Value) {
@@ -325,7 +323,11 @@ impl SpecIdentity {
     }
 
     fn check_existing(&self, path: &Path, old: &Self, imported: bool) -> Result<(), String> {
-        if self != old && *self != Self::recorded(&old.spec, old.root.as_deref(), imported)? {
+        Self::require_root(old.root.as_deref(), imported)
+            .map_err(|message| format!("{}: {message}", path.display()))?;
+        if self != old
+            && *self != Self::resolve(&old.spec, old.root.as_deref().map(Path::new), imported)?
+        {
             return Err(format!("{} belongs to a different spec or import root", path.display()));
         }
         Ok(())
@@ -678,8 +680,8 @@ fn same_spec(case: &CaseFile, manifest: &Manifest, imported: bool) -> bool {
         return true;
     }
     matches!(
-        (SpecIdentity::recorded(&case.spec, case.root.as_deref(), imported),
-         SpecIdentity::recorded(&manifest.spec, manifest.root.as_deref(), imported)),
+        (SpecIdentity::resolve(&case.spec, case.root.as_deref().map(Path::new), imported),
+         SpecIdentity::resolve(&manifest.spec, manifest.root.as_deref().map(Path::new), imported)),
         (Ok(a), Ok(b)) if a == b
     )
 }
@@ -701,6 +703,19 @@ fn check(args: &CheckArgs) -> ExitCode {
             manifest.version
         ));
     }
+    // Inspect the entry before following imports under a guessed root. A
+    // missing module there must not obscure the migration diagnostic. With
+    // --spec, also check the original graph when its entry is still available.
+    let recorded_imports = (manifest.root.is_none() || args.spec.is_some())
+        && std::fs::read_to_string(&manifest.spec)
+            .ok()
+            .and_then(|text| spock_syntax::parse(&text).ok())
+            .is_some_and(|file| {
+                file.items.iter().any(|item| matches!(item, spock_syntax::ast::Item::Use(_)))
+            });
+    if let Err(message) = SpecIdentity::require_root(manifest.root.as_deref(), recorded_imports) {
+        return fail(format!("{}: {message}", manifest_path.display()));
+    }
     let model = Some(manifest.model.clone());
     // An explicit replacement spec starts its own source graph.
     let (spec, root) = match &args.spec {
@@ -714,13 +729,9 @@ fn check(args: &CheckArgs) -> ExitCode {
             return ExitCode::from(SPEC_ERROR);
         }
     };
-    let imported = program.files.len() > 1;
-    if args.spec.is_none()
-        && imported
-        && manifest.root.is_none()
-        && let Err(message) = SpecIdentity::recorded(spec, None, true)
-    {
-        return fail(message);
+    let imported = recorded_imports || program.files.len() > 1;
+    if let Err(message) = SpecIdentity::require_root(manifest.root.as_deref(), imported) {
+        return fail(format!("{}: {message}", manifest_path.display()));
     }
     let sources = spock_report::Sources {
         spec,
@@ -749,6 +760,8 @@ fn check(args: &CheckArgs) -> ExitCode {
             Some(format!("is version {}; this spock reads version {VERSION}", case.version))
         } else if case.model != manifest.model {
             Some(format!("is a case of model {}, not {}", case.model, manifest.model))
+        } else if let Err(message) = SpecIdentity::require_root(case.root.as_deref(), imported) {
+            Some(message.to_owned())
         } else if !same_spec(&case, &manifest, imported) {
             Some(format!("is a case of a different spec or import root ({})", case.spec))
         } else if manifest.goals.iter().any(|g| g["id"] == case.goal && g["family"] != case.family)
