@@ -11,7 +11,8 @@ open _root_.Surface TypedTLA
 open Capture (stepCx)
 
 variable {src : Source} {st : Check.St} {key owner tag : String}
-  {tags : List String} {id j k : Nat} {p : Path} {sp outer block : Span} {arms : List Arm}
+  {tags : List String} {id j k : Nat} {p : _root_.Surface.Path}
+  {sp outer block : Span} {arms : List _root_.Surface.Arm}
 
 theorem Arms.imp {s : Schema} {P Q : SExpr → Prop}
     (h : Arms s owner P tags arms) (f : ∀ e, P e → Q e) : Arms s owner Q tags arms := by
@@ -84,8 +85,8 @@ private theorem blockMatch {d : Nat} (outer : Span)
 
 -- Keep the body and depth abstract while exposing the empty prefix.
 -- Reducing action at depth 16 here makes the kernel unfold the evaluator.
-private theorem enter (s : Schema) (d : Nat) (b : Block) (p : List String)
-    (f : FnItem) (r : Record) (e : SExpr) :
+private theorem enter (s : Schema) (d : Nat) (b : _root_.Surface.Block) (p : List String)
+    (f : _root_.Surface.FnItem) (r : Record) (e : SExpr) :
     p = ["S","step"] → f.params = [] → b = .mk [] e block →
     (let method := p.length == 2
      let .mk ss tail _ := b

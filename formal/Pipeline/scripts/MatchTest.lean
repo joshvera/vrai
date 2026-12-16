@@ -10,7 +10,7 @@ open _root_.Surface TypedTLA
 open Witness (ident path ref)
 open Cases (disabled)
 
-def named : List Arm := [
+def named : List _root_.Surface.Arm := [
   .mk (.mk (.path (path "A" 125)) ⟨125,126⟩) disabled ⟨125,183⟩,
   .mk (.mk (.path (path "B" 184)) ⟨184,185⟩) (Cases.result 188 2) ⟨184,198⟩]
 
@@ -31,15 +31,15 @@ theorem three {P : SExpr → Prop} (a : P disabled) (b : P (Cases.result 188 2))
 
 /-- Move the wildcard's constructor to the first position in the declaration.
 The first written arm now tests the middle injection of a nested sum. -/
-def graph (tag : String) : Graph :=
+def graph (tag : String) : _root_.Surface.Graph :=
   let g := Cases.graph [] (.mk (.match_ (ref tag 121) extended) ⟨115,225⟩)
-  let variant := Item.type ⟨ident "E" 5, [], .variant [
+  let variant := _root_.Surface.Item.type ⟨ident "E" 5, [], .variant [
     ⟨ident "C" 11, .none, ⟨11,12⟩⟩, ⟨ident "A" 13, .none, ⟨13,14⟩⟩,
     ⟨ident "B" 15, .none, ⟨15,16⟩⟩], ⟨0,16⟩⟩
   { g with files := g.files.map fun f =>
     { f with ast := ⟨variant :: f.ast.items.drop 1⟩ } }
 
-private def check (g : Graph) (tag : String) (tags : List String) (expected : List Int) :
+private def check (g : _root_.Surface.Graph) (tag : String) (tags : List String) (expected : List Int) :
     Except String Unit := do
   let some src := bounded g "demo" | throw s!"{tag}: outside the source fragment"
   let st ← Front.run g "demo"
