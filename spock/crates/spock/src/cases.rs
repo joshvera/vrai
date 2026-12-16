@@ -9,6 +9,8 @@
 //! the id; an edit of what the goal's own text says makes it a new
 //! goal.
 //!
+//! Both files record the canonical entry and an explicit RFD0020 `root`
+//! for imports or when the canonical entry would imply a different root.
 //! `DIR/<id>.json` is one goal's case: `{version, spec, model, goal, family, action, describes,
 //! source, drivable, inputs: [{action, args, expect}]}`, where `expect` is `taken`, `refused`
 //! or `either` (a hidden step, which a driver can neither give nor wait for, so a case with one is
@@ -16,13 +18,15 @@
 //! the old case is kept and the run exits 21. `DIR/goals.json` is the manifest: every goal the
 //! last run of each family had, its status, and its case file if there is one.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use crate::{SPEC_ERROR, load};
+use crate::{SPEC_ERROR, load_with_root, source_root};
 
 /// The exit code of a case that conflicts with the spec, or with what a run now gives.
 pub(crate) const CASE_CONFLICT: u8 = 21;
@@ -92,15 +96,25 @@ fn goal_keys(coverage: &Value) -> Vec<(&'static str, Vec<String>)> {
             vec![s(&e["action"]), code(&e["expression"]), s(&e["op"]), code(&e["with"])],
         ));
     }
+    for e in coverage["negated_guards"].as_array().into_iter().flatten() {
+        let mut parts = vec![s(&e["action"])];
+        let conditions = e["conditions"].as_array().into_iter().flatten();
+        parts.extend(conditions.map(|c| code(&c["condition"])));
+        keys.push(("negated_guard", parts));
+    }
     keys
 }
 
 /// The id of each goal of `coverage`, in [`goal_keys`]' order.
 pub(crate) fn ids(model: &str, coverage: &Value) -> Result<Vec<String>, String> {
-    let mut seen: std::collections::HashMap<(String, Vec<String>), usize> = Default::default();
-    let mut taken: std::collections::HashMap<String, Vec<String>> = Default::default();
+    key_ids(model, goal_keys(coverage))
+}
+
+fn key_ids(model: &str, keys: Vec<(&str, Vec<String>)>) -> Result<Vec<String>, String> {
+    let mut seen: HashMap<(String, Vec<String>), usize> = Default::default();
+    let mut taken: HashMap<String, Vec<String>> = Default::default();
     let mut out = Vec::new();
-    for (family, key) in goal_keys(coverage) {
+    for (family, key) in keys {
         let n = seen.entry((family.to_string(), key.clone())).or_default();
         let occurrence = *n;
         *n += 1;
@@ -132,14 +146,9 @@ pub(crate) fn add_ids(model: &str, coverage: &mut Value) -> Result<(), String> {
         }
     };
     // `get_mut`, not indexing: indexing a missing family would add it as `null`.
-    let mut family =
-        |key: &str| coverage.get_mut(key).and_then(Value::as_array_mut).map(std::mem::take);
-    let (mut guards, mut writes) = (family("guards"), family("writes"));
-    guards.iter_mut().flatten().for_each(&mut set);
-    writes.iter_mut().flatten().for_each(&mut set);
-    for (key, goals) in [("guards", guards), ("writes", writes)] {
-        if let Some(goals) = goals {
-            coverage[key] = Value::Array(goals);
+    for key in ["guards", "arms", "writes", "negated_guards"] {
+        if let Some(goals) = coverage.get_mut(key).and_then(Value::as_array_mut) {
+            goals.iter_mut().for_each(&mut set);
         }
     }
     Ok(())
@@ -183,13 +192,20 @@ fn goals(coverage: &Value) -> Vec<Goal> {
             inputs,
         })
     };
-    for e in coverage["guards"].as_array().into_iter().flatten() {
-        let inputs = (!e["probe"].is_null()).then(|| {
-            let mut steps = trace(e);
-            steps.push(input(&e["probe"], "refused"));
-            steps
-        });
-        goal(e, &e["action"], "guard", e["condition"].clone(), inputs);
+    for (key, family) in [("guards", "guard"), ("negated_guards", "negated_guard")] {
+        for e in coverage[key].as_array().into_iter().flatten() {
+            let inputs = (!e["probe"].is_null()).then(|| {
+                let mut steps = trace(e);
+                steps.push(input(&e["probe"], "refused"));
+                steps
+            });
+            let describes = if let Some(conditions) = e["conditions"].as_array() {
+                Value::Array(conditions.iter().map(|c| c["condition"].clone()).collect())
+            } else {
+                e["condition"].clone()
+            };
+            goal(e, &e["action"], family, describes, inputs);
+        }
     }
     for e in coverage["writes"].as_array().into_iter().flatten() {
         let inputs = (!e["input"].is_null()).then(|| {
@@ -264,6 +280,74 @@ fn write_whole(path: &Path, text: &str, replace: bool) -> std::io::Result<()> {
     written
 }
 
+#[derive(serde::Deserialize, PartialEq, Eq)]
+struct SpecIdentity {
+    spec: String,
+    root: Option<String>,
+}
+
+impl SpecIdentity {
+    fn resolve(spec: &str, root: Option<&Path>, imported: bool) -> Result<Self, String> {
+        let imports = source_root(spec, root).map_err(|e| e.to_string())?;
+        let resolve = |path: &Path| {
+            path.canonicalize()
+                .map_err(|e| format!("resolving {}: {e}", path.display()))?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "resolved path isn't UTF-8".to_owned())
+        };
+        let spec = resolve(Path::new(spec))?;
+        let dir = imports.dir();
+        let root = resolve(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })?;
+        // A single-file model with the default root needs no extra field.
+        let inferred = spock_types::SourceRoot::infer(&spec);
+        let root = (imported || inferred.dir() != Path::new(&root)).then_some(root);
+        Ok(Self { spec, root })
+    }
+
+    // No entry spelling can tell us whether generation used --root.
+    fn require_root(root: Option<&str>, imported: bool) -> Result<(), &'static str> {
+        if imported && root.is_none() {
+            return Err(
+                "missing import root for an imported model. Please regenerate these cases in a fresh directory with the original import root",
+            );
+        }
+        Ok(())
+    }
+
+    fn record(&self, value: &mut Value) {
+        value["spec"] = self.spec.as_str().into();
+        if let Some(root) = &self.root {
+            value["root"] = root.as_str().into();
+        }
+    }
+
+    fn check_existing(&self, path: &Path, old: &Self, imported: bool) -> Result<(), String> {
+        Self::require_root(old.root.as_deref(), imported)
+            .map_err(|message| format!("{}: {message}", path.display()))?;
+        if self != old
+            && *self != Self::resolve(&old.spec, old.root.as_deref().map(Path::new), imported)?
+        {
+            return Err(format!("{} belongs to a different spec or import root", path.display()));
+        }
+        Ok(())
+    }
+}
+
+fn case_names(dir: &Path) -> Result<Vec<String>, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("reading {}: {e}", dir.display()))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("reading {}: {e}", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".json") && name != MANIFEST && !name.starts_with('.') {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// Writes the cases and the manifest of a `--cover` run to `dir`. A case already there is
 /// kept: with the same inputs it's skipped; with different inputs it's a conflict. A run the
 /// budget stopped writes what it reached, the same cases a full run writes, so a larger budget
@@ -271,10 +355,14 @@ fn write_whole(path: &Path, text: &str, replace: bool) -> std::io::Result<()> {
 pub(crate) fn write(
     dir: &Path,
     spec: &str,
-    model: &str,
+    root: Option<&Path>,
+    program: &spock_ir::Program,
     families: &[&str],
     coverage: &Value,
 ) -> Result<Written, String> {
+    let model = program.model.name.as_str();
+    let imported = program.files.len() > 1;
+    let identity = SpecIdentity::resolve(spec, root, imported)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let manifest_path = dir.join(MANIFEST);
     let old: Option<Value> = match std::fs::read_to_string(&manifest_path) {
@@ -294,6 +382,21 @@ pub(crate) fn write(
             old["model"]
         ));
     }
+    // Validate even cases retained from other families before changing any
+    // file. Older runs could mix aliases under the same canonical entry.
+    if let Some(old) = &old {
+        let stored = serde::Deserialize::deserialize(old)
+            .map_err(|e| format!("reading {}: {e}", manifest_path.display()))?;
+        identity.check_existing(&manifest_path, &stored, imported)?;
+    }
+    for name in case_names(dir)? {
+        let path = dir.join(name);
+        // A malformed file has no identity to migrate. Leave it to the
+        // existing conflict path below, which keeps the file and exits 21.
+        if let Ok(stored) = read_json::<SpecIdentity>(&path) {
+            identity.check_existing(&path, &stored, imported)?;
+        }
+    }
     let mut out = Written::default();
     let mut listed = Vec::new();
     for goal in goals(coverage) {
@@ -301,9 +404,8 @@ pub(crate) fn write(
         let path = dir.join(&name);
         if let Some(inputs) = &goal.inputs {
             let drivable = inputs.iter().all(|i| i["expect"] != "either");
-            let case = json!({
+            let mut case = json!({
                 "version": VERSION,
-                "spec": spec,
                 "model": model,
                 "goal": goal.id,
                 "family": goal.family,
@@ -313,6 +415,7 @@ pub(crate) fn write(
                 "drivable": drivable,
                 "inputs": inputs,
             });
+            identity.record(&mut case);
             let text = serde_json::to_string_pretty(&case).expect("a case is JSON") + "\n";
             match write_whole(&path, &text, false) {
                 Ok(()) => out.written.push(name.clone()),
@@ -322,7 +425,10 @@ pub(crate) fn write(
                     let kept: Option<Value> = std::fs::read_to_string(&path)
                         .ok()
                         .and_then(|t| serde_json::from_str(&t).ok());
-                    if kept.is_some_and(|k| k["inputs"] == case["inputs"]) {
+                    if kept.is_some_and(|k| {
+                        k["inputs"] == case["inputs"]
+                            && <SpecIdentity as serde::Deserialize>::deserialize(&k).is_ok()
+                    }) {
                         out.identical.push(name.clone());
                     } else {
                         out.conflicts.push(name.clone());
@@ -363,15 +469,15 @@ pub(crate) fn write(
         .filter(|g| !families.contains(&g["family"].as_str().unwrap_or_default()))
         .cloned();
     let goals: Vec<Value> = kept.chain(listed).collect();
-    let manifest = json!({
+    let mut manifest = json!({
         "version": VERSION,
-        "spec": spec,
         "model": model,
         "complete": coverage["complete"],
         // Goals a cap kept out of this run's families: they have no case, and no entry.
         "truncated": coverage.get("truncated").cloned().unwrap_or(json!([])),
         "goals": goals,
     });
+    identity.record(&mut manifest);
     let text = serde_json::to_string_pretty(&manifest).expect("a manifest is JSON") + "\n";
     write_whole(&manifest_path, &text, true)
         .map_err(|e| format!("writing {}: {e}", manifest_path.display()))?;
@@ -420,13 +526,11 @@ pub fn run(args: CasesArgs) -> ExitCode {
 struct CaseFile {
     version: u64,
     spec: String,
+    root: Option<String>,
     model: String,
     goal: String,
-    #[allow(dead_code)]
     family: String,
-    #[allow(dead_code)]
     action: Value,
-    #[allow(dead_code)]
     describes: Value,
     #[allow(dead_code)]
     source: String,
@@ -496,13 +600,13 @@ impl CaseExpect {
 struct Manifest {
     version: u64,
     spec: String,
+    root: Option<String>,
     model: String,
     #[allow(dead_code)]
     complete: Value,
     #[allow(dead_code)]
     #[serde(default)]
     truncated: Value,
-    #[allow(dead_code)]
     goals: Vec<Value>,
 }
 
@@ -511,6 +615,75 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let text =
         std::fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("reading {}: {e}", path.display()))
+}
+
+// Resolve the recorded identity against the spec being replayed, including
+// duplicate occurrences. A different guard can refuse exactly the same input.
+struct Probes {
+    program: spock_ir::Program,
+    entries: HashMap<String, spock_engine::cover::RefusalProbe>,
+}
+
+impl Probes {
+    fn new(sources: &spock_report::Sources<'_>, family: &str) -> Result<Self, String> {
+        let (program, probes) = match family {
+            "guard" => spock_engine::requires::replay_probes(sources.program),
+            "negated_guard" => spock_engine::cover::negated_guards::replay_probes(sources.program),
+            _ => return Err(format!("unknown refusal family {family}")),
+        };
+        let mut keys = Vec::new();
+        for probe in &probes {
+            let mut parts = vec![normalize(&program.actions[probe.action.index()].name)];
+            for &span in &probe.spans {
+                let text = crate::require_text(sources, span).ok_or("missing guard source text")?;
+                parts.push(canonical(&text));
+            }
+            keys.push((family, parts));
+        }
+        let ids = key_ids(&program.model.name, keys)?;
+        Ok(Self { program, entries: ids.into_iter().zip(probes).collect() })
+    }
+
+    fn resolve(
+        &self,
+        case: &CaseFile,
+        sources: &spock_report::Sources<'_>,
+    ) -> Option<spock_ir::ActionId> {
+        let probe = self.entries.get(&case.goal)?;
+        let input = case.inputs.last()?;
+        if !matches!(input.expect, CaseExpect::Refused)
+            || case.inputs.iter().rev().skip(1).any(|i| matches!(i.expect, CaseExpect::Refused))
+            || case.action != input.action
+            || self.program.actions[probe.action.index()].name != input.action
+        {
+            return None;
+        }
+        let conditions = match case.family.as_str() {
+            "guard" => std::slice::from_ref(&case.describes),
+            _ => case.describes.as_array()?.as_slice(),
+        };
+        if conditions.len() != probe.spans.len() {
+            return None;
+        }
+        for (&span, condition) in probe.spans.iter().zip(conditions) {
+            if canonical(&crate::require_text(sources, span)?) != canonical(condition.as_str()?) {
+                return None;
+            }
+        }
+        Some(probe.entry)
+    }
+}
+
+fn same_spec(case: &CaseFile, manifest: &Manifest, imported: bool) -> bool {
+    // Keep --spec usable when the recorded source has since moved.
+    if case.spec == manifest.spec && case.root == manifest.root {
+        return true;
+    }
+    matches!(
+        (SpecIdentity::resolve(&case.spec, case.root.as_deref().map(Path::new), imported),
+         SpecIdentity::resolve(&manifest.spec, manifest.root.as_deref().map(Path::new), imported)),
+        (Ok(a), Ok(b)) if a == b
+    )
 }
 
 fn check(args: &CheckArgs) -> ExitCode {
@@ -530,24 +703,49 @@ fn check(args: &CheckArgs) -> ExitCode {
             manifest.version
         ));
     }
+    // Inspect the entry before following imports under a guessed root. A
+    // missing module there must not obscure the migration diagnostic. With
+    // --spec, also check the original graph when its entry is still available.
+    let recorded_imports = (manifest.root.is_none() || args.spec.is_some())
+        && std::fs::read_to_string(&manifest.spec)
+            .ok()
+            .and_then(|text| spock_syntax::parse(&text).ok())
+            .is_some_and(|file| {
+                file.items.iter().any(|item| matches!(item, spock_syntax::ast::Item::Use(_)))
+            });
+    if let Err(message) = SpecIdentity::require_root(manifest.root.as_deref(), recorded_imports) {
+        return fail(format!("{}: {message}", manifest_path.display()));
+    }
     let model = Some(manifest.model.clone());
-    let spec = args.spec.clone().unwrap_or_else(|| manifest.spec.clone());
-    let (_, program) = match load(&spec, model.as_deref()) {
+    // An explicit replacement spec starts its own source graph.
+    let (spec, root) = match &args.spec {
+        Some(path) => (path, None),
+        None => (&manifest.spec, manifest.root.as_deref().map(Path::new)),
+    };
+    let (source, program) = match load_with_root(spec, model.as_deref(), root, false) {
         Ok(loaded) => loaded,
         Err(not) => {
             eprint!("{}", not.text);
             return ExitCode::from(SPEC_ERROR);
         }
     };
-    let mut names: Vec<String> = match std::fs::read_dir(&args.dir) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".json") && n != MANIFEST && !n.starts_with('.'))
-            .collect(),
-        Err(e) => return fail(format!("reading {}: {e}", args.dir.display())),
+    let imported = recorded_imports || program.files.len() > 1;
+    if let Err(message) = SpecIdentity::require_root(manifest.root.as_deref(), imported) {
+        return fail(format!("{}: {message}", manifest_path.display()));
+    }
+    let sources = spock_report::Sources {
+        spec,
+        source: &source,
+        program: &program,
+        files: &spock_report::Disk,
+        color: false,
     };
-    names.sort();
+    let guards = OnceCell::new();
+    let negated = OnceCell::new();
+    let names = match case_names(&args.dir) {
+        Ok(names) => names,
+        Err(e) => return fail(e),
+    };
     let mut agree = Vec::new();
     let mut conflicts = Vec::new();
     for name in &names {
@@ -562,8 +760,13 @@ fn check(args: &CheckArgs) -> ExitCode {
             Some(format!("is version {}; this spock reads version {VERSION}", case.version))
         } else if case.model != manifest.model {
             Some(format!("is a case of model {}, not {}", case.model, manifest.model))
-        } else if case.spec != manifest.spec {
-            Some(format!("is a case of {}, not {}", case.spec, manifest.spec))
+        } else if let Err(message) = SpecIdentity::require_root(case.root.as_deref(), imported) {
+            Some(message.to_owned())
+        } else if !same_spec(&case, &manifest, imported) {
+            Some(format!("is a case of a different spec or import root ({})", case.spec))
+        } else if manifest.goals.iter().any(|g| g["id"] == case.goal && g["family"] != case.family)
+        {
+            Some("has a different family from its manifest goal".into())
         } else if case.inputs.is_empty() {
             Some("has no inputs".into())
         } else if format!("{}.json", case.goal) != *name {
@@ -575,10 +778,41 @@ fn check(args: &CheckArgs) -> ExitCode {
             return fail(format!("{} {problem}", path.display()));
         }
         let inputs = &case.inputs;
-        let expects: Vec<_> = inputs.iter().map(|i| i.expect.engine()).collect();
+        let last = inputs.len() - 1;
+        let mut expects: Vec<_> = inputs.iter().map(|i| i.expect.engine()).collect();
+        let cache = match case.family.as_str() {
+            "guard" => Some(&guards),
+            "negated_guard" => Some(&negated),
+            _ => None,
+        };
+        // The same behavior must take the prefix and enable this exact
+        // refusal stutter. Absence of a matching ordinary step proves neither
+        // that the arguments belong to the caller domain nor that a guard failed.
+        let (target, entry) = if let Some(cache) = cache {
+            let probes = match cache.get_or_init(|| Probes::new(&sources, &case.family)) {
+                Ok(probes) => probes,
+                Err(message) => return fail(format!("{}: {message}", path.display())),
+            };
+            let Some(entry) = probes.resolve(&case, &sources) else {
+                conflicts.push((
+                    name.clone(),
+                    last,
+                    format!("missing or mismatched refusal probe for goal {}", case.goal),
+                ));
+                continue;
+            };
+            expects[last] = spock_engine::walk::Expect::Taken;
+            (&probes.program, Some(entry))
+        } else {
+            (&program, None)
+        };
         let matches = |i: usize, action: spock_ir::ActionId, values: &[spock_engine::Value]| {
             let input = &inputs[i];
-            if program.actions[action.index()].name != input.action {
+            if let Some(probe) = entry.filter(|_| i == last) {
+                if action != probe {
+                    return false;
+                }
+            } else if !program.actions.get(action.index()).is_some_and(|a| a.name == input.action) {
                 return false;
             }
             let got: Vec<Value> =
@@ -594,7 +828,7 @@ fn check(args: &CheckArgs) -> ExitCode {
         if let Some(n) = args.workers {
             options.workers = n;
         }
-        let report = spock_engine::replay(&program, &options, &replay);
+        let report = spock_engine::replay(target, &options, &replay);
         match &report.outcome {
             spock_engine::Outcome::Ok => {}
             spock_engine::Outcome::Error { message, .. } => {
@@ -613,14 +847,23 @@ fn check(args: &CheckArgs) -> ExitCode {
             None => agree.push(name.clone()),
             Some(d) => {
                 let input = &inputs[d.input];
-                let why = format!(
-                    "input {} ({} {}) expects {}, but the model {} it",
-                    d.input + 1,
-                    input.action,
-                    Value::Array(input.args.clone()),
-                    input.expect.name(),
-                    if d.taken { "takes" } else { "refuses" },
-                );
+                let why = if entry.is_some() && d.input == last {
+                    format!(
+                        "input {} ({} {}) does not witness the recorded guard refusal",
+                        last + 1,
+                        input.action,
+                        Value::Array(input.args.clone())
+                    )
+                } else {
+                    format!(
+                        "input {} ({} {}) expects {}, but the model {} it",
+                        d.input + 1,
+                        input.action,
+                        Value::Array(input.args.clone()),
+                        input.expect.name(),
+                        if d.taken { "takes" } else { "refuses" },
+                    )
+                };
                 conflicts.push((name.clone(), d.input, why));
             }
         }

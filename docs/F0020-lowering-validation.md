@@ -27,6 +27,12 @@ uses the recognized scalar export and #273 coverage to prove the named source
 invariant for one request. The recipe checks the captured IR outside the kernel
 and trusts binary execution. The scalar admission proof is specific to this family.
 
+The [experimental certified run](certified-run.md) for #273 requires the
+proved lowering check for both pass and violation reports. The opt-in build
+checks the cover or replays the named violation on the accepted model.
+The ordinary build stays unchanged. The theorem and trust list explain
+the roles of the recording frontend, compiler and invocation collector.
+
 ## Why not compare the two IRs
 
 The proved lowering `IR.lowerModel` (F0018 M3) maps Typed TLA to `spock_ir`, so a first idea is

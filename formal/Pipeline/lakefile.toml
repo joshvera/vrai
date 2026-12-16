@@ -25,3 +25,19 @@ path = "../Cert"
 [[require]]
 name = "Surface"
 path = "../Surface"
+
+# Opt-in #273 checker. Leave Pipeline's default build unchanged.
+[[lean_lib]]
+name = "Certificate273"
+srcDir = ".."
+globs = ["Certificate273.Bridge", "Certificate273.IRClosure"]
+
+[[lean_lib]]
+name = "CertifiedRun"
+srcDir = "../experimental/certified"
+globs = ["CertifiedRun.+"]
+
+[[lean_exe]]
+name = "certified-check"
+srcDir = "../experimental/certified"
+root = "CertifiedMain"
