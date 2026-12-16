@@ -185,6 +185,29 @@ r.returncode = 13
         self.compare(rows, only="mixed", pipeline=self.lean_report("p.append(p[-1])"),
                      error="unexpected anonymous property")
 
+    def test_pointwise_diff_checks_inline_shape_and_state_predicate(self):
+        # Freeze real Rust IR, then change just the inline request on the Lean side.
+        source = self.source.read_text().replace("State::can_stay", "eventually(State::on)")
+        self.source.write_text(source)
+        subprocess.run([EXPORT.with_name("ir_dump"), ".", "specs/check.spock"], cwd=self.root,
+                       check=True, capture_output=True)
+        cmd = [PIPELINE, "diff", "src/specs_check.json", "mixed", "specs_check__mixed.json",
+               "10", "0", "1"]
+        self.graphs()
+        match = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(match.returncode, 0, match.stdout + match.stderr)
+        for request, evidence in [
+            ("always(State::on)", "property property 2: spock's formula has another shape"),
+            ("eventually(State::off)", "property property 2.eventually: spock false, elab true"),
+        ]:
+            with self.subTest(request=request):
+                self.source.write_text(source.replace(
+                    "State::stays_off, eventually(State::on)", f"State::stays_off, {request}"))
+                self.graphs()
+                diff = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(diff.returncode, 1, diff.stdout + diff.stderr)
+                self.assertIn(evidence, diff.stdout)
+
     def lean_report(self, mutation, model="mixed"):
         # Corrupt only the real command's result at the subprocess boundary.
         shim = self.root / "pipeline"

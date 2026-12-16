@@ -575,7 +575,10 @@ IR. Only ordinary `accept` can supply a translated model. For the seven without 
 `unlowered` pins both refusal messages and lists named safety requests from the source
 without giving either checker credit. Imports, spec expansion, laws, temporal requests
 and refinements cannot use that path. A missing IR for a successfully lowered model still
-fails. The four inline temporal requests in `ddmin` run through both CLIs.
+fails. The four inline temporal requests in `ddmin` run through both CLIs. The
+pointwise diff translates each inline formula by its position among all requests,
+compares its shape and evaluates its predicates against the IR. This does not prove
+eventual completion. Lean's temporal verdict still refuses the inline request.
 
 Phase A (no M3 dependency):
 
