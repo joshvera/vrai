@@ -12,6 +12,7 @@ open _root_.Surface
     ``IndexedSplit.projected,``IndexedSplit.absent,``Projects.points,``Projects.flag,
     ``Projects.readings,``recorded_effective,``inspected_reachable,
     ``firstConflict_sound,``clear_excludes_hit,``Visits.run,``visits_of_success,
+    ``trPath_missing,``Budget.measured,``Visits.measured,
     ``Visits.reachable,``TraceCovered.trace_eq,``TraceCovered.lookup,``uses_unique,
     ``Corresponds.length,``LocalRoots.bindings,``LocalRoots.closed,``LocalRoots.fairness]
   for thm in audited do
@@ -145,7 +146,8 @@ private def temporalLookup (g : Graph) (xs : List Use) : Except String Unit := d
       x.payload == .reference "Cell::ok") | throw "nested temporal reference"
   let ordinary : Key := (none,0,u.span.lo,u.span.hi)
   let inst := ("Cell::goal",0,u.span.lo,u.span.hi)
-  let changed := { st with monoRes := st.monoRes.insert inst (.fn "Cell::bad"),
+  let changed := { st with
+    monoRes := st.monoRes.insert inst (.fn "Cell::bad"),
     resClash := st.resClash.insert (some "Cell::goal",0,u.span.lo,u.span.hi) }
   let same ← reads g changed
   unless u.lookupKey == some ordinary && same == xs do throw "temporal instance override"
@@ -266,8 +268,19 @@ private def bindings (g : Graph) (st : Check.St) : Option (List Binding) := do
 private def action (cs : List Binding) (st : Check.St) (ref : SExpr)
     (tailFuel : Nat) : Option (List Site) := do
   let (f,u,key) ← (refFn st ref).toOption
-  let .mk [] e _ := f.body | none
   let cx : Cx := { st, unit := u, key, fn := f.name.text }
+  let .mk stmts e _ := f.body
+  match stmts with
+  | [.let_ (.mk (.path ⟨[x],_⟩) _) none
+      (.mk (.call (.mk (.path ⟨[op],_⟩) _) [.mk _ (.mk (.set [v]) _)]) _) _] =>
+    guard (op.text == "one_of")
+    let .mk (.struct _ [] [(_,some tail)] none) _ := e | none
+    -- trBlockA passes 999 to the set and the remainder. The set calls
+    -- trListAt 998, then trAt 997. Also check the bound local in the tail.
+    return (← Assumptions.expressionSites cs cx 996 v) ++
+      (← Assumptions.expressionSites cs (cx.bind x.text) 993 tail)
+  | [] => pure ()
+  | _ => failure
   match e with
   | .mk .selfValue _ => return []
   | .mk (.struct _ [] [(_,some v)] none) _ =>
@@ -311,7 +324,16 @@ private def formula (cs : List Binding) (cx : Cx) : Nat → SExpr → Option (Li
     match e with
     | .mk (.path _) _ => predicate cs cx.st e
     | .mk (.closure [.mk x _ _] body) _ =>
-      Assumptions.expressionSites cs (cx.bindVar x.text "self") 999 body
+      let inner := cx.bindVar x.text "self"
+      match body with
+      | .mk (.binary .in_ lhs (.mk (.range lo hi _) _)) _ =>
+        -- trBinary 998 checks all three arguments with trAt 997.
+        return (← operand cs inner 996 lhs) ++ (← operand cs inner 996 lo) ++
+          (← operand cs inner 996 hi)
+      | .mk (.method (.mk (.map [(.mk (.int _) _,.mk (.int _) _)]) _) m [.mk _ v]) _ =>
+        guard (m.text == "contains_key")
+        Assumptions.expressionSites cs inner 996 v
+      | _ => Assumptions.expressionSites cs inner 999 body
     | .mk (.call (.mk (.path ⟨[op],_⟩) _) args) _ =>
       guard (["always","eventually","leads_to"].contains op.text)
       return (← args.mapM fun (.mk _ a) => formula cs cx n a).flatten
@@ -379,6 +401,35 @@ private def actual (xs : List Use) : List ReadAt := xs.filterMap fun u =>
   | .constant k slot _ => some ⟨u.pos.group,u.pos.entry,u.pos.item,u.unit,u.span,k,slot,u.fuel⟩
   | _ => none
 
+/-- The checker accepts contains_key but does not expose Set.contains.
+Exercise that translator arm separately on the same recorded argument and
+closure. Change only the receiver, its type, and the method name. -/
+private def setContains (g : Graph) (st : Check.St) : Except String Unit := do
+  let key := "Cell::member"
+  let some (f,u) := st.fnDefs.get? key | throw "missing method fixture"
+  let .mk [] (.mk (.call op [.mk none (.mk (.closure ps
+      (.mk (.method (.mk (.map [(one,_)]) recv) m args) body)) clo)]) outer) loc :=
+    f.body | throw "method fixture shape"
+  let call := _root_.Surface.Expr.mk (.method (.mk (.set [one]) recv) { m with text := "contains" } args) body
+  let tail := _root_.Surface.Expr.mk (.call op [.mk none (.mk (.closure ps call) clo)]) outer
+  let changed := { f with body := .mk [] tail loc }
+  let probe := { st with
+    fnDefs := st.fnDefs.insert key (changed,u)
+    tyAt := st.tyAt.insert (u,recv.lo,recv.hi) (.set .int)
+    monoTy := st.monoTy.insert (key,u,recv.lo,recv.hi) (.set .int) }
+  let some (.mk (.seq [_,_,ref]) _) := settingIn st.model.entries "properties" |
+    throw "missing method request"
+  let (_,S) ← stateOf probe
+  discard (trProp probe S ref)
+  let xs ← (trace g probe 20000).mapError (fun why => reprStr why)
+  let [read] := (modelReads "properties" xs).filter (·.pos.item == 2) |
+    throw "missing contains read"
+  unless read.fuel == 996 do throw "contains argument budget"
+  let some q := read.lookupKey | throw "missing argument key"
+  -- A different request must not borrow this observation.
+  if (Budget.measure probe { read.pos with item := 1 } q).isSome then
+    throw "accepted a read from a different item"
+
 def differential (g : Graph) : Except String Unit := do
   unless g.models.length == 10 do throw "joint fixture model count"
   let mut count := 0
@@ -390,10 +441,12 @@ def differential (g : Graph) : Except String Unit := do
     unless got == want do throw s!"{m}: local reads {repr want}, joint reads {repr got}"
     count := count + want.length
     if m == "shadow" then
+      setContains g st
       let group := fun k => (want.filter (·.group == k)).map ReadAt.fuel
-      unless group "assumptions" == [993,997] && group "properties" == [997] &&
+      unless group "assumptions" == [993,997] && group "properties" == [997,996,996] &&
+          group "next" == [996] &&
           group "fairness" == [992] do throw "missing budget reproducers"
-  unless count == 57 do throw s!"expected 57 source reads, found {count}"
+  unless count == 60 do throw s!"expected 60 source reads, found {count}"
 
 end Budgets
 
@@ -420,6 +473,6 @@ def main : List String → IO Unit
   | [path] => do
     let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path) >>= Surface.decodeGraph)
     IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.exercise g)
-    IO.println "Matched 57 constant read budgets against local rules across 10 models"
+    IO.println "Matched 60 constant read budgets against local rules across 10 models"
     IO.println "Checked joint split, clash priority, occurrence traces and retention controls on 10 models"
   | _ => throw <| IO.userError "expected the exported joint fixture"
