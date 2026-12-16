@@ -88,8 +88,8 @@ private theorem transport {next}
 
 /-- Safety transport uses only the proved correspondence and exact model.
 It applies also when the original Body evidence cannot express the step. -/
-theorem Corresponds.scalar_safety {ss e ps t next}
-    (c : Corresponds (graph ss e) src ps t) (v : Valid (graph ss e) "demo" src)
+theorem Corresponds.scalar_safety {req : InputFile} {ss e ps t next}
+    (c : Corresponds (name := req.key) (graphAt req ss e) src ps t) (v : Valid (graphAt req ss e) req.key src)
     (model : t.model.M = Capture.target next) :
     t.model.M.GlobalC ∧ ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →
@@ -122,9 +122,9 @@ theorem Corresponds.scalar_safety {ss e ps t next}
 /-- The actual accepted model has the global obligations independently
 of safety. Transport reaches exactly the states needed by LocalC.
 All source premises on the left are independent of the translator. -/
-theorem Trace.scalar_safety {ss e ps xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.model.M.GlobalC ∧
+theorem Trace.scalar_safety {req : InputFile} {ss e ps xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.model.M.GlobalC ∧
       ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →
         predicate src.layout src.invariant r = some true ∧
@@ -155,11 +155,11 @@ namespace ChoiceList
 /-- The outer strict initializer still runs when no arm reads its value. -/
 def cycleArms (q : Int) := [result 145 0, result 160 1, result 185 q]
 
-private theorem cycle_trace {q} (v : Valid (model (cycleArms q)) "demo" src) :
+private theorem cycle_trace {req : InputFile} {q} (v : Valid (modelFor req (cycleArms q)) req.key src) :
     ∃ ps xs, Trace [lexicalLet] (choiceOf (cycleArms q)) ps xs := by
   obtain ⟨enums,_,_,each⟩ := inputs v
   have field : src.layout.fields.lookup "n" = some .int := by
-    rw [(Witness.select_methods v).fields]
+    rw [(Witness.select_methods (template v)).fields]
     rfl
   have shape : ∃ w, Arms 143 (cycleArms q) w := by
     refine ⟨_,.cons (.literal 145 0) ?_ (.cons (.literal 160 1) ?_

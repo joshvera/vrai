@@ -19,7 +19,7 @@ variable {g : Graph} {src : Source} {ps : TypeWrites} {t : TFull}
 /-- Preserve even the ordered partial list. A trace ending at the failed
 origin refutes safety. Traversing it disqualifies every named witness,
 regardless of the failing state's position or the index requested. -/
-theorem Corresponds.failed_origin (c : Corresponds g src ps t) {n : Int} {ns : List Int}
+theorem Corresponds.failed_origin {key : String} (c : Corresponds (name := key) g src ps t) {n : Int} {ns : List Int}
     (raw : successors src (row "n" n) = (ns.map (row "n"), true)) :
     t.model.M.evA (targetEnv n) t.model.M.next = (ns.map Val.int, true) ∧
     expansion (successors src (row "n" n)) = none ∧
@@ -45,7 +45,7 @@ theorem Corresponds.failed_origin (c : Corresponds g src ps t) {n : Int} {ns : L
 
 /-- Each edge of a successful named replay comes from a complete
 source expansion. This direction concerns next actions only. -/
-theorem Corresponds.named_edge (c : Corresponds g src ps t) {newer older : List Val}
+theorem Corresponds.named_edge {key : String} (c : Corresponds (name := key) g src ps t) {newer older : List Val}
     {a b : Int} {i : Nat}
     (hit : replayNamedInvC t.model.M (newer ++ .int a :: .int b :: older) i = true) :
     ∃ rows, expansion (successors src (row "n" b)) = some rows ∧ row "n" a ∈ rows := by
@@ -117,10 +117,10 @@ private theorem replay_at_two {next : Witness.StepTerm} {ns : List Int} {err : B
 
 /-- Preserve the entire list, including duplicates and other candidates.
 No hypothesis on the error flag or the relative position of 2. -/
-theorem Trace.replay_two {ss e xs ns err} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src)
+theorem Trace.replay_two {req : InputFile} {ss e xs ns err} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src)
     (raw : successors src (row "n" 0) = (List.map (row "n") ns, err)) (hit : 2 ∈ ns) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.invNames = ["safe"] ∧
       ReplayAtTwo t.model.M ns err ∧
       (replayNamedInvC t.model.M [.int 2,.int 0] 0 = true ↔
         ∃ rows, expansion (successors src (row "n" 0)) = some rows ∧ row "n" 2 ∈ rows) := by

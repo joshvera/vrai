@@ -192,15 +192,15 @@ def sourceView (src : Source) : SourceView :=
 def expected (err : Bool) : SourceView :=
   ⟨([row "n" 0],false), some true, ([row "n" 2],err), some true, some false⟩
 
-def Control (es : List SExpr) (ps : TypeWrites) (err : Bool) : Prop :=
-  let g := graph [] (choice es)
-  ∃ src t, Valid g "demo" src ∧ sourceView src = expected err ∧
+def Control (req : InputFile) (es : List SExpr) (ps : TypeWrites) (err : Bool) : Prop :=
+  let g := graphAt req [] (choice es)
+  ∃ src t, Valid g req.key src ∧ sourceView src = expected err ∧
     expansion (successors src (row "n" 0)) = (if err then none else some [row "n" 2]) ∧
-    Corresponds g src ps t ∧ t.invNames = ["safe"] ∧ ReplayAtTwo t.model.M [2] err
+    Corresponds (name := req.key) g src ps t ∧ t.invNames = ["safe"] ∧ ReplayAtTwo t.model.M [2] err
 
-private theorem control {es ps err} (trace : Trace [] (choice es) ps)
-    (source : (bounded (graph [] (choice es)) "demo").map sourceView = some (expected err)) :
-    Control es ps err := by
+private theorem control (req : InputFile) {es ps err} (trace : Trace [] (choice es) ps)
+    (source : (bounded (graphAt req [] (choice es)) req.key).map sourceView = some (expected err)) :
+    Control req es ps err := by
   obtain ⟨src,bound,view⟩ := Option.map_eq_some_iff.mp source
   have valid := bounded_iff.mp bound
   have raw : successors src (row "n" 0) = ([row "n" 2],err) :=
@@ -210,12 +210,12 @@ private theorem control {es ps err} (trace : Trace [] (choice es) ps)
 
 /-- The sole surviving candidate violates safe in all three cases. Only
 the clean control supplies a named invariant witness. -/
-theorem controls :
-    Control twoFirst (excessWrites ++ returned 119) true ∧
-    Control overflowFirst (returned 185 ++ excessWrites) true ∧
-    Control onlyTwo (returned 119) false :=
-  ⟨control traces.1 (by decide +kernel), control traces.2.1 (by decide +kernel),
-   control traces.2.2 (by decide +kernel)⟩
+theorem controls (req : InputFile) :
+    Control req twoFirst (excessWrites ++ returned 119) true ∧
+    Control req overflowFirst (returned 185 ++ excessWrites) true ∧
+    Control req onlyTwo (returned 119) false :=
+  ⟨control req traces.1 (by rw [bounded_at]; decide +kernel), control req traces.2.1 (by rw [bounded_at]; decide +kernel),
+   control req traces.2.2 (by rw [bounded_at]; decide +kernel)⟩
 
 namespace IR
 open SpockIR

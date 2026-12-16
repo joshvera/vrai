@@ -34,13 +34,13 @@ private theorem retained_expansion {st} (kept : Retains src st t)
     unfold targetEnv at values
     simp [Model.Quiet,on,term,values,rows]
 
-theorem Corresponds.expansion_agreement (c : Corresponds g src ps t) :
+theorem Corresponds.expansion_agreement {key : String} (c : Corresponds (name := key) g src ps t) :
     ExpansionAgreement src t.model.M := by
   obtain ⟨_,_,_,_,_,_,_,_,_,kept,_,agree⟩ := c
   exact retained_expansion kept agree
 
-theorem BlockAt.MethodSites.CorrespondsIn.expansion_agreement {region}
-    (c : BlockAt.MethodSites.CorrespondsIn region g src ps t) :
+theorem BlockAt.MethodSites.CorrespondsIn.expansion_agreement {region} {key : String}
+    (c : BlockAt.MethodSites.CorrespondsIn region g src ps t key) :
     ExpansionAgreement src t.model.M := by
   obtain ⟨_,_,_,_,_,_,_,_,_,kept,_,agree⟩ := c
   exact retained_expansion kept agree
@@ -61,8 +61,8 @@ theorem ExpansionAgreement.enabled (h : ExpansionAgreement src m) (n : Int) :
 
 /-- Factor the local obligations through the retained scalar model.
 No grammar assumption on the step is needed here. -/
-theorem Corresponds.local_iff {ss e next}
-    (c : Corresponds (graph ss e) src ps t) (v : Valid (graph ss e) "demo" src)
+theorem Corresponds.local_iff {req : InputFile} {ss e next}
+    (c : Corresponds (name := req.key) (graphAt req ss e) src ps t) (v : Valid (graphAt req ss e) req.key src)
     (model : t.model.M = Capture.target next) (n : Int) :
     let ok := predicate src.layout src.invariant (row "n" n) = some true ∧
       ∃ rows, expansion (successors src (row "n" n)) = some rows ∧ rows ≠ []
@@ -97,9 +97,9 @@ theorem Corresponds.local_iff {ss e next}
 /-- The scalar constraint is true and there are no step properties.
 Check both the logical and executable verdicts at every integer state,
 without assuming a successful expansion or a true invariant. -/
-theorem Trace.deadlock {ss e xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
+theorem Trace.deadlock {req : InputFile} {ss e xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
       ScalarDemo.admitted src (initial src) (row "n" 0) ∧ Pipeline.isTraceCB t.model.M [.int 0] = true ∧
       ∀ n, let ok := predicate src.layout src.invariant (row "n" n) = some true ∧
           ∃ rows, expansion (successors src (row "n" n)) = some rows ∧ rows ≠ []
@@ -115,9 +115,9 @@ theorem Trace.deadlock {ss e xs} (trace : Trace ss e ps xs)
 
 /-- At the admitted reset the invariant holds. Ordinary replay detects
 either a failed expansion or a deadlock, even when a candidate survives. -/
-theorem Trace.reset_failure {ss e xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
+theorem Trace.reset_failure {req : InputFile} {ss e xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
       ScalarDemo.admitted src (initial src) (row "n" 0) ∧
       (replayC t.model.M [.int 0] = true ↔
         expansion (successors src (row "n" 0)) = none ∨
@@ -133,14 +133,15 @@ theorem Trace.reset_failure {ss e xs} (trace : Trace ss e ps xs)
 
 /-- The strict guard disables every branch at reset. This accepted
 request actually refutes SafeC without a failed expansion. -/
-theorem strict_deadlock :
-    ∃ src t, Valid (guarded strict) "demo" src ∧ Corresponds (guarded strict) src strictWrites t ∧
+theorem strict_deadlock (req : InputFile) :
+    ∃ src t, Valid (guardedFor req strict) req.key src ∧ Corresponds (name := req.key) (guardedFor req strict) src strictWrites t ∧
       ScalarDemo.admitted src (initial src) (row "n" 0) ∧
       predicate src.layout src.invariant (row "n" 0) = some true ∧
       expansion (successors src (row "n" 0)) = some [] ∧
       (t.model.M.evA (targetEnv 0) t.model.M.next).2 = false ∧ ¬ t.model.M.Quiet (.int 0) ∧
       replayC t.model.M [.int 0] = true ∧ ¬ SafeC t.model.M := by
   obtain ⟨src,v,raw⟩ := strict_boundary.1
+  have v := reselect req v
   obtain ⟨t,c,h,start,replay⟩ := strict_trace.reset_failure v
   have empty : expansion (successors src (row "n" 0)) = some [] := by rw [raw]; rfl
   have hit := replay.mpr (.inr empty)
@@ -150,12 +151,13 @@ theorem strict_deadlock :
 
 /-- A surviving candidate satisfies Quiet, but ordinary replay still
 refutes safety because the other branch failed. -/
-theorem mixed_failure :
-    ∃ src t, Valid (graph [] mixed) "demo" src ∧ Corresponds (graph [] mixed) src mixedWrites t ∧
+theorem mixed_failure (req : InputFile) :
+    ∃ src t, Valid (graphAt req [] mixed) req.key src ∧ Corresponds (name := req.key) (graphAt req [] mixed) src mixedWrites t ∧
       expansion (successors src (row "n" 0)) = none ∧
       t.model.M.evA (targetEnv 0) t.model.M.next = ([.int 1],true) ∧
       t.model.M.Quiet (.int 0) ∧ replayC t.model.M [.int 0] = true ∧ ¬ SafeC t.model.M := by
   obtain ⟨src,v,raw⟩ := mixed_error
+  have v := reselect req v
   obtain ⟨t,c,h,_,replay⟩ := mixed_trace.reset_failure v
   have failed : expansion (successors src (row "n" 0)) = none := by rw [raw]; rfl
   have hit := replay.mpr (.inl failed)

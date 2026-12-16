@@ -136,9 +136,9 @@ variable {w : Nat → Nat} {ps : TypeWrites} {f : Labels} {src : Source}
 
 /-- Apply the structural test at the residual depth of the selected site.
 Guards can occur on the path, within the selected arms or both. -/
-theorem guarded_step (shape : CheckedBranches w es ps f)
-    (v : Valid (graph [] (choice es)) "demo" src) (sel : GuardPath es path pick) :
-    ∃ t as out, Corresponds (graph [] (choice es)) src ps t ∧
+theorem guarded_step {req : InputFile} (shape : CheckedBranches w es ps f)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (sel : GuardPath es path pick) :
+    ∃ t as out, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧
       t.model.M.next = .any as ∧ Along src.layout t.model.M.cfg 15 es as path pick out ∧
       ∀ i j, ∃ depth k xs ys putS putT,
         locate sourceFrame i j es path = some (xs,putS) ∧
@@ -203,8 +203,8 @@ theorem grouped_guard (test : TypedTLA.Expr) (bs : List TypedTLA.Action)
 
 /-- The accepted guard is enabled at -1, disabled at equality and
 fails its addition at the maximum. Every edit retains all three outcomes. -/
-theorem guarded_history :
-    ∃ src t as test bs, Valid request "demo" src ∧ accept request "demo" = .ok t ∧
+theorem guarded_history (req : InputFile := .demo) :
+    ∃ src t as test bs, Valid (nestedFor req) req.key src ∧ accept (nestedFor req) req.key = .ok t ∧
       t.model.M.next = .any as ∧ as[0]? = some (.req test (.any bs)) ∧
       let zs := changes test bs
       let states := (steps,as) :: zs.map (rebuild (splice steps 0 1) (splice as 0 1))
@@ -219,7 +219,7 @@ theorem guarded_history :
         see 0 z = (([],false),([],false)) ∧ see i64max z = (([],true),([],true)) ∧
         see (i64min+1) z = (([i64min,i64min].map (row "n"),true),([.int i64min,.int i64min],true)) := by
   obtain ⟨src,t,as,test,bs,v,ok,next,slot,g,_,off,fail,_,_,_,enabled,disabled,failed,_⟩ :=
-    control
+    control req
   have shape := CheckedBranches.guard (w := fun _ => 1) 115 225 (.add 1 1)
     (.leaf (.shift 158 (-1)) (.leaf (.shift 178 (-2)) (.leaf (.shift 198 (-1)) .nil))) .nil
   obtain ⟨u,ts,_,corr,ret,_,cuts⟩ := guarded_step (es := steps) shape v .here
@@ -257,8 +257,10 @@ theorem guarded_history :
     open Pipeline.SymEval in
       simp only [observe,steps,segment,List.foldr_cons,List.foldr_nil,raw,combine,
         evalActionsM_cons,evalActionsM_nil,run,List.append_nil,Bool.or_false]
-  have raw : (bounded request "demo").map (fun s => runSource s.layout (i64min+1) 0 3) =
-      some ([i64min,i64min].map (row "n"),true) := by decide +kernel
+  have raw : (bounded (nestedFor req) req.key).map (fun s => runSource s.layout (i64min+1) 0 3) =
+      some ([i64min,i64min].map (row "n"),true) := by
+    rw [nestedFor,bounded_at]
+    decide +kernel
   rw [bounded_iff.mpr v,Option.map_some] at raw
   have mixed : Sees src.layout t.model.M.cfg test bs (i64min+1) 0 3 [i64min,i64min] true := by
     have agree : Same "n" (runSource src.layout (i64min+1) 0 3)
@@ -282,8 +284,8 @@ def light := [guardedAt 115 225 (.add 1 1) [result 158 7]]
 /-- A single wrapper leaves enough depth for the literal child but
 starves the test at equality. In the second example the test succeeds
 at both depths, but the shifted children need the eighth level. -/
-theorem depth_controls :
-    ∃ src, Valid request "demo" src ∧
+theorem depth_controls (req : InputFile := .demo) :
+    ∃ src, Valid (nestedFor req) req.key src ∧
       segment src.layout 0 light 5 = ([],false) ∧
       segment src.layout 0 [choice light] 5 = ([],true) ∧
       segment src.layout 0 [choice light] 6 = ([],false) ∧
@@ -293,12 +295,14 @@ theorem depth_controls :
       ∀ cfg test bs, let base : Site := (steps,[.req test (.any bs)])
         (∀ n, FiniteEdits.Stable (observe src.layout cfg 8 n) base (changes test bs)) ∧
         ¬ FiniteEdits.Stable (observe src.layout cfg 7 (-1)) base (changes test bs) := by
-  have parts : (bounded request "demo").map (fun s =>
+  have parts : (bounded (nestedFor req) req.key).map (fun s =>
       [segment s.layout 0 light 5,segment s.layout 0 [choice light] 5,
        segment s.layout 0 [choice light] 6,segment s.layout (-1) steps 7,
        segment s.layout (-1) [choice [inside]] 7,segment s.layout (-1) [choice [inside]] 8]) =
       some [([],false),([],true),([],false),([-2,-3,-2].map (row "n"),false),
-        ([],true),([-2,-3,-2].map (row "n"),false)] := by decide +kernel
+        ([],true),([-2,-3,-2].map (row "n"),false)] := by
+    rw [nestedFor,bounded_at]
+    decide +kernel
   obtain ⟨src,bound,hits⟩ := Option.map_eq_some_iff.mp parts
   simp only [List.cons.injEq] at hits
   obtain ⟨off,starved,restored,orig,shallow,enough,_⟩ := hits

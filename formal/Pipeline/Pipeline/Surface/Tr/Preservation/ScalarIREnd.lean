@@ -16,7 +16,7 @@ open Pipeline.Lowering (IRLocal)
 open BlockAt.MethodSites (thresholdTerm threshold_eval)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull}
 
 /-- The actual IR quietness clause excludes a successful empty list.
 This test is independent of whether the current state satisfies safe. -/
@@ -41,7 +41,7 @@ theorem local_ir (k n : Int) (xs : List SpockIR.Val) :
       intro bad
       cases bad
 
-private theorem collected (v : Valid (family k) "demo" src) (n : Int) :
+private theorem collected (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int) :
     (expansion (successors src (row "n" n)) = some [] ↔
       (Unary.run k).successors (state n) = .ok []) ∧
     ((∃ rs, expansion (successors src (row "n" n)) = some rs ∧ rs ≠ []) ↔
@@ -70,8 +70,8 @@ private theorem typed_local (model : t.model.M = targetAt (-k)) (n : Int) :
 /-- Ordinary constrained replay checks the invariant as well as expansion.
 Its failure corresponds to the absence of a successful IRLocal certificate
 at this very endpoint, on the same admitted trace. -/
-theorem end_replay (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧
+theorem end_replay (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧
       Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       ExpansionAgreement src t.model.M ∧ EndAgreement src t.model.M ∧
       ∀ tr, clean t.model.M tr = true ∧ replayC t.model.M tr = true ↔
@@ -85,7 +85,7 @@ theorem end_replay (v : Valid (family k) "demo" src) :
     have eq : t = u := Except.ok.inj (ok.symm.trans accepted)
     exact eq.symm ▸ policy
   have g := v
-  unfold family at g
+  unfold requestAt at g
   obtain ⟨_,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed g
   have ends : EndAgreement src t.model.M := by
     refine ⟨fun tr => ?_,fun tr => lift tr _ _ h.deadlock,fun tr => lift tr _ _ h.failed,
@@ -115,7 +115,7 @@ theorem end_replay (v : Valid (family k) "demo" src) :
 
 /-- Successful collection always includes the first return, which also
 passes the constraint. Even states outside reach cannot collect []. -/
-theorem first_return (v : Valid (family k) "demo" src) (n : Int)
+theorem first_return (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int)
     {xs} (done : (Unary.run k).successors (state n) = .ok xs) :
     ∃ ys, xs = state 1 :: ys ∧ (Unary.run k).inModel (state n) (state 1) = .ok true := by
   obtain ⟨_,fit,neg⟩ := operand_bounds v
@@ -128,8 +128,8 @@ theorem first_return (v : Valid (family k) "demo" src) (n : Int)
 /-- Separate nonempty success, empty success and failure. The flag and
 terminal settings make empty success precisely the deadlock case, and
 the unconditional first arm rules it out for every supplied trace. -/
-theorem end_expansion (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (tr : List Val) :
+theorem end_expansion (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (tr : List Val) :
     let c := Unary.run k
     let m := t.model.M
     let live := SourceEnd src tr (fun r => ∃ rs, expansion (successors src r) = some rs ∧ rs ≠ [])
@@ -159,8 +159,8 @@ theorem end_expansion (v : Valid (family k) "demo" src)
 
 /-- A failed endpoint triggers ordinary replay regardless of whether a
 raw successor survived. The same trace cannot certify a deadlock. -/
-theorem fault_replay (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) {tr}
+theorem fault_replay (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) {tr}
     (h : IREnd (Unary.run k) tr (faultAt (Unary.run k))) :
     clean t.model.M tr = true ∧ replayC t.model.M tr = true ∧
     ¬ CheckedEnd t.model.M tr (fun s =>

@@ -12,14 +12,75 @@ is #248's syntactic model assembly result, with no evaluation premise.
 namespace Pipeline.Surface.Tr.Fragment.Preservation
 open _root_.Surface TypedTLA
 
-variable {i : ImplItem} {src : Source} {st : Check.St} {id : Nat}
+namespace Cases
+open Witness (ident withMethods)
+
+/-- Keep the declaration spans fixed while varying the model token and
+the source path. Validity and acceptance remain separate obligations. -/
+structure InputFile where
+  entry : String
+  key : String
+  nonempty : entry.isEmpty = false
+  word : identifier key = true
+  width : key.utf8ByteSize = 4
+  shortName : short key = true
+
+def InputFile.demo : InputFile := ⟨"capture.spock","demo",rfl,rfl,rfl,rfl⟩
+
+private def modelAt (key : String) := { Witness.model with name := ident key 372 }
+
+def sourceAt (req : InputFile) (i : ImplItem) : SourceFile :=
+  let f := Witness.fileOf i
+  { f with path := req.entry, ast := ⟨f.ast.items.map fun
+      | .model _ => .model (modelAt req.key)
+      | item => item⟩ }
+
+def methodsAt (req : InputFile) (i : ImplItem) : Graph :=
+  ⟨req.entry, ".", [req.key], [(req.key,none)], [sourceAt req i]⟩
+
+private theorem model_wf (req : InputFile) (i : ImplItem) :
+    wellFormed (methodsAt req i) = wellFormed (withMethods i) := by
+  simp only [wellFormed,methodsAt,sourceAt,Witness.fileOf,withMethods,List.getElem_cons_zero,
+    List.map_cons,List.map_nil,req.nonempty,beq_self_eq_true]
+  -- The only changed item is the final model. Its first child is the name.
+  congr 8
+  conv => lhs; whnf; pattern _ :: _; arg 1; whnf
+  simp only [modelAt, ident, req.word, req.width]
+  rfl
+
+theorem read_methods_at (req : InputFile) (i : ImplItem) :
+    read (methodsAt req i) req.key = read (withMethods i) "demo" := by
+  have same (fs) : requests fs Witness.spec (modelAt req.key) = requests fs Witness.spec Witness.model := by
+    unfold requests
+    simp only [modelAt,ident,req.shortName]
+    rfl
+  simp only [read,methodsAt,sourceAt,Witness.fileOf,withMethods,List.getElem_cons_zero,List.map_cons,
+    List.map_nil,List.filterMap_cons,List.filterMap_nil,List.flatMap_cons,List.flatMap_nil]
+  simp only [same,show (modelAt req.key).name.text = req.key from rfl,beq_self_eq_true,
+    List.mapM_cons,List.mapM_nil]
+  rfl
+
+/-- The reader selects the same source even when the method sites move.
+This does not transport a checker run. -/
+theorem bounded_methods (req : InputFile) (i : ImplItem) :
+    bounded (methodsAt req i) req.key = bounded (withMethods i) "demo" := by
+  simp only [bounded,read_methods_at,model_wf]
+
+theorem method_template {req i src} (v : Valid (methodsAt req i) req.key src) :
+    Valid (withMethods i) "demo" src := by
+  rwa [← bounded_iff, bounded_methods, bounded_iff] at v
+
+end Cases
+
+open Cases
+variable {req : InputFile} {i : ImplItem} {src : Source} {st : Check.St} {id : Nat}
   {ss : List SStmt} {e : SExpr} {sp : Span}
 
-theorem selected_block (v : Valid (Witness.withMethods i) "demo" src)
+theorem selected_block (v : Valid (methodsAt req i) req.key src)
     (params : src.next.decl.params = []) (body : src.next.decl.body = .mk ss e sp)
     (no : st.effects = []) :
     stepActOf st .int src.next.resolved Γ true = blockTr Γ (Capture.stepCx st) 1000 ss e := by
-  have role := (Witness.select_methods v).roles.next
+  have role := (Witness.select_methods (method_template v)).roles.next
   have checked : Cx.checkedState
       {st, unit := 0, key := "S::step", fn := "step", stack := ["step"]} src.next.decl =
         .ok (Capture.stepCx st) := by
@@ -37,13 +98,13 @@ theorem selected_block (v : Valid (Witness.withMethods i) "demo" src)
   rw [role.label, checked, body]
   rfl
 
-theorem selected_step (v : Valid (Witness.withMethods i) "demo" src)
+theorem selected_step (v : Valid (methodsAt req i) req.key src)
     (params : src.next.decl.params = []) (body : src.next.decl.body = .mk ss e sp)
     (layout : Witness.Action.Layout id (Capture.stepCx st))
     (form : Body id "n" (Capture.stepCx st) Γ 16 1000 ss e) :
     ∃ a, stepActOf st .int src.next.resolved Γ true = .ok a ∧ ∀ n,
       Same "n" (successors src (row "n" n)) (evalActionM elabCfg (targetEnv n) a.a) := by
-  have sel := Witness.select_methods v
+  have sel := Witness.select_methods (method_template v)
   have role := sel.roles.next
   have l : Layout src.layout id (Capture.stepCx st) "n" := by
     refine ⟨sel.fields, ⟨layout.plain, ?_⟩, rfl⟩
@@ -58,7 +119,7 @@ theorem selected_step (v : Valid (Witness.withMethods i) "demo" src)
 
 /-- The same ordered observation on the assembled model whenever #248
 has retained these requests in that checker state. -/
-theorem retained_next {t : TFull} (v : Valid (Witness.withMethods i) "demo" src)
+theorem retained_next {t : TFull} (v : Valid (methodsAt req i) req.key src)
     (params : src.next.decl.params = []) (body : src.next.decl.body = .mk ss e sp)
     (layout : Witness.Action.Layout id (Capture.stepCx st))
     (form : Body id "n" (Capture.stepCx st) Γ 16 1000 ss e)

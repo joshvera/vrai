@@ -143,10 +143,10 @@ theorem Traversal.trace (plan : Traversal 116 (statements gs) ps gs.length) :
 
 variable {src : Source} {os : List (Option Int)}
 
-theorem trace {input room} (v : Valid (graph [] (choice (arms gs))) "demo" src)
+theorem trace {req : InputFile} {input room} (v : Valid (graphAt req [] (choice (arms gs))) req.key src)
     (shape : (arms gs).mapM (walkAt input 15 room [] []) = some os) :
     2 ≤ room ∧ ∃ ps, Trace [] (choice (arms gs)) (siblings ++ ps) tailWrites.names := by
-  have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice (arms gs)))) rfl).1
+  have placed := (header_ranges v.2.1 (f := sourceAt req (implementation [] (choice (arms gs)))) rfl).1
     (stepHeader [] (choice (arms gs))) (.tail _ (.head _))
   have ranges := choice_ranges (p := ⟨114,230⟩) (es := arms gs)
     (placed.tail (stmts := []) (b := ⟨112,233⟩) rfl)
@@ -167,10 +167,10 @@ open SpockIR (outs actionProg maxDepth)
 
 /-- No traversal, type-write list, or translation witness is supplied
 by the caller. The accepted model retains its original constraint. -/
-theorem program {N input} (v : Valid (graph [] (choice (arms gs))) "demo" src)
+theorem program {req : InputFile} {N input} (v : Valid (graphAt req [] (choice (arms gs))) req.key src)
     (fits : i64 input = true)
     (shape : (arms gs).mapM (walkAt (some input) 15 (N-1) [] []) = some os) :
-    3 ≤ N ∧ ∃ ps t a p, Corresponds (graph [] (choice (arms gs))) src (siblings ++ ps) t ∧
+    3 ≤ N ∧ ∃ ps t a p, Corresponds (name := req.key) (graphAt req [] (choice (arms gs))) src (siblings ++ ps) t ∧
       t.invNames = ["safe"] ∧ t.model.M = Capture.target a ∧
       NextAt (some input) src (arms gs) os t.model.M N (N-1) ∧
       Equivalent t.model.M (plainTarget a) ∧ lowerModel (plainTarget a) N = some p ∧

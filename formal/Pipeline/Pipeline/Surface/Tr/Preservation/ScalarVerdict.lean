@@ -12,7 +12,7 @@ open Pipeline (SafeC isTraceCB)
 open Pipeline.Witness (clean replayNamedInvC)
 
 namespace Family
-variable {q : Int} {src : Source} {t : TFull} {p : SpockIR.Program} (h : Family p q src t)
+variable {q : Int} {src : Source} {t : TFull} {p : SpockIR.Program} {req : InputFile} (h : Family p q src t req)
 include h
 
 theorem replay :
