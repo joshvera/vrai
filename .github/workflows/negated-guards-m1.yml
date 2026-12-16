@@ -1,0 +1,39 @@
+name: M1 guard evidence
+on:
+  push:
+    branches: [codex/negated-guards]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - run: just negated-guards-test
+        env:
+          RUSTUP_TOOLCHAIN: '1.97'
+      - name: Require the missing witness in a disposable baseline checkout
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/red" HEAD
+          cd "$RUNNER_TEMP/red/spock"
+          cat >> crates/spock_engine/tests/negated_guards.rs <<'RS'
+          #[test]
+          fn campaign_refusal_after_removal() {
+              let p = common::load(MEMBERSHIP, "m");
+              let options = Options { workers: 1, progress: false, ..Options::exact() };
+              let (_, covered) = cover::cover(&p, &options, &[Family::Guards]);
+              let goals = covered.unwrap().guards.unwrap();
+              assert!(goals.iter().any(|g| p.actions[g.action.index()].name == "State::campaign"
+                  && g.witness.is_some()), "missing campaign refusal after removal");
+          }
+          RS
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/spock/target"
+          if cargo +1.97 test --locked -p spock_engine --test negated_guards campaign_refusal_after_removal >red.log 2>&1; then exit 1; fi
+          tail -20 red.log
+          grep -F 'missing campaign refusal after removal' red.log
