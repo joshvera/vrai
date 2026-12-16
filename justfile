@@ -499,3 +499,11 @@ history-carriers:
     cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost --test ghost_carriers
     cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost_carriers
     cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits
+
+# F0027 M2. Resolve ghost reads and pin legacy program serialization.
+history-goals-test:
+    cd spock && cargo +1.97 test --locked -p spock_types --test history_goals
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test history_goals --test traits
+    cd spock && cargo +1.97 test --locked -p spock_ir
+    cd spock && cargo +1.97 test --locked -p spock_check --test cache
+    cd spock && cargo +1.97 test --locked -p spock_engine --lib past::
