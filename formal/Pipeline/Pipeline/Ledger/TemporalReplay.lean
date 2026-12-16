@@ -1,6 +1,8 @@
 import Pipeline.Ledger.TemporalRequests
 import Pipeline.Ledger.TemporalControls
 import Surface.Json
+import Lean.CoreM
+import Lean.Util.CollectAxioms
 
 /-! Experimental regression against the 14 complete source graphs in
 TemporalInventory.md. The oracle comes from the temporal rows of
@@ -71,5 +73,17 @@ def replay (graphs : Array String) : IO Unit := do
         throw (IO.userError s!"wrong batch result for {g.entry} {name}")
   unless pending.isEmpty && models == 33 && refused == 28 && oldErrors == 41 do
     throw (IO.userError s!"models={models} outside={refused} prior errors={oldErrors} missing={pending}")
+
+#eval show Lean.CoreM Unit from do
+  let audited := [``History.exact_bit, ``preservation, ``Request.sound, ``check_sound,
+    ``projection, ``exact_requests, ``shape_exact, ``resolve_exact, ``read_sound,
+    ``merged_histories, ``historical, ``interrupted, ``previous, ``response, ``undefined]
+  unless audited.eraseDups.length == 15 do throwError "expected 15 distinct temporal declarations"
+  for n in audited do
+    let axs ← Lean.collectAxioms n
+    for a in axs do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains a do
+        throwError "{n} depends on {a}"
+    IO.println s!"{n}: {axs.toList}"
 
 end Pipeline.Ledger.Temporal.Controls

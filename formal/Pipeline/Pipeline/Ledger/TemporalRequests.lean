@@ -24,6 +24,28 @@ def shape (body : SExpr) : E (Request SExpr) := do
     throw "bounded branching or fair witness outside universal response safety"
   throw "requires a different temporal check (liveness, branching, fairness or probability)"
 
+/-- The source must have the indicated outer operators, arities, operand
+order and deadline. Merely finding a supported subterm is insufficient. -/
+def SyntaxOf (body : SExpr) : Request SExpr → Prop
+  | .past p h => ∃ rhs sp, callArgs "always" body = some [.mk (.binary .implies p rhs) sp] ∧
+    match h with
+    | .once a => callArgs "once" rhs = some [a]
+    | .historically a => callArgs "historically" rhs = some [a]
+    | .since a b => callArgs "since" rhs = some [a, b]
+    | .prevDistinct a => callArgs "prev_distinct" rhs = some [a]
+  | .deadline k p q => ∃ e i o, body = .mk (.within k (.mk [] e i)) o ∧
+      callArgs "leads_to" e = some [p, q]
+
+theorem shape_exact (body : SExpr) (r : Request SExpr) (ok : shape body = .ok r) :
+    SyntaxOf body r := by
+  simp only [shape, pure, Except.pure] at ok
+  repeat' split at ok
+  all_goals try contradiction
+  all_goals have h := Except.ok.inj ok; subst r
+  all_goals simp only [SyntaxOf]
+  all_goals repeat' apply Exists.intro
+  all_goals constructor <;> first | assumption | rfl
+
 def Request.resolve {α β : Type} (get : α → E β) : Request α → E (Request β)
   | .past p (.once a) => do return .past (← get p) (.once (← get a))
   | .past p (.historically a) => do return .past (← get p) (.historically (← get a))
@@ -33,15 +55,16 @@ def Request.resolve {α β : Type} (get : α → E β) : Request α → E (Reque
 
 /-- Entry-unit declarations only. Resolve each atom at its own source
 span through the same checked state and typed translation as invariants. -/
-def parse (st : St) (ref : SExpr) : E (Request SExpr) := do
+def bodyOf (st : St) (ref : SExpr) : E SExpr := do
   let (f, u, _) ← refFn st ref
   unless u == 0 && f.selfParam.isNone && f.params.isEmpty && f.typeParams.isEmpty do
     throw "expected a local, parameterless temporal declaration"
   let .mk [] body _ := f.body | throw "statements in temporal declaration"
-  let req ← shape body
   for key in ["constraints", "step_constraints", "symmetry", "view", "fairness"] do
     if (setting st key).isSome then throw s!"requires an unrestricted graph without {key}"
-  return req
+  return body
+
+def parse (st : St) (ref : SExpr) : E (Request SExpr) := bodyOf st ref >>= shape
 
 def resolveAtom (st : St) (S : TypedTLA.Ty) (a : SExpr) : E (Atom S) := do
   let .mk (.path _) _ := a | throw "expected a state predicate name"
@@ -151,7 +174,7 @@ theorem read_sound (g : _root_.Surface.Graph) (name : String) (b : Batch) (fuel 
     (hr : read g name = .ok b) (ok : b.accepts fuel) :
     ∃ st, Pipeline.Surface.Front.run g name = .ok st ∧ trFull st = .ok b.translation ∧
       b.rows.map Prod.fst = refs st ∧
-      ∀ ref ∈ refs st, ∃ raw, parse st ref = .ok raw ∧
+      ∀ ref ∈ refs st, ∃ body raw, bodyOf st ref = .ok body ∧ SyntaxOf body raw ∧
         Meaning (system b.translation.model.M).ts (sourceTest st b.translation) raw := by
   cases hs : Pipeline.Surface.Front.run g name with
   | error => simp [read, hs, Bind.bind, Except.bind] at hr
@@ -162,6 +185,14 @@ theorem read_sound (g : _root_.Surface.Graph) (name : String) (b : Batch) (fuel 
       have hb : classify st t = b := by
         simpa [read, hs, ht, Bind.bind, Except.bind, pure, Except.pure] using hr
       subst b
-      exact ⟨st, rfl, ht, exact_requests st t, source_sound st t fuel ok⟩
+      refine ⟨st, rfl, ht, exact_requests st t, ?_⟩
+      intro ref mem
+      obtain ⟨raw, parsed, meaning⟩ := source_sound st t fuel ok ref mem
+      cases hd : bodyOf st ref with
+      | error => simp [parse, hd, Bind.bind, Except.bind] at parsed
+      | ok body =>
+        have h : shape body = .ok raw := by
+          simpa [parse, hd, Bind.bind, Except.bind] using parsed
+        exact ⟨body, raw, rfl, shape_exact _ _ h, meaning⟩
 
 end Pipeline.Ledger.Temporal
