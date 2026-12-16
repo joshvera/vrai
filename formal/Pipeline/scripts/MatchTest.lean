@@ -18,13 +18,16 @@ def extended := named ++ [.mk (.mk .wild ⟨201,202⟩) (Cases.result 208 1) ⟨
 
 def schema (tags : List String) : Schema := ⟨"S",[("E",tags)],[("n",.int)]⟩
 
-theorem two : Arms (schema ["A","B"]) "E" (fun _ => True) ["A","B"] named :=
-  .named (x := ident "A" 125) rfl rfl trivial
-    (.named (x := ident "B" 184) rfl rfl trivial .done)
+theorem two {P : SExpr → Prop} (a : P disabled) (b : P (Cases.result 188 2)) :
+    Arms (schema ["A","B"]) "E" P ["A","B"] named :=
+  .named (x := ident "A" 125) rfl rfl a
+    (.named (x := ident "B" 184) rfl rfl b .done)
 
-theorem three : Arms (schema ["C","A","B"]) "E" (fun _ => True) ["C","A","B"] extended :=
-  .named (x := ident "A" 125) rfl rfl trivial
-    (.named (x := ident "B" 184) rfl rfl trivial (.wild trivial))
+theorem three {P : SExpr → Prop} (a : P disabled) (b : P (Cases.result 188 2))
+    (c : P (Cases.result 208 1)) :
+    Arms (schema ["C","A","B"]) "E" P ["C","A","B"] extended :=
+  .named (x := ident "A" 125) rfl rfl a
+    (.named (x := ident "B" 184) rfl rfl b (.wild c))
 
 /-- Move the wildcard's constructor to the first position in the declaration.
 The first written arm now tests the middle injection of a nested sum. -/

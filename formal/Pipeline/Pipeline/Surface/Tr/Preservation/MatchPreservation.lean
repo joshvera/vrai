@@ -82,6 +82,27 @@ private theorem blockMatch {d : Nat} (outer : Span)
   simp only [val,sel]
   exact agree ⟨⟨n,rfl,rfl⟩,fun _ hit => by cases hit⟩
 
+-- Keep the body and depth abstract while exposing the empty prefix.
+-- Reducing action at depth 16 here makes the kernel unfold the evaluator.
+private theorem enter (s : Schema) (d : Nat) (b : Block) (p : List String)
+    (f : FnItem) (r : Record) (e : SExpr) :
+    p = ["S","step"] → f.params = [] → b = .mk [] e block →
+    (let method := p.length == 2
+     let .mk ss tail _ := b
+     statements s method (value s method d) (fun env => action s method d env tail)
+       (entry f r) ss) = action s true d [("self",.state r)] e := by
+  intro hp hf hb
+  subst p b
+  unfold entry
+  rw [hf]
+  rfl
+
+private theorem ran {e : SExpr}
+    (path : src.next.path = ["S","step"]) (params : src.next.decl.params = [])
+    (body : src.next.decl.body = .mk [] e block) (key : String) (n : Int) :
+    successors src (row key n) = action src.layout true 16 (receiver key n) e :=
+  enter src.layout 16 _ _ _ (row key n) e path params body
+
 /-- A match spends one source level. The enclosing block, action and
 match each descend once before an arm action. Preserves budgets include
 the body's empty statement list, which costs one extra translation step. -/
@@ -99,9 +120,8 @@ theorem preserves
       Same key (successors src (row key n)) (evalActionM elabCfg (targetEnv n) a.a) := by
   obtain ⟨a,built,ok⟩ := blockMatch (d := 14) outer source rec idx hs
   refine ⟨a,?_,fun n => ?_⟩
-  · rw [selected path name params no body]
-    exact trBlockA_mono fuel built
-  · simp only [successors,run,path,entry,params,body]
+  · exact (selected path name params no body).trans (blockTr_mono fuel built)
+  · rw [ran path params body]
     exact ok n
 
 end Pipeline.Surface.Tr.Fragment.Preservation.FirstMatch
