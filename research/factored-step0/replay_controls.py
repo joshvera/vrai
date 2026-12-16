@@ -1,6 +1,7 @@
 """Run the real artifact replay against individually corrupted records."""
 
 from contextlib import redirect_stdout
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -8,11 +9,33 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 
+import baseline
 from baseline import Rejected
+from seeds import SEEDS
 from replay import main as replay
 
 WARMUP = "dual-8-1-0"
 MEASURED = "dual-1200-1-3"
+
+
+def relabel(root: Path) -> Path:
+    # Keep every self-reported revision and harness digest consistent.
+    head = "13da5dbefb7cb7557319c7515ce3e13829f91461"
+    source = Path(baseline.__file__).read_text()
+    machine = root / "machine.txt"
+    machine.write_text(head + "\n" + machine.read_text().split("\n", 1)[1])
+    for mode in ("panel", "sanity"):
+        path = root / mode / "metadata.json"
+        meta = json.loads(path.read_text())
+        meta.update(head=head, harness_sha256=hashlib.sha256(source.encode()).hexdigest())
+        path.write_text(json.dumps(meta))
+    for name, old, new, _ in SEEDS + [("ambient", "", "", None)]:
+        path = root / "seeds" / f"{name}.log"
+        lines = path.read_text().splitlines(keepends=True)
+        digest = hashlib.sha256(source.replace(old, new).encode()).hexdigest()
+        lines[1] = repr(dict(meta, harness_sha256=digest)) + "\n"
+        path.write_text("".join(lines))
+    return root.rename(root.with_name("factored-step0-" + head))
 
 
 def corrupt(root: Path, fault: str) -> None:
@@ -40,6 +63,18 @@ def corrupt(root: Path, fault: str) -> None:
         return
     if fault == "extra-log":
         shutil.copy(root / "seeds/trace.log", root / "seeds/unknown.log")
+        return
+    if fault == "same-label":
+        early = root / "seeds/early.log"
+        once = root / "seeds/once.log"
+        lines = early.read_text().splitlines(keepends=True)[:2]
+        early.write_text("".join(lines + once.read_text().splitlines(keepends=True)[2:]))
+        return
+    if fault == "empty-rejection":
+        log = root / "seeds/once.log"
+        lines = log.read_text().splitlines(keepends=True)
+        lines[-2] = "Rejected: ('once', None)\n"
+        log.write_text("".join(lines))
         return
     if fault == "wrong-rejection":
         log = root / "seeds/trace.log"
@@ -108,6 +143,10 @@ def check(artifact: Path) -> None:
         "extra-seed": "seed result",
         "extra-log": "seed files",
         "wrong-rejection": "seed rejection",
+        "same-label": "seed rejection",
+        "empty-rejection": "seed rejection",
+        "relabeled": "revision",
+        "relabeled-l3": "revision",
         "untyped-trace": "trace",
         "over-cap": "wall cap",
         "boolean-holder": "holders",
@@ -118,7 +157,13 @@ def check(artifact: Path) -> None:
         with TemporaryDirectory() as tmp:
             copy = Path(tmp) / artifact.name
             shutil.copytree(artifact, copy)
-            corrupt(copy, fault)
+            if fault in ("relabeled", "relabeled-l3"):
+                copy = relabel(copy)
+                if fault == "relabeled-l3":
+                    corrupt(copy, "same-label")
+                    corrupt(copy, "coordinated-l3")
+            else:
+                corrupt(copy, fault)
             try:
                 with redirect_stdout(io.StringIO()):
                     replay(copy)
