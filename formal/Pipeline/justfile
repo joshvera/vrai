@@ -101,6 +101,13 @@ whole-model-census exporter: experimental-whole-model
     (cd ../../spock && git ls-files -z -- 'examples/*.spock' 'specs/*.spock' | xargs -0 "$dump" --inventory) > "$tmp/graphs"
     lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/example"
 
+# Experimental #248. Exercise pure calls and the collection receiver bridge.
+experimental-calls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Calls.Comprehensions
+    lake env lean -j1 scripts/CallsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 call axiom reports'
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
@@ -118,6 +125,7 @@ experimental-preservation:
     lake env lean -j1 scripts/DomainsTest.lean
     just experimental-collections
     just experimental-whole-model
+    just experimental-calls
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
