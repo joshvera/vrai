@@ -16,6 +16,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Obligations.counts_iff, ``Pipeline.Obligations.enabled_iff,
   ``Pipeline.Obligations.closure_iff, ``Pipeline.Obligations.ordinary_iff,
   ``Pipeline.Obligations.hit_iff, ``Pipeline.Obligations.validates_sound,
+  ``Pipeline.Obligations.Evidence.closed_iff, ``Pipeline.Obligations.Evidence.findHit_iff,
   ``Pipeline.verifyK_sound, ``Pipeline.verifyN_sound, ``Pipeline.replay_refutes,
   ``Pipeline.refuteB_sound, ``Pipeline.Proofs.tokenRing33, ``Pipeline.Proofs.tokenRing44,
   ``Pipeline.Proofs.paxosOne, ``Pipeline.Proofs.lostUpdateOne, ``Pipeline.Proofs.lostUpdateTwo,
