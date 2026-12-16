@@ -1,134 +1,207 @@
-# One record body rule for both lost_update models ([#440](https://github.com/vrai-lang/vrai/issues/440))
+# From checked bodies to typed translations ([#440](https://github.com/vrai-lang/vrai/issues/440#issuecomment-7782350144))
 
-The two [models](../../spock/specs/lost_update.spock#L49) select the same
-methods and invariant. Only the binding of `Proc` changes. Derive the bodies
-from the selected declarations. For a checked binding with ordered labels
-`ls`, use the atom literals indexed by `List.range ls.length` in both map
-comprehensions, the action choice and the quantifier. Admission proves
-typed translation and retention of the requested check. The invariant can
-still fail for `two_procs`.
+A new record shape, helper or combination of expressions should need no new
+model proof. Derive all four [Records.Sound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L33)
+obligations from successful recording checks, up to a closed list of limits.
+The eight atom models below are tests of the theorem.
 
-## Proposed statement
+## Statement for review
 
-Use [FromAtoms at a3fdc165](https://github.com/vrai-lang/vrai/blob/a3fdc165/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
-and the four [Records.Grammar obligations](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L11).
-Keep `Valid` unchanged, including the recording check, full source identity,
-plain context, action and predicate resolution, and checked state slot.
-Add one grammar indexed by the atom bindings `ds`.
+[F0019 S4e](../F0019-surface-semantics.md#s4e-check-accepts--elab-is-well-typed-in-progress-dec-11)
+chose a universal typing result. Its final [accept_iff](../../formal/Pipeline/Pipeline/Surface/Tr/Accept.lean#L35)
+includes translation in acceptance. Here the starting fact is strictly earlier,
+`Check.checkModel g m true = .ok st`. A model can pass that check and exceed
+translation fuel. [Sound](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean#L33)
+requires success, so we need **both** of these theorems (proposed signatures).
 
 ```lean
-theorem bodiesSound (ds) : Sound (bodies ds)
+theorem checkedCases (hc : Check.checkModel g m true = .ok st)
+    (h : RequestRoots g m st roots) :
+    (∃ p, InputFor roots st p ∧ Covered checkedBodies p) ∨
+    (∃ l, BodyLimit st roots l)
 
-theorem admitBodies (v : Valid (FromAtoms ds) g m p)
-    (h : derive ds p = some w) :
-    ∃ t, Front.run g m = .ok p.st ∧ trFull p.st = .ok t ∧ accept g m = .ok t ∧
-      t.model.S = p.S ∧ t.model.M.Typed t.model.S ∧ Retains p t ∧
-      AtomDomains p.st ds ∧
-      ∃ ok, t = result p none w.constraints w.invariants w.initial w.next ok
+theorem checkedSound : Sound checkedBodies
 ```
 
-`derive` checks the recorded source and constructs a typed witness for `p.S`.
-The witness contains closed and receiver actions and two ordered lists of
-state predicates. Its constructors take their terms from the source rules.
-There are no caller-supplied target terms, site lists or success equations.
-Each grammar field is the existence of its corresponding
-source derivation, with the layout and table facts it uses. Prove that success
-of `derive` supplies `Covered (bodies ds) p` and fixes all four outputs.
-Prove soundness by induction on the derivations. Apply
-[atomsComplete](https://github.com/vrai-lang/vrai/blob/a3fdc165/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomFrame.lean)
-and identify the retained outputs by determinism of layout, action and
-predicate translation, inducting over `Aligned` for each ordered list.
-The final equality pins the terms even when a wrong term has the right type.
+`RequestRoots` comes from the request frame. It fixes the source state
+declaration, initializer, successor and every ordered predicate occurrence
+by checked identity. It says nothing about their internal syntax, layout
+success or fuel. `InputFor` copies exactly those roots and the recording
+state, deriving `p.S` from the checked field types. This split starts before
+there is a typed input, so a recursive layout must get a diagnostic too.
 
-## What the derivations check
+Define the grammar fields as the corresponding checked roots within the
+limits. Each carries its checker provenance, signature and context. Layout
+uses the state declaration. Init is a closed action returning that state.
+Next consumes that state. Each requested test consumes it and returns Bool.
+Include the shared type facts in each judgment since `Sound` invokes the four
+projections separately. A predicate judgment is indexed by its actual reference.
+Derive the judgments from the checker. Never require a hand-built expression
+tree, a target term, `tr*` success, `accept`, or a translation error as evidence.
 
-* **Layout.** Traverse the root record in declaration order. Allow `Int` and
-  maps keyed by the same declared atom type, with integer or nullary-variant
-  values. Recover type IDs, units, fields, constructor order and labels from
-  checker tables. Preserve source type identity even when layouts coincide.
-  For `lost_update`, derive `Pc = sum bool (sum bool bool)` and
-  `S = pair int (pair (map atom Pc) (map atom int))`. Prove the layout and
-  `typeOkOf p.st (.def_ p.id) p.S p.init.unit = .ok none` by the
-  [type rules](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L43).
-  No field in this fragment generates a range check. Keep ranges outside it.
-* **Initializer.** Check a closed, parameterless record return. Match each
-  explicit write once by field name, reject missing or extra writes, and
-  build the row in layout order. Allow integer literals and single-binder
-  map comprehensions whose key is the binder and whose value is an integer
-  or a resolved nullary constructor. Derive each destination equation before
-  applying [Records.construct](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Records.lean#L81).
-  Generalize the fixed slots and spans of [Threads](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Threads.lean#L24).
-* **Step.** Check a receiver method choosing an atom and then an ordered list
-  of action calls on `self` with that argument. Resolve each method span to
-  its key, declaration, unit and callable signature. Require a nonrecursive,
-  effect-free action taking that atom and returning this state. Check the
-  actual in caller scope. Bind the formal in the [fresh callee scope](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L1441)
-  with caller names reserved. Derive the parameter let, equality guard and
-  `Self { ..self, ... }` return. Allow field reads, indexing, integer addition
-  and map updates. Derive each inherited projection from the original receiver
-  and use `Records.update` for the complete row.
-* **Tests.** Traverse every selected constraint and invariant, including
-  repeats. Require a receiver-only Boolean method. Compose typed equality,
-  implication and single-binder `all` with the same reads, constructors and
-  map length (cardinality of the map domain). Distinguish built-ins from
-  resolved methods. The quantifier's local scope ends before the consequent.
+Define `BodyLimit` by independent rules on reachable checked sites. Implement
+a scan returning the first witnessed limit in root and source order. Prove
+under `hc` and `h` that the branches are disjoint and that the scan returns
+an error exactly when a limit holds. In particular, any failed `First`,
+`Later` or test obligation on selected checked input implies a named limit
+by contraposition. The error carries the tag, unit, function key, span and
+offending construct or budget.
+A checker rejection keeps its checker diagnostic. The rules apply
+uniformly across files, models, field names, spans and atom counts.
 
-For each node, check the relevant type, pattern and resolution records at the
-actual function key, unit and span. Track source locals, typed environment,
-receiver and remaining fuel. Derive `binderDom` from the atom tables at each
-site. Build the child terms in the extended scope. Reject unknown forms and
-exhaustion. Prove the block equations at sufficient fuel and lift with
-[block monotonicity](../../formal/Pipeline/Pipeline/Surface/Tr/Fuel.lean#L379)
-to 1000 for actions and 999 under the predicate's `trBlockAt 1000` wrapper.
-No call to a translator or acceptance test decides coverage.
+For [FromAtoms](https://github.com/vrai-lang/vrai/blob/a3fdc165/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomFrame.lean),
+compose the success branch with `atomsComplete checkedSound`. This gives
+`Front.run`, `trFull`, `accept`, the checked state type, `Model.Typed`,
+`Retains` and `AtomDomains`. Use the same grammar with the other frames.
+The existing [Valid](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean#L61)
+selection and plain-context restrictions remain visible at assembly.
+In particular, empty coercion tables in `Plain` cannot justify skipping the
+general coercion cases in the body proof.
 
-## Which models would pass?
+## Recover typing and induct on it
 
-The [hosted atom census](https://github.com/vrai-lang/vrai/actions/runs/49870988657)
-identified eight candidates. These are source projections pending hosted
-verification. The target is **two new admissions**.
+1. Invert the successful [checker run](../../formal/Surface/Surface/Check/Model.lean#L1285),
+   including declaration checking, `defineCallable`, `defineMono`, pending
+   instances and model lowering. Induct mutually on the decreasing depth of
+   [exprAt](../../formal/Surface/Surface/Check/Expr.lean#L621), block, pattern,
+   binder, step and helper checks, with a list or loop remainder for their
+   folds. Retain the before/after checker states and scoped environments.
+   Prove that each successful branch supplies a typing derivation for its
+   children and that later writes preserve the relevant observations.
+   Account for rolled-back probes, synthetic bodies and overloaded instances.
+   Read `tyAt`, `resAt`, `patTy` and `wantAt` by unit and span, with the actual
+   [instance-key overrides](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L86).
+   Separate conflicting writes to one key from ordinary lexical shadowing.
+   Invert flattened operator chains into source children without assuming a
+   table entry at every intermediate node.
+2. Prove translation by mutual structural induction on these derivations.
+   Generalize over the target function and variable environments, unit,
+   instance, active calls and constants, receiver, expected type, fresh names
+   and continuation. Relate every visible source binding to its target
+   variable and layout. The value conclusion constructs a term at that
+   layout and proves the translation equation. Derive the expected-type and
+   destination equations, including checked conversions, from it. The action
+   conclusion works for any typed continuation stable under fresh extensions,
+   so a bound action can resume the caller. Instantiate it for actions and
+   for the predicate interpretation of `enabled` and `steps_to`.
+3. Use an outer induction on remaining translation fuel when following a
+   non-child edge (callee, constant, bound, recursive retry). Within one
+   budget descend by derivation height, then helper phase and list remainder.
+   For a fresh 1000-unit bound check under `tyOk`, finish the separate
+   expression lemma first and apply it inside the type induction. Measure
+   alternative patterns by their pending expansion tree, so replacing one
+   arm with several smaller alternatives decreases the measure. Flat walks
+   decrease the remaining constructors. Re-enter a recursive pure function
+   through its typed `letRec` signature. Track the active key for cycles.
+   Nested continuations use the induction hypothesis for the source suffix
+   under an extended environment. The checker and translator budgets are
+   independent. Compute the required budget from the actual rule costs,
+   including failed probes, without summing sibling depths. Use
+   [trBlock_mono and trBlockA_mono](../../formal/Pipeline/Pipeline/Surface/Tr/Fuel.lean#L379)
+   at 1000 for actions and 999 under the predicate's `trBlockAt 1000`.
 
-| Model | Expected result under this rule |
+## Cases and reusable lemmas
+
+| Checked case | Induction step |
 | --- | --- |
-| `lost_update.one_proc` | All four witnesses with domain {0} |
-| `lost_update.two_procs` | All four witnesses with domain {0, 1} |
-| `tcommit.three_rms` | Layout and map initialization fit. The decision action needs guarded alternatives, set membership and predicate calls. |
-| `asynch_interface.three_data` | Atom and range fields, then a nondeterministic initializer |
-| `channel.three_data` | Nested `Chan` record with range fields |
-| `key_value_store.small` | Option-valued maps, sets and nested maps |
-| `kvstore.three_keys` | Option fields and variants with payloads |
-| `two_phase.three_rms` | Payload variant and set fields alongside the supported map |
+| State and generated checks | Induct on type declarations and field lists. Build layouts for scalars, atoms, tuples, nested records, variants, options, sets, sequences and maps. Derive `stateOf` and the actual `typeOkOf`, including range checks in fields, keys and values. |
+| Values and operations | Cover literals, locals, `self`, constants, constructors, paths and specialized paths, unary and binary operators, casts, ranges, indexing, projections, blocks and conditionals. Use the Boolean family for disjunction and implication. Preserve bit widths and recorded Nat conversions. |
+| Records | Convert child hypotheses into explicit, shorthand-local, constructor and inherited slots. Build [Row](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Records.lean#L32) in field order. Apply `fields`, `construct`, `update` or `computed`. Extend the simple local slot for Nat conversion. Bind a computed base once. |
+| Collections and binders | Induct on tuple, set, map and sequence elements, entries, comprehensions and filters. Treat expression and type domains, including both range bounds. Extend the environment for each binder of `all`, `exists`, `choose` and `sum`. Prove the closed enumeration and symbolic alternatives separately. |
+| Patterns and matches | Handle wildcard, name, literal, tuple, positional, named and alternative patterns. Prove projections in binding order. Feed child results to [Bound.sound, Ordered.sound and sequential](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Match.lean#L20) and [flatArms, flat and retry](../../formal/Pipeline/Pipeline/Surface/Tr/Families/Flat.lean#L67). Preserve first match and distinguish retry from exhaustion. Prove the corresponding action cases for `trMatchA` and `trArmsSeqA`. |
+| Calls | Resolve functions, derived fields, built-ins, methods and actions using the recorded key, unit, declaration and signature. Type actuals in caller scope. Bind receiver and parameters in order under a fresh scope reserving live names. Handle tail and bound calls, recursive functions and return conversions. |
+| Statements and steps | Induct on empty block and head/tail for annotated or destructuring `let`, action `let`, `one_of`, `require` and `require let`. Extend scope only on a match. Cover returns, branch blocks, `if`, match, `random`, and `any` with binders, a block or ordered arms. Preserve guards, branch order and multiplicity. |
 
-## Acceptance evidence
+[ChoiceBridge.receiver_bind_block and stepActOf_receiver_block](../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ChoiceBridge.lean#L203)
+discharge receiver entry after deriving `checkedState`. Generalize the list
+and guard arguments of `Arms.render` and `gate_arm` beyond the scalar
+instance. Existing lemmas that require translated children are used **inside**
+the induction, where the child hypotheses prove those equations. Finish
+`First`, `Later` and `statePredFn` at their actual wrappers. Reuse `aligned`
+for each list, including repeated references.
 
-In hosted `whole-model-refusals`, run the same selector on every identity.
-Build `ds` and `p` from the graph and recording state. Prove once that a
-successful selection under the recording check yields
-`Valid (FromAtoms ds) g m p`. Run the same `derive` used by the theorem.
-No dispatch on file, model name, cardinality, fixed spans or type IDs.
-Check the exact two new identities after derivation, deduplicate against prior
-admissions and report the union over 264. Require recorded frame evidence and
-the full witness for each hit. Audit the theorem and controls under `lean-full`.
+## Closed limits
 
-For [lost_update](../../spock/specs/lost_update.spock#L15), check both initial
-maps over the actual domain, filled with `Read` and zero, and `x = 0`. Check
-the same domain in the choice and universal quantifier. Pin both branches.
-Reading saves the old `x` and advances to `Write`. Writing uses `reg[p] + 1`
-and advances to `Done`. Preserve untouched fields, the implication from all
-processes being done to `x == pc.len()`, and explicit `deadlock = false`.
+Each tag below needs a source-side predicate and a negative control. Check
+only reached sites and applicable strategies. A failed optimization with a
+working fallback stays in scope. The scan cannot classify by error strings.
+For closed domains, use a source evaluation judgment with the same checked
+integer mode, recursion bound and quotable values as [closedElems](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L302).
+Prove agreement for these domains. Testing whether the translated child
+succeeds would reintroduce the premise we need to prove.
 
-Prove that a stale binder or callee resolution breaks the source witness.
-Reject a truncated two-process domain or a swapped constructor index in
-the target. For well-typed source mutations, require loss of the original
-target equality. Drop a guard, change the increment, overwrite an inherited
-field or drop the invariant. Exercise the same controls on hosted graphs.
-A changed program may still belong to the grammar.
+| Proposed tags | Witness |
+| --- | --- |
+| `SiteConflict` | Two actual checker writes competing for one effective key disagree on a required observation, including a relevant specialization clash. |
+| `RecursiveLayout`, `StaticScalar`, `OpaqueLayout`, `BitWidth` | A cycle in a by-value type, a static-only rational, float, character or string, an unrepresented abstract type, or a width outside 8, 16, 32, 64. |
+| `LayoutDepth`, `TypeCheckDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400 or the local translation budget, with the path and remaining allowance. |
+| `UnenumerableType`, `OpenEnumeration`, `ProductSize` | A type binder lacks a finite domain rule, a required closed enumeration cannot produce quotable values, or a tuple, record or constructor product exceeds [4096](../../formal/Pipeline/Pipeline/Surface/Limits.lean#L29). Above eight elements a powerset can stay symbolic. |
+| `MapKey`, `SequenceBinder`, `QuantifierBinder` | Map keys differ from the binder or binder tuple, sequence comprehension patterns are non-name patterns, or `choose` or `sum` lacks its single name binder. |
+| `BitPattern`, `NestedAlternative`, `RefutableBinding` | Bit-vector pattern, an or-pattern outside arm expansion, or a plain let or binder requiring a runtime test. `require let` explicitly supports that test. |
+| `IndirectCall`, `BuiltinForm`, `ForeignMethod` | First-class or computed callee, a resolved intrinsic signature outside the enumerated operator/call/method cases, or a cross-unit receiver function with arguments or a result layout other than Bool or Int. |
+| `ConstantCycle`, `ActionCycle`, `RecursiveSignature` | A constant or action re-enters its active stack, or a recursive call changes its packed signature. Ordinary typed pure recursion stays in scope. |
+| `NatChoice`, `NatActionResult`, `NatRecursion` | A Nat-containing annotation on a choice or bound step, an action returning Nat, or recursive function parameters or result requiring the unsupported Nat conversion. |
 
-## Next boundary for constants
+For `BuiltinForm`, compare the checker signature against a fixed table of
+operator overloads, constructors, `enabled`, `steps_to`, `maps`, numeric
+casts and modifiers, and [collection methods](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L942).
+A proof must identify a particular unmatched signature. For a tag excluded
+by the ordinary checker, prove the case impossible instead of manufacturing
+a checked negative fixture.
 
-[Hanoi](../../spock/specs/hanoi.spock#L6) reads `D` and `N` through the bounds
-of `Disk` and `Tower`. A later constants rule must follow both endpoints from
-field types and binder domains through `boundExprs`, including the defining
-unit and exclusive-bound flag, and prove those reads in the cleared scope of
-[trBound](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L648), or reject
-the range. Scanning expression bodies alone would miss these dependencies.
+Use an exhaustive case split on [Surface syntax](../../formal/Surface/Surface/Syntax.lean#L58)
+and intrinsic signatures. For holes, unsupported generic paths, guarded
+matches, `try`, lambdas, temporal closures and `within`, invert the ordinary
+body checker rejection. Keep the original diagnostic. Effect operations,
+handler discipline, stateless models and unsupported requests belong to the
+outer frame. Missing typing facts, broken lookup or capture, and unexpected
+translator failures are proof defects. In particular, test a live `__base`
+local under a computed spread, which currently binds [that same spelling](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L387).
+A collision would require a translator fix before claiming the theorem.
+There is no catch-all limit.
+
+## Projected census
+
+The [hosted atom run](https://github.com/vrai-lang/vrai/actions/runs/49870988657)
+found eight record candidates. All eight have accepted translations in the
+[existing inventory](../../research/translation-gaps/README.md). Expect **8/8**
+with the general body rule. This includes `asynch_interface.three_data` and
+`channel.three_data` (range initialization), `key_value_store.small` and
+`kvstore.three_keys` (nested collections and matches), `lost_update.one_proc`
+and `lost_update.two_procs` (different atom domains), `tcommit.three_rms`
+and `two_phase.three_rms` (guarded calls, sets and variants). Translation observations
+motivate this estimate and supply no proof premise.
+
+Estimate **up to 18 more** with the [reviewed constant fragment](https://github.com/vrai-lang/vrai/blob/7cd231d8/docs/research/whole-constants-frame.md)
+and assumptions, or **up to 34 more** with general checked constant values
+and assumptions. This is a static projection from the 153 previously
+exported graphs matched to the 264 inventory identities. Keep the existing
+entry order after removing bindings and the assumptions list. Require one
+init, one next, path references, no base and no extra requests.
+
+| Disjoint inline group | Candidates | Reviewed values | General values |
+| --- | ---: | ---: | ---: |
+| Constants first, including after atoms, without assumptions | 44 | 6 | 10 |
+| Constants then assumptions | 75 | 11 | 23 |
+| Atoms then assumptions without constants | 3 | 1 | 1 |
+
+Of the 119 constant candidates, 82 still have another request and four have
+invariants before constraints. Two of the three atom models with assumptions
+and no constants also request properties. The narrower column retains integer
+literals and sets of atom labels here. General values also cover maps,
+comprehensions, nested sets, tuples and variant constructors. The totals
+including the eight are **26 or 42**, before recording, frame or limit losses.
+They exclude the named and plain-inline groups.
+
+Use the same value induction for declarations. Follow both [Hanoi bounds](../../spock/specs/hanoi.spock#L6)
+through `boundExprs` at their defining units with locals and receiver cleared,
+preserving the exclusive upper flag, or refuse the bound explicitly. Check
+assumptions as closed Boolean blocks and retain their ordered terms in an
+extended result. Today's `Records.result` fixes assumptions to the empty list.
+
+Verify on hosted `whole-model-refusals` only. Report each identity once, the
+first named limit or frame refusal and the union with prior admissions.
+Exercise changed initializer values, stale sites, dropped guards, swapped
+arms and lost predicates against the real statements. Include both sides of
+each budget boundary and the recursive variant in `ci/tr_refused_cases.txt`.
+Run the theorem and axiom audit under `lean-full`.
