@@ -152,9 +152,7 @@ def load_expected() -> Expected:
 PINS = load_json((HERE / "inputs.json").read_bytes(), "inputs.json")
 
 
-def cases() -> dict[tuple[str, str], dict[str, str]]:
-    data = checked(run(["git", "--no-replace-objects", "show",
-                        f"{INVENTORY}:research/translation-gaps/inventory.jsonl"], REPO))
+def inventory(data: bytes) -> tuple[JsonObject, list[JsonObject]]:
     expect(hashlib.sha256(data).hexdigest(), PINS["inventory"], "inventory SHA-256")
     summary, *rows = decode(data, "pinned translation inventory")
     expect(len(rows), 264, "corrected inventory population")
@@ -163,6 +161,14 @@ def cases() -> dict[tuple[str, str], dict[str, str]]:
         expect(row["accepted"], True, "accepted")
         expect(row["ir"], True, "IR present")
         expect(type(row["proved"]) is bool, True, "typed proved verdict")
+    return summary, rows
+
+
+def cases(data: bytes | None = None) -> dict[tuple[str, str], dict[str, str]]:
+    if data is None:
+        data = checked(run(["git", "--no-replace-objects", "show",
+                            f"{INVENTORY}:research/translation-gaps/inventory.jsonl"], REPO))
+    summary, rows = inventory(data)
     unresolved = [r for r in rows if not r["proved"]]
     refused = [r for r in unresolved if r["refusedPart"]]
     compared = [r for r in unresolved if not r["refusedPart"]]
@@ -362,16 +368,9 @@ def check_whole_model(pipeline: Path, graphs: Path, graph_digest: str, ir: Path,
 
 
 def replay(directory: Path, formal: Path, seed: str) -> None:
-    dump = directory / "pairs.jsonl"
-    fixture_log = directory / "fixtures.jsonl"
-    whole_log = directory / "whole-models.jsonl"
-    dump.unlink(missing_ok=True)
-    fixture_log.unlink(missing_ok=True)
-    whole_log.unlink(missing_ok=True)
+    for name in ("pairs.jsonl", "fixtures.jsonl", "whole-models.jsonl"):
+        (directory / name).unlink(missing_ok=True)
     models = cases()
-    graph_digest = verify_exports(directory, models)
-    expect(set(PINS["wholeModelParts"]), {ir_name(*key) for key in models},
-           "whole-model count pins")
     pipeline, env = checked_cache(formal)
     default_lean = Path.home() / ".elan/toolchains/leanprover--lean4---v4.36.0/bin/lean"
     lean = Path(os.environ.get("LOWERING_LEAN", default_lean)).resolve(strict=True)
@@ -382,10 +381,20 @@ def replay(directory: Path, formal: Path, seed: str) -> None:
     for name, binary in (("lean", lean), ("pipeline", pipeline)):
         expect(digest(binary), PINS[name], f"{name} SHA-256")
         record_tool(binary, *(["--version"] if name == "lean" else []))
+    check_fixtures(directory, pipeline, lean, env, models, load_expected(), seed)
 
+
+def check_fixtures(directory: Path, pipeline: Path, lean: Path, env: dict[str, str],
+                   models: dict[tuple[str, str], dict[str, str]], expected: Expected,
+                   seed: str = "none") -> None:
+    dump = directory / "pairs.jsonl"
+    fixture_log = directory / "fixtures.jsonl"
+    whole_log = directory / "whole-models.jsonl"
+    graph_digest = verify_exports(directory, models)
+    expect(set(PINS["wholeModelParts"]), {ir_name(*key) for key in models},
+           "whole-model count pins")
     driver = [lean, "--run", HERE / "Fixtures.lean"]
     graphs = directory / "graphs.jsonl"
-    expected = load_expected()
     normalisation = {key: sorted(diffs) for key, diffs in sorted(models.items())
                      if all(diagnostic == "normalisation" for diagnostic in diffs.values())}
     expect([(r["entry"], r["model"], r["exit"], r["verdict"]["parts"])
