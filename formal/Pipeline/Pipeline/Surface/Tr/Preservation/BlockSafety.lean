@@ -32,7 +32,7 @@ private theorem members {raw : Raw} {out : List Val × Bool} {rows}
 variable {d : Outer} {o : Nat} {h : Surround} {limit : Int}
 
 open _root_.Surface in
-theorem threshold_fits (v : Valid (d.graph (m.threshold limit o h b ss e)) "demo" src) :
+theorem threshold_fits (v : Valid (d.graph (m.threshold limit o h b ss e)) d.selection.key src) :
     i64 limit = true := by
   have run : read (Witness.withMethods (m.threshold limit o h b ss e)) "demo" = some src :=
     (d.read_eq _).symm.trans v.1
@@ -63,7 +63,7 @@ theorem threshold_fits (v : Valid (d.graph (m.threshold limit o h b ss e)) "demo
     contradiction
   · rfl
 
-theorem threshold_fixed (v : Valid (d.graph (m.threshold limit o h b ss e)) "demo" src) :
+theorem threshold_fixed (v : Valid (d.graph (m.threshold limit o h b ss e)) d.selection.key src) :
     initial src = ([row "n" 0], false) ∧ src.constraint.path = ["S","allowed"] ∧
     src.invariant.path = ["S","safe"] ∧ ∀ n,
       predicate src.layout src.constraint (row "n" n) = some true ∧
@@ -98,8 +98,8 @@ theorem threshold_eval (fit : i64 limit = true) (next) (n : Int) :
   rw [IntMode.chk_of _ (inI64b_iff.mp fit)]
 
 theorem CorrespondsIn.reach_threshold
-    (c : CorrespondsIn m.extent (d.graph (m.threshold limit o h b ss e)) src ps t)
-    (v : Valid (d.graph (m.threshold limit o h b ss e)) "demo" src)
+    (c : CorrespondsIn (name := d.selection.key) m.extent (d.graph (m.threshold limit o h b ss e)) src ps t)
+    (v : Valid (d.graph (m.threshold limit o h b ss e)) d.selection.key src)
     (model : t.model.M = thresholdModel limit next) : ReachTransport src t.model.M := by
   obtain ⟨reset,_,_,preds⟩ := threshold_fixed v
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,agree⟩ := c
@@ -136,8 +136,8 @@ theorem CorrespondsIn.reach_threshold
       · exact ih
 
 theorem CorrespondsIn.reach_file
-    (c : CorrespondsIn m.extent (d.graph (m.ownedDecl o h b ss e)) src ps t)
-    (v : Valid (d.graph (m.ownedDecl o h b ss e)) "demo" src)
+    (c : CorrespondsIn (name := d.selection.key) m.extent (d.graph (m.ownedDecl o h b ss e)) src ps t)
+    (v : Valid (d.graph (m.ownedDecl o h b ss e)) d.selection.key src)
     (model : t.model.M = Capture.target next) : ReachTransport src t.model.M :=
   CorrespondsIn.reach_threshold (limit := 2) (d := d) (o := o) (h := h)
     (m := m) (b := b) (ss := ss) (e := e) c v model
@@ -152,8 +152,8 @@ theorem CorrespondsIn.reach_body
 /-- Safety uses only complete reachable expansions. A surviving raw
 successor at a failed origin does not discharge that obligation. -/
 theorem CorrespondsIn.safety_threshold
-    (c : CorrespondsIn m.extent (d.graph (m.threshold limit o h b ss e)) src ps t)
-    (v : Valid (d.graph (m.threshold limit o h b ss e)) "demo" src)
+    (c : CorrespondsIn (name := d.selection.key) m.extent (d.graph (m.threshold limit o h b ss e)) src ps t)
+    (v : Valid (d.graph (m.threshold limit o h b ss e)) d.selection.key src)
     (model : t.model.M = thresholdModel limit next) :
     t.model.M.GlobalC ∧ ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →
@@ -194,8 +194,8 @@ theorem CorrespondsIn.safety_threshold
     exact (localAt n).mp (safe.2 _ typed)
 
 theorem CorrespondsIn.safety_file
-    (c : CorrespondsIn m.extent (d.graph (m.ownedDecl o h b ss e)) src ps t)
-    (v : Valid (d.graph (m.ownedDecl o h b ss e)) "demo" src)
+    (c : CorrespondsIn (name := d.selection.key) m.extent (d.graph (m.ownedDecl o h b ss e)) src ps t)
+    (v : Valid (d.graph (m.ownedDecl o h b ss e)) d.selection.key src)
     (model : t.model.M = Capture.target next) :
     t.model.M.GlobalC ∧ ReachTransport src t.model.M ∧
       ((∀ r, sourceReach src r →

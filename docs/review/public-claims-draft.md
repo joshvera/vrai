@@ -49,7 +49,7 @@ requires separate evidence.**
 - `Proofs/Elab.lean` contrasts one and two processes in lost update. The Rust/Lean
   verdict differential includes the overwritten booking in `ci/verdicts_quick.txt`.
   CI selection alone gives no theorem and a Rust diagnostic needs its own witness.
-  [#273](https://github.com/joshvera/vrai/issues/273) tracks the open end-to-end
+  [#273](https://github.com/vrai-lang/vrai/issues/273) tracks the open end-to-end
   guarantee for arbitrary files checked by the released binary.
 
 ## C2 · Stabilization
@@ -121,8 +121,8 @@ these boundaries. `ci/elabdiff.py` compares elaboration against exported IR on b
 reachable states and samples. Refusals and inconclusive comparisons supply no agreement.
 The [#271 baseline](../../research/translation-gaps/README.md) gives 264 accepted
 models and 41 untranslated temporal requests in 33 models. Translation
-completeness ([#248](https://github.com/joshvera/vrai/issues/248)) and semantic
-preservation ([#249](https://github.com/joshvera/vrai/issues/249)) remain open.
+completeness ([#248](https://github.com/vrai-lang/vrai/issues/248)) and semantic
+preservation ([#249](https://github.com/vrai-lang/vrai/issues/249)) remain open.
 
 ## C5 · Lowering
 
@@ -195,7 +195,7 @@ corruption controls. Experimental failure capture and the pending offline
 reader supply a separate line of evidence. See the [replay findings](findings.md#capture-and-offline-replay)
 for the scope and remaining gaps. These runs supply no Lean simulation for a
 concrete Rust adapter or driver. Stream completion is a separate obligation.
-Without an explicit end marker ([#159](https://github.com/joshvera/vrai/issues/159)),
+Without an explicit end marker ([#159](https://github.com/vrai-lang/vrai/issues/159)),
 a truncated stream can look complete.
 
 ## C8 · Bounded redb model crash safety
@@ -226,7 +226,7 @@ retains the interrupted write in the down state and tightens the page-write
 rule. Spock rejects the torn-pair and missing-page controls under the
 corrected spec.
 
-**Pending.** [#259](https://github.com/joshvera/vrai/issues/259) tracks
+**Pending.** [#259](https://github.com/vrai-lang/vrai/issues/259) tracks
 re-pinning the excerpts and reconciling the property ledger. Testbed
 [PR 48](https://github.com/joshvera/conformance-testbed/pull/48) proposes
 bounding the eviction-enabled Reorder case. The branch reports a Spock

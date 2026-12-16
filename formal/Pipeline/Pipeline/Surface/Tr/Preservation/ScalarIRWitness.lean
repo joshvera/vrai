@@ -15,14 +15,14 @@ open Pipeline.Lowering (IRLocal IRSafe)
 open ScalarDemo.Export (state)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull} {tr pre : List Val}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull} {tr pre : List Val}
 
 namespace Scan
 
 /-- At a clean visit, the only other reason for ordinary replay is a
 failed expansion. Successful empty expansion was ruled out by the first arm. -/
-theorem replay_reason (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (hc : clean t.model.M tr = true) :
+theorem replay_reason (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (hc : clean t.model.M tr = true) :
     replayC t.model.M tr = true ↔ replayNamedInvC t.model.M tr 0 = true ∨
       IREnd (Unary.run k) tr (faultAt (Unary.run k)) := by
   obtain ⟨u,a,_,_,ends,_⟩ := end_replay v
@@ -47,8 +47,8 @@ theorem replay_reason (v : Valid (family k) "demo" src)
 
 /-- Earlier visits satisfy the full local checks, including the actual
 deadlock and successor obligations. Each occurrence is retained. -/
-theorem earlier_local (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (before : typedPrefixes t.model.M tr) :
+theorem earlier_local (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (before : typedPrefixes t.model.M tr) :
     BeforeEnd tr (fun p =>
       SourceEnd src p (fun r => predicate src.layout src.invariant r = some true ∧
         ∃ rs, expansion (successors src r) = some rs ∧ rs ≠ []) ∧
@@ -85,8 +85,8 @@ theorem earlier_local (v : Valid (family k) "demo" src)
 /-- On an admitted path the first ordinary failure agrees with the named
 scan whenever the latter hits. A miss leaves only a possible expansion
 fault at the supplied endpoint, never an earlier failed expansion. -/
-theorem ordinary_first (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (path : SourceEnd src tr (fun _ => True)) :
+theorem ordinary_first (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (path : SourceEnd src tr (fun _ => True)) :
     scan tr (replayC t.model.M) =
       match scan tr (fun p => replayNamedInvC t.model.M p 0) with
       | some p => some p
@@ -120,8 +120,8 @@ theorem ordinary_first (v : Valid (family k) "demo" src)
 
 /-- A miss plus ordinary replay detects exactly a first expansion fault.
 At k = 0 a later fault already has an earlier named counterexample. -/
-theorem miss_replay (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (path : SourceEnd src tr (fun _ => True)) :
+theorem miss_replay (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (path : SourceEnd src tr (fun _ => True)) :
     scan tr (fun p => replayNamedInvC t.model.M p 0) = none ∧ replayC t.model.M tr = true ↔
       1 < k ∧ IREnd (Unary.run k) tr (faultAt (Unary.run k)) := by
   obtain ⟨u,a,_,_,ends,_⟩ := end_replay v
@@ -143,8 +143,8 @@ theorem miss_replay (v : Valid (family k) "demo" src)
 /-- Replay the exact visits returned by the scan, retaining repetitions.
 The terminal invariant fails on an admitted state whose outgoing list is
 also complete. The three safety refutations use that witness directly. -/
-theorem witness (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ src.invariant.path = ["S","safe"] ∧
+theorem witness (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ src.invariant.path = ["S","safe"] ∧
       t.invNames = ["safe"] ∧ Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       (Unary.run k).prog.model.invariants = [1] ∧
       (Unary.run k).prog.fns.toList.map (·.name) = ["S::allowed","S::safe"] ∧
@@ -191,7 +191,7 @@ theorem witness (v : Valid (family k) "demo" src) :
   have inIR := (end_iff v _ _ (· = state 2) (fun _ => by simp [row,state])).mp atTwo
   have hit := (finite_ir v (state 2)).mpr ⟨_,inIR⟩
   have g := v
-  unfold family at g
+  unfold requestAt at g
   obtain ⟨_,_,_,pred⟩ := BlockAt.MethodSites.threshold_fixed g
   have fail : predicate src.layout src.invariant (row "n" 2) = some false := (pred 2).2
   have rows : successors src (row "n" 2) = ([1,3].map (row "n"),false) := rows_at v 2

@@ -10,7 +10,7 @@ REPLAY_BYTES = 5 * 1024**3
 
 EXPECTED = {
     "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
-    "GITHUB_REPOSITORY": "joshvera/vrai", "GITHUB_EVENT_NAME": "workflow_dispatch",
+    "GITHUB_REPOSITORY": "vrai-lang/vrai", "GITHUB_EVENT_NAME": "workflow_dispatch",
     "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
 }
 

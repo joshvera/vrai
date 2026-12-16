@@ -642,10 +642,10 @@ private theorem gate_seen : observed (model leafGuards) 6 ([12,5,8,8,8].map (row
 
 /-- Recognition is independent of the comparison threshold. At the two
 blocks the prefix depths are 13 and 9 respectively. -/
-theorem gate_at {limit src} (v : Valid (model (gateAt limit)) "demo" src) :
+theorem gate_at {req : InputFile} {limit src} (v : Valid (modelFor req (gateAt limit)) req.key src) :
     ∃ w, Arms 143 (gateAt limit) w ∧ w.names =
       [(⟨223,224⟩,"x"),(⟨211,212⟩,"x"),(⟨194,195⟩,"x"),(⟨182,183⟩,"x"),(⟨161,162⟩,"x")] ∧
-      Resolved (model (gateAt limit)) src (w.types ++ sumWrites) w.names := by
+      Resolved (name := req.key) (modelFor req (gateAt limit)) src (w.types ++ sumWrites) w.names := by
   obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
   exact ⟨_,arms,rfl,res⟩
 
@@ -803,11 +803,11 @@ private theorem guarded_tail_seen : observed (model guardedTail) 1 ([3,4,4,3].ma
 
 /-- Only the children inherit the shift before the choice. The sibling
 guard starts again at prefix depth 11, after the compute at depth 9. -/
-theorem guarded_tail_at {delta src} (v : Valid (model (guardedTailAt delta)) "demo" src) :
+theorem guarded_tail_at {req : InputFile} {delta src} (v : Valid (modelFor req (guardedTailAt delta)) req.key src) :
     ∃ w, Arms 143 (guardedTailAt delta) w ∧ w.names =
       [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨193,194⟩,"x"),(⟨182,183⟩,"x"),
         (⟨173,174⟩,"x"),(⟨169,170⟩,"x"),(⟨159,160⟩,"x"),(⟨157,158⟩,"x"),(⟨150,151⟩,"x")] ∧
-      Resolved (model (guardedTailAt delta)) src (w.types ++ sumWrites) w.names := by
+      Resolved (name := req.key) (modelFor req (guardedTailAt delta)) src (w.types ++ sumWrites) w.names := by
   obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
   exact ⟨_,arms,rfl,res⟩
 

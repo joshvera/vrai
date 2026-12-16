@@ -135,7 +135,7 @@ driver and tool versions, reset instructions and commands for replay and the ful
 campaign. A recipient should be able to reproduce the mismatch without the original
 conversation. The portable format and tooling remain to be designed and built.
 
-**Experimental capture ([#234](https://github.com/joshvera/vrai/issues/234)).**
+**Experimental capture ([#234](https://github.com/vrai-lang/vrai/issues/234)).**
 The [replay profile](research/agent-loop/failure-replay.md) accepts took
 replies with `saw` omitted or set to `[]`. Both represent zero hook
 observations. Any other value prevents publication.
@@ -215,10 +215,10 @@ Deliberate deferrals pending tracking links from the respective workstreams.
 
 - **Composition.** Enforce observation projections and preservation obligations when scope changes.
 - **Replay.** Exact live reproduction and repair verification remain open.
-  [#208](https://github.com/joshvera/vrai/issues/208) tracks refusals and
+  [#208](https://github.com/vrai-lang/vrai/issues/208) tracks refusals and
   mid-call observations outside the experimental took-only profile.
 - **Rewrite.** Write acceptance criteria and map each replacement claim to its required evidence.
 
-[F0022's #159](https://github.com/joshvera/vrai/issues/159) separately tracks the missing
+[F0022's #159](https://github.com/vrai-lang/vrai/issues/159) separately tracks the missing
 completion marker for streamed checks. Packaging a trace cannot establish that its
 producer finished sending it.

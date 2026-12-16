@@ -21,7 +21,7 @@ replay flag:
     "$spock" --version
 
     if ! git -C "$tmp/src" cat-file -e "$garage^{commit}" 2>/dev/null; then
-        git -C "$tmp/src" fetch -q --depth=1 https://github.com/joshvera/vrai.git "$garage"
+        git -C "$tmp/src" fetch -q --depth=1 https://github.com/vrai-lang/vrai.git "$garage"
     fi
     git -C "$tmp/src" show "$garage:research/relational/bucket_ni.spock" > "$tmp/bucket.spock"
     sed -n '1,328p' "$tmp/bucket.spock" |

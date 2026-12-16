@@ -28,6 +28,6 @@ independently. All 76 outputs were distinct within their targets.
 
 ## Shortcuts
 
-No additional deferrals. [Issue #200](https://github.com/joshvera/vrai/issues/200)
+No additional deferrals. [Issue #200](https://github.com/vrai-lang/vrai/issues/200)
 still covers controls, builds, policy selection and campaigns. Patch success
 alone establishes neither buildability nor behavioral differences.

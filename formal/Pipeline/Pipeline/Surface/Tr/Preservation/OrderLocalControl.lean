@@ -72,29 +72,29 @@ theorem local_trace (q : Int) :
       all_goals apply disp; unfold Syntax.Inside; dsimp [Expr.sp,Witness.ref,Witness.ident,Ident.span] <;> decide
   exact Origin.between_locals arm (by unfold Syntax.Inside; dsimp [localArm,blockAt,Expr.sp]; decide)
 
-def LocalControl (q : Int) (o : Option Int) : Prop :=
+def LocalControl (req : InputFile) (q : Int) (o : Option Int) : Prop :=
   let es := localArms q
   let os := [some 2,o,some 1,some 2]
-  ∃ src t a p, Valid (graph [] (choice es)) "demo" src ∧
-    Corresponds (graph [] (choice es)) src localWrites t ∧
+  ∃ src t a p, Valid (graphAt req [] (choice es)) req.key src ∧
+    Corresponds (name := req.key) (graphAt req [] (choice es)) src localWrites t ∧
     t.model.M = Capture.target a ∧ LexicalNext src es os t.model.M 3 2 ∧
     Equivalent t.model.M (plainTarget a) ∧ Pipeline.IR.lowerModel (plainTarget a) 3 = some p ∧
     ∀ s, outs (actionProg (Pipeline.IR.ctxOf p) maxDepth p.model.next [s]) = (live os).map event
 
-private theorem local_control {q o}
-    (bound : (bounded (graph [] (choice (localArms q))) "demo").isSome)
+private theorem local_control (req : InputFile) {q o}
+    (bound : (bounded (graphAt req [] (choice (localArms q))) req.key).isSome)
     (shape : (localArms q).mapM (walk 15 2 [] []) = some [some 2,o,some 1,some 2]) :
-    LocalControl q o := by
+    LocalControl req q o := by
   obtain ⟨src,h⟩ := Option.isSome_iff_exists.mp bound
   have v := bounded_iff.mp h
   obtain ⟨t,a,p,c,_,model,step,eq,lower,_,run⟩ :=
     (local_trace q).lexical_program v shape (N := 3) (by decide)
   exact ⟨src,t,a,p,v,c,model,step,eq,lower,run⟩
 
-theorem local_controls :
-    LocalControl 0 none ∧ LocalControl 3 (some 4) ∧ LocalControl i64max (some (i64max+1)) := by
-  refine ⟨local_control (by decide +kernel) ?_,local_control (by decide +kernel) ?_,
-    local_control (by decide +kernel) ?_⟩
+theorem local_controls (req : InputFile) :
+    LocalControl req 0 none ∧ LocalControl req 3 (some 4) ∧ LocalControl req i64max (some (i64max+1)) := by
+  refine ⟨local_control req (by rw [bounded_at]; decide +kernel) ?_,local_control req (by rw [bounded_at]; decide +kernel) ?_,
+    local_control req (by rw [bounded_at]; decide +kernel) ?_⟩
   all_goals simp only [localArms,localArm,blockAt,reassign,positive,Levels.shadow,Levels.shift,
     result,useX,Witness.ret,Witness.ref,Witness.path,List.mapM_cons,List.mapM_nil,
     walk,Ordered.testIn,Ordered.compute] <;> rfl

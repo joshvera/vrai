@@ -12,9 +12,9 @@ on stdin to the system model with a limit of 1,000,000 states.
 | Demo `.spock/bin/spock` 0.15.0 (5a7939a) | `5f0f116408eecdcf20362f4dde949174af984ed59746e1bb0cd5ca2061e2326c` |
 | Demo `model/sync.spock` | `a80d02275b3014bfd7214e5394eed9ce05e13fb38cd2c05d8b37733c5d42d7d0` |
 
-The [reviewed table](https://github.com/joshvera/vrai/blob/ddca2b691c86af6493402bcae915447f7f49a959/docs/research/agent-loop/tally-replay.md)
+The [reviewed table](https://github.com/vrai-lang/vrai/blob/ddca2b691c86af6493402bcae915447f7f49a959/docs/research/agent-loop/tally-replay.md)
 identifies the retained Swift system trace at seed 867. The batch invocation
-follows [M1](https://github.com/joshvera/vrai/blob/25262363550c9493ae3e7e62c82b80d14e227983/spock/crates/spock/src/trace/package.rs#L668-L705).
+follows [M1](https://github.com/vrai-lang/vrai/blob/25262363550c9493ae3e7e62c82b80d14e227983/spock/crates/spock/src/trace/package.rs#L668-L705).
 The fixture branch starts at local origin/main `caff28afb029ed9370a2e0c3029b7d782eb1180b`.
 
 Both synthetic controls preserve rows 1 through 16 and the final deliver(0,1).
