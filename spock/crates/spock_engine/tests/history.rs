@@ -69,7 +69,7 @@ mod ladder {
     }
 
     // Demand the exact action, arguments, fields and empty op list on every step.
-    fn replay(p: &Program, trace: &[State]) {
+    fn replay(p: &Program, trace: &[State]) -> spock_engine::trace::Session {
         let mut session = spock_engine::trace::Session::open(p, &Default::default()).unwrap();
         for (i, state) in trace.iter().enumerate() {
             assert_eq!(state.action.is_none(), i == 0);
@@ -85,6 +85,7 @@ mod ladder {
             };
             session.push(&event).unwrap();
         }
+        session
     }
 
     #[test]
@@ -215,7 +216,25 @@ mod ladder {
         let mut a = stages(&p, 1, 20, 20);
         assert_eq!(a[0].distinct, 8);
         assert_eq!(a[0].projected_distinct, checked.distinct);
-        let mut seen = std::collections::BTreeSet::new();
+        // Enumerate the plain transition graph independently of the history search.
+        let value = |s: &State| match s.fields.as_slice() {
+            [Value::Int(n)] => *n,
+            fields => panic!("unexpected visible state {fields:?}"),
+        };
+        let mut expected = std::collections::BTreeSet::new();
+        let mut pending: Vec<_> =
+            replay(&plain, &[]).initial_states(20).unwrap().into_iter().map(|s| vec![s]).collect();
+        while let Some(trace) = pending.pop() {
+            if expected.insert(value(trace.last().unwrap())) {
+                for step in replay(&plain, &trace).enabled_steps(20).unwrap() {
+                    let mut path = trace.clone();
+                    path.push(step.next_state);
+                    pending.push(path);
+                }
+            }
+        }
+        assert_eq!(expected.len() as u64, checked.distinct);
+        let mut projected = std::collections::BTreeSet::new();
         for w in &mut a[0].witnesses {
             for s in &mut w.trace {
                 s.fields.pop();
@@ -226,10 +245,9 @@ mod ladder {
                 }
             }
             replay(&plain, &w.trace);
-            let Value::Int(n) = w.trace.last().unwrap().fields[0] else { panic!() };
-            seen.insert(n);
+            projected.insert(value(w.trace.last().unwrap()));
         }
-        assert_eq!(seen.len() as u64, checked.distinct);
+        assert_eq!(projected, expected);
     }
 
     const TOY: &str = include_str!("fixtures/history_read_index.spock");
