@@ -1,6 +1,6 @@
 # Checked atom declarations in inline models (#248)
 
-**For statement review on `fc9a6a5e`.** The [hosted inline census at 8b7578df](https://github.com/vrai-lang/vrai/actions/runs/49860016932/attempts/2)
+**Design reviewed at `065ac990`.** The [hosted inline census at 8b7578df](https://github.com/vrai-lang/vrai/actions/runs/49860016932/attempts/2)
 found 75 of 217 models without a spec reference whose first extra entry was
 an atom declaration. Some also need constants or assumptions. For example,
 [three_each](../../spock/specs/missionaries_and_cannibals.spock#L60)
@@ -34,7 +34,7 @@ for ordinary translation. Keep the recording check, plain context, action
 and predicate sites, record ownership, state slot, field order and coverage
 obligations of [Records.Valid](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean).
 
-## Proposed statement
+## Statement
 
 ```lean
 Sound grammar → Valid (FromAtoms ds) g m p → Covered grammar p →
