@@ -91,10 +91,10 @@ fn guard_inventory() {
     let mut models = 0;
     let mut eligible = 0;
     let mut inputs = 0;
-    let mut excluded = 0;
+    let mut excluded = Vec::new();
     let paths = std::env::var("SPOCK_CORPUS").unwrap();
-    for path in paths.lines() {
-        let path = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
+    for relative in paths.lines() {
+        let path = format!("{}/../../{relative}", env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(&path).unwrap();
         let file = match spock_syntax::parse(&source) {
             Ok(file) => file,
@@ -140,15 +140,31 @@ fn guard_inventory() {
                     "{path} {model} {name} has no experimental refusal probe"
                 );
                 println!("{path} {model} {name}");
-                excluded += 1;
+                excluded.push(format!("{relative} {model} {name}"));
             }
         }
     }
+    excluded.sort();
+    assert_eq!(
+        excluded,
+        [
+            "examples/effects/keyed_log.spock mem State::bump",
+            "examples/effects/keyed_log.spock mem State::write",
+            "examples/effects/keyed_log.spock tail State::bump",
+            "examples/effects/keyed_log.spock tail State::write",
+            "examples/effects/token_ring.spock bag State::pass",
+            "examples/effects/token_ring.spock fifo State::pass",
+            "examples/effects/token_ring.spock live State::pass",
+            "examples/effects/token_ring.spock lossy State::pass",
+        ],
+        "legacy effect exclusions changed since the #418 baseline"
+    );
     assert!(models > 0 && eligible > 0, "empty guard inventory");
     println!("{parse_errors} parse errors, {load_errors} load errors");
     println!(
-        "{} files, {models} models, {eligible} eligible ({inputs} inputs), {excluded} excluded",
-        paths.lines().count()
+        "{} files, {models} models, {eligible} eligible ({inputs} inputs), {} excluded",
+        paths.lines().count(),
+        excluded.len()
     );
 }
 
