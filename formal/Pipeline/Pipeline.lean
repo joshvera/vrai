@@ -18,6 +18,7 @@ import Pipeline.Refine
 import Pipeline.Scc
 import Pipeline.RefineVerify
 import Pipeline.ProofCert
+import Pipeline.Ledger.RequestsTest
 import Pipeline.ShallowCert
 import Pipeline.ShallowExit
 import Pipeline.ShallowLeads
