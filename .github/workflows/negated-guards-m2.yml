@@ -1,0 +1,70 @@
+name: M2 guard evidence
+on:
+  push:
+    branches: [codex/negated-guards]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    timeout-minutes: 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.97'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+      - name: Build binary
+        working-directory: spock
+        run: cargo build --locked -p spock-cli
+      - name: Exercise refusal and regeneration controls
+        working-directory: spock
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess, tempfile
+          def run(*args):
+              return subprocess.run(["target/debug/spock", *args, "--workers", "2"], capture_output=True, text=True)
+          def generate(spec, family, dest):
+              extra = ["--experimental-negated-guards"] if family == "negated-guards" else []
+              if "keyed_log" in str(spec):
+                  extra += ["--model", "mem"]
+              result = run("check", spec, *extra, "--cover", family, "--cases", dest)
+              assert result.returncode == 0, result.stderr
+              files = sorted(p for p in dest.glob("*.json") if p.name != "goals.json")
+              assert files, family
+              return files
+          with tempfile.TemporaryDirectory() as tmp:
+              root = pathlib.Path(tmp)
+              dest = root / "log"
+              files = generate("examples/effects/keyed_log.spock", "negated-guards", dest)
+              assert run("cases", "check", dest).returncode == 0
+              original = files[0].read_text()
+              results = {}
+              for edit in ["empty", "deleted", "outside"]:
+                  case = json.loads(original)
+                  assert case["inputs"][-1]["expect"] == "refused" and case["inputs"][-1]["args"]
+                  if edit == "deleted":
+                      case["inputs"].pop()
+                  else:
+                      case["inputs"][-1]["args"] = [] if edit == "empty" else [99]
+                  files[0].write_text(json.dumps(case))
+                  results[edit] = run("cases", "check", dest).returncode
+              files[0].write_text(original)
+              changed = root / "changed.spock"
+              changed.write_text(pathlib.Path("examples/effects/keyed_log.spock").read_text().replace("self.round < 3", "self.round <= 2"))
+              results["changed guard"] = run("cases", "check", dest, "--spec", changed).returncode
+              for family in ["guards", "writes", "negated-guards"]:
+                  dest = root / family
+                  spec = pathlib.Path("specs/lock.spock")
+                  files = generate(spec, family, dest)
+                  before = [p.read_bytes() for p in files]
+                  assert run("cases", "check", dest).returncode == 0
+                  generate(spec.resolve(), family, dest)
+                  assert before == [p.read_bytes() for p in files]
+                  results[family] = run("cases", "check", dest).returncode
+              print("binary controls", results)
+              assert list(results.values()) == [0, 0, 0, 0, 150, 150, 150]
+          PY
