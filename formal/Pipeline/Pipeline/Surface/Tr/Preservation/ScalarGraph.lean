@@ -41,9 +41,16 @@ private def unary (k : Int) : SExpr :=
 
 private def init := unary 1
 
-/-- Vary the operand at the same AST site. Only k = 1 is the captured file. -/
-def family (k : Int) : Graph := outside.graph (step.threshold 2 42 methods ⟨112,286⟩
-  [bindSite sites.binder sites.stmt (unary k)] (anyAt ⟨155,280⟩ (returns.arms sites 1 2)))
+/-- Vary the file and the operand independently. The step sites remain
+fixed. The exterior supplies the selected model name. -/
+def requestAt (f : FileSites) (k : Int) : Graph :=
+  f.exterior.graph (step.threshold 2 f.owner f.methods ⟨112,286⟩
+    [bindSite sites.binder sites.stmt (unary k)] (anyAt ⟨155,280⟩ (returns.arms sites 1 2)))
+
+def captured : FileSites := ⟨outside, 42, methods⟩
+
+/-- Only the original sites at k = 1 describe the captured file. -/
+def family := requestAt captured
 
 def graph : Graph := family 1
 
@@ -86,11 +93,11 @@ private theorem placement : returns.Within sites step.extent z (-1) 1 2 := by
     ⟨?_,?_⟩,?_,?_,⟨?_,?_⟩,?_,?_,?_⟩
   all_goals first | decide | unfold Syntax.Inside; decide
 
-variable {k : Int} {src : Source}
+variable {f : FileSites} {k : Int} {src : Source}
 
-theorem operand_bounds (v : Valid (family k) "demo" src) :
+theorem operand_bounds (v : Valid (requestAt f k) f.exterior.selection.key src) :
     0 ≤ k ∧ i64 k = true ∧ i64 (-k) = true := by
-  obtain ⟨_,_,_,_,arg,_⟩ := Returns.inferred (d := outside) (o := 42) (h := methods)
+  obtain ⟨_,_,_,_,arg,_⟩ := Returns.inferred (d := f.exterior) (o := f.owner) (h := f.methods)
     (m := step) (limit := 2) (u := u) (x := sites.binder) (stmt := sites.stmt)
     (e := unary k) (tail := choice) v
   unfold unary at arg
@@ -159,11 +166,11 @@ private theorem build {k : Int} (fit : i64 k = true) {s : Schema} {id st} (hits 
 
 /-- The checker visits both unary sites before the binding. Keep the actual
 resolutions and the precise translated model in addition to ordered events. -/
-theorem agreement_at (v : Valid (family k) "demo" src) :
-    ∃ t, ThresholdAgreement 2 outside 42 methods step u z sites.binder sites.stmt
+theorem agreement_at (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, ThresholdAgreement 2 f.exterior f.owner f.methods step u z sites.binder sites.stmt
       start (unary k) (returns.arms sites 1 2) marks src t ∧ t.model.M = targetAt (-k) := by
   obtain ⟨t,next,c,label,model,⟨order,eq⟩,resolved⟩ := MethodSites.realize_threshold
-    (k := 2) (o := 42) (p := methods) (d := outside) (traversal_at k) v
+    (k := 2) (o := f.owner) (p := f.methods) (d := f.exterior) (traversal_at k) v
     (cert := fun a => OrderedFrom (unary k) src.layout (returns.arms sites 1 2) elabCfg a.a ∧
       MethodSites.thresholdModel 2 a = targetAt (-k)) (build (operand_bounds v).2.1)
   obtain ⟨global,paths,safe⟩ := MethodSites.CorrespondsIn.safety_threshold c v model
@@ -203,8 +210,8 @@ theorem recognized {s} (ok : Dump.recognize s = some .lt) :
 
 /-- The range comes from the independent syntax check, including the
 positive operand. A representable result alone would allow -2^63. -/
-theorem window (k : Int) :
-    (∃ src, Valid (family k) "demo" src) ↔ 0 ≤ k ∧ k ≤ SpockIR.i64max := by
+theorem window_at (base : ∃ src, Valid (requestAt f 1) f.exterior.selection.key src) (k : Int) :
+    (∃ src, Valid (requestAt f k) f.exterior.selection.key src) ↔ 0 ≤ k ∧ k ≤ SpockIR.i64max := by
   constructor
   · rintro ⟨_,v⟩
     obtain ⟨lo,fit,_⟩ := operand_bounds v
@@ -235,28 +242,32 @@ theorem window (k : Int) :
       simp only [functionSize,MethodSites.header,Witness.step,Witness.receiver,block,
         bindingAt,bindSite,List.forIn_cons,List.forIn_nil,same]
       rfl
-    obtain ⟨src,v⟩ := valid
-    have wf : wellFormed (family k) := v.2.1
-    have eq : (bounded (family k) "demo").isSome = (bounded (family 1) "demo").isSome := by
-      have items (a : Int) : (step.threshold 2 42 methods u [bindingAt a] choice).items =
-          [methods.start.2,(step.header u [bindingAt a] choice).2,methods.allowed.2,
-            (methods.safeAt 2).2] := rfl
+    obtain ⟨src,v⟩ := base
+    have wf : wellFormed (requestAt f k) := v.2.1
+    have eq : (bounded (requestAt f k) f.exterior.selection.key).isSome = (bounded (requestAt f 1) f.exterior.selection.key).isSome := by
+      have items (a : Int) : (step.threshold 2 f.owner f.methods u [bindingAt a] choice).items =
+          [f.methods.start.2,(step.header u [bindingAt a] choice).2,f.methods.allowed.2,
+            (f.methods.safeAt 2).2] := rfl
       unfold bounded
-      rw [wf,show wellFormed (family 1) = true from v.2.1]
-      unfold family
-      rw [outside.read_eq,outside.read_eq]
+      rw [wf,show wellFormed (requestAt f 1) = true from v.2.1]
+      unfold requestAt
+      rw [f.exterior.read_eq,f.exterior.read_eq]
       simp only [Witness.withMethods,read,List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
         List.mapM_cons,List.mapM_nil,Option.bind_some,pure,items,size,Option.isSome_filter,
         Option.any_bind,Function.comp_def,Option.any_some]
       rfl
     obtain ⟨a,hit⟩ := Option.isSome_iff_exists.mp (eq.trans (by
-      change (bounded graph "demo").isSome = true
+      change (bounded (requestAt f 1) f.exterior.selection.key).isSome = true
       rw [bounded_iff.mpr v]; rfl))
     exact ⟨a,bounded_iff.mp hit⟩
 
+theorem window (k : Int) :
+    (∃ src, Valid (family k) "demo" src) ↔ 0 ≤ k ∧ k ≤ SpockIR.i64max :=
+  window_at (f := captured) valid k
+
 /-- Only source evaluation can erase the unary site. The operand must
 succeed before negation and the two additions still check separately. -/
-theorem rows_at (v : Valid (family k) "demo" src) (n : Int) :
+theorem rows_at (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int) :
     successors src (row "n" n) =
       if i64 (n+1) && i64 (n+1 + -k) then
         if i64 (n+1 + -k + 1) then
@@ -265,7 +276,7 @@ theorem rows_at (v : Valid (family k) "demo" src) (n : Int) :
       else ([],true) := by
   obtain ⟨_,fit,neg⟩ := operand_bounds v
   obtain ⟨_,fields,_,_,_,method⟩ := MethodSites.selection_threshold
-    (d := outside) (o := 42) (p := methods) (m := step) (k := 2) (b := u)
+    (d := f.exterior) (o := f.owner) (p := f.methods) (m := step) (k := 2) (b := u)
     (ss := [bindingAt k]) (e := choice) v
   rw [← Returns.execute_adjusted (q := 1) (b := 2) src.layout n neg (by decide) (by decide),
     successors,Preservation.run,method,← fields]
@@ -290,11 +301,11 @@ open ScalarDemo (sourceReach typedReach admitted)
 
 /-- On every complete expansion the restored last arm advances by
 1 - k. The fixed Int64 interval forces that stride to vanish. -/
-theorem stationary_at (v : Valid (family k) "demo" src)
+theorem stationary_at (v : Valid (requestAt f k) f.exterior.selection.key src)
     (clean : ∀ n, sourceReach src (row "n" n) → expansion (successors src (row "n" n)) ≠ none) :
     k = 1 := by
   obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed
-    (d := outside) (o := 42) (h := methods) (m := step) (limit := 2)
+    (d := f.exterior) (o := f.owner) (h := f.methods) (m := step) (limit := 2)
     (b := u) (ss := [bindingAt k]) (e := choice) v
   have zero : 1 + -k = 0 := by
     apply bounded_stride (lo := SpockIR.i64min) (hi := SpockIR.i64max)
@@ -323,8 +334,8 @@ theorem stationary_at (v : Valid (family k) "demo" src)
 
 /-- The only safe operand is exactly the captured one. For every other
 valid operand some complete path reaches a failing expansion. -/
-theorem classified (v : Valid (family k) "demo" src) :
-    ∃ t, ThresholdAgreement 2 outside 42 methods step u z sites.binder sites.stmt
+theorem classified (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, ThresholdAgreement 2 f.exterior f.owner f.methods step u z sites.binder sites.stmt
         start (unary k) (returns.arms sites 1 2) marks src t ∧ t.model.M = targetAt (-k) ∧
       (SourceSafe src ↔ k = 1) ∧ (Pipeline.SafeC t.model.M ↔ k = 1) ∧
       ((∃ n, sourceReach src (row "n" n) ∧ typedReach t.model.M (.int n) ∧
@@ -339,8 +350,9 @@ theorem classified (v : Valid (family k) "demo" src) :
       obtain ⟨_,done,_⟩ := (ok _ path).2
       rw [done]; simp
     · rintro rfl
-      obtain ⟨_,_,other,_,_,_,_,_,_,ok⟩ := checked
-      exact Option.some.inj (other.1.symm.trans v.1) ▸ ok
+      apply a.safety.mpr
+      rw [model]
+      exact checkLowering_sound Dump.compared Dump.safe_ir
   refine ⟨t,a,model,safe,a.safety.symm.trans safe,?_⟩
   constructor
   · rintro ⟨n,path,_,err,_⟩ eq
@@ -379,12 +391,12 @@ theorem two :
 
 /-- The second arm remains enabled throughout the descent. Each source
 step uses a complete expansion and an admitted destination. -/
-theorem descend (v : Valid (family 2) "demo" src) :
+theorem descend (v : Valid (requestAt f 2) f.exterior.selection.key src) :
     sourceReach src (row "n" SpockIR.i64min) ∧
     predicate src.layout src.invariant (row "n" SpockIR.i64min) = some true ∧
     successors src (row "n" SpockIR.i64min) = ([],true) := by
   have v2 := v
-  unfold family at v2
+  unfold requestAt at v2
   obtain ⟨reset,_,_,preds⟩ := BlockAt.MethodSites.threshold_fixed v2
   have roweq (n : Int) (lo : SpockIR.i64min < n) (hi : n ≤ 0) :
       successors src (row "n" n) = ([1,n-1,n-1].map (row "n"),false) := by
@@ -448,7 +460,7 @@ theorem underflow :
 
 /-- Collection preserves the full ordered list when clean. A source error
 corresponds to an actual checked overflow, even with surviving returns. -/
-theorem expansions (v : Valid (family k) "demo" src) (n : Int) :
+theorem expansions (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int) :
     (∃ ns : List Int, expansion (successors src (row "n" n)) = some (ns.map (row "n")) ∧
       (Dump.Unary.run k).successors (state n) = .ok (ns.map state)) ∨
     (expansion (successors src (row "n" n)) = none ∧
@@ -465,10 +477,10 @@ theorem expansions (v : Valid (family k) "demo" src) (n : Int) :
 
 /-- Only complete source expansions advance the path. The actual IR
 constraint admits every destination and source stuttering adds no edge. -/
-theorem ir_path (v : Valid (family k) "demo" src) {n : Int}
+theorem ir_path (v : Valid (requestAt f k) f.exterior.selection.key src) {n : Int}
     (path : sourceReach src (row "n" n)) : IRReach (Dump.Unary.run k) (state n) := by
   have v2 := v
-  unfold family at v2
+  unfold requestAt at v2
   obtain ⟨reset,_,_,_⟩ := MethodSites.threshold_fixed v2
   suffices cover : ∀ r, sourceReach src r →
       ∃ m, r = row "n" m ∧ IRReach (Dump.Unary.run k) (state m) by
@@ -498,8 +510,8 @@ theorem ir_path (v : Valid (family k) "demo" src) {n : Int}
 /-- Exact classification for the independently valid unary family. The
 named invariant alone misses all the expansion failures at k > 1.
 Only the k = 1 direction uses a positive IR safety proof. -/
-theorem classified_ir (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem classified_ir (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       t.model.M = targetAt (-k) ∧
       SpockIR.Ctx.load (Dump.Unary.program k) = .ok (Dump.Unary.run k) ∧
       checkLowering (Dump.Unary.run k) t.model.M = true ∧
@@ -536,10 +548,10 @@ open SpockIR (i64max)
 
 /-- Reflect every constrained IR state, including an origin where the
 next expansion fails. Only incoming edges must have collected cleanly. -/
-theorem ir_reflect (v : Valid (family k) "demo" src) {s} (h : IRReach (Dump.Unary.run k) s) :
+theorem ir_reflect (v : Valid (requestAt f k) f.exterior.selection.key src) {s} (h : IRReach (Dump.Unary.run k) s) :
     ∃ n, s = state n ∧ sourceReach src (row "n" n) := by
   have v2 := v
-  unfold family at v2
+  unfold requestAt at v2
   obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed v2
   induction h with
   | init eq mem _ =>
@@ -555,7 +567,7 @@ theorem ir_reflect (v : Valid (family k) "demo" src) {s} (h : IRReach (Dump.Unar
       exact ⟨j,rfl,.step path (.inl ⟨⟨_,clean,List.mem_map_of_mem hj⟩,(preds j).1⟩)⟩
     · rw [err] at eq; contradiction
 
-theorem ir_iff (v : Valid (family k) "demo" src) (n : Int) :
+theorem ir_iff (v : Valid (requestAt f k) f.exterior.selection.key src) (n : Int) :
     IRReach (Dump.Unary.run k) (state n) ↔ sourceReach src (row "n" n) := by
   refine ⟨fun h => ?_,ir_path v⟩
   obtain ⟨j,eq,path⟩ := ir_reflect v h
@@ -564,7 +576,7 @@ theorem ir_iff (v : Valid (family k) "demo" src) (n : Int) :
 
 /-- The only raw survivors of a dirty choice occur at zero adjustment
 and MAX-1. The initializer can fail too, but leaves no candidates. -/
-private theorem dirty (v : Valid (family k) "demo" src) {n j : Int}
+private theorem dirty (v : Valid (requestAt f k) f.exterior.selection.key src) {n j : Int}
     (err : (successors src (row "n" n)).2 = true)
     (mem : row "n" j ∈ (successors src (row "n" n)).1) :
     k = 0 ∧ n = i64max-1 ∧ (j = 1 ∨ j = i64max) := by
@@ -586,10 +598,10 @@ private theorem dirty (v : Valid (family k) "demo" src) {n j : Int}
     rw [ite_eq_right bad] at mem
     cases mem
 
-private theorem upto (v : Valid (family 0) "demo" src) :
+private theorem upto (v : Valid (requestAt f 0) f.exterior.selection.key src) :
     sourceReach src (row "n" (i64max-1)) ∧ sourceReach src (row "n" 1) := by
   have v2 := v
-  unfold family at v2
+  unfold requestAt at v2
   obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed v2
   have path (i : Nat) (lim : (i:Int) < i64max) : sourceReach src (row "n" i) := by
     induction i with
@@ -628,13 +640,13 @@ theorem max_excluded : ¬ IRReach (Dump.Unary.run 0) (state i64max) := by
 
 /-- Typed NextC uses raw membership. A step from a failed expansion
 can add MAX at k = 0. That state has no raw successor of its own. -/
-private theorem typed_cover (v : Valid (family k) "demo" src) {m : Pipeline.Model}
+private theorem typed_cover (v : Valid (requestAt f k) f.exterior.selection.key src) {m : Pipeline.Model}
     (model : m = targetAt (-k))
     (agree : ∀ n, Same "n" (successors src (row "n" n)) (m.evA (targetEnv n) m.next))
     {s} (h : typedReach m s) :
     (∃ n, s = .int n ∧ sourceReach src (row "n" n)) ∨ (k = 0 ∧ s = .int i64max) := by
   have v2 := v
-  unfold family at v2
+  unfold requestAt at v2
   obtain ⟨reset,_,_,preds⟩ := MethodSites.threshold_fixed v2
   induction h with
   | init init =>
@@ -670,8 +682,8 @@ private theorem typed_cover (v : Valid (family k) "demo" src) {m : Pipeline.Mode
 
 /-- Sharp boundary for ordinary typed reachability. The extra typed
 state is real, even though no complete source or IR edge leads to it. -/
-theorem typed_iff (v : Valid (family k) "demo" src) {t}
-    (ok : accept (family k) "demo" = .ok t) (s : Val) :
+theorem typed_iff (v : Valid (requestAt f k) f.exterior.selection.key src) {t}
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (s : Val) :
     typedReach t.model.M s ↔
       (∃ n, s = .int n ∧ IRReach (Dump.Unary.run k) (state n)) ∨
         (k = 0 ∧ s = .int i64max) := by
@@ -700,8 +712,8 @@ theorem typed_iff (v : Valid (family k) "demo" src) {t}
 /-- Classify failing origins separately from clean destinations.
 Every reachable IR state has both a source row and an accepted typed
 state. The extra typed state also fails on expansion. -/
-theorem reachable (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem reachable (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       t.model.M = targetAt (-k) ∧ checkLowering (Dump.Unary.run k) t.model.M = true ∧
       (∀ s, IRReach (Dump.Unary.run k) s ↔
         ∃ n, s = state n ∧ sourceReach src (row "n" n) ∧ typedReach t.model.M (.int n)) ∧

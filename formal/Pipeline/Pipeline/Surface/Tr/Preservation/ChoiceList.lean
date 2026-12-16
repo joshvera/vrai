@@ -286,14 +286,14 @@ theorem choice_placed {outer p es} (loc : Syntax.Located outer (anyAt p es)) :
     ∀ e ∈ es, Syntax.Located p e ∧ p.lo + 1 ≤ e.sp.lo ∧ e.sp.hi < p.hi :=
   (choice_ranges loc).1
 
-theorem root_ranges {es src} (v : Valid (model es) "demo" src) :
+theorem root_ranges {req : InputFile} {es src} (v : Valid (modelFor req es) req.key src) :
     OrderedIn ⟨142,230⟩ 143 es := by
-  have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation [lexicalLet] (choiceOf es))) rfl).1
+  have placed := (header_ranges v.2.1 (f := sourceAt req (implementation [lexicalLet] (choiceOf es))) rfl).1
     (stepHeader [lexicalLet] (choiceOf es)) (.tail _ (.head _))
   exact choice_ranges (p := ⟨142,230⟩) (es := es)
     (placed.tail (stmts := [lexicalLet]) (b := ⟨112,233⟩) rfl)
 
-theorem root_placed {es src} (v : Valid (model es) "demo" src) :
+theorem root_placed {req : InputFile} {es src} (v : Valid (modelFor req es) req.key src) :
     ∀ e ∈ es, Syntax.Located ⟨142,230⟩ e ∧ 143 ≤ e.sp.lo ∧ e.sp.hi < 230 :=
   (root_ranges v).1
 
@@ -317,11 +317,11 @@ theorem DirectIn.atRoot (tree : DirectIn ["x"] 143 230 es w)
     (by decide) (by decide) (by decide) (by decide)
   exact ⟨Sequential.widen all.fit (by unfold Syntax.Inside; decide),all.run,all.form⟩
 
-theorem accepted {src} (shape : Arms 143 es w) (v : Valid (model es) "demo" src) :
-    1 ≤ es.length ∧ es.length ≤ 8 ∧ Resolved (model es) src (w.types ++ sumWrites) w.names := by
+theorem accepted {req : InputFile} {src} (shape : Arms 143 es w) (v : Valid (modelFor req es) req.key src) :
+    1 ≤ es.length ∧ es.length ≤ 8 ∧ Resolved (name := req.key) (modelFor req es) src (w.types ++ sumWrites) w.names := by
   obtain ⟨enums,min,max,each⟩ := inputs v
   have field : src.layout.fields.lookup "n" = some .int := by
-    rw [(Witness.select_methods v).fields]
+    rw [(Witness.select_methods (template v)).fields]
     rfl
   have tree := shape.directIn (fun e h => (root_placed v e h).2.2)
   exact ⟨min,max,(tree.atRoot enums field each).trace.resolved v⟩
@@ -383,9 +383,9 @@ theorem Alternatives.place (shape : Alternatives es w) (ranges : OrderedIn ⟨14
     obtain ⟨loc,inside,_,rest⟩ := ranges.cons
     exact .cons (.localChoice p (inner.place (choice_ranges loc))) inside (tail rest)
 
-theorem Alternatives.accepted {src} (shape : Alternatives es w) (v : Valid (model es) "demo" src) :
+theorem Alternatives.accepted {req : InputFile} {src} (shape : Alternatives es w) (v : Valid (modelFor req es) req.key src) :
     Arms 143 es w ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
-      Resolved (model es) src (w.types ++ sumWrites) w.names := by
+      Resolved (name := req.key) (modelFor req es) src (w.types ++ sumWrites) w.names := by
   have arms := shape.place (root_ranges v)
   exact ⟨arms,ChoiceList.accepted arms v⟩
 

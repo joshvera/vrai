@@ -1,7 +1,7 @@
 # Explicit completion for streamed trace evidence
 
 Proposed extension to [F0022](../F0022-in-process-driving.md) for
-[#159](https://github.com/joshvera/vrai/issues/159). Design only.
+[#159](https://github.com/vrai-lang/vrai/issues/159). Design only.
 
 **Recommendation.** Make `trace check --stream` require one versioned run.
 A complete match needs a producer's end record, clean EOF and a passing
@@ -252,6 +252,6 @@ delivery changes before closure given its check/drive wording.
 
 ## Shortcuts
 
-[#159](https://github.com/joshvera/vrai/issues/159) remains open through
+[#159](https://github.com/vrai-lang/vrai/issues/159) remains open through
 implementation and acceptance tests. Keep the current F0022 entry. Claude
 coordinates the eventual link. No additional shortcuts.

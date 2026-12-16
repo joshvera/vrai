@@ -19,7 +19,7 @@ check the run against the model, fix, and replay the same seed.
 Vrai requires Rust 1.97 or newer. The install command selects the 1.97 toolchain.
 
 ```sh
-git clone https://github.com/joshvera/vrai
+git clone https://github.com/vrai-lang/vrai
 cd vrai
 cargo +1.97 install --locked --path spock/crates/spock
 ```

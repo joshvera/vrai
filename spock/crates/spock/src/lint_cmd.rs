@@ -1,6 +1,6 @@
 //! `spock lint [PATHS...] [--model NAME] [--filter SUBSTR] [--measure N] [--json]`:
 //! static and state-space lints for Spock models (powered by [`spock_lint`], adapted from
-//! Josh Vera's `joshvera/vrai`).
+//! Josh Vera's `vrai-lang/vrai`).
 //!
 //! Uses the same recursive `./spec` discovery and `--model` / `--filter` / `--root` selection as
 //! `spock check` and `spock prove`.

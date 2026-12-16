@@ -1,6 +1,6 @@
 # What a drive failure forgets
 
-[#208](https://github.com/joshvera/vrai/issues/208) · Codex · `codex/replay-loss`
+[#208](https://github.com/vrai-lang/vrai/issues/208) · Codex · `codex/replay-loss`
 · design only at requested base `800b50051b29af7f4453a4484a557cb3516f59c2`.
 Fetched main had advanced to `802c4aa8a66986896d17add3590d3bb488da6c83`
 with the cited drive, engine and replay passages unchanged.
@@ -136,7 +136,7 @@ promotion (root `AGENTS.md:25–30`).
 
 ## Shortcuts
 
-[#208](https://github.com/joshvera/vrai/issues/208) stays open for
+[#208](https://github.com/vrai-lang/vrai/issues/208) stays open for
 capture and offline/live parity tests. No reader or protocol was changed
 and no binary runs were made. Stream completion (#159), concurrent
 schedules (#199) and package delivery (#207) remain separate.

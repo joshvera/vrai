@@ -21,8 +21,8 @@ variable {es : List SExpr} {src : Source}
 /-- Combine local choices into a single map usable by a width-indexed
 induction. Each recursive proof works for any change outside its interval.
 At a touching boundary the new start belongs to the sibling on the right. -/
-theorem SiteChoices.resolve {P : (Nat → Nat) → List SExpr → Prop}
-    (shape : SiteChoices es) (v : Valid (graph [] (choice es)) "demo" src)
+theorem SiteChoices.resolve {req : InputFile} {P : (Nat → Nat) → List SExpr → Prop}
+    (shape : SiteChoices es) (v : Valid (graphAt req [] (choice es)) req.key src)
     (empty : ∀ w, P w [])
     (leaf : ∀ {w xs} (a : Flat.Arm), P w xs → P w (codeAt w a :: xs))
     (guarded : ∀ {w cs xs} (p r : Nat) (c : Limit), P w cs → P w xs →
@@ -79,7 +79,7 @@ theorem SiteChoices.resolve {P : (Nat → Nat) → List SExpr → Prop}
         change r+1 ≤ i at l
         have span : p < r+1 := site.2.1
         simpa only [if_neg (show ¬ i < r by omega)] using same i (by omega) u
-  have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
+  have placed := (header_ranges v.2.1 (f := sourceAt req (implementation [] (choice es))) rfl).1
     (stepHeader [] (choice es)) (.tail _ (.head _))
   have ranges := choice_ranges (p := ⟨114,230⟩) (es := es)
     (placed.tail (stmts := []) (b := ⟨112,233⟩) rfl)
@@ -88,8 +88,8 @@ theorem SiteChoices.resolve {P : (Nat → Nat) → List SExpr → Prop}
 
 /-- Recover the actual guarded checker grammar, including its visit order
 and labels, without a caller-supplied map, table or evaluation. -/
-theorem SiteChoices.checked (shape : SiteChoices es)
-    (v : Valid (graph [] (choice es)) "demo" src) :
+theorem SiteChoices.checked {req : InputFile} (shape : SiteChoices es)
+    (v : Valid (graphAt req [] (choice es)) req.key src) :
     ∃ w ps f, CheckedBranches w es ps f := by
   refine shape.resolve (P := fun w xs => ∃ ps f, CheckedBranches w xs ps f) v
     (fun _ => ⟨_,_,.nil⟩) ?_ ?_
@@ -100,9 +100,9 @@ theorem SiteChoices.checked (shape : SiteChoices es)
 
 /-- Widths, writes, labels, target, depth and fuel are all outputs.
 The validity check still covers disabled branches. -/
-theorem SiteChoices.allBudgets (shape : SiteChoices es)
-    (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ w ps f t, CheckedBranches w es ps f ∧ BudgetAgreement [] (choice es) ps [] src t ∧
+theorem SiteChoices.allBudgets {req : InputFile} (shape : SiteChoices es)
+    (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ w ps f t, CheckedBranches w es ps f ∧ BudgetAgreement req [] (choice es) ps [] src t ∧
       ∃ as, t.model.M.next = .any as ∧ ∀ n,
         sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
         targetEvents t.model.M.cfg n 15 as = (f n).map Order.typed := by

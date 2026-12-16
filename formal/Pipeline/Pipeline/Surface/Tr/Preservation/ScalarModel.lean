@@ -14,7 +14,8 @@ open _root_.Surface TypedTLA
 def stmts (q : Int) : List SStmt := [firstLet,
   .let_ (.mk (.path (Witness.path "x" 149)) ⟨149,150⟩) none (.mk (.int q) ⟨153,154⟩) ⟨145,155⟩]
 
-def request (q : Int) := graph (stmts q) useX
+def requestFor (req : InputFile) (q : Int) := graphAt req (stmts q) useX
+def request (q : Int) := requestFor .demo q
 
 theorem original : request 2 = letGraph true := rfl
 
@@ -27,7 +28,7 @@ def step (q : Int) : Step :=
 
 variable {src : Source} {q : Int}
 
-theorem fixed {ss e} (v : Valid (graph ss e) "demo" src) :
+theorem fixed {req : InputFile} {ss e} (v : Valid (graphAt req ss e) req.key src) :
     initial src = ([row "n" 0], false) ∧ src.constraint.path = ["S","allowed"] ∧
     src.invariant.path = ["S","safe"] ∧ ∀ n,
       predicate src.layout src.constraint (row "n" n) = some true ∧
@@ -41,7 +42,7 @@ theorem fixed {ss e} (v : Valid (graph ss e) "demo" src) :
     | some (.state r) => ([r],false)
     | _ => ([],true)) = _
   unfold buildRecord
-  rw [(Witness.select_methods (i := implementation ss e) v).fields]
+  rw [(Witness.select_methods (i := implementation ss e) (template v)).fields]
   rfl
 
 private theorem forms (q : Int) {id st}
@@ -85,12 +86,12 @@ theorem trace (q : Int) : Trace (stmts q) useX (letWrites true) letNames := by
   exact Recording.rebind_block ⟨145,155⟩ _ 99971 (.lit q ⟨153,154⟩)
     (by intro u mem; cases mem) (by decide) a rfl
 
-theorem accepted (v : Valid (request q) "demo" src) :
-    ∃ t, Corresponds (request q) src (letWrites true) t ∧ t.invNames = ["safe"] ∧
+theorem accepted {req : InputFile} (v : Valid (requestFor req q) req.key src) :
+    ∃ t, Corresponds (name := req.key) (requestFor req q) src (letWrites true) t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target (step q) := by
   obtain ⟨t,a,c,names,model⟩ := (trace q).replay_model v
   obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := (trace q).front v
-  have sel := Witness.select_methods (i := implementation (stmts q) useX) v
+  have sel := Witness.select_methods (i := implementation (stmts q) useX) (template v)
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
     rw [sel.state]

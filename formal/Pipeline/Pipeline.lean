@@ -18,6 +18,8 @@ import Pipeline.Refine
 import Pipeline.Scc
 import Pipeline.RefineVerify
 import Pipeline.ProofCert
+import Pipeline.Ledger
+import Pipeline.LedgerReport
 import Pipeline.Ledger.RequestsTest
 import Pipeline.ShallowCert
 import Pipeline.ShallowExit
@@ -41,6 +43,7 @@ import Pipeline.Surface.Tr.Preservation.ModelLayout
 import Pipeline.Surface.Tr.TideFerry.Census
 import Pipeline.Surface.Tr.RangeState.Census
 import Pipeline.Surface.Tr.LiveClock.Census
+import Pipeline.Surface.Tr.SumsEven.Census
 import Pipeline.Surface.Cli
 import Pipeline.Lowering.Check
 import Pipeline.IR.Sym

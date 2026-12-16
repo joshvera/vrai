@@ -112,14 +112,14 @@ theorem chain_trace :
 
 variable {src : Source}
 
-theorem chain_accepted (v : Valid (guarded chainGuard) "demo" src) :
-    ∃ t, Corresponds (guarded chainGuard) src chainWrites t :=
+theorem chain_accepted {req : InputFile} (v : Valid (guardedFor req chainGuard) req.key src) :
+    ∃ t, Corresponds (name := req.key) (guardedFor req chainGuard) src chainWrites t :=
   chain_trace.accepted v
 
 /-- Effective readings after all the request writes. In particular a
 missing arithmetic entry does not license a missing receiver. -/
-theorem chain_recordings (v : Valid (guarded chainGuard) "demo" src) :
-    ∃ last id, Front.run (guarded chainGuard) "demo" = .ok last ∧
+theorem chain_recordings {req : InputFile} (v : Valid (guardedFor req chainGuard) req.key src) :
+    ∃ last id, Front.run (guardedFor req chainGuard) req.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ Recorded id last chainWrites ∧
       (Capture.stepCx last).tyAtRec 0 ⟨128,132⟩ = some (.def_ id) ∧
       (Capture.stepCx last).tyAtRec 0 ⟨128,138⟩ = none ∧
@@ -140,11 +140,11 @@ def chainOutcome (n : Int) : List Int × Bool :=
     (if n+1+1 < 0 then [1] else [], false)
   else ([], true)
 
-theorem chain_source (v : Valid (guarded chainGuard) "demo" src) (n : Int) :
+theorem chain_source {req : InputFile} (v : Valid (guardedFor req chainGuard) req.key src) (n : Int) :
     successors src (row "n" n) =
       ((chainOutcome n).1.map (row "n"), (chainOutcome n).2) := by
   have sel := Witness.select_methods (i := implementation [.require chainGuard ⟨119,178⟩]
-    (result 185 1)) v
+    (result 185 1)) (template v)
   have decl := next_decl (ss := [.require chainGuard ⟨119,178⟩]) (e := result 185 1) v
   have params : src.next.decl.params = [] := by rw [decl]; rfl
   have body : src.next.decl.body = .mk [.require chainGuard ⟨119,178⟩] (result 185 1)
@@ -171,8 +171,8 @@ theorem chain_source (v : Valid (guarded chainGuard) "demo" src) (n : Int) :
   rw [sel.fields]
   rfl
 
-theorem chain_outcomes (v : Valid (guarded chainGuard) "demo" src) :
-    ∃ t, Corresponds (guarded chainGuard) src chainWrites t ∧ ∀ n,
+theorem chain_outcomes {req : InputFile} (v : Valid (guardedFor req chainGuard) req.key src) :
+    ∃ t, Corresponds (name := req.key) (guardedFor req chainGuard) src chainWrites t ∧ ∀ n,
       t.model.M.evA (targetEnv n) t.model.M.next =
         ((chainOutcome n).1.map TypedTLA.Val.int, (chainOutcome n).2) := by
   obtain ⟨t,c⟩ := chain_accepted v
@@ -199,7 +199,7 @@ def chainNonStrict : Step :=
   let sum := Tm.add (Tm.add Capture.selfTerm one) one
   Ta.req (Tm.le sum (Tm.intLit 0)) (Ta.ret one)
 
-theorem chain_comparison (v : Valid (guarded chainGuard) "demo" src) :
+theorem chain_comparison {req : InputFile} (v : Valid (guardedFor req chainGuard) req.key src) :
     ¬ Same "n" (successors src (row "n" (-2)))
       (TypedTLA.evalActionM elabCfg (targetEnv (-2)) chainNonStrict.a) := by
   rw [chain_source v]

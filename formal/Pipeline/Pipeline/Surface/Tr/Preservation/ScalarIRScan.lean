@@ -13,7 +13,7 @@ open Pipeline.Witness (replayNamedInvC)
 open ScalarDemo.Export (state)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull} {tr pre : List Val}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull} {tr pre : List Val}
 
 namespace Scan
 
@@ -285,8 +285,8 @@ theorem scan_none (hit : List Val → Bool) :
 /-- Replay at index zero selects exactly the first violation with
 successful, invariant-safe earlier origins. No endpoint expansion
 is required by the replay test. -/
-theorem typed_first (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) :
+theorem typed_first (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) :
     scan tr (fun p => replayNamedInvC t.model.M p 0) = some pre ↔
       Visit tr pre ∧ typedPrefixes t.model.M pre ∧ replayNamedInvC t.model.M pre 0 = true := by
   rw [scan_some]
@@ -310,8 +310,8 @@ theorem typed_first (v : Valid (family k) "demo" src)
 /-- The actual three scans in checkFirst. Validity supplies the
 accepted model and matching IR. Equality is on entire lists, even
 when two visits have equal endpoint values. -/
-theorem agreement (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem agreement (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       ∀ tr : List Val,
         let source := scan tr (fun p => sourceHit src p 0)
@@ -358,8 +358,8 @@ theorem agreement (v : Valid (family k) "demo" src) :
 /-- On an admitted path, a miss gives positive invariant evaluations
 at every visit. Expansion is guaranteed only at traversed origins.
 An invalid list can also return none, without this conclusion. -/
-theorem none_on_path (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (path : SourceEnd src tr (fun _ => True)) :
+theorem none_on_path (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (path : SourceEnd src tr (fun _ => True)) :
     scan tr (fun p => replayNamedInvC t.model.M p 0) = none ↔
       sourcePrefixes src tr ∧ typedPrefixes t.model.M tr ∧ irPrefixes (Unary.run k) tr ∧
       SourceEnd src tr (fun r => predicate src.layout src.invariant r = some true) ∧

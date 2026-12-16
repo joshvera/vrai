@@ -3,7 +3,7 @@ hosted:
     #!/usr/bin/env bash
     set -euo pipefail
     umask 077
-    [[ "$GITHUB_REPOSITORY" == joshvera/vrai && "$GITHUB_REF" == refs/heads/main ]]
+    [[ "$GITHUB_REPOSITORY" == vrai-lang/vrai && "$GITHUB_REF" == refs/heads/main ]]
     [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
     [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
     [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && $(id -u) != 0 ]]

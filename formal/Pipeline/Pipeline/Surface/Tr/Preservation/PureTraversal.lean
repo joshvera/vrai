@@ -175,8 +175,8 @@ private theorem Visits.choice (z : Span) {es w} (all : Visits es w)
   rw [run]
   rfl
 
-def adjustedModel (c q b : Int) :=
-  graph [bindAt (adjusted c)] (choiceOf (pureArms q b))
+def adjustedModel (c q b : Int) (req : InputFile := .demo) :=
+  graphAt req [bindAt (adjusted c)] (choiceOf (pureArms q b))
 
 namespace Returns
 variable {region z : Span} {r : Returns} {p : ActionSites} {c : Int}
@@ -256,13 +256,13 @@ end ActionSites
 
 namespace GuardSites
 
-def model (p : GuardSites) (c q b : Int) :=
-  graph [bindAt (adjusted c)] (choiceOf (p.arms q b))
+def model (p : GuardSites) (c q b : Int) (req : InputFile := .demo) :=
+  graphAt req [bindAt (adjusted c)] (choiceOf (p.arms q b))
 
 /-- Statement order places the entire test before the restored return. -/
-theorem location {p : GuardSites} {src c} (v : Valid (p.model c q b) "demo" src) :
+theorem location {req : InputFile} {p : GuardSites} {src c} (v : Valid (p.model c q b req) req.key src) :
     Syntax.Located ⟨153,185⟩ (p.condition q b) :=
-  (ActionSites.placed (p := .original p) (c := c) (q := q) (b := b) v).condition
+  (ActionSites.placed (req := req) (p := .original p) (c := c) (q := q) (b := b) v).condition
 
 variable (p : GuardSites)
 

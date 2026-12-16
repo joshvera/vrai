@@ -109,10 +109,10 @@ theorem GuardedNext.program (h : GuardedNext src es os (Capture.target a) N) (po
 
 end Order
 
-theorem Trace.guarded_program {es ps xs src os N} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src)
+theorem Trace.guarded_program {req : InputFile} {es ps xs src os N} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (shape : es.mapM (Order.scan 15 []) = some os) (pos : 0 < N) :
-    ∃ t a p, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t a p, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target a ∧ Order.GuardedNext src es os t.model.M N ∧
       Order.Equivalent t.model.M (Order.plainTarget a) ∧
       lowerModel (Order.plainTarget a) N = some p ∧
@@ -127,10 +127,10 @@ theorem Trace.guarded_program {es ps xs src os N} (trace : Trace [] (choice es) 
 
 /-- Slot zero is self. Each arm starts with the same remaining slots.
 Even an unreachable binding must fit the frame for lowering to succeed. -/
-theorem Trace.lexical_program {es ps xs src os N} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src)
+theorem Trace.lexical_program {req : InputFile} {es ps xs src os N} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (shape : es.mapM (Order.walk 15 (N-1) [] []) = some os) (pos : 0 < N) :
-    ∃ t a p, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t a p, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target a ∧ Order.LexicalNext src es os t.model.M N (N-1) ∧
       Order.Equivalent t.model.M (Order.plainTarget a) ∧
       lowerModel (Order.plainTarget a) N = some p ∧
@@ -145,11 +145,11 @@ theorem Trace.lexical_program {es ps xs src os N} (trace : Trace [] (choice es) 
 
 /-- Receiver reads return the stored value without an arithmetic check.
 Supply a representable integer at the source and IR entry points. -/
-theorem Trace.receiver_program {es ps xs src os N n} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src)
+theorem Trace.receiver_program {req : InputFile} {es ps xs src os N n} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (fits : i64 n = true)
     (shape : es.mapM (Order.walkAt (some n) 15 (N-1) [] []) = some os) (pos : 0 < N) :
-    ∃ t a p, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t a p, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target a ∧ Order.NextAt (some n) src es os t.model.M N (N-1) ∧
       Order.Equivalent t.model.M (Order.plainTarget a) ∧
       lowerModel (Order.plainTarget a) N = some p ∧

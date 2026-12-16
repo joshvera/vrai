@@ -23,7 +23,7 @@ who must produce one.
   change (`docs/type-directed-syntax.md:19-39`,
   `docs/F0019-surface-semantics.md:1006-1018`).
 - Apply Josh's “Ship new checks behind a flag” rule from
-  [PR #212](https://github.com/joshvera/vrai/pull/212) to each check. It is
+  [PR #212](https://github.com/vrai-lang/vrai/pull/212) to each check. It is
   a launch requirement supplied for this design, absent from this base's
   `AGENTS.md`. A failing control and clean full-corpus CI are prerequisites
   for either default enablement or public documentation.

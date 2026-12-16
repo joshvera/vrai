@@ -1,7 +1,7 @@
 //! `dead-arm`: an arm of a decision in `next` (or a function it calls) that no reachable state
 //! takes, via `spock_engine::check_arms`.
 //!
-//! Adapted from Josh Vera's `lint_arms.rs` in `joshvera/vrai` (MIT).
+//! Adapted from Josh Vera's `lint_arms.rs` in `vrai-lang/vrai` (MIT).
 //!
 //! An arm is reported only after a complete search of the linted model. Small models switch
 //! behavior off on purpose (`const FORWARD = false;`), so an arm another model takes is

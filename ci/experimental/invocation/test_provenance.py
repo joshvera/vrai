@@ -30,7 +30,7 @@ def seal(files: dict[str, bytes]) -> bytes:
 
 
 def host(p: Pins, size: int) -> tuple[dict, dict, dict, bytes]:
-    repo = "joshvera/vrai"
+    repo = "vrai-lang/vrai"
     base = f"https://api.github.com/repos/{repo}/actions"
     title = "Experimental translator verification"
     branch = "codex/execution-binding"
@@ -98,7 +98,7 @@ def packet(run: int, attempt: int) -> dict[str, bytes]:
     files["plan.json"] = canonical(
         dict(
             run=dict(
-                REPOSITORY="joshvera/vrai",
+                REPOSITORY="vrai-lang/vrai",
                 REF="refs/heads/codex/execution-binding",
                 SHA="a" * 40,
                 WORKFLOW_SHA="a" * 40,
