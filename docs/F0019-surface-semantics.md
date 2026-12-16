@@ -90,13 +90,21 @@ their names and deadlock checking. The request plan permits an explicit true
 deadlock setting or the default. It excludes other settings, even empty
 fairness lists. No extra or ignored requests remain.
 
-[Valid](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Frame.lean) requires one file,
-one model without a base, one explicit spec and one record with field `n: Int`.
-It checks declarations, placement and the effective requests independently of
-translation. It also requires successful `Surface.Check.checkModel` with recording,
-an effect-free context and agreement of specific checker tables with the source.
-Deriving those facts from raw syntax alone remains open. Extra helper declarations
-are allowed. Coverage concerns the selected bodies and their called helpers.
+[Whole.Valid](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Frame.lean) allows
+additional files, models and specs. [Selection](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Selection.lean)
+uses the first file, whose path must equal the graph's entry path. The graph must
+list the requested model and the entry file must declare it exactly once. The
+model has no base and explicitly names one spec by an unqualified reference.
+The entry file must declare that spec exactly once. The record requirement
+remains one record whose only field is `n: Int`.
+
+The recording run of `Surface.Check.checkModel` must succeed in an effect-free
+context. Unit zero must match the entry path. The resolved model's identifier,
+declaration span and entries must match the source, and the checker must record
+the selected spec in unit zero. These checks and the request plan are independent
+of translation. Deriving the checker facts from raw syntax alone remains open.
+Extra helper declarations are allowed. Coverage concerns the selected bodies
+and their called helpers.
 
 The closed initializer constructs the record from an i64 literal. The other
 entries take a moved receiver and have a single tail expression. The next action
@@ -110,12 +118,18 @@ scalar builders start at depth 16. This judgment does not use the older
 or successor semantics. The translator and its handling of errors are unchanged.
 
 In `formal/Pipeline`, `experimental-preservation` includes `experimental-whole-model`.
-It audits the proofs and runs the mixed example and a missing-resolution control.
+It audits the proofs, including the rejection lemmas for entry path, model name
+and span mismatches. It runs the mixed example, a missing-resolution control
+and a graph with sibling declarations and an imported file.
 [Example.instanceOf](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Example.lean)
 proves the example's selection and body coverage conditional on the frontend run,
 table facts and builder checks. The concrete run is an executable observation.
 `whole-model-census` takes the path to `surface_ast_dump`, compares the parsed
 fixture to the Lean graph and matches exported model names against the inventory.
+
+At `3fb88152`, 47 of 264 models reached the record checks with matching checker
+identities. Of those, 15 failed record count and 32 failed field layout. The
+other 217 models lacked an explicit spec reference. No model qualified.
 
 At `d909990f`, **0 of 264** corpus models qualify. The first failing
 [necessary conditions](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Census.lean)
