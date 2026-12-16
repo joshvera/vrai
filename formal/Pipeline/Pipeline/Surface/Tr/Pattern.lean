@@ -66,14 +66,14 @@ def chain {Φ} {τ : Ty} (tmp : Var) (branch : Nat → (x : Var) × ((p : Ty) �
 /-- `Elab.isCtor`: whether `v` is constructor `i`. -/
 def isCtor {Φ} (tmp : Var) (pts : List Ty) (i : Nat) (v : Open Φ (Front.sumTy pts)) :
     Open Φ .bool := fun Γ => do
-  chain tmp (fun k => ⟨"_", fun _ _ => pure (Tm.boolLit (decide (k = i)))⟩) pts 0 Γ (← v Γ)
+  chain tmp (fun k => ⟨generated "ignore", fun _ _ => pure (Tm.boolLit (decide (k = i)))⟩) pts 0 Γ (← v Γ)
 
 /-- `Elab.payloadAt`: the payload of `v`, constructor `i`; `unreachable` in the others. -/
 def payloadAt {Φ} (tmp pv : Var) (pts : List Ty) (i : Nat) (v : Open Φ (Front.sumTy pts))
     (P : Ty) : Open Φ P := fun Γ => do
   chain tmp (fun k => if k = i then
       ⟨pv, fun p Γ' => do varAt (Φ := Φ) (Γ := Γ'.extend pv p) pv P⟩
-    else ⟨"_", fun _ _ => pure (Tm.unreachable P)⟩) pts 0 Γ (← v Γ)
+    else ⟨generated "ignore", fun _ _ => pure (Tm.unreachable P)⟩) pts 0 Γ (← v Γ)
 
 /-- Field `j` of a record whose fields have types `ts`. -/
 def fieldO {Φ} (ts : List Ty) (j : Nat) (v : Open Φ (Front.tupTy ts)) (t : Ty) : Open Φ t :=
@@ -102,7 +102,7 @@ def matchPat {Φ} : Nat → Cx → _root_.Surface.Pattern → (c : CTy) → (τ 
     E (PRes Φ)
   | 0, _, _, _, _, _ => fuelErr
   | fuel + 1, cx, .mk k _, c, τ, v => do
-    let tmp := cx.name "$m"
+    let tmp := generated "m"
     match k with
     | .wild => return { cond := trueO, isTrue := true, lets := [], cx }
     | .int n =>
@@ -175,16 +175,23 @@ def payload {Φ} : Nat → Cx → Var → (pts : List Ty) → Nat → List _root
 
 end
 
+/-- Only binding patterns introduce a local for a wildcard. In a match
+or a require-let the checker leaves the previous scope untouched. -/
+def bindingPattern : _root_.Surface.Pattern → _root_.Surface.Pattern
+  | .mk .wild sp => .mk (.path ⟨[⟨"_", sp⟩], sp⟩) sp
+  | .mk (.tuple ps) sp => .mk (.tuple (ps.map bindingPattern)) sp
+  | p => p
+
 /-- A binder's pattern (`Elab.bindOne`): the binder's variable, the bindings of the pattern's
 names from it, and the context with them bound. A pattern that may not match is refused. -/
 def bindPat {Φ} (fuel : Nat) (cx : Cx) (pat : _root_.Surface.Pattern) (c : CTy) (τ : Ty) :
     E (Var × List (PLet Φ) × Cx) := do
   match pat with
   | .mk (.path ⟨[x], _⟩) _ => return (cx.name x.text, [], cx.bind x.text)
-  | .mk .wild _ => return ("_", [], cx)
+  | .mk .wild _ => return (cx.name "_", [], cx.bind "_")
   | pat =>
     let x := cx.temp "b"
-    let r ← matchPat (Φ := Φ) fuel cx.deeper pat c τ (fun _ => varAt x τ)
+    let r ← matchPat (Φ := Φ) fuel cx.deeper (bindingPattern pat) c τ (fun _ => varAt x τ)
     if !r.isTrue then throw "translator: a binder with a pattern that may not match"
     return (x, r.lets, r.cx)
 

@@ -30,7 +30,7 @@ private def Iteration (Δ : TyEnv) (cx : Cx) (k : Nat) (arms : List Arm) (pts : 
     (f : Item → E (ArmStep (inner Δ cx pts))) : Prop :=
   ∀ name i e a g, ctorArm name [] (k+1) arms = .ok ([],e) →
     translate (inner Δ cx pts) cx (k+1) e = .ok a →
-    isCtor (Φ := .empty) (cx.name "$m") pts i (fun _ => varAt cx.matchVar _)
+    isCtor (Φ := .empty) (generated "m") pts i (fun _ => varAt cx.matchVar _)
       (inner Δ cx pts) = .ok g →
     f ((name,[]),i) = .ok (Ta.req g a)
 
@@ -62,7 +62,7 @@ private theorem branches {tags : List String} (ne : pts ≠ [])
   | cons name names ih =>
     obtain ⟨bs,built,run⟩ := ih (offset+1) (fun _ h => sub (List.mem_cons_of_mem _ h))
     obtain ⟨e,src,dst,a,body,agree⟩ := hs.select name k (sub (by simp))
-    obtain ⟨g,test,ev⟩ := guardAt (Δ := Δ) (cx.name "$m") cx.matchVar offset pts ne
+    obtain ⟨g,test,ev⟩ := guardAt (Δ := Δ) (generated "m") cx.matchVar offset pts ne
     refine ⟨Ta.req g a :: bs,?_,fun η j bound => ?_⟩
     · intro f step
       rw [show constructors (name :: names) = (name,[]) :: constructors names from rfl,

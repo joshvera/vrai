@@ -56,7 +56,7 @@ private theorem read (v : Var) (τ : Ty) :
 
 private def branch (i k : Nat) :
     (x : Var) × ((p : Ty) → (Γ : TyEnv) → E (Tm .empty (Γ.extend x p) .bool)) :=
-  ⟨"_", fun _ _ => pure (Tm.boolLit (decide (k = i)))⟩
+  ⟨generated "ignore", fun _ _ => pure (Tm.boolLit (decide (k = i)))⟩
 
 private theorem testChain (tmp : Var) (i offset : Nat) (pts : List Ty) (ne : pts ≠ [])
     (s : Tm .empty Δ (Front.sumTy pts)) :
@@ -68,14 +68,14 @@ private theorem testChain (tmp : Var) (i offset : Nat) (pts : List Ty) (ne : pts
   | cons a rest ih =>
     cases rest with
     | nil =>
-      refine ⟨Tm.letIn "_" s (Tm.boolLit (decide (offset = i))),rfl,fun η j bound hit => ?_⟩
+      refine ⟨Tm.letIn (generated "ignore") s (Tm.boolLit (decide (offset = i))),rfl,fun η j bound hit => ?_⟩
       have : j = 0 := by simpa using bound
       subst j
       simp only [Tm.letIn,evalM_letIn,hit,bindR,Tm.boolLit,evalM_boolLit,Nat.add_zero]
     | cons b tail =>
       let v := readVar Δ tmp (Front.sumTy (b :: tail))
       obtain ⟨r,ok,ev⟩ := ih (offset+1) (by simp) v
-      refine ⟨Tm.matchSum s "_" (Tm.boolLit (decide (offset = i))) tmp r,?_,?_⟩
+      refine ⟨Tm.matchSum s (generated "ignore") (Tm.boolLit (decide (offset = i))) tmp r,?_,?_⟩
       · rw [chain]
         simp only [branch,read,Bind.bind,Except.bind,pure,Except.pure]
         dsimp only [v] at ok

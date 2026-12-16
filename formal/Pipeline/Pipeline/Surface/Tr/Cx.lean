@@ -136,10 +136,12 @@ def quantScope (cx : Cx) : _root_.Surface.Pattern → Cx
   | .mk (.path ⟨[x], _⟩) _ => cx.quantVar x.text
   | _ => { cx with fn := cx.freshScope cx.fn }
 
-/-- The dollar is outside the source identifier alphabet. Roles distinguish
-multiple temporaries introduced together. Siblings may reuse a slot. -/
+/-- Roles distinguish binders introduced together. Siblings reuse slots. -/
 def temp (cx : Cx) (role : String) : Var :=
-  cx.name ("$" ++ role ++ toString cx.tempDepth)
+  generated role (":" ++ toString cx.tempDepth ++ ":" ++ cx.fn)
+
+theorem temp_ne_name (cx other : Cx) (role x : String) :
+    cx.temp role ≠ other.name x := generated_ne_source role _ other.fn x
 
 def deeper (cx : Cx) : Cx := { cx with tempDepth := cx.tempDepth + 1 }
 
@@ -403,7 +405,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
   | 0, _, _, _, _ => fuelErr
   | n + 1, Γ, src, dst, v => do
     if src == dst then return none
-    let x := cx.name s!"__c{n}"
+    let x := cx.temp s!"natElement{n}"
     match src, dst with
     | .int, .nat | .range .., .nat =>
       return some (Tm.le (Tm.intLit 0) (← v.tm.at? .int "an Int meeting a Nat"))
@@ -411,7 +413,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
       let .sum l r := v.ty | throw "translator: an Option that is not a sum"
       let Γy := Γ.extend x r
       let some p ← natParts cx n Γy a b ⟨r, ← varAt (Φ := Φ) (Γ := Γy) x r⟩ | return none
-      return some (Tm.matchSum (← v.tm.at? (.sum l r) "an Option") (cx.name s!"__d{n}")
+      return some (Tm.matchSum (← v.tm.at? (.sum l r) "an Option") (cx.temp s!"natOption{n}")
         (Tm.boolLit true) x p)
     | .set a, .set b =>
       let .set t := v.ty | throw "translator: a set that is not a set"
@@ -420,7 +422,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
       return some (Tm.forallIn x (← v.tm.at? (.set t) "a set") p)
     | .map _ a, .map _ b =>
       let .map k t := v.ty | throw "translator: a map that is not a map"
-      let m := cx.name s!"__m{n}"
+      let m := cx.temp s!"natValue{n}"
       let Γm := Γ.extend m (.map k t)
       let Γy := Γm.extend x k
       let mv ← varAt (Φ := Φ) (Γ := Γy) m (.map k t)
@@ -430,7 +432,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
     | .tuple as, .tuple bs =>
       if as.length != bs.length then return none
       let ts ← bs.mapM cx.lay
-      let tv := cx.name s!"__t{n}"
+      let tv := cx.temp s!"natTuple{n}"
       let Γt := Γ.extend tv v.ty
       let whole ← varAt (Φ := Φ) (Γ := Γt) tv (Front.tupTy ts)
       let mut ps : List (Tm Φ Γt .bool) := []
@@ -444,7 +446,7 @@ def natParts {Φ : FnTyEnv} (cx : Cx) : Nat → (Γ : TyEnv) → CTy → CTy →
 /-- `v`, of `check`'s type `src`, where it meets the declared type `dst`: unchanged, or erring
 where a part it carries into a `Nat` is negative (`natParts`). -/
 def natMeet {Φ Γ} (cx : Cx) (src dst : CTy) (v : STm Φ Γ) : E (STm Φ Γ) := do
-  let x := cx.name "__nm"
+  let x := cx.temp "natMap"
   let Γx := Γ.extend x v.ty
   let some p ← natParts cx 64 Γx src dst ⟨v.ty, ← varAt (Φ := Φ) (Γ := Γx) x v.ty⟩
     | return v
@@ -463,7 +465,7 @@ def seqElems {Φ Γ} {t : Ty} (a i : Var) (s : Tm Φ Γ (.seq t)) : E (Tm Φ Γ 
 /-- `s.min()` or `s.max()` (`Elab`'s, with `once`): `CHOOSE x ∈ s : ∀ y ∈ s : x ≤ y`. -/
 def minMax (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (isMin : Bool) (r : Tm Φ Γ (.set .int)) :
     E (Tm Φ Γ .int) := do
-  let (x, y) := (cx.name "__x", cx.name "__y")
+  let (x, y) := (cx.temp "minX", cx.temp "minY")
   let mk (Γ0 : TyEnv) (sv : Var) : E (Tm Φ Γ0 .int) := do
     let s1 ← varAt (Φ := Φ) (Γ := Γ0) sv (.set .int)
     let s2 ← varAt (Φ := Φ) (Γ := Γ0.extend x .int) sv (.set .int)
@@ -474,7 +476,7 @@ def minMax (Φ : FnTyEnv) (Γ : TyEnv) (cx : Cx) (isMin : Bool) (r : Tm Φ Γ (.
   match r.e with
   | .var z => mk Γ z
   | _ =>
-    let sn := cx.name "__s"
+    let sn := cx.temp "minSet"
     return Tm.letIn sn r (← mk (Γ.extend sn (.set .int)) sn)
 
 

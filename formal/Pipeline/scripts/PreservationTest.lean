@@ -146,8 +146,8 @@ def outOfFuel {α} : Except String α → Bool
 
 -- Executable checks only. None feed any theorem.
 #guard outOfFuel (blockTr Γ ctx 4 ignored lastExpr)
-#guard binder (blockTr Γ ctx 5 ignored lastExpr) == some "f.$l0"
-#guard binder (blockTr Γ ctx 6 ignored lastExpr) == some "f.$l0"
+#guard binder (blockTr Γ ctx 5 ignored lastExpr) == some "$l:0:f"
+#guard binder (blockTr Γ ctx 6 ignored lastExpr) == some "$l:0:f"
 
 -- Check the dependence on lexical capture, using the real target evaluator.
 def readBack (x : String) (k : Nat) : Option Int := do
@@ -264,7 +264,7 @@ def nestedNames : Option (List String) := do
       (fun _ => varAt "self" ty) | none
   return r.lets.map (·.x)
 
-#guard nestedNames == some ["f.$p0", "f.$p1", "f.x"]
+#guard nestedNames == some ["$p:0:f", "$p:1:f", "f.x"]
 end Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
 
 -- Fix the two experimental contracts independently of the runtime checks.

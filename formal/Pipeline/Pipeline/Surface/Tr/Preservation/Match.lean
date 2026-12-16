@@ -22,7 +22,7 @@ def matchTable (i : Nat) : Check.St :=
       |>.insert (0,194,204) (.def_ 1) |>.insert (0,201,202) .int
     resAt := (∅ : Std.HashMap (Nat × Nat × Nat) Check.Res).insert (0,121,122) (.ctor (.def_ 0) i) }
 
-private abbrev env := Γ.extend "step.$s" (.sum .bool .bool)
+private abbrev env := Γ.extend "$s" (.sum .bool .bool)
 private abbrev ctx (i : Nat) := stepCx (matchTable i)
 
 private theorem plain (i : Nat) : NamedLt.Plain (ctx i).st := ⟨rfl,rfl,rfl,rfl⟩

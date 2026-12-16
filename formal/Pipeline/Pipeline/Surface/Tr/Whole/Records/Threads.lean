@@ -17,9 +17,11 @@ def fields : List Check.Field := [⟨"pc",MapField⟩,⟨"counter",.int⟩]
 
 def domain {Δ} : Tm .empty Δ (.set .int) := Tm.rangeSet (Tm.intLit 1) (Tm.intLit 2)
 def here : Tm .empty Env State := ⟨.var "self",.var rfl⟩
+private abbrev typeKey := Pipeline.Surface.Tr.generated "type" "398"
+
 def generated : Pred State :=
-  Tm.forallIn "type_ok.398" (Tm.mapDom (Tm.fst here))
-    (Tm.mem ⟨.var "type_ok.398",.var rfl⟩ domain)
+  Tm.forallIn typeKey (Tm.mapDom (Tm.fst here))
+    (Tm.mem ⟨.var typeKey,.var rfl⟩ domain)
 
 structure Tables (st : Check.St) : Prop where
   plain : NamedLt.Plain st
@@ -80,11 +82,11 @@ theorem Tables.range (h : Tables st) :
     let (l,_) ← trBound 1000 .empty Δ c "1"
     let (r,excl) ← trBound 1000 .empty Δ c "2"
     let (l,r) := if excl then exclBounds l r else (l,r)
-    return Tm.mem (← varAt "type_ok.398" .int) (Tm.rangeSet l r)
+    return Tm.mem (← varAt typeKey .int) (Tm.rangeSet l r)
   have chart (v : SOpen .empty) :
       tyOk c 0 399 MapField v = .ok (some (fun Δ => do
         let map ← (do (← v Δ).at MapTy "a map")
-        return Tm.forallIn "type_ok.398" (Tm.mapDom map) (← key (Δ.extend "type_ok.398" .int)))) := by
+        return Tm.forallIn typeKey (Tm.mapDom map) (← key (Δ.extend typeKey .int)))) := by
     rw [tyOk]
     simp only [pc,m]
     rfl
@@ -96,12 +98,12 @@ theorem Tables.range (h : Tables st) :
   simp only [slot,show c.st.opaqueTys = [] from h.plain.clear,show c.st.typeUnits[1]? = some 0 from h.unit,
     fields,List.map_cons,List.map_nil,List.mapM_cons,List.mapM_nil,List.zipIdx_cons,List.zipIdx_nil,
     Tables.mapType (cx := c) h,chart]
-  have bound : key (Env.extend "type_ok.398" .int) =
-      .ok (Tm.mem ⟨.var "type_ok.398",.var rfl⟩ domain) := by
+  have bound : key (Env.extend typeKey .int) =
+      .ok (Tm.mem ⟨.var typeKey,.var rfl⟩ domain) := by
     unfold key
     rw [lower,upper]; rfl
   change (do
-    let a ← (do return Tm.forallIn "type_ok.398" (Tm.mapDom (Tm.fst here)) (← key (Env.extend "type_ok.398" .int)))
+    let a ← (do return Tm.forallIn typeKey (Tm.mapDom (Tm.fst here)) (← key (Env.extend typeKey .int)))
     return some a) = _
   rw [bound]; rfl
 

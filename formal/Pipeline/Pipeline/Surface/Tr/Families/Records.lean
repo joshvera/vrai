@@ -104,12 +104,12 @@ theorem computed (layout : Layout cx sp id name fs ts)
     {e : SExpr} {b : Tm Φ Δ (Front.tupTy ts)}
     (child : trAt (k+1) Φ Δ cx (Front.tupTy ts) e = .ok b)
     (nonvar : ∀ v, b.e ≠ .var v)
-    {bv : Tm Φ (Δ.extend (cx.name "__base") (Front.tupTy ts)) (Front.tupTy ts)}
-    {ys : List (STm Φ (Δ.extend (cx.name "__base") (Front.tupTy ts)))}
-    (bound : varAt (cx.name "__base") (Front.tupTy ts) = .ok bv)
-    (row : Row k cx gs (some bv) 0 fs ts ys) (p : _root_.Surface.Path) (args) :
+    {bv : Tm Φ (Δ.extend (cx.temp "base") (Front.tupTy ts)) (Front.tupTy ts)}
+    {ys : List (STm Φ (Δ.extend (cx.temp "base") (Front.tupTy ts)))}
+    (bound : varAt (cx.temp "base") (Front.tupTy ts) = .ok bv)
+    (row : Row k cx.deeper gs (some bv) 0 fs ts ys) (p : _root_.Surface.Path) (args) :
     tr (k+2) Φ Δ cx (.mk (.struct p args gs (some e)) sp) =
-      .ok ⟨Front.tupTy ts,Tm.letIn (cx.name "__base") b (Tm.tup ts ys row.types)⟩ := by
+      .ok ⟨Front.tupTy ts,Tm.letIn (cx.temp "base") b (Tm.tup ts ys row.types)⟩ := by
   rw [tr,layout.plain]
   simp only [layout.ty,Bind.bind,Except.bind,layout.lay,layout.decl,layout.types,child,bound,
     fields row,tupOf,dite_eq_left row.types,pure,Except.pure,Tm.at?,dite_eq_left rfl]

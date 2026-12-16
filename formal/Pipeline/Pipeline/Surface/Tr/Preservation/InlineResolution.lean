@@ -126,7 +126,7 @@ def withReceiver (k : Nat) (Γ : TyEnv) (cx : Cx) (alg : Alg Φ F) (out : Out Φ
   | .var v =>
     bindParamsA k Φ Γ cx { callee with self := some v } F alg d.decl.params cs ts args out ss tail
   | _ =>
-    let x := callee.name "self"
+    let x := callee.temp "receiver"
     return alg.letAct x r.tm (← bindParamsA k Φ (Γ.extend x r.ty) cx
       { callee with self := some x } F alg d.decl.params cs ts args out ss tail)
 

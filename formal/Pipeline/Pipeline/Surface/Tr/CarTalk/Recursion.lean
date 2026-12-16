@@ -11,7 +11,7 @@ abbrev closed : TyEnv := fun _ => none
 abbrev pairTy := Ty.pair .int .int
 abbrev funcs := FnTyEnv.empty.extend "pow" pairTy .int
 abbrev outside := (closed.extend "pow.base" .int).extend "pow.exp" .int
-abbrev pairEnv := outside.extend "$.$args0" pairTy
+abbrev pairEnv := outside.extend "$args:0:$" pairTy
 abbrev inside := (pairEnv.extend "$.base" .int).extend "$.exp" .int
 
 def root (st : Check.St) : Cx :=
@@ -37,13 +37,13 @@ def Power.applySelf {Γ : TyEnv} (p : Power) (a b : Tm funcs Γ .int) : Tm funcs
   ⟨.call "pow" (p.args a b).e,.call rfl (p.args a b).ok⟩
 
 def Power.unpacked (p : Power) : Tm funcs pairEnv .int :=
-  let pair : Tm funcs pairEnv pairTy := ⟨.var "$.$args0",.var rfl⟩
-  let under : Tm funcs (pairEnv.extend "$.base" .int) pairTy := ⟨.var "$.$args0",.var rfl⟩
+  let pair : Tm funcs pairEnv pairTy := ⟨.var "$args:0:$",.var rfl⟩
+  let under : Tm funcs (pairEnv.extend "$.base" .int) pairTy := ⟨.var "$args:0:$",.var rfl⟩
   Tm.letIn "$.base" (Tm.fst pair)
     (Tm.letIn "$.exp" (Tm.snd under) (p.step x y (p.applySelf x y)))
 
 def Power.loop (p : Power) : Tm .empty outside .int :=
-  Tm.letRec "pow" "$.$args0" (a := pairTy) p.unpacked (p.applySelf (CarTalk.base funcs) (exponent funcs))
+  Tm.letRec "pow" "$args:0:$" (a := pairTy) p.unpacked (p.applySelf (CarTalk.base funcs) (exponent funcs))
 
 def Power.inlined (p : Power) := p.step (base .empty) (exponent .empty) p.loop
 
@@ -68,15 +68,15 @@ theorem Reads.selfCall (h : Reads p st) :
   rfl
 
 theorem Reads.unpackBody (h : Reads p st) :
-    unpack (k+20) funcs pairEnv (recursive st) [.int,.int] "$.$args0"
+    unpack (k+20) funcs pairEnv (recursive st) [.int,.int] "$args:0:$"
       [("$.base",some "base"),("$.exp",some "exp")] 0 .int p.fn.body = .ok p.unpacked := by
   have a : Reads p (inner st).st := h
   have step := a.body (k := k+3) (innerVars st) (h.selfCall (k := k))
   have block : trBlockAt (k+17) funcs inside (inner st) .int [] p.body =
       .ok (p.step x y (p.applySelf x y)) := by
     simp only [trBlockAt,trBlock,step]; rfl
-  let pair : Tm funcs pairEnv pairTy := ⟨.var "$.$args0",.var rfl⟩
-  let under : Tm funcs (pairEnv.extend "$.base" .int) pairTy := ⟨.var "$.$args0",.var rfl⟩
+  let pair : Tm funcs pairEnv pairTy := ⟨.var "$args:0:$",.var rfl⟩
+  let under : Tm funcs (pairEnv.extend "$.base" .int) pairTy := ⟨.var "$args:0:$",.var rfl⟩
   simp only [unpack,Power.fn]
   change (do
     let b ← (do
@@ -108,9 +108,9 @@ theorem Reads.retry (h : Reads p st) :
   simp only [Cx.temp]
   rw [fresh,show (outer st).tempDepth = 0 from rfl,zero]
   change (do
-    let b ← unpack (k+20) funcs pairEnv (recursive st) [.int,.int] "$.$args0"
+    let b ← unpack (k+20) funcs pairEnv (recursive st) [.int,.int] "$args:0:$"
       [("$.base",some "base"),("$.exp",some "exp")] 0 .int p.fn.body
-    pure (⟨.int,Tm.letRec "pow" "$.$args0" (a := pairTy) b
+    pure (⟨.int,Tm.letRec "pow" "$args:0:$" (a := pairTy) b
       (p.applySelf (CarTalk.base funcs) (exponent funcs))⟩ : STm .empty outside)) = _
   rw [h.unpackBody]; rfl
 

@@ -142,7 +142,7 @@ theorem covered (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Ta
   · refine ⟨⟨323,327⟩,_,⟨338,498⟩,rfl,rfl,rfl,
       .dispatch (field := ident "phase" 359) (base := ⟨354,358⟩) (proj := ⟨354,364⟩)
         ?_ t.base t.proj (arms r t) ⟨348,492⟩⟩
-    change "next.$s" ≠ "self"
+    change "$s" ≠ "self"
     decide
 
 theorem admitted (run : Check.checkModel (graph r) "plant" true = .ok st) (t : Tables st) :

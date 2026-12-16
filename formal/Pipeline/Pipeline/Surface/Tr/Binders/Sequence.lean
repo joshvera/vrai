@@ -84,7 +84,7 @@ theorem sequenceElements {s : Schema} {id d k : Nat} {cx : Cx} {key : String} {�
       u (fun ρ => (elements s d ρ es).map order) := by
   have ty : cx.tyAt sp = .ok (.seq .int) := by rw [Cx.tyAt, site]; rfl
   have built := Collections.sequence layout items ty
-  have apart : cx.name "__a" ≠ cx.name "__i" := by simp [Cx.name]
+  have apart : cx.temp "seq" ≠ cx.temp "seqIndex" := by simp [Cx.temp,generated,String.append_left_inj]; decide
   obtain ⟨u, trElem, expr⟩ := translated (seqLit .int ts) apart
   refine ⟨u, fromSet (src := fun ρ => elements s d ρ es) layout r rfl ?_⟩
   constructor
@@ -96,7 +96,7 @@ theorem sequenceElements {s : Schema} {id d k : Nat} {cx : Cx} {key : String} {�
     rw [tr, layout.target.plain.want]
     simp only [trMethod.eq_def, _root_.Surface.Expr.sp, site, builtin, translatedSeq]
     change Triple (do
-      let v ← seqElems (cx.name "__a") (cx.name "__i") (seqLit .int ts)
+      let v ← seqElems (cx.temp "seq") (cx.temp "seqIndex") (seqLit .int ts)
       pure (⟨.set .int, v⟩ : STm .empty Δ)) _ Q
     rw [trElem]
     exact fun hp => hp

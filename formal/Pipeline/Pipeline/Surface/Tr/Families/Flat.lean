@@ -14,7 +14,7 @@ def Branch (Φ : FnTyEnv) (cx : Cx) (τ : Ty) (k : Nat) (arms : List _root_.Surf
     (env : TyEnv) (ctor : Constructor) (p : Ty) : Prop :=
   ∃ binds e ts, ctorArm ctor.1 (ctor.2.map (·.name)) k arms = .ok (binds,e) ∧
     ctor.2.mapM (cx.lay ·.ty) = .ok ts ∧
-    let x := if binds.isEmpty then "_" else cx.name "$p"
+    let x := if binds.isEmpty then generated "ignore" else generated "p"
     let pair := fieldLets (Φ := Φ) cx ts x binds
     ∃ b, Bound (fun Δ => trAt k Φ Δ pair.2 τ e) pair.1 (env.extend x p) b
 
@@ -22,7 +22,7 @@ inductive Covered (Φ : FnTyEnv) (cx : Cx) (τ : Ty) (k : Nat) (arms : List _roo
     TyEnv → Cases → Prop where
   | last {env ctor p} : Branch Φ cx τ k arms env ctor p → Covered Φ cx τ k arms env [(ctor,p)]
   | more {env ctor p next rest} : Branch Φ cx τ k arms env ctor p →
-      Covered Φ cx τ k arms (env.extend (cx.name "$m") (sum (next::rest))) (next::rest) →
+      Covered Φ cx τ k arms (env.extend (generated "m") (sum (next::rest))) (next::rest) →
       Covered Φ cx τ k arms env ((ctor,p)::next::rest)
 
 variable {Φ : FnTyEnv} {cx : Cx} {τ : Ty} {k : Nat} {arms : List _root_.Surface.Arm} {Δ : TyEnv} {cs : Cases}
@@ -30,14 +30,14 @@ variable {Φ : FnTyEnv} {cx : Cx} {τ : Ty} {k : Nat} {arms : List _root_.Surfac
 private theorem chain (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs))
     (run : (env : TyEnv) → Constructor → (p : Ty) → E ((x : Var) × Tm Φ (env.extend x p) τ))
     (one : ∀ env ctor p, Branch Φ cx τ k arms env ctor p → ∃ t, run env ctor p = .ok t) :
-    ∃ t, matchChain (cx.name "$m") run Δ cs s = .ok t := by
+    ∃ t, matchChain (generated "m") run Δ cs s = .ok t := by
   induction h with
   | last ready =>
     obtain ⟨⟨x,b⟩,hit⟩ := one _ _ _ ready
     exact ⟨Tm.letIn x s b,by rw [matchChain,hit]; rfl⟩
   | @more env ctor p next rest ready _ ih =>
     obtain ⟨⟨x,b⟩,hit⟩ := one _ _ _ ready
-    let tmp := cx.name "$m"
+    let tmp := generated "m"
     let ty := sum (next::rest)
     have lookup : env.extend tmp ty tmp = some ty := by simp [TyEnv.extend]
     let v : Tm Φ (env.extend tmp ty) ty := ⟨.var tmp,.var lookup⟩
@@ -65,7 +65,7 @@ private theorem chain (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs)
     rfl
 
 theorem flatArms (h : Covered Φ cx τ k arms Δ cs) (s : Tm Φ Δ (sum cs)) :
-    ∃ t, trArms (k+1) Φ Δ cx τ (cx.name "$m") (cx.name "$p") arms cs s = .ok t := by
+    ∃ t, trArms (k+1) Φ Δ cx τ (generated "m") (generated "p") arms cs s = .ok t := by
   rw [trArms]
   apply chain h
   intro env ctor p ready
@@ -98,7 +98,7 @@ theorem retry {s : SExpr} {sp : Span} {c : CTy} {ctors : List Constructor} {pts 
     (payloads : cx.payloadTys c = .ok pts) (aligned : ctors.length = pts.length)
     {a : Tm Φ Δ (sum (ctors.zip pts))} {msg}
     (child : tr k Φ Δ cx s = .ok ⟨_,a⟩)
-    (refused : trArms k Φ Δ cx τ (cx.name "$m") (cx.name "$p") arms (ctors.zip pts) a =
+    (refused : trArms k Φ Δ cx τ (generated "m") (generated "p") arms (ctors.zip pts) a =
       .error msg) (finished : msg ≠ exhausted)
     {b : Tm Φ (Δ.extend (cx.temp "ms") (sum (ctors.zip pts))) τ}
     (branches : Ordered cx.deeper c (fun _ => varAt (cx.temp "ms") (sum (ctors.zip pts)))

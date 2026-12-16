@@ -43,7 +43,7 @@ opaque, and a range of a used file as `Int`. -/
 def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (Open Φ .bool))
   | 0, _, _ => fuelErr
   | fuel + 1, c, v => do
-    let x := s!"type_ok.{fuel}"
+    let x := (generated "type" (toString fuel))
     let xv (τ : Ty) : SOpen Φ := fun _ => Tm.var x
     let fields (cs : List CTy) : E (Option (Open Φ .bool)) := do
       let ts ← cs.mapM cx.lay
@@ -88,14 +88,14 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       let τt ← cx.lay t
       let some p ← tyOk cx main fuel t (xv τt) | return none
       return some fun Γ => do
-        return Tm.matchSum (← (← v Γ).at (.sum .bool τt) "an option") "_" (Tm.boolLit true) x
+        return Tm.matchSum (← (← v Γ).at (.sum .bool τt) "an option") (generated "ignore") (Tm.boolLit true) x
           (← p (Γ.extend x τt))
     | .tuple cs => fields cs
     | .seq t =>
       let τt ← cx.lay t
       let some p ← tyOk cx main fuel t (xv τt) | return none
       return some fun Γ => do
-        let s ← seqElems s!"type_ok.s{fuel}" s!"type_ok.i{fuel}" (← (← v Γ).at (.seq τt) "a sequence")
+        let s ← seqElems (generated "typeSeq" (toString fuel)) (generated "typeIndex" (toString fuel)) (← (← v Γ).at (.seq τt) "a sequence")
         return Tm.forallIn x s (← p (Γ.extend x τt))
     | .def_ id =>
       -- A handle of the effect form is no value with ranges.
@@ -108,7 +108,7 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       | some { kind := .variant cs, .. }, _ =>
         -- Per constructor, the ranges of its payload's fields.
         let pts ← cx.payloadTys c
-        let pv := s!"type_ok.p{fuel}"
+        let pv := (generated "typePayload" (toString fuel))
         let ps ← cs.mapM fun k => do
           let ts ← k.fields.mapM (cx.lay ·.ty)
           let fs ← k.fields.zipIdx.mapM fun (f, j) =>
@@ -116,8 +116,8 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
           pure (fs.filterMap _root_.id)
         if ps.all (·.isEmpty) then return none
         return some fun Γ => do
-          chain s!"type_ok.m{fuel}" (fun k => match ps[k]? with
-              | some [] | none => ⟨"_", fun _ _ => pure (Tm.boolLit true)⟩
+          chain (generated "typeMatch" (toString fuel)) (fun k => match ps[k]? with
+              | some [] | none => ⟨generated "ignore", fun _ _ => pure (Tm.boolLit true)⟩
               | some fs => ⟨pv, fun p Γ' => andsO fs (Γ'.extend pv p)⟩)
             pts 0 Γ (← (← v Γ).at (Front.sumTy pts) "a variant")
       | _, _ => throw "translator: an unknown type"

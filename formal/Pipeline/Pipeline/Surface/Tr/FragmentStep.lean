@@ -14,7 +14,7 @@ def localCx (x : String) (st : St) : Cx := (stepCx st).bind x
 def localEnv (x : String) : TyEnv :=
   (Pipeline.Model.selfTy .int).extend ("step." ++ x) .int
 
-def armEnv (x : String) : TyEnv := (localEnv x).extend "step.$s" (.sum .bool .bool)
+def armEnv (x : String) : TyEnv := (localEnv x).extend "$s" (.sum .bool .bool)
 
 variable {x : String} {id eid : Nat} {st : St}
 
@@ -25,9 +25,7 @@ theorem apart_match {src} (v : Valid (graph x) "demo" src) : x ≠ "$s" := by
   exact (by decide +kernel : ¬ wellFormed (graph "$s")) v.2.1
 
 theorem arm_lookup (apart : x ≠ "$s") : armEnv x ("step." ++ x) = some .int := by
-  have ne : "step." ++ x ≠ "step.$s" := by
-    change "step." ++ x ≠ "step." ++ "$s"
-    exact fun eq => apart ((String.append_right_inj "step.").mp eq)
+  have ne : "step." ++ x ≠ "$s" := (generated_ne_source "s" "" "step" x).symm
   simp [armEnv, localEnv, TyEnv.extend, ne]
 
 def localTerm (x : String) (apart : x ≠ "$s") : Tm .empty (armEnv x) .int :=
