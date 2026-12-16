@@ -1,33 +1,42 @@
 # One checked model for constants, assumptions and temporal requests
 
-**Design for [#248](https://github.com/vrai-lang/vrai/issues/248) at `abda14a1`.**
-[Binary search](../../spock/specs/binary_search.spock) binds two constants,
-assumes a bound is natural, requests three invariants and a termination
-property, and asks for weak fairness of the successor. The separate frame
-theorems cannot yet prove that one translation keeps all these requests.
-**150 of 264 models need at least two of these three frames. Of those,
-47 need all three.**
+**Completeness design for [#248](https://github.com/vrai-lang/vrai/issues/248)
+at `abda14a1`.** [Binary search](../../spock/specs/binary_search.spock)
+binds constants, assumes a bound is natural and requests termination under
+weak fairness. No existing whole-model theorem retains all these requests
+together. **150 of 264 models use at least two frames, including 47 using
+all three.** Nine mixed models survive the proposed preliminary screens.
+
+The claim ends at typed translation with exact request retention. It adds
+no admissions yet. [#249](https://github.com/vrai-lang/vrai/issues/249)
+still needs independent source evaluation, including the
+[closed assumption observations](https://github.com/vrai-lang/vrai/blob/2804b178/docs/research/whole-assumptions-frame.md#preservation-and-verdicts),
+init and step preservation, constant values, fairness and temporal behavior.
+A typed false or faulting assumption stays in the model. This theorem
+cannot establish that it holds. [Temporal obligations](https://github.com/vrai-lang/vrai/blob/8b8199ef/docs/research/temporal-obligations.md)
+also require fair extensions and trigger witnesses before making those
+claims about runs.
+
+## From a recording check to one result
 
 [Records.completeOfReadings](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Model.lean)
-still reads only `p.entries` and fixes assumptions and temporal outputs to
-empty. [Constants](https://github.com/vrai-lang/vrai/blob/52d3b788/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantFrame.lean)
-uses that result. [Assumptions](https://github.com/vrai-lang/vrai/blob/2804b178/docs/research/whole-assumptions-frame.md)
-proposes adding one group. [Temporal](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalRequests.lean#L182)
-requires `Valid (FromTemporal ds r)` even for its individual soundness
-rules. That frame excludes constants and assumptions. Conjoining these
-premises would make the mixed case impossible. Compose the rules **before**
-proving expansion or assembling a model.
+fixes assumptions and temporal outputs to empty. The
+[constant proof](https://github.com/vrai-lang/vrai/blob/52d3b788/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/ConstantFrame.lean)
+uses it. Even individual [temporal rules](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalRequests.lean#L182)
+require `FromTemporal`, which excludes constants and assumptions. Intersecting
+the frames would exclude the motivating model. Instead select once, derive
+local witnesses and assemble once.
 
-## Proposed statement
-
-In `Whole.Records.Joint`, let `j` contain atom bindings `ds`, model constants
-`cs`, optional assumptions `a` and temporal requests `r`. Keep one
-[Records.Input and Valid](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean).
-The following is a specification for review. No new admission is claimed.
+Proposed statements in `Whole.Records.Joint`. Fix the concrete checker
+grammar `checked` for selection. Only assembly is parametric in `G`.
 
 ```lean
-theorem jointSound (b : Records.Sound G.body) (c : ValuesSound G.values)
-    (a : ClosedSound G.closed) (r : RequestsSound G.requests) : Sound G
+theorem select (hc : Check.checkModel g m true = .ok st) :
+    (∃ j p uses, p.st = st ∧ Records.Valid (FromJoint j) g m p ∧
+      Covered checked g m p j uses) ∨
+    (∃ tag, FrameRefusal g m st tag)
+
+theorem jointSound : Sound checked
 
 theorem complete (rules : Sound G) (v : Records.Valid (FromJoint j) g m p)
     (h : Covered G g m p j uses) :
@@ -37,200 +46,385 @@ theorem complete (rules : Sound G) (v : Records.Valid (FromJoint j) g m p)
       RetainsJoint g p j t ∧ t.propErrs = [] ∧ t.ignored = []
 ```
 
-* `Grammar` packages four source judgments. `Covered` derives
-  `Records.Covered G.body p`, value coverage for every binding, closed
-  coverage for every assumption and request coverage for every temporal
-  occurrence. All use the same checked sites and contextual body rules.
-  Index the derivation by its **exact** read list `uses`, fixed by the
-  traversal below. No free choice of roots, reads or expected output.
-* `Sound` supplies uniform elimination rules for these judgments. Factor
-  selection facts into a common context derived from `v` (checked identity,
-  installed sites, signatures, domains, slots and the settings lookup
-  below). Parameterize the three new rule families over this context.
-  In particular generalize the premise of temporal `RequestSound` and the
-  frame argument of constant `collect`. Reuse their local conclusions.
-  No rule may demand a second complete frame, a modified checker state or
-  a proof of joint translation from the caller. For example, the new fair
-  rule takes that context, a selected clause, its syntax check and its
-  source derivation. It produces the existing typed `Clause` witness at
-  fuel 999. Similarly produce `Property`, `stepPredFn` and closed
-  `assumption` witnesses at the corresponding occurrences. Combine them
-  by induction on the selected lists, never by a map keyed by name.
-* Extend [#440's checkedCases](https://github.com/vrai-lang/vrai/blob/0e84bc4a/docs/research/whole-bodies.md)
-  at **root selection**, before inferring layout. Given a recording check
-  and selected source roots, derive either a matching input with `Valid`
-  and `Covered`, or a witnessed source limit at the offending root and
-  site. Separate selection failures (including signature) from body limits.
-  This requires the checker-wide body proof and its extension to open
-  contexts. A successful scan alone discharges neither obligation.
-  Keep translation equations, target terms, `accept` and verdicts out of
-  selection, coverage and limits.
+Start with the original graph and model name. Invert the check to recover
+`Check.checkModelInfo g m true false = .ok (info, st)`. Compute the source
+inventory `j` and roots directly from the entry AST and the recording.
+Check the frame conditions below on these roots before analyzing bodies.
+Apply the extended [#440 checkedCases](https://github.com/vrai-lang/vrai/blob/ec6aa119/docs/research/whole-bodies.md)
+to those roots, **before** requiring a layout or supplying `p.S`. On
+success take the ordered record fields and layout from that derivation,
+construct [Records.Input](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean)
+and discharge `Valid` and `Covered`. On failure return the first witnessed
+refusal below. Then `select` followed by `complete jointSound` yields
+either the translated model above with `p.st = st` or a named refusal,
+starting from **only** `hc`. Prove disjointness for `checked` and agreement
+of the executable selector with both branches. A refusal describes our
+proof boundary. A refused model can still translate.
 
-## One selection and one order
+## Source selection and refusal catalog
 
-`FromJoint` requires a listed, uniquely named entry-file model, unit zero
-with empty prefix, no base or spec, and exact path, name, span and full
-entry equality with the recording state. Keep the plain, effects-free
-context, record ownership, ordered fields and installed actions of `Valid`.
-Index **every** entry by its original position. Split out the
-[atoms](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
-and [constants](https://github.com/vrai-lang/vrai/blob/52d3b788/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean)
-wherever they occur. Require the complete declaration inventories, distinct
-keys and atom IDs, label tables, and exact uninitialized declaration, value,
-unit and declared type in each constant slot. Include unused bindings.
-Allow empty inventories when justified by the declarations.
+`FrameRefusal` is an indexed sum. Each constructor carries its offending
+source location, the evidence in the middle column and success of all
+earlier applicable tests. Use table order, then source position and syntax
+preorder within a test. Apply `SiteConflict` before consuming any
+resolution, including those reached only during body traversal. A check
+rejection keeps its own diagnostic outside `select`.
+Test unreachable branches by a contradiction from `hc` and a negative
+component test. No default refusal, unsupported-proof tag, target syntax,
+translation equation or verdict may appear in the selector.
 
-Let `s` be the remaining sequence and `T` the keys `properties`, `fairness`
-and `step_properties`. Require all three conditions together.
-
-1. `s` starts with exactly the two action entries `init, next`.
-2. Removing T from `s` gives exactly
-   `p.actions ++ assumptionEntry j.a ++ p.requests`. Thus the optional
-   groups follow in order `assumptions, constraints, invariants, deadlock`.
-3. For each T key the entire subsequence at that key equals its optional
-   singleton entry in `j.r`. Temporal groups can interleave anywhere after
-   the actions, including before assumptions or after deadlock.
-
-Reinterleaving at the saved indices must recover the original entries with
-spans. Reject all other entries and duplicate settings. Keep absence distinct
-from an explicit empty sequence. Preserve singleton assumption paths and
-sequence form, repeated items and their positions. Require sequences for
-constraints, invariants and the T groups, and a literal Boolean for deadlock.
-Index a use by model, unit, entry index, item index and nested syntax path,
-including binder sites.
-For assumptions recover `info.assumptions` in that order, including duplicates,
-from `Check.checkModelInfo g m true false = .ok (info,p.st)`.
-
-Prove `entriesIn p.st = .ok (p.st.model.entries,0)` and `stateless p.st = false`.
-Define one lookup `q` by dispatch to the assumption entry, the matching T
-projection or `settingIn p.entries` for every other key. Induct on the
-indexed split to prove `setting p.st k = q k` for **all** keys, respecting
-[reverse lookup](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L209).
-Derive `Readings`, the two `Points` and absence lemmas once. Filtering
-proves a lookup equality. It never changes the state used for a body.
-
-## Shared signature and body obligations
-
-For every requested path match the source declaration and header, qualified key,
-unit, recording site and `fnDefs` entry. Use the same declaration in
-`callables`. Require recorded resolutions for installed base references,
-assumptions, fairness actions and step requests. Keep the
-[temporal site rule](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalSyntax.lean#L59)
-for named formulas and their inner paths where recording is absent. It
-requires exact qualified spelling and excludes a conflicting recording.
-
-Write `s₀ = .def_ p.id` for the checked state. Check each occurrence before
-body analysis, recursively under modalities and binders.
-
-| Role | Source header | Checked callable |
+| Tag | Source witness | Negative control |
 | --- | --- | --- |
-| Constraint or invariant | Receiver or one named state slot | `.fn [s₀] .bool` |
-| Closed assumption | One-segment root function, no receiver, parameters or generics | `.fn [] .bool` |
-| State path in formula | Receiver only | `.fn [s₀] .bool` |
-| Step property or step path in formula | Receiver and one explicit state | `.fn [s₀,s₀] .bool` |
-| Named property | Parameterless, receiver-free temporal function | `.formula decl false 0` |
-| Fair action path | Receiver only | `.action [s₀] s₀` |
+| Identity | Name unlisted, entry missing, multiple matches or wrong entry path, name, span or unit prefix | Remove the selected name from the graph inventory |
+| Base | Selected item has a base | Inherit the fixture's actions |
+| Spec | Model names a behavior spec | Take init and next from a spec |
+| Context | Effects, handler pins, substitutions outside the plain context or altered checked entries | Select the effect-pinned token ring |
+| Behavior | Missing explicit init or next | Use an assumptions-only model |
+| Extra | Entry outside the binding and setting vocabulary below | Add `expect` or `refines` |
+| Multiplicity | Two entries for one setting or binding key | Duplicate `deadlock`, ordinarily rejected by check |
+| Form | Wrong outer form for a key, non-path in a path group or generic reference | Supply a bare weak call instead of a fairness list |
+| FreeInit | Single-segment initializer with no declaration owner | Replace `Cell::start` by a free `init` returning Cell |
+| State | Checked state lacks a matching owned record with the source field order | Use a variant as state |
+| Inventory | Atom or uninitialized constant declarations and bindings fail the bijection, slots or label-index tests | Substitute a sibling's constant slot in the inventory test |
+| SiteConflict | Disagreeing writes at an effective resolution key | Give two different recorded paths the same unit and span |
+| IdentityAt | Reference outside the supported declaration scope or ambiguous source identity | Use an imported assumption with a qualified owner |
+| Signature | Callable parameters or result disagree with the role | Put an Int function between Boolean constraints |
+| Header | Callable matches but source receiver or explicit parameter shape differs | Use two explicit state parameters without a receiver |
+| BoundRead | A recorded type bound reads a constant directly or through a called body | Use `type Window = 0..N;` with model-bound N |
+| Value | A model binding lies outside the initial typed value grammar | Bind a set of integers instead of atom labels |
+| Changes | Fairness has a named `changes:` argument | Add a view to weak fairness with no properties |
+| Temporal | An occurrence violates the finite syntax, domain or budget rules below | Use `once` or a non-atom fairness binder |
+| Body reason | A reached root satisfies a specific [closed #440 limit](https://github.com/vrai-lang/vrai/blob/ec6aa119/docs/research/whole-bodies.md#closed-limits) | Exhaust a body budget and keep the adjacent in-budget control |
 
-Make [BooleanAt](https://github.com/vrai-lang/vrai/blob/0e84bc4a/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean)
-a field of `FromJoint` for **each** installed constraint and invariant.
-For `r ∈ p.predicates` require
-`BodyLimits.BooleanAt p.st s₀ ⟨r.key, r.decl, r.unit, r.pathSpan⟩`.
-Reuse the same result check for temporal state paths. The
-[ordinary predicate check](../../formal/Surface/Surface/Check/Model.lean#L1191)
-checks arguments only. Conversely the callable alone loses the distinction
-between a receiver and an explicit parameter. Check closures in their
-actual extended environment, including captures and the expected result.
+`Body reason` embeds the indexed predicate and corresponding boundary
+control for each #440 reason. Preserve its root, site and budget. Route
+resolution collisions through `SiteConflict` throughout. A missing write
+that the checker must produce, an inconsistent checker slot or a broken
+lookup must be disproved under `hc`, never hidden as an ordinary refusal.
+Negative component mutations test those obligations independently.
 
-Collect reads first from all bound values in binding order, then from layout
-and actions, then from request occurrences in source order. Descend in
-syntax order through each body, callee, assumption, fair action, domain,
-closure, formula and step predicate. Keep repeated paths, lexical shadowing,
-instance keys and the actual remaining fuel. Reject conflicting records
-at the effective resolution key. For a model-bound read at fuel `k+1`,
-switch to the value unit, clear locals and self and push the active key.
-Prove `trDest k` there and `trPath (k+1)` in the original caller with the
-same typed value. Follow initialized constants through the body rules
-without adding model slots. Extend the traversal
-beyond the current constant `Walk` via #440's contextual judgments. For
-the first implementation retain the constant frame's `boundExprs = {}`
-restriction when `cs` is nonempty. Lifting it requires tracing `trBound`
-through layout and generated checks. Refuse cycles and uncovered values.
+### Project each key independently
 
-## What RetainsJoint fixes
+`j` retains every original entry and index. Its atom and model-constant
+projections `ds, cs` preserve binding order, even when interleaved with
+settings. Match all [atom declarations and tables](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
+and [constant slots](https://github.com/vrai-lang/vrai/blob/52d3b788/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Constants.lean),
+including unused ones. Keep distinct keys, type IDs, ordered labels,
+uninitialized source items, values, units and checker types.
 
-Define the relation independently of `G`. Existentially bind one set of
-typed witnesses and require equality to the **entire** resulting `TFull`.
-Source order fixes the occurrence lists. Evaluation follows
-[trModel](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L421) and
-[trFull](../../formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L163).
+For **every** key require its entire indexed subsequence to equal the
+corresponding required singleton or optional singleton. Require exact
+reconstruction at the saved indices, including all spans. There is **no
+relative order restriction** between different keys, even init and next.
+Swapping settings while preserving each list is a positive control.
+Reordering items changes the required output. Repeated items remain legal.
 
-1. Derive layout, behavior, ordered closed Boolean terms for assumptions
-   (empty environment, block fuel 1000), `First`, `Later`, generated type
-   check, aligned invariants, fairness, aligned constraints, step properties
-   and deadlock. Use one [Built and assemble](../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ModelAssembly.lean).
-   Keep false or faulting assumptions as terms. Their evaluation is a
-   separate question. Deadlock defaults to true and preserves an explicit
-   Boolean. Step constraints and terminal are absent.
-2. Preserve state identity, generated invariant and `typesName` first when
-   present, then all user invariants and names. Preserve constraint and
-   step names with multiplicity. With no inductive request,
-   `inductiveInv = some gen.toList`. Rankings are `.ok []`.
-3. For each present fairness list derive `trFair` at 1000 in the behavior
-   unit. Concatenate one ordered interval per clause, retaining strength,
-   binder enumeration order and empty intervals. Derive a typed formula
-   tree at 400 and a named goal per property, and one typed edge per step
-   occurrence. Preserve duplicates. Prove `fairOk = true` for the second
-   fairness read, the successful `propsOf` fold and empty `ignoredOf`.
-   The fallback `fairOf = []` alone could hide failure.
-4. Compute auxiliary lists separately. Stability selects direct
-   `eventually(always(q))` only under exactly one weakly fair path resolving
-   to next, empty constraint, step-constraint and step-property lists and
-   absent terminal. Direct `leads_to` uses the fairness-success gate even
-   when stability is disabled. Both filters require successful state
-   predicate extraction. Assumptions and deadlock change neither gate.
-   Neither filter shortens the full goal list.
+* `init` and `next` are required action paths. Optional `terminal` is
+  one state path and `deadlock` a literal Boolean.
+* `assumptions`, `constraints`, `invariants`, `step_constraints`,
+  `step_properties` and `properties` accept one path or a sequence,
+  including empty. Keep the raw form and normalize with `listOf` only
+  for traversal. Recover `info.assumptions` as the exact ordered keys.
+* Initially require a sequence for `fairness`, since `trFair` consumes the
+  original expression and the list rule budgets each clause at 999.
+  A bare weak call tests this remaining form limit. Do not silently wrap
+  it, since the singleton-list shape also controls stability.
 
-Absent assumptions and T groups contribute empty lists. Prove agreement with each
-single-frame result on the common inputs by uniqueness of `trFull` and
-the corresponding list projections. Keep the existing theorems available.
+Use `p` for the body references and ordered normalized base groups.
+Its sequence encodings are internal. Never assert `p.entries` equals the
+source. Let `q k` be the raw value of the unique setting at k or none.
+Prove `entriesIn st = .ok (st.model.entries,0)`, `stateless st = false`
+and `setting st k = q k` for all keys by
+[reverse lookup](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L209).
+Derive `Readings`, both `Points`, the normalized reference lists and
+absence of every other setting on this state. The frame never rechecks
+a filtered model. Agreement under a permutation concerns the projected
+lists and keys with the corresponding sites, not equality of spans.
 
-## Census
+### One context for all roots
 
-Use [whole-model-graphs](../../formal/Pipeline/justfile#L141) and match
-the [inventory](../../research/translation-gaps/inventory.jsonl) exactly
-by entry path and model name. The 153 graphs give 264 distinct pairs.
-Count a model once per combination of **C** (model constant binding),
-**A** (assumptions setting) and **T** (any of the three temporal keys).
-Presence counts even for empty lists. Declarations alone do not count.
-Atoms are an existing binding facility and #440 applies across all groups.
+Proposed types, with `Roots` indexed by the ordered occurrences in `j`.
+Use `c` for the checked state type. Construct the context before layout.
 
-| Exact combination | Effective | Inline | Allowed keys | Ordered |
+```lean
+structure Context (g : Graph) (m : String) (st : Check.St)
+    (j : Inventory) (c : Check.Ty) where
+  checked : Check.checkModel g m true = .ok st
+  source : InlineIdentity g m st j
+  plain : NamedLt.Plain st
+  state : st.stateTy = some c
+  split : IndexedSplit st.model.entries j
+  domains : Atoms.Tables st j.ds
+  slots : ∀ b ∈ j.cs, Constants.Slot st b
+  roots : Roots g st j c
+  sites : ∀ r ∈ roots.references, InstalledAt g st r ∧
+    SignatureAt st c r.role r ∧ HeaderAt r.role r.decl
+```
+
+`FromJoint j` relates this context at `.def_ p.id` to the same `p.st`,
+owned record, installed actions and exact base references. Derive lookup
+from `split` after selection. Generalize constant `collect` and temporal
+`RequestSound` to use these facts instead of demanding another complete
+frame. `InstalledAt` checks unit, source header, qualified key, declaration
+identity in `fnDefs` and resolution. Require unit zero and check each occurrence,
+including steps, terminal and paths under modalities and binders.
+Separate the one-segment assumption root from the owner-qualified
+`Whole2.Ref` view of the other request paths. Keep the source declaration and path spans in both.
+Project the original `Records.Valid` tests from the state roles. Require
+the additional step, terminal and temporal roles directly in `FromJoint`.
+
+| Role | HeaderAt | SignatureAt in st.callables |
+| --- | --- | --- |
+| Init | Action, no receiver or arguments | `.action [] c` |
+| Next | Action, receiver or one named state slot | `.action [c] c` |
+| State (constraint, invariant, terminal) | Function, receiver or one named state slot | `.fn [c] .bool` |
+| Closed assumption | Root function, no receiver, arguments or generics | `.fn [] .bool` |
+| Temporal state | Function, receiver only | `.fn [c] .bool` |
+| Step (both settings and formulas) | Function, receiver and one explicit state | `.fn [c,c] .bool` |
+| Formula | Function, no receiver or arguments | `.formula decl false 0` |
+| Fair action | Action, receiver only | `.action [c] c` |
+| Nullary helper at result t | Function, no receiver or arguments | `.fn [] t` |
+
+Make [BooleanAt](https://github.com/vrai-lang/vrai/blob/ec6aa119/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L63)
+the state instance of `SignatureAt`, shared by temporal state.
+The constant walker uses the helper instance plus its recorded call-site
+result and fresh-stack check. Closures check their actual binders and
+captures. [Ordinary lowering](../../formal/Surface/Surface/Check/Model.lean#L1191)
+can accept an Int result. Conversely a two-argument callable can omit
+the receiver that [stepPredFn](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L320)
+requires. Keep that header limit until translation supports both forms.
+Free init is a selection limit of the owned `Ref` representation.
+
+Use one `EffectiveResolution st mode unit span` for **every** observation,
+including entry paths, binder and body reads, constants, helpers, bounds,
+temporal syntax, fairness and the weak-next test. For ordinary reads the
+owner is `none`. For an instance, choose `some key` exactly when the matching
+`monoRes` cell exists, otherwise `none`. Require no `resClash` at that
+owner, unit and path span before inspecting the corresponding table.
+Use [#440's final history API](https://github.com/vrai-lang/vrai/blob/ec6aa119/formal/Surface/Surface/Check/Base.lean#L358)
+when settled. Prove agreement with each translator lookup on covered
+sites. No direct table lookup may bypass the collision check.
+An absent
+recording can use [the exact temporal spelling rule](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalSyntax.lean#L59)
+only for named properties and their inner paths. Require successful
+qualification and the same source and table identity. Test both an
+instance override and a clash at the ordinary fallback.
+
+## One induction for open and closed bodies
+
+Proposed owner of `checkedBodySound` is [#440](https://github.com/vrai-lang/vrai/issues/440).
+Until that handoff is confirmed, this design tracks the obligation under
+#248. The composition lane owns the instances. Land one body induction
+before the frame instances.
+
+```lean
+theorem checkedBodySound
+    (d : CheckedBody st site mode src expected reads)
+    (ctx : Realizes st site Φ Γ cx receiver expected τ)
+    (fuel : Fits d n)
+    (k : ContinuationOK mode Φ Γ cx τ F alg out) :
+    ∃ w, BodyResult mode Φ Γ cx τ F alg out n src w ∧
+      ReadsAt st d cx n reads
+```
+
+Quantify over arbitrary function and local environments, instance, unit,
+active calls and constants, receiver binding, expected checker type and
+its layout. `Realizes` relates each visible binding to its target variable
+and carries freshness. `CheckedBody` is a checked source derivation within
+the named limits. `Fits` counts actual costs including probes and nested
+calls. For values the continuation condition is trivial. For actions
+require the typed algebra and a continuation accepting every result of
+type τ under every fresh extension, with a typed result in F there.
+Use a mode-indexed witness type. `BodyResult` gives the corresponding
+`trAt`, `trDest`, `trBlockAt`, `trA` or `trBlockA` equality at n, plus
+the inferred-type case for unannotated expressions. `ReadsAt` proves
+the read witnesses obtained from the source trace in that context.
+
+Derive all four interfaces, then package them as `jointSound`.
+
+1. For `Records.Sound` use #440's layout induction with the bound and
+   value instances, top action continuations for init and next, and the
+   state block instance under self for each test.
+2. For `ClosedSound` use empty Γ, no receiver and a Boolean block at 1000.
+3. For `RequestsSound` use arbitrary Γ extended by self or self and next,
+   and actual captures for closures. Instantiate action continuations
+   under fair binders. Build [formula trees](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalTrees.lean)
+   and [clause intervals](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalRequests.lean)
+   from the local results, including an inner derivation on empty domains.
+4. For `ValuesSound` take the destination instance at k in the value unit
+   with cleared locals and self and the active key pushed. Derive
+   `trPath (k+1)` at the original site with that same typed value. Keep
+   the current Boolean, integer, atom, atom-set and binding-reference
+   grammar until the general value instance discharges more cases.
+
+`Covered` combines exactly these source derivations on the selected roots.
+Use the [temporal syntax](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalSyntax.lean#L99)
+at 400 for formulas and 999 per fair clause. Keep simple atom domains,
+literal range domains for formulas, the listed modal and Boolean forms,
+and weak or strong fair actions or closures. Reject `changes:` even when
+there are no properties. `BoundRead` is limited to recorded type bounds
+that read constants, including initialized constants and transitive calls.
+Literal bounds stay eligible. Derive the actual [trBound](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L648)
+term with its defining unit and exclusive flag for supported bounds.
+
+### One deterministic read inventory
+
+Use binding order for the closed check of every binding, followed by
+layout in field order, init, next and then all remaining request occurrences
+in original entry and list order. Inside each root traverse in syntax
+preorder, expanding a callee or constant at the use. Track the model,
+entry, item, nested path, instance, binder and actual budget. Visit a
+binder body once under its extended environment, separately indexing
+its output instances. Preserve repeated calls and requests. Ignore
+same-spelled locals. Include terminal, step constraints, domains and
+generated checks. Derive earlier per-frame inventories by indexed
+projection and their specified traversal order, never by deduplication.
+
+Define the source traversal independently as a partial function `trace`
+with deterministic rule priority and fuel. Prove `Covered.trace_eq` by
+induction on coverage, including the binder, shadowing and call cases.
+
+```lean
+theorem uses_unique (a : Covered checked g m p j xs)
+    (b : Covered checked g m p j ys) : xs = ys
+```
+
+Both lists equal the successful trace. Require the same property of
+selection indices and resolved identities before comparing two selections.
+Changing entry order may change this trace even if the per-key terms agree.
+
+## Exact retention and auxiliary filters
+
+Define `RetainsJoint` independently of the grammar. Bind a single set of
+typed witnesses and require equality to the entire resulting `TFull`.
+Follow [trModel](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L401)
+and [trFull](../../formal/Pipeline/Pipeline/Surface/Tr/Full.lean#L150).
+
+* Use [Built and assemble](../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ModelAssembly.lean)
+  once for behavior, ordered closed assumptions, `First`, `Later`, generated
+  type check, invariants, fairness, constraints, step constraints, step
+  properties, terminal and deadlock. Retain the corresponding names,
+  state identity, configuration and `assumptionsOnly = false`. Deadlock
+  defaults to true. The checker rejects terminal with deadlock off.
+* Prepend the generated invariant and `typesName` exactly when present.
+  Keep the full user lists. Since inductive and rankings are absent,
+  `inductiveInv = some gen.toList` and `rankings = .ok []`.
+* Derive `trFair` at 1000 in the behavior unit. Concatenate the ordered
+  intervals with their strengths and binder indices, including empty
+  intervals. Prove success again for `fairOk`. An empty `fairOf` alone
+  could mask failure. Derive [Goals](https://github.com/vrai-lang/vrai/blob/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/TemporalAssembly.lean#L34)
+  in occurrence order, `propsOf = (goals,[])` and `ignoredOf = []`.
+
+Prove the following projection lemma with **source-defined** eligibility.
+`stableItems` selects direct `eventually(always(q))` with q a state
+predicate path. `leadItems` selects direct `leads_to(q,r)` with both
+arguments state predicate paths. Index each by its original occurrence.
+Keep a path only when its selected header and signature establish the
+state role. A nested modality, step path or closure may translate as a
+goal without satisfying the direct state-path filter.
+
+```lean
+theorem Goals.filters (h : Goals g p refs goals) (v : JointSites g p j refs)
+    (f : FairExpansion g p j.fair fs) :
+    AlignedStabs p (if stableGate j then stableItems refs else []) (stabsOf p j) ∧
+    AlignedLeads p (leadItems refs) (leadsOf p j)
+```
+
+Here the right lists are the actual two `trFull` filters. Alignment is
+pointwise with equal lengths, names and typed state terms. Prove it by
+induction on `Goals`. Invert each direct tree, use its site to discharge
+`propBody` and `refName`, and reuse the state leaf equation under empty Γ
+for each `statePred`. For excluded shapes invert `callArgs`, `refPath` or
+the step header to show the filter misses. Thus no **eligible** occurrence
+can disappear through `toOption`. In particular two equal goal references
+yield two entries when enabled. The full goal list always remains intact.
+
+`stableGate` requires exactly one weakly fair path resolving to next,
+empty constraints, step constraints and step properties, and absent
+terminal. Leads requires fairness success, which follows from `f`.
+Assumptions, invariants and deadlock alone suppress neither list.
+On the domains shared with earlier frames prove agreement by uniqueness
+of `trFull` and the indexed projections.
+
+## Census and likely yield
+
+[whole-model-graphs](../../formal/Pipeline/justfile#L141) yielded 153 graphs
+matching all 264 [inventory](../../research/translation-gaps/inventory.jsonl)
+pairs by entry path and model. C counts a model binding, A the assumptions
+key, T any of properties, fairness or step properties. Presence counts
+even for an empty list. Atoms and checker-wide bodies are shared facilities.
+
+| Exact combination | Effective | Inline | Original keys, any order | Revised keys, any order |
 | --- | ---: | ---: | ---: | ---: |
-| None | 36 | 25 | 14 | 14 |
-| C | 27 | 20 | 11 | 10 |
+| None | 36 | 25 | 14 | 15 |
+| C | 27 | 20 | 11 | 12 |
 | A | 4 | 1 | 1 | 1 |
-| T | 47 | 12 | 9 | 8 |
-| C + A | 43 | 35 | 26 | 23 |
-| C + T | 58 | 25 | 21 | 17 |
-| A + T | 2 | 2 | 1 | 1 |
-| C + A + T | 47 | 40 | 32 | 28 |
-| **At least two** | **150** | **102** | **80** | **69** |
-| Total | 264 | 160 | 115 | 102 |
+| T | 47 | 12 | 9 | 11 |
+| C + A | 43 | 35 | 26 | 26 |
+| C + T | 58 | 25 | 21 | 22 |
+| A + T | 2 | 2 | 1 | 2 |
+| C + A + T | 47 | 40 | 32 | 32 |
+| **At least two** | **150** | **102** | **80** | **82** |
+| Total | 264 | 160 | 115 | 121 |
 
-* Effective uses checked entries after base overrides and expands the selected
-  spec in place. Counting only entries written directly gives 138 overlaps.
-  Counting atom bindings as a fourth bit instead gives 194 effective overlaps.
-* Inline starts from source, excludes bases and spec entries and requires
-  one init and one next. Allowed keys removes rows containing other entries
-  after binding projection. Ordered applies the three ordering tests above.
-  Of the 69 overlaps left, 48 have recorded bounds and model constants.
-  The initial bounds restriction leaves 21, including six triples.
-  These screens precede value, signature, record and body checks.
-* Cross-check the source reconstruction against `Front.run` and
-  `Check.findSpec` for every model. All 264 sequences agreed after accounting
-  for effect type pins consumed during effect resolution. Keep such pins in
-  the source exclusion screen. These counts measure simultaneous demand,
-  whereas a first-refusal census assigns each row just one blocker.
+Effective uses checked entries after base overrides and expands a spec
+in place. The independent source reconstruction agreed with `Front.run`
+and `Check.findSpec` on all 264 sequences after effect pin resolution.
+Direct entries alone give 138 overlaps. Including atoms as a fourth bit
+gives 194 effective overlaps.
+
+Inline starts from source, excludes bases and specs and requires one
+init and one next. Its **120** C rows include
+[token_ring.bag](../../spock/examples/effects/token_ring.spock), where a
+handler type pin precedes the constant. The [119-row census](https://github.com/vrai-lang/vrai/blob/52d3b788/formal/Pipeline/scripts/WholeConstantsTest.lean#L167)
+requires the first extra entry after skipping atoms to be a constant.
+That accounts for the single difference. The pin remains outside scope.
+
+Removing the order test recovers **69 → 80** mixed rows on the original
+key set. It also restores [crdt.mc](../../spock/specs/crdt.spock) at the
+key screen. That model has T alone and still fails temporal syntax at the
+nested formula call. Adding terminal and step constraints yields 82 mixed
+rows, adding `sequence_window.wrap_safe` and `tcp.two_peers`. The other four
+new rows include `snapshot_order.two_views` and `tide_ferry.recurring_windows`.
+
+### What survived the next screens?
+
+| Mixed cohort | After bounds | After values | After temporal syntax |
+| --- | ---: | ---: | ---: |
+| Original order and blanket bounds check | 21 | 10 | 5 |
+| Original keys, any order and constant-reading bounds check | 26 | 14 | 7 |
+| Revised keys and bounds check | 28 | 16 | 9 |
+
+I replayed the [typed binding screen](https://github.com/vrai-lang/vrai/blob/52d3b788/formal/Pipeline/scripts/WholeConstantsTest.lean#L44)
+on every model binding and the temporal `property`, `edge` and `clause`
+screens on the same recording, including step constraints as edges.
+For bounds I matched recorded constant paths inside each bound's unit
+and span. Of the 82, 54 had such reads, including five with initialized
+constants. No bound had a recorded function call requiring expansion in
+this screen. Of the 28 left, 27 had no bounds and one had literal bounds.
+The proof must follow actual derivations. Span containment is only a
+census approximation.
+
+The **five** from the original 21 are `seat_reservations.first_booking_wins`,
+`consensus.live`, `majority.three_values`, `span_tree_test.four_nodes` and
+`two_phase_btm.three_rms`. The two additional order recoveries are
+`history_idioms.clean` and `inner_sequential.mc`. With the two new key
+cases that makes nine, including two triples. All nine have record states
+and inventory translations with no ignored requests. None fits the
+constant fixture's single Int field shape. Treat nine as a planning
+estimate pending declaration, header, collision, layout and #440 body
+checks. No positive lower bound follows from these observations.
+
+### Do range binders populate boundExprs?
+
+An [expression range](../../formal/Surface/Surface/Check/Expr.lean#L896)
+checks both endpoints as integers. A recording probe with
+`all i in 0..N` wrote **zero** bounds. A [range type](../../formal/Surface/Surface/Check/Expr.lean#L302)
+calls [boundConstAt](../../formal/Surface/Surface/Check/Expr.lean#L550)
+for both endpoints, keeping the first entry at a canonical key. A typed
+binder over `Window = 0..N` had keys `0` and `(N - 1)`. With `0..3` the
+keys were `0` and `2`. These writes belong to type checking, including
+alias definition. The first expression still has an ordinary read of N.
 
 ## Implementation acceptance tests
 
@@ -276,9 +470,29 @@ model joint {
 * Replacing constraints with `[Cell::ok, Cell::bad, Cell::ok]` passed the
   recording check with results Bool, Int, Bool. Require signature refusal
   at index one. Repeat for invariants and a two-state Int predicate.
-* Reject a missing mandatory resolution, a receiver swap, a stale sibling
-  binding, an extra setting, a duplicate key and a reordered base projection.
-  Distinguish a local shadow from a constant read. In the output relation
-  refute dropping a repeated occurrence, swapping goals, erasing a generated
-  invariant on a fixture that generates one, or masking failed fairness.
-  Check an empty fair expansion and a failing one separately.
+* A second recording probe accepted a permutation moving invariants
+  before next and init after fairness, with singleton constraints, step
+  constraints and step properties, plus terminal and default deadlock.
+  Prove exact singleton normalization and check each stability gate in
+  isolation. The free-init and receiver-free step controls also passed
+  ordinary checking. Their frame refusals remain proof obligations.
+* Refute a missing mandatory resolution, duplicate key, stale binding,
+  dropped item, swapped goals, erased generated invariant on a fixture
+  that generates one, and masked fairness failure. Contrast an empty
+  successful expansion with a failed one. Swap whole groups as a positive
+  control, and exercise a shadowed constant at a repeated request.
+
+## Landing order
+
+1. Settle #440's effective resolution history and shared body theorem.
+   Prove the context, signature and header interface against that revision.
+2. Prove indexed selection, refusal disjointness and the read trace.
+   Reuse [constants](https://github.com/vrai-lang/vrai/tree/52d3b788/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records),
+   [assumptions](https://github.com/vrai-lang/vrai/blob/2804b178/docs/research/whole-assumptions-frame.md)
+   and [temporal](https://github.com/vrai-lang/vrai/tree/7ce82a10/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records)
+   local rules on this context. Keep the individual theorems.
+3. Derive the four soundness instances, `Goals.filters`, joint assembly
+   and `select` with #440's cases. Exercise the mixed fixture, refusal
+   controls and absence specializations. Pin the census in the hosted
+   whole-model checks and include the new public statements in the
+   axiom audit before reporting admissions.
