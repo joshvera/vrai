@@ -124,7 +124,7 @@ experimental-whole-model:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
-    grep -Fxq 'Verified 12 whole-model axiom reports' "$log"
+    grep -Fxq 'Verified 14 whole-model axiom reports' "$log"
     grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
 
 # Both censuses compare the fixed translation-gaps inventory with current sources.

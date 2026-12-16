@@ -7,6 +7,7 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Controls
 open _root_.Surface
 
 private def audited : List Lean.Name := [
+  ``Selection.resolve, ``Valid.selection,
   ``Valid.inventory, ``Valid.assemble, ``initial, ``complete, ``Action.sound, ``scalarModel,
   ``membersSound, ``combined, ``Example.plan, ``Example.instanceOf, ``necessary, ``excludesFairness]
 
@@ -23,12 +24,17 @@ private def audited : List Lean.Name := [
 is trusted by the theorem. The census separately checks parser fidelity. -/
 open Example
 
+private def agrees (st : Check.St) (f : SourceFile) (mo : ModelItem) (sp : SpecItem) : Bool :=
+  st.units[0]?.map (·.path) == some f.path && st.model.name == mo.name &&
+  st.model.span == mo.span && st.model.entries.map encModelEntry == mo.entries.map encModelEntry &&
+  match st.specs.get? sp.name.text with
+  | some (found,0) => encItem (.spec found) == encItem (.spec sp)
+  | _ => false
+
 private def checkSites (st : Check.St) : IO Unit := do
   unless st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty &&
-      st.units[0]!.pre == "" && st.model.entries.map encModelEntry == model.entries.map encModelEntry do
+      st.units[0]!.pre == "" && agrees st file model spec do
     throw <| IO.userError "unexpected checker context"
-  let some (s,0) := st.specs.get? "behavior" | throw <| IO.userError "missing spec"
-  unless encItem (.spec s) == encItem (.spec spec) do throw <| IO.userError "spec mismatch"
   let some (.def_ 0) := st.stateTy | throw <| IO.userError "state type"
   let some ⟨"S",.struct [⟨"n",.int⟩]⟩ := st.types[0]? | throw <| IO.userError "state layout"
   unless st.typeUnits[0]? == some 0 do throw <| IO.userError "wrong unit"
