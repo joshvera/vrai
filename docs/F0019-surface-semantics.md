@@ -297,6 +297,23 @@ resolution to check that translation fails. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
 
+**Experimental imported refinements (#248).**
+Changing a receiver mapping can leave the accepted concrete model unchanged.
+[Racy.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Racy.lean)
+and [Peterson.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Peterson.lean)
+pair that model with the exact result of `trRefine st 0`. Given the
+[source selection and recording facts](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Frame.lean),
+each theorem derives both translations. The concrete result still lists
+`["refines"]` as ignored. The second translation supplies the same model,
+the imported spec with its own generated checks, and the typed mapping.
+This proves translation even for the racy increment, which can lose an update.
+
+The [census](../formal/Pipeline/scripts/WholeRefinementTest.lean) in
+`whole-model-refusals` counts these two witnesses separately from the
+two `Whole.Records` witnesses with an empty ignored list. It checks the
+input tables and exact outputs on the original graphs, removes action
+and mapping resolutions, changes the mapping, and drops the request.
+
 **Experimental stateless model (#248).**
 [SumsEven.complete](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Model.lean)
 covers the original `specs/sums_even.spock mc` graph with variable integer
