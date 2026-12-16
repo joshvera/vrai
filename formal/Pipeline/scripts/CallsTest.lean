@@ -117,10 +117,25 @@ theorem badType :
   simp only [trMethod,Cx.checkTy,_root_.Surface.Expr.sp,read,bad,ident,builtin]
   rfl
 
+/-- Extensibility check. The added keys method consumes an update with
+two independently translated arguments through the same composition rule. -/
+theorem updatedKeys {cx : Cx} {Δ : TyEnv} {k : Nat} {base : SExpr}
+    {v : Tm .empty Δ (.map .int .int)} {a b : Input Δ} {m u n sp : Span}
+    (source : Form cx Δ (k+1) base ⟨_,v⟩)
+    (key : Form cx Δ k a.1 ⟨_,a.2⟩) (value : Form cx Δ k b.1 ⟨_,b.2⟩)
+    (first : Site cx base m u (.map .int .int))
+    (second : Site cx (.mk (.method base ⟨"update",m⟩ (positional [a,b])) u)
+      n sp (.map .int .int)) :
+    tr (k+5) .empty Δ cx
+      (.mk (.method (.mk (.method base ⟨"update",m⟩ (positional [a,b])) u) ⟨"keys",n⟩ []) sp) =
+        .ok ⟨_,Tm.mapDom (Tm.mapUpdate v a.2 b.2)⟩ := by
+  have updated := Form.method (k := k) first (.update v a b) source (by simp; exact ⟨key,value⟩)
+  exact translate (.method (k := k+2) second (.keys _) updated (by simp))
+
 private def audited : List Lean.Name := [
   ``integerAt, ``applyMethod, ``Slot.layout, ``Slot.layouts, ``destination, ``ofSpec,
   ``bindNext, ``invoke, ``translate, ``translateWP, ``withReceiver, ``imageMin,
-  ``composed, ``swapped, ``wrongReceiver, ``recursive, ``nested, ``badType]
+  ``composed, ``swapped, ``wrongReceiver, ``recursive, ``nested, ``badType, ``updatedKeys]
 
 #eval show Lean.CoreM Unit from do
   for name in audited do

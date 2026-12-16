@@ -94,6 +94,8 @@ inductive Method (cx : Cx) {Δ : TyEnv} :
     CTy → Term Δ → String → List (Input Δ) → Term Δ → Prop where
   | update (v : Tm .empty Δ (.map .int .int)) (a b : Input Δ) :
       Method cx (.map .int .int) ⟨_,v⟩ "update" [a,b] ⟨_,Tm.mapUpdate v a.2 b.2⟩
+  | keys (v : Tm .empty Δ (.map .int .int)) :
+      Method cx (.map .int .int) ⟨_,v⟩ "keys" [] ⟨_,Tm.mapDom v⟩
   | mapLen (v : Tm .empty Δ (.map .int .int)) :
       Method cx (.map .int .int) ⟨_,v⟩ "len" [] ⟨_,Tm.setCard (Tm.mapDom v)⟩
   | mapEmpty (v : Tm .empty Δ (.map .int .int)) :
