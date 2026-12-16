@@ -507,3 +507,11 @@ history-goals-test:
     cd spock && cargo +1.97 test --locked -p spock_ir
     cd spock && cargo +1.97 test --locked -p spock_check --test cache
     cd spock && cargo +1.97 test --locked -p spock_engine --lib past::
+
+# F0027 M3. Check the ladder and legacy cover families on the same engine.
+history-ladder:
+    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
+    cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
+    cd spock && cargo +1.97 test --locked -p spock_engine --lib history::tests
+    cd spock && cargo +1.97 test --locked -p spock_engine --test cover
+    cd spock && cargo +1.97 test --locked -p spock-cli --bin spock cases::tests
