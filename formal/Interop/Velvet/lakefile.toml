@@ -5,7 +5,7 @@ defaultTargets = ["InteropVelvet"]
 [[require]]
 name = "velvet"
 git = "https://github.com/verse-lab/velvet"
-rev = "ce0dc5c4082dfbeecdeb035b1884866627a9b1f8"
+rev = "7bf27574e81e42711e5ef7f866fde9d4f420f065"
 
 [[require]]
 name = "Composed"

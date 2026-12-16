@@ -4,7 +4,7 @@ import Std.WP
 /-!
 # `Std.WP` for the semantic monad
 
-Lean 4.36 ships two weakest-precondition frameworks. `Composed.Lawful` instantiates `Std.Do`
+Lean 4.37 ships two weakest-precondition frameworks. `Composed.Lawful` instantiates `Std.Do`
 (post shapes, `mvcgen`). This file instantiates `Std.WP` (assertion lattices, `vcgen`) at the
 assertion lattice of core's `EStateM ε σ` instance: state predicates `σ → Prop` for results
 and `ε → σ → Prop` for errors. This is not Velvet's lattice: Velvet's error postcondition is
@@ -24,9 +24,7 @@ variable {σ ε α β : Type}
 
 /-- `Sem.wp` as a monotone `Std.WP` predicate transformer. -/
 instance wpInst : Std.WP.WP (Sem σ ε α) α (σ → Prop) (ε → σ → Prop) where
-  trans q := ⟨fun post eposts s => q.wp post eposts s⟩
-  trans_monotone q := by
-    intro _ _ _ _ hE hQ s h
+  trans q := PredTrans.mk q.wp fun hQ hE s h => by
     induction q using ind with
     | h x => exact Act.wpD_mono (fun a t => hQ a t) (fun e t => hE e t) h
 

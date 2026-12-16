@@ -1,7 +1,5 @@
 name: Spec freeze
 on:
-  push:
-    branches: ["codex/spec-freeze", "codex/spec-freeze-r*"]
   workflow_call:
 
 permissions:
@@ -13,7 +11,7 @@ jobs:
     timeout-minutes: 60
     env:
       SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
-      BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -28,6 +26,12 @@ jobs:
       - name: Check the experimental F0024 freeze against the PR base
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          just experimental-spec-ci "$BASE"
-      - name: Exercise proof edits and contract changes
-        run: just experimental-spec-controls
+          git worktree add --detach "$RUNNER_TEMP/freeze" "$BASE"
+          cd "$RUNNER_TEMP/freeze"
+          test "$(git rev-parse HEAD)" = "$BASE"
+          just --justfile justfile experimental-spec-ci "$BASE" "$GITHUB_WORKSPACE"
+      - name: Exercise proof and isolation controls from the base
+        working-directory: ${{ runner.temp }}/freeze
+        run: |
+          just --justfile justfile experimental-spec-controls
+          just --justfile justfile experimental-spec-isolation-controls

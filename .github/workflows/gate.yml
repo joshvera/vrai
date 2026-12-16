@@ -3,7 +3,7 @@
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
 # copy). The experimental fragment always needs a successful run at the exact head.
 # Other suites may skip for paths or memo hits. A failed suite always blocks
-# the merge. A change to this file runs every suite.
+# the merge. A change to this file runs every suite except the formal-only freeze.
 #
 # A suite is also skipped when the same inputs already passed it in this repository,
 # for example on a push to main whose files under a suite's paths equal those of a run
@@ -45,7 +45,7 @@ jobs:
       lean: ${{ steps.filter.outputs.lean }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
-      spec-freeze: ${{ steps.filter.outputs.spec-freeze }}
+      spec-freeze: ${{ steps.freeze.outputs.changed }}
       spock: ${{ steps.filter.outputs.spock }}
       spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
@@ -73,14 +73,38 @@ jobs:
       verdicts-key: ${{ steps.memo.outputs.verdicts-key }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The PR files API is bounded. Only a complete local comparison may skip the freeze.
+      - name: Compare the formal tree
+        id: freeze
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --is-shallow-repository)" = false
+          start="$BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            start=$(git merge-base --all "$BASE" "$SOURCE")
+            [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- formal; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: suites whose inputs already passed (ci/memo.py)
         id: memo
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
-      - name: the path filters below list each suite's workflow, actions and Lake packages
+      - name: Check suite input filters
         run: python3 ci/filters_check.py
-      - name: memo keys and lowering coverage
+      - uses: extractions/setup-just@v3
+      - name: Run CI regression tests
         run: python3 -m unittest discover -s ci -p 'test_*.py'
       - uses: dorny/paths-filter@v3
         id: filter
@@ -128,6 +152,7 @@ jobs:
               - "formal/Composed/**"
               - "formal/TypedTLA/**"
               - "formal/Interop/**"
+              - "ci/lean_axioms.py"
               - ".github/workflows/lean.yml"
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
@@ -144,12 +169,6 @@ jobs:
               - "REVIEW.md"
               - "tools/review/**"
               - ".github/workflows/review.yml"
-              - ".github/workflows/gate.yml"
-            spec-freeze:
-              - "formal/**"
-              - "ci/spec_freeze*.py"
-              - "justfile"
-              - ".github/workflows/spec-freeze.yml"
               - ".github/workflows/gate.yml"
             spock:
               - "spock/**"
@@ -365,8 +384,9 @@ jobs:
             .fragment.result == "success" and .fragment.outputs.checked == $head and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
-            (.changes.outputs["spec-freeze"] != "true" or
-              .["spec-freeze"].result == "success") and
+            .changes.result == "success" and
+            (.changes.outputs["spec-freeze"] == "false" or
+              (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
             all(.[]; .result == "success" or .result == "skipped")
           ' > /dev/null
 

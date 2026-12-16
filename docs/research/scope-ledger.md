@@ -6,6 +6,8 @@
 
 Main [`0e5269a379bca406170ef5230fa67bd679b787e7`][main] · 264 models · 557 requests, including 151 temporal requests.
 
+**Approximation.** The [stage ledger](approximation-ledger.tsv) uses the first column below as its key. [Reading the classifications](#reading-the-classifications) explains the comparison and the check.
+
 **Reading the evidence.** **Proved** means a merged Lean theorem for every input satisfying the stated premises. **In progress** identifies a partial result, a demo or an open PR. **Open** links to the outstanding obligation. A successful run, a typed result conditional on translation success, or an IR-only theorem cannot establish a source guarantee.
 
 * [#248][248] starts at [independent validity][valid] of a parsed graph. The scalar cases below require a single unit, one model, one record with a single `Int` field, at most 256 nodes and depth 16, an explicit spec selecting closed init and unary next, one constraint, one invariant and deadlock checking on. No additional requests are allowed. For [`FieldSequence`][fieldseq], other headers must satisfy `Guarded.Prior`. [Retention][retains] checks the selected bodies and names. The parser and exporter remain trusted.
@@ -157,6 +159,26 @@ Property counts use effective requests, excluding synthetic refinement checks an
 | `almost_surely` | [open][248] | [open][249] | [open][273] | 4 / 4 |
 | `positively_all` | [open][248] | [open][249] | [open][273] | 3 / 3 |
 | `positively_exists` | [open][248] | [open][249] | [open][273] | 1 / 1 |
+
+## Reading the classifications
+
+The categories adapt [Code Proof's translation ledger](https://github.com/facebookresearch/code-proof/blob/main/skills/code-proof/breeze/references/translation.md). Each label applies only to the observation and domain in its justification. For example, retaining the name and body of a request says nothing about the result of running it. Read the proof status above separately.
+
+* `source` compares independent Lean readings with Spock on corresponding inputs. A declaration or admission entry compares the two front ends before execution. Value and action entries use the cited evaluator, including the [interval](../../formal/Pipeline/Pipeline/Surface/Tr/Domains/Choice.lean), [collection](../../formal/Pipeline/Pipeline/Surface/Tr/Collections/Image.lean) and [byte contract](../../formal/Surface/Surface/Check/Contracts.lean) cases. Settings and temporal operators compare the same states, paths or finite supports with total atoms unless the entry discusses errors.
+* `typed` compares translation with the source operation or requested obligations. Local operators take corresponding operands. A row about binding, dispatch or layout compares only that operation.
+* `ir` compares Lean's `Pipeline.IR` lowering with the typed model, expression or action. Assume canonical inputs, related frames, checked 64-bit integer arithmetic and sufficient fuel, slots and collection capacity. A successful action lowering can coexist with a refused whole model. [Successful enumeration](../../formal/Pipeline/Pipeline/IR/SimA.lean) establishes successor membership in both directions. Order, multiplicity and fault behavior need separate evidence. Entries identify export fixtures explicitly.
+
+The first side of each comparison is **exact** if it preserves the stated observation, **over-approximate** if it admits extra possibilities and **under-approximate** if it retains only a subset. Request lists count obligations. Fairness conditions determine admissible paths. **Unknown** includes unsupported forms and gaps such as a success-only implication when errors matter. A translation refusal alone gives no inclusion result.
+
+For example, [`trFull`](../../formal/Pipeline/Pipeline/Surface/Tr/Full.lean) can succeed with a requested past operator in `propErrs`. The resulting `props` list then undercounts obligations. Similarly, [model-only lowering](../../formal/Pipeline/Pipeline/IR/Model.lean) takes the model component of [`Meaning`](../../formal/Pipeline/Pipeline/Surface/Meaning.lean) and embeds no temporal requests. [Dedicated checks](../../formal/Pipeline/Pipeline/IR/Live.lean) receive predicates separately. These counts say nothing about the truth of an omitted formula.
+
+**Divergent** flags a concrete difference in meaning. Set `self.n` to the largest signed 64-bit integer. In `require true; any { S { n: self.n + 1 }, S { n: 0 } }` both evaluators enter the choice. The first arm overflows. Lean's raw fold records the later candidate and a failure flag. [Expansion](../../formal/Pipeline/Pipeline/Surface/Tr/Preservation/Source.lean) prevents exploring a failed result. [Serial Spock search](../../spock/crates/spock_engine/src/search.rs) stops at the first error. A single binder exposes the same difference when returning `self.n - i` for `i` from −1 through 0.
+
+For source interval comparisons, check the element count as well as the endpoints. [Spock's range iterator](../../spock/crates/spock_engine/src/vm.rs) can stream values when both endpoints fit Spock's small integer representation. For `36028797018963968..=36028797035741184` it must first build a set of 16,777,217 elements. That exceeds [MAX_ELEMENTS](../../spock/crates/spock_engine/src/rt.rs) by one, so Spock fails before the first binding. Lean's [universal fold](../../formal/Pipeline/Pipeline/Surface/Tr/Domains/Universal.lean) gives false for a constant false body.
+
+The second pass covers the 66 rows with a **proved** or **in progress** cell or any model or request count of at least 100. Two source comparisons remain unknown there. The scalar evaluator lacks a pure helper call rule, and no single source verdict covers every temporal request family. An exact entry for one fragment of a grouped row does not extend to its other forms or to every model counted.
+
+Run `just approximation-ledger` for counts by stage and negative controls. Gate runs the [checker](check_approximation.py) through [Python test discovery](../../ci/test_approximation_ledger.py). Every construct needs all three stages, a justification and one or more space-separated repository `file:line` citations per stage. If any proof column says **proved**, explain each divergence in the TSV's `note` field. The checker verifies locations. Reviewers check that the cited code still supports the classification.
 
 [248]: https://github.com/joshvera/vrai/issues/248
 [249]: https://github.com/joshvera/vrai/issues/249

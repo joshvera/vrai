@@ -74,7 +74,9 @@ def record(formal: Path, spec: dict) -> None:
     print(f"Recorded {pin} at {actual}")
 
 
-def check(formal: Path, base: str | None = None) -> None:
+def check(formal: Path, base: str | None = None, *, trusted: Path | None = None) -> None:
+    if formal.is_symlink():
+        raise ValueError("formal must be a real directory")
     pin = formal / MANIFEST
     if pin.is_symlink():
         raise ValueError("expected a regular freeze manifest")
@@ -94,7 +96,11 @@ def check(formal: Path, base: str | None = None) -> None:
     spec = request(saved["package"], saved["module"], saved["targets"])
     if raw != encode({**spec, "sha256": saved["sha256"]}):
         raise ValueError("invalid or noncanonical freeze manifest")
-    actual = capture(formal, spec, recording=False)
+    if trusted is None:
+        actual = capture(formal, spec, recording=False)
+    else:
+        from spec_freeze_isolated import verify
+        actual = verify(trusted, formal, spec)
     if actual != saved["sha256"]:
         raise ValueError(f"spec changed: expected {saved['sha256']}, got {actual}")
     print(f"Verified {pin} at {actual}")
@@ -109,14 +115,16 @@ def main() -> None:
     freeze.add_argument("module")
     freeze.add_argument("targets")
     actions.add_parser("check")
-    actions.add_parser("ci").add_argument("base")
+    ci = actions.add_parser("ci")
+    ci.add_argument("base")
+    ci.add_argument("subject", type=Path)
     args = parser.parse_args()
     if args.action == "record":
         record(FORMAL, request(args.package, args.module, args.targets.split()))
     elif args.action == "check":
         check(FORMAL)
     else:
-        check(FORMAL, args.base)
+        check(args.subject / "formal", args.base, trusted=FORMAL)
 
 
 if __name__ == "__main__":

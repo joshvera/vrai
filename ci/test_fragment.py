@@ -20,13 +20,15 @@ OTHER = "b" * 40
 
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
-                 cover: str | None = None, freeze: str | None = None) -> bool:
+                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false") -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
         needs = {"changes": {"result": "success"}, "spock": {"result": other}}
+        if decision is not None:
+            needs["changes"]["outputs"] = {"spec-freeze": decision}
         if cover is not None:
-            needs["changes"]["outputs"] = {"invocation-cover": "true"}
+            needs["changes"]["outputs"]["invocation-cover"] = "true"
             needs["invocation-cover"] = {"result": cover}
         if freeze is not None:
             needs["changes"]["outputs"] = {"spec-freeze": "true"}
@@ -56,6 +58,11 @@ class FragmentGate(unittest.TestCase):
         for result in ("", "skipped", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required("success", freeze=result))
+
+    def test_missing_freeze_decision_blocks_required(self):
+        for decision in (None, "", "unknown"):
+            with self.subTest(decision=decision):
+                self.assertFalse(self.required("success", decision=decision))
 
     def test_no_missing_or_skipped_fragment(self):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
@@ -94,6 +101,30 @@ class FragmentBuild(unittest.TestCase):
             self.assertIn(f"source={HEAD} surface_ast_dump SHA256={digest}", log.splitlines())
 
 
+class LeanBuildLog(unittest.TestCase):
+    def check_log(self, log: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "build.log"
+            path.write_text(log)
+            return subprocess.run([sys.executable, "-B", "ci/lean_axioms.py", str(path)],
+                                  capture_output=True, text=True)
+
+    def test_composed_and_interop_count_wrapped_and_flat_reports(self):
+        report = "info: 'Example' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+        result = self.check_log(report + report.replace(", ", ",\n "))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "2 depends on axioms: [propext, Classical.choice, Quot.sound]\n")
+
+    def test_valid_report_cannot_mask_bad_or_incomplete_reports(self):
+        valid = "info: 'Good' depends on axioms: [propext]\n"
+        for bad in ("[propext,\n unsafeAxiom]", "[propext,\n sorryAx]", "[propext,", "[]"):
+            with self.subTest(bad=bad):
+                result = self.check_log(valid + f"info: 'Bad' depends on axioms: {bad}\n")
+                self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(self.check_log("Build completed successfully.\n").returncode, 0)
+        self.assertNotEqual(self.check_log(valid + "declaration uses 'sorry'\n").returncode, 0)
+
+
 class Transcript(unittest.TestCase):
     def setUp(self):
         self.exporter = "/work/spock/target/release/examples/surface_ast_dump"
@@ -123,6 +154,33 @@ class Transcript(unittest.TestCase):
                     "declaration uses 'sorry'\n" + self.log, "sorryAx\n" + self.log):
             with self.assertRaises(ValueError):
                 fragment.check(bad, self.exporter, self.names)
+
+    def test_wrapped_build_reports_preserve_the_harness_audits(self):
+        report = ("info: Composed.lean:1026:0: 'Composed.Examples.ConservativeMutants."
+                  "handleShape_conservative' depends on axioms: [propext,\n"
+                  " Classical.choice,\n Quot.sound]\n")
+        expected = fragment.check(self.log, self.exporter, self.names)
+        self.assertEqual(fragment.check(report * 2 + self.log, self.exporter, self.names), expected)
+        with self.assertRaises(ValueError):
+            fragment.check(self.log.replace("Classical.choice, ", "Classical.choice,\n "),
+                           self.exporter, self.names)
+
+    def test_wrapping_cannot_hide_an_axiom_or_consume_another_record(self):
+        prefix = "info: 'Example' depends on axioms: [propext,\n"
+        for tail, error in (
+            (" sorryAx]", "sorry in fragment build"),
+            (" unsafeAxiom,\n Quot.sound]", "unexpected axioms"),
+            (" Classical.choice,\n native_decide]", "unexpected axioms"),
+            (" Classical.choice,", "malformed axiom report"),
+            (" Classical.choice", "malformed axiom report"),
+            ("\n Quot.sound]", "malformed axiom report"),
+            (" Quot.sound] extra", "malformed axiom report"),
+            ("rejected depth 17\n Quot.sound]", "malformed axiom report"),
+            (" Example.other: [propext]\n Quot.sound]", "malformed axiom report"),
+            ("Quot.sound]", "malformed axiom report"),
+        ):
+            with self.subTest(tail=tail), self.assertRaisesRegex(ValueError, error):
+                fragment.check(prefix + tail + "\n" + self.log, self.exporter, self.names)
 
     def test_changed_controls_even_with_same_count(self):
         for control in ("rejected depth 17", "bounds valid", "same-type E[0]", "bare Some Front.run",

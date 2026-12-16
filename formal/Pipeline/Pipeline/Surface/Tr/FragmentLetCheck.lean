@@ -168,8 +168,7 @@ theorem check_tail (d : Nat) (found : r.Found st) (slots : Ready s h id st r.mar
     | false => r.first_name d found slots.cons.2 h₁
   unfold test op
   cases left : r.literalLeft <;> cases cmp : r.equality <;> rw [exprBodyAt.eq_def] <;>
-    simp only [Expr.k,Bool.false_eq_true,↓reduceIte] <;> rw [binaryAt,defaultBinaryAt] <;>
-    try solve | simp
+    simp only [Expr.k,Bool.false_eq_true,↓reduceIte] <;> simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   all_goals
     simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,visits.1,visits.2,ok_bind]
     rw [binaryValuesAt]

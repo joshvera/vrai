@@ -1477,6 +1477,7 @@ experimental-preservation:
     reuse = {}
     for required, names in [
         (set(), """
+        ForestSelection.unique
         ForestSelection.body_iff
         ForestSelection.duplicate_control
         ForestSelection.prefix_control
@@ -1563,10 +1564,16 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.edits
         """),
         ({"propext"}, """
-        ForestSelection.unique
         ParamReturn.pick_independent
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_marks
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_append
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.wrap
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.wrap
+        """),
+        # Lean 4.37 uses Classical.choice in list indexing and sparse matches.
+        ({"propext", "Classical.choice"}, """
         Cases.ReceiverSafety.Flat.Recursive.GuardPath
         Cases.ReceiverSafety.Flat.Recursive.GuardPath.step
         Cases.ReceiverSafety.Flat.Recursive.locate
@@ -1574,11 +1581,7 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.targetFrame
         Cases.ReceiverSafety.Flat.Recursive.edit
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay
-        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.stale_widths
-        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.wrap
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.wrap
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Restarts
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.segmented
         """),
@@ -1587,16 +1590,16 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.uniqueTarget
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.uniqueSource
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.readRows
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
+        """),
+        ({"propext", "Classical.choice", "Quot.sound"}, """
         Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.append
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay_eq
         Cases.ReceiverSafety.Flat.Recursive.SliceExample.grouped
         Cases.ReceiverSafety.Flat.Recursive.NestedExample.grouped_guard
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.mono
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped.mono
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.at_budget
-        """),
-        ({"propext", "Classical.choice", "Quot.sound"}, """
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_events
@@ -1819,6 +1822,7 @@ experimental-preservation:
     expected = Counter(prefix + name for name in audits)
     expected.update(observations + [mutation])
     seen = Counter()
+    mismatches = []
     for line in sys.stdin:
         print(line, end="")
         line = line.rstrip("\n")
@@ -1831,12 +1835,19 @@ experimental-preservation:
                 sys.exit(f"Unexpected axiom: {line}")
             required = reuse.get(name.removeprefix(prefix))
             if required is not None and Counter(used) != Counter(required):
-                sys.exit(f"Expected {sorted(required)} for {name}, got {deps}")
+                mismatches.append(f"Expected {sorted(required)} for {name}, got {deps}")
             line = name
         seen[line] += 1
+    if mismatches:
+        sys.exit("\n".join(mismatches))
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     print(f"Verified {len(audits)} preservation audits, {len(observations)} observations and the guard mutation")
+    '
+    lake env lean -j1 scripts/MatchFuel.lean | awk '
+        { print }
+        /^match fuel: 4928 cases, 3299 retained, [0-9]+ added, 0 lost$/ { ok = 1 }
+        END { exit !ok }
     '
     echo "Built and audited Pipeline.Surface.Tr.Preservation.ChoiceForest and Pipeline.Surface.Tr.Preservation.ChoiceBounds"
     echo "Built and audited Pipeline.Surface.Tr.Preservation.SelectedForest"
