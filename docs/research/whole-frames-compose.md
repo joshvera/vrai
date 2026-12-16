@@ -39,6 +39,8 @@ The [#440 controls](https://github.com/vrai-lang/vrai/blob/f3201fe1/docs/researc
 sample limits and cannot discharge either one.
 
 ```lean
+-- The proof applies base to the projected roots and extra to the added
+-- roots. Neither proof indexes the resulting witnesses or refusal.
 theorem select (base : BaseCases) (extra : ExtendedCases)
     (hc : Check.checkModel g m true = .ok st) :
     (∃ j p (uses : List Use), p.st = st ∧ Records.Valid (FromJoint j) g m p ∧
@@ -125,11 +127,11 @@ the inventory predicate in isolation. It cannot substitute for that proof.
 | --- | --- |
 | `Valid.checked`, `entry`, `p.st = st` | Supplied by `hc` and construction, no refusal |
 | `Valid.frameEvidence` identity, inline selection, `plain` | Identity, Base, Spec, Context, Behavior |
-| Frame indexed split, key forms and binding tables | Extra, Form, Inventory |
+| Frame indexed split, key forms and binding tables | Extra, Form, Inventory, Value |
 | `Valid.source`, `owner`, `names`, `state`, `slot`, `home` | FreeInit or State for source shape, checker coherence by inversion |
 | `Valid.init`, `next`, `installed` and all frame sites | SiteConflict, IdentityAt, Signature, Header |
 | `JointCovered` layout, actions and tests (`Records.Covered`) | BoundRead or Body base reason |
-| Bound definitions, nested constants and helpers | BoundRead, Value or Body constantHelper reason |
+| Bound definitions, nested constants and helpers | BoundRead or Body constantHelper reason |
 | Assumption blocks | Body assumption reason |
 | Formula trees, step and terminal requests, fairness clauses | Changes, Temporal or Body temporalLeaf, closure or fairness reason |
 | Exact ordered trace and root alignment | Construct from successful derivations, no independent refusal |
@@ -225,6 +227,14 @@ lists and keys at corresponding sites. Their spans may differ.
 
 Use the following source objects before computing layout.
 
+* `Inventory` stores the original model entries with zero-based indices,
+  `ds : List Atoms.Binding`, `cs : List Constants.Binding` and each
+  setting's indexed raw entries. Its `fair : Option Records.FairList`
+  records the optional fairness sequence. `IndexedSplit` relates these
+  fields to the source, including the exact sequence and its span.
+* `Position` stores the entry index, item index within the request
+  (zero for a singleton) and a list of child indices from that item.
+  All indices start at zero. The item itself has the empty child path.
 * `InlineIdentity g m st j` fixes the entry file at `g.entry`, membership
   in `g.models`, unique original unbased item with no spec, unit zero and
   empty prefix, the same checked name and span and equality of the full
@@ -238,18 +248,29 @@ Use the following source objects before computing layout.
   `j`, with children at their syntax paths for clauses, binders, closures
   and formula leaves. Its construction equates each list to the full
   traversal of that projection. No caller may supply a subset.
-* `roots.references : List RequestRef` lists the path occurrences from those trees. Use
-  the following sum, keeping entry index, item index and nested path in
-  `Position`. `AssumptionRef` stores the lone identifier, path and value
-  spans, key, unit and root function declaration. It has no owner.
-  Define `role`, `decl`, `key` and `unit` by cases, injecting `OwnedRole`
-  into the common role type. The assumption role is
-  always closed. Helpers inside bodies use their own checked call sites.
+* `roots.references : List RequestRef` lists the action and predicate
+  paths in the settings, assumptions, named properties and named paths
+  inside formulas and fairness clauses, in occurrence order. Descend
+  under binders. Binders, closures and body calls have no request role.
+  `AssumptionRef` stores the lone identifier, path and value spans,
+  key, unit and root function declaration.
+  It has no owner. Define `decl`, `key` and `unit` by cases.
 
 ```lean
+inductive OwnedRole
+  | init | next | state | temporalState | step | formula | fairAction
+
+inductive Role
+  | owned (role : OwnedRole)
+  | assumption
+
 inductive RequestRef
   | owned (pos : Position) (role : OwnedRole) (ref : Whole2.Ref)
   | assumption (pos : Position) (ref : AssumptionRef)
+
+def RequestRef.role : RequestRef → Role
+  | .owned _ r _ => .owned r
+  | .assumption .. => .assumption
 
 structure Context (g : Graph) (m : String) (st : Check.St)
     (j : Inventory) (c : Check.Ty) where
@@ -286,12 +307,12 @@ Require the additional sites directly in the context.
 | Step (both settings and formulas) | Function, receiver and one explicit state | `.fn [c,c] .bool` |
 | Formula | Function, no receiver or arguments | `.formula decl false 0` |
 | Fair action | Action, receiver only | `.action [c] c` |
-| Nullary helper at result t | Function, no receiver or arguments | `.fn [] t` |
 
 Make [BooleanAt](https://github.com/vrai-lang/vrai/blob/f3201fe1/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L63)
 the state instance of `SignatureAt`, shared by temporal state.
-The constant walker uses the helper instance plus its recorded call-site
-result and fresh-stack check. Closures check their actual binders and
+The constant walker checks each nullary helper at its call site. Require
+no receiver or arguments, `.fn [] t` for the recorded result t and a
+fresh stack entry. Closures check their actual binders and
 captures. [Ordinary lowering](../../formal/Surface/Surface/Check/Model.lean#L1192-L1201)
 can accept an Int result. Conversely a two-argument callable can omit
 the receiver that [stepPredFn](../../formal/Pipeline/Pipeline/Surface/Tr/Model.lean#L320)
@@ -683,10 +704,20 @@ failure alone supplies no differential witness.
    [assumptions](https://github.com/vrai-lang/vrai/blob/c9346128/docs/research/whole-assumptions-frame.md)
    and [temporal](https://github.com/vrai-lang/vrai/tree/401e7b41/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records)
    local rules on this context. Keep the individual theorems.
-3. **Gate joint selection on proved `BaseCases` and `ExtendedCases`.**
-   Require #440 exhaustiveness and the added cases, disjointness and
-   agreement with the executable selector. A passing scan cannot open
-   this gate. Require `OpenBodySound` for `jointSound`. Derive all four
+3. **Gate joint selection on two proof milestones.** These estimates
+   cover exhaustiveness separately from the `OpenBodySound` budget.
+   * `BaseCases` (#440, checker-wide) covers the 47 judgments and 37
+     expression forms above. Budget one additional projection lemma
+     in #248 to recover the selected roots for layout, init, next and
+     ordered tests on the original recording.
+   * `ExtendedCases` (#248, five root families) needs one case lemma
+     per added origin and one ordered traversal combining them. Reuse
+     the base split for nested bodies. Each lemma must classify all
+     applicable body limits or prove them unreachable.
+
+   Both milestones require disjointness and agreement with the executable
+   selector. A passing scan cannot open this gate.
+4. Require `OpenBodySound` for `jointSound`. Derive all four
    instances, `Goals.filters`, joint assembly and `select`. Exercise the
    mixed fixture, refusal controls, overlap and absence specializations.
    Require the #375 kills, pin the census in the hosted whole-model
