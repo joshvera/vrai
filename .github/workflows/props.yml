@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   inventory:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Mask runner cache credentials
