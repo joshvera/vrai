@@ -201,6 +201,15 @@ whole-model-refusals exporter output: experimental-whole-batch
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.Families.RecordMatchModel Pipeline.Surface.Tr.Families.Flat Pipeline.Surface.Tr.Whole.Example
+    lake env lean -j1 scripts/RecordMatchTest.lean | tee "$tmp/record-match"
+    grep -Fxq 'Verified 12 record and match results' "$tmp/record-match"
+    grep -Fxq 'Verified 19 record and match axiom reports' "$tmp/record-match"
+    # RecordMatch.excluded applies to both grammars. Stop on any prefilter survivor.
+    "$dump" scripts/whole_model.spock > "$tmp/record-example"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/record-example" | tee "$tmp/record-models"
+    grep -Fxq '0/264 admitted, every model fails a proved necessary condition' "$tmp/record-models"
+    echo 'Whole.Tests with record and match actions, 0/264 before, 0/264 after, delta 0'
     lake env lean -j1 --run scripts/Whole2Test.lean "$tmp/graphs" "$tmp/observations" "$tmp/suite" | tee "$tmp/controls"
     grep -Fxq 'Checked fair_recovery.plant and missing-call control' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
