@@ -79,6 +79,28 @@ experimental-collections:
     lake build Pipeline.Surface.Tr.Collections.Set Pipeline.Surface.Tr.Collections.Map Pipeline.Surface.Tr.Collections.Sequence
     lake env lean -j1 scripts/CollectionsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 collection axiom reports'
 
+# Experimental #248. Run the controls even with a warm Lake cache.
+experimental-whole-model:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census Surface.Json
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
+    grep -Fxq 'Verified 12 whole-model axiom reports' "$log"
+    grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
+
+# Pass the path to surface_ast_dump. Any prefilter survivor needs individual assessment.
+whole-model-census exporter: experimental-whole-model
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    dump=$(realpath {{quote(exporter)}})
+    "$dump" scripts/whole_model.spock > "$tmp/example"
+    (cd ../../spock && git ls-files -z -- 'examples/*.spock' 'specs/*.spock' | xargs -0 "$dump" --inventory) > "$tmp/graphs"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/example"
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
@@ -88,8 +110,7 @@ experimental-preservation:
     lake build Pipeline.Surface.Tr.Domains.Choice Pipeline.Surface.Tr.Domains.Universal
     lake env lean -j1 scripts/DomainsTest.lean
     just experimental-collections
-    lake build Pipeline.Surface.Tr.Whole.Actions
-    lake env lean -j1 scripts/WholeModelTest.lean | tee /dev/stderr | grep -Fx 'Verified 6 whole-model axiom reports'
+    just experimental-whole-model
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter

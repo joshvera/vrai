@@ -1,10 +1,14 @@
 import Lean.Util.CollectAxioms
-import Pipeline.Surface.Tr.Whole.Actions
+import Surface.Json
+import Pipeline.Surface.Tr.Whole.Census
+import Pipeline.Surface.Tr.Whole.Example
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Controls
+open _root_.Surface
 
 private def audited : List Lean.Name := [
-  ``Valid.inventory, ``Valid.assemble, ``initial, ``complete, ``Action.sound, ``scalarModel]
+  ``Valid.inventory, ``Valid.assemble, ``initial, ``complete, ``Action.sound, ``scalarModel,
+  ``membersSound, ``combined, ``Example.plan, ``Example.instanceOf, ``necessary, ``excludesFairness]
 
 #eval show Lean.CoreM Unit from do
   for name in audited do
@@ -15,4 +19,81 @@ private def audited : List Lean.Name := [
     IO.println s!"{name}: {axioms.toList}"
   IO.println s!"Verified {audited.length} whole-model axiom reports"
 
+/- Operational observations for Example.Tables. No native decision procedure
+is trusted by the theorem. The census separately checks parser fidelity. -/
+open Example
+
+private def checkSites (st : Check.St) : IO Unit := do
+  unless st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty &&
+      st.units[0]!.pre == "" && st.model.entries.map encModelEntry == model.entries.map encModelEntry do
+    throw <| IO.userError "unexpected checker context"
+  let some (s,0) := st.specs.get? "behavior" | throw <| IO.userError "missing spec"
+  unless encItem (.spec s) == encItem (.spec spec) do throw <| IO.userError "spec mismatch"
+  let some (.def_ 0) := st.stateTy | throw <| IO.userError "state type"
+  let some ⟨"S",.struct [⟨"n",.int⟩]⟩ := st.types[0]? | throw <| IO.userError "state layout"
+  unless st.typeUnits[0]? == some 0 do throw <| IO.userError "wrong unit"
+  for (sp,f) in [(paths.init.span,start), (paths.next.span,step), (paths.allow.span,allowed),
+      (paths.safe.span,safe), (⟨220,223⟩,put)] do
+    let key := "S::" ++ f.name.text
+    let some (.fn k) := st.resAt.get? (0,sp.lo,sp.hi) | throw <| IO.userError s!"unresolved {key}"
+    let some (found,0) := st.fnDefs.get? k | throw <| IO.userError s!"absent {k}"
+    unless key == k && encFnItem found == encFnItem f do throw <| IO.userError s!"wrong {key}"
+  let some (.action [.def_ 0,.int] (.def_ 0)) := st.callables.get? "S::put"
+    | throw <| IO.userError "helper signature"
+  let cx := caller st
+  unless (st.monoRes.get? (cx.key,0,220,223)).isNone && (st.fxOps.lookup "S::put").isNone do
+    throw <| IO.userError "unexpected helper dispatch"
+  for (c,sp) in [(initCx (input st),⟨55,65⟩), (cx,⟨224,228⟩)] do
+    let some (.def_ 0) := c.tyAtRec 0 sp | throw <| IO.userError "missing record type"
+  for (c,sp) in [(initCx (input st),⟨62,63⟩), (cx,⟨224,230⟩), (cx,⟨233,234⟩),
+      (predCx st,⟨319,325⟩)] do
+    let some .int := c.tyAtRec 0 sp | throw <| IO.userError "missing integer type"
+  let some (.set .int) := (predCx st).tyAtRec 0 ⟨329,350⟩ | throw <| IO.userError "set type"
+  for (c,b) in [(cx,dom), (predCx st,keys)] do
+    let some .int := c.patTyRec 0 b.patSpan | throw <| IO.userError "binder pattern"
+    unless (bvAt c b.lo.expr.sp).isNone && (bvAt c b.hi.expr.sp).isNone &&
+        b.name.text != "self" && c.name b.name.text != "self" &&
+        i64 b.lo.num && i64 b.hi.num do throw <| IO.userError "domain reads"
+
+#eval show IO Unit from do
+  unless (firstRefusal graph "demo").isNone do throw <| IO.userError "fixture refused"
+  let st ← IO.ofExcept (Front.run graph "demo")
+  checkSites st
+  unless built st do throw <| IO.userError "body builder refused the mixed example"
+  if built {st with resAt := {}} then throw <| IO.userError "unresolved x accepted"
+  let t ← IO.ofExcept (accept graph "demo")
+  unless t.state == "S" && t.invNames == ["safe"] && t.constraintNames == ["allowed"] &&
+      t.ignored.isEmpty && t.model.M.deadlock do throw <| IO.userError "effective requests changed"
+  IO.println "Checked mixed whole model and missing-resolution control"
+
+def census (graphs inventory fixture : String) : IO Unit := do
+  let parsed ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile fixture) >>= decodeGraph)
+  unless encGraph parsed == encGraph Example.graph do
+    throw <| IO.userError "whole_model.spock differs from the theorem fixture"
+  let mut pending : Std.HashSet String := {}
+  for line in (← IO.FS.lines inventory).drop 1 do
+    let key ← IO.ofExcept (Lean.Json.parse line >>= (·.getObjValAs? String "model"))
+    if pending.contains key then throw <| IO.userError s!"duplicate inventory row {key}"
+    pending := pending.insert key
+  let total := pending.size
+  unless total == 264 do throw <| IO.userError s!"expected 264 models, got {total}"
+  let mut counts : Std.TreeMap String Nat := {}
+  for line in ← IO.FS.lines graphs do
+    let g ← IO.ofExcept (Lean.Json.parse line >>= decodeGraph)
+    for m in g.models do
+      let key := g.entry ++ " " ++ m
+      unless pending.contains key do throw <| IO.userError s!"unexpected model {key}"
+      pending := pending.erase key
+      let some why := firstRefusal g m
+        | throw <| IO.userError s!"{key} needs full coverage analysis"
+      counts := counts.insert why (counts.getD why 0 + 1)
+  unless pending.isEmpty do throw <| IO.userError s!"missing models {pending.toList}"
+  for (why,n) in counts.toList do IO.println s!"{why}: {n}"
+  IO.println s!"0/{total} admitted, every model fails a proved necessary condition"
+
 end Pipeline.Surface.Tr.Fragment.Whole.Controls
+
+def main : List String → IO Unit
+  | [graphs,inventory,fixture] =>
+    Pipeline.Surface.Tr.Fragment.Whole.Controls.census graphs inventory fixture
+  | _ => throw <| IO.userError "expected graphs, inventory and fixture"
