@@ -13,7 +13,7 @@ specs/paxos.spock:160 == -> !=
 # itself), and `c[0] == c[0]`. `allocator_invariant`: `i = 0` leaves `j in 0..0` empty.
 specs/token_ring.spock:60 0.. -> 1..
 specs/token_ring.spock:61 0.. -> 1..
-specs/scheduling_allocator.spock:111 0.. -> 1..
+specs/scheduling_allocator.spock:129 0.. -> 1..
 # Properties `elab` does not model (S3b): history_idioms' past properties and the `possibly`
 # properties of reset_cause and snapshot_order.
 specs/history_idioms.spock:101 ==> -> &&
@@ -25,10 +25,10 @@ examples/snapshot_order.spock:33 && -> ||
 # Equivalent mutants in tcp's two_peers (Peer = {a, b}): these actions use `remote` only in
 # `local != remote`, so `local == remote` picks the other parameter for each `local` and the
 # successors are the same.
-specs/tcp.spock:91 != -> ==
-specs/tcp.spock:101 != -> ==
-specs/tcp.spock:121 != -> ==
-specs/tcp.spock:176 != -> ==
-specs/tcp.spock:231 != -> ==
-specs/tcp.spock:238 != -> ==
-specs/tcp.spock:245 != -> ==
+specs/tcp.spock:104 != -> ==
+specs/tcp.spock:114 != -> ==
+specs/tcp.spock:137 != -> ==
+specs/tcp.spock:203 != -> ==
+specs/tcp.spock:279 != -> ==
+specs/tcp.spock:289 != -> ==
+specs/tcp.spock:299 != -> ==

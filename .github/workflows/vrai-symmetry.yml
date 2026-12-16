@@ -1,0 +1,60 @@
+name: Experimental symmetry reference
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registration-digest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: just --justfile research/vrai-symmetry/justfile registration-digest
+
+  keep-reference:
+    needs: registration-digest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    container:
+      image: ubuntu:24.04
+      options: --memory=12g --memory-swap=12g
+    defaults:
+      run:
+        shell: bash
+        working-directory: research/vrai-symmetry
+    steps:
+      - name: Prepare hosted runner
+        working-directory: /
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Build the checked-out Spock CLI
+        run: just build
+      - name: Check frozen model, then verify reference controls and schedules
+        run: just keep-reference
+      - name: Archive reference evidence including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keep-reference-${{ github.run_id }}-${{ github.run_attempt }}
+          path: research/vrai-symmetry/results/
+          if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [registration-digest, keep-reference]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

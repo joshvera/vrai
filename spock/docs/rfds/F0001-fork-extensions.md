@@ -318,6 +318,46 @@ invariant: the engine looks for a state where `any args { goal }` holds and repo
 shortest behavior to it, plus the arguments. The JSON adds, per goal, the action, the
 require's index and source span, the behavior, and the probe input.
 
+### Experimental whole-action refusals (#418, proposed)
+
+**Baseline at `8c0dee0f`.** Legacy `--cover guards` already seeks refusals per condition
+(unique cause, then short circuit). `requires::can_probe` skips a method or caller if
+`Program::does_op` finds a committing operation anywhere below it. In the
+[MEMBERSHIP fixture](../../crates/spock_engine/tests/negated_guards.rs), removing a
+nonleader makes its campaign guard false. With `Storage.save` after the guard, neither
+`offer` nor `campaign` passes that filter. Replacing just the save with the unchanged
+disk yields a campaign probe for the removed node.
+
+[The inventory](https://github.com/vrai-lang/vrai/actions/runs/49791373212) found
+**8 of 1,096 guarded inputs excluded**. The other 1,088 have goals, regardless of
+reachability. Three source methods account for all eight exclusions. In `keyed_log`,
+`write` and `bump` each occur in `mem` and `tail`. In `token_ring`, `pass` occurs in
+`bag`, `fifo`, `lossy` and `live`.
+
+`just negated-guards-test` parses every `.spock` file under Spock's `specs` and
+`examples` (165 files, 286 models lowered). Seven models could not lower due to ghost
+fields, generic functions, struct patterns or an unbound constant. None uses effects.
+Count distinct guard goal action IDs per file and model. Compare the ordinary plan
+with a planning-only copy marking operations as noncommitting constructors, keeping
+handlers excluded. Every added action itself has `does_op` in the original program.
+The inventory never executes the modified copy.
+
+**Contract.** Explicit experimental coverage only, outside `generate` and default walks.
+Give each guarded input action one goal. Find a shortest legal prefix (possibly empty)
+where `next` offers the original call through its wrappers and argument domains. Evaluate
+whole guards in order, stopping at the first false guard. No alternative may accept the
+same input and arguments. Undefined guards, empty choices and invalid arguments do not
+establish refusal. [F0005](F0005-constraints-in-opportunities.md) constraints bound the
+prefix and cannot cause refusal. Report budget exhaustion separately from unreachability.
+
+The final attempt is separate from model transitions. Establish refusal **before any
+operation fires**, including in callers. Under [F0014](../../../docs/F0014-effects-and-certificates.md)
+an operation commits its continuation to completing the step. Never run the successful
+continuation and discard its effects. If ruling out acceptance requires an operation,
+report the goal as unsupported. On replay, require a nonempty set of states consistent
+with the observed prefix and refusal in all of them. Record acceptance versus refusal
+separately from oracle hits.
+
 ### Case files
 
 Every goal in the JSON has an `id`: twelve hex digits of a digest of the model's name, the

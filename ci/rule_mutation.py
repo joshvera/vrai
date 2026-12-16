@@ -121,7 +121,8 @@ def parity(output: str, code: int) -> str | None:
 CARGO = ["cargo", "+1.97", "build", "--profile", "gate", "--locked"]
 DUMP = Path("target/gate/examples")
 FAST = ["specs_hour_clock__hc2", "specs_history_idioms__clean",
-        "specs_increment_seq__seq_threads", "specs_lost_update__two_procs"]
+        "specs_increment_seq__seq_threads", "specs_lost_update__two_procs",
+        ".._ci_rules_arithmetic_boundaries__boundaries", ".._ci_rules_declared_bounds__upper_bound"]
 
 
 class BuildError(RuntimeError):
@@ -167,12 +168,33 @@ def executable_only(package: Path) -> None:
     config.write_text(text.replace(setting, "precompileModules = false"))
 
 
+# Only this rule admits an invalid Nat at the -1 boundary. Keep the
+# ordinary typed sampler and its coverage counts unchanged.
+NEGATIVE_NAT = "expr.minus-one.Model.tyOk.b6134e2427f5.1"
+
+
+def nat_witness(output: str) -> str | None:
+    lines = output.splitlines()
+    if lines == ["Nat(-2) = false", "Nat(-1) = false", "Nat(0) = true"]:
+        return None
+    if lines == ["Nat(-2) = false", "Nat(-1) = true", "Nat(0) = true"]:
+        return "Nat declared type at -1: expected false, translator true"
+    raise ValueError(f"incomplete or unexpected Nat boundary: {output[-500:]}")
+
+
+def negative_nat(root: Path) -> str | None:
+    output = build(root / PIPELINE, ["lake", "env", "lean", "-j1", "scripts/NegativeNat.lean"])
+    print(output, end="", flush=True)
+    return nat_witness(output)
+
+
 def translation(root: Path, work: Path, suite: str):
     """Freeze the graph and model inventory before mutating either translator."""
     spock = root / "spock"
     pipeline = root / PIPELINE / ".lake/build/bin/pipeline"
     specs = sorted(str(f.relative_to(spock)) for d in ["specs", "examples"]
                    for f in (spock / d).rglob("*.spock"))
+    specs += ["../ci/rules/arithmetic_boundaries.spock", "../ci/rules/declared_bounds.spock"]
     graphs, ir, baseline = work / "graphs", work / "ir", work / "baseline"
     executable_only(root / PIPELINE)
     build(root / PIPELINE, ["lake", "build", "pipeline"], 1800)
@@ -204,6 +226,10 @@ def translation(root: Path, work: Path, suite: str):
             build_ir(spock, current, specs)
         else:
             build(root / PIPELINE, ["lake", "build", "pipeline"], 900)
+            if out.name == NEGATIVE_NAT:
+                witness = negative_nat(root)
+                if witness:
+                    return witness
         # Same pipeline diff and bounds. Stop only at a concrete witness.
         # A mutant cannot shrink the census by refusing a model.
         for name in order:
@@ -386,6 +412,8 @@ def run(shard: str, report: Path, rows: list[Mutant], expected: dict[str, str]) 
             if inventory(root) != rows:
                 raise ValueError("working rules differ from HEAD")
             compare = prepare(root, work, chosen[0].suite, replay)
+            if any(m.id == NEGATIVE_NAT for m in chosen) and negative_nat(root):
+                raise ValueError("clean Nat predicate admitted -1")
         except BuildError as exc:
             emit(baseline="build-error", detail=str(exc))
             return False

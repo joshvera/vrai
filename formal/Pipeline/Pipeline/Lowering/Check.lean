@@ -79,7 +79,7 @@ def eqPartE (c : TypedTLA.Cfg) (D : List TypedTLA.Var) (name : String) (l e : Ty
     { name, ok := false, diff := if p.ok then "normalisation" else p.diff }
 
 def aeqPartA (c : TypedTLA.Cfg) (D : List TypedTLA.Var) (name : String) (l e : TypedTLA.Action) : Part :=
-  if aeqA c D [] l e then { name, ok := true }
+  if Alias.aeqRight c D l e then { name, ok := true }
   else let p := partA name l e
     { name, ok := false, diff := if p.ok then "normalisation" else p.diff }
 

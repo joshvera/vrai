@@ -194,6 +194,17 @@ class RuleMutation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rules.pointwise(report, rc)
 
+    def test_only_minus_one_can_witness_the_nat_boundary(self):
+        self.assertIn(rules.NEGATIVE_NAT, {m.id for m in rules.inventory(rules.ROOT)})
+        clean = "Nat(-2) = false\nNat(-1) = false\nNat(0) = true\n"
+        changed = clean.replace("(-1) = false", "(-1) = true")
+        self.assertIsNone(rules.nat_witness(clean))
+        self.assertIn("-1", rules.nat_witness(changed))
+        for bad in ["", changed * 2, changed.splitlines()[1], changed.replace("true", "false"),
+                    changed.replace("false", "true"), changed + "unexpected\n"]:
+            with self.subTest(output=bad), self.assertRaises(ValueError):
+                rules.nat_witness(bad)
+
     def test_survivor_ledger_is_exact(self):
         ids = {"expr.add-sub", "walk.add-sub"}
         text = "expr.add-sub missing boundary in the corpus\n"

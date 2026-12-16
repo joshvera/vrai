@@ -1,0 +1,37 @@
+// Bounded counter from examples/effects/two_counters.spock, moved to the byte ceiling.
+// contracts.rs::check_input and Check/Contracts.lean::enumerate must exclude 255
+// before adding. The contradictory window must exhaust all 256 inputs.
+fn advance(n: u8) -> u8 { n + 1 }
+fn room(n: u8) -> Bool { n >= 253 && n < 255 }
+fn closed(n: u8) -> Bool { n >= 255 && n < 255 }
+fn successor(n: u8, result: u8) -> Bool { result == n + 1 }
+
+struct State { n: u8 }
+impl State {
+    action init() -> State { State { n: 253 } }
+    action next(self) -> State {
+        require room(self.n);
+        State { n: advance(self.n) }
+    }
+    fn high(self) -> Bool { self.n >= 253 }
+    fn done(self) -> Bool { self.n == 255 }
+}
+
+model counter {
+    init = State::init;
+    next = State::next;
+    invariants = [State::high];
+    terminal = State::done;
+    contracts = [(advance, room, successor)];
+    expect = ok;
+}
+
+// The state machine is unchanged. Only the contract has no witness.
+model empty_window {
+    init = State::init;
+    next = State::next;
+    invariants = [State::high];
+    terminal = State::done;
+    contracts = [(advance, closed, successor)];
+    expect = ok;
+}

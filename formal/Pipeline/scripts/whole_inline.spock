@@ -1,0 +1,21 @@
+struct Other { enabled: Bool }
+struct Cell { count: Nat, enabled: Bool }
+impl Cell {
+    action start() -> Cell { Cell { enabled: true, count: 0 } }
+    action keep(self) -> Cell { self }
+    fn yes(self) -> Bool { true }
+    fn no(self) -> Bool { false }
+}
+model plain {
+    init = Cell::start;
+    next = Cell::keep;
+    constraints = [Cell::no, Cell::yes];
+    invariants = [Cell::yes, Cell::no, Cell::yes];
+}
+model quiet {
+    init = Cell::start;
+    next = Cell::keep;
+    constraints = [Cell::no, Cell::yes];
+    invariants = [Cell::yes, Cell::no, Cell::yes];
+    deadlock = false;
+}

@@ -58,17 +58,33 @@ partial def retype : TypedTLA.Ty → TypedTLA.Val → TypedTLA.Val
   | .seq t, .seq xs => .seq (xs.map (retype t))
   | _, v => v
 
+/-- Compare inline requests by the same one-based position as Spock, including
+named siblings in the count. Pairing formula shapes and evaluating their leaves
+does not establish a temporal verdict. Keep this out of `TFull.meaning`. -/
+private def diffProps (st : _root_.Surface.Check.St) (t : TFull) : E (List (String × Temp)) := do
+  let mut props := t.props.map fun (n, φ) => (n, φ.φ)
+  let refs := ((setting st "properties").map listOf).getD []
+  for (ref, i) in refs.zipIdx do
+    if (refPath ref).isOk then continue
+    let name := s!"property {i + 1}"
+    let cx : Cx := { st, unit := 0, fn := name }
+    let p ← trTemp st t.model.S 400 (fun _ => none) cx ref
+    props := props ++ [(name, p.φ)]
+  return props
+
 /-- The translator's reading of a model, for the diff against the IR. -/
-def reading (st : _root_.Surface.Check.St) (t : TFull) : Reading :=
+def reading (st : _root_.Surface.Check.St) (t : TFull) : E Reading := do
   let (preds, stepPreds) := predsOf st t.model.S
-  { model := t.model.M, state := t.state
+  let props ← diffProps st t
+  return {
+    model := t.model.M, state := t.state
     place := fun v => pure (retype t.model.S v)
     invNames := t.invNames.filter (· != typesName)
     types := ((t.invNames.zip t.model.M.invs).lookup typesName).toList
     preds, stepPreds
     constraintNames := t.constraintNames, stepConstraintNames := t.stepConstraintNames
     stepPropNames := t.stepPropNames, terminalName := t.terminalName
-    props := some (t.props.map fun (n, φ) => (n, φ.φ), t.propErrs) }
+    props := some (props, t.propErrs) }
 
 /-- The graph of the entry file `spec` in the exporter's output. -/
 def graphOf (graphs spec : String) : IO _root_.Surface.Graph := do
@@ -85,6 +101,6 @@ def trirdiff (g : _root_.Surface.Graph) (model : String) (prog : SpockIR.Program
     (maxStates samples seed : Nat) : Except String Tally := do
   let st ← Front.run g model
   let t ← trFull st
-  diffReading (reading st t) prog maxStates samples seed
+  diffReading (← reading st t) prog maxStates samples seed
 
 end Pipeline.Surface.Tr

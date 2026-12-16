@@ -482,6 +482,10 @@ experimental-spec-isolation-controls:
 experimental-spec-controls:
     python3 -B ci/spec_freeze_controls.py
 
+# Legacy guard coverage and the experimental refusal baseline (#418).
+negated-guards-test:
+    cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
+
 # F0027 reachable goal and fixed-budget flat cover baseline
 history-flat:
     cd spock && cargo +1.97 test --locked -p spock_engine --test history -- --nocapture

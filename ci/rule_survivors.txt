@@ -1,31 +1,8 @@
-# Experimental baseline from nightly 49679302660 attempt 1 at 3fc34fcd.
+# Experimental survivors from nightly 49679302660, reduced by 23 in run 49833581663 (#398).
 # Remove an entry when the suite kills it. Additions require a reason.
 # Equivalence here concerns evaluated range sets at the two existing consumers.
-expr.add-sub.Expr.rangeLen.939b7287e94b.1 [coverage gap] Inclusive [2,3] gives (3-2)+1 = 2. Subtraction gives 0.
-expr.add-sub.Expr.tr.a49e6eb8af99.1 [coverage gap] Sum x over a runtime singleton set {2}. The accumulator goes from 0 to -2 instead of 2.
-expr.drop-conjunct.Model.andsO.3f777c215bc4.1 [coverage gap] Two ranged fields, both 0..=1. At (0,2) the first check succeeds and the second fails. Dropping the tail accepts this state.
-expr.lt-le.Expr.rangeLen.98ca5653be05.1 [coverage gap] Inclusive equal bounds [2,2] give 1. The mutant takes the empty branch and gives 0.
-expr.lt-le.Expr.rangeMem.ad3f86b7ee1f.1 [coverage gap] For runtime exclusive h=3, l=0 and n=3, n < h is false but n ≤ h is true. Use a nonliteral bound to avoid normalization.
-expr.minus-one.Cx.exclBounds.918ebceb1501.1 [coverage gap] With a nonliteral upper bound evaluating to 3, subtracting 0 instead of 1 admits 3 into [0,3).
 expr.minus-one.Cx.exclBounds.918ebceb1501.2 [conditional] When the predecessor is out of i64 range, (1,0) becomes (0,0), a singleton instead of empty. Requires that fallback to be reached.
 expr.minus-one.Cx.exclBounds.b6134e2427f5.1 [equivalent] Fallback (1,0) becomes (1,-1). Both have hi < lo. Both consumers form the same empty range set.
-expr.minus-one.Cx.natParts.b6134e2427f5.1 [coverage gap] An Int-to-Nat option payload accepts -1 when the threshold falls to -1.
-expr.minus-one.Cx.toNat.b6134e2427f5.1 [coverage gap] A dynamic Int-to-Nat conversion accepts -1 when the threshold falls to -1.
-expr.minus-one.Expr.rangeLen.918ebceb1501.1 [coverage gap] Inclusive [2,3] should give 2. The changed adjustment gives 1.
-expr.minus-one.Expr.rangeLen.b6134e2427f5.1 [coverage gap] Reversed bounds [3,2] should give 0. The mutated empty case gives -1.
-expr.minus-one.Expr.rangeMem.ac7b91b32208.1 [coverage gap] For a literal exclusive upper bound 3 and lower bound 0, 2 is now excluded.
-expr.minus-one.Expr.tr.b6134e2427f5.1 [coverage gap] Negating variable x=2 uses 0-x = -2. Shifting the zero gives -3. A literal takes another path.
-expr.minus-one.Expr.tr.b6134e2427f5.3 [coverage gap] Sum x over a runtime singleton set {2}. The shifted initial accumulator gives 1 instead of 2. A closed set uses a separate fold.
-expr.minus-one.Model.tyOk.b6134e2427f5.1 [coverage gap] The declared Nat check now admits -1. A sample confined to well-typed Nat values cannot expose this.
 expr.plus-one.Cx.exclBounds.918ebceb1501.2 [equivalent] Fallback (1,0) becomes (2,0). Both have hi < lo. Both consumers form the same empty range set.
 expr.plus-one.Cx.exclBounds.b6134e2427f5.1 [conditional] When the predecessor is out of i64 range, (1,0) becomes (1,1), a singleton instead of empty. Requires that fallback to be reached.
-expr.plus-one.Cx.natParts.b6134e2427f5.1 [coverage gap] An Int-to-Nat option payload rejects 0 when the threshold rises to 1.
-expr.plus-one.Expr.rangeLen.918ebceb1501.1 [coverage gap] Inclusive [2,3] should give 2. The changed adjustment gives 3.
-expr.plus-one.Expr.rangeLen.b6134e2427f5.1 [coverage gap] Reversed bounds [3,2] should give 0. The mutated empty case gives 1.
-expr.plus-one.Expr.rangeMem.ac7b91b32208.1 [coverage gap] For a literal exclusive upper bound 3 and lower bound 0, 3 is now admitted.
-expr.plus-one.Expr.tr.b6134e2427f5.1 [coverage gap] Negating variable x=2 uses 0-x = -2. Shifting the zero gives -1. A literal takes another path.
-expr.plus-one.Expr.tr.b6134e2427f5.3 [coverage gap] Sum x over a runtime singleton set {2}. The shifted initial accumulator gives 3 instead of 2. A closed set uses a separate fold.
-expr.swap-branches.Cx.natMeet.dc6a632602d2.1 [coverage gap] An Int-to-Nat option payload Some(0) satisfies the guard. The swapped true branch selects unreachable instead of the value.
-expr.swap-branches.Expr.rangeLen.c093f0d2619e.1 [coverage gap] Inclusive [2,3] gives 2. Swapping branches gives 0.
-expr.swap-branches.Expr.tr.20f277ae2b2c.1 [coverage gap] Sum x over a runtime singleton set {2}. The swapped nonempty branch returns the initial 0 instead of recursing to 2.
 packed.add-sub.lower.lower_binary_syms.793ca101ea49.1 [packed replay risk] With x=0, x+1 gives 1 and x-1 gives -1. The latter violates bounded in the widening fixture. CPU replay on a packed violation can hide the difference. The original sweep did not record the replay flag. Compare replayed_on_cpu with the clean fixture.

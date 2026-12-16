@@ -127,6 +127,26 @@ table facts and builder checks. The concrete run is an executable observation.
 `whole-model-census` takes the path to `surface_ast_dump`, compares the parsed
 fixture to the Lean graph and matches exported model names against the inventory.
 
+**Inline actions (#248, experimental).** The separate
+[Records.inlineComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Inline.lean)
+theorem uses the same entry, model and checker identities. A model without a
+base supplies its complete behavior in unit zero. It declares init and next,
+then optional constraints, invariants and deadlock, in that order. Every
+reference needs a recorded site and source declaration. The checked state
+type fixes the layout. The theorem requires a sound grammar and coverage
+of the layout and bodies. It preserves repeated predicate occurrences,
+generated checks and the deadlock setting, which defaults to true.
+
+`experimental-whole-model` checks [two siblings](../formal/Pipeline/scripts/whole_inline.spock)
+and mutations of entries, action identity, predicate order and deadlock.
+The [fixture theorem](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/InlineExample.lean)
+assumes the recording check and observed table facts. `whole-model-refusals`
+compares the exported graph to the Lean fixture and checks the
+[inline census](research/whole-inline-frame.md). Six of the 217 models
+without a spec reference reach record checks, raising the combined count
+from 47 to 53 of 264. None of the six has the checked Nat/Bool layout required
+by the fixture grammar. This adds no whole-model admissions to that grammar.
+
 At `3fb88152`, 47 of 264 models reached the record checks with matching checker
 identities. Of those, 15 failed record count and 32 failed field layout. The
 other 217 models lacked an explicit spec reference. No model qualified.
@@ -137,6 +157,29 @@ were file count (43), model list (142), spec count (66) and record layout (13).
 The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
+
+**Atom declarations (#248, experimental).**
+[Records.atomsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomFrame.lean)
+covers inline models with one or more bindings for local abstract types.
+It checks the full ordered model entries. Only atom bindings are separated
+when reading the requests. Each binding keeps its position, identifiers,
+spans and ordered labels. The checker fixes the type ID, owner and every
+label's list of type and index pairs. Distinct types can share a spelling.
+
+[AtomDomains](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
+gives each type the atom layout and a domain numbered from zero. The theorem
+requires the ordinary numbering and excludes symmetry, constants and bases.
+It still requires independent record and body coverage. The
+[fixture proof](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomExample.lean)
+uses recording facts to pin the initial choice and its returned field in
+two siblings. A label permutation leaves the numeric domain unchanged,
+so the controls check the original label order independently.
+
+The hosted `whole-model-refusals` gate checks the 75 models whose first
+extra entry is an atom binding. Of those, 55 encounter constants next and
+eight reach record checks. That raises the combined count from 53 to 61
+of 264. None of the eight has the fixture grammar's single atom field.
+[The design](research/whole-atoms-frame.md) describes the proof boundary.
 
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
@@ -220,6 +263,23 @@ resolution to check that translation fails. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
 
+**Experimental imported refinements (#248).**
+Changing a receiver mapping can leave the accepted concrete model unchanged.
+[Racy.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Racy.lean)
+and [Peterson.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Peterson.lean)
+pair that model with the exact result of `trRefine st 0`. Given the
+[source selection and recording facts](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Frame.lean),
+each theorem derives both translations. The concrete result still lists
+`["refines"]` as ignored. The second translation supplies the same model,
+the imported spec with its own generated checks, and the typed mapping.
+This proves translation even for the racy increment, which can lose an update.
+
+The [census](../formal/Pipeline/scripts/WholeRefinementTest.lean) in
+`whole-model-refusals` counts these two witnesses separately from the
+two `Whole.Records` witnesses with an empty ignored list. It checks the
+input tables and exact outputs on the original graphs, removes action
+and mapping resolutions, changes the mapping, and drops the request.
+
 **Experimental stateless model (#248).**
 [SumsEven.complete](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Model.lean)
 covers the original `specs/sums_even.spock mc` graph with variable integer
@@ -236,6 +296,22 @@ range or establish either assumption.
 a child overriding an inherited value. `whole-model-refusals` checks the
 parser graph and recording facts before counting this instance separately
 from the two-action filter. Synthetic models never enter the count.
+
+**Experimental recursive assumption (#248).**
+[CarTalk.complete](../formal/Pipeline/Pipeline/Surface/Tr/CarTalk/Model.lean)
+uses the same stateless assembly for `specs/car_talk_puzzle.spock model_1`.
+Given a successful recording check and explicit table facts, it proves
+acceptance and exact typed translation of the effective tuple equality.
+Both calls to `pow` inline once. Their recursive bodies unpack the argument
+pair under fresh names. The exponents, expected pair, base case, decrement
+and multiplication or addition can vary at fixed source sites.
+
+`experimental-sums-even` audits both proofs. `whole-model-refusals` checks
+the parser graph, recording facts and translated result, then runs mutations
+including a separate selection of a modified sibling. Only the original
+`model_1` counts. Its expression uses literals independently of the effective
+bindings of `N` and `P`. Translation establishes neither termination nor
+the truth of the equality.
 
 The [diagnostic](research/whole_model.py) records all applicable baseline
 structural refusals and feature families per model. It follows effective
@@ -599,6 +675,17 @@ Rust takes the inductive proof path and finds integer overflow in `State::subset
 The expression `(idx + 1) * best_len` can exceed the signed 64-bit range before
 division. The model deliberately leaves sizes unbounded. It does not declare an
 expected overflow.
+
+The temporal inventory keeps all 29 models added in Spock 0.18. For the 13 static-only
+models, `trcensus` uses `checkStatic` to resolve requests and compares their names with Rust
+IR. Only ordinary `accept` can supply a translated model. For the seven without concrete IR,
+`unlowered` pins both refusal messages and lists named safety requests from the source
+without giving either checker credit. Imports, spec expansion, laws, temporal requests
+and refinements cannot use that path. A missing IR for a successfully lowered model still
+fails. The four inline temporal requests in `ddmin` run through both CLIs. The
+pointwise diff translates each inline formula by its position among all requests,
+compares its shape and evaluates its predicates against the IR. This does not prove
+eventual completion. Lean's temporal verdict still refuses the inline request.
 
 Phase A (no M3 dependency):
 
