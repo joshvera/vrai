@@ -429,6 +429,17 @@ private def setContains (g : Graph) (st : Check.St) : Except String Unit := do
   -- A different request must not borrow this observation.
   if (Budget.measure probe { read.pos with item := 1 } q).isSome then
     throw "accepted a read from a different item"
+  -- Reuse one recorded site as both operands of equality. trBinary
+  -- charges different budgets on the two sides. Replaying the first
+  -- hit for both positions would silently give the wrong second answer.
+  let [.mk _ arg] := args | throw "missing constant argument"
+  let eq : SExpr := .mk (.binary .eq arg arg) body
+  let both : SExpr := .mk (.call op [.mk none (.mk (.closure ps eq) clo)]) outer
+  let repeated := { f with body := .mk [] both loc }
+  let alias := { st with fnDefs := st.fnDefs.insert key (repeated,u) }
+  discard (trProp alias S ref)
+  let .error (.ambiguous p) := trace g alias 20000 | throw "aliased lookup escaped"
+  unless p.group == "properties" && p.item == 2 do throw "wrong ambiguous read"
 
 def differential (g : Graph) : Except String Unit := do
   unless g.models.length == 10 do throw "joint fixture model count"

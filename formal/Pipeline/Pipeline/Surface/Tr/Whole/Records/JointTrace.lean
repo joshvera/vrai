@@ -28,6 +28,7 @@ structure Use where
   active : List String
   fuel : Nat
   payload : Payload
+  restart : Option (String × Nat)
   deriving BEq, Repr
 
 def slotOf (st : Check.St) (key : String) : Option Nat :=
@@ -66,7 +67,8 @@ def budget (st : Check.St) (w : Work) : Option Nat :=
 def emit (st : Check.St) (w : Work) : List Use :=
   (event st w).toList.map fun (s,payload) =>
     ⟨st.model.name.text,w.pos,w.unit,s,query st w,
-     (target st w).map (fun t => (t.work.unit,t.decl)),w.scope,w.active,(budget st w).getD 0,payload⟩
+     (target st w).map (fun t => (t.work.unit,t.decl)),w.scope,w.active,
+     (budget st w).getD 0,payload,w.restart⟩
 
 /-- Recursive pure calls still emit their site and evaluate their arguments.
 A cycle through a constant or an action is an error instead. -/
@@ -81,6 +83,7 @@ inductive Problem where
   | cycle (p : Position)
   | exhausted (p : Position)
   | unobserved (p : Position)
+  | ambiguous (p : Position)
   deriving Repr, BEq
 
 private def structuralProblem (st : Check.St) (w : Work) : Option Problem := Id.run do
@@ -119,8 +122,32 @@ def walk (st : Check.St) :
     | some err => .error err
     | none => (walk st n (visitKids st w ++ ws)).map (emit st w ++ ·)
 
-def trace (g : Graph) (st : Check.St) (steps : Nat) :=
-  walk st steps (ordered g st)
+private def route (x : Use) : Option String × List Nat :=
+  match x.restart with
+  | some (k,n) => (some k,x.pos.path.drop n)
+  | none => (none,x.pos.path)
+
+/-- A replay stops at the first matching lookup. Do not borrow its
+budget for a second path to the same site within that item. Repeated
+references to a predicate are safe when they re-enter the same block
+at the same relative path. Each occurrence still has its full position. -/
+def ambiguous (xs : List Use) : Option Position := Id.run do
+  let mut seen : Std.HashMap (String × Nat × Nat × Key) (Option String × List Nat) := {}
+  for x in xs do
+    let .constant .. := x.payload | continue
+    let some q := x.lookupKey | continue
+    let address := (x.pos.group,x.pos.entry,x.pos.item,q)
+    if let some old := seen.get? address then
+      if old != route x then return some x.pos
+    seen := seen.insert address (route x)
+  return none
+
+def trace (g : Graph) (st : Check.St) (steps : Nat) : Except Problem (List Use) :=
+  match walk st steps (ordered g st) with
+  | .error e => .error e
+  | .ok xs => match ambiguous xs with
+    | none => .ok xs
+    | some p => .error (.ambiguous p)
 
 /-- The derivation records the whole work list. Neither a caller-chosen
 subsequence nor a successful trace equation is a constructor. -/
@@ -255,13 +282,15 @@ structure TraceCovered (g : Graph) (st : Check.St)
   split : IndexedSplit st.model.entries j
   clear : Clear g st
   visits : ∃ n, Visits st (ordered g st) n xs
+  distinctRoutes : ambiguous xs = none
 
 variable {j : Inventory}
 
 theorem TraceCovered.trace_eq (h : TraceCovered g st j xs) :
     ∃ n, ∀ extra, trace g st (extra + n) = .ok xs := by
   obtain ⟨n,v⟩ := h.visits
-  exact ⟨n,v.run⟩
+  refine ⟨n,fun extra => ?_⟩
+  simp only [trace,v.run extra,h.distinctRoutes]
 
 theorem uses_unique (a : TraceCovered g st j xs)
     {other : Inventory} (b : TraceCovered g st other ys) : xs = ys := by

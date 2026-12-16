@@ -60,6 +60,9 @@ structure Work where
   active : List String := []
   fuel : Nat := 1000
   stamp : Option Stamp := none
+  /-- A named temporal predicate starts a fresh trBlockAt. Distinguish
+  its internal path from the path of the formula referring to it. -/
+  restart : Option (String × Nat) := none
 
 def Work.temporal (w : Work) := w.mode == .property || w.mode == .trTemp
 
@@ -302,7 +305,8 @@ def target (st : Check.St) (w : Work) : Option Target := do
           | _ => w.fuel - 2
         w.body .inlineFn fuel f
     let child := { body with
-      unit := u, inst := some k, active := k::w.active,
+      unit := u, inst := some k, active := k::w.active
+      restart := if w.mode == .trTemp then some (k,w.pos.path.length) else w.restart
       stamp := some (k,u,f.span.lo,f.span.hi,some k,body.mode) }
     return ⟨k,f.span,child,f.kind == .fn⟩
   | .const k =>
