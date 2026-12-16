@@ -1,6 +1,7 @@
 import Pipeline.Surface.Tr.Preservation.SelectorControl
 import Pipeline.Surface.Tr.Preservation.PureDecl
 import Pipeline.Surface.Tr.Preservation.SelectedForest
+import Pipeline.Surface.Tr.Preservation.ForestStep
 
 /-! # Experimental #249, selection on relocated declarations and forests -/
 
@@ -32,5 +33,24 @@ theorem selected_labels :
       ¬ SelectedForest g other.key (fun _ => [7]) 3 9 := by
   obtain ⟨_,yes,_,no⟩ := selected_control other
   exact ⟨yes,no⟩
+
+/-- Ordered duplicates survive a masked child and a guard error. The
+error bit distinguishes the two on the same accepted model. -/
+theorem forest_budget :
+    let g := graphAt other [] (choice liftSteps)
+    bounded g "demo" = none ∧ ∃ t, accept g other.key = .ok t ∧
+      t.model.M.evA (targetEnv (SpockIR.i64max-1)) t.model.M.next = ([.int 7,.int 7],false) ∧
+      t.model.M.evA (targetEnv SpockIR.i64max) t.model.M.next = ([.int 7,.int 7],true) := by
+  intro g
+  obtain ⟨_,_,t,_,_,ok,_,stable⟩ := forestJointControl other
+  obtain ⟨_,_,_,masked,failed,same⟩ := stable 19 (by decide)
+  exact ⟨by decide +kernel,t,ok,(same _).symm.trans masked,(same _).symm.trans failed⟩
+
+/-- The receiver conjunction uses the supplied lookup table only. -/
+theorem forest_pair :
+    ForestStep.Matches other ForestStep.positive 1 ([0,2,0].map (row "n"),false) ∧
+    ForestStep.Matches other ForestStep.failing 1 ([0,0].map (row "n"),true) ∧
+    ForestStep.Matches other ForestStep.failing 2 ([0,0].map (row "n"),false) :=
+  ⟨(ForestStep.receiver_control other).2.1, ForestStep.error_control other⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.SelectorControl

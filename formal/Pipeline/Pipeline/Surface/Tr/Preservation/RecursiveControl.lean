@@ -31,7 +31,7 @@ private theorem example_shape (b : Int) :
     (.leaf (.lit 141 1) (.guard 151 206 b (.leaf (.shift 167 i64min) .nil)
       (.leaf (.lit 207 1) .nil))) (.leaf (.lit 219 1) .nil))
 
-private theorem reached (v : Valid (exampleGraph b) "demo" src) :
+private theorem reached {req : InputFile} (v : Valid (graphAt req [] (choice (exampleArms b))) req.key src) :
     sourceReach src (row "n" (-3)) := by
   obtain ⟨reset,_,_,pred⟩ := ScalarDemo.fixed (ss := []) (e := choice (exampleArms b)) v
   have zero : sourceReach src (row "n" 0) := by

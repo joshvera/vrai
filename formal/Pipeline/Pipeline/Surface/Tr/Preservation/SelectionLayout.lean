@@ -30,4 +30,19 @@ theorem moved_outcomes :
   simp only [← bounded_iff,← Option.isSome_iff_exists]
   decide +kernel
 
+/-- Move the signed input and compare its translation with the fixed
+strict and non-strict actions. The dump still names the original model. -/
+theorem signed_selection :
+    let f := {LexicalGuard.FileSites.wide with owner := 41, exterior.selection := other}
+    bounded (inputAt f) "demo" = none ∧ (Dump.tree .lt).model.name ≠ other.key ∧
+      ∃ src t, Valid (inputAt f) other.key src ∧ accept (inputAt f) other.key = .ok t ∧
+        Pipeline.Lowering.checkLowering (LexicalGuard.ThreeArm.run true) t.model.M = true ∧
+        Pipeline.Lowering.checkLowering (LexicalGuard.ThreeArm.run false) t.model.M = false ∧ LexicalGuard.SourceSafe src := by
+  intro f
+  have ok : (bounded (inputAt f) other.key).isSome := by decide +kernel
+  obtain ⟨src,h⟩ := Option.isSome_iff_exists.mp ok
+  have v := bounded_iff.mp h
+  obtain ⟨t,a,_,_,yes,no,_,_,safe⟩ := checked_at (f := f) v
+  exact ⟨by decide +kernel,by decide +kernel,src,t,v,a,yes,no,safe⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.SelectorControl

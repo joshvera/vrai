@@ -49,8 +49,8 @@ theorem plain (layout : Layout s id cx "n") (body : Body id "n" cx Γ 4 10 [] e)
 
 /-- One selected translation, with the entire ordered list and error bit
 preserved for every input, including inputs outside the reachable set. -/
-theorem selected {es leaf} {st : Check.St}
-    (shape : Forest leaf anyAt es) (v : Valid (graph [] (choice es)) "demo" src)
+theorem selected {req : InputFile} {es leaf} {st : Check.St}
+    (shape : Forest leaf anyAt es) (v : Valid (graphAt req [] (choice es)) req.key src)
     (pureState : st.effects = [])
     (one : ∀ {a}, leaf a → AtArm src.layout (Capture.stepCx st) a) :
     ∃ t, stepActOf st .int src.next.resolved Γ true = .ok t ∧ ∀ n,
@@ -67,7 +67,7 @@ theorem selected {es leaf} {st : Check.St}
     choice_step (k := 997) ⟨114,230⟩ (fun a mem => all a mem (each a mem) (by decide) (by decide))
   obtain ⟨a,built,agree⟩ := ok
   have decl := next_decl (ss := []) (e := choice es) v
-  have role := (Witness.select_methods (i := implementation [] (choice es)) v).roles.next
+  have role := (Witness.select_methods (i := implementation [] (choice es)) (template v)).roles.next
   refine ⟨a, ?_, fun n => ?_⟩
   · rw [selected_block (i := implementation [] (choice es)) (ss := []) (e := choice es)
       (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl]) pureState]
@@ -170,13 +170,13 @@ theorem withPair (layout : Layout s id cx "n") (h : WithPair id cx e) :
   simp only [blockAt,trA.eq_def]
   exact trBody
 
-theorem paired {es} {st : Check.St}
+theorem paired {req : InputFile} {es} {st : Check.St}
     (shape : Forest (WithPair id (Capture.stepCx st)) anyAt es)
-    (v : Valid (graph [] (choice es)) "demo" src)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (layout : Witness.Action.Layout id (Capture.stepCx st)) :
     ∃ t, stepActOf st .int src.next.resolved Γ true = .ok t ∧ ∀ n,
       Same "n" (successors src (row "n" n)) (evalActionM elabCfg (targetEnv n) t.a) := by
-  have sel := Witness.select_methods (i := implementation [] (choice es)) v
+  have sel := Witness.select_methods (i := implementation [] (choice es)) (template v)
   have l : Layout src.layout id (Capture.stepCx st) "n" := by
     refine ⟨sel.fields, ⟨layout.plain, ?_⟩, rfl⟩
     rw [sel.state]
@@ -221,28 +221,28 @@ private theorem shape {r} (h : r = positive ∨ r = failing) :
       positive, failing]
     simp <;> rfl
 
-def Matches (r : SExpr) (n : Int) (out : Raw) : Prop :=
-  ∃ src t, Valid (graph [] (choice (sample r))) "demo" src ∧
+def Matches (req : InputFile) (r : SExpr) (n : Int) (out : Raw) : Prop :=
+  ∃ src t, Valid (graphAt req [] (choice (sample r))) req.key src ∧
     stepActOf table .int src.next.resolved Γ true = .ok t ∧
     successors src (row "n" n) = out ∧ Same "n" out (evalActionM elabCfg (targetEnv n) t.a)
 
-private theorem matches_of {r n out} (h : r = positive ∨ r = failing)
-    (obs : observed (graph [] (choice (sample r))) n out) : Matches r n out := by
+private theorem matches_of {req : InputFile} {r n out} (h : r = positive ∨ r = failing)
+    (obs : observed (graphAt req [] (choice (sample r))) n out req.key) : Matches req r n out := by
   obtain ⟨src,v,rfl⟩ := obs
   obtain ⟨t,built,same⟩ := paired (shape h) v ⟨⟨rfl,rfl,rfl,rfl⟩,rfl⟩
   exact ⟨src,t,v,built,rfl,same n⟩
 
-theorem receiver_control :
-    Matches positive 0 ([0,0].map (row "n"), false) ∧
-    Matches positive 1 ([0,2,0].map (row "n"), false) ∧
-    Matches positive 2 ([0,0].map (row "n"), false) := by
+theorem receiver_control (req : InputFile := .demo) :
+    Matches req positive 0 ([0,0].map (row "n"), false) ∧
+    Matches req positive 1 ([0,2,0].map (row "n"), false) ∧
+    Matches req positive 2 ([0,0].map (row "n"), false) := by
   refine ⟨matches_of (.inl rfl) ?_,matches_of (.inl rfl) ?_,matches_of (.inl rfl) ?_⟩
-  all_goals rw [observed_iff]; decide +kernel
+  all_goals rw [observed_iff,bounded_at]; decide +kernel
 
-theorem error_control :
-    Matches failing 1 ([0,0].map (row "n"), true) ∧
-    Matches failing 2 ([0,0].map (row "n"), false) := by
+theorem error_control (req : InputFile := .demo) :
+    Matches req failing 1 ([0,0].map (row "n"), true) ∧
+    Matches req failing 2 ([0,0].map (row "n"), false) := by
   refine ⟨matches_of (.inr rfl) ?_,matches_of (.inr rfl) ?_⟩
-  all_goals rw [observed_iff]; decide +kernel
+  all_goals rw [observed_iff,bounded_at]; decide +kernel
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ForestStep

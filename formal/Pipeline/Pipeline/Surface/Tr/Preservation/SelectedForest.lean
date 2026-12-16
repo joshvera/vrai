@@ -360,8 +360,7 @@ theorem selected_control (req : InputFile := .demo) :
       (fun n => gate n 1 1 [n+2] ++ [7,7]) 7 19 ∧
     Forest [result 185 7] (fun _ => [7]) 3 9 ∧
     ¬ SelectedForest (graphAt req [] (choice liftSteps)) req.key (fun _ => [7]) 3 9 := by
-  obtain ⟨src,_,_,base,_⟩ := forestControl
-  have v := reselect req base
+  obtain ⟨src,_,_,v,_⟩ := forestControl req
   have selected : Selected src liftSteps := by
     refine ⟨⟨114,230⟩,⟨112,233⟩,?_⟩
     rw [next_decl (ss := []) (e := choice liftSteps) v] <;> rfl

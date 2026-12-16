@@ -1,4 +1,5 @@
 import Lean.Util.CollectAxioms
+import Lean.Util.FoldConsts
 import Pipeline.Surface.Tr.Preservation.RecordReordered
 import Pipeline.Surface.Tr.Preservation.MixedExamples
 import Pipeline.Surface.Tr.Preservation.Match
@@ -79,6 +80,44 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRDual
 import Pipeline.Surface.Tr.Preservation.ScalarIRFrames
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
+
+-- These helpers operate on syntax, layouts or checker state. Follow their
+-- Pipeline dependencies so an alias for the demo graph is visible too.
+-- The check covers the two literal inputs. Computed spellings can escape it.
+open Lean in
+private def fixedInput (env : Environment) (roots : List Name) : CoreM (Option Name) := do
+  let mentions (e : Expr) := (e.find? fun e => match e with
+    | .lit (.strVal s) => s == "demo" || s == "capture.spock"
+    | _ => false).isSome
+  let mut seen : NameSet := {}
+  let mut work := roots
+  while !work.isEmpty do
+    let n :: rest := work | break
+    work := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some c := env.find? n | throwError "Unknown helper {n}"
+    if mentions c.type || (c.value? (allowOpaque := true)).any mentions then return some n
+    for dep in c.getUsedConstantsAsSet do
+      if let some i := env.getModuleIdxFor? dep then
+        if Lean.Name.isPrefixOf `Pipeline env.header.moduleNames[i.toNat]! then work := dep :: work
+  return none
+
+#eval show Lean.CoreM Unit from do
+  let env ← Lean.getEnv
+  let helpers := [`Branch, `ChoiceArm, `ChoiceBounds, `ChoiceBridge, `ChoicePlan, `CopyInput,
+    `Direct, `Frames, `GuardedPrefix, `GuardedRead, `GuardedSeries, `Guards, `LexicalGuard,
+    `LocalScope, `Operands, `OrderedArms, `PureRecord, `Readings, `ReceiverOperand, `Recording,
+    `RecursiveNumbers, `ScalarIR, `Scoped]
+  let mut roots := []
+  for leaf in helpers do
+    let mod := `Pipeline.Surface.Tr.Preservation ++ leaf
+    let some i := env.getModuleIdx? mod | throwError "Missing helper module {mod}"
+    roots := env.header.moduleData[i.toNat]!.constNames.toList ++ roots
+  if let some n ← fixedInput env roots then throwError "Fixed selection through {n}"
+  if (← fixedInput env [``Pipeline.Surface.Tr.Fragment.Preservation.Cases.graph]).isNone then
+    throwError "Missed fixed selection through the original graph"
+  IO.println s!"Checked {helpers.length} helper modules for fixed selection"
 
 namespace Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
 open TypedTLA
@@ -372,15 +411,15 @@ namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Re
 open TypedTLA
 open SpockIR (i64max)
 
-example : Forms := forestLift
+example (req : InputFile) : Forms req := forestLift
 
-example {es f D K} {src : Source}
-    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src)
+example {req : InputFile} {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src)
     (depth : D ≤ 16) (fuel : K ≤ 1000) :
     ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
-      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
       Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
-      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      accept (graphAt req [] (choice es)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src last t ∧ t.model.S = .int ∧
       (∀ d k, D ≤ d → K ≤ k →
         Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ∧
@@ -393,12 +432,12 @@ example {es f D K} {src : Source}
               (evalActionM elabCfg (targetEnv n) a.a) :=
   forestJoint forest v depth fuel
 
-example {es f D K} {src : Source}
-    (forest : Forest es f D K) (v : Valid (graph [] (choice es)) "demo" src) :
+example {req : InputFile} {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src) :
     ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
-      Front.run (graph [] (choice es)) "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
       Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
-      accept (graph [] (choice es)) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      accept (graphAt req [] (choice es)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src last t ∧ t.model.S = .int ∧
       (∀ d k, Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ↔ D ≤ d ∧ K ≤ k) ∧
       (∀ d k, D ≤ d → K ≤ k →
@@ -422,7 +461,7 @@ example :
       successors src (row "n" (-1)) = ([1,7,7].map (row "n"),false) ∧
       successors src (row "n" (i64max-1)) = ([7,7].map (row "n"),false) ∧
       successors src (row "n" i64max) = ([7,7].map (row "n"),true) :=
-  forestControl
+  forestControl .demo
 
 example :
     ∃ src last t, Valid (graph [] (choice liftSteps)) "demo" src ∧
@@ -434,7 +473,7 @@ example :
         evalActionM elabCfg (targetEnv (i64max-1)) a.a = ([.int 7,.int 7],false) ∧
         evalActionM elabCfg (targetEnv i64max) a.a = ([.int 7,.int 7],true) ∧
         ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next :=
-  forestJointControl
+  forestJointControl .demo
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
 
@@ -451,7 +490,7 @@ example {req : InputFile} {ss e ps xs src} (h : Trace ss e ps xs) (v : Valid (gr
 -- coordinates must recover (7,19), and neither one-short pair works.
 example : ∃ st id, ∀ d k,
     Body id "n" (Capture.stepCx st) Γ d k [] (choice liftSteps) ↔ 7 ≤ d ∧ 19 ≤ k := by
-  obtain ⟨_,st,id,_,_,_,exactPair,shortD,shortK,_⟩ := forestControl
+  obtain ⟨_,st,id,_,_,_,exactPair,shortD,shortK,_⟩ := forestControl .demo
   have left := exactPair.recombine 0 8 exactPair
   have right := exactPair.recombine 5 0 exactPair
   have joined : Body id "n" (Capture.stepCx st) Γ 7 19 [] (choice liftSteps) :=
@@ -825,6 +864,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Export.checked_for, ``ScalarDemo.recognized_for,
       ``read_methods_at, ``bounded_methods, ``method_template,
       ``SelectorControl.placement, ``SelectorControl.selected_labels,
+      ``SelectorControl.forest_budget, ``SelectorControl.forest_pair, ``SelectorControl.signed_selection,
       ``Corresponds.expansion_agreement,
       ``BlockAt.MethodSites.CorrespondsIn.expansion_agreement,
       ``ExpansionAgreement.deadlock, ``ExpansionAgreement.enabled,

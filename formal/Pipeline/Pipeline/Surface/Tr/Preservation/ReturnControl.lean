@@ -14,8 +14,8 @@ def readAt (x : String) (lo : Nat) : LocalRef :=
 
 namespace ChoiceList
 
-theorem atInput {g src ps t} (v : Valid g "demo" src) (c : Corresponds g src ps t)
-    (n : Int) (ns : List Int) (err : Bool) (seen : observed g n (ns.map (row "n"),err)) :
+theorem atInput {name : String} {g src ps t} (v : Valid g name src) (c : Corresponds g src ps t name)
+    (n : Int) (ns : List Int) (err : Bool) (seen : observed g n (ns.map (row "n"),err) name) :
     t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
   obtain ⟨_,u,run⟩ := seen
   obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))

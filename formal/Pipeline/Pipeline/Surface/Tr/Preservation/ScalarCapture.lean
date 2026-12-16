@@ -234,8 +234,8 @@ theorem safe_ir : IRSafe (ctx .lt) := by
     · exact ⟨_,disabled,here (by apply result; decide +kernel) (by simp)⟩
 
 theorem checked_at {f : FileSites} {src : Source}
-    (v : Valid (inputAt f) "demo" src) :
-    ∃ t, accept (inputAt f) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+    (v : Valid (inputAt f) f.exterior.selection.key src) :
+    ∃ t, accept (inputAt f) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       checkLowering (ctx .lt) t.model.M = true ∧ checkLowering (ctx .le) t.model.M = false ∧
       IRSafe (ctx .lt) ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
   obtain ⟨t,a,label,eq,agreement⟩ := exact_target v
@@ -251,20 +251,23 @@ theorem checked :
   obtain ⟨t,rest⟩ := checked_at v
   exact ⟨src, t, v, rest⟩
 
+/-- This recognizer checks a fixed dump, including its model name.
+Lowering alone (checked_at) does not establish matching names. -/
 theorem recognized_at {f : FileSites} {src : Source}
-    (v : Valid (inputAt f) "demo" src) {s} (ok : recognize s = some .lt) :
-    ∃ p c t, decode s = .ok p ∧ SpockIR.Ctx.load p = .ok c ∧
-      accept (inputAt f) "demo" = .ok t ∧ t.invNames = ["safe"] ∧ checkLowering c t.model.M = true ∧
+    (v : Valid (inputAt f) f.exterior.selection.key src) (name : (tree .lt).model.name = f.exterior.selection.key)
+    {s} (ok : recognize s = some .lt) :
+    ∃ p c t, decode s = .ok p ∧ p.model.name = f.exterior.selection.key ∧ SpockIR.Ctx.load p = .ok c ∧
+      accept (inputAt f) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧ checkLowering c t.model.M = true ∧
       IRSafe c ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
   obtain ⟨t,a,label,pass,_,rest⟩ := checked_at v
-  exact ⟨_,_,t,exact_decode.mp ok,loaded .lt,a,label,pass,rest⟩
+  exact ⟨tree .lt,_,t,exact_decode.mp ok,name,loaded .lt,a,label,pass,rest⟩
 
 theorem recognized {s} (ok : recognize s = some .lt) :
     ∃ p c src t, decode s = .ok p ∧ SpockIR.Ctx.load p = .ok c ∧ Valid input "demo" src ∧
       accept input "demo" = .ok t ∧ t.invNames = ["safe"] ∧ checkLowering c t.model.M = true ∧
       IRSafe c ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
   obtain ⟨src,v⟩ := valid
-  obtain ⟨p,c,t,decoded,loaded,rest⟩ := recognized_at v ok
+  obtain ⟨p,c,t,decoded,_,loaded,rest⟩ := recognized_at v rfl ok
   exact ⟨p, c, src, t, decoded, loaded, v, rest⟩
 
 

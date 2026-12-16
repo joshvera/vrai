@@ -398,6 +398,7 @@ experimental-preservation:
     Cases.ScalarDemo.Export.checked_for Cases.ScalarDemo.recognized_for
     Cases.read_methods_at Cases.bounded_methods Cases.method_template
     Cases.SelectorControl.placement Cases.SelectorControl.selected_labels
+    Cases.SelectorControl.forest_budget Cases.SelectorControl.forest_pair Cases.SelectorControl.signed_selection
     Cases.Corresponds.expansion_agreement
     Cases.BlockAt.MethodSites.CorrespondsIn.expansion_agreement
     Cases.ExpansionAgreement.deadlock Cases.ExpansionAgreement.enabled
@@ -1846,12 +1847,12 @@ experimental-preservation:
             reuse[name] = required
     audits.extend(reuse)
 
-    if len(reuse) != 321 or len(set(audits)) != 1631 or len(set(observations)) != 709:
+    if len(reuse) != 321 or len(set(audits)) != 1634 or len(set(observations)) != 709:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
     expected = Counter(prefix + name for name in audits)
-    expected.update(observations + [mutation])
+    expected.update(observations + [mutation, "Checked 23 helper modules for fixed selection"])
     seen = Counter()
     mismatches = []
     for line in sys.stdin:
