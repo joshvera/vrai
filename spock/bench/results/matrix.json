@@ -1,0 +1,6807 @@
+{
+  "schema": 1,
+  "version": "0.18.0",
+  "date": "2026-12-14",
+  "machine": "Apple M4 Pro (12 workers, 48 GB unified memory)",
+  "heroTabs": [
+    {
+      "id": "two-phase",
+      "label": "TwoPhase",
+      "title": "Two-Phase Commit (9 RMs)",
+      "states": "10,340,352 states",
+      "bars": [
+        {
+          "checker": "spock",
+          "secs": 0.136,
+          "kind": "spock"
+        },
+        {
+          "checker": "warpspec",
+          "secs": 0.168,
+          "kind": "other"
+        },
+        {
+          "checker": "tla-ts",
+          "secs": 7.867,
+          "kind": "other"
+        },
+        {
+          "checker": "everystate",
+          "secs": 15.776,
+          "kind": "other"
+        },
+        {
+          "checker": "TLC",
+          "secs": 49.518,
+          "kind": "other"
+        },
+        {
+          "checker": "Quint",
+          "secs": 107.958,
+          "kind": "other"
+        }
+      ]
+    },
+    {
+      "id": "tcommit",
+      "label": "TCommit",
+      "title": "Transaction Commit (14 RMs)",
+      "states": "4,799,352 states",
+      "bars": [
+        {
+          "checker": "spock",
+          "secs": 0.088,
+          "kind": "spock"
+        },
+        {
+          "checker": "warpspec",
+          "secs": 0.268,
+          "kind": "other"
+        },
+        {
+          "checker": "tla-ts",
+          "secs": 12.987,
+          "kind": "other"
+        },
+        {
+          "checker": "Quint",
+          "secs": 36.986,
+          "kind": "other"
+        },
+        {
+          "checker": "TLC",
+          "secs": 45.249,
+          "kind": "other"
+        },
+        {
+          "checker": "everystate",
+          "secs": 79.57,
+          "kind": "other"
+        }
+      ]
+    },
+    {
+      "id": "readwrite",
+      "label": "ReadWrite",
+      "title": "Readers-Writers (4 actors)",
+      "states": "2,192,020 states",
+      "bars": [
+        {
+          "checker": "spock",
+          "secs": 0.214,
+          "kind": "spock"
+        },
+        {
+          "checker": "warpspec",
+          "secs": 0.254,
+          "kind": "other"
+        },
+        {
+          "checker": "tla-ts",
+          "secs": 1.179,
+          "kind": "other"
+        },
+        {
+          "checker": "TLC",
+          "secs": 6.33,
+          "kind": "other"
+        },
+        {
+          "checker": "everystate",
+          "secs": 8.607,
+          "kind": "other"
+        },
+        {
+          "checker": "Quint",
+          "secs": 22.973,
+          "kind": "other"
+        }
+      ]
+    },
+    {
+      "id": "tokenring",
+      "label": "TokenRing",
+      "title": "EWD426 Token Ring (7 nodes)",
+      "states": "823,543 states",
+      "bars": [
+        {
+          "checker": "spock",
+          "secs": 0.115,
+          "kind": "spock"
+        },
+        {
+          "checker": "everystate",
+          "secs": 0.426,
+          "kind": "other"
+        },
+        {
+          "checker": "tla-ts",
+          "secs": 0.803,
+          "kind": "other"
+        },
+        {
+          "checker": "TLC",
+          "secs": 1.745,
+          "kind": "other"
+        },
+        {
+          "checker": "warpspec",
+          "secs": 3.577,
+          "kind": "other"
+        },
+        {
+          "checker": "Quint",
+          "secs": 7.189,
+          "kind": "other"
+        }
+      ]
+    }
+  ],
+  "arenaRows": [
+    {
+      "slug": "arena-158-auto",
+      "kind": "arena",
+      "name": "158 Real-Specs Arena",
+      "detail": "All 158 tlaplus/Examples models",
+      "states": "158 specs",
+      "parity": "158/158 TLC",
+      "metric1": {
+        "headline": "#1 · 1.12×",
+        "before": "23.86 s",
+        "after": "21.33 s"
+      },
+      "metric2": {
+        "headline": "#1 · 1.02×",
+        "before": "91.15 s",
+        "after": "89.23 s"
+      },
+      "summary": "Complete 158-model TLA+ Leaderboard Real-Specs suite migrated via spock migrate and checked with --exact --no-cache (unreduced 1:1 TLC BFS counts, zero COI/POR). Spock v0.18 ranks #1 in both multi-core auto and single-worker modes against ttla 0.12.0.",
+      "specPath": "bench/results/v0.18-arena.json",
+      "specLabel": "v0.18-arena.json",
+      "reproduceCmd": "python3 redteam/migrate/leaderboard.py --spock target/release/spock --examples ~/tlaplus-examples",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Corpus",
+            "value": "158 real specs · 0 timeouts"
+          },
+          {
+            "label": "TLC Parity",
+            "value": "158 / 158 exact",
+            "good": true
+          },
+          {
+            "label": "Multi-core scaling",
+            "value": "4.18× (1w → 12w)",
+            "good": true
+          },
+          {
+            "label": "Mode",
+            "value": "--exact --no-cache"
+          }
+        ],
+        "barsTitle": "Auto (12w) vs 1-worker totals (matched modes)",
+        "barsCaption": "Both checkers run back-to-back on identical Apple M4 Pro (--exact --no-cache)",
+        "bars": [
+          {
+            "label": "Spock 0.18 (default)",
+            "secs": 21.26,
+            "ours": true,
+            "ratioLabel": "best"
+          },
+          {
+            "label": "Spock 0.18 (auto)",
+            "secs": 21.33,
+            "ours": true,
+            "ratioLabel": "#1 auto"
+          },
+          {
+            "label": "ttla 0.12.0 (auto)",
+            "secs": 23.86,
+            "ratioLabel": "1.12×"
+          },
+          {
+            "label": "Spock 0.18 (1w)",
+            "secs": 89.23,
+            "ours": true,
+            "ratioLabel": "#1 1w"
+          },
+          {
+            "label": "ttla 0.12.0 (1w)",
+            "secs": 91.15,
+            "ratioLabel": "1.02×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Multi-core speedup curve (1w → 12w)",
+          "unit": "×",
+          "peak": 1.42,
+          "points": [
+            1,
+            1.42,
+            1.32,
+            1.18
+          ],
+          "xStart": "1 worker",
+          "xMid": "4–8 workers",
+          "xEnd": "12 workers",
+          "caption": "Measured aggregate CPU scaling across protocol suite (1× → 1.18× on 12 cores)"
+        }
+      }
+    }
+  ],
+  "matrixGroups": [
+    {
+      "title": "Multi-checker finite models (Apple M4 Pro · 12 workers / Metal GPU · 120 s timeout)",
+      "rows": [
+        {
+          "slug": "two-phase-9",
+          "rubric": "TwoPhase",
+          "detail": "9 RMs",
+          "scale": "10,340,352",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.136
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.168
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 7.867
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 15.776
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 49.518
+          },
+          "quint": {
+            "kind": "ok",
+            "secs": 107.958
+          },
+          "summary": "Two-Phase Commit with 9 resource managers (10.34M exact states). 364× faster than TLC and 794× faster than Quint.",
+          "specPath": "specs/two_phase.spock",
+          "reproduceCmd": "spock check specs/two_phase.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "123.56M gen · depth 29"
+              },
+              {
+                "label": "Throughput",
+                "value": "19.37M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Mem (vs warpspec (GPU))",
+                "value": "479 MB vs 1362 MB",
+                "good": true
+              },
+              {
+                "label": "Metal GPU",
+                "value": "84% GPU · 534 ms (4.23 s CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "CPU workers vs Metal GPU",
+            "barsCaption": "JIT + parse overhead: 302 ms · exact BFS",
+            "bars": [
+              {
+                "label": "4 workers",
+                "secs": 5.6892,
+                "ours": false,
+                "ratioLabel": "0.74×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 4.2168,
+                "ours": false,
+                "ratioLabel": "1.00×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 4.2317,
+                "ours": false,
+                "ratioLabel": "1.00×"
+              },
+              {
+                "label": "Metal GPU",
+                "secs": 0.5338,
+                "ours": true,
+                "ratioLabel": "7.93×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 3706.2,
+              "points": [
+                94.2,
+                94.2,
+                194.7,
+                194.7,
+                194.7,
+                415.8,
+                415.8,
+                479,
+                479,
+                479,
+                301.5,
+                301.5
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    303.9,
+                    408.8,
+                    438.1,
+                    290,
+                    282.5,
+                    282.8,
+                    282.8,
+                    387.3,
+                    387.4,
+                    849.6,
+                    466.4,
+                    329.2
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0.5,
+                    666,
+                    1021.7,
+                    1254.9,
+                    1492.6,
+                    1729,
+                    1932.4,
+                    2234.5,
+                    2298.3,
+                    2313.9,
+                    2621.1,
+                    1044.1
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    3.5,
+                    570.8,
+                    984.3,
+                    1421.7,
+                    1869.6,
+                    2412.3,
+                    2443.7,
+                    2616.2,
+                    2770.1,
+                    3183.9,
+                    3330.3,
+                    3338.7
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    11.8,
+                    1264.7,
+                    2408.1,
+                    3050.2,
+                    3207.3,
+                    3362,
+                    3463.6,
+                    3522.7,
+                    3568.3,
+                    3629.8,
+                    3672.4,
+                    3705.1
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  303.9,
+                  408.8,
+                  438.1,
+                  290,
+                  282.5,
+                  282.8,
+                  282.8,
+                  387.3,
+                  387.4,
+                  849.6,
+                  466.4,
+                  329.2
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 479 MB · warpspec (GPU) 1.4 GB · tla-ts 2.8 GB · everystate 3.3 GB · TLC 3.7 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0.1,
+                0.1,
+                0.1,
+                0.1,
+                0.1,
+                0.1,
+                0.1,
+                1.1,
+                1.1,
+                1.1,
+                1.1,
+                1.1
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0.3,
+                    0.3,
+                    4,
+                    4,
+                    5.5,
+                    5.5,
+                    0.4,
+                    0.4,
+                    0.3,
+                    0.3,
+                    1.3
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0,
+                    54.6,
+                    45.8,
+                    47.4,
+                    47.6,
+                    49.3,
+                    45.1,
+                    49.6,
+                    42.9,
+                    43.9,
+                    40.7,
+                    8.7
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    57.4,
+                    66,
+                    62.4,
+                    67.4,
+                    56.6,
+                    69.2,
+                    65.2,
+                    62.6,
+                    54.4,
+                    57.2,
+                    0.7
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    0,
+                    62.4,
+                    57.6,
+                    64.3,
+                    68.6,
+                    69.3,
+                    69.2,
+                    66.8,
+                    60.9,
+                    70.1,
+                    67.9,
+                    11.9
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0,
+                  0.3,
+                  0.3,
+                  4,
+                  4,
+                  5.5,
+                  5.5,
+                  0.4,
+                  0.4,
+                  0.3,
+                  0.3,
+                  1.3
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 1% (avg 1%) · warpspec (GPU) 6% · tla-ts 61% · everystate 70% · TLC 73%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                20,
+                19,
+                0,
+                23,
+                0,
+                23,
+                0,
+                23,
+                70,
+                84,
+                83
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0,
+                    0,
+                    21,
+                    16,
+                    20,
+                    0,
+                    0,
+                    20,
+                    0,
+                    99,
+                    16
+                  ]
+                }
+              ],
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 84% (avg 29%) · warpspec (GPU) peak 99% · tla-ts, everystate, TLC: 0% (CPU-only)"
+            }
+          }
+        },
+        {
+          "slug": "two-phase-10",
+          "rubric": "TwoPhase",
+          "detail": "10 RMs",
+          "scale": "61,515,776",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.68
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.727
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 57.08
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 117.895
+          },
+          "tlc": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "quint": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "summary": "61.5M exact canonical states checked in 680 ms on Apple M4 Pro Metal GPU while TLC and Quint time out past 2 minutes.",
+          "specPath": "specs/two_phase.spock",
+          "reproduceCmd": "spock check specs/two_phase.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "817.76M gen · depth 32"
+              },
+              {
+                "label": "Throughput",
+                "value": "83.43M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Mem (vs warpspec (GPU))",
+                "value": "2385 MB vs 2004 MB",
+                "good": false
+              },
+              {
+                "label": "Metal GPU",
+                "value": "100% GPU · 737 ms (Metal)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Checker wall time (lower is better)",
+            "barsCaption": "Exact BFS · Metal GPU wall 737 ms",
+            "bars": [
+              {
+                "label": "Spock",
+                "secs": 0.68,
+                "ours": true,
+                "ratioLabel": "best"
+              },
+              {
+                "label": "warpspec",
+                "secs": 0.727,
+                "ours": false,
+                "ratioLabel": "1.07×"
+              },
+              {
+                "label": "tla-ts",
+                "secs": 57.08,
+                "ours": false,
+                "ratioLabel": "83.9×"
+              },
+              {
+                "label": "everystate",
+                "secs": 117.895,
+                "ours": false,
+                "ratioLabel": "173×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 2385.4,
+              "points": [
+                4.5,
+                128.2,
+                463.7,
+                1425.9,
+                1490.1,
+                1618.1,
+                1873.9,
+                2130.2,
+                2129.4,
+                2129.4,
+                2212.7,
+                2211.3
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    3.3,
+                    143.2,
+                    162.5,
+                    162.9,
+                    153.5,
+                    153.7,
+                    595.5,
+                    979.5,
+                    979.5,
+                    2003.3,
+                    1410.4,
+                    154.5
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  3.3,
+                  143.2,
+                  162.5,
+                  162.9,
+                  153.5,
+                  153.7,
+                  595.5,
+                  979.5,
+                  979.5,
+                  2003.3,
+                  1410.4,
+                  154.5
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 2.39 GB · warpspec (GPU) 2.0 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0,
+                0.8,
+                0.8,
+                0.8,
+                1.9,
+                1.9,
+                1.9,
+                2.1,
+                2.1,
+                2.1,
+                1.4
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    1.2,
+                    1.2,
+                    4.3,
+                    4.3,
+                    0.5,
+                    0.6,
+                    0.6,
+                    1,
+                    1,
+                    1.4,
+                    0.6
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0,
+                  1.2,
+                  1.2,
+                  4.3,
+                  4.3,
+                  0.5,
+                  0.6,
+                  0.6,
+                  1,
+                  1,
+                  1.4,
+                  0.6
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 2% (avg 1%) · warpspec (GPU) 6%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0,
+                95,
+                0,
+                86,
+                73,
+                100,
+                83,
+                98,
+                99,
+                97,
+                90
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    100,
+                    100,
+                    100,
+                    80,
+                    100,
+                    0
+                  ]
+                }
+              ],
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 100% (avg 71%) · warpspec (GPU) peak 100%"
+            }
+          }
+        },
+        {
+          "slug": "two-phase-11",
+          "rubric": "TwoPhase",
+          "detail": "11 RMs",
+          "scale": "366,993,408",
+          "spock": {
+            "kind": "ok",
+            "secs": 4.06
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 5.69
+          },
+          "tlats": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "everystate": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "tlc": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "quint": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "summary": "367M exact states explored in 4.06 s with zero lossy fingerprints — 1.40× faster than warpspec; every CPU-only checker times out.",
+          "specPath": "specs/two_phase.spock",
+          "reproduceCmd": "spock check specs/two_phase.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "5371.38M gen · depth 35"
+              },
+              {
+                "label": "Throughput",
+                "value": "62.42M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Mem (vs warpspec (GPU))",
+                "value": "11168 MB vs 13414 MB",
+                "good": true
+              },
+              {
+                "label": "Metal GPU",
+                "value": "100% GPU · 5.88 s (Metal)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Checker wall time (lower is better)",
+            "barsCaption": "Exact BFS · Metal GPU wall 5.88 s",
+            "bars": [
+              {
+                "label": "Spock",
+                "secs": 4.06,
+                "ours": true,
+                "ratioLabel": "best"
+              },
+              {
+                "label": "warpspec",
+                "secs": 5.69,
+                "ours": false,
+                "ratioLabel": "1.40×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 13414.2,
+              "points": [
+                4.5,
+                2793.9,
+                4098.1,
+                6071.7,
+                7095.8,
+                7044.8,
+                11140.7,
+                11003.8,
+                11003.2,
+                8977.5,
+                9246,
+                21.8
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0.9,
+                    154.5,
+                    153.5,
+                    2226.8,
+                    3366,
+                    7583,
+                    5531,
+                    5193.2,
+                    5214.8,
+                    13406.5,
+                    13244.6,
+                    108
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0.9,
+                  154.5,
+                  153.5,
+                  2226.8,
+                  3366,
+                  7583,
+                  5531,
+                  5193.2,
+                  5214.8,
+                  13406.5,
+                  13244.6,
+                  108
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 11.17 GB · warpspec (GPU) 13.4 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                2.5,
+                2.7,
+                4.3,
+                3.6,
+                1,
+                0.3,
+                1.9,
+                2.3,
+                3.6,
+                0.3,
+                0.1
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    5,
+                    0.8,
+                    0.8,
+                    2.4,
+                    2.6,
+                    0.6,
+                    0.1,
+                    0,
+                    3.8,
+                    2.7,
+                    1
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0,
+                  5,
+                  0.8,
+                  0.8,
+                  2.4,
+                  2.6,
+                  0.6,
+                  0.1,
+                  0,
+                  3.8,
+                  2.7,
+                  1
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 4% (avg 2%) · warpspec (GPU) 5%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                32,
+                99,
+                9,
+                77,
+                68,
+                0,
+                0,
+                77,
+                98,
+                97,
+                0
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0,
+                    100,
+                    100,
+                    100,
+                    0,
+                    100,
+                    100,
+                    100,
+                    0,
+                    0,
+                    0
+                  ]
+                }
+              ],
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 100% (avg 64%) · warpspec (GPU) peak 100%"
+            }
+          }
+        },
+        {
+          "slug": "tcommit-14",
+          "rubric": "TCommit",
+          "detail": "14 RMs",
+          "scale": "4,799,352",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.088
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.268
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 12.987
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 79.57
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 45.249
+          },
+          "quint": {
+            "kind": "ok",
+            "secs": 36.986
+          },
+          "summary": "Transaction Commit across 14 resource managers (4.80M states) finished in 88 ms — 514× faster than TLC and 3.0× faster than warpspec.",
+          "specPath": "specs/tcommit.spock",
+          "reproduceCmd": "spock check specs/tcommit.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "67.08M gen · depth 29"
+              },
+              {
+                "label": "Throughput",
+                "value": "32.34M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Mem (vs tla-ts)",
+                "value": "165 MB vs 1916 MB",
+                "good": true
+              },
+              {
+                "label": "Metal GPU",
+                "value": "99% GPU · 148 ms (2.03 s CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Worker scaling & Metal GPU (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 33 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 7.9822,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 2.9505,
+                "ours": false,
+                "ratioLabel": "2.71×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 2.3432,
+                "ours": false,
+                "ratioLabel": "3.41×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 2.0279,
+                "ours": false,
+                "ratioLabel": "3.94×"
+              },
+              {
+                "label": "Metal GPU",
+                "secs": 0.1484,
+                "ours": true,
+                "ratioLabel": "53.8×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 1916.2,
+              "points": [
+                18.5,
+                18.5,
+                18.5,
+                165.1,
+                165.1,
+                165.1,
+                165.1,
+                165.1,
+                165.1,
+                40,
+                40,
+                40
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0.2,
+                    485.4,
+                    824.1,
+                    1062.4,
+                    1186.4,
+                    1324.4,
+                    1607,
+                    1747.3,
+                    1868.4,
+                    1873,
+                    1883.6,
+                    1511.3
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "tla-ts (12w)",
+                "points": [
+                  0.2,
+                  485.4,
+                  824.1,
+                  1062.4,
+                  1186.4,
+                  1324.4,
+                  1607,
+                  1747.3,
+                  1868.4,
+                  1873,
+                  1883.6,
+                  1511.3
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 165 MB · tla-ts 1.9 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0,
+                0,
+                0.4,
+                0.4,
+                0.4,
+                0.4,
+                0.4,
+                0.4,
+                0.4,
+                0.4,
+                0.4
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0,
+                    49.8,
+                    71.4,
+                    75.3,
+                    73.5,
+                    63.3,
+                    61.9,
+                    64.8,
+                    66.2,
+                    65.9,
+                    65.3,
+                    8.8
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "tla-ts (12w)",
+                "points": [
+                  0,
+                  49.8,
+                  71.4,
+                  75.3,
+                  73.5,
+                  63.3,
+                  61.9,
+                  64.8,
+                  66.2,
+                  65.9,
+                  65.3,
+                  8.8
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 0% (avg 0%) · tla-ts 77%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0,
+                0,
+                53,
+                53,
+                53,
+                53,
+                53,
+                53,
+                99,
+                99,
+                99
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 99% (avg 51%) · tla-ts: 0% (CPU-only)"
+            }
+          }
+        },
+        {
+          "slug": "readers-writers-4",
+          "rubric": "ReadersWriters",
+          "detail": "4 actors",
+          "scale": "2,192,020",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.214
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.254
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 1.179
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 8.607
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 6.33
+          },
+          "quint": {
+            "kind": "ok",
+            "secs": 22.973
+          },
+          "summary": "2.19M exact states in 214 ms — 29.6× faster than TLC and 107× faster than Quint.",
+          "specPath": "specs/readers_writers.spock",
+          "reproduceCmd": "spock check specs/readers_writers.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "7.07M gen · depth 17"
+              },
+              {
+                "label": "Throughput",
+                "value": "4.24M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Mem (vs warpspec (GPU))",
+                "value": "2260 MB vs 571 MB",
+                "good": false
+              },
+              {
+                "label": "Metal GPU",
+                "value": "50% GPU · 517 ms (1.06 s CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Worker scaling & Metal GPU (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 284 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 4.5352,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 1.4062,
+                "ours": false,
+                "ratioLabel": "3.23×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 1.1378,
+                "ours": false,
+                "ratioLabel": "3.99×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 1.0593,
+                "ours": false,
+                "ratioLabel": "4.28×"
+              },
+              {
+                "label": "Metal GPU",
+                "secs": 0.5166,
+                "ours": true,
+                "ratioLabel": "8.78×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 3088.1,
+              "points": [
+                25.2,
+                144.1,
+                144.1,
+                150.1,
+                199.8,
+                199.8,
+                2250.3,
+                2250.3,
+                2250.3,
+                2260.3,
+                2260.3,
+                76.8
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    18.7,
+                    133.1,
+                    163.6,
+                    174.3,
+                    186.3,
+                    186.4,
+                    186.6,
+                    186.6,
+                    186.7,
+                    186.7,
+                    571.2,
+                    187.6
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    1.2,
+                    74.9,
+                    346.9,
+                    561.3,
+                    619.5,
+                    675,
+                    733.4,
+                    789.6,
+                    874.8,
+                    944.3,
+                    987.9,
+                    954.6
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    17,
+                    228.6,
+                    534.3,
+                    1158.2,
+                    1470.2,
+                    1830.7,
+                    2315.5,
+                    2858.6,
+                    2921.3,
+                    3030.8,
+                    3048.4,
+                    3086.9
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    6.9,
+                    154.3,
+                    241.7,
+                    325.3,
+                    326.8,
+                    349,
+                    349.3,
+                    387.1,
+                    387.3,
+                    389.2,
+                    503.9,
+                    521.4
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  18.7,
+                  133.1,
+                  163.6,
+                  174.3,
+                  186.3,
+                  186.4,
+                  186.6,
+                  186.6,
+                  186.7,
+                  186.7,
+                  571.2,
+                  187.6
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 2.26 GB · warpspec (GPU) 571 MB · tla-ts 990 MB · TLC 3.1 GB · everystate 521 MB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                1.9,
+                1.9,
+                1.9
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0.1,
+                    0.1,
+                    4.1,
+                    2.6,
+                    5.2,
+                    5.2,
+                    0.7,
+                    0.5,
+                    0.5,
+                    0.3,
+                    0.3,
+                    0.8
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0.2,
+                    3.2,
+                    3.2,
+                    44.4,
+                    56.6,
+                    66.3,
+                    61.6,
+                    61.6,
+                    61.5,
+                    60.8,
+                    61.6,
+                    12.8
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    0,
+                    53.6,
+                    60.7,
+                    64.1,
+                    62,
+                    63,
+                    65.9,
+                    62.4,
+                    64.9,
+                    65.3,
+                    60.7,
+                    9.2
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    74.5,
+                    83.5,
+                    65.6,
+                    72.3,
+                    66.5,
+                    49.4,
+                    53.4,
+                    67.4,
+                    61.9,
+                    66.9,
+                    0.2
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0.1,
+                  0.1,
+                  4.1,
+                  2.6,
+                  5.2,
+                  5.2,
+                  0.7,
+                  0.5,
+                  0.5,
+                  0.3,
+                  0.3,
+                  0.8
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 2% (avg 1%) · warpspec (GPU) 5% · tla-ts 66% · TLC 70% · everystate 84%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                9,
+                0,
+                0,
+                24,
+                50,
+                0
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    10,
+                    0,
+                    14,
+                    0
+                  ]
+                }
+              ],
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 50% (avg 6%) · warpspec (GPU) peak 78% · tla-ts, TLC, everystate: 0% (CPU-only)"
+            }
+          }
+        },
+        {
+          "slug": "ewd426-7",
+          "rubric": "EWD426 TokenRing",
+          "detail": "7 nodes",
+          "scale": "823,543",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.115
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 3.577
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 0.803
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 0.426
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 1.745
+          },
+          "quint": {
+            "kind": "ok",
+            "secs": 7.189
+          },
+          "summary": "Dijkstra self-stabilizing 7-node token ring (823K states) in 115 ms — 31× faster than warpspec and 15× faster than TLC.",
+          "specPath": "specs/token_ring.spock",
+          "reproduceCmd": "spock check specs/token_ring.spock --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "5.18M gen · depth 1"
+              },
+              {
+                "label": "Throughput",
+                "value": "1.09M states/s",
+                "good": true
+              },
+              {
+                "label": "Peak RSS (vs everystate)",
+                "value": "825 MB vs 455 MB",
+                "good": false
+              },
+              {
+                "label": "Scaling & Load",
+                "value": "1.99× (1w → 12w · 19% CPU)",
+                "good": false
+              }
+            ],
+            "barsTitle": "Multi-core worker scaling (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 22 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 1.4966,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 0.879,
+                "ours": false,
+                "ratioLabel": "1.70×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 0.7818,
+                "ours": false,
+                "ratioLabel": "1.91×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 0.7528,
+                "ours": true,
+                "ratioLabel": "1.99×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live RSS across exploration",
+              "unit": "MB",
+              "peak": 2224.7,
+              "points": [
+                3,
+                145.3,
+                328.5,
+                368.7,
+                418.6,
+                467.3,
+                528.8,
+                578.2,
+                644.4,
+                758,
+                824.5,
+                824.6
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    17.3,
+                    186,
+                    244.4,
+                    256,
+                    282.3,
+                    367.7,
+                    449.6,
+                    450.9,
+                    451.7,
+                    451.7,
+                    451.7,
+                    454.5
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    1.2,
+                    38.2,
+                    79,
+                    90,
+                    103.8,
+                    124.3,
+                    332,
+                    376.8,
+                    463.1,
+                    496.9,
+                    548.8,
+                    481.3
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    7.9,
+                    71.3,
+                    87.5,
+                    153.5,
+                    244.8,
+                    315.7,
+                    402.2,
+                    422.3,
+                    529.2,
+                    571.3,
+                    675.9,
+                    727.9
+                  ]
+                },
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0.5,
+                    602.7,
+                    834.8,
+                    1749,
+                    1712.8,
+                    1827.8,
+                    1833.7,
+                    1857.8,
+                    2035.8,
+                    2180.9,
+                    1941.2,
+                    1950.3
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "everystate (12w)",
+                "points": [
+                  17.3,
+                  186,
+                  244.4,
+                  256,
+                  282.3,
+                  367.7,
+                  449.6,
+                  450.9,
+                  451.7,
+                  451.7,
+                  451.7,
+                  454.5
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 825 MB · everystate 455 MB · tla-ts 561 MB · TLC 728 MB · warpspec (GPU) 2.2 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                1.1,
+                1.1,
+                15.5,
+                15.5,
+                15.1,
+                12.5,
+                12.5,
+                11,
+                11,
+                17.8,
+                17.8
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    0,
+                    1.8,
+                    1.8,
+                    1.8,
+                    8.2,
+                    8.2,
+                    8.2,
+                    23.4,
+                    23.4,
+                    23.4,
+                    3.8
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0,
+                    1.3,
+                    1.3,
+                    4.5,
+                    5.9,
+                    5.9,
+                    6.9,
+                    26.1,
+                    33.7,
+                    33.7,
+                    50.7,
+                    16.2
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    0,
+                    6.6,
+                    11.3,
+                    14.9,
+                    19.9,
+                    14.6,
+                    27.6,
+                    46.8,
+                    57.5,
+                    62,
+                    68.2,
+                    7.6
+                  ]
+                },
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    5.3,
+                    7.1,
+                    8,
+                    8.2,
+                    8.3,
+                    8.3,
+                    8.3,
+                    8.2,
+                    8.3,
+                    0,
+                    1.1
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "everystate (12w)",
+                "points": [
+                  0,
+                  0,
+                  1.8,
+                  1.8,
+                  1.8,
+                  8.2,
+                  8.2,
+                  8.2,
+                  23.4,
+                  23.4,
+                  23.4,
+                  3.8
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 19% (avg 12%) · everystate 23% · tla-ts 51% · TLC 68% · warpspec (GPU) 8%"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "title": "Protocol & mega-state models (up to 562M exact states)",
+      "rows": [
+        {
+          "slug": "bakery-2",
+          "rubric": "Bakery",
+          "detail": "two_procs",
+          "scale": "655,200",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.239
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 67.722
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 2.073
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 2.23
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 5.33
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "Lamport Bakery algorithm (655K states) in 239 ms — 22× faster than TLC and 283× faster than warpspec.",
+          "specPath": "specs/bakery.spock",
+          "reproduceCmd": "spock check specs/bakery.spock --model two_procs --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "3.40M gen · depth 1"
+              },
+              {
+                "label": "Throughput",
+                "value": "3.03M states/s",
+                "good": true
+              },
+              {
+                "label": "Peak RSS (vs everystate)",
+                "value": "271 MB vs 364 MB",
+                "good": true
+              },
+              {
+                "label": "Scaling & Load",
+                "value": "4.31× (1w → 12w · 25% CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Multi-core worker scaling (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 21 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 0.9322,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 0.3738,
+                "ours": false,
+                "ratioLabel": "2.49×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 0.2829,
+                "ours": false,
+                "ratioLabel": "3.30×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 0.2165,
+                "ours": true,
+                "ratioLabel": "4.31×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live RSS across exploration",
+              "unit": "MB",
+              "peak": 364.1,
+              "points": [
+                7.9,
+                25.8,
+                25.8,
+                80.1,
+                128.4,
+                166.5,
+                166.5,
+                225.7,
+                248.6,
+                262.4,
+                262.4,
+                270.9
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    4.1,
+                    28.6,
+                    54.2,
+                    74.2,
+                    93.8,
+                    110.6,
+                    132.1,
+                    146.8,
+                    260.7,
+                    286.7,
+                    359.7,
+                    364.1
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "everystate (12w)",
+                "points": [
+                  4.1,
+                  28.6,
+                  54.2,
+                  74.2,
+                  93.8,
+                  110.6,
+                  132.1,
+                  146.8,
+                  260.7,
+                  286.7,
+                  359.7,
+                  364.1
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 271 MB · everystate 364 MB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                25.2,
+                25.2,
+                25.2,
+                25.2
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    5.2,
+                    6.9,
+                    6.8,
+                    7.3,
+                    7.3,
+                    7.8,
+                    6.4,
+                    10.5,
+                    38.7,
+                    36.7,
+                    1
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "everystate (12w)",
+                "points": [
+                  0,
+                  5.2,
+                  6.9,
+                  6.8,
+                  7.3,
+                  7.3,
+                  7.8,
+                  6.4,
+                  10.5,
+                  38.7,
+                  36.7,
+                  1
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 25% (avg 9%) · everystate 47%"
+            }
+          }
+        },
+        {
+          "slug": "lamport-mutex-3",
+          "rubric": "LamportMutex",
+          "detail": "three_procs",
+          "scale": "724,274",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.108
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.467
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 1.331
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 1.14
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 4.15
+          },
+          "quint": {
+            "kind": "err",
+            "label": "TLC error"
+          },
+          "summary": "724K exact states in 108 ms — 38× faster than TLC and 4.3× faster than warpspec.",
+          "specPath": "specs/lamport_mutex.spock",
+          "reproduceCmd": "spock check specs/lamport_mutex.spock --model three_procs --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "2.73M gen · depth 61"
+              },
+              {
+                "label": "Throughput",
+                "value": "1.53M states/s",
+                "good": true
+              },
+              {
+                "label": "Peak RSS (vs warpspec (GPU))",
+                "value": "135 MB vs 1788 MB",
+                "good": true
+              },
+              {
+                "label": "Metal GPU",
+                "value": "48% GPU · 589 ms (475 ms CPU)",
+                "good": false
+              }
+            ],
+            "barsTitle": "Worker scaling & Metal GPU (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 265 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 0.838,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 0.2973,
+                "ours": false,
+                "ratioLabel": "2.82×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 0.2418,
+                "ours": false,
+                "ratioLabel": "3.47×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 0.4746,
+                "ours": true,
+                "ratioLabel": "1.77×"
+              },
+              {
+                "label": "Metal GPU",
+                "secs": 0.5889,
+                "ours": false,
+                "ratioLabel": "1.42×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live RSS across exploration",
+              "unit": "MB",
+              "peak": 1871.7,
+              "points": [
+                25,
+                46.7,
+                62.4,
+                62.4,
+                73.8,
+                87.8,
+                92.6,
+                117.9,
+                125.8,
+                125.8,
+                130,
+                134.5
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    346.2,
+                    413.5,
+                    465.5,
+                    465.2,
+                    488.8,
+                    480.9,
+                    482.8,
+                    487.9,
+                    491.7,
+                    1146.4,
+                    1788.4,
+                    393.9
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0.4,
+                    79.9,
+                    100.4,
+                    381.5,
+                    495.6,
+                    518.9,
+                    532.7,
+                    572.1,
+                    601.8,
+                    609.5,
+                    632.7,
+                    596.5
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    5.9,
+                    94.2,
+                    123.1,
+                    139.1,
+                    167.3,
+                    185.7,
+                    197.3,
+                    214.4,
+                    243.1,
+                    255,
+                    262.2,
+                    268.8
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    8.2,
+                    120.7,
+                    200.7,
+                    271.2,
+                    476.2,
+                    685.9,
+                    899.2,
+                    1201.7,
+                    1215.8,
+                    1497.8,
+                    1543.2,
+                    1870.6
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  346.2,
+                  413.5,
+                  465.5,
+                  465.2,
+                  488.8,
+                  480.9,
+                  482.8,
+                  487.9,
+                  491.7,
+                  1146.4,
+                  1788.4,
+                  393.9
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 135 MB · warpspec (GPU) 1.8 GB · tla-ts 636 MB · everystate 269 MB · TLC 1.9 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                19.3,
+                19.3,
+                19.3,
+                19.3,
+                19.3,
+                19.3
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0,
+                    0,
+                    3.4,
+                    3.4,
+                    3.4,
+                    8.5,
+                    8.5,
+                    4.1,
+                    0.2,
+                    0.2,
+                    0.2
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0,
+                    2.8,
+                    7.1,
+                    27.4,
+                    44.3,
+                    52.9,
+                    60.8,
+                    67,
+                    70.5,
+                    68.8,
+                    67.9,
+                    21.2
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    15.3,
+                    29.1,
+                    37.8,
+                    51.9,
+                    54.6,
+                    57.9,
+                    62.6,
+                    63.2,
+                    58.5,
+                    60.4,
+                    0.6
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    0,
+                    16.2,
+                    51.8,
+                    73.4,
+                    61,
+                    64.9,
+                    68.9,
+                    56.5,
+                    55.7,
+                    63.4,
+                    63.8,
+                    7.4
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0,
+                  0,
+                  0,
+                  3.4,
+                  3.4,
+                  3.4,
+                  8.5,
+                  8.5,
+                  4.1,
+                  0.2,
+                  0.2,
+                  0.2
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 19% (avg 10%) · warpspec (GPU) 9% · tla-ts 71% · everystate 63% · TLC 75%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                12,
+                0,
+                0,
+                11,
+                13,
+                0,
+                0,
+                0,
+                10,
+                48,
+                48,
+                0
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0,
+                    19,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    14,
+                    0,
+                    0,
+                    100
+                  ]
+                }
+              ],
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 48% (avg 10%) · warpspec (GPU) peak 100% · tla-ts, everystate, TLC: 0% (CPU-only)"
+            }
+          }
+        },
+        {
+          "slug": "paxos-commit-2",
+          "rubric": "PaxosCommit",
+          "detail": "two_rms",
+          "scale": "1,321,761",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.121
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.27
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 4.161
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 4.84
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 21.56
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "1.32M exact states in 121 ms — 178× faster than TLC and 2.2× faster than warpspec.",
+          "specPath": "specs/paxos_commit.spock",
+          "reproduceCmd": "spock check specs/paxos_commit.spock --model two_rms --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "15.24M gen · depth 28"
+              },
+              {
+                "label": "Throughput",
+                "value": "5.47M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Mem (vs warpspec (GPU))",
+                "value": "276 MB vs 1580 MB",
+                "good": true
+              },
+              {
+                "label": "Metal GPU",
+                "value": "97% GPU · 242 ms (657 ms CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Worker scaling & Metal GPU (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 64 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 3.018,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 1.2217,
+                "ours": false,
+                "ratioLabel": "2.47×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 0.8172,
+                "ours": false,
+                "ratioLabel": "3.69×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 0.6569,
+                "ours": false,
+                "ratioLabel": "4.59×"
+              },
+              {
+                "label": "Metal GPU",
+                "secs": 0.2415,
+                "ours": true,
+                "ratioLabel": "12.5×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 3073.6,
+              "points": [
+                22.3,
+                22.3,
+                25.7,
+                25.7,
+                58.5,
+                58.5,
+                224.4,
+                224.4,
+                276.4,
+                276.4,
+                43.3,
+                43.3
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    435,
+                    649,
+                    660,
+                    660,
+                    670.6,
+                    672.9,
+                    675.2,
+                    689.2,
+                    705.2,
+                    705.2,
+                    1580.4,
+                    704.5
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    1.4,
+                    450.5,
+                    521.1,
+                    636.2,
+                    755.3,
+                    792.5,
+                    815.8,
+                    876.8,
+                    915,
+                    923.3,
+                    925.3,
+                    881.1
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0.1,
+                    196.3,
+                    311.6,
+                    392,
+                    516.6,
+                    667.6,
+                    704.2,
+                    814.4,
+                    901.6,
+                    1000.8,
+                    1009.8,
+                    1011.4
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    0.1,
+                    530,
+                    1188.7,
+                    1799.3,
+                    2677.8,
+                    2947.1,
+                    2966.9,
+                    2997.1,
+                    3019,
+                    3040.1,
+                    3059.3,
+                    3072.2
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  435,
+                  649,
+                  660,
+                  660,
+                  670.6,
+                  672.9,
+                  675.2,
+                  689.2,
+                  705.2,
+                  705.2,
+                  1580.4,
+                  704.5
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 276 MB · warpspec (GPU) 1.6 GB · tla-ts 930 MB · everystate 1.0 GB · TLC 3.1 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                1,
+                1,
+                1,
+                0.3,
+                0.3
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0.1,
+                    0.1,
+                    1.8,
+                    1.8,
+                    1.7,
+                    1.7,
+                    1.7,
+                    7,
+                    7,
+                    7,
+                    4.2,
+                    4.2
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0,
+                    32.8,
+                    59.4,
+                    70.9,
+                    61.1,
+                    41,
+                    38.3,
+                    36.8,
+                    47,
+                    47.6,
+                    50.1,
+                    2.3
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    56.9,
+                    57.9,
+                    54.8,
+                    61.3,
+                    48,
+                    55.1,
+                    60.3,
+                    63.9,
+                    63.1,
+                    61.6,
+                    0.2
+                  ]
+                },
+                {
+                  "label": "TLC",
+                  "tone": "tlc",
+                  "points": [
+                    0,
+                    64.9,
+                    73.7,
+                    74.8,
+                    74.2,
+                    75.5,
+                    62.7,
+                    76.8,
+                    61.4,
+                    65.1,
+                    77.3,
+                    6.7
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0.1,
+                  0.1,
+                  1.8,
+                  1.8,
+                  1.7,
+                  1.7,
+                  1.7,
+                  7,
+                  7,
+                  7,
+                  4.2,
+                  4.2
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 1% (avg 0%) · warpspec (GPU) 7% · tla-ts 72% · everystate 68% · TLC 83%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                40,
+                21,
+                21,
+                0,
+                0,
+                30,
+                30,
+                70,
+                70,
+                85,
+                85,
+                97
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    57,
+                    50,
+                    33,
+                    48,
+                    27,
+                    0,
+                    24,
+                    30,
+                    0,
+                    25,
+                    80,
+                    76
+                  ]
+                }
+              ],
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 97% (avg 49%) · warpspec (GPU) peak 80% · tla-ts, everystate, TLC: 0% (CPU-only)"
+            }
+          }
+        },
+        {
+          "slug": "cf1s-folklore-4",
+          "rubric": "CF1S Folklore",
+          "detail": "four_procs · LTL",
+          "scale": "2,057,174",
+          "spock": {
+            "kind": "ok",
+            "secs": 1
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.304,
+            "sub": "safety only",
+            "excludedFromBest": true
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 10.526
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 6.52
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 30.9
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "Full safety + LTL liveness verification across 2.06M states in 1.00 s (31× faster than TLC; warpspec skips LTL properties).",
+          "specPath": "specs/cf1s_folklore.spock",
+          "reproduceCmd": "spock check specs/cf1s_folklore.spock --model four_procs --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "22.44M gen · depth 25"
+              },
+              {
+                "label": "Throughput",
+                "value": "1.67M states/s",
+                "good": true
+              },
+              {
+                "label": "Peak RSS (vs warpspec (GPU))",
+                "value": "1541 MB vs 1094 MB",
+                "good": false
+              },
+              {
+                "label": "Scaling & Load",
+                "value": "3.10× (1w → 12w · 50% CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Multi-core worker scaling (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 55 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 3.8099,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 1.8198,
+                "ours": false,
+                "ratioLabel": "2.09×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 1.4896,
+                "ours": false,
+                "ratioLabel": "2.56×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 1.2293,
+                "ours": true,
+                "ratioLabel": "3.10×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live RSS across exploration",
+              "unit": "MB",
+              "peak": 1821.3,
+              "points": [
+                2.5,
+                198.4,
+                402.2,
+                577.4,
+                661.3,
+                755.4,
+                876.8,
+                1019.1,
+                1156.8,
+                1490.2,
+                1502,
+                1541.3
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0.2,
+                    17.5,
+                    147.9,
+                    261.3,
+                    272,
+                    646.1,
+                    819.9,
+                    820,
+                    1094,
+                    1094,
+                    1094,
+                    289.1
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    7.8,
+                    227.3,
+                    489.5,
+                    548.8,
+                    604.4,
+                    741.2,
+                    1170.6,
+                    1225.7,
+                    1291.4,
+                    1339.5,
+                    1508.4,
+                    1821.3
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    1.7,
+                    152.7,
+                    179.5,
+                    229.4,
+                    272.4,
+                    277.5,
+                    299.3,
+                    305.4,
+                    354.3,
+                    357.8,
+                    385.5,
+                    403.8
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0.2,
+                  17.5,
+                  147.9,
+                  261.3,
+                  272,
+                  646.1,
+                  819.9,
+                  820,
+                  1094,
+                  1094,
+                  1094,
+                  289.1
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 1.54 GB · warpspec (GPU) 1.1 GB · everystate 1.8 GB · tla-ts 432 MB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                12.9,
+                12.9,
+                29.4,
+                34.6,
+                39.2,
+                40.8,
+                49.6,
+                48.3,
+                48.3,
+                33.3,
+                24
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    1.8,
+                    1.7,
+                    1.7,
+                    5,
+                    5,
+                    5,
+                    5,
+                    1.4
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    31.6,
+                    42.2,
+                    52.5,
+                    45.8,
+                    38.5,
+                    33.6,
+                    45.4,
+                    43.8,
+                    50.2,
+                    5,
+                    7.1
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0,
+                    10.1,
+                    9.4,
+                    8.6,
+                    7.6,
+                    7.5,
+                    8.2,
+                    7.5,
+                    8.8,
+                    8.2,
+                    8.3,
+                    9.6
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  1.8,
+                  1.7,
+                  1.7,
+                  5,
+                  5,
+                  5,
+                  5,
+                  1.4
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 50% (avg 32%) · warpspec (GPU) 5% · everystate 57% · tla-ts 13%"
+            }
+          }
+        },
+        {
+          "slug": "boulanger-3",
+          "rubric": "Boulanger",
+          "detail": "three_procs",
+          "scale": "7,866,982",
+          "spock": {
+            "kind": "ok",
+            "secs": 1.919,
+            "sub": "CPU"
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.303,
+            "sub": "GPU"
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 5.5
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 29.11
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 34.87
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "7.87M states checked on CPU in 1.92 s (18× faster than TLC, 15× faster than everystate).",
+          "specPath": "specs/boulanger.spock",
+          "reproduceCmd": "spock check specs/boulanger.spock --model three_procs --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "63.48M gen · depth 84"
+              },
+              {
+                "label": "Throughput",
+                "value": "2.23M states/s",
+                "good": true
+              },
+              {
+                "label": "Peak RSS (vs warpspec (GPU))",
+                "value": "1662 MB vs 747 MB",
+                "good": false
+              },
+              {
+                "label": "Scaling & Load",
+                "value": "1.00× (1w → 12w · 55% CPU)",
+                "good": false
+              }
+            ],
+            "barsTitle": "Multi-core worker scaling (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 115 ms · exact BFS",
+            "bars": [
+              {
+                "label": "4 workers",
+                "secs": 5.1212,
+                "ours": false,
+                "ratioLabel": "0.69×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 3.2902,
+                "ours": false,
+                "ratioLabel": "1.07×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 3.5258,
+                "ours": true,
+                "ratioLabel": "1.00×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live RSS across exploration",
+              "unit": "MB",
+              "peak": 1661.9,
+              "points": [
+                16.3,
+                158.3,
+                359.8,
+                562.3,
+                681.8,
+                828.3,
+                1055.2,
+                1190.1,
+                1312.3,
+                1420.7,
+                1553.3,
+                1124.6
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    95.3,
+                    112.3,
+                    198.7,
+                    214.6,
+                    233.7,
+                    241.1,
+                    244,
+                    248.4,
+                    618.6,
+                    715,
+                    715,
+                    248.8
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    6.8,
+                    207.1,
+                    354.7,
+                    524.7,
+                    628.7,
+                    696.7,
+                    952,
+                    1005,
+                    1032.8,
+                    1062.3,
+                    1102.3,
+                    1173.7
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  95.3,
+                  112.3,
+                  198.7,
+                  214.6,
+                  233.7,
+                  241.1,
+                  244,
+                  248.4,
+                  618.6,
+                  715,
+                  715,
+                  248.8
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 1.66 GB · warpspec (GPU) 747 MB · everystate 1.2 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                19.8,
+                33,
+                42.8,
+                42.5,
+                44.8,
+                41.3,
+                45.5,
+                51.7,
+                44.6,
+                46.3,
+                0.8
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0.3,
+                    0.3,
+                    0.3,
+                    2.9,
+                    2.9,
+                    7.3,
+                    7.3,
+                    7.3,
+                    4.2,
+                    6.4,
+                    0.9,
+                    0.9
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    59.7,
+                    58.7,
+                    40.4,
+                    56.9,
+                    56.6,
+                    45,
+                    45.1,
+                    55,
+                    37.2,
+                    44.9,
+                    0.3
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0.3,
+                  0.3,
+                  0.3,
+                  2.9,
+                  2.9,
+                  7.3,
+                  7.3,
+                  7.3,
+                  4.2,
+                  6.4,
+                  0.9,
+                  0.9
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 55% (avg 39%) · warpspec (GPU) 7% · everystate 67%"
+            }
+          }
+        },
+        {
+          "slug": "slush-medium",
+          "rubric": "Slush",
+          "detail": "medium",
+          "scale": "9,886,336",
+          "spock": {
+            "kind": "ok",
+            "secs": 3.524,
+            "sub": "CPU"
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.325,
+            "sub": "GPU"
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 7.785
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 18.03
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 45.02
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "Avalanche Slush consensus (9.89M states) on CPU — 18× faster than TLC.",
+          "specPath": "specs/slush.spock",
+          "reproduceCmd": "spock check specs/slush.spock --model medium --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "65.14M gen · depth 90"
+              },
+              {
+                "label": "Throughput",
+                "value": "3.17M states/s",
+                "good": true
+              },
+              {
+                "label": "Peak RSS (vs warpspec (GPU))",
+                "value": "2134 MB vs 1761 MB",
+                "good": false
+              },
+              {
+                "label": "Scaling & Load",
+                "value": "3.45× (1w → 12w · 63% CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Multi-core worker scaling (vs 1w)",
+            "barsCaption": "JIT + parse overhead: 105 ms · exact BFS",
+            "bars": [
+              {
+                "label": "1 worker",
+                "secs": 10.7419,
+                "ours": false,
+                "ratioLabel": "1.0×"
+              },
+              {
+                "label": "4 workers",
+                "secs": 4.3405,
+                "ours": false,
+                "ratioLabel": "2.47×"
+              },
+              {
+                "label": "8 workers",
+                "secs": 3.3875,
+                "ours": false,
+                "ratioLabel": "3.17×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 3.1165,
+                "ours": true,
+                "ratioLabel": "3.45×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live RSS across exploration",
+              "unit": "MB",
+              "peak": 2408.3,
+              "points": [
+                25.4,
+                209,
+                362.5,
+                560.3,
+                721.6,
+                993.9,
+                1121.4,
+                1285.9,
+                1452.4,
+                1601.3,
+                1995.5,
+                1606.4
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    2.3,
+                    120.8,
+                    263.5,
+                    311.1,
+                    340.9,
+                    476.2,
+                    476.2,
+                    871.1,
+                    1143,
+                    1248.2,
+                    1761.2,
+                    533.9
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    1.2,
+                    645.8,
+                    872,
+                    1003.2,
+                    1156.9,
+                    1402.9,
+                    1489.4,
+                    1531.5,
+                    1732.2,
+                    2117.1,
+                    2290.6,
+                    1084.9
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    4,
+                    452.2,
+                    748.1,
+                    901.6,
+                    988.1,
+                    1094.6,
+                    1451.6,
+                    1572.7,
+                    1707.2,
+                    1778.8,
+                    2316.6,
+                    2407.8
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  2.3,
+                  120.8,
+                  263.5,
+                  311.1,
+                  340.9,
+                  476.2,
+                  476.2,
+                  871.1,
+                  1143,
+                  1248.2,
+                  1761.2,
+                  533.9
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 2.13 GB · warpspec (GPU) 1.8 GB · tla-ts 2.3 GB · everystate 2.4 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                19.8,
+                31.7,
+                40.3,
+                45.3,
+                47.8,
+                51.2,
+                60.7,
+                59.4,
+                62.6,
+                56,
+                1.3
+              ],
+              "primaryLabel": "Spock 0.18",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0.1,
+                    0.1,
+                    0.1,
+                    3.9,
+                    3.9,
+                    3.9,
+                    2.6,
+                    2.6,
+                    5.6,
+                    5.6,
+                    5.6
+                  ]
+                },
+                {
+                  "label": "tla-ts",
+                  "tone": "tlats",
+                  "points": [
+                    0,
+                    65.4,
+                    59.9,
+                    53.9,
+                    55.2,
+                    52.3,
+                    40.2,
+                    43.1,
+                    52.7,
+                    60.4,
+                    61.9,
+                    8.3
+                  ]
+                },
+                {
+                  "label": "everystate",
+                  "tone": "everystate",
+                  "points": [
+                    0,
+                    66.7,
+                    60.7,
+                    53.2,
+                    29.2,
+                    47.4,
+                    58.4,
+                    59.8,
+                    68.7,
+                    55.1,
+                    68.2,
+                    0.9
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0,
+                  0.1,
+                  0.1,
+                  0.1,
+                  3.9,
+                  3.9,
+                  3.9,
+                  2.6,
+                  2.6,
+                  5.6,
+                  5.6,
+                  5.6
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 63% (avg 46%) · warpspec (GPU) 6% · tla-ts 70% · everystate 72%"
+            }
+          }
+        },
+        {
+          "slug": "dijkstra-mutex-4",
+          "rubric": "DijkstraMutex",
+          "detail": "four",
+          "scale": "33,288,512",
+          "spock": {
+            "kind": "ok",
+            "secs": 0.298
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 0.425
+          },
+          "tlats": {
+            "kind": "ok",
+            "secs": 53.926
+          },
+          "everystate": {
+            "kind": "ok",
+            "secs": 36.27
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 88.31
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "33.29M exact states in 298 ms on Apple M4 Pro Metal GPU — 296× faster than TLC.",
+          "specPath": "specs/dijkstra_mutex.spock",
+          "reproduceCmd": "spock check specs/dijkstra_mutex.spock --model four --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "146.16M gen · depth 89"
+              },
+              {
+                "label": "Throughput",
+                "value": "42.75M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Mem (vs warpspec (GPU))",
+                "value": "1527 MB vs 1168 MB",
+                "good": false
+              },
+              {
+                "label": "Metal GPU",
+                "value": "99% GPU · 779 ms (6.45 s CPU)",
+                "good": true
+              }
+            ],
+            "barsTitle": "CPU workers vs Metal GPU",
+            "barsCaption": "JIT + parse overhead: 335 ms · exact BFS",
+            "bars": [
+              {
+                "label": "8 workers",
+                "secs": 7.8763,
+                "ours": false,
+                "ratioLabel": "0.82×"
+              },
+              {
+                "label": "12 workers",
+                "secs": 6.4498,
+                "ours": false,
+                "ratioLabel": "1.00×"
+              },
+              {
+                "label": "Metal GPU",
+                "secs": 0.7786,
+                "ours": true,
+                "ratioLabel": "8.28×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 1526.6,
+              "points": [
+                22.6,
+                52.1,
+                84.5,
+                269.6,
+                365.5,
+                362.5,
+                362.5,
+                618.7,
+                1518.7,
+                1518.5,
+                1526.6,
+                42.6
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    48.9,
+                    154.1,
+                    163.8,
+                    175.4,
+                    181.4,
+                    554.4,
+                    557.6,
+                    1168,
+                    1040,
+                    1039.9,
+                    1039.5,
+                    194
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  48.9,
+                  154.1,
+                  163.8,
+                  175.4,
+                  181.4,
+                  554.4,
+                  557.6,
+                  1168,
+                  1040,
+                  1039.9,
+                  1039.5,
+                  194
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 1.53 GB · warpspec (GPU) 1.2 GB"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0.3,
+                0.3,
+                0.3,
+                0.3,
+                1,
+                1,
+                1,
+                1,
+                1.9,
+                1.9,
+                1.9
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    0,
+                    0.2,
+                    0.2,
+                    4.8,
+                    4.8,
+                    3.1,
+                    5.4,
+                    0.7,
+                    0.7,
+                    1.2,
+                    1.2,
+                    0.7
+                  ]
+                }
+              ],
+              "baseline": {
+                "label": "warpspec (GPU)",
+                "points": [
+                  0,
+                  0.2,
+                  0.2,
+                  4.8,
+                  4.8,
+                  3.1,
+                  5.4,
+                  0.7,
+                  0.7,
+                  1.2,
+                  1.2,
+                  0.7
+                ]
+              },
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 2% (avg 1%) · warpspec (GPU) 5%"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                14,
+                19,
+                0,
+                0,
+                0,
+                17,
+                87,
+                85,
+                82,
+                81,
+                90,
+                0
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "baselines": [
+                {
+                  "label": "warpspec (GPU)",
+                  "tone": "warpspec",
+                  "points": [
+                    20,
+                    0,
+                    21,
+                    0,
+                    0,
+                    0,
+                    0,
+                    11,
+                    88,
+                    100,
+                    100,
+                    100
+                  ]
+                }
+              ],
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 99% (avg 40%) · warpspec (GPU) peak 100%"
+            }
+          }
+        },
+        {
+          "slug": "ewd998-4",
+          "rubric": "EWD998",
+          "detail": "N = 4",
+          "scale": "248,006,200",
+          "spock": {
+            "kind": "ok",
+            "secs": 1.65
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 37.745
+          },
+          "tlats": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "everystate": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 401.5
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "Async termination detection (248M exact states) in 1.65 s — 22.9× faster than warpspec and 243× faster than TLC.",
+          "specPath": "specs/ewd998.spock",
+          "reproduceCmd": "spock check specs/ewd998.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "2613.58M gen · depth 104"
+              },
+              {
+                "label": "Throughput",
+                "value": "57.52M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Memory",
+                "value": "4538 MB · 19 B/st",
+                "good": false
+              },
+              {
+                "label": "Metal GPU",
+                "value": "100% GPU · 4.31 s (Metal)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Checker wall time (lower is better)",
+            "barsCaption": "Exact BFS · Metal GPU wall 4.31 s",
+            "bars": [
+              {
+                "label": "Spock",
+                "secs": 1.65,
+                "ours": true,
+                "ratioLabel": "best"
+              },
+              {
+                "label": "warpspec",
+                "secs": 37.745,
+                "ours": false,
+                "ratioLabel": "22.9×"
+              },
+              {
+                "label": "TLC",
+                "secs": 401.5,
+                "ours": false,
+                "ratioLabel": "243×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 4538.1,
+              "points": [
+                0.5,
+                219,
+                620.7,
+                2181.8,
+                2815.5,
+                3444.6,
+                4538.1,
+                4430.6,
+                4388.6,
+                4263.7,
+                4447.4,
+                191.2
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 4.54 GB · 19 B/state"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                0.1,
+                0.9,
+                2.5,
+                1.6,
+                0.6,
+                0.1,
+                0.5,
+                0.2,
+                0.1,
+                0.2,
+                0.2
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 3% (avg 1%)"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                35,
+                35,
+                0,
+                76,
+                77,
+                86,
+                92,
+                92,
+                89,
+                98,
+                87,
+                79
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 100% (avg 76%)"
+            }
+          }
+        },
+        {
+          "slug": "kvstore-k2v2t4",
+          "rubric": "KeyValueStore",
+          "detail": "k2v2t4",
+          "scale": "343,576,953",
+          "spock": {
+            "kind": "ok",
+            "secs": 4.54
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 8.862
+          },
+          "tlats": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "everystate": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "tlc": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "quint": {
+            "kind": "na",
+            "label": "no port"
+          },
+          "summary": "Snapshot-isolated KV store (343.6M exact states) in 4.54 s — 1.95× faster than warpspec while every CPU checker times out.",
+          "specPath": "specs/kvstore.spock",
+          "reproduceCmd": "spock check specs/kvstore.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Generated & Depth",
+                "value": "7532.24M gen · depth 28"
+              },
+              {
+                "label": "Throughput",
+                "value": "45.44M states/s",
+                "good": true
+              },
+              {
+                "label": "Unified Memory",
+                "value": "9652 MB · 29 B/st",
+                "good": false
+              },
+              {
+                "label": "Metal GPU",
+                "value": "99% GPU · 7.56 s (Metal)",
+                "good": true
+              }
+            ],
+            "barsTitle": "Checker wall time (lower is better)",
+            "barsCaption": "Exact BFS · Metal GPU wall 7.56 s",
+            "bars": [
+              {
+                "label": "Spock",
+                "secs": 4.54,
+                "ours": true,
+                "ratioLabel": "best"
+              },
+              {
+                "label": "warpspec",
+                "secs": 8.862,
+                "ours": false,
+                "ratioLabel": "1.95×"
+              }
+            ],
+            "memoryPlot": {
+              "title": "Live unified memory (RSS + GPU)",
+              "unit": "MB",
+              "peak": 9651.8,
+              "points": [
+                4.7,
+                1492.5,
+                3039.9,
+                4688.8,
+                8065.1,
+                9043.4,
+                9304.8,
+                9248.3,
+                9422.6,
+                9357,
+                9275.7,
+                294.7
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock 9.65 GB · 29 B/state"
+            },
+            "utilPlot": {
+              "title": "CPU utilization (% of 12 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                0,
+                1.4,
+                3.4,
+                1.6,
+                2.8,
+                4,
+                0.5,
+                0.1,
+                0,
+                0.1,
+                0,
+                0
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 5% (avg 1%)"
+            },
+            "gpuPlot": {
+              "title": "Metal GPU utilization (% of 16 cores)",
+              "unit": "%",
+              "peak": 100,
+              "points": [
+                19,
+                0,
+                91,
+                0,
+                0,
+                78,
+                83,
+                99,
+                94,
+                96,
+                92,
+                88
+              ],
+              "primaryLabel": "Spock (GPU)",
+              "xStart": "0%",
+              "xMid": "50% run",
+              "xEnd": "100%",
+              "caption": "Spock peak 99% (avg 76%)"
+            }
+          }
+        },
+        {
+          "slug": "lamport-mutex-4",
+          "rubric": "LamportMutex",
+          "detail": "N = 4, C = 5",
+          "scale": "561,679,480",
+          "spock": {
+            "kind": "ok",
+            "secs": 17.86
+          },
+          "warpspec": {
+            "kind": "ok",
+            "secs": 72.329
+          },
+          "tlats": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "everystate": {
+            "kind": "err",
+            "label": "timeout >2m"
+          },
+          "tlc": {
+            "kind": "ok",
+            "secs": 1824
+          },
+          "quint": {
+            "kind": "err",
+            "label": "TLC error"
+          },
+          "summary": "561.7M exact states checked in 17.86 s — 4.05× faster than warpspec and 102× faster than TLC (which takes over 30 minutes).",
+          "specPath": "specs/lamport_mutex.spock",
+          "reproduceCmd": "spock check specs/lamport_mutex.spock --gpu --no-cache",
+          "telemetry": {
+            "facts": [
+              {
+                "label": "Distinct states",
+                "value": "561,679,480"
+              },
+              {
+                "label": "Throughput",
+                "value": "31.45M states/s",
+                "good": true
+              },
+              {
+                "label": "Parity",
+                "value": "100% exact · 0 collisions",
+                "good": true
+              },
+              {
+                "label": "Backend",
+                "value": "Metal GPU / 12w CPU"
+              }
+            ],
+            "barsTitle": "Checker wall time (lower is better)",
+            "bars": [
+              {
+                "label": "Spock",
+                "secs": 17.86,
+                "ours": true,
+                "ratioLabel": "best"
+              },
+              {
+                "label": "warpspec",
+                "secs": 72.329,
+                "ours": false,
+                "ratioLabel": "4.05×"
+              },
+              {
+                "label": "TLC",
+                "secs": 1824,
+                "ours": false,
+                "ratioLabel": "102×"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "proofRows": [
+    {
+      "slug": "proof-tcommit",
+      "rubric": "TCommit",
+      "detail": "any N",
+      "scale": "5 VCs",
+      "spock": {
+        "kind": "ok",
+        "secs": 0.02,
+        "sub": "10 ms cached"
+      },
+      "warpspec": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlats": {
+        "kind": "na",
+        "label": "TLAPM"
+      },
+      "everystate": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlc": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "quint": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "summary": "Unbounded inductive safety proof for Transaction Commit over any number of resource managers (5 verification conditions).",
+      "specPath": "specs/tcommit.spock",
+      "reproduceCmd": "spock prove specs/tcommit.spock --no-cache",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Obligations",
+            "value": "5 VCs (any N)"
+          },
+          {
+            "label": "Cold proof",
+            "value": "20.0 ms",
+            "good": true
+          },
+          {
+            "label": "Cached proof",
+            "value": "10 ms cached",
+            "good": true
+          },
+          {
+            "label": "Peak RSS",
+            "value": "0.2 MB"
+          }
+        ],
+        "barsTitle": "Cold vs incremental cached proof",
+        "barsCaption": "Per-VC avg: 4.00 ms cold · unbounded induction",
+        "bars": [
+          {
+            "label": "Cached (content-addressed)",
+            "secs": 0.01,
+            "ours": true,
+            "ratioLabel": "2.00×"
+          },
+          {
+            "label": "Cold (full SMT discharge)",
+            "secs": 0.02,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 1,
+          "points": [
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2,
+            0.2
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 0 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%)"
+        }
+      }
+    },
+    {
+      "slug": "proof-simple",
+      "rubric": "Simple",
+      "detail": "any N",
+      "scale": "48 VCs",
+      "spock": {
+        "kind": "ok",
+        "secs": 0.11,
+        "sub": "30 ms cached"
+      },
+      "warpspec": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlats": {
+        "kind": "na",
+        "label": "TLAPM"
+      },
+      "everystate": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlc": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "quint": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "summary": "Unbounded inductive invariant proof (48 VCs) discharged automatically in 110 ms cold / 30 ms cached.",
+      "specPath": "specs/simple.spock",
+      "reproduceCmd": "spock prove specs/simple.spock --no-cache",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Obligations",
+            "value": "48 VCs (any N)"
+          },
+          {
+            "label": "Cold proof",
+            "value": "110 ms",
+            "good": true
+          },
+          {
+            "label": "Cached proof",
+            "value": "30 ms cached",
+            "good": true
+          },
+          {
+            "label": "Peak RSS",
+            "value": "12.2 MB"
+          }
+        ],
+        "barsTitle": "Cold vs incremental cached proof",
+        "barsCaption": "Per-VC avg: 2.29 ms cold · unbounded induction",
+        "bars": [
+          {
+            "label": "Cached (content-addressed)",
+            "secs": 0.03,
+            "ours": true,
+            "ratioLabel": "3.67×"
+          },
+          {
+            "label": "Cold (full SMT discharge)",
+            "secs": 0.11,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 12.2,
+          "points": [
+            2.9,
+            11.3,
+            11.3,
+            11.4,
+            11.4,
+            11.4,
+            11.4,
+            11.4,
+            11.4,
+            12.2,
+            12.2,
+            12.2
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 12 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0.3,
+            0.2,
+            0.1,
+            0.1,
+            0,
+            0.1,
+            0,
+            0,
+            0,
+            0.1,
+            0.1
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%)"
+        }
+      }
+    },
+    {
+      "slug": "proof-lockhs",
+      "rubric": "LockHS",
+      "detail": "any N",
+      "scale": "115 VCs",
+      "spock": {
+        "kind": "ok",
+        "secs": 0.13,
+        "sub": "10 ms cached"
+      },
+      "warpspec": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlats": {
+        "kind": "na",
+        "label": "TLAPM"
+      },
+      "everystate": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlc": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "quint": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "summary": "Mutual exclusion proof with auxiliary variables (115 VCs) proved in 130 ms.",
+      "specPath": "specs/lock_hs.spock",
+      "reproduceCmd": "spock prove specs/lock_hs.spock --no-cache",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Obligations",
+            "value": "115 VCs (any N)"
+          },
+          {
+            "label": "Cold proof",
+            "value": "130 ms",
+            "good": true
+          },
+          {
+            "label": "Cached proof",
+            "value": "10 ms cached",
+            "good": true
+          },
+          {
+            "label": "Peak RSS",
+            "value": "13.5 MB"
+          }
+        ],
+        "barsTitle": "Cold vs incremental cached proof",
+        "barsCaption": "Per-VC avg: 1.13 ms cold · unbounded induction",
+        "bars": [
+          {
+            "label": "Cached (content-addressed)",
+            "secs": 0.01,
+            "ours": true,
+            "ratioLabel": "13×"
+          },
+          {
+            "label": "Cold (full SMT discharge)",
+            "secs": 0.13,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 13.5,
+          "points": [
+            3.8,
+            13.4,
+            13.4,
+            13.4,
+            13.5,
+            13.5,
+            13.5,
+            13.5,
+            13.5,
+            13.5,
+            13.5,
+            13.5
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 14 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0.5,
+            0.6,
+            0.6,
+            0.7,
+            0.7,
+            0.8,
+            0.8,
+            0.8,
+            0.8,
+            0.6
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 1% (avg 1%)"
+        }
+      }
+    },
+    {
+      "slug": "proof-crdt",
+      "rubric": "CRDT",
+      "detail": "any N",
+      "scale": "116 VCs",
+      "spock": {
+        "kind": "ok",
+        "secs": 0.37,
+        "sub": "10 ms cached"
+      },
+      "warpspec": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlats": {
+        "kind": "na",
+        "label": "TLAPM"
+      },
+      "everystate": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlc": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "quint": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "summary": "Unbounded CRDT monotonicity & convergence proof (116 VCs) proved in 370 ms.",
+      "specPath": "specs/crdt.spock",
+      "reproduceCmd": "spock prove specs/crdt.spock --no-cache",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Obligations",
+            "value": "116 VCs (any N)"
+          },
+          {
+            "label": "Cold proof",
+            "value": "370 ms",
+            "good": true
+          },
+          {
+            "label": "Cached proof",
+            "value": "10 ms cached",
+            "good": true
+          },
+          {
+            "label": "Peak RSS",
+            "value": "12.9 MB"
+          }
+        ],
+        "barsTitle": "Cold vs incremental cached proof",
+        "barsCaption": "Per-VC avg: 3.19 ms cold · unbounded induction",
+        "bars": [
+          {
+            "label": "Cached (content-addressed)",
+            "secs": 0.01,
+            "ours": true,
+            "ratioLabel": "37×"
+          },
+          {
+            "label": "Cold (full SMT discharge)",
+            "secs": 0.37,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 12.9,
+          "points": [
+            4.9,
+            12.8,
+            12.9,
+            12.9,
+            12.9,
+            12.9,
+            12.9,
+            12.9,
+            12.9,
+            12.9,
+            12.9,
+            12.9
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 13 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0.5,
+            0.5,
+            0.6,
+            0.6,
+            0.4,
+            0.4,
+            0.2,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 1% (avg 0%)"
+        }
+      }
+    },
+    {
+      "slug": "proof-bakery",
+      "rubric": "Bakery",
+      "detail": "any N",
+      "scale": "777 VCs",
+      "spock": {
+        "kind": "ok",
+        "secs": 0.33,
+        "sub": "40 ms cached"
+      },
+      "warpspec": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlats": {
+        "kind": "na",
+        "label": "TLAPM"
+      },
+      "everystate": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "tlc": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "quint": {
+        "kind": "na",
+        "label": "n/a"
+      },
+      "summary": "Full unbounded mutual exclusion proof for Lamport Bakery (777 VCs) discharged automatically in 330 ms.",
+      "specPath": "specs/bakery.spock",
+      "reproduceCmd": "spock prove specs/bakery.spock --no-cache",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Obligations",
+            "value": "777 VCs (any N)"
+          },
+          {
+            "label": "Cold proof",
+            "value": "330 ms",
+            "good": true
+          },
+          {
+            "label": "Cached proof",
+            "value": "40 ms cached",
+            "good": true
+          },
+          {
+            "label": "Peak RSS",
+            "value": "17.9 MB"
+          }
+        ],
+        "barsTitle": "Cold vs incremental cached proof",
+        "barsCaption": "Per-VC avg: 0.42 ms cold · unbounded induction",
+        "bars": [
+          {
+            "label": "Cached (content-addressed)",
+            "secs": 0.04,
+            "ours": true,
+            "ratioLabel": "8.25×"
+          },
+          {
+            "label": "Cold (full SMT discharge)",
+            "secs": 0.33,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 17.9,
+          "points": [
+            4.5,
+            15,
+            15,
+            15,
+            17.9,
+            17.9,
+            17.9,
+            17.9,
+            17.9,
+            17.9,
+            17.9,
+            17.9
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 18 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0.4,
+            0.4,
+            0.3,
+            0.9,
+            1,
+            0.8,
+            0.6,
+            0.5,
+            0.1,
+            0.1,
+            0.2
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 1% (avg 1%)"
+        }
+      }
+    }
+  ],
+  "numericRows": [
+    {
+      "slug": "num-token_bucket_bfs",
+      "group": "Exact Rational BFS — Spock (1w) vs. TLC hand-encoded [num, den] + GCD",
+      "name": "Dual Token Bucket",
+      "detail": "Rational 5/3 & 7/4",
+      "scale": "13,094",
+      "spockVal": "16.4 ms",
+      "baselineVal": "983 ms",
+      "baselineName": "TLC",
+      "speedup": "59.9×",
+      "summary": "Exact Rational BFS across 13,094 states — 59.9× faster than TLC hand-encoded [num, den] + GCD.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Exact states",
+            "value": "13,094"
+          },
+          {
+            "label": "Throughput (1w)",
+            "value": "797k states/s",
+            "good": true
+          },
+          {
+            "label": "Peak RSS (vs TLC (12w))",
+            "value": "5 MB vs 293 MB",
+            "good": true
+          },
+          {
+            "label": "Representation",
+            "value": "Inline 64-bit reduced Q"
+          }
+        ],
+        "barsTitle": "Spock (1w & 12w) vs TLC",
+        "bars": [
+          {
+            "label": "Spock (12w)",
+            "secs": 0.0166,
+            "ours": true,
+            "ratioLabel": "59.4×"
+          },
+          {
+            "label": "Spock (1w)",
+            "secs": 0.0164,
+            "ours": true,
+            "ratioLabel": "59.9×"
+          },
+          {
+            "label": "TLC (1w)",
+            "secs": 0.9835,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 292.9,
+          "points": [
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "TLC",
+              "tone": "tlc",
+              "points": [
+                6.3,
+                47.4,
+                56.8,
+                69.6,
+                75.3,
+                80.5,
+                87,
+                135.9,
+                171.3,
+                236.5,
+                290.4,
+                291.5
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "TLC (12w)",
+            "points": [
+              6.3,
+              47.4,
+              56.8,
+              69.6,
+              75.3,
+              80.5,
+              87,
+              135.9,
+              171.3,
+              236.5,
+              290.4,
+              291.5
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 5 MB · TLC 293 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "TLC",
+              "tone": "tlc",
+              "points": [
+                0,
+                1.9,
+                8.5,
+                8.5,
+                12.4,
+                15.4,
+                17.3,
+                18.2,
+                18.2,
+                38.2,
+                50.6,
+                35.5
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "TLC (12w)",
+            "points": [
+              0,
+              1.9,
+              8.5,
+              8.5,
+              12.4,
+              15.4,
+              17.3,
+              18.2,
+              18.2,
+              38.2,
+              50.6,
+              35.5
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · TLC 58%"
+        }
+      }
+    },
+    {
+      "slug": "num-fee_split_bfs",
+      "group": "Exact Rational BFS — Spock (1w) vs. TLC hand-encoded [num, den] + GCD",
+      "name": "Fee-Split Ledger",
+      "detail": "Rational 3/1000",
+      "scale": "9,433",
+      "spockVal": "28.2 ms",
+      "spockSub": "16.3 ms (12w)",
+      "baselineVal": "1.53 s",
+      "baselineName": "TLC",
+      "speedup": "54.4×",
+      "summary": "Exact Rational BFS across 9,433 states — 54.4× faster than TLC hand-encoded [num, den] + GCD.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Exact states",
+            "value": "9,433"
+          },
+          {
+            "label": "Throughput (1w)",
+            "value": "334k states/s",
+            "good": true
+          },
+          {
+            "label": "Peak RSS (vs TLC (12w))",
+            "value": "6 MB vs 475 MB",
+            "good": true
+          },
+          {
+            "label": "Representation",
+            "value": "Inline 64-bit reduced Q"
+          }
+        ],
+        "barsTitle": "Spock (1w & 12w) vs TLC",
+        "bars": [
+          {
+            "label": "Spock (12w)",
+            "secs": 0.0163,
+            "ours": true,
+            "ratioLabel": "94×"
+          },
+          {
+            "label": "Spock (1w)",
+            "secs": 0.0282,
+            "ours": true,
+            "ratioLabel": "54.4×"
+          },
+          {
+            "label": "TLC (1w)",
+            "secs": 1.534,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 474.8,
+          "points": [
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6,
+            6
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "TLC",
+              "tone": "tlc",
+              "points": [
+                6.6,
+                51.2,
+                66.9,
+                74.6,
+                77.3,
+                85.1,
+                118.1,
+                162.8,
+                221.2,
+                313,
+                382.4,
+                473.6
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "TLC (12w)",
+            "points": [
+              6.6,
+              51.2,
+              66.9,
+              74.6,
+              77.3,
+              85.1,
+              118.1,
+              162.8,
+              221.2,
+              313,
+              382.4,
+              473.6
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 6 MB · TLC 475 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "TLC",
+              "tone": "tlc",
+              "points": [
+                0,
+                0,
+                5.6,
+                11.4,
+                13.7,
+                16.5,
+                16.3,
+                29,
+                41,
+                41,
+                44.5,
+                14.5
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "TLC (12w)",
+            "points": [
+              0,
+              0,
+              5.6,
+              11.4,
+              13.7,
+              16.5,
+              16.3,
+              29,
+              41,
+              41,
+              44.5,
+              14.5
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · TLC 46%"
+        }
+      }
+    },
+    {
+      "slug": "num-quorum_bft_bfs",
+      "group": "Exact Rational BFS — Spock (1w) vs. TLC hand-encoded [num, den] + GCD",
+      "name": "BFT Quorum Intersection",
+      "detail": "N=8, > 2/3",
+      "scale": "50,690",
+      "spockVal": "51.1 ms",
+      "baselineVal": "1.19 s",
+      "baselineName": "TLC",
+      "speedup": "23.3×",
+      "summary": "Exact Rational BFS across 50,690 states — 23.3× faster than TLC hand-encoded [num, den] + GCD.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Exact states",
+            "value": "50,690"
+          },
+          {
+            "label": "Throughput (1w)",
+            "value": "992k states/s",
+            "good": true
+          },
+          {
+            "label": "Peak RSS (vs TLC (12w))",
+            "value": "27 MB vs 411 MB",
+            "good": true
+          },
+          {
+            "label": "Representation",
+            "value": "Inline 64-bit reduced Q"
+          }
+        ],
+        "barsTitle": "Spock (1w & 12w) vs TLC",
+        "bars": [
+          {
+            "label": "Spock (12w)",
+            "secs": 0.0586,
+            "ours": true,
+            "ratioLabel": "20.3×"
+          },
+          {
+            "label": "Spock (1w)",
+            "secs": 0.0511,
+            "ours": true,
+            "ratioLabel": "23.3×"
+          },
+          {
+            "label": "TLC (1w)",
+            "secs": 1.1924,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 410.6,
+          "points": [
+            4.6,
+            4.6,
+            25.4,
+            25.4,
+            25.4,
+            25.4,
+            26,
+            26,
+            26,
+            26,
+            26.6,
+            26.6
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "TLC",
+              "tone": "tlc",
+              "points": [
+                6.6,
+                52.7,
+                70.5,
+                80,
+                90.3,
+                173.1,
+                184.1,
+                210.2,
+                218.4,
+                310.6,
+                408,
+                409
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "TLC (12w)",
+            "points": [
+              6.6,
+              52.7,
+              70.5,
+              80,
+              90.3,
+              173.1,
+              184.1,
+              210.2,
+              218.4,
+              310.6,
+              408,
+              409
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 27 MB · TLC 411 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "TLC",
+              "tone": "tlc",
+              "points": [
+                0,
+                5.5,
+                5.5,
+                11.8,
+                16.2,
+                28.4,
+                28.4,
+                45.1,
+                57.2,
+                64.2,
+                66.7,
+                30.7
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "TLC (12w)",
+            "points": [
+              0,
+              5.5,
+              5.5,
+              11.8,
+              16.2,
+              28.4,
+              28.4,
+              45.1,
+              57.2,
+              64.2,
+              66.7,
+              30.7
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · TLC 67%"
+        }
+      }
+    },
+    {
+      "slug": "num-fee_split_prove",
+      "group": "Unbounded Inductive Rational (LIRA) Proofs — Spock prove vs. Dafny real",
+      "name": "Fee-Split Conservation",
+      "detail": "3/1000, unbounded",
+      "scale": "inductive",
+      "spockVal": "25.0 ms",
+      "spockSub": "cvc5: 25.0 ms",
+      "baselineVal": "974 ms",
+      "baselineName": "Dafny",
+      "speedup": "38.9×",
+      "summary": "Unbounded inductive proof over exact rationals via Z3/cvc5 real arithmetic — 38.9× faster than Dafny.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Z3 wall time",
+            "value": "25.0 ms",
+            "good": true
+          },
+          {
+            "label": "cvc5 wall time",
+            "value": "25.0 ms",
+            "good": true
+          },
+          {
+            "label": "Dafny real",
+            "value": "974 ms",
+            "good": false
+          },
+          {
+            "label": "Theory",
+            "value": "QF_LIRA / LRA (exact)"
+          }
+        ],
+        "barsTitle": "Spock prove (Z3 / cvc5) vs Dafny",
+        "bars": [
+          {
+            "label": "Spock prove (Z3)",
+            "secs": 0.025,
+            "ours": true,
+            "ratioLabel": "38.9×"
+          },
+          {
+            "label": "Spock prove (cvc5)",
+            "secs": 0.025,
+            "ours": true,
+            "ratioLabel": "38.9×"
+          },
+          {
+            "label": "Dafny (real)",
+            "secs": 0.9738,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 5.7,
+          "points": [
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7,
+            5.7
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 6 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%)"
+        }
+      }
+    },
+    {
+      "slug": "num-token_bucket_prove",
+      "group": "Unbounded Inductive Rational (LIRA) Proofs — Spock prove vs. Dafny real",
+      "name": "Token Bucket Capacity",
+      "detail": "5/3 refill, unbounded",
+      "scale": "inductive",
+      "spockVal": "24.5 ms",
+      "spockSub": "cvc5: 25.3 ms",
+      "baselineVal": "1.01 s",
+      "baselineName": "Dafny",
+      "speedup": "41.3×",
+      "summary": "Unbounded inductive proof over exact rationals via Z3/cvc5 real arithmetic — 41.3× faster than Dafny.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Z3 wall time",
+            "value": "24.5 ms",
+            "good": true
+          },
+          {
+            "label": "cvc5 wall time",
+            "value": "25.3 ms",
+            "good": true
+          },
+          {
+            "label": "Peak RSS (vs Dafny)",
+            "value": "7 MB vs 103 MB",
+            "good": true
+          },
+          {
+            "label": "Theory",
+            "value": "QF_LIRA / LRA (exact)"
+          }
+        ],
+        "barsTitle": "Spock prove (Z3 / cvc5) vs Dafny",
+        "bars": [
+          {
+            "label": "Spock prove (Z3)",
+            "secs": 0.0245,
+            "ours": true,
+            "ratioLabel": "41.3×"
+          },
+          {
+            "label": "Spock prove (cvc5)",
+            "secs": 0.0253,
+            "ours": true,
+            "ratioLabel": "40×"
+          },
+          {
+            "label": "Dafny (real)",
+            "secs": 1.012,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 103,
+          "points": [
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5,
+            6.5
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "Dafny",
+              "tone": "other",
+              "points": [
+                0.1,
+                52.1,
+                61.9,
+                66.1,
+                71.4,
+                73.5,
+                83.7,
+                88.3,
+                93,
+                98.8,
+                101.5,
+                103
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "Dafny",
+            "points": [
+              0.1,
+              52.1,
+              61.9,
+              66.1,
+              71.4,
+              73.5,
+              83.7,
+              88.3,
+              93,
+              98.8,
+              101.5,
+              103
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 7 MB · Dafny 103 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "Dafny",
+              "tone": "other",
+              "points": [
+                0,
+                1.3,
+                3.6,
+                3.6,
+                5.6,
+                6.4,
+                6.4,
+                7,
+                7.5,
+                7.5,
+                7.9,
+                8.7
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "Dafny",
+            "points": [
+              0,
+              1.3,
+              3.6,
+              3.6,
+              5.6,
+              6.4,
+              6.4,
+              7,
+              7.5,
+              7.5,
+              7.9,
+              8.7
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · Dafny 9%"
+        }
+      }
+    },
+    {
+      "slug": "num-fp_thermostat_safe",
+      "group": "IEEE-754 f32 Verification — Spock check (1w) vs. CBMC float",
+      "name": "Guarded f32 Thermostat",
+      "detail": "safe, 12 steps / inductive",
+      "scale": "safe",
+      "spockVal": "7.7 ms",
+      "spockSub": "prove: 23.8 ms",
+      "baselineVal": "700 ms",
+      "baselineName": "CBMC",
+      "speedup": "90.7×",
+      "summary": "Strict IEEE-754 binary32 verification — 90.7× faster than CBMC float.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Verdict",
+            "value": "Safe (verified)",
+            "good": true
+          },
+          {
+            "label": "Spock check (1w)",
+            "value": "7.7 ms",
+            "good": true
+          },
+          {
+            "label": "Peak RSS (vs CBMC)",
+            "value": "5 MB vs 29 MB",
+            "good": true
+          },
+          {
+            "label": "Arithmetic",
+            "value": "IEEE 754 binary32 (no fast-math)"
+          }
+        ],
+        "barsTitle": "Spock vs CBMC float",
+        "bars": [
+          {
+            "label": "Spock check (1w)",
+            "secs": 0.0077,
+            "ours": true,
+            "ratioLabel": "90.7×"
+          },
+          {
+            "label": "Spock prove (Z3)",
+            "secs": 0.0238,
+            "ours": true,
+            "ratioLabel": "29.4×"
+          },
+          {
+            "label": "CBMC (float)",
+            "secs": 0.6996,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 28.8,
+          "points": [
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5,
+            4.5
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "CBMC",
+              "tone": "other",
+              "points": [
+                0.6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                21.4,
+                28.4,
+                28.8
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CBMC",
+            "points": [
+              0.6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              21.4,
+              28.4,
+              28.8
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 5 MB · CBMC 29 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "CBMC",
+              "tone": "other",
+              "points": [
+                0,
+                0.2,
+                0.1,
+                0.1,
+                0.1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                2.4,
+                2.4
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CBMC",
+            "points": [
+              0,
+              0.2,
+              0.1,
+              0.1,
+              0.1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2.4,
+              2.4
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · CBMC 2%"
+        }
+      }
+    },
+    {
+      "slug": "num-fp_drift_bug",
+      "group": "IEEE-754 f32 Verification — Spock check (1w) vs. CBMC float",
+      "name": "IEEE f32 0.1×10 Drift",
+      "detail": "bug-finding",
+      "scale": "bug found",
+      "spockVal": "15.9 ms",
+      "baselineVal": "94.9 ms",
+      "baselineName": "CBMC",
+      "speedup": "5.96×",
+      "summary": "Strict IEEE-754 binary32 verification — 5.96× faster than CBMC float.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Verdict",
+            "value": "Shortest bug trace",
+            "good": true
+          },
+          {
+            "label": "Spock check (1w)",
+            "value": "15.9 ms",
+            "good": true
+          },
+          {
+            "label": "Peak RSS (vs CBMC)",
+            "value": "8 MB vs 7 MB",
+            "good": false
+          },
+          {
+            "label": "Arithmetic",
+            "value": "IEEE 754 binary32 (no fast-math)"
+          }
+        ],
+        "barsTitle": "Spock vs CBMC float",
+        "bars": [
+          {
+            "label": "Spock check (1w)",
+            "secs": 0.0159,
+            "ours": true,
+            "ratioLabel": "5.96×"
+          },
+          {
+            "label": "CBMC (float)",
+            "secs": 0.0949,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 8,
+          "points": [
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "CBMC",
+              "tone": "other",
+              "points": [
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                7.4
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CBMC",
+            "points": [
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              7.4
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 8 MB · CBMC 7 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "CBMC",
+              "tone": "other",
+              "points": [
+                0,
+                0,
+                0,
+                0.1,
+                0.1,
+                0.1,
+                0.1,
+                0.1,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CBMC",
+            "points": [
+              0,
+              0,
+              0,
+              0.1,
+              0.1,
+              0.1,
+              0.1,
+              0.1,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · CBMC 0%"
+        }
+      }
+    },
+    {
+      "slug": "num-fp_overflow_nan_bug",
+      "group": "IEEE-754 f32 Verification — Spock check (1w) vs. CBMC float",
+      "name": "IEEE f32 Overflow → NaN",
+      "detail": "bug-finding",
+      "scale": "bug found",
+      "spockVal": "12.8 ms",
+      "baselineVal": "481 ms",
+      "baselineName": "CBMC",
+      "speedup": "37.7×",
+      "summary": "Strict IEEE-754 binary32 verification — 37.7× faster than CBMC float.",
+      "sourcePath": "bench/results/numbers.json",
+      "reproduceCmd": "bun bench/numbers/run.ts",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Verdict",
+            "value": "Shortest bug trace",
+            "good": true
+          },
+          {
+            "label": "Spock check (1w)",
+            "value": "12.8 ms",
+            "good": true
+          },
+          {
+            "label": "Peak RSS (vs CBMC)",
+            "value": "11 MB vs 10 MB",
+            "good": false
+          },
+          {
+            "label": "Arithmetic",
+            "value": "IEEE 754 binary32 (no fast-math)"
+          }
+        ],
+        "barsTitle": "Spock vs CBMC float",
+        "bars": [
+          {
+            "label": "Spock check (1w)",
+            "secs": 0.0128,
+            "ours": true,
+            "ratioLabel": "37.7×"
+          },
+          {
+            "label": "CBMC (float)",
+            "secs": 0.4814,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live RSS across exploration",
+          "unit": "MB",
+          "peak": 10.8,
+          "points": [
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8,
+            10.8
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "CBMC",
+              "tone": "other",
+              "points": [
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                5.9,
+                10,
+                10,
+                10.2
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CBMC",
+            "points": [
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              5.9,
+              10,
+              10,
+              10.2
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 11 MB · CBMC 10 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "primaryLabel": "Spock 0.18",
+          "baselines": [
+            {
+              "label": "CBMC",
+              "tone": "other",
+              "points": [
+                0,
+                0.1,
+                0.1,
+                0.1,
+                0.1,
+                0,
+                0,
+                0,
+                0,
+                0.5,
+                0.5,
+                0.5
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CBMC",
+            "points": [
+              0,
+              0.1,
+              0.1,
+              0.1,
+              0.1,
+              0,
+              0,
+              0,
+              0,
+              0.5,
+              0.5,
+              0.5
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · CBMC 1%"
+        }
+      }
+    },
+    {
+      "slug": "gpu-rational-3bucket",
+      "group": "Metal GPU Numeric Search — Spock --gpu vs. CPU (1w)",
+      "name": "3-Bucket Rational",
+      "detail": "5/3, 7/4, 3/5 (2.95M gen)",
+      "scale": "499,041",
+      "spockVal": "152 ms",
+      "spockSub": "GPU BFS: 76.8 ms",
+      "baselineVal": "362 ms",
+      "baselineName": "CPU 1w",
+      "speedup": "2.38×",
+      "summary": "Exact bit-packed numeric search on Apple Silicon Metal GPU (499,041 states) — 2.38× faster than 1-worker CPU.",
+      "sourcePath": "bench/results/gpu-numbers.json",
+      "reproduceCmd": "spock check --gpu --no-cache",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Generated states",
+            "value": "2.95M gen"
+          },
+          {
+            "label": "GPU BFS throughput",
+            "value": "6.50M states/s",
+            "good": true
+          },
+          {
+            "label": "GPU vs Host split",
+            "value": "51% GPU (76.8 ms) · 49% host (75.1 ms)",
+            "good": true
+          },
+          {
+            "label": "CPU 12w time",
+            "value": "142 ms"
+          }
+        ],
+        "barsTitle": "Metal GPU vs CPU breakdown",
+        "barsCaption": "Host prep + shader compile: 75.1 ms · GPU kernel BFS: 76.8 ms",
+        "bars": [
+          {
+            "label": "Metal GPU BFS kernel",
+            "secs": 0.0768,
+            "ours": true,
+            "ratioLabel": "4.71×"
+          },
+          {
+            "label": "Spock --gpu total",
+            "secs": 0.1519,
+            "ours": true,
+            "ratioLabel": "2.38×"
+          },
+          {
+            "label": "Spock CPU (12w)",
+            "secs": 0.1422,
+            "ratioLabel": "2.54×"
+          },
+          {
+            "label": "Spock CPU (1w)",
+            "secs": 0.3618,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live unified memory (RSS + GPU)",
+          "unit": "MB",
+          "peak": 115.6,
+          "points": [
+            4.3,
+            30.8,
+            30.8,
+            36.8,
+            71,
+            71,
+            71.3,
+            71.3,
+            72.1,
+            115.6,
+            115.6,
+            28.8
+          ],
+          "primaryLabel": "Spock (GPU)",
+          "baselines": [
+            {
+              "label": "CPU (1w)",
+              "tone": "other",
+              "points": [
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5,
+                7.5
+              ]
+            },
+            {
+              "label": "CPU",
+              "tone": "other",
+              "points": [
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CPU (1w)",
+            "points": [
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5,
+              7.5
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 116 MB · CPU (1w) 8 MB · CPU 6 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0,
+            0,
+            0.5,
+            0.5,
+            0.5,
+            0.5,
+            0.5,
+            0.5,
+            0.3,
+            0.3,
+            0.2
+          ],
+          "primaryLabel": "Spock (GPU)",
+          "baselines": [
+            {
+              "label": "CPU (1w)",
+              "tone": "other",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "label": "CPU",
+              "tone": "other",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CPU (1w)",
+            "points": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 1% (avg 0%) · CPU (1w) 0% · CPU 0%"
+        },
+        "gpuPlot": {
+          "title": "Metal GPU utilization (% of 16 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            33,
+            36,
+            36,
+            39,
+            39,
+            39,
+            48,
+            48,
+            35,
+            48,
+            48,
+            65
+          ],
+          "primaryLabel": "Spock (GPU)",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 65% (avg 43%) · CPU (1w), CPU: 0% (CPU-only)"
+        }
+      }
+    },
+    {
+      "slug": "gpu-f32-grid",
+      "group": "Metal GPU Numeric Search — Spock --gpu vs. CPU (1w)",
+      "name": "3-Sensor IEEE f32 Grid",
+      "detail": "0.5° steps (3.15M gen)",
+      "scale": "531,441",
+      "spockVal": "137 ms",
+      "spockSub": "GPU BFS: 63.4 ms",
+      "baselineVal": "373 ms",
+      "baselineName": "CPU 1w",
+      "speedup": "2.73×",
+      "summary": "Exact bit-packed numeric search on Apple Silicon Metal GPU (531,441 states) — 2.73× faster than 1-worker CPU.",
+      "sourcePath": "bench/results/gpu-numbers.json",
+      "reproduceCmd": "spock check --gpu --no-cache",
+      "telemetry": {
+        "facts": [
+          {
+            "label": "Generated states",
+            "value": "3.15M gen"
+          },
+          {
+            "label": "GPU BFS throughput",
+            "value": "8.38M states/s",
+            "good": true
+          },
+          {
+            "label": "GPU vs Host split",
+            "value": "46% GPU (63.4 ms) · 54% host (73.2 ms)",
+            "good": true
+          },
+          {
+            "label": "CPU 12w time",
+            "value": "226 ms"
+          }
+        ],
+        "barsTitle": "Metal GPU vs CPU breakdown",
+        "barsCaption": "Host prep + shader compile: 73.2 ms · GPU kernel BFS: 63.4 ms",
+        "bars": [
+          {
+            "label": "Metal GPU BFS kernel",
+            "secs": 0.0634,
+            "ours": true,
+            "ratioLabel": "5.88×"
+          },
+          {
+            "label": "Spock --gpu total",
+            "secs": 0.1366,
+            "ours": true,
+            "ratioLabel": "2.73×"
+          },
+          {
+            "label": "Spock CPU (12w)",
+            "secs": 0.2259,
+            "ratioLabel": "1.65×"
+          },
+          {
+            "label": "Spock CPU (1w)",
+            "secs": 0.3725,
+            "ratioLabel": "1.0×"
+          }
+        ],
+        "memoryPlot": {
+          "title": "Live unified memory (RSS + GPU)",
+          "unit": "MB",
+          "peak": 82.4,
+          "points": [
+            5.5,
+            31.1,
+            31.1,
+            82,
+            82.4,
+            82.4,
+            49.5,
+            49.5,
+            57.5,
+            69.5,
+            69.5,
+            77.2
+          ],
+          "primaryLabel": "Spock (GPU)",
+          "baselines": [
+            {
+              "label": "CPU",
+              "tone": "other",
+              "points": [
+                4,
+                4,
+                29.1,
+                29.1,
+                29.1,
+                35.3,
+                35.3,
+                41.1,
+                41.1,
+                41.1,
+                46.1,
+                46.1
+              ]
+            },
+            {
+              "label": "CPU (1w)",
+              "tone": "other",
+              "points": [
+                7.8,
+                24.7,
+                26.7,
+                30.3,
+                32.1,
+                33.8,
+                35.4,
+                37.1,
+                38.6,
+                41.7,
+                43,
+                55.1
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CPU (12w)",
+            "points": [
+              4,
+              4,
+              29.1,
+              29.1,
+              29.1,
+              35.3,
+              35.3,
+              41.1,
+              41.1,
+              41.1,
+              46.1,
+              46.1
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock 82 MB · CPU 46 MB · CPU (1w) 55 MB"
+        },
+        "utilPlot": {
+          "title": "CPU utilization (% of 12 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            0,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.1,
+            0.3,
+            0.3,
+            0.3,
+            0.3,
+            0.3,
+            0.3
+          ],
+          "primaryLabel": "Spock (GPU)",
+          "baselines": [
+            {
+              "label": "CPU",
+              "tone": "other",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                12,
+                12
+              ]
+            },
+            {
+              "label": "CPU (1w)",
+              "tone": "other",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                2.5,
+                2.5,
+                2.5,
+                2.5,
+                2.5,
+                4.5,
+                4.5,
+                4.5
+              ]
+            }
+          ],
+          "baseline": {
+            "label": "CPU (12w)",
+            "points": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              12,
+              12
+            ]
+          },
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 0% (avg 0%) · CPU 12% · CPU (1w) 5%"
+        },
+        "gpuPlot": {
+          "title": "Metal GPU utilization (% of 16 cores)",
+          "unit": "%",
+          "peak": 100,
+          "points": [
+            41,
+            44,
+            44,
+            37,
+            51,
+            46,
+            46,
+            65,
+            64,
+            76,
+            76,
+            66
+          ],
+          "primaryLabel": "Spock (GPU)",
+          "xStart": "0%",
+          "xMid": "50% run",
+          "xEnd": "100%",
+          "caption": "Spock peak 76% (avg 54%) · CPU, CPU (1w): 0% (CPU-only)"
+        }
+      }
+    }
+  ]
+}

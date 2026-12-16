@@ -1,16 +1,21 @@
 """Zero-dependency trace recorder, logging bridge, and `spock trace` verifier."""
 
+from . import dst
 from .coverage import CoverageResult, CoverageTracker
 from .drive import (
     PROTOCOL,
     TOOK,
     Adapter,
+    DriveContext,
     DriveFailure,
     DriveReport,
     Gates,
     Refused,
     Unsupported,
     drive,
+    drive_object,
+    drive_stdio,
+    strip_action_prefix,
 )
 from .recorder import (
     EventMapper,
@@ -39,6 +44,7 @@ from .trace import Trace, sanitize_state, sanitize_value
 
 __all__ = [
     "Adapter",
+    "DriveContext",
     "DriveFailure",
     "DriveReport",
     "Gates",
@@ -47,6 +53,9 @@ __all__ = [
     "TOOK",
     "Unsupported",
     "drive",
+    "drive_object",
+    "drive_stdio",
+    "dst",
     "CoverageResult",
     "CoverageTracker",
     "EXIT_FOR_KIND",
@@ -71,4 +80,5 @@ __all__ = [
     "resolve_strict_coverage",
     "sanitize_state",
     "sanitize_value",
+    "strip_action_prefix",
 ]

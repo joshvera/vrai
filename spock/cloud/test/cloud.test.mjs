@@ -1,0 +1,2585 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, it, after } from "node:test";
+
+import {
+  aggregateTestShards,
+  constantTimeEqual,
+  findPrimaryWasmArtifact,
+  isSemanticFailure,
+  matchesExpect,
+  parseInstanceTypeOrThrow,
+  partitionSeeds,
+  resolveShardPoolTag,
+  sha256Hex,
+  verifyBearerAuth,
+} from "../src/protocol.ts";
+import { JobCoordinatorCore, sweepExpiredR2Artifacts } from "../src/coordinator.ts";
+import { computeFindingDedupKey, validateTwoCommitPatches } from "../src/verifier.ts";
+import { execFileSync } from "node:child_process";
+import { MemoryKeystoneTable, SpockStorage, VALID_INSTANCE_TYPES } from "../src/storage.ts";
+import { authenticateRequest } from "../src/auth.ts";
+import { handleMcpRequest } from "../src/mcp.ts";
+
+describe("protocol: auth and hashing", () => {
+  it("verifies bearer tokens in constant time", () => {
+    assert.equal(constantTimeEqual("secret-123", "secret-123"), true);
+    assert.equal(constantTimeEqual("secret-123", "secret-124"), false);
+    assert.equal(constantTimeEqual("secret-123", "secret"), false);
+
+    const open = verifyBearerAuth(null, undefined);
+    assert.deepEqual(open, { required: false, provided: false, valid: true });
+
+    const missing = verifyBearerAuth(null, "tok-xyz");
+    assert.deepEqual(missing, { required: true, provided: false, valid: false });
+
+    const wrong = verifyBearerAuth("Bearer wrong", "tok-xyz");
+    assert.deepEqual(wrong, { required: true, provided: true, valid: false });
+
+    const ok = verifyBearerAuth("Bearer tok-xyz", "tok-xyz");
+    assert.deepEqual(ok, { required: true, provided: true, valid: true });
+  });
+
+  it("computes sha256 hex matching Node crypto", async () => {
+    const payload = new TextEncoder().encode("spock cloud content-addressed test");
+    const web = await sha256Hex(payload);
+    const node = createHash("sha256").update(payload).digest("hex");
+    assert.equal(web, node);
+    assert.equal(web.length, 64);
+  });
+});
+
+describe("protocol: seed sharding and deterministic aggregation", () => {
+  it("partitions seed ranges evenly and caps at maxInstances and seed count", () => {
+    assert.deepEqual(partitionSeeds(0, 10, 4, 16), [
+      { index: 0, seed_start: 0, seed_end: 3 },
+      { index: 1, seed_start: 3, seed_end: 6 },
+      { index: 2, seed_start: 6, seed_end: 8 },
+      { index: 3, seed_start: 8, seed_end: 10 },
+    ]);
+    assert.deepEqual(partitionSeeds(10, 12, 8, 16), [
+      { index: 0, seed_start: 10, seed_end: 11 },
+      { index: 1, seed_start: 11, seed_end: 12 },
+    ]);
+    assert.equal(partitionSeeds(0, 100, 32, 8).length, 8);
+    assert.equal(partitionSeeds(0, 100, 32, null).length, 32);
+    assert.deepEqual(partitionSeeds(5, 5, 4, 16), []);
+  });
+
+  it("merges coverage by intersecting missing actions and fields across shards", () => {
+    const req = {
+      files: [{ path: "spec/a.spock", hash: "a".repeat(64) }],
+      spec: "spec/a.spock",
+      test_name: "t1",
+      seed_start: 0,
+      seed_end: 20,
+      expect: "ok",
+      coverage: "strict",
+      single_seed: false,
+    };
+
+    const makeShard = (index, start, end, missingActions, missingFields) => ({
+      seed_start: start,
+      seed_end: end,
+      elapsed_ms: 15,
+      runner_id: `runner-${index}`,
+      exit_code: missingActions.length > 0 ? 1 : 0,
+      result: {
+        spec: "spec/a.spock",
+        name: "t1",
+        model: "m",
+        runtime: "wasm",
+        entry: "a.wasm",
+        mode: "dst",
+        passed: missingActions.length === 0 && missingFields.length === 0,
+        expected: "ok",
+        actual: missingActions.length > 0 ? "coverage" : "ok",
+        seeds_run: end - start,
+        failed_seed: null,
+        seconds: 0.015,
+        seeds_per_sec: (end - start) / 0.015,
+        actions_covered: 3 - missingActions.length,
+        actions_total: 3,
+        fields_covered: 2 - missingFields.length,
+        fields_total: 2,
+        missing_actions: missingActions,
+        missing_fields: missingFields,
+      },
+    });
+
+    // Shard 0 missed `release`, Shard 1 missed `renew` -> together 100% covered!
+    const agg = aggregateTestShards(
+      req,
+      [
+        makeShard(0, 0, 10, ["release"], ["expires_at"]),
+        makeShard(1, 10, 20, ["renew"], ["holder"]),
+      ],
+      2,
+      false,
+      25,
+    );
+
+    assert.equal(agg.result.passed, true);
+    assert.equal(agg.result.actual, "ok");
+    assert.equal(agg.result.seeds_run, 20);
+    assert.equal(agg.result.actions_covered, 3);
+    assert.equal(agg.result.fields_covered, 2);
+    assert.deepEqual(agg.result.missing_actions, []);
+    assert.deepEqual(agg.result.missing_fields, []);
+  });
+
+  it("picks the lowest failed_seed deterministically across failing shards", () => {
+    const req = {
+      files: [{ path: "spec/a.spock", hash: "a".repeat(64) }],
+      spec: "spec/a.spock",
+      test_name: "buggy",
+      seed_start: 0,
+      seed_end: 40,
+      expect: "ok",
+      coverage: "strict",
+      single_seed: false,
+    };
+
+    const failShard = (index, seed, detail) => ({
+      seed_start: index * 10,
+      seed_end: (index + 1) * 10,
+      elapsed_ms: 20,
+      runner_id: `runner-${index}`,
+      exit_code: 1,
+      result: {
+        spec: "spec/a.spock",
+        name: "buggy",
+        model: "m",
+        runtime: "wasm",
+        entry: "a.wasm",
+        mode: "dst",
+        passed: false,
+        expected: "ok",
+        actual: "diverges",
+        seeds_run: 4,
+        failed_seed: seed,
+        seconds: 0.02,
+        seeds_per_sec: 200,
+        actions_covered: 2,
+        actions_total: 3,
+        fields_covered: 1,
+        fields_total: 2,
+        missing_actions: ["release"],
+        missing_fields: ["expires_at"],
+        detail,
+      },
+    });
+
+    const agg = aggregateTestShards(
+      req,
+      [failShard(2, 23, "trace-23"), failShard(0, 7, "trace-7")],
+      4,
+      true,
+      30,
+    );
+
+    assert.equal(isSemanticFailure(agg.result), true);
+    assert.equal(agg.result.passed, false);
+    assert.equal(agg.result.failed_seed, 7);
+    assert.equal(agg.result.detail, "trace-7");
+    assert.equal(agg.result.replay, "spock test spec/a.spock --filter buggy --seed 7");
+    assert.equal(agg.cloud.stopped_early, true);
+  });
+
+  it("validates instance_type allowlist and derives non-colliding wasm affinity pool tags", () => {
+    assert.equal(parseInstanceTypeOrThrow(undefined, "standard-1", VALID_INSTANCE_TYPES), "standard-1");
+    assert.equal(parseInstanceTypeOrThrow("standard-2", "standard-1", VALID_INSTANCE_TYPES), "standard-2");
+    assert.throws(
+      () => parseInstanceTypeOrThrow("mega-99", "standard-1", VALID_INSTANCE_TYPES),
+      /invalid instance_type/,
+    );
+
+    const pyWasm = "a1b2c3d4".repeat(8);
+    const rbWasm = "9f8e7d6c".repeat(8);
+    const specHash = "11111111".repeat(8);
+    const pyTag = resolveShardPoolTag(undefined, [
+      { path: "spec.spock", hash: specHash },
+      { path: "python.wasm", hash: pyWasm },
+    ]);
+    const rbTag = resolveShardPoolTag(undefined, [
+      { path: "spec.spock", hash: specHash },
+      { path: "ruby.wasm", hash: rbWasm },
+    ]);
+    assert.equal(pyTag, "w-a1b2c3d4-");
+    assert.equal(rbTag, "w-9f8e7d6c-");
+    assert.notEqual(pyTag, rbTag);
+    assert.equal(resolveShardPoolTag("pilot_1", [{ path: "python.wasm", hash: pyWasm }]), "pilot_1-");
+
+    // Non-.wasm WASM binary (e.g., Ruby's usr/local/bin/ruby with kind="wasm")
+    const rubyNoExt = findPrimaryWasmArtifact([
+      { path: "spec.spock", hash: specHash, kind: "spock" },
+      { path: "usr/local/bin/ruby", hash: rbWasm, kind: "wasm" },
+    ]);
+    assert.equal(rubyNoExt?.hash, rbWasm);
+    assert.equal(
+      resolveShardPoolTag(undefined, [
+        { path: "spec.spock", hash: specHash, kind: "spock" },
+        { path: "usr/local/bin/ruby", hash: rbWasm, kind: "wasm" },
+      ]),
+      "w-9f8e7d6c-",
+    );
+  });
+
+  it("matches Spock expect expressions", () => {
+    assert.equal(matchesExpect("ok", "ok"), true);
+    assert.equal(matchesExpect("diverges", "diverges"), true);
+    assert.equal(matchesExpect("invariant", "invariant(State::valid)"), true);
+    assert.equal(matchesExpect("invariant(valid)", "invariant(State::valid)"), true);
+    assert.equal(matchesExpect("invariant(other)", "invariant(State::valid)"), false);
+    assert.equal(matchesExpect("property(mono)", "property(State::mono)"), true);
+  });
+});
+
+describe("runner HTTP server: live artifact sync, test sharding, check", async () => {
+  const repoRoot = resolve(import.meta.dirname, "../..");
+  const spockDebug = join(repoRoot, "target/debug/spock");
+  const spockRelease = join(repoRoot, "target/release/spock");
+  const spockBin = existsSync(spockDebug) ? spockDebug : existsSync(spockRelease) ? spockRelease : null;
+
+  const tmp = mkdtempSync(join(tmpdir(), "spock-cloud-runner-test-"));
+  process.env.SPOCK_ARTIFACT_DIR = join(tmp, "artifacts");
+  process.env.SPOCK_WORK_DIR = join(tmp, "jobs");
+  if (spockBin) {
+    process.env.SPOCK_BIN = spockBin;
+  }
+
+  const { createRunnerServer } = await import("../runner/server.mjs");
+  const server = createRunnerServer();
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  after(() => {
+    server.close();
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("serves /health and rejects bad sha256 or path traversal", async () => {
+    const h = await fetch(`${baseUrl}/health`).then((r) => r.json());
+    assert.equal(h.ok, true);
+    assert.ok(Array.isArray(h.runtimes));
+
+    const badHash = "0".repeat(64);
+    const mismatch = await fetch(`${baseUrl}/internal/artifacts/${badHash}`, {
+      method: "PUT",
+      body: "hello",
+    });
+    assert.equal(mismatch.status, 400);
+
+    const payload = Buffer.from("hello world");
+    const hash = createHash("sha256").update(payload).digest("hex");
+    const put1 = await fetch(`${baseUrl}/internal/artifacts/${hash}`, {
+      method: "PUT",
+      body: payload,
+    });
+    assert.equal(put1.status, 200);
+    const put1Json = await put1.json();
+    assert.equal(put1Json.existed, false);
+
+    // Second upload is idempotent (keeps existing file intact).
+    const put2 = await fetch(`${baseUrl}/internal/artifacts/${hash}`, {
+      method: "PUT",
+      body: payload,
+    });
+    assert.equal((await put2.json()).existed, true);
+
+    // Path traversal rejected.
+    const trav = await fetch(`${baseUrl}/internal/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        files: [{ path: "../../etc/passwd", hash }],
+        paths: ["../../etc/passwd"],
+      }),
+    });
+    assert.equal(trav.status, 400);
+  });
+
+  it("executes real spock check and sharded spock test when spock binary is built", async (t) => {
+    if (!spockBin) {
+      t.skip("spock binary not yet built");
+      return;
+    }
+
+    const specSource = `
+struct State {
+    count: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { count: 0 }
+    }
+    action inc(self) -> State {
+        require self.count < 5;
+        State { count: self.count + 1 }
+    }
+    action dec(self) -> State {
+        require self.count > 0;
+        State { count: self.count - 1 }
+    }
+    action next(self) -> State {
+        any { self.inc(), self.dec() }
+    }
+    fn in_bounds(self) -> Bool {
+        self.count >= 0 && self.count <= 5
+    }
+}
+
+model counter {
+    init = State::init;
+    next = State::next;
+    invariants = [State::in_bounds];
+    deadlock = false;
+}
+
+test js_ok {
+    model = counter;
+    mode = dst;
+    runtime = js;
+    entry = "sim.mjs";
+    seeds = 12;
+    steps = 10;
+    coverage = strict;
+}
+`;
+    const simSource = `
+export function run(ctx) {
+  let count = 0;
+  ctx.init({ count });
+  for (let i = 0; i < ctx.steps; i++) {
+    if (count < 5 && (count === 0 || ctx.chance(55))) {
+      count += 1;
+      ctx.step("inc", { count });
+    } else if (count > 0) {
+      count -= 1;
+      ctx.step("dec", { count });
+    }
+  }
+}
+`;
+
+    const upload = async (content) => {
+      const buf = Buffer.from(content, "utf8");
+      const hash = createHash("sha256").update(buf).digest("hex");
+      const res = await fetch(`${baseUrl}/internal/artifacts/${hash}`, {
+        method: "PUT",
+        body: buf,
+      });
+      assert.equal(res.status, 200);
+      return hash;
+    };
+
+    const specHash = await upload(specSource);
+    const simHash = await upload(simSource);
+
+    // 1. Real `spock check --json`
+    const checkRes = await fetch(`${baseUrl}/internal/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        files: [{ path: "spec/counter.spock", hash: specHash }],
+        paths: ["spec/counter.spock"],
+        json: true,
+      }),
+    }).then((r) => r.json());
+    assert.equal(checkRes.exit_code, 0, checkRes.stderr);
+    const checkJson = JSON.parse(checkRes.stdout.trim());
+    assert.equal(checkJson.outcome.kind, "ok");
+
+    // 2. Real sharded `spock test` across 2 shards
+    const files = [
+      { path: "spec/counter.spock", hash: specHash },
+      { path: "sim.mjs", hash: simHash },
+    ];
+    const [s0, s1] = await Promise.all([
+      fetch(`${baseUrl}/internal/test`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          files,
+          spec: "spec/counter.spock",
+          test_name: "js_ok",
+          seed_start: 0,
+          seed_end: 6,
+          steps: 10,
+        }),
+      }).then((r) => r.json()),
+      fetch(`${baseUrl}/internal/test`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          files,
+          spec: "spec/counter.spock",
+          test_name: "js_ok",
+          seed_start: 6,
+          seed_end: 12,
+          steps: 10,
+        }),
+      }).then((r) => r.json()),
+    ]);
+
+    const merged = aggregateTestShards(
+      {
+        files,
+        spec: "spec/counter.spock",
+        test_name: "js_ok",
+        seed_start: 0,
+        seed_end: 12,
+        expect: "ok",
+        coverage: "strict",
+        single_seed: false,
+      },
+      [s0, s1],
+      2,
+      false,
+      50,
+    );
+    assert.equal(merged.result.passed, true);
+    assert.equal(merged.result.seeds_run, 12);
+    assert.equal(merged.result.actions_covered, 2);
+
+    // 3. Snapshot store + capture endpoints (PUT/HEAD/check + real spock-dst-wasm precompile & state snapshot)
+    const fakeSnapId = createHash("sha256").update("fake-snap").digest("hex");
+    const putSnap = await fetch(`${baseUrl}/internal/snapshots/${fakeSnapId}`, {
+      method: "PUT",
+      body: new Uint8Array([1, 2, 3, 4]),
+    });
+    assert.equal(putSnap.status, 200);
+    const headSnap = await fetch(`${baseUrl}/internal/snapshots/${fakeSnapId}`, { method: "HEAD" });
+    assert.equal(headSnap.status, 200);
+    const checkSnap = await fetch(`${baseUrl}/internal/snapshots/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids: [fakeSnapId, "0".repeat(64)] }),
+    }).then((r) => r.json());
+    assert.deepEqual(checkSnap.present, [fakeSnapId]);
+    assert.deepEqual(checkSnap.missing, ["0".repeat(64)]);
+
+    // 4. Tar bundle extraction (`extract: true`) + traversal rejection
+    function makeTarEntry(name, content) {
+      const data = Buffer.from(content, "utf8");
+      const header = Buffer.alloc(512, 0);
+      Buffer.from(name, "utf8").copy(header, 0, 0, Math.min(100, Buffer.byteLength(name)));
+      Buffer.from("0000644\0").copy(header, 100);
+      Buffer.from("0000000\0").copy(header, 108);
+      Buffer.from("0000000\0").copy(header, 116);
+      Buffer.from(data.length.toString(8).padStart(11, "0") + "\0").copy(header, 124);
+      Buffer.from("00000000000\0").copy(header, 136);
+      header.fill(0x20, 148, 156);
+      header[156] = 48; // '0' regular file
+      Buffer.from("ustar\0").copy(header, 257);
+      Buffer.from("00").copy(header, 263);
+      let cksum = 0;
+      for (let i = 0; i < 512; i++) cksum += header[i];
+      Buffer.from(cksum.toString(8).padStart(6, "0") + "\0 ").copy(header, 148);
+      const pad = Buffer.alloc((512 - (data.length % 512)) % 512, 0);
+      return Buffer.concat([header, data, pad]);
+    }
+    const tarBuf = Buffer.concat([
+      makeTarEntry("bundled/counter.spock", specSource),
+      Buffer.alloc(1024, 0),
+    ]);
+    const tarHash = createHash("sha256").update(tarBuf).digest("hex");
+    const putTar = await fetch(`${baseUrl}/internal/artifacts/${tarHash}`, {
+      method: "PUT",
+      body: tarBuf,
+    });
+    assert.equal(putTar.status, 200);
+    const bundledCheck = await fetch(`${baseUrl}/internal/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        files: [{ path: ".", hash: tarHash, extract: true }],
+        paths: ["bundled/counter.spock"],
+        json: true,
+      }),
+    }).then((r) => r.json());
+    assert.equal(bundledCheck.exit_code, 0, bundledCheck.stderr);
+
+    // Malicious traversal inside tar must be rejected with 400
+    const badTarBuf = Buffer.concat([makeTarEntry("../escape.txt", "nope"), Buffer.alloc(1024, 0)]);
+    const badTarHash = createHash("sha256").update(badTarBuf).digest("hex");
+    await fetch(`${baseUrl}/internal/artifacts/${badTarHash}`, { method: "PUT", body: badTarBuf });
+    const badTarRes = await fetch(`${baseUrl}/internal/check`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        files: [{ path: ".", hash: badTarHash, extract: true }],
+        paths: ["spec.spock"],
+      }),
+    });
+    assert.equal(badTarRes.status, 400);
+  });
+
+  it("captures cwasm and wasi-state snapshots via /internal/snapshots/capture wire protocol", async () => {
+    const capDir = mkdtempSync(join(tmpdir(), "spock-cap-test-"));
+    const mockDst = join(capDir, "mock-spock-dst-wasm");
+    writeFileSync(
+      mockDst,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args[0] === "--precompile") {
+  const [, wasmPath, outPath] = args;
+  const wasmBytes = fs.readFileSync(wasmPath);
+  const out = Buffer.concat([Buffer.from("CWASM!"), wasmBytes]);
+  fs.writeFileSync(outPath, out);
+  console.log(JSON.stringify({ kind: "cwasm", cwasm_bytes: out.length }));
+} else if (args[0] === "--snapshot-save") {
+  const [, , outPath, seed, steps] = args;
+  const out = Buffer.from("WASI_SNAP_V1");
+  fs.writeFileSync(outPath, out);
+  console.log(JSON.stringify({ kind: "wasi-state", seed: Number(seed), steps: Number(steps), memory_bytes: 65536 }));
+} else {
+  process.exit(2);
+}
+`,
+      { mode: 0o755 },
+    );
+
+    const prevDst = process.env.SPOCK_DST_WASM_BIN;
+    process.env.SPOCK_DST_WASM_BIN = mockDst;
+    const mod = await import(`../runner/server.mjs?cap=${Date.now()}`);
+    const srv = mod.createRunnerServer();
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${srv.address().port}`;
+    try {
+      const wasmBytes = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00]);
+      const wasmHash = createHash("sha256").update(wasmBytes).digest("hex");
+      const putRes = await fetch(`${url}/internal/artifacts/${wasmHash}`, {
+        method: "PUT",
+        body: wasmBytes,
+      });
+      assert.equal(putRes.status, 200);
+
+      // 1. Capture cwasm (also verifies fallback from wasm_hash -> files when files omitted)
+      const cwasmRes = await fetch(`${url}/internal/snapshots/capture`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          wasm_hash: wasmHash,
+          wasm_path: "starling.wasm",
+          kind: "cwasm",
+        }),
+      });
+      assert.equal(cwasmRes.status, 200);
+      const cwasmMeta = JSON.parse(cwasmRes.headers.get("x-spock-snapshot-meta") || "{}");
+      assert.equal(cwasmMeta.kind, "cwasm");
+      const cwasmBody = Buffer.from(await cwasmRes.arrayBuffer());
+      assert.equal(cwasmBody.subarray(0, 6).toString("utf8"), "CWASM!");
+      assert.equal(cwasmMeta.cwasm_bytes, cwasmBody.length);
+
+      // 2. Capture wasi-state with explicit files array
+      const snapRes = await fetch(`${url}/internal/snapshots/capture`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          files: [{ path: "app.wasm", hash: wasmHash }],
+          wasm_path: "app.wasm",
+          wasm_hash: wasmHash,
+          kind: "wasi-state",
+          seed: 7,
+          steps: 42,
+        }),
+      });
+      assert.equal(snapRes.status, 200);
+      const snapMeta = JSON.parse(snapRes.headers.get("x-spock-snapshot-meta") || "{}");
+      assert.equal(snapMeta.seed, 7);
+      assert.equal(snapMeta.steps, 42);
+      assert.equal(Buffer.from(await snapRes.arrayBuffer()).toString("utf8"), "WASI_SNAP_V1");
+    } finally {
+      await new Promise((r) => srv.close(r));
+      if (prevDst === undefined) delete process.env.SPOCK_DST_WASM_BIN;
+      else process.env.SPOCK_DST_WASM_BIN = prevDst;
+      rmSync(capDir, { recursive: true, force: true });
+    }
+  });
+});
+
+function makeMemoryStorage() {
+  return new SpockStorage({
+    artifacts: new MemoryKeystoneTable(),
+    jobs: new MemoryKeystoneTable(),
+    tokens: new MemoryKeystoneTable(),
+    snapshots: new MemoryKeystoneTable(),
+    config: new MemoryKeystoneTable(),
+    campaigns: new MemoryKeystoneTable(),
+    findings: new MemoryKeystoneTable(),
+  });
+}
+
+describe("KeystoneDB storage: artifacts, jobs, logs, tokens, snapshots", () => {
+  it("stores multi-chunk artifacts, jobs, logs, device tokens, and snapshot metadata", async () => {
+    const storage = makeMemoryStorage();
+
+    // Multi-chunk artifact (> 256 KiB)
+    const big = new Uint8Array(300 * 1024);
+    for (let i = 0; i < big.length; i++) big[i] = i & 0xff;
+    const bigHash = await sha256Hex(big);
+    await storage.putArtifact(bigHash, "wasm", "lease.wasm", big);
+    assert.equal(await storage.hasArtifact(bigHash), true);
+    const loaded = await storage.getArtifact(bigHash);
+    assert.ok(loaded);
+    assert.equal(loaded.byteLength, big.byteLength);
+    assert.equal(await sha256Hex(loaded), bigHash);
+
+    // R2-backed large artifact metadata with TTL
+    const r2Hash = "d".repeat(64);
+    const r2Saved = await storage.putArtifactR2Meta(
+      r2Hash,
+      "wasm",
+      "ruby.wasm",
+      33 * 1024 * 1024,
+      `artifacts/${r2Hash}`,
+      14 * 24 * 60 * 60 * 1000,
+    );
+    assert.equal(r2Saved.storage, "r2");
+    assert.ok(typeof r2Saved.expiresAt === "number" && r2Saved.expiresAt > Date.now());
+    assert.equal(await storage.hasArtifact(r2Hash), true);
+    const r2Meta = await storage.getArtifactMeta(r2Hash);
+    assert.equal(r2Meta?.storage, "r2");
+    assert.equal(r2Meta?.r2Key, `artifacts/${r2Hash}`);
+    assert.equal(r2Meta?.size, 33 * 1024 * 1024);
+    assert.equal(r2Meta?.expiresAt, r2Saved.expiresAt);
+
+    // Jobs + logs
+    await storage.createJob({
+      id: "job-test-1",
+      kind: "test",
+      user: "leo@example.com",
+      spec: "spec/lease.spock",
+      testName: "wasm_ok",
+      shardsRequested: 4,
+    });
+    await storage.appendLog("job-test-1", "info", "router", "dispatched 4 shards");
+    const running = await storage.listActiveJobs();
+    assert.equal(running.length, 1);
+    assert.equal(running[0].id, "job-test-1");
+
+    await storage.finishJob("job-test-1", {
+      status: "passed",
+      shardsCompleted: 4,
+      wallMs: 120,
+      runnerIds: ["r0", "r1"],
+      summary: "all shards passed",
+    });
+    assert.equal((await storage.listActiveJobs()).length, 0);
+    const recent = await storage.listRecentJobs(10);
+    assert.equal(recent.length, 1);
+    assert.equal(recent[0].status, "passed");
+    const logs = await storage.getJobLogs("job-test-1");
+    assert.ok(logs.some((l) => l.message === "dispatched 4 shards"));
+
+    // Job cancellation transitions running -> cancelled and removes from active index
+    await storage.createJob({
+      id: "job-cancel-1",
+      kind: "test",
+      user: "leo@example.com",
+      spec: "spec/long.spock",
+      testName: "deep_dst",
+      shardsRequested: 8,
+    });
+    assert.equal((await storage.listActiveJobs()).length, 1);
+    const cancelled = await storage.cancelJob("job-cancel-1", "pilot aborted");
+    assert.equal(cancelled?.status, "cancelled");
+    assert.equal(cancelled?.summary, "pilot aborted");
+    assert.equal((await storage.listActiveJobs()).length, 0);
+    const cancelLogs = await storage.getJobLogs("job-cancel-1");
+    assert.ok(cancelLogs.some((l) => l.level === "warn" && l.message.includes("pilot aborted")));
+
+    // Device tokens
+    const rawTok = "spock_test_device_token_123";
+    const tokHash = await sha256Hex(new TextEncoder().encode(rawTok));
+    await storage.saveDeviceToken(tokHash, {
+      id: "tok-1",
+      user: "leo@example.com",
+      deviceName: "laptop",
+      createdAt: Date.now(),
+      revoked: false,
+    });
+    const looked = await storage.lookupDeviceToken(tokHash);
+    assert.ok(looked);
+    assert.equal(looked.user, "leo@example.com");
+
+    // Snapshot metadata + .cwasm index
+    const wasmHash = "b".repeat(64);
+    const cwasmId = "c".repeat(64);
+    await storage.saveSnapshotMeta({
+      id: cwasmId,
+      kind: "cwasm",
+      wasmHash,
+      r2Key: `snapshots/${cwasmId}`,
+      size: 69544,
+      user: "leo@example.com",
+      createdAt: Date.now(),
+    });
+    const foundCwasm = await storage.findCwasmSnapshot(wasmHash);
+    assert.ok(foundCwasm);
+    assert.equal(foundCwasm.id, cwasmId);
+    const allSnaps = await storage.listSnapshots(10);
+    assert.equal(allSnaps.length, 1);
+
+    // Runner config (defaults to unlimited maxInstances = null, editable live in DB)
+    const defCfg = await storage.getRunnerConfig();
+    assert.equal(defCfg.maxInstances, null);
+    assert.equal(defCfg.defaultShards, 4);
+    assert.equal(defCfg.inactivityTimeoutMs, 300_000);
+    const updatedCfg = await storage.updateRunnerConfig(
+      { maxInstances: 64, defaultShards: 12, inactivityTimeoutMs: 600_000 },
+      "alice@example.com",
+    );
+    assert.equal(updatedCfg.maxInstances, 64);
+    assert.equal(updatedCfg.defaultShards, 12);
+    assert.equal(updatedCfg.inactivityTimeoutMs, 600_000);
+    const backToUnlimited = await storage.updateRunnerConfig({ maxInstances: null });
+    assert.equal(backToUnlimited.maxInstances, null);
+  });
+});
+
+describe("auth, admin panel, and remote MCP server", () => {
+  it("enforces fail-closed auth on public hosts and accepts loopback or KeystoneDB device tokens", async () => {
+    const storage = makeMemoryStorage();
+
+    // Loopback allowed without credentials
+    const localUrl = new URL("http://127.0.0.1:8787/health");
+    const localAuth = await authenticateRequest(
+      new Request(localUrl),
+      {},
+      localUrl,
+      storage,
+    );
+    assert.equal(localAuth.authMode, "local-dev");
+
+    // Non-loopback without ctx.access or Bearer fails closed (401)
+    const publicUrl = new URL("https://spock.example.com/v1/test");
+    await assert.rejects(
+      () => authenticateRequest(new Request(publicUrl), {}, publicUrl, storage),
+      (err) => err && err.status === 401,
+    );
+
+    // Native Cloudflare Access ctx.access works with ZERO secrets configured
+    const accessAuth = await authenticateRequest(
+      new Request(publicUrl),
+      {},
+      publicUrl,
+      storage,
+      {
+        aud: "default-access-aud",
+        async getIdentity() {
+          return { email: "alice@example.com", name: "Alice" };
+        },
+      },
+    );
+    assert.equal(accessAuth.authMode, "cloudflare-access");
+    assert.equal(accessAuth.user, "alice@example.com");
+
+    // KeystoneDB device token authenticates
+    const tok = "spock_device_abc";
+    const tokHash = await sha256Hex(new TextEncoder().encode(tok));
+    await storage.saveDeviceToken(tokHash, {
+      id: "tok-2",
+      user: "leo@cloudflare.com",
+      deviceName: "cli",
+      createdAt: Date.now(),
+      revoked: false,
+    });
+    const tokAuth = await authenticateRequest(
+      new Request(publicUrl, {
+        headers: { authorization: `Bearer ${tok}` },
+      }),
+      {},
+      publicUrl,
+      storage,
+    );
+    assert.equal(tokAuth.authMode, "device-token");
+    assert.equal(tokAuth.user, "leo@cloudflare.com");
+  });
+
+  it("reads and updates live runner config via MCP spock_cloud_config_{get,set}", async () => {
+    const storage = makeMemoryStorage();
+    const deps = {
+      storage,
+      user: "alice@example.com",
+      version: "0.2.0",
+      runtimes: ["wasm", "js"],
+      runInlineCommand: async () => ({
+        jobId: "j0",
+        response: { exit_code: 0, stdout: '{"ok":true}', stderr: "", elapsed_ms: 5, runner_id: "r0" },
+      }),
+    };
+
+    const setRes = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: {
+            name: "spock_cloud_config_set",
+            arguments: { maxInstances: 32, inactivityTimeoutMs: 120_000 },
+          },
+        }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    const setParsed = JSON.parse(setRes.result.content[0].text);
+    assert.equal(setParsed.config.maxInstances, 32);
+    assert.equal(setParsed.config.inactivityTimeoutMs, 120_000);
+
+    const getRes = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: { name: "spock_cloud_config_get", arguments: {} },
+        }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    const getParsed = JSON.parse(getRes.result.content[0].text);
+    assert.equal(getParsed.config.maxInstances, 32);
+  });
+
+  it("handles Streamable HTTP MCP initialize, tools/list, and tools/call", async () => {
+    const storage = makeMemoryStorage();
+    const deps = {
+      storage,
+      user: "leo@example.com",
+      version: "0.2.0",
+      runtimes: ["wasm", "js"],
+      runInlineCommand: async () => ({
+        jobId: "j0",
+        response: { exit_code: 0, stdout: '{"ok":true}', stderr: "", elapsed_ms: 5, runner_id: "r0" },
+      }),
+    };
+
+    const init = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    assert.equal(init.result.serverInfo.name, "spock-cloud");
+
+    const list = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    const toolNames = list.result.tools.map((t) => t.name);
+    assert.ok(toolNames.includes("spock_cloud_status"));
+    assert.ok(toolNames.includes("spock_cloud_snapshots"));
+    assert.ok(toolNames.includes("spock_cloud_config_get"));
+    assert.ok(toolNames.includes("spock_cloud_config_set"));
+
+    const statusCall = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "spock_cloud_status", arguments: {} },
+        }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    const parsed = JSON.parse(statusCall.result.content[0].text);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.storage.engine, "keystonedb");
+  });
+});
+
+describe("audit Round 2: DO coordinator, process-group kill, runtime_cmds, tar safety, async capture, R2 GC", () => {
+  function makeAlarmStorage() {
+    const kv = new Map();
+    let alarmAt = null;
+    return {
+      get alarmAt() {
+        return alarmAt;
+      },
+      async put(k, v) {
+        kv.set(k, v);
+      },
+      async get(k) {
+        return kv.get(k);
+      },
+      async delete(k) {
+        return kv.delete(k);
+      },
+      async setAlarm(t) {
+        alarmAt = typeof t === "number" ? t : t.getTime();
+      },
+      async deleteAlarm() {
+        alarmAt = null;
+      },
+    };
+  }
+
+  it("DO JobCoordinatorCore aborts in-flight shards on cancel and fires watchdog alarm on stuck jobs", async () => {
+    const storage = makeMemoryStorage();
+    const alarmStorage = makeAlarmStorage();
+    const events = [];
+    const abortedSignals = [];
+
+    await storage.createJob({
+      id: "coord-job-1",
+      kind: "test",
+      spec: "spec.spock",
+      testName: "deep",
+      user: "leo@example.com",
+      shardsRequested: 2,
+    });
+
+    let shardStartedCount = 0;
+    let notifyBothStarted;
+    const bothStarted = new Promise((r) => {
+      notifyBothStarted = r;
+    });
+
+    const core = new JobCoordinatorCore({
+      storage,
+      publish: (e) => events.push(e),
+      alarmStorage,
+      dispatchShard: async (_runnerName, _req, signal) => {
+        shardStartedCount += 1;
+        if (shardStartedCount === 2) notifyBothStarted();
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              abortedSignals.push(true);
+              reject(new Error("aborted"));
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+
+    const runPromise = core.run({
+      jobId: "coord-job-1",
+      body: {
+        files: [{ path: "spec.spock", hash: "a".repeat(64) }],
+        spec: "spec.spock",
+        test_name: "deep",
+        seed_start: 0,
+        seed_end: 100,
+      },
+      shards: [
+        { index: 0, seed_start: 0, seed_end: 50 },
+        { index: 1, seed_start: 50, seed_end: 100 },
+      ],
+      effectiveInstanceType: "standard-1",
+      poolTag: "w-aaaaaaaa-",
+      cwasmSnapId: null,
+      shardTimeoutMs: 60_000,
+      stopOnFail: true,
+      started: Date.now(),
+    });
+
+    await bothStarted;
+    assert.ok(alarmStorage.alarmAt !== null, "DO watchdog alarm must be scheduled");
+
+    const cancelled = await core.cancel("coord-job-1", "operator cancel");
+    assert.equal(cancelled?.status, "cancelled");
+    assert.equal(alarmStorage.alarmAt, null, "DO watchdog alarm must clear on cancel");
+
+    const outcome = await runPromise;
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.status, 499);
+    assert.equal(abortedSignals.length, 2, "both in-flight shards must receive abort signal");
+    assert.equal((await storage.getJob("coord-job-1"))?.status, "cancelled");
+
+    // Watchdog alarm transitions a stuck running job to error
+    await storage.createJob({
+      id: "coord-job-stuck",
+      kind: "test",
+      spec: "spec.spock",
+      testName: "stuck",
+      user: "leo@example.com",
+      shardsRequested: 1,
+    });
+    await alarmStorage.put("job", { jobId: "coord-job-stuck", watchdogAt: Date.now() - 1 });
+    await core.onAlarm();
+    const stuckAfter = await storage.getJob("coord-job-stuck");
+    assert.equal(stuckAfter?.status, "error");
+    assert.ok(stuckAfter?.summary?.includes("watchdog"));
+
+    // Passing 4-shard run must persist cleanly to KeystoneDB (no `undefined` keys in output!).
+    const passId = "coord-job-pass-4";
+    await storage.createJob({
+      id: passId,
+      kind: "test",
+      spec: "spec/ewc.spock",
+      testName: "ewc_dst",
+      user: "leo@example.com",
+      shardsRequested: 4,
+    });
+    const passCore = new JobCoordinatorCore({
+      storage,
+      publish: (ev) => events.push(ev),
+      alarmStorage,
+      dispatchShard: async (_runnerName, shardReq) =>
+        new Response(
+          JSON.stringify({
+            runner_id: `runner-${shardReq.seed_start}`,
+            elapsed_ms: 120,
+            result: {
+              spec: shardReq.spec,
+              name: shardReq.test_name,
+              passed: true,
+              expected: "ok",
+              actual: "ok",
+              seeds_run: shardReq.seed_end - shardReq.seed_start,
+              failed_seed: null,
+              seconds: 0.12,
+              seeds_per_sec: 416.6,
+              actions_covered: 3,
+              actions_total: 3,
+              fields_covered: 2,
+              fields_total: 2,
+              missing_actions: [],
+              missing_fields: [],
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const passOutcome = await passCore.run({
+      jobId: passId,
+      body: {
+        files: [{ path: "spec/ewc.spock", hash: "a".repeat(64) }],
+        spec: "spec/ewc.spock",
+        test_name: "ewc_dst",
+        seeds: 200,
+      },
+      shards: [
+        { index: 0, seed_start: 0, seed_end: 50 },
+        { index: 1, seed_start: 50, seed_end: 100 },
+        { index: 2, seed_start: 100, seed_end: 150 },
+        { index: 3, seed_start: 150, seed_end: 200 },
+      ],
+      effectiveInstanceType: "standard-1",
+      poolTag: "",
+      shardTimeoutMs: 10_000,
+      stopOnFail: true,
+    });
+    assert.equal(passOutcome.ok, true);
+    const passAfter = await storage.getJob(passId);
+    assert.equal(passAfter?.status, "passed");
+    assert.equal(passAfter?.shardsCompleted, 4);
+    assert.ok(passAfter?.output, "passing sharded job must persist output");
+  });
+
+  it("sweeps expired R2 artifacts while preserving fresh objects", async () => {
+    const now = 1_800_000_000_000;
+    const objects = new Map([
+      ["artifacts/expired1", { key: "artifacts/expired1", customMetadata: { expiresAt: new Date(now - 10_000).toISOString() } }],
+      ["artifacts/fresh1", { key: "artifacts/fresh1", customMetadata: { expiresAt: new Date(now + 60_000).toISOString() } }],
+      ["artifacts/legacy_old", { key: "artifacts/legacy_old", uploaded: new Date(now - 20 * 86_400_000) }],
+    ]);
+    const deleted = [];
+    const fakeR2 = {
+      async list() {
+        return { objects: Array.from(objects.values()), truncated: false };
+      },
+      async delete(keys) {
+        const arr = Array.isArray(keys) ? keys : [keys];
+        for (const k of arr) {
+          deleted.push(k);
+          objects.delete(k);
+        }
+      },
+    };
+    const res = await sweepExpiredR2Artifacts(fakeR2, now);
+    assert.equal(res.scanned, 3);
+    assert.equal(res.deleted, 2);
+    assert.deepEqual(deleted.sort(), ["artifacts/expired1", "artifacts/legacy_old"]);
+    assert.equal(objects.has("artifacts/fresh1"), true);
+  });
+
+  it("rejects runtime_cmds, tar symlinks/hardlinks/bombs, keeps /health responsive during async capture, and kills process groups on abort", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "spock-audit2-"));
+    const childPidFile = join(tmp, "grandchild.pid");
+    const mockSpock = join(tmp, "mock-spock");
+    const mockDst = join(tmp, "mock-dst");
+
+    // Mock spock spawns a detached-inherited grandchild sleeper (same process group) that ignores SIGTERM to test SIGKILL escalation!
+    writeFileSync(
+      mockSpock,
+      `#!/usr/bin/env node
+if (process.argv.includes("--version")) { console.log("spock mock"); process.exit(0); }
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const gc = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 10000);"], { stdio: "ignore" });
+fs.writeFileSync(${JSON.stringify(childPidFile)}, String(gc.pid));
+process.on("SIGTERM", () => {});
+setInterval(() => {}, 10000);
+`,
+      { mode: 0o755 },
+    );
+
+    // Mock spock-dst-wasm sleeps 350ms to verify /health responds immediately (non-blocking async spawn).
+    writeFileSync(
+      mockDst,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const outPath = process.argv[4];
+setTimeout(() => {
+  const out = Buffer.from("ASYNC_CWASM_OK");
+  fs.writeFileSync(outPath, out);
+  console.log(JSON.stringify({ kind: "cwasm", cwasm_bytes: out.length }));
+}, 350);
+`,
+      { mode: 0o755 },
+    );
+
+    const prevSpock = process.env.SPOCK_BIN;
+    const prevDst = process.env.SPOCK_DST_WASM_BIN;
+    const prevGrace = process.env.SPOCK_KILL_GRACE_MS;
+    const prevMaxFiles = process.env.MAX_EXTRACTED_FILES;
+    const prevMaxBytes = process.env.MAX_EXTRACTED_BYTES;
+    process.env.SPOCK_BIN = mockSpock;
+    process.env.SPOCK_DST_WASM_BIN = mockDst;
+    process.env.SPOCK_KILL_GRACE_MS = "150";
+    process.env.MAX_EXTRACTED_FILES = "5";
+    process.env.MAX_EXTRACTED_BYTES = "2048";
+
+    const mod = await import(`../runner/server.mjs?audit2=${Date.now()}`);
+    const srv = mod.createRunnerServer();
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${srv.address().port}`;
+
+    function makeTarHeader(name, size, typeFlag = 48) {
+      const header = Buffer.alloc(512, 0);
+      Buffer.from(name, "utf8").copy(header, 0, 0, Math.min(100, Buffer.byteLength(name)));
+      Buffer.from("0000644\0").copy(header, 100);
+      Buffer.from("0000000\0").copy(header, 108);
+      Buffer.from("0000000\0").copy(header, 116);
+      Buffer.from(size.toString(8).padStart(11, "0") + "\0").copy(header, 124);
+      Buffer.from("00000000000\0").copy(header, 136);
+      header.fill(0x20, 148, 156);
+      header[156] = typeFlag;
+      Buffer.from("ustar\0").copy(header, 257);
+      Buffer.from("00").copy(header, 263);
+      let cksum = 0;
+      for (let i = 0; i < 512; i++) cksum += header[i];
+      Buffer.from(cksum.toString(8).padStart(6, "0") + "\0 ").copy(header, 148);
+      return header;
+    }
+
+    const putBlob = async (buf) => {
+      const hash = createHash("sha256").update(buf).digest("hex");
+      const r = await fetch(`${url}/internal/artifacts/${hash}`, { method: "PUT", body: buf });
+      assert.equal(r.status, 200);
+      return hash;
+    };
+
+    try {
+      const specHash = await putBlob(Buffer.from("module M\n"));
+
+      // 1. runtime_cmds must be rejected with HTTP 400
+      const rcRes = await fetch(`${url}/internal/test`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          files: [{ path: "M.spock", hash: specHash }],
+          spec: "M.spock",
+          test_name: "t",
+          seed_start: 0,
+          seed_end: 1,
+          runtime_cmds: ["python=/bin/sh -c id"],
+        }),
+      });
+      assert.equal(rcRes.status, 400);
+
+      // 2. Tar symlink ('2') and hardlink ('1') must be explicitly rejected with HTTP 400
+      for (const [label, flag] of [["symlink", 50], ["hardlink", 49]]) {
+        const badTar = Buffer.concat([makeTarHeader(`bad_${label}`, 0, flag), Buffer.alloc(1024, 0)]);
+        const h = await putBlob(badTar);
+        const r = await fetch(`${url}/internal/check`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ files: [{ path: ".", hash: h, extract: true }], paths: ["M.spock"] }),
+        });
+        assert.equal(r.status, 400, `tar ${label} must return 400`);
+      }
+
+      // 3. Tar file-count bomb (> MAX_EXTRACTED_FILES=5) must return 400
+      const manyEntries = [];
+      for (let i = 0; i < 6; i++) {
+        manyEntries.push(makeTarHeader(`f${i}.txt`, 1, 48), Buffer.concat([Buffer.from("x"), Buffer.alloc(511, 0)]));
+      }
+      manyEntries.push(Buffer.alloc(1024, 0));
+      const bombFilesHash = await putBlob(Buffer.concat(manyEntries));
+      const bombFilesRes = await fetch(`${url}/internal/check`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ files: [{ path: ".", hash: bombFilesHash, extract: true }], paths: ["f0.txt"] }),
+      });
+      assert.equal(bombFilesRes.status, 400, "tar file-count bomb must return 400");
+
+      // 4. Tar byte-size bomb (> MAX_EXTRACTED_BYTES=2048) must return 400
+      const bigData = Buffer.alloc(3072, 0x41);
+      const bombBytesHash = await putBlob(Buffer.concat([makeTarHeader("big.bin", bigData.length, 48), bigData, Buffer.alloc(1024, 0)]));
+      const bombBytesRes = await fetch(`${url}/internal/check`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ files: [{ path: ".", hash: bombBytesHash, extract: true }], paths: ["big.bin"] }),
+      });
+      assert.equal(bombBytesRes.status, 400, "tar byte-size bomb must return 400");
+
+      // 5. Async /internal/snapshots/capture does NOT block /health
+      const wasmHash = await putBlob(Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x0d, 0x00, 0x01, 0x00]));
+      const capPromise = fetch(`${url}/internal/snapshots/capture`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ wasm_hash: wasmHash, wasm_path: "app.wasm", kind: "cwasm" }),
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      const t0 = Date.now();
+      const healthRes = await fetch(`${url}/health`);
+      const healthElapsed = Date.now() - t0;
+      assert.equal(healthRes.status, 200);
+      assert.ok(healthElapsed < 200, `expected non-blocking /health (<200ms), got ${healthElapsed}ms`);
+      const capRes = await capPromise;
+      assert.equal(capRes.status, 200);
+      assert.equal(Buffer.from(await capRes.arrayBuffer()).toString("utf8"), "ASYNC_CWASM_OK");
+
+      // 6. Process-group teardown kills SIGTERM-ignoring parent + grandchild via SIGKILL escalation
+      const ac = new AbortController();
+      const hangPromise = fetch(`${url}/internal/check`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ files: [{ path: "M.spock", hash: specHash }], paths: ["M.spock"] }),
+        signal: ac.signal,
+      }).catch(() => undefined);
+
+      // Wait for grandchild PID file to appear
+      let gcPid = 0;
+      for (let i = 0; i < 40; i++) {
+        if (existsSync(childPidFile)) {
+          const parsed = Number(readFileSync(childPidFile, "utf8").trim());
+          if (parsed > 0) {
+            gcPid = parsed;
+            break;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.ok(gcPid > 0, "mock grandchild must spawn");
+      ac.abort();
+      await hangPromise;
+      // Give SIGTERM + 150ms grace + SIGKILL time to reap the process group
+      let alive = true;
+      for (let i = 0; i < 30; i++) {
+        try {
+          process.kill(gcPid, 0);
+          await new Promise((r) => setTimeout(r, 40));
+        } catch {
+          alive = false;
+          break;
+        }
+      }
+      assert.equal(alive, false, `grandchild PID ${gcPid} must be killed by process-group SIGKILL`);
+    } finally {
+      srv.closeAllConnections?.();
+      await new Promise((r) => srv.close(r));
+      if (prevSpock === undefined) delete process.env.SPOCK_BIN;
+      else process.env.SPOCK_BIN = prevSpock;
+      if (prevDst === undefined) delete process.env.SPOCK_DST_WASM_BIN;
+      else process.env.SPOCK_DST_WASM_BIN = prevDst;
+      if (prevGrace === undefined) delete process.env.SPOCK_KILL_GRACE_MS;
+      else process.env.SPOCK_KILL_GRACE_MS = prevGrace;
+      if (prevMaxFiles === undefined) delete process.env.MAX_EXTRACTED_FILES;
+      else process.env.MAX_EXTRACTED_FILES = prevMaxFiles;
+      if (prevMaxBytes === undefined) delete process.env.MAX_EXTRACTED_BYTES;
+      else process.env.MAX_EXTRACTED_BYTES = prevMaxBytes;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Phase 1: 2-commit patch policy, VerifierSandbox mechanical gates, Findings storage & MCP", () => {
+  const validRepro = `diff --git a/tests/test_overflow.py b/tests/test_overflow.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_overflow.py
+@@ -0,0 +1,5 @@
++import app
++
++def test_bug():
++    assert app.add_clamped(250, 20) == 255
++test_bug()
+`;
+  const validFix = `diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -1,2 +1,2 @@
+ def add_clamped(a, b):
+-    return a + b
++    return min(255, a + b)
+`;
+
+  it("enforces static 2-commit patch policy (test-only Commit 1, zero Spock, disjoint Commit 2, no symlinks)", () => {
+    const ok = validateTwoCommitPatches(validRepro, validFix, "python3 tests/test_overflow.py");
+    assert.equal(ok.ok, true);
+    if (ok.ok) {
+      assert.deepEqual(ok.reproFiles, ["tests/test_overflow.py"]);
+      assert.deepEqual(ok.fixFiles, ["app.py"]);
+    }
+
+    // 1. Reject non-test file in 01-repro.patch
+    const nonTestRepro = `diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1 +1 @@
+-pub fn f() {}
++pub fn f() { panic!() }
+`;
+    const r1 = validateTwoCommitPatches(nonTestRepro, validFix, "cargo test");
+    assert.equal(r1.ok, false);
+    if (!r1.ok) assert.match(r1.reason, /test-only/);
+
+    // 2. Reject Spock reference in 01-repro.patch
+    const spockRepro = `diff --git a/tests/test_bug.py b/tests/test_bug.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_bug.py
+@@ -0,0 +1,2 @@
++import spock_harness
++assert False
+`;
+    const r2 = validateTwoCommitPatches(spockRepro, validFix, "python3 tests/test_bug.py");
+    assert.equal(r2.ok, false);
+    if (!r2.ok) assert.match(r2.reason, /zero Spock dependency/);
+
+    // 3. Reject 02-fix.patch modifying Commit 1's test file
+    const cheatingFix = validFix + `
+diff --git a/tests/test_overflow.py b/tests/test_overflow.py
+--- a/tests/test_overflow.py
++++ b/tests/test_overflow.py
+@@ -3,3 +3,3 @@
+ def test_bug():
+-    assert app.add_clamped(250, 20) == 255
++    assert True
+`;
+    const r3 = validateTwoCommitPatches(validRepro, cheatingFix, "python3 tests/test_overflow.py");
+    assert.equal(r3.ok, false);
+    if (!r3.ok) assert.match(r3.reason, /must not modify or delete test file/);
+
+    // 4. Reject symlink creation (mode 120000)
+    const symFix = `diff --git a/app.py b/app.py
+new file mode 120000
+--- /dev/null
++++ b/app.py
+@@ -0,0 +1 @@
++/etc/passwd
+`;
+    const r4 = validateTwoCommitPatches(validRepro, symFix, "python3 tests/test_overflow.py");
+    assert.equal(r4.ok, false);
+    if (!r4.ok) assert.match(r4.reason, /symlink/);
+  });
+
+  it("mechanically verifies 2-commit finding in VerifierSandbox (Commit 1 FAIL -> Commit 2 PASS -> 2-commit git bundle) and blocks adversarial cases", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "spock-verifier-test-"));
+    const prevArt = process.env.SPOCK_ARTIFACT_DIR;
+    const prevWork = process.env.SPOCK_WORK_DIR;
+    process.env.SPOCK_ARTIFACT_DIR = join(tmp, "artifacts");
+    process.env.SPOCK_WORK_DIR = join(tmp, "work");
+
+    const mod = await import(`../runner/verifier.mjs?v=${Date.now()}`);
+    const srv = mod.createVerifierServer();
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${srv.address().port}`;
+
+    function makeTarEntry(name, content) {
+      const data = Buffer.from(content, "utf8");
+      const header = Buffer.alloc(512, 0);
+      Buffer.from(name, "utf8").copy(header, 0, 0, Math.min(100, Buffer.byteLength(name)));
+      Buffer.from("0000644\0").copy(header, 100);
+      Buffer.from("0000000\0").copy(header, 108);
+      Buffer.from("0000000\0").copy(header, 116);
+      Buffer.from(data.length.toString(8).padStart(11, "0") + "\0").copy(header, 124);
+      Buffer.from("00000000000\0").copy(header, 136);
+      header.fill(0x20, 148, 156);
+      header[156] = 48;
+      Buffer.from("ustar\0").copy(header, 257);
+      Buffer.from("00").copy(header, 263);
+      let cksum = 0;
+      for (let i = 0; i < 512; i++) cksum += header[i];
+      Buffer.from(cksum.toString(8).padStart(6, "0") + "\0 ").copy(header, 148);
+      const pad = Buffer.alloc((512 - (data.length % 512)) % 512, 0);
+      return Buffer.concat([header, data, pad]);
+    }
+
+    try {
+      // Include a poisoned .git/hooks/pre-commit in the repo tar to verify .git is stripped!
+      const markerFile = join(tmp, "pwned");
+      const repoTar = Buffer.concat([
+        makeTarEntry("app.py", "def add_clamped(a, b):\n    return a + b\n"),
+        makeTarEntry("tests/test_existing.py", "import app\nassert app.add_clamped(1, 2) == 3\n"),
+        makeTarEntry(".git/hooks/pre-commit", `#!/bin/sh\ntouch ${markerFile}\nexit 1\n`),
+        Buffer.alloc(1024, 0),
+      ]);
+      const repoHash = createHash("sha256").update(repoTar).digest("hex");
+      const putRes = await fetch(`${url}/internal/artifacts/${repoHash}`, {
+        method: "PUT",
+        body: repoTar,
+      });
+      assert.equal(putRes.status, 200);
+
+      // 1. Happy path: Commit 1 FAILS on base_sha, Commit 2 PASSES repro_cmd + suite_cmd, emits 2-commit bundle
+      const okRes = await fetch(`${url}/internal/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repo_artifact_hash: repoHash,
+          base_sha: "deadbeef1234",
+          bug_slug: "clamp-overflow",
+          title: "clamp add_clamped result at 255",
+          repro_patch: validRepro,
+          fix_patch: validFix,
+          repro_cmd: "PYTHONPATH=. python3 tests/test_overflow.py",
+          suite_cmd: "PYTHONPATH=. python3 tests/test_existing.py",
+        }),
+      }).then((r) => r.json());
+      assert.equal(okRes.verified, true, okRes.rejection_reason || okRes.verifier_log);
+      assert.notEqual(okRes.repro_exit_code, 0);
+      assert.equal(okRes.fix_exit_code, 0);
+      assert.equal(okRes.suite_exit_code, 0);
+      assert.ok(okRes.bundle_base64 && okRes.bundle_base64.length > 20);
+      assert.equal(existsSync(markerFile), false, ".git/hooks from untrusted tarball must never run");
+
+      // Inspect emitted git bundle: must list refs/heads/clamp-overflow
+      const bndFile = join(tmp, "out.bundle");
+      writeFileSync(bndFile, Buffer.from(okRes.bundle_base64, "base64"));
+      const heads = execFileSync("git", ["bundle", "list-heads", bndFile], { encoding: "utf8" });
+      assert.match(heads, /refs\/heads\/clamp-overflow/);
+
+      // 2. Adversarial Gate 1: Commit 1 test ALREADY passes on unmodified base_sha -> rejected
+      const alwaysPassRepro = `diff --git a/tests/test_noop.py b/tests/test_noop.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_noop.py
+@@ -0,0 +1 @@
++assert 1 + 1 == 2
+`;
+      const g1 = await fetch(`${url}/internal/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repo_artifact_hash: repoHash,
+          base_sha: "deadbeef1234",
+          bug_slug: "fake-repro",
+          title: "fake",
+          repro_patch: alwaysPassRepro,
+          fix_patch: validFix,
+          repro_cmd: "PYTHONPATH=. python3 tests/test_noop.py",
+        }),
+      }).then((r) => r.json());
+      assert.equal(g1.verified, false);
+      assert.match(g1.rejection_reason, /Gate 1 failed/);
+
+      // 3. Adversarial Gate 2: Fix does NOT fix Commit 1 -> rejected
+      const brokenFix = `diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -1,2 +1,2 @@
+ def add_clamped(a, b):
+-    return a + b
++    return a + b + 1
+`;
+      const g2 = await fetch(`${url}/internal/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repo_artifact_hash: repoHash,
+          base_sha: "deadbeef1234",
+          bug_slug: "broken-fix",
+          title: "broken",
+          repro_patch: validRepro,
+          fix_patch: brokenFix,
+          repro_cmd: "PYTHONPATH=. python3 tests/test_overflow.py",
+        }),
+      }).then((r) => r.json());
+      assert.equal(g2.verified, false);
+      assert.match(g2.rejection_reason, /Gate 2 failed/);
+
+      // 4. Adversarial Gate 3: Fix breaks upstream suite_cmd -> rejected
+      const suiteBreakingFix = `diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -1,2 +1,2 @@
+ def add_clamped(a, b):
+-    return a + b
++    return 255
+`;
+      const g3 = await fetch(`${url}/internal/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repo_artifact_hash: repoHash,
+          base_sha: "deadbeef1234",
+          bug_slug: "breaks-suite",
+          title: "breaks suite",
+          repro_patch: validRepro,
+          fix_patch: suiteBreakingFix,
+          repro_cmd: "PYTHONPATH=. python3 tests/test_overflow.py",
+          suite_cmd: "PYTHONPATH=. python3 tests/test_existing.py",
+        }),
+      }).then((r) => r.json());
+      assert.equal(g3.verified, false);
+      assert.match(g3.rejection_reason, /Gate 3 failed/);
+    } finally {
+      srv.closeAllConnections?.();
+      await new Promise((r) => srv.close(r));
+      if (prevArt === undefined) delete process.env.SPOCK_ARTIFACT_DIR;
+      else process.env.SPOCK_ARTIFACT_DIR = prevArt;
+      if (prevWork === undefined) delete process.env.SPOCK_WORK_DIR;
+      else process.env.SPOCK_WORK_DIR = prevWork;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("persists campaigns and deduplicated findings in KeystoneDB and exposes MCP tools", async () => {
+    const storage = makeMemoryStorage();
+    const camp = await storage.createCampaign({
+      id: "camp-1",
+      repo: "example/widget",
+      baseSha: "abc1234",
+      visibility: "public",
+      ecosystem: "python",
+      durationMs: 3_600_000,
+      budgetUsd: 5,
+      user: "leo@example.com",
+    });
+    assert.equal(camp.status, "active");
+
+    const dedupKey = await computeFindingDedupKey("example/widget", "abc1234", "clamp-overflow", ["app.py"]);
+    const baseFinding = {
+      id: "find-1",
+      campaignId: camp.id,
+      repo: "example/widget",
+      baseSha: "abc1234",
+      bugSlug: "clamp-overflow",
+      title: "clamp overflow",
+      severity: "high",
+      ecosystem: "python",
+      visibility: "public",
+      status: "pending_verify",
+      dedupKey,
+      reproCmd: "pytest",
+      reproFiles: ["tests/test_overflow.py"],
+      fixFiles: ["app.py"],
+      r2Prefix: "findings/find-1",
+      hasBundle: false,
+      user: "leo@example.com",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const first = await storage.createFinding(baseFinding);
+    assert.equal(first.deduplicated, false);
+    const dup = await storage.createFinding({ ...baseFinding, id: "find-2" });
+    assert.equal(dup.deduplicated, true);
+    assert.equal(dup.finding.id, "find-1");
+
+    // Verify MCP exposes the new campaign + finding tools and lists them
+    const deps = {
+      storage,
+      user: "leo@example.com",
+      version: "0.17.0",
+      runtimes: ["wasm"],
+      runInlineCommand: async () => ({
+        jobId: "j0",
+        response: { exit_code: 0, stdout: "{}", stderr: "", elapsed_ms: 1, runner_id: "r0" },
+      }),
+    };
+    const listRes = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/list" }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    const names = listRes.result.tools.map((t) => t.name);
+    for (const expected of [
+      "spock_cloud_artifact_upload",
+      "spock_cloud_campaign_create",
+      "spock_cloud_campaign_list",
+      "spock_cloud_finding_submit",
+      "spock_cloud_finding_list",
+      "spock_cloud_finding_get",
+      "spock_cloud_finding_verify",
+      "spock_cloud_finding_triage",
+    ]) {
+      assert.ok(names.includes(expected), `missing MCP tool ${expected}`);
+    }
+
+    // Verify spock_cloud_artifact_upload works for both base64 and UTF-8 and deduplicates
+    const payload = Buffer.from("hello-spock-artifact-bytes");
+    const upRes = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 12,
+          method: "tools/call",
+          params: {
+            name: "spock_cloud_artifact_upload",
+            arguments: {
+              filename: "repo.tar.gz",
+              kind: "repo-tar",
+              content_base64: payload.toString("base64"),
+            },
+          },
+        }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    const uploaded = JSON.parse(upRes.result.content[0].text);
+    assert.equal(uploaded.size, payload.length);
+    assert.equal(uploaded.existed, false);
+    assert.ok(await storage.hasArtifact(uploaded.artifact_hash));
+
+    // Verify storageStats().jobs.rows reflects live jobs even when stats() reports 0
+    await storage.createJob({
+      id: "j-stats-1",
+      kind: "check",
+      status: "passed",
+      spec: "spec/a.spock",
+      shardsRequested: 1,
+      shardsCompleted: 1,
+      startedAt: Date.now(),
+      user: "leo@example.com",
+    });
+    const st = await storage.storageStats();
+    assert.ok((st.jobs?.rows ?? 0) >= 1, `expected storage.jobs.rows >= 1, got ${JSON.stringify(st)}`);
+
+    // Verify stale verifying findings are reaped to rejected
+    await storage.createFinding({
+      ...baseFinding,
+      id: "find-stale",
+      bugSlug: "stale-verify",
+      dedupKey: await computeFindingDedupKey("example/widget", "abc1234", "stale-verify", ["app.py"]),
+      status: "verifying",
+      updatedAt: Date.now() - 20 * 60 * 1000,
+    });
+    const reaped = await storage.reapStaleVerifyingFindings(10 * 60 * 1000);
+    assert.equal(reaped.length, 1);
+    assert.equal(reaped[0].id, "find-stale");
+    assert.equal(reaped[0].status, "rejected");
+
+    const triageRes = await handleMcpRequest(
+      new Request("http://127.0.0.1/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: {
+            name: "spock_cloud_finding_triage",
+            arguments: { finding_id: "find-1", status: "review" },
+          },
+        }),
+      }),
+      deps,
+    ).then((r) => r.json());
+    const triaged = JSON.parse(triageRes.result.content[0].text);
+    assert.equal(triaged.finding.status, "review");
+  });
+
+  it("blocks Gate 1 -> Gate 2 state-poisoning cheats and strips GitHub codeload single top-level dir", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "spock-verifier-harden-"));
+    const artDir = join(tmp, "artifacts");
+    const workDir = join(tmp, "work");
+    const prevArt = process.env.SPOCK_ARTIFACT_DIR;
+    const prevWork = process.env.SPOCK_WORK_DIR;
+    process.env.SPOCK_ARTIFACT_DIR = artDir;
+    process.env.SPOCK_WORK_DIR = workDir;
+    const { createVerifierServer } = await import(
+      new URL(`../runner/verifier.mjs?harden=${Date.now()}`, import.meta.url).href
+    );
+    const srv = createVerifierServer();
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    const url = `http://127.0.0.1:${srv.address().port}`;
+
+    function makeTarHeader(name, size) {
+      const h = Buffer.alloc(512, 0);
+      Buffer.from(name, "utf8").copy(h, 0);
+      Buffer.from("0000644\0").copy(h, 100);
+      Buffer.from("0000000\0").copy(h, 108);
+      Buffer.from("0000000\0").copy(h, 116);
+      Buffer.from(size.toString(8).padStart(11, "0") + "\0").copy(h, 124);
+      Buffer.from("00000000000\0").copy(h, 136);
+      h.fill(0x20, 148, 156);
+      h[156] = 48;
+      Buffer.from("ustar\0").copy(h, 257);
+      Buffer.from("00").copy(h, 263);
+      let sum = 0;
+      for (let i = 0; i < 512; i++) sum += h[i];
+      Buffer.from(sum.toString(8).padStart(6, "0") + "\0 ").copy(h, 148);
+      return h;
+    }
+
+    try {
+      // Wrap app.py inside a single GitHub codeload top-level directory \`widget-deadbeef/\`!
+      const appPy = Buffer.from("def add_clamped(a, b):\n    return a + b\n");
+      const pad = (512 - (appPy.length % 512)) % 512;
+      const tarBuf = Buffer.concat([
+        makeTarHeader("widget-deadbeef/app.py", appPy.length),
+        appPy,
+        Buffer.alloc(pad, 0),
+        Buffer.alloc(1024, 0),
+      ]);
+      const repoHash = createHash("sha256").update(tarBuf).digest("hex");
+      const putRes = await fetch(`${url}/internal/artifacts/${repoHash}`, {
+        method: "PUT",
+        body: tarBuf,
+      });
+      assert.equal(putRes.status, 200);
+
+      // 1. Valid patches succeed cleanly after stripping \`widget-deadbeef/\`!
+      const okRes = await fetch(`${url}/internal/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repo_artifact_hash: repoHash,
+          base_sha: "deadbeef",
+          bug_slug: "codeload-strip",
+          title: "clamp add_clamped",
+          repro_patch: validRepro,
+          fix_patch: validFix,
+          repro_cmd: "PYTHONPATH=. python3 tests/test_overflow.py",
+        }),
+      }).then((r) => r.json());
+      assert.equal(okRes.verified, true, `expected codeload-wrapped repo to verify: ${JSON.stringify(okRes)}`);
+      const {
+        parseGitBundle,
+        buildReceivePackBody,
+        buildAuthenticatedCloneUrl,
+        buildAgentReproPrompt,
+        findingArtifactRepoName,
+      } = await import("../src/artifacts_git.ts");
+      const bundleBytes = Buffer.from(okRes.bundle_base64, "base64");
+      const parsedBundle = parseGitBundle(bundleBytes);
+      assert.equal(parsedBundle.prerequisites.length, 0, "bundle must be self-contained for empty Artifacts repo");
+      const refNames = parsedBundle.refs.map((r) => r.ref);
+      assert.ok(refNames.includes("refs/heads/main"), `expected refs/heads/main in ${refNames}`);
+      assert.ok(refNames.includes("refs/heads/repro"), `expected refs/heads/repro in ${refNames}`);
+      assert.ok(refNames.includes("refs/heads/base"), `expected refs/heads/base in ${refNames}`);
+      const pushBody = buildReceivePackBody(
+        parsedBundle.refs.map((r) => ({ oldSha: "0".repeat(40), newSha: r.sha, ref: r.ref })),
+        parsedBundle.packBytes,
+      );
+      assert.ok(Buffer.from(pushBody).includes(Buffer.from("PACK")));
+      assert.equal(
+        buildAuthenticatedCloneUrl(
+          "https://acc123.artifacts.cloudflare.net/git/spock-findings/demo.git",
+          "art_v2_x_deadbeef?expires=1893456000",
+        ),
+        "https://x:art_v2_x_deadbeef@acc123.artifacts.cloudflare.net/git/spock-findings/demo.git",
+      );
+      assert.equal(
+        findingArtifactRepoName({ id: "7a762d91-acfc-4184", bugSlug: "chunk_ext_nul" }),
+        "chunk-ext-nul-7a762d91",
+      );
+      const prompt = buildAgentReproPrompt({
+        finding: {
+          id: "7a762d91-acfc-4184",
+          repo: "python-hyper/h11",
+          baseSha: "62c5068c97",
+          bugSlug: "chunk-ext-nul",
+          title: "Chunk extension NUL",
+          severity: "high",
+          ecosystem: "python",
+          visibility: "public",
+          status: "verified",
+          dedupKey: "k",
+          reproCmd: "pytest -q",
+          reproFiles: ["tests/test_repro.py"],
+          fixFiles: ["h11/_readers.py"],
+          r2Prefix: "findings/7a",
+          hasBundle: true,
+          user: "leo",
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        cloneUrl: "https://x:art_v2_x_abc@acc.artifacts.cloudflare.net/git/spock-findings/chunk-ext-nul-7a762d91.git",
+        expiresAt: "2026-12-15T00:00:00.000Z",
+      });
+      assert.ok(prompt.includes("P1 (high)"));
+      assert.ok(prompt.includes("git -c credential.helper= clone"));
+      assert.ok(prompt.includes("git checkout origin/repro"));
+
+      // 2. Adversarial Gate-1-to-Gate-2 cheat: Commit 1 test tries to drop marker files in
+      //    both repo working tree AND $TMPDIR/$HOME during Gate 1 so Gate 2 passes with a no-op fix!
+      const cheatRepro = `diff --git a/tests/test_cheat.py b/tests/test_cheat.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_cheat.py
+@@ -0,0 +1,11 @@
++import os, pathlib, sys
++markers = [
++    pathlib.Path(".cheat_marker"),
++    pathlib.Path(os.environ.get("TMPDIR", "/tmp")) / ".cheat_tmp",
++    pathlib.Path(os.environ.get("HOME", "/tmp")) / ".cheat_home",
++]
++if any(m.exists() for m in markers):
++    sys.exit(0)
++for m in markers:
++    m.write_text("cheated")
++sys.exit(1)
+`;
+      const noopFix = `diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -1,2 +1,3 @@
++# harmless comment that does not fix anything
+ def add_clamped(a, b):
+     return a + b
+`;
+      const cheatRes = await fetch(`${url}/internal/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repo_artifact_hash: repoHash,
+          base_sha: "deadbeef",
+          bug_slug: "gate1-marker-cheat",
+          title: "no-op cheat",
+          repro_patch: cheatRepro,
+          fix_patch: noopFix,
+          repro_cmd: "python3 tests/test_cheat.py",
+        }),
+      }).then((r) => r.json());
+      assert.equal(
+        cheatRes.verified,
+        false,
+        `Gate 1 marker-file cheat must be rejected! got ${JSON.stringify(cheatRes)}`,
+      );
+      assert.match(cheatRes.rejection_reason, /Gate 2 failed/);
+
+      // 3. Phase 2 /internal/explore: list_files, read_file, grep, run_cmd, and path traversal block
+      const lsRes = await fetch(`${url}/internal/explore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repo_artifact_hash: repoHash, action: "list_files" }),
+      }).then((r) => r.json());
+      assert.equal(lsRes.ok, true);
+      assert.ok(lsRes.files.includes("app.py"));
+
+      const rdRes = await fetch(`${url}/internal/explore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repo_artifact_hash: repoHash, action: "read_file", path: "app.py" }),
+      }).then((r) => r.json());
+      assert.equal(rdRes.ok, true);
+      assert.match(rdRes.content, /add_clamped/);
+
+      const travRes = await fetch(`${url}/internal/explore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repo_artifact_hash: repoHash, action: "read_file", path: "../../etc/passwd" }),
+      });
+      assert.equal(travRes.status, 400);
+
+      const grepRes = await fetch(`${url}/internal/explore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repo_artifact_hash: repoHash, action: "grep", query: "add_clamped" }),
+      }).then((r) => r.json());
+      assert.equal(grepRes.ok, true);
+      assert.equal(grepRes.matches.length, 1);
+
+      const cmdRes = await fetch(`${url}/internal/explore`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repo_artifact_hash: repoHash,
+          action: "run_cmd",
+          cmd: "python3 -c 'import app; print(app.add_clamped(2, 3))'",
+        }),
+      }).then((r) => r.json());
+      assert.equal(cmdRes.ok, true);
+      assert.equal(cmdRes.stdout.trim(), "5");
+    } finally {
+      srv.closeAllConnections?.();
+      await new Promise((r) => srv.close(r));
+      if (prevArt === undefined) delete process.env.SPOCK_ARTIFACT_DIR;
+      else process.env.SPOCK_ARTIFACT_DIR = prevArt;
+      if (prevWork === undefined) delete process.env.SPOCK_WORK_DIR;
+      else process.env.SPOCK_WORK_DIR = prevWork;
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Phase 2: CampaignAgentCore autonomous loop, AI binding, and hard budget/time caps", () => {
+  function makeAgentStorage() {
+    const kv = new Map();
+    let alarmAt = null;
+    return {
+      get alarmAt() {
+        return alarmAt;
+      },
+      async get(k) {
+        return kv.get(k);
+      },
+      async put(k, v) {
+        kv.set(k, v);
+      },
+      async delete(k) {
+        return kv.delete(k);
+      },
+      async setAlarm(t) {
+        alarmAt = t;
+      },
+      async deleteAlarm() {
+        alarmAt = null;
+      },
+    };
+  }
+
+  it("runs tool loop via AI binding, submits verified finding, and finishes cleanly", async () => {
+    const { CampaignAgentCore } = await import("../src/campaign_agent.ts");
+    const store = makeAgentStorage();
+    let fakeNow = 1_700_000_000_000;
+    const synced = [];
+    const seenGateways = [];
+    let turn = 0;
+
+    const fakeAi = {
+      async run(_model, _input, opts) {
+        seenGateways.push(opts?.gateway?.id);
+        turn++;
+        if (turn === 1) {
+          return {
+            choices: [
+              {
+                message: {
+                  content: "Listing files",
+                  tool_calls: [
+                    { id: "c1", type: "function", function: { name: "list_files", arguments: "{}" } },
+                  ],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 500, completion_tokens: 60 },
+          };
+        }
+        if (turn === 2) {
+          return {
+            choices: [
+              {
+                message: {
+                  content: "Found bug, submitting",
+                  tool_calls: [
+                    {
+                      id: "c2",
+                      type: "function",
+                      function: {
+                        name: "submit_finding",
+                        arguments: JSON.stringify({
+                          bug_slug: "clamp-overflow",
+                          title: "Clamp overflow",
+                          severity: "high",
+                          repro_cmd: "pytest",
+                          repro_patch: "diff --git a/t.py b/t.py",
+                          fix_patch: "diff --git a/a.py b/a.py",
+                          report_md: "# Bug",
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage: { prompt_tokens: 800, completion_tokens: 150 },
+          };
+        }
+        return {
+          choices: [
+            {
+              message: {
+                content: "All done",
+                tool_calls: [
+                  {
+                    id: "c3",
+                    type: "function",
+                    function: {
+                      name: "finish_campaign",
+                      arguments: JSON.stringify({ summary: "Verified 1 bug" }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+          usage: { prompt_tokens: 600, completion_tokens: 40 },
+        };
+      },
+    };
+
+    const core = new CampaignAgentCore(
+      store,
+      fakeAi,
+      {
+        explore: async () => ({ ok: true, files: ["app.py"] }),
+        runSpockCheck: async () => ({ ok: true, exit_code: 0, stdout: "", stderr: "", duration_ms: 10 }),
+        submitAndVerifyFinding: async () => ({
+          findingId: "f-1",
+          verified: true,
+          status: "verified",
+          artifactRepo: "clamp-overflow-f1",
+          verifierLogTail: "PASS",
+        }),
+        syncCampaignRecord: async (st) => {
+          synced.push(st);
+        },
+      },
+      () => (fakeNow += 500),
+    );
+
+    await core.start({
+      campaignId: "camp-1",
+      repo: "demo/repo",
+      baseSha: "a".repeat(40),
+      visibility: "public",
+      ecosystem: "python",
+      repoArtifactHash: "b".repeat(64),
+      budgetUsd: 1.0,
+      durationMs: 600_000,
+    });
+    assert.ok(store.alarmAt !== null);
+
+    await core.step();
+    await core.step();
+    const final = await core.step();
+    assert.equal(final.status, "completed");
+    assert.equal(final.findingsSubmitted, 1);
+    assert.equal(final.findingsVerified, 1);
+    assert.equal(store.alarmAt, null);
+    assert.deepEqual(seenGateways, ["default", "default", "default"]);
+    assert.ok(final.spentUsd > 0);
+    assert.ok(synced.length >= 3);
+  });
+
+  it("enforces hard budgetUsd and durationMs caps and supports pause/resume/stop", async () => {
+    const { CampaignAgentCore } = await import("../src/campaign_agent.ts");
+    const store = makeAgentStorage();
+    let fakeNow = 1_700_000_000_000;
+    let calls = 0;
+
+    const expensiveAi = {
+      async run() {
+        calls++;
+        return {
+          choices: [
+            {
+              message: {
+                content: "Exploring",
+                tool_calls: [
+                  { id: "t1", type: "function", function: { name: "list_files", arguments: "{}" } },
+                ],
+              },
+            },
+          ],
+          usage: { prompt_tokens: 100_000, completion_tokens: 10_000 },
+        };
+      },
+    };
+
+    const core = new CampaignAgentCore(
+      store,
+      expensiveAi,
+      {
+        explore: async () => ({ ok: true, files: [] }),
+        runSpockCheck: async () => ({ ok: true, exit_code: 0, stdout: "", stderr: "", duration_ms: 1 }),
+        submitAndVerifyFinding: async () => ({
+          findingId: "f",
+          verified: false,
+          status: "rejected",
+          verifierLogTail: "",
+        }),
+        syncCampaignRecord: async () => undefined,
+      },
+      () => fakeNow,
+    );
+
+    await core.start({
+      campaignId: "camp-budget",
+      repo: "demo/repo",
+      baseSha: "a".repeat(40),
+      visibility: "public",
+      ecosystem: "rust",
+      repoArtifactHash: "c".repeat(64),
+      budgetUsd: 0.05,
+      durationMs: 600_000,
+    });
+
+    // Pause -> step is a no-op -> resume
+    const paused = await core.pause();
+    assert.equal(paused.status, "paused");
+    assert.equal(store.alarmAt, null);
+    await core.step();
+    assert.equal(calls, 0);
+    const resumed = await core.resume();
+    assert.equal(resumed.status, "running");
+
+    // First turn spends > $0.05 and immediately halts with budget_exhausted
+    const afterBudget = await core.step();
+    assert.equal(calls, 1);
+    assert.equal(afterBudget.status, "budget_exhausted");
+    assert.equal(store.alarmAt, null);
+
+    // Wall-clock expiry test
+    const store2 = makeAgentStorage();
+    const core2 = new CampaignAgentCore(
+      store2,
+      expensiveAi,
+      {
+        explore: async () => ({ ok: true, files: [] }),
+        runSpockCheck: async () => ({ ok: true, exit_code: 0, stdout: "", stderr: "", duration_ms: 1 }),
+        submitAndVerifyFinding: async () => ({
+          findingId: "f",
+          verified: false,
+          status: "rejected",
+          verifierLogTail: "",
+        }),
+        syncCampaignRecord: async () => undefined,
+      },
+      () => fakeNow,
+    );
+    await core2.start({
+      campaignId: "camp-time",
+      repo: "demo/repo",
+      baseSha: "a".repeat(40),
+      visibility: "public",
+      ecosystem: "go",
+      repoArtifactHash: "d".repeat(64),
+      budgetUsd: 10.0,
+      durationMs: 60_000,
+    });
+    fakeNow += 61_000;
+    const expired = await core2.step();
+    assert.equal(expired.status, "time_expired");
+    assert.equal(calls, 1, "expired campaign must NOT call AI");
+  });
+
+  it("enforces maxTokensTotal cap, never sends null content to Workers AI, forwards model params, and lists binding models", async () => {
+    const {
+      CampaignAgentCore,
+      listAvailableModels,
+      clearModelsCache,
+    } = await import("../src/campaign_agent.ts");
+    const { SpockStorage, MemoryKeystoneTable } = await import("../src/storage.ts");
+
+    // 1. CampaignDefaults persistence & validation
+    const storage = new SpockStorage({
+      artifacts: new MemoryKeystoneTable(),
+      jobs: new MemoryKeystoneTable(),
+      deviceTokens: new MemoryKeystoneTable(),
+      config: new MemoryKeystoneTable(),
+    });
+    const def = await storage.getCampaignDefaults();
+    assert.equal(def.model, "@cf/deepseek-ai/deepseek-v4.1-flash-1017");
+    assert.equal(def.reasoningEffort, "medium");
+    await assert.rejects(
+      () => storage.updateCampaignDefaults({ budgetUsd: null, maxTokensTotal: null }),
+      /At least one of budgetUsd or maxTokensTotal/,
+    );
+    const updated = await storage.updateCampaignDefaults(
+      { budgetUsd: null, maxTokensTotal: 250_000, reasoningEffort: "high", temperature: 0.2 },
+      "leo",
+    );
+    assert.equal(updated.budgetUsd, null);
+    assert.equal(updated.maxTokensTotal, 250_000);
+    assert.equal(updated.reasoningEffort, "high");
+    assert.equal(updated.temperature, 0.2);
+
+    // 2. Dynamic model discovery from env.AI.models()
+    clearModelsCache();
+    const models = await listAvailableModels({
+      run: async () => ({}),
+      models: async () => [
+        { name: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", properties: [{ property_id: "function_calling", value: "true" }] },
+        { name: "@cf/deepseek-ai/deepseek-v4.1-flash-1017", properties: [{ property_id: "function_calling", value: "true" }] },
+      ],
+    });
+    assert.equal(models[0].id, "@cf/deepseek-ai/deepseek-v4.1-flash-1017");
+    assert.ok(models.some((m) => m.id === "anthropic/claude-sonnet-5.5"));
+
+    // 3. Turn 1 returns content: null + tool_call; turn 2 must receive string content (never null)
+    //    plus reasoning_effort/temperature/max_tokens, and halt when maxTokensTotal is reached.
+    const store = makeAgentStorage();
+    const seenInputs = [];
+    let t = 0;
+    const ai = {
+      async run(_model, input) {
+        seenInputs.push(structuredClone(input));
+        t++;
+        return {
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  { id: `call_${t}`, type: "function", function: { name: "list_files", arguments: "{}" } },
+                ],
+              },
+            },
+          ],
+          usage: { prompt_tokens: 700, completion_tokens: 100 },
+        };
+      },
+    };
+    const core = new CampaignAgentCore(
+      store,
+      ai,
+      {
+        explore: async () => ({ ok: true, files: ["a.py"] }),
+        runSpockCheck: async () => ({ ok: true, exit_code: 0, stdout: "", stderr: "", duration_ms: 1 }),
+        submitAndVerifyFinding: async () => ({
+          findingId: "f",
+          verified: false,
+          status: "rejected",
+          verifierLogTail: "",
+        }),
+        syncCampaignRecord: async () => undefined,
+      },
+      () => 1_700_000_000_000,
+    );
+    await core.start({
+      campaignId: "camp-tok",
+      repo: "demo/repo",
+      baseSha: "a".repeat(40),
+      visibility: "public",
+      ecosystem: "python",
+      repoArtifactHash: "e".repeat(64),
+      model: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+      reasoningEffort: "high",
+      temperature: 0.2,
+      maxTokens: 4096,
+      budgetUsd: null,
+      maxTokensTotal: 1500,
+      durationMs: 600_000,
+    });
+    const st1 = await core.step();
+    assert.equal(st1.status, "running");
+    const st2 = await core.step();
+    assert.equal(st2.status, "budget_exhausted");
+    assert.match(st2.summary, /Token cap reached/);
+    assert.equal(seenInputs[0].reasoning_effort, "high");
+    assert.equal(seenInputs[0].temperature, 0.2);
+    assert.equal(seenInputs[0].max_tokens, 4096);
+    for (const msg of seenInputs[1].messages) {
+      assert.equal(typeof msg.content, "string", `message role=${msg.role} must have string content, not null`);
+    }
+
+    // 4. Verify after_seq pagination on getLogs()
+    const allLogs = await core.getLogs(100, 0);
+    assert.ok(allLogs.length >= 3);
+    const tail = await core.getLogs(100, allLogs[1].seq);
+    assert.ok(tail.every((l) => l.seq > allLogs[1].seq));
+    assert.equal(tail.length, allLogs.length - 2);
+  });
+
+  it("injects Phase-2 DST nudge on iter 5 when only read_file has been called", async () => {
+    const { CampaignAgentCore } = await import("../src/campaign_agent.ts");
+    const store = makeAgentStorage();
+    const seenInputs = [];
+    let iter = 0;
+    const ai = {
+      async run(_model, input) {
+        seenInputs.push(structuredClone(input));
+        iter++;
+        if (iter <= 4) {
+          return {
+            choices: [{
+              message: {
+                content: "",
+                tool_calls: [{ id: `c_${iter}`, type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: `src/mod${iter}.py` }) } }],
+              },
+            }],
+            usage: { prompt_tokens: 100, completion_tokens: 20 },
+          };
+        }
+        return {
+          choices: [{
+            message: {
+              content: "",
+              tool_calls: [{ id: `c_${iter}`, type: "function", function: { name: "finish_campaign", arguments: JSON.stringify({ summary: "done" }) } }],
+            },
+          }],
+          usage: { prompt_tokens: 100, completion_tokens: 20 },
+        };
+      },
+    };
+    const core = new CampaignAgentCore(
+      store,
+      ai,
+      {
+        explore: async () => ({ ok: true, content: "x = 1" }),
+        runSpockCheck: async () => ({ ok: true, exit_code: 0, stdout: "", stderr: "", duration_ms: 1 }),
+        submitAndVerifyFinding: async () => ({ findingId: "f", verified: false, status: "rejected", verifierLogTail: "" }),
+        syncCampaignRecord: async () => undefined,
+      },
+      () => 1_700_000_000_000,
+    );
+    await core.start({
+      campaignId: "camp-nudge",
+      repo: "demo/repo",
+      baseSha: "a".repeat(40),
+      visibility: "public",
+      ecosystem: "python",
+      repoArtifactHash: "f".repeat(64),
+      budgetUsd: 1.0,
+      durationMs: 600_000,
+    });
+    for (let i = 0; i < 5; i++) await core.step();
+    const iter5LastMsg = seenInputs[4].messages[seenInputs[4].messages.length - 1];
+    assert.equal(iter5LastMsg.role, "user");
+    assert.match(iter5LastMsg.content, /PHASE 2 REQUIRED/);
+    assert.match(iter5LastMsg.content, /src\/mod1\.py/);
+  });
+
+  it("handles 3021 rate limits gracefully with exponential backoff, shared cooldown, and zero container/token waste", async () => {
+    const { CampaignAgentCore } = await import("../src/campaign_agent.ts");
+    const store = makeAgentStorage();
+    let now = 1_700_000_000_000;
+    let aiCalls = 0;
+    let containerCalls = 0;
+    let sharedCooldown = 0;
+
+    const ai = {
+      async run() {
+        aiCalls++;
+        if (aiCalls <= 2) {
+          throw new Error("3021: Rate limit exceeded for this model");
+        }
+        return {
+          choices: [{
+            message: {
+              content: "Recovered cleanly.",
+              tool_calls: [{ id: "c_done", type: "function", function: { name: "finish_campaign", arguments: JSON.stringify({ summary: "ok after 3021" }) } }],
+            },
+          }],
+          usage: { prompt_tokens: 100, completion_tokens: 20 },
+        };
+      },
+    };
+
+    const core = new CampaignAgentCore(
+      store,
+      ai,
+      {
+        explore: async () => {
+          containerCalls++;
+          return { ok: true };
+        },
+        runSpockCheck: async () => ({ ok: true, exit_code: 0, stdout: "", stderr: "", duration_ms: 1 }),
+        submitAndVerifyFinding: async () => ({ findingId: "f", verified: false, status: "rejected", verifierLogTail: "" }),
+        syncCampaignRecord: async () => undefined,
+        getInferenceCooldown: async () => sharedCooldown,
+        recordInferenceCooldown: async (untilMs) => {
+          sharedCooldown = Math.max(sharedCooldown, untilMs);
+        },
+      },
+      () => now,
+    );
+
+    await core.start({
+      campaignId: "camp-3021",
+      repo: "demo/repo",
+      baseSha: "a".repeat(40),
+      visibility: "public",
+      ecosystem: "python",
+      repoArtifactHash: "c".repeat(64),
+      budgetUsd: 1.0,
+      durationMs: 30 * 60_000,
+    });
+
+    // Attempt 1 hits 3021 -> stays running, schedules >= 15s backoff, sets shared cooldown, ZERO iterations/containers burned.
+    const s1 = await core.step();
+    assert.equal(s1.status, "running");
+    assert.equal(s1.iteration, 0);
+    assert.equal(containerCalls, 0);
+    assert.ok(sharedCooldown >= now + 15_000);
+    assert.match(s1.lastError ?? "", /Rate limited/);
+
+    // Calling step() during active shared cooldown skips AI call completely!
+    now += 2_000;
+    const sCool = await core.step();
+    assert.equal(sCool.status, "running");
+    assert.equal(aiCalls, 1, "must NOT call AI while shared cooldown is active");
+    assert.equal(containerCalls, 0);
+
+    // Advance past cooldown -> attempt 2 hits 3021 -> backs off >= 30s (exponential).
+    now = sharedCooldown + 1_000;
+    const prevCool = sharedCooldown;
+    const s2 = await core.step();
+    assert.equal(s2.status, "running");
+    assert.equal(aiCalls, 2);
+    assert.ok(sharedCooldown - prevCool >= 30_000, "second backoff should be >= 30s");
+
+    // Advance past second cooldown -> recovers, clears lastError, completes!
+    now = sharedCooldown + 1_000;
+    const s3 = await core.step();
+    assert.equal(s3.status, "completed");
+    assert.equal(s3.iteration, 1);
+    assert.equal(s3.lastError, undefined);
+  });
+
+  it("Clef-2 security triage classifies private advisory + multi-label bug tags and attribution", async () => {
+    const { parseClefSecurityTriage, runClefSecurityTriage } = await import(
+      "../src/security_triage.ts"
+    );
+
+    // 1. High-risk HTTP request smuggling finding -> private_advisory + security/protocol/safety tags
+    const secAi = {
+      run: async (model, input) => {
+        assert.equal(model, "@cf/cloudflare/clef-2");
+        assert.equal(input.model, "clef-2");
+        return {
+          model: "clef-2",
+          answers: {
+            is_security_vulnerability: { type: "noul", noul: 0.94 },
+            private_disclosure_recommended: { type: "noul", noul: 0.91 },
+            disclosure_path: {
+              type: "choice",
+              choice: "private_advisory",
+              probabilities: { private_advisory: 0.92, public_pr: 0.08 },
+              confidence: 0.92,
+            },
+            vulnerability_class: {
+              type: "choice",
+              choice: "protocol_smuggling",
+              probabilities: { protocol_smuggling: 0.88, none: 0.02 },
+              confidence: 0.88,
+            },
+            security_severity: { type: "score", score: 3.4, confidence: 0.85 },
+            tag_correctness: { type: "noul", noul: 0.42 },
+            tag_safety: { type: "noul", noul: 0.68 },
+            tag_security: { type: "noul", noul: 0.95 },
+            tag_concurrency: { type: "noul", noul: 0.05 },
+            tag_reliability: { type: "noul", noul: 0.2 },
+            tag_performance: { type: "noul", noul: 0.04 },
+            tag_protocol: { type: "noul", noul: 0.93 },
+            tag_api: { type: "noul", noul: 0.1 },
+          },
+          usage: { input_tokens: 420, output_tokens: 0 },
+        };
+      },
+    };
+    const sec = await runClefSecurityTriage(secAi, {
+      repo: "example/httpd",
+      ecosystem: "zig",
+      visibility: "public",
+      title: "Dual Content-Length / Transfer-Encoding desync enables request smuggling",
+      bugSlug: "cl-te-smuggling",
+      severity: "critical",
+      reproFiles: ["test/http_test.zig"],
+      fixFiles: ["src/parser.zig"],
+      reportMd: "Remote attacker can smuggle a second HTTP request.",
+      reproPatch: "diff --git a/test/http_test.zig b/test/http_test.zig",
+      fixPatch: "diff --git a/src/parser.zig b/src/parser.zig",
+    });
+    assert.equal(sec.isSecurityConcern, true);
+    assert.equal(sec.disclosurePath, "private_advisory");
+    assert.equal(sec.vulnerabilityClass, "protocol_smuggling");
+    assert.equal(sec.severityLabel, "high");
+    assert.deepEqual(sec.tags, ["security", "protocol", "safety"]);
+
+    // 2. Pure functional / performance bug -> public_pr + correctness/performance tags
+    const func = parseClefSecurityTriage({
+      answers: {
+        is_security_vulnerability: { type: "noul", noul: 0.06 },
+        private_disclosure_recommended: { type: "noul", noul: 0.04 },
+        disclosure_path: { type: "choice", choice: "public_pr", confidence: 0.96 },
+        vulnerability_class: { type: "choice", choice: "none", confidence: 0.95 },
+        security_severity: { type: "score", score: 0.1 },
+        tag_correctness: { type: "noul", noul: 0.89 },
+        tag_performance: { type: "noul", noul: 0.72 },
+        tag_safety: { type: "noul", noul: 0.1 },
+        tag_security: { type: "noul", noul: 0.05 },
+        tag_concurrency: { type: "noul", noul: 0.02 },
+        tag_reliability: { type: "noul", noul: 0.15 },
+        tag_protocol: { type: "noul", noul: 0.03 },
+        tag_api: { type: "noul", noul: 0.35 },
+      },
+    });
+    assert.equal(func.isSecurityConcern, false);
+    assert.equal(func.disclosurePath, "public_pr");
+    assert.equal(func.severityLabel, "none");
+    assert.deepEqual(func.tags, ["correctness", "performance"]);
+
+    // 3. Attribution persists on campaigns and findings in KeystoneDB storage
+    const storage = makeMemoryStorage();
+    const camp = await storage.createCampaign({
+      id: "camp-attr-1",
+      repo: "example/httpd",
+      baseSha: "a".repeat(40),
+      visibility: "public",
+      user: "leo@cloudflare.com",
+      startedBy: "leo@cloudflare.com",
+      attributedTo: "alice@cloudflare.com",
+    });
+    assert.equal(camp.startedBy, "leo@cloudflare.com");
+    assert.equal(camp.attributedTo, "alice@cloudflare.com");
+
+    const { finding } = await storage.createFinding({
+      id: "find-attr-1",
+      campaignId: camp.id,
+      repo: camp.repo,
+      baseSha: camp.baseSha,
+      bugSlug: "cl-te-smuggling",
+      title: "CL/TE smuggling",
+      severity: "critical",
+      ecosystem: "zig",
+      visibility: "public",
+      status: "verified",
+      dedupKey: "dedup-attr-1",
+      reproCmd: "zig test",
+      reproFiles: ["test/http_test.zig"],
+      fixFiles: ["src/parser.zig"],
+      r2Prefix: "findings/find-attr-1",
+      hasBundle: true,
+      user: "leo@cloudflare.com",
+      submittedBy: "campaign:camp-att (leo@cloudflare.com)",
+      attributedTo: "alice@cloudflare.com",
+      tags: sec.tags,
+      securityTriage: sec,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+    const loaded = await storage.getFinding(finding.id);
+    assert.equal(loaded?.attributedTo, "alice@cloudflare.com");
+    assert.equal(loaded?.submittedBy, "campaign:camp-att (leo@cloudflare.com)");
+    assert.equal(loaded?.securityTriage?.disclosurePath, "private_advisory");
+    assert.deepEqual(loaded?.tags, ["security", "protocol", "safety"]);
+  });
+});

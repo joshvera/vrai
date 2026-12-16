@@ -342,12 +342,15 @@ impl<S: Seen + ?Sized> Writer<'_, S> {
                     set.appended(id, key, state);
                     copied = true;
                 }
-                match slots[i].compare_exchange(
-                    0,
-                    (tag << TAG_SHIFT) | id.0,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                ) {
+                let raw = (tag << TAG_SHIFT) | id.0;
+                // One arena has one writer. Readers still need a release publication.
+                if table.single_writer() {
+                    slots[i].store(raw, Ordering::Release);
+                    self.len += 1;
+                    table.publish(self.worker, self.len);
+                    return Inserted::New(id);
+                }
+                match slots[i].compare_exchange(0, raw, Ordering::AcqRel, Ordering::Acquire) {
                     Ok(_) => {
                         self.len += 1;
                         table.publish(self.worker, self.len);
@@ -781,6 +784,8 @@ mod raw {
     struct Arena {
         chunks: Box<[AtomicPtr<u32>]>,
         claimed: AtomicBool,
+        /// Chunks allocated, including an unpublished entry after a lost slot race.
+        made: AtomicUsize,
         /// States this arena's writer published.
         published: AtomicUsize,
     }
@@ -814,6 +819,7 @@ mod raw {
                     chunks: (0..CHUNKS).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect(),
                     claimed: AtomicBool::new(false),
                     published: AtomicUsize::new(0),
+                    made: AtomicUsize::new(0),
                 })
                 .collect();
             // u64s, so every mark is 8-aligned: the stride is even.
@@ -833,6 +839,10 @@ mod raw {
         pub fn slots(&self) -> (&[AtomicU64], usize) {
             // SAFETY: only `grow` replaces the table, and nothing uses the set while it does.
             unsafe { (&*self.slots.get(), *self.mask.get()) }
+        }
+
+        pub fn single_writer(&self) -> bool {
+            self.arenas.len() == 1
         }
 
         pub fn claim(&self, worker: usize) {
@@ -886,6 +896,7 @@ mod raw {
                 let words = vec![0u64; CHUNK * self.stride / 2].into_boxed_slice();
                 base = Box::into_raw(words).cast::<u32>();
                 cell.store(base, Ordering::Release);
+                self.arenas[id.worker()].made.store(chunk + 1, Ordering::Release);
             }
             // SAFETY: only this worker's writer writes its arena, and nothing published names
             // this entry yet, so no one reads it.
@@ -935,11 +946,21 @@ mod raw {
                 .collect();
             in_parallel(threads, runs.len(), |run| {
                 let (worker, from, to) = runs[run];
-                for index in from..to {
-                    let id = StateId::new(worker, index);
-                    let hash = rehash(id);
-                    let tag = (hash >> TAG_SHIFT) | 1;
-                    put_rehashed(&slots, mask, hash, (tag << TAG_SHIFT) | id.0);
+                // Batch the destination prefetches, retaining each mode's rehash
+                // (including the original state for an escaped packed entry).
+                let mut batch = [(0u64, 0u64); 16];
+                for start in (from..to).step_by(batch.len()) {
+                    let n = (to - start).min(batch.len());
+                    for (i, entry) in batch[..n].iter_mut().enumerate() {
+                        let id = StateId::new(worker, start + i);
+                        let hash = rehash(id);
+                        let tag = (hash >> TAG_SHIFT) | 1;
+                        *entry = (hash, (tag << TAG_SHIFT) | id.0);
+                        prefetch(&slots[hash as usize & mask] as *const AtomicU64 as *const u8);
+                    }
+                    for &(hash, raw) in &batch[..n] {
+                        put_rehashed(&slots, mask, hash, raw);
+                    }
                 }
             });
             // SAFETY: the caller guarantees no one else uses the set.
@@ -953,10 +974,8 @@ mod raw {
     impl Drop for Table {
         fn drop(&mut self) {
             for arena in &mut self.arenas {
-                // `append` writes entry `len` into chunk `len / CHUNK` before it is published,
-                // so only chunks up to `published / CHUNK` can have been made. Reading past
-                // them touches untouched pages of the chunk table (half a MiB an arena).
-                let made = (*arena.published.get_mut() / CHUNK + 1).min(arena.chunks.len());
+                // The writer allocates chunks in order. Leave untouched pages alone.
+                let made = *arena.made.get_mut();
                 for cell in &mut arena.chunks[..made] {
                     #[cfg(test)]
                     super::tests::DROP_READS.set(super::tests::DROP_READS.get() + 1);
@@ -996,7 +1015,7 @@ mod tests {
         }
         DROP_READS.set(0);
         drop(plain);
-        assert_eq!(DROP_READS.get(), 2, "one cell for each of the two arenas");
+        assert_eq!(DROP_READS.get(), 1, "only the first arena allocated a chunk");
 
         let codec = crate::pack::tests::codec();
         let packed: SeenSet = PackedSeen::new(14, codec, 4, 1).into();
@@ -1259,5 +1278,46 @@ mod tests {
         let set = PlainSeen::new(2, 4, 1);
         let _a = set.writer(0);
         let _b = set.writer(0);
+    }
+
+    #[test]
+    fn allocation_failure_keeps_packed_and_plain_states_and_marks() {
+        use crate::store::tests::NO_MEMORY;
+
+        for set in [
+            SeenSet::from(PlainSeen::new(14, 4, 1)),
+            SeenSet::from(PackedSeen::new(14, crate::pack::tests::codec(), 4, 1)),
+        ] {
+            let mut writer = set.writer(0);
+            let states = [packable(1, 0), packable(100, 1), packable(101, 1)];
+            let ids = states.each_ref().map(|state| {
+                let Inserted::New(id) = writer.put(as_u32(state), 7) else { panic!() };
+                id
+            });
+            assert!(set.lower_mark(ids[1], 3));
+            NO_MEMORY.set(Some("slots"));
+            // As in search's parked grow, catch the allocation panic at the caller.
+            let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                // SAFETY: this thread alone uses the set.
+                unsafe { set.grow(1) };
+            }));
+            NO_MEMORY.set(None);
+            let cause = failed.unwrap_err();
+            assert!(cause.downcast_ref::<String>().unwrap().contains("out of memory"));
+            for capacity in [16, 32] {
+                if capacity == 32 {
+                    // SAFETY: this thread alone uses the set.
+                    unsafe { set.grow(1) };
+                }
+                assert_eq!((set.capacity(), set.len()), (capacity, 3));
+                for ((state, id), mark) in states.iter().zip(ids).zip([7, 3, 7]) {
+                    assert_eq!(set.find(as_u32(state)), Some(id));
+                    assert_eq!(writer.put(as_u32(state), 8), Inserted::Seen(id));
+                    assert_eq!(set.mark(id), mark);
+                    // SAFETY: this set returned id.
+                    assert_eq!(&*unsafe { set.state(id) }, as_u32(state));
+                }
+            }
+        }
     }
 }

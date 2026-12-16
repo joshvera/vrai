@@ -1,0 +1,9 @@
+struct S { n: Int }
+action start() -> S { S { n: 0 } }
+impl S {
+    action step(self) -> S { S { n: self.n } }
+    fn allowed(self) -> Bool { true }
+    fn safe(self) -> Bool { self.n < 2 }
+}
+spec behavior { init = start; next = S::step; }
+model demo { spec = behavior; constraints = [S::allowed]; invariants = [S::safe]; }

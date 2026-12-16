@@ -1,0 +1,73 @@
+name: Experimental Spock 0.18 parity
+on:
+  push:
+    branches: [codex/upstream-parity-018-r2]
+    paths: [.github/workflows/upstream-parity-018.yml, research/upstream-parity/hosted.just]
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: Prepare Rust and Z3
+        run: |
+          rustup toolchain install 1.97 --profile minimal
+          sudo apt-get install -y -q z3
+          rustc +1.97 --version
+          z3 --version
+          just --version
+          python3 --version
+          node --version
+          ruby --version
+      - name: Run the six checks on the repair commit
+        shell: bash
+        run: |
+          packet=(just --justfile "$GITHUB_WORKSPACE/research/upstream-parity/hosted.just" --working-directory "$GITHUB_WORKSPACE")
+          "${packet[@]}" pin
+          git rev-parse HEAD HEAD:spock
+          git show -s --format="Parents %P" HEAD
+          sha256sum "$GITHUB_WORKSPACE/spock/Cargo.lock"
+
+          # Run shared prerequisites once. Preserve failures and collect independent results.
+          run_recipe() {
+            echo "::group::$1"
+            local result=0
+            "${packet[@]}" --no-deps "$1" || result=$?
+            echo "::endgroup::"
+            if (( result )); then
+              echo "::error::$1 failed with exit $result"
+            fi
+            return "$result"
+          }
+
+          failed=0
+          run_recipe review3294 || failed=1
+          run_recipe review3302 || failed=1
+          if run_recipe locked; then
+            run_recipe fixtures || failed=1
+            run_recipe integrated || failed=1
+          else
+            echo "::notice::Skipping fixtures and integrated because locked failed"
+            failed=1
+          fi
+          run_recipe solver || failed=1
+          sha256sum "$GITHUB_WORKSPACE/spock/Cargo.lock"
+          exit "$failed"

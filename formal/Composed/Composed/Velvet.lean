@@ -3,11 +3,10 @@ import Composed.Act
 /-!
 # Velvet's demonic programs in the step layer
 
-Velvet (verse-lab/velvet ce0dc5c, Lean 4.35) cannot be imported on Lean 4.36, so this file
-transcribes its definitions at one instance and proves theorems about the transcription. The
+This file transcribes definitions from verse-lab/velvet ce0dc5c at one instance. The
 instance is `DemonicT (StateT σ Option)`: assertions are `σ → Prop`, and the exception
 postcondition `epost : Unit → Prop` is a single proposition, written `E` here. Universes are
-fixed at `Type`. The Lean 4.35 package `formal/Interop/Velvet` imports Velvet at ce0dc5c and
+fixed at `Type`. On Lean 4.37.0, `formal/Interop/Velvet` imports Velvet 7bf27574 and
 proves the transcription equal to it (`InteropVelvet.wp_iff_trans`, `toTrans_ofTrans`), so
 the theorems here hold of Velvet's own `NonDetT.wp`.
 

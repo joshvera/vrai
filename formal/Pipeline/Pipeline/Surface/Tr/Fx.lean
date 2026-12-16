@@ -160,6 +160,12 @@ structure TFx where
   propErrs : List (String × String)
   ignored : List String
 
+/-- Substitution grafts workload continuations under handler bindings.
+Check all three entry points, including fairness, before exposing the model. -/
+def checkSubstitution (F : FxModel) : E Unit := do
+  unless F.wfB do throw "translator: unsafe handler substitution in init or next"
+  unless F.fwfB do throw "translator: unsafe handler substitution in fairness"
+
 /-- **The effect form of the model `check` accepted, translated, with its typing**
 (`Elab.elabFxEntries`). `file` is `elab`'s tree of the same file, for the handle discipline. -/
 def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx := do
@@ -190,11 +196,19 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
   let opsOk : PLift (∀ p ∈ ops, O p.n = some (p.a, p.r)) ←
     if h : ∀ p ∈ ops, O p.n = some (p.a, p.r) then pure ⟨h⟩
     else throw "translator: two operations of one name at different types"
+  let handlers : Ops := ops.map fun p => (p.n, p.act.a)
+  -- A handler runs around the suspended workload. Reserve its binders at each
+  -- entry point so nested calls inherit them alongside the caller's locals.
+  let reserved := handlers.hidden
+  let workload (cx : Cx) : Cx :=
+    let outer := { cx with reserved }
+    { outer with fn := outer.freshScope cx.fn }
   let sp := Steps.fx O W
   let assumes ← (refs "assumptions").mapM (assumption st)
-  let init : Tf O .empty (fun _ => none) W ← stepIn sp st behavior.init (fun _ => none) false
+  let init : Tf O .empty (fun _ => none) W ←
+    stepIn sp st behavior.init (fun _ => none) false workload
   let next : Tf O .empty (Pipeline.Model.selfTy W) W ←
-    stepIn sp st behavior.next (Pipeline.Model.selfTy W) true
+    stepIn sp st behavior.next (Pipeline.Model.selfTy W) true workload
   -- The declared types of the workload's fields other than the carrier, and of the handler.
   let ts ← fs.mapM fun fd => cx.lay fd.ty
   let dataOk ← (fs.zipIdx.filter (·.2 != carrier)).filterMapM fun (fd, i) =>
@@ -208,7 +222,7 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
   let fair ← match setting st "fairness" with
     | none => pure []
     | some e =>
-      let fcx : Cx := { st, unit := behavior.unit, fn := "fair", self := some "self" }
+      let fcx := workload { st, unit := behavior.unit, fn := "fair", self := some "self" }
       match trFairIn sp 1000 (Pipeline.Model.selfTy W) fcx e with
       | .ok fs => pure fs
       | .error _ => throw "the model's fairness is not modelled"
@@ -216,12 +230,13 @@ def trFx (st0 : _root_.Surface.Check.St) (file : File) (model : String) : E TFx 
   discipline file model behavior.state (fs[carrier]?.map (·.name) |>.getD "")
     b.iface bs
   let F : FxModel :=
-    { ops := ops.map fun p => (p.n, p.act.a), assumes := assumes.map (·.e)
+    { ops := handlers, assumes := assumes.map (·.e)
       init := init.a, next := next.a
       invs := (typeOk ++ invs).map (·.e), hinvs := handlerOk.map (·.e)
       deadlock := ← deadlockOf st
       fairness := fair.map fun f => (f.strong, f.act.a)
       props := props.map (·.2.φ), cfg := elabCfg }
+  checkSubstitution F
   let ok : F.Typed W H O := {
     ops := by
       intro p hp

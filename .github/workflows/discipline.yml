@@ -2,14 +2,24 @@ name: discipline
 on:
   # Pull requests and pushes to main run it through gate.yml, which holds its paths.
   workflow_call:
+    inputs:
+      full:
+        description: Include the core and effects corpus differential
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      full:
+        description: Include the core and effects corpus differential
+        type: boolean
+        default: true
 jobs:
   # The effects discipline (opacity, linearity, commit) checked in Lean on every effect model:
   # each action is translated into the source calculus, WT and SCommitted are decided on the
   # term (Discipline.Check), and the term means the IR action (Discipline.Faithful). The Rust
   # typed check is a first pass; this check is the one the paper's theorems rest on.
   check:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (inputs.full && 'ubuntu-24.04' || vars.CI_RUNNER || 'ubuntu-latest') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -38,4 +48,28 @@ jobs:
         run: |
           rustup toolchain install 1.97 --profile minimal
           rustup default 1.97
-          ci/discipline.sh discipline | tee -a "$GITHUB_STEP_SUMMARY"
+          ci/discipline.sh discipline | tee -a "$GITHUB_STEP_SUMMARY" discipline-controls.log
+      - uses: extractions/setup-just@v3
+        if: inputs.full
+      - name: F0014 formatter, Rust controls and Lean action checks across the corpus
+        if: inputs.full
+        shell: bash
+        run: just discipline-corpus
+      - name: Report the full inventory
+        if: always() && inputs.full
+        shell: bash
+        run: |
+          if [[ -f discipline/corpus/summary.md ]]; then
+            cat discipline/corpus/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.full
+        with:
+          name: discipline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            discipline/corpus/
+            discipline/census.jsonl
+            discipline/verdicts.jsonl
+            discipline-controls.log
+            formal/Discipline/axioms.log
+          if-no-files-found: error

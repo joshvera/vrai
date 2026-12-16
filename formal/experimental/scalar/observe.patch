@@ -1,0 +1,95 @@
+diff --git a/spock/crates/spock/src/suite/run.rs b/spock/crates/spock/src/suite/run.rs
+--- a/spock/crates/spock/src/suite/run.rs
++++ b/spock/crates/spock/src/suite/run.rs
+@@ -269,6 +269,22 @@ fn run_case(
+                 coi: *coi,
+                 por: *por,
+             };
++            eprintln!(
++                "#273 input {}",
++                serde_json::json!({
++                    "entry": case.spec, "source": case.source.as_ref(), "root": config.root,
++                    "model": model, "cache": cache.is_some(), "gpu": gpu,
++                    "workers": options.workers, "progress": options.progress,
++                    "coi": options.coi, "por": options.por,
++                    "max_distinct": options.max_distinct, "expected_distinct": options.expected_distinct,
++                    "max_memory_bytes": options.max_memory_bytes,
++                    "backend": format!("{:?}", spock_engine::Backend::default()),
++                    "total_actions": loaded.program.total_actions,
++                })
++            );
++            if let Ok(ir) = serde_json::to_string(&loaded.program) {
++                eprintln!("#273 ir {ir}");
++            }
+             explicit(loaded, &options, cache, *gpu)
+         }
+     }
+@@ -315,6 +331,13 @@ fn explicit(
+         Some(report) => (report, false),
+         None => {
+             let checked = spock_check::check_in(&loaded.program, options, cache);
++            eprintln!(
++                "#273 result {}",
++                serde_json::json!({
++                    "checked": matches!(checked.source, Source::Checked),
++                    "report": checked.report,
++                })
++            );
+             notes.extend(checked.source.note().map(|note| format!("spock: {note}")));
+             (checked.report, matches!(checked.source, Source::Cache { .. }))
+         }
+diff --git a/spock/crates/spock_types/src/files.rs b/spock/crates/spock_types/src/files.rs
+--- a/spock/crates/spock_types/src/files.rs
++++ b/spock/crates/spock_types/src/files.rs
+@@ -12,6 +12,7 @@ pub(crate) struct Source {
+     /// that reached it.
+     pub path: String,
+     pub file: ast::File,
++    text: String,
+ }
+
+ /// How a `use` item resolved against the source root.
+@@ -48,6 +49,23 @@ pub(crate) struct Graph<'a> {
+ }
+
+ impl Graph<'_> {
++    // Observe the graph passed to lowering, including the bytes actually parsed.
++    pub(crate) fn observe(&self) {
++        let mut edges = Vec::new();
++        for ((parent, span), target) in &self.by_use {
++            let item = match target {
++                ResolvedUse::Item { item, .. } => Some(item),
++                ResolvedUse::Module { .. } => None,
++            };
++            if let Some(source) = self.sources.get(target.source()) {
++                edges.push((parent, span.lo, &source.path, item));
++            }
++        }
++        edges.sort();
++        let files = self.sources.iter().map(|s| (&s.path, &s.text)).collect::<Vec<_>>();
++        eprintln!("#273 graph {}", serde_json::json!({"edges": edges, "imports": files}));
++    }
++
+     /// How `u` in `parent_path` resolved.
+     pub fn resolve(&self, parent_path: &str, u: &ast::UseItem) -> Option<(&Source, &ResolvedUse)> {
+         let resolved = self.by_use.get(&(parent_path.to_owned(), u.span))?;
+@@ -225,7 +243,7 @@ impl Reader<'_, '_> {
+         self.chain.pop();
+         read?;
+         let index = self.graph.sources.len();
+-        self.graph.sources.push(Source { path, file: parsed });
++        self.graph.sources.push(Source { path, file: parsed, text });
+         self.read.insert(identity, index);
+         Ok(index)
+     }
+diff --git a/spock/crates/spock_types/src/lower.rs b/spock/crates/spock_types/src/lower.rs
+--- a/spock/crates/spock_types/src/lower.rs
++++ b/spock/crates/spock_types/src/lower.rs
+@@ -186,6 +186,7 @@ pub(crate) fn lower_files(
+     let display_name = model.filter(|_| !pairs.is_empty()).map(str::to_owned);
+     let graph = crate::files::read_graph(file, origin.path, origin.root, origin.files)
+         .map_err(|d| vec![d])?;
++    graph.observe();
+     let scope = units(file, origin.path, &graph).map_err(|d| vec![d])?;
+     // Effect resolution consumes a name map. Keep every remaining trait choice
+     // until short, full and aliased spellings can be compared by concrete ID.

@@ -280,11 +280,25 @@ pub fn check_capped(program: &Program, max_distinct: u64) -> Report {
 
 /// [`check_capped`] of a program `validate` may reject: for what the engine does with one.
 pub fn check_unvalidated(program: &Program, max_distinct: u64) -> Report {
-    let options = |workers| Options { workers, progress: false, max_distinct: Some(max_distinct), ..Options::default() };
-    let one = check(program, &options(1));
-    let four = check(program, &options(4));
+    check_worker_parity(
+        program,
+        Options { progress: false, max_distinct: Some(max_distinct), ..Options::default() },
+    )
+}
+
+/// Compare the same search with one and four workers, including the work generated.
+pub fn check_worker_parity(program: &Program, options: Options) -> Report {
+    let one = check(program, &Options { workers: 1, ..options });
+    let four = check(program, &Options { workers: 4, ..options });
     let summary = |r: &Report| (r.distinct, r.generated, r.depth, r.outcome.clone());
-    assert_eq!(summary(&one), summary(&four), "1 and 4 workers disagree");
+    assert_eq!(
+        summary(&one),
+        summary(&four),
+        "1 and 4 workers disagree with coi={}, por={}, max_distinct={:?}",
+        options.coi,
+        options.por,
+        options.max_distinct,
+    );
     one
 }
 

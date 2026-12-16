@@ -1,0 +1,20 @@
+type Node = 0..3;
+type Sent = | Delivered | Lost;
+
+effect Net {
+    action new() -> Self;
+    action send(self, to: Node) -> (Self, Sent);
+}
+struct Bag { flight: Set<Node> }
+impl Net for Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Node) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+}
+struct State { n: Int, net: any Net }
+impl State {
+    action init() -> State { let net = Net::new(); State { n: 0, net } }
+    action fresh(self) -> State { let (h, r) = self.net.send(1); State { ..self, net: h } }
+}
+action start() -> State { let net = Net::new(); State { n: 0, net } }
+
+model freeInit { type Net = Bag; init = start; next = State::fresh; }
