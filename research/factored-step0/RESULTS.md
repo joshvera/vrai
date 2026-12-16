@@ -134,22 +134,27 @@ are eligible. The other families provide controls.
 Run `just factored-replay <artifact-directory>` from this directory with
 STEP0_TARGET set as for the other recipes. Pass the extracted
 [artifact 16648566882](https://github.com/vrai-lang/vrai/actions/runs/49047515451/artifacts/16648566882)
-directory with its original name. The recipe reads the recorded commands,
+directory with its original name. Use the current replay scripts with
+the Spock inputs from `79a044ad` in a disposable checkout. In particular,
+the later switch from `trait Net` to `effect Net` changes the input hashes
+of `token_ring.spock` and `commit.spock`. The recipe reads the recorded commands,
 inputs, results, wall times and RSS, regenerates the fixtures in a temporary
 directory, and uses the measured harness to recompute the table and decision.
 It does not launch Spock. The result matched `panel/summary.md` byte for byte.
 
 Run `just factored-replay-controls <artifact-directory>` with the same inputs.
-It first requires a clean replay, then checks eleven independent corruptions
+It first requires a clean replay, then checks seventeen independent corruptions
 on disposable copies. On `b48c02b11fa276b18e5e334364318d9280a686a6`,
 `just factored-replay` exited 0 for each of three changes to the
 `dual-8-1-0` warm-up (`code: false`, `code: 0.0` or `timeout: true`).
 With the strict completion check each exited 1. The controls recipe exited
 0 under `PYTHONOPTIMIZE=2`, including the seven checks for missing samples,
 worker, timing, prefix, exit status, input digest and seed evidence.
-Replay uses the original completion check text only to verify the hosted
-source and seed hashes. Every sample must now have an integer exit code
-matching its expected status and no timeout.
+Replay reconstructs the original checks only to verify the hosted source
+and seed hashes. Every sample must have the expected integer exit code,
+no timeout and a positive wall time at or below 300 seconds. Replay
+compares trace values by JSON type and checks the exact set of seed
+logs and exit records, including each mutant’s reported rejection.
 
 For run 49047515451 replay checks the extracted manifest against the
 published SHA-256 below before printing the decision. On `17e8d283`,
@@ -168,7 +173,8 @@ seed's recorded executable and modified harness digests to its inputs.
 
 All digests below use SHA-256. GitHub reported the ZIP digest on upload.
 The download contained extracted files only. The local manifest digest
-covers all 450 files in sorted relative path order, one lowercase file
+covers all 450 files in Python `pathlib.Path` order, comparing relative
+paths component by component. Each entry has one lowercase file
 digest, two spaces, relative path and LF per entry. The runner recorded
 the executable hashes. The download contained no checker binary.
 

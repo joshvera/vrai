@@ -48,6 +48,7 @@ def replay(artifact: Path, mode: str, scratch: Path) -> None:
 
         def read_sample(request, env, timeout):
             require(request[:-1] == cmd[:-1], ("command", label))
+            require(row["wall"] <= timeout, ("wall cap", label, row["wall"], timeout))
             return row
 
         with patch.object(b.perf, "run", read_sample):
@@ -71,23 +72,47 @@ def main(artifact: Path) -> None:
     )
     source = Path(b.__file__).read_text()
     if meta["head"] == PUBLISHED_HEAD:
-        # Run 49047515451 predates the strict completion guard. Reconstruct
-        # only those two lines for hashing, never for execution. The entire
-        # measured source and each mutant must still match the recorded hashes.
-        source = source.replace("from completion import completed\n", "", 1).replace(
-            "require(completed(result, code),", 'require(result.get("code") == code,', 1
-        )
+        # Reconstruct the published checks only for hashing. Replay always
+        # executes the strict completion and typed comparisons.
+        for current, published in [
+            ("from completion import completed, same_json\n", ""),
+            ("completed(result, code)", 'result.get("code") == code'),
+            ("same_json(r[key], expected[key])", "r[key] == expected[key]"),
+            ("same_json(actual, expected)", "json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)"),
+            ("same_json([n for n, _ in holders], [0, 1, 2])", "[n for n, _ in holders] == [0, 1, 2]"),
+            ('("holders", holders)', "holders"),
+        ]:
+            source = source.replace(current, published)
     require(hashlib.sha256(source.encode()).hexdigest() == meta["harness_sha256"], "harness changed")
     require(sha(Path(b.perf.__file__)) == meta["perf_sha256"], "timer changed")
     # Each seed used a disposable copy with exactly one known source change.
     log = (artifact / "seeds.log").read_text().splitlines()
-    require(len(SEEDS) == 17, "seed count")
-    for name, old, new, rejection in SEEDS + [("ambient", "", "", None)]:
-        lines = (artifact / "seeds" / f"{name}.log").read_text().splitlines()
+    seeds = SEEDS + [("ambient", "", "", None)]
+    names = {name for name, *_ in seeds}
+    require(len(seeds) == len(names) == 18, "seed count")
+    folder = artifact / "seeds"
+    require({p.name for p in folder.iterdir()} == {f"{name}.log" for name in names}, "seed files")
+    statuses = []
+    for name, old, new, rejection in seeds:
+        lines = (folder / f"{name}.log").read_text().splitlines()
+        require(len(lines) >= 2, ("seed metadata", name))
+        if rejection:
+            require(source.count(old) == 1 and old != new, ("seed anchor", name))
         changed = hashlib.sha256(source.replace(old, new).encode()).hexdigest()
         require(ast.literal_eval(lines[1]) == dict(meta, harness_sha256=changed), ("seed metadata", name))
         status = f"{name} exit 1 {rejection}" if rejection else "ambient exit 0 isolated"
-        require(log.count(status) == 1, ("seed result", name))
+        statuses.append(status)
+        failures = [line for line in lines if line.startswith("Rejected:")]
+        if rejection:
+            require(
+                len(failures) == 1 and failures[0].startswith(f"Rejected: ({rejection!r},")
+                and lines[-1].endswith("with exit code 1"),
+                ("seed rejection", name),
+            )
+        else:
+            require(not failures and lines[-1].startswith("mixed exit 150 "), ("seed rejection", name))
+    # Decision controls share seeds.log, but only seed results have exit statuses.
+    require(sorted(line for line in log if " exit " in line) == sorted(statuses), "seed result")
     digest = meta["binary_sha256"]
     (binary,) = re.findall(rf"^{re.escape(digest)}  (/.*/release/spock)$", machine, re.M)
     (workers,) = re.findall(r"^CPU\(s\):\s+(\d+)$", machine, re.M)

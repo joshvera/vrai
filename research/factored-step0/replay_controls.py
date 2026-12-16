@@ -60,6 +60,8 @@ def corrupt(root: Path, fault: str) -> None:
         path = root / "sanity/once.json"
     elif fault == "untyped-trace":
         path = root / "sanity/lost.json"
+    elif fault == "boolean-holder":
+        path = root / "sanity/probe.json"
     row = json.loads(path.read_text())
     if fault in warmup_faults:
         row.update(warmup_faults[fault])
@@ -70,6 +72,10 @@ def corrupt(root: Path, fault: str) -> None:
     elif fault == "untyped-trace":
         report = json.loads(row["out"])
         report["trace"][0]["state"]["x"] = False
+        row["out"] = json.dumps(report)
+    elif fault == "boolean-holder":
+        report = json.loads(row["out"])
+        report["trace"][0]["state"]["has"][0][0] = False
         row["out"] = json.dumps(report)
     elif fault == "over-cap":
         row["wall"] = 301
@@ -104,6 +110,7 @@ def check(artifact: Path) -> None:
         "wrong-rejection": "seed rejection",
         "untyped-trace": "trace",
         "over-cap": "wall cap",
+        "boolean-holder": "holders",
         "coordinated-l3": "published manifest mismatch",
     }
     failures = []
