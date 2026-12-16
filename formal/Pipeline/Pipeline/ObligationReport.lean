@@ -12,15 +12,20 @@ open LeslieSim (LGraph)
 
 private def loc (unit : Nat) (e : SExpr) := s!"{unit}:{e.sp.lo}-{e.sp.hi}"
 
+/-- Empty nested families retain their position alongside real instances. -/
+private abbrev InstanceRow (Γ : TyEnv) (S : TypedTLA.Ty) :=
+  String × Option (TFair .empty Γ S × Option TypedTLA.Expr)
+
 /-- Traverse the source before expansion loses the occurrence and binder index.
 Use the ordinary typed action translator for each leaf. The view runs on
 a full state in its own environment, outside the action's local bindings. -/
 private def expand (S : TypedTLA.Ty) :
     Nat → (Γ : TyEnv) → Cx → String → SExpr →
-    E (List (String × TFair .empty Γ S × Option TypedTLA.Expr))
+    E (List (InstanceRow Γ S))
   | 0, _, _, _, _ => fuelErr
   | fuel+1, Γ, cx, path, e => do
     match e with
+    | .mk (.seq []) _ => return [(s!"{path}@{loc cx.unit e}", none)]
     | .mk (.seq es) _ =>
       return (← es.zipIdx.mapM fun (a,i) => expand S fuel Γ cx s!"{path}[{i}]" a).flatten
     | .mk (.block (.mk [] tail _)) _ | .mk (.quant .all [] (.mk [] tail _)) _ =>
@@ -39,11 +44,12 @@ private def expand (S : TypedTLA.Ty) :
       unless lets.isEmpty do throw "pattern in fairness"
       let elems : List (Tm .empty Γ t) ← closedElems "fairness" t d.tm.e
       let inner ← expand S fuel (Γ.extend v t) cx' path (.mk (.quant .all bs body) sp)
+      if elems.isEmpty then return [(s!"{path}@{loc cx.unit e}/{v}", none)]
       return (← elems.zipIdx.mapM fun (x,i) => do
         let .ok value := evalM Pipeline.Surface.elabCfg .empty (fun _ => none) x.e | throw "fairness literal"
-        return inner.map fun (site, f, view) =>
-          (s!"{site}/{v}[{i}]={reprStr value}", ⟨f.strong, Ta.letAct v x f.act⟩,
-            view.map (.letIn v x.e ·))).flatten
+        return inner.map fun (site, row) =>
+          (s!"{site}/{v}[{i}]={reprStr value}", row.map fun (f, view) =>
+            (⟨f.strong, Ta.letAct v x f.act⟩, view))).flatten
     | .mk (.call op args) sp =>
       let (a, rest) ← match args with
         | .mk none a :: rest => pure (a, rest)
@@ -55,13 +61,15 @@ private def expand (S : TypedTLA.Ty) :
         | [] => pure none
         | [.mk (some label) (.mk (.closure [.mk x _ _] body) _)] => do
           unless label.text == "changes" do throw "unknown fairness option"
-          let term ← tr 1000 .empty Γ (cx.bindVar x.text "self") body
+          -- Check.Model.fairnessIn gives changes its own fresh formula body.
+          let scope : Cx := { st := cx.st, unit := cx.unit, key := cx.key, fn := "changes" }
+          let term ← tr 1000 .empty (Model.selfTy S) (scope.bindVar x.text "self") body
           pure (some term.tm.e)
         | _ => throw "unsupported fairness view"
       let key := match a with
         | .mk (.path p) _ => pathKey cx.st cx.unit p
         | _ => "closure"
-      return [(s!"{path}@{loc cx.unit e}/{key}", f, view)]
+      return [(s!"{path}@{loc cx.unit e}/{key}", some (f, view))]
     | _ => throw s!"unsupported fairness at {loc cx.unit e}"
 
 /-- Keep the parent even if a binder has zero instances. -/
@@ -76,9 +84,11 @@ def requests (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) :
     let path := s!"fairness[{i}]"
     let fs ← (expand S 1000 (Model.selfTy S) cx path ref).mapError
       (fun msg => s!"{path}@{loc cx.unit ref}: {msg}")
-    if fs.isEmpty then empty := s!"{path}@{loc cx.unit ref}" :: empty
-    for (site, f, v) in fs do
-      rows := (site, { strong := f.strong, action := f.act.a, view := v : Rule }) :: rows
+    for (site, row) in fs do
+      match row with
+      | none => empty := site :: empty
+      | some (f, v) =>
+        rows := (site, { strong := f.strong, action := f.act.a, view := v : Rule }) :: rows
   return (empty.reverse, rows.reverse)
 
 /-- BFS supplies a candidate predecessor for each node. Neither ordering
@@ -296,6 +306,14 @@ def report (st : _root_.Surface.Check.St) (S : TypedTLA.Ty) : Json :=
 
 end Evidence
 
+/-- Scalar and product states can be compared directly to engine fields.
+Leave other layouts in the typed evaluator's notation. -/
+private def stateJson : Val → Json
+  | .int n => toJson n
+  | .bool b => toJson b
+  | .pair x y => Json.arr #[stateJson x, stateJson y]
+  | v => toJson (reprStr v)
+
 /-- No input evidence is trusted. Each invocation checks the selected
 graph again and binds rows to the positions in that input. The exit
 status concerns initialization and both closure checks only. -/
@@ -323,7 +341,7 @@ def check (g : _root_.Surface.Graph) (name : String) (limit : Nat := 4096) :
   let proof := Evidence.build M .constrained d paths fs
   let engine := Evidence.build M .engine d paths fs
   let states := d.states.zipIdx.map fun (s,i) => Json.mkObj
-    [("state", toJson (reprStr s)), ("prefix", toJson (proof.trace i)),
+    [("state", stateJson s), ("prefix", toJson (proof.trace i)),
      ("edges", toJson ((succsC M s).map d.ix))]
   let established := proof.closed && engine.closed
   return (Json.mkObj [("model", name), ("stateLimit", toJson limit), ("states", toJson states),
