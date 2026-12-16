@@ -1,8 +1,10 @@
+import Pipeline.Surface.Tr.Whole.Records.JointBudget
 import Pipeline.Surface.Tr.Whole.Records.JointSplit
 import Pipeline.Surface.Tr.Whole.Records.JointReach
 
-/-! F0019 / #449. A source-only, occurrence-sensitive trace. The proof
-uses a local derivation for each transition, without running trFull. -/
+/-! F0019 / #449. An occurrence-sensitive trace. Source traversal fixes the
+order and identities. Constant budgets come from the corresponding
+translator lookup. Neither traversal nor measurement calls trFull. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
 open _root_.Surface
 
@@ -54,10 +56,17 @@ private def event (st : Check.St) (w : Work) : Option (Span × Payload) := do
       | _ => return (p.span,.reference k)
     | _ => none
 
+/-- A constant has no fallback to the traversal's estimate. A failure
+to reach the lookup makes the walk inconclusive. -/
+def budget (st : Check.St) (w : Work) : Option Nat :=
+  match event st w with
+  | some (_,.constant ..) => (query st w).bind (Budget.measure st w.pos)
+  | _ => some w.fuel
+
 def emit (st : Check.St) (w : Work) : List Use :=
   (event st w).toList.map fun (s,payload) =>
     ⟨st.model.name.text,w.pos,w.unit,s,query st w,
-     (target st w).map (fun t => (t.work.unit,t.decl)),w.scope,w.active,w.fuel,payload⟩
+     (target st w).map (fun t => (t.work.unit,t.decl)),w.scope,w.active,(budget st w).getD 0,payload⟩
 
 /-- Recursive pure calls still emit their site and evaluate their arguments.
 A cycle through a constant or an action is an error instead. -/
@@ -71,11 +80,11 @@ inductive Problem where
   | unresolved (p : Position)
   | cycle (p : Position)
   | exhausted (p : Position)
+  | unobserved (p : Position)
   deriving Repr, BEq
 
-def problem (st : Check.St) (w : Work) : Option Problem := Id.run do
+private def structuralProblem (st : Check.St) (w : Work) : Option Problem := Id.run do
   if clashing st w then return some (.collision w.pos)
-  if w.fuel == 0 then return some (.exhausted w.pos)
   let dest := target st w
   if let some t := dest then
     if w.active.contains t.name && !t.pureFn then return some (.cycle w.pos)
@@ -86,6 +95,12 @@ def problem (st : Check.St) (w : Work) : Option Problem := Id.run do
       if let .expr (.mk (.path _) _) := w.part then return some (.unresolved w.pos)
     | _ => pure ()
   return none
+
+def problem (st : Check.St) (w : Work) : Option Problem :=
+  match budget st w with
+  | none => some (.unobserved w.pos)
+  | some 0 => some (.exhausted w.pos)
+  | some (_+1) => structuralProblem st w
 
 def ordered (g : Graph) (st : Check.St) : List Work :=
   let es := entries st
@@ -154,6 +169,38 @@ theorem visits_of_success (ok : walk st n ws = .ok xs) :
           subst xs
           obtain ⟨k,v⟩ := ih tail
           exact ⟨k+1,.step h v⟩
+
+/-- Every emitted constant on a completed walk is tied to an actual
+lookup fault with that fuel in the indexed request. This also applies to
+walks outside the fixture grammar and to reads before a signature error. -/
+theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
+    {key slot number} (read : x.payload = .constant key slot number) :
+    ∃ q, x.lookupKey = some q ∧
+      Budget.replay st x.pos q = .error (missingConstant Budget.marker x.fuel) := by
+  induction h with
+  | done => cases mem
+  | @step w tail _ _ ok _ ih =>
+    rcases List.mem_append.mp mem with now | later
+    · unfold emit at now
+      obtain ⟨⟨s,p⟩,ev,rfl⟩ := List.mem_map.mp now
+      change p = .constant key slot number at read
+      subst p
+      have e : event st w = some (s,.constant key slot number) := by
+        simpa using ev
+      cases b : budget st w with
+      | none => simp [problem,b] at ok
+      | some k =>
+        cases q : query st w with
+        | none => simp [budget,e,q] at b
+        | some site =>
+          have hit : Budget.measure st w.pos site = some k := by
+            simpa only [budget,e,q,Option.bind_some] using b
+          refine ⟨site,q,?_⟩
+          change Budget.replay st w.pos site =
+            .error (missingConstant Budget.marker ((budget st w).getD 0))
+          rw [b]
+          exact Budget.measured hit
+    · exact ih later
 
 theorem visited_root {w : Work} (hw : w ∈ ordered g st) :
     Reach st (seeds g st) w := by

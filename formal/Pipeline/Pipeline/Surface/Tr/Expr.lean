@@ -214,6 +214,12 @@ def matchChain {Φ τ} (tmp : Var)
     let r ← matchChain tmp branch (Γ.extend tmp rTy) ((k', p') :: rest) tv
     return Tm.matchSum s x b tmp r
 
+/-- Report the budget at the expression that entered trPath. The joint
+read collector can stop at one deliberately unresolved constant without
+instrumenting the mutually recursive translators or changing a success. -/
+def missingConstant (key : String) (fuel : Nat) : String :=
+  s!"translator: no constant {key} at fuel {fuel}"
+
 -- One command for the whole block: its match compilation outgrows the default budget.
 set_option maxHeartbeats 1000000 in
 mutual
@@ -495,7 +501,7 @@ def trPath : Nat → (Φ : FnTyEnv) → (Γ : TyEnv) → Cx → SSpan → E (STm
       | some v => Tm.var v
       | none => throw s!"translator: no local {x}"
     | .const key =>
-      let some d := cx.st.consts.get? key | throw s!"translator: no constant {key}"
+      let some d := cx.st.consts.get? key | throw (missingConstant key (fuel + 2))
       let some v := d.value | throw s!"translator: the constant {key} has no value"
       -- spock refuses a constant whose value reads it, through a function or not (S4d).
       if cx.consts.contains key then throw s!"translator: the constant {key} needs itself"
