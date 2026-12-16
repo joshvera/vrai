@@ -127,10 +127,13 @@ def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
     for (label,a) in refs do
       unless roots.all (refineAt a M g) do return ← failRow s!"{g} initial {label}"
   IO.println s!"ROOTS {d.key} passed {gs.length} generators on {roots.length} initial candidates"
+  (← IO.getStdout).flush
   let t ← match cover M with
     | .ok x => pure x
     | .error why => return ← failRow why
   let size := t.toList.length
+  IO.println s!"COVER {d.key} states={size}"
+  (← IO.getStdout).flush
   if !check M t gs then
     if !closed M t then return ← failRow "initial coverage or successor closure"
     for g in gs do
@@ -148,10 +151,12 @@ def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
   IO.println s!"CERTIFIED {d.key} | states={size} generators={gs.length}"
   return true
 
-def census (file : String) : IO Unit := do
+/-- Validate the full manifest before selecting the requested row. Per-row
+processes let one expensive model exhaust its budget without losing the rest. -/
+def census (file selected : String) : IO Unit := do
   let mut pending := inventory.filter fun d => decide (d.evidence = .assumed)
   unless pending.length == 15 do throw <| IO.userError "expected 15 nontrivial declarations"
-  let mut count := 0
+  let mut task := none
   for line in ← IO.FS.lines file do
     let j ← IO.ofExcept (Lean.Json.parse line)
     let graph ← IO.ofExcept (_root_.Surface.decodeGraph j)
@@ -164,12 +169,13 @@ def census (file : String) : IO Unit := do
         pending := pending.filter (·.key != key)
         let [r] := rows.filter (fun r => (r.getObjValAs? String "model").toOption == some name)
           | throw <| IO.userError s!"missing or duplicate requests for {key}"
-        if ← runOne graph name d r then count := count+1
+        if key == selected then task := some (graph,name,d,r)
   unless pending.isEmpty do throw <| IO.userError s!"missing {pending.map (·.key)}"
-  IO.println s!"TOTAL certified={count} failing={15-count}"
+  let some (g,name,d,r) := task | throw <| IO.userError "unknown nontrivial declaration"
+  discard <| runOne g name d r
 
 end Pipeline.Ledger.Symmetry
 
 def main : List String → IO Unit
-  | ["--experimental-symmetry", file] => Pipeline.Ledger.Symmetry.census file
-  | _ => throw <| IO.userError "expected --experimental-symmetry GRAPHS"
+  | ["--experimental-symmetry", file, key] => Pipeline.Ledger.Symmetry.census file key
+  | _ => throw <| IO.userError "expected --experimental-symmetry GRAPHS MODEL"
