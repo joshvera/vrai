@@ -28,6 +28,17 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
   ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.fxTyped_of_tr_alpha, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
   ``Pipeline.Surface.Tr.trRefineFx,
+  -- F0019 / #248: the direct range models and step predicate mutation
+  ``Pipeline.Surface.Tr.RangeState.Layout.generated,
+  ``Pipeline.Surface.Tr.RangeState.initial,
+  ``Pipeline.Surface.Tr.RangeState.successor,
+  ``Pipeline.Surface.Tr.RangeState.relation,
+  ``Pipeline.Surface.Tr.RangeState.Tables.full,
+  ``Pipeline.Surface.Tr.RangeState.complete,
+  ``Pipeline.Surface.Tr.RangeState.rejectChanged,
+  ``Pipeline.Surface.Tr.RangeState.Clock.admitHc,
+  ``Pipeline.Surface.Tr.RangeState.Clock.admitHc2,
+  ``Pipeline.Surface.Tr.RangeState.Clock.rejectPlusTwo,
   -- F0019 / #249: model extension, including the two negative controls
   ``Pipeline.Surface.Tr.Fragment.Preservation.Extension.extend,
   ``Pipeline.Surface.Tr.Fragment.Preservation.Extension.winner,
