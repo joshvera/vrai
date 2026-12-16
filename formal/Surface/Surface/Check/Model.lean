@@ -1344,9 +1344,12 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : E
   -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
   -- inside `resolve`, as `effects::resolve` does.
   let ast ← (Pure.read entry.ast).mapError diag
-  -- Model enumeration supplies a concrete selection as m[I=H,...].
+  -- Contracts materializes m[I=H,...] as a child carrying the effect pins.
+  -- Only split a selector when there is no such model in the tree.
   let (model, named) : String × Effects.Subst := match model.splitOn "[" with
-    | [base, tail] => (base, ((tail.dropEnd 1).toString.splitOn ", ").filterMap fun (pair : String) =>
+    | [base, tail] =>
+      if (Effects.models ast).any (·.name.text == model) then (model, [])
+      else (base, ((tail.dropEnd 1).toString.splitOn ", ").filterMap fun (pair : String) =>
         match pair.splitOn "=" with
         | [i, h] => some (i, h)
         | _ => none)
