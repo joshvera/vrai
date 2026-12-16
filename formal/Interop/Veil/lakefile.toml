@@ -5,7 +5,7 @@ defaultTargets = ["InteropVeil"]
 [[require]]
 name = "veil"
 git = "https://github.com/verse-lab/veil"
-rev = "b1128cc5e0df337443b268e3c78dd2aaabf2706e"
+rev = "b14c7a61bb6fc2a39d8d5aef19337f3f751a1729"
 
 [[require]]
 name = "Composed"

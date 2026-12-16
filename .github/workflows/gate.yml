@@ -152,6 +152,7 @@ jobs:
               - "formal/Composed/**"
               - "formal/TypedTLA/**"
               - "formal/Interop/**"
+              - "ci/lean_axioms.py"
               - ".github/workflows/lean.yml"
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"

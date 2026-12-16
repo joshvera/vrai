@@ -334,6 +334,7 @@ theorem stream (fit : i64 k = true) (neg : i64 (-k) = true) (n : Int) :
       events k n := by
   change SpockIR.outs (stepD (sem (run k) maxDepth) (env n) (branchesAt k (test .lt))) = _
   rw [branchesAt,stepD,init_eval fit neg,events]
+  dsimp only
   split
   · rw [Ordered.checked_ir]
     split
@@ -360,6 +361,7 @@ theorem successors (fit : i64 k = true) (neg : i64 (-k) = true) (n : Int) :
   change SpockIR.collect (SpockIR.outs
     (SpockIR.actionProg (run k) maxDepth (program k).model.next [state n])) = _
   rw [stream fit neg,events]
+  dsimp only
   repeat' first | rfl | split
 
 theorem permit (k : Int) (v : SpockIR.Val) : (run k).stateIn v = .ok true := by

@@ -267,7 +267,7 @@ theorem compare {op : _root_.Surface.BinaryOp} (sp : Span) (cmp : op = .lt ∨ o
   refine (fresh_bool_step slots.mark.1 (by simp [Expr.k]) (.inr rfl) ?_).1
   rw [exprBodyAt.eq_def]
   simp only [Expr.k]
-  rcases cmp with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  rcases cmp with rfl | rfl <;> simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   all_goals
     simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
     rw [binaryValuesAt]

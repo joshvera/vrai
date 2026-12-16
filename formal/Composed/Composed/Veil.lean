@@ -3,11 +3,10 @@ import Composed.Act
 /-!
 # Veil's actions in the step layer
 
-Veil (verse-lab/veil b1128cc5, Lean 4.35) and Loom cannot be imported on Lean 4.36, so this
-file transcribes their definitions at Veil's instance and proves theorems about the
-transcription. Loom is cited at dc269f2, the commit Veil b1128cc5 pins. Universes are fixed
-at `Type`, and the phantom `Mode` index of `VeilExecM` and `VeilM` is dropped.
-The Lean 4.35 package `formal/Interop/Veil` imports Veil at b1128cc5 and proves the
+This file transcribes definitions from verse-lab/veil b1128cc5 and its Loom pin dc269f2
+at Veil's instance. Universes are fixed at `Type`, and the phantom `Mode` index of
+`VeilExecM` and `VeilM` is dropped. On Lean 4.37.0, `formal/Interop/Veil` imports
+Veil b14c7a61 with Loom 1251ec43 and proves the
 transcription equal to it (`InteropVeil.demonic_wp_eq`, `angelic_wp_eq`, `toTransition_eq`,
 ...), so the theorems here hold of Veil's own definitions.
 

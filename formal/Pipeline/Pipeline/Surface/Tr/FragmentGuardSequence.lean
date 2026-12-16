@@ -2747,7 +2747,7 @@ private theorem OperandAt.check {l r u v} {op : _root_.Surface.BinaryOp}
   simp only [Expr.k]
   have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
       (Except.ok x >>= k) = k x := rfl
-  rcases cmp with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  rcases cmp with rfl | rfl <;> simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   all_goals
     simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
     rw [binaryValuesAt]
@@ -5426,7 +5426,7 @@ private theorem alias_guard (rev : Bool) {op : _root_.Surface.BinaryOp} (cmp : o
     all_goals
       rw [exprBodyAt.eq_def]
       simp only [Expr.k]
-      rcases cmp with rfl | rfl <;> rw [binaryAt, defaultBinaryAt] <;> try solve | simp
+      rcases cmp with rfl | rfl <;> simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
     all_goals
       simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
       rw [binaryValuesAt]
