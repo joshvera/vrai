@@ -1,4 +1,4 @@
-//! Every goal family of `spock check --cover` in one search (RFD0016).
+//! Shared action, guard and write goals of `spock check --cover` in one search (RFD0016).
 //!
 //! Each family (guards, writes) is a transform of the program that
 //! adds goal actions, each a stutter, and binds them in `next` beside the action they're
@@ -33,6 +33,8 @@ pub enum Family {
     Guards,
     /// A state where each plausible wrong write would write something else.
     Writes,
+    /// Experimental F0027 ladder, searched independently after shared coverage.
+    History,
 }
 
 /// A positive test of refusal for case replay. The final input must match
@@ -48,6 +50,7 @@ pub struct RefusalProbe {
 #[derive(Debug, Default)]
 pub struct Covered {
     pub actions: Coverage,
+    pub history: Option<Vec<crate::history::HistoryGoal>>,
     pub guards: Option<Vec<RequireGoal>>,
     pub writes: Option<Vec<WriteGoal>>,
     /// Present only for explicit experimental whole-action coverage.
@@ -71,6 +74,8 @@ pub struct Covered {
 pub enum Unsupported {
     /// The model has step constraints; the family's goals are stutters.
     StepConstraints,
+    Symmetry,
+    Walks,
 }
 
 impl Unsupported {
@@ -78,6 +83,8 @@ impl Unsupported {
     pub fn as_str(self) -> &'static str {
         match self {
             Unsupported::StepConstraints => "step_constraints",
+            Unsupported::Symmetry => "symmetry",
+            Unsupported::Walks => "walks",
         }
     }
 }
@@ -177,6 +184,9 @@ fn plan_selected(program: &Program, families: &[Family], refusals: bool) -> Cove
         ..Coverage::default()
     };
     let mut covered = Covered { actions, ..Covered::default() };
+    if families.contains(&Family::History) {
+        covered.history = Some(crate::history::plan(program));
+    }
     let augmented = augment(program, families, refusals);
     let found = Coverage { complete: false, depth: 0, ..covered.actions.clone() };
     finish(&mut covered, &augmented, &found, false);
@@ -196,6 +206,42 @@ pub fn cover(
 }
 
 fn cover_selected(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+) -> (Report, Option<Covered>) {
+    with_history(
+        program,
+        options,
+        families,
+        refusals,
+        std::num::NonZeroUsize::new(8).unwrap_or(std::num::NonZeroUsize::MIN),
+    )
+}
+
+/// Experimental F0027 cover with a bound on the number of distinct seeds per stage.
+pub fn with_history(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+    limit: std::num::NonZeroUsize,
+) -> (Report, Option<Covered>) {
+    if !families.contains(&Family::History) {
+        return shared_cover(program, options, families, refusals);
+    }
+    let shared: Vec<_> = families.iter().copied().filter(|f| *f != Family::History).collect();
+    let (report, mut covered) = shared_cover(program, options, &shared, refusals);
+    if let Some(c) = &mut covered
+        && c.failure.is_none()
+    {
+        crate::history::ladder(program, options, limit, c);
+    }
+    (report, covered)
+}
+
+fn shared_cover(
     program: &Program,
     options: &Options,
     families: &[Family],
@@ -324,6 +370,9 @@ pub fn cover_by_walks(
             found.witnesses.push((*goal, trace));
         }
         let mut covered = Covered { actions, searches: 1, ..Covered::default() };
+        if families.contains(&Family::History) {
+            covered.unsupported.push((Family::History, Unsupported::Walks));
+        }
         finish(&mut covered, &augmented, &found, true);
         covered
     };

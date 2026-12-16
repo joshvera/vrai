@@ -847,6 +847,7 @@ fn check_cover(
                 Family::Actions => "action",
                 Family::Guards => "guard",
                 Family::Writes => "write",
+                Family::History => "history",
             })
             .collect();
         if negated {
@@ -1048,6 +1049,7 @@ fn family_key(f: spock_engine::cover::Family) -> &'static str {
         Family::Actions => "actions",
         Family::Guards => "guards",
         Family::Writes => "writes",
+        Family::History => "history",
     }
 }
 

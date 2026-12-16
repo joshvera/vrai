@@ -1,8 +1,11 @@
 //! Experimental F0027 history cover. Only states reached by the preceding
 //! search can become roots. Never carry a store-relative Word across searches.
 
+use std::num::NonZeroUsize;
+
 use crate::{
-    State, Value,
+    Coverage, ErrorKind, Options, Outcome, State, Status, Value,
+    cover::{Covered, Family, Unsupported},
     layout::Layout,
     rt::{Error, Heap},
     word::Word,
@@ -127,6 +130,149 @@ fn augment(p: &mut Program, goal: &CoverGoal) -> ActionId {
         op: None,
     });
     entry
+}
+
+/// One hit per stage in this particular prefix. Depth counts real steps
+/// since the previous hit (zero when the seed already satisfies the goal).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub depth: usize,
+    pub key: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryWitness {
+    pub trace: Vec<State>,
+    pub hits: Vec<Hit>,
+}
+
+/// Stage numbers start at one. Only stage one can prove a global miss.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryGoal {
+    pub goal: CoverGoal,
+    pub stage: usize,
+    pub status: Status,
+    pub shortest: bool,
+    pub seeds: Vec<State>,
+    pub distinct: u64,
+    pub projected_distinct: u64,
+    pub depth: usize,
+    pub witnesses: Vec<HistoryWitness>,
+}
+
+pub(crate) fn plan(program: &Program) -> Vec<HistoryGoal> {
+    program
+        .model
+        .covers
+        .iter()
+        .enumerate()
+        .map(|(i, goal)| HistoryGoal {
+            goal: goal.clone(),
+            stage: i + 1,
+            status: Status::BudgetExhausted { depth: 0 },
+            shortest: false,
+            seeds: vec![],
+            distinct: 0,
+            projected_distinct: 0,
+            depth: 0,
+            witnesses: vec![],
+        })
+        .collect()
+}
+
+fn finish(
+    stage: &mut HistoryGoal,
+    previous: &[HistoryWitness],
+    coverage: Coverage,
+) -> Result<(), String> {
+    stage.depth = coverage.depth.saturating_sub(1);
+    stage.projected_distinct =
+        coverage.projected_distinct.ok_or("missing history projection count")?;
+    for (_, mut segment) in coverage.witnesses {
+        let observation = segment.pop().ok_or("missing history observation")?;
+        let root = segment.first().ok_or("history segment lacks a root")?;
+        let hit = Hit { depth: segment.len() - 1, key: observation.args.into_iter().next() };
+        let mut witness = if stage.stage == 1 {
+            HistoryWitness { trace: segment, hits: vec![] }
+        } else {
+            let mut prefix = previous
+                .iter()
+                .find(|w| w.trace.last().is_some_and(|s| s.fields == root.fields))
+                .ok_or("history segment has no matching seed")?
+                .clone();
+            prefix.trace.extend(segment.into_iter().skip(1));
+            prefix
+        };
+        witness.hits.push(hit);
+        stage.witnesses.push(witness);
+    }
+    stage.shortest = stage.stage == 1 && !stage.witnesses.is_empty();
+    stage.status = Status::of(
+        !stage.witnesses.is_empty(),
+        stage.stage == 1 && coverage.complete,
+        coverage.constrained,
+        stage.depth,
+    );
+    Ok(())
+}
+
+/// Run one isolated search per stage. Options::max_distinct applies afresh
+/// to each search. Only the first stage starts at the model's init.
+pub(crate) fn ladder(
+    program: &Program,
+    options: &Options,
+    limit: NonZeroUsize,
+    covered: &mut Covered,
+) {
+    if !program.model.symmetry.is_empty() {
+        covered.unsupported.push((Family::History, Unsupported::Symmetry));
+        return;
+    }
+    let stages = covered.history.insert(plan(program));
+    if stages.is_empty() {
+        return;
+    }
+    let mut p = program.clone();
+    // The model check owns safety and liveness. A view can conflate
+    // different monitor states, so use full-state equality even with a view.
+    let m = &mut p.model;
+    m.view = None;
+    m.deadlock = false;
+    m.invariants.clear();
+    m.inductive.clear();
+    m.step_properties.clear();
+    m.properties.clear();
+    m.fairness.clear();
+    m.refinements.clear();
+    for i in 0..stages.len() {
+        let (earlier, rest) = stages.split_at_mut(i);
+        let stage = &mut rest[0];
+        let previous = earlier.last().map_or(&[][..], |s| s.witnesses.as_slice());
+        stage.seeds = previous.iter().filter_map(|w| w.trace.last().cloned()).collect();
+        let probe = augment(&mut p, &stage.goal);
+        let seeds = Seeds {
+            roots: (i > 0).then_some(&stage.seeds),
+            probe: Some(probe),
+            limit: limit.get(),
+        };
+        let (mut report, found) = crate::search::cover_from(&p, options, &seeds);
+        p.actions.truncate(program.actions.len());
+        covered.searches += 1;
+        stage.distinct = report.distinct;
+        let Some(found) = found else {
+            covered.failure = Some(report);
+            break;
+        };
+        if let Err(message) = finish(stage, previous, found) {
+            report.outcome =
+                Outcome::Error { message, span: None, trace: vec![], kind: ErrorKind::Internal };
+            covered.failure = Some(report);
+            break;
+        }
+        if stage.witnesses.is_empty() {
+            break;
+        }
+    }
 }
 
 #[cfg(test)]
