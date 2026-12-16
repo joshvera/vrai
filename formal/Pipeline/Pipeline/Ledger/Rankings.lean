@@ -22,37 +22,46 @@ theorem Level.value_iff (r : Level) (M : Model) (s : Val) (n : Nat) :
   unfold value
   split <;> grind
 
+/-- VC 4 also covers the separate fair action (Spock 0.18,
+`spock_smt/src/encode.rs:704–733,4567–4591`). A successful candidate
+does not discharge the arithmetic checks of the other branches. -/
+def HelperOk (M : Model) (a : Fair) (s : Val) : Prop :=
+  (M.evA (Model.env s) a.act).2 = false
+
 /-- An edge already known to be in the constrained system. -/
 def Level.edge (r : Level) (M : Model) (s t : Val) : Bool :=
   match M.fairness[r.helper]?, r.value M s, r.value M t with
   | some a, some before, some after =>
-    decide (after ≤ before) && (decide (t ∉ (M.evA (Model.env s) a.act).1) || decide (after < before))
+    let result := M.evA (Model.env s) a.act
+    !result.2 && decide (after ≤ before) && (decide (t ∉ result.1) || decide (after < before))
   | _, _, _ => false
 
 theorem Level.edge_iff (r : Level) (M : Model) (a : Fair)
     (h : M.fairness[r.helper]? = some a) (s t : Val) :
-    r.edge M s t = true ↔ ∃ i j, r.value M s = some i ∧ r.value M t = some j ∧
+    r.edge M s t = true ↔ HelperOk M a s ∧
+      ∃ i j, r.value M s = some i ∧ r.value M t = some j ∧
       j ≤ i ∧ (M.Act a.act s t → j < i) := by
   cases hv : r.value M s <;> cases hw : r.value M t <;>
-    simp [edge, h, hv, hw, Model.Act]
+    simp [edge, h, hv, hw, HelperOk, Model.Act]
   grind
 
 /-- Required even when a target uses only one of several fairness conditions. -/
 def Closure (M : Model) (I : Val → Prop) : Prop :=
-  ∀ a ∈ M.fairness, ∀ s t, I s → M.Act a.act s t → t ≠ s → M.Next s t
+  ∀ a ∈ M.fairness, ∀ s, I s → HelperOk M a s ∧
+    ∀ t, M.Act a.act s t → t ≠ s → M.Next s t
 
 theorem sub {M : Model} {I : Val → Prop} (h : Closure M I) :
     SubAction M.NextC M.FairnessC I := by
   intro s hs b hb hen
   obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hb
   obtain ⟨t, ⟨act, hin⟩, ne⟩ := hen
-  exact ⟨t, ⟨⟨act, hin⟩, ne⟩, h a ha s t hs act ne, hin⟩
+  exact ⟨t, ⟨⟨act, hin⟩, ne⟩, (h a ha s hs).2 t act ne, hin⟩
 
 /-- The exact node and edge obligations for a single level. In particular
 a flat non-helper step is permitted, a flat helper step is not. -/
 structure Rule (M : Model) (I U : Val → Prop) (E : Val → Val → Prop) (r : Level) : Prop where
   node : ∃ a, M.fairness[r.helper]? = some a ∧ ∀ s, I s → U s →
-    (r.value M s).isSome ∧ Enabled (a.onC M).act s
+    (r.value M s).isSome ∧ HelperOk M a s ∧ Enabled (a.onC M).act s
   step : ∀ s t, I s → U s → U t → M.NextC s t → t ≠ s → E s t → r.edge M s t = true
 
 theorem Rule.exitRep {M : Model} {I U : Val → Prop} {E : Val → Val → Prop} {r : Level}
@@ -60,9 +69,9 @@ theorem Rule.exitRep {M : Model} {I U : Val → Prop} {E : Val → Val → Prop}
     Nonempty (ExitRep M.NextC M.FairnessC U recurs E (fun s x => x = s) I) := by
   obtain ⟨a, ha, node⟩ := h.node
   refine ⟨ExitRep.single r.helper (a.onC M) (by simp [Model.FairnessC, ha])
-    (fun s => (r.value M s).getD 0) (fun s i u => (node s i u).2) ?_⟩
+    (fun s => (r.value M s).getD 0) (fun s i u => (node s i u).2.2) ?_⟩
   intro s t hs us ut hn ne e
-  obtain ⟨i, j, vi, vj, le, lt⟩ :=
+  obtain ⟨_, i, j, vi, vj, le, lt⟩ :=
     (r.edge_iff M a ha s t).mp (h.step s t hs us ut hn ne e)
   exact ⟨closed s t hs hn, by simpa [vi, vj] using le,
     fun act => by simpa [vi, vj] using (Nat.ne_of_lt (lt act.1))⟩

@@ -41,7 +41,49 @@ theorem nondecreasing :
   exact Bool.false_ne_true (reject.symm.trans (h.step _ _ trivial trivial trivial step
     (by decide) trivial))
 
+/-- A clean next action does not protect a separate weakly fair helper.
+At x = 2 the first branch returns 1 and the second overflows. -/
+def helper (offset : Int) : Fair :=
+  ⟨false, .any [.ret (.intLit 1), .ret (.add (.intLit offset) (.var "self"))]⟩
+
+def mixed : Model :=
+  { down with cfg := { ints := .checked64 }
+              invs := [.le (.intLit 1) (.var "self"), .le (.var "self") (.intLit 2)]
+              fairness := [helper 9223372036854775807] }
+
+def byState : Level := ⟨.var "self", 0⟩
+
+/-- The move from 2 to 1 reaches the goal, so the edge premise of
+`Rule.step` does not apply. Reject at the waiting node itself, and
+independently at the goal where closure still checks the helper. -/
+theorem mixedRejected :
+    ¬ Rule mixed (Inside mixed mixed.invs)
+      (fun s => TrueAt mixed (.eq (.var "self") (.intLit 2)) s ∧
+        ¬ TrueAt mixed (.eq (.var "self") (.intLit 1)) s)
+      (fun _ _ => True) byState ∧
+    ¬ Closure mixed (Inside mixed mixed.invs) := by
+  constructor
+  · intro h
+    obtain ⟨a, ha, node⟩ := h.node
+    have eq : some (helper 9223372036854775807) = some a := ha
+    cases Option.some.inj eq
+    have inside : Inside mixed mixed.invs (.int 2) :=
+      ⟨rfl, (post_iff ..).mp (by decide +kernel)⟩
+    have ok := (node (.int 2) inside ⟨rfl, by unfold TrueAt; decide +kernel⟩).2.1
+    exact Bool.false_ne_true ok.symm
+  · intro h
+    have inside : Inside mixed mixed.invs (.int 1) :=
+      ⟨rfl, (post_iff ..).mp (by decide +kernel)⟩
+    exact Bool.false_ne_true (h (helper 9223372036854775807) List.mem_cons_self _ inside).1.symm
+
 def controls : Except String Unit := do
+  let s := Val.int 2
+  let t := Val.int 1
+  let clean := { mixed with fairness := [helper 0] }
+  unless mixed.evA (Model.env s) mixed.next == ([t], false) &&
+      mixed.evA (Model.env s) (helper 9223372036854775807).act == ([t], true) &&
+      byState.edge clean s t do throw "expected a clean step and a mixed helper"
+  if byState.edge mixed s t then throw "a successful helper move masked checked overflow"
   unless verifyCK (explicit loop bound) 4 do throw "reachable loop falsely rejected"
   let bad := { loop with next := .ret (.intLit 2) }
   unless verifyCK bad 4 && !verifyCK (explicit bad bound) 4 do
@@ -108,9 +150,9 @@ private def corpus : Except String Unit := do
   let audited := [``explicit_holds, ``explicit_iff, ``Induction.closed, ``Induction.certificate,
     ``post_iff, ``Level.value_iff, ``Level.edge_iff, ``sub, ``Rule.exitRep, ``Leads.sound, ``Refines.sound,
     ``source, ``Demand.sound, ``exact_level, ``complete, ``translated, ``projection, ``refused,
-    ``View.check_sound, ``ranked, ``notInductive, ``nondecreasing]
-  unless audited.length == 22 && audited.eraseDups.length == 22 do
-    throwError "expected 22 distinct obligation declarations"
+    ``View.check_sound, ``ranked, ``notInductive, ``nondecreasing, ``mixedRejected]
+  unless audited.length == 23 && audited.eraseDups.length == 23 do
+    throwError "expected 23 distinct obligation declarations"
   for n in audited do
     let axs ← Lean.collectAxioms n
     for a in axs do
