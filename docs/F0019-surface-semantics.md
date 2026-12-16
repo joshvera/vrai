@@ -151,7 +151,11 @@ The experimental [checked-body scan](research/whole-bodies.md#executable-scan-an
 for #440 requires a checked Boolean result for every selected invariant and
 constraint. It reports Option constructors written as struct literals under
 `OptionStruct`. The checker records specialized action keys at the base path
-and the translator generates fresh subset binders. The controls run in
+and tracks conflicting ordinary and instance resolutions. The scanner
+reports `SiteConflict` at a reached conflicting key, `OpenEnumeration` for
+an unknown required cardinality and `UnclassifiedIntrinsic` for an
+unclassified call. A wildcard in a let binds `_`, including inside a tuple.
+Match wildcards leave scope unchanged. The controls run in
 `experimental-whole-batch`. General checker-to-translation soundness remains
 a proposed statement.
 
@@ -1156,7 +1160,11 @@ the kernel moved to compiled checking, since `check`'s string-keyed hash maps do
 the kernel. That cutover is done (below), and so is (B), in the form below.
 
 **Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
-use lexical depth and a role prefixed by `$`, outside the source identifier alphabet.
+use lexical depth and a role prefixed by `$`. All generated variables use
+[one encoding](../formal/Pipeline/Pipeline/Surface/Tr/Base.lean#L29).
+`generated_ne_source` proves that their dot-free names cannot equal a
+scoped local, even for identifiers supplied directly in a graph.
+`generated_ne_state` covers the reserved names `self` and `next`.
 Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
 named `__m` or `__p` remain visible in arm bodies.
 

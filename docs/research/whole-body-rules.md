@@ -16,8 +16,10 @@ are source predicates. The cases below describe proposed proof obligations.
   means the branch requires `staticOnly` or a type available only there.
 * At each node first check effective recording keys (`SiteConflict`), layout
   and depth, then apply its rule, including the source fuel cost (`BodyFuel`).
-  Propagate child limits with their site. Only required enumerations incur
-  limits. A speculative probe must account for exhaustion even on fallback.
+  Propagate child limits with their site. Unknown values needed for an enumeration or
+  strategy incur `OpenEnumeration`. A known failure can select symbolic maps.
+  Check collisions at the actual resolution span, including the ordinary
+  table when the instance has no entry.
 
 ## Entry and type rules
 
@@ -92,7 +94,7 @@ step dispatch below.
 | `patternAt` on `.wild`, `.path`, `.int`, `.bool`, `.bitVec` | Pattern by wildcard, binding, nullary constructor or literal test. Unsuffixed integers checked at a fixed width have an equality case. Explicit fixed-width patterns incur `BitPattern`. |
 | `.positional`, `.named`, `.tuple`, `.or` | Pattern by payload or tuple projections, shorthand names and omitted rest fields. Expand arm alternatives in order, checking equal bindings. `NestedAlternative` outside expansion, including in a guard. |
 | `heads`, `uncoveredAt`, `missing`, `exhaustive` | Check Bool, tuple, variant/Option or open head space. Split wildcard rows and constructor specializations, including alternative flattening. Require coverage for matches and a missing case for a pattern guard. |
-| `letPatternAt` | Check simple name, wildcard or recursive tuple binding. Recheck annotations under the effective unit with the bare struct `Self` recovery for values, or apply `AnnotationScope`. Reject other pure lets. Apply `RefutableBinding` where a destructuring projection would interpret a binding as a constructor test. |
+| `letPatternAt` | Bind a simple name or the local `_` for a wildcard, recursively through tuples. Match and guard wildcards leave the scope unchanged. Recheck annotations under the effective unit with the bare struct `Self` recovery for values, or apply `AnnotationScope`. Reject other pure lets. Apply `RefutableBinding` where a destructuring projection would interpret a binding as a constructor test. |
 | `domainWantAt`, `valueDomainAt` | `.in_` checks a set, allowing sequences only for sums and sequence comprehensions. `.type` requires a finite type, rejecting full fixed-width domains. Enumerate Bool, intervals and atoms directly, products and variants (including Option) by rows, sets by powerset and maps by subsets of keys. Apply `UnenumerableType`, `ProductSize` or `OpenEnumeration` only where required. |
 | `bindersAt`, `namesAt` | Check left-to-right extension by a name or tuple, recorded pattern types and restrictions on dependent tuple parts. The names-only wrapper checks the parts list. |
 | `.all`, `.exists_` | Value from Boolean block under set or type binders. The empty list returns the block. |
@@ -176,7 +178,9 @@ path. These are the only intrinsic alternatives in ordinary bodies.
 are rejected as ordinary value calls. Set `contains` is absent from the
 checker intrinsic cases even though the translator has that spelling.
 For any remaining method dispatch the checker must supply a declaration
-or reject. No limit is defined by absence from this table.
+or reject. The scanner reports `UnclassifiedIntrinsic` if a call has
+neither a declaration nor a recognized intrinsic rule. Prove this case
+unreachable under the current ordinary checker.
 
 ### Static branches and closure of the split
 

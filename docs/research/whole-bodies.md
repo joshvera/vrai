@@ -141,7 +141,7 @@ Each tag below needs a source-side predicate and a negative control. Check
 only reached sites and applicable strategies. A failed optimization with a
 working fallback stays in scope. The scan cannot classify by error strings.
 For closed domains, use a source evaluation judgment with the same checked
-integer mode, recursion bound and quotable values as [closedElems](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L302).
+integer mode, recursion bound and quotable values as [closedElems](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L304).
 Prove agreement for these domains. Testing whether the translated child
 succeeds would reintroduce the premise we need to prove.
 
@@ -149,8 +149,8 @@ succeeds would reintroduce the premise we need to prove.
 | --- | --- |
 | `SiteConflict` | Two actual checker writes competing for one effective key disagree on a required observation, including a relevant specialization clash. |
 | `RecursiveLayout`, `StaticScalar`, `OpaqueLayout`, `BitWidth` | A cycle in a by-value type, a static-only rational, float, character or string, an unrepresented abstract type, or a width outside 8, 16, 32, 64. |
-| `LayoutDepth`, `TypeCheckDepth`, `NatDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400, nested Nat comparison depth [64](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L446) or the local translation budget, with the path and remaining allowance. |
-| `UnenumerableType`, `OpenEnumeration`, `ProductSize` | A type binder lacks a finite domain rule, a required closed enumeration cannot produce quotable values, or a tuple, record or constructor product exceeds [4096](../../formal/Pipeline/Pipeline/Surface/Limits.lean#L29). Above eight elements a powerset can stay symbolic. |
+| `LayoutDepth`, `TypeCheckDepth`, `NatDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400, nested Nat comparison depth [64](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L448) or the local translation budget, with the path and remaining allowance. |
+| `UnenumerableType`, `OpenEnumeration`, `ProductSize` | A type binder lacks a finite domain rule, a required enumeration lacks known quotable values or a cardinality needed for a strategy is unknown, or a tuple, record or constructor product exceeds [4096](../../formal/Pipeline/Pipeline/Surface/Limits.lean#L29). Above eight elements a powerset can stay symbolic. |
 | `MapKey` | The key and binders are neither one matching simple name nor an ordered tuple of at least two names matching one simple name per binder. This includes destructured binders and zero or one element tuples. |
 | `SequenceBinder`, `SequenceDomain` | A sequence comprehension binder is not a simple name, or its expression domain has sequence type but is not a literal sequence. A set domain uses the closed enumeration rule. |
 | `QuantifierBinder`, `SequenceSum` | A choice or sum lacks exactly one simple name binder, or a sum ranges over a sequence. |
@@ -159,6 +159,7 @@ succeeds would reintroduce the premise we need to prove.
 | `ConstantShorthand`, `AtomShorthand`, `NestedNatShorthand` | An omitted field value resolves to a constant or model atom, or resolves to a local at a nested Nat destination. For the last case `valueOf` checks a synthesized path directly, so the field name gets resolution but no expression-type write. Exclude an independent effective type write at that site. |
 | `BitPattern`, `NestedAlternative`, `RefutableBinding` | Explicit bit-vector pattern, an or-pattern outside arm expansion, or a plain let or binder read as a constructor test. A binding with the same spelling as a constructor needs a separate lookup check. |
 | `BitDigits`, `BitNot`, `InferredQualifiedSome` | Missing numeric prefix of a fixed-width literal, logical negation on a fixed-width operand, or the inference branch for `Option::Some` with no expected option. |
+| `UnclassifiedIntrinsic` | A call lacks both a declaration and a recognized intrinsic rule. For methods check receiver type, name and arity. This guards against drift in the checker. |
 | `ReceiverForm`, `ForeignMethod` | Call syntax supplies a receiver to a static declaration or omits a declared receiver, or a cross-unit pure receiver function takes arguments or has a result layout other than Bool or Int. |
 | `ChoiceName`, `AnnotationScope` | A choice binds a path other than a single identifier, or a let annotation needs a substitution or `Self` binding unavailable in the final unit-only context. Compare source resolution under both contexts. A plain value let at bare `Self` with a recorded struct owner recovers the owner and stays covered. |
 | `ConstantCycle`, `ActionCycle`, `RecursiveSignature` | A constant or action re-enters its active stack, or a recursive call changes its packed signature. Ordinary typed pure recursion stays in scope. |
@@ -182,10 +183,11 @@ The scanner assumes the remaining frame obligations, including source
 identity and exclusion of unrelated settings.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
-runs in `experimental-whole-batch`. Of 34 controls, one preserves a checker
-error and two fail the Boolean signature condition. The other 31 separately
-check scanner and translator results. Nineteen translate and twelve have
-a specific limit and translator diagnostic. The controls include 496 versus
+runs in `experimental-whole-batch`. It compares 39 scanner and translator
+outcomes. Of these, 26 translate and 13 have a specific limit and
+translator diagnostic. Separate controls exercise a checker rejection,
+two Boolean signature failures, conservative limits, resolution writes
+and the target evaluator. The controls include 496 versus
 497 lets at production fuel, four versus ten closed map keys after 494 lets,
 and open, closed and unquotable domains. A literal sequence may read a local
 even when a set containing the same local cannot be enumerated. A read
@@ -208,6 +210,28 @@ The original eleven controls cover these four additional boundaries.
 | `EmptyLiteralType` checks the outer constructor of the independently derived layout of the [recorded literal type](../../formal/Surface/Surface/Check/Expr.lean#L820). An empty sequence needs sequence layout. An empty set needs set or map layout. | `[]` and `{}` each in an `Int` field, both recorded as `Int`. | `[]` at `Seq<Int>`, `{}` at `Set<Int>` and at `Map<Int,Int>`. The separate empty map node already requires a map type. |
 | `EmptySetOf` is [`.setOf value [] filter`](../../formal/Surface/Surface/Check/Expr.lean#L845) for either filter option. No parser premise. | Constant projection `1`, no binders, no filter, recorded as `Set<Int>`. | Same projection and type with one unused name over `{1}`. Zero binders in `.seqOf` instead reach the append case. |
 
+### Name and resolution controls
+
+Every generated variable goes through [generated](../../formal/Pipeline/Pipeline/Surface/Tr/Base.lean#L29).
+It escapes periods and percent signs and prefixes a dollar. Source locals
+always include a period between their scope and identifier.
+`generated_ne_source` and `generated_ne_state` prove disjointness even
+for arbitrary graph strings and the reserved names `self` and `next`.
+The test places each of 45 roles over five live names at the same type
+and checks that the evaluator reads 7 from the outer binding. A separate
+graph reads a Boolean `__base` under a computed record spread. Plain and
+tuple lets read `_` as the checker binds it. Match wildcards remain tests
+that introduce no name.
+
+[Check.noteRes](../../formal/Surface/Surface/Check/Base.lean#L378) compares
+each write with its previous value before the ordinary overwrite or
+instance insertion. A disagreement persists through later writes. The scan
+checks the effective table at each reached resolution span, including
+request roots and paths distinct from their expression spans. Tests cover
+equal writes, restoration, distinct units and owners, and both synthetic
+and specialized bodies. A separate mutation removes a function resolution
+to test `UnclassifiedIntrinsic`.
+
 ### Proof boundary
 
 The scanner is experimental. A clean scan supplies no translation premise.
@@ -215,10 +239,12 @@ The scanner is experimental. A clean scan supplies no translation premise.
 computes cardinalities for finite type products and integer ranges.
 [BodyValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean)
 tracks checked integer arithmetic, constants, free reads, simple lets,
-nonrecursive calls, short-circuiting and unquotable elements. It can
-return an unknown value, for example for a recursive call or a nested
-comprehension. That observation alone triggers no limit, so it can miss
-an enumeration failure. Full agreement on closed domains, conflicting
+nonrecursive calls, short-circuiting and unquotable elements. Unknowns propagate
+through every evaluated argument and let value. They yield `OpenEnumeration`
+when the scan needs an enumeration or a map strategy. A known failure can
+still select symbolic maps. The scanner distinguishes `{[1][0]}` from
+`{[1][1]}`. It conservatively limits a translatable tuple projection,
+including one in an unused let. Full agreement on closed domains, conflicting
 writes, recursive retries and the costs of all fallback paths remains
 to be established along with `checkedCases`.
 The controls sample the tags and do not establish exhaustiveness.
@@ -226,9 +252,7 @@ The controls sample the tags and do not establish exhaustiveness.
 For an unreachable tag, prove impossibility from the ordinary checker.
 Effect operations, handler discipline, stateless models and unsupported
 requests belong to the outer frame. Missing required checker writes,
-broken lookup or capture, and unexpected translator failures are proof defects. In particular, test a live `__base`
-local under a computed spread, which currently binds [that same spelling](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L387).
-A collision would require a translator fix before claiming the theorem.
+broken lookup or capture, and unexpected translator failures are proof defects.
 There is no catch-all limit.
 
 ## Projected census
