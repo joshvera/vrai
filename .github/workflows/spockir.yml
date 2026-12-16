@@ -3,6 +3,9 @@ on:
   # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
   # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
     inputs:
       full:
         description: also the checks of the checks (seeded bugs, mutants), nightly
@@ -31,6 +34,8 @@ jobs:
         name: Mask runner cache credentials
         shell: bash
         working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
         run: |
           set +x
           mask() {
@@ -44,6 +49,23 @@ jobs:
           mask "${CCACHE_REMOTE_STORAGE-}"
           if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
             mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
           fi
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
@@ -264,3 +286,11 @@ jobs:
         run: >
           python3 ci/symreach.py spock/target/release/spock formal/SpockIR/.lake/build/bin/spockir
           sym-effects-ir spock --expect ci/symreach_expect.txt --vm
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/spockir.yml@')
+    needs: [roundtrip, walks, symwalks, symeffects]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

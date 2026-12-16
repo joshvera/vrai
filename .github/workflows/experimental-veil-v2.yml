@@ -50,6 +50,8 @@ jobs:
         name: Mask runner cache credentials
         shell: bash
         working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
         run: |
           set +x
           mask() {
@@ -63,6 +65,23 @@ jobs:
           mask "${CCACHE_REMOTE_STORAGE-}"
           if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
             mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
           fi
       - &checkout
         uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
@@ -243,3 +262,11 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 5
         with: *diagnostic_files
+
+  scan-logs:
+    if: always()
+    needs: [verify, inventory, observer, compare]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

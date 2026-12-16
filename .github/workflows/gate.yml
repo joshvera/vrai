@@ -78,6 +78,8 @@ jobs:
         name: Mask runner cache credentials
         shell: bash
         working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
         run: |
           set +x
           mask() {
@@ -91,6 +93,23 @@ jobs:
           mask "${CCACHE_REMOTE_STORAGE-}"
           if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
             mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
           fi
       - uses: actions/checkout@v5
         with:
@@ -328,77 +347,107 @@ jobs:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true'
     uses: ./.github/workflows/diffo.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   discipline:
     needs: changes
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
     uses: ./.github/workflows/discipline.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   invocation-cover:
     needs: changes
     if: needs.changes.outputs.invocation-cover == 'true'
     uses: ./.github/workflows/invocation-cover.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   lean:
     needs: changes
     if: needs.changes.outputs.lean == 'true'
     uses: ./.github/workflows/lean.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   parser-roundtrip:
     needs: changes
     if: needs.changes.outputs.parser-roundtrip == 'true' && needs.changes.outputs.parser-roundtrip-hit != 'true'
     uses: ./.github/workflows/parser-roundtrip.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   review:
     needs: changes
     if: needs.changes.outputs.review == 'true'
     uses: ./.github/workflows/review.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spec-freeze:
     needs: changes
     if: needs.changes.outputs.spec-freeze == 'true'
     uses: ./.github/workflows/spec-freeze.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spock:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
     uses: ./.github/workflows/spock.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spock-perf:
     needs: changes
     if: needs.changes.outputs.spock-perf == 'true'
     uses: ./.github/workflows/spock-perf.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   spockir:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true'
     uses: ./.github/workflows/spockir.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   surface:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true'
     uses: ./.github/workflows/surface.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   tlc-certificates:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true'
     uses: ./.github/workflows/tlc-certificates.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   tree-sitter:
     needs: changes
     if: needs.changes.outputs.tree-sitter == 'true' && needs.changes.outputs.tree-sitter-hit != 'true'
     uses: ./.github/workflows/tree-sitter.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   # The 62-model subset; the full set runs from verdicts.yml itself.
   verdicts:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true'
     uses: ./.github/workflows/verdicts.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   # A push result can be superseded while the other suites run. Every PR,
   # including same-repository lanes, builds its exact head within this Gate.
   fragment:
     uses: ./.github/workflows/fragment.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   required:
     if: always()
@@ -486,3 +535,11 @@ jobs:
           name: memo-verdicts-${{ needs.changes.outputs.verdicts-key }}
           path: memo.txt
           retention-days: 90
+
+  scan-logs:
+    if: always()
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, review, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
