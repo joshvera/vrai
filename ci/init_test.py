@@ -25,6 +25,8 @@ class Initialization(unittest.TestCase):
             spec = "../ci/init/roots.spock"
             diff.dump_graphs(BIN / "examples/ast_dump", Path(work), [spec], "spock")
             graph = Path(work) / (diff.stem(spec) + ".json")
+            markers = {row["model"]: row["assumptions_only"]
+                       for row in diff.census_lines(PIPELINE, work, "spock") if row["ok"]}
             for model, expected in [
                 ("empty", ("empty_init", 150, None)),
                 ("excluded", ("empty_init", 150, None)),
@@ -35,6 +37,7 @@ class Initialization(unittest.TestCase):
                     result = diff.run([PIPELINE, "verdict", graph, model], timeout=120)
                     line = diff.last_json(result)
                     self.assertEqual(line["model"], model)
+                    self.assertIs(markers[model], expected[0] == "no_states")
                     self.assertEqual((line["verdict"], result.returncode, line.get("assumptions")),
                                      expected)
 

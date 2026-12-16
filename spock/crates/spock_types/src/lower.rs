@@ -274,6 +274,7 @@ fn lower_prepared<'a>(
         action_shapes: HashMap::new(),
         spec_fns: HashSet::new(),
         trait_actions: HashSet::new(),
+        ghost_ops: HashSet::new(),
         trait_ctors: Vec::new(),
         opaque_effect_binds: HashSet::new(),
         ty_subst: HashMap::new(),
@@ -301,15 +302,7 @@ fn lower_prepared<'a>(
         fn_type_by_ty: HashMap::new(),
         try_tmp_counter: 0,
     };
-    lowerer.run(contracts)?;
-    // Collect the opted-in generic and imported effects the lift did not handle.
-    let bound = lowerer.trait_effects().map_err(one)?;
-    let mut sites: Vec<(ActionId, ir::OpSite)> = bound.ops;
-    for (name, site) in &resolved.ops {
-        if let Some(Callable::Action { id, .. }) = lowerer.callables.get(name) {
-            sites.push((*id, site.clone()));
-        }
-    }
+    let bound = lowerer.run(contracts, resolved)?;
     let rets: HashMap<ActionId, Ty> = lowerer
         .callables
         .values()
@@ -318,7 +311,7 @@ fn lower_prepared<'a>(
             _ => None,
         })
         .collect();
-    for (id, mut site) in sites {
+    for (id, mut site) in bound.ops {
         if let Some(ret) = rets.get(&id)
             && let Type::Tuple(parts) = lowerer.program.ty(*ret)
             && parts.len() == 2
@@ -338,16 +331,6 @@ fn lower_prepared<'a>(
         let TypeDefKind::Struct(fs) = &def.kind else { continue };
         tags.insert((st, field), format!("{tr} ({}.{})", def.name, fs[field as usize].name));
     }
-    for (st, field, iface) in &resolved.fields {
-        for (id, def) in lowerer.program.types.iter().enumerate() {
-            if let TypeDefKind::Struct(fs) = &def.kind
-                && def.name == *st
-                && let Some(i) = fs.iter().position(|f| f.name == *field)
-            {
-                tags.insert((TypeId(id as u32), i as u32), format!("{iface} ({st}.{field})"));
-            }
-        }
-    }
     if !crate::effects::skip_typed() {
         let mut impls = bound.impls;
         for (i, def) in lowerer.program.types.iter().enumerate() {
@@ -357,6 +340,11 @@ fn lower_prepared<'a>(
         }
         crate::effects::typed::declarations(&lowerer.program, &tags, &impls).map_err(one)?;
         crate::effects::typed::linear(&lowerer.program, tags, &reads).map_err(one)?;
+    }
+    // Opacity and linearity need the operation signatures. Drop only the ghost
+    // marks before commit analysis, SROA and the engine's trace compilation.
+    for id in &lowerer.ghost_ops {
+        lowerer.program.actions[id.index()].op = None;
     }
     // The commit rule across actions (Leo's, F0014's on the source): after an operation, no
     // step may call an action that can fail, an operation included.
@@ -1155,6 +1143,8 @@ struct Lowerer<'a> {
     spec_fns: HashSet<FnId>,
     /// Actions implementing trait methods (hidden from `enabled(..)` inside actions).
     trait_actions: HashSet<ActionId>,
+    /// F0027 handler actions, including constructors. Never driver operations.
+    ghost_ops: HashSet<ActionId>,
     /// Direct calls of selected trait constructors, in lowering order.
     trait_ctors: Vec<(Dependency, ir::Span)>,
     /// Direct consuming opaque trait action calls: `(caller_action, callee_trait_action)`.
@@ -1493,7 +1483,11 @@ impl<'a> Lowerer<'a> {
 
     /// The passes, in order. Each constant's value, and each function's and action's body, is
     /// lowered on its own, so an error in one doesn't hide those in others.
-    fn run(&mut self, contracts: Option<&mut Vec<crate::Contract>>) -> Result<(), Vec<Diagnostic>> {
+    fn run(
+        &mut self,
+        contracts: Option<&mut Vec<crate::Contract>>,
+        resolved: &crate::effects::Resolved<'_>,
+    ) -> Result<traits::TraitEffects, Vec<Diagnostic>> {
         let one = |d: Diagnostic| vec![d];
         self.declare_types().map_err(one)?;
         self.declare_traits().map_err(one)?;
@@ -1506,6 +1500,11 @@ impl<'a> Lowerer<'a> {
         self.declare_derived().map_err(one)?;
         self.check_trait_impls().map_err(one)?;
         self.declare_specs().map_err(one)?;
+        // Linearity checks run as bodies are lowered, before final monomorphization.
+        if cfg!(feature = "experimental-upstream") {
+            self.ghost_ops =
+                self.ghost_operations(&self.trait_effects(resolved).map_err(one)?).map_err(one)?;
+        }
         let mut errors = self.define_consts();
         errors.extend(self.define_callables());
         if !errors.is_empty() {
@@ -1527,6 +1526,7 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.finalize_fn_types();
+        let effects = self.trait_effects(resolved).map_err(one)?;
         let ghosts = self.program.types.iter().any(|td| {
             matches!(&td.kind, TypeDefKind::Struct(fields) if fields.iter().any(ir::Field::is_ghost))
         });
@@ -1541,11 +1541,14 @@ impl<'a> Lowerer<'a> {
         self.check_spec_fn_isolation(&deps).map_err(one)?;
         self.check_commit_rules().map_err(one)?;
         if ghosts {
+            // Include any carriers instantiated while lowering bodies. A late
+            // real alias of a ghost handler must still fail closed.
+            self.ghost_ops = self.ghost_operations(&effects).map_err(one)?;
             self.check_ghost_noninterference(&deps).map_err(one)?;
         }
         self.mark_recursion().map_err(one)?;
         self.populate_trait_metadata();
-        Ok(())
+        Ok(effects)
     }
 
     /// Marks the recursive functions, and rejects recursive actions.

@@ -485,3 +485,17 @@ experimental-spec-controls:
 # Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:
     cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
+
+# F0027 reachable goal and fixed-budget flat cover baseline
+history-flat:
+    cd spock && cargo +1.97 test --locked -p spock_engine --test history -- --nocapture
+
+# F0027 M1. Run the pinned effect verdicts on both sides of the ghost feature gate.
+history-carriers:
+    cd spock && cargo +1.97 test --locked -p spock_types --test ghost_carriers --test effects --test traits
+    cd spock && cargo +1.97 test --locked -p spock_types --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --lib effects::cases::
+    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost --test ghost_carriers
+    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-upstream --test ghost_carriers
+    cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits

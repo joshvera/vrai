@@ -627,5 +627,5 @@ run discharges independent replay.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
-- [#163](https://github.com/vrai-lang/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
+- [#163](https://github.com/vrai-lang/vrai/issues/163) remains open for [general constrained closure and antecedent reachability](research/temporal-obligations.md). The ranking route in §7 can establish closure for a particular certificate. Unranked models also need a check, and closure alone gives no trigger witness.
 - [#165](https://github.com/vrai-lang/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.
