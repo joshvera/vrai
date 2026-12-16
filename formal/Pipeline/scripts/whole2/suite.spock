@@ -1,0 +1,3 @@
+use cell;
+model on { spec = cell::normal; }
+model off { spec = cell::alternate; deadlock = false; }

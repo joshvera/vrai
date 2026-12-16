@@ -145,6 +145,76 @@ against the translator at `d8c90c30`. It reports exact matches separately
 from changes to bound names and checks that both captured fairness cases
 fail the comparison.
 
+**Experimental graph batches (#248).** [Whole2.combined](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Composition.lean)
+runs `accept` in input order and pairs every output with the corresponding
+source request. [Job.original](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Batch.lean)
+uses `Whole.combined` unchanged. The second case checks each selected model
+against its original graph. A claim about one model gives no guarantee for
+an unchecked sibling. Files, models and specs can coexist. A model selects
+one spec, possibly imported, or supplies its actions directly.
+
+[Selection](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Selection.lean)
+requires the checked entries to agree with a model without a base. The new
+plan consists of qualified init and next references in order and an optional
+deadlock flag. It checks the declarations, recording sites, spec lookup and
+owning unit. [Kept](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Model.lean)
+fixes both translated actions, deadlock, state spelling and all remaining
+metadata. It allows no ignored setting or extra predicate.
+
+[Mixed layouts](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Layout.lean)
+use #379. Integers, booleans and nullary variants do not generate implicit
+range predicates. The initializer currently supports integer and Boolean
+literals, with one write per field in any order. Next can return the receiver.
+For a single integer field it can also match the field against integer
+patterns and a final wildcard. Arms can nest unbound alternatives, return the
+receiver, or call a method constructing the record from an integer parameter.
+This is translation coverage only. Choice errors and successor semantics
+are unchanged.
+
+[Pair.both](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Pair.lean)
+covers two models using different specs from a second file. The two
+initializers differ in order and values. The deadlock settings differ too.
+[Plant.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Plant.lean)
+covers `specs/fair_recovery.spock plant`, including all three calls to
+`State::move_to`. The theorem leaves unused declarations in place.
+Both results require the recording checker run and explicit table facts.
+The executable checks observe these inputs and the parser agreement.
+None of the proofs assumes translator success.
+
+The [controls](../formal/Pipeline/scripts/Whole2Test.lean) run with
+`experimental-whole-batch` under `experimental-preservation`. For the full
+census, `whole-model-refusals` takes the matching `surface_ast_dump` path
+and a JSONL output path in `formal/Pipeline`. It checks the two-file fixture
+and the complete plant graph against the parser and removes a helper
+resolution to check that translation fails. Of 264 inventory models,
+**one** survives the two-action filter and has a coverage witness. The two
+imported test models are outside the inventory.
+
+The [diagnostic](research/whole_model.py) records all applicable baseline
+structural refusals and feature families per model. It follows effective
+settings and reachable helper bodies. The 229 spec-count refusals comprise
+214 without a declared spec and 15 with multiple specs. Two more models
+declare a spec but supply inline actions. Counts overlap across columns.
+The old record test rejects 190 layouts and 74 record counts.
+There are 168 multiple-model and 43 multi-file cases.
+
+For planning, count each distinct feature family once and exclude the 104
+models with observed ignored requests. Enumerate unions of requirements
+through cost 19. An optimal bundle needs no feature outside the union of
+the models it unlocks. These are projections at the diagnostic's granularity.
+They do not establish sufficiency, translation cost or a theorem for the
+other models.
+
+| Families | Maximum projected models | Example |
+| --- | ---: | --- |
+| 7 | 1 | `sums_even.mc` (stateless) |
+| 8 | 1 | `fair_recovery.plant` or `die_hard.die_hard` (stateful) |
+| 11 | 2 | `hour_clock.hc` and `hc2` |
+| 13 | 3 | `ab_correctness.two_data`, `asynch_interface.three_data`, `channel.three_data` |
+| 15 | 4 | Previous three plus `die_hard.die_hard` |
+| 17 | 5 | Add `hour_clock.hc` |
+| 19 | 6 | Add `hour_clock.hc2` |
+
 **Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
 evaluates positional integer arguments in the caller and runs one resolved helper body
 in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
