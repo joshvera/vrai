@@ -6042,10 +6042,7 @@ impl<'a> Lowerer<'a> {
                 ast::ModelEntry::Set { key, value, .. } => {
                     if key.text == "contracts" {
                         let Some(requests) = contracts.as_deref_mut() else {
-                            return err(
-                                key.span,
-                                "contracts requires --experimental-contract-feasibility",
-                            );
+                            return err(key.span, "`contracts` requires --contract-feasibility");
                         };
                         *requests = self.contracts(value)?;
                         continue;

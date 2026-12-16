@@ -12,9 +12,12 @@ import sys
 import tempfile
 import time
 
-FEASIBILITY = "--experimental-contract-feasibility"
-PROVIDER = "--experimental-contract-provider"
-MODES = {"feasibility": [FEASIBILITY], "provider": [FEASIBILITY, PROVIDER]}
+MODES = {
+    "feasibility": ["--experimental-contract-feasibility"],
+    "provider": ["--experimental-contract-feasibility", "--experimental-contract-provider"],
+    "public-feasibility": ["--contract-feasibility"],
+    "public-provider": ["--contract-feasibility", "--contract-provider"],
+}
 NO_REQUEST = "model has no contracts"
 SURFACE = "../formal/Surface/.lake/build/bin/surface"
 RELEASE = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release"

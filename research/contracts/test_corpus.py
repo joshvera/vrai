@@ -34,8 +34,10 @@ class CorpusTests(unittest.TestCase):
 
     def test_only_the_expected_refusal_is_compatible(self):
         refusal = Observation(150, "", "model has no contracts\n")
-        outputs = dict.fromkeys(("rust-feasibility", "rust-provider", "lean-off",
-                                 "lean-feasibility", "lean-provider"), refusal)
+        outputs = {"lean-off": refusal}
+        for checker in ("lean", "rust"):
+            for mode in ("feasibility", "provider", "public-feasibility", "public-provider"):
+                outputs[f"{checker}-{mode}"] = refusal
         self.assertEqual(classify(0, b"ir", b"ir", outputs), "model has no contracts")
         for wrong in (Observation(0, "", ""), Observation(150, "", "parser error"),
                       Observation(150, "admitted=0", refusal.stderr),

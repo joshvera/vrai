@@ -49,7 +49,7 @@ impl Lowerer<'_> {
                 return err(f.span, "duplicate contract for this function");
             }
             if !matches!(args.as_slice(), [t] if self.program.ty(*t) == &BYTE) {
-                return err(f.span, "experimental contracts require one u8 input");
+                return err(f.span, "contracts require one u8 input");
             }
             let admission = self.predicate(p, "admission", &args)?;
             args.push(result);

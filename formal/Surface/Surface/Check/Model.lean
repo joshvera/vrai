@@ -1017,7 +1017,7 @@ private def resolveContracts (e : Expr) : M (List Contract) := do
       | err item.sp "expected a contract triple (subject, admission, promise)"
     let (subject, args, result) ← contractFn f
     if requests.any (·.subject == subject) then err f.sp "duplicate contract for this function"
-    if args != [.bv false 8] then err f.sp "experimental contracts require one u8 input"
+    if args != [.bv false 8] then err f.sp "contracts require one u8 input"
     let admission ← contractPredicate p "admission" args
     let promise ← contractPredicate q "promise" (args ++ [result])
     requests := { subject, admission, promise } :: requests
@@ -1130,7 +1130,7 @@ def lowerModel (experimental : Bool) : M ModelInfo := do
     match e with
     | .set k v _ =>
       if k.text == "contracts" then
-        unless experimental do err k.span "contracts requires --experimental-contract-feasibility"
+        unless experimental do err k.span "`contracts` requires --contract-feasibility"
         info := { info with contracts := ← resolveContracts v }
         continue
       if !settingKeys.contains k.text then
@@ -1372,7 +1372,7 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool) : E
     (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
   return (info, { st with effects })
 
-/-- Ordinary consumers cannot silently accept an experimental request. -/
+/-- Ordinary consumers cannot silently accept a contract request. -/
 def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St :=
   (checkModelInfo g model record false).map Prod.snd
 

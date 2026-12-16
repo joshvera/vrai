@@ -1,10 +1,10 @@
-//! F0026 experimental contract checks. The differential feeds the parser graph, including Rust-rejected
+//! F0026 standalone contract checks. The differential feeds the parser graph, including Rust-rejected
 //! models, to Surface. A parser error cannot satisfy a rejection control.
 use std::process::{Command, Output};
 
 const COUNTER: &str = include_str!("fixtures/contracts/counter.spock");
-const FLAG: &str = "--experimental-contract-feasibility";
-const PROVIDER: &str = "--experimental-contract-provider";
+const FLAG: &str = "--contract-feasibility";
+const PROVIDER: &str = "--contract-provider";
 const PROVIDER_ARGS: &[&str] = &[FLAG, PROVIDER];
 const TRIPLE: &str = "(bump, room, raised)";
 
@@ -67,6 +67,25 @@ fn check_files(
         print!("{stdout}{}", String::from_utf8_lossy(&rust.stderr));
     }
     stdout
+}
+
+#[test]
+fn help_lists_public_flags_and_legacy_names_still_check_contracts() {
+    let output =
+        Command::new(env!("CARGO_BIN_EXE_spock")).args(["check", "--help"]).output().unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    for flag in [FLAG, PROVIDER, "--contract-limit"] {
+        assert!(help.contains(flag), "missing {flag} in {help}");
+    }
+    assert!(!help.contains("--experimental-contract-"), "{help}");
+    let old = ["--experimental-contract-feasibility", "--experimental-contract-provider"];
+    for (new, legacy, evidence) in [
+        (&PROVIDER_ARGS[..1], &old[..1], "feasible checked=256 admitted=255 witness=0"),
+        (PROVIDER_ARGS, &old[..], "enumerated checked=256 admitted=255 witness=0 returns=255"),
+    ] {
+        assert_eq!(check(COUNTER, new, 0, evidence), check(COUNTER, legacy, 0, evidence));
+    }
 }
 
 #[test]
@@ -167,14 +186,17 @@ fn ordinary_counter_keeps_its_search() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("counter.spock");
     std::fs::write(&path, source).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_spock"))
-        .args(["check", "--no-cache"])
-        .arg(path)
-        .output()
-        .unwrap();
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(out.status.success(), "{out:?}", out = out.stderr);
-    assert!(text.contains("128 distinct states") && !text.contains("feasible"), "{text}");
+    for vm in ["0", "1"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_spock"))
+            .env("SPOCK_VM", vm)
+            .args(["check", "--no-cache", "--workers", "1"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(out.status.success(), "{out:?}", out = out.stderr);
+        assert!(text.contains("128 distinct states") && !text.contains("feasible"), "{text}");
+    }
 }
 
 #[test]
@@ -318,6 +340,13 @@ fn concrete_model_selects_the_requested_handler() {
         let source =
             source.replace("action init() -> State", &format!("action init() -> {result}"));
         assert_eq!(check_model(&source, name, &[FLAG], 0, &expected), expected);
+        check_model(
+            &source,
+            name,
+            PROVIDER_ARGS,
+            0,
+            "enumerated checked=256 admitted=255 witness=0 returns=255",
+        );
     }
 }
 

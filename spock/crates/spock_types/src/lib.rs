@@ -206,7 +206,7 @@ pub fn load_entry(
     lower::lower_graph(&file, &origin, model, constants == Constants::Abstract)
 }
 
-/// F0026 experimental request. IDs refer to the accompanying program, after
+/// F0026 contract request. IDs refer to the accompanying program, after
 /// model inheritance, handler substitution and name resolution.
 #[derive(Debug)]
 pub struct Contract {
@@ -238,7 +238,7 @@ fn contract_models(file: &ast::File, entry: Entry<'_>) -> Vec<String> {
     models_in_entry(&inventory, entry)
 }
 
-/// Load one concrete model for the experimental feasibility pass. Ordinary
+/// Load one concrete model for the standalone feasibility pass. Ordinary
 /// loaders reject the setting so callers cannot accidentally drop the duties.
 pub fn load_contracts(
     entry: Entry<'_>,
@@ -264,7 +264,7 @@ pub fn load_contracts(
     if model.contains([':', '<']) {
         return Err(vec![Diagnostic::new(
             spock_syntax::Span { lo: 0, hi: 0 },
-            "experimental contract bindings require local, non-generic effect traits",
+            "contract bindings require local, non-generic effect traits",
         )]);
     }
     let origin = lower::Origin { path: entry.path, root: entry.root, files: entry.files };
