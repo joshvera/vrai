@@ -123,6 +123,10 @@ experimental-whole-model:
     lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census Surface.Json
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
+    lake build Pipeline.Surface.Tr.Whole.Records.AtomExample
+    lake env lean -j1 scripts/WholeAtomsTest.lean | tee "$log"
+    grep -Fxq 'Verified 26 atom axiom reports' "$log"
+    grep -Fq 'Checked atom choices and rejected' "$log"
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
     grep -Fxq 'Verified 17 whole-model axiom reports' "$log"
     grep -Fxq 'Checked sibling selection and rejected mismatched identities' "$log"
@@ -210,6 +214,12 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"
     grep -Fxq '264 models, 1 car_talk_puzzle instance: [specs/car_talk_puzzle.spock model_1]' "$tmp/sums"
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
+    lake build Pipeline.Surface.Tr.Whole.Records.AtomExample
+    "$dump" scripts/whole_atoms.spock > "$tmp/atom-example"
+    lake env lean -j1 --run scripts/WholeAtomsTest.lean "$tmp/graphs" "$tmp/atom-example" | tee "$tmp/atoms"
+    grep -Fxq 'Verified 26 atom axiom reports' "$tmp/atoms"
+    grep -Fq 'Checked atom choices and rejected' "$tmp/atoms"
+    grep -Fxq '61/264 reached record checks (47 named + 6 inline + 8 atoms), 0/8 match the atom choice layout' "$tmp/atoms"
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.Families.RecordMatchModel Pipeline.Surface.Tr.Families.Flat Pipeline.Surface.Tr.Whole.Example
