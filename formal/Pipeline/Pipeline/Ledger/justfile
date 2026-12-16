@@ -54,3 +54,8 @@ experimental-symmetry:
     count = sum(s.startswith("CERTIFIED ") for s in lines)
     print(f"TOTAL certified={count} failing={len(keys)-count}")
     PY
+
+# F0023, finite orbit selector controls and axiom audit.
+experimental-symmetry-selector:
+    cd ../.. && lake build Pipeline.Ledger.SymmetrySelector
+    cd ../.. && lake env lean Pipeline/Ledger/SymmetrySelectorTest.lean

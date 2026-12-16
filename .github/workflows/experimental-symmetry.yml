@@ -2,7 +2,7 @@ name: experimental-symmetry
 on:
   workflow_dispatch:
   push:
-    branches: [codex/symmetry-requests]
+    branches: [codex/symmetry-requests, codex/symmetry-selector]
     paths:
       - formal/Pipeline/Pipeline/Ledger/Symmetry*.lean
       - formal/Pipeline/Pipeline/Ledger/justfile
@@ -24,6 +24,9 @@ jobs:
           key: pipeline
           save: "false"
       - uses: extractions/setup-just@v3
+      - name: Check orbit selector certificates and audit axioms
+        working-directory: formal/Pipeline/Pipeline/Ledger
+        run: just experimental-symmetry-selector
       - name: Validate translated symmetry requests
         working-directory: formal/Pipeline/Pipeline/Ledger
         run: just experimental-symmetry
