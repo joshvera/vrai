@@ -215,6 +215,35 @@ It fails there. That brings the combined count reaching record checks to
 62 of 264. No new model reaches layout or body review or gains admission.
 [Issue #440](https://github.com/vrai-lang/vrai/issues/440) tracks family body rules.
 
+**Closed assumptions (#248, #249, experimental).**
+[Records.assumptionsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionModel.lean)
+takes a checked inline frame, body coverage and uniform grammar proofs.
+It retains every nullary Boolean declaration and path in source order,
+including repeats. Each constraint and invariant also needs
+[BooleanAt](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean)
+for its checked state parameter, whether a receiver or a named argument.
+The old assembly theorem specializes the assumption list to empty.
+
+[Records.assumptionsPreserved](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionSemantics.lean)
+equates the ordered source results with evaluation of the translated
+assumptions. Safety, the global cover check and clean replay each require
+all results to be true. False and runtime error remain distinct. The
+[first closed grammar](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionBlocks.lean)
+covers Boolean literals and checked integer equality with an optional
+quotient on the left. Its source evaluator selects integer literals and
+literal model bindings independently. Unsupported blocks yield no source
+observation. These results concern assumptions only and give no action
+preservation or Rust execution claim.
+
+`experimental-whole-model` audits the proofs. `whole-model-refusals` checks
+[the sibling controls](../formal/Pipeline/scripts/whole_assumptions.spock)
+and [pins the ordered names and next refusals](../formal/Pipeline/scripts/whole_assumptions.tsv).
+Of the 119 constant candidates, 75 pass assumption selection. Only 23 clear
+request shape, then 19 stop at range bounds and four at constant values.
+Three more atom models pass assumption selection. Two stop at properties
+and one at record shape. The [recount](research/whole-assumptions-frame.md#recount)
+adds no complete admission.
+
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
 prefix disjoint from live target names, including aliases, the receiver and
