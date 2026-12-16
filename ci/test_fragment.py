@@ -76,6 +76,20 @@ class FragmentGate(unittest.TestCase):
 
 
 class FragmentBuild(unittest.TestCase):
+    def test_merge_group_revision_flows_to_the_required_check(self):
+        workflows = Path(".github/workflows")
+        gate = (workflows / "gate.yml").read_text()
+        self.assertIn("  merge_group:\n    types: [checks_requested]", gate)
+        self.assertIn("base: ${{ github.event.merge_group.base_sha }}", gate)
+        self.assertIn("ref: ${{ github.event.merge_group.head_sha }}", gate)
+        expected, = re.findall(r"EXPECTED: (.*)", gate)
+        self.assertIn("github.event.merge_group.head_sha", expected)
+        for name in ("gate", "fragment", "spec-freeze", "invocation-cover"):
+            workflow = (workflows / f"{name}.yml").read_text()
+            self.assertIn(f"SOURCE: {expected}", workflow, name)
+            if name in ("gate", "spec-freeze"):
+                self.assertRegex(workflow, r"BASE: .*github.event.merge_group.base_sha")
+
     def test_gate_waits_for_its_own_build_even_on_lane_prs(self):
         gate = Path(".github/workflows/gate.yml").read_text()
         required = gate.split("\n  required:\n")[1].split("runs-on:", 1)[0]
