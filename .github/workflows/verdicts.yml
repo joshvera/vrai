@@ -8,7 +8,7 @@ name: verdicts
 # Pull requests and pushes to main run ci/verdicts_quick.txt plus eight rotating models through
 # gate.yml, which holds its paths, on the gate's runner. The full set (about 40 minutes of Lean)
 # is not a gate: it runs here on pushes to main that touch these paths, and by hand, on a
-# GitHub-hosted runner.
+# Jog runner by default.
 on:
   push:
     branches: [main]
@@ -30,8 +30,8 @@ jobs:
     name: ${{ (github.workflow != 'Gate' || inputs.full) && 'full verdicts with corpus coverage' || 'verdicts' }}
     env:
       FULL: ${{ github.workflow != 'Gate' || inputs.full }}
-    # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
-    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest') }}
+    # 16 GB runner for the Lean build, as in pipeline.yml.
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v5

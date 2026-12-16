@@ -2,7 +2,7 @@
 # cargo-mutants' mutants of raft-rs's raw_node.rs, raft_log.rs and storage.rs, with this
 # repository's Spock (effects).
 #
-# Started by hand only (workflow_dispatch), on GitHub-hosted runners, never by a push or a PR,
+# Started by hand only (workflow_dispatch), on Jog runners by default, never by a push or a PR,
 # and not part of gate.yml: a campaign is hours of runner time. ci/eval/raftrs-ready.json holds
 # testbed_ref, protocol (an `xtask eval` protocol), label, seeds (the clean measure's: one per
 # instance of env.RAFTRS_MODELS), walk_args (SPOCK_WALK_ARGS), env, mutants (only these ids; []
@@ -24,7 +24,7 @@ env:
 
 jobs:
   spock:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 60
     outputs:
       testbed_ref: ${{ steps.c.outputs.testbed_ref }}
@@ -55,7 +55,7 @@ jobs:
 
   measure:
     needs: spock
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v5
@@ -95,7 +95,7 @@ jobs:
     needs: [spock, measure]
     # One shard per leg (4 vCPUs, 16 GB). Each mutant's limit is the measure-derived one
     # (5 x clean + 300 s) capped at the mutant_timeout input; legs stop under GitHub's 6 h cap.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 340
     strategy:
       fail-fast: false
