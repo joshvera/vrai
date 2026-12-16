@@ -1,0 +1,23 @@
+# F0023, hosted only. The exporter supplies source ASTs and the resolved request lists.
+experimental-symmetry:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${RUNNER_TEMP:?requires a hosted runner}"
+    cd ../..
+    graphs="$RUNNER_TEMP/symmetry.jsonl"
+    rustup toolchain install 1.97 --profile minimal
+    (
+        cd ../../spock
+        cargo +1.97 build --locked -p spock_types --example surface_ast_dump
+        python3 - <<'PY' | xargs target/debug/examples/surface_ast_dump --inventory > "$graphs"
+    import json
+    rows = map(json.loads, open("../research/translation-gaps/inventory.jsonl"))
+    print(*sorted({r["model"].split()[0] for r in rows if "symmetry" in r.get("ignored", [])}))
+    PY
+    )
+    sha256sum "$graphs"
+    lake build Pipeline.Ledger.Symmetry Pipeline.Ledger.SymmetryCheck Pipeline.Surface.Tr.Sym Pipeline.Surface.Tr.Full Surface.Json
+    lake env lean -j1 --run Pipeline/Ledger/SymmetryRun.lean --experimental-symmetry "$graphs" | tee "$RUNNER_TEMP/symmetry.log"
+    grep -q '^CONTROL rejected visitor-specific invariant' "$RUNNER_TEMP/symmetry.log"
+    grep -q '^CERTIFIED examples/museum_capacity.spock ticketed_entry ' "$RUNNER_TEMP/symmetry.log"
+    grep -q '^TOTAL certified=' "$RUNNER_TEMP/symmetry.log"
