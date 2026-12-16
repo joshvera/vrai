@@ -413,6 +413,8 @@ fragment-ci:
     log="$RUNNER_TEMP/fragment.log"
     (cd formal/Pipeline && just experimental-fragment "$exporter" complete) 2>&1 | tee "$log"
     python3 ci/fragment.py "$log" "$exporter"
+    (cd formal/Pipeline && lake env lean --version && just whole-model-refusals "$exporter" "$RUNNER_TEMP/refusals.jsonl")
+    test "$(wc -l < "$RUNNER_TEMP/refusals.jsonl")" -eq 264
     sha256sum -c "$RUNNER_TEMP/exporter.sha256"
     git diff --no-ext-diff --exit-code HEAD
 
