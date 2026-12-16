@@ -70,6 +70,10 @@ def corrupt(root: Path, fault: str) -> None:
         lines = early.read_text().splitlines(keepends=True)[:2]
         early.write_text("".join(lines + once.read_text().splitlines(keepends=True)[2:]))
         return
+    if fault == "wrong-prefix-count":
+        log = root / "seeds/early.log"
+        log.write_text(log.read_text().replace("('once', [6, 6, 3,", "('once', [6, 7, 3,"))
+        return
     if fault == "empty-rejection":
         log = root / "seeds/once.log"
         lines = log.read_text().splitlines(keepends=True)
@@ -145,6 +149,7 @@ def check(artifact: Path) -> None:
         "wrong-rejection": "seed rejection",
         "same-label": "seed rejection",
         "empty-rejection": "seed rejection",
+        "wrong-prefix-count": "seed rejection",
         "relabeled": "revision",
         "relabeled-l3": "revision",
         "untyped-trace": "trace",

@@ -143,7 +143,7 @@ directory, and uses the measured harness to recompute the table and decision.
 It does not launch Spock. The result matched `panel/summary.md` byte for byte.
 
 Run `just factored-replay-controls <artifact-directory>` with the same inputs.
-It first requires a clean replay, then checks seventeen independent corruptions
+It first requires a clean replay, then checks 22 corruption cases
 on disposable copies. On `b48c02b11fa276b18e5e334364318d9280a686a6`,
 `just factored-replay` exited 0 for each of three changes to the
 `dual-8-1-0` warm-up (`code: false`, `code: 0.0` or `timeout: true`).
@@ -154,10 +154,13 @@ Replay reconstructs the original checks only to verify the hosted source
 and seed hashes. Every sample must have the expected integer exit code,
 no timeout and a positive wall time at or below 300 seconds. Replay
 compares trace values by JSON type and checks the exact set of seed
-logs and exit records, including each mutant’s reported rejection.
+logs and exit records. It parses each rejection and checks its payload
+against the same seed-specific expectations as the live recipe.
 
-For run 49047515451 replay checks the extracted manifest against the
-published SHA-256 below before printing the decision. On `17e8d283`,
+Replay accepts only the revision and extracted manifest SHA-256 pinned
+in `replay.py` for run 49047515451. Renaming an archive and updating its
+metadata cannot select a different baseline or skip the manifest check.
+A new baseline needs an independently verified revision and digest. On `17e8d283`,
 changing L3 from 32 to 512 MiB and updating the summary to match produced
 `stop S` with exit 0. The coordinated edit now fails with exit 1 at the
 manifest check. The original 450 files still yield `continue to S experiment` (exit 0).
