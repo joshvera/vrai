@@ -569,6 +569,14 @@ The expression `(idx + 1) * best_len` can exceed the signed 64-bit range before
 division. The model deliberately leaves sizes unbounded. It does not declare an
 expected overflow.
 
+The temporal inventory keeps all 29 models added in Spock 0.18. For the 13 static-only
+models, `trcensus` uses `checkStatic` to resolve requests and compares their names with Rust
+IR. Only ordinary `accept` can supply a translated model. For the seven without concrete IR,
+`unlowered` pins both refusal messages and lists named safety requests from the source
+without giving either checker credit. Imports, spec expansion, laws, temporal requests
+and refinements cannot use that path. A missing IR for a successfully lowered model still
+fails. The four inline temporal requests in `ddmin` run through both CLIs.
+
 Phase A (no M3 dependency):
 
 - **D0, acceptance (one-sided).** On the corpus, Rust accepts ⇒ `check` accepts the model, marking

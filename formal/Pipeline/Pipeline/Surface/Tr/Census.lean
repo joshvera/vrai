@@ -54,10 +54,40 @@ private def lawRequests (file : _root_.Surface.File) : E (List Json) := do
     return Json.mkObj [("included", toJson included), ("name", toJson s!"{owner}<{inst}>::{c.law.name.text}"),
       ("alias", toJson s!"Laws::{c.ctor}"), ("offset", toJson c.law.span.lo)]
 
+/-- Both front ends refused a concrete model. Inventory direct, named safety
+requests from the source alone. Do not infer resolution or results from a
+missing IR. Anything needing imports, spec expansion or liveness fails closed. -/
+private def refusedRequests (g : _root_.Surface.Graph) (m why : String) : E Json := do
+  let [src] := g.files | throw s!"{m}: refused model has imports"
+  let .error err := accept g m | throw s!"{m}: accepted despite Rust refusal"
+  let rm ← (_root_.Surface.Check.resolveModel src.ast m).mapError (·.msg)
+  let mut claims := #[]
+  for entry in rm.entries do
+    let .set key value _ := entry | throw s!"{m}: unsupported entry in refused model"
+    if key.text == "invariants" || key.text == "step_properties" then
+      let kind := if key.text == "invariants" then "invariant" else "step_property"
+      for ref in listOf value do
+        let .mk (.path p) _ := ref | throw s!"{m}: expected a named safety request"
+        claims := claims.push <| Json.mkObj [("kind", toJson kind),
+          ("name", toJson (_root_.Surface.Pure.pathText p)), ("file", toJson g.entry)]
+    else unless ["init", "next", "constraints", "step_constraints", "deadlock", "expect",
+        "assumptions", "inductive"].contains key.text do
+      throw s!"{m}: unsupported setting {key.text} in refused model"
+  return Json.mkObj [("model", toJson m), ("claims", Json.arr claims),
+    ("leanRefusal", toJson err), ("rustRefusal", toJson why),
+    ("constrained", toJson (["constraints", "step_constraints"].any fun key =>
+      !(((settingIn rm.entries key).map listOf).getD []).isEmpty))]
+
 /-- Effective requests after inheritance, spec expansion and name resolution, before
 translation. The CLI only returns short names, so keep its alias separate. -/
 private def requests (g : _root_.Surface.Graph) (m : String) : E Json := do
-  let st ← (Front.run g m).mapError (fun e => s!"{m}: {e}")
+  if let some (some why) := g.lowered.lookup m then return ← refusedRequests g m why
+  -- Static-only types can resolve requests even when they have no proof layout.
+  -- The verdict below still comes from the ordinary, narrower `accept`.
+  let st ← match Front.run g m with
+    | .ok st => pure st
+    | .error _ =>
+      (_root_.Surface.Check.checkStatic g m (record := true)).mapError (fun e => s!"{m}: {e.msg}")
   let mut claims := #[]
   for (key, kind) in [("invariants", "invariant"), ("step_properties", "step_property"),
                        ("properties", "temporal")] do

@@ -89,6 +89,22 @@ class PropertyComparison(unittest.TestCase):
     def test_subset_is_investigative(self):
         self.assertIn("investigative subset", self.compare(only="mixed"))
 
+    def test_source_only_inventory_requires_both_refusals_and_all_claims(self):
+        source = (ROOT / "spock/examples/escrow_ghost.spock").read_text().split("model leaked_fee")[0]
+        self.source.write_text(source)
+        self.graphs()
+        model = ("conserved_escrow | model | unlowered constrained | unsupported:a `let` binds "
+                 "a name or a tuple of names; use `match` for the rest | unsupported:unsupported ghost fields")
+        claim = "conserved_escrow | invariant State::conserved | inventory" + " | unchecked:no concrete IR" * 2
+        self.compare([model, claim])
+        self.compare([model], error="invariant State::conserved")
+        for old in ("unsupported:a `let`", "unsupported:unsupported ghost fields"):
+            self.compare([model.replace(old, "ok"), claim], error="property regression")
+        self.compare([model.replace("unlowered", "run"), claim], error="no concrete IR")
+        self.source.write_text(source.replace("invariants =", "properties = [eventually(State::conserved)]; invariants ="))
+        self.graphs()
+        self.compare([model, claim], error="unsupported setting properties")
+
     def test_missing_model(self):
         self.compare([r for r in ROWS if not r.startswith("safety ")], error="specs/check.spock safety")
 
