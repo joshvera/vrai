@@ -253,3 +253,24 @@ fn mixed_cases_preserve_ordinary_files_and_manifest_entries() {
     assert!(compared > 0);
     run(d, &["cases", "check", "mixed"], 0);
 }
+
+#[test]
+fn let_initializer_edit_invalidates_a_still_satisfying_history_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let source = FORK.replace("self.#n == 3", "let hit = self.#n == 3; hit");
+    let original = cover(d, &source, &["--cases", "old"], 0);
+    run(d, &["cases", "check", "old"], 0);
+    let formatted = source.replace("self.#n == 3", "(self.#n  ==  3)");
+    let same = cover(d, &formatted, &[], 0);
+    assert_eq!(original["history"][1]["id"], same["history"][1]["id"]);
+    run(d, &["cases", "check", "old"], 0);
+    // The old path ends at 3 and still satisfies the weaker predicate.
+    // Only the change in goal identity can invalidate that old witness.
+    let edited = source.replace("self.#n == 3", "self.#n >= 2");
+    let changed = cover(d, &edited, &["--cases", "new"], 0);
+    run(d, &["cases", "check", "new"], 0);
+    run(d, &["cases", "check", "old"], 21);
+    assert_ne!(original["history"][1]["id"], changed["history"][1]["id"]);
+    assert_eq!(original["history"][0]["id"], changed["history"][0]["id"]);
+}
