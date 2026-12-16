@@ -241,8 +241,11 @@ fn check_stream_bytes(input: &[u8]) -> (i32, Vec<Value>) {
     (output.status.code().unwrap(), answers)
 }
 
+#[cfg(unix)]
 #[test]
 fn check_stream_fails_when_it_cannot_deliver_a_reply() {
+    use std::os::fd::AsFd as _;
+
     let init = json!({"state": Cache::default().state()});
     let flush =
         |cache: Cache| json!({"action": "State::flush", "args": [], "state": cache.state()});
@@ -263,7 +266,9 @@ fn check_stream_fails_when_it_cannot_deliver_a_reply() {
         let ack: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(ack["outcome"]["kind"], "took");
 
-        // Close the only reader before releasing the next event or EOF.
+        // Model a parallel test forking just before close. The child can hold
+        // this descriptor until exec, even with close-on-exec set.
+        let _inherited = output.get_ref().as_fd().try_clone_to_owned().unwrap();
         drop(output);
         if let Some(event) = trigger {
             writeln!(input, "{event}").unwrap();
