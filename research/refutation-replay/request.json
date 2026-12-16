@@ -1,0 +1,46 @@
+{
+  "schema": "experimental/refutation-replay/1",
+  "base": "7ec8ff3e15a7bc481f47def366422fc67339653e",
+  "root": "specs",
+  "entry": "specs/real_time_hour_clock.spock",
+  "source_sha256": "2f11e4225bdd3f02bafd34dd57225aaaeb83380e0fa2f6cbcb98a6bc6d5a2b58",
+  "imports": [],
+  "model": "mc",
+  "model_span": [1574, 1788],
+  "bindings": {"RHO": 1, "MAX_REAL": 5, "SECONDS_PER_HOUR": 2},
+  "binding_spans": [[1589, 1603], [1608, 1627], [1632, 1659]],
+  "bindings_sha256": "78745120d4c6ca68675089798218221b42463cc9a7388c10d6f0687db5c35367",
+  "claim": {
+    "module": "real_time_hour_clock",
+    "kind": "temporal",
+    "name": "State::error_temporal",
+    "type_arguments": [],
+    "request_span": [1763, 1784],
+    "body_span": [1487, 1564],
+    "body": "always((|s: State| s.now != 4) ==> eventually(always(|s: State| s.now != 4)))"
+  },
+  "settings": {
+    "init": "State::init", "next": "State::next",
+    "assumptions": ["rho_is_positive"], "deadlock": true,
+    "fairness": [], "constraints": [], "step_constraints": [], "symmetry": [], "view": null,
+    "search": "explicit-bfs", "backend": "VM", "workers": 1, "gpu": false,
+    "config": false, "cache": false, "ignore_expect": true, "max_distinct": null,
+    "coi": false, "por": false, "reduce": false, "sroa": false, "pack": false, "flat": false,
+    "live_kept_edges": 134217728
+  },
+  "spock": {
+    "revision": "2820aa0996ee7efcf5306a0b59ce1c318b0d0927",
+    "sha256": "1ffaa37dc257495182cc7e61d33aae8a6609c7c0fd82bf468d8497b1a8195cce",
+    "version": "spock 0.15.0 (unknown)"
+  },
+  "ast_dump": {
+    "revision": "8fa28feb63178f2a4ad68dd500343afe10a7ba20",
+    "sha256": "00ccd61189e35029b0788342a99b47e06ec644dfa1e4ece32939e8dd5c641f3a"
+  },
+  "environment": {"SPOCK_VM": "1", "SPOCK_SROA": "0", "SPOCK_PACK": "0", "SPOCK_FLAT": "0"},
+  "graph": ["specs/real_time_hour_clock.spock"],
+  "graph_sha256": "81544c9baf7894dfded3ed4780760a4c5eb5e86f931d5e36bb540164cde2c5a2",
+  "export": ["check", "--no-config", "--no-cache", "--no-gpu", "--workers", "1", "--model", "mc", "--ignore-expect", "--ir-json", "ir.json", "specs/real_time_hour_clock.spock"],
+  "ir_sha256": "579a4af9b346b5584400f6c44a2d4307c9e9f759ac0886d904e5972e172e516f",
+  "check": ["check", "--no-config", "--no-cache", "--no-gpu", "--workers", "1", "--model", "mc", "--ignore-expect", "--json", "specs/real_time_hour_clock.spock"]
+}

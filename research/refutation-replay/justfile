@@ -1,0 +1,12 @@
+# Experimental #177, Python 3.10+ standard library only.
+default:
+    @just --list
+
+replay directory="evidence":
+    @python3 -B replay.py --experimental {{quote(directory)}}
+
+test:
+    @python3 -B -m unittest -v test_replay
+
+reproduce spock ast out:
+    @python3 -B reproduce.py --experimental {{quote(spock)}} {{quote(ast)}} {{quote(out)}}
