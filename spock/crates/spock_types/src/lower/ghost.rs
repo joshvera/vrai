@@ -19,6 +19,41 @@ use spock_syntax::{Diagnostic, Span};
 use super::Lowerer;
 
 impl<'a> Lowerer<'a> {
+    /// Operation marks belong to actions, not call sites. A handler shared
+    /// across the ghost boundary cannot safely lose its marks.
+    pub(super) fn ghost_operations(
+        &self,
+        effects: &crate::lower::traits::TraitEffects,
+    ) -> Result<HashSet<ActionId>, Diagnostic> {
+        let mut handlers = HashMap::new();
+        let mut interfaces = HashMap::new();
+        for (st, index, interface) in &effects.fields {
+            let Some(fields) = struct_fields_of(&self.program, *st) else { continue };
+            let field = &fields[*index as usize];
+            let handler = match self.program.ty(field.ty) {
+                Type::Map(_, value) => *value,
+                _ => field.ty,
+            };
+            let ghost = field.is_ghost();
+            if handlers.insert(handler, ghost).is_some_and(|was| was != ghost)
+                || interfaces.insert(interface, ghost).is_some_and(|was| was != ghost)
+            {
+                return Err(ghost_err(
+                    &self.program,
+                    field.span,
+                    "a handler cannot serve both ghost and real carriers",
+                ));
+            }
+        }
+        Ok(effects
+            .ops
+            .iter()
+            .filter_map(|(id, site)| {
+                (interfaces.get(&site.interface) == Some(&true)).then_some(*id)
+            })
+            .collect())
+    }
+
     /// Checks that no action lets a `#field` ghost field influence guards, control flow,
     /// choice domains, or non-ghost state fields.
     pub(super) fn check_ghost_noninterference(
@@ -46,11 +81,24 @@ impl<'a> Lowerer<'a> {
                 direct.push((owner, ()));
             }
         });
-        let ghost_info = GhostInfo { definitions: deps.propagate(direct), steps_to_ghost };
+        let ghost_info =
+            GhostInfo { definitions: deps.propagate(direct), steps_to_ghost, ops: &self.ghost_ops };
 
         for (idx, action) in self.program.actions.iter().enumerate() {
             let aid = ActionId(idx as u32);
             if steps_to_ids.contains(&aid) {
+                continue;
+            }
+            if self.ghost_ops.contains(&aid) {
+                // The whole result is ghost. Internal decisions may read ghost
+                // data but must yield exactly once and cannot call real ops.
+                if !self.program.step_is_det_total(&action.body) {
+                    return Err(ghost_err(
+                        &self.program,
+                        action.span,
+                        "a ghost operation must be deterministic and total",
+                    ));
+                }
                 continue;
             }
             let mut tainted = HashSet::new();
@@ -106,7 +154,8 @@ fn struct_fields_of(p: &Program, id: TypeId) -> Option<&[ir::Field]> {
     }
 }
 
-struct GhostInfo {
+struct GhostInfo<'a> {
+    ops: &'a HashSet<ActionId>,
     definitions: HashMap<Dependency, ()>,
     steps_to_ghost: HashSet<ActionId>,
 }
@@ -258,7 +307,7 @@ fn builtin_inspects_ghost(p: &Program, b: ir::Builtin, args: &[Expr]) -> bool {
 /// if any index before a ghost field or the final value of a non-ghost field is tainted.
 fn check_update_path(
     p: &Program,
-    info: &GhostInfo,
+    info: &GhostInfo<'_>,
     mut cur_ty: Ty,
     steps: &[PathStep],
     val: &Expr,
@@ -308,7 +357,12 @@ fn check_update_path(
     None
 }
 
-fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<LocalId>) -> bool {
+fn expr_is_tainted(
+    p: &Program,
+    info: &GhostInfo<'_>,
+    e: &Expr,
+    tainted: &HashSet<LocalId>,
+) -> bool {
     match &e.kind {
         K::Bool(_)
         | K::Int(_)
@@ -447,7 +501,7 @@ fn expr_is_tainted(p: &Program, info: &GhostInfo, e: &Expr, tainted: &HashSet<Lo
 
 fn domain_is_tainted(
     p: &Program,
-    info: &GhostInfo,
+    info: &GhostInfo<'_>,
     d: &ir::Domain,
     tainted: &HashSet<LocalId>,
 ) -> bool {
@@ -463,7 +517,7 @@ fn domain_is_tainted(
 /// - Branch conditions (`if`, `match`) deciding the returned state must NOT depend on ghost state.
 fn check_return_expr(
     p: &Program,
-    info: &GhostInfo,
+    info: &GhostInfo<'_>,
     e: &Expr,
     tainted: &HashSet<LocalId>,
 ) -> Result<(), Diagnostic> {
@@ -550,7 +604,7 @@ fn check_return_expr(
 
 fn check_step(
     p: &Program,
-    info: &GhostInfo,
+    info: &GhostInfo<'_>,
     step: &Step,
     tainted: &mut HashSet<LocalId>,
 ) -> Result<(), Diagnostic> {
@@ -614,6 +668,13 @@ fn check_step(
                 check_step(p, info, arm, tainted)?;
             }
             Ok(())
+        }
+        Step::Bind { local, action, then, .. } if info.ops.contains(action) => {
+            // Includes both components of (handler, result). Projection and
+            // destructuring propagate this through the ordinary local rules.
+            let mut next = tainted.clone();
+            next.insert(*local);
+            check_step(p, info, then, &mut next)
         }
         Step::Bind { args, then, .. } => {
             for a in args {
