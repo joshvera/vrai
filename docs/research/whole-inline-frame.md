@@ -1,8 +1,8 @@
 # A checked frame for models with inline actions (#248)
 
-**Proposed for statement review.** Six more models would reach record checks
-with the current request grammar. Keep the named-spec case, including
-`lock.two_procs`, unchanged.
+[Records.FromInline](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Inline.lean)
+adds six candidates at the record check. The named-spec case, including
+`lock.two_procs`, is unchanged.
 
 ## Effective spec and checked identity
 
@@ -20,9 +20,9 @@ and exact equality of source and checked entries. For each action and predicate
 check its unit-zero path span in `resAt`, declaration and unit in `fnDefs`, and
 source header. Selection uses no translator result or target term.
 
-## Proposed statement
+## Statement
 
-Add `FromInline` as a [Whole.Records frame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean).
+Use `FromInline` as a [Whole.Records frame](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Requests.lean).
 Require `p.unit = 0` and `mo.entries = p.entries`. The latter fixes the order
 to `init`, `next`, optional constraints, optional invariants and optional
 deadlock. Reject extra entries, even empty fairness. Prove
@@ -63,3 +63,14 @@ inputs. The six survivors raise the projected record-check count from 47 to
 `sliding_puzzles.klotski`, `two_phase_handshake.mc`). Two disable it
 (`fair_recovery.plant`, `packet_sequence.wrapped`). The projection stops before
 layout and body coverage. The existing whole-model filter still admits 0/264.
+
+## Regression gate
+
+[WholeInlineTest](../../formal/Pipeline/scripts/WholeInlineTest.lean) in
+`whole-model-refusals` checks the same inventory, all refusal counts, the six
+model identities and their deadlock settings. Of 264 rows, 47 named and six
+inline reach record checks. `Inline.counterSlot` proves a necessary condition
+for the fixture grammar. The checker must identify a record with exactly a
+Nat field followed by a Bool field. Zero of the six have that layout. The
+test stops for body analysis if any gains it. Other grammars are outside
+this count.
