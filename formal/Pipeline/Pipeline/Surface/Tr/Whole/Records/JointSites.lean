@@ -22,12 +22,12 @@ theorem recorded_effective (cx : Cx) (u : Nat) (s : Span) :
     recorded cx.st (effective cx.st (some cx.key) u s) = cx.resAtRec u s := by
   unfold Cx.resAtRec effective
   cases h : cx.st.monoRes.get? (cx.key,u,s.lo,s.hi) <;>
-    simp [h,Option.filter,recorded,Option.orElse]
+    simp only [Option.filter,h,Option.isSome,Bool.false_eq_true,↓reduceIte,recorded,Option.orElse]
 
 inductive Part where
   | expr (e : SExpr)
   | block (b : SBlock)
-  | ty (t : TypeExpr)
+  | ty (t : _root_.Surface.TypeExpr)
   | pat (p : _root_.Surface.Pattern)
   | domain (b : SBinder)
   | entry (e : _root_.Surface.ModelEntry)
@@ -301,16 +301,18 @@ def target (st : Check.St) (w : Work) : Option Target := do
           | .expr (.mk (.field ..) _) => w.fuel - 1
           | _ => w.fuel - 2
         w.body .inlineFn fuel f
-    let child := { body with unit := u, inst := some k, active := k::w.active,
-                   stamp := some (k,u,f.span.lo,f.span.hi,some k,body.mode) }
+    let child := { body with
+      unit := u, inst := some k, active := k::w.active,
+      stamp := some (k,u,f.span.lo,f.span.hi,some k,body.mode) }
     return ⟨k,f.span,child,f.kind == .fn⟩
   | .const k =>
     let d ← st.consts.get? k
     let e ← d.value
     let loc := d.item.span
     let value := w.expression st .trDest (w.fuel - 2) e
-    let child := { value with unit := d.valueUnit, scope := [], active := k::w.active,
-                   stamp := some (k,d.valueUnit,loc.lo,loc.hi,w.inst,value.mode) }
+    let child := { value with
+      unit := d.valueUnit, scope := [], active := k::w.active,
+      stamp := some (k,d.valueUnit,loc.lo,loc.hi,w.inst,value.mode) }
     return ⟨k,loc,child,false⟩
   | _ => none
 
