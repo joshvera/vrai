@@ -1,6 +1,6 @@
 import Lean.CoreM
 import Pipeline.Ledger.Symmetry
-import Pipeline.Ledger.SymmetryProof
+import Pipeline.Ledger.SymmetryRefinement
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Sym
 import Pipeline.Surface.Tr.Full
@@ -10,7 +10,7 @@ namespace Pipeline.Ledger.Symmetry
 open TypedTLA Pipeline.Surface.Tr
 
 #eval show Lean.CoreM Unit from do
-  for name in [``quotient, ``hasSelector, ``predicates] do
+  for name in [``quotient, ``hasSelector, ``predicates, ``refinementPredicates] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
@@ -18,7 +18,7 @@ open TypedTLA Pipeline.Surface.Tr
     IO.println s!"{name} depends on axioms {axioms.toList}"
 
 /-- Bound the full, unreduced exploration. A cutoff always fails certification. -/
-def limit : Nat := 4096
+def limit : Nat := 16384
 
 def cover (M : Model) : Except String VTree := do
   let states ← searchC M limit
@@ -48,11 +48,17 @@ def controls (M : Model) (t : VTree) (gs : List Swap) : IO Unit := do
       !check { M with next := .req p M.next } t gs &&
       !check { M with stepProps := [.mem (.atomLit (atomOf 1 0)) (.var "next")] } t gs do
     throw <| IO.userError "asymmetric init, next or step property escaped"
+  let identity : Refinement := ⟨M, .var "self"⟩
+  unless refineCheck identity M t gs &&
+      !refineCheck ⟨{ M with init }, .var "self"⟩ M t gs &&
+      !refineCheck ⟨{ M with next := .req p M.next }, .var "self"⟩ M t gs do
+    throw <| IO.userError "mapped initial or step predicate control failed"
+  IO.println "CONTROL accepted identity mapping and rejected asymmetric mapped init and step"
   IO.println "CONTROL rejected visitor-specific invariant (true -> false), incomplete cover and empty generators"
   IO.println "CONTROL rejected masked and second-generator violations, asymmetric init, next and step property"
 
 def translate (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
-    (r : Lean.Json) : Except String (TFull × List Swap) := do
+    (r : Lean.Json) : Except String (TFull × List Swap × List (String × Refinement)) := do
   let st ← Surface.Front.run graph name
   let (st, blocks) ← symSt st
   let names := ((setting st "symmetry").map listOf).getD [] |>.map pathLast
@@ -72,9 +78,22 @@ def translate (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
   let M := f.model.M
   let invs ← r.getObjValAs? (List String) "invariant"
   let steps ← r.getObjValAs? (List String) "step_property"
-  let qualify := fun n => f.state ++ "::" ++ n
-  unless invs == (f.invNames.filter (· != Surface.typesName)).map qualify &&
-      steps == f.stepPropNames.map qualify && f.invNames.length == M.invs.length &&
+  let resolved := fun k => ((setting st k).map listOf).getD [] |>.mapM fun e => do
+    return (← refFn st e).2.2
+  let rs := (entriesOf st).flatMap fun | .refines xs _ => xs | _ => []
+  let refs ← rs.zipIdx.mapM fun (x,i) => do
+    let target := _root_.Surface.Check.pathText x.spec
+    let mapping := _root_.Surface.Check.pathText x.map
+    let a ← trRefine st i
+    unless a.model.M = M do throw "refinement concrete model mismatch"
+    return (s!"refines {target} via {mapping}", Refinement.mk a.spec a.map.e)
+  let labels := refs.map Prod.fst
+  unless (← r.getObjValAs? (List String) "refinement") == labels &&
+      st.refined.size == labels.length &&
+      (← r.getObjValAs? (List String) "temporal") == labels.map (· ++ ": initial states") do
+    throw "unsupported temporal request or refinement inventory mismatch"
+  unless invs == (← resolved "invariants") && steps == (← resolved "step_properties") ++ labels &&
+      f.invNames.length == M.invs.length &&
       f.stepPropNames.length == M.stepProps.length &&
       f.constraintNames.length == M.constraints.length &&
       f.stepConstraintNames.length == M.stepConstraints.length &&
@@ -84,18 +103,18 @@ def translate (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
   let gs := generators blocks
   unless !gs.isEmpty && gs.eraseDups.length == (d.factors.map fun f => f.2 - 1).sum do
     throw "incomplete generating set"
-  return (f, gs)
+  return (f, gs, refs)
 
 def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
     (r : Lean.Json) : IO Bool := do
   let failRow := fun (why : String) => do
     IO.println s!"FAILING {d.key} | {why}"
     pure false
-  let (f,gs) ← match translate graph name d r with
+  let (f,gs,refs) ← match translate graph name d r with
     | .ok x => pure x
     | .error why => return ← failRow why
   let M := f.model.M
-  IO.println s!"CHECK {d.key} generators={gs} inv={f.invNames} steps={f.stepPropNames} constraints={f.constraintNames} fairness={M.fairness.length}"
+  IO.println s!"CHECK {d.key} generators={gs} inv={f.invNames} steps={f.stepPropNames} constraints={f.constraintNames} fairness={M.fairness.length} mapped={refs.map Prod.fst}"
   -- Exercise every generator at the roots even when the full cover will
   -- exceed the bound. This partial check can only reject.
   let roots := initsC M
@@ -105,6 +124,8 @@ def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
       return ← failRow s!"{g} initial states or initial predicates"
     unless roots.all (rawTests M g) do
       return ← failRow s!"{g} initial outgoing transitions or edge predicates"
+    for (label,a) in refs do
+      unless roots.all (refineAt a M g) do return ← failRow s!"{g} initial {label}"
   IO.println s!"ROOTS {d.key} passed {gs.length} generators on {roots.length} initial candidates"
   let t ← match cover M with
     | .ok x => pure x
@@ -119,11 +140,11 @@ def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
       if !stable M t g then return ← failRow s!"{g} admitted graph or local safety"
     return ← failRow "assumption or empty generators"
   if d.key == "examples/museum_capacity.spock ticketed_entry" then controls M t gs
-  let refs ← IO.ofExcept (r.getObjValAs? (List String) "refinement")
-  let temps ← IO.ofExcept (r.getObjValAs? (List String) "temporal")
-  let other := f.ignored.filter fun k => k != "symmetry" && k != "expect"
-  if !refs.isEmpty || !temps.isEmpty || !other.isEmpty || !f.props.isEmpty || !f.propErrs.isEmpty then
-    return ← failRow s!"{size} states passed safety checks, additional requests unsupported {other} {refs} {temps}"
+  for (label,a) in refs do
+    unless refineCheck a M t gs do return ← failRow s!"{size} states, mapped predicates or unsupported fairness/constraints in {label}"
+  let other := f.ignored.filter fun k => k != "symmetry" && k != "expect" && k != "refines"
+  if !other.isEmpty || !f.props.isEmpty || !f.propErrs.isEmpty then
+    return ← failRow s!"{size} states passed safety checks, additional requests unsupported {other}"
   IO.println s!"CERTIFIED {d.key} | states={size} generators={gs.length}"
   return true
 
