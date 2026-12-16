@@ -1,6 +1,7 @@
 """Run the experimental F0020 fixtures against a freshly audited Pipeline checkout."""
 import argparse
 from collections import Counter
+from copy import deepcopy
 import os
 from pathlib import Path
 import shutil
@@ -26,6 +27,7 @@ def export(base: Path, out: Path) -> None:
                     "--example", "ast_dump", "--example", "ir_dump"], cwd=spock, check=True)
     entries = sorted(str(path.relative_to(spock)) for folder in ("examples", "specs")
                      for path in (spock / folder).rglob("*.spock"))
+    r.expect(len(entries), 153, "pinned corpus size")
     (out / "ir").mkdir()
     for name, arg, dest in (("ast_dump", "--inventory", "corpus.jsonl"),
                             ("ir_dump", out / "ir", "exports.jsonl")):
@@ -65,28 +67,38 @@ def check_result(row: r.JsonObject, verdict: r.JsonObject, code: int, improved: 
                              for part in row["spikeDifferences"]])
     # The inventory retains the classification, not the two full printed terms.
     # The eight compared models also get exact diagnostic checks in check_fixtures.
-    for result in (verdict, verdict["proved"]):
+    normalized = deepcopy(verdict)
+    for result in (normalized, normalized["proved"]):
         for diff in result.get("diffs", []):
             r.expect(set(diff), {"part", "diff"}, f"{name} difference")
             text = diff.pop("diff")
             if not isinstance(text, str) or not text:
                 raise ValueError(f"{name}: empty diagnostic")
             diff["diagnostic"] = "normalisation" if text == "normalisation" else "structural"
-    r.match_observation(verdict, wanted, name)
+    r.match_observation(normalized, wanted, name)
+
+
+def check_census(census: list[r.JsonObject], names: list[str]) -> None:
+    *entries, summary = census
+    r.match_observation(summary, dict(models=len(names), accepted=len(names),
+                                      spock_refuses=0, accepted_spock_refuses=0), "census")
+    observed = []
+    for entry in entries:
+        if "entry" in entry and "requests" in entry and "model" not in entry:
+            continue  # trcensus also prints a declaration inventory for each file.
+        r.expect(entry.get("ok"), True, f"unexpected census refusal {entry.get('spec')}")
+        observed.append(f"{entry['spec']} {entry['model']}")
+    r.expect(sorted(observed), names, "accepted census identities")
 
 
 def sweep(pipeline: Path, out: Path, rows: list[r.JsonObject], improved: set[str]) -> None:
     graphs = out / "corpus.jsonl"
     census = r.checked(r.run([pipeline, "trcensus", graphs]))
     (out / "census.jsonl").write_bytes(census)
-    *entries, summary = r.decode(census, "census")
-    for key in ("models", "accepted"):
-        r.expect(summary[key], len(rows), key)
-    r.expect(summary["accepted_spock_refuses"], 0, "translator only")
     names = sorted(row["model"] for row in rows)
-    r.expect(sorted(f"{e['spec']} {e['model']}" for e in entries if e.get("ok") is True),
-             names, "accepted census identities")
+    check_census(r.decode(census, "census"), names)
     exports = r.decode((out / "exports.jsonl").read_bytes(), "exports")
+    r.expect(len(exports), len(names), "IR export count")
     r.expect(sorted(f"{e['spec']} {e['model']}" for e in exports if "error" not in e),
              names, "IR identities")
     r.expect(sorted(p.name for p in (out / "ir").iterdir()),
