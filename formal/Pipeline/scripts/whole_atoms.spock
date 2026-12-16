@@ -1,0 +1,23 @@
+type Color;
+type Peer;
+struct Cell { mark: Color }
+impl Cell {
+    action start() -> Cell { any x: Color { Cell { mark: x } } }
+    action keep(self) -> Cell { self }
+    fn yes(self) -> Bool { true }
+}
+model small {
+    type Peer = {shared, other};
+    type Color = {red, shared};
+    init = Cell::start;
+    next = Cell::keep;
+    invariants = [Cell::yes, Cell::yes];
+}
+model large {
+    type Peer = {shared, other};
+    type Color = {red, shared, blue};
+    init = Cell::start;
+    next = Cell::keep;
+    invariants = [Cell::yes, Cell::yes];
+    deadlock = false;
+}
