@@ -182,6 +182,8 @@ whole-model-refusals exporter output: experimental-whole-batch
     dump=$(realpath {{quote(exporter)}})
     (cd scripts/whole2 && "$dump" suite.spock) > "$tmp/suite"
     just whole-model-graphs "$dump" > "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.TideFerry.Census
+    lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.RangeState.Census
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
     lake env lean -j1 --run scripts/Whole2Test.lean "$tmp/graphs" "$tmp/observations" "$tmp/suite" | tee "$tmp/controls"
