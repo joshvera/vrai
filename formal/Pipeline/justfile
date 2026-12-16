@@ -174,6 +174,17 @@ experimental-whole-batch:
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
 
+# Experimental #248. Check stateless assembly and the assumption mutations.
+experimental-sums-even:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.SumsEven.Census
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/SumsEvenTest.lean | tee "$log"
+    grep -Fxq 'Verified sums_even axiom reports' "$log"
+    grep -Fxq 'Checked sums_even mutations and child override' "$log"
+
 # Run the baseline feature census and inspect every new two-action candidate.
 whole-model-refusals exporter output: experimental-whole-batch
     #!/usr/bin/env bash
@@ -189,14 +200,33 @@ whole-model-refusals exporter output: experimental-whole-batch
     "$dump" scripts/whole_model.spock > "$tmp/frame-example"
     lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/frame-example" | tee "$tmp/frame"
     grep -Fxq '47/264 reached record checks with matching checker identities' "$tmp/frame"
-    lake build Pipeline.Surface.Tr.RangeState.Census
+    lake build Pipeline.Surface.Tr.RangeState.Census Pipeline.Surface.Tr.SumsEven.Census
+    lake env lean -j1 --run scripts/SumsEvenTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl | tee "$tmp/sums"
+    grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.Families.RecordMatchModel Pipeline.Surface.Tr.Families.Flat Pipeline.Surface.Tr.Whole.Example
+    lake env lean -j1 scripts/RecordMatchTest.lean | tee "$tmp/record-match"
+    grep -Fxq 'Verified 12 record and match results' "$tmp/record-match"
+    grep -Fxq 'Verified 19 record and match axiom reports' "$tmp/record-match"
+    # RecordMatch.excluded applies to both grammars. Stop on any prefilter survivor.
+    "$dump" scripts/whole_model.spock > "$tmp/record-example"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/record-example" | tee "$tmp/record-models"
+    grep -Fxq '0/264 admitted, every model fails a proved necessary condition' "$tmp/record-models"
+    echo 'Whole.Tests with record and match actions, 0/264 before, 0/264 after, delta 0'
     lake env lean -j1 --run scripts/Whole2Test.lean "$tmp/graphs" "$tmp/observations" "$tmp/suite" | tee "$tmp/controls"
     grep -Fxq 'Checked fair_recovery.plant and missing-call control' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: wrong move_to body' "$tmp/controls"
+    lake build Pipeline.Surface.Tr.Families.BooleanModel Pipeline.Surface.Tr.Whole.Example
+    lake env lean -j1 scripts/BooleanTest.lean | tee "$tmp/boolean"
+    grep -Fxq 'Verified Boolean rules, 7 audits, truth tables, overflow and fuel boundary' "$tmp/boolean"
+    # Boolean.excluded applies to both grammars. Stop on any prefilter survivor.
+    "$dump" scripts/whole_model.spock > "$tmp/boolean-example"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/boolean-example" | tee "$tmp/boolean-models"
+    grep -Fxq '0/264 admitted, every model fails a proved necessary condition' "$tmp/boolean-models"
+    echo 'Whole.Actions with Boolean predicates, 0/264 before, 0/264 after, delta 0'
     python3 -B ../../docs/research/whole_model.py "$tmp/graphs" "$tmp/observations" ../../research/translation-gaps/inventory.jsonl {{quote(output)}}
 
 # Experimental #248. Exercise pure calls and the collection receiver bridge.
@@ -225,6 +255,7 @@ experimental-preservation:
     just experimental-binders
     just experimental-whole-model
     just experimental-whole-batch
+    just experimental-sums-even
     just experimental-calls
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
