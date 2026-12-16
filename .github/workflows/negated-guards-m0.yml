@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   baseline:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
