@@ -223,6 +223,22 @@ a child overriding an inherited value. `whole-model-refusals` checks the
 parser graph and recording facts before counting this instance separately
 from the two-action filter. Synthetic models never enter the count.
 
+**Experimental recursive assumption (#248).**
+[CarTalk.complete](../formal/Pipeline/Pipeline/Surface/Tr/CarTalk/Model.lean)
+uses the same stateless assembly for `specs/car_talk_puzzle.spock model_1`.
+Given a successful recording check and explicit table facts, it proves
+acceptance and exact typed translation of the effective tuple equality.
+Both calls to `pow` inline once. Their recursive bodies unpack the argument
+pair under fresh names. The exponents, expected pair, base case, decrement
+and multiplication or addition can vary at fixed source sites.
+
+`experimental-sums-even` audits both proofs. `whole-model-refusals` checks
+the parser graph, recording facts and translated result, then runs mutations
+including a separate selection of a modified sibling. Only the original
+`model_1` counts. Its expression uses literals independently of the effective
+bindings of `N` and `P`. Translation establishes neither termination nor
+the truth of the equality.
+
 The [diagnostic](research/whole_model.py) records all applicable baseline
 structural refusals and feature families per model. It follows effective
 settings and reachable helper bodies. The 229 spec-count refusals comprise

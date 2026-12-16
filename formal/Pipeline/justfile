@@ -173,15 +173,16 @@ experimental-whole-batch:
     grep -Fxq 'Verified 21 batch axiom reports' "$log"
     grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
 
-# Experimental #248. Check stateless assembly and the assumption mutations.
+# Experimental #248. Audit both stateless proofs and check the sums_even mutations.
 experimental-sums-even:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.SumsEven.Census
+    lake build Pipeline.Surface.Tr.CarTalk.Census
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/SumsEvenTest.lean | tee "$log"
     grep -Fxq 'Verified sums_even axiom reports' "$log"
+    grep -Fxq 'Verified car_talk_puzzle axiom reports' "$log"
     grep -Fxq 'Checked sums_even mutations and child override' "$log"
 
 # Run the baseline feature census and inspect every new two-action candidate.
@@ -195,9 +196,10 @@ whole-model-refusals exporter output: experimental-whole-batch
     just whole-model-graphs "$dump" > "$tmp/graphs"
     lake build Pipeline.Surface.Tr.TideFerry.Census
     lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
-    lake build Pipeline.Surface.Tr.RangeState.Census Pipeline.Surface.Tr.SumsEven.Census
+    lake build Pipeline.Surface.Tr.RangeState.Census Pipeline.Surface.Tr.CarTalk.Census
     lake env lean -j1 --run scripts/SumsEvenTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl | tee "$tmp/sums"
     grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"
+    grep -Fxq '264 models, 1 car_talk_puzzle instance: [specs/car_talk_puzzle.spock model_1]' "$tmp/sums"
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
     lake build Pipeline.Surface.Tr.LiveClock.Census
     lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
