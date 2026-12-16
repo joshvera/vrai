@@ -12,7 +12,7 @@ fragment-build:
         Pipeline.Surface.Tr.FragmentChoicePredicates \
         Pipeline.Surface.Tr.FragmentChoicePrefix Pipeline.Surface.Tr.FragmentGuardChoice \
         Pipeline.Surface.Tr.Preservation.GuardedBuilder Pipeline.Surface.Tr.Preservation.BodyBudget \
-        Pipeline.Surface.Tr.Preservation.Witness Surface.Json
+        Pipeline.Surface.Tr.Preservation.Witness Pipeline.Surface.Tr.Reading Surface.Json
 
 # For an already built, matching Lean environment.
 fragment-check exporter mode="complete":

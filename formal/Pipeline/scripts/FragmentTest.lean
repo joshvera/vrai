@@ -1,5 +1,6 @@
 import Lean
 import Surface.Json
+import Pipeline.Surface.Tr.Reading
 import Pipeline.Surface.Tr.FragmentComplete
 import Pipeline.Surface.Tr.FragmentReceiverWitness
 import Pipeline.Surface.Tr.FragmentReceiverConjunction
@@ -4783,6 +4784,22 @@ private def checkCallerCapture (exporter : String) : IO Unit := do
       failures := failures.push s!"{file}: {err}"
   ensure failures.isEmpty (String.intercalate "\n" failures.toList)
 
+open TypedTLA in
+private def checkEffectCapture (exporter : String) : IO Unit := do
+  let g ← parsed exporter "scripts/capture-effect.spock"
+  let expected : Val := .pair
+    (.map [(.int 0, .bool false), (.int 1, .bool false), (.int 2, .bool false)])
+    (.set [.pair (.int 1) (.bool false)])
+  for fx in [false, true] do
+    let r ← IO.ofExcept (trReading fx g "bag")
+    let m := r.model
+    let ([init], false) := evalActionM m.cfg (fun _ => none) m.init
+      | throw (IO.userError "expected one initial token-ring state")
+    let step := evalActionM m.cfg (ValEnv.extend (fun _ => none) "self" init) m.next
+    let placed ← IO.ofExcept (r.place expected)
+    ensure (step == ([placed], false)) s!"effect={fx}: expected {repr placed}, got {repr step}"
+  IO.println "Verified send clears node 0 while the handler sends to node 1"
+
 private def edit (g : Graph) (change : Item → Item) : Graph :=
   { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items.map change⟩ } }
 
@@ -5074,6 +5091,7 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError "expected --experimental-fragment EXPORTER complete|controls")
   ensure (["controls", "complete"].contains mode) "expected controls or complete"
   checkCallerCapture exporter
+  checkEffectCapture exporter
   let capture ← fixture exporter "capture" (some (Witness.graph "__s"))
   let limit ← fixture exporter "bounds"
   let control := Witness.graph "val"
