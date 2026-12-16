@@ -124,7 +124,7 @@ class FreezeGate(unittest.TestCase):
         subprocess.run(
             ["bash", "-eo", "pipefail", "-c", textwrap.dedent(step)],
             env={**os.environ, "BASE": base, "SOURCE": head,
-                 "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(out)},
+                 "GITHUB_EVENT_NAME": event, "GITHUB_SHA": head, "GITHUB_OUTPUT": str(out)},
             cwd=self.repo, capture_output=True, text=True, timeout=20, check=True)
         return out.read_text().strip()
 
@@ -157,9 +157,22 @@ class FreezeGate(unittest.TestCase):
         (self.repo / "justfile").write_text("new:\n    echo new\n")
         self.assertEqual(self.decision(moved, self.commit()), "changed=false")
 
+    def test_merge_group_uses_the_whole_range_and_checks_the_memo_tree(self) -> None:
+        base = self.commit()
+        self.pin.write_text("queued change")
+        first = self.commit()
+        (self.repo / "README.md").write_text("second PR")
+        head = self.commit()
+        self.assertEqual(self.decision(base, head, "merge_group"), "changed=true")
+        self.assertEqual(self.decision(first, head, "merge_group"), "changed=false")
+        # A checkout of the wrong head must stop before computing memo keys.
+        self.git("checkout", "-q", "--detach", first)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decision(base, head, "merge_group")
+
     def test_incomplete_history_cannot_report_unchanged(self) -> None:
         base = self.commit()
-        for event in ("pull_request", "push"):
+        for event in ("pull_request", "push", "merge_group"):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.decision("0" * 40, base, event)
         (self.repo / ".git/shallow").write_text(base + "\n")
