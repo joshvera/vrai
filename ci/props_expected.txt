@@ -615,7 +615,7 @@ specs/majority.spock three_values | model | no-temporal fair=1/1/1 bindings=d62e
 specs/majority.spock three_values | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/majority.spock three_values | invariant State::correct | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/majority.spock three_values | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
-specs/mc_reachability.spock graph_7 | model | slow fair=1/1/1 bindings=4066dbe065ac9c53e3b7fc9e410d92bd9bbb9b97776b265763903793e4c8a546 | unchecked:slow | unchecked:slow
+specs/mc_reachability.spock graph_7 | model | slow fair=1/1/1 bindings=f0d42818b895fa27d0d9cb529cf78aa30b0d8f8be5ed39c02dc333b28a5f725b | unchecked:slow | unchecked:slow
 specs/mc_reachability.spock graph_7 | temporal State::termination | slow | unchecked:slow | unchecked:slow
 specs/mc_reachability.spock graph_7 | temporal State::live | slow | unchecked:slow | unchecked:slow
 specs/missionaries_and_cannibals.spock three_each | model | no-temporal fair=0/0/0 bindings=b455cf46fafeb06a3a6c41ad300786c7a4eeacf25c1d4bfb70d5b286b9c186fe | unchecked:no-temporal | unchecked:no-temporal
@@ -857,7 +857,7 @@ specs/tcommit.spock three_rms | invariant State::consistent | inventory | unchec
 specs/tcp.spock two_peers | model | blocked fair=1/2/2 bindings=b7a58f9d99eede07f75045c3a28a6502edf2a37c8c5ac9daf9bbb51b01940f9b constrained | unsupported:constraints not supported | unchecked:blocked
 specs/tcp.spock two_peers | invariant State::inv | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/tcp.spock two_peers | temporal State::prop | blocked | unsupported:constraints not supported | unchecked:blocked
-specs/tlcmc.spock graph_7 | model | run fair=1/1/1 bindings=b76c26cccfa88996ad27acf9ab705f6fa8dfed3bdc97dc2cce6b2c1ebb548456 | ok | ok
+specs/tlcmc.spock graph_7 | model | run fair=1/1/1 bindings=3d2b62533945e8cd99a7b3eadf521df4ac43a620fe42d55c5688c47fc0cf5c93 | ok | ok
 specs/tlcmc.spock graph_7 | invariant State::initials_explored | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/tlcmc.spock graph_7 | temporal State::termination | run | established | established:engine report
 specs/tlcmc.spock graph_7 | temporal State::live | run | established | established:engine report
