@@ -145,6 +145,15 @@ against the translator at `d8c90c30`. It reports exact matches separately
 from changes to bound names and checks that both captured fairness cases
 fail the comparison.
 
+Effect substitution puts the suspended workload under handler bindings.
+The translator reserves the handler's hidden names for init, next and
+fairness, including nested actions. Both translation and the direct reading
+check `wfB` and `fwfB` before exposing the substituted model. In
+[capture-effect.spock](../formal/Pipeline/scripts/capture-effect.spock),
+`experimental-fragment` checks that both readings clear node 0 while
+the handler sends to node 1. It also checks that a typed collision in
+either next or fairness prevents a direct reading.
+
 **Experimental graph batches (#248).** [Whole2.combined](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Composition.lean)
 runs `accept` in input order and pairs every output with the corresponding
 source request. [Job.original](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Batch.lean)

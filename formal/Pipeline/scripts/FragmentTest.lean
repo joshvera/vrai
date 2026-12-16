@@ -4798,6 +4798,26 @@ private def checkEffectCapture (exporter : String) : IO Unit := do
     let step := evalActionM m.cfg (ValEnv.extend (fun _ => none) "self" init) m.next
     let placed ← IO.ofExcept (r.place expected)
     ensure (step == ([placed], false)) s!"effect={fx}: expected {repr placed}, got {repr step}"
+  -- Typing alone does not exclude handler names. Exercise both reading
+  -- guards directly, bypassing the translator's choice of fresh names.
+  let (st, file) ← IO.ofExcept (Pipeline.Surface.Tr.front g "bag")
+  let t ← IO.ofExcept (trFx st (← IO.ofExcept file) "bag")
+  let bad : Pipeline.FAct := .letAct Pipeline.hV (.boolLit true) (.any [])
+  have typed : Pipeline.FActTyped t.O .empty (Pipeline.Model.selfTy t.W) bad t.W :=
+    .letAct .boolLit .anyNil
+  let stepCollision : TFx := { t with
+    F := { t.F with next := bad }
+    ok := ⟨t.ok.ops, t.ok.init, typed, t.ok.invs, t.ok.hinvs, t.ok.fairness, t.ok.assumes⟩ }
+  let fairCollision : TFx := { t with
+    F := { t.F with fairness := [(false, bad)] }
+    ok := ⟨t.ok.ops, t.ok.init, t.ok.next, t.ok.invs, t.ok.hinvs, by
+      intro f hf
+      rcases List.mem_singleton.mp hf with rfl
+      exact typed, t.ok.assumes⟩ }
+  ensure (!stepCollision.F.wfB && stepCollision.F.fwfB &&
+    fairCollision.F.wfB && !fairCollision.F.fwfB) "expected independent handler collisions"
+  for invalid in [stepCollision, fairCollision] do
+    ensure (Reading.ofTrFx st invalid matches .error _) "unsafe substitution exposed as a reading"
   IO.println "Verified send clears node 0 while the handler sends to node 1"
 
 private def edit (g : Graph) (change : Item → Item) : Graph :=
