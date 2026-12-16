@@ -357,7 +357,9 @@ structure St where
   restored. Ordinary writes use none, instance writes use their exact key. -/
   resClash : Std.HashSet (Option String × Nat × Nat × Nat) := {}
 
-def St.afterRes (s : St) (owner : Option String) (u lo hi : Nat) (r : Res) :=
+/-- Keep this reducible so scope and type updates commute with recording
+by projection. Only the two resolution tables and their history matter. -/
+abbrev St.afterRes (s : St) (owner : Option String) (u lo hi : Nat) (r : Res) :=
   let old := match owner with
     | none => s.resAt.get? (u, lo, hi)
     | some k => s.monoRes.get? (k, u, lo, hi)
