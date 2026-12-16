@@ -12,8 +12,8 @@ private def ident (x : String) (i : Nat) : Ident := ⟨x,s i⟩
 private def path (x : String) (i : Nat) : _root_.Surface.Path := ⟨[ident x i],s i⟩
 private def ref (x : String) (i : Nat) : SExpr := .mk (.path (path x i)) (s i)
 private def lit (n : Int) (i : Nat) : SExpr := .mk (.int n) (s i)
-private def intTy : TypeExpr := .mk (.path (path "Int" 3) []) (s 3)
-private def seqTy : TypeExpr := .mk (.path (path "Seq" 4) [intTy]) (s 4)
+private def intTy : _root_.Surface.TypeExpr := .mk (.path (path "Int" 3) []) (s 3)
+private def seqTy : _root_.Surface.TypeExpr := .mk (.path (path "Seq" 4) [intTy]) (s 4)
 
 private def slice : SExpr :=
   .mk (.method (ref "xs" 10) (ident "slice" 11)
