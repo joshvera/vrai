@@ -84,7 +84,7 @@ proof-timing-test:
     check fail five 5001 4806
 
 spock-cli-lint:
-    cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock -- -D warnings
+    cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
 
 diagnostics-help:
     cd spock && cargo +1.97 test --locked -p spock-cli --test diagnostics_cli
