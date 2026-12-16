@@ -1,0 +1,38 @@
+// Minimized from examples/effects/token_ring.spock. The workload's local
+// to = 0 survives the handler's formal to = 1.
+type Node = 0..3;
+type Msg = | Token;
+type Sent = | Delivered | Lost;
+
+effect Net {
+    action new() -> Self;
+    action send(self, to: Node, m: Msg) -> (Self, Sent);
+}
+
+struct Bag { flight: Set<(Node, Msg)> }
+impl Net for Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Node, m: Msg) -> (Bag, Sent) {
+        (Bag { flight: self.flight | {(to, m)} }, Sent::Delivered)
+    }
+}
+
+struct State { has: Map<Node, Bool>, net: any Net }
+impl State {
+    action init() -> State {
+        let net = Net::new();
+        State { has: {n -> n == 0 for n: Node}, net }
+    }
+
+    action send(self) -> State {
+        let to = 0;
+        let (net, sent) = self.net.send(1, Msg::Token);
+        State { ..self, has: self.has.update(to, false), net }
+    }
+}
+
+model bag {
+    type Net = Bag;
+    init = State::init;
+    next = State::send;
+}

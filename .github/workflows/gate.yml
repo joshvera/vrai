@@ -1,9 +1,9 @@
 # Every pull request into main, and every push to main, runs this workflow; its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
-# copy). `required` passes only when every suite passed or was skipped for
-# its paths, so a skipped suite never leaves the check pending and a failed one always blocks
-# the merge. A change to this file runs every suite.
+# copy). The experimental fragment always needs a successful run at the exact head.
+# Other suites may skip for paths or memo hits. A failed suite always blocks
+# the merge. A change to this file runs every suite except the formal-only freeze.
 #
 # A suite is also skipped when the same inputs already passed it in this repository,
 # for example on a push to main whose files under a suite's paths equal those of a run
@@ -41,9 +41,11 @@ jobs:
     outputs:
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
+      invocation-cover: ${{ steps.filter.outputs.invocation-cover }}
       lean: ${{ steps.filter.outputs.lean }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
+      spec-freeze: ${{ steps.freeze.outputs.changed }}
       spock: ${{ steps.filter.outputs.spock }}
       spock-perf: ${{ steps.filter.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
@@ -71,14 +73,38 @@ jobs:
       verdicts-key: ${{ steps.memo.outputs.verdicts-key }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The PR files API is bounded. Only a complete local comparison may skip the freeze.
+      - name: Compare the formal tree
+        id: freeze
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --is-shallow-repository)" = false
+          start="$BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            start=$(git merge-base --all "$BASE" "$SOURCE")
+            [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- formal; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: suites whose inputs already passed (ci/memo.py)
         id: memo
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
-      - name: the path filters below list each suite's workflow, actions and Lake packages
+      - name: Check suite input filters
         run: python3 ci/filters_check.py
-      - name: memo keys and lowering coverage
+      - uses: extractions/setup-just@v3
+      - name: Run CI regression tests
         run: python3 -m unittest discover -s ci -p 'test_*.py'
       - uses: dorny/paths-filter@v3
         id: filter
@@ -108,10 +134,25 @@ jobs:
               - ".github/actions/lean/**"
               - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
+            invocation-cover:
+              - "formal/Certificate273/**"
+              - "formal/experimental/**"
+              - "spock/**"
+              - "formal/Pipeline/**"
+              - "formal/Cert/**"
+              - "formal/SpockIR/**"
+              - "formal/Composed/**"
+              - "formal/TypedTLA/**"
+              - "formal/Surface/**"
+              - "ci/experimental/invocation/**"
+              - ".github/actions/lean/**"
+              - ".github/workflows/invocation-cover.yml"
+              - ".github/workflows/gate.yml"
             lean:
               - "formal/Composed/**"
               - "formal/TypedTLA/**"
               - "formal/Interop/**"
+              - "ci/lean_axioms.py"
               - ".github/workflows/lean.yml"
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
@@ -261,6 +302,11 @@ jobs:
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
     uses: ./.github/workflows/discipline.yml
 
+  invocation-cover:
+    needs: changes
+    if: needs.changes.outputs.invocation-cover == 'true'
+    uses: ./.github/workflows/invocation-cover.yml
+
   lean:
     needs: changes
     if: needs.changes.outputs.lean == 'true'
@@ -275,6 +321,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.review == 'true'
     uses: ./.github/workflows/review.yml
+
+  spec-freeze:
+    needs: changes
+    if: needs.changes.outputs.spec-freeze == 'true'
+    uses: ./.github/workflows/spec-freeze.yml
 
   spock:
     needs: [changes, spock-bins]
@@ -312,17 +363,32 @@ jobs:
     if: needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true'
     uses: ./.github/workflows/verdicts.yml
 
+  # A push result can be superseded while the other suites run. Every PR,
+  # including same-repository lanes, builds its exact head within this Gate.
+  fragment:
+    uses: ./.github/workflows/fragment.yml
+
   required:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, lean, parser-roundtrip, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - name: every suite passed or was skipped (for its paths, or because its inputs already passed)
+      - name: fragment passed at this head and every other suite passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
+          EXPECTED: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null
+          echo "$NEEDS" | jq -e --arg head "$EXPECTED" '
+            ($head | test("^[0-9a-f]{40}$")) and
+            .fragment.result == "success" and .fragment.outputs.checked == $head and
+            (.changes.outputs["invocation-cover"] != "true" or
+              .["invocation-cover"].result == "success") and
+            .changes.result == "success" and
+            (.changes.outputs["spec-freeze"] == "false" or
+              (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
+            all(.[]; .result == "success" or .result == "skipped")
+          ' > /dev/null
 
   # Records each suite that ran and passed, so a later run on the same inputs skips it
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.

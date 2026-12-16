@@ -1,0 +1,26 @@
+
+-- Compare existing kernel theorems to the one-step equations reconstructed
+-- from Lean's original structural recursion bodies. Never realize missing names.
+open Lean Elab Command Meta in
+run_cmd liftTermElabM do
+  let env ← getEnv
+  for fn in [`InteropVeil.toTrans, `InteropVeil.ofTrans] do
+    let eqn := fn ++ `eq_def
+    let some (.defnInfo decl) := env.toKernelEnv.find? fn | throwError "missing translation"
+    let some (.thmInfo th) := env.toKernelEnv.find? eqn | throwError "missing equation"
+    let some info := Structural.eqnInfoExt.find? env fn | throwError "missing structural body"
+    unless info.declName == fn && info.levelParams == decl.levelParams &&
+        th.levelParams == decl.levelParams && info.type == decl.type do
+      throwError "wrong structural definition"
+    let (expected, reflexive) ← lambdaTelescope info.value fun xs body => do
+      let lhs := mkAppN (mkConst fn (info.levelParams.map mkLevelParam)) xs
+      let statement : Expr → MetaM Expr := fun rhs => do
+        letToHave (← mkForallFVars xs (← mkEq lhs rhs))
+      let correct ← statement body
+      let wrong ← statement lhs
+      return (correct, wrong)
+    let hasEquationType := fun (ty : Expr) => ty == expected
+    unless hasEquationType th.type do throwError "wrong equation type"
+    -- Keep the binders and left side. A reflexivity theorem must fail the same test.
+    if hasEquationType reflexive then throwError "wrong equation type accepted"
+  IO.println "VEIL-STRICT-EQUATIONS-CHECKED"

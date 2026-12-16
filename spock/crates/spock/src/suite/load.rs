@@ -41,8 +41,11 @@ pub(crate) fn load(
         root: &root,
         files: &spock_report::Disk,
     };
-    let loaded = spock_types::load_entry(entry, Some(model), constants)
-        .map_err(|diagnostics| problem(case, &diagnostics, color))?;
+    let loaded = match &case.parsed {
+        Some(file) => spock_types::load_parsed(file, entry, Some(model), constants),
+        None => spock_types::load_entry(entry, Some(model), constants),
+    }
+    .map_err(|diagnostics| problem(case, &diagnostics, color))?;
     crate::print_warnings(&loaded.warnings, &case.spec, &case.source);
     Ok(loaded)
 }

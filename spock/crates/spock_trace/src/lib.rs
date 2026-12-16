@@ -46,6 +46,7 @@ pub use adapters::{
     from_json_logs, from_json_logs_default, from_otel_json, from_otel_json_default,
     try_from_json_logs,
 };
+pub mod dst;
 mod event;
 pub use event::{CapturedRecord, CapturedSpan, Level, TargetFilter, TraceEvent};
 
@@ -66,6 +67,10 @@ pub mod tracing;
 #[cfg(feature = "log")]
 #[path = "log_collector.rs"]
 pub mod log;
+
+#[cfg(feature = "turmoil")]
+#[path = "turmoil_runner.rs"]
+pub mod turmoil;
 
 /// Types that hold a recorded [`Trace`] (such as [`Trace`] itself and collector guards).
 pub trait AsTrace {

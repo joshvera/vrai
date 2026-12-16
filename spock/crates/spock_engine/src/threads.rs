@@ -120,8 +120,12 @@ pub(crate) mod tests {
         pub(crate) static FAIL_GROW: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Held by the tests that use the kept stack, so that no other takes it meanwhile.
-    pub(crate) static KEPT_STACK: Mutex<()> = Mutex::new(());
+    /// Hold this for the whole test when using a session stack. Tests counting
+    /// mappings share the process-wide stack with every other session test.
+    pub(crate) fn lock_session_stack() -> std::sync::MutexGuard<'static, ()> {
+        static KEPT_STACK: Mutex<()> = Mutex::new(());
+        KEPT_STACK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// How many stacks the calls have mapped.
     pub(crate) static MAPPED: AtomicUsize = AtomicUsize::new(0);
@@ -141,7 +145,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_call_runs_on_the_stack_the_one_before_it_ran_on() {
-        let _kept = KEPT_STACK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _kept = lock_session_stack();
         let first = on_session_stack(frame).expect("a stack");
         assert!(!one_stack(first, frame()), "the call ran on the caller's stack");
         let mapped = MAPPED.load(Relaxed);
@@ -153,7 +157,7 @@ pub(crate) mod tests {
 
     #[test]
     fn calls_at_once_run_on_stacks_of_their_own() {
-        let _kept = KEPT_STACK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _kept = lock_session_stack();
         let all_in = Barrier::new(3);
         let frames: Vec<usize> = std::thread::scope(|s| {
             let calls: Vec<_> = (0..3)
@@ -175,7 +179,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_panic_on_the_stack_is_resumed_on_the_caller() {
-        let _kept = KEPT_STACK.lock().unwrap_or_else(PoisonError::into_inner);
+        let _kept = lock_session_stack();
         let panic = std::panic::catch_unwind(|| on_session_stack(|| -> u8 { panic!("a bug") }));
         let payload = panic.expect_err("the panic came back");
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"a bug"));

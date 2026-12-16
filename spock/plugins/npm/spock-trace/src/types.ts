@@ -163,6 +163,18 @@ export type ConformOptions = Readonly<{
   maxStates?: number | undefined;
   /** Subprocess timeout in milliseconds. Defaults to `30_000`. */
   timeoutMs?: number | undefined;
+  /**
+   * Trace validation runs locally. Omit this option or set it to `false`.
+   * With `true`, `checkTrace` rejects with {@link SpockProtocolError} before
+   * normalizing the trace or locating the executable. `expectConforms`
+   * runs the recording callback before validation.
+   */
+  daemon?: boolean | undefined;
+  /**
+   * A nonempty socket string causes the same rejection even with `daemon: false`.
+   * An empty string is treated as omitted.
+   */
+  socket?: string | undefined;
   /** Optional suite coverage tracker to record matching traces into. */
   coverage?: CoverageTracker | undefined;
   /**

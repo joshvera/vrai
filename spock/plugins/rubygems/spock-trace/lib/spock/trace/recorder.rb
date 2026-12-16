@@ -10,6 +10,9 @@ module Spock
     # Thread-safe recorder bridging explicit state hooks, stdlib ::Logger,
     # ActiveSupport::Notifications, and Spock::Trace.emit_* into a TraceBuilder.
     class Recorder
+      Emission = Struct.new(:kind, :action, :state, :args)
+      private_constant :Emission
+
       attr_reader :trace
 
       def initialize(
@@ -31,6 +34,7 @@ module Spock
         @owner_thread = scope == :thread ? Thread.current : nil
         @mutex = Mutex.new
         @closed = false
+        @pending = []
         @logger = nil
         @bridges = []
         @emitter_registered = false
@@ -53,8 +57,7 @@ module Spock
         return self if closed?
 
         state = state_kwargs if state.nil? && !state_kwargs.empty?
-        payload = @actions_only || state.nil? ? {} : Sanitizer.sanitize_state(state)
-        @trace.append_sanitized(:init, state: payload)
+        append(:init, state)
         self
       end
 
@@ -66,9 +69,7 @@ module Spock
         elsif state.is_a?(Hash) && !state_kwargs.empty?
           state = state.merge(state_kwargs)
         end
-        payload = @actions_only || state.nil? ? {} : Sanitizer.sanitize_state(state)
-        clean_args = args.nil? ? nil : Sanitizer.sanitize_args(args)
-        @trace.append_sanitized(:step, action: action, state: payload, args: clean_args)
+        append(:step, state, action, args)
         self
       end
 
@@ -76,8 +77,7 @@ module Spock
         return self if closed?
 
         state = state_kwargs if state.nil? && !state_kwargs.empty?
-        payload = @actions_only || state.nil? ? {} : Sanitizer.sanitize_state(state)
-        @trace.append_sanitized(:observe, state: payload)
+        append(:observe, state)
         self
       end
 
@@ -151,6 +151,8 @@ module Spock
         @mutex.synchronize do
           return self if @closed
 
+          # Complete every selected emission even if its dispatcher is paused.
+          flush_pending
           @closed = true
           bridges = @bridges.dup
           @bridges.clear
@@ -182,6 +184,54 @@ module Spock
 
       def to_ndjson
         @trace.to_ndjson
+      end
+
+      private
+
+      # Conversion can execute user code. Finish it before admission and
+      # outside both locks. Only plain action strings reach the builder.
+      def prepare_emission(kind, state, action, args)
+        # Distinguish skipped conversion from a genuine empty state when
+        # close wins admission and dispatch falls back to notifications.
+        payload = Sanitizer.sanitize_state(state) unless @actions_only
+        clean_args = args.nil? ? nil : Sanitizer.sanitize_args(args)
+        if kind == :step
+          action = action.to_s if Symbol === action
+          action = String.new(action) if String === action
+          unless String === action && !action.empty?
+            raise ArgumentError, "spock-trace: action must be a non-empty String or Symbol"
+          end
+        end
+        Emission.new(kind, action, payload, clean_args)
+      end
+
+      # Selection commits the event to this recorder. Both the dispatcher
+      # and close! can drain it, but only one can consume it.
+      def admit_emission(event)
+        @mutex.synchronize do
+          return false if @closed
+
+          @pending << event
+          true
+        end
+      end
+
+      def append(kind, state, action = nil, args = nil)
+        # Dispatch has already queued its snapshot. Direct recorder calls
+        # prepare and admit here, rechecking close after any user conversion.
+        unless Emission === state
+          event = prepare_emission(kind, state, action, args)
+          return unless admit_emission(event)
+        end
+        @mutex.synchronize { flush_pending }
+      end
+
+      def flush_pending
+        until @pending.empty?
+          event = @pending.first
+          @trace.append_sanitized(event.kind, action: event.action, state: event.state || {}, args: event.args)
+          @pending.shift
+        end
       end
     end
   end

@@ -1,0 +1,139 @@
+diff --git a/formal/Interop/Veil/InteropVeil.lean b/formal/Interop/Veil/InteropVeil.lean
+index dd33dae171a427c14aff467ff039cd5932551e1d..c53385b42a44ae1c2d072e160bea48d529d03082 100644
+--- a/formal/Interop/Veil/InteropVeil.lean
++++ b/formal/Interop/Veil/InteropVeil.lean
+@@ -6,0 +7 @@ import Composed.Lentil
++import Composed.VeilSafety
+@@ -480,0 +482,132 @@ end lentil
++/-! ## Conditional safety for selected Veil calls
++
++A call pairs an action name with an argument. Its successful steps must
++have a label in the supplied transition relation. A throwing run need
++not contribute a step, so exception coverage is a separate premise.
++-/
++
++namespace Safety
++
++/-- Exclude each exception at exactly this reader and state. -/
++def noThrowAt (x : VeilM m ρ σ Unit) (r : ρ) (s : σ) : Prop :=
++  ∀ ex : Int, [IgnoreEx (· ≠ ex)| triple (fun t u => t = r ∧ u = s) x (fun _ _ _ => True)]
++
++theorem noThrow_iff (x : VeilM m ρ σ Unit) (r : ρ) (s : σ) :
++    noThrowAt x r s ↔ ¬ (ofVeil r (toTrans x)).Errs s := by
++  rw [← Composed.VeilSafety.noThrow_iff]
++  constructor
++  · intro h ex
++    exact (ignoreEx_triple (· ≠ ex) x (fun _ _ _ => True)
++      (fun t u => t = r ∧ u = s)).mp (h ex) r s ⟨rfl, rfl⟩
++  · intro h ex
++    apply (ignoreEx_triple (· ≠ ex) x (fun _ _ _ => True)
++      (fun t u => t = r ∧ u = s)).mpr
++    rintro _ _ ⟨rfl, rfl⟩
++    exact h ex
++
++variable {A Label : Type} {Arg : A → Type}
++
++/-- The image contains only the supplied calls, including repetitions. -/
++def image (r : ρ) (init : σ → Prop) (act : (a : A) → Arg a → VeilM m ρ σ Unit)
++    (calls : List (Sigma Arg)) : Composed.Spec σ Int :=
++  Composed.VeilSafety.image r init (calls.map fun c => toTrans (act c.1 c.2))
++
++/-- Forward inclusion suffices for safety of this image. The certificate
++and coverage of all arguments of each selected action are supplied at
++the same admissible reader. No completeness of the call list is required. -/
++theorem transfer (r : ρ) (admissible : ρ → Prop) (ha : admissible r)
++    (init reach safe nt : σ → Prop) (tr : Label → σ → σ → Prop)
++    (act : (a : A) → Arg a → VeilM m ρ σ Unit) (calls : List (Sigma Arg))
++    (base : admissible r → ∀ s, init s → reach s)
++    (step : ∀ l s t, reach s → tr l s t → reach t)
++    (labels : ∀ c ∈ calls, ∃ l, ∀ s t, (act c.1 c.2).toTransition r s t → tr l s t)
++    (cert : ∀ s, reach s → safe s ∧ nt s)
++    (covers : ∀ s, nt s → ∀ c ∈ calls, ∀ i : Arg c.1, noThrowAt (act c.1 i) r s)
++    {b : TypedTLA.Behavior σ} (hb : (image r init act calls).IsBehavior b) :
++    ∀ k, safe (b k) ∧ nt (b k) ∧ (image r init act calls).ErrFree (b k) := by
++  refine Composed.VeilSafety.transfer r init reach safe nt
++    (calls.map fun (c : Sigma Arg) => toTrans (act c.1 c.2)) (base ha) ?_ cert ?_ hb
++  · intro p hp s t hs edge
++    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hp
++    obtain ⟨l, forward⟩ := labels c hc
++    apply step l s t hs
++    apply forward s t
++    exact (toTransition_iff (act c.1 c.2) r s t).mpr
++      ((Composed.Veil.toTransition_iff (toTrans (act c.1 c.2)) r s t).mp edge)
++  · intro s hs p hp
++    obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hp
++    exact (Composed.VeilSafety.noThrow_iff (toTrans (act c.1 c.2)) r s).mpr
++      ((noThrow_iff (act c.1 c.2) r s).mp (covers s hs c hc c.2))
++
++namespace Controls
++
++/-- Two original Veil programs at the same mode. -/
++def action (throws : Bool) (_ : Unit) : VeilM m Unit Nat Unit :=
++  if throws then .vis (setThenThrow (m := m)) .pure else .pure ()
++
++def stay : Sigma (fun _ : Bool => Unit) := ⟨false, ()⟩
++def boom : Sigma (fun _ : Bool => Unit) := ⟨true, ()⟩
++
++/-- Exercise transfer on a genuine successful self-loop. -/
++theorem identity_safe :
++    (action (m := m) false ()).toTransition () 0 0 ∧
++    (image () (· = 0) (action (m := m)) [stay]).IsBehavior (fun _ => 0) ∧
++    ∀ b, (image () (· = 0) (action (m := m)) [stay]).IsBehavior b →
++      ∀ k, b k = 0 ∧ b k ≤ 0 ∧ (image () (· = 0) (action (m := m)) [stay]).ErrFree (b k) := by
++  refine ⟨(toTransition_iff (action (m := m) false ()) () 0 0).mpr
++      ⟨(), Composed.Act.run_pure.mpr rfl⟩,
++    Composed.VeilSafety.Controls.identity_safe.2.1, ?_⟩
++  intro b hb
++  refine transfer () (fun _ => True) True.intro (· = 0) (· = 0) (· = 0) (· ≤ 0)
++    (fun _ : Unit => fun s t => t = s) (action (m := m)) [stay]
++    (fun _ _ hs => hs) (fun _ _ _ hs eq => eq.trans hs) ?_
++    (fun _ hs => ⟨hs, Nat.le_of_eq hs⟩) ?_ hb
++  · intro c hc
++    obtain rfl := List.mem_singleton.mp hc
++    refine ⟨(), ?_⟩
++    intro s t edge
++    rw [toTransition_eq] at edge
++    have eq : () = () ∧ s = t := edge () s ⟨rfl, rfl⟩
++    exact eq.2.symm
++  · intro s _ c hc i
++    obtain rfl := List.mem_singleton.mp hc
++    apply (noThrow_iff (action (m := m) false i) () s).mpr
++    exact (Composed.VeilSafety.noThrow_iff (.pure ()) () s).mp (fun _ => True.intro)
++
++/-- Omitting the throwing label preserves the successful steps at reset.
++Covering only the successful action misses an error on that same behavior. -/
++theorem omitted_throw :
++    (∀ i, noThrowAt (action (m := m) false i) () 0) ∧
++    (∀ t, ¬ (action (m := m) true ()).toTransition () 0 t) ∧
++    ¬ noThrowAt (action (m := m) true ()) () 0 ∧
++    (∀ t, (image () (· = 0) (action (m := m)) [stay, boom]).next 0 t ↔
++      (image () (· = 0) (action (m := m)) [stay]).next 0 t) ∧
++    (image () (· = 0) (action (m := m)) [stay, boom]).IsBehavior (fun _ => 0) ∧
++    ¬ (image () (· = 0) (action (m := m)) [stay, boom]).ErrFree 0 := by
++  refine ⟨?_, (exception_keeps_state (m := m)).2.2, ?_,
++    Composed.VeilSafety.Controls.missing_action.2.2⟩
++  · intro i
++    apply (noThrow_iff (action (m := m) false i) () 0).mpr
++    exact (Composed.VeilSafety.noThrow_iff (.pure ()) () 0).mp (fun _ => True.intro)
++  · intro h
++    exact (noThrow_iff (action (m := m) true ()) () 0).mp h
++      Composed.VeilSafety.Controls.throw_only.2.2.1
++
++end Controls
++end Safety
++
++-- Keep these four roots visible in the build log even if a declaration
++-- changes kind. The namespace audit below checks transitive dependencies.
++#check @Safety.noThrow_iff
++#check @Safety.transfer
++#check @Safety.Controls.identity_safe
++#check @Safety.Controls.omitted_throw
++
++open Lean Elab Command in
++run_cmd
++  let env ← getEnv
++  for n in [``Safety.noThrow_iff, ``Safety.transfer,
++      ``Safety.Controls.identity_safe, ``Safety.Controls.omitted_throw] do
++    unless (env.find? n matches some (.thmInfo _)) do
++      throwError "expected theorem {n}"
++

@@ -1,0 +1,10 @@
+# Synthetic and offline checks only. No proof result is produced.
+test:
+    # Copied from the a19a7596 anchor. Neither reconstruction patch changes this lock.
+    python3 -I -B -O controls.py parent-manifest.json
+    python3 -I -B -O failures.py
+    python3 -I -B -O inventory_test.py
+
+# The manual job invokes the same entry point without a setup action.
+verify:
+    VEIL_MODE="${VEIL_MODE-stock}" bash launch.sh

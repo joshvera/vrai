@@ -9,22 +9,91 @@ on:
   schedule:
     - cron: "30 6 * * *"
   workflow_dispatch:
+    inputs:
+      rules_only:
+        description: Run only the experimental translation-rule mutants
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   spock:
+    if: ${{ !inputs.rules_only }}
     uses: ./.github/workflows/spock.yml
     with:
       full: true
 
   spockir:
+    if: ${{ !inputs.rules_only }}
     uses: ./.github/workflows/spockir.yml
     with:
       full: true
 
+  discipline:
+    uses: ./.github/workflows/discipline.yml
+    with:
+      full: true
+
   tlc-certificates:
+    if: ${{ !inputs.rules_only }}
     uses: ./.github/workflows/tlc-certificates.yml
     with:
       full: true
+
+  rule-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: just experimental-rule-controls
+      - id: plan
+        run: |
+          just experimental-rule-list > "$RUNNER_TEMP/inventory.jsonl"
+          just experimental-rule-exclusions > "$RUNNER_TEMP/exclusions.jsonl"
+          shards=$(just experimental-rule-plan)
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rules-inventory
+          path: |
+            ${{ runner.temp }}/inventory.jsonl
+            ${{ runner.temp }}/exclusions.jsonl
+          if-no-files-found: error
+          retention-days: 14
+
+  # Each shard has one scratch checkout and a clean control. Never save mutant builds.
+  rule-mutation:
+    needs: rule-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        shard: ${{ fromJSON(needs.rule-plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        if: ${{ !startsWith(matrix.shard, 'packed') }}
+        with:
+          key: ${{ startsWith(matrix.shard, 'walk') && 'spockwalk' || 'pipeline' }}
+          save: "false"
+      - run: rustup toolchain install 1.97 --profile minimal --no-self-update
+      - run: just experimental-rule-mutation "${{ matrix.shard }}" "$RUNNER_TEMP/rules.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rules-${{ matrix.shard }}
+          path: ${{ runner.temp }}/rules.jsonl
+          if-no-files-found: error
+          retention-days: 14
