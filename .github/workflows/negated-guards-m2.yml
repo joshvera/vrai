@@ -62,6 +62,14 @@ jobs:
               module.write_text(source)
               for path in files:
                   data = json.loads(path.read_text())
+                  assert data["root"] == str(root) and data["spec"] == str(entry)
+                  del data["root"]
+                  path.write_text(json.dumps(data))
+              lost = replay()
+              print("canonical legacy record", lost.returncode, lost.stderr)
+              assert lost.returncode == 150 and generate(entry).returncode == 150
+              for path in files:
+                  data = json.loads(path.read_text())
                   data.pop("root", None)
                   data["spec"] = str(alias)
                   path.write_text(json.dumps(data))
