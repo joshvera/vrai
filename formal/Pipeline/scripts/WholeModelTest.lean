@@ -129,6 +129,54 @@ example : Selection siblings "demo" (entryWith file.ast.items) model spec :=
     if (select? g "demo").isSome then throw <| IO.userError s!"selected {label}"
   IO.println "Checked sibling selection and rejected mismatched identities"
 
+/- Census observations only. No change to the proved filter or its verdict. -/
+private def observedSite (g : Graph) (st : Check.St) (action : Bool)
+    (p : _root_.Surface.Path) : Bool := Id.run do
+  let [owner,member] := p.segments | return false
+  let some (.fn key) := st.resAt.get? (0,p.span.lo,p.span.hi) | return false
+  let some (fn,u) := st.fnDefs.get? key | return false
+  let some f := g.files[u]? | return false
+  unless fn.name.text == member.text && (!action || fn.kind == .action) do return false
+  return f.ast.items.any fun
+    | .impl i => i.ty.text == owner.text && i.items.any (fun x => encFnItem x == encFnItem fn)
+    | _ => false
+
+private def inlineBucket (g : Graph) (m : String) : String := Id.run do
+  let some f := g.files.head? | return "entry"
+  let [mo] := modelsNamed f m | return "model"
+  unless f.path == g.entry && g.models.contains m && (references mo).isEmpty do
+    return "entry or reference"
+  if mo.base.isSome then return "base"
+  let keys := mo.entries.map Check.modelKey
+  if keys.count "set init" != 1 || keys.count "set next" != 1 then return "missing actions"
+  let .ok st := Check.checkModel g m true | return "checker"
+  unless st.units[0]?.map (·.path) == some f.path && st.units[0]!.pre == "" &&
+      st.model.name == mo.name && st.model.span == mo.span &&
+      st.model.entries.map encModelEntry == mo.entries.map encModelEntry do return "identity"
+  let optional := ["set constraints", "set invariants", "set deadlock"]
+  let expected := ["set init", "set next"] ++ optional.filter (fun k => keys.contains k)
+  if keys != expected then
+    if let some extra := keys.find? (fun k => !expected.contains k) then
+      return "selected / extra " ++ ((extra.splitOn " ").take (if extra.startsWith "set " then 2 else 1) |> String.intercalate " ")
+    return "selected / entry order"
+  let mut sites := []
+  let mut flag := "default"
+  for e in mo.entries do
+    let .set k v _ := e | return "selected / non-setting"
+    match k.text, v with
+    | "deadlock", .mk (.bool b) _ => flag := toString b
+    | "init", .mk (.path p) _ | "next", .mk (.path p) _ => sites := (true,p) :: sites
+    | "invariants", .mk (.seq xs) _ | "constraints", .mk (.seq xs) _ =>
+      for x in xs do
+        let .mk (.path p) _ := x | return "selected / predicate expression"
+        sites := (false,p) :: sites
+    | _, _ => return "selected / value form"
+  if sites.any (fun s => s.2.segments.length != 2) then return "selected / path form"
+  unless st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty do
+    return "frame / non-plain"
+  unless sites.all (fun s => observedSite g st s.1 s.2) do return "frame / declaration site"
+  return "record check / deadlock " ++ flag
+
 def census (graphs inventory fixture : String) : IO Unit := do
   let parsed ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile fixture) >>= decodeGraph)
   unless encGraph parsed == encGraph Example.graph do
@@ -140,6 +188,7 @@ def census (graphs inventory fixture : String) : IO Unit := do
     pending := pending.insert key
   let total := pending.size
   unless total == 264 do throw <| IO.userError s!"expected 264 models, got {total}"
+  let mut projection : Std.TreeMap String Nat := {}
   let mut counts : Std.TreeMap String Nat := {}
   for line in ← IO.FS.lines graphs do
     let g ← IO.ofExcept (Lean.Json.parse line >>= decodeGraph)
@@ -152,8 +201,13 @@ def census (graphs inventory fixture : String) : IO Unit := do
         unless agrees st f mo sp do throw <| IO.userError s!"checker disagrees for {key}"
       let some why := firstRefusal g m
         | throw <| IO.userError s!"{key} needs full coverage analysis"
+      if why == "selection" then
+        let bucket := inlineBucket g m
+        if bucket.startsWith "record check" then IO.println s!"Inline candidate {key} ({bucket})"
+        projection := projection.insert bucket (projection.getD bucket 0 + 1)
       counts := counts.insert why (counts.getD why 0 + 1)
   unless pending.isEmpty do throw <| IO.userError s!"missing models {pending.toList}"
+  for (bucket,n) in projection.toList do IO.println s!"Inline projection {bucket}: {n}"
   let selected := counts.getD "record count" 0 + counts.getD "record layout" 0
   IO.println s!"{selected}/{total} reached record checks with matching checker identities"
   for (why,n) in counts.toList do IO.println s!"{why}: {n}"
