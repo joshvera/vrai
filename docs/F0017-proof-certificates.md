@@ -382,6 +382,20 @@ Estimates are [guess] unless a measurement is cited.
   | `ci/rank/phantom` `toggles` | | 5/5 | 0.03 s | true |
   | `ci/rank/en` `free` | | 13/13 | 0.06 s | true |
 
+- [measured] In [the failed job](https://github.com/vrai-lang/vrai/actions/runs/48934967339/job/150506112584)
+  and [its rerun](https://github.com/vrai-lang/vrai/actions/runs/48934967339/job/150511606698)
+  on the same commit, all four proofs completed. In table order their final times fell
+  from 3593, 3988, 4806 and 6007 ms to 1442, 1876, 3232 and 3248 ms. The slowdown
+  affected the whole family. The logs do not measure CPU contention directly.
+  In ten more Gate jobs with proof timings (runs 49845642836 through 49902057906),
+  `six` took 2270 to 3506 ms and 1.14 to 1.38 times as long as `five` (rounded outwards).
+- [impl] For [#166](https://github.com/vrai-lang/vrai/issues/166), keep the 5 s target and
+  one retry for a slow, complete proof. Only `six` can exceed the target after retry,
+  up to 1.5 times a passing `five` in that job. Both use the ring constraint. The ratio
+  leaves room above the sample and the original table's 2.4/1.7. The 5 s cap on `five`
+  bounds `six` at 7.5 s. A slowdown shared by both can pass within those bounds.
+  `just proof-timing-test` checks the recorded pair and the cutoffs.
+
 - [measured] Required failures, all killed.
 
   | mutant | fails |

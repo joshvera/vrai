@@ -60,6 +60,29 @@ init-constrained-controls:
 init-constrained-pair:
     python3 ci/init_test.py -v Initialization.test_filtered_initial_states
 
+# Replay the #166 timings and the exact boundaries without running a solver.
+proof-timing-test:
+    #!/usr/bin/env bash
+    set -eu
+    source ci/rank/timing.sh
+    check() {
+        local expected=$1 actual=fail
+        shift
+        if within_proof_budget "$@"; then actual=pass; fi
+        [[ $actual == "$expected" ]] || { echo "$*: expected $expected, got $actual" >&2; exit 1; }
+    }
+    check pass six 6007 4806
+    check pass six 3248 3232
+    check fail six 6007 3232
+    check pass six 5000 0
+    check fail six 5001 0
+    check pass six 6000 4000
+    check fail six 6001 4000
+    check pass six 7500 5000
+    check fail six 7501 5000
+    check fail six 6000 5001
+    check fail five 5001 4806
+
 spock-cli-lint:
     cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock -- -D warnings
 
