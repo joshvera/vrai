@@ -676,7 +676,10 @@ stops translation, even if the entry file defines actions with the same names.
 A stateful check reports `empty_init` if no candidate is generated or none passes
 the constraints. Assumption failures, initialization errors, undefined constraints and broken
 invariants on excluded candidates take precedence. The differential counts matching hard
-errors separately from safety agreements. A backend timeout prevents agreement. Any
+errors separately from safety agreements. Before comparison, it checks that only models
+marked `assumptions_only` by `pipeline census` return `no_states` with a Boolean assumption
+result. A stateful `safe` verdict requires a positive distinct state count. Violations fail
+the run even if every engine times out. A backend timeout prevents agreement. Any
 disagreement observed on another backend still fails the comparison unless explicitly
 allowed, and the report records which backends timed out.
 
