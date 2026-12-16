@@ -24,6 +24,11 @@ jobs:
     with:
       full: true
 
+  discipline:
+    uses: ./.github/workflows/discipline.yml
+    with:
+      full: true
+
   tlc-certificates:
     uses: ./.github/workflows/tlc-certificates.yml
     with:
