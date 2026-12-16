@@ -1,5 +1,7 @@
+import Lean.CoreM
 import Pipeline.Ledger.Symmetry
-import Pipeline.Ledger.SymmetryCheck
+import Pipeline.Ledger.SymmetryProof
+import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Sym
 import Pipeline.Surface.Tr.Full
 import Surface.Json
@@ -7,6 +9,15 @@ import Surface.Json
 namespace Pipeline.Ledger.Symmetry
 open TypedTLA Pipeline.Surface.Tr
 
+#eval show Lean.CoreM Unit from do
+  for name in [``quotient, ``hasSelector, ``predicates] do
+    let axioms ← Lean.collectAxioms name
+    for ax in axioms do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{name} depends on {ax}"
+    IO.println s!"{name} depends on axioms {axioms.toList}"
+
+/-- Bound the full, unreduced exploration. A cutoff always fails certification. -/
 def limit : Nat := 4096
 
 def cover (M : Model) : Except String VTree := do
@@ -28,7 +39,17 @@ def controls (M : Model) (t : VTree) (gs : List Swap) : IO Unit := do
     throw <| IO.userError "invalid visitor symmetry escaped"
   unless !check M (Tree.ofList [s]) gs && !check M t [] do
     throw <| IO.userError "incomplete cover or empty generators escaped"
+  let masked := { bad with invs := .boolLit false :: bad.invs }
+  let later := { M with invs := M.invs ++ [.mem (.atomLit (atomOf 1 2)) (.var "self")] }
+  unless check later t [(atomOf 1 0, atomOf 1 1)] && !check later t gs &&
+      !check masked t gs do throw <| IO.userError "missing generator or masked predicate"
+  let init := Action.ret (.setInsert (.atomLit (atomOf 1 0)) .setEmpty)
+  unless !check { M with init } t gs &&
+      !check { M with next := .req p M.next } t gs &&
+      !check { M with stepProps := [.mem (.atomLit (atomOf 1 0)) (.var "next")] } t gs do
+    throw <| IO.userError "asymmetric init, next or step property escaped"
   IO.println "CONTROL rejected visitor-specific invariant (true -> false), incomplete cover and empty generators"
+  IO.println "CONTROL rejected masked and second-generator violations, asymmetric init, next and step property"
 
 def translate (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
     (r : Lean.Json) : Except String (TFull × List Swap) := do
@@ -39,7 +60,14 @@ def translate (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
       (fun (f,i) => (i+1,f.2)) && blocks.all (fun b => b.2 > 0 && b.2 ≤ blockSize) do
     throw "symmetry declaration differs from the inventory"
   let atoms := st.atomBases.map Prod.fst
-  unless atoms.eraseDups.length == atoms.length do throw "ambiguous atom blocks"
+  let domains := (entriesOf st).filterMap fun
+    | .atoms _ vals _ => some (vals.map (·.text))
+    | _ => none
+  unless atoms.eraseDups.length == atoms.length &&
+      domains.all (fun xs => xs.length ≤ blockSize && (!atoms.contains xs || domains.count xs == 1)) do
+    throw "ambiguous or overlapping atom blocks"
+  -- Keep the full translated model. SymModel.closed drops the constraints,
+  -- step predicates and terminal setting that matter to SafeC.
   let f ← trFull st
   let M := f.model.M
   let invs ← r.getObjValAs? (List String) "invariant"
@@ -53,7 +81,10 @@ def translate (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
       f.terminalName.isSome == M.terminal.isSome &&
       (← r.getObjValAs? Nat "fairness") == M.fairness.length do
     throw s!"predicate inventory mismatch {invs} vs {f.invNames}, {steps} vs {f.stepPropNames}"
-  return (f, generators blocks)
+  let gs := generators blocks
+  unless !gs.isEmpty && gs.eraseDups.length == (d.factors.map fun f => f.2 - 1).sum do
+    throw "incomplete generating set"
+  return (f, gs)
 
 def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
     (r : Lean.Json) : IO Bool := do
@@ -65,6 +96,16 @@ def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
     | .error why => return ← failRow why
   let M := f.model.M
   IO.println s!"CHECK {d.key} generators={gs} inv={f.invNames} steps={f.stepPropNames} constraints={f.constraintNames} fairness={M.fairness.length}"
+  -- Exercise every generator at the roots even when the full cover will
+  -- exceed the bound. This partial check can only reject.
+  let roots := initsC M
+  if roots.isEmpty then return ← failRow "no admitted initial state"
+  for g in gs do
+    unless initialTests M g && roots.all (fun s => memB (exchange g s) roots) do
+      return ← failRow s!"{g} initial states or initial predicates"
+    unless roots.all (rawTests M g) do
+      return ← failRow s!"{g} initial outgoing transitions or edge predicates"
+  IO.println s!"ROOTS {d.key} passed {gs.length} generators on {roots.length} initial candidates"
   let t ← match cover M with
     | .ok x => pure x
     | .error why => return ← failRow why
@@ -72,7 +113,6 @@ def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
   if !check M t gs then
     if !closed M t then return ← failRow "initial coverage or successor closure"
     for g in gs do
-      if !initialTests M g then return ← failRow s!"{g} init or initial predicate"
       if !t.all (fun s => stateTests M s (exchange g s)) then
         return ← failRow s!"{g} invariant, constraint or terminal"
       if !t.all (rawTests M g) then return ← failRow s!"{g} raw next, fairness or edge predicate"
@@ -89,6 +129,7 @@ def runOne (graph : _root_.Surface.Graph) (name : String) (d : Declaration)
 
 def census (file : String) : IO Unit := do
   let mut pending := inventory.filter fun d => decide (d.evidence = .assumed)
+  unless pending.length == 15 do throw <| IO.userError "expected 15 nontrivial declarations"
   let mut count := 0
   for line in ← IO.FS.lines file do
     let j ← IO.ofExcept (Lean.Json.parse line)

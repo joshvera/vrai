@@ -16,8 +16,9 @@ experimental-symmetry:
     PY
     )
     sha256sum "$graphs"
-    lake build Pipeline.Ledger.Symmetry Pipeline.Ledger.SymmetryCheck Pipeline.Surface.Tr.Sym Pipeline.Surface.Tr.Full Surface.Json
+    lake build Pipeline.Ledger.Symmetry Pipeline.Ledger.SymmetryProof Pipeline.Surface.Tr.Sym Pipeline.Surface.Tr.Full Surface.Json
     lake env lean -j1 --run Pipeline/Ledger/SymmetryRun.lean --experimental-symmetry "$graphs" | tee "$RUNNER_TEMP/symmetry.log"
+    test "$(grep -c '^Pipeline.Ledger.Symmetry.* depends on axioms ' "$RUNNER_TEMP/symmetry.log")" = 3
     grep -q '^CONTROL rejected visitor-specific invariant' "$RUNNER_TEMP/symmetry.log"
     grep -q '^CERTIFIED examples/museum_capacity.spock ticketed_entry ' "$RUNNER_TEMP/symmetry.log"
     grep -q '^TOTAL certified=' "$RUNNER_TEMP/symmetry.log"
