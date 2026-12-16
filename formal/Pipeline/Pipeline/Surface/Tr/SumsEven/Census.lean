@@ -30,7 +30,7 @@ private def recordings (st : Check.St) : Except String Unit := do
   unless found st ⟨590,594⟩ mc.helper && found st ⟨668,686⟩ natural &&
       found st ⟨688,690⟩ t1 do throw "helper or assumption reference"
 
-private def retained (t : TFull) (xs : List TypedTLA.Expr) (ignored : List String := []) :
+def retained (t : TFull) (xs : List TypedTLA.Expr) (ignored : List String := []) :
     Bool := Id.run do
   let m := t.model.M
   let .bool := t.model.S | return false
