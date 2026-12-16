@@ -190,6 +190,14 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Checked fair_recovery.plant and missing-call control' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: wrong move_to body' "$tmp/controls"
+    lake build Pipeline.Surface.Tr.Families.BooleanModel Pipeline.Surface.Tr.Whole.Example
+    lake env lean -j1 scripts/BooleanTest.lean | tee "$tmp/boolean"
+    grep -Fxq 'Verified Boolean rules, 7 audits, truth tables, overflow and fuel boundary' "$tmp/boolean"
+    # Boolean.excluded applies to both grammars. Stop on any prefilter survivor.
+    "$dump" scripts/whole_model.spock > "$tmp/boolean-example"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/boolean-example" | tee "$tmp/boolean-models"
+    grep -Fxq '0/264 admitted, every model fails a proved necessary condition' "$tmp/boolean-models"
+    echo 'Whole.Actions with Boolean predicates, 0/264 before, 0/264 after, delta 0'
     python3 -B ../../docs/research/whole_model.py "$tmp/graphs" "$tmp/observations" ../../research/translation-gaps/inventory.jsonl {{quote(output)}}
 
 # Experimental #248. Exercise pure calls and the collection receiver bridge.
