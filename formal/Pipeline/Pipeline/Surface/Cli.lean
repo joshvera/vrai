@@ -98,12 +98,15 @@ def refineLine (fe : Frontend) (model : String) (k : Nat) : String × Bool :=
 /-- `pipeline props`: each temporal property of a model, checked under its fairness
 (`ElabProps`): `holds`, `not shown` (the checker answered no; no counterexample is claimed),
 `not a checked shape`, or why it is not modelled. `ok` is `checkElabProps`. -/
-def propsLine (fe : Frontend) (model : String) : String × Bool :=
+def propsLine (fe : Frontend) (model : String)
+    (display : List (String × String) → Except String (List (String × String)) := Except.ok) :
+    String × Bool :=
   match fe.meaning model with
   | .error e => ((Json.mkObj [("rejected", e)]).compress, false)
-  | .ok r => match Pipeline.searchSorted r.model with
-    | .error e => ((Json.mkObj [("search", e)]).compress, false)
-    | .ok S =>
+  | .ok r => match display r.propErrs, Pipeline.searchSorted r.model with
+    | .error e, _ => ((Json.mkObj [("rejected", e)]).compress, false)
+    | _, .error e => ((Json.mkObj [("search", e)]).compress, false)
+    | .ok errors, .ok S =>
       let t : Pipeline.VTree := Pipeline.Tree.ofList S
       let ok := propsOn r S
       -- Aggregate success already establishes each property. On failure, keep
@@ -116,7 +119,7 @@ def propsLine (fe : Frontend) (model : String) : String × Bool :=
             | none => "not a checked shape"
             | some _ => "not shown"
         Json.mkObj [("property", n), ("verdict", v)]
-      let errs := r.propErrs.map fun (n, e) =>
+      let errs := errors.map fun (n, e) =>
         Json.mkObj [("property", n), ("verdict", s!"not modelled: {e}")]
       let why := if ok || blocked.isSome || Pipeline.checkTreeC r.model t then blocked
         else some "safety not shown"

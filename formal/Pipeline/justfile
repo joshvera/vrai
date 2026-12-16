@@ -124,7 +124,8 @@ experimental-whole-model:
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
-    grep -Fxq 'Verified 12 whole-model axiom reports' "$log"
+    grep -Fxq 'Verified 17 whole-model axiom reports' "$log"
+    grep -Fxq 'Checked sibling selection and rejected mismatched identities' "$log"
     grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
 
 # Both censuses compare the fixed translation-gaps inventory with current sources.
@@ -199,6 +200,10 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Verified 14 Whole.Records axiom reports' "$tmp/records-controls"
     lake build Pipeline.Surface.Tr.TideFerry.Census
     lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census
+    "$dump" scripts/whole_model.spock > "$tmp/frame-example"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/frame-example" | tee "$tmp/frame"
+    grep -Fxq '47/264 reached record checks with matching checker identities' "$tmp/frame"
     lake build Pipeline.Surface.Tr.RangeState.Census Pipeline.Surface.Tr.SumsEven.Census
     lake env lean -j1 --run scripts/SumsEvenTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl | tee "$tmp/sums"
     grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"

@@ -126,6 +126,7 @@ def built (st : Check.St) : Bool :=
     (ref "x" 331)).isSome
 
 structure Tables (st : Check.St) : Prop where
+  identity : Identity st file model
   plain : NamedLt.Plain st
   root : st.units[0]!.pre = ""
   entries : st.model.entries = model.entries
@@ -171,7 +172,8 @@ theorem instanceOf {st} (run : Check.checkModel graph "demo" true = .ok st)
       ⟨ident "S" 25,by simp [file,headers,input,target],rfl,rfl,rfl,rfl⟩ site r.sig
       (param := ⟨.move,83,87⟩) rfl (ss := []) (tail := ret 104 114 (ref "x" 111))
       (outer := ⟨102,116⟩) rfl helper (by decide)
-  refine ⟨⟨rfl,rfl,rfl,rfl,rfl,rfl,⟨decl,rfl,rfl⟩,rfl,plan,run,r.plain,r.root,r.entries,
+  have selected : Selection graph "demo" file model spec := ⟨rfl,rfl,by decide,rfl,rfl⟩
+  refine ⟨⟨selected,r.identity,rfl,rfl,⟨decl,rfl,rfl⟩,rfl,plan,run,r.plain,r.root,r.entries,
     r.useSpec,r.refs,r.init,r.next,r.allow,r.inv,r.state,r.slot,r.unit⟩,
     ⟨path "S" 55,ident "n" 59,0,⟨62,63⟩,⟨55,65⟩,⟨53,67⟩,rfl,rfl,rfl,rfl,by decide,r.initState,r.initLit⟩,
     ⟨Cases.ChoiceList.anyAt ⟨154,246⟩ [choose,call],⟨⟨133,137⟩,⟨144,252⟩,rfl,rfl,rfl⟩,

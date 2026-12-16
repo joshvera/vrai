@@ -78,6 +78,28 @@ private def refusedRequests (g : _root_.Surface.Graph) (m why : String) : E Json
     ("constrained", toJson (["constraints", "step_constraints"].any fun key =>
       !(((settingIn rm.entries key).map listOf).getD []).isEmpty))]
 
+private def inlineAlias (i : Nat) (ref : SExpr) : String :=
+  s!"property {i + 1}@{ref.sp.lo}"
+
+/-- The checked meaning records anonymous refusals as "?". For display, translate
+each inline request at its own source location and check the multiset of reasons.
+No correspondence depends on the order of the translator's errors. -/
+def reportRefusals (g : _root_.Surface.Graph) (m : String)
+    (errors : List (String × String)) : E (List (String × String)) := do
+  let (anon, named) := errors.partition (·.1 == "?")
+  if anon.isEmpty then return errors
+  let st ← Front.run g m
+  let (_, S) ← stateOf st
+  let refs := ((setting st "properties").map listOf).getD []
+  let mut rows : Array (String × String) := #[]
+  for ref in refs, i in [:refs.length] do
+    if !(ref matches .mk (.path _) _) then
+      if let .error why := trProp st S ref then
+        rows := rows.push (inlineAlias i ref, why)
+  unless (anon.map Prod.snd).mergeSort == (rows.toList.map Prod.snd).mergeSort do
+    throw s!"{m}: inconsistent inline property refusals"
+  return named ++ rows.toList
+
 /-- Effective requests after inheritance, spec expansion and name resolution, before
 translation. The CLI only returns short names, so keep its alias separate. -/
 private def requests (g : _root_.Surface.Graph) (m : String) : E Json := do
@@ -98,7 +120,7 @@ private def requests (g : _root_.Surface.Graph) (m : String) : E Json := do
       if kind == "temporal" && !(ref matches .mk (.path _) _) then
         let name := s!"property {i + 1}"
         claims := claims.push <| Json.mkObj [("kind", toJson kind), ("name", toJson name),
-          ("file", toJson g.entry), ("alias", toJson name), ("inline", toJson true),
+          ("file", toJson g.entry), ("alias", toJson (inlineAlias i ref)), ("inline", toJson true),
           ("offset", toJson ref.sp.lo)]
         continue
       let (f, u, name) ← refFn st ref
@@ -168,8 +190,9 @@ def trcensus (graphs : String) (maxWider : Nat := 0) : IO UInt32 := do
       match res with
       | .ok t =>
         accepted := accepted + 1
+        let errors ← if detailed then IO.ofExcept (reportRefusals g m t.propErrs) else pure []
         let fields := if !detailed then fields else fields ++
-          [("translated", toJson (t.props.map Prod.fst)), ("unsupported", toJson t.propErrs),
+          [("translated", toJson (t.props.map Prod.fst)), ("unsupported", toJson errors),
            ("fairness", toJson t.model.M.fairness.length)]
         IO.println (Json.mkObj (fields ++ [("ok", toJson true), ("ignored", toJson t.ignored)])).compress
       | .error err =>

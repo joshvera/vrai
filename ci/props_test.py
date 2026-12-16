@@ -3,6 +3,7 @@
 Named outside `test_*.py` so the gate's binary-free `unittest discover` skips it;
 pipeline.yml runs it after the build."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIFF = ROOT / "ci/elabdiff.py"
 PIPELINE = ROOT / "formal/Pipeline/.lake/build/bin/pipeline"
 SPOCK = ROOT / "spock/target/release/spock"
-EXPORT = SPOCK.parent / "examples/surface_ast_dump"
+EXPORT = Path(os.environ.get("SPOCK_EXPORT", SPOCK.parent / "examples/surface_ast_dump"))
 
 LAW = """trait Max {
     fn max(self, o: Self) -> Self;
@@ -185,10 +186,15 @@ r.returncode = 13
             f"mixed | temporal property 3@{third} | {reason} | unknown:reported violation",
         ]
         self.compare(rows, only="mixed")
+        self.compare(rows, only="mixed", pipeline=self.lean_report("p.reverse()"))
         self.compare(rows, only="mixed", pipeline=self.lean_report("p.pop()"),
-                     error="missing ['property 3']")
+                     error=f"missing ['property 3@{third}']")
         self.compare(rows, only="mixed", pipeline=self.lean_report("p.append(p[-1])"),
+                     error=f"duplicate property 3@{third}")
+        self.compare(rows, only="mixed", pipeline=self.lean_report("p[-1]['property'] = '?'"),
                      error="unexpected anonymous property")
+        self.compare(rows, only="mixed", pipeline=self.lean_report(
+            f"p[-1]['property'] = 'property 3@{first}'"), error=f"missing ['property 3@{third}']")
 
     def test_pointwise_diff_checks_inline_shape_and_state_predicate(self):
         # Freeze real Rust IR, then change just the inline request on the Lean side.
