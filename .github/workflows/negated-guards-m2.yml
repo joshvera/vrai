@@ -66,5 +66,16 @@ jobs:
                   assert before == [p.read_bytes() for p in files]
                   results[family] = run("cases", "check", dest).returncode
               print("binary controls", results)
-              assert list(results.values()) == [0, 0, 0, 0, 150, 150, 150]
+              assert list(results.values()) == [21, 21, 21, 21, 0, 0, 0]
           PY
+      - name: Replay and case regression tests
+        if: success() || failure()
+        working-directory: spock
+        run: cargo test --locked -p spock-cli --test check
+      - name: Guard inventory, case IDs and generate
+        if: success() || failure()
+        run: |
+          just negated-guards-test
+          cd spock
+          cargo test --locked -p spock-cli --bin spock cases::
+          cargo test --locked -p spock-cli --test generate
