@@ -82,6 +82,22 @@ proof-timing-test:
     check fail six 7501 5000
     check fail six 6000 5001
     check fail five 5001 4806
+    for invalid in "" -1 0 1.5 1+2 9223372036854775808; do
+        check fail six "$invalid" 4806
+        check fail five "$invalid" 0
+        check fail six 6007 "$invalid"
+    done
+
+    # Mutate one field at a time in a proof that qualifies for the timing allowance.
+    constraint=State::ring_constraint
+    line="ok    specs/ewd998.spock six (proved 1808/1808 obligations; assumed constraints: $constraint; rankings certify State::liveness; agree: true)"
+    proved_all "$line" "$constraint"
+    for bad in "${line/#ok/FAIL}" "${line/1808\/1808/0\/0}" "${line/1808/1807}" "${line/true/false}"; do
+        if proved_all "$bad" "$constraint"; then
+            echo "Accepted invalid proof: $bad" >&2
+            exit 1
+        fi
+    done
 
 spock-cli-lint:
     cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings

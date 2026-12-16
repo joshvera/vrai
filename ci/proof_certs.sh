@@ -31,15 +31,6 @@ verdict() { # output -> the model's `ok` or `FAIL` line
   grep -E '^(warning: solver returned unknown for |unknown: nonvacuity )' <<<"$1" >&2 || true
   grep -E '^(ok|FAIL) ' <<<"$1" | tail -1
 }
-proved_all() { # output constraint -> 0 if every obligation is proved under the constraint
-  local line; line=$(verdict "$1")
-  [[ $line =~ proved\ ([0-9]+)/([0-9]+)\ obligations ]] || return 1
-  [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || return 1
-  [[ -z $2 || $line == *"assumed constraints: $2"* ]] || return 1
-  # Nothing is left unchecked: the rankings certify the liveness properties.
-  [[ $line != *"unchecked:"* ]] || return 1
-  [[ $line == *"rankings certify "* && $line == *"agree: true"* ]] || return 1
-}
 fail=0
 five_ms=0
 for entry in small_live:State::state_constraint four:State::state_constraint \
@@ -50,8 +41,8 @@ for entry in small_live:State::state_constraint four:State::state_constraint \
     out=$(prove specs/ewd998.spock "$model")
     ms=$(( ($(date +%s%N) - start) / 1000000 ))
     line=$(verdict "$out")
-    if ! proved_all "$line" "$constraint"; then
-      echo "FAILED  $model: $line"; fail=1; break
+    if ! proved_all "$line" "$constraint" || ! valid_elapsed_ms "$ms"; then
+      echo "FAILED  $model ${ms} ms: $line"; fail=1; break
     fi
     # Retry only a complete but slow proof. Record both times when this happens.
     if (( attempt == 1 && ms > gate_ms )); then
@@ -73,8 +64,7 @@ for entry in small_live:State::state_constraint four:State::state_constraint \
 done
 # `small`, without liveness: M1c's gate.
 line=$(verdict "$(prove specs/ewd998.spock small)")
-if [[ $line =~ proved\ ([0-9]+)/([0-9]+)\ obligations ]] && [[ ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] \
-  && [[ $line == *"assumed constraints: State::state_constraint"* && $line != *"unchecked:"* ]]; then
+if complete_proof "$line" State::state_constraint; then
   echo "proved  small: $line"
 else
   echo "FAILED  small: $line"; fail=1
@@ -82,6 +72,9 @@ fi
 # The liveness of ewd998: both properties are certified, for each model.
 for model in small_live four five six; do
   line=$(verdict "$(prove specs/ewd998.spock "$model")")
+  if ! proved_all "$line" ""; then
+    echo "FAILED  $model liveness: $line"; fail=1; continue
+  fi
   for property in 'refines async_termination_detection::main via State::as_td: fairness' \
     'State::liveness'; do
     [[ $line == *"rankings certify "*"$property"* ]] || {
@@ -95,7 +88,7 @@ for entry in sfr:live sfc:live gap:ok phantom:toggles en:free; do
   out=$(prove "$spec" "$model")
   ms=$(( ($(date +%s%N) - start) / 1000000 ))
   line=$(verdict "$out")
-  if proved_all "$line" "" && (( ms <= gate_ms )); then
+  if proved_all "$line" "" && within_proof_budget "$model" "$ms" 0; then
     echo "proved  ${entry} ${ms} ms: $line"
   else
     echo "FAILED  ${entry} ${ms} ms: $line"; fail=1

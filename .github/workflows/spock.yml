@@ -124,6 +124,9 @@ jobs:
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
       - uses: extractions/setup-just@v3
         if: github.event_name == 'workflow_dispatch'
+      - name: Check proof verdicts and timing boundaries
+        if: github.event_name == 'workflow_dispatch'
+        run: just proof-timing-test
       - name: Strict CLI lint
         if: github.event_name == 'workflow_dispatch'
         run: |
