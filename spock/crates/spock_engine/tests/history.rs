@@ -49,47 +49,7 @@ mod ladder {
     use spock_ir::{Event, Program, Seen};
     use std::num::NonZeroUsize;
 
-    const FORK: &str = "
-type Key = 1..3;
-effect Reads {
-    action new() -> Self;
-    action record(self, n: Int) -> (Self, Int);
-    spec fn started(&self) -> Bool;
-    spec fn done(&self) -> Bool;
-    spec fn empty(&self) -> Bool;
-}
-struct Book { #n: Int }
-impl Reads for Book {
-    action new() -> Book { Book { #n: 0 } }
-    action record(self, n: Int) -> (Book, Int) { (Book { #n: n }, 0) }
-    spec fn started(&self) -> Bool { self.#n > 0 }
-    spec fn done(&self) -> Bool { self.#n == 3 }
-    spec fn empty(&self) -> Bool { self.#n == 0 }
-}
-struct State { n: Int, #reads: any Reads }
-impl State {
-    action init() -> State {
-        let h = Reads::new();
-        State { n: 0, #reads: h }
-    }
-    action start(self, k: Key) -> State {
-        require self.n == 0;
-        let (h, _) = self.#reads.record(k);
-        State { ..self, n: k, #reads: h }
-    }
-    action finish(self) -> State {
-        require self.n == 2;
-        let (h, _) = self.#reads.record(3);
-        State { ..self, n: 3, #reads: h }
-    }
-    action next(self) -> State { any { any k: Key { self.start(k) }, self.finish() } }
-}
-model m {
-    type Reads = Book;
-    init = State::init; next = State::next; deadlock = false;
-    covers = [Reads::started, Reads::done];
-}
-";
+    const FORK: &str = include_str!("fixtures/history_fork.spock");
 
     fn options(workers: usize, budget: u64) -> Options {
         Options { workers, progress: false, max_distinct: Some(budget), ..Options::exact() }
@@ -177,9 +137,9 @@ model m {
         let constrained = FORK
             .replace(
                 "action next(self)",
-                "fn allowed(self, after: State) -> Bool { after.n < 3 } action next(self)",
+                "fn allowed(self) -> Bool { self.n < 3 } action next(self)",
             )
-            .replace("deadlock = false;", "deadlock = false; step_constraints = [State::allowed];");
+            .replace("deadlock = false;", "deadlock = false; constraints = [State::allowed];");
         let p = common::load(&constrained, "m");
         let a = stages(&p, 4, 2, 10);
         assert!(matches!(a[1].status, Status::BudgetExhausted { .. }));
@@ -206,6 +166,70 @@ model m {
         let p = common::load(&source, "m");
         let c = cover::cover(&p, &options(1, 10), &[Family::History]).1.unwrap();
         assert_eq!(c.unsupported, [(Family::History, Unsupported::Symmetry)]);
+    }
+
+    #[test]
+    fn wide_frontiers_keep_the_same_order_and_cutoff() {
+        let source = FORK
+            .replace("1..3", "1..301")
+            .replace("self.n == 2;", "self.n > 0;")
+            .replace("record(3)", "record(301)")
+            .replace("n: 3,", "n: 301,")
+            .replace("#n == 3", "#n == 301");
+        let p = common::load(&source, "m");
+        let a = stages(&p, 1, 256, 280);
+        assert_eq!(a, stages(&p, 4, 256, 280));
+        assert_eq!(a[0].distinct, 301);
+        assert_eq!(a[1].seeds.len(), 256);
+        assert_eq!(a[1].witnesses[0].trace, stages(&p, 1, 1, 280)[1].witnesses[0].trace);
+    }
+
+    #[test]
+    fn stripping_the_monitor_preserves_the_reachable_states() {
+        let source = FORK
+            .replace("self.#n > 0", "true")
+            .replace(
+                "action next(self)",
+                "action mark(self) -> State {
+                let (h, _) = self.#reads.record(7);
+                State { ..self, #reads: h }
+            }
+            action next(self)",
+            )
+            .replace("any { any k", "any { self.mark(), any k");
+        let p = common::load(&source, "m");
+        let plain = common::load("
+            type Key = 1..3;
+            struct State { n: Int }
+            impl State {
+                action init() -> State { State { n: 0 } }
+                action mark(self) -> State { self }
+                action start(self, k: Key) -> State { require self.n == 0; State { n: k } }
+                action finish(self) -> State { require self.n == 2; State { n: 3 } }
+                action next(self) -> State { any { self.mark(), any k: Key { self.start(k) }, self.finish() } }
+            }
+            model m { init = State::init; next = State::next; deadlock = false; }
+        ", "m");
+        let checked = spock_engine::check(&plain, &options(1, 20));
+        assert_eq!(checked.outcome, Outcome::Ok);
+        let mut a = stages(&p, 1, 20, 20);
+        assert_eq!(a[0].distinct, 8);
+        assert_eq!(a[0].projected_distinct, checked.distinct);
+        let mut seen = std::collections::BTreeSet::new();
+        for w in &mut a[0].witnesses {
+            for s in &mut w.trace {
+                s.fields.pop();
+                if let Some(id) = s.action {
+                    let name = &p.actions[id.index()].name;
+                    let i = plain.actions.iter().position(|action| action.name == *name).unwrap();
+                    s.action = Some(spock_ir::ActionId(i as u32));
+                }
+            }
+            replay(&plain, &w.trace);
+            let Value::Int(n) = w.trace.last().unwrap().fields[0] else { panic!() };
+            seen.insert(n);
+        }
+        assert_eq!(seen.len() as u64, checked.distinct);
     }
 
     const TOY: &str = include_str!("fixtures/history_read_index.spock");

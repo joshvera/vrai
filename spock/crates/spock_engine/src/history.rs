@@ -289,9 +289,11 @@ mod tests {
             impl State {
                 action init() -> State { State { n: 0 } }
                 action step(self) -> State { State { n: self.n + 1 } }
-                fn small(self) -> Bool { self.n <= 4 }
+                fn small(self) -> Bool { self.n <= 5 }
+                fn allowed(self, after: State) -> Bool { after.n <= 4 }
             }
-            model m { init = State::init; next = State::step; constraints = [State::small]; }
+            model m { init = State::init; next = State::step; constraints = [State::small];
+                      step_constraints = [State::allowed]; deadlock = false; }
         ",
             Some("m"),
         )

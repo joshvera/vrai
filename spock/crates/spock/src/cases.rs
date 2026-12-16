@@ -899,6 +899,63 @@ fn check(args: &CheckArgs) -> ExitCode {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "experimental-history-goals")]
+    #[test]
+    fn history_keeps_existing_cases_byte_identical() {
+        use spock_engine::cover::{Family, cover};
+        let spec = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../spock_engine/tests/fixtures/history_fork.spock"
+        );
+        let source = include_str!("../../spock_engine/tests/fixtures/history_fork.spock");
+        let program = spock_types::load(spec, source, Some("m")).unwrap();
+        let sources = spock_report::Sources {
+            spec,
+            source,
+            program: &program,
+            files: &spock_report::Disk,
+            color: false,
+        };
+        let generate = |history| {
+            let mut families = vec![Family::Actions, Family::Guards, Family::Writes];
+            if history {
+                families.push(Family::History);
+            }
+            let options = spock_engine::Options {
+                workers: 1,
+                progress: false,
+                ..spock_engine::Options::exact()
+            };
+            let (report, covered) = cover(&program, &options, &families);
+            let covered = covered.unwrap();
+            assert!(covered.failure.is_none(), "{:?}", covered.failure);
+            assert_eq!(covered.history.is_some(), history);
+            assert!(!covered.guards.as_ref().unwrap().is_empty());
+            assert!(!covered.writes.as_ref().unwrap().is_empty());
+            let value = crate::cover_value(&sources, &report, Some(&covered), 0.0).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let files = write(
+                dir.path(),
+                spec,
+                None,
+                &program,
+                &["actions", "guards", "writes"],
+                &value["coverage"],
+            )
+            .unwrap();
+            assert!(!files.written.is_empty());
+            files
+                .written
+                .into_iter()
+                .map(|name| {
+                    let bytes = std::fs::read(dir.path().join(&name)).unwrap();
+                    (name, bytes)
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        assert_eq!(generate(false), generate(true));
+    }
+
     #[test]
     fn an_id_ignores_whitespace_and_counts_repeats() {
         let report = |cond: &str| {
