@@ -103,9 +103,9 @@ private def retained (t : TFull) : Bool := Id.run do
   let some [ind] := t.inductiveInv | return false
   let .ok [] := t.rankings | return false
   let expected : Pipeline.Model :=
-    { init := initAct.a, next := nextAct.a, invs := [generated.e],
+    { init := initAct.a, next := nextAct.a, invs := [Threads.generated.e],
       deadlock := false, cfg := elabCfg }
-  return t.model.M == expected && ind.e == generated.e && t.state == "State" &&
+  return t.model.M == expected && ind.e == Threads.generated.e && t.state == "State" &&
     t.invNames == [typesName] && t.constraintNames.isEmpty && t.ignored.isEmpty &&
     t.stabs.isEmpty && t.props.isEmpty && t.propErrs.isEmpty && t.leads.isEmpty &&
     t.stepConstraintNames.isEmpty && t.stepPropNames.isEmpty && t.terminalName.isNone
