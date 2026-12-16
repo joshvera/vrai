@@ -8,7 +8,7 @@ name: verdicts
 # Pull requests and pushes to main run ci/verdicts_quick.txt plus eight rotating models through
 # gate.yml, which holds its paths, on the gate's runner. The full set (about 40 minutes of Lean)
 # is not a gate: it runs here on pushes to main that touch these paths, and by hand, on a
-# Jog runner by default.
+# GitHub-hosted runner.
 on:
   push:
     branches: [main]
@@ -19,6 +19,9 @@ on:
             ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
   workflow_dispatch:
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
     inputs:
       full:
         description: every accepted model, not the subset
@@ -30,10 +33,46 @@ jobs:
     name: ${{ (github.workflow != 'Gate' || inputs.full) && 'full verdicts with corpus coverage' || 'verdicts' }}
     env:
       FULL: ${{ github.workflow != 'Gate' || inputs.full }}
-    # 16 GB runner for the Lean build, as in pipeline.yml.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
+    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest') }}
     timeout-minutes: 120
     steps:
+      - name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
@@ -151,3 +190,11 @@ jobs:
           path: |
             work-verdicts/verdicts.json
             spock-counts.jsonl
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/verdicts.yml@')
+    needs: [verdicts]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

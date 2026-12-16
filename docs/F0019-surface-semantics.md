@@ -158,6 +158,29 @@ The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
 
+**Atom declarations (#248, experimental).**
+[Records.atomsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomFrame.lean)
+covers inline models with one or more bindings for local abstract types.
+It checks the full ordered model entries. Only atom bindings are separated
+when reading the requests. Each binding keeps its position, identifiers,
+spans and ordered labels. The checker fixes the type ID, owner and every
+label's list of type and index pairs. Distinct types can share a spelling.
+
+[AtomDomains](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
+gives each type the atom layout and a domain numbered from zero. The theorem
+requires the ordinary numbering and excludes symmetry, constants and bases.
+It still requires independent record and body coverage. The
+[fixture proof](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomExample.lean)
+uses recording facts to pin the initial choice and its returned field in
+two siblings. A label permutation leaves the numeric domain unchanged,
+so the controls check the original label order independently.
+
+The hosted `whole-model-refusals` gate checks the 75 models whose first
+extra entry is an atom binding. Of those, 55 encounter constants next and
+eight reach record checks. That raises the combined count from 53 to 61
+of 264. None of the eight has the fixture grammar's single atom field.
+[The design](research/whole-atoms-frame.md) describes the proof boundary.
+
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
 prefix disjoint from live target names, including aliases, the receiver and
