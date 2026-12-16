@@ -25,3 +25,11 @@ jobs:
       - run: rustup toolchain install 1.97 --profile minimal
       - run: just history-carriers
       - run: just history-flat
+
+  scan-logs:
+    if: always()
+    needs: [flat]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
