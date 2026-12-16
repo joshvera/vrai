@@ -1,0 +1,13 @@
+# Experimental #175, offline and read-only.
+default:
+    @just --list
+
+check:
+    @python3 -B crosscheck.py --experimental
+
+test:
+    @python3 -B -m unittest -v test_crosscheck
+
+# Existing binary-free CI comparison, including the rest of the inventory.
+headline:
+    @cd ../.. && python3 -B ci/elabdiff.py props-inventory --base 7ec8ff3e15a7bc481f47def366422fc67339653e
