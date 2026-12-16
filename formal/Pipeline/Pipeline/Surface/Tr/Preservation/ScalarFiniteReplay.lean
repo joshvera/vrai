@@ -125,7 +125,7 @@ theorem finite_replay (k : Nat) :
 trace ending there already witnesses an invariant violation. -/
 theorem replay_error (k : Nat) :
     isTraceCB t.model.M (List.replicate k (Val.int q) ++ [.int 0]) = false ↔
-      2 ≤ k ∧ Failed (Export.fixture q) q src t := by
+      2 ≤ k ∧ Failed (Export.fixtureFor d.selection.key q) q src t := by
   rw [(h.finite_replay k).1, decide_eq_false_iff_not]
   constructor
   · intro bad

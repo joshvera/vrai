@@ -54,11 +54,11 @@ private theorem allowed_term {last} (plain : NamedLt.Plain last) :
 
 variable {ss : List SStmt} {e : SExpr} {ps : TypeWrites} {xs : LocalWrites} {src : Source}
 
-theorem fixed_selection (v : Valid (graph ss e) "demo" src) : src.init = ⟨["S","start"],(start "val").2⟩ ∧
+theorem fixed_selection {req : InputFile} (v : Valid (graphAt req ss e) req.key src) : src.init = ⟨["S","start"],(start "val").2⟩ ∧
     src.constraint = ⟨["S","allowed"],allowed.2⟩ ∧ src.invariant = ⟨["S","safe"],safe.2⟩ := by
-  have readOk := v.1
+  have readOk := (template v).1
   unfold read at readOk
-  dsimp only [graph, Witness.withMethods] at readOk
+  dsimp only [Witness.withMethods] at readOk
   simp only [List.filterMap_cons, List.filterMap_nil, Option.bind_eq_bind,
     Option.bind_eq_some_iff, pure, Option.some.injEq] at readOk
   obtain ⟨_,_,_,_,_,_,_,requests,_,_,rfl⟩ := readOk
@@ -66,16 +66,16 @@ theorem fixed_selection (v : Valid (graph ss e) "demo" src) : src.init = ⟨["S"
   have eq := Prod.mk.inj (Option.some.inj selected.symm)
   exact ⟨eq.1,Prod.mk.inj eq.2⟩
 
-private theorem fixed_terms (trace : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src)
-    {last} (front : Front.run (graph ss e) "demo" = .ok last) :
+private theorem fixed_terms {req : InputFile} (trace : Trace ss e ps xs) (v : Valid (graphAt req ss e) req.key src)
+    {last} (front : Front.run (graphAt req ss e) req.key = .ok last) :
     stepActOf last .int src.init.resolved (fun _ => none) false = .ok (Ta.ret (Tm.intLit 0)) ∧
     statePredFn last .int (fun _ => none) src.constraint.resolved = .ok (Tm.boolLit true) ∧
     statePredFn last .int (fun _ => none) src.invariant.resolved = .ok Capture.safeTerm := by
-  have sel := select_methods (i := implementation ss e) v
+  have sel := select_methods (i := implementation ss e) (template v)
   obtain ⟨f,mo,sp,us,ys,paths,id,st,p⟩ := prepare v
-  have eq : f = fileOf (implementation ss e) := List.singleton_inj.mp p.file.symm
+  have eq : f = sourceAt req (implementation ss e) := List.singleton_inj.mp p.file.symm
   subst f
-  have order : (fileOf (implementation ss e)).ast.items.flatMap headers =
+  have order : (sourceAt req (implementation ss e)).ast.items.flatMap headers =
       [start "val",stepHeader ss e,allowed,safe] := rfl
   have ready := recording_start v p.file p.start
   rw [order] at ready
@@ -101,11 +101,11 @@ private theorem fixed_terms (trace : Trace ss e ps xs) (v : Valid (graph ss e) "
   have layout := scalar.transfer run.stable
   have slot := layout.slot sel.fields
   rw [sel.state] at slot
-  have atStart := body_at (f := fileOf (implementation ss e)) (h := start "val")
+  have atStart := body_at (f := sourceAt req (implementation ss e)) (h := start "val")
     (by rw [order]; exact .head _)
     (((keepStep _ (by change 84 ≤ 89; decide)).trans (frame _ (by decide))).trans (keep (by decide)))
     run.lower.stable run.lower.reads
-  have atEnd := body_at (f := fileOf (implementation ss e)) (h := safe)
+  have atEnd := body_at (f := sourceAt req (implementation ss e)) (h := safe)
     (by rw [order]; simp) (Earlier.refl _ checked) run.lower.stable run.lower.reads
   have selection := fixed_selection v
   rw [selection.1, selection.2.1, selection.2.2]
@@ -114,15 +114,15 @@ private theorem fixed_terms (trace : Trace ss e ps xs) (v : Valid (graph ss e) "
 
 /-- Identify the initializer, true constraint and named invariant on the
 same accepted model for every step admitting a Trace. -/
-theorem Trace.replay_model (trace : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src) :
-    ∃ t next, Corresponds (graph ss e) src ps t ∧ t.invNames = ["safe"] ∧
+theorem Trace.replay_model {req : InputFile} (trace : Trace ss e ps xs) (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t next, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target next := by
   obtain ⟨t,c⟩ := trace.accepted v
   have copy := c
   obtain ⟨last,_,front,_,_,_,_,_,_,kept,ty,_⟩ := copy
   obtain ⟨init,allow,safeTerm⟩ := fixed_terms trace v front
   obtain ⟨i,n,a,b,first,_,permit,inv,model,_,_,names,_⟩ := kept
-  rw [(select_methods (i := implementation ss e) v).roles.safe.label] at names
+  rw [(select_methods (i := implementation ss e) (template v)).roles.safe.label] at names
   generalize t.model.S = S at ty i n a b first permit inv model
   subst S
   obtain rfl := Except.ok.inj (first.symm.trans init)

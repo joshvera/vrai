@@ -16,7 +16,7 @@ open SpockIR (i64max)
 open BlockAt.MethodSites (thresholdTerm threshold_eval)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull} {tr : List Val}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull} {tr : List Val}
 
 /-- All nonempty proper prefixes in chronological order. -/
 def BeforeEnd (tr : List Val) (P : List Val → Prop) : Prop :=
@@ -50,7 +50,7 @@ theorem ir_cut {c : SpockIR.Ctx} {P : SpockIR.Val → Prop} {newer pre : List Va
 
 /-- Positive adjustment keeps the invariant true on every prefix.
 A proper prefix expands successfully because it supplies the next edge. -/
-theorem positive_prefixes (v : Valid (family k) "demo" src) (pos : 0 < k)
+theorem positive_prefixes (v : Valid (requestAt f k) f.exterior.selection.key src) (pos : 0 < k)
     {P : SpockIR.Val → Prop} (h : IREnd (Unary.run k) tr P) :
     BeforeEnd tr (fun pre => IREnd (Unary.run k) pre (fun s =>
       (Unary.run k).predicate 1 s = .ok true ∧ ∃ xs, (Unary.run k).successors s = .ok xs)) := by
@@ -70,8 +70,8 @@ theorem positive_prefixes (v : Valid (family k) "demo" src) (pos : 0 < k)
 
 /-- At zero adjustment, every overflow has an earlier named violation.
 The immediately preceding state is MAX-2 and it expands successfully. -/
-theorem zero_predecessor (v : Valid (family 0) "demo" src)
-    (ok : accept (family 0) "demo" = .ok t)
+theorem zero_predecessor (v : Valid (requestAt f 0) f.exterior.selection.key src)
+    (ok : accept (requestAt f 0) f.exterior.selection.key = .ok t)
     (h : IREnd (Unary.run 0) tr (faultAt (Unary.run 0))) :
     ∃ pre, tr = .int (i64max-1) :: pre ∧ pre ≠ [] ∧
       IREnd (Unary.run 0) pre (fun s => s = state (i64max-2) ∧
@@ -137,14 +137,14 @@ private theorem before_congr {P Q : List Val → Prop} (eq : ∀ pre, P pre ↔ 
   ⟨fun h a b e ha hb => (eq b).mp (h a b e ha hb),
    fun h a b e ha hb => (eq b).mpr (h a b e ha hb)⟩
 
-theorem prefix_iff (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) (tr : List Val) :
+theorem prefix_iff (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) (tr : List Val) :
     (sourcePrefixes src tr ↔ typedPrefixes t.model.M tr) ∧
     (sourcePrefixes src tr ↔ irPrefixes (Unary.run k) tr) := by
   obtain ⟨u,accepted,_,model,_,agree,lift⟩ := finite v
   obtain rfl : t = u := Except.ok.inj (ok.symm.trans accepted)
   have g := v
-  unfold family at g
+  unfold requestAt at g
   obtain ⟨_,_,_,pred⟩ := BlockAt.MethodSites.threshold_fixed g
   constructor
   · apply before_congr
@@ -169,8 +169,8 @@ theorem prefix_iff (v : Valid (family k) "demo" src)
 
 /-- This holds for every fault witness, including paths that revisit
 a state. At k = 0 the immediate predecessor rules out safe prefixes. -/
-theorem fault_prefixes (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t)
+theorem fault_prefixes (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t)
     (h : IREnd (Unary.run k) tr (faultAt (Unary.run k))) :
     (sourcePrefixes src tr ↔ 1 < k) ∧
     (typedPrefixes t.model.M tr ↔ 1 < k) ∧
@@ -192,8 +192,8 @@ theorem fault_prefixes (v : Valid (family k) "demo" src)
 /-- Independent validity supplies the accepted translation and matching
 lowering. Each layer has a fault with safe, expanding proper prefixes
 exactly for k > 1. The very same trace witnesses all three tests. -/
-theorem first_fault (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem first_fault (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       let source := fun tr => sourcePrefixes src tr ∧
         SourceEnd src tr (fun r => expansion (successors src r) = none)

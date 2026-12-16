@@ -1,4 +1,5 @@
 import Pipeline.Surface.Tr.FragmentComplete
+import Pipeline.Surface.Tr.Whole.Selection
 import Pipeline.Surface.Tr.FragmentRequestModel
 import Pipeline.Surface.Tr.FragmentTypeOk
 
@@ -28,12 +29,10 @@ def Found (st : St) (p : _root_.Surface.Path) (b : Binding) :=
   st.fnDefs.get? (Paths.key p) = some (b.decl, 0)
 
 structure Valid (g : Graph) (m : String) (p : Input) : Prop where
-  files : g.files = [p.file]
-  models : g.models = [m]
-  selected : Effects.models p.file.ast = [p.model]
+  source : Selection g m p.file p.model p.spec
+  identity : Identity p.st p.file p.model
   name : p.model.name.text = m
   base : p.model.base = none
-  specs : (p.file.ast.items.filterMap fun | .spec s => some s | _ => none) = [p.spec]
   record : ∃ r, (p.file.ast.items.filterMap fun | .struct s => some s | _ => none) = [r] ∧
     schema r [] = some p.src.layout
   fields : p.src.layout.fields = [("n",.int)]
@@ -53,6 +52,15 @@ structure Valid (g : Graph) (m : String) (p : Input) : Prop where
   unit : p.st.typeUnits[p.id]? = some 0
 
 variable {g : Graph} {m : String} {p : Input}
+
+/-- The same model and spec are selected in syntax and checker tables.
+No premise mentions the result of translating the graph. -/
+theorem Valid.selection (v : Valid g m p) :
+    select? g m = some (p.file,p.model,p.spec) ∧ Identity p.st p.file p.model ∧
+    p.st.model.entries = p.model.entries ∧
+    p.st.specs.get? p.spec.name.text = some (p.spec,0) := by
+  obtain ⟨_,used,named⟩ := v.plan.targets.spec
+  exact ⟨v.source.resolve used named,v.identity,v.entries,v.spec⟩
 
 private theorem reference {st : St} {path : _root_.Surface.Path} {b : Binding}
     (rec : Paths.Recorded st path) (hit : Found st path b)
@@ -131,7 +139,7 @@ theorem Valid.assemble (v : Valid g m p) {i n c a}
   have range := Capture.type_ok_of v.plain.clear v.slot v.unit
   obtain ⟨t, tr, ty, target⟩ := r.model state range first step allow safe
   have full := r.with_names tr (by rw [ty]; exact state) (by rw [ty]; exact range)
-  have accepted := accept_iff.mpr ⟨p.file,p.st,by rw [v.files]; rfl,front,full,by
+  have accepted := accept_iff.mpr ⟨p.file,p.st,v.source.entry,front,full,by
     simp only [disciplineOf, boundOf, v.plain.effects]; rfl⟩
   refine ⟨p.st, Capture.withNames t p.src, front, full, accepted, t.ok, ?_⟩
   obtain ⟨model, s, ok⟩ := t

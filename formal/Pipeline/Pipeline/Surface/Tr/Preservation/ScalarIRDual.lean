@@ -14,7 +14,7 @@ open Pipeline.Lowering (IRSafe checkLowering checkLowering_sound)
 open ScalarDemo.Export (state)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull} {tr : List Val}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull} {tr : List Val}
 
 namespace Scan
 
@@ -41,7 +41,7 @@ private theorem lower (large : 1 < k) (i : Nat) :
   simp only [level,Nat.succ_mul,Int.natCast_add]
   omega
 
-private theorem down_edge (v : Valid (family k) "demo" src) (large : 1 < k) (i : Nat)
+private theorem down_edge (v : Valid (requestAt f k) f.exterior.selection.key src) (large : 1 < k) (i : Nat)
     (inside : (i+1) * (k-1).toNat ≤ 9223372036854775808) :
     irLine (Unary.run k) (state (level k i)) (.int (level k (i+1))) (state (level k (i+1))) := by
   obtain ⟨_,fit,neg⟩ := operand_bounds v
@@ -60,7 +60,7 @@ private theorem down_edge (v : Valid (family k) "demo" src) (large : 1 < k) (i :
   rw [SpockIR.Ctx.inModel,Unary.permit]
   rfl
 
-private theorem down_steps (v : Valid (family k) "demo" src) (large : 1 < k)
+private theorem down_steps (v : Valid (requestAt f k) f.exterior.selection.key src) (large : 1 < k)
     (d : Nat) (inside : d * (k-1).toNat ≤ 9223372036854775808)
     {more dst} (tail : Composed.Prog.Steps (irLine (Unary.run k)) (state (level k d)) more dst) :
     Composed.Prog.Steps (irLine (Unary.run k)) (state 0)
@@ -75,7 +75,7 @@ private theorem down_steps (v : Valid (family k) "demo" src) (large : 1 < k)
 
 /-- After exactly the quotient many complete edges the next initializer
 underflows. No intermediate origin is justified by a raw survivor. -/
-theorem descent_fault (v : Valid (family k) "demo" src) (large : 1 < k) :
+theorem descent_fault (v : Valid (requestAt f k) f.exterior.selection.key src) (large : 1 < k) :
     IREnd (Unary.run k) (descentPath k (edgeCount k)) (faultAt (Unary.run k)) := by
   have d : edgeCount k = 9223372036854775808 / (k-1).toNat := by
     unfold edgeCount
@@ -132,8 +132,8 @@ private theorem short_end {ls s}
 /-- The returned list is admitted and refutes the accepted model. The
 short named case has a complete expansion. In the descending case the
 name holds, and it is expansion itself that fails on the same visit. -/
-theorem counter_sound (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) {budget : Nat}
+theorem counter_sound (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) {budget : Nat}
     (found : counterPath k budget = some tr) :
     tr.length = edgeCount k + 1 ∧ edgeCount k ≤ budget ∧
     clean t.model.M tr = true ∧ replayC t.model.M tr = true ∧
@@ -175,8 +175,8 @@ theorem counter_sound (v : Valid (family k) "demo" src)
 
 /-- A valid cover excludes any ordinary or indexed replay on this
 translation, even on paths that were not submitted with the cover. -/
-theorem exclusive (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) {paths : List (List Val)}
+theorem exclusive (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) {paths : List (List Val)}
     (cert : checkCover src t.model.M k paths = true) (tr : List Val) :
     replayC t.model.M tr = false ∧ ∀ i, replayNamedInvC t.model.M tr i = false := by
   obtain ⟨u,a,_,pass,_⟩ := positive v
@@ -190,8 +190,8 @@ theorem exclusive (v : Valid (family k) "demo" src)
 clean counterexample from reset. Only existence of a passing cover is
 dual to existence of a clean replay. One rejected sample or a budget
 miss does not decide safety. -/
-theorem alternatives (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem alternatives (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       checkLowering (Unary.run k) t.model.M = true ∧
       let m := t.model.M
       let covered := ∃ ps, checkCover src m k ps = true

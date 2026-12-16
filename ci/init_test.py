@@ -17,6 +17,26 @@ SAFE = "base partial_init zero only imported_running aliased_running".split()
 
 
 class Initialization(unittest.TestCase):
+    def test_no_states_is_reserved_for_assumptions(self):
+        # elabdiff normalizes no_states to safe/unsafe. Inspect the original
+        # verdict so a stateful refusal cannot be mistaken for an assumption.
+        with tempfile.TemporaryDirectory() as work:
+            spec = "../ci/init/roots.spock"
+            diff.dump_graphs(BIN / "examples/ast_dump", Path(work), [spec], "spock")
+            graph = Path(work) / (diff.stem(spec) + ".json")
+            for model, expected in [
+                ("empty", ("empty_init", 150, None)),
+                ("excluded", ("empty_init", 150, None)),
+                ("only", ("no_states", 0, True)),
+                ("false_only", ("no_states", 0, False)),
+            ]:
+                with self.subTest(model=model):
+                    result = diff.run([PIPELINE, "verdict", graph, model], timeout=120)
+                    line = diff.last_json(result)
+                    self.assertEqual(line["model"], model)
+                    self.assertEqual((line["verdict"], result.returncode, line.get("assumptions")),
+                                     expected)
+
     def test_filtered_initial_states(self):
         # Both generate 0 and 1. Only the constraint differs. Check process status
         # as well as the verdict so a JSON error with a successful exit cannot pass.

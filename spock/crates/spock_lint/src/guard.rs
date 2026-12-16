@@ -2,7 +2,7 @@
 //! model of the file whose search finishes: a guard one model's constants make redundant may
 //! be the one that keeps another model's invariant.
 //!
-//! Adapted from Josh Vera's `lint_guard.rs` in `joshvera/vrai` (MIT).
+//! Adapted from Josh Vera's `lint_guard.rs` in `vrai-lang/vrai` (MIT).
 
 use serde_json::{Value, json};
 use spock_engine::{ErrorKind, Options, Outcome, Report};

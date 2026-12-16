@@ -130,12 +130,12 @@ theorem Supported.ofSyntax {legacy env d es w room s}
 
 /-- A literal belongs under a fork, and even a valid return of x may
 use a different closing span from the one certified by Supported.read. -/
-theorem choice_form_control :
+theorem choice_form_control (req : InputFile := .demo) :
     let env : Env := [("x",.int),("self",.state)]
     let p : Span := ⟨143,160⟩
     let wide := Witness.ret 143 154 (Witness.ref "x" 150)
     (choiceTrace true env 15 [readX 143]).isSome = true ∧
-    observed (model [wide]) 7 ([row "n" 9],false) ∧
+    observed (name := req.key) (modelFor req [wide]) 7 ([row "n" 9],false) ∧
     choiceTrace true env 15 [wide] = none ∧
     choiceTrace true env 15 [Witness.ret 143 153 (Witness.ref "x" 149)] = none ∧
     choiceTrace true env 15 [readName "A" 143] = none ∧
@@ -144,7 +144,7 @@ theorem choice_form_control :
     choiceTrace true env 0 [anyAt p [result 144 5]] = none ∧
     (choiceTrace true env 1 [anyAt p [result 144 5]]).isSome = true := by
   refine ⟨rfl,?_,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
-  rw [observed_iff]; decide +kernel
+  rw [observed_iff, modelFor, bounded_at]; decide +kernel
 
 /-- The two UTF-8 bytes of this spelling must occur in all three spans.
 Visibility is a separate source obligation, even for a canonical read. -/
@@ -166,7 +166,7 @@ theorem choice_name_control :
 
 /-- Only the child can copy A. The sibling must start with the incoming
 scope, even though it uses the same kind of initializer. -/
-theorem choice_scope_control :
+theorem choice_scope_control (req : InputFile := .demo) :
     let env : Env := [("x",.int),("self",.state)]
     let decl : SStmt := .let_ (.mk (.path (Witness.path "A" 144)) ⟨144,145⟩) none
       (.mk (.int 4) ⟨145,146⟩) ⟨144,146⟩
@@ -178,12 +178,13 @@ theorem choice_scope_control :
     choiceTrace false env 2 es = none ∧
     (choiceTrace false env 3 es).isSome = true ∧
     choiceTrace false env 3 [child,sibling "A"] = none ∧
-    Fragment.read (model [anyAt ⟨143,180⟩ [child,sibling "A"]]) "demo" = none ∧
-    observed (model root) 7 ([4,9].map (row "n"),false) ∧
-    (∀ src, Valid (model root) "demo" src → ∃ w, Arms 143 root w ∧
-      Resolved (model root) src (w.types ++ sumWrites) w.names) := by
-  refine ⟨rfl,rfl,rfl,rfl,by decide +kernel,?_,?_⟩
-  · rw [observed_iff]; decide +kernel
+    Fragment.read (modelFor req [anyAt ⟨143,180⟩ [child,sibling "A"]]) req.key = none ∧
+    observed (name := req.key) (modelFor req root) 7 ([4,9].map (row "n"),false) ∧
+    (∀ src, Valid (modelFor req root) req.key src → ∃ w, Arms 143 root w ∧
+      Resolved (name := req.key) (modelFor req root) src (w.types ++ sumWrites) w.names) := by
+  refine ⟨rfl,rfl,rfl,rfl,?_,?_,?_⟩
+  · rw [modelFor,graphAt,read_methods_at]; decide +kernel
+  · rw [observed_iff, modelFor, bounded_at]; decide +kernel
   · intro src v
     obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
     exact ⟨_,arms,res⟩

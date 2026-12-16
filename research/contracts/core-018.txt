@@ -1,0 +1,29 @@
+examples/escrow_ghost.spock conserved_escrow | unsupported ghost fields | a `let` binds a name or a tuple of names; use `match` for the rest
+examples/escrow_ghost.spock leaked_fee | unsupported ghost fields | a `let` binds a name or a tuple of names; use `match` for the rest
+examples/fee_split_rational.spock exact_split | ok | there's no type Rational
+examples/fee_split_rational.spock rounding_dust | ok | there's no type Rational
+examples/fp_drift_vs_rational.spock exact_rational_sum | ok | there's no type Rational
+examples/fp_drift_vs_rational.spock f16_overflow_nan | ok | there's no type Rational
+examples/fp_drift_vs_rational.spock f32_accumulation_drift | ok | there's no type Rational
+examples/generic_pipeline.spock calibrated_batch | unsupported generic functions | unsupported generic function
+examples/generic_pipeline.spock unclipped_gain | unsupported generic functions | unsupported generic function
+examples/order_pipeline.spock unchecked_discount | unsupported struct patterns in let bindings | Result takes 0 type arguments
+examples/order_pipeline.spock validated_orders | unsupported struct patterns in let bindings | Result takes 0 type arguments
+examples/protocol_frames.spock bounded_telemetry | ok | there's no type String
+examples/protocol_frames.spock unchecked_drift | ok | there's no type String
+examples/quorum_rational.spock half_quorum_splits | ok | `Int` has no method to_rational
+examples/quorum_rational.spock supermajority_intersects | ok | `Int` has no method to_rational
+examples/token_bucket_rational.spock bounded_bucket | ok | there's no type Rational
+examples/token_bucket_rational.spock uncapped_burst | ok | there's no type Rational
+examples/wait_for_deadlock.spock ordered_locks | ok | `Set<(Tx, Tx)>` has no method closure
+examples/wait_for_deadlock.spock unordered_locks | ok | `Set<(Tx, Tx)>` has no method closure
+specs/ddmin.spock ddmin_dual_minimal | ok | model has no contracts
+specs/ddmin.spock ddmin_monotone | ok | model has no contracts
+specs/ddmin.spock ddmin_protocol | ok | model has no contracts
+specs/ddmin.spock ddmin_protocol_singleton | ok | model has no contracts
+specs/ddmin.spock ddmin_protocol_tight | ok | model has no contracts
+specs/ddmin.spock ddmin_stateful | ok | model has no contracts
+specs/ddmin.spock ddmin_tight_budget | ok | model has no contracts
+specs/ddmin.spock ddmin_unbounded | model ddmin_unbounded leaves constant MAX_ATTEMPTS unbound: bind `const MAX_ATTEMPTS = ..;` for `spock check`, or run `spock prove` / `spock check --symbolic` | model ddmin_unbounded leaves constant MAX_ATTEMPTS unbound: bind `const MAX_ATTEMPTS = ..;` for `spock check`, or run `spock prove` / `spock check --symbolic`
+specs/dst/spock_cache_dst.spock spock_cache_dst | ok | model has no contracts
+specs/dst/spock_check_dst.spock spock_check_dst | ok | model has no contracts

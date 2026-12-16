@@ -25,16 +25,18 @@ def arms (q b : Int) := [r.first.literal p.first r.literal,
   blockAt p.arm ([.require (p.test.condition q b) p.test.req],r.middle.read p.restored r.restored),
   r.last.read p.last r.sibling]
 
-def model (c q b : Int) := graph [p.binding c] (choiceOf (r.arms p q b))
+def model (c q b : Int) (req : InputFile := .demo) :=
+  graphAt req [p.binding c] (choiceOf (r.arms p q b))
 
 /-- The enclosing span is part of the input graph, independent of the three returns. -/
-def atSpan (z : Span) (p : ActionSites) (c q b : Int) := graph [p.binding c] (anyAt z (r.arms p q b))
+def atSpan (z : Span) (p : ActionSites) (c q b : Int) (req : InputFile := .demo) :=
+  graphAt req [p.binding c] (anyAt z (r.arms p q b))
 
-def atBody (u z : Span) (p : ActionSites) (c q b : Int) :=
-  BlockAt.input u [p.binding c] (anyAt z (r.arms p q b))
+def atBody (u z : Span) (p : ActionSites) (c q b : Int) (req : InputFile := .demo) :=
+  methodsAt req (BlockAt.impl u [p.binding c] (anyAt z (r.arms p q b)))
 
-def atDecl (m : BlockAt.MethodSites) (u z : Span) (p : ActionSites) (c q b : Int) :=
-  m.input u [p.binding c] (anyAt z (r.arms p q b))
+def atDecl (m : BlockAt.MethodSites) (u z : Span) (p : ActionSites) (c q b : Int) (req : InputFile := .demo) :=
+  methodsAt req (m.impl u [p.binding c] (anyAt z (r.arms p q b)))
 
 def atFile (d : BlockAt.Outer) (o : Nat) (h : BlockAt.Surround) (m : BlockAt.MethodSites)
     (u z : Span) (p : ActionSites) (c q b : Int) :=
@@ -99,7 +101,7 @@ theorem fixed (a : p.Placed c q b) : (standard p).Placed p c q b :=
 /-- All ordered writes stay in the method. The final expression must
 also leave room for the closing delimiter of this particular block. -/
 theorem threshold_room {limit : Int} {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
-    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atThreshold limit d o h m u z p c q b) "demo" src) :
+    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atThreshold limit d o h m u z p c q b) d.selection.key src) :
     m.Between h u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
       r.Within p m.extent z c q b := by
   obtain ⟨order,seq,_,_,inner,strictEnd,body⟩ := BlockAt.MethodSites.placed_threshold (k := limit)
@@ -127,24 +129,24 @@ theorem threshold_room {limit : Int} {d : BlockAt.Outer} {o : Nat} {h : BlockAt.
   exact Nat.le_trans inside.2.2 stop
 
 theorem file_room {d : BlockAt.Outer} {o : Nat} {h : BlockAt.Surround}
-    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atFile d o h m u z p c q b) "demo" src) :
+    {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atFile d o h m u z p c q b) d.selection.key src) :
     m.Between h u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
       r.Within p m.extent z c q b :=
   threshold_room (limit := 2) (d := d) (o := o) (h := h) (m := m) (u := u)
     (z := z) (p := p) (r := r) (c := c) (q := q) (b := b) v
 
-theorem decl_room {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atDecl m u z p c q b) "demo" src) :
+theorem decl_room {req : InputFile} {m : BlockAt.MethodSites} {u : Span} {src} (v : Valid (r.atDecl m u z p c q b req) req.key src) :
     m.Ordered u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
       r.Within p m.extent z c q b := by
-  obtain ⟨order,rest⟩ := file_room (d := .standard) (o := 42) (h := .standard)
+  obtain ⟨order,rest⟩ := file_room (d := { BlockAt.Outer.standard with selection := req }) (o := 42) (h := .standard)
     (m := m) (u := u) (z := z) (p := p) (r := r) (c := c) (q := q) (b := b) v
   exact ⟨⟨order.afterStart,order.nameInside,order.receiverAfter,order.resultAfter,
     order.blockAfter,order.inside,order.beforeAllowed⟩,rest⟩
 
-theorem body_room {u : Span} {src} (v : Valid (r.atBody u z p c q b) "demo" src) :
+theorem body_room {req : InputFile} {u : Span} {src} (v : Valid (r.atBody u z p c q b req) req.key src) :
     111 ≤ u.lo ∧ Syntax.Inside ⟨89,233⟩ u ∧ Syntax.Inside u z ∧ z.hi < u.hi ∧
       r.Enclosed p z c q b := by
-  obtain ⟨order,choice,gap,a⟩ := decl_room (m := .standard) (u := u) (z := z) (p := p)
+  obtain ⟨order,choice,gap,a⟩ := decl_room (req := req) (m := .standard) (u := u) (z := z) (p := p)
     (r := r) (c := c) (q := q) (b := b) v
   exact ⟨order.blockAfter,order.inside,choice,gap,
     ⟨a.start,a.left,a.first,a.before,a.condition,a.middle,a.within,a.next,a.last,a.right,a.extent,a.close⟩⟩
@@ -152,8 +154,8 @@ theorem body_room {u : Span} {src} (v : Valid (r.atBody u z p c q b) "demo" src)
 theorem Enclosed.in_standard (a : r.Enclosed p z c q b) : r.Within p ⟨89,233⟩ z c q b :=
   ⟨a.start,a.left,a.first,a.before,a.condition,a.middle,a.within,a.next,a.last,a.right,a.extent,a.close⟩
 
-theorem enclosed {src} (v : Valid (r.atSpan z p c q b) "demo" src) : r.Enclosed p z c q b :=
-  (body_room (u := ⟨112,233⟩) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v).2.2.2.2
+theorem enclosed {req : InputFile} {src} (v : Valid (r.atSpan z p c q b req) req.key src) : r.Enclosed p z c q b :=
+  (body_room (req := req) (u := ⟨112,233⟩) (z := z) (r := r) (p := p) (c := c) (q := q) (b := b) v).2.2.2.2
 
 variable {region : Span}
 
@@ -223,8 +225,8 @@ theorem Placed.enclosed (a : r.Placed p c q b) : r.Enclosed p ⟨142,230⟩ c q 
   ⟨a.start,a.left,a.first,a.before,a.condition,a.middle,a.within,a.next,a.last,a.right,
     by unfold Syntax.Inside; decide,by decide⟩
 
-theorem placed {src} (v : Valid (r.model p c q b) "demo" src) : r.Placed p c q b := by
-  have a := enclosed (r := r) (z := ⟨142,230⟩) (p := p) (c := c) (q := q) (b := b) v
+theorem placed {req : InputFile} {src} (v : Valid (r.model p c q b req) req.key src) : r.Placed p c q b := by
+  have a := enclosed (req := req) (r := r) (z := ⟨142,230⟩) (p := p) (c := c) (q := q) (b := b) v
   exact ⟨a.start,a.left,a.first,a.before,a.condition,a.middle,a.within,a.next,a.last,a.right⟩
 
 theorem Placed.room (a : r.Placed p c q b) : Syntax.Inside ⟨89,233⟩ ⟨p.arm.lo,p.restored⟩ :=

@@ -14,15 +14,15 @@ open Pipeline.Witness (replayNamedInvC)
 open Pipeline.Lowering (IRSafe)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull} {tr pre : List Val}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull} {tr pre : List Val}
 
 namespace Scan
 
 /-- An accepted replay at any index supplies admission, even if the
 endpoint fails expansion. All three scans retain its first counterexample
 under any later visits. This gives no admission guarantee for the extension. -/
-theorem from_replay (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) {i : Nat}
+theorem from_replay (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) {i : Nat}
     (bad : replayNamedInvC t.model.M tr i = true) :
     i = 0 ∧ SourceEnd src tr (fun _ => True) ∧
     (∃ pre, Visit tr pre ∧ sourcePrefixes src pre ∧
@@ -55,8 +55,8 @@ theorem from_replay (v : Valid (family k) "demo" src)
 /-- A hit is precisely a replayable segment from reset contained in
 every named witness on the supplied list. Compare whole prefixes,
 including all repeated visits, even when two bad endpoints coincide. -/
-theorem least_replay (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) :
+theorem least_replay (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) :
     scan tr (fun p => sourceHit src p 0) = some pre ↔
       Visit tr pre ∧ (∃ i, replayNamedInvC t.model.M pre i = true) ∧
       ∀ p i, Visit tr p → replayNamedInvC t.model.M p i = true → Visit p pre := by
@@ -82,8 +82,8 @@ theorem least_replay (v : Valid (family k) "demo" src)
 /-- Collect all indices and all nonempty chronological prefixes. Existence
 agrees with each executable scan. On an admitted path a passing endpoint
 can follow a witness, while an expansion-only failure has no such prefix. -/
-theorem replay_exists (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem replay_exists (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       ∀ tr : List Val,
         let m := t.model.M

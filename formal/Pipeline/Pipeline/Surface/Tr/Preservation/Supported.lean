@@ -78,8 +78,8 @@ theorem Supported.derive (tree : Supported s legacy env d es w room) (cover : Co
     exact ⟨⟨block_room loc,inner,bounds⟩,
       .after sp ((shape _).place (prefix_sites loc)) branches (block_room loc) tail,by simp⟩
 
-theorem Supported.atRoot {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
-    (v : Valid (model es) "demo" src) :
+theorem Supported.atRoot {req : InputFile} {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
+    (v : Valid (modelFor req es) req.key src) :
     room ∧ Branches ["x"] es w ∧ (legacy = true → Alternatives es w) := by
   obtain ⟨bounds,branches,alt⟩ := tree.derive (j := 0) Covers.start (inputs v).2.2.2
     (fun e mem => (root_placed v e mem).1)
@@ -87,22 +87,22 @@ theorem Supported.atRoot {src} (tree : Supported src.layout legacy [("x",.int),(
 
 /-- Recover the step trace from the same scoped traversal in both modes.
 The extra root witness is available only for the legacy grammar. -/
-theorem Supported.trace {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
-    (v : Valid (model es) "demo" src) :
+theorem Supported.trace {req : InputFile} {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
+    (v : Valid (modelFor req es) req.key src) :
     room ∧ (legacy = true → Arms 143 es w) ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧
       Trace [lexicalLet] (choiceOf es) (w.types ++ sumWrites) w.names := by
   obtain ⟨bounds,branches,alt⟩ := tree.atRoot v
   obtain ⟨enums,min,max,each⟩ := inputs v
   have field : src.layout.fields.lookup "n" = some .int := by
-    rw [(Witness.select_methods v).fields]
+    rw [(Witness.select_methods (template v)).fields]
     rfl
   have ranges := root_ranges v
   exact ⟨bounds,fun h => (alt h).place ranges,min,max,
     ((branches.place ranges).atRoot enums field each).trace⟩
 
-theorem Supported.resolved {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
-    (v : Valid (model es) "demo" src) :
-    room ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧ Resolved (model es) src (w.types ++ sumWrites) w.names := by
+theorem Supported.resolved {req : InputFile} {src} (tree : Supported src.layout legacy [("x",.int),("self",.state)] 15 es w room)
+    (v : Valid (modelFor req es) req.key src) :
+    room ∧ 1 ≤ es.length ∧ es.length ≤ 8 ∧ Resolved (name := req.key) (modelFor req es) src (w.types ++ sumWrites) w.names := by
   obtain ⟨bounds,_,min,max,step⟩ := tree.trace v
   exact ⟨bounds,min,max,step.resolved v⟩
 

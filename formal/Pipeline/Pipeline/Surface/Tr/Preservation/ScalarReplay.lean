@@ -12,9 +12,9 @@ open Pipeline.Witness (clean replayNamedInvC)
 
 variable {q : Int} {src : Source} {t : TFull}
 
-theorem source_next (v : Valid (request q) "demo" src) (n : Int) :
+theorem source_next {req : InputFile} (v : Valid (requestFor req q) req.key src) (n : Int) :
     successors src (row "n" n) = Order.raw (outcome q n) := by
-  have fields := (Witness.select_methods (i := implementation (stmts q) useX) v).fields
+  have fields := (Witness.select_methods (i := implementation (stmts q) useX) (template v)).fields
   rw [selected_execute (ss := stmts q) (e := useX) v]
   have first := outer_value src.layout n 12
   have name : one (Witness.path "x" 122) = some "x" := rfl
@@ -38,9 +38,9 @@ def Reading (q : Int) (src : Source) (m : Pipeline.Model) (n : Int) : Prop :=
     [Order.event (outcome q n)] ∧
   (ctx q).successors (.int n) = SpockIR.collect [Order.event (outcome q n)]
 
-structure Bridge (q : Int) (src : Source) (t : TFull) : Prop where
-  valid : Valid (request q) "demo" src
-  accepted : Corresponds (request q) src (letWrites true) t
+structure Bridge (q : Int) (src : Source) (t : TFull) (req : InputFile := .demo) : Prop where
+  valid : Valid (requestFor req q) req.key src
+  accepted : Corresponds (name := req.key) (requestFor req q) src (letWrites true) t
   constraint : src.constraint.path = ["S","allowed"]
   invariant : src.invariant.path = ["S","safe"]
   names : t.invNames = ["safe"]
@@ -51,7 +51,7 @@ structure Bridge (q : Int) (src : Source) (t : TFull) : Prop where
   irStart : (ctx q).initStates = .ok [.int 0]
   all : ∀ n, Reading q src t.model.M n
 
-theorem bridge (v : Valid (request q) "demo" src) : ∃ t, Bridge q src t := by
+theorem bridge {req : InputFile} (v : Valid (requestFor req q) req.key src) : ∃ t, Bridge (req := req) q src t := by
   obtain ⟨t,c,names,model⟩ := accepted v
   obtain ⟨reset,allow,safe,preds⟩ := fixed (ss := stmts q) (e := useX) v
   refine ⟨t,v,c,allow,safe,names,model,by rw [model]; exact lowering q,
@@ -78,7 +78,7 @@ def Edge (q : Int) (src : Source) (m : Pipeline.Model) (n : Int) (safe : Bool) :
   m.evA (targetEnv n) m.next = ([.int q],false) ∧ m.inModel (.int n) (.int q) = some true ∧
   (ctx q).successors (.int n) = .ok [.int q] ∧ (ctx q).inModel (.int n) (.int q) = .ok true
 
-theorem Bridge.edge (h : Bridge q src t) {n : Int}
+theorem Bridge.edge {req : InputFile} (h : Bridge (req := req) q src t) {n : Int}
     (first : i64 (n+1) = true) (second : i64 (n+1+1) = true) (fits : i64 q = true) :
     Edge q src t.model.M n (decide (n < 2)) := by
   obtain ⟨_,_,_,p,u,w,a,b,_,c⟩ := h.all n

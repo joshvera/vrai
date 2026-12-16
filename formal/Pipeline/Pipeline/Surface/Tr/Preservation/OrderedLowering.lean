@@ -101,8 +101,8 @@ private theorem retained {src : Source} {last : Check.St} {t : TFull} {ts : List
   rw [model]
   exact ⟨rfl,rfl,rfl⟩
 
-private theorem selected {src : Source} {last : Check.St} {ts : List Step}
-    (v : Valid (graph [] (choice es)) "demo" src)
+private theorem selected {req : InputFile} {src : Source} {last : Check.St} {ts : List Step}
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (layout : Witness.Action.Layout id (Capture.stepCx last))
     (trArms : es.mapM (stepTr Γ (Capture.stepCx last) 997) = .ok ts) :
     stepActOf last .int src.next.resolved Γ true = .ok (Ta.any ts) := by
@@ -115,22 +115,22 @@ private theorem formsOf {cx d k} (form : Body id "n" cx Γ (d+1) (k+3) [] (choic
     ∀ a ∈ es, Body id "n" cx Γ d (k+1) [] a := by
   cases form with | any _ _ hs => exact hs
 
-private theorem raw_next {src : Source} {e : SExpr} (v : Valid (graph [] e) "demo" src)
+private theorem raw_next {req : InputFile} {src : Source} {e : SExpr} (v : Valid (graphAt req [] e) req.key src)
     (n : Int) : successors src (row "n" n) = action src.layout true 16 (receiver "n" n) e := by
-  have sel := Witness.select_methods (i := implementation [] e) v
+  have sel := Witness.select_methods (i := implementation [] e) (template v)
   have method : (src.next.path.length == 2) = true := by rw [sel.roles.next.path]; rfl
   have env : entry src.next.decl (row "n" n) = receiver "n" n := by rw [next_decl v]; rfl
   rw [successors,env,run,method,next_decl v]
   rfl
 
-private theorem assembled {os} {src : Source} {last : Check.St} {t : TFull}
-    (v : Valid (graph [] (choice es)) "demo" src)
+private theorem assembled {req : InputFile} {os} {src : Source} {last : Check.St} {t : TFull}
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (layout : Witness.Action.Layout id (Capture.stepCx last))
     (form : Body id "n" (Capture.stepCx last) Γ 16 1000 [] (choice es))
     (kept : Retains src last t) (ty : t.model.S = .int)
     {room N input} (cap : Capacity N selfScope room)
     (shape : es.mapM (walkAt input 15 room [] []) = some os) : NextAt input src es os t.model.M N room := by
-  have sel := Witness.select_methods (i := implementation [] (choice es)) v
+  have sel := Witness.select_methods (i := implementation [] (choice es)) (template v)
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields, ⟨layout.plain, ?_⟩, rfl⟩
     rw [sel.state]
@@ -159,11 +159,11 @@ private theorem assembled {os} {src : Source} {last : Check.St} {t : TFull}
 end Order
 
 /-- Use the actual fixed terms as well as the selected next action. -/
-theorem Trace.ordered_at {es ps xs src os} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src)
+theorem Trace.ordered_at {req : InputFile} {es ps xs src os} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     {room N input} (cap : Capacity N selfScope room)
     (shape : es.mapM (Order.walkAt input 15 room [] []) = some os) :
-    ∃ t a, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t a, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target a ∧ Order.NextAt input src es os t.model.M N room := by
   obtain ⟨t,a,c,names,model⟩ := trace.replay_model v
   obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
@@ -172,10 +172,10 @@ theorem Trace.ordered_at {es ps xs src os} (trace : Trace [] (choice es) ps xs)
   obtain rfl := Except.ok.inj (front.symm.trans run)
   exact Order.assembled v layout (trace.form reads.1 dispatch locals) kept ty cap shape
 
-theorem Trace.ordered_in {es ps xs src os} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src)
+theorem Trace.ordered_in {req : InputFile} {es ps xs src os} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     {room N} (cap : Capacity N selfScope room) (shape : es.mapM (Order.walk 15 room [] []) = some os) :
-    ∃ t a, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t a, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target a ∧ Order.LexicalNext src es os t.model.M N room := by
   have old : Order.walkAt none 15 room [] [] = Order.walk 15 room [] [] :=
     funext (Order.walk_none 15 room [] [])
@@ -184,10 +184,10 @@ theorem Trace.ordered_in {es ps xs src os} (trace : Trace [] (choice es) ps xs)
   exact ⟨t,a,c,names,model,by
     simpa [Order.NextAt,Order.LexicalNext,Order.Selected,SelfStored] using h⟩
 
-theorem Trace.ordered_guards {es ps xs src os} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src)
+theorem Trace.ordered_guards {req : InputFile} {es ps xs src os} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src)
     (shape : es.mapM (Order.scan 15 []) = some os) (N : Nat) :
-    ∃ t a, Corresponds (graph [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
+    ∃ t a, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target a ∧ Order.GuardedNext src es os t.model.M N := by
   have old : Order.walk 15 0 [] [] = Order.scan 15 [] := funext (Order.walk_zero 15 [])
   rw [← old] at shape
@@ -196,10 +196,10 @@ theorem Trace.ordered_guards {es ps xs src os} (trace : Trace [] (choice es) ps 
 
 /-- The independent source check and existing checker trace suffice.
 Neither a table, a successful lowering nor a clean run is a premise. -/
-theorem Trace.ordered_next {es ps xs src is} (trace : Trace [] (choice es) ps xs)
-    (v : Valid (graph [] (choice es)) "demo" src) (shape : es.mapM Order.label = some is)
+theorem Trace.ordered_next {req : InputFile} {es ps xs src is} (trace : Trace [] (choice es) ps xs)
+    (v : Valid (graphAt req [] (choice es)) req.key src) (shape : es.mapM Order.label = some is)
     (N : Nat) :
-    ∃ t, Corresponds (graph [] (choice es)) src ps t ∧ Order.Next src es is t.model.M N := by
+    ∃ t, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ Order.Next src es is t.model.M N := by
   obtain ⟨t,_,c,_,_,h⟩ := trace.ordered_guards v (Order.scan_returns shape) N
   exact ⟨t,c,h.returns⟩
 

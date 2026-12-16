@@ -1,10 +1,10 @@
 import Pipeline.Constrained
-import Pipeline.Lowering.AEq
+import Pipeline.Lowering.Alias
 
 /-!
 # Equivalent models have the same verdict (F0020, L5)
 
-`modelEq L E` compares two models part by part with `aeqE`/`aeqA`: same mode and deadlock
+`modelEq L E` compares two models part by part with `eqE`/`Alias.aeqRight`: same mode and deadlock
 flag, and equivalent assumptions, `init`, `next`, invariants, constraints, step properties and
 terminal predicate. `self` is the one free variable of a function of a state; `self` and
 `next` are those of a function of a step. `safeC_iff`: models it accepts have the same
@@ -63,7 +63,7 @@ theorem eqEs_allOf {L E : Model} (hc : L.cfg = E.cfg) {D : List Var} {ρ : ValEn
 /-- **Two models compared part by part.** -/
 def modelEq (L E : Model) : Bool :=
   decide (L.cfg = E.cfg) && L.deadlock == E.deadlock && eqEs L.cfg [] L.assumes E.assumes &&
-    aeqA L.cfg [] [] L.init E.init && aeqA L.cfg stateVars [] L.next E.next &&
+    Alias.aeqRight L.cfg [] L.init E.init && Alias.aeqRight L.cfg stateVars L.next E.next &&
     eqEs L.cfg stateVars L.invs E.invs &&
     eqEs L.cfg stateVars L.constraints E.constraints &&
     eqEs L.cfg stepVars L.stepConstraints E.stepConstraints &&
@@ -75,9 +75,9 @@ theorem safeC_iff {L E : Model} (h : modelEq L E = true) : SafeC L ↔ SafeC E :
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hd⟩, ha⟩, hi⟩, hn⟩, hv⟩, hcs⟩, hscs⟩, hsp⟩, hto⟩ := h
   have nil : ∀ x ∈ ([] : List Var), (fun _ => none : ValEnv) x ≠ none := by simp
   have hI : (L.evA (fun _ => none) L.init) = (E.evA (fun _ => none) E.init) := by
-    simp only [Model.evA, ← hc]; exact aeqA_sound _ _ hi (agree_nil _ nil)
+    simp only [Model.evA, ← hc]; exact Alias.aeqRight_sound hi nil
   have hN : ∀ s, (L.evA (Model.env s) L.next) = (E.evA (Model.env s) E.next) := fun s => by
-    simp only [Model.evA, ← hc]; exact aeqA_sound _ _ hn (agree_nil _ (env_defined s))
+    simp only [Model.evA, ← hc]; exact Alias.aeqRight_sound hn (env_defined s)
   have hInit : L.Init = E.Init := funext fun s => by simp only [Model.Init, hI]
   have hNext : L.Next = E.Next := funext fun s => funext fun s' => by simp only [Model.Next, hN]
   have hH : ∀ s, L.Holds s ↔ E.Holds s := fun s => by

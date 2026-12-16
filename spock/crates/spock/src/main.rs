@@ -168,15 +168,16 @@ enum Cover {
 struct CheckArgs {
     #[command(flatten)]
     suite: suite::SuiteArgs,
-    /// Experimental: enumerate contract admissions for one model (no state search).
-    #[arg(long, conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
+    /// Enumerate admitted byte inputs for one model instead of searching states.
+    #[arg(long, alias = "experimental-contract-feasibility",
+        conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
         "certificate", "json", "quiet", "filter", "max_distinct", "coi", "por", "reduce"])]
-    experimental_contract_feasibility: bool,
-    /// Experimental: also check the body and postcondition on each admitted input.
-    #[arg(long, requires = "experimental_contract_feasibility")]
-    experimental_contract_provider: bool,
-    /// Experimental: check the first N byte inputs (0..=256).
-    #[arg(long, requires = "experimental_contract_feasibility", value_parser = clap::value_parser!(u16).range(0..=256))]
+    contract_feasibility: bool,
+    /// With --contract-feasibility, check the body and postcondition on each admitted input.
+    #[arg(long, alias = "experimental-contract-provider", requires = "contract_feasibility")]
+    contract_provider: bool,
+    /// Check the first N byte inputs (0..=256). A partial pass is inconclusive.
+    #[arg(long, requires = "contract_feasibility", value_parser = clap::value_parser!(u16).range(0..=256))]
     contract_limit: Option<u16>,
     /// After a check that passes, write a certificate that the model refines one of its
     /// `refines` specs to FILE (F0014): the reachable graph, each state's image, and a ranking
@@ -520,7 +521,7 @@ fn check(args: CheckArgs) -> ExitCode {
     // Fork-only checks have no cloud request representation. A saved default
     // must not turn them into an ordinary remote check.
     if args.cloud.cloud
-        && (args.experimental_contract_feasibility
+        && (args.contract_feasibility
             || !args.cover.is_empty()
             || args.arms
             || args.certificate.is_some()
@@ -529,11 +530,11 @@ fn check(args: CheckArgs) -> ExitCode {
     {
         return check_target_error(args.suite.json);
     }
-    if args.experimental_contract_feasibility {
+    if args.contract_feasibility {
         return contracts::check(
             args.suite,
             args.contract_limit.unwrap_or(256),
-            args.experimental_contract_provider,
+            args.contract_provider,
         );
     }
     if !args.cover.is_empty() || args.arms || args.certificate.is_some() || args.ir_json.is_some() {

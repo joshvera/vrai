@@ -42,7 +42,7 @@ pipeline cleared every registered threshold. The baseline does not establish tha
 cache misses caused the slowdown, that S will help, or that any alternative
 engine is exact.
 
-[GitHub Actions run 49047515451](https://github.com/joshvera/vrai/actions/runs/49047515451)
+[GitHub Actions run 49047515451](https://github.com/vrai-lang/vrai/actions/runs/49047515451)
 succeeded on `79a044ad5587372aece2cd863c34480da06d7087` after the branch push.
 The single `ubuntu-24.04` job used an Azure VM with an AMD EPYC 7763,
 4 logical CPUs (2 cores, 2 threads each), 16,760,320,000 bytes of RAM,
@@ -133,7 +133,7 @@ are eligible. The other families provide controls.
 
 Run `just factored-replay <artifact-directory>` from this directory with
 STEP0_TARGET set as for the other recipes. Pass the extracted
-[artifact 16648566882](https://github.com/joshvera/vrai/actions/runs/49047515451/artifacts/16648566882)
+[artifact 16648566882](https://github.com/vrai-lang/vrai/actions/runs/49047515451/artifacts/16648566882)
 directory with its original name. The recipe reads the recorded commands,
 inputs, results, wall times and RSS, regenerates the fixtures in a temporary
 directory, and uses the measured harness to recompute the table and decision.

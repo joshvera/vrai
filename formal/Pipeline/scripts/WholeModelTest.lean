@@ -7,6 +7,8 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Controls
 open _root_.Surface
 
 private def audited : List Lean.Name := [
+  ``Identity.rejectsEntry, ``Identity.rejectsName, ``Identity.rejectsSpan,
+  ``Selection.resolve, ``Valid.selection,
   ``Valid.inventory, ``Valid.assemble, ``initial, ``complete, ``Action.sound, ``scalarModel,
   ``membersSound, ``combined, ``Example.plan, ``Example.instanceOf, ``necessary, ``excludesFairness]
 
@@ -23,12 +25,17 @@ private def audited : List Lean.Name := [
 is trusted by the theorem. The census separately checks parser fidelity. -/
 open Example
 
+private def agrees (st : Check.St) (f : SourceFile) (mo : ModelItem) (sp : SpecItem) : Bool :=
+  st.units[0]?.map (·.path) == some f.path && st.model.name == mo.name &&
+  st.model.span == mo.span && st.model.entries.map encModelEntry == mo.entries.map encModelEntry &&
+  match st.specs.get? sp.name.text with
+  | some (found,0) => encItem (.spec found) == encItem (.spec sp)
+  | _ => false
+
 private def checkSites (st : Check.St) : IO Unit := do
   unless st.effects.isEmpty && st.opaqueTys.isEmpty && st.wantAt.isEmpty && st.monoWant.isEmpty &&
-      st.units[0]!.pre == "" && st.model.entries.map encModelEntry == model.entries.map encModelEntry do
+      st.units[0]!.pre == "" && agrees st file model spec do
     throw <| IO.userError "unexpected checker context"
-  let some (s,0) := st.specs.get? "behavior" | throw <| IO.userError "missing spec"
-  unless encItem (.spec s) == encItem (.spec spec) do throw <| IO.userError "spec mismatch"
   let some (.def_ 0) := st.stateTy | throw <| IO.userError "state type"
   let some ⟨"S",.struct [⟨"n",.int⟩]⟩ := st.types[0]? | throw <| IO.userError "state layout"
   unless st.typeUnits[0]? == some 0 do throw <| IO.userError "wrong unit"
@@ -66,6 +73,62 @@ private def checkSites (st : Check.St) : IO Unit := do
       t.ignored.isEmpty && t.model.M.deadlock do throw <| IO.userError "effective requests changed"
   IO.println "Checked mixed whole model and missing-resolution control"
 
+/- Select past an earlier sibling. The dependency exports the same names as
+the entry, so even a structurally equal spec in unit 1 is the wrong site. -/
+open Witness (ident path methodRef)
+
+private def alternate : SpecItem := ⟨ident "alternate" 528, [
+  .set (ident "init" 540) (methodRef "start" 547 555) ⟨540,556⟩,
+  .set (ident "next" 557) (methodRef "step" 564 571) ⟨557,572⟩], ⟨523,574⟩⟩
+
+private def other : ModelItem := ⟨ident "other" 581, none,
+  [.spec (path "alternate" 596) ⟨589,606⟩], ⟨575,608⟩⟩
+
+private def dependency : SourceFile :=
+  { file with path := "scripts/lib.spock", module := some "lib" }
+
+private def entryWith (items : List _root_.Surface.Item) : SourceFile :=
+  let useLib : UseItem := ⟨⟨[],ident "lib" 613,⟨613,616⟩⟩,none,.path,[],⟨609,617⟩⟩
+  { file with ast := ⟨.use useLib :: .spec alternate :: .model other :: items⟩ }
+
+private def siblings : Graph :=
+  { graph with
+    models := ["other","demo"]
+    lowered := [("other",none),("demo",none)]
+    files := [entryWith file.ast.items,dependency] }
+
+example : Selection siblings "demo" (entryWith file.ast.items) model spec :=
+  ⟨rfl,rfl,by decide,rfl,rfl⟩
+
+#eval show IO Unit from do
+  for (m,expected) in [("demo","behavior"),("other","alternate")] do
+    let some (f,mo,sp) := select? siblings m | throw <| IO.userError s!"missing {m}"
+    let st ← IO.ofExcept (Front.run siblings m)
+    unless mo.name.text == m && sp.name.text == expected && agrees st f mo sp &&
+        st.units[1]?.map (·.path) == some dependency.path do
+      throw <| IO.userError s!"wrong declaration for {m}"
+  unless (firstRefusal siblings "demo").isNone do throw <| IO.userError "siblings refused"
+  let st ← IO.ofExcept (Front.run siblings "demo")
+  checkSites st
+  if agrees {st with specs := st.specs.insert "behavior" (spec,1)} file model spec ||
+      agrees st file {model with name := other.name} spec ||
+      agrees st file {model with span := other.span} spec then
+    throw <| IO.userError "accepted mismatched checker identity"
+  let t ← IO.ofExcept (accept siblings "demo")
+  unless t.invNames == ["safe"] && t.constraintNames == ["allowed"] do
+    throw <| IO.userError "translated the wrong sibling"
+  let replaceItems := fun items => { siblings with files := [entryWith items,dependency] }
+  let twoUses := { model with entries := model.entries ++ other.entries }
+  for (label,g) in [
+      ("wrong entry", {siblings with files := siblings.files.reverse}),
+      ("unlisted model", {siblings with models := ["other"]}),
+      ("duplicate model", replaceItems (.model model :: file.ast.items)),
+      ("duplicate spec", replaceItems (.spec spec :: file.ast.items)),
+      ("two spec references", replaceItems [.spec spec,.model twoUses]),
+      ("import only", replaceItems [.model model])] do
+    if (select? g "demo").isSome then throw <| IO.userError s!"selected {label}"
+  IO.println "Checked sibling selection and rejected mismatched identities"
+
 def census (graphs inventory fixture : String) : IO Unit := do
   let parsed ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile fixture) >>= decodeGraph)
   unless encGraph parsed == encGraph Example.graph do
@@ -84,10 +147,15 @@ def census (graphs inventory fixture : String) : IO Unit := do
       let key := g.entry ++ " " ++ m
       unless pending.contains key do throw <| IO.userError s!"unexpected model {key}"
       pending := pending.erase key
+      if let some (f,mo,sp) := select? g m then
+        let st ← IO.ofExcept ((Check.checkModel g m true).mapError fun d => s!"{key}: {d.msg}")
+        unless agrees st f mo sp do throw <| IO.userError s!"checker disagrees for {key}"
       let some why := firstRefusal g m
         | throw <| IO.userError s!"{key} needs full coverage analysis"
       counts := counts.insert why (counts.getD why 0 + 1)
   unless pending.isEmpty do throw <| IO.userError s!"missing models {pending.toList}"
+  let selected := counts.getD "record count" 0 + counts.getD "record layout" 0
+  IO.println s!"{selected}/{total} reached record checks with matching checker identities"
   for (why,n) in counts.toList do IO.println s!"{why}: {n}"
   IO.println s!"0/{total} admitted, every model fails a proved necessary condition"
 

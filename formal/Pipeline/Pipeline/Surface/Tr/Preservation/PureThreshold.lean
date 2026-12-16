@@ -35,7 +35,7 @@ private theorem predicate_size (h : Surround) (s : Schema) (req : Requests)
 theorem ThresholdAgreement.predicates {d o h m u z x stmt ps e es w src t limit}
     (a : ThresholdAgreement limit d o h m u z x stmt ps e es w src t)
     (v : Valid (d.graph (m.threshold limit o h u [bindSite x stmt e]
-      (ChoiceList.anyAt z es))) "demo" src) (n : Int) :
+      (ChoiceList.anyAt z es))) d.selection.key src) (n : Int) :
     predicate src.layout src.invariant (row "n" n) = some (decide (n < limit)) ∧
     t.model.M.invs.map (t.model.M.ev (targetEnv n)) = [.ok (.bool (decide (n < limit)))] := by
   obtain ⟨_,_,_,preds⟩ := MethodSites.threshold_fixed v
@@ -50,18 +50,18 @@ variable {d : Outer} {o : Nat} {h : Surround} {m : MethodSites}
 
 /-- Independent validity at the original threshold supplies the structural
 checks for every replacement, including both signed endpoints. -/
-theorem threshold_window (v : Valid (r.atFile d o h m u z p c q b) "demo" src) (limit : Int) :
-    (∃ a, Valid (r.atThreshold limit d o h m u z p c q b) "demo" a) ↔ i64 limit = true := by
+theorem threshold_window (v : Valid (r.atFile d o h m u z p c q b) d.selection.key src) (limit : Int) :
+    (∃ a, Valid (r.atThreshold limit d o h m u z p c q b) d.selection.key a) ↔ i64 limit = true := by
   constructor
   · rintro ⟨_,a⟩
     exact MethodSites.threshold_fits a
   · intro fit
     have wf : wellFormed (r.atThreshold limit d o h m u z p c q b) := v.2.1
-    have ok : (bounded (r.atThreshold limit d o h m u z p c q b) "demo").isSome =
-        (bounded (r.atFile d o h m u z p c q b) "demo").isSome := by
+    have ok : (bounded (r.atThreshold limit d o h m u z p c q b) d.selection.key).isSome =
+        (bounded (r.atFile d o h m u z p c q b) d.selection.key).isSome := by
       have methods (k : Int) (ss e) : (m.threshold k o h u ss e).items =
           [h.start.2,(m.header u ss e).2,h.allowed.2,(h.safeAt k).2] := rfl
-      change _ = (bounded (r.atThreshold 2 d o h m u z p c q b) "demo").isSome
+      change _ = (bounded (r.atThreshold 2 d o h m u z p c q b) d.selection.key).isSome
       unfold bounded
       rw [wf,show wellFormed (r.atThreshold 2 d o h m u z p c q b) = true from v.2.1]
       unfold atThreshold
