@@ -51,6 +51,18 @@ boundary, a validated trace, and a Lean-checked certificate.
 The surface, rules and Lean semantics are `docs/user-effects.md` rev 9/9.1; this section says
 how Spock implements them.
 
+### Opting into action discipline
+
+Declare an interface with `effect` to opt in. The front end checks handler
+identity during lowering and marks operations for tracing. For example,
+swapping the `left` and `right` counters in
+[`two_counters`](../spock/examples/effects/two_counters.spock) violates the
+identity rule even when each handle moves exactly once.
+
+The separate [Lean checker](discipline.md) consumes those marks. Its action
+verdict covers opacity, linearity and commitment. Model properties and the
+bounded check of the bridge for `next` have separate verdicts.
+
 ### Syntax
 
 Rev 2.21. The contextual keyword `effect` introduced in rev 2.20 now opts a declaration

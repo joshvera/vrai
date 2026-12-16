@@ -359,7 +359,7 @@ fn trait_effects(spec: &str, source: &str) -> Vec<Lint> {
             severity: "note",
             class: "verification",
             message: format!(
-                "{} is a plain trait. Experimental `effect` opts into F0014 checks",
+                "{} is a plain trait. Declare it with `effect` to opt into action discipline",
                 t.name.text
             ),
             location: Some(Location::at(spec, source, t.span.lo)),

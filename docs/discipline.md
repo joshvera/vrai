@@ -1,6 +1,21 @@
 # The effects discipline, checked in Lean
 
-Status: implemented (`formal/Discipline`, CI `discipline.yml`).
+## Opt in
+
+Use [`effect` instead of `trait`](F0014-effects-and-certificates.md#opting-into-action-discipline)
+for the interface whose handlers you want to track. The
+[token ring](../spock/examples/effects/token_ring.spock) declares `effect Net`.
+After sending, the action must store the returned network handle and
+account for both delivery and loss. A read through `&self` alone does
+not commit the step.
+
+`spock check` runs the Rust checks. For a separate Lean verdict, export the
+model with `spock check SPEC --model NAME --ir-json FILE`. Pass that file to the
+`discipline` executable built in `formal/Discipline`. Read the per-action
+`verdicts` for `init`, `next` and each state action. A refused action exits 1.
+A `layout` reason means the checker could not check the actions. Use
+`discipline --strict FILE` to make that outcome exit 1 too. The separate
+`bridge` result for `next` does not affect the exit status.
 
 ## Purpose
 
@@ -207,14 +222,21 @@ ring.
 
 ## Results (CI)
 
-All 39 checked models accept every action (the 23 effect models, their six `*_sym` twins, the
-four replicated_log models, `two_counters`, `init_order`, Leo's `dual_8/20/50`, and the
-`bounded` fixture);
-none is outside. The IR bridge's hypotheses hold for `next` on 21, among them the four
-replicated_log models (86 to 1,738 states), `two_counters` and `init_order` (625 each) and `dual_8` (972), and are too
-big to decide on 18. IR mutants: 42 cases (single-rule violations refused, scope mutants
-outside, controls accepted), 8 on keyed_log, 8 on replicated_log (an operation on a field an
-earlier operation consumed, a yield that does not put back a field an operation took, an
-instance put back at another key, a condition that reads the other carrier, a stale receiver,
-a stale instance put back, a constructor row with one field twice, and the control), 5 on
-two_counters, 3 on init_order and 4 on dual_8 (Reads).
+The [full run](https://github.com/joshvera/vrai/actions/runs/49717471256)
+compared original and `fmt --effects` sources for 293 core models and 56 effects
+benchmarks. **49 of 349 models exercised action discipline** (8 core, 41
+benchmarks). Lean accepted all 369 actions. The separate bridge check for
+`next` passed on 31 models and exceeded its 2,000-state cap on 18.
+
+The other 300 models have recorded refusal reasons. Of 51 models declaring
+effects, Rust refused two shared-wire models because symmetry reduction
+would miss states. Among the 298 without effects, 280 had no interface
+operations, seven failed Rust lowering and eleven used types the Lean
+decoder could not read. The full job runs nightly and on manual dispatch.
+
+The shorter [discipline suite](../ci/discipline.sh) includes fixtures and
+explicit opt-ins. It checks 43 models and runs seven positive controls,
+33 action mutants and two layout mutants. Each mutant must produce its
+[exact diagnostic](../ci/discipline_mutants.py). For example, a guard after
+an operation must fail commitment even though a stale yield can fail typing
+on the very same action.

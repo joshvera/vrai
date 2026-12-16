@@ -292,7 +292,7 @@ action receive(self, p: Proc) -> State {
   move and commit rules. A consuming call moves the handle and commits the action.
   Unpinned plain traits expand over the implementations in scope. A pure trait
   (`fn`s and laws) can be used as a bound.
-  Experimental `effect` adds handler identity checks and operation tracing.
+  `effect` opts into action discipline with handler identity checks and operation tracing.
   Use `type Net = GoodNet;` to pin an implementation or `type Net = any Net;` to
   enumerate implementations. The experimental `spock lint --experimental-trait-effect`
   note is advisory. `spock fmt --effects` opts non-pure plain declarations in and can

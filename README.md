@@ -144,9 +144,20 @@ A reads 0, B reads 0, A writes 1, then B writes 1. Both finish, but one incremen
 
 Effects are Vrai's main addition to spock. A model talks to its environment, such
 as a network or a disk, only through an effect, and each `model` picks the handler
-that implements it. The experimental `effect Net` declaration opts into handler
-identity checks and operation tracing. A field of type `any Net` holds the chosen
-handler. A plain `trait Net` keeps spock's opacity, move and commit rules.
+that implements it. A field of type `any Net` holds the chosen handler.
+
+### Opt into action discipline
+
+Declare `effect Net` to have `spock check` track handler identity and mark
+operations in the exported IR. For example, if two fields hold the same kind
+of handler, an action must put each updated handler back in its own field.
+A plain `trait Net` keeps spock's opacity, move and commit rules.
+
+Ordinary formatting preserves the declaration. To convert non-pure traits,
+use `spock fmt --effects`. Review the diff and recheck each model because
+conversion can change acceptance and operation traces. Pure traits stay
+unchanged. The [Lean action checker](docs/discipline.md) runs separately on
+exported IR.
 
 ### Swap the network
 

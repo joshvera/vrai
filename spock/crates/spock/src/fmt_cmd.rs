@@ -16,7 +16,7 @@ pub(crate) struct Args {
     /// Do not write; exit 1 if any source needs formatting.
     #[arg(long)]
     check: bool,
-    /// Opt non-pure traits into experimental F0014 checks by writing `effect`.
+    /// Opt non-pure traits into action discipline by writing `effect`.
     /// This can change acceptance and operation traces. Pure traits stay `trait`.
     #[arg(long)]
     effects: bool,
