@@ -1,0 +1,76 @@
+// Two one-key objects, no collection. Two distinct ordinary boxes,
+// which may have equal contents. Numeric offsets follow caml/weak.h.
+type Box = | Nil | X | Y
+type Offset = 1..=2;
+type Op = | Create | Store | Blit | Get | Check | Query
+struct Object { fields: Map<Offset, Box> }
+struct State {
+    left: Object, right: Object,
+    op: Op, dst_left: Bool, key: Bool, arg: Box, answer: Box, full: Bool,
+}
+
+fn create() -> Object { Object { fields: {i -> Nil for i: Offset} } }
+fn offset(key: Bool) -> Int { if key { 2 } else { 1 } }
+
+impl State {
+    action init() -> State {
+        State { left: create(), right: create(), op: Create, dst_left: true,
+                key: true, arg: Nil, answer: Nil, full: false }
+    }
+
+    // Nil as an input to Store denotes unset. A one-slot blit reads
+    // the other object before writing. With fixed roots darkening stutters.
+    action next(self) -> State {
+        any op: Op, dst_left: Bool, key: Bool, arg: Box {
+            require op != Create && (op == Store || (op == Query && key && arg != Nil) ||
+                     (op != Query && arg == Nil));
+            let dst = if dst_left { self.left } else { self.right };
+            let src = if dst_left { self.right } else { self.left };
+            let i = offset(key);
+            let v = dst.fields[i];
+            let write = op == Store || op == Blit;
+            let value = if op == Blit { src.fields[i] } else { arg };
+            let after = Object { fields: dst.fields.update(i, value) };
+            // ephemeron.ml:410-414. The client cannot mutate this object
+            // between the two gets in this slice.
+            let answer = if op == Get { v }
+                else if op == Query && v != Nil && v == arg { dst.fields[1] }
+                else { Nil };
+            State { left: if write && dst_left { after } else { self.left },
+                    right: if write && !dst_left { after } else { self.right },
+                    op, dst_left, key, arg, answer, full: op == Check && v != Nil }
+        }
+    }
+
+    fn empty(self) -> Bool {
+        self.op != Create || (self.left.fields[1] == Nil && self.left.fields[2] == Nil && self.right == self.left)
+    }
+    fn contract(self, next: State) -> Bool {
+        let dst = if next.dst_left { self.left } else { self.right };
+        let src = if next.dst_left { self.right } else { self.left };
+        let after = if next.dst_left { next.left } else { next.right };
+        let peer = if next.dst_left { next.right } else { next.left };
+        let old = if next.key { dst.fields[2] } else { dst.fields[1] };
+        let other = if next.key { src.fields[2] } else { src.fields[1] };
+        let now = if next.key { after.fields[2] } else { after.fields[1] };
+        let untouched = if next.key { after.fields[1] == dst.fields[1] }
+                        else { after.fields[2] == dst.fields[2] };
+        src == peer && untouched && match next.op {
+            Create => false,
+            Store => now == next.arg,
+            Blit => now == other,
+            Get => now == old && next.answer == old,
+            Check => now == old && next.full == (old != Nil),
+            Query => now == old && next.answer ==
+                (if dst.fields[2] == next.arg { dst.fields[1] } else { Nil }),
+        }
+    }
+}
+
+model primitives {
+    init = State::init;
+    next = State::next;
+    invariants = [State::empty];
+    step_properties = [State::contract];
+    deadlock = false;
+}

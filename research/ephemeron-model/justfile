@@ -1,0 +1,14 @@
+bin := "../../spock/target/release/spock"
+specs := "api.spock marking.spock last_visit.spock overlap.spock"
+
+# Check the named expectations, including the specific invariant failures.
+check:
+    {{bin}} --version
+    {{bin}} check --quiet --workers 1 --no-cache {{specs}}
+
+build:
+    cd ../../spock && cargo +1.97 build --release --locked --quiet --bin spock
+
+# Print the raw counterexamples. This deliberately exits nonzero.
+raw:
+    {{bin}} check --ignore-expect --workers 1 --no-cache {{specs}}
