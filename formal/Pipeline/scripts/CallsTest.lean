@@ -79,8 +79,8 @@ theorem composed :
     .int 1 (by sites) (by sites)
   exact .helper (k := 9) (fnSpan := s 20) (args := [.mk none pushed,.mk none (lit 1 24)]) h
     (.next (a := .seq) (k := 6) (own := enter ctx "take" 0) (x := ident "xs" 1)
-      (by unfold CallerVar; decide) actual
-      (.next (a := .int) (k := 5) (x := ident "n" 2) (by unfold CallerVar; decide) second (.done body)))
+      (enter_avoids ctx "take" 0 "xs") actual
+      (.next (a := .int) (k := 5) (x := ident "n" 2) (enter_avoids ctx "take" 0 "n") second (.done body)))
 
 theorem swapped :
     tr 12 .empty outer ctx input ≠ .ok (wrap (Tm.seqSlice xs n (Tm.intLit 0))) := by
@@ -127,19 +127,19 @@ theorem laterReadsCaller :
   have built : Form (caller "pick") env 12 (callAt (path "pick" 36) (s 36) (s 39) args)
       ⟨_,Tm.letIn "pick.x" (Tm.intLit 1) (Tm.letIn "pick.y" read result)⟩ := by
     refine .helper (k := 9) site
-      (.next (a := .int) (k := 6) (x := ident "x" 31) ?_ (.int 1 ?_ ?_)
-        (.next (a := .int) (k := 5) (x := ident "y" 32) ?_
+      (.next (a := .int) (k := 6) (x := ident "x" 31) (enter_avoids _ _ _ "x") (.int 1 ?_ ?_)
+        (.next (a := .int) (k := 5) (x := ident "y" 32) (enter_avoids (caller "pick") "pick" 0 "y")
           (.localVar (x := "x") (v := "fair.x") ?_ ?_ rfl rfl)
           (.done (.localVar (x := "y") (v := "pick.y") ?_ ?_ rfl rfl))))
-    all_goals simp [caller, CallerVar, Cx.name, enter, Cx.bind, Cx.bindVar, Cx.wantAtRec,
+    all_goals simp [caller, enter, Cx.bind, Cx.bindVar, Cx.wantAtRec,
       Cx.resAtRec, Cx.tyAtRec, bvAt, path, ident, s, Std.HashMap.getElem_insert]
   rw [translate built]
   rfl
 
-/-- Renaming the helper to fair leaves the key off the stack but
-would overwrite fair.x with 1. No binding certificate can authorize it. -/
+/-- Force the old, unadjusted prefix. It overwrites fair.x with 1
+despite passing the recursion check. The new entry cannot do this. -/
 theorem rejectsCapture {k body out} :
-    ¬ Bindings (caller "fair") (enter (caller "fair") "fair" 0) env k
+    ¬ Bindings (caller "fair") { enter (caller "fair") "fair" 0 with fn := "fair" } env k
       (secondFn "fair").params [.int,.int] args body out := by
   intro h
   have keep := h.preserves (x := ident "x" 31) (ty := intTy) (sp := s 31)
@@ -190,6 +190,7 @@ theorem updatedKeys {cx : Cx} {Δ : TyEnv} {k : Nat} {base : SExpr}
 private def audited : List Lean.Name := [
   ``integerAt, ``applyMethod, ``Slot.layout, ``Slot.layouts, ``destination, ``ofSpec,
   ``bindNext, ``invoke, ``translate, ``translateWP, ``withReceiver, ``imageMin,
+  ``Cx.freshScope_avoids, ``Cx.quantVar_avoids, ``enter_avoids,
   ``Bindings.preserves, ``laterReadsCaller, ``rejectsCapture,
   ``composed, ``swapped, ``wrongReceiver, ``recursive, ``nested, ``badType, ``updatedKeys]
 

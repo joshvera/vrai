@@ -1,5 +1,6 @@
 import Lean
 import Surface.Json
+import Pipeline.Surface.Tr.Reading
 import Pipeline.Surface.Tr.FragmentComplete
 import Pipeline.Surface.Tr.FragmentReceiverWitness
 import Pipeline.Surface.Tr.FragmentReceiverConjunction
@@ -4752,6 +4753,73 @@ private def parsed (exporter file : String) : IO Graph := do
   ensure (out.exitCode == 0) out.stderr
   IO.ofExcept (Lean.Json.parse out.stdout >>= decodeGraph)
 
+/-- #387. Exercise the checked source and the actual action evaluator. -/
+private def checkSeven (exporter file : String) (fair : Bool) : IO Unit := do
+  let graph ← parsed exporter s!"scripts/{file}.spock"
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run graph "mc")
+  let t ← IO.ofExcept (trModel st)
+  let ([init], false) := TypedTLA.evalActionM t.M.cfg (fun _ => none) t.M.init
+    | throw (IO.userError "expected a single initial state")
+  let ev := TypedTLA.evalActionM t.M.cfg (TypedTLA.ValEnv.extend (fun _ => none) "self" init)
+  let next := ev t.M.next
+  let ([.int 7], false) := next | throw (IO.userError s!"expected next to step to 7, got {repr next}")
+  if fair then
+    let [f] := t.M.fairness | throw (IO.userError "expected exactly one fairness action")
+    ensure (!f.strong) "expected weak fairness"
+    let actual := ev f.act
+    let ([.int 7], false) := actual
+      | throw (IO.userError s!"expected fairness to step to 7, got {repr actual}")
+    pure ()
+
+private def checkCallerCapture (exporter : String) : IO Unit := do
+  let mut failures := #[]
+  for (file, fair, message) in [
+      ("capture", true, "Verified fair(1, x) preserves the quantified value 7"),
+      ("capture-relay", true, "Verified the suspended caller reads 7 after relay"),
+      ("capture-recursive", false, "Verified down(1, 7) returns 7 with formal __args")] do
+    try
+      checkSeven exporter file fair
+      IO.println message
+    catch err =>
+      failures := failures.push s!"{file}: {err}"
+  ensure failures.isEmpty (String.intercalate "\n" failures.toList)
+
+open TypedTLA in
+private def checkEffectCapture (exporter : String) : IO Unit := do
+  let g ← parsed exporter "scripts/capture-effect.spock"
+  let expected : Val := .pair
+    (.map [(.int 0, .bool false), (.int 1, .bool false), (.int 2, .bool false)])
+    (.set [.pair (.int 1) (.bool false)])
+  for fx in [false, true] do
+    let r ← IO.ofExcept (trReading fx g "bag")
+    let m := r.model
+    let ([init], false) := evalActionM m.cfg (fun _ => none) m.init
+      | throw (IO.userError "expected one initial token-ring state")
+    let step := evalActionM m.cfg (ValEnv.extend (fun _ => none) "self" init) m.next
+    let placed ← IO.ofExcept (r.place expected)
+    ensure (step == ([placed], false)) s!"effect={fx}: expected {repr placed}, got {repr step}"
+  -- Typing alone does not exclude handler names. Exercise both reading
+  -- guards directly, bypassing the translator's choice of fresh names.
+  let (st, file) ← IO.ofExcept (Pipeline.Surface.Tr.front g "bag")
+  let t ← IO.ofExcept (trFx st (← IO.ofExcept file) "bag")
+  let bad : Pipeline.FAct := .letAct Pipeline.hV (.boolLit true) (.any [])
+  have typed : Pipeline.FActTyped t.O .empty (Pipeline.Model.selfTy t.W) bad t.W :=
+    .letAct .boolLit .anyNil
+  let stepCollision : TFx := { t with
+    F := { t.F with next := bad }
+    ok := ⟨t.ok.ops, t.ok.init, typed, t.ok.invs, t.ok.hinvs, t.ok.fairness, t.ok.assumes⟩ }
+  let fairCollision : TFx := { t with
+    F := { t.F with fairness := [(false, bad)] }
+    ok := ⟨t.ok.ops, t.ok.init, t.ok.next, t.ok.invs, t.ok.hinvs, by
+      intro f hf
+      rcases List.mem_singleton.mp hf with rfl
+      exact typed, t.ok.assumes⟩ }
+  ensure (!stepCollision.F.wfB && stepCollision.F.fwfB &&
+    fairCollision.F.wfB && !fairCollision.F.fwfB) "expected independent handler collisions"
+  for invalid in [stepCollision, fairCollision] do
+    ensure (Reading.ofTrFx st invalid matches .error _) "unsafe substitution exposed as a reading"
+  IO.println "Verified send clears node 0 while the handler sends to node 1"
+
 private def edit (g : Graph) (change : Item → Item) : Graph :=
   { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items.map change⟩ } }
 
@@ -5042,6 +5110,8 @@ def main (args : List String) : IO Unit := do
   let ["--experimental-fragment", exporter, mode] := args
     | throw (IO.userError "expected --experimental-fragment EXPORTER complete|controls")
   ensure (["controls", "complete"].contains mode) "expected controls or complete"
+  checkCallerCapture exporter
+  checkEffectCapture exporter
   let capture ← fixture exporter "capture" (some (Witness.graph "__s"))
   let limit ← fixture exporter "bounds"
   let control := Witness.graph "val"

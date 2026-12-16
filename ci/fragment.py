@@ -47,7 +47,7 @@ def check(log: str, exporter: str, names: list[str]) -> list[str]:
 
     expected = Counter(CONTROLS.read_text().splitlines())
     observations = Counter(results[len(names):])
-    if len(expected) != 98 or expected != observations:
+    if len(expected) != 102 or expected != observations:
         raise ValueError(f"missing={expected - observations}, unexpected={observations - expected}")
     return audits
 
@@ -60,4 +60,4 @@ if __name__ == "__main__":
     baseline = ("\n".join(audits[:1231]) + "\n").encode()
     if sha256(baseline).hexdigest() != "a46d9737d940e32e2c0cae855a6401bb7aff976bfd86f71c05f80eeac911b234":
         raise SystemExit("changed baseline declaration inventory or trust sets")
-    print(f"Verified {len(audits)} audits and 98 complete fragment controls")
+    print(f"Verified {len(audits)} audits and 102 complete fragment controls")
