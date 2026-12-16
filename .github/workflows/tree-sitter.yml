@@ -36,15 +36,17 @@ jobs:
           version=$(node -p "require('./spock/editors/tree-sitter-spock/package.json').devDependencies['tree-sitter-cli']")
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/ts" "tree-sitter-cli@$version"
           echo "$RUNNER_TEMP/ts/node_modules/.bin" >> "$GITHUB_PATH"
+      # Compile and cache the local parser here, before Bun's five-second
+      # constructor highlight test runs its first tree-sitter query.
+      - name: grammar corpus and highlight tests
+        working-directory: spock/editors/tree-sitter-spock
+        run: tree-sitter test
       - name: editor syntax tests
         working-directory: spock/editors
         run: |
           bun install --frozen-lockfile --ignore-scripts
           bun run typecheck
           bun test
-      - name: grammar corpus and highlight tests
-        working-directory: spock/editors/tree-sitter-spock
-        run: tree-sitter test
       - name: every accepted .spock file parses without ERROR or MISSING
         run: |
           node spock/editors/tree-sitter-spock/scripts/acceptance.mjs \
