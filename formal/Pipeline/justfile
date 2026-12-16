@@ -10,7 +10,9 @@ fragment-build:
         Pipeline.Surface.Tr.FragmentReceiverConjunction Pipeline.Surface.Tr.FragmentGuardSequence \
         Pipeline.Surface.Tr.FragmentReuse Pipeline.Surface.Tr.FragmentAnySites \
         Pipeline.Surface.Tr.FragmentChoicePredicates \
-        Pipeline.Surface.Tr.FragmentChoicePrefix Pipeline.Surface.Tr.FragmentGuardChoice Surface.Json
+        Pipeline.Surface.Tr.FragmentChoicePrefix Pipeline.Surface.Tr.FragmentGuardChoice \
+        Pipeline.Surface.Tr.Preservation.GuardedBuilder Pipeline.Surface.Tr.Preservation.BodyBudget \
+        Pipeline.Surface.Tr.Preservation.Witness Surface.Json
 
 # For an already built, matching Lean environment.
 fragment-check exporter mode="complete":
@@ -70,16 +72,65 @@ experimental-slean-modules-test:
         exit 1
     fi
 
+# Experimental #249. Require the audit to run, including on a warm Lake cache.
+experimental-collections:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Collections.Set Pipeline.Surface.Tr.Collections.Map Pipeline.Surface.Tr.Collections.Sequence
+    lake env lean -j1 scripts/CollectionsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 collection axiom reports'
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.SelectorControl Pipeline.Surface.Tr.Preservation.SelectionReplay Pipeline.Surface.Tr.Preservation.SelectionLayout Pipeline.Surface.Tr.Preservation.SelectionPlacement Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ScalarIRFrames Pipeline.Surface.Tr.Preservation.ReceiverSafety Pipeline.Surface.Tr.Preservation.Reuse Pipeline.Surface.Tr.Preservation.BudgetConsumers Pipeline.Surface.Tr.Preservation.ForestBudget Pipeline.Surface.Tr.Preservation.ForestSites Pipeline.Surface.Tr.Preservation.ChoiceBridge Pipeline.Surface.Tr.Preservation.Successive Pipeline.Surface.Tr.Preservation.FiniteEdits Pipeline.Surface.Tr.Preservation.Regroup Pipeline.Surface.Tr.Preservation.GuardedRegroup Pipeline.Surface.Tr.Preservation.GuardedDepth Pipeline.Surface.Tr.Preservation.GuardedHistory Pipeline.Surface.Tr.Preservation.ReplayJoin Pipeline.Surface.Tr.Preservation.ReplaySegments Pipeline.Surface.Tr.Preservation.ChoiceForest Pipeline.Surface.Tr.Preservation.ChoiceBounds Pipeline.Surface.Tr.Preservation.SelectedForest Pipeline.Surface.Tr.Preservation.StateEntry Pipeline.Surface.Tr.Preservation.HelperArgs Pipeline.Surface.Tr.Preservation.InlineResolution Pipeline.Surface.Tr.Preservation.MixedActuals Pipeline.Surface.Tr.Preservation.ParamReturn Pipeline.Surface.Tr.Preservation.PrefixSelection
+    lake build Pipeline.Surface.Tr.Preservation.RecordReordered Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.SelectorControl Pipeline.Surface.Tr.Preservation.SelectionReplay Pipeline.Surface.Tr.Preservation.SelectionLayout Pipeline.Surface.Tr.Preservation.SelectionPlacement Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ScalarIRFrames Pipeline.Surface.Tr.Preservation.ReceiverSafety Pipeline.Surface.Tr.Preservation.Reuse Pipeline.Surface.Tr.Preservation.BudgetConsumers Pipeline.Surface.Tr.Preservation.ForestBudget Pipeline.Surface.Tr.Preservation.ForestSites Pipeline.Surface.Tr.Preservation.ChoiceBridge Pipeline.Surface.Tr.Preservation.Successive Pipeline.Surface.Tr.Preservation.FiniteEdits Pipeline.Surface.Tr.Preservation.Regroup Pipeline.Surface.Tr.Preservation.GuardedRegroup Pipeline.Surface.Tr.Preservation.GuardedDepth Pipeline.Surface.Tr.Preservation.GuardedHistory Pipeline.Surface.Tr.Preservation.ReplayJoin Pipeline.Surface.Tr.Preservation.ReplaySegments Pipeline.Surface.Tr.Preservation.ChoiceForest Pipeline.Surface.Tr.Preservation.ChoiceBounds Pipeline.Surface.Tr.Preservation.SelectedForest Pipeline.Surface.Tr.Preservation.StateEntry Pipeline.Surface.Tr.Preservation.HelperArgs Pipeline.Surface.Tr.Preservation.InlineResolution Pipeline.Surface.Tr.Preservation.MixedActuals Pipeline.Surface.Tr.Preservation.ParamReturn Pipeline.Surface.Tr.Preservation.PrefixSelection
+    lake build Pipeline.Surface.Tr.Preservation.MixedExamples
+    lake build Pipeline.Surface.Tr.Preservation.ActionExtension
+    lake build Pipeline.Surface.Tr.Preservation.MatchPreservation
+    lake env lean -j1 scripts/MatchTest.lean | awk '
+        { print }
+        /^Verified first-match dispatch and 5 checked steps$/ { ok = 1 }
+        END { exit !ok }
+    '
+    lake build Pipeline.Surface.Tr.Domains.Choice Pipeline.Surface.Tr.Domains.Universal
+    lake env lean -j1 scripts/DomainsTest.lean
+    just experimental-collections
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
 
     audits = """
+    Composition.actual
+    Composition.static_scope
+    Composition.bindings
+    Composition.scope_layout
+    Composition.uniform
+    Composition.method
+    Composition.picked
+    Composition.free
+    Composition.siblings
+    Composition.choice
+    Composition.forest
+    Composition.bare
+    Composition.guarded
+    Composition.selected
+    Composition.Examples.layout
+    Composition.Examples.put_site
+    Composition.Examples.reset_leaf
+    Composition.Examples.put
+    Composition.Examples.put_leaf
+    Composition.Examples.mismatched
+    Composition.Examples.nested
+    Composition.Examples.running
+    Composition.Examples.observed
+    Composition.Examples.outcomes
+    Composition.Examples.skipped
+    Composition.Examples.insufficient
+    Composition.Examples.increment_body
+    Composition.Examples.increment_leaf
+    Composition.Examples.fixed_leaf
+    Composition.Examples.extended_choice
+    Composition.Examples.boundaries
     HelperArgs.scope_self
     HelperArgs.bind_literals
     HelperArgs.evaluate
@@ -357,7 +408,29 @@ experimental-preservation:
     Cases.Corresponds.reachable_end Cases.Trace.reachable_replay Cases.Trace.refute_at
     Cases.Receiver.reachable_overflow
     Cases.Trace.scalar_safety Cases.ChoiceList.safe_cycle Cases.survivor_gap
-    Cases.DirectSafety.Arms.trace Cases.DirectSafety.Arms.constant Cases.DirectSafety.Arms.safety
+    IntLayout.Layout.installed IntLayout.Layout.lay IntLayout.layout_fields IntLayout.row_lookup
+    IntLayout.index IntLayout.field_term IntLayout.field_value IntLayout.construct_source
+    IntLayout.update_source IntLayout.okOfWp IntLayout.variable_term IntLayout.variable_at IntLayout.fields_run
+    IntLayout.packaged IntLayout.at_shape IntLayout.self_term IntLayout.construct_wp IntLayout.update_wp
+    IntLayout.project_wp IntLayout.literal IntLayout.construct IntLayout.update IntLayout.receiver
+    IntLayout.project IntLayout.ordinary_projection IntLayout.unchanged IntLayout.rejects
+    IntLayout.Example.plain IntLayout.Example.integer IntLayout.Example.declared
+    IntLayout.Example.receiver_input IntLayout.Example.entries IntLayout.Example.patch
+    IntLayout.Example.pair_layout IntLayout.Example.pair_construct IntLayout.Example.pair_project
+    IntLayout.Example.pair_self IntLayout.Example.pair_update IntLayout.Example.pair_swapped
+    IntLayout.Example.reordered
+    MixedLayout.Layout.installed MixedLayout.Layout.lay MixedLayout.Layout.layout_fields MixedLayout.index
+    MixedLayout.field_value MixedLayout.Written.overlay MixedLayout.row_lookup MixedLayout.construct_source
+    MixedLayout.update_source MixedLayout.fields_run MixedLayout.packaged MixedLayout.at_shape
+    MixedLayout.self_term MixedLayout.construct_wp MixedLayout.update_wp MixedLayout.project_wp
+    MixedLayout.construct MixedLayout.update MixedLayout.receiver MixedLayout.project
+    MixedLayout.ordinary_projection MixedLayout.unchanged MixedLayout.rejects
+    MixedLayout.Example.constructor_input MixedLayout.Example.permuted MixedLayout.Example.reordered
+    MixedLayout.Example.expected MixedLayout.Example.swapped MixedLayout.Example.wrong_tag
+    ChoiceShape.Forest.append ChoiceShape.Forest.all Cases.ForestStep.plain Cases.ForestStep.selected
+    Cases.ForestStep.withPair Cases.ForestStep.paired Cases.ForestStep.receiver_control Cases.ForestStep.error_control
+    Cases.DirectSafety.Supports.trace Cases.DirectSafety.Supports.constant Cases.DirectSafety.Supports.safety
+    Cases.DirectSafety.supported Cases.DirectSafety.withGuard Cases.DirectSafety.guarded_control
     Cases.DirectSafety.touching_control
     Cases.ReceiverSafety.traversal Cases.ReceiverSafety.fits Cases.ReceiverSafety.raw
     Cases.ReceiverSafety.safety Cases.ReceiverSafety.control
@@ -383,6 +456,7 @@ experimental-preservation:
     Cases.LexicalGuard.Operand.translate Cases.LexicalGuard.Operand.evaluate Cases.LexicalGuard.comparison
     Cases.LexicalGuard.shadow Cases.LexicalGuard.require_scope Cases.LexicalGuard.retained
     Cases.LexicalGuard.accepted Cases.LexicalGuard.action_accepted Cases.LexicalGuard.outside_trace
+    Cases.LexicalGuard.pure_trace
     Cases.LexicalGuard.block_boundary Cases.LexicalGuard.block_arm Cases.LexicalGuard.visible
     Cases.LexicalGuard.failed
     Cases.BlockAt.MethodSites.realize_file Cases.Corresponds.local_iff Cases.Corresponds.scalar_safety
@@ -1434,6 +1508,7 @@ experimental-preservation:
     reuse = {}
     for required, names in [
         (set(), """
+        ForestSelection.unique
         ForestSelection.body_iff
         ForestSelection.duplicate_control
         ForestSelection.prefix_control
@@ -1520,10 +1595,16 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.edits
         """),
         ({"propext"}, """
-        ForestSelection.unique
         ParamReturn.pick_independent
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_marks
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_append
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.wrap
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.wrap
+        """),
+        # Lean 4.37 uses Classical.choice in list indexing and sparse matches.
+        ({"propext", "Classical.choice"}, """
         Cases.ReceiverSafety.Flat.Recursive.GuardPath
         Cases.ReceiverSafety.Flat.Recursive.GuardPath.step
         Cases.ReceiverSafety.Flat.Recursive.locate
@@ -1531,11 +1612,7 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.targetFrame
         Cases.ReceiverSafety.Flat.Recursive.edit
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay
-        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.stale_widths
-        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.wrap
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.wrap
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Restarts
         Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.segmented
         """),
@@ -1544,16 +1621,16 @@ experimental-preservation:
         Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.uniqueTarget
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.uniqueSource
         Cases.ReceiverSafety.Flat.Recursive.FlatBudget.readRows
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
+        """),
+        ({"propext", "Classical.choice", "Quot.sound"}, """
         Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.append
         Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay_eq
         Cases.ReceiverSafety.Flat.Recursive.SliceExample.grouped
         Cases.ReceiverSafety.Flat.Recursive.NestedExample.grouped_guard
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.mono
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped.mono
-        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
         Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.at_budget
-        """),
-        ({"propext", "Classical.choice", "Quot.sound"}, """
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect
         Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_events
@@ -1769,13 +1846,14 @@ experimental-preservation:
             reuse[name] = required
     audits.extend(reuse)
 
-    if len(reuse) != 321 or len(set(audits)) != 1519 or len(set(observations)) != 709:
+    if len(reuse) != 321 or len(set(audits)) != 1631 or len(set(observations)) != 709:
         sys.exit("Incomplete preservation checklist")
     prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
     allowed = {"propext", "Classical.choice", "Quot.sound"}
     expected = Counter(prefix + name for name in audits)
     expected.update(observations + [mutation])
     seen = Counter()
+    mismatches = []
     for line in sys.stdin:
         print(line, end="")
         line = line.rstrip("\n")
@@ -1788,12 +1866,19 @@ experimental-preservation:
                 sys.exit(f"Unexpected axiom: {line}")
             required = reuse.get(name.removeprefix(prefix))
             if required is not None and Counter(used) != Counter(required):
-                sys.exit(f"Expected {sorted(required)} for {name}, got {deps}")
+                mismatches.append(f"Expected {sorted(required)} for {name}, got {deps}")
             line = name
         seen[line] += 1
+    if mismatches:
+        sys.exit("\n".join(mismatches))
     if seen != expected:
         sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
     print(f"Verified {len(audits)} preservation audits, {len(observations)} observations and the guard mutation")
+    '
+    lake env lean -j1 scripts/MatchFuel.lean | awk '
+        { print }
+        /^match fuel: 4928 cases, 3299 retained, [0-9]+ added, 0 lost$/ { ok = 1 }
+        END { exit !ok }
     '
     echo "Built and audited Pipeline.Surface.Tr.Preservation.ChoiceForest and Pipeline.Surface.Tr.Preservation.ChoiceBounds"
     echo "Built and audited Pipeline.Surface.Tr.Preservation.SelectedForest"

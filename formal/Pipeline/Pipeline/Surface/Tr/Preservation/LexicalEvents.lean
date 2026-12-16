@@ -210,35 +210,11 @@ theorem action_accepted {req : InputFile} {q b : Int} (v : Valid (modelFor req (
     ∃ t, Agreement (req := req) src (actionArms q b) writes t :=
   accepted (legacy := false) (room := 195 < 197 ∧ True) rfl v
 
-/-- The pure spelling needs a block as the left operand. The old
-evidence language cannot describe it, even at a valid input. -/
-theorem outside_trace {req : InputFile} {q b : Int} (v : Valid (modelFor req (pureArms q b)) req.key src) :
-    ¬ Trace [lexicalLet] (choiceOf (pureArms q b)) ps xs := by
-  intro trace
-  obtain ⟨_,_,_,_,_,hits,_,_,_,disp,names,_⟩ := trace.front v
-  cases trace.form hits.1 disp names with
-  | bind _ _ _ _ _ _ _ _ arms =>
-    cases arms with
-    | any _ _ each =>
-      cases each _ (.tail _ (.head _)) with
-      | block _ _ branch =>
-        cases branch with
-        | require _ guard _ =>
-          cases guard with
-          | lt _ left _ _ _ => cases left
-
-/-- This is a gap in the proof grammar at an independently valid input.
-The block's x is 1. The return following the guard reads the outer 2. -/
-theorem block_boundary :
-    let es := pureArms (-1) 2
-    ∃ src, Valid (model es) "demo" src ∧
-      successors src (row "n" 0) = ([row "n" 1,row "n" 2,row "n" 2],false) ∧
-      ∀ ps xs, ¬ Trace [lexicalLet] (choiceOf es) ps xs := by
-  intro es
-  have start : observed (model es) 0 ([row "n" 1,row "n" 2,row "n" 2],false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,out⟩ := start
-  exact ⟨src,v,out,fun _ _ => outside_trace v⟩
+/-- The choiceTrace syntax scanner still excludes the scoped comparison.
+The stronger Body judgment can now supply Trace.form for it. -/
+theorem outside_trace (q b : Int) (legacy : Bool) :
+    choiceTrace legacy [("x",.int),("self",.state)] 15 (pureArms q b) = none := by
+  cases legacy <;> rfl
 
 /-- Isolate the three local resolutions used within this arm. The
 initializer at 156 and the return at 192 both read the outer x. Only

@@ -88,62 +88,65 @@ theorem lower_at {id cx key Δ d k e t i} (num : Number id cx key Δ d k e t)
     ∃ x, lowerE N T [] σ t.e = some x ∧ ∀ n, d ≤ n → ∀ c fuel env,
       Stored cx xs σ env → SelfStored input env →
       SpockIR.evalF n c fuel env x = SpockIR.chk i := by
-  induction num generalizing i with
-  | lit j =>
-    simp only [computeAt, Option.some.injEq] at shape
-    subst i
-    refine ⟨fun _ _ _ => rfl, Pipeline.IR.mk (.int j), rfl, ?_⟩
-    rintro (_|n) h c fuel env stored recv
-    · omega
-    · rw [Pipeline.IR.mk, SpockIR.evalF]
-  | @read d k p sp x _ _ typed =>
-    simp only [computeAt] at shape
-    obtain ⟨l,hit⟩ := slots _ _ shape
-    refine ⟨?_, Pipeline.IR.mk (.local_ l), ?_, ?_⟩
-    · intro η values recv
-      obtain ⟨ok,bound⟩ := values _ _ shape
-      simp [varTerm,evalM,bound,checked_typed,ok]
-    · simp [varTerm,lowerE,hit]
-    · rintro (_|n) h c fuel env stored recv
-      · omega
-      obtain ⟨ok,bound⟩ := stored _ _ _ shape hit
-      simp [Pipeline.IR.mk,SpockIR.evalF,bound,checked_ir,ok]
-      rfl
-  | field x name =>
-    simp only [computeAt,name,↓reduceIte] at shape
-    have hit := slot i shape
-    refine ⟨?_, Pipeline.IR.mk (.local_ 0), ?_, ?_⟩
-    · intro η _ recv
-      obtain ⟨ok,bound⟩ := recv i shape
-      simp [varTerm,evalM,bound,checked_typed,ok]
-    · simp [varTerm,lowerE,hit]
-    · rintro (_|n) h c fuel env _ recv
-      · omega
-      obtain ⟨ok,bound⟩ := recv i shape
-      simp [Pipeline.IR.mk,SpockIR.evalF,bound,checked_ir,ok]
-      rfl
-  | negative => simp [computeAt] at shape
-  | @op d k l r a b sp add _ _ _ _ left right =>
-    have parts : ∃ x y, computeAt key input xs l = some x ∧
-        computeAt key input xs r = some y ∧ combineInt add x y = i := by
-      cases add <;> simp [computeAt,Option.bind_eq_some_iff] at shape <;>
-        obtain ⟨x,hx,y,hy,eq⟩ := shape <;> exact ⟨x,y,hx,hy,eq⟩
-    obtain ⟨x,y,hx,hy,rfl⟩ := parts
-    obtain ⟨tx,u,lu,eu⟩ := left hx
-    obtain ⟨ty,v,lv,ev⟩ := right hy
-    constructor
-    · intro η values recv
-      cases add <;> cases ex : i64 x <;> cases ey : i64 y <;>
-        simp [Tm.add,Tm.sub,evalM,tx _ values recv,ty _ values recv,combineInt,checked_typed,ex,ey]
-    · refine ⟨Pipeline.IR.mk (.binary (if add then .add else .sub) u v), ?_, ?_⟩
-      · cases add <;> simp only [Bool.false_eq_true, ↓reduceIte,Tm.add,Tm.sub,lowerE,lu,lv] <;> rfl
+  induction d using Nat.strongRecOn generalizing k e i t with
+  | ind depth ih =>
+    cases num with
+    | group | bindFlag | bindInt => contradiction
+    | lit j =>
+      simp only [computeAt, Option.some.injEq] at shape
+      subst i
+      refine ⟨fun _ _ _ => rfl, Pipeline.IR.mk (.int j), rfl, ?_⟩
       rintro (_|n) h c fuel env stored recv
       · omega
-      have bound : d ≤ n := Nat.le_of_succ_le_succ h
-      cases add <;> simp only [Bool.false_eq_true, ↓reduceIte, Pipeline.IR.mk, SpockIR.evalF,
-        eu n bound _ _ _ stored recv, ev n bound _ _ _ stored recv]
-      · exact checked_bin false x y
-      · exact checked_bin true x y
+      · rw [Pipeline.IR.mk, SpockIR.evalF]
+    | @read _ _ _ d k p sp x _ _ typed =>
+      simp only [computeAt] at shape
+      obtain ⟨l,hit⟩ := slots _ _ shape
+      refine ⟨?_, Pipeline.IR.mk (.local_ l), ?_, ?_⟩
+      · intro η values recv
+        obtain ⟨ok,bound⟩ := values _ _ shape
+        simp [varTerm,evalM,bound,checked_typed,ok]
+      · simp [varTerm,lowerE,hit]
+      · rintro (_|n) h c fuel env stored recv
+        · omega
+        obtain ⟨ok,bound⟩ := stored _ _ _ shape hit
+        simp [Pipeline.IR.mk,SpockIR.evalF,bound,checked_ir,ok]
+        rfl
+    | field x name =>
+      simp only [computeAt,name,↓reduceIte] at shape
+      have hit := slot i shape
+      refine ⟨?_, Pipeline.IR.mk (.local_ 0), ?_, ?_⟩
+      · intro η _ recv
+        obtain ⟨ok,bound⟩ := recv i shape
+        simp [varTerm,evalM,bound,checked_typed,ok]
+      · simp [varTerm,lowerE,hit]
+      · rintro (_|n) h c fuel env _ recv
+        · omega
+        obtain ⟨ok,bound⟩ := recv i shape
+        simp [Pipeline.IR.mk,SpockIR.evalF,bound,checked_ir,ok]
+        rfl
+    | negative => simp [computeAt] at shape
+    | @op _ _ _ d k l r a b sp add left right _ _ =>
+      have parts : ∃ x y, computeAt key input xs l = some x ∧
+          computeAt key input xs r = some y ∧ combineInt add x y = i := by
+        cases add <;> simp [computeAt,Option.bind_eq_some_iff] at shape <;>
+          obtain ⟨x,hx,y,hy,eq⟩ := shape <;> exact ⟨x,y,hx,hy,eq⟩
+      obtain ⟨x,y,hx,hy,rfl⟩ := parts
+      obtain ⟨tx,u,lu,eu⟩ := ih d (by omega) left hx
+      obtain ⟨ty,v,lv,ev⟩ := ih d (by omega) right hy
+      constructor
+      · intro η values recv
+        cases add <;> cases ex : i64 x <;> cases ey : i64 y <;>
+          simp [Tm.add,Tm.sub,evalM,tx _ values recv,ty _ values recv,combineInt,checked_typed,ex,ey]
+      · refine ⟨Pipeline.IR.mk (.binary (if add then .add else .sub) u v), ?_, ?_⟩
+        · cases add <;> simp only [Bool.false_eq_true, ↓reduceIte,Tm.add,Tm.sub,lowerE,lu,lv] <;> rfl
+        rintro (_|n) h c fuel env stored recv
+        · omega
+        have bound : d ≤ n := Nat.le_of_succ_le_succ h
+        cases add <;> simp only [Bool.false_eq_true, ↓reduceIte, Pipeline.IR.mk, SpockIR.evalF,
+          eu n bound _ _ _ stored recv, ev n bound _ _ _ stored recv]
+        · exact checked_bin false x y
+        · exact checked_bin true x y
 
 theorem lower_in {id cx key Δ d k e t i} (num : Number id cx key Δ d k e t)
     {xs σ} (slots : Slots cx xs σ)

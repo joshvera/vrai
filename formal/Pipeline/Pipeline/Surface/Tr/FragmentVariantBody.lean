@@ -29,7 +29,7 @@ theorem bool_of_pair
       st = .ok ({ty := .bool},t) := by
     rw [exprBodyAt] <;> try solve | simp
     simp only [Expr.k]
-    rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+    simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
     simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,run,ok_bind]
     rw [binaryValuesAt]
     rfl

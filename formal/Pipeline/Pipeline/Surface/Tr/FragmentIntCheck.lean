@@ -384,7 +384,7 @@ theorem test_of_info {op : _root_.Surface.BinaryOp} {want : Option Check.Ty}
   obtain ⟨_,_,_,_,pair⟩ := pair_of_info left right il ir slots fuel
   rw [exprBodyAt.eq_def]
   simp only [Expr.k]
-  rcases cmp with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  rcases cmp with rfl | rfl <;> simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   all_goals
     simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
     rw [binaryValuesAt]

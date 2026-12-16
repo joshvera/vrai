@@ -67,6 +67,30 @@ private theorem int_field {st te ty} (field : FieldType st te ty) {s : Schema}
     obtain ⟨_, _, eq⟩ := name
     exact False.elim (other (by simp [eq, builtinTypes]))
 
+/-- Keep the declaration pass and the source schema in lockstep.
+Integer fields can be repeated in type, but their labels stay in order. -/
+theorem int_fields {st : St} {ds : List _root_.Surface.FieldDecl} {fs : List Check.Field}
+    {s : Schema} {ks : List String} (typed : Fields st ds fs)
+    (source : ds.mapM (fun f => do
+      let ty ← s.resolve false f.ty
+      guard (short f.name.text && ty != .state)
+      return (f.name.text, ty)) = some (ks.map fun x => (x,SortTy.int))) :
+    fs = ks.map (fun x => ⟨x,.int⟩) ∧ ds.map (·.name.text) = ks := by
+  induction typed generalizing ks with
+  | nil =>
+    cases ks <;> simp_all
+  | @cons d ds t ts field _ ih =>
+    simp only [List.mapM_cons,Option.bind_eq_bind,Option.bind_eq_some_iff,pure,
+      Option.some.injEq] at source
+    obtain ⟨_,⟨ty,resolved,_,_,rfl⟩,_,tail,cons⟩ := source
+    cases ks with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [List.map_cons,List.cons.injEq,Prod.mk.injEq] at cons
+      obtain ⟨⟨rfl,rfl⟩,rfl⟩ := cons
+      obtain ⟨eq,labels⟩ := ih tail
+      simp [eq,labels,int_field field resolved]
+
 private theorem singleton {α β : Type} {f : α → Option β} {xs : List α} {y : β}
     (ok : xs.mapM f = some [y]) : ∃ x, xs = [x] ∧ f x = some y := by
   cases xs with

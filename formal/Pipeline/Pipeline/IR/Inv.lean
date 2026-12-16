@@ -136,6 +136,7 @@ theorem combosF_cons {l : LocalId} {d : Domain} {rest : List (LocalId × Domain)
     combosF (n + 1) c fuel env ((l, d) :: rest) f =
       (domainF n c fuel env d >>= flatM fun x => combosF n c fuel (env.put l x) rest f) := by
   rw [combosF]
+  dsimp only
   congr 1
   funext xs
   suffices h : ∀ acc : List Val,

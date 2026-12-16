@@ -68,7 +68,7 @@ theorem compareAtIf {P : St → Prop} (frame : BoolTail.ByLookup.KeptByWrite P)
   simp only [Expr.k]
   have ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
       (Except.ok x >>= k) = k x := rfl
-  rcases kind with rfl | rfl <;> rw [binaryAt,defaultBinaryAt] <;> try solve | simp
+  rcases kind with rfl | rfl <;> simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   all_goals
     simp only [Bool.false_and,Bool.false_eq_true,↓reduceIte,StateT.run_bind,pair,ok_bind]
     rw [binaryValuesAt]

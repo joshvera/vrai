@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Preservation.BodyBudget
 import Pipeline.Surface.Tr.Preservation.Reuse
 
 /-! # Experimental F0019 / #249, sufficient source and translation budgets
@@ -114,23 +115,20 @@ theorem caller {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.
   · cases forms 16 1000 (by decide) (by decide) with
     | any _ _ arms => exact arms
   intro d k hd hk
-  have now := (forms d k hd hk).preserves l
-  refine ⟨now,?_⟩
-  obtain ⟨a,hit,agree⟩ := now
-  obtain ⟨b,built,fixed⟩ := (forms d 1000 hd (by decide)).preserves l
+  obtain ⟨a,hit,agree⟩ := (forms 7 19 (by decide) (by decide)).uniform l
+  refine ⟨⟨a,hit k hk,agree d hd⟩,?_⟩
   have decl := next_decl (ss := []) (e := choice steps) v
-  have picked : stepActOf last .int src.next.resolved Γ true = .ok b := by
+  have picked : stepActOf last .int src.next.resolved Γ true = .ok a := by
     rw [selected_block (st := last) (i := implementation [] (choice steps))
       (ss := []) (e := choice steps) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
-    exact built
-  refine ⟨a,hit,fun {ρ η} env => ⟨agree env,?_⟩⟩
+    exact hit 1000 (by decide)
+  refine ⟨a,hit k hk,fun {ρ η} env => ⟨agree d hd env,?_⟩⟩
   obtain ⟨i,n,p,r,_,matchNext,_,_,model,_⟩ := kept
   generalize t.model.S = S at ty i n p r matchNext model
   subst S
   obtain rfl := Except.ok.inj (matchNext.symm.trans picked)
-  rw [model]
-  exact uniqueTarget (agree env) (fixed env)
+  rw [model] <;> rfl
 
 open SpockIR (i64min)
 
@@ -222,12 +220,8 @@ theorem rebuilt {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req
     construct hits disp 16 1000 (by decide) (by decide)⟩
 
 theorem uniqueSource {x y : Raw} {a : List Val × Bool}
-    (hx : Same "n" x a) (hy : Same "n" y a) : x = y := by
-  obtain ⟨ns,r,s,f⟩ := hx
-  obtain ⟨ms,u,w,g⟩ := hy
-  have eq : ns = ms := (List.map_inj_right (f := Val.int) (by simp)).mp (s.symm.trans w)
-  subst ms
-  exact Prod.ext (r.trans u.symm) (f.trans g.symm)
+    (hx : Same "n" x a) (hy : Same "n" y a) : x = y :=
+  hx.uniqueSource hy
 
 -- One translated step per k works at every sufficient d. All source
 -- observations agree with depth 16 and all target observations agree
@@ -260,13 +254,13 @@ theorem caller {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.
     exact layout.slot
   have forms := construct reads.1 disp
   refine ⟨last,id,t,as,front,state,reads,l,acc,typed,kept,next,arms,forms,?_⟩
-  obtain ⟨b,built,fixed⟩ := (forms 16 1000 (by decide) (by decide)).preserves l
+  obtain ⟨b,hit,agree⟩ := (forms 5 14 (by decide) (by decide)).uniform l
   have decl := next_decl (ss := []) (e := choice steps) v
   have picked : stepActOf last .int src.next.resolved Γ true = .ok b := by
     rw [selected_block (st := last) (i := implementation [] (choice steps))
       (ss := []) (e := choice steps) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
-    exact built
+    exact hit 1000 (by decide)
   obtain ⟨i,n,p,r,_,matchNext,_,_,model,_⟩ := kept
   generalize t.model.S = S at ty i n p r matchNext model
   subst S
@@ -275,16 +269,8 @@ theorem caller {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.
   unfold Stable
   rw [model]
   intro k hk
-  obtain ⟨a,hit,atK⟩ := (forms 16 k (by decide) hk).preserves l
-  refine ⟨a,hit,fun {ρ η} env => ?_⟩
-  have eq := uniqueTarget (atK env) (fixed env)
-  refine ⟨eq,fun d hd => ?_⟩
-  obtain ⟨other,tr,atD⟩ := (forms d 1000 hd (by decide)).preserves l
-  have sameStep : other = b := Except.ok.inj (tr.symm.trans built)
-  subst other
-  refine ⟨uniqueSource (atD env) (fixed env),?_⟩
-  rw [eq]
-  exact atD env
+  refine ⟨b,hit k hk,fun {ρ η} env => ⟨rfl,fun d hd => ?_⟩⟩
+  exact ⟨uniqueSource (agree d hd env) (agree 16 (by decide) env),agree d hd env⟩
 
 open SpockIR (i64min)
 

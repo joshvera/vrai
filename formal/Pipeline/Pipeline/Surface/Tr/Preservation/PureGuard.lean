@@ -264,13 +264,14 @@ private theorem fields {es} (v : Valid (model es) "demo" src) :
     src.layout.fields = [("n",.int)] :=
   (Witness.select_methods (i := implementation [lexicalLet] (choiceOf es)) v).fields
 
-/-- The original Trace exclusion still holds. At reset, moving the let
+/-- The scoped comparison now admits a Trace. At reset, moving the let
 into the comparison changes the second candidate from 1 to 2.
 At 1 the comparison is false and the final arm still sees 3. -/
 theorem restored :
     let es := pureArms (-1) 2
     ∃ src t, Valid (model es) "demo" src ∧ Agreement src es pureWrites t ∧
-      (∀ ps xs, ¬ Trace [lexicalLet] (choiceOf es) ps xs) ∧
+      Trace [lexicalLet] (choiceOf es) (pureWrites.types ++ sumWrites) pureWrites.names ∧
+      (∀ legacy, choiceTrace legacy [("x",.int),("self",.state)] 15 es = none) ∧
       after t.model.M.cfg 0 t.model.M.next =
         some [([.int 1],false),([.int 2],false),([.int 2],false)] ∧
       after t.model.M.cfg 1 t.model.M.next =
@@ -280,10 +281,10 @@ theorem restored :
         after u.model.M.cfg 0 u.model.M.next =
           some [([.int 1],false),([.int 1],false),([.int 2],false)] := by
   intro es
-  obtain ⟨src,v,_,outside⟩ := block_boundary
+  obtain ⟨src,v,_,trace,outside⟩ := block_boundary
   obtain ⟨t,a,_⟩ := pure_accepted v
   obtain ⟨other,u,valid,old,atZero,_⟩ := visible
-  refine ⟨src,t,v,a,outside,snapshot a ?_,snapshot a ?_,other,u,valid,old,atZero⟩
+  refine ⟨src,t,v,a,trace,outside,snapshot a ?_,snapshot a ?_,other,u,valid,old,atZero⟩
   all_goals
     have f := fields v
     generalize src.layout = s at f ⊢

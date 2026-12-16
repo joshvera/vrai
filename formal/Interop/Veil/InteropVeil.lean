@@ -9,10 +9,9 @@ import Composed.Lentil
 # The Veil transcription is Veil
 
 `Composed/Veil.lean` transcribes Veil's action semantics (verse-lab/veil b1128cc5, which pins
-Loom dc269f2) because Veil cannot be imported on Lean 4.36. This package builds on Lean 4.35
-against Veil at that commit and proves the transcription equal to the original. So the theorems
-of `Composed/Veil.lean` are theorems about Veil's own definitions; they are restated here with
-Veil's definitions on the left.
+Loom dc269f2). This package checks that transcription against Veil b14c7a61 and its
+Loom dependency 1251ec43 on Lean 4.37.0. The theorems of `Composed/Veil.lean` are
+restated here with Veil's definitions on the left.
 
 Unlike Lentil's, the equalities are not all `rfl`: the transcription is a separate inductive
 type, and Loom's `wp` is a monad algebra folded through three transformers. What is proved:
@@ -41,9 +40,8 @@ type, and Loom's `wp` is a monad algebra folded through three transformers. What
   transcription are restated on Veil's definitions: `wpD_iff_eval` and
   `toTransition_iff_eval`. The others transfer by `ignoreEx_eq`, `demonTotal_eq`,
   `angelFail_eq` and `toTransition_eq`.
-* **Lentil at Veil's pin.** Veil pins Lentil 61e533f, while `formal/Interop/Lentil` proves
-  `Composed/Lentil.lean` equal to Lentil 8626b0e. The section "Lentil at Veil's pin" proves
-  the same seventeen equations, by `rfl`, against the Lentil that Veil imports.
+* **Lentil at Veil's pin.** Veil and `formal/Interop/Lentil` both use Lentil 08229d58.
+  This package proves the same seventeen equations by `rfl` with Veil's imports.
 
 **Scope.** What is related to the transcription is Veil's `wp` in its readings, the notions
 derived from it, and `VeilExecM.operational`. The image `ofVeil` in the step layer is defined
@@ -449,8 +447,7 @@ end finite
 
 /-! ## Lentil at Veil's pin
 
-Veil pins Lentil 61e533f; `formal/Interop/Lentil` builds against 8626b0e. The transcription
-`Composed/Lentil.lean` equals the Lentil that Veil imports as well, by `rfl`. -/
+The definitions in `Composed/Lentil.lean` equal those in Veil's import of Lentil by `rfl`. -/
 
 section lentil
 universe u

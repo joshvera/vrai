@@ -262,6 +262,30 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             v.pinned((v.HERE / "inputs.sha256").read_bytes() + b"\n", v.INPUTS)
 
+    def test_prepare_rejects_stale_toolchain_and_modified_inv(self) -> None:
+        source = v.source
+        for name, replacement in (
+            ("Pipeline/lean-toolchain", b"leanprover/lean4:v4.36.0\n"),
+            ("Pipeline/Pipeline/IR/Inv.lean", source("Pipeline/Pipeline/IR/Inv.lean") + b"\n"),
+        ):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as work:
+                with patch.object(v, "source", lambda path: replacement if path == name else source(path)):
+                    with self.assertRaises(ValueError):
+                        v.prepare(Path(work))
+
+    def test_stable_compiler_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "lean.tar.zst").write_bytes(b"fixture")
+            with (
+                patch.object(v, "LINUX", hashlib.sha256(b"fixture").hexdigest()),
+                patch.object(subprocess, "run"),
+                patch.object(subprocess, "check_output", side_effect=[
+                    b"8ace68f13a4e75a6379035dc8cb6366221ca8c1d\n", b"Lean (version 4.37.0, fixture)",
+                ]),
+            ):
+                self.assertEqual(v.provision(work), work / "lean-4.37.0-linux/bin/lean")
+
     def test_bad_release_never_reaches_tar(self) -> None:
         with tempfile.TemporaryDirectory() as work, patch.object(subprocess, "run") as command:
             (Path(work) / "lean.tar.zst").write_bytes(b"wrong archive")
@@ -272,7 +296,7 @@ class Evidence(unittest.TestCase):
 
     def test_compiler_checkpoint_never_confirms_compiler(self) -> None:
         digest = hashlib.sha256(b"fixture").hexdigest()
-        good_git = b"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"
+        good_git = b"8ace68f13a4e75a6379035dc8cb6366221ca8c1d"
         for case, error, phase in [
             ("curl", subprocess.CalledProcessError, "compiler"),
             ("missing", FileNotFoundError, "compiler_after_curl"),
@@ -290,7 +314,7 @@ class Evidence(unittest.TestCase):
                 failure = subprocess.CalledProcessError(1, "curl") if case == "curl" else None
                 identity = [
                     b"wrong" if case == "githash" else good_git,
-                    b"wrong version" if case == "version" else b"Lean (version 4.36.0, fixture)",
+                    b"Lean (version 4.37.0-rc1, fixture)" if case == "version" else b"Lean (version 4.37.0, fixture)",
                 ]
                 with (
                     patch.object(v, "LINUX", digest),

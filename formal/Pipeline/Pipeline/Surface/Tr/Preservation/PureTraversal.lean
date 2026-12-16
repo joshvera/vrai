@@ -287,4 +287,54 @@ theorem traversal (q b : Int) :
       (pureWrites.types ++ sumWrites) pureWrites.names :=
   adjusted_traversal 1 q b
 
+/-- The scoped operand now supplies the missing form of the actual
+checker traversal, including reads on both sides of the shadow. -/
+theorem pure_trace (q b : Int) :
+    Trace [lexicalLet] (choiceOf (pureArms q b)) (pureWrites.types ++ sumWrites) pureWrites.names := by
+  have walk := traversal q b
+  refine ⟨walk.positions,walk.paths,walk.run,?_⟩
+  intro id st hits dispatch names
+  obtain ⟨arms,first⟩ := List.forall_mem_append.mp hits
+  obtain ⟨_,init⟩ := sum_form 12 988 (id := id) (first (⟨128,132⟩,.state)
+    (by simp [sumWrites,flatWrites])) dispatch
+  refine .bind (Witness.ident "x" 122) _ _ _ rfl (by decide)
+    (by change "step.x" ≠ "self"; decide) init (.any _ _ ?_)
+  have localHits : Mixed.Names (localCx st) pureWrites.names := names
+  have shadow : Mixed.Names ((localCx st).bind "x") pureWrites.names := names
+  have records : Mixed.Reads id (localCx st) pureWrites.types := arms
+  intro e mem
+  simp only [pureArms,List.mem_cons,List.not_mem_nil,or_false] at mem
+  rcases mem with rfl | rfl | rfl
+  · refine .ret _ _ rfl (records (⟨143,153⟩,.state)
+      (by simp [pureWrites,Writes.thenWrite,returned])) (.lit 1 ?_)
+    exact dispatch _ (by unfold Syntax.Inside; decide)
+  · refine .block _ _ (.require _ (.lt _
+      (.bindInt rfl (by decide) rfl rfl
+        (.op _ true (.read (Witness.ident "x" 156)
+          (localHits _ (.tail _ (.tail _ (.tail _ (.head _))))) rfl rfl)
+          (.lit q ?_) ?_ ?_)
+        (.group _ _ (.read (Witness.ident "x" 179)
+          (shadow _ (.tail _ (.tail _ (.head _)))) rfl rfl)))
+      (.lit b ?_) ?_ ?_)
+      (.ret _ _ rfl (records _ (.tail _ (.tail _ (.head _))))
+        (.read (Witness.ident "x" 192) (localHits _ (.tail _ (.head _))) rfl rfl)))
+    all_goals
+      exact dispatch _ (by simp only [Syntax.Inside,ChoiceList.blockAt,_root_.Surface.Expr.sp]; decide)
+  · exact .ret _ _ rfl (records _ (.head _))
+      (.read (Witness.ident "x" 205) (localHits _ (.head _)) rfl rfl)
+
+/-- The comparison reads the inner 1. Its return reads the outer 2.
+The older syntax scanner still rejects this independently valid graph. -/
+theorem block_boundary :
+    let es := pureArms (-1) 2
+    ∃ src, Valid (model es) "demo" src ∧
+      successors src (row "n" 0) = ([row "n" 1,row "n" 2,row "n" 2],false) ∧
+      Trace [lexicalLet] (choiceOf es) (pureWrites.types ++ sumWrites) pureWrites.names ∧
+      ∀ legacy, choiceTrace legacy [("x",.int),("self",.state)] 15 es = none := by
+  intro es
+  have start : observed (model es) 0 ([row "n" 1,row "n" 2,row "n" 2],false) := by
+    rw [observed_iff]; decide +kernel
+  obtain ⟨src,v,out⟩ := start
+  exact ⟨src,v,out,pure_trace _ _,outside_trace _ _⟩
+
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard

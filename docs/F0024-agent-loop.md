@@ -17,6 +17,52 @@ If the contract appears wrong, report the conflicting trace and propose a separa
 change. Changing the model, dropping an observation or weakening a check requires
 fresh approval from Josh. A run under a changed contract answers a different question.
 
+### Experimental Lean statement freeze
+
+Before a proof attempt, Josh selects a Lake package under `formal/`, an importable
+module and one or more fully qualified theorem names. For example, run
+`just experimental-spec-freeze Cert Cert.Closure LeslieSim.LiveOracle.run_node`.
+Keep the resulting `formal/spec-freeze.json` in an independently reviewed commit.
+The recipe refuses to overwrite it. An unfinished theorem may use `sorry` when
+recording. After the repair, run `just experimental-spec-check` with the original
+manifest. A missing manifest, unfinished proof or digest mismatch fails the check.
+
+Lean reads the compiled module and follows constants from the elaborated theorem
+types through referenced types, definition bodies, inductive constructors and
+recursor rules. SHA-256 covers these terms, the target selection, Lean version,
+transitive import edges and declared axiom names. Proof terms may change.
+During recording and verification, Lean replays the selected declarations and
+their proof dependencies through the kernel. The checker starts from its own
+Lean environment and reuses only matching declarations. It rejects unsafe and
+partial dependencies that replay would skip. Only `propext`, `Classical.choice`
+and `Quot.sound` are allowed axioms at verification. Even an unused new axiom
+in the import graph or a new import for a tactic changes the freeze.
+Run `just experimental-spec-controls` to exercise the boundary on a disposable
+Lake package, including invalid proofs in the target and an imported helper.
+
+Gate compares the complete Git history locally for changes under `formal/`,
+including the manifest. It compares a PR head with its merge base and a push
+to main with the previous tip. An incomplete comparison blocks the gate.
+Removing or replacing a base manifest fails the check.
+
+The CI recipe runs in a clean worktree at the PR base (the previous tip on
+push). It takes only regular Lean sources from the head. The package and its
+local dependencies must already have matching TOML configuration, manifests
+and toolchain pins on the base. A network-disabled Linux container builds the
+candidate without access to the checker. After it exits, a second container
+runs the base extractor directly with stock Lean and read-only module data.
+The host compares the resulting audit and digest to the pin. Run
+`just experimental-spec-isolation-controls` on a Linux runner with Docker to
+check this boundary. The local record and check recipes assume trusted inputs.
+
+Without a base pin, a new manifest establishes only consistency with the head.
+Compare it to the independently retained digest before accepting the first freeze.
+Changes to the contract, toolchain or freeze mechanism require separate approval.
+The check trusts the workflow, runner, container runtime and image, Lean's
+compiled-module reader, kernel and base checker. It verifies compiled declarations.
+It does not certify compiler provenance, establish that a Lean statement describes
+the deployed program or replace the model and observation checks above.
+
 ## 2. Sunday's demonstration includes a client failure
 
 **Decided (Josh, 2026-12-12)**

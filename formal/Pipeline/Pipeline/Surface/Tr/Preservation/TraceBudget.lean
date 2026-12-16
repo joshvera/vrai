@@ -46,20 +46,15 @@ theorem Trace.allBudgets {req : InputFile} {ss e ps xs} {src : Source} (trace : 
   have base := trace.form reads.1 disp locals
   obtain ⟨D,K,cost⟩ := base.budgets
   obtain ⟨depth,fuel⟩ := (cost 16 1000).mp base
-  have forms := fun d k hd hk => ((cost d k).mpr ⟨hd,hk⟩).preserves l
-  refine ⟨last,id,D,K,front,state,reads,disp,locals,l,kept,depth,fuel,cost,forms,?_⟩
-  intro k hk
-  obtain ⟨a,hit,atK⟩ := forms 16 k depth hk
-  refine ⟨a,hit,?_⟩
+  have least := (cost D K).mpr ⟨Nat.le_refl _,Nat.le_refl _⟩
+  obtain ⟨a,hit,agree⟩ := least.uniform l
+  refine ⟨last,id,D,K,front,state,reads,disp,locals,l,kept,depth,fuel,cost,
+    fun _ _ hd hk => least.preservesAbove l hd hk,fun k hk => ⟨a,hit k hk,?_⟩⟩
   intro n
   have env := RelatedEnv.start "n" n last
-  have fixed := atK env
+  have fixed := agree 16 depth env
   rw [← selected_execute (ss := ss) (e := e) v n] at fixed
-  refine ⟨NestedExample.Budget.uniqueTarget fixed (retained n),?_⟩
-  intro d hd
-  obtain ⟨b,tr,atD⟩ := forms d k hd hk
-  have eq : b = a := Except.ok.inj (tr.symm.trans hit)
-  subst b
-  exact ⟨FlatBudget.uniqueSource (atD env) fixed,atD env⟩
+  exact ⟨NestedExample.Budget.uniqueTarget fixed (retained n),
+    fun d hd => ⟨(agree d hd env).uniqueSource fixed,agree d hd env⟩⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases
