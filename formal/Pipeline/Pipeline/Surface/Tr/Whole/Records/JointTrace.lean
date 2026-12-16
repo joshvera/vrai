@@ -43,12 +43,13 @@ private def event (st : Check.St) (w : Work) : Option (Span × Payload) := do
   | .domain (.mk _ _ s) => return (s,.domain)
   | .clause e => return (e.sp,.fairClause)
   | _ =>
-    let p ← queryPath w.part
+    let p ← queryPath st w
     match ← resolve st w with
     | .const k => return (p.span,.constant k (slotOf st k) (numberAt st k))
     | .fn k =>
       match w.part with
-      | .expr (.mk (.call ..) _) | .expr (.mk (.method ..) _) => return (p.span,.call k)
+      | .expr (.mk (.call ..) _) | .expr (.mk (.method ..) _)
+      | .expr (.mk (.field ..) _) => return (p.span,.call k)
       | _ => return (p.span,.reference k)
     | _ => none
 

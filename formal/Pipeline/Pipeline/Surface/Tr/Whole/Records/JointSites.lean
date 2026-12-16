@@ -154,21 +154,34 @@ def syntaxKids (w : Work) : List Work :=
   | .domain (.mk p d _) =>
     [(match d with | .in_ e => w.expr e | .type t => ty t), pat p]
 
-def queryPath : Part → Option _root_.Surface.Path
+/-- A stored field only evaluates its receiver. A derived field has a
+resolution site at the field name and enters the receiver method selected
+by the checked base type (the same dispatch as tr's field case). -/
+def derived (st : Check.St) (w : Work) : Option (Ident × String) := do
+  let .expr (.mk (.field base f) _) := w.part | none
+  let cx : Cx := { st, unit := w.unit, fn := "", key := w.inst.getD "" }
+  let ty ← cx.tyAtRec w.unit base.sp
+  let key ← cx.derivedKey ty f.text
+  return (f,key)
+
+def queryPath (st : Check.St) (w : Work) : Option _root_.Surface.Path :=
+  match w.part with
   | .expr (.mk (.path p) _) | .expr (.mk (.genericPath p _ _) _)
   | .expr (.mk (.call (.mk (.path p) _) _) _)
   | .expr (.mk (.call (.mk (.genericPath p _ _) _) _) _) => some p
   | .expr (.mk (.method _ m _) _) => some ⟨[m],m.span⟩
+  | .expr (.mk (.field ..) _) => (derived st w).map fun (f,_) => ⟨[f],f.span⟩
   | _ => none
 
 def query (st : Check.St) (w : Work) :=
   -- trTemp dispatches predicate references through refFn (ordinary
   -- resolution). A closure re-enters expression mode with its own key.
-  (queryPath w.part).map fun p =>
+  (queryPath st w).map fun p =>
     effective st (if w.temporal then none else w.inst) w.unit p.span
 
 def resolve (st : Check.St) (w : Work) : Option Check.Res := do
-  let p ← queryPath w.part
+  if let some (_,k) := derived st w then return .fn k
+  let p ← queryPath st w
   let key ← query st w
   if let some r := recorded st key then return r
   guard (w.temporal && w.unit == 0)
@@ -189,9 +202,11 @@ def target (st : Check.St) (w : Work) : Option Target := do
     let (f,u) ← st.fnDefs.get? k
     let isFormula := w.temporal && w.pos.path.isEmpty
     let top := w.pos.path.isEmpty || w.temporal || w.pos.group == "fairness"
+    -- Field dispatch goes straight to inlineFn, skipping trCall.
+    let cost := match w.part with | .expr (.mk (.field ..) _) => 3 | _ => 4
     let child := { w with part := .block f.body, unit := u, inst := some k,
                    temporal := isFormula, active := k::w.active,
-                   fuel := if isFormula then 401 else if top then 999 else w.fuel - 4,
+                   fuel := if isFormula then 401 else if top then 999 else w.fuel - cost,
                    stamp := some (k,u,f.span.lo,f.span.hi,some k,isFormula) }
     return ⟨k,f.span,child,f.kind == .fn⟩
   | .const k =>

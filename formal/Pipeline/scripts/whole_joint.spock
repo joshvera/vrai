@@ -1,14 +1,15 @@
 type Peer;
 const N: Int;
-fn good() -> Bool { N == 1 }
+fn good() -> Bool { N / 1 == 1 }
 fn other() -> Bool { N == 2 }
 fn unused() -> Bool { N == 3 }
-struct Cell { value: Int }
+struct Cell { value: Int, quota: Int = N }
 action init() -> Cell { Cell { value: N } }
 impl Cell {
     action start() -> Cell { Cell { value: N } }
     action keep(self) -> Cell { self }
     fn ok(self) -> Bool { self.value == N }
+    fn from_quota(self) -> Bool { self.quota == 1 }
     fn hidden(self) -> Bool { let N = true; N }
     fn bad(self) -> Int { N }
     fn edge(self, t: Cell) -> Bool { t.value == N }
@@ -66,6 +67,7 @@ model shadow {
     type Peer = {a, b};
     init = Cell::start;
     next = Cell::keep;
+    constraints = Cell::from_quota;
     invariants = [Cell::hidden, Cell::ok, Cell::hidden];
     assumptions = good;
     fairness = [];

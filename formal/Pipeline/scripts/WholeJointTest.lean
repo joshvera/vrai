@@ -110,7 +110,8 @@ private def checkMixed (g : Graph) (m : String) (n : Int) (stable : Nat) :
       requests xs "properties" == ["Cell::goal","Cell::live","Cell::goal"] &&
       requests xs "invariants" == ["Cell::ok","Cell::ok"] &&
       closed.map (·.pos.item) == [0,1,2] &&
-      closed.all (fun u => u.payload == .constant "N" (some 2) (some n) && u.fuel == 996) do
+      closed.map (·.fuel) == [993,996,993] &&
+      closed.all (fun u => u.payload == .constant "N" (some 2) (some n)) do
     throw s!"{m}: ordered references and binding sites {repr xs}"
   let t ← accept g m
   let expected := Assumptions.sourceResults Assumptions.Scalar.observe g m
@@ -137,6 +138,32 @@ private def rewriteList (st : Check.St) (key : String) (change : List SExpr → 
 private def requireError (answer : Except String Unit) (expected : String) : Except String Unit := do
   let .error msg := answer | throw s!"accepted {expected}"
   unless msg == expected do throw s!"expected {expected}, got {msg}"
+
+private def temporalLookup (g : Graph) (xs : List Use) : Except String Unit := do
+  let st ← Front.run g "joint"
+  let some u := xs.find? (fun x => x.pos.group == "properties" && x.pos.item == 0 &&
+      x.payload == .reference "Cell::ok") | throw "nested temporal reference"
+  let ordinary : Key := (none,0,u.span.lo,u.span.hi)
+  let inst := ("Cell::goal",0,u.span.lo,u.span.hi)
+  let changed := { st with monoRes := st.monoRes.insert inst (.fn "Cell::bad"),
+    resClash := st.resClash.insert (some "Cell::goal",0,u.span.lo,u.span.hi) }
+  let same ← reads g changed
+  unless u.lookupKey == some ordinary && same == xs do throw "temporal instance override"
+  requireError (inspect g { changed with resClash := changed.resClash.insert ordinary })
+    "conflict properties 0"
+
+private def derivedLookup (g : Graph) (st : Check.St) (xs : List Use) : Except String Unit := do
+  let some (f,0) := st.fnDefs.get? "Cell::quota" | throw "derived method"
+  let .mk [] (.mk (.path p) _) _ := f.body | throw "derived body"
+  let key := effective st (some "Cell::quota") 0 p.span
+  let [read] := modelReads "constraints" xs | throw "derived read"
+  unless xs.any (fun u => u.pos.group == "constraints" && u.payload == .call "Cell::quota") &&
+      read.lookupKey == some key && read.active.head? == some "Cell::quota" &&
+      read.fuel == 992 do throw "derived declaration not entered"
+  let changed := { st with resClash := st.resClash.insert key }
+  requireError (inspect g changed) "conflict constraints 0"
+  let some hit ← firstConflict g changed 20000 | throw "missing clash inside derived method"
+  unless query changed hit == some key do throw "wrong derived site"
 
 private def collisions (g : Graph) : Except String Unit := do
   let st ← Front.run g "bad_constraint"
@@ -208,6 +235,7 @@ private def gates (g : Graph) : Except String Unit := do
       throw s!"stability gate {keep}"
   let s ← Front.run g "shadow"
   let shadow ← reads g s
+  derivedLookup g s shadow
   let some (hidden,0) := s.fnDefs.get? "Cell::hidden" | throw "hidden"
   let .mk _ (.mk (.path localPath) _) _ := hidden.body | throw "hidden tail"
   let q := effective s (some "Cell::hidden") 0 localPath.span
@@ -222,6 +250,7 @@ private def gates (g : Graph) : Except String Unit := do
 
 def exercise (g : Graph) : Except String Unit := do
   let xs ← checkMixed g "joint" 1 0
+  temporalLookup g xs
   let plain ← checkMixed g "plain" 2 2
   if (modelReads "assumptions" xs).map Use.payload ==
       (modelReads "assumptions" plain).map Use.payload then throw "sibling binding"
