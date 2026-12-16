@@ -11,13 +11,30 @@ permissions:
 jobs:
   certificate:
     if: github.repository == 'joshvera/vrai' && github.event.deleted == false && github.ref == 'refs/heads/codex/certificate-273'
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
     timeout-minutes: 120
     defaults:
       run:
         shell: bash
         working-directory: formal/Certificate273
     steps:
+      - name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
       - name: Require GitHub-hosted Linux before checkout
         working-directory: .
         run: '[[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]]'

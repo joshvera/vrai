@@ -1,7 +1,7 @@
 # The full formal/Pipeline Lean build (lake build, Pipeline.Proofs.Big, axiom audit, generated
 # proof-certificate modules, the pipeline executable) on a pushed lane branch, so that lanes
 # need no build slot on a developer machine. Not a gate: gate.yml does not call it, the main
-# ruleset does not require it, so it never blocks a merge. It runs on Jog by default, like
+# ruleset does not require it, so it never blocks a merge. It uses the same runners as
 # the gate: one job per lane push, so it holds at most one of the account's concurrent jobs. Review a lane's run before merging its pull request; pipeline.yml runs the same
 # build, and the differential checks after it, nightly on main.
 #
@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   memo:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -39,6 +39,24 @@ jobs:
       hit: ${{ steps.memo.outputs.hit }}
       artifact: ${{ steps.memo.outputs.artifact }}
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
       - uses: actions/checkout@v5
       - id: memo
         env:
@@ -52,9 +70,10 @@ jobs:
     needs: memo
     if: needs.memo.outputs.hit != 'true'
     # 16 GB: Proofs.ElabWider OOMs at 8 GB.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
     timeout-minutes: 120
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       # Restore only: a lane's Lake build saved per branch would evict the gate's caches (10 GB
       # per repository), and the gate's speed is what merges wait on.

@@ -9,8 +9,9 @@
 # for example on a push to main whose files under a suite's paths equal those of a run
 # that passed it (ci/memo.py, keyed on the files the suite's filter below matches). `remember` records each suite that passed.
 #
-# Runners: Jog by default.
-# Set CI_RUNNER and CI_RUNNER_16GB to override the default labels.
+# Jog's setup hook logs injected cache credentials before the first step.
+# Keep GitHub-hosted runners until injection is disabled or masked in that hook.
+# Only then set JOG_CACHE_SAFE=true to re-enable CI_RUNNER and CI_RUNNER_16GB.
 
 #
 # Not gates, so not here: pipeline.yml (about 75 minutes: nightly on main and by hand),
@@ -35,7 +36,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -74,6 +75,24 @@ jobs:
       verdicts-hit: ${{ steps.memo.outputs.verdicts-hit }}
       verdicts-key: ${{ steps.memo.outputs.verdicts-key }}
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -299,9 +318,10 @@ jobs:
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
       (needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true')
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
 
@@ -384,8 +404,9 @@ jobs:
   required:
     if: always()
     needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     steps:
+      - *mask-cache
       - name: fragment passed at this head and every other suite passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -408,8 +429,9 @@ jobs:
   remember:
     if: always() && needs.changes.result == 'success'
     needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     steps:
+      - *mask-cache
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'
         uses: actions/upload-artifact@v4

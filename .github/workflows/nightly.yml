@@ -43,11 +43,29 @@ jobs:
       full: true
 
   rule-plan:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -71,7 +89,7 @@ jobs:
   # Each shard has one scratch checkout and a clean control. Never save mutant builds.
   rule-mutation:
     needs: rule-plan
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
     timeout-minutes: 100
     strategy:
       fail-fast: false
@@ -79,6 +97,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.rule-plan.outputs.shards) }}
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
         with:
           persist-credentials: false

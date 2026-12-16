@@ -18,9 +18,27 @@ jobs:
   # Until F0018's M12 these two jobs were part of `certificates`, with the emission and check
   # of spock's per-model certificates (retired: formal/Pipeline proves the verdicts).
   rust-tests:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
         with:
@@ -80,9 +98,10 @@ jobs:
   # F0017 ML-S: their `rankings` certify the refinement's fairness and the leads-to, as do
   # those of `ci/rank`'s examples; the mutants of the rankings and the vacuous models must fail.
   proof-certs:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
       - name: z3
@@ -101,9 +120,10 @@ jobs:
   # witnesses at 1 worker and on the VM; the same case files, byte for byte. About 9 minutes
   # on 4 cores. See ci/determinism.py.
   determinism:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
       - name: the check reports planted differences, and only those

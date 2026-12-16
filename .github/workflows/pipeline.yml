@@ -15,7 +15,7 @@ jobs:
   # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
   # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER || 'jog') || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -23,6 +23,24 @@ jobs:
       hit: ${{ steps.memo.outputs.hit }}
       artifact: ${{ steps.memo.outputs.artifact }}
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 2
@@ -70,9 +88,10 @@ jobs:
     # effect test cases.
     # 16 GB: Proofs.ElabWider OOMs at 8 GB;
     # Its Lake cache, saved on main, is the one lean-full.yml restores.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
     timeout-minutes: 120
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/pipeline-build
       # The hand translations' and elaborated models' counts against spock check: verdicts.yml.

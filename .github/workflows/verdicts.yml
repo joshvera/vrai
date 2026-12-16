@@ -8,7 +8,7 @@ name: verdicts
 # Pull requests and pushes to main run ci/verdicts_quick.txt plus eight rotating models through
 # gate.yml, which holds its paths, on the gate's runner. The full set (about 40 minutes of Lean)
 # is not a gate: it runs here on pushes to main that touch these paths, and by hand, on a
-# Jog runner by default.
+# GitHub-hosted runner by default.
 on:
   push:
     branches: [main]
@@ -31,9 +31,26 @@ jobs:
     env:
       FULL: ${{ github.workflow != 'Gate' || inputs.full }}
     # 16 GB runner for the Lean build, as in pipeline.yml.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ${{ vars.JOG_CACHE_SAFE == 'true' && (vars.CI_RUNNER_16GB || 'jog-4vcpu') || 'ubuntu-latest' }}
     timeout-minutes: 120
     steps:
+      - name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
