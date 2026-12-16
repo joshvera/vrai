@@ -1,6 +1,10 @@
 review-render:
     python3 tools/review/review.py render
 
+approximation-ledger:
+    python3 -B docs/research/check_approximation.py
+    python3 -B -m unittest discover -s ci -p 'test_approximation_ledger.py'
+
 review-check testbed=(home_directory() / "github/conformance-testbed"):
     python3 tools/review/review.py check --testbed "{{testbed}}"
 
