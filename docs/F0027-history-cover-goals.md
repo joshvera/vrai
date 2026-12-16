@@ -1,7 +1,8 @@
 # F0027 History cover goals
 
-Draft for [#419](https://github.com/vrai-lang/vrai/issues/419), M0.
-Only the flat baseline exists. The proposed history family is experimental,
+Draft for [#419](https://github.com/vrai-lang/vrai/issues/419), through M1.
+Ghost carriers require the `experimental-upstream` Cargo feature.
+The proposed history family is experimental,
 opt-in with `--experimental-history-goals` and `--cover history`. Ordinary
 cover families, case IDs and models without `covers` keep their behavior.
 
@@ -86,6 +87,24 @@ reports budget stops at [3M](https://github.com/joshvera/conformance-testbed/act
 and [30M](https://github.com/joshvera/conformance-testbed/actions/runs/49801276214)
 and exit 143 on a [later 60M run](https://github.com/joshvera/conformance-testbed/actions/runs/49796844392).
 None establishes unreachability.
+
+## Ghost carriers (M1)
+
+- **GC1** A scalar or keyed ghost handler may observe workload data and
+  return values to ghost fields or other ghost operations. Propagate taint
+  through tuples, aliases and chains. Reject flows to real calls, guards,
+  branches, choice domains and observable fields.
+- **GC2** Keep opacity and linearity checks. Require deterministic, structurally
+  total monitor actions, including constructors. This excludes nested action
+  binds and blocking guards. Expression evaluation can still report errors.
+- **GC3** Ghost calls execute without committing or entering trace `ops`.
+  A real call in the same step must still commit and appear in the trace.
+  Reject a handler or interface shared across ghost and real carriers while
+  operation marks are per action. Run `just history-carriers` for these
+  controls and the existing effect corpus.
+- **M2 resolution** Reject ambiguous `I::g` when multiple ghost fields share
+  the interface unless an explicit carrier-selection rule is defined.
+  Key selection within one field does not select a field.
 
 ## M0 ghost carrier spike
 
