@@ -132,6 +132,65 @@ fn augment(p: &mut Program, goal: &CoverGoal) -> ActionId {
     entry
 }
 
+/// Replay-only goal entry. The case checker interleaves these observations
+/// with real inputs. The engine retains one possible frontier throughout,
+/// so different branches cannot satisfy different stages of the same case.
+pub struct ReplayProbes {
+    program: Program,
+    entry: ActionId,
+    pub actions: Vec<ActionId>,
+}
+
+impl ReplayProbes {
+    pub fn new(program: &Program) -> Self {
+        let mut p = program.clone();
+        let state = p.intern(Type::Def(p.state));
+        let span = p.actions[p.model.next.index()].span;
+        let mut actions = Vec::new();
+        let mut branches = Vec::new();
+        for goal in &program.model.covers {
+            // augment appends the yielding action first, then a key iterator
+            // if needed. The yielding action carries the actual key.
+            actions.push(ActionId(p.actions.len() as u32));
+            let probe = augment(&mut p, goal);
+            branches.push(Step::Bind {
+                local: LocalId(1),
+                action: probe,
+                args: vec![Expr { kind: ExprKind::Local(LocalId(0)), ty: state, span }],
+                then: Box::new(Step::Yield(Expr {
+                    kind: ExprKind::Local(LocalId(1)),
+                    ty: state,
+                    span,
+                })),
+            });
+        }
+        let entry = ActionId(p.actions.len() as u32);
+        p.actions.push(Action {
+            name: "@history_replay".into(),
+            params: 1,
+            locals: vec![
+                Local { name: "self".into(), ty: state, span },
+                Local { name: "observed".into(), ty: state, span },
+            ],
+            body: Step::Any(branches),
+            span,
+            op: None,
+        });
+        Self { program: p, entry, actions }
+    }
+
+    /// Positions are zero-based offsets in the expanded replay, including
+    /// the observation steps. Only real inputs are subject to step constraints.
+    pub fn replay(
+        &self,
+        options: &Options,
+        replay: &crate::walk::Replay<'_>,
+        positions: &[usize],
+    ) -> crate::Report {
+        crate::search::history_replay(&self.program, options, replay, self.entry, positions)
+    }
+}
+
 /// One hit per stage in this particular prefix. Depth counts real steps
 /// since the previous hit (zero when the seed already satisfies the goal).
 #[derive(Clone, Debug, PartialEq, Eq)]
