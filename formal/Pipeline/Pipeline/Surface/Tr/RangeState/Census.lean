@@ -37,11 +37,11 @@ private def tables (p : Plan) (st : Check.St) : Except String Unit := do
         reads [a.next.base,a.now.base] (.def_ 0) && reads [a.next.outer,a.now.outer] bounds.range &&
         reads [a.modulus,a.rem,a.increment,a.add] .int do throw "step predicate"
 
-private def invariant : List TypedTLA.Expr → Bool
-  | [.mem (.var "self") (.rangeSet (.intLit 1) (.intLit 12))] => true
+private def invariant (upper : Int) : List TypedTLA.Expr → Bool
+  | [.mem (.var "self") (.rangeSet (.intLit 1) (.intLit hi))] => hi == upper
   | _ => false
 
-private def retained (p : Plan) (t : TFull) : Bool := Id.run do
+private def retained (p : Plan) (t : TFull) (modelHi : Int := 12) (inductiveHi : Int := 12) : Bool := Id.run do
   let m := t.model.M
   let .int := t.model.S | return false
   let .oneOf "init.hr" (.rangeSet (.intLit 1) (.intLit 12)) (.ret (.var "init.hr")) := m.init
@@ -50,7 +50,7 @@ private def retained (p : Plan) (t : TFull) : Bool := Id.run do
       (.add (.var "self") (.intLit 1)) (.intLit 1)) := m.next | return false
   let some inv := t.inductiveInv | return false
   let .ok [] := t.rankings | return false
-  unless invariant m.invs && invariant (inv.map (·.e)) && m.cfg == elabCfg &&
+  unless invariant modelHi m.invs && invariant inductiveHi (inv.map (·.e)) && m.cfg == elabCfg &&
       m.assumes.isEmpty && m.deadlock && m.fairness.isEmpty && m.constraints.isEmpty &&
       m.stepConstraints.isEmpty && m.terminal.isNone && !t.assumptionsOnly && t.state == "State" &&
       t.invNames == [typesName] && t.stabs.isEmpty && t.props.isEmpty && t.propErrs.isEmpty &&
@@ -64,7 +64,7 @@ private def retained (p : Plan) (t : TFull) : Bool := Id.run do
 
 def observe (g : _root_.Surface.Graph) : Except String (List String) := do
   let [f] := g.files | throw "file count"
-  let [_,.impl impl,_,_,.model live] := f.ast.items | throw "clock items"
+  let [.struct state,.impl impl,_,_,.model live] := f.ast.items | throw "clock items"
   let _ :: _ :: other :: _ :: rest := impl.items | throw "clock methods"
   unless encGraph g == encGraph (graph ⟨other,rest,live,g.lowered⟩) do throw "clock graph mismatch"
   let mut passed := []
@@ -84,6 +84,19 @@ def observe (g : _root_.Surface.Graph) : Except String (List String) := do
   let [.eq (.var "next") (.add (.mod (.var "self") (.intLit 12)) (.intLit 2))] := t.model.M.stepProps
     | throw "mutation missing from translated predicate"
   if retained hc2 t then throw "retained a changed step predicate"
+  -- Change only the field declaration. The initializer and both step bodies
+  -- still mention 12, so the two invariant lists must account for the rejection.
+  let [field] := state.fields | throw "expected one clock field"
+  let .mk (.range lo (.mk (.int 12) hi) true) sp := field.ty | throw "expected 1..=12"
+  let narrower := { field with ty := .mk (.range lo (lit 11 hi) true) sp }
+  let items := f.ast.items.set 0 (.struct { state with fields := [narrower] })
+  let narrowed := { g with files := [{ f with ast := ⟨items⟩ }] }
+  for (m,p) in [("hc",hc),("hc2",hc2)] do
+    let out ← accept narrowed m
+    unless retained p out 11 11 do throw s!"{m} expected only the two bounds to change"
+    if retained p out 12 11 then throw s!"{m} retained the original model bound"
+    if retained p out 11 12 then throw s!"{m} retained the original inductive bound"
+    if retained p out then throw s!"{m} retained the original range"
   return passed
 
 /-- Count just the instances witnessed here. Fail closed on a missing,
@@ -110,6 +123,8 @@ def census (input inventory : String) : IO Unit := do
       admitted := admitted ++ (← IO.ofExcept (observe g))
   unless pending.isEmpty do throw <| IO.userError s!"missing models {pending.toList}"
   unless admitted.length == 2 do throw <| IO.userError "clock count"
+  IO.println "Rejected hc2 step predicate mutation (+2)"
+  IO.println "Rejected 1..=11 in model.invs and inductiveInv independently for hc and hc2"
   IO.println s!"{graphs} graphs, {total} models, {admitted.length} range instances: {admitted}"
 
 end Pipeline.Surface.Tr.RangeState.Clock
