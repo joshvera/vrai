@@ -1674,3 +1674,66 @@ fn a_refinement_whose_spec_errs_at_an_image_is_an_error() {
 
 #[path = "check/negated_guards.rs"]
 mod negated_guards;
+
+fn regenerate_with_absolute_spec(family: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = dir.path().to_str().unwrap();
+    let relative = "specs/lock.spock";
+    let absolute = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(relative)
+        .canonicalize()
+        .unwrap();
+    let absolute = absolute.to_str().unwrap();
+    let generate = |spec: &str| {
+        let mut args = vec!["check", spec, "--cover", family, "--cases", cases];
+        if family == "negated-guards" {
+            args.push("--experimental-negated-guards");
+        }
+        let run = spock(&args);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+    };
+    generate(relative);
+    let manifest_path = dir.path().join("goals.json");
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    let file = manifest["goals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|g| g["case"].as_str())
+        .expect("a reached goal");
+    let path = dir.path().join(file);
+    let original = std::fs::read(&path).unwrap();
+    generate(absolute);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let replay = || {
+        let checked = spock(&["cases", "check", cases]);
+        assert_eq!(checked.code, 0, "{}{}", checked.stderr, checked.stdout);
+    };
+    replay();
+    assert_eq!(manifest["spec"], absolute);
+    // A case generated before canonicalization is kept across a new run too.
+    let mut old: Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(old["spec"], absolute);
+    old["spec"] = relative.into();
+    let text = old.to_string();
+    std::fs::write(&path, &text).unwrap();
+    generate(absolute);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    replay();
+}
+
+#[test]
+fn guard_cases_keep_spec_identity() {
+    regenerate_with_absolute_spec("guards");
+}
+
+#[test]
+fn write_cases_keep_spec_identity() {
+    regenerate_with_absolute_spec("writes");
+}
+
+#[test]
+fn negated_guard_cases_keep_spec_identity() {
+    regenerate_with_absolute_spec("negated-guards");
+}

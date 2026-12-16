@@ -272,6 +272,16 @@ fn write_whole(path: &Path, text: &str, replace: bool) -> std::io::Result<()> {
     written
 }
 
+// Old case files can still contain relative paths. Keep exact matches usable
+// with --spec even if the original file is no longer available.
+fn same_spec(left: &str, right: &str) -> bool {
+    left == right
+        || matches!(
+            (Path::new(left).canonicalize(), Path::new(right).canonicalize()),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
 /// Writes the cases and the manifest of a `--cover` run to `dir`. A case already there is
 /// kept: with the same inputs it's skipped; with different inputs it's a conflict. A run the
 /// budget stopped writes what it reached, the same cases a full run writes, so a larger budget
@@ -283,6 +293,8 @@ pub(crate) fn write(
     families: &[&str],
     coverage: &Value,
 ) -> Result<Written, String> {
+    let resolved = Path::new(spec).canonicalize().map_err(|e| format!("resolving {spec}: {e}"))?;
+    let spec = resolved.to_str().ok_or("the resolved spec path isn't UTF-8")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let manifest_path = dir.join(MANIFEST);
     let old: Option<Value> = match std::fs::read_to_string(&manifest_path) {
@@ -301,6 +313,11 @@ pub(crate) fn write(
             dir.display(),
             old["model"]
         ));
+    }
+    if let Some(old) = &old
+        && !old["spec"].as_str().is_some_and(|previous| same_spec(previous, spec))
+    {
+        return Err(format!("{} holds cases of a different spec: {}", dir.display(), old["spec"]));
     }
     let mut out = Written::default();
     let mut listed = Vec::new();
@@ -570,7 +587,7 @@ fn check(args: &CheckArgs) -> ExitCode {
             Some(format!("is version {}; this spock reads version {VERSION}", case.version))
         } else if case.model != manifest.model {
             Some(format!("is a case of model {}, not {}", case.model, manifest.model))
-        } else if case.spec != manifest.spec {
+        } else if !same_spec(&case.spec, &manifest.spec) {
             Some(format!("is a case of {}, not {}", case.spec, manifest.spec))
         } else if case.inputs.is_empty() {
             Some("has no inputs".into())
