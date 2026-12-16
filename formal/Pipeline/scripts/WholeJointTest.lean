@@ -9,7 +9,8 @@ open _root_.Surface
 #eval show Lean.CoreM Unit from do
   let audited := [``IndexedSplit.reconstruct,``IndexedSplit.interleave,``IndexedSplit.lookup,
     ``IndexedSplit.expansion,``IndexedSplit.assumptionItems,``IndexedSplit.fairValue,
-    ``Projects.readings,``firstConflict_sound,``clear_excludes_hit,``Visits.run,``visits_of_success,
+    ``Projects.readings,``recorded_effective,``inspected_reachable,
+    ``firstConflict_sound,``clear_excludes_hit,``Visits.run,``visits_of_success,
     ``Visits.reachable,``TraceCovered.trace_eq,``TraceCovered.lookup,``uses_unique,
     ``Corresponds.length,``LocalRoots.bindings,``LocalRoots.closed,``LocalRoots.fairness]
   for thm in audited do
@@ -206,6 +207,10 @@ private def gates (g : Graph) : Except String Unit := do
       throw s!"stability gate {keep}"
   let s ← Front.run g "shadow"
   let shadow ← reads g s
+  let some (hidden,0) := s.fnDefs.get? "Cell::hidden" | throw "hidden"
+  let .mk _ (.mk (.path localPath) _) _ := hidden.body | throw "hidden tail"
+  let q := effective s (some "Cell::hidden") 0 localPath.span
+  requireError (inspect g s (({} : History).insert q)) "conflict invariants 0"
   unless (modelReads "invariants" shadow).map (·.pos.item) == [1] &&
       requests shadow "invariants" == ["Cell::hidden","Cell::ok","Cell::hidden"] &&
       requests shadow "assumptions" == ["good"] do throw "shadowed repeated reference"

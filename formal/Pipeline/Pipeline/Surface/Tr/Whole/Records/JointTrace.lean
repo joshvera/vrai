@@ -166,6 +166,30 @@ theorem visited_root {w : Work} (hw : w ∈ ordered g st) :
   · exact List.mem_append_left _ d.1
   · exact List.mem_append_left _ e.1
 
+private theorem advance {w : Work}
+    (roots : ∀ x ∈ w::ws, Reach st hist (seeds g st) x) :
+    ∀ x ∈ visitKids st hist w ++ ws, Reach st hist (seeds g st) x := by
+  intro x hx
+  rcases List.mem_append.mp hx with kid | sibling
+  · exact .child (roots _ (.head _)) (List.mem_filter.mp kid).1
+  · exact roots _ (.tail _ sibling)
+
+/-- A lookup in a prefix of walk, even when the site emits no event
+or the walk stops there. In particular this includes local shadows. -/
+inductive Inspects (st : Check.St) (hist : History) (q : Key) : List Work → Prop where
+  | here {w ws} (site : query st w = some q) : Inspects st hist q (w::ws)
+  | later {w ws} (ok : problem st hist w = none)
+      (rest : Inspects st hist q (visitKids st hist w ++ ws)) : Inspects st hist q (w::ws)
+
+theorem inspected_reachable {q : Key} (h : Inspects st hist q (ordered g st)) :
+    Reachable g st hist q := by
+  have go (pending : List Work) (seen : Inspects st hist q pending)
+      (roots : ∀ w ∈ pending, Reach st hist (seeds g st) w) : Reachable g st hist q := by
+    induction seen with
+    | here site => exact ⟨_,roots _ (.head _),site⟩
+    | later _ _ ih => exact ih (advance roots)
+  exact go _ h (fun _ hx => visited_root hx)
+
 theorem Visits.reachable (h : Visits st hist ws n xs)
     (roots : ∀ w ∈ ws, Reach st hist (seeds g st) w) :
     ∀ x ∈ xs, ∃ w, Reach st hist (seeds g st) w ∧ x ∈ emit st w := by
@@ -175,11 +199,7 @@ theorem Visits.reachable (h : Visits st hist ws n xs)
     intro x hx
     rcases List.mem_append.mp hx with now | later
     · exact ⟨w,roots _ (.head _),now⟩
-    refine ih ?_ x later
-    intro y hy
-    rcases List.mem_append.mp hy with kid | sibling
-    · exact .child (roots _ (.head _)) (List.mem_filter.mp kid).1
-    · exact roots _ (.tail _ sibling)
+    exact ih (advance roots) x later
 
 structure TraceCovered (g : Graph) (st : Check.St) (hist : History)
     (j : Inventory) (xs : List Use) : Prop where

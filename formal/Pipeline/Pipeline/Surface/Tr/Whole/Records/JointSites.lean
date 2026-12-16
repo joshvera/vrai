@@ -13,12 +13,18 @@ abbrev History := Std.HashSet Key
 /-- Same key as Cx.resAtRec. A missing instance entry uses ordinary
 history even when the current declaration is an instance. -/
 def effective (st : Check.St) (inst : Option String) (u : Nat) (s : Span) : Key :=
-  let owner := inst.filter fun k => st.monoRes.contains (k,u,s.lo,s.hi)
+  let owner := inst.filter fun k => (st.monoRes.get? (k,u,s.lo,s.hi)).isSome
   (owner,u,s.lo,s.hi)
 
 def recorded (st : Check.St) : Key → Option Check.Res
   | (none,u,l,h) => st.resAt.get? (u,l,h)
   | (some k,u,l,h) => st.monoRes.get? (k,u,l,h)
+
+theorem recorded_effective (cx : Cx) (u : Nat) (s : Span) :
+    recorded cx.st (effective cx.st (some cx.key) u s) = cx.resAtRec u s := by
+  unfold Cx.resAtRec effective
+  cases h : cx.st.monoRes.get? (cx.key,u,s.lo,s.hi) <;>
+    simp [h,Option.filter,recorded,Option.orElse]
 
 inductive Part where
   | expr (e : SExpr)
@@ -106,11 +112,14 @@ private def exprKids (w : Work) (e : SExpr) : List Work :=
   | .field x _ | .component x _ _ | .unary _ x | .try_ x => [ex x]
   | .index a b | .range a b _ => [ex a,ex b]
   | .binary .eq a b => [w.child (.expr a) 2,w.child (.expr b) 3]
+  | .binary .div a b => [w.child (.expr a) 3,w.child (.expr b) 3]
   | .binary _ a b => [ex a,ex b]
   | .if_ c t o => [ex c,bl t] ++ o.toList.map ex
-  | .match_ x arms => ex x :: arms.flatMap fun (.mk p a _) => [pat p,ex a]
-  | .guardedMatch x arms => ex x :: arms.flatMap fun (.mk p a _,g) =>
-      [pat p] ++ g.toList.map ex ++ [ex a]
+  | .match_ x arms => ex x :: arms.flatMap fun (.mk p a loc) =>
+      [pat p,{ (ex a) with scope := loc::w.scope }]
+  | .guardedMatch x arms => ex x :: arms.flatMap fun (.mk p a loc,g) =>
+      let arm := fun e => { (ex e) with scope := loc::w.scope }
+      [pat p] ++ g.toList.map arm ++ [arm a]
   | .block b | .within _ b => [bl b]
   | .quant _ bs b => scopedKids w bs [bl b]
   | .any bs (.arms xs) => scopedKids w bs (xs.map ex)
@@ -130,7 +139,7 @@ def syntaxKids (w : Work) : List Work :=
   let pat := fun p => w.child (.pat p)
   match w.part with
   | .entry (.const n e _) =>
-      [{ (w.child (.expr e) 0) with active := [n.text] }]
+      [{ (w.child (.expr e) 0) with active := [n.text], inst := some "" }]
   | .entry _ => []
   | .expr e => exprKids w e
   | .clause e => [w.child (.expr e) 0]
@@ -154,11 +163,14 @@ def queryPath : Part → Option _root_.Surface.Path
   | _ => none
 
 def query (st : Check.St) (w : Work) :=
-  (queryPath w.part).map fun p => effective st w.inst w.unit p.span
+  -- trTemp dispatches predicate references through refFn (ordinary
+  -- resolution). A closure re-enters expression mode with its own key.
+  (queryPath w.part).map fun p =>
+    effective st (if w.temporal then none else w.inst) w.unit p.span
 
 def resolve (st : Check.St) (w : Work) : Option Check.Res := do
   let p ← queryPath w.part
-  let key := effective st w.inst w.unit p.span
+  let key ← query st w
   if let some r := recorded st key then return r
   guard (w.temporal && w.unit == 0)
   let [o,n] := p.segments | none
