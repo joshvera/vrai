@@ -1,0 +1,31 @@
+name: Experimental scalar census
+on:
+  workflow_dispatch:
+  push:
+    branches: ["codex/scalar-general"]
+
+permissions:
+  contents: read
+
+jobs:
+  census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Classify every core model against the scalar request and cover
+        working-directory: formal/experimental/scalar
+        run: |
+          rustup toolchain install 1.97 --profile minimal --no-self-update
+          just census "$RUNNER_TEMP/census"
+          cat "$RUNNER_TEMP/census/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scalar-census-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/census
+          if-no-files-found: error

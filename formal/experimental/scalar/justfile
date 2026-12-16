@@ -28,3 +28,20 @@ experimental-scalar out:
 # Stage the same inputs for guarded single-module Lean runs.
 stage spock ast out:
     python3 -E -s -B demo.py --experimental {{quote(spock)}} {{quote(ast)}} {{quote(out)}}
+
+# Hosted inventory only. Build the existing dumpers from one committed tree.
+census out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    [[ "$out" == /* && ! -e "$out" ]]
+    export GIT_NO_REPLACE_OBJECTS=1
+    repo=$(git rev-parse --show-toplevel)
+    src=$PWD
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    git -C "$repo" archive HEAD spock tools/spock/ir_dump.rs | tar -x -C "$work"
+    cd "$work/spock"
+    cp ../tools/spock/ir_dump.rs crates/spock_types/examples/
+    cargo +1.97 build --locked -p spock_types --example ast_dump --example ir_dump
+    python3 -E -s -B "$src/census.py" "$out"
