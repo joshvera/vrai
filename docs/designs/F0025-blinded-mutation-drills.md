@@ -7,7 +7,7 @@ For example, if an inherited temporal request is silently dropped, a green aggre
 survive. The [property inventory](../../ci/props_inventory.txt) should name the lost
 request even after someone refreshes the expected outputs. A different failure, a
 never-enabled antecedent, can survive an unchanged inventory ([F0017](../F0017-proof-certificates.md),
-[#163](https://github.com/joshvera/vrai/issues/163)). Exercise both detection and its limits.
+[#163](https://github.com/vrai-lang/vrai/issues/163)). Exercise both detection and its limits.
 
 ## Before disclosure
 

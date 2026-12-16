@@ -2,14 +2,14 @@
 # against the Lean reference evaluator formal/SpockIR (SpockIR.eval). Both sides are this
 # repository; ci/diffo/run.sh writes the commit under test into both pins before a run.
 [original]
-repo = "https://github.com/joshvera/vrai"
+repo = "https://github.com/vrai-lang/vrai"
 commit = "3921fb5dcdc26526149c78476433e5bef999b2a0"
 build = "cd spock && cargo build --release -p spock-cli"
 run = ["python3", "-I", "driver.py"]
 checkout = "../../.."
 
 [lean]
-repo = "https://github.com/joshvera/vrai"
+repo = "https://github.com/vrai-lang/vrai"
 commit = "3921fb5dcdc26526149c78476433e5bef999b2a0"
 toolchain = "leanprover/lean4:v4.36.0"
 cwd = "../../../formal/SpockIR"

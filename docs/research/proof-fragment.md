@@ -1,7 +1,7 @@
 # First source fragment and evidence for one answer
 
 Design for #248, #249 and #273 on #271 at `b6941261834f606c7b8f46737684cdbeb38e430a`.
-Follow the [roadmap at d000385](https://github.com/joshvera/vrai/blob/d00038520acc6aeeb841ef00df2d4eb602e2ac5d/docs/research/proof-roadmap.md).
+Follow the [roadmap at d000385](https://github.com/vrai-lang/vrai/blob/d00038520acc6aeeb841ef00df2d4eb602e2ac5d/docs/research/proof-roadmap.md).
 The rules below propose proof obligations. They add no theorem, axiom, release
 support or change to a reviewed claim.
 
@@ -15,7 +15,7 @@ The following reductions are provisional pending review at their cited revisions
 
 ### #249, eliminate a right-hand action alias
 
-[Lowering fixtures at ca95ba6](https://github.com/joshvera/vrai/blob/ca95ba67fe783e51610bedd2f2626a9914153cfb/research/lowering-six/README.md)
+[Lowering fixtures at ca95ba6](https://github.com/vrai-lang/vrai/blob/ca95ba67fe783e51610bedd2f2626a9914153cfb/research/lowering-six/README.md)
 isolate six of the eight comparison failures where exploratory normalization
 matched. Five init and three next pairs across those six models share an alias.
 Right-only renaming and alias elimination sufficed on all eight originals,
@@ -45,7 +45,7 @@ IR safety for `checkLowering_sound`. This law alone transfers no verdict.
 ### #248, expand named nullary Temporal calls experimentally
 
 Of 151 temporal requests, 41 failed translation across 33 models.
-[Temporal fixtures at 34ed68a](https://github.com/joshvera/vrai/blob/34ed68ae7c8cea79c7e9c2fa371143325d45b8b1/research/temporal-gaps/README.md)
+[Temporal fixtures at 34ed68a](https://github.com/vrai-lang/vrai/blob/34ed68ae7c8cea79c7e9c2fa371143325d45b8b1/research/temporal-gaps/README.md)
 classify first refusals. 29 name unsupported operators. The generic group
 splits into six `within`, five helper calls and one Fairness value requested
 as a property. Four bounds hide another refusal. The leading specific
@@ -236,7 +236,7 @@ an IR result. It cannot certify every invocation of a binary.
 * Decided 2026-12-13: for #273, record the residual trust explicitly for each
   invocation and discharge the trusted links one by one.
 * Decided 2026-12-13: fold the 0.16 release scope into the 0.17 integration
-  ([#282](https://github.com/joshvera/vrai/pull/282)), using freeze-and-exclude.
+  ([#282](https://github.com/vrai-lang/vrai/pull/282)), using freeze-and-exclude.
 * Decided 2026-12-13: keep redb step 5 deferred.
 
 No wording changes proposed now. Separately, Josh could later consider a

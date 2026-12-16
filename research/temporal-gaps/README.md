@@ -76,7 +76,7 @@ both values of the monitor when paths merge into the same user state.
 records the ghost-field encoding and the fork's trace-checking decision.
 [F0019's earlier plan](../../docs/F0019-surface-semantics.md#closing-the-refusals-every-feature-spock-accepts-gets-a-lean-verdict-plan-dec-11)
 calls for history fields on the Lean side. Its older handoff tracks that work
-under [#137](https://github.com/joshvera/vrai/issues/137).
+under [#137](https://github.com/vrai-lang/vrai/issues/137).
 
 [`TypedTLA/Past.lean`](../../formal/TypedTLA/TypedTLA/Past.lean) already proves
 `once_recurrence`, `pastMonitor_sound` and `pastMonitor_stutter_idempotent`.

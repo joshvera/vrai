@@ -1,4 +1,4 @@
-# Experimental stream cuts for [#159](https://github.com/joshvera/vrai/issues/159)
+# Experimental stream cuts for [#159](https://github.com/vrai-lang/vrai/issues/159)
 
 From this directory, run `just experimental-cuts` on Linux with Python 3,
 GNU coreutils and rustup's 1.97.0 toolchain. Its `build` dependency checks

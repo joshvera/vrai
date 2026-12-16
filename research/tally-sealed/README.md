@@ -1,7 +1,7 @@
 # Experimental F0024 Tally sealing fixtures
 
 `just experimental` feeds seed 867's recorded observations to the real
-`spock trace drive --capture` on [M1](https://github.com/joshvera/vrai/pull/233).
+`spock trace drive --capture` on [M1](https://github.com/vrai-lang/vrai/pull/233).
 Protocol 1 must ask for the complete 20-input alphabet, reset at seed 867 and
 send the 16 recorded inputs in order. The adapter returns the corresponding
 state after each request. The host waits for both processes and preserves the
@@ -10,7 +10,7 @@ It checks each wire reply against the pinned row directly, including on the
 clean path where the finalizer does not run.
 
 All three protocol runs are deterministic Python playback. The backend uses
-historical Swift observations carried by [#247](https://github.com/joshvera/vrai/pull/247).
+historical Swift observations carried by [#247](https://github.com/vrai-lang/vrai/pull/247).
 The client and clean traces are synthetic derivatives. The receipts identify
 the Python adapter and fixture data. The captures establish the checker and
 sealer behavior for these observations. Live Swift execution, reset, build

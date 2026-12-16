@@ -172,7 +172,7 @@ reaches.
 
 ## Shortcuts
 
-- [#285](https://github.com/joshvera/vrai/issues/285). The experimental lowering-six replay
+- [#285](https://github.com/vrai-lang/vrai/issues/285). The experimental lowering-six replay
   uses pinned Lean artifacts and covers the eight compared models. A fresh full Pipeline
   build of the reviewed revision, including `Pipeline.Proofs.Big`, generated proof modules
   and the axiom audit, and a fresh lowering sweep of all 264 accepted models are deferred.
