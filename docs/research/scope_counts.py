@@ -1,4 +1,4 @@
-"""Run python3 -B docs/research/scope_counts.py PATH_TO_surface_ast_dump from the repo.
+"""Run just scope-counts PATH_TO_surface_ast_dump from the repo.
 
 Use the spock_types example built from the same checkout. Count models once per
 syntax feature and requests once per property feature, regardless of multiplicity.
@@ -117,7 +117,7 @@ def features(tree):
                 yield key + " " + tag(node[key])
 
 
-def census(graph, inventory, models, requests):
+def census(graph, inventory, requests):
     entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
     items = entry["ast"]["items"]
     shared = [x for x in items if tag(x) not in ("Model", "Spec")]
@@ -209,7 +209,123 @@ def census(graph, inventory, models, requests):
         wanted = {"refinement refines " + k.split("::refines ", 1)[1] if "::refines " in k else k
                   for k in expected["requests"]}
         assert actual == wanted, (key, actual ^ wanted)
-        models.update(used)
+        yield key, used
+
+
+# Map the nonempty, unproved #248 rows to census keys in column order.
+# Keep grouped constructs separate. The ledger supplies the statuses.
+FEATURES = {
+    "Model extension": ("extends",),
+    "Shorthand record fields": ("shorthand",),
+    "Record update with spread": ("spread",),
+    "`use` path, alias, glob, selection list": ("imports Path", "alias", "imports Glob", "imports List"),
+    "Import bindings for types, constants": ("given Type", "given Const"),
+    "Constant declaration, model constant binding": ("item Const", "entry Const"),
+    "Type alias": ("def Alias",),
+    "Atom type, model atom assignment": ("def Atoms", "entry Atoms"),
+    "Positional, named constructor payloads": ("payload Positional", "payload Named"),
+    "Effect declarations, implementations, `any Trait`": ("item Trait", "trait_path", "AnyTrait"),
+    "Model type or handler binding": ("entry Type",),
+    "Disjunction, implication in guard": ("guard Or", "guard Implies"),
+    "`require let`": ("require let",),
+    "`any` with a nonliteral arm": ("nonliteral any",),
+    "`any` with binders, block body": ("bound any", "any Block"),
+    "`one_of` action binding": ("call one_of",),
+    "Random selection": ("Random",),
+    "Action call by declared name": ("uses Action",),
+    "Pure helper or inline call by declared name": ("uses Fn",),
+    "`enabled`, `steps_to`": ("call enabled", "call steps_to"),
+    "Bit-vector literal": ("BitVec",),
+    "Multiplication, division, remainder": ("Mul", "Div", "Rem"),
+    "Inequality, ≤, >, ≥": ("Ne", "Le", "Gt", "Ge"),
+    "Disjunction, implication": ("Or", "Implies"),
+    "Call, method call": ("Call", "Method"),
+    "Closure": ("Closure",),
+    "`if`, without `else`": ("If", "if only"),
+    "`match`": ("Match",),
+    "Wildcard pattern": ("pattern Wild",),
+    "Integer, Boolean, bit-vector patterns": ("pattern Int", "pattern Bool", "pattern BitVec"),
+    "Positional, named, tuple, alternative patterns": (
+        "pattern Positional", "pattern Named", "pattern Tuple", "pattern Or"),
+    "Tuples, component projection": ("Tuple", "Component"),
+    "`Option` type": ("type Option",),
+    "Sets, literal, comprehension": ("uses Set", "Set", "SetOf"),
+    "Maps, literal, comprehension": ("uses Map", "Map", "MapOf"),
+    "Sequences, literal, comprehension": ("uses Seq", "Seq", "SeqOf"),
+    "Filtered comprehension": ("filtered",),
+    "Indexing, concatenation": ("Index", "Concat"),
+    "Membership, union, intersection": ("In", "Union", "Intersect"),
+    "Exclusive, inclusive ranges": ("exclusive", "inclusive"),
+    "Quantifiers, `all`, `exists`, `choose`, `sum`": ("Quant", "All", "Exists", "Choose", "Sum"),
+    "Type, membership binder domains": ("domain Type", "domain In"),
+    "**Settings and properties** · assumptions": ("setting assumptions",),
+    "Step constraints": ("setting step_constraints",),
+    "Terminal predicate": ("setting terminal",),
+    "Symmetry, view": ("setting symmetry", "setting view"),
+    "Inductive settings, rankings": ("setting inductive", "setting rankings"),
+    "Hidden, log settings": ("setting hidden", "setting log"),
+    "Expected outcome": ("setting expect",),
+    "Step properties": ("step_property",),
+    "Refinements": ("refinement",),
+    "Fairness assumptions": ("fair",),
+    "Weak, strong fairness in settings": ("fair call weakly_fair", "fair call strongly_fair"),
+    "**Temporal requests** · all": ("temporal",),
+    "Requests under declared fairness": ("under fairness",),
+    "Outer call, quantifier, binary connective": ("root Call", "root Quant", "root Binary"),
+    "Outer closure, fairness list, `within`": ("root Closure", "root Seq", "root Within"),
+    "Outer conjunction, implication": ("outer And", "outer Implies"),
+    "Outer `always`, `eventually`, `leads_to`": ("outer always", "outer eventually", "outer leads_to"),
+    "Outer `possibly`, `possibly_fair`, `potentially_always`": (
+        "outer possibly", "outer possibly_fair", "outer potentially_always"),
+    "Outer `always_branch`, `inevitably`": ("outer always_branch", "outer inevitably"),
+    "Outer `almost_surely`, `positively_all`, `positively_exists`": (
+        "outer almost_surely", "outer positively_all", "outer positively_exists"),
+    "`within` (all source bodies, then requested)": ("Within", "temp Within"),
+    "Bounded `leads_to`, `possibly`, `possibly_fair`, binary formula": (
+        "bounded leads_to", "bounded possibly", "bounded possibly_fair", "bounded Binary"),
+    "`enabled`, `steps_to` in requests": ("temp call enabled", "temp call steps_to"),
+    "Weak, strong fairness as properties": ("temp call weakly_fair", "temp call strongly_fair"),
+    "`all`, `exists` in requests": ("temp All", "temp Exists"),
+    "Negation, conjunction in requests": ("temp Not", "temp And"),
+    "Disjunction, implication in requests": ("temp Or", "temp Implies"),
+    "Closures, qualified temporal helper calls": ("temp Closure", "temporal helper"),
+    **{f"`{op}`": ("temp call " + op,) for op in (
+        "always", "eventually", "leads_to", "once", "historically", "prev_distinct", "since",
+        "possibly", "possibly_fair", "possibly_next", "always_branch", "inevitably",
+        "potentially_always", "almost_surely", "positively_all", "positively_exists")},
+}
+
+
+def coverage(ledger: str, by_model: dict[str, set[str]]) -> None:
+    """A surviving model still needs the premises of every applicable theorem."""
+    unproved, opened = set(), set()
+    blockers = Counter()
+    table = ledger.split("| Surface construct or property |", 1)[1].split("\n\n", 1)[0]
+    for line in table.splitlines()[2:]:
+        key, claim, _, _, corpus = (s.strip() for s in line.strip("|").split("|"))
+        if claim.startswith("[proved]"):
+            continue
+        if not claim.startswith(("[open]", "[in progress]")):
+            raise ValueError(f"{key}: unknown #248 status {claim}")
+        counts = [int(part.split()[0]) for part in corpus.split(",")]
+        if not any(counts):
+            continue
+        for name, expected in zip(FEATURES[key], counts, strict=True):
+            users = {model for model, used in by_model.items() if name in used}
+            if len(users) != expected:
+                raise ValueError(f"{key}: {name} has {len(users)} models, expected {expected}")
+            blockers[name] = len(users)
+            unproved.update(users)
+            if claim.startswith("[open]"):
+                opened.update(users)
+
+    for label, excluded in (("proved", unproved), ("proved or in progress", opened)):
+        remaining = by_model.keys() - excluded
+        print(f"#248 {label} candidates: {len(remaining)}/{len(by_model)}")
+        for model in sorted(remaining):
+            print("check premises:", model)
+    for name, count in blockers.most_common(5):
+        print(f"#248 blocker: {name} {count}")
 
 
 if __name__ == "__main__":
@@ -221,8 +337,11 @@ if __name__ == "__main__":
                    for p in (Path("spock") / sub).rglob("*.spock"))
     data = subprocess.check_output([Path(sys.argv[1]).resolve(), "--inventory", *files], cwd="spock")
     print("models", len(inventory), "-")
+    by_model = {}
     for line in data.splitlines():
-        census(json.loads(line), inventory, models, requests)
+        for key, used in census(json.loads(line), inventory, requests):
+            by_model[key] = used
+            models.update(used)
     assert not inventory, list(inventory)
     for name in sorted(models):
         if name.startswith(("method ", "temp method ", "temp type ")):
@@ -231,3 +350,4 @@ if __name__ == "__main__":
             continue
         if not name.startswith("call ") or name in ("call steps_to", "call enabled", "call one_of"):
             print(name, models[name], requests[name] or "-")
+    coverage(Path(__file__).with_name("scope-ledger.md").read_text(), by_model)

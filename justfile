@@ -1,6 +1,9 @@
 review-render:
     python3 tools/review/review.py render
 
+scope-counts exporter:
+    python3 -B docs/research/scope_counts.py {{quote(exporter)}}
+
 approximation-ledger:
     python3 -B docs/research/check_approximation.py
     python3 -B -m unittest discover -s ci -p 'test_approximation_ledger.py'

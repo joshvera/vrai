@@ -1,5 +1,6 @@
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Preservation.RecordReordered
+import Pipeline.Surface.Tr.Preservation.MixedExamples
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
@@ -833,6 +834,16 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``IntLayout.Example.pair_construct, ``IntLayout.Example.pair_project, ``IntLayout.Example.pair_self,
       ``IntLayout.Example.pair_update, ``IntLayout.Example.pair_swapped,
       ``IntLayout.Example.reordered,
+      ``MixedLayout.Layout.installed, ``MixedLayout.Layout.lay, ``MixedLayout.Layout.layout_fields,
+      ``MixedLayout.index, ``MixedLayout.field_value, ``MixedLayout.Written.overlay,
+      ``MixedLayout.row_lookup, ``MixedLayout.construct_source, ``MixedLayout.update_source,
+      ``MixedLayout.fields_run, ``MixedLayout.packaged, ``MixedLayout.at_shape, ``MixedLayout.self_term,
+      ``MixedLayout.construct_wp, ``MixedLayout.update_wp, ``MixedLayout.project_wp,
+      ``MixedLayout.construct, ``MixedLayout.update, ``MixedLayout.receiver, ``MixedLayout.project,
+      ``MixedLayout.ordinary_projection, ``MixedLayout.unchanged, ``MixedLayout.rejects,
+      ``MixedLayout.Example.constructor_input, ``MixedLayout.Example.permuted,
+      ``MixedLayout.Example.reordered, ``MixedLayout.Example.expected,
+      ``MixedLayout.Example.swapped, ``MixedLayout.Example.wrong_tag,
       ``ChoiceShape.Forest.append, ``ChoiceShape.Forest.all, ``ForestStep.plain, ``ForestStep.selected,
       ``ForestStep.withPair, ``ForestStep.paired, ``ForestStep.receiver_control, ``ForestStep.error_control,
       ``DirectSafety.Supports.trace, ``DirectSafety.Supports.constant, ``DirectSafety.Supports.safety,
