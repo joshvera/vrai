@@ -89,16 +89,19 @@ theorem certified_run_sound (q : Request) (e : Observation)
   invocation identity, program, raw outcome with its trace when present,
   cover when present, public report and actual exit. No caller can choose
   a second trace or verdict for the semantic check.
-* `Bound` requires equal request and observation identities, a matching
-  receipt, a fresh checked result with empty Rust `unchecked`, the selected
-  entry and instance, allowed effective options, and agreement of raw
-  outcome, public report and exit. Equality here concerns decoded fields
-  and digests. The trusted collector binds those to the actual bytes.
+* `Bound` requires equal request and observation identities and receipts,
+  `cached = false`, empty Rust `unchecked`, matching entry and model,
+  and agreement of raw outcome, public report and exit. For settings,
+  Lean checks only that the two opaque `settings` strings are equal.
+  The [trusted Python collector](../spock/crates/spock/src/certified_run.py)
+  enforces the permitted settings by comparing the observed invocation
+  with the one it fixed using `SETTINGS` before search. It also binds the
+  decoded fields and digests to the actual bytes.
 * `q.invocation` is the identity fixed independently of the report. Its
   model field is `q.model`. The invariant case carries a separate `origin`
   attached to the raw witness at capture. Check the model and concrete
   bindings first, then the entire identity including entry, source graph
-  digest, effective settings, tool identities and fresh run identifier.
+  digest, settings digest, tool identities and fresh run identifier.
   Missing origin is a refusal, even when the path replays.
 * `Retained` requires equality of the ordered effective request inventory
   from the selected graph, the typed translation and the loaded program.
