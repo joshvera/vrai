@@ -34,6 +34,17 @@ def corrupt(root: Path, fault: str) -> None:
     if fault == "seed":
         (root / "seeds.log").write_text("")
         return
+    if fault == "extra-seed":
+        with (root / "seeds.log").open("a") as log:
+            print("trace exit 0 isolated", file=log)
+        return
+    if fault == "extra-log":
+        shutil.copy(root / "seeds/trace.log", root / "seeds/unknown.log")
+        return
+    if fault == "wrong-rejection":
+        log = root / "seeds/trace.log"
+        log.write_text(log.read_text().replace("Rejected: ('trace',", "Rejected: ('depth',"))
+        return
     if fault == "changed-time":
         for i in range(1, 8):
             sample = panel / f"dual-1200-1-{i}.json"
@@ -47,6 +58,8 @@ def corrupt(root: Path, fault: str) -> None:
         path = panel / f"{WARMUP}.json"
     elif fault == "wrong-prefix":
         path = root / "sanity/once.json"
+    elif fault == "untyped-trace":
+        path = root / "sanity/lost.json"
     row = json.loads(path.read_text())
     if fault in warmup_faults:
         row.update(warmup_faults[fault])
@@ -54,6 +67,12 @@ def corrupt(root: Path, fault: str) -> None:
         report = json.loads(row["out"])
         report["trace"][2]["state"]["got"][0][1] = 1
         row["out"] = json.dumps(report)
+    elif fault == "untyped-trace":
+        report = json.loads(row["out"])
+        report["trace"][0]["state"]["x"] = False
+        row["out"] = json.dumps(report)
+    elif fault == "over-cap":
+        row["wall"] = 301
     elif fault == "wrong-worker":
         row["cmd"][-2] = "4"
     elif fault == "exit":
@@ -80,6 +99,11 @@ def check(artifact: Path) -> None:
         "exit": MEASURED,
         "wrong-case": "input digest",
         "seed": "seed result",
+        "extra-seed": "seed result",
+        "extra-log": "seed files",
+        "wrong-rejection": "seed rejection",
+        "untyped-trace": "trace",
+        "over-cap": "wall cap",
         "coordinated-l3": "published manifest mismatch",
     }
     failures = []
