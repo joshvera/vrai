@@ -740,8 +740,8 @@ does not establish acceptance. `accept_typed` gives the accepted model's typing 
 `tr_meaning_of_accept` links that model to the front end used for safety and temporal checks.
 
 **Open proof obligations.** C4 leaves two [F0019 commitments](../F0019-surface-semantics.md#translation-proof-commitments)
-open. [Translation completeness](https://github.com/vrai-lang/vrai/issues/248) asks whether every
-valid source model in scope translates. [Semantic preservation](https://github.com/vrai-lang/vrai/issues/249)
+open. [Translation completeness](https://github.com/joshvera/vrai/issues/248) asks whether every
+valid source model in scope translates. [Semantic preservation](https://github.com/joshvera/vrai/issues/249)
 asks whether translation preserves source behaviour through the typed model and IR. Changing
 `x < 10` to `x <= 10` would still type-check but would enable an extra step at `x = 10`.
 
