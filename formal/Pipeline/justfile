@@ -182,7 +182,10 @@ whole-model-refusals exporter output: experimental-whole-batch
     dump=$(realpath {{quote(exporter)}})
     (cd scripts/whole2 && "$dump" suite.spock) > "$tmp/suite"
     just whole-model-graphs "$dump" > "$tmp/graphs"
-    lake build Pipeline.Surface.Tr.Whole.Records.Bodies
+    lake build Pipeline.Surface.Tr.Whole.Records.Example
+    "$dump" scripts/whole_records.spock > "$tmp/whole-records"
+    lake env lean -j1 --run scripts/WholeRecordsTest.lean "$tmp/whole-records" | tee "$tmp/records-controls"
+    grep -Fxq 'Verified 8 Whole.Records axiom reports' "$tmp/records-controls"
     lake build Pipeline.Surface.Tr.TideFerry.Census
     lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.RangeState.Census
