@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   parity:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
       CARGO_INCREMENTAL: "0"

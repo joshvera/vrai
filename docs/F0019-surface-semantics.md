@@ -158,6 +158,29 @@ The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
 
+**Atom declarations (#248, experimental).**
+[Records.atomsComplete](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomFrame.lean)
+covers inline models with one or more bindings for local abstract types.
+It checks the full ordered model entries. Only atom bindings are separated
+when reading the requests. Each binding keeps its position, identifiers,
+spans and ordered labels. The checker fixes the type ID, owner and every
+label's list of type and index pairs. Distinct types can share a spelling.
+
+[AtomDomains](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/Atoms.lean)
+gives each type the atom layout and a domain numbered from zero. The theorem
+requires the ordinary numbering and excludes symmetry, constants and bases.
+It still requires independent record and body coverage. The
+[fixture proof](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AtomExample.lean)
+uses recording facts to pin the initial choice and its returned field in
+two siblings. A label permutation leaves the numeric domain unchanged,
+so the controls check the original label order independently.
+
+The hosted `whole-model-refusals` gate checks the 75 models whose first
+extra entry is an atom binding. Of those, 55 encounter constants next and
+eight reach record checks. That raises the combined count from 53 to 61
+of 264. None of the eight has the fixture grammar's single atom field.
+[The design](research/whole-atoms-frame.md) describes the proof boundary.
+
 **Lexical binding (#387).** Helper arguments read the caller's locals even
 after translation has introduced earlier formals. The inliner reserves a
 prefix disjoint from live target names, including aliases, the receiver and
@@ -239,6 +262,23 @@ and the complete plant graph against the parser and removes a helper
 resolution to check that translation fails. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
+
+**Experimental imported refinements (#248).**
+Changing a receiver mapping can leave the accepted concrete model unchanged.
+[Racy.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Racy.lean)
+and [Peterson.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Peterson.lean)
+pair that model with the exact result of `trRefine st 0`. Given the
+[source selection and recording facts](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Paired/Frame.lean),
+each theorem derives both translations. The concrete result still lists
+`["refines"]` as ignored. The second translation supplies the same model,
+the imported spec with its own generated checks, and the typed mapping.
+This proves translation even for the racy increment, which can lose an update.
+
+The [census](../formal/Pipeline/scripts/WholeRefinementTest.lean) in
+`whole-model-refusals` counts these two witnesses separately from the
+two `Whole.Records` witnesses with an empty ignored list. It checks the
+input tables and exact outputs on the original graphs, removes action
+and mapping resolutions, changes the mapping, and drops the request.
 
 **Experimental stateless model (#248).**
 [SumsEven.complete](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Model.lean)

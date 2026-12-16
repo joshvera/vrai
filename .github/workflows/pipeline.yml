@@ -15,7 +15,7 @@ jobs:
   # Excluded: tlc/ (only the separate TLC jobs use it) and formal/Discipline and
   # formal/Interop, which Pipeline's lakefile does not require and no step reads.
   memo:
-    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -107,7 +107,7 @@ jobs:
     # effect test cases.
     # 16 GB: Proofs.ElabWider OOMs at 8 GB;
     # Its Lake cache, saved on main, is the one lean-full.yml restores.
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - *mask-cache
