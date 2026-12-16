@@ -231,6 +231,25 @@ other models.
 | 17 | 5 | Add `hour_clock.hc` |
 | 19 | 6 | Add `hour_clock.hc2` |
 
+**Experimental finite-data protocols (#248).** [ThreeData.complete](../formal/Pipeline/Pipeline/Surface/Tr/ThreeData/Model.lean)
+covers `ab_correctness.two_data`, `asynch_interface.three_data` and
+`channel.three_data` with one statement. It assumes the exact source graph,
+a successful recording check and the specified lookup facts. It derives
+acceptance, typing and equality to an [independent target](../formal/Pipeline/Pipeline/Surface/Tr/ThreeData/Target.lean).
+That includes the atom choices, guards, helper arguments, record updates,
+default deadlock check and bit ranges in both invariant lists.
+The first model expands `main` and translates both weak-fairness requests.
+The other two select actions directly and request no fairness.
+Every result has empty ignored and property-error lists.
+
+The [census](../formal/Pipeline/Pipeline/Surface/Tr/ThreeData/Census.lean)
+checks parser agreement and the recording premises, then compares the
+translated results. Its 15 source mutations must translate and match the
+predicted changes before they can count as rejected. These three instances,
+the two hour clocks and plant bring experimental coverage to **6 of 264**.
+This counts whole-model translations. It establishes neither behavioral
+preservation nor successful verification of the models.
+
 **Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
 evaluates positional integer arguments in the caller and runs one resolved helper body
 in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
