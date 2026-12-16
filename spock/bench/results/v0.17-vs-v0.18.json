@@ -1,0 +1,83 @@
+{
+  "date": "2026-12-14",
+  "machine": "Apple M4 Pro (1 worker, --no-cache, median of 3 runs)",
+  "v017Rev": "3f3c690",
+  "v018Rev": "c9ff5f9",
+  "repeats": 3,
+  "geomeanRatio": 0.795,
+  "geomeanSpeedup": 1.258,
+  "cases": [
+    {
+      "label": "paxos_commit.spock",
+      "distinct": 1321761,
+      "v017Ms": 4116.42,
+      "v018Ms": 3438.4,
+      "ratio": 0.8353,
+      "speedup": 1.2
+    },
+    {
+      "label": "cf1s_folklore.spock",
+      "distinct": 2057174,
+      "v017Ms": 3753.13,
+      "v018Ms": 3760.8,
+      "ratio": 1.002,
+      "speedup": 1
+    },
+    {
+      "label": "btree.spock",
+      "distinct": 374727,
+      "v017Ms": 2041.03,
+      "v018Ms": 1374.41,
+      "ratio": 0.6734,
+      "speedup": 1.49
+    },
+    {
+      "label": "paxos.spock",
+      "distinct": 185369,
+      "v017Ms": 1289.86,
+      "v018Ms": 944.31,
+      "ratio": 0.7321,
+      "speedup": 1.37
+    },
+    {
+      "label": "lamport_mutex.spock",
+      "distinct": 724274,
+      "v017Ms": 1014.08,
+      "v018Ms": 800.47,
+      "ratio": 0.7894,
+      "speedup": 1.27
+    },
+    {
+      "label": "bakery.spock",
+      "distinct": 655200,
+      "v017Ms": 955.96,
+      "v018Ms": 906.45,
+      "ratio": 0.9482,
+      "speedup": 1.05
+    },
+    {
+      "label": "allocator_implementation.spock",
+      "distinct": 17701,
+      "v017Ms": 937.34,
+      "v018Ms": 657.17,
+      "ratio": 0.7011,
+      "speedup": 1.43
+    },
+    {
+      "label": "readers_writers.spock",
+      "distinct": 21527,
+      "v017Ms": 493.63,
+      "v018Ms": 369.41,
+      "ratio": 0.7484,
+      "speedup": 1.34
+    },
+    {
+      "label": "bcast_byz.spock",
+      "distinct": 45,
+      "v017Ms": 460.83,
+      "v018Ms": 360.56,
+      "ratio": 0.7824,
+      "speedup": 1.28
+    }
+  ]
+}

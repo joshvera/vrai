@@ -3,7 +3,10 @@ use std::time::Duration;
 use serde_json::json;
 use spock_engine::{Outcome, Report, State, Value};
 use spock_ir::{Field, Program, Type, TypeDef, TypeDefKind, TypeId};
-use spock_report::{json::report, show::cti};
+use spock_report::{
+    json::{report, state_json, trace_event_json},
+    show::cti,
+};
 
 fn value(text: &str) -> Value {
     Value::BitVec(text.parse().unwrap())
@@ -35,6 +38,8 @@ fn reports_keep_fixed_width_state_values_and_map_keys_exact() {
     assert!(text.contains("low = -128i8"), "{text}");
     assert!(text.contains("counts[-1i8] = 18446744073709551615u64"), "{text}");
 
+    let state = state_json(&program, &post, false);
+    let event = trace_event_json(&program, &post, false);
     let result = Report {
         distinct: 2,
         generated: 2,
@@ -44,9 +49,14 @@ fn reports_keep_fixed_width_state_values_and_map_keys_exact() {
         witnesses: vec![],
         unchecked: vec![],
         search: None,
+        distinct_by_depth: vec![],
     };
     let json: serde_json::Value =
         serde_json::from_str(&report("bits.spock", &program, &result, None)).unwrap();
+    assert!(json.get("seen_set").is_none());
+    assert!(json.get("distinct_by_depth").is_none());
+    assert_eq!(state, json["trace"][1]["state"]);
+    assert_eq!(event["state"], state);
     assert_eq!(json["trace"][1]["state"]["low"], json!({"type":"i8", "value":"-128"}));
     assert_eq!(
         json["trace"][1]["state"]["counts"],

@@ -15,7 +15,7 @@ experimental-scalar out:
     git -C "$repo" archive HEAD spock | tar -x -C "$work"
     (
       cd "$work"
-      git apply "$repo/ci/experimental/invocation/observe.patch"
+      git apply "$repo/formal/experimental/scalar/observe.patch"
       cd spock
       export CARGO_TARGET_DIR="$work/target"
       cargo +1.97 build --locked -p spock-cli --bin spock

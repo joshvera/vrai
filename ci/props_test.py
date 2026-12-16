@@ -418,7 +418,7 @@ model live {
     constraints = [State::off];""") + """
 model ignored {
     ..live;
-    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+    fairness = [weakly_fair(State::idle, changes: fn(s: State) { s.b })];
 }
 """)
         self.record_run("specs/check.spock")

@@ -51,3 +51,21 @@ is partial. The decoder omits file and span metadata. The receipts and seals
 are reproducible hashes, without authentication. The observed trace and
 report counts are binary observations. The proof makes no claim about which
 states the binary actually visited.
+
+## Spock 0.18 capture
+
+Both requests and the cache control pass `--local`. In 0.18, `--no-config`
+disables project settings but the CLI still looks up a saved cloud target.
+Explicit local execution keeps that lookup out of the isolated environment
+and binds the target choice into the recorded arguments.
+
+The local observer records the call to `check_in` and pins the memory limit
+to absent for both requests. The historical invocation rebuild keeps its
+original observer. The source bytes and the one-byte edit at offset 153
+are unchanged.
+
+Each 0.18 inventory adds an empty `type_params` array on each of the four
+methods. Removing only those four entries and encoding the sorted compact
+JSON with its final newline reproduced both `FragmentScalarPins` hashes.
+The recipe checks the complete 0.18 bytes, including those arrays, and
+rejects the other request's inventory even with the correct source.

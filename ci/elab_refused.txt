@@ -3,3 +3,25 @@
 # not listed here and on a listed model that is compared now (ci/refusals.py).
 # `elabdiff.py verdicts --refused` holds its census refusals against the same list.
 # Regenerate with `elabdiff.py diff ... --refused ci/elab_refused.txt --update-refusals`.
+examples_fee_split_rational__exact_split  # census: there's no type Rational
+examples_fee_split_rational__rounding_dust  # census: there's no type Rational
+examples_fp_drift_vs_rational__exact_rational_sum  # census: there's no type Rational
+examples_fp_drift_vs_rational__f16_overflow_nan  # census: there's no type Rational
+examples_fp_drift_vs_rational__f32_accumulation_drift  # census: there's no type Rational
+examples_protocol_frames__bounded_telemetry  # census: there's no type String
+examples_protocol_frames__unchecked_drift  # census: there's no type String
+examples_quorum_rational__half_quorum_splits  # census: `Int` has no method to_rational
+examples_quorum_rational__supermajority_intersects  # census: `Int` has no method to_rational
+examples_token_bucket_rational__bounded_bucket  # census: there's no type Rational
+examples_token_bucket_rational__uncapped_burst  # census: there's no type Rational
+examples_wait_for_deadlock__ordered_locks  # census: `Set<(Tx, Tx)>` has no method closure
+examples_wait_for_deadlock__unordered_locks  # census: `Set<(Tx, Tx)>` has no method closure
+
+examples_escrow_ghost__conserved_escrow  # experimental-language exclusion: struct destructuring in let
+examples_escrow_ghost__leaked_fee  # experimental-language exclusion: struct destructuring in let
+examples_generic_pipeline__calibrated_batch  # experimental-language exclusion: generic map_seq<A, B>
+examples_generic_pipeline__unclipped_gain  # experimental-language exclusion: generic map_seq<A, B>
+examples_order_pipeline__unchecked_discount  # experimental-language exclusion: Result<Int, Reject> type arguments
+examples_order_pipeline__validated_orders  # experimental-language exclusion: Result<Int, Reject> type arguments
+
+specs_ddmin__ddmin_unbounded  # concrete translation needs a bound (MAX_ATTEMPTS). Rust proof finds integer overflow in State::subset_hit.

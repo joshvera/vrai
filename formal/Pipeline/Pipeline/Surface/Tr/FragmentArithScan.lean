@@ -22,7 +22,7 @@ private def addRest (d : Nat) (operand : Check.Ty) (acc : V) (tail : Operands) :
 private def addScan (d : Nat) (p : _root_.Surface.Expr × Operands) : Check.M V := do
   let (cur,tail) := p
   let acc ← exprAt d cur none
-  let operand ← if isBv acc.ty then pure acc.ty else do
+  let operand ← if isBv acc.ty || isDecimal acc.ty then pure acc.ty else do
     expectTy acc.ty .int cur.sp
     pure Check.Ty.int
   addRest d operand acc tail
@@ -70,7 +70,7 @@ theorem sum_start (tail : Operands)
     (rhs : (exprAt (d+5) r (some .int)).run t = .ok ({ty := .int,lit := c,negLit := f},u)) :
     (arithScan .add d (l,(r,sp)::tail)).run st = (arithRest .add d tail).run u := by
   change (addScan (d+5) (l,(r,sp)::tail)).run st = (addRest (d+5) .int {ty := .int} tail).run u
-  simp only [addScan,StateT.run_bind,lhs,ok_bind,isBv,Bool.false_eq_true,↓reduceIte,
+  simp only [addScan,StateT.run_bind,lhs,ok_bind,isBv,isDecimal,Bool.false_or,Bool.false_eq_true,↓reduceIte,
     expectTy,compatible_self,pure_bind]
   exact add_cons tail rhs
 

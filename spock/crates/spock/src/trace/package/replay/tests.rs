@@ -131,6 +131,7 @@ impl Fixture {
             spec.to_str().unwrap(),
             Some("system"),
             Some(&f.dir.path().join("model")),
+            crate::in_color(&std::io::stderr()),
         )
         .map_err(|e| e.message)
         .unwrap();
@@ -752,6 +753,7 @@ fn producer_hidden_step_is_valid_in_its_own_model() {
         spec.to_str().unwrap(),
         Some(&f.manifest.model),
         Some(&f.dir.path().join("model")),
+        crate::in_color(&std::io::stderr()),
     )
     .map_err(|e| e.message)
     .unwrap();

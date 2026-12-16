@@ -1,11 +1,27 @@
 //! `spock trace`: a trace of a system's run, checked against a model (RFD0008), and what the
 //! check found, for people or as RFD0003's JSON report.
 
-use std::{io::Read as _, path::PathBuf, process::ExitCode};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::Read as _,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Instant,
+};
+
+use serde_json::Value;
+use spock_cli::daemon::{
+    client::Client,
+    default_socket_path,
+    protocol::{TraceGenParams, TraceGenResult},
+};
 
 use spock_ir::{Program, Trace};
 
-use spock_engine::trace::{Kind, Options, Outcome, Unchecked};
+use spock_engine::trace::{
+    GenerateOptions, GenerateStrategy, Kind, Options, Outcome, Session, Unchecked,
+};
 use spock_report::{
     Sources, TraceFile, json,
     json::{ProbeJudged, Strict, TraceCoverage},
@@ -62,7 +78,7 @@ impl From<Exit> for ExitCode {
     }
 }
 
-/// `spock trace`: `check` (the default, `spock trace SPEC TRACE`) or `drive`.
+/// `spock trace`: `check` (the default, `spock trace SPEC TRACE`), `gen` or `drive`.
 #[derive(clap::Args)]
 #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
 pub struct TraceCommand {
@@ -78,6 +94,8 @@ enum Verb {
     /// Check a trace of a system's run against a model, from a file or stdin, or as it
     /// happens (`--stream`). `spock trace SPEC TRACE` is the same.
     Check(TraceArgs),
+    /// Generate concrete valid NDJSON traces directly from a model.
+    Gen(TraceGenArgs),
     /// Drive a system from a model: pick each input from those the model enables, and check
     /// the run as it goes, with a test library on stdin and stdout; or print each seed's
     /// inputs (`--plans`) for `check` to judge the runs afterwards.
@@ -103,6 +121,7 @@ enum Verb {
 pub fn command(command: TraceCommand) -> ExitCode {
     match (command.verb, command.check) {
         (Some(Verb::Check(args)), _) | (None, Some(args)) => run(args),
+        (Some(Verb::Gen(args)), _) => run_gen(args),
         (Some(Verb::Drive(args)), _) => drive::run(args),
         (Some(Verb::ExperimentalFinalize { dir }), _) => package::finalize(&dir),
         (Some(Verb::ExperimentalReplay { dir, package_id, checker }), _) => {
@@ -194,6 +213,9 @@ pub struct TraceArgs {
     /// Fail if pure-stutter observations exceed N.
     #[arg(long, value_name = "N")]
     max_stutters: Option<usize>,
+    /// Check locally. Accepted for compatibility with upstream trace commands.
+    #[arg(long = "no-daemon")]
+    _no_daemon: bool,
     /// Print the report as JSON (RFD0003).
     #[arg(long)]
     json: bool,
@@ -232,11 +254,15 @@ pub fn run(args: TraceArgs) -> ExitCode {
     let cannot = |message: &str, location: Option<json::Location>, text: &str| {
         if args.json {
             println!("{}", json::trace_error(spec, model, Some(path), false, message, location));
+            eprintln!("{}", crate::json_stderr_diagnostic(spec, model, message, text));
+        } else {
+            eprint!("{text}");
         }
-        eprint!("{text}");
         ExitCode::from(SPEC_ERROR)
     };
-    let (source, program) = match load_with_root(spec, model, args.root.as_deref()) {
+    // The daemon protocol cannot express strict refusals or all the evidence gates.
+    let color = !args.json && in_color(&std::io::stderr());
+    let (source, program) = match load_with_root(spec, model, args.root.as_deref(), color) {
         Ok(loaded) => loaded,
         Err(not) => return cannot(&not.message, not.location, &not.text),
     };
@@ -260,8 +286,7 @@ pub fn run(args: TraceArgs) -> ExitCode {
     let (trace, probes) = match read {
         Ok(read) => read,
         Err(diagnostics) => {
-            let out =
-                spock_report::diagnostics(&diagnostics, path, &text, in_color(&std::io::stderr()));
+            let out = spock_report::diagnostics(&diagnostics, path, &text, color);
             let first = &diagnostics[0];
             return cannot(&first.message, Some(location(path, &text, first.span)), &out);
         }
@@ -341,7 +366,7 @@ fn strict_check(
     probes: &[spock_types::Probe],
     options: &Options,
 ) -> (spock_engine::trace::Report, Strict) {
-    use spock_engine::trace::{Holds, Report, Session};
+    use spock_engine::trace::{Holds, Report};
     let mut strict = Strict { probes: Vec::new(), failed: None, max_inconclusive: 0 };
     let failure = |outcome| Report {
         matched: 0,
@@ -763,5 +788,306 @@ fn search_name(search: spock_engine::trace::Search) -> &'static str {
     match search {
         spock_engine::trace::Search::Breadth => "breadth_first",
         spock_engine::trace::Search::Depth => "depth_first",
+    }
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+enum GenStrategyArg {
+    Coverage,
+    Random,
+    Bfs,
+}
+
+impl GenStrategyArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Coverage => "coverage",
+            Self::Random => "random",
+            Self::Bfs => "bfs",
+        }
+    }
+    fn to_engine(self) -> GenerateStrategy {
+        match self {
+            Self::Coverage => GenerateStrategy::Coverage,
+            Self::Random => GenerateStrategy::Random,
+            Self::Bfs => GenerateStrategy::Bfs,
+        }
+    }
+}
+
+#[derive(clap::Args)]
+pub struct TraceGenArgs {
+    /// The `.spock` file.
+    spec: String,
+    /// The model to generate traces from (optional if the file declares one model).
+    #[arg(long, value_name = "NAME")]
+    model: Option<String>,
+    /// Resolve every `use` from DIR instead of the entry's inferred source root.
+    #[arg(long, value_name = "DIR")]
+    root: Option<PathBuf>,
+    /// Trace generation strategy (`coverage`, `random`, or `bfs`).
+    #[arg(long, value_enum, default_value_t = GenStrategyArg::Coverage)]
+    strategy: GenStrategyArg,
+    /// Number of traces to generate.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=1000))]
+    count: u64,
+    /// Maximum action steps per trace.
+    #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u64).range(1..=5000))]
+    steps: u64,
+    /// Deterministic PRNG seed.
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Maximum explored states budget for `bfs`.
+    #[arg(long, default_value_t = 100_000)]
+    max_states: usize,
+    /// Include `#field` ghost state fields in generated trace events.
+    #[arg(long)]
+    include_ghost: bool,
+    /// Write generated traces to a file (when `--count 1`) or directory (`trace-001.ndjson`, ...).
+    #[arg(long, value_name = "PATH")]
+    out: Option<PathBuf>,
+    /// Submit to `spock daemon` (auto-starting if needed).
+    #[arg(long)]
+    daemon: bool,
+    /// Force local execution even if `spock daemon` is running.
+    #[arg(long, conflicts_with = "daemon")]
+    no_daemon: bool,
+    /// Override the `spock daemon` Unix domain socket path.
+    #[arg(long, value_name = "PATH")]
+    socket: Option<PathBuf>,
+    /// Emit structured JSON summary including generated traces.
+    #[arg(long)]
+    json: bool,
+}
+
+fn run_gen(args: TraceGenArgs) -> ExitCode {
+    let color = !args.json && in_color(&std::io::stderr());
+
+    // Try `spockd` if running or `--daemon`.
+    let daemon_res: Option<TraceGenResult> = if !args.no_daemon {
+        let socket = args.socket.clone().unwrap_or_else(default_socket_path);
+        let client_opt = if args.daemon {
+            match Client::connect_or_start(Some(&socket)) {
+                Ok(c) => Some(c),
+                Err(err) => {
+                    eprintln!("spock trace gen: {err}");
+                    return ExitCode::from(SPEC_ERROR);
+                }
+            }
+        } else {
+            Client::connect(Some(&socket)).ok()
+        };
+        if let Some(mut client) = client_opt {
+            let params = TraceGenParams {
+                spec: absolutize_path(&args.spec),
+                model: args.model.clone(),
+                root: args.root.as_ref().map(|r| absolutize_path(&r.display().to_string())),
+                strategy: Some(args.strategy.as_str().to_owned()),
+                count: Some(args.count as usize),
+                steps: Some(args.steps as usize),
+                seed: Some(args.seed),
+                max_states: Some(args.max_states),
+                include_ghost: args.include_ghost,
+            };
+            match client.call::<_, TraceGenResult>("trace.gen", &params) {
+                Ok(res) => Some(res),
+                Err(err) if args.daemon => {
+                    eprintln!("spock trace gen: {err}");
+                    return ExitCode::from(SPEC_ERROR);
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let result = match daemon_res {
+        Some(res) => res,
+        None => {
+            let started = Instant::now();
+            let (_source, program) = match load_with_root(
+                &args.spec,
+                args.model.as_deref(),
+                args.root.as_deref(),
+                color,
+            ) {
+                Ok(loaded) => loaded,
+                Err(not) => {
+                    eprint!("{}", not.text);
+                    return ExitCode::from(SPEC_ERROR);
+                }
+            };
+            let mut session = match Session::open(&program, &Options::default()) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("spock trace gen: {err:?}");
+                    return ExitCode::from(SPEC_ERROR);
+                }
+            };
+            let opts = GenerateOptions {
+                strategy: args.strategy.to_engine(),
+                count: args.count as usize,
+                steps: args.steps as usize,
+                seed: args.seed,
+                max_states: args.max_states,
+            };
+            let generated = match session.generate_traces(&opts) {
+                Ok(g) => g,
+                Err(err) => {
+                    eprintln!("spock trace gen: {err:?}");
+                    return ExitCode::from(SPEC_ERROR);
+                }
+            };
+            // BFS can discover more witnesses than it returns. Count only their steps,
+            // using the same leaves as replay, minus actions generation keeps hidden.
+            let emitted: BTreeSet<_> = generated
+                .traces
+                .iter()
+                .flat_map(|trace| trace.states.iter().skip(1))
+                .filter_map(|state| state.action)
+                .filter_map(|id| program.actions.get(id.index()))
+                .map(|action| action.name.as_str())
+                .collect();
+            let leaves = json::roles(&program)
+                .into_iter()
+                .filter_map(|(name, role)| (!role.hidden()).then_some(name))
+                .collect::<Vec<_>>();
+            let total_leaf_actions = leaves.len();
+            let covered_actions =
+                leaves.into_iter().filter(|name| emitted.contains(name.as_str())).collect();
+            let mut traces = Vec::with_capacity(generated.traces.len());
+            for t in &generated.traces {
+                let events: Vec<Value> = t
+                    .states
+                    .iter()
+                    .map(|st| json::trace_event_json(&program, st, args.include_ghost))
+                    .collect();
+                let ndjson = events
+                    .iter()
+                    .map(|ev| serde_json::to_string(ev).expect("event JSON"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                traces.push(spock_cli::daemon::protocol::GeneratedTraceJson { events, ndjson });
+            }
+            TraceGenResult {
+                spec: args.spec.clone(),
+                model: program.model.name.clone(),
+                strategy: args.strategy.as_str().to_owned(),
+                seed: args.seed,
+                cache_hit: false,
+                elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+                covered_actions,
+                total_leaf_actions,
+                distinct_states: generated.distinct_states,
+                traces,
+            }
+        }
+    };
+
+    if let Some(out) = &args.out {
+        if result.traces.len() == 1 && !out.is_dir() {
+            if let Some(parent) = out.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                let _ = fs::create_dir_all(parent);
+            }
+            let content = format!("{}\n", result.traces[0].ndjson);
+            if let Err(err) = fs::write(out, content) {
+                eprintln!("spock trace gen: failed to write {}: {err}", out.display());
+                return ExitCode::from(SPEC_ERROR);
+            }
+        } else {
+            if let Err(err) = fs::create_dir_all(out) {
+                eprintln!("spock trace gen: failed to create {}: {err}", out.display());
+                return ExitCode::from(SPEC_ERROR);
+            }
+            for (i, t) in result.traces.iter().enumerate() {
+                let file = out.join(format!("trace-{:03}.ndjson", i + 1));
+                if let Err(err) = fs::write(&file, format!("{}\n", t.ndjson)) {
+                    eprintln!("spock trace gen: failed to write {}: {err}", file.display());
+                    return ExitCode::from(SPEC_ERROR);
+                }
+            }
+        }
+    }
+
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&result).expect("gen JSON"));
+    } else if args.out.is_none() && result.traces.len() == 1 {
+        // Pipe-friendly raw NDJSON directly to stdout:
+        // `spock trace gen spec.spock | spock trace check spec.spock -`
+        println!("{}", result.traces[0].ndjson);
+    } else {
+        println!(
+            "generated {} trace(s) for {} [{}] (strategy={}, seed={}, actions={}/{}, states={}, {:.1}ms)",
+            result.traces.len(),
+            result.spec,
+            result.model,
+            result.strategy,
+            result.seed,
+            result.covered_actions.len(),
+            result.total_leaf_actions,
+            result.distinct_states,
+            result.elapsed_ms,
+        );
+        if let Some(out) = &args.out {
+            println!("  wrote to {}", out.display());
+        } else {
+            for (i, t) in result.traces.iter().enumerate() {
+                println!("--- trace {} ({} events) ---", i + 1, t.events.len());
+                println!("{}", t.ndjson);
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn absolutize_path(raw: &str) -> String {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        return raw.to_owned();
+    }
+    if let Ok(canon) = fs::canonicalize(p) {
+        return canon.display().to_string();
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        return cwd.join(p).display().to_string();
+    }
+    raw.to_owned()
+}
+
+#[cfg(test)]
+mod strict_tests {
+    #[test]
+    fn strict_refusal_rejects_duplicate_action_keys_after_init() {
+        let source = r#"
+            struct S { n: Int }
+            impl S {
+                action init() -> S { S { n: 0 } }
+                action take(self, x: Int) -> S { require self.n > x; self }
+                action next(self) -> S { any i in 0..=0 { self.take(i) } }
+            }
+            model m { init = S::init; next = S::next; deadlock = false; }
+        "#;
+        let p = spock_types::load("probe.spock", source, Some("m")).unwrap();
+        let read = |probe: &str| {
+            let init = r#"{"state":{"n":0}}"#;
+            spock_types::strict_trace(&p, "probe.jsonl", &format!("{init}\n{probe}"))
+        };
+        let (trace, probes) = read(r#"{"refused":true,"action":"S::take","args":[0]}"#).unwrap();
+        assert_eq!(trace.events.len(), 1);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].after, 1);
+
+        // Keep the original JSON text. A map round trip would discard the first key.
+        let duplicate = r#"{"refused":true,"action":"S::take","action":"S::take","args":[0]}"#;
+        let expected = spock_types::check_no_duplicate_json_keys(duplicate).unwrap_err();
+        assert!(expected.contains("duplicate JSON key `action`"), "{expected}");
+        let Err(errors) = read(duplicate) else { panic!("accepted a duplicate refusal action") };
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].message, expected);
     }
 }

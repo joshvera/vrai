@@ -83,8 +83,14 @@ module Spock
         strict: false,
         partial: false,
         fields: true,
-        actions: true
+        actions: true,
+        daemon: nil,
+        socket: nil
       )
+        unless (daemon.nil? || daemon == false) && socket.nil?
+          raise ProtocolError.new("spock trace checks run locally. Omit socket and omit daemon or set it to false.")
+        end
+
         if strict
           strict_input = { partial: partial, fields: fields, actions: actions }
           strict_input[:require_all_actions] = require_all_actions unless require_all_actions.nil?
@@ -113,6 +119,7 @@ module Spock
         cmd.push("--require-all-fields") if require_all_fields
         cmd.push("--require-fields", Array(require_fields).map(&:to_s).join(",")) unless Array(require_fields).empty?
         cmd.push("--max-stutters", max_stutters.to_s) unless max_stutters.nil?
+        cmd.push("--no-daemon") if daemon == false
         cmd.push("--json")
 
         stdout, stderr, status = run_subprocess(cmd, ndjson, timeout)
@@ -205,6 +212,27 @@ module Spock
         nil
       end
 
+      # A supplied summary must be complete before any of it can earn credit.
+      # Additional fields are allowed by RFD0003.
+      def parse_coverage(raw)
+        raise ProtocolError.new("invalid coverage object") unless raw.is_a?(Hash)
+
+        names = {}
+        %i[actions leaf_actions missing_actions observed_fields spec_fields missing_fields].each do |field|
+          values = raw[field.to_s]
+          unless values.is_a?(Array) && values.all? { |value| value.is_a?(String) }
+            raise ProtocolError.new("invalid coverage.#{field}")
+          end
+          names[field] = values
+        end
+        count = raw["stutters"]
+        unless count.is_a?(Integer) && count >= 0
+          raise ProtocolError.new("invalid coverage.stutters")
+        end
+        CoverageSummary.new(**names, stutters: count)
+      end
+      private_class_method :parse_coverage
+
       def parse_report(stdout, stderr, status, expected_model)
         if status.signaled?
           raise ProtocolError.new("spock trace terminated by signal #{status.termsig}", stderr: stderr.strip)
@@ -253,21 +281,10 @@ module Spock
           )
         end
 
-        raw_cov = doc["coverage"]
-        cov = if raw_cov.is_a?(Hash)
-                CoverageSummary.new(
-                  actions: Array(raw_cov["actions"]),
-                  leaf_actions: Array(raw_cov["leaf_actions"]),
-                  missing_actions: Array(raw_cov["missing_actions"]),
-                  observed_fields: Array(raw_cov["observed_fields"]),
-                  spec_fields: Array(raw_cov["spec_fields"]),
-                  missing_fields: Array(raw_cov["missing_fields"]),
-                  stutters: raw_cov["stutters"].to_i
-                )
-              end
+        cov = parse_coverage(doc["coverage"]) if doc.key?("coverage")
 
         Report.new(
-          version: 1,
+          version: doc["version"],
           spec: doc["spec"].to_s,
           model: doc["model"],
           trace: doc["trace"].to_s,
