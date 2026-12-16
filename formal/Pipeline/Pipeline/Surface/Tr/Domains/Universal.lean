@@ -20,20 +20,21 @@ def every (b : Interval) (s : Schema) (d : Nat) (ρ : Locals) (e : SExpr) : Opti
 
 /-- A renamed scope has no old local under its new prefix. The lookup
 table itself still records all the caller's targets. -/
-private theorem quantExtend (h : Derivation s id key cx Δ k b) {ρ η}
-    (env : RelatedEnv key cx ρ η) (i : Int) :
-    RelatedEnv key ((b.scope cx).bind b.name.text) (b.push ρ i)
-      (η.extend ((b.scope cx).name b.name.text) (.int i)) := by
-  have src : b.name.text ≠ "self" := by
+theorem quantExtend {ρ η} {x : String} {i : Int} (env : RelatedEnv key cx ρ η)
+    (ordinary : RelatedEnv key (cx.bind x) ((x, .scalar (.int i)) :: ρ)
+      (η.extend (cx.name x) (.int i))) :
+    RelatedEnv key ((cx.quantVar x).bind x) ((x, .scalar (.int i)) :: ρ)
+      (η.extend ((cx.quantVar x).name x) (.int i)) := by
+  have src : x ≠ "self" := by
     intro eq
-    obtain ⟨_,bad,_⟩ := (h.extend env i).self
-    simp [Interval.push,eq] at bad
-  have dst : (b.scope cx).name b.name.text ≠ "self" := by
+    obtain ⟨_,bad,_⟩ := ordinary.self
+    simp [eq] at bad
+  have dst : (cx.quantVar x).name x ≠ "self" := by
     intro eq
     have dot : '.' ∈ "self".toList := by rw [← eq]; simp [Cx.name]
     exact absurd dot (by decide)
-  have scope : RelatedEnv key (b.scope cx) ρ η := by
-    unfold Interval.scope Cx.quantVar
+  have scope : RelatedEnv key (cx.quantVar x) ρ η := by
+    unfold Cx.quantVar
     split
     · refine ⟨env.self, ?_⟩
       intro y hit
@@ -93,7 +94,10 @@ theorem universal (h : Derivation s id key cx Δ k b)
     | nil => exact .ok true
     | cons i is ih =>
       rw [List.foldr_cons, List.map_cons, evalForallList_cons]
-      rcases (body.evaluate s (quantExtend h env i)).casesOf with ⟨a,c⟩ | ⟨v,a,c⟩
+      have extended : RelatedEnv key ((b.scope cx).bind b.name.text) (b.push ρ i)
+          (η.extend ((b.scope cx).name b.name.text) (.int i)) :=
+        quantExtend env (h.extend env i)
+      rcases (body.evaluate s extended).casesOf with ⟨a,c⟩ | ⟨v,a,c⟩
       · rw [a,c]; exact .error
       · rw [a,c]
         cases v
