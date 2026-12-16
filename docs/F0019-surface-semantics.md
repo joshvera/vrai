@@ -381,6 +381,24 @@ Proved and certified scope is unchanged. Proof and contract entry points keep th
 narrow checker. The new scalar types have no proof layout, and the existing erasure
 and certificate refusals still apply.
 
+The [refusal ledger](../ci/elab_refused.txt) records those 13 models and the seven
+below. None earns agreement credit. CI flags a listed model if it becomes comparable
+or disappears from the corpus.
+
+| Experimental-language exclusions | First proof translation refusal |
+| --- | --- |
+| `escrow_ghost` · `conserved_escrow`, `leaked_fee` | Struct destructuring in a `let` binding |
+| `generic_pipeline` · `calibrated_batch`, `unclipped_gain` | Generic function `map_seq<A, B>` |
+| `order_pipeline` · `unchecked_discount`, `validated_orders` | Type arguments on `Result<Int, Reject>` |
+
+**Concrete translation needs a bound (`MAX_ATTEMPTS`).** The
+[`ddmin_unbounded` model](../spock/specs/ddmin.spock#L579) leaves constants symbolic.
+The concrete translator checks every file-level constant and stops at `MAX_ATTEMPTS`.
+Rust takes the inductive proof path and finds integer overflow in `State::subset_hit`.
+The expression `(idx + 1) * best_len` can exceed the signed 64-bit range before
+division. The model deliberately leaves sizes unbounded. It does not declare an
+expected overflow.
+
 Phase A (no M3 dependency):
 
 - **D0, acceptance (one-sided).** On the corpus, Rust accepts ⇒ `check` accepts the model, marking

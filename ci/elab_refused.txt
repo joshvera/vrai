@@ -16,3 +16,12 @@ examples_token_bucket_rational__bounded_bucket  # census: there's no type Ration
 examples_token_bucket_rational__uncapped_burst  # census: there's no type Rational
 examples_wait_for_deadlock__ordered_locks  # census: `Set<(Tx, Tx)>` has no method closure
 examples_wait_for_deadlock__unordered_locks  # census: `Set<(Tx, Tx)>` has no method closure
+
+examples_escrow_ghost__conserved_escrow  # experimental-language exclusion: struct destructuring in let
+examples_escrow_ghost__leaked_fee  # experimental-language exclusion: struct destructuring in let
+examples_generic_pipeline__calibrated_batch  # experimental-language exclusion: generic map_seq<A, B>
+examples_generic_pipeline__unclipped_gain  # experimental-language exclusion: generic map_seq<A, B>
+examples_order_pipeline__unchecked_discount  # experimental-language exclusion: Result<Int, Reject> type arguments
+examples_order_pipeline__validated_orders  # experimental-language exclusion: Result<Int, Reject> type arguments
+
+specs_ddmin__ddmin_unbounded  # concrete translation needs a bound (MAX_ATTEMPTS). Rust proof finds integer overflow in State::subset_hit.
