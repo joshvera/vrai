@@ -44,7 +44,9 @@ fn opt_in_walks_empty_inventory_and_lint() {
         run(d, &["check", "--cover", "history", "m.spock"], 2)
             .contains("requires --experimental-history-goals")
     );
-    for walk in ["--walk-seed", "--walk-seeds"] {
+    for (walk, value) in
+        [("--walk-seed", "1"), ("--walk-seeds", "1..3"), ("--walk-plans", "missing")]
+    {
         assert!(
             run(
                 d,
@@ -54,7 +56,8 @@ fn opt_in_walks_empty_inventory_and_lint() {
                     "--cover",
                     "history",
                     walk,
-                    "1",
+                    value,
+                    "--json",
                     "m.spock"
                 ],
                 2
@@ -135,8 +138,34 @@ fn cases_check_replays_initial_and_later_goals_and_rejects_wrong_prefixes() {
     // The prefix is legal, but the final predicate is false after just start(2).
     final_case["inputs"].as_array_mut().unwrap().pop();
     final_case["stages"][2]["input_index"] = 1.into();
+    final_case["stages"][2]["depth"] = 0.into();
     fs::write(file(2), serde_json::to_vec(&final_case).unwrap()).unwrap();
     run(d, &["cases", "check", "out"], 21);
     cover(d, &source, &["--cases", "out"], 21);
     assert_eq!(case(2), final_case);
+}
+
+#[test]
+fn keyed_replay_observes_repeated_initial_hits_and_the_exact_final_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let source = FORK
+        .replace("any Reads", "Map<Key, any Reads>")
+        .replace("n: 0, #reads: h", "n: 0, #reads: { k -> h for k: Key }")
+        .replace(
+            "let (h, _) = self.#reads.record",
+            "let at = 2; let (h, _) = self.#reads[at].record",
+        )
+        .replace("#reads: h }", "#reads: self.#reads.update(at, h) }")
+        .replace("Reads::started, Reads::done", "Reads::empty, Reads::empty, Reads::done");
+
+    let result = cover(d, &source, &["--cases", "out"], 0);
+    let file = d.join(format!("out/{}.json", result["history"][2]["id"].as_str().unwrap()));
+    let mut case: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(case["stages"][1]["input_index"], 0);
+    assert_eq!(case["stages"][2]["key"], 2);
+    run(d, &["cases", "check", "out"], 0);
+    case["stages"][2]["key"] = 1.into();
+    fs::write(file, serde_json::to_vec(&case).unwrap()).unwrap();
+    run(d, &["cases", "check", "out"], 21);
 }
