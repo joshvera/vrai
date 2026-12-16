@@ -4752,20 +4752,36 @@ private def parsed (exporter file : String) : IO Graph := do
   ensure (out.exitCode == 0) out.stderr
   IO.ofExcept (Lean.Json.parse out.stdout >>= decodeGraph)
 
-/-- #387. The quantifier's x must survive binding the first formal of fair. -/
-private def checkCallerCapture (exporter : String) : IO Unit := do
-  let graph ← parsed exporter "scripts/capture.spock"
+/-- #387. Exercise the checked source and the actual action evaluator. -/
+private def checkSeven (exporter file : String) (fair : Bool) : IO Unit := do
+  let graph ← parsed exporter s!"scripts/{file}.spock"
   let st ← IO.ofExcept (Pipeline.Surface.Front.run graph "mc")
   let t ← IO.ofExcept (trModel st)
   let ([init], false) := TypedTLA.evalActionM t.M.cfg (fun _ => none) t.M.init
     | throw (IO.userError "expected a single initial state")
   let ev := TypedTLA.evalActionM t.M.cfg (TypedTLA.ValEnv.extend (fun _ => none) "self" init)
-  let [f] := t.M.fairness | throw (IO.userError "expected exactly one fairness action")
-  ensure (!f.strong) "expected weak fairness"
-  let ([.int 7], false) := ev t.M.next | throw (IO.userError "expected next to step to 7")
-  let ([.int 7], false) := ev f.act
-    | throw (IO.userError s!"expected fairness to step to 7, got {repr (ev f.act)}")
-  IO.println "Verified fair(1, x) preserves the quantified value 7"
+  let next := ev t.M.next
+  let ([.int 7], false) := next | throw (IO.userError s!"expected next to step to 7, got {repr next}")
+  if fair then
+    let [f] := t.M.fairness | throw (IO.userError "expected exactly one fairness action")
+    ensure (!f.strong) "expected weak fairness"
+    let actual := ev f.act
+    let ([.int 7], false) := actual
+      | throw (IO.userError s!"expected fairness to step to 7, got {repr actual}")
+    pure ()
+
+private def checkCallerCapture (exporter : String) : IO Unit := do
+  let mut failures := #[]
+  for (file, fair, message) in [
+      ("capture", true, "Verified fair(1, x) preserves the quantified value 7"),
+      ("capture-relay", true, "Verified the suspended caller reads 7 after relay"),
+      ("capture-recursive", false, "Verified down(1, 7) returns 7 with formal __args")] do
+    try
+      checkSeven exporter file fair
+      IO.println message
+    catch err =>
+      failures := failures.push s!"{file}: {err}"
+  ensure failures.isEmpty (String.intercalate "\n" failures.toList)
 
 private def edit (g : Graph) (change : Item → Item) : Graph :=
   { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items.map change⟩ } }
