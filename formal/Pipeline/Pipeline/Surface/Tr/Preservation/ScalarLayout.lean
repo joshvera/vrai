@@ -12,7 +12,7 @@ open BlockAt (MethodSites Surround Outer)
 
 variable {d : Outer} {o : Nat} {p : Surround} {m : MethodSites} {b : Span} {a : Sites} {q : Int} {src : Source}
 
-theorem fits_file (v : Valid (a.atFile d o p m b q) "demo" src) : i64 q = true := by
+theorem fits_file (v : Valid (a.atFile d o p m b q) d.selection.key src) : i64 q = true := by
   have run : read (m.owned o p b (a.body q) a.result) "demo" = some src := (d.read_eq _).symm.trans v.1
   unfold MethodSites.owned Witness.withMethods read at run
   simp only [List.filterMap_cons,List.filterMap_nil,Option.bind_eq_bind,
@@ -49,8 +49,9 @@ theorem fits_method (v : Valid (a.atMethod m b q) "demo" src) : i64 q = true :=
 theorem fits_at (v : Valid (a.atBlock b q) "demo" src) : i64 q = true :=
   fits_method (m := .standard) (a := a) (b := b) (q := q) v
 
-theorem fits (v : Valid (a.input q) "demo" src) : i64 q = true :=
-  fits_at (a := a) (b := ⟨112,233⟩) (q := q) v
+theorem fits {req : InputFile} (v : Valid (a.input q req) req.key src) : i64 q = true :=
+  fits_file (a := a) (d := { Outer.standard with selection := req }) (o := 42) (p := .standard)
+    (m := .standard) (b := ⟨112,233⟩) (q := q) v
 
 private theorem size_eq (m : MethodSites) (b : Span) (a : Sites) (q : Int) (fit : i64 q = true) (s : Schema) (r : Requests) :
     functionSize s r true (m.header b (a.body q) a.result).2 =
@@ -67,14 +68,14 @@ private theorem size_eq (m : MethodSites) (b : Span) (a : Sites) (q : Int) (fit 
   rfl
 
 theorem valid_file (a : Sites) (d : Outer) (o : Nat) (p : Surround) (m : MethodSites) (b : Span) (q : Int) :
-    (∃ src, Valid (a.atFile d o p m b q) "demo" src) ↔ wellFormed (a.atFile d o p m b q) ∧ i64 q = true := by
+    (∃ src, Valid (a.atFile d o p m b q) d.selection.key src) ↔ wellFormed (a.atFile d o p m b q) ∧ i64 q = true := by
   constructor
   · rintro ⟨src,v⟩
     exact ⟨v.2.1,fits_file v⟩
   · rintro ⟨wf,fit⟩
     have wf' : wellFormed (a.atFile d o p m b q) = wellFormed (request 0) :=
       Eq.trans wf (by decide +kernel)
-    have ok : (bounded (a.atFile d o p m b q) "demo").isSome = (bounded (request 0) "demo").isSome := by
+    have ok : (bounded (a.atFile d o p m b q) d.selection.key).isSome = (bounded (request 0) "demo").isSome := by
       have methods (o : Nat) (p : Surround) (m : MethodSites) (b ss e) : (m.ownedDecl o p b ss e).items =
           [p.start.2,(m.header b ss e).2,p.allowed.2,p.safe.2] := rfl
       change _ = (bounded (MethodSites.standard.owned 42 .standard ⟨112,233⟩ (stmts 0) useX) "demo").isSome
@@ -97,7 +98,7 @@ theorem valid_owned (a : Sites) (o : Nat) (p : Surround) (m : MethodSites) (b : 
 /-- Reuse one successful structural walk for every integer literal and
 every enclosing position. The overwritten initializer stays strict. -/
 theorem file_window (wf : wellFormed (a.atFile d o p m b 0)) (d' : Outer) (o' : Nat) (t : Span) (q : Int) :
-    (∃ src, Valid (a.atFile d' o' {p with extent := t} m b q) "demo" src) ↔
+    (∃ src, Valid (a.atFile d' o' {p with extent := t} m b q) d'.selection.key src) ↔
       i64 q = true ∧ MethodSites.FitsFile d' p o' t := by
   rw [valid_file, and_comm]
   have same : wellFormed (a.atFile d o p m b q) := wf
@@ -126,9 +127,9 @@ theorem valid_at (a : Sites) (b : Span) (q : Int) :
     (∃ src, Valid (a.atBlock b q) "demo" src) ↔ wellFormed (a.atBlock b q) ∧ i64 q = true :=
   valid_method a .standard b q
 
-theorem valid_iff (a : Sites) (q : Int) :
-    (∃ src, Valid (a.input q) "demo" src) ↔ wellFormed (a.input q) ∧ i64 q = true :=
-  valid_at a ⟨112,233⟩ q
+theorem valid_iff (a : Sites) (q : Int) (req : InputFile := .demo) :
+    (∃ src, Valid (a.input q req) req.key src) ↔ wellFormed (a.input q req) ∧ i64 q = true :=
+  valid_file a { Outer.standard with selection := req } 42 .standard .standard ⟨112,233⟩ q
 
 private theorem forms {region : Span} (loc : a.InRegion region) (q : Int) {id st}
     (hits : Mixed.Reads id (Capture.stepCx st) a.writes)
@@ -188,20 +189,24 @@ theorem trace_method (wf : wellFormed (a.atMethod m b q)) :
     MethodSites.TraceIn m b (a.body q) a.result a.writes a.paths :=
   trace_in (p := .standard) (a := a) (m := m) (b := b) (q := q) wf
 
-theorem trace_at (wf : wellFormed (a.atBlock b q)) :
-    Trace (a.body q) a.result a.writes a.paths := by
-  have loc := (places_method (m := .standard) (b := b) (a := a) (q := q) wf).1
-  exact ⟨loc.types,loc.names,fun slots => recordings_in loc 99971 _ slots rfl,
+private theorem standard_trace (loc : a.InRegion ⟨89,233⟩) (q : Int) :
+    Trace (a.body q) a.result a.writes a.paths :=
+  ⟨loc.types,loc.names,fun slots => recordings_in loc 99971 _ slots rfl,
     fun hits dispatch names => (forms loc q hits dispatch names).1⟩
 
-theorem trace (wf : wellFormed (a.input q)) :
+theorem trace_at (wf : wellFormed (a.atBlock b q)) :
     Trace (a.body q) a.result a.writes a.paths :=
-  trace_at (b := ⟨112,233⟩) wf
+  standard_trace (places_method (m := .standard) (b := b) (a := a) (q := q) wf).1 q
 
-theorem accepted_file (v : Valid (a.atFile d o p m b q) "demo" src) :
-    ∃ t, MethodSites.CorrespondsIn m.extent (a.atFile d o p m b q) src a.writes t ∧ t.invNames = ["safe"] ∧
+theorem trace {req : InputFile} (wf : wellFormed (a.input q req)) :
+    Trace (a.body q) a.result a.writes a.paths :=
+  standard_trace (places_file (d := { Outer.standard with selection := req }) (o := 42)
+    (p := .standard) (m := .standard) (b := ⟨112,233⟩) (a := a) (q := q) wf).1 q
+
+theorem accepted_file (v : Valid (a.atFile d o p m b q) d.selection.key src) :
+    ∃ t, MethodSites.CorrespondsIn (name := d.selection.key) m.extent (a.atFile d o p m b q) src a.writes t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target (step q) ∧
-      ∃ last, Front.run (a.atFile d o p m b q) "demo" = .ok last ∧
+      ∃ last, Front.run (a.atFile d o p m b q) d.selection.key = .ok last ∧
         (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") := by
   obtain ⟨t,c,names,model,last,front,locals⟩ :=
     MethodSites.accepted_file (trace_file v.2.1) v (next := step q)
@@ -236,11 +241,12 @@ theorem accepted_at (v : Valid (a.atBlock b q) "demo" src) :
         (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") :=
   accepted_method (m := .standard) (a := a) (b := b) (q := q) v
 
-theorem accepted (v : Valid (a.input q) "demo" src) :
-    ∃ t, Corresponds (a.input q) src a.writes t ∧ t.invNames = ["safe"] ∧
+theorem accepted {req : InputFile} (v : Valid (a.input q req) req.key src) :
+    ∃ t, Corresponds (name := req.key) (a.input q req) src a.writes t ∧ t.invNames = ["safe"] ∧
       t.model.M = Capture.target (step q) ∧
-      ∃ last, Front.run (a.input q) "demo" = .ok last ∧
+      ∃ last, Front.run (a.input q req) req.key = .ok last ∧
         (Capture.stepCx last).resAtRec 0 a.readSpan = some (.local_ "x") :=
-  accepted_at (a := a) (q := q) (b := ⟨112,233⟩) v
+  accepted_file (a := a) (q := q) (b := ⟨112,233⟩) (d := { Outer.standard with selection := req })
+    (o := 42) (p := .standard) (m := .standard) v
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ScalarDemo.Sites

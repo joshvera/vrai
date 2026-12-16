@@ -2,7 +2,7 @@
 
 - Status: plan, rev 6, 2026-12-10. RFD **F0017**. Rev 5 is the previous version of this file.
 - Note (F0018 M12): `spockcert`, `certifyIR` and `ci/kernel_certs.sh` are deleted; verdicts on a finite model are theorems of `formal/Pipeline`. This plan does not depend on them. `spock prove` and `ci/proof_certs.sh` (M1) are unaffected; the gate runs in `spock.yml`.
-- Repo: `joshvera/vrai`, `origin/main` = `c40087f` (unchanged since rev 5). Lean ran against a worktree of `c40087f`. The `spock` binary is `0.13.0 (96b0761)`; `spock_smt` and `spock_ir` do not differ between `96b0761` and `c40087f`. z3 5.5.0, Lean 4.36.0, 4 cores.
+- Repo: `vrai-lang/vrai`, `origin/main` = `c40087f` (unchanged since rev 5). Lean ran against a worktree of `c40087f`. The `spock` binary is `0.13.0 (96b0761)`; `spock_smt` and `spock_ir` do not differ between `96b0761` and `c40087f`. z3 5.5.0, Lean 4.36.0, 4 cores.
 - Purpose: an inductive invariant, a refinement mapping and a lexicographic ranking, discharged by SMT (**mode S**) and then in Lean (**mode L**), so that the cost of a check does not depend on the number of states. Target: `ewd998` model `four` (N = 4, `constraints = [State::state_constraint]`, 219 million states), certified as a constrained model.
 - Marking: **[impl]** in the tree at `c40087f`. **[measured]** run for this revision; scratch is in `/tmp/r5/rev6/`, and nothing in the repo was edited. **[measured r5]** run for rev 5 (`/tmp/r5/`). **[prop]** proposed. **[guess]** an estimate with no measurement behind it.
 
@@ -624,8 +624,8 @@ run discharges independent replay.
 
 ## Shortcuts
 
-Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope.
 
-- [#163](https://github.com/joshvera/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
-- [#164](https://github.com/joshvera/vrai/issues/164): no `expect` form matches an `init_nonempty` failure.
-- [#165](https://github.com/joshvera/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.
+- [#163](https://github.com/vrai-lang/vrai/issues/163): neither machine closure under constraints (§7) nor vacuous property antecedents is checked.
+- [#164](https://github.com/vrai-lang/vrai/issues/164): no `expect` form matches an `init_nonempty` failure.
+- [#165](https://github.com/vrai-lang/vrai/issues/165): a triage progress test times out on z3 5.4.2, a version outside CI.

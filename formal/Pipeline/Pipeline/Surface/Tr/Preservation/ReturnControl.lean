@@ -14,8 +14,8 @@ def readAt (x : String) (lo : Nat) : LocalRef :=
 
 namespace ChoiceList
 
-theorem atInput {g src ps t} (v : Valid g "demo" src) (c : Corresponds g src ps t)
-    (n : Int) (ns : List Int) (err : Bool) (seen : observed g n (ns.map (row "n"),err)) :
+theorem atInput {name : String} {g src ps t} (v : Valid g name src) (c : Corresponds g src ps t name)
+    (n : Int) (ns : List Int) (err : Bool) (seen : observed g n (ns.map (row "n"),err) name) :
     t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
   obtain ⟨_,u,run⟩ := seen
   obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr u))
@@ -337,11 +337,11 @@ def inheritedCopy := inheritedCopyAt 197 175
 def unusedTag (z : String) := [blockAt ⟨143,156⟩
   ([setInt "A" 143 145 (Witness.ref "A" 144)],readName z 145)]
 
-private theorem copy_inputs {es src} (v : Valid (model es) "demo" src) :
+private theorem copy_inputs {req : InputFile} {es src} (v : Valid (modelFor req es) req.key src) :
     ∀ e ∈ es, InputIn src.layout [("x",.int),("self",.state)] 0 15 e :=
   (inputs v).2.2.2
 
-theorem guarded_site {stop ss src out f} (v : Valid (model (guardedSite stop ss)) "demo" src)
+theorem guarded_site {req : InputFile} {stop ss src out f} (v : Valid (modelFor req (guardedSite stop ss)) req.key src)
     (pre : IntegerPrefix src.layout 14 [("x",.int),("self",.state)] out ss f) :
     173 < stop ∧ ∃ w, Alternatives (guardedSite stop ss) w ∧ w.names =
       [(⟨181,182⟩,"x")] ++ (f (nameResult "B" 163)).names ++ [(⟨150,151⟩,"x")] := by
@@ -349,8 +349,8 @@ theorem guarded_site {stop ss src out f} (v : Valid (model (guardedSite stop ss)
     (.read 143 (.named "B" (oneByte rfl) pre (.read 174 .nil))) v
   exact ⟨room,_,alt rfl,rfl⟩
 
-theorem inherited_site {outer inner pos ss src out f}
-    (v : Valid (model (inheritedSite outer inner pos ss)) "demo" src)
+theorem inherited_site {req : InputFile} {outer inner pos ss src out f}
+    (v : Valid (modelFor req (inheritedSite outer inner pos ss)) req.key src)
     (pre : IntegerPrefix src.layout 11 [("B",.int),("A",.int),("x",.int),("self",.state)] out ss f) :
     pos+32 < outer ∧ nameEnd "A" pos < inner ∧
       ∃ w, Alternatives (inheritedSite outer inner pos ss) w ∧ w.names =
@@ -372,23 +372,23 @@ theorem inherited_site {outer inner pos ss src out f}
 
 /-- The callers supply only the recognized syntax and independent validity.
 The two sites start with different scopes and consume different depth budgets. -/
-theorem guarded_syntax {stop ss src out f} (v : Valid (model (guardedSite stop ss)) "demo" src)
+theorem guarded_syntax {req : InputFile} {stop ss src out f} (v : Valid (modelFor req (guardedSite stop ss)) req.key src)
     (ok : prefixTrace [("x",.int),("self",.state)] ss = some (out,f)) :
     173 < stop ∧ ∃ w, Arms 143 (guardedSite stop ss) w ∧ w.names =
       [(⟨181,182⟩,"x")] ++ (f (nameResult "B" 163)).names ++ [(⟨150,151⟩,"x")] ∧
-      Resolved (model (guardedSite stop ss)) src (w.types ++ sumWrites) w.names := by
+      Resolved (name := req.key) (modelFor req (guardedSite stop ss)) src (w.types ++ sumWrites) w.names := by
   obtain ⟨room,w,shape,names⟩ := guarded_site v (.ofSyntax ok)
   obtain ⟨arms,_,_,res⟩ := shape.accepted v
   exact ⟨room,w,arms,names,res⟩
 
-theorem inherited_syntax {outer inner pos ss src out f}
-    (v : Valid (model (inheritedSite outer inner pos ss)) "demo" src)
+theorem inherited_syntax {req : InputFile} {outer inner pos ss src out f}
+    (v : Valid (modelFor req (inheritedSite outer inner pos ss)) req.key src)
     (ok : prefixTrace [("B",.int),("A",.int),("x",.int),("self",.state)] ss = some (out,f)) :
     pos+32 < outer ∧ nameEnd "A" pos < inner ∧
       ∃ w, Arms 143 (inheritedSite outer inner pos ss) w ∧ w.names =
         [(nameSpan "x" (pos+44),"x"),(nameSpan "x" (pos+33),"x"),(nameSpan "A" (pos+11),"A")] ++
         (f (nameResult "A" pos)).names ++ [(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] ∧
-        Resolved (model (inheritedSite outer inner pos ss)) src (w.types ++ sumWrites) w.names := by
+        Resolved (name := req.key) (modelFor req (inheritedSite outer inner pos ss)) src (w.types ++ sumWrites) w.names := by
   obtain ⟨room,child,w,shape,names⟩ := inherited_site v (.ofSyntax ok)
   obtain ⟨arms,_,_,res⟩ := shape.accepted v
   exact ⟨room,child,w,arms,names,res⟩
@@ -399,8 +399,8 @@ def forkCopies (z : String) :=
   [blockAt ⟨143,161⟩ ([setInt "A" 143 146 (Levels.shift 143 1),
     setInt "x" 146 148 (Witness.ref z 147)],anyAt ⟨148,160⟩ [readX 149]),readX 161]
 
-theorem fork_copies {src} (v : Valid (model (forkCopies "A")) "demo" src) :
-    Resolved (model (forkCopies "A")) src
+theorem fork_copies {req : InputFile} {src} (v : Valid (modelFor req (forkCopies "A")) req.key src) :
+    Resolved (name := req.key) (modelFor req (forkCopies "A")) src
       (returned 161 ++ returned 149 ++ [(⟨147,148⟩,.number)] ++ (Levels.shiftWrites 143).types ++ sumWrites)
       [(⟨168,169⟩,"x"),(⟨156,157⟩,"x"),(⟨147,148⟩,"A"),(⟨144,145⟩,"x")] := by
   obtain ⟨_,_,_,res⟩ := Supported.resolved
@@ -427,14 +427,14 @@ theorem fork_copies_control :
 
 /-- The closing bytes are conclusions of source validity. Keep the
 same lexical evidence and exact name writes at every admissible stop. -/
-theorem guarded_copy_at {stop src} (v : Valid (model (guardedCopyAt stop)) "demo" src) :
+theorem guarded_copy_at {req : InputFile} {stop src} (v : Valid (modelFor req (guardedCopyAt stop)) req.key src) :
     173 < stop ∧ ∃ w, Alternatives (guardedCopyAt stop) w ∧ w.names =
     [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"x"),(⟨159,160⟩,"A"),
       (⟨156,157⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] := by
   exact guarded_site v (.ofSyntax rfl)
 
-theorem inherited_copy_at {outer inner src}
-    (v : Valid (model (inheritedCopyAt outer inner)) "demo" src) :
+theorem inherited_copy_at {req : InputFile} {outer inner src}
+    (v : Valid (modelFor req (inheritedCopyAt outer inner)) req.key src) :
     196 < outer ∧ 174 < inner ∧ ∃ w, Alternatives (inheritedCopyAt outer inner) w ∧ w.names =
     [(⟨215,216⟩,"x"),(⟨204,205⟩,"x"),(⟨182,183⟩,"A"),(⟨171,172⟩,"A"),
       (⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] := by
@@ -546,19 +546,19 @@ def inheritedCopies := inheritedSite 200 178 167
   [setInt "A" 161 163 (Witness.ref "B" 162),setInt "B" 163 165 (Witness.ref "x" 164),
     setInt "A" 165 167 (Witness.ref "A" 166)]
 
-theorem guarded_copies {src} (v : Valid (model guardedCopies) "demo" src) :
+theorem guarded_copies {req : InputFile} {src} (v : Valid (modelFor req guardedCopies) req.key src) :
     ∃ w, Arms 143 guardedCopies w ∧ w.names =
       [(⟨181,182⟩,"x"),(⟨170,171⟩,"B"),(⟨161,162⟩,"B"),(⟨158,159⟩,"B"),
        (⟨157,158⟩,"A"),(⟨154,155⟩,"x"),(⟨150,151⟩,"x")] ∧
-      Resolved (model guardedCopies) src (w.types ++ sumWrites) w.names := by
+      Resolved (name := req.key) (modelFor req guardedCopies) src (w.types ++ sumWrites) w.names := by
   obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
   exact ⟨_,arms,rfl,res⟩
 
-theorem inherited_copies {src} (v : Valid (model inheritedCopies) "demo" src) :
+theorem inherited_copies {req : InputFile} {src} (v : Valid (modelFor req inheritedCopies) req.key src) :
     ∃ w, Arms 143 inheritedCopies w ∧ w.names =
       [(⟨218,219⟩,"x"),(⟨207,208⟩,"x"),(⟨185,186⟩,"A"),(⟨174,175⟩,"A"),(⟨166,167⟩,"A"),
        (⟨164,165⟩,"x"),(⟨162,163⟩,"B"),(⟨158,159⟩,"B"),(⟨148,149⟩,"x"),(⟨145,146⟩,"x")] ∧
-      Resolved (model inheritedCopies) src (w.types ++ sumWrites) w.names := by
+      Resolved (name := req.key) (modelFor req inheritedCopies) src (w.types ++ sumWrites) w.names := by
   obtain ⟨_,arms,_,_,res⟩ := Supported.accepted (.ofSyntax rfl) v
   exact ⟨_,arms,rfl,res⟩
 

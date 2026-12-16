@@ -1,7 +1,7 @@
-# Experimental stream delivery probes for [#159](https://github.com/joshvera/vrai/issues/159)
+# Experimental stream delivery probes for [#159](https://github.com/vrai-lang/vrai/issues/159)
 
 Codex, `codex/trace-delivery`, origin/main `28028a9a649358750e02e327077ca31976c4d532`.
-These reuse the cache events from [trace-cuts](https://github.com/joshvera/vrai/pull/231)
+These reuse the cache events from [trace-cuts](https://github.com/vrai-lang/vrai/pull/231)
 at `492808724068e25390c37699c8699ce3679ca532`. Its full device failed
 from the first reply and its closed pipe lost the final verdict. Here each
 pair uses a fresh pipe and the same input bytes for both readers.

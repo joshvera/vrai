@@ -15,8 +15,9 @@ open Returns (beyond near)
 open ScalarDemo.Export (fixture context state int self)
 open Pipeline.Lowering
 
-def input := beyond.atThreshold 2 .standard 42 ScalarDemo.Sites.spread ScalarDemo.Sites.across
-  ⟨73,250⟩ ⟨140,249⟩ near (-1) 1 2
+def inputAt (f : FileSites) := Returns.surroundAt f ScalarDemo.Sites.across (-1) 2
+
+def input := inputAt .wide
 
 /-- Reuse the scalar state, predicate inventory and request. Supply both
 actions explicitly. The negative control changes only the comparison. -/
@@ -31,7 +32,7 @@ def program (strict : Bool) : SpockIR.Program :=
       .let_ 1 init (.any [yieldS (int 1),.ite guardExpr (yieldS x) .stop,yieldS x])⟩]⟩}
 
 open _root_.Surface TypedTLA ChoiceList
-open ScalarDemo.Sites (across spread)
+open ScalarDemo.Sites (across)
 open Capture (stepCx)
 
 def run (strict : Bool) := context (program strict)
@@ -188,16 +189,17 @@ theorem valid : ∃ src, Valid input "demo" src := by
 
 /-- Recover the exact action from the retained translation. The safety
 equivalence alone would not identify the action for modelEq. -/
-theorem exact_target {src} (v : Valid input "demo" src) :
-    ∃ t, accept input "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem exact_target {f : FileSites} {src} (v : Valid (inputAt f) f.exterior.selection.key src) :
+    ∃ t, accept (inputAt f) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       t.model.M = target ∧ (SourceSafe src ↔ Pipeline.SafeC t.model.M) := by
-  unfold input at v
+  change Valid (beyond.atThreshold 2 f.exterior f.owner f.methods across
+    ⟨73,250⟩ ⟨140,249⟩ near (-1) 1 2) f.exterior.selection.key src at v
   obtain ⟨t,agree⟩ := Returns.accepted_threshold v
   obtain ⟨last,id,front,_,layout,reads,_,accepted,_,kept,intTy,_⟩ := agree.accepted
   obtain ⟨other,h,names⟩ := agree.names
   obtain rfl := Except.ok.inj (h.symm.trans front)
   obtain ⟨owner,fields,_,_,_,decl⟩ := BlockAt.MethodSites.selection_threshold
-    (m := across) (p := spread) (o := 42) (d := .standard) (k := 2)
+    (m := across) (p := f.methods) (o := f.owner) (d := f.exterior) (k := 2)
     (b := ⟨73,250⟩) (ss := [near.binding (-1)]) (e := anyAt ⟨140,249⟩ (beyond.arms near 1 2)) v
   have built : stepActOf other .int src.next.resolved Γ true = .ok action := by
     rw [decl]
@@ -338,15 +340,24 @@ theorem safe_ir : IRSafe (run true) := by
 
 /-- The same accepted model passes the actual lift, rejects the changed guard,
 and carries the IR verdict to the source via the independent safety agreement. -/
+theorem checked_at {f : FileSites} {src : Source}
+    (v : Valid (inputAt f) f.exterior.selection.key src) :
+    ∃ t, accept (inputAt f) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
+      SpockIR.Ctx.load (program true) = .ok (run true) ∧
+      checkLowering (run true) t.model.M = true ∧ checkLowering (run false) t.model.M = false ∧
+      IRSafe (run true) ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
+  obtain ⟨t,a,label,eq,agreement⟩ := exact_target v
+  have pass : checkLowering (run true) t.model.M = true := by rw [eq]; exact compared
+  have safe := checkLowering_sound pass safe_ir
+  exact ⟨t,a,label,loaded true,pass,by rw [eq]; exact refused,safe_ir,safe,agreement.mpr safe⟩
+
 theorem checked :
     ∃ src t, Valid input "demo" src ∧ accept input "demo" = .ok t ∧ t.invNames = ["safe"] ∧
       SpockIR.Ctx.load (program true) = .ok (run true) ∧
       checkLowering (run true) t.model.M = true ∧ checkLowering (run false) t.model.M = false ∧
       IRSafe (run true) ∧ Pipeline.SafeC t.model.M ∧ SourceSafe src := by
   obtain ⟨src,v⟩ := valid
-  obtain ⟨t,a,label,eq,agreement⟩ := exact_target v
-  have pass : checkLowering (run true) t.model.M = true := by rw [eq]; exact compared
-  have safe := checkLowering_sound pass safe_ir
-  exact ⟨src,t,v,a,label,loaded true,pass,by rw [eq]; exact refused,safe_ir,safe,agreement.mpr safe⟩
+  obtain ⟨t,rest⟩ := checked_at v
+  exact ⟨src, t, v, rest⟩
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.LexicalGuard.ThreeArm

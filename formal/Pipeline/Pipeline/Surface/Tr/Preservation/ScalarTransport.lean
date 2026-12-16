@@ -16,27 +16,30 @@ def state (n : Int) : SpockIR.Val := .struct 1 [.int n]
 
 def context (p : SpockIR.Program) : SpockIR.Ctx := { prog := p, consts := #[] }
 
-theorem reset (q : Int) : (context (fixture q)).initStates = .ok [state 0] := by
-  change SpockIR.collect (SpockIR.outs (stepD (sem (context (fixture q)) maxDepth)
+/-- The structured reference and recognizer use the same selected token. -/
+def fixtureFor (name : String) (q : Int) := fixture q name
+
+theorem reset (name : String) (q : Int) : (context (fixtureFor name q)).initStates = .ok [state 0] := by
+  change SpockIR.collect (SpockIR.outs (stepD (sem (context (fixtureFor name q)) maxDepth)
     (SpockIR.Env.new 0) (record (int 0)))) = _
   simp only [int,stepD,sem,show budget - 1 = (budget-4)+3 from rfl,semAt,evalF,
     evalsF,List.mapM_cons,List.mapM_nil]
   rfl
 
-theorem safe (q n : Int) :
-    (context (fixture q)).predicate 1 (state n) = .ok (decide (n < 2)) := by
+theorem safe (name : String) (q n : Int) :
+    (context (fixtureFor name q)).predicate 1 (state n) = .ok (decide (n < 2)) := by
   unfold SpockIR.Ctx.predicate SpockIR.eval
   rw [show budget = (budget-3)+3 from rfl]
-  simp [context,fixture,self,int,evalF]
+  simp [context,fixtureFor,fixture,self,int,evalF]
   rfl
 
 def event (i : Int) : Option (Composed.Out SpockIR.Val SpockIR.Err Unit) :=
   if i64 i then some (.ok () (state i)) else some (.err (Ordered.overflow i) default)
 
-theorem stream (q n : Int) :
-    SpockIR.outs (SpockIR.actionProg (context (fixture q)) maxDepth
-      (fixture q).model.next [state n]) = [event (outcome q n)] := by
-  change SpockIR.outs (stepD (sem (context (fixture q)) maxDepth)
+theorem stream (name : String) (q n : Int) :
+    SpockIR.outs (SpockIR.actionProg (context (fixtureFor name q)) maxDepth
+      (fixtureFor name q).model.next [state n]) = [event (outcome q n)] := by
+  change SpockIR.outs (stepD (sem (context (fixtureFor name q)) maxDepth)
     ((SpockIR.Env.new 3).put 0 (state n))
     (.let_ 1 sum (.let_ 2 (int q) (record (.mk (.local_ 2) 1))))) = _
   simp only [int,self,sum,stepD,sem,show budget - 1 = (budget-5)+4 from rfl,semAt,
@@ -57,10 +60,10 @@ variable {p : SpockIR.Program} {q : Int} {src : Source} {t : TFull}
 
 /-- Relate the three earlier readings and the constrained export by the
 same field value, predicate result and first failed checked operation. -/
-structure Transport (p : SpockIR.Program) (q : Int) (src : Source) (t : TFull) : Prop where
-  scalar : Bridge q src t
+structure Transport (p : SpockIR.Program) (q : Int) (src : Source) (t : TFull) (req : InputFile := .demo) : Prop where
+  scalar : Bridge (req := req) q src t
   load : SpockIR.Ctx.load p = .ok (context p)
-  model : p.model.name = "demo" ∧ p.model.constraints = [0] ∧ p.model.stepConstraints = [] ∧
+  model : p.model.name = req.key ∧ p.model.constraints = [0] ∧ p.model.stepConstraints = [] ∧
     p.model.invariants = [1] ∧ p.model.deadlock = true ∧ p.model.terminal = none
   names : p.fns.toList.map (·.name) = ["S::allowed","S::safe"]
   start : (context p).initStates = .ok [state 0]
@@ -71,18 +74,19 @@ structure Transport (p : SpockIR.Program) (q : Int) (src : Source) (t : TFull) :
     (context p).successors (state n) = SpockIR.collect [event (outcome q n)] ∧
     ∀ k, (context p).inModel (state n) (state k) = .ok true
 
-theorem transport (b : Bridge q src t) : Transport (fixture q) q src t := by
-  refine ⟨b,rfl,⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl,reset q,fun n => ?_⟩
-  have allowed (k : Int) : (context (fixture q)).predicate 0 (state k) = .ok true := by
+theorem transport {req : InputFile} (b : Bridge (req := req) q src t) :
+    Transport (fixtureFor req.key q) q src t req := by
+  refine ⟨b,rfl,⟨rfl,rfl,rfl,rfl,rfl,rfl⟩,rfl,reset req.key q,fun n => ?_⟩
+  have allowed (k : Int) : (context (fixtureFor req.key q)).predicate 0 (state k) = .ok true := by
     unfold SpockIR.Ctx.predicate SpockIR.eval
     rw [show budget = (budget-1)+1 from rfl]
-    simp [context,fixture,evalF]
+    simp [context,fixtureFor,fixture,evalF]
     rfl
-  have allow (k : Int) : (context (fixture q)).stateIn (state k) = .ok true := by
+  have allow (k : Int) : (context (fixtureFor req.key q)).stateIn (state k) = .ok true := by
     change SpockIR.holdAll _ [0] = _
     rw [SpockIR.holdAll,allowed]
     rfl
-  refine ⟨allow n,safe q n,stream q n,congrArg SpockIR.collect (stream q n),fun k => ?_⟩
+  refine ⟨allow n,safe req.key q n,stream req.key q n,congrArg SpockIR.collect (stream req.key q n),fun k => ?_⟩
   rw [SpockIR.Ctx.inModel,allow]
   rfl
 
@@ -94,7 +98,7 @@ def AtState (p : SpockIR.Program) (q : Int) (src : Source) (t : TFull) (n : Int)
   (context p).successors (state n) = .ok [state q] ∧
   (context p).inModel (state n) (state q) = .ok true
 
-theorem Transport.edge (h : Transport p q src t) {n : Int}
+theorem Transport.edge {req : InputFile} (h : Transport p q src t req) {n : Int}
     (first : i64 (n+1) = true) (second : i64 (n+1+1) = true) (fits : i64 q = true) :
     AtState p q src t n (decide (n < 2)) := by
   obtain ⟨_,pred,_,next,allow⟩ := h.all n

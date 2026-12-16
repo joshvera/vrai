@@ -24,7 +24,7 @@ fetch-artifacts out:
     set -euo pipefail
     out={{quote(out)}}
     mkdir -- "$out"
-    api="repos/joshvera/vrai/actions"
+    api="repos/vrai-lang/vrai/actions"
     run=49206884286
     attempt=1
     head=a078f769a65a3d8e309edda547f5646da7961d73

@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   certificate:
-    if: github.repository == 'joshvera/vrai' && github.event.deleted == false && github.ref == 'refs/heads/codex/certificate-273'
+    if: github.repository == 'vrai-lang/vrai' && github.event.deleted == false && github.ref == 'refs/heads/codex/certificate-273'
     runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 120
     defaults:

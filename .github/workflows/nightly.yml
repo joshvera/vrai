@@ -1,7 +1,7 @@
 # The checks of the checks, once a day on main: seeded bugs the walk diffs must catch
 # (spockir walks and symwalks), TLA+-level mutants (tlc-certificates), and determinism on the
-# whole corpus (spock). Pull requests run the same suites through gate.yml without them, so a
-# pull request waits for the differential checks alone. pipeline.yml has its own schedule.
+# whole corpus (spock). The standalone contract differential runs here and on demand.
+# Pull requests use gate.yml. pipeline.yml has its own schedule.
 # A failure shows on the Actions tab, and GitHub notifies whoever last changed the schedule.
 name: nightly
 
@@ -41,6 +41,10 @@ jobs:
     uses: ./.github/workflows/tlc-certificates.yml
     with:
       full: true
+
+  contracts:
+    if: ${{ !inputs.rules_only }}
+    uses: ./.github/workflows/contracts.yml
 
   rule-plan:
     runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}

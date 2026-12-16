@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ITEMS = ROOT / "docs/review/items.toml"
 PACKET = ROOT / "docs/review/headline-claims.md"
 REVIEW = ROOT / "REVIEW.md"
-REPOS = {"vrai": "joshvera/vrai", "testbed": "joshvera/conformance-testbed"}
+REPOS = {"vrai": "vrai-lang/vrai", "testbed": "joshvera/conformance-testbed"}
 
 LEAN_KW = r"(?:theorem|lemma|def|abbrev|structure|inductive|class|instance)"
 LEAN_MODS = r"(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable|partial)\s+)*"

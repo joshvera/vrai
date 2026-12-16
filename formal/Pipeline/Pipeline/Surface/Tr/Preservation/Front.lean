@@ -24,12 +24,12 @@ private theorem predicates : ∀ h ∈ [allowed,safe], Extended h := by
   · exact .inl ⟨.visit (.predicate rfl (outer := ⟨263,271⟩) (nest := .lit true ⟨265,269⟩) rfl)⟩
   · exact .inr ⟨Capture.comparison,⟨298,312⟩,rfl⟩
 
-private theorem order (ss : List SStmt) (e : SExpr) :
-    (fileOf (implementation ss e)).ast.items.flatMap headers =
+private theorem order {req : InputFile} (ss : List SStmt) (e : SExpr) :
+    (sourceAt req (implementation ss e)).ast.items.flatMap headers =
       [start "val",stepHeader ss e,allowed,safe] := rfl
 
-private theorem step_translation (t : Trace ss e ps xs) {id last}
-    (v : Valid (graph ss e) "demo" src) (reads : Recorded id last ps) (dispatch : Dispatch last)
+private theorem step_translation {req : InputFile} (t : Trace ss e ps xs) {id last}
+    (v : Valid (graphAt req ss e) req.key src) (reads : Recorded id last ps) (dispatch : Dispatch last)
     (locals : Mixed.Names (stepCx last) xs)
     (layout : Witness.Action.Layout id (stepCx last)) :
     Translated (stepHeader ss e) id last := by
@@ -37,7 +37,7 @@ private theorem step_translation (t : Trace ss e ps xs) {id last}
   intro next shape
   obtain rfl := shape.receiver rfl
   have decl := next_decl v
-  have path := (select_methods (i := implementation ss e) v).roles.next.path
+  have path := (select_methods (i := implementation ss e) (template v)).roles.next.path
   obtain ⟨a,step,_⟩ := selected_step (i := implementation ss e) (ss := ss) (e := e)
     (sp := ⟨112,233⟩) v (by rw [decl]; rfl) (by rw [decl]) layout (t.form reads.1 dispatch locals)
   rw [Binding.resolved,decl,path] at step
@@ -45,15 +45,15 @@ private theorem step_translation (t : Trace ss e ps xs) {id last}
 
 /-- The state ID is supplied by the declaration pass. Even the reads
 of the initializer have to survive both arms and all four requests. -/
-theorem Trace.front (t : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src) :
-    ∃ last id, Front.run (graph ss e) "demo" = .ok last ∧
+theorem Trace.front {req : InputFile} (t : Trace ss e ps xs) (v : Valid (graphAt req ss e) req.key src) :
+    ∃ last id, Front.run (graphAt req ss e) req.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ Witness.Action.Layout id (stepCx last) ∧
       Recorded id last ps ∧ Terms src id last ∧
-      stateOf last = .ok (.def_ id, .int) ∧ accept (graph ss e) "demo" = trFull last ∧
+      stateOf last = .ok (.def_ id, .int) ∧ accept (graphAt req ss e) req.key = trFull last ∧
       Dispatch last ∧ Mixed.Names (stepCx last) xs ∧ ∃ paths entries, Result src paths id entries last := by
-  have sel := select_methods (i := implementation ss e) v
+  have sel := select_methods (i := implementation ss e) (template v)
   obtain ⟨f,mo,sp,xs,ys,paths,id,st,p⟩ := prepare v
-  have eq : f = fileOf (implementation ss e) := List.singleton_inj.mp p.file.symm
+  have eq : f = sourceAt req (implementation ss e) := List.singleton_inj.mp p.file.symm
   subst f
   have ready := recording_start v p.file p.start
   have scalar := p.scalar "n" sel.fields
@@ -83,11 +83,11 @@ theorem Trace.front (t : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src) :
     rw [units,declaration_units v p.file p.models p.decl,Array.getElem?_replicate,ite_eq_left lt]
   have ordered := (List.pairwise_cons.mp ready.ordered).1
   have earlier := (List.pairwise_cons.mp atStep.ordered).1
-  have stepMem : stepHeader ss e ∈ (fileOf (implementation ss e)).ast.items.flatMap headers := by
+  have stepMem : stepHeader ss e ∈ (sourceAt req (implementation ss e)).ast.items.flatMap headers := by
     rw [order]; exact .tail _ (.head _)
   obtain ⟨saved,locals,noBV⟩ := read last (body_at stepMem (frame _ earlier) run.lower.stable run.lower.reads)
   have dispatch := noBV run.plain finalScalar
-  have all : Translations (fileOf (implementation ss e)) id last := by
+  have all : Translations (sourceAt req (implementation ss e)) id last := by
     intro h mem
     have atSite {u : Check.St} (prior : Earlier h.2.span.hi u checked) :=
       body_at mem prior run.lower.stable run.lower.reads
@@ -106,15 +106,16 @@ theorem Trace.front (t : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src) :
 
 /-- Only raw next-action behavior is compared here. Retains also
 identifies the selected predicates and settings syntactically. -/
-def Corresponds (g : Graph) (src : Source) (ps : TypeWrites) (t : TFull) : Prop :=
-  ∃ last id, Front.run g "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+def Corresponds (g : Graph) (src : Source) (ps : TypeWrites) (t : TFull)
+    (name : String := "demo") : Prop :=
+  ∃ last id, Front.run g name = .ok last ∧ last.stateTy = some (.def_ id) ∧
     Witness.Action.Layout id (stepCx last) ∧ Recorded id last ps ∧
-    trFull last = .ok t ∧ accept g "demo" = .ok t ∧
+    trFull last = .ok t ∧ accept g name = .ok t ∧
     t.model.M.Typed t.model.S ∧ Retains src last t ∧ t.model.S = .int ∧
     ∀ n, Same "n" (successors src (row "n" n)) (t.model.M.evA (targetEnv n) t.model.M.next)
 
-theorem Trace.accepted (trace : Trace ss e ps xs) (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t := by
+theorem Trace.accepted {req : InputFile} (trace : Trace ss e ps xs) (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t := by
   obtain ⟨last,id,front,state,layout,reads,terms,ty,acceptEq,dispatch,locals,_,_,requests⟩ := trace.front v
   obtain ⟨t,full,typed,kept⟩ := requests.retention_iff.mpr terms
   have names : t.invNames = [src.invariant.decl.name.text] := by
@@ -126,13 +127,13 @@ theorem Trace.accepted (trace : Trace ss e ps xs) (v : Valid (graph ss e) "demo"
     retained_next (i := implementation ss e) (ss := ss) (e := e) (sp := ⟨112,233⟩)
       v (by rw [decl]; rfl) (by rw [decl]) layout (trace.form reads.1 dispatch locals) kept int⟩
 
-theorem strict_accepted (v : Valid (guarded strict) "demo" src) :
-    ∃ t, Corresponds (guarded strict) src strictWrites t := strict_trace.accepted v
+theorem strict_accepted {req : InputFile} (v : Valid (guardedFor req strict) req.key src) :
+    ∃ t, Corresponds (name := req.key) (guardedFor req strict) src strictWrites t := strict_trace.accepted v
 
-theorem mixed_accepted (v : Valid (graph [] mixed) "demo" src) :
-    ∃ t, Corresponds (graph [] mixed) src mixedWrites t := mixed_trace.accepted v
+theorem mixed_accepted {req : InputFile} (v : Valid (graphAt req [] mixed) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req [] mixed) src mixedWrites t := mixed_trace.accepted v
 
-theorem Corresponds.outcome {g t n ns err} (c : Corresponds g src ps t)
+theorem Corresponds.outcome {key : String} {g t n ns err} (c : Corresponds (name := key) g src ps t)
     (source : successors src (row "n" n) = (List.map (row "n") ns,err)) :
     t.model.M.evA (targetEnv n) t.model.M.next = (ns.map TypedTLA.Val.int,err) := by
   obtain ⟨_,_,_,_,_,_,_,_,_,_,_,agree⟩ := c
@@ -143,23 +144,25 @@ theorem Corresponds.outcome {g t n ns err} (c : Corresponds g src ps t)
 
 /-- The actual accepted model disables the boundary, permits the
 neighbor and differs from the non-strict action on the boundary. -/
-theorem strict_control :
-    ∃ src t, Valid (guarded strict) "demo" src ∧ Corresponds (guarded strict) src strictWrites t ∧
+theorem strict_control (req : InputFile) :
+    ∃ src t, Valid (guardedFor req strict) req.key src ∧ Corresponds (name := req.key) (guardedFor req strict) src strictWrites t ∧
       t.model.M.evA (targetEnv (-1)) t.model.M.next = ([.int 1],false) ∧
       t.model.M.evA (targetEnv 0) t.model.M.next = ([],false) ∧
       TypedTLA.evalActionM elabCfg (targetEnv 0) nonStrict.a = ([.int 1],false) := by
   obtain ⟨⟨src,v,atZero⟩,other,w,below⟩ := strict_boundary
   obtain rfl := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr w))
+  have v := reselect req v
   obtain ⟨t,c⟩ := strict_accepted v
   exact ⟨src,t,v,c,c.outcome (ns := [1]) below,c.outcome (ns := []) atZero,rfl⟩
 
 /-- The first arm's candidate remains in the raw list alongside the
 second arm's error. The source expansion cannot explore it. -/
-theorem mixed_control :
-    ∃ src t, Valid (graph [] mixed) "demo" src ∧ Corresponds (graph [] mixed) src mixedWrites t ∧
+theorem mixed_control (req : InputFile) :
+    ∃ src t, Valid (graphAt req [] mixed) req.key src ∧ Corresponds (name := req.key) (graphAt req [] mixed) src mixedWrites t ∧
       expansion (successors src (row "n" 0)) = none ∧
       t.model.M.evA (targetEnv 0) t.model.M.next = ([.int 1],true) := by
   obtain ⟨src,v,raw⟩ := mixed_error
+  have v := reselect req v
   obtain ⟨t,c⟩ := mixed_accepted v
   exact ⟨src,t,v,c,by rw [raw]; rfl,c.outcome (ns := [1]) raw⟩
 

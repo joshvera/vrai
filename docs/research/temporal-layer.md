@@ -204,7 +204,7 @@ score, reuse of both path proofs and no edits to existing code or proofs.
 [oldIR]: ../../formal/Pipeline/Pipeline/IR/Live.lean#L144
 [exit]: ../../formal/Pipeline/Pipeline/Props.lean#L313
 [rank]: ../../formal/Cert/Cert/Live.lean#L938
-[pr24]: https://github.com/joshvera/vrai/pull/24
+[pr24]: https://github.com/vrai-lang/vrai/pull/24
 [flat]: ../../formal/Cert/Cert/Flat.lean#L29
 [chunk]: ../../formal/Cert/Cert/LiveChunk.lean#L31
 [ledger]: scope-ledger.md

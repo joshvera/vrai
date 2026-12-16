@@ -16,9 +16,9 @@ open ScalarDemo.Export (state)
 open SpockIR (i64min i64max)
 open Dump
 
-variable {k : Int} {src : Source} {t : TFull}
+variable {f : FileSites} {k : Int} {src : Source} {t : TFull}
 
-private theorem increment (v : Valid (family k) "demo" src) {n : Int}
+private theorem increment (v : Valid (requestAt f k) f.exterior.selection.key src) {n : Int}
     (hit : IRReach (Unary.run k) (state n)) : i64 n = true ∧ i64 (n+1) = true := by
   obtain ⟨_,fit,neg⟩ := operand_bounds v
   cases hit with
@@ -41,7 +41,7 @@ private theorem increment (v : Valid (family k) "demo" src) {n : Int}
 /-- A reachable failure is either the final guard addition at MAX-1
 or the strict initializer falling below MIN. The raw typed escape to
 MAX cannot be used as a constrained origin. -/
-theorem fault_origin (v : Valid (family k) "demo" src) {n : Int}
+theorem fault_origin (v : Valid (requestAt f k) f.exterior.selection.key src) {n : Int}
     (hit : IRReach (Unary.run k) (state n)) :
     faultAt (Unary.run k) (state n) ↔
       (k = 0 ∧ n = i64max - 1) ∨ (1 < k ∧ n + 1 - k < i64min) := by
@@ -72,8 +72,8 @@ theorem fault_origin (v : Valid (family k) "demo" src) {n : Int}
 /-- On every failing trace the ordinary replay fires. The named replay
 fires exactly in the guard case, even though a named violation can
 also have a successful expansion. -/
-theorem fault_named (v : Valid (family k) "demo" src)
-    (ok : accept (family k) "demo" = .ok t) {tr : List Val}
+theorem fault_named (v : Valid (requestAt f k) f.exterior.selection.key src)
+    (ok : accept (requestAt f k) f.exterior.selection.key = .ok t) {tr : List Val}
     (h : IREnd (Unary.run k) tr (faultAt (Unary.run k))) :
     clean t.model.M tr = true ∧ replayC t.model.M tr = true ∧
     SourceEnd src tr (fun r => predicate src.layout src.invariant r = some (decide (0 < k))) ∧
@@ -102,7 +102,7 @@ theorem fault_named (v : Valid (family k) "demo" src)
 /-- Failure of a reachable expansion is witnessed by a finite prefix
 exactly off the stuttering adjustment. This uses the actual successor
 error and never infers a fault merely from a negative safety verdict. -/
-theorem finite_fault (v : Valid (family k) "demo" src) :
+theorem finite_fault (v : Valid (requestAt f k) f.exterior.selection.key src) :
     (∃ tr, IREnd (Unary.run k) tr (faultAt (Unary.run k))) ↔ k ≠ 1 := by
   obtain ⟨_,_,_,_,_,_,_,_,_,_,safe,_,fail⟩ := classified_ir v
   constructor
@@ -119,8 +119,8 @@ theorem finite_fault (v : Valid (family k) "demo" src) :
 /-- Each layer admits a finite expansion failure for exactly the same
 parameters. The last two equivalences require a single shared trace,
 including the named result at that trace's own endpoint. -/
-theorem fault_cases (v : Valid (family k) "demo" src) :
-    ∃ t, accept (family k) "demo" = .ok t ∧ t.invNames = ["safe"] ∧
+theorem fault_cases (v : Valid (requestAt f k) f.exterior.selection.key src) :
+    ∃ t, accept (requestAt f k) f.exterior.selection.key = .ok t ∧ t.invNames = ["safe"] ∧
       Pipeline.Lowering.checkLowering (Unary.run k) t.model.M = true ∧
       let source := fun tr => SourceEnd src tr (fun r => expansion (successors src r) = none)
       let checked := fun tr => CheckedEnd t.model.M tr (fun s =>

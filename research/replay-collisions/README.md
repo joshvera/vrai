@@ -29,6 +29,6 @@ All three collisions agreed with the design on every compared field.
 
 ## Shortcuts
 
-[Issue #208](https://github.com/joshvera/vrai/issues/208) remains open for
+[Issue #208](https://github.com/vrai-lang/vrai/issues/208) remains open for
 versioned capture and replay parity. These fixtures exercise streamed drive
 only and make no claim about a replay reader or unchecked observations.

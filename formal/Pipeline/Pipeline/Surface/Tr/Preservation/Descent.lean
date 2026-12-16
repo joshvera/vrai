@@ -92,7 +92,7 @@ theorem descend {env t p m d k i lo} (syntaxOK : Series ss (lo+4*qs.length) w)
     Layer m d k (body lo ss qs) (marks lo w qs) := by
   exact descendAt syntaxOK enums ctx input budget (by omega) (by omega) depth check fuel
 
-theorem trace (syntaxOK : Series ss (143+4*qs.length) w) (v : Valid (model qs ss) "demo" src) :
+theorem trace {req : InputFile} (syntaxOK : Series ss (143+4*qs.length) w) (v : Valid (modelFor req qs ss) req.key src) :
     qs.length ≤ 2 ∧ Trace [lexicalLet] (tail qs ss)
       ((writes qs w).types ++ sumWrites) (writes qs w).names := by
   obtain ⟨enums,_,run,small⟩ := step_depth v
@@ -130,8 +130,8 @@ theorem trace (syntaxOK : Series ss (143+4*qs.length) w) (v : Valid (model qs ss
       (ps := (marks 143 w qs).types) (xs := (marks 143 w qs).names)
       (empty.push "x") all names (fun h u => inner.form (empty.push "x") rfl h dispatch u)
 
-theorem accepted (syntaxOK : Series ss (143+4*qs.length) w) (v : Valid (model qs ss) "demo" src) :
-    qs.length ≤ 2 ∧ Resolved (model qs ss) src ((writes qs w).types ++ sumWrites)
+theorem accepted {req : InputFile} (syntaxOK : Series ss (143+4*qs.length) w) (v : Valid (modelFor req qs ss) req.key src) :
+    qs.length ≤ 2 ∧ Resolved (name := req.key) (modelFor req qs ss) src ((writes qs w).types ++ sumWrites)
       (writes qs w).names := by
   obtain ⟨limit,proof⟩ := trace syntaxOK v
   exact ⟨limit,proof.resolved v⟩

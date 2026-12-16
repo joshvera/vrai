@@ -129,9 +129,9 @@ private theorem traverse (shape : ChoiceShape.Forest leaf anyAt es) (ranges : Or
     have := (Mixed.within a).2.1
     exact ⟨_,.cons (body.choice (p := q) (by omega)) site room tail⟩
 
-theorem Supports.trace (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graph [] (choice es)) "demo" src) :
+theorem Supports.trace {req : InputFile} (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graphAt req [] (choice es)) req.key src) :
     ∃ ps, Trace [] (choice es) ps [] := by
-  have placed := (header_ranges v.2.1 (f := Witness.fileOf (implementation [] (choice es))) rfl).1
+  have placed := (header_ranges v.2.1 (f := sourceAt req (implementation [] (choice es))) rfl).1
     (stepHeader [] (choice es)) (.tail _ (.head _))
   have ranges := choice_ranges (p := ⟨114,230⟩) (es := es)
     (placed.tail (stmts := []) (b := ⟨112,233⟩) rfl)
@@ -165,7 +165,7 @@ private theorem independent (shape : ChoiceShape.Forest leaf anyAt es) (method :
       simp only [anyAt,action]
       rw [inner]
 
-theorem Supports.constant (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graph [] (choice es)) "demo" src)
+theorem Supports.constant {req : InputFile} (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graphAt req [] (choice es)) req.key src)
     (r : Record) : successors src r = successors src (row "n" 0) := by
   unfold successors run
   rw [next_decl (ss := []) (e := choice es) v]
@@ -174,8 +174,8 @@ theorem Supports.constant (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid 
 
 /-- Only the reset output is needed. The error flag is essential even
 when every surviving candidate satisfies the invariant. -/
-theorem Supports.safety (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graph [] (choice es)) "demo" src) :
-    ∃ ps t, Corresponds (graph [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧
+theorem Supports.safety {req : InputFile} (shape : ChoiceShape.Forest leaf anyAt es) (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ ps t, Corresponds (name := req.key) (graphAt req [] (choice es)) src ps t ∧ t.model.M.GlobalC ∧
       ReachTransport src t.model.M ∧
       (SafeC t.model.M ↔ ∃ ns : List Int,
         successors src (row "n" 0) = (ns.map (row "n"),false) ∧

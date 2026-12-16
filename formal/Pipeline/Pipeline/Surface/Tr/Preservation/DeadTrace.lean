@@ -142,9 +142,9 @@ structure EndAgreement (src : Source) (m : Model) : Prop where
     expansion (successors src r) = none ∨ expansion (successors src r) = some []) ↔
     clean m tr = true ∧ replayC m tr = true
 
-theorem Trace.finite_deadlock {ss e ps xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
+theorem Trace.finite_deadlock {req : InputFile} {ss e ps xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
       EndAgreement src t.model.M := by
   obtain ⟨t,c,h,start,_,atState⟩ := trace.deadlock v
   obtain ⟨u,next,d,_,model⟩ := trace.replay_model v
@@ -203,8 +203,8 @@ private theorem once_trace : Trace [.require untilOne ⟨119,178⟩] (result 185
 
 /-- A non-reset deadlock with a true invariant. A second copy of 1
 cannot be justified by a stutter at this deadlocked endpoint. -/
-theorem one_edge_deadlock :
-    ∃ src t, Valid (guarded untilOne) "demo" src ∧ Corresponds (guarded untilOne) src strictWrites t ∧
+theorem one_edge_deadlock (req : InputFile) :
+    ∃ src t, Valid (guardedFor req untilOne) req.key src ∧ Corresponds (name := req.key) (guardedFor req untilOne) src strictWrites t ∧
       SourceEnd src [.int 1,.int 0] (fun r => expansion (successors src r) = some [] ∧
         predicate src.layout src.invariant r = some true) ∧
       clean t.model.M [.int 1,.int 0] = true ∧ replayC t.model.M [.int 1,.int 0] = true ∧
@@ -219,6 +219,7 @@ theorem one_edge_deadlock :
   obtain ⟨other,v',lastRaw⟩ := last
   have same := Option.some.inj ((bounded_iff.mpr v).symm.trans (bounded_iff.mpr v'))
   subst other
+  have v := reselect req v
   obtain ⟨t,c,_,h⟩ := once_trace.finite_deadlock v
   obtain ⟨reset,_,_,preds⟩ := ScalarDemo.fixed
     (ss := [.require untilOne ⟨119,178⟩]) (e := result 185 1) v

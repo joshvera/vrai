@@ -7,7 +7,7 @@ with Rust references under `spock/crates/spock_types/` and Lean under `formal/`.
 
 ## What failed
 
-[PR #101](https://github.com/joshvera/vrai/pull/101) reports that beside
+[PR #101](https://github.com/vrai-lang/vrai/pull/101) reports that beside
 trait Net, handler Bag and carrier State, spelling the T in `Cell<T> { v: T }`
 as Net, Bag or State caused false Rust refusals about interface position,
 a handler or a carrier respectively. It also reports Lean substituting Bag
@@ -56,7 +56,7 @@ A parser error or a missing module is never a successful negative test.
   Check the two negative diagnostics against `src/effects/mod.rs:436-455`.
   Imported and generic traits bypass local lift. See `tests/traits.rs:410-454`,
   `tests/generics.rs:187-226`, `src/lower/generics.rs:388-405` and
-  `src/lower.rs:263-281`. [#70](https://github.com/joshvera/vrai/pull/70)
+  `src/lower.rs:263-281`. [#70](https://github.com/vrai-lang/vrai/pull/70)
   proposes marking them too. On that branch require both twins to expose
   the same resolved send and pass discipline. Equal missing marks fail that target.
 * **fx-source** — Compare resolved bound occurrences as well as verdicts.

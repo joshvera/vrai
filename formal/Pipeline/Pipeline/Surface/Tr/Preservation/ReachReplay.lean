@@ -24,8 +24,8 @@ private theorem follow {a b ls} (p : Composed.Prog.Steps (sourceLine src) a ls b
 
 /-- Extract chronological labels without inventing a self-edge for
 Reachable's reflexive alternative. A genuine repeated edge still counts. -/
-private theorem reconstruct {ss e ps t} (v : Valid (graph ss e) "demo" src)
-    (c : Corresponds (graph ss e) src ps t) {r} (reach : sourceReach src r) :
+private theorem reconstruct {req : InputFile} {ss e ps t} (v : Valid (graphAt req ss e) req.key src)
+    (c : Corresponds (name := req.key) (graphAt req ss e) src ps t) {r} (reach : sourceReach src r) :
     ∃ n : Int, r = row "n" n ∧ ∃ ls, ∀ {more dst},
       Composed.Prog.Steps (sourceLine src) r more dst →
       Composed.Prog.Steps (sourceLine src) (row "n" 0) (ls ++ more) dst := by
@@ -59,8 +59,8 @@ private theorem reconstruct {ss e ps t} (v : Valid (graph ss e) "demo" src)
 
 /-- Specialize P to a single destination or to any source failure.
 The selected endpoint itself need not have a successful expansion. -/
-theorem Corresponds.reachable_end {ss e ps t} (c : Corresponds (graph ss e) src ps t)
-    (v : Valid (graph ss e) "demo" src) (P : Record → Prop) :
+theorem Corresponds.reachable_end {req : InputFile} {ss e ps t} (c : Corresponds (name := req.key) (graphAt req ss e) src ps t)
+    (v : Valid (graphAt req ss e) req.key src) (P : Record → Prop) :
     (∃ r, sourceReach src r ∧ P r) ↔ ∃ tr, SourceEnd src tr P := by
   constructor
   · rintro ⟨r,reach,hit⟩
@@ -76,9 +76,9 @@ theorem Corresponds.reachable_end {ss e ps t} (c : Corresponds (graph ss e) src 
 /-- One accepted translation. An independently reachable failure exists
 exactly when some clean replay refutes the local check. The separate
 error equivalence selects the failed origin, even with raw survivors. -/
-theorem Trace.reachable_replay {ss e ps xs} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) :
-    ∃ t, Corresponds (graph ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
+theorem Trace.reachable_replay {req : InputFile} {ss e ps xs} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ ExpansionAgreement src t.model.M ∧
       EndAgreement src t.model.M ∧
       ((∃ r, sourceReach src r ∧ expansion (successors src r) = none) ↔
         ∃ tr, CheckedEnd t.model.M tr (fun s =>
@@ -92,11 +92,11 @@ theorem Trace.reachable_replay {ss e ps xs} (trace : Trace ss e ps xs)
 
 /-- Keep the particular failing source state, even when other reachable
 states also fail. Neither a typed path nor an accepted verdict is assumed. -/
-theorem Trace.refute_at {ss e ps xs r} (trace : Trace ss e ps xs)
-    (v : Valid (graph ss e) "demo" src) (reach : sourceReach src r)
+theorem Trace.refute_at {req : InputFile} {ss e ps xs r} (trace : Trace ss e ps xs)
+    (v : Valid (graphAt req ss e) req.key src) (reach : sourceReach src r)
     (bad : predicate src.layout src.invariant r = some false ∨
       expansion (successors src r) = none ∨ expansion (successors src r) = some []) :
-    ∃ t tr, Corresponds (graph ss e) src ps t ∧ SourceEnd src tr (· = r) ∧
+    ∃ t tr, Corresponds (name := req.key) (graphAt req ss e) src ps t ∧ SourceEnd src tr (· = r) ∧
       clean t.model.M tr = true ∧ replayC t.model.M tr = true ∧ ¬ SafeC t.model.M := by
   obtain ⟨t,c,_,ends,_,_⟩ := trace.reachable_replay v
   obtain ⟨tr,start,ls,_,rev,path,rfl⟩ := (c.reachable_end v (· = r)).mp ⟨r,reach,rfl⟩

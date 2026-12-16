@@ -66,11 +66,11 @@ Update RFD0001 and the Lean definition together when the language changes.
 We will prove two general results. Both remain open. Define the input language and resource
 bounds independently of what the current translator happens to accept.
 
-1. [Translation completeness (#248)](https://github.com/joshvera/vrai/issues/248).
+1. [Translation completeness (#248)](https://github.com/vrai-lang/vrai/issues/248).
    Prove that every valid model in scope translates to a well-typed model. Account for every
    requested property and fairness condition. Today's `accept_iff` includes successful
    translation in the definition of acceptance, so it cannot establish this result.
-2. [Semantic preservation (#249)](https://github.com/joshvera/vrai/issues/249).
+2. [Semantic preservation (#249)](https://github.com/vrai-lang/vrai/issues/249).
    Prove that the typed model and the IR preserve the source behaviour specified independently
    of translation. Relate initial states, steps, constraints, errors, deadlocks and property
    outcomes. State what transfers in each direction for safety and counterexamples.
@@ -206,6 +206,23 @@ resolution to check that translation fails. Of 264 inventory models,
 **one** survives the two-action filter and has a coverage witness. The two
 imported test models are outside the inventory.
 
+**Experimental stateless model (#248).**
+[SumsEven.complete](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Model.lean)
+covers the original `specs/sums_even.spock mc` graph with variable integer
+bound and divisor. Given a successful recording check and the
+[table facts](../formal/Pipeline/Pipeline/Surface/Tr/SumsEven/Source.lean),
+it proves acceptance and exact typed output. The effective model supplies
+both reads of `MAX_NAT` and the two ordered assumptions. The second quantifies
+over an inclusive range and calls `even` with the bound variable added to itself.
+The result has no state actions, ignored requests or property errors.
+This proves translation only. It does not enumerate the
+range or establish either assumption.
+
+`experimental-sums-even` audits the theorem and exercises mutations, including
+a child overriding an inherited value. `whole-model-refusals` checks the
+parser graph and recording facts before counting this instance separately
+from the two-action filter. Synthetic models never enter the count.
+
 The [diagnostic](research/whole_model.py) records all applicable baseline
 structural refusals and feature families per model. It follows effective
 settings and reachable helper bodies. The 229 spec-count refusals comprise
@@ -264,7 +281,7 @@ theorem makes no claim about serial search order.
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
-([#255](https://github.com/joshvera/vrai/issues/255)). The view determines both which
+([#255](https://github.com/vrai-lang/vrai/issues/255)). The view determines both which
 steps count and whether a counting step is enabled. Until the translator supports a
 requested condition, report it explicitly and withhold temporal and refinement verdicts
 that depend on it. This applies even when the property list is empty.
@@ -277,13 +294,13 @@ That message alone does not prove that fair runs are impossible.
 In `refuted`, the bit really does stay off, which also violates the invariant that it is on.
 In `mixed`, one property holds and another is unsupported. Neither individual success
 justifies aggregate success. Closure under constraints and checking whether an implication's
-trigger can ever occur remain open in [#163](https://github.com/joshvera/vrai/issues/163).
+trigger can ever occur remain open in [#163](https://github.com/vrai-lang/vrai/issues/163).
 
 **Guards and arm order.** A false `require` disables the branch. An evaluation error
 remains an error. A `match` selects the first matching pattern. If that arm executes
 `require false`, a later wildcard cannot supply a successor. The
 [IR proof](../formal/Pipeline/Pipeline/Lowering/SimMatch.lean) covers patterns where the
-constructor alone decides the arm. The [source preservation cases](https://github.com/joshvera/vrai/issues/249#issuecomment-7660617212)
+constructor alone decides the arm. The [source preservation cases](https://github.com/vrai-lang/vrai/issues/249#issuecomment-7660617212)
 remain open. Agreement with the binary is empirical.
 
 ## Architecture
@@ -1370,7 +1387,7 @@ error.
 
 ## Shortcuts
 
-Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
+Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/vrai-lang/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
 
-- [#158](https://github.com/joshvera/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
-- [#175](https://github.com/joshvera/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.
+- [#158](https://github.com/vrai-lang/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
+- [#175](https://github.com/vrai-lang/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.
