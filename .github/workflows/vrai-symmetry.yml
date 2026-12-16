@@ -1,6 +1,8 @@
 name: Experimental symmetry reference
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/vrai-in-vrai]
 
 permissions:
   contents: read
