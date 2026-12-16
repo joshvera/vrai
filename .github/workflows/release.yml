@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   evidence:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     outputs:
       tag_oid: ${{ steps.verify.outputs.tag_oid }}
     steps:
@@ -50,7 +50,7 @@ jobs:
   publish:
     needs: evidence
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     environment: release
     permissions:
       actions: read
