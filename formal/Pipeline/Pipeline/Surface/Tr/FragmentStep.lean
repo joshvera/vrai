@@ -25,7 +25,15 @@ theorem apart_match {src} (v : Valid (graph x) "demo" src) : x ≠ "$s" := by
   exact (by decide +kernel : ¬ wellFormed (graph "$s")) v.2.1
 
 theorem arm_lookup (apart : x ≠ "$s") : armEnv x ("step." ++ x) = some .int := by
-  have ne : "step." ++ x ≠ "$s" := (generated_ne_source "s" "" "step" x).symm
+  -- Keep this concrete witness free of Classical.choice. The general
+  -- separation lemma uses String.toList_append, which depends on it.
+  have ne : "step." ++ x ≠ "$s" := by
+    intro h
+    have size := congrArg String.utf8ByteSize h
+    rw [String.utf8ByteSize_append] at size
+    change 5 + x.utf8ByteSize = 2 at size
+    rw [Nat.add_comm] at size
+    cases size
   simp [armEnv, localEnv, TyEnv.extend, ne]
 
 def localTerm (x : String) (apart : x ≠ "$s") : Tm .empty (armEnv x) .int :=
