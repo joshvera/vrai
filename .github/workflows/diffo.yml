@@ -19,7 +19,7 @@ env:
   DIFFO_REV: 3a06876e9373d8506e3dda5c1c077feba0cf0b1a
 jobs:
   ops:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
