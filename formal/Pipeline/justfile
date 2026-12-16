@@ -88,6 +88,8 @@ experimental-preservation:
     lake build Pipeline.Surface.Tr.Domains.Choice Pipeline.Surface.Tr.Domains.Universal
     lake env lean -j1 scripts/DomainsTest.lean
     just experimental-collections
+    lake build Pipeline.Surface.Tr.Whole.Actions
+    lake env lean -j1 scripts/WholeModelTest.lean | tee /dev/stderr | grep -Fx 'Verified 6 whole-model axiom reports'
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
