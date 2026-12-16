@@ -171,6 +171,21 @@ pub(crate) fn read_trace(
     Err(errors.into_iter().map(|d| d.in_file(path)).collect())
 }
 
+/// Reads a single JSON trace event line in explicit initial (`initial == true`) or step
+/// (`initial == false`) context for live/streaming sessions (e.g. `spockd` `session.push`).
+pub fn trace_json_event(
+    program: &Program,
+    path: &str,
+    text: &str,
+    line_number: u32,
+    initial: bool,
+) -> Result<Event, Diagnostic> {
+    let trimmed = text.trim();
+    let line = Line { text: trimmed, at: 0, number: line_number };
+    let reader = Reader::new(program, false);
+    reader.json_line(&line, initial).map_err(|d| d.in_file(path))
+}
+
 /// A line of a trace, trimmed, and where it is.
 pub(crate) struct Line<'t> {
     pub(crate) text: &'t str,
@@ -244,6 +259,8 @@ enum Given<'g> {
 
 struct Reader<'p> {
     program: &'p Program,
+    /// Memoized parsed JSON state field paths (`"x"`, `"pc[a]"`) reused across every event in a trace.
+    json_paths: std::cell::RefCell<std::collections::HashMap<String, std::rc::Rc<[PathStep]>>>,
     /// Whether a JSON line may have [`ORDER_KEYS`]: a log's, read with others.
     ordered: bool,
     /// Whether a line read so far is the system's own (`{"line": ..}`), and whether the
@@ -254,7 +271,13 @@ struct Reader<'p> {
 
 impl<'p> Reader<'p> {
     fn new(program: &'p Program, ordered: bool) -> Self {
-        Reader { program, ordered, mapped: Cell::new(false), first_mapped: Cell::new(false) }
+        Reader {
+            program,
+            ordered,
+            json_paths: Default::default(),
+            mapped: Cell::new(false),
+            first_mapped: Cell::new(false),
+        }
     }
 
     /// The trace of `events`, read by this reader.
@@ -613,6 +636,47 @@ impl<'p> Reader<'p> {
                 }
                 whole(Value::BitVec(bits))
             }
+            (ExprKind::Char(c), Type::Char) => whole(Value::Char(*c)),
+            (ExprKind::Str(s), Type::String) => whole(Value::String(s.clone())),
+            (_, Type::Rational) => {
+                let r = parse_text_rational(e).ok_or_else(|| expected("a Rational"))?;
+                whole(Value::Rational(r))
+            }
+            (ExprKind::Float(raw), Type::Float(ft)) => {
+                let v = spock_ir::float::parse_literal(raw, *ft)
+                    .map_err(|err| at.error(e.span, err))?;
+                if v.ty != *ft {
+                    return Err(expected(&format!("`{raw}` of type {}", v.ty)));
+                }
+                whole(Value::Float(v))
+            }
+            (ExprKind::Path(p), Type::Float(ft)) if p.segments.len() == 1 => {
+                let name = &p.last().text;
+                match parse_text_special_float(name, *ft, false) {
+                    Some(v) => whole(Value::Float(v)),
+                    None => Err(expected(&format!("`{name}`"))),
+                }
+            }
+            (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Float(ft)) => {
+                match &operand.kind {
+                    ExprKind::Float(raw) => {
+                        let v = spock_ir::float::parse_literal(raw, *ft)
+                            .map_err(|err| at.error(operand.span, err))?;
+                        if v.ty != *ft {
+                            return Err(expected(&format!("`{raw}` of type {}", v.ty)));
+                        }
+                        whole(Value::Float(v.negate()))
+                    }
+                    ExprKind::Path(p) if p.segments.len() == 1 => {
+                        let name = &p.last().text;
+                        match parse_text_special_float(name, *ft, true) {
+                            Some(v) => whole(Value::Float(v)),
+                            None => Err(expected(&format!("`-{name}`"))),
+                        }
+                    }
+                    _ => Err(expected("an expression")),
+                }
+            }
             (ExprKind::Unary { op: UnaryOp::Neg, operand }, Type::Int | Type::Range { .. }) => {
                 match operand.kind {
                     ExprKind::Int(n) => whole(Value::Int(-n)),
@@ -786,7 +850,9 @@ impl<'p> Reader<'p> {
     fn text_of(&self, e: &Expr) -> String {
         match &e.kind {
             ExprKind::Int(n) => n.to_string(),
-            ExprKind::BitVec(raw) => raw.clone(),
+            ExprKind::BitVec(raw) | ExprKind::Float(raw) => raw.clone(),
+            ExprKind::Char(c) => format!("{c:?}"),
+            ExprKind::Str(s) => format!("{s:?}"),
             ExprKind::Bool(b) => b.to_string(),
             ExprKind::Path(p) => p.last().text.clone(),
             ExprKind::Set(_) | ExprKind::Map(_) => "a set or a map".to_owned(),
@@ -824,10 +890,13 @@ impl<'p> Reader<'p> {
         else {
             return Ok(None);
         };
-        match object.remove("refused") {
-            None => return Ok(None),
-            Some(serde_json::Value::Bool(true)) => {}
-            Some(_) => return Err(fail("`refused` is `true` on a refused input".to_owned())),
+        let Some(refused) = object.remove("refused") else {
+            return Ok(None);
+        };
+        // Re-encoding the map below would erase duplicates, including nested ones.
+        check_no_duplicate_json_keys(line.text).map_err(fail)?;
+        if refused != serde_json::Value::Bool(true) {
+            return Err(fail("`refused` is `true` on a refused input".to_owned()));
         }
         if first {
             return Err(fail("a refused input comes after the initial state".to_owned()));
@@ -1079,9 +1148,15 @@ impl<'p> Reader<'p> {
     }
 
     /// The path a key of a JSON state names: a field, `x`, or a path, `pc[a]`.
-    fn json_path(&self, key: &str, span: Span) -> R<Vec<PathStep>> {
-        parse_path(key)
-            .map_err(|_| Diagnostic::new(span, format!("`{key}` isn't a field or a path")))
+    fn json_path(&self, key: &str, span: Span) -> R<std::rc::Rc<[PathStep]>> {
+        if let Some(cached) = self.json_paths.borrow().get(key) {
+            return Ok(cached.clone());
+        }
+        let parsed: std::rc::Rc<[PathStep]> = parse_path(key)
+            .map_err(|_| Diagnostic::new(span, format!("`{key}` isn't a field or a path")))?
+            .into();
+        self.json_paths.borrow_mut().insert(key.to_owned(), parsed.clone());
+        Ok(parsed)
     }
 
     /// What the JSON value `j`, at `path` of its line, says of a value of type `ty`.
@@ -1117,6 +1192,55 @@ impl<'p> Reader<'p> {
                 whole(Value::BitVec(bits))
             }
             (J::Bool(b), Type::Bool) => whole(Value::Bool(*b)),
+            (J::Number(n), Type::Float(ft)) => {
+                match spock_ir::float::parse_literal(&n.to_string(), *ft) {
+                    Ok(v) => whole(Value::Float(v)),
+                    Err(_) => Err(format!("{path}: expected {ft}, found {n}")),
+                }
+            }
+            (J::String(s), Type::Float(ft)) => match s.as_str() {
+                "NaN" => whole(Value::Float(spock_ir::float::FloatVal::nan(*ft))),
+                "Infinity" | "Inf" => {
+                    if *ft == spock_ir::float::FloatType::F8 {
+                        return Err(format!(
+                            "{path}: f8 (OCP E4M3FN) has no infinity representation"
+                        ));
+                    }
+                    whole(Value::Float(spock_ir::float::FloatVal::inf(*ft)))
+                }
+                "-Infinity" | "-Inf" => {
+                    if *ft == spock_ir::float::FloatType::F8 {
+                        return Err(format!(
+                            "{path}: f8 (OCP E4M3FN) has no infinity representation"
+                        ));
+                    }
+                    whole(Value::Float(spock_ir::float::FloatVal::neg_inf(*ft)))
+                }
+                _ => Err(format!("{path}: expected {ft}, found {s:?}")),
+            },
+            (J::String(s), Type::String) => whole(Value::String(s.clone())),
+            (J::String(s), Type::Rational) => {
+                let r = spock_ir::Rational::parse_decimal(s).ok_or_else(|| {
+                    format!("{path}: expected Rational (e.g. \"1/3\" or \"0.25\"), found {s:?}")
+                })?;
+                whole(Value::Rational(r))
+            }
+            (J::Number(n), Type::Rational) => {
+                let r = if let Some(i) = n.as_i64() {
+                    spock_ir::Rational::from_i64(i)
+                } else {
+                    spock_ir::Rational::parse_decimal(&n.to_string())
+                        .ok_or_else(|| format!("{path}: expected Rational, found {n}"))?
+                };
+                whole(Value::Rational(r))
+            }
+            (J::String(s), Type::Char) => {
+                let mut chars = s.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => whole(Value::Char(c)),
+                    _ => Err(format!("{path}: expected a single Unicode scalar Char, found {s:?}")),
+                }
+            }
             (J::Number(n), Type::Int | Type::Range { .. }) => match n.as_i64() {
                 Some(n) => whole(Value::Int(n)),
                 None => Err(expected()),
@@ -1357,6 +1481,37 @@ fn list_or(items: &[&str]) -> String {
     joined(items, "or")
 }
 
+fn parse_text_special_float(
+    name: &str,
+    ft: spock_ir::float::FloatType,
+    neg: bool,
+) -> Option<spock_ir::float::FloatVal> {
+    use spock_ir::float::{FloatType as FT, FloatVal};
+    let (kind, suffix) = if let Some(rest) = name.strip_prefix("NaN") {
+        ("NaN", rest)
+    } else if let Some(rest) = name.strip_prefix("Inf") {
+        ("Inf", rest)
+    } else {
+        ("Inf", name.strip_prefix("Infinity")?)
+    };
+    let parsed_ty = match suffix {
+        "" => ft,
+        "f8" => FT::F8,
+        "f16" => FT::F16,
+        "f32" => FT::F32,
+        "f64" => FT::F64,
+        _ => return None,
+    };
+    if parsed_ty != ft {
+        return None;
+    }
+    match kind {
+        "NaN" if !neg => Some(FloatVal::nan(ft)),
+        "Inf" if ft != FT::F8 => Some(if neg { FloatVal::neg_inf(ft) } else { FloatVal::inf(ft) }),
+        _ => None,
+    }
+}
+
 fn joined(items: &[&str], last: &str) -> String {
     let mut out = String::new();
     for (i, item) in items.iter().enumerate() {
@@ -1373,15 +1528,16 @@ fn joined(items: &[&str], last: &str) -> String {
 /// Rejects duplicate keys anywhere in a valid JSON text, since `serde_json::Map` silently
 /// keeps only the last value.
 pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
+    use std::borrow::Cow;
     use std::collections::HashSet;
 
-    enum Frame {
-        Object { expect_key: bool, keys: HashSet<String> },
+    enum Frame<'a> {
+        Object { expect_key: bool, keys: HashSet<Cow<'a, str>> },
         Array,
     }
 
     let bytes = text.as_bytes();
-    let mut stack: Vec<Frame> = Vec::new();
+    let mut stack: Vec<Frame<'_>> = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -1412,12 +1568,16 @@ pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
             }
             b'"' => {
                 let start = i;
+                let mut has_escape = false;
+                let mut closed = false;
                 i += 1;
                 while i < bytes.len() {
                     if bytes[i] == b'\\' {
+                        has_escape = true;
                         i += 2;
                     } else if bytes[i] == b'"' {
                         i += 1;
+                        closed = true;
                         break;
                     } else {
                         i += 1;
@@ -1426,16 +1586,84 @@ pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
                 if let Some(Frame::Object { expect_key, keys }) = stack.last_mut()
                     && *expect_key
                 {
-                    let key: String =
-                        serde_json::from_str(text.get(start..i).ok_or("invalid JSON key")?)
-                            .map_err(|e| format!("invalid JSON key: {e}"))?;
-                    if !keys.insert(key.clone()) {
+                    let key: Cow<'_, str> = if !has_escape && closed {
+                        Cow::Borrowed(&text[start + 1..i - 1])
+                    } else {
+                        let end = i.min(bytes.len());
+                        let decoded: String =
+                            serde_json::from_str(text.get(start..end).ok_or("invalid JSON key")?)
+                                .map_err(|e| format!("invalid JSON key: {e}"))?;
+                        Cow::Owned(decoded)
+                    };
+                    if keys.contains(&key) {
                         return Err(format!("duplicate JSON key `{key}`"));
                     }
+                    keys.insert(key);
                 }
             }
             _ => i += 1,
         }
     }
     Ok(())
+}
+
+/// Parses a Spock text-trace expression as a `Rational` (`1/3`, `-1/3`, `-0.5`, `-2`, `0.25`, `42`).
+fn parse_text_rational(e: &Expr) -> Option<spock_ir::Rational> {
+    use spock_syntax::ast::BinaryOp;
+    fn parse_signed_int(e: &Expr) -> Option<i128> {
+        match &e.kind {
+            ExprKind::Int(n) => Some(*n as i128),
+            ExprKind::Unary { op: UnaryOp::Neg, operand } => {
+                parse_signed_int(operand)?.checked_neg()
+            }
+            _ => None,
+        }
+    }
+    match &e.kind {
+        ExprKind::Int(n) => Some(spock_ir::Rational::from_i64(*n)),
+        ExprKind::Float(raw) => spock_ir::Rational::parse_decimal(raw),
+        ExprKind::Unary { op: UnaryOp::Neg, operand } => {
+            parse_text_rational(operand)?.checked_neg()
+        }
+        ExprKind::Binary { op: BinaryOp::Div, lhs, rhs } => {
+            let num = parse_signed_int(lhs)?;
+            let den = parse_signed_int(rhs)?;
+            spock_ir::Rational::new(num, den)
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod strict_probe_tests {
+    #[test]
+    fn strict_probe_rejects_duplicate_keys_before_normalization() {
+        let source = "struct S { x: Int }
+impl S {
+    action init() -> S { S { x: 0 } }
+    action take(self, n: Int) -> S { S { x: n } }
+    action next(self) -> S { self.take(1) }
+}
+model m { init = S::init; next = S::next; }";
+        let program = crate::load("probe.spock", source, None).expect("probe model");
+        let read = |probe: &str| {
+            let text = format!("{{\"state\":{{\"x\":0}}}}\n{probe}\n");
+            crate::strict_trace(&program, "probe.jsonl", &text)
+        };
+        let (trace, probes) = read(r#"{"refused":true,"action":"S::take","args":[1]}"#)
+            .expect("a refusal after the initial state is valid");
+        assert_eq!(trace.events.len(), 1);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].after, 1);
+        for (probe, key) in [
+            (r#"{"refused":true,"action":"bad","action":"S::take","args":[1]}"#, "action"),
+            (r#"{"refused":true,"action":"bad","\u0061ction":"S::take","args":[1]}"#, "action"),
+            (r#"{"refused":false,"refused":true,"action":"S::take","args":[1]}"#, "refused"),
+            (r#"{"refused":true,"action":"S::take","args":[{"n":1,"n":2}]}"#, "n"),
+        ] {
+            let errors = read(probe).expect_err("duplicate key in a strict probe");
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].message, format!("duplicate JSON key `{key}`"));
+        }
+    }
 }

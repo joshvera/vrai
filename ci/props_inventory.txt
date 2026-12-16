@@ -14,7 +14,7 @@
 # C7 | 1 | 0 1 0 0 | 0 0 1 0 | trace examples (sensor_trace and ewd998_chan trace)
 # C8 | 1 | 0 0 0 1 | 0 0 0 1 | pinned redb model
 # C9 | 8 | 0 0 0 8 | 0 0 0 8 | pinned raft-rs models
-# C10 | 4 | 1 0 0 3 | 1 0 0 3 | pinned consensus, byte-identical to specs/consensus.spock
+# C10 | 4 | 1 0 0 3 | 1 0 0 3 | pinned consensus, exact 0.18 migration in specs/consensus.spock
 # claims | entry model [bindings=SHA256] | requested property | Lean | Rust | gaps
 C1,C4,C5,C6 | examples/effects/token_ring.spock bag bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::at_most_one | omitted | omitted | -
 C1,C4,C5,C6 | examples/effects/token_ring.spock fifo bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::at_most_one | omitted | omitted | -

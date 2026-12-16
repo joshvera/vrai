@@ -394,14 +394,14 @@ initializer last. The impl occupies the capture witness's byte range. -/
 def orderedMethods : ImplItem :=
   { methods "__s" with items := [
     ⟨false, .action, ident "step" 57, none, [.mk (ident "s" 62) (ty "S" 65) ⟨62,66⟩],
-      ty "S" 71, .mk [] (ref "s" 75) ⟨73,78⟩, ⟨50,78⟩⟩,
+      ty "S" 71, .mk [] (ref "s" 75) ⟨73,78⟩, ⟨50,78⟩, []⟩,
     ⟨false, .fn, ident "allowed" 86, receiver 94, [], ty "Bool" 103,
-      .mk [] (.mk (.unary .not (.mk (.bool false) ⟨111,116⟩)) ⟨110,116⟩) ⟨108,118⟩, ⟨83,118⟩⟩,
+      .mk [] (.mk (.unary .not (.mk (.bool false) ⟨111,116⟩)) ⟨110,116⟩) ⟨108,118⟩, ⟨83,118⟩, []⟩,
     ⟨false, .fn, ident "safe" 126, receiver 131, [], ty "Bool" 140,
       .mk [] (.mk (.unary .not (.mk (.unary .not (.mk (.bool true) ⟨149,153⟩)) ⟨148,153⟩))
-        ⟨147,153⟩) ⟨145,155⟩, ⟨123,155⟩⟩,
+        ⟨147,153⟩) ⟨145,155⟩, ⟨123,155⟩, []⟩,
     ⟨false, .action, ident "start" 167, none, [], ty "S" 178,
-      .mk [] (ret 182 192 (.mk (.int 0) ⟨189,190⟩)) ⟨180,194⟩, ⟨160,194⟩⟩] }
+      .mk [] (ret 182 192 (.mk (.int 0) ⟨189,190⟩)) ⟨180,194⟩, ⟨160,194⟩, []⟩] }
 
 def orderedGraph := withMethods orderedMethods
 

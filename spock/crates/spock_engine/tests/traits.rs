@@ -1,16 +1,19 @@
 //! End-to-end model-checking tests for traits, opaque `any Trait` fields, multi-impl model
 //! expansion, and linearity (`&self` vs `self`) across both CPU and VM backends.
 //!
-//! For local non-generic effects, the front end substitutes
-//! the model's handler before lowering (`spock_types::effects`), so the program has no opaque
-//! field and its handler operations carry op marks. SROA, COI and POR therefore leave such a
-//! program as it is; the engine lays the handler struct out as its fields instead.
+//! Compare plain opaque traits with Vrai effects. Handler flattening must preserve
+//! the commit points of inlined operations, while trait leaves stay opaque.
 
 mod common;
 
-use spock_engine::Outcome;
+use spock_engine::{Options, Outcome};
 
 use common::{check_both, load};
+
+// Keep the unreduced control independent of either engine's defaults.
+fn exact_options(workers: usize) -> Options {
+    Options { workers, coi: false, por: false, ..Options::default() }
+}
 
 const TOKEN_RING: &str = "
 const N: Int;
@@ -128,23 +131,44 @@ model strict {
 }
 ";
 
+fn trait_ring() -> String {
+    TOKEN_RING.replacen("effect Net {", "trait Net {", 1)
+}
+
 #[test]
 fn trait_implementations_check_independently_on_both_backends() {
+    for source in [TOKEN_RING, &trait_ring()] {
+        check_implementations(source);
+    }
+}
+
+fn check_implementations(source: &str) {
     // Safety (`one_token`) holds for BOTH GoodNet and ShittyNet.
-    let good = check_both(&load(TOKEN_RING, "ring[Net=GoodNet]"));
+    let p_good = load(source, "ring[Net=GoodNet]");
+    let p_shitty = load(source, "ring[Net=ShittyNet]");
+    let good = check_both(&p_good);
     assert_eq!(good.outcome, Outcome::Ok);
     assert_eq!(good.distinct, 6);
 
-    let shitty = check_both(&load(TOKEN_RING, "ring[Net=ShittyNet]"));
+    let shitty = check_both(&p_shitty);
     assert_eq!(shitty.outcome, Outcome::Ok);
-    // ShittyNet explores retries 0, 1, 2 + dropped flag => strictly more distinct states.
-    assert!(shitty.distinct > good.distinct, "shitty={} good={}", shitty.distinct, good.distinct);
+    // Exact exploration keeps retries and dropped. COI collapses both dead fields.
+    for workers in [1, 4] {
+        let exact = exact_options(workers);
+        let full = spock_engine::check(&p_shitty, &exact);
+        let reduced = spock_engine::check(&p_shitty, &Options { coi: true, ..exact });
+        assert_eq!(full.outcome, Outcome::Ok);
+        assert!(full.distinct > good.distinct);
+        assert_eq!((reduced.outcome, reduced.distinct), (Outcome::Ok, good.distinct));
+        let expected = if Options::default().coi { reduced.distinct } else { full.distinct };
+        assert_eq!(shitty.distinct, expected);
+    }
 
     // `no_retries` passes on GoodNet, and FAILS on ShittyNet!
-    let strict_good = check_both(&load(TOKEN_RING, "strict[Net=GoodNet]"));
+    let strict_good = check_both(&load(source, "strict[Net=GoodNet]"));
     assert_eq!(strict_good.outcome, Outcome::Ok);
 
-    let strict_shitty = check_both(&load(TOKEN_RING, "strict[Net=ShittyNet]"));
+    let strict_shitty = check_both(&load(source, "strict[Net=ShittyNet]"));
     assert!(
         matches!(strict_shitty.outcome, Outcome::InvariantViolated { ref name, .. } if name == "State::no_retries"),
         "expected no_retries violation on ShittyNet, got {:?}",
@@ -238,6 +262,13 @@ fn wrapper_impl_composes_over_inner_concrete_impl() {
         }
     ";
 
+    check_wrapper(src);
+    let plain = src.replacen("effect Db {", "trait Db {", 1);
+    assert_ne!(plain, src);
+    check_wrapper(&plain);
+}
+
+fn check_wrapper(src: &str) {
     let mem = check_both(&load(src, "app[Db=Mem]"));
     assert_eq!(mem.outcome, Outcome::Ok);
 
@@ -262,6 +293,12 @@ fn wrapper_impl_composes_over_inner_concrete_impl() {
 
 #[test]
 fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
+    let plain = load(&trait_ring(), "strict[Net=ShittyNet]");
+    let flat = spock_ir::sroa::flatten_opaque_fields(&plain).expect("ShittyNet flattens");
+    assert_eq!(flat.program.state_fields().len(), 4);
+    assert_eq!(flat.program.opaque_fields, vec![(1, 0), (2, 0)]);
+    check_unflattened(&plain);
+
     let prog = load(TOKEN_RING, "strict[Net=ShittyNet]");
     // The handler is an effect's (F0014): SROA flattens it as an opaque trait field, its
     // leaves plain fields, and leaves a commit point for each operation it inlines.
@@ -273,14 +310,20 @@ fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
         "commit points stand for the inlined operations"
     );
 
+    check_unflattened(&prog);
+}
+
+fn check_unflattened(prog: &spock_ir::Program) {
     // Unflattened report on violation preserves exact 3-field State with nested ShittyNet struct.
-    let rep = check_both(&prog);
+    let rep = check_both(prog);
     match &rep.outcome {
         Outcome::InvariantViolated { name, trace } => {
             assert_eq!(name, "State::no_retries");
             for st in trace {
                 assert_eq!(st.fields.len(), 3);
-                assert!(matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2));
+                assert!(
+                    matches!(st.fields[1], spock_ir::Value::Struct(_, ref fs) if fs.len() == 2)
+                );
             }
         }
         other => panic!("expected no_retries violation, got {other:?}"),
@@ -289,14 +332,21 @@ fn sroa_flattens_opaque_traits_and_preserves_exact_counts_and_traces() {
 
 #[test]
 fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
-    use spock_engine::{Backend, Options, check_on};
+    check_projection(TOKEN_RING, spock_ir::sroa::flatten_with_handlers);
+    check_projection(&trait_ring(), spock_ir::sroa::flatten_opaque_fields);
+}
+
+fn check_projection(
+    source: &str,
+    flatten: fn(&spock_ir::Program) -> Option<spock_ir::sroa::FlattenedProgram>,
+) {
+    use spock_engine::{Backend, check_on};
 
     // 1. `ring[Net=ShittyNet]`: BOTH `retries: 0..=2` and `net$dropped: 0..=1` are dead
     //    (in `ring`, only `one_token` is checked, not `no_retries`). COI projects both away
     //    and cuts distinct states dramatically while preserving `Outcome::Ok`.
-    let ring_shitty = load(TOKEN_RING, "ring[Net=ShittyNet]");
-    let flat_ring =
-        spock_ir::sroa::flatten_with_handlers(&ring_shitty).expect("sroa flattens ShittyNet");
+    let ring_shitty = load(source, "ring[Net=ShittyNet]");
+    let flat_ring = flatten(&ring_shitty).expect("sroa flattens ShittyNet");
     let coi_ring =
         spock_ir::coi::project_dead_fields(&flat_ring.program).expect("coi projects dead fields");
     assert!(
@@ -307,8 +357,8 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
     );
     coi_ring.program.validate().expect("COI program validates");
 
-    let base_opts = Options { workers: 1, ..Options::default() };
-    let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
+    let base_opts = exact_options(1);
+    let coi_opts = Options { coi: true, ..exact_options(1) };
     let base_ring = check_on(&ring_shitty, &base_opts, Backend::MachineCode);
     let red_ring = check_on(&ring_shitty, &coi_opts, Backend::MachineCode);
     assert!(matches!(base_ring.outcome, Outcome::Ok));
@@ -322,11 +372,10 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
 
     // 2. `strict[Net=ShittyNet]`: `net$dropped: 0..=1` is dead, `retries` is read by `no_retries`.
     //    COI must eliminate `net$dropped`, catch `State::no_retries`, and replay a real nested trace.
-    let shitty = load(TOKEN_RING, "strict[Net=ShittyNet]");
-    let flat_shitty =
-        spock_ir::sroa::flatten_with_handlers(&shitty).expect("sroa flattens ShittyNet");
-    let coi_shitty = spock_ir::coi::project_dead_fields(&flat_shitty.program)
-        .expect("coi projects net$dropped");
+    let shitty = load(source, "strict[Net=ShittyNet]");
+    let flat_shitty = flatten(&shitty).expect("sroa flattens ShittyNet");
+    let coi_shitty =
+        spock_ir::coi::project_dead_fields(&flat_shitty.program).expect("coi projects net$dropped");
     assert!(
         coi_shitty.dead_fields.iter().any(|n| n.ends_with("dropped")),
         "expected dead subfield `dropped`, got {:?}",
@@ -356,7 +405,7 @@ fn coi_projects_dead_trait_subfields_and_replays_concrete_counterexamples() {
 
 #[test]
 fn por_reduces_disjoint_trait_pipelines_and_preserves_violations_deadlocks_and_c3_cycles() {
-    use spock_engine::{Backend, Options, check_on};
+    use spock_engine::{Backend, check_on};
 
     // 1. C3-BFS ignoring-problem test: independent invisible cycle `a: 0 <-> 1` alongside a
     //    buggy action `b = true` violating `inv: !self.b`. Without C3-BFS, POR would ignore `b`.
@@ -372,8 +421,8 @@ impl State {
 model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
 "#;
     let p_cycle = load(cycle_bug, "m");
-    let por_opts = Options { workers: 1, por: true, ..Options::default() };
-    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::default() };
+    let por_opts = Options { por: true, ..exact_options(1) };
+    let red_opts = Options { coi: true, por: true, ..exact_options(1) };
     for (label, opts) in [("por", &por_opts), ("reduce", &red_opts)] {
         for backend in [Backend::MachineCode, Backend::Vm] {
             let rep = check_on(&p_cycle, opts, backend);
@@ -399,33 +448,63 @@ impl State {
 model m { init = State::init; next = State::next; invariants = [State::ok]; deadlock = true; }
 "#;
     let p_dead = load(deadlock_spec, "m");
-    let base_dead = check_on(&p_dead, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
+    let base_dead = check_on(&p_dead, &exact_options(1), Backend::MachineCode);
     let por_dead = check_on(&p_dead, &por_opts, Backend::MachineCode);
     let red_dead = check_on(&p_dead, &red_opts, Backend::MachineCode);
     assert!(matches!(base_dead.outcome, Outcome::Deadlock { .. }));
     assert!(matches!(por_dead.outcome, Outcome::Deadlock { .. }));
     assert!(matches!(red_dead.outcome, Outcome::Deadlock { .. }));
+    assert_eq!(
+        por_dead.outcome, base_dead.outcome,
+        "POR deadlock violation must report the exact shortest trace and step names"
+    );
+    assert_eq!(por_dead.distinct, base_dead.distinct);
+
+    // 3. Check exact counts before exercising POR on the two independent pipelines.
+    let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
+    for (model, states) in [("dual_8", 972), ("dual_50", 31_212)] {
+        let dual = load(dual_src, model);
+        let r = check_on(&dual, &exact_options(1), Backend::MachineCode);
+        assert_eq!((r.outcome, r.distinct), (Outcome::Ok, states), "{model}");
+    }
+
+    let p_dual = load(dual_src, "dual_20");
+    let base_dual = check_on(&p_dual, &exact_options(1), Backend::MachineCode);
+    let por_dual = check_on(&p_dual, &por_opts, Backend::MachineCode);
+    let por_dual_vm = check_on(&p_dual, &por_opts, Backend::Vm);
+    assert_eq!((base_dual.outcome, base_dual.distinct), (Outcome::Ok, 5_292), "dual_20");
+    assert!(matches!(por_dual.outcome, Outcome::Ok));
+    assert_eq!(por_dual_vm.outcome, Outcome::Ok);
+    assert_eq!(por_dual.distinct, por_dual_vm.distinct);
+    assert_eq!(por_dual.generated, por_dual_vm.generated);
     assert!(
-        por_dead.distinct < base_dead.distinct,
-        "POR must reduce deadlock search states ({} < {})",
-        por_dead.distinct,
-        base_dead.distinct
+        por_dual.distinct * 10 <= base_dual.distinct,
+        "POR must reduce dual_20 by >=10x ({} vs {})",
+        por_dual.distinct,
+        base_dual.distinct
     );
 
-    // 3. Two fields of one plain trait (`left` and `right: any Pipeline`)
-    //    check, with Leo's state counts.
-    let dual_src = include_str!("../../../bench/traits/dual_pipeline_traits.spock");
-    for (model, states) in [("dual_8", 972), ("dual_20", 5_292), ("dual_50", 31_212)] {
-        let dual = load(dual_src, model);
-        let r = check_on(&dual, &Options { workers: 1, ..Options::default() }, Backend::MachineCode);
-        assert_eq!((r.outcome, r.distinct), (Outcome::Ok, states), "{model}");
+    // Buggy version of dual_8 (`rounds <= 1` violated at round 2):
+    assert_eq!(dual_src.matches("self.rounds <= 2").count(), 1);
+    let dual_bug_src = dual_src.replace("self.rounds <= 2", "self.rounds <= 1");
+    let p_dual_bug = load(&dual_bug_src, "dual_8");
+    let por_bug = check_on(&p_dual_bug, &por_opts, Backend::MachineCode);
+    match &por_bug.outcome {
+        Outcome::InvariantViolated { name, trace } => {
+            assert_eq!(name, "State::rounds_bounded");
+            assert!(!trace.is_empty());
+            for st in trace {
+                assert_eq!(st.fields.len(), 5, "trace must have unflattened 5-field State");
+            }
+        }
+        other => panic!("POR must catch rounds_bounded violation: {other:?}"),
     }
 }
 
 #[test]
 fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
+    use spock_engine::{Backend, check_on};
     use std::path::PathBuf;
-    use spock_engine::{Backend, Options, check_on};
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let cases: &[(&str, Option<&str>)] = &[
@@ -435,8 +514,10 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
         ("specs/simple.spock", None),
         ("bench/traits/token_ring_traits.spock", Some("ring_shitty")),
         ("bench/traits/token_ring_traits.spock", Some("ring_audited")),
+        ("bench/traits/task_app_db_net.spock", Some("app_flaky_3")),
         ("bench/traits/two_phase_traits.spock", Some("four_rms_audited")),
         ("bench/traits/kv_rpc_traits.spock", Some("kv_3")),
+        ("bench/traits/dual_pipeline_traits.spock", Some("dual_8")),
     ];
     let tag = |o: &Outcome| match o {
         Outcome::Ok => "ok".to_owned(),
@@ -447,10 +528,10 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
         Outcome::TemporalViolated { name, .. } => format!("temp:{name}"),
         Outcome::Error { message, .. } => format!("err:{message}"),
     };
-    let exact_opts = Options { workers: 2, ..Options::default() };
-    let coi_opts = Options { workers: 2, coi: true, ..Options::default() };
-    let por_opts = Options { workers: 1, por: true, ..Options::default() };
-    let red_opts = Options { workers: 1, coi: true, por: true, ..Options::default() };
+    let exact_opts = exact_options(2);
+    let coi_opts = Options { coi: true, ..exact_options(2) };
+    let por_opts = Options { por: true, ..exact_options(1) };
+    let red_opts = Options { coi: true, por: true, ..exact_options(1) };
 
     for &(rel, model) in cases {
         let path = root.join(rel);
@@ -479,11 +560,11 @@ fn coi_and_por_match_exact_bfs_outcomes_across_corpus_and_trait_benchmarks() {
 
 #[test]
 fn coi_and_por_adversarial_edge_cases() {
-    use spock_engine::{Backend, Options, check_on};
+    use spock_engine::{Backend, check_on};
 
-    let exact_opts = Options { workers: 1, ..Options::default() };
-    let coi_opts = Options { workers: 1, coi: true, ..Options::default() };
-    let por_opts = Options { workers: 1, por: true, ..Options::default() };
+    let exact_opts = exact_options(1);
+    let coi_opts = Options { coi: true, ..exact_options(1) };
+    let por_opts = Options { por: true, ..exact_options(1) };
 
     // 1. Fallible `let` whose binding is only written to a dead `Int` field (or unused):
     //    COI MUST NOT delete the fallible `let` and hide the division-by-zero runtime error!
@@ -503,7 +584,11 @@ model m { init = State::init; next = State::next; invariants = [State::inv]; dea
     let b1 = check_on(&p1, &exact_opts, Backend::MachineCode);
     let c1 = check_on(&p1, &coi_opts, Backend::MachineCode);
     assert!(matches!(b1.outcome, Outcome::Error { .. }), "exact must fail: {:?}", b1.outcome);
-    assert!(matches!(c1.outcome, Outcome::Error { .. }), "COI must preserve div/0: {:?}", c1.outcome);
+    assert!(
+        matches!(c1.outcome, Outcome::Error { .. }),
+        "COI must preserve div/0: {:?}",
+        c1.outcome
+    );
 
     // 2. Dead field guarding a branch that raises a runtime error (`1 / 0`):
     //    COI MUST mark `dead` live because it controls reachability of the error!
@@ -577,8 +662,7 @@ impl State {
 model m { init = State::init; next = State::next; invariants = [State::inv]; deadlock = false; }
 "#;
     let p4 = load(bounded_por, "m");
-    let por_bounded =
-        Options { workers: 1, por: true, max_distinct: Some(3), ..Options::default() };
+    let por_bounded = Options { max_distinct: Some(3), ..por_opts };
     let r4 = check_on(&p4, &por_bounded, Backend::MachineCode);
     assert!(
         matches!(&r4.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"),
@@ -587,7 +671,9 @@ model m { init = State::init; next = State::next; invariants = [State::inv]; dea
     );
     // Unbounded POR still catches it AND reduces states when safe.
     let r4_unbounded = check_on(&p4, &por_opts, Backend::MachineCode);
-    assert!(matches!(&r4_unbounded.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv"));
+    assert!(
+        matches!(&r4_unbounded.outcome, Outcome::InvariantViolated { name, .. } if name == "State::inv")
+    );
 
     // 5. `inductive` invariant referencing an auxiliary field NOT in `invariants`:
     //    COI MUST keep `aux` live and only drop genuinely dead `noise`.
@@ -616,7 +702,81 @@ model m {
     let p5 = load(ind_aux, "m");
     let coi5 = spock_ir::coi::project_dead_fields(&p5).expect("expected `noise` to be dead");
     assert_eq!(coi5.dead_fields, vec!["noise"]);
-    assert_eq!(coi5.live_fields, vec![0, 1], "`live` and `aux` must both stay live for `inductive`");
+    assert_eq!(
+        coi5.live_fields,
+        vec![0, 1],
+        "`live` and `aux` must both stay live for `inductive`"
+    );
+}
+
+#[test]
+fn por_violation_reports_shortest_trace_with_exact_action_names() {
+    use spock_engine::{Backend, check_on};
+    // Reproducer from #58: independent `inc_b` is chosen as the POR ample set, so without
+    // re-running exact BFS on violation, POR produces a 6-state trace with wrong step names.
+    let src = r#"
+struct State {
+    a: 0..=3,
+    b: 0..=3,
+}
+
+impl State {
+    action init() -> State { State { a: 0, b: 0 } }
+
+    action inc_a(self) -> State {
+        require self.a < 3;
+        Self { ..self, a: self.a + 1 }
+    }
+
+    action inc_b(self) -> State {
+        require self.b < 3;
+        Self { ..self, b: self.b + 1 }
+    }
+
+    action next(self) -> State {
+        any {
+            self.inc_a(),
+            self.inc_b(),
+        }
+    }
+
+    fn a_below_two(self) -> Bool { self.a < 2 }
+}
+
+model bug {
+    init = State::init;
+    next = State::next;
+    invariants = [State::a_below_two];
+    deadlock = false;
+}
+"#;
+    let prog = load(src, "bug");
+    let exact_opts = exact_options(1);
+    let por_opts = Options { por: true, ..exact_options(1) };
+    let red_opts = Options { coi: true, por: true, ..exact_options(1) };
+
+    for backend in [Backend::MachineCode, Backend::Vm] {
+        let exact = check_on(&prog, &exact_opts, backend);
+        let por = check_on(&prog, &por_opts, backend);
+        let red = check_on(&prog, &red_opts, backend);
+
+        let Outcome::InvariantViolated { name, trace } = &por.outcome else {
+            panic!("{backend:?}: expected invariant violation, got {:?}", por.outcome);
+        };
+        assert_eq!(name, "State::a_below_two");
+        assert_eq!(trace.len(), 3, "{backend:?}: expected shortest 3-state trace, got {trace:?}");
+        let action_names: Vec<Option<&str>> = trace
+            .iter()
+            .map(|s| s.action.map(|id| prog.actions[id.0 as usize].name.as_str()))
+            .collect();
+        assert_eq!(action_names, vec![None, Some("State::inc_a"), Some("State::inc_a")]);
+        assert_eq!(por.outcome, exact.outcome, "{backend:?}: POR outcome must match exact");
+        assert_eq!(
+            (por.distinct, por.generated, por.depth),
+            (exact.distinct, exact.generated, exact.depth)
+        );
+        assert_eq!(red.outcome, exact.outcome, "{backend:?}: COI+POR outcome must match exact");
+    }
 }
 
 /// Effect models whose handler SROA flattens, with a dead handler counter for COI and an
@@ -626,9 +786,9 @@ const COMMIT: &str = include_str!("effect_reduce/commit.spock");
 
 #[test]
 fn reductions_keep_the_commit_check_on_effect_models() {
-    use spock_engine::{Backend, Options, check_on};
+    use spock_engine::{Backend, check_on};
 
-    let exact = Options { workers: 1, ..Options::default() };
+    let exact = exact_options(1);
     let modes = [
         ("coi", Options { coi: true, ..exact }),
         ("por", Options { por: true, ..exact }),
@@ -638,24 +798,43 @@ fn reductions_keep_the_commit_check_on_effect_models() {
         let prog = spock_types::load("commit.spock", COMMIT, Some(model))
             .unwrap_or_else(|d| panic!("{}", d.render("commit.spock", COMMIT)));
         assert!(spock_ir::sroa::flatten_with_handlers(&prog).is_some(), "{model}");
-        let base = check_both(&prog);
-        match (model, &base.outcome) {
+        let base = check_on(&prog, &exact, Backend::MachineCode);
+        let ordinary = check_both(&prog);
+        match (model, &ordinary.outcome) {
             ("ok", Outcome::Ok) => {}
             (_, Outcome::Error { message, .. })
                 if model != "ok"
-                    && message.contains(&format!("State::deliver_{model} did Net.recv and then took no step")) => {}
+                    && message.contains(&format!(
+                        "State::deliver_{model} did Net.recv and then took no step"
+                    )) => {}
             other => panic!("{model}: {other:?}"),
         }
+        let same_outcome = |other: &Outcome| match (&base.outcome, other) {
+            (Outcome::Error { message: a, .. }, Outcome::Error { message: b, .. }) => a == b,
+            (a, b) => a == b,
+        };
+        assert!(
+            same_outcome(&ordinary.outcome),
+            "{model}: {:?} vs {:?}",
+            base.outcome,
+            ordinary.outcome
+        );
         for (mode, opts) in &modes {
             for backend in [Backend::MachineCode, Backend::Vm] {
                 let red = check_on(&prog, opts, backend);
-                let same = match (&base.outcome, &red.outcome) {
-                    (Outcome::Error { message: a, .. }, Outcome::Error { message: b, .. }) => a == b,
-                    (a, b) => a == b,
-                };
-                assert!(same, "{model} {mode}: {:?} vs {:?}", base.outcome, red.outcome);
+                assert!(
+                    same_outcome(&red.outcome),
+                    "{model} {mode}: {:?} vs {:?}",
+                    base.outcome,
+                    red.outcome
+                );
                 if base.outcome == Outcome::Ok {
-                    assert!(red.distinct < base.distinct, "{model} {mode}: {} vs {}", red.distinct, base.distinct);
+                    assert!(
+                        red.distinct < base.distinct,
+                        "{model} {mode}: {} vs {}",
+                        red.distinct,
+                        base.distinct
+                    );
                 }
             }
         }

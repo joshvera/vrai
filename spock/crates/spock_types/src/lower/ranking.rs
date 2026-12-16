@@ -407,7 +407,7 @@ impl<'a> Lowerer<'a> {
                     let ExprKind::Seq(levels) = &levels.value.kind else {
                         return err(levels.value.span, SHAPE);
                     };
-                    let (name, callable) = self.callable(&guard.value, "a case's guard")?;
+                    let (name, callable) = self.state_callback(&guard.value, "a case's guard")?;
                     match callable {
                         Callable::Fn { id, params, ret } if params == [state] && ret == bool_ty => {
                             (Some(id), levels)
@@ -469,7 +469,7 @@ impl<'a> Lowerer<'a> {
             ExprKind::Int(v) if *v >= 0 => Rank::Lit(*v),
             ExprKind::Int(_) => return err(rank.span, "a rank is not negative"),
             _ => {
-                let (name, callable) = self.callable(rank, "a rank")?;
+                let (name, callable) = self.state_callback(rank, "a rank")?;
                 match callable {
                     Callable::Fn { id, params, ret }
                         if params == [state]

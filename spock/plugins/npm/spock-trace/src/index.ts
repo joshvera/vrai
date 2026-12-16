@@ -1,5 +1,6 @@
 export { captureConsole, createOtelSpanProcessor, defaultRecordMapper } from "./adapters.js";
 export { findSpockBinary } from "./binary.js";
+export { createCoverageTracker } from "./coverage.js";
 export {
   DUMP_ENV,
   DriveFailure,
@@ -9,14 +10,49 @@ export {
   refused,
   took,
   unsupported,
+  createDriveDispatcher,
+  runDrive,
+  serveDrive,
+  stripActionQualifier,
   type Adapter,
   type Applied,
   type DriveFailureKind,
   type DriveInput,
   type DriveOptions,
   type DriveReport,
+  type DriveActionHandler,
+  type DriveDispatchResult,
+  type DriveResetContext,
+  type DriveSpec,
+  type RunDriveOptions,
 } from "./drive.js";
-export { createCoverageTracker } from "./coverage.js";
+export {
+  DST_CTL_URL,
+  DstCtl,
+  DstCtlError,
+  DstEmitter,
+  DstRng,
+  Spy,
+  createBarrier,
+  createSpy,
+  flushMicrotasks,
+  runDst,
+  type BarrierReleaseOptions,
+  type DstBarrier,
+  type DstContext,
+  type DstCtlOptions,
+  type DstHttpFaults,
+  type DstHttpMock,
+  type DstHttpStats,
+  type DstIntensity,
+  type DstPingReply,
+  type DstSpy,
+  type DstTraceEvent,
+  type DstVirtualTime,
+  type RunDstOptions,
+  type SpyBehavior,
+  type SpyCall,
+} from "./dst.js";
 export { createRecorder, expectConforms, getActiveRecorder } from "./recorder.js";
 export {
   applyStrictDefaults,

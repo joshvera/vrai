@@ -355,7 +355,7 @@ impl<'f> Desugar<'f> {
         }
         match &t.kind {
             TypeExprKind::Range { .. } => true,
-            TypeExprKind::AnyTrait(..) => false,
+            TypeExprKind::Fn { .. } | TypeExprKind::AnyTrait(..) => false,
             TypeExprKind::Tuple(ts) => ts.iter().all(|t| self.finite(t, depth + 1)),
             TypeExprKind::Path(p, args) => {
                 if p.segments.len() != 1 {
@@ -518,6 +518,10 @@ fn subst_ty(t: &TypeExpr, subst: &HashMap<String, TypeExpr>) -> TypeExpr {
         TypeExprKind::Tuple(ts) => {
             TypeExprKind::Tuple(ts.iter().map(|a| subst_ty(a, subst)).collect())
         }
+        TypeExprKind::Fn { params, ret } => TypeExprKind::Fn {
+            params: params.iter().map(|p| subst_ty(p, subst)).collect(),
+            ret: Box::new(subst_ty(ret, subst)),
+        },
         TypeExprKind::Range { .. } => t.kind.clone(),
     };
     TypeExpr { kind, span: t.span }
@@ -537,6 +541,7 @@ pub(crate) fn ty_text(t: &TypeExpr) -> String {
         TypeExprKind::Path(p, args) => format!("{}<{}>", p.text(), list(args)),
         TypeExprKind::AnyTrait(p, args) if args.is_empty() => format!("any {}", p.text()),
         TypeExprKind::AnyTrait(p, args) => format!("any {}<{}>", p.text(), list(args)),
+        TypeExprKind::Fn { params, ret } => format!("fn({}) -> {}", list(params), ty_text(ret)),
         TypeExprKind::Tuple(ts) => format!("({})", list(ts)),
         TypeExprKind::Range { lo, hi, inclusive } => {
             format!("{}{}{}", expr_text(lo), if *inclusive { "..=" } else { ".." }, expr_text(hi))
@@ -651,6 +656,7 @@ fn law_method(law: &FnItem, self_ty: &TypeExpr) -> R<FnItem> {
         },
     );
     Ok(FnItem {
+        type_params: Vec::new(),
         is_spec: false,
         kind: FnKind::Fn,
         name: Ident { text: format!("{LAW_PREFIX}{}", law.name.text), span: law.name.span },
@@ -761,6 +767,7 @@ fn law_items(
         })
         .collect();
     let next = FnItem {
+        type_params: Vec::new(),
         is_spec: false,
         kind: FnKind::Action,
         name: ident("next", span),
@@ -798,9 +805,10 @@ fn law_items(
             },
             s,
         );
-        let mut arms = vec![Arm { pattern: pat, body: call, span: s }];
+        let mut arms = vec![Arm { guard: None, pattern: pat, body: call, span: s }];
         if cases.len() > 1 {
             arms.push(Arm {
+                guard: None,
                 pattern: Pattern { kind: PatternKind::Wild, span: s },
                 body: ex(ExprKind::Bool(true), s),
                 span: s,
@@ -815,6 +823,7 @@ fn law_items(
         );
         let body = ex(ExprKind::Match { scrutinee: Box::new(scrutinee), arms }, s);
         fns.push(FnItem {
+            type_params: Vec::new(),
             is_spec: false,
             kind: FnKind::Fn,
             name: ident(&c.ctor, c.law.name.span),
@@ -866,6 +875,7 @@ fn law_items(
         // action init_mc() -> Laws { any { .. the kept cases' arms .. } }
         let init_name = format!("init_{}", m.name.text);
         fns.push(FnItem {
+            type_params: Vec::new(),
             is_spec: false,
             kind: FnKind::Action,
             name: ident(&init_name, m.name.span),
@@ -986,7 +996,7 @@ impl Desugar<'_> {
                 let n = hi - lo + i64::from(*inclusive);
                 Some(n.max(0) as u128)
             }
-            TypeExprKind::AnyTrait(..) => None,
+            TypeExprKind::Fn { .. } | TypeExprKind::AnyTrait(..) => None,
             TypeExprKind::Tuple(ts) => prod(&mut ts.iter().map(rec)),
             TypeExprKind::Path(p, args) => {
                 if p.segments.len() != 1 {
@@ -1132,6 +1142,9 @@ fn walk_ty(t: &TypeExpr, f: &mut impl FnMut(&TypeExpr)) {
         TypeExprKind::Path(_, args)
         | TypeExprKind::AnyTrait(_, args)
         | TypeExprKind::Tuple(args) => args.iter().for_each(|a| walk_ty(a, f)),
+        TypeExprKind::Fn { params, ret } => {
+            params.iter().chain([ret.as_ref()]).for_each(|ty| walk_ty(ty, f))
+        }
         TypeExprKind::Range { .. } => {}
     }
 }
@@ -1172,6 +1185,9 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Path(_)
         | ExprKind::SelfValue
         | ExprKind::Hole => {}
@@ -1215,7 +1231,7 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
             expr_types(base, f);
             expr_types(index, f);
         }
-        ExprKind::Unary { operand, .. } => expr_types(operand, f),
+        ExprKind::Try(operand) | ExprKind::Unary { operand, .. } => expr_types(operand, f),
         ExprKind::Binary { lhs, rhs, .. } | ExprKind::Range { lo: lhs, hi: rhs, .. } => {
             expr_types(lhs, f);
             expr_types(rhs, f);
@@ -1229,7 +1245,12 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
         }
         ExprKind::Match { scrutinee, arms } => {
             expr_types(scrutinee, f);
-            arms.iter().for_each(|a| expr_types(&a.body, f));
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    expr_types(guard, f);
+                }
+                expr_types(&arm.body, f);
+            }
         }
         ExprKind::Block(b) | ExprKind::Within { body: b, .. } => block_types(b, f),
         ExprKind::Quant { binders, body, .. } => {
@@ -1247,8 +1268,8 @@ fn expr_types(e: &Expr, f: &mut impl FnMut(&TypeExpr)) {
             expr_types(set, f);
             block_types(outcome, f);
         }
-        ExprKind::Closure { params, body } => {
-            params.iter().for_each(|p| walk_ty(&p.ty, f));
+        ExprKind::Closure { params, ret, body, .. } => {
+            params.iter().filter_map(|p| p.ty.as_ref()).chain(ret).for_each(|ty| walk_ty(ty, f));
             expr_types(body, f);
         }
     }

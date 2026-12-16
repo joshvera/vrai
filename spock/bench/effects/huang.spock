@@ -212,8 +212,8 @@ model five {
     fairness = [
         weakly_fair(State::rcv_ldr),
         weakly_fair(State::idle_ldr),
-        all p in OTHERS { weakly_fair(|s: State| s.rcv_msg(p)) },
-        all p in OTHERS { weakly_fair(|s: State| s.idle(p)) },
+        all p in OTHERS { weakly_fair(fn(s: State) { s.rcv_msg(p) }) },
+        all p in OTHERS { weakly_fair(fn(s: State) { s.idle(p) }) },
     ];
     deadlock = false;
 }

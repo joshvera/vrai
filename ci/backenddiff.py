@@ -4,7 +4,7 @@ Lean evaluator, on the walk dumps of tools/spock/walk_dump.rs or sym_walk_dump.r
 
 usage: backenddiff.py BASE_DIR OTHER_DIR WORK_DIR [--again DIR] [--ir DIR]
                       [--lean EXE [--lean-timeout S]] [--known FILE]
-                      [--min-compared N] [--max-refused N] [--planted N]
+                      [--min-compared N] [--max-refused N] [--expect-constrained MODEL]... [--planted N]
 
 BASE_DIR holds the machine code's walks, which walkdiff.py (or symdiff.py) diffs against Lean;
 OTHER_DIR the VM's, from the same seeds. The claim checked is that the two backends write the
@@ -21,6 +21,8 @@ code is. Held to Diffo's standard (docs/diffo.md):
   floors     fewer than --min-compared compared models, or more than --max-refused refused
              ones, fails: a run that dumped little, or a corpus whose new models are all
              refused, does not pass on what is left.
+  constrained  --expect-constrained MODEL requires that exact refusal on both backends.
+             These named controls count separately from --max-refused and never as agreement.
   again      --again DIR, the VM's dump repeated in a fresh process: it must equal OTHER_DIR
              exactly (determinism), or the backend diff means nothing.
   known      --known FILE lists `model reason` lines of expected `differ` cells; an entry that
@@ -90,19 +92,22 @@ def compare(base, other):
 def walks_with_states(doc, n):
     return [w for w in doc["walks"] if len(w["states"]) >= n]
 
+def value_nodes(v):
+    """Visit tagged Value objects, never the record payload of a scalar."""
+    if isinstance(v, list):
+        for item in v:
+            yield from value_nodes(item)
+    elif isinstance(v, dict):
+        (k, x), = v.items()
+        yield v, k
+        if k in ("Struct", "Ctor", "Tuple", "Seq", "Set", "Map"):
+            yield from value_nodes(x)
+        elif k not in ("Bool", "Int", "Atom", "BitVec", "Float", "Rational", "Char", "String"):
+            raise ValueError(f"unknown walk value {k}")
+
 def first_scalar(v):
     """The first Bool or Int inside a value, as (container, key)."""
-    if isinstance(v, dict):
-        (k, x), = v.items()
-        if k in ("Bool", "Int"):
-            return v, k
-        return first_scalar(x)
-    if isinstance(v, list):
-        for x in v:
-            r = first_scalar(x)
-            if r:
-                return r
-    return None
+    return next(((obj, k) for obj, k in value_nodes(v) if k in ("Bool", "Int")), None)
 
 def plant_value(doc):
     for w in walks_with_states(doc, 2):
@@ -114,17 +119,13 @@ def plant_value(doc):
     return False
 
 def plant_set_order(doc):
-    def rev(v):
-        if isinstance(v, dict):
-            (k, x), = v.items()
-            if k == "Set" and len(x) >= 2 and x != x[::-1]:
-                x.reverse()
-                return True
-            return rev(x)
-        if isinstance(v, list):
-            return any(rev(x) for x in v)
-        return False
-    return any(rev(s["fields"]) for w in doc["walks"] for s in w["states"])
+    for walk in doc["walks"]:
+        for state in walk["states"]:
+            for obj, k in value_nodes(state["fields"]):
+                if k == "Set" and len(obj[k]) >= 2 and obj[k] != obj[k][::-1]:
+                    obj[k].reverse()
+                    return True
+    return False
 
 def plant_drop_step(doc):
     for w in walks_with_states(doc, 2):
@@ -210,6 +211,7 @@ def main():
     ap.add_argument("--known", help="`model reason` lines of expected differences")
     ap.add_argument("--min-compared", type=int, default=1)
     ap.add_argument("--max-refused", type=int, default=None)
+    ap.add_argument("--expect-constrained", action="append", default=[], metavar="MODEL")
     ap.add_argument("--planted", type=int, default=0)
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
@@ -269,8 +271,14 @@ def main():
     print(f"TOTAL {dict(classes)}; refused by kind {dict(refusals)}")
     if classes["same"] < a.min_compared:
         failures.append(f"{classes['same']} models compared, fewer than the floor {a.min_compared}")
-    if a.max_refused is not None and classes["refused"] > a.max_refused:
-        failures.append(f"{classes['refused']} models refused, more than the ceiling {a.max_refused}")
+    remaining = classes["refused"]
+    for name in sorted(set(a.expect_constrained)):
+        if cells.get(name) != {"class": "refused", "refused": "constraints"}:
+            failures.append(f"{name} expected matching constraints refusals on both backends")
+        else:
+            remaining -= 1
+    if a.max_refused is not None and remaining > a.max_refused:
+        failures.append(f"{remaining} other models refused, more than the ceiling {a.max_refused}")
 
     plants = planted(a, base & other, failures) if a.planted else None
     json.dump({"cells": cells, "classes": dict(classes), "refused": dict(refusals),

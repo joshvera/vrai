@@ -8,13 +8,15 @@
 use std::rc::Rc;
 
 use spock_ir::{
-    BinOp, Builtin, Domain, Expr, ExprKind, FnId, LocalId, PathStep, Pattern, Program, Step, Ty,
-    Type, TypeDefKind, UnOp, Value,
+    BinOp, Builtin, Domain, Expr, ExprKind, FnId, LocalId, PathStep, Pattern, Program, Rational,
+    RationalOp, Step, TextOp, Ty, Type, TypeDefKind, UnOp, Value,
+    float::{FloatOp, FloatType, FloatVal},
 };
 
 use crate::layout::{
     Ineligible, IntHint, MAX_BITSET_ELEMS, PackedField, PackedTy, StateLayout, canonical_map,
-    canonical_set, const_int, finite_domain, is_canonical_set, pack_value, plan_ty,
+    canonical_set, const_int, finite_domain, is_canonical_set, pack_rational_u64, pack_value,
+    plan_ty,
 };
 
 /// Maximum number of flattened ground actions supported in one GPU kernel.
@@ -112,10 +114,12 @@ pub enum ScalarKind {
         count: u32,
         bits: u32,
     },
-    /// Raw packed bitfield up to 32 bits (used for payload `Variant` values like `Option<T>`).
+    /// Raw packed bitfield up to 32 bits (used for payload `Variant`, `Char`, `f16`, `f32`).
     RawBits {
         bits: u32,
     },
+    /// Raw packed 64-bit value (used for exact GPU `Rational` `(num: i32, den: u32)`).
+    RawBits64,
     /// Finite bitset up to 64 elements stored directly in `bits` bits (manipulated as `u64`).
     BitSet64 {
         bits: u32,
@@ -126,6 +130,7 @@ impl ScalarKind {
     pub fn bits(self) -> u32 {
         match self {
             ScalarKind::Bool => 1,
+            ScalarKind::RawBits64 => 64,
             ScalarKind::Range { bits, .. }
             | ScalarKind::SignedInt { bits }
             | ScalarKind::UnsignedInt { bits }
@@ -138,6 +143,9 @@ impl ScalarKind {
     pub fn from_packed(ty: &PackedTy) -> Result<Self, Ineligible> {
         match ty {
             PackedTy::Bool => Ok(ScalarKind::Bool),
+            PackedTy::Char => Ok(ScalarKind::RawBits { bits: 21 }),
+            PackedTy::Float(ft) if ft.bits() <= 32 => Ok(ScalarKind::RawBits { bits: ft.bits() }),
+            PackedTy::Rational => Ok(ScalarKind::RawBits64),
             PackedTy::Range { lo, hi, bits } => {
                 Ok(ScalarKind::Range { lo: *lo, hi: *hi, bits: *bits })
             }
@@ -282,6 +290,19 @@ pub enum PExpr {
         len: Box<PExpr>,
         cap: u32,
     },
+    /// Sized IEEE-754 floating-point operation (`f16` or `f32`, raw canonical IEEE bits in `Val`).
+    FloatOp {
+        op: FloatOp,
+        ty: FloatType,
+        a: Box<PExpr>,
+        b: Option<Box<PExpr>>,
+    },
+    /// Exact canonical rational operation (`(num: i32, den: u32)` packed in 64-bit `Val`).
+    RationalOp {
+        op: RationalOp,
+        a: Box<PExpr>,
+        b: Option<Box<PExpr>>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -416,6 +437,46 @@ pub fn infer_total_map_fields(
         .collect()
 }
 
+/// Like [`infer_total_map_fields`], scanning [`spock_engine::RawSeed`] slots directly without
+/// decoding every initial state into `Vec<Value>`.
+pub fn infer_total_map_fields_raw(
+    program: &Program,
+    consts: &[Value],
+    raw: &spock_engine::RawSeed<'_>,
+) -> Vec<bool> {
+    let TypeDefKind::Struct(state_fields) = &program.def(program.state).kind else {
+        return Vec::new();
+    };
+    if raw.is_empty() {
+        return vec![false; state_fields.len()];
+    }
+    let may_shrink = program_may_shrink_maps(program);
+    state_fields
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let Type::Map(k, v) = program.ty(f.ty) else {
+                return false;
+            };
+            if may_shrink {
+                return false;
+            }
+            if !matches!(program.ty(*v), Type::Map(..))
+                && let Ok(expected_keys) =
+                    finite_domain(program, consts, *k, crate::layout::MAX_MAP_KEYS)
+                && let Some(slot_keys) = raw.slotted_map_keys(i)
+                && slot_keys.len() == expected_keys.len()
+            {
+                return raw.slotted_map_all_present(i);
+            }
+            (0..raw.len()).all(|s| {
+                let val = raw.decode_state_field(s, i);
+                is_total_map_value(program, consts, f.ty, &val)
+            })
+        })
+        .collect()
+}
+
 fn program_may_shrink_maps(program: &Program) -> bool {
     fn expr_may_shrink(e: &Expr) -> bool {
         match &e.kind {
@@ -472,6 +533,10 @@ fn program_may_shrink_maps(program: &Program) -> bool {
             ExprKind::Bool(_)
             | ExprKind::Int(_)
             | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_)
             | ExprKind::Atom(..)
             | ExprKind::Const(_)
             | ExprKind::Local(_) => false,
@@ -563,6 +628,18 @@ pub fn lower(
     seq_cap: u32,
     skip_liveness: bool,
 ) -> Result<PackedProgram, Ineligible> {
+    let total_maps = infer_total_map_fields(program, consts, init_states);
+    lower_with_total_maps(program, consts, total_maps, int_bits, seq_cap, skip_liveness)
+}
+
+pub fn lower_with_total_maps(
+    program: &Program,
+    consts: &[Value],
+    total_maps: Vec<bool>,
+    int_bits: u32,
+    seq_cap: u32,
+    skip_liveness: bool,
+) -> Result<PackedProgram, Ineligible> {
     bitvec_eligibility(program)?;
     if program.has_ops() {
         return Err(Ineligible::new("interface operations (F0014) are checked on CPU"));
@@ -582,8 +659,6 @@ pub fn lower(
     if program.model.view.is_some() {
         return Err(Ineligible::new("model view is not supported on GPU yet"));
     }
-
-    let total_maps = infer_total_map_fields(program, consts, init_states);
     let default_int_hint =
         if int_bits == 3 { IntHint::Unsigned(3) } else { IntHint::Signed(int_bits) };
     let field_int_bits = infer_field_int_bits(program, consts, default_int_hint);
@@ -606,6 +681,7 @@ pub fn lower(
         unroll_nodes: 0,
         lower_calls: 0,
         nesting: 0,
+        rec_stack: Vec::new(),
     };
 
     // Lower `next` into flat ground actions.
@@ -700,7 +776,7 @@ fn kind_range(kind: ScalarKind) -> Option<(i64, i64)> {
             Some((0, pow(bits)? - 1))
         }
         ScalarKind::Enum { count, .. } => Some((0, i64::from(count.max(1)) - 1)),
-        ScalarKind::BitSet64 { .. } => None,
+        ScalarKind::BitSet64 { .. } | ScalarKind::RawBits64 => None,
     }
 }
 
@@ -724,6 +800,7 @@ pub(crate) fn value_range(e: &PExpr, vars: &mut VarRanges) -> Option<(i64, i64)>
         | PExpr::ExtractBits { kind, .. } => kind_range(*kind),
         PExpr::MapLen { count, .. } => Some((0, i64::from(*count))),
         PExpr::CheckSeqCap { cap, .. } => Some((0, i64::from(*cap))),
+        PExpr::FloatOp { .. } | PExpr::RationalOp { .. } => None,
         PExpr::BitLen(_) => Some((0, 64)),
         PExpr::BitExtremum { domain_lo, .. } => Some((*domain_lo, domain_lo.checked_add(63)?)),
         PExpr::Bool(_)
@@ -826,6 +903,9 @@ fn pexpr_work(e: &PExpr, vars: &mut VarRanges) -> u64 {
         | PExpr::BitIn { idx: lhs, set: rhs, .. }
         | PExpr::BitRange { lo: lhs, hi: rhs, .. } => {
             1 + pexpr_work(lhs, vars) + pexpr_work(rhs, vars)
+        }
+        PExpr::FloatOp { a, b, .. } | PExpr::RationalOp { a, b, .. } => {
+            1 + pexpr_work(a, vars) + b.as_deref().map_or(0, |rhs| pexpr_work(rhs, vars))
         }
         PExpr::If { cond, then, otherwise } => {
             1 + pexpr_work(cond, vars) + pexpr_work(then, vars) + pexpr_work(otherwise, vars)
@@ -946,6 +1026,9 @@ fn pexpr_children(e: &PExpr) -> Vec<&PExpr> {
         PExpr::QuantRange { lo, hi, body, .. } => vec![lo, hi, body],
         PExpr::QuantBits { words, body, .. } => words.iter().chain([&**body]).collect(),
         PExpr::PackBits { parts } => parts.iter().map(|(_, _, p)| p).collect(),
+        PExpr::FloatOp { a, b, .. } | PExpr::RationalOp { a, b, .. } => {
+            b.as_deref().map_or_else(|| vec![&**a], |rhs| vec![&**a, rhs])
+        }
     }
 }
 
@@ -1014,6 +1097,9 @@ pub(crate) fn count_pexpr_nodes(e: &PExpr) -> usize {
         | PExpr::BitIn { idx: lhs, set: rhs, .. }
         | PExpr::BitRange { lo: lhs, hi: rhs, .. } => {
             1 + count_pexpr_nodes(lhs) + count_pexpr_nodes(rhs)
+        }
+        PExpr::FloatOp { a, b, .. } | PExpr::RationalOp { a, b, .. } => {
+            1 + count_pexpr_nodes(a) + b.as_deref().map_or(0, count_pexpr_nodes)
         }
         PExpr::If { cond, then, otherwise } => {
             1 + count_pexpr_nodes(cond) + count_pexpr_nodes(then) + count_pexpr_nodes(otherwise)
@@ -1165,6 +1251,26 @@ enum MapOp {
     Remove(PExpr),
 }
 
+/// Signature of one active recursive call's static arguments, used to detect static-unrolling
+/// cycles where every argument is either identical or an opaque `PExpr::Var` (which carries no
+/// static bounds or constants and therefore cannot trigger a new constant base case).
+#[derive(Clone, PartialEq, Eq)]
+enum RecArgSig {
+    Const(Value),
+    State(StateRef),
+    RuntimeVar,
+    Other,
+}
+
+fn rec_arg_sig(sym: &Sym) -> RecArgSig {
+    match sym {
+        Sym::Const(v) => RecArgSig::Const(v.clone()),
+        Sym::State(w) => RecArgSig::State(*w),
+        Sym::Expr(PExpr::Var(_), _) => RecArgSig::RuntimeVar,
+        _ => RecArgSig::Other,
+    }
+}
+
 struct LowerCtx<'a> {
     program: &'a Program,
     consts: &'a [Value],
@@ -1178,6 +1284,8 @@ struct LowerCtx<'a> {
     lower_calls: usize,
     /// Current depth of `lower_expr`/`lower_step`/`collect_step_yields` calls (P1-Y).
     nesting: usize,
+    /// Active recursive calls' static-argument signatures for early cycle detection.
+    rec_stack: Vec<(FnId, Vec<RecArgSig>)>,
 }
 
 impl<'a> LowerCtx<'a> {
@@ -1204,15 +1312,22 @@ impl<'a> LowerCtx<'a> {
         let mut kept = Vec::new();
         for (i, a) in args.iter().enumerate() {
             callee_env[i] = Some(Rc::new(match self.lower_expr(a, env, depth)? {
-                // Bounded arithmetic stays inline: it cannot fail, and the callee may fold it
-                // (a recursive call's bound check, say). Packed composites stay inline too, as
-                // the callee may take them apart by shape; they are kept instead.
+                // Bind non-trivial packed `Sym::Expr` arguments to a `PExpr::Var` so multi-use
+                // or recursive callees cannot exponentially duplicate the argument expression
+                // tree (e.g. `MCbtree::find_leaf_node` passing `Option<Nodes>` into
+                // `child_node_for`). Small non-failing `Int`/`Range`/`Set` expressions stay
+                // inline so `int_bounds` and `chunk_possible_mask` keep full precision.
                 Sym::Expr(pe, ty)
-                    if can_fail(&pe)
+                    if (can_fail(&pe)
                         && matches!(
                             self.program.ty(a.ty),
                             Type::Bool | Type::Int | Type::Range { .. }
-                        ) =>
+                        ))
+                        || (!is_cheap_pexpr(&pe)
+                            && (!matches!(
+                                self.program.ty(a.ty),
+                                Type::Int | Type::Range { .. } | Type::Set(_)
+                            ) || count_pexpr_nodes_capped(&pe, 33) > 32)) =>
                 {
                     let v = self.alloc_var();
                     bound.push((v, pe));
@@ -1345,13 +1460,64 @@ impl<'a> LowerCtx<'a> {
 
     /// Charges one unrolled quantifier body against `MAX_UNROLL_NODES`.
     fn charge_unroll(&mut self, body: &PExpr) -> Result<(), Ineligible> {
-        self.unroll_nodes = self.unroll_nodes.saturating_add(1 + count_pexpr_nodes(body));
+        let budget = MAX_UNROLL_NODES.saturating_sub(self.unroll_nodes);
+        let n = count_pexpr_nodes_capped(body, budget);
+        self.unroll_nodes = self.unroll_nodes.saturating_add(1 + n);
         if self.unroll_nodes > MAX_UNROLL_NODES {
             return Err(Ineligible::new(format!(
                 "quantifier unrolling exceeds the GPU limit of {MAX_UNROLL_NODES} expression nodes"
             )));
         }
         Ok(())
+    }
+
+    /// Charges a lowered `Sym` (e.g. from an inlined recursive call) against `MAX_UNROLL_NODES`.
+    fn charge_sym_unroll(&mut self, sym: &Sym) -> Result<(), Ineligible> {
+        match sym {
+            Sym::Expr(e, _) => self.charge_unroll(e),
+            Sym::Seq { len, elems, .. } => {
+                self.charge_unroll(len)?;
+                for e in elems {
+                    self.charge_sym_unroll(e)?;
+                }
+                Ok(())
+            }
+            Sym::WideSet { chunks, .. } => {
+                for c in chunks {
+                    self.charge_unroll(c)?;
+                }
+                Ok(())
+            }
+            Sym::Struct { fields: parts }
+            | Sym::Ctor { args: parts, .. }
+            | Sym::MapOf { entries: parts, .. }
+            | Sym::SetElems { elems: parts, .. } => {
+                for p in parts {
+                    self.charge_sym_unroll(p)?;
+                }
+                Ok(())
+            }
+            Sym::MapUpd { base, updates, .. } => {
+                self.charge_sym_unroll(base)?;
+                for (op, _) in updates {
+                    match op {
+                        MapOp::Set(k, v) => {
+                            self.charge_unroll(k)?;
+                            self.charge_sym_unroll(v)?;
+                        }
+                        MapOp::SetDynNested { index, per_key } => {
+                            self.charge_unroll(index)?;
+                            for v in per_key {
+                                self.charge_sym_unroll(v)?;
+                            }
+                        }
+                        MapOp::Remove(k) => self.charge_unroll(k)?,
+                    }
+                }
+                Ok(())
+            }
+            Sym::State(_) | Sym::Const(_) | Sym::Slice { .. } => Ok(()),
+        }
     }
 
     fn lower_state_pred(
@@ -2014,6 +2180,9 @@ impl<'a> LowerCtx<'a> {
                 Ok(())
             }
             PackedTy::Bool
+            | PackedTy::Char
+            | PackedTy::Float(_)
+            | PackedTy::Rational
             | PackedTy::Range { .. }
             | PackedTy::SignedInt { .. }
             | PackedTy::UnsignedInt { .. }
@@ -2520,6 +2689,13 @@ impl<'a> LowerCtx<'a> {
             ExprKind::Bool(b) => Ok(Sym::Const(Value::Bool(*b))),
             ExprKind::Int(n) => Ok(Sym::Const(Value::Int(*n))),
             ExprKind::BitVec(_) => Err(Ineligible::new(crate::layout::BITVEC_REQUIRES_CPU)),
+            ExprKind::Float(fv) if matches!(fv.ty, FloatType::F16 | FloatType::F32) => {
+                Ok(Sym::Const(Value::Float(*fv)))
+            }
+            ExprKind::Float(_) => Err(Ineligible::new("f8 and f64 require CPU checking")),
+            ExprKind::Rational(r) => Ok(Sym::Const(Value::Rational(*r))),
+            ExprKind::Char(c) => Ok(Sym::Const(Value::Char(*c))),
+            ExprKind::Str(_) => Err(Ineligible::new("String requires CPU checking")),
             ExprKind::Atom(tid, idx) => Ok(Sym::Const(Value::Atom(*tid, *idx))),
             ExprKind::Const(cid) => Ok(Sym::Const(self.consts[cid.index()].clone())),
             ExprKind::Local(lid) => env
@@ -3239,9 +3415,34 @@ impl<'a> LowerCtx<'a> {
                     )));
                 }
                 let (callee_env, bound, kept) = self.bind_args(args, f.locals.len(), env, depth)?;
-                let out =
-                    self.lower_expr(&f.body, &callee_env, depth + usize::from(f.recursive))?;
-                self.finish_args(out, bound, &kept, expr.ty)
+                let pushed_rec = if f.recursive {
+                    let sig: Vec<RecArgSig> = callee_env
+                        .iter()
+                        .take(args.len())
+                        .map(|b| b.as_deref().map_or(RecArgSig::Other, rec_arg_sig))
+                        .collect();
+                    if sig.iter().all(|s| !matches!(s, RecArgSig::Other))
+                        && self.rec_stack.iter().any(|(id, prev)| id == fid && prev == &sig)
+                    {
+                        return Err(Ineligible::new(format!(
+                            "recursive function {} has a runtime-conditioned cycle that cannot statically unroll on GPU",
+                            f.name
+                        )));
+                    }
+                    self.rec_stack.push((*fid, sig));
+                    true
+                } else {
+                    false
+                };
+                let out = self.lower_expr(&f.body, &callee_env, depth + usize::from(f.recursive));
+                if pushed_rec {
+                    self.rec_stack.pop();
+                }
+                let res = self.finish_args(out?, bound, &kept, expr.ty)?;
+                if f.recursive {
+                    self.charge_sym_unroll(&res)?;
+                }
+                Ok(res)
             }
 
             ExprKind::Quant { exists, binders, body } => {
@@ -4043,6 +4244,278 @@ impl<'a> LowerCtx<'a> {
         Ok(Sym::Expr(wrap_lets(body, bound_lets), lhs_ty))
     }
 
+    fn lower_float_builtin(
+        &mut self,
+        op: FloatOp,
+        args: &[Expr],
+        env: &[Binding],
+        depth: usize,
+        ret_ty: Ty,
+    ) -> Result<Sym, Ineligible> {
+        // Determine the float width from either the op itself or the first float argument.
+        let ft = match op {
+            FloatOp::FromInt(ft) | FloatOp::Nan(ft) | FloatOp::Inf(ft) | FloatOp::NegInf(ft) => ft,
+            FloatOp::FromBits(_) | FloatOp::ToBits | FloatOp::Cast(_) | FloatOp::ToInt => {
+                return Err(Ineligible::new("float bit/int cast requires CPU checking"));
+            }
+            _ => match self.program.ty(args[0].ty) {
+                Type::Float(ft) => *ft,
+                _ => return Err(Ineligible::new("expected float operand")),
+            },
+        };
+        if !matches!(ft, FloatType::F16 | FloatType::F32) {
+            return Err(Ineligible::new("f8 and f64 require CPU checking"));
+        }
+        match op {
+            FloatOp::Nan(_) => return Ok(Sym::Const(Value::Float(FloatVal::nan(ft)))),
+            FloatOp::Inf(_) => return Ok(Sym::Const(Value::Float(FloatVal::inf(ft)))),
+            FloatOp::NegInf(_) => return Ok(Sym::Const(Value::Float(FloatVal::neg_inf(ft)))),
+            FloatOp::Rem | FloatOp::Sqrt => {
+                return Err(Ineligible::new("float rem/sqrt requires CPU checking"));
+            }
+            _ => {}
+        }
+        let a = self.lower_expr(&args[0], env, depth)?;
+        let b = if args.len() > 1 { Some(self.lower_expr(&args[1], env, depth)?) } else { None };
+        // Constant fold when operands are known constants.
+        if let Sym::Const(va) = &a {
+            match (&op, va, b.as_ref()) {
+                (FloatOp::FromInt(_), Value::Int(n), None) => {
+                    return Ok(Sym::Const(Value::Float(FloatVal::from_f64(ft, *n as f64))));
+                }
+                (FloatOp::Neg, Value::Float(fa), None) => {
+                    return Ok(Sym::Const(Value::Float(fa.negate())));
+                }
+                (FloatOp::Abs, Value::Float(fa), None) => {
+                    return Ok(Sym::Const(Value::Float(fa.abs())));
+                }
+                (FloatOp::IsNan, Value::Float(fa), None) => {
+                    return Ok(Sym::Const(Value::Bool(fa.is_nan())));
+                }
+                (FloatOp::IsInfinite, Value::Float(fa), None) => {
+                    return Ok(Sym::Const(Value::Bool(fa.is_infinite())));
+                }
+                (FloatOp::IsFinite, Value::Float(fa), None) => {
+                    return Ok(Sym::Const(Value::Bool(fa.is_finite())));
+                }
+                (
+                    FloatOp::Add
+                    | FloatOp::Sub
+                    | FloatOp::Mul
+                    | FloatOp::Div
+                    | FloatOp::Min
+                    | FloatOp::Max,
+                    Value::Float(fa),
+                    Some(Sym::Const(Value::Float(fb))),
+                ) => {
+                    return Ok(Sym::Const(Value::Float(fa.eval_binary(op, *fb))));
+                }
+                (
+                    FloatOp::Floor | FloatOp::Ceil | FloatOp::Round | FloatOp::Trunc,
+                    Value::Float(fa),
+                    None,
+                ) => {
+                    return Ok(Sym::Const(Value::Float(fa.eval_unary(op))));
+                }
+                (FloatOp::Eq, Value::Float(fa), Some(Sym::Const(Value::Float(fb)))) => {
+                    return Ok(Sym::Const(Value::Bool(fa.ieee_eq(*fb))));
+                }
+                (FloatOp::Ne, Value::Float(fa), Some(Sym::Const(Value::Float(fb)))) => {
+                    return Ok(Sym::Const(Value::Bool(!fa.ieee_eq(*fb))));
+                }
+                (FloatOp::Lt, Value::Float(fa), Some(Sym::Const(Value::Float(fb)))) => {
+                    return Ok(Sym::Const(Value::Bool(fa.ieee_lt(*fb))));
+                }
+                (FloatOp::Le, Value::Float(fa), Some(Sym::Const(Value::Float(fb)))) => {
+                    return Ok(Sym::Const(Value::Bool(fa.ieee_le(*fb))));
+                }
+                (FloatOp::Gt, Value::Float(fa), Some(Sym::Const(Value::Float(fb)))) => {
+                    return Ok(Sym::Const(Value::Bool(fa.ieee_gt(*fb))));
+                }
+                (FloatOp::Ge, Value::Float(fa), Some(Sym::Const(Value::Float(fb)))) => {
+                    return Ok(Sym::Const(Value::Bool(fa.ieee_ge(*fb))));
+                }
+                _ => {}
+            }
+        }
+        let ea = self.sym_to_expr(&a)?;
+        let eb = match b {
+            Some(ref s) => Some(Box::new(self.sym_to_expr(s)?)),
+            None => None,
+        };
+        Ok(Sym::Expr(PExpr::FloatOp { op, ty: ft, a: Box::new(ea), b: eb }, ret_ty))
+    }
+
+    fn lower_rational_builtin(
+        &mut self,
+        op: RationalOp,
+        args: &[Expr],
+        env: &[Binding],
+        depth: usize,
+        ret_ty: Ty,
+    ) -> Result<Sym, Ineligible> {
+        let a = self.lower_expr(&args[0], env, depth)?;
+        let b = if args.len() > 1 { Some(self.lower_expr(&args[1], env, depth)?) } else { None };
+        // Constant fold when operands are known constants (and result fits GPU 32-bit parts).
+        if let Sym::Const(va) = &a {
+            let fold = match (op, va, b.as_ref()) {
+                (RationalOp::New, Value::Int(n), Some(Sym::Const(Value::Int(d)))) => {
+                    Rational::new(*n as i128, *d as i128).map(Value::Rational)
+                }
+                (RationalOp::FromInt, Value::Int(n), None) => {
+                    Some(Value::Rational(Rational::from_i64(*n)))
+                }
+                (RationalOp::Num, Value::Rational(r), None) => Some(Value::Int(r.num())),
+                (RationalOp::Den, Value::Rational(r), None) => Some(Value::Int(r.den())),
+                (RationalOp::Add, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    x.checked_add(*y).map(Value::Rational)
+                }
+                (RationalOp::Sub, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    x.checked_sub(*y).map(Value::Rational)
+                }
+                (RationalOp::Mul, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    x.checked_mul(*y).map(Value::Rational)
+                }
+                (RationalOp::Div, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    x.checked_div(*y).map(Value::Rational)
+                }
+                (RationalOp::Neg, Value::Rational(x), None) => x.checked_neg().map(Value::Rational),
+                (RationalOp::Abs, Value::Rational(x), None) => x.abs().map(Value::Rational),
+                (RationalOp::Lt, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    Some(Value::Bool(*x < *y))
+                }
+                (RationalOp::Le, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    Some(Value::Bool(*x <= *y))
+                }
+                (RationalOp::Gt, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    Some(Value::Bool(*x > *y))
+                }
+                (RationalOp::Ge, Value::Rational(x), Some(Sym::Const(Value::Rational(y)))) => {
+                    Some(Value::Bool(*x >= *y))
+                }
+                (RationalOp::Floor, Value::Rational(x), None) => Some(Value::Int(x.floor())),
+                (RationalOp::Ceil, Value::Rational(x), None) => x.ceil().map(Value::Int),
+                (RationalOp::Trunc, Value::Rational(x), None) => Some(Value::Int(x.trunc())),
+                (RationalOp::Round, Value::Rational(x), None) => x.round().map(Value::Int),
+                (RationalOp::IsInt, Value::Rational(x), None) => Some(Value::Bool(x.is_int())),
+                _ => None,
+            };
+            if let Some(v) = fold {
+                return Ok(Sym::Const(v));
+            }
+        }
+        let ea = self.sym_to_expr(&a)?;
+        let eb = match b {
+            Some(ref s) => Some(Box::new(self.sym_to_expr(s)?)),
+            None => None,
+        };
+        Ok(Sym::Expr(PExpr::RationalOp { op, a: Box::new(ea), b: eb }, ret_ty))
+    }
+
+    fn lower_text_builtin(
+        &mut self,
+        op: TextOp,
+        args: &[Expr],
+        env: &[Binding],
+        depth: usize,
+        ret_ty: Ty,
+    ) -> Result<Sym, Ineligible> {
+        match op {
+            TextOp::CharCode => {
+                let a = self.lower_expr(&args[0], env, depth)?;
+                if let Sym::Const(Value::Char(c)) = a {
+                    return Ok(Sym::Const(Value::Int(i64::from(c as u32))));
+                }
+                Ok(Sym::Expr(self.sym_to_expr(&a)?, ret_ty))
+            }
+            TextOp::CharIsAscii => {
+                let a = self.lower_expr(&args[0], env, depth)?;
+                if let Sym::Const(Value::Char(c)) = a {
+                    return Ok(Sym::Const(Value::Bool(c.is_ascii())));
+                }
+                let ea = self.sym_to_expr(&a)?;
+                Ok(Sym::Expr(
+                    PExpr::Bin {
+                        op: PBinOp::Le,
+                        lhs: Box::new(ea),
+                        rhs: Box::new(PExpr::Int(0x7F)),
+                    },
+                    ret_ty,
+                ))
+            }
+            TextOp::CharLenUtf8 => {
+                let a = self.lower_expr(&args[0], env, depth)?;
+                if let Sym::Const(Value::Char(c)) = a {
+                    return Ok(Sym::Const(Value::Int(c.len_utf8() as i64)));
+                }
+                let ea = self.sym_to_expr(&a)?;
+                let v = self.alloc_var();
+                let var = PExpr::Var(v);
+                let body = PExpr::If {
+                    cond: Box::new(PExpr::Bin {
+                        op: PBinOp::Le,
+                        lhs: Box::new(var.clone()),
+                        rhs: Box::new(PExpr::Int(0x7F)),
+                    }),
+                    then: Box::new(PExpr::Int(1)),
+                    otherwise: Box::new(PExpr::If {
+                        cond: Box::new(PExpr::Bin {
+                            op: PBinOp::Le,
+                            lhs: Box::new(var.clone()),
+                            rhs: Box::new(PExpr::Int(0x7FF)),
+                        }),
+                        then: Box::new(PExpr::Int(2)),
+                        otherwise: Box::new(PExpr::If {
+                            cond: Box::new(PExpr::Bin {
+                                op: PBinOp::Le,
+                                lhs: Box::new(var),
+                                rhs: Box::new(PExpr::Int(0xFFFF)),
+                            }),
+                            then: Box::new(PExpr::Int(3)),
+                            otherwise: Box::new(PExpr::Int(4)),
+                        }),
+                    }),
+                };
+                Ok(Sym::Expr(
+                    PExpr::Let { var: v, val: Box::new(ea), body: Box::new(body) },
+                    ret_ty,
+                ))
+            }
+            TextOp::Lt | TextOp::Le | TextOp::Gt | TextOp::Ge
+                if matches!(self.program.ty(args[0].ty), Type::Char) =>
+            {
+                let a = self.lower_expr(&args[0], env, depth)?;
+                let b = self.lower_expr(&args[1], env, depth)?;
+                if let (Sym::Const(Value::Char(ca)), Sym::Const(Value::Char(cb))) = (&a, &b) {
+                    let out = match op {
+                        TextOp::Lt => ca < cb,
+                        TextOp::Le => ca <= cb,
+                        TextOp::Gt => ca > cb,
+                        TextOp::Ge => ca >= cb,
+                        _ => unreachable!(),
+                    };
+                    return Ok(Sym::Const(Value::Bool(out)));
+                }
+                let pop = match op {
+                    TextOp::Lt => PBinOp::Lt,
+                    TextOp::Le => PBinOp::Le,
+                    TextOp::Gt => PBinOp::Gt,
+                    TextOp::Ge => PBinOp::Ge,
+                    _ => unreachable!(),
+                };
+                Ok(Sym::Expr(
+                    PExpr::Bin {
+                        op: pop,
+                        lhs: Box::new(self.sym_to_expr(&a)?),
+                        rhs: Box::new(self.sym_to_expr(&b)?),
+                    },
+                    ret_ty,
+                ))
+            }
+            _ => Err(Ineligible::new("String and Char::from_code require CPU checking")),
+        }
+    }
+
     fn lower_builtin(
         &mut self,
         b: Builtin,
@@ -4053,6 +4526,9 @@ impl<'a> LowerCtx<'a> {
     ) -> Result<Sym, Ineligible> {
         match b {
             Builtin::BitVec(_) => Err(Ineligible::new(crate::layout::BITVEC_REQUIRES_CPU)),
+            Builtin::Float(fop) => self.lower_float_builtin(fop, args, env, depth, ret_ty),
+            Builtin::Rational(rop) => self.lower_rational_builtin(rop, args, env, depth, ret_ty),
+            Builtin::Text(top) => self.lower_text_builtin(top, args, env, depth, ret_ty),
             Builtin::ToNat => Err(Ineligible::new(crate::layout::NAT_REQUIRES_CPU)),
             Builtin::Len => {
                 // Fold (lo..=hi).len() and (lo..hi).len() directly without materializing the range.
@@ -7376,6 +7852,37 @@ impl<'a> LowerCtx<'a> {
                 env2,
             )),
             Pattern::BitVec(_) => Err(Ineligible::new(crate::layout::BITVEC_REQUIRES_CPU)),
+            Pattern::Float(fv) if matches!(fv.ty, FloatType::F16 | FloatType::F32) => Ok((
+                Some(PExpr::FloatOp {
+                    op: FloatOp::TotalEq,
+                    ty: fv.ty,
+                    a: Box::new(scrut),
+                    b: Some(Box::new(PExpr::Int(fv.bits as i64))),
+                }),
+                env2,
+            )),
+            Pattern::Float(_) => Err(Ineligible::new("f8 and f64 require CPU checking")),
+            Pattern::Rational(r) => {
+                let bits = pack_rational_u64(*r)
+                    .ok_or_else(|| Ineligible::new("rational pattern exceeds 32-bit GPU range"))?;
+                Ok((
+                    Some(PExpr::Bin {
+                        op: PBinOp::Eq,
+                        lhs: Box::new(scrut),
+                        rhs: Box::new(PExpr::Bits(bits)),
+                    }),
+                    env2,
+                ))
+            }
+            Pattern::Char(c) => Ok((
+                Some(PExpr::Bin {
+                    op: PBinOp::Eq,
+                    lhs: Box::new(scrut),
+                    rhs: Box::new(PExpr::Int(i64::from(*c as u32))),
+                }),
+                env2,
+            )),
+            Pattern::Str(_) => Err(Ineligible::new("String requires CPU checking")),
             Pattern::Int(n) => Ok((
                 Some(PExpr::Bin {
                     op: PBinOp::Eq,
@@ -7448,6 +7955,9 @@ impl<'a> LowerCtx<'a> {
                     _ => Err(Ineligible::new("complex variant pattern not supported on GPU yet")),
                 }
             }
+            Pattern::Struct(_, _) => {
+                Err(Ineligible::new("struct destructuring pattern requires CPU checking"))
+            }
             Pattern::Tuple(ps) => {
                 let mut has_int = false;
                 let mut has_seq = false;
@@ -7514,6 +8024,13 @@ impl<'a> LowerCtx<'a> {
         match sym {
             Sym::Const(Value::Bool(b)) => Ok(PExpr::Bool(*b)),
             Sym::Const(Value::Int(n)) => Ok(PExpr::Int(*n)),
+            Sym::Const(Value::Char(c)) => Ok(PExpr::Int(i64::from(*c as u32))),
+            Sym::Const(Value::Float(fv)) if matches!(fv.ty, FloatType::F16 | FloatType::F32) => {
+                Ok(PExpr::Int(fv.bits as i64))
+            }
+            Sym::Const(Value::Rational(r)) => pack_rational_u64(*r)
+                .map(PExpr::Bits)
+                .ok_or_else(|| Ineligible::new("rational constant exceeds 32-bit GPU range")),
             Sym::Const(Value::Atom(_, idx)) => Ok(PExpr::Int(i64::from(*idx))),
             Sym::Const(Value::Ctor(_, idx, fs)) if fs.is_empty() => Ok(PExpr::Int(i64::from(*idx))),
             Sym::Ctor { ir_ty, .. } => self.sym_to_expr_typed(sym, *ir_ty),
@@ -7617,7 +8134,11 @@ pub fn program_prefers_unsigned3(program: &Program, init_states: &[Vec<Value>]) 
     fn val_fits_u3(v: &Value) -> bool {
         match v {
             Value::Int(n) => (0..=7).contains(n),
-            Value::BitVec(_) => false,
+            Value::BitVec(_)
+            | Value::Float(_)
+            | Value::Rational(_)
+            | Value::Char(_)
+            | Value::String(_) => false,
             Value::Struct(_, fs)
             | Value::Tuple(fs)
             | Value::Ctor(_, _, fs)
@@ -7631,7 +8152,11 @@ pub fn program_prefers_unsigned3(program: &Program, init_states: &[Vec<Value>]) 
         match &e.kind {
             ExprKind::SeqOf { .. } | ExprKind::SumOf { .. } => true,
             ExprKind::Int(n) => *n < 0,
-            ExprKind::BitVec(_) => true,
+            ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => true,
             ExprKind::Unary(UnOp::Neg, _) | ExprKind::Binary(BinOp::Sub, _, _) => true,
             ExprKind::Field(a, _) | ExprKind::Component(a, _) | ExprKind::Unary(_, a) => {
                 expr_has_neg_or_sub(a)
@@ -7723,6 +8248,17 @@ pub fn program_prefers_unsigned3(program: &Program, init_states: &[Vec<Value>]) 
         && !program.actions.iter().any(|a| step_has_neg_or_sub(&a.body))
 }
 
+/// Like [`program_prefers_unsigned3`], scanning [`spock_engine::RawSeed`] words directly
+/// without decoding every initial state into `Vec<Value>`.
+pub fn program_prefers_unsigned3_raw(program: &Program, raw: &spock_engine::RawSeed<'_>) -> bool {
+    if raw.is_empty() || !raw.all_ints_in_range(0, 7) {
+        return false;
+    }
+    // Check syntax identically to `program_prefers_unsigned3` using a dummy state that passes
+    // `val_fits_u3`.
+    program_prefers_unsigned3(program, &[Vec::new()])
+}
+
 fn extract_map_keys(sym: &Sym) -> Result<(Ty, Vec<Value>), Ineligible> {
     match sym {
         Sym::Slice {
@@ -7746,6 +8282,9 @@ fn match_const_pat(pat: &Pattern, val: &Value, env: &mut [Binding]) -> bool {
         (Pattern::Int(a), Value::Int(b)) => a == b,
         (Pattern::Atom(t1, i1), Value::Atom(t2, i2)) => t1 == t2 && i1 == i2,
         (Pattern::Ctor(t1, c1, ps), Value::Ctor(t2, c2, vs)) if t1 == t2 && c1 == c2 => {
+            ps.iter().zip(vs).all(|(p, v)| match_const_pat(p, v, env))
+        }
+        (Pattern::Struct(t1, ps), Value::Struct(t2, vs)) if t1 == t2 => {
             ps.iter().zip(vs).all(|(p, v)| match_const_pat(p, v, env))
         }
         (Pattern::Tuple(ps), Value::Tuple(vs)) => {
@@ -7834,6 +8373,74 @@ fn wrap_let_sym(var: u32, val: &PExpr, sym: Sym) -> Sym {
         },
         other => other,
     }
+}
+
+/// Counts `PExpr` nodes, stopping early once `limit` is exceeded so huge trees cannot hang
+/// budget checks.
+fn count_pexpr_nodes_capped(e: &PExpr, limit: usize) -> usize {
+    fn walk(e: &PExpr, rem: &mut usize) {
+        if *rem == 0 {
+            return;
+        }
+        *rem -= 1;
+        match e {
+            PExpr::Bool(_)
+            | PExpr::Int(_)
+            | PExpr::Bits(_)
+            | PExpr::Var(_)
+            | PExpr::Read { .. }
+            | PExpr::MapLen { .. } => {}
+            PExpr::ReadIndexed { index, .. }
+            | PExpr::HasKey { index, .. }
+            | PExpr::BitSingleton { idx: index, .. }
+            | PExpr::Not(index)
+            | PExpr::Neg(index)
+            | PExpr::BitLen(index)
+            | PExpr::BitExtremum { set: index, .. }
+            | PExpr::CheckSeqCap { len: index, .. }
+            | PExpr::ExtractBits { val: index, .. } => walk(index, rem),
+            PExpr::Bin { lhs, rhs, .. }
+            | PExpr::BitIn { idx: lhs, set: rhs, .. }
+            | PExpr::BitRange { lo: lhs, hi: rhs, .. } => {
+                walk(lhs, rem);
+                walk(rhs, rem);
+            }
+            PExpr::FloatOp { a, b, .. } | PExpr::RationalOp { a, b, .. } => {
+                walk(a, rem);
+                if let Some(b) = b {
+                    walk(b, rem);
+                }
+            }
+            PExpr::If { cond, then, otherwise } => {
+                walk(cond, rem);
+                walk(then, rem);
+                walk(otherwise, rem);
+            }
+            PExpr::Let { val, body, .. } => {
+                walk(val, rem);
+                walk(body, rem);
+            }
+            PExpr::QuantRange { lo, hi, body, .. } => {
+                walk(lo, rem);
+                walk(hi, rem);
+                walk(body, rem);
+            }
+            PExpr::QuantBits { words, body, .. } => {
+                for w in words {
+                    walk(w, rem);
+                }
+                walk(body, rem);
+            }
+            PExpr::PackBits { parts } => {
+                for (_, _, p) in parts {
+                    walk(p, rem);
+                }
+            }
+        }
+    }
+    let mut rem = limit.saturating_add(1);
+    walk(e, &mut rem);
+    limit.saturating_add(1) - rem
 }
 
 fn is_cheap_pexpr(e: &PExpr) -> bool {
@@ -8158,6 +8765,8 @@ fn pexpr_is_total(e: &PExpr) -> bool {
         | PExpr::BitSingleton { .. }
         | PExpr::CheckSeqCap { .. }
         | PExpr::Neg(_)
+        | PExpr::FloatOp { .. }
+        | PExpr::RationalOp { .. }
         | PExpr::PackBits { .. } => false,
         PExpr::HasKey { index, .. }
         | PExpr::Not(index)

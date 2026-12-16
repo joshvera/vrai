@@ -162,3 +162,80 @@ fn an_edit_misses_the_report_but_keeps_the_models_size() {
     assert_eq!(f.cache.expected_distinct(&edited), Some(4));
     assert_eq!(f.cache.expected_distinct(&load(SPEC, "a")), None, "another model's isn't");
 }
+
+#[test]
+fn session_batches_hits_and_misses_into_one_commit() {
+    let f = cache();
+    let models: Vec<Program> = (0..16)
+        .map(|n| {
+            load(
+                &SPEC.replace("model b { const N = 2;", &format!("model b {{ const N = {n};")),
+                "b",
+            )
+        })
+        .collect();
+    // Cold session: all misses, single commit populates the store.
+    {
+        let session = f.cache.session();
+        for program in &models {
+            assert!(!cached(&spock_check::check_in(program, &options(1), Some(&session))));
+        }
+        session.commit();
+    }
+    // Warm session: all hits answered from the single snapshot.
+    {
+        let session = f.cache.session();
+        for program in &models {
+            let hit = spock_check::check_in(program, &options(1), Some(&session));
+            assert!(cached(&hit));
+            assert_eq!(hit.report.outcome, Outcome::Ok);
+        }
+        session.commit();
+    }
+}
+
+#[test]
+fn sessions_share_keys_and_retain_model_sizes_across_edits() {
+    let f = cache();
+    let original = load(SPEC, "b");
+    let edited = load(&SPEC.replace("model b { const N = 2;", "model b { const N = 3;"), "b");
+    let first = check(&original, &options(1), Some(&f.cache));
+    {
+        let session = f.cache.session();
+        let hit = spock_check::check_in(&original, &options(4), Some(&session));
+        assert!(cached(&hit));
+        assert_eq!(answer(&hit.report), answer(&first.report));
+        let fresh = spock_check::check_in(&edited, &options(1), Some(&session));
+        assert!(!cached(&fresh));
+        assert_eq!(fresh.report.distinct, 4);
+        assert_eq!(f.cache.expected_distinct(&edited), Some(3));
+    }
+    assert_eq!(f.cache.expected_distinct(&edited), Some(4));
+    assert!(cached(&check(&edited, &options(1), Some(&f.cache))));
+    assert_eq!(f.cache.expected_distinct(&load(SPEC, "a")), None);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_session_memory_stop_preserves_the_previous_hint_and_allows_a_retry() {
+    let f = cache();
+    let original = load(SPEC, "b");
+    let edited = load(&SPEC.replace("model b { const N = 2;", "model b { const N = 3;"), "b");
+    check(&original, &options(1), Some(&f.cache));
+    let limited = Options { max_memory_bytes: Some(1), ..options(1) };
+    for _ in 0..2 {
+        let session = f.cache.session();
+        let stopped = spock_check::check_in(&edited, &limited, Some(&session));
+        assert!(!cached(&stopped));
+        assert!(stopped.report.outcome.is_out_of_memory());
+        session.commit();
+        assert_eq!(f.cache.expected_distinct(&edited), Some(3));
+    }
+    let session = f.cache.session();
+    let retry = spock_check::check_in(&edited, &options(1), Some(&session));
+    assert!(!cached(&retry));
+    assert_eq!(retry.report.outcome, Outcome::Ok);
+    session.commit();
+    assert_eq!(f.cache.expected_distinct(&edited), Some(4));
+    assert!(cached(&check(&edited, &options(1), Some(&f.cache))));
+}

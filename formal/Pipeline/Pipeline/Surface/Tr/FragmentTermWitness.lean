@@ -30,15 +30,15 @@ def cmp : NamedLt :=
     ident "arg" 289, ⟨289,292⟩⟩
 
 def reset : _root_.Surface.FnItem := ⟨false, .action, ident "__law_reset" 120, none, [],
-  ty "Box" 137, binding.body ⟨141,172⟩, ⟨113,172⟩⟩
+  ty "Box" 137, binding.body ⟨141,172⟩, ⟨113,172⟩, []⟩
 
 def advance : _root_.Surface.FnItem := ⟨false, .action, ident "__law_advance" 180, none,
   [.mk (ident "old" 194) (ty "Box" 199) ⟨194,202⟩], ty "Box" 207,
-  copy.body param.kind ⟨211,254⟩, ⟨173,254⟩⟩
+  copy.body param.kind ⟨211,254⟩, ⟨173,254⟩, []⟩
 
 def rule : _root_.Surface.FnItem := ⟨false, .fn, ident "__law_rule" 258, none,
   [.mk (ident "arg" 269) (ty "Box" 274) ⟨269,277⟩], ty "Bool" 282,
-  .mk [] (cmp.term cmp.kind) ⟨287,304⟩, ⟨255,304⟩⟩
+  .mk [] (cmp.term cmp.kind) ⟨287,304⟩, ⟨255,304⟩, []⟩
 
 def file : SourceFile := ⟨"mono.spock", some "mono", ⟨[
   .model model,
