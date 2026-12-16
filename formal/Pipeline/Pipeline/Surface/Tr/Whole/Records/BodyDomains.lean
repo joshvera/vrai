@@ -1,4 +1,4 @@
-import Pipeline.Surface.Tr.Whole.Records.BodySites
+import Pipeline.Surface.Tr.Whole.Records.BodyValues
 
 /-! Source-side domain and pattern checks for #440. Keep symbolic sets
 separate from domains whose values must be listed. -/
@@ -55,36 +55,6 @@ private def cap (n : Nat) := min n (maxTyVals + 1)
 
 private def boundedPow (base exponent : Nat) : Nat :=
   if base < 2 then base ^ exponent else cap (base ^ min exponent 13)
-
-private def intValue : Nat → Cx → Expr → Option Int
-  | 0, _, _ => none
-  | n+1, c, e => do
-    let sub := intValue n c
-    let v ← match e.k with
-      | .int v => pure v
-      | .unary .neg v => pure (-(← sub v))
-      | .path p => do
-        let .const key ← resolved c p.span | none
-        let d ← c.st.consts.get? key
-        intValue n { c with unit := d.valueUnit } (← d.value)
-      | .binary op a b => do
-        let x ← sub a
-        let y ← sub b
-        match op with
-        | .add => pure (x+y)
-        | .sub => pure (x-y)
-        | .mul => pure (x*y)
-        | .div => if y == 0 then none else pure (x.tdiv y)
-        | .rem => if y == 0 then none else pure (x.tmod y)
-        | _ => none
-      | _ => none
-    guard (TypedTLA.inI64b v)
-    return v
-
-private def boundValue (c : Cx) (k : String) : Option Int := do
-  let (e,u,dec) ← c.st.boundExprs.get? k
-  let v ← intValue 1000 { c with unit := u } e
-  return if dec then v - 1 else v
 
 private def sizeOfDomain (c : Cx) (s : Span) :
     Nat → CTy → Except Problem (Option Nat)
@@ -149,62 +119,6 @@ def bounds (visit : ValueVisit) (c : Cx) (s : Span) (main : Option Nat) :
       | _ => pure ()
     | _ => pure ()
 
-/-- Free source dependencies make a mandatory set enumeration open.
-Sequence literals are traversed directly and may contain live variables. -/
-private def openDomain (c : Cx) : Nat → Expr → Bool
-  | 0, _ => false
-  | n+1, e =>
-    let go := openDomain c n
-    match e.k with
-    | .selfValue => true
-    | .path p => match resolved c p.span with | some (.local_ _) => true | _ => false
-    | .binary _ a b | .index a b | .range a b _ => go a || go b
-    | .set xs | .tuple xs | .seq xs => xs.any go
-    | .map xs => xs.any (fun (k,v) => go k || go v)
-    | .component x .. | .field x _ | .unary _ x => go x
-    | .call _ args => args.any fun (.mk _ a) => go a
-    | .method x _ args => go x || args.any fun (.mk _ a) => go a
-    | .struct _ _ fs base => base.any go || fs.any fun (x,v) =>
-      match v with
-      | some a => go a
-      | none => match resolved c x.span with | some (.local_ _) => true | _ => false
-    | _ => false
-
-/-- Count closed integer keys without materializing a range. Repetitions
-in a literal set cost just one pick. An open key set uses symbolic choice. -/
-def keyCount : Nat → Cx → Expr → Option Nat
-  | 0, _, _ => none
-  | n+1, c, e => do
-    match e.k with
-    | .path p =>
-      let .const key ← resolved c p.span | none
-      let d ← c.st.consts.get? key
-      keyCount n { c with unit := d.valueUnit } (← d.value)
-    | .range l h incl =>
-      let lo ← intValue n c l
-      let hi ← intValue n c h
-      return (hi - lo + (if incl then 1 else 0)).toNat
-    | .set xs =>
-      guard (!(typed c e.sp).any fun t => match t with | .set (.bv ..) => true | _ => false)
-      return (← xs.mapM (intValue n c)).eraseDups.length
-    | _ => none
-
-/-- Recognize a non-quotable value at a concrete element site. A type
-alone would reject empty collections even though no value needs quoting. -/
-private def unquotable (c : Cx) : Nat → Expr → Bool
-  | 0, _ => false
-  | n+1, e =>
-    let go := unquotable c n
-    (typed c e.sp).any Check.isBv || match e.k with
-    | .set xs | .tuple xs | .seq xs => xs.any go
-    | .map xs => xs.any fun (k,v) => go k || go v
-    | .struct _ _ fs _ => fs.any fun (_,v) => v.any go
-    | .path p => Id.run do
-      let some (.const key) := resolved c p.span | return false
-      let some d := c.st.consts.get? key | return false
-      return d.value.any (unquotable { c with unit := d.valueUnit } n)
-    | _ => false
-
 inductive Mode where
   | set | sequence | sum | choose
   deriving BEq
@@ -234,9 +148,10 @@ def domains (visit : ValueVisit) (c : Cx) (fuel : Nat) (mode : Mode) (bs : List 
           continue
       visit c (n-2) e
       if mode == .sequence then
-        if openDomain c n e then stop c e.sp .openEnumeration "sequence over an open set"
-        if unquotable c n e then stop c e.sp .openEnumeration "set element cannot be quoted"
-        if keyCount n c e == some 0 then return false
+        match enumeration c e with
+        | .error msg => stop c e.sp .openEnumeration msg
+        | .ok (some 0) => return false
+        | .ok _ => pure ()
   return true
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.BodyLimits

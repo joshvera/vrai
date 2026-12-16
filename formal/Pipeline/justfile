@@ -181,6 +181,7 @@ experimental-whole-batch:
     grep -Fxq 'Checked recording, subset hygiene, Option syntax and predicate signatures' "$log"
     grep -Fxq 'Checked reached bodies and the production budget' "$log"
     grep -Fxq 'Checked mandatory enumeration and map choices' "$log"
+    grep -Fxq 'Checked closed domain evaluation' "$log"
 
 # Experimental #248. Audit both stateless proofs and check the sums_even mutations.
 experimental-sums-even:

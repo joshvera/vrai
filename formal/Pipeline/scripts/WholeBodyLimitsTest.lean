@@ -202,14 +202,14 @@ private def mapsChoice (hi : Int) : Graph :=
   let pick := Expr.mk (.call (ref "one_of" 11018) [.mk none maps]) ⟨11018,11042⟩
   chain 494 [.let_ (.mk (.path (path "m" 11014)) ⟨11014,11015⟩) none pick ⟨11010,11043⟩]
 
-private def comprehension (literal : Bool) (elt : Expr) : Graph :=
+private def comprehension (literal : Bool) (elt : Expr) (decls : List Item := []) : Graph :=
   let seq := TypeExpr.mk (.path (path "Seq" 45) [ty "Int" 49]) ⟨45,53⟩
   let dom := Expr.mk (if literal then .seq [elt] else .set [elt]) ⟨134,145⟩
   let bs := [Binder.mk (.mk (.path (path "i" 130)) ⟨130,131⟩) (.in_ dom) ⟨130,145⟩]
   let bind := Stmt.let_ (.mk (.path (path "v" 117)) ⟨117,118⟩) none
     (.mk (.int 1) ⟨119,120⟩) ⟨116,121⟩
   let body := Expr.mk (.seqOf (.mk (.int 0) ⟨124,125⟩) bs none) ⟨123,146⟩
-  graph seq (some (.mk (.block (.mk [bind] body ⟨115,147⟩)) ⟨115,147⟩))
+  graph seq (some (.mk (.block (.mk [bind] body ⟨115,147⟩)) ⟨115,147⟩)) decls
 
 #eval show IO Unit from do
   observe "four map keys" (mapsChoice 3) (typeAt 11030 11035 (.set .int))
@@ -224,5 +224,23 @@ private def comprehension (literal : Bool) (elt : Expr) : Graph :=
     (fun st => (st.tyAt.get? (0,135,138)).any Check.isBv)
     (some (.openEnumeration, "translator: a sequence comprehension: elements that are not literals"))
   IO.println "Checked mandatory enumeration and map choices"
+
+private def domainCall (denom : Int) : Graph :=
+  let quotient := Expr.mk (.binary .div (.mk (.int 1) ⟨530,531⟩)
+    (.mk (.int denom) ⟨534,535⟩)) ⟨530,535⟩
+  let f : FnItem := ⟨false, .fn, ident "div" 510, none, [], ty "Int" 520,
+    .mk [] quotient ⟨528,537⟩, ⟨506,537⟩, []⟩
+  let arg := Expr.mk (.call (ref "div" 135) []) ⟨135,140⟩
+  comprehension false arg [.fn f]
+
+#eval show IO Unit from do
+  observe "closed function" (domainCall 1) (typeAt 134 145 (.set .int))
+  observe "domain division by zero" (domainCall 0) (typeAt 134 145 (.set .int))
+    (some (.openEnumeration, "translator: a sequence comprehension: not a closed set"))
+#eval show IO Unit from do
+  let skipped := Expr.mk (.binary .and (.mk (.bool false) ⟨135,136⟩)
+    (.mk (.binary .eq (ref "v" 138) (.mk (.int 1) ⟨142,143⟩)) ⟨138,143⟩)) ⟨135,143⟩
+  observe "short-circuited local" (comprehension false skipped) (typeAt 134 145 (.set .bool))
+  IO.println "Checked closed domain evaluation"
 
 end WholeBodyLimits

@@ -204,7 +204,7 @@ tightest budget. The continuation uses the caller's original allowance. -/
 private def picks (go : Visit) (c : Cx) (n : Nat) (d r : Expr) : Result := do
   value go c (n-1) d
   value go c (n-1) r
-  if let some count := keyCount n c d then
+  if let .ok (some count) := enumeration c d then
     budget c d.sp (n-1-count) "closed map keys"
     if count > 0 then atType go c (n-1-count) r
 

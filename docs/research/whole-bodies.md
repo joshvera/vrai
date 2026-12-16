@@ -182,13 +182,15 @@ The scanner assumes the remaining frame obligations, including source
 identity and exclusion of unrelated settings.
 
 [WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
-runs in `experimental-whole-batch`. Of 31 controls, one preserves a checker
-error and two fail the Boolean signature condition. The other 28 separately
-check scanner and translator results. Seventeen translate and eleven have
+runs in `experimental-whole-batch`. Of 34 controls, one preserves a checker
+error and two fail the Boolean signature condition. The other 31 separately
+check scanner and translator results. Nineteen translate and twelve have
 a specific limit and translator diagnostic. The controls include 496 versus
 497 lets at production fuel, four versus ten closed map keys after 494 lets,
 and open, closed and unquotable domains. A literal sequence may read a local
-even when a set containing the same local cannot be enumerated.
+even when a set containing the same local cannot be enumerated. A read
+skipped by a false conjunction does not open the domain. Division by zero
+in a called function does prevent enumeration.
 
 | Review case | Control and expected result |
 | --- | --- |
@@ -210,11 +212,15 @@ The original eleven controls cover these four additional boundaries.
 
 The scanner is experimental. A clean scan supplies no translation premise.
 [BodyDomains](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyDomains.lean)
-computes cardinalities for finite type products and integer ranges, follows
-constants and detects direct free reads and unquotable elements. It does
-not yet evaluate arbitrary user functions in closed domains. Agreement on
-such evaluations, conflicting writes, recursive retries and exact costs of
-all fallback paths remains to be established along with `checkedCases`.
+computes cardinalities for finite type products and integer ranges.
+[BodyValues](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodyValues.lean)
+tracks checked integer arithmetic, constants, free reads, simple lets,
+nonrecursive calls, short-circuiting and unquotable elements. It can
+return an unknown value, for example for a recursive call or a nested
+comprehension. That observation alone triggers no limit, so it can miss
+an enumeration failure. Full agreement on closed domains, conflicting
+writes, recursive retries and the costs of all fallback paths remains
+to be established along with `checkedCases`.
 The controls sample the tags and do not establish exhaustiveness.
 
 For an unreachable tag, prove impossibility from the ordinary checker.
