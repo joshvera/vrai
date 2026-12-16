@@ -13,14 +13,16 @@ def inner (st : Check.St) : Cx :=
 
 variable {st : Check.St}
 
-theorem fairBody (h : Reads st) :
-    trBlockA 998 .empty Γ (inner st) _ (Alg.act .empty .int) (Out.top .int) []
+-- This body binds no locals. The caller can choose a fresh scope and
+-- reserve live names without changing the translated successor.
+private theorem fairBodyIn (cx : Cx) (h : Reads cx.st) (u : cx.unit = 0)
+    (self : cx.self = some "self") :
+    trBlockA 998 .empty Γ cx _ (Alg.act .empty .int) (Out.top .int) []
       (plan.next.expr bounds) = .ok plan.successor := by
-  let cx := inner st
   let t := plan.next
   have dest : trDest 994 .empty Γ cx bounds.range .int (t.body bounds) = .ok (tick bounds) := by
     have term : tr 992 .empty Γ cx (t.body bounds) = .ok ⟨.int,tick bounds⟩ :=
-      updateTerm (env := Γ) (k := 983) (cx := cx) h.layout rfl rfl rfl h.nextBody
+      updateTerm (env := Γ) (k := 983) (cx := cx) h.layout u self rfl h.nextBody
     rw [trDest]
     simp only [h.layout.wantAt cx rfl,asInt term]
     rfl
@@ -30,13 +32,18 @@ theorem fairBody (h : Reads st) :
     simp only [List.zip_cons_cons,List.zip_nil_left,List.zipIdx_cons,List.zipIdx_nil,
       List.mapM_cons,List.mapM_nil,List.find?_cons,ident,beq_self_eq_true,dest]
     rfl
-  have term := record (owner := t.owner) (cx := cx) h.layout rfl h.nextBody.record built
+  have term := record (owner := t.owner) (cx := cx) h.layout u h.nextBody.record built
   rw [trBlockA.eq_def]
   change trA 997 .empty Γ cx _ (Alg.act .empty .int) (Out.top .int) (t.expr bounds) = _
   rw [trA.eq_def]
   change (do let v ← tr 996 .empty Γ cx (make bounds t.owner t.field t.record (some (t.body bounds)))
              (Out.top (Φ := .empty) .int).k Γ v) = _
   rw [term]; rfl
+
+theorem fairBody (h : Reads st) :
+    trBlockA 998 .empty Γ (inner st) _ (Alg.act .empty .int) (Out.top .int) []
+      (plan.next.expr bounds) = .ok plan.successor :=
+  fairBodyIn (inner st) h rfl rfl
 
 theorem fairCall (h : Reads st) :
     inlineA 1000 .empty Γ (fairCx st) _ (Alg.act .empty .int) "State::next"
@@ -62,7 +69,8 @@ theorem fairCall (h : Reads st) :
     Bool.false_eq_true,↓reduceIte,pure,Except.pure]
   simp only [current,show plan.nextFn.params = [] from rfl,List.drop_succ_cons,List.drop_zero]
   rw [bindParamsA.eq_def]
-  exact fairBody h
+  exact fairBodyIn { inner st with fn := cx.freshScope "State::next", reserved := cx.live }
+    h rfl rfl
 
 def weak : TFair .empty Γ .int := ⟨false,plan.successor⟩
 
