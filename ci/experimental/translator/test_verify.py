@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -261,6 +262,19 @@ class Evidence(unittest.TestCase):
                 self.assertEqual((Path(work) / path.name).read_bytes(), path.read_bytes())
         with self.assertRaises(ValueError):
             v.pinned((v.HERE / "inputs.sha256").read_bytes() + b"\n", v.INPUTS)
+
+    def test_graph_preserves_original_scalar_capture(self) -> None:
+        # Spock 0.18 adds type_params to functions. Undo only that schema change
+        # and compare with the scalar "two" capture pinned in FragmentScalarPins.
+        graph = json.loads((v.HERE / "graph.json").read_bytes())
+        functions = graph["files"][0]["ast"]["items"][2]["Impl"]["items"]
+        for function in functions:
+            self.assertEqual(function.pop("type_params", None), [])
+        original = json.dumps(graph, sort_keys=True, separators=(",", ":")) + "\n"
+        self.assertEqual(
+            hashlib.sha256(original.encode()).hexdigest(),
+            "155efd4199908098adde62a92e47144f616353667d7d022d134f6497957fd476",
+        )
 
     def test_prepare_rejects_stale_toolchain_and_modified_inv(self) -> None:
         source = v.source
