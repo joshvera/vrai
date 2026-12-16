@@ -26,7 +26,7 @@ on:
         required: false
 jobs:
   build:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - &mask-cache
@@ -84,7 +84,7 @@ jobs:
 
   tlc-verdicts:
     needs: build
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - *mask-cache
@@ -120,7 +120,7 @@ jobs:
 
   oracles:
     needs: build
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - *mask-cache
