@@ -56,7 +56,7 @@ structure Property where
 def Property.fn (e : Property) (b : Bounds) : SFn :=
   ⟨false,.fn,e.header.name,some ⟨.move,e.recv⟩,
     [.mk (ident e.body.param e.arg) (named b.owner e.ty) e.param],named "Bool" e.header.ret,
-    .mk [] (e.body.expr b) e.header.body,e.header.whole⟩
+    .mk [] (e.body.expr b) e.header.body,e.header.whole,[]⟩
 
 def Property.ref (e : Property) (b : Bounds) := e.site.expr b (e.fn b)
 
@@ -79,11 +79,11 @@ structure Plan where
 
 def Plan.initFn (p : Plan) : SFn :=
   ⟨false,.action,p.start.name,none,[],named p.bounds.owner p.start.ret,
-    .mk [] (p.init.expr p.bounds) p.start.body,p.start.whole⟩
+    .mk [] (p.init.expr p.bounds) p.start.body,p.start.whole,[]⟩
 
 def Plan.nextFn (p : Plan) : SFn :=
   ⟨false,.action,p.move.name,some ⟨.move,p.recv⟩,[],named p.bounds.owner p.move.ret,
-    .mk [] (p.next.expr p.bounds) p.move.body,p.move.whole⟩
+    .mk [] (p.next.expr p.bounds) p.move.body,p.move.whole,[]⟩
 
 def Plan.entries (p : Plan) : List _root_.Surface.ModelEntry :=
   p.firstRef.action "init" p.bounds p.initFn :: p.nextRef.action "next" p.bounds p.nextFn ::
