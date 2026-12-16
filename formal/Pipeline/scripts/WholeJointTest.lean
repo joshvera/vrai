@@ -242,13 +242,163 @@ private def gates (g : Graph) : Except String Unit := do
   requireError (inspect g { s with resClash := s.resClash.insert q }) "conflict invariants 0"
   unless (modelReads "invariants" shadow).map (·.pos.item) == [1] &&
       requests shadow "invariants" == ["Cell::hidden","Cell::ok","Cell::hidden"] &&
-      requests shadow "assumptions" == ["good"] do throw "shadowed repeated reference"
+      requests shadow "assumptions" == ["good","let_good"] do throw "shadowed repeated reference"
   let typed ← accept g "typed"
   let retains := fun (names : List String) => names == [typesName] &&
     names.length == typed.model.M.invs.length
   unless retains typed.invNames && !retains typed.invNames.tail do throw "generated invariant"
 
+/- Independent of Work, its traversal and its budgets. Enumerate the
+original entries using the local frame rules, including negative fixtures
+before signature screening. An unhandled fixture shape fails the check. -/
+namespace Budgets
+open Constants (Binding Site)
+
+private def bindings (g : Graph) (st : Check.St) : Option (List Binding) := do
+  let file ← g.files.head?
+  (Constants.bindings st.model.entries).mapM fun (i,e) => do
+    let .const n v sp := e | none
+    let item ← (Constants.declarations file).find? (·.name.text == n.text)
+    let t ← st.constTys.get? n.text
+    return ⟨i,n,v,sp,item,t⟩
+
+-- Constants.Walk.field consumes four units. A receiver by itself has no reads.
+private def action (cs : List Binding) (st : Check.St) (ref : SExpr)
+    (tailFuel : Nat) : Option (List Site) := do
+  let (f,u,key) ← (refFn st ref).toOption
+  let .mk [] e _ := f.body | none
+  let cx : Cx := { st, unit := u, key, fn := f.name.text }
+  match e with
+  | .mk .selfValue _ => return []
+  | .mk (.struct _ [] [(_,some v)] none) _ =>
+    return (← Assumptions.bindingSites cs cx (tailFuel - 4) v).2
+  | _ => none
+
+-- Extend the local scalar walk only for receiver fields. A derived
+-- method enters inlineFn directly and finishes in an empty trBlock.
+private def operand (cs : List Binding) (cx : Cx) (k : Nat) (e : SExpr) :
+    Option (List Site) := do
+  let .mk (.field base id) _ := e | Assumptions.expressionSites cs cx k e
+  match base with
+  | .mk .selfValue _ => pure ()
+  | .mk (.path p) _ =>
+    let some (.local_ _) := cx.resAtRec cx.unit p.span | none
+    pure ()
+  | _ => failure
+  let ty ← cx.tyAtRec cx.unit base.sp
+  let some key := cx.derivedKey ty id.text | return []
+  let (f,u) ← cx.st.fnDefs.get? key
+  let .mk [] body _ := f.body | none
+  Assumptions.expressionSites cs (Constants.callee cx key u) (k - 4) body
+
+private def predicate (cs : List Binding) (st : Check.St) (ref : SExpr) :
+    Option (List Site) := do
+  let (f,u,key) ← (refFn st ref).toOption
+  let cx : Cx := { st, unit := u, key, fn := f.name.text }
+  match f.body with
+  | .mk [] (.mk (.binary .eq l r) _) _ =>
+    return (← operand cs cx 996 l) ++ (← operand cs cx 995 r)
+  | .mk [] e _ => operand cs cx 998 e
+  | .mk [.let_ (.mk (.path ⟨[x],_⟩) _) none e _] tail _ =>
+    return (← operand cs cx 997 e) ++ (← operand cs (cx.bind x.text) 997 tail)
+  | _ => none
+
+-- Temporal.FormulaTree.one invokes trAt 1000. A predicate reference
+-- instead enters statePredFn with a fresh block budget.
+private def formula (cs : List Binding) (cx : Cx) : Nat → SExpr → Option (List Site)
+  | 0,_ => none
+  | n+1,e => do
+    match e with
+    | .mk (.path _) _ => predicate cs cx.st e
+    | .mk (.closure [.mk x _ _] body) _ =>
+      Assumptions.expressionSites cs (cx.bindVar x.text "self") 999 body
+    | .mk (.call (.mk (.path ⟨[op],_⟩) _) args) _ =>
+      guard (["always","eventually","leads_to"].contains op.text)
+      return (← args.mapM fun (.mk _ a) => formula cs cx n a).flatten
+    | _ => none
+
+private def localSites (cs : List Binding) (st : Check.St) (k : String) (e : SExpr) :
+    Option (List Site) := do
+  match k with
+  | "deadlock" => return []
+  | "init" | "next" => action cs st e 998 -- Constants.Action
+  | "assumptions" =>
+    let .mk (.path ⟨[id],loc⟩) sp := e | none
+    let (f,_,_) ← (refFn st e).toOption
+    Assumptions.sourceSites cs st ⟨id,loc,sp,f⟩
+  | "properties" =>
+    let (f,u,key) ← (refFn st e).toOption
+    let .mk [] body _ := f.body | none
+    formula cs { st, unit := u, key, fn := f.name.text } 400 body
+  | "fairness" =>
+    let .mk (.call _ [.mk none a]) _ := e | none
+    -- Clause.path starts inlineA 1000, then bindParamsA 999,
+    -- trBlockA 998, trA 997 and tr 996.
+    action cs st a 996
+  | "constraints" | "invariants" | "step_constraints" | "step_properties" | "terminal" =>
+    predicate cs st e
+  | _ => none
+
+private structure ReadAt where
+  group : String
+  entry : Nat
+  item : Nat
+  unit : Nat
+  span : Span
+  key : String
+  slot : Option Nat
+  fuel : Nat
+  deriving BEq, Repr
+
+private def expected (g : Graph) (st : Check.St) : Except String (List ReadAt) := do
+  let some cs := bindings g st | throw "binding inventory"
+  unless st.boundExprs.isEmpty do throw "unhandled fixture bounds"
+  let mut out := []
+  for b in cs do
+    let cx : Cx := { st, unit := 0, fn := "", consts := [b.key] }
+    let some (_,sites) := Assumptions.bindingSites cs cx 1000 b.value | throw "binding sites"
+    for s in sites do
+      out := out ++ [ReadAt.mk "binding" b.pos 0 s.cx.unit s.sp s.binding.key
+        (some s.binding.pos) (s.fuel + 2)]
+  let es := st.model.entries.zipIdx
+  let actions := ["init","next"]
+  let first := actions.flatMap fun k => es.filter fun x => Requests.named k x.1
+  let others := es.filter fun x => !(actions.any fun k => Requests.named k x.1)
+  for (entry,i) in first ++ others do
+    let .set k v _ := entry | continue
+    for (e,j) in (listOf v).zipIdx do
+      let some sites := localSites cs st k.text e |
+        throw s!"{st.model.name.text}: no local rule for {k.text}[{j}]"
+      for s in sites do
+        out := out ++ [ReadAt.mk k.text i j s.cx.unit s.sp s.binding.key
+          (some s.binding.pos) (s.fuel + 2)]
+  return out
+
+private def actual (xs : List Use) : List ReadAt := xs.filterMap fun u =>
+  match u.payload with
+  | .constant k slot _ => some ⟨u.pos.group,u.pos.entry,u.pos.item,u.unit,u.span,k,slot,u.fuel⟩
+  | _ => none
+
+def differential (g : Graph) : Except String Unit := do
+  unless g.models.length == 10 do throw "joint fixture model count"
+  let mut count := 0
+  for m in g.models do
+    let st ← Front.run g m
+    let want ← expected g st
+    let xs ← (trace g st 20000).mapError (fun why => s!"{m}: {repr why}")
+    let got := actual xs
+    unless got == want do throw s!"{m}: local reads {repr want}, joint reads {repr got}"
+    count := count + want.length
+    if m == "shadow" then
+      let group := fun k => (want.filter (·.group == k)).map ReadAt.fuel
+      unless group "assumptions" == [993,997] && group "properties" == [997] &&
+          group "fairness" == [992] do throw "missing budget reproducers"
+  unless count == 57 do throw s!"expected 57 source reads, found {count}"
+
+end Budgets
+
 def exercise (g : Graph) : Except String Unit := do
+  Budgets.differential g
   let xs ← checkMixed g "joint" 1 0
   temporalLookup g xs
   let plain ← checkMixed g "plain" 2 2
@@ -270,5 +420,6 @@ def main : List String → IO Unit
   | [path] => do
     let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path) >>= Surface.decodeGraph)
     IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.exercise g)
+    IO.println "Matched 57 constant read budgets against local rules across 10 models"
     IO.println "Checked joint split, clash priority, occurrence traces and retention controls on 10 models"
   | _ => throw <| IO.userError "expected the exported joint fixture"

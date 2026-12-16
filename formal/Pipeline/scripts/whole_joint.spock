@@ -1,6 +1,7 @@
 type Peer;
 const N: Int;
 fn good() -> Bool { N / 1 == 1 }
+fn let_good() -> Bool { let x = N; x == 1 }
 fn other() -> Bool { N == 2 }
 fn unused() -> Bool { N == 3 }
 struct Cell { value: Int, quota: Int = N }
@@ -15,6 +16,8 @@ impl Cell {
     fn edge(self, t: Cell) -> Bool { t.value == N }
     fn count(self, t: Cell) -> Int { t.value }
     fn named(s: Cell, t: Cell) -> Bool { t.value == s.value }
+    action refresh(self) -> Cell { Cell { value: N } }
+    fn captured() -> Temporal { always(|s: Cell| N == 1) }
     fn goal() -> Temporal { eventually(always(Cell::ok)) }
     fn live() -> Temporal { leads_to(Cell::ok, Cell::ok) }
 }
@@ -69,8 +72,9 @@ model shadow {
     next = Cell::keep;
     constraints = Cell::from_quota;
     invariants = [Cell::hidden, Cell::ok, Cell::hidden];
-    assumptions = good;
-    fairness = [];
+    assumptions = [good, let_good];
+    properties = [Cell::captured];
+    fairness = [weakly_fair(Cell::refresh)];
 }
 model typed {
     const N = 1;
