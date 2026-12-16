@@ -41,7 +41,9 @@ const MEMBERSHIP: &str = "
 
 #[test]
 fn guards_skips_effectful_campaign_but_probes_the_pure_control() {
-    let pure = MEMBERSHIP.replace("self.disk.save(n)", "self.disk");
+    let pure = MEMBERSHIP
+        .replace("let disk = self.disk.save(n);", "")
+        .replace("leader: n, disk", "leader: n");
     for (source, effectful) in [(MEMBERSHIP, true), (pure.as_str(), false)] {
         let program = common::load(source, "m");
         let id = |name: &str| {
@@ -82,6 +84,8 @@ fn guarded(program: &Program) -> HashSet<ActionId> {
 #[test]
 #[ignore = "corpus inventory for #418, run with just negated-guards-test"]
 fn guard_inventory() {
+    let mut parse_errors = 0;
+    let mut load_errors = 0;
     let mut models = 0;
     let mut eligible = 0;
     let mut inputs = 0;
@@ -90,10 +94,23 @@ fn guard_inventory() {
     for path in paths.lines() {
         let path = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(&path).unwrap();
-        let file = spock_syntax::parse(&source).unwrap();
+        let file = match spock_syntax::parse(&source) {
+            Ok(file) => file,
+            Err(d) => {
+                println!("parse error {path}: {}", d.message);
+                parse_errors += 1;
+                continue;
+            }
+        };
         for model in spock_types::models(&file) {
-            let program = spock_types::load(&path, &source, Some(&model))
-                .unwrap_or_else(|d| panic!("{path} {model}: {}", d.render(&path, &source)));
+            let program = match spock_types::load(&path, &source, Some(&model)) {
+                Ok(program) => program,
+                Err(d) => {
+                    println!("load error {path} {model}: {}", d.message);
+                    load_errors += 1;
+                    continue;
+                }
+            };
             models += 1;
             let current = guarded(&program);
             eligible += current.len();
@@ -122,6 +139,8 @@ fn guard_inventory() {
             }
         }
     }
+    assert!(models > 0 && eligible > 0, "empty guard inventory");
+    println!("{parse_errors} parse errors, {load_errors} load errors");
     println!(
         "{} files, {models} models, {eligible} eligible ({inputs} inputs), {excluded} excluded",
         paths.lines().count()
