@@ -346,6 +346,10 @@ jobs:
   diffo:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true'
+    # GitHub checks the callee's scan-logs permissions even when it skips.
+    permissions: &scan-permissions
+      contents: read
+      actions: read
     uses: ./.github/workflows/diffo.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -353,6 +357,7 @@ jobs:
   discipline:
     needs: changes
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/discipline.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -360,6 +365,7 @@ jobs:
   invocation-cover:
     needs: changes
     if: needs.changes.outputs.invocation-cover == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/invocation-cover.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -367,6 +373,7 @@ jobs:
   lean:
     needs: changes
     if: needs.changes.outputs.lean == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/lean.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -374,6 +381,7 @@ jobs:
   parser-roundtrip:
     needs: changes
     if: needs.changes.outputs.parser-roundtrip == 'true' && needs.changes.outputs.parser-roundtrip-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/parser-roundtrip.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -381,6 +389,7 @@ jobs:
   review:
     needs: changes
     if: needs.changes.outputs.review == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/review.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -395,6 +404,7 @@ jobs:
   spock:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/spock.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -402,6 +412,7 @@ jobs:
   spock-perf:
     needs: changes
     if: needs.changes.outputs.spock-perf == 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/spock-perf.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -409,6 +420,7 @@ jobs:
   spockir:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/spockir.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -416,6 +428,7 @@ jobs:
   surface:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/surface.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -423,6 +436,7 @@ jobs:
   tlc-certificates:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/tlc-certificates.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -430,6 +444,7 @@ jobs:
   tree-sitter:
     needs: changes
     if: needs.changes.outputs.tree-sitter == 'true' && needs.changes.outputs.tree-sitter-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/tree-sitter.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -438,6 +453,7 @@ jobs:
   verdicts:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true'
+    permissions: *scan-permissions
     uses: ./.github/workflows/verdicts.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -445,6 +461,7 @@ jobs:
   # A push result can be superseded while the other suites run. Every PR,
   # including same-repository lanes, builds its exact head within this Gate.
   fragment:
+    permissions: *scan-permissions
     uses: ./.github/workflows/fragment.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}

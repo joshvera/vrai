@@ -120,6 +120,15 @@ class WorkflowEnvironment(unittest.TestCase):
         self.assertEqual(list(findings(lines)), [(3, "SCCACHE_WEBDAV_TOKEN"), (5, "JOG_TOKEN"),
                                                 (6, "JOG_TOKEN"), (7, "TURBO_TOKEN")])
 
+    def test_callers_allow_nested_log_scan(self):
+        # GitHub validates permissions even for a scan skipped in workflow_call.
+        for path, doc in self.files.items():
+            for job, body in doc.get("jobs", {}).items():
+                target = body.get("uses", "").removeprefix("./")
+                if "scan-logs" in self.files.get(target, {}).get("jobs", {}):
+                    permissions = body.get("permissions", doc.get("permissions", {}))
+                    self.assertEqual(permissions.get("actions"), "read", f"{path}: {job}")
+
     def test_final_scan_waits_for_every_job(self):
         for path, doc in self.files.items():
             events = doc.get("on", doc.get("true", {}))

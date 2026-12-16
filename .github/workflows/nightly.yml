@@ -21,6 +21,10 @@ permissions:
 jobs:
   spock:
     if: ${{ !inputs.rules_only }}
+    # GitHub checks the callee's scan-logs permissions even when it skips.
+    permissions: &scan-permissions
+      contents: read
+      actions: read
     uses: ./.github/workflows/spock.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -29,6 +33,7 @@ jobs:
 
   spockir:
     if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
     uses: ./.github/workflows/spockir.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -36,6 +41,7 @@ jobs:
       full: true
 
   discipline:
+    permissions: *scan-permissions
     uses: ./.github/workflows/discipline.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -44,6 +50,7 @@ jobs:
 
   tlc-certificates:
     if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
     uses: ./.github/workflows/tlc-certificates.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
@@ -52,6 +59,7 @@ jobs:
 
   contracts:
     if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
     uses: ./.github/workflows/contracts.yml
 
   rule-plan:
