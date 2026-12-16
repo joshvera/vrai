@@ -80,8 +80,15 @@ class MemoTest(unittest.TestCase):
 
     def test_gate(self):
         self.check_keys("gate", "tree-sitter", [
-            "research/pure-traits/effect_attempt.spock", "docs/new.spock", "paper/new.spock",
+            "root.spock", "research/pure-traits/effect_attempt.spock", "docs/new.spock", "paper/new.spock",
         ], ["research/notes.md"])
+
+    def test_parser_roundtrip_includes_direct_and_nested_specs(self):
+        self.check_keys("gate", "parser-roundtrip", [
+            "ci/test.spock", "ci/a/test.spock",
+            "formal/test.spock", "formal/a/b/test.spock",
+            "spock/test.spock", "spock/a/test.spock",
+        ], ["test.spock", "docs/test.spock", "ci/test.spock.txt"])
 
     def test_gate_paths(self):
         # The spock suite reads only what its gate filter lists: another merge into main
