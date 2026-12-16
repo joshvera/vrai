@@ -2,6 +2,7 @@
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
 # copy). The experimental fragment always needs a successful run at the exact head.
+# The Pipeline library always builds on the PR merge commit, merge group or main push.
 # Other suites may skip for paths or memo hits. A failed suite always blocks
 # the merge. A change to this file runs every suite except the formal-only freeze.
 #
@@ -381,12 +382,30 @@ jobs:
   fragment:
     uses: ./.github/workflows/fragment.yml
 
+  # Verdicts can skip on paths or memo hits.
+  # Build Pipeline.lean and its transitive imports (including Ledger) on the
+  # merge result, in parallel with fragment's separate check of the PR head.
+  pipeline-root:
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: ${{ github.event_name == 'push' && 'true' || 'false' }}
+      - name: Build the Pipeline library
+        working-directory: formal/Pipeline
+        run: lake build Pipeline
+
   required:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment, pipeline-root]
     runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
-      - name: fragment passed at this head and every other suite passed or was skipped
+      - name: Pipeline passed on the gate revision, fragment on the head and all other suites passed or skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
           EXPECTED: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
@@ -394,6 +413,7 @@ jobs:
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" '
             ($head | test("^[0-9a-f]{40}$")) and
+            .["pipeline-root"].result == "success" and
             .fragment.result == "success" and .fragment.outputs.checked == $head and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
