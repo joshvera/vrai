@@ -182,6 +182,7 @@ whole-model-refusals exporter output: experimental-whole-batch
     dump=$(realpath {{quote(exporter)}})
     (cd scripts/whole2 && "$dump" suite.spock) > "$tmp/suite"
     just whole-model-graphs "$dump" > "$tmp/graphs"
+    just experimental-record-choice "$tmp/graphs"
     lake build Pipeline.Surface.Tr.RangeState.Census
     lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
     lake build Pipeline.Surface.Tr.LiveClock.Census
@@ -191,6 +192,17 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
     grep -Fxq 'Rejected plant mutation: wrong move_to body' "$tmp/controls"
     python3 -B ../../docs/research/whole_model.py "$tmp/graphs" "$tmp/observations" ../../research/translation-gaps/inventory.jsonl {{quote(output)}}
+
+# Experimental #248. Audit the derivations and replay die_hard when given parser graphs.
+experimental-record-choice graphs="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.RecordChoice.Admission Surface.Json
+    if [[ -n {{quote(graphs)}} ]]; then
+        lake env lean -j1 --run scripts/RecordChoiceTest.lean {{quote(graphs)}}
+    else
+        lake env lean -j1 scripts/RecordChoiceTest.lean | tee /dev/stderr | grep -Fx 'Verified 10 record choice axiom reports'
+    fi
 
 # Experimental #248. Exercise pure calls and the collection receiver bridge.
 experimental-calls:
@@ -219,6 +231,7 @@ experimental-preservation:
     just experimental-whole-model
     just experimental-whole-batch
     just experimental-calls
+    just experimental-record-choice
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter
