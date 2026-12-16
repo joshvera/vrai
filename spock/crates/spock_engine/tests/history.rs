@@ -1,4 +1,4 @@
-//! F0027. Establish the flat breadth-first baseline before introducing seeds.
+//! F0027. Flat breadth-first baseline and experimental history ladder.
 
 mod common;
 
@@ -262,25 +262,40 @@ mod ladder {
             stages(&flat, 1, 1, 4 * budget)[0].status,
             Status::BudgetExhausted { .. }
         ));
-        for k in [8, 16, 24, 32, 48, 64, 96] {
-            let a = stages(&p, 1, k, budget);
-            for goal in &a {
-                println!(
-                    "k {k} stage {} {:?} depth {} distinct {} projected {} hits {}",
-                    goal.stage,
-                    goal.status,
-                    goal.depth,
-                    goal.distinct,
-                    goal.projected_distinct,
-                    goal.witnesses.len()
-                );
-            }
-            if let Some(w) = a[3].witnesses.first() {
-                assert_eq!(a, stages(&p, 4, k, budget));
-                replay(&p, &w.trace);
-                return;
-            }
+        let k = 24;
+        let a = stages(&p, 1, k, budget);
+        assert_eq!(a, stages(&p, 4, k, budget));
+        for goal in &a {
+            println!(
+                "k {k} stage {} {:?} depth {} distinct {} projected {} hits {}",
+                goal.stage,
+                goal.status,
+                goal.depth,
+                goal.distinct,
+                goal.projected_distinct,
+                goal.witnesses.len()
+            );
+            assert_eq!(goal.status, Status::Reached);
         }
-        panic!("ladder missed the stale answer");
+        // A completed level can overshoot the nominal limit. Give flat the
+        // sum of the actual counts too, so the win cannot depend on overshoot.
+        let actual = a.iter().map(|s| s.distinct).sum();
+        let extra = stages(&flat, 1, 1, actual);
+        println!("flat limit {actual}, distinct {}, depth {}", extra[0].distinct, extra[0].depth);
+        assert!(matches!(extra[0].status, Status::BudgetExhausted { .. }));
+        let w = &a[3].witnesses[0];
+        assert_eq!(w.trace.len(), 13);
+        assert_eq!(w.hits.iter().map(|h| h.depth).sum::<usize>(), 12);
+        replay(&p, &w.trace);
+    }
+
+    #[test]
+    fn unique_pending_contexts_prevent_stale_answers() {
+        // request rejects contexts already in the queue. Use it for later
+        // reads too, so a new client cannot inherit the head's ticket.
+        let fixed = TOY.replace("self.reuse(c)", "self.request(c)");
+        let mut p = common::load(&fixed, "m");
+        p.model.covers.drain(..3);
+        assert_eq!(stages(&p, 1, 1, 25_000)[0].status, Status::Unreachable);
     }
 }
