@@ -1,0 +1,239 @@
+import Lean.Util.CollectAxioms
+import Pipeline.Surface.Tr.Whole.Records.BindingChecks
+import Pipeline.Surface.Tr.Whole.Records.AssumptionBlocks
+import Pipeline.Surface.Tr.Whole.Records.JointLocal
+
+namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls
+open _root_.Surface
+
+#eval show Lean.CoreM Unit from do
+  let audited := [``IndexedSplit.reconstruct,``IndexedSplit.interleave,``IndexedSplit.lookup,
+    ``IndexedSplit.expansion,``IndexedSplit.assumptionItems,``IndexedSplit.fairValue,
+    ``Projects.readings,``firstConflict_sound,``clear_excludes_hit,``Visits.run,``visits_of_success,
+    ``Visits.reachable,``TraceCovered.trace_eq,``TraceCovered.lookup,``uses_unique,
+    ``Corresponds.length,``LocalRoots.bindings,``LocalRoots.closed,``LocalRoots.fairness]
+  for thm in audited do
+    for ax in ← Lean.collectAxioms thm do
+      unless [``propext,``Classical.choice,``Quot.sound].contains ax do
+        throwError "{thm} depends on {ax}"
+  IO.println s!"Verified {audited.length} joint axiom reports"
+
+private def raw (es : Whole2.Entries) (k : String) : Option Raw := do
+  let [(.set n e sp,i)] := selectKey es.zipIdx k | none
+  return ⟨i,n.span,e,sp⟩
+
+private def shape (es : Whole2.Entries) : Except String Unit := do
+  let names := es.map Check.modelKey
+  unless names.eraseDups == names && es.all supported do throw "inventory"
+  for k in keys do
+    let value := raw es k
+    unless (value.map (fun r => encExpr r.value)) == (settingIn es k).map encExpr do
+      throw s!"projection {k}"
+    if ["init","next"].contains k && value.isNone then throw "behavior"
+    let some r := value | continue
+    let e := r.value
+    match k,e with
+    | "deadlock",.mk (.bool _) _ | "fairness",.mk (.seq _) _ => pure ()
+    | "fairness",_ | "deadlock",_ => throw "form"
+    | "init",.mk (.path _) _ | "next",.mk (.path _) _ | "terminal",.mk (.path _) _ => pure ()
+    | "init",_ | "next",_ | "terminal",_ => throw "form"
+    | _,_ =>
+      for x in listOf e do
+        let .mk (.path _) _ := x | throw "form"
+
+/-- Keep conflict priority observable even if another entry has an
+invalid predicate or a malformed formula. This is a screen, not select. -/
+private def inspect (g : Graph) (st : Check.St) (hist : History) : Except String Unit := do
+  shape st.model.entries
+  if let some w ← firstConflict g st hist 20000 then
+    throw s!"conflict {w.pos.group} {w.pos.item}"
+  let some state := st.stateTy | throw "state"
+  for (i,e) in Constants.bindings st.model.entries do
+    let .const x v _ := e | throw "binding"
+    let some d := st.consts.get? x.text | throw "slot"
+    unless slotOf st x.text == some i && d.fromModel && d.valueUnit == 0 &&
+        d.value.map encExpr == some (encExpr v) do throw "slot"
+  for w in entries st do
+    let k := w.pos.group
+    let .expr x := w.part | continue
+    if k == "deadlock" || k == "properties" then continue
+    let .mk (.path p) _ := x | throw "form"
+    if k == "init" && p.segments.length == 1 then throw "free init"
+    let some (.fn name) := resolve st w | throw "resolution"
+    let some (f,0) := st.fnDefs.get? name | throw "definition"
+    let some sig := st.callables.get? name | throw "signature"
+    let wrong := s!"signature {k} {w.pos.item}"
+    match k with
+    | "init" | "next" =>
+      unless BindingChecks.observedSite g st true p do throw "action"
+    | "assumptions" =>
+      let some file := g.files.head? | throw "source"
+      let [id] := p.segments | throw "assumption owner"
+      let [decl] := Assumptions.functions file id.text | throw "assumption source"
+      let .fn [] .bool := sig | throw wrong
+      unless id.text == name && encFnItem decl == encFnItem f &&
+          f.selfParam.isNone && f.params.isEmpty do throw "assumption header"
+    | "step_properties" | "step_constraints" =>
+      unless Temporal.signature .step state sig do throw wrong
+      unless Temporal.receiver .step f do throw "step header"
+      Temporal.edge st x
+    | _ =>
+      unless Temporal.signature .state state sig do throw wrong
+      unless BindingChecks.observedSite g st false p do throw "predicate"
+  for w in entries st do
+    match w.part with
+    | .clause e => discard (Temporal.clause st 999 e)
+    | .expr e => if w.pos.group == "properties" then Temporal.property st e
+    | _ => pure ()
+
+private def reads (g : Graph) (st : Check.St) : Except String (List Use) := do
+  inspect g st {}
+  let xs ← (trace g st {} 20000).mapError (fun err => s!"{st.model.name.text}: {repr err}")
+  let ys ← (trace g st {} 40000).mapError (fun err => reprStr err)
+  unless xs == ys do throw "allowance changed completed trace"
+  if (trace g st {} 1).isOk || (firstConflict g st {} 1).isOk then throw "partial success"
+  return xs
+
+private def requests (xs : List Use) (k : String) := xs.filterMap fun u =>
+  match u.payload with
+  | .reference name => if u.pos.group == k && u.pos.path.isEmpty then some name else none
+  | _ => none
+
+private def checkMixed (g : Graph) (m : String) (n : Int) (stable : Nat) :
+    Except String (List Use) := do
+  let st ← Front.run g m
+  let xs ← reads g st
+  let closed := modelReads "assumptions" xs
+  unless requests xs "assumptions" == ["good","other","good"] &&
+      requests xs "properties" == ["Cell::goal","Cell::live","Cell::goal"] &&
+      requests xs "invariants" == ["Cell::ok","Cell::ok"] &&
+      closed.map (·.pos.item) == [0,1,2] &&
+      closed.all (fun u => u.payload == .constant "N" (some 2) (some n) && u.fuel == 996) do
+    throw s!"{m}: ordered references and binding sites {repr xs}"
+  let t ← accept g m
+  let expected := Assumptions.sourceResults Assumptions.Scalar.observe g m
+  unless t.model.M.assumes.length == 3 && expected == some (Assumptions.outcomes t.model.M) &&
+      t.model.M.fairness.length == 1 && t.props.map Prod.fst == ["goal","live","goal"] &&
+      t.stabs.length == stable && t.leads.map Prod.fst == ["live"] &&
+      t.model.M.deadlock == (m == "permuted") && t.ignored.isEmpty && t.propErrs.isEmpty do
+    throw s!"{m}: translated groups"
+  if m == "permuted" then
+    unless t.terminalName == some "ok" && t.stepConstraintNames == ["edge"] &&
+        t.constraintNames == ["ok"] do throw "singleton normalization"
+  unless t.stepPropNames == (if m == "plain" then [] else ["edge"]) do throw "steps"
+  return xs
+
+private def replace (st : Check.St) (es : Whole2.Entries) : Check.St :=
+  { st with model := { st.model with entries := es } }
+
+private def rewriteList (st : Check.St) (key : String) (change : List SExpr → List SExpr) :=
+  replace st (st.model.entries.map fun
+    | e@(.set k (.mk (.seq xs) sp) loc) =>
+      if k.text == key then .set k (.mk (.seq (change xs)) sp) loc else e
+    | e => e)
+
+private def requireError (answer : Except String Unit) (expected : String) : Except String Unit := do
+  let .error msg := answer | throw s!"accepted {expected}"
+  unless msg == expected do throw s!"expected {expected}, got {msg}"
+
+private def collisions (g : Graph) : Except String Unit := do
+  let st ← Front.run g "bad_constraint"
+  let some (bad,0) := st.fnDefs.get? "Cell::bad" | throw "bad"
+  let .mk [] (.mk (.path p) _) _ := bad.body | throw "bad path"
+  let some (goal,0) := st.fnDefs.get? "Cell::goal" | throw "goal"
+  let some (.mk (.seq [request]) _) := settingIn st.model.entries "properties" | throw "properties"
+  let changed := { goal with body := .mk [] (.mk .hole goal.span) goal.span }
+  let broken := { st with fnDefs := st.fnDefs.insert "Cell::goal" (changed,0) }
+  unless (Temporal.property st request).isOk && !(Temporal.property broken request).isOk do
+    throw "temporal mutation"
+  let loc := p.span
+  let ordinary : Key := (none,0,loc.lo,loc.hi)
+  let h : History := ({} : History).insert ordinary
+  for s in [broken,st] do
+    requireError (inspect g s h) "conflict constraints 1"
+    let some w ← firstConflict g s h 20000 | throw "missing clash"
+    unless query s w == some ordinary do throw "different site"
+  let inst := "Cell::bad"
+  let mono := { st with monoRes := st.monoRes.insert (inst,0,loc.lo,loc.hi) (.const "N") }
+  let overrideKey : Key := (some inst,0,loc.lo,loc.hi)
+  requireError (inspect g mono h) "signature constraints 1"
+  requireError (inspect g mono (({} : History).insert overrideKey)) "conflict constraints 1"
+  let some (unused,0) := st.fnDefs.get? "unused" | throw "unused"
+  let .mk [] (.mk (.binary .eq (.mk (.path q) _) _) _) _ := unused.body | throw "unrelated"
+  let unrelated : History := ({} : History).insert (none,0,q.span.lo,q.span.hi)
+  requireError (inspect g st unrelated) "signature constraints 1"
+
+private def mutations (g : Graph) (xs : List Use) : Except String Unit := do
+  let st ← Front.run g "joint"
+  let es := st.model.entries
+  let some e := es.find? (Requests.named "deadlock") | throw "deadlock"
+  requireError (inspect g (replace st (es ++ [e])) {}) "inventory"
+  let some (.mk (.path path) _) := settingIn es "init" | throw "init"
+  let stale := { st with resAt := st.resAt.erase (0,path.span.lo,path.span.hi) }
+  requireError (inspect g stale {}) "resolution"
+  if (trace g stale {} 20000).isOk then throw "missing mandatory resolution"
+  let some d := st.consts.get? "N" | throw "binding"
+  let wrong := { d with value := some (.mk (.int 2) d.item.span) }
+  requireError (inspect g { st with consts := st.consts.insert "N" wrong } {}) "slot"
+  let fewer ← reads g (rewriteList st "assumptions" List.tail)
+  unless requests fewer "assumptions" == ["other","good"] &&
+      (modelReads "assumptions" fewer).length == 2 do throw "dropped occurrence"
+  let swapped ← reads g (rewriteList st "properties" (fun ys => ys.drop 1 ++ ys.take 1))
+  unless requests swapped "properties" == ["Cell::live","Cell::goal","Cell::goal"] do
+    throw "goal order"
+  let moved ← reads g (replace st es.reverse)
+  for k in ["properties","assumptions","invariants"] do
+    unless requests moved k == requests xs k do throw s!"whole group {k}"
+  if moved == xs then throw "setting positions erased"
+  let empty := rewriteList st "fairness" (fun _ => [])
+  let broken := rewriteList st "fairness" (fun _ => [.mk .hole default])
+  let a ← trFull empty
+  let b ← trFull broken
+  unless a.model.M.fairness.isEmpty && b.model.M.fairness.isEmpty &&
+      a.ignored.isEmpty && b.ignored.contains "fairness" &&
+      (inspect g empty {}).isOk && !(inspect g broken {}).isOk do
+    throw "masked fairness failure"
+
+private def gates (g : Graph) : Except String Unit := do
+  let st ← Front.run g "permuted"
+  let blockers := ["constraints","step_constraints","step_properties","terminal"]
+  for keep in "" :: blockers do
+    let only := replace st (st.model.entries.filter fun
+      | .set k _ _ => !blockers.contains k.text || k.text == keep
+      | _ => true)
+    let t ← trFull only
+    unless t.stabs.length == (if keep.isEmpty then 2 else 0) && t.leads.length == 1 do
+      throw s!"stability gate {keep}"
+  let s ← Front.run g "shadow"
+  let shadow ← reads g s
+  unless (modelReads "invariants" shadow).map (·.pos.item) == [1] &&
+      requests shadow "invariants" == ["Cell::hidden","Cell::ok","Cell::hidden"] &&
+      requests shadow "assumptions" == ["good"] do throw "shadowed repeated reference"
+  let typed ← accept g "typed"
+  let retains := fun (names : List String) => names == [typesName] &&
+    names.length == typed.model.M.invs.length
+  unless retains typed.invNames && !retains typed.invNames.tail do throw "generated invariant"
+
+def exercise (g : Graph) : Except String Unit := do
+  let xs ← checkMixed g "joint" 1 0
+  let plain ← checkMixed g "plain" 2 2
+  if (modelReads "assumptions" xs).map Use.payload ==
+      (modelReads "assumptions" plain).map Use.payload then throw "sibling binding"
+  discard (checkMixed g "permuted" 1 0)
+  for (m,why) in [("free","free init"),("named","step header"),
+      ("bad_constraint","signature constraints 1"),("bad_invariant","signature invariants 1"),
+      ("bad_edge","signature step_properties 1")] do
+    let st ← Front.run g m
+    requireError (inspect g st {}) why
+  collisions g
+  mutations g xs
+  gates g
+
+end Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls
+
+def main : List String → IO Unit
+  | [path] => do
+    let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile path) >>= Surface.decodeGraph)
+    IO.ofExcept (Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Controls.exercise g)
+    IO.println "Checked joint split, clash priority, occurrence traces and retention controls on 10 models"
+  | _ => throw <| IO.userError "expected the exported joint fixture"

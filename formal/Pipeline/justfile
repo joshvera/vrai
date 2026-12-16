@@ -262,6 +262,11 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Checked ordered assumptions, outcomes, mutations and 8 predicate signatures' "$tmp/assumptions"
     grep -Fxq 'Assumptions 75/119 (39 first + 36 after atoms), 3 atom only, 0 new admissions' "$tmp/assumptions"
     lake build Pipeline.Surface.Tr.Whole.Records.TemporalAssembly
+    lake build Pipeline.Surface.Tr.Whole.Records.JointLocal
+    "$dump" scripts/whole_joint.spock > "$tmp/joint.graph"
+    lake env lean -j1 --run scripts/WholeJointTest.lean "$tmp/joint.graph" | tee "$tmp/joint"
+    grep -Fxq 'Verified 19 joint axiom reports' "$tmp/joint"
+    grep -Fxq 'Checked joint split, clash priority, occurrence traces and retention controls on 10 models' "$tmp/joint"
     sed -E '/(action advance|fn ok|fn edge)\(/ { s/\(self/(s: State/; s/self\./s./g; }' scripts/whole_temporal.spock > "$tmp/named.spock"
     "$dump" scripts/whole_temporal.spock > "$tmp/receiver"
     (cd "$tmp" && "$dump" named.spock) > "$tmp/named"

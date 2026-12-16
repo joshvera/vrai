@@ -28,7 +28,6 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.refine_typed_of_tr, ``Pipeline.Surface.Tr.trFx_typed,
   ``Pipeline.Surface.Tr.alphaEqF_typed, ``Pipeline.Surface.Tr.fxTyped_of_tr_alpha, ``Pipeline.Surface.Tr.refineFx_typed_of_tr,
   ``Pipeline.Surface.Tr.trRefineFx,
-  -- F0019 / #248: checked temporal requests, independent of liveness verdicts
   -- F0019 / #449: source selection and occurrence traces
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.IndexedSplit.reconstruct,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.IndexedSplit.interleave,
@@ -49,6 +48,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.LocalRoots.bindings,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.LocalRoots.closed,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.LocalRoots.fairness,
+  -- F0019 / #248: checked temporal requests, independent of liveness verdicts
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.needsSelf,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.needsOne,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Temporal.needsBool,
