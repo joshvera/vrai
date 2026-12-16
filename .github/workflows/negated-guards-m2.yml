@@ -70,5 +70,13 @@ jobs:
               migration = generate(entry)
               print("incompatible legacy migration", migration.returncode, migration.stderr)
               print("binary controls", missing.returncode, different.returncode, migration.returncode)
-              assert (missing.returncode, different.returncode, migration.returncode) == (150, 0, 0)
+              assert (missing.returncode, different.returncode, migration.returncode) == (0, 150, 150)
+              assert before == [p.read_bytes() for p in files]
           PY
+      - name: Check replay and existing CLI families
+        if: success() || failure()
+        working-directory: spock
+        run: |
+          cargo test --locked -p spock-cli --test check
+          cargo test --locked -p spock-cli --bin spock cases::
+          cargo test --locked -p spock-cli --test generate
