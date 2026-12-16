@@ -6,5 +6,5 @@ impl State {
 model safety_only {
     init = State::init;
     next = State::idle;
-    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+    fairness = [weakly_fair(State::idle, changes: fn(s: State) { s.b })];
 }

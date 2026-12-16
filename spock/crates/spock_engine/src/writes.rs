@@ -38,7 +38,7 @@ use spock_ir::{
 };
 
 use crate::report::{Coverage, State};
-use crate::requires::{binds, each_child, probeable};
+use crate::requires::{self, binds, each_child};
 
 /// A kind of wrong version of an expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -173,7 +173,6 @@ pub(crate) struct Goal {
     entry: ActionId,
     /// The arguments the action takes after `self`: the goal's first ones.
     arity: usize,
-    state_ty: spock_ir::Ty,
 }
 
 /// A wrong version of an expression.
@@ -660,7 +659,7 @@ fn relabel_pattern(p: &mut spock_ir::Pattern, to: &impl Fn(LocalId) -> LocalId) 
     use spock_ir::Pattern;
     match p {
         Pattern::Bind(l) => *l = to(*l),
-        Pattern::Ctor(_, _, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
+        Pattern::Ctor(_, _, ps) | Pattern::Struct(_, ps) | Pattern::Tuple(ps) | Pattern::Or(ps) => {
             ps.iter_mut().for_each(|p| relabel_pattern(p, to))
         }
         _ => {}
@@ -682,12 +681,7 @@ pub(crate) fn augment(
     base: usize,
 ) -> (Program, Vec<Goal>, Vec<(ActionId, usize)>) {
     let mut out = program.clone();
-    let next = program.model.next;
-    let mut bound = Vec::new();
-    binds(&program.actions[next.index()].body, &mut bound);
-    bound.retain(|a| probeable(program, *a, base));
-    bound.sort_by_key(|a| a.index());
-    bound.dedup();
+    let bound = requires::guarded(program, base);
 
     let mut fns = FnMutants { memo: HashMap::new(), visiting: HashSet::new() };
     let fixed = fixed_fields(program);
@@ -808,7 +802,6 @@ pub(crate) fn augment(
                     goal,
                     entry: goal,
                     arity: arity(&original),
-                    state_ty: original.locals[0].ty,
                 });
             }
         }
@@ -1562,7 +1555,11 @@ fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         | ExprKind::Atom(..)
         | ExprKind::Const(_)
         | ExprKind::Local(_)
-        | ExprKind::BitVec(_) => vec![],
+        | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Rational(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_) => vec![],
         ExprKind::Field(a, _) | ExprKind::Component(a, _) | ExprKind::Unary(_, a) => vec![a],
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => vec![a, b],
         ExprKind::Builtin(_, args)
@@ -1627,36 +1624,19 @@ fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
     }
 }
 
-/// Wherever `step` binds an action with goals, it binds the goals too, with the same
-/// arguments, each yielding the state as it was.
-pub(crate) fn bind_goals(step: &mut Step, goals: &[&Goal]) {
-    crate::requires::each_child_mut(step, &mut |s| bind_goals(s, goals));
-    let original = step.clone();
-    if let Step::Bind { local, action, args, .. } = &original {
-        let mut entries: Vec<&Goal> = Vec::new();
-        for goal in goals.iter().filter(|g| g.action == *action) {
-            if entries.iter().all(|e| e.entry != goal.entry) {
-                entries.push(goal);
-            }
-        }
-        if entries.is_empty() {
-            return;
-        }
-        let mut branches = vec![original.clone()];
-        for goal in entries {
-            branches.push(Step::Bind {
-                local: *local,
-                action: goal.entry,
-                args: args.clone(),
-                then: Box::new(Step::Yield(Expr {
-                    kind: ExprKind::Local(*local),
-                    ty: goal.state_ty,
-                    span: goal.span,
-                })),
-            });
-        }
-        *step = Step::Any(branches);
-    }
+/// A shared entry invokes all its mutants, so bind each entry just once.
+fn bind_goals(step: &mut Step, goals: &[&Goal]) -> Vec<(ActionId, ActionId)> {
+    let mut seen = HashSet::new();
+    let entries: Vec<_> =
+        goals.iter().filter(|g| seen.insert(g.entry)).map(|g| (g.action, g.entry)).collect();
+    requires::bind_direct(step, &entries);
+    entries
+}
+
+pub(crate) fn bind_probes(program: &mut Program, base: usize, goals: &[Goal]) {
+    let goals: Vec<_> = goals.iter().collect();
+    let entries = bind_goals(&mut program.actions[program.model.next.index()].body, &goals);
+    requires::bind_called_goals(program, base, &entries);
 }
 
 #[cfg(test)]

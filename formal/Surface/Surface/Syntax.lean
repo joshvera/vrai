@@ -41,12 +41,16 @@ inductive Quant | all | exists_ | choose | sum
 inductive FnKind | fn | action
   deriving Repr, BEq, Inhabited
 
+inductive ClosureStyle | fn | pipe
+  deriving Repr, BEq, Inhabited
+
 mutual
   inductive TypeExpr where
     | mk (kind : TypeExprKind) (span : Span)
   inductive TypeExprKind where
     | path (p : Path) (args : List TypeExpr)
     | anyTrait (p : Path) (args : List TypeExpr)
+    | fnType (params : List TypeExpr) (ret : TypeExpr)
     | tuple (elems : List TypeExpr)
     | range (lo hi : Expr) (inclusive : Bool)
   inductive Expr where
@@ -54,6 +58,10 @@ mutual
   inductive ExprKind where
     | bool (b : Bool)
     | int (n : Int)
+    /-- Preserve the parser's exact decimal spelling and optional width suffix. -/
+    | floatLit (raw : String)
+    | charLit (value : Char)
+    | strLit (value : String)
     | bitVec (lit : String)
     | path (p : Path)
     | genericPath (path : Path) (typeArgs : List TypeExpr) (member : Option Ident)
@@ -77,12 +85,20 @@ mutual
     | range (lo hi : Expr) (inclusive : Bool)
     | if_ (cond : Expr) (then_ : Block) (otherwise : Option Expr)
     | match_ (scrutinee : Expr) (arms : List Arm)
+    /-- Keep the entire ordered list separate from the unguarded fragment. No consumer
+    of ordinary matches can mistake a guarded arm for an unconditional one. -/
+    | guardedMatch (scrutinee : Expr) (arms : List (Arm × Option Expr))
+    | try_ (operand : Expr)
     | block (b : Block)
     | within (changes : Nat) (body : Block)
     | quant (q : Quant) (binders : List Binder) (body : Block)
     | any (binders : List Binder) (body : AnyBody)
     | random (name : Ident) (set : Expr) (outcome : Block)
     | closure (params : List Param) (body : Expr)
+    /-- Closures outside the named, explicitly typed predicate fragment. -/
+    | lambda (style : ClosureStyle) (params : List ClosureParam) (ret : Option TypeExpr) (body : Expr)
+  inductive ClosureParam where
+    | mk (pattern : Pattern) (ty : Option TypeExpr) (span : Span)
   inductive Block where
     | mk (stmts : List Stmt) (tail : Expr) (span : Span)
   inductive Stmt where
@@ -159,6 +175,7 @@ structure FnItem where
   ret : TypeExpr
   body : Block
   span : Span
+  typeParams : List Ident := []
 
 structure Refinement where
   spec : Path
@@ -288,7 +305,29 @@ structure TraitItem where
   laws : List FnItem := []
   span : Span
 
+/-- Driver declarations are syntax, never model settings or proof obligations. -/
+inductive TestValue where
+  | str (value : String) (span : Span)
+  | int (value : Int) (span : Span)
+  | bool (value : Bool) (span : Span)
+  | path (value : Path)
+  | call (callee : Ident) (arg : Path) (span : Span)
+  | map (entries : List (Ident × TestValue)) (span : Span)
+  | list (items : List TestValue) (span : Span)
+
+structure TestEntry where
+  key : Ident
+  value : TestValue
+  span : Span
+
+structure TestItem where
+  name : Ident
+  base : Option Ident
+  entries : List TestEntry
+  span : Span
+
 inductive Item where
+  | test (t : TestItem)
   | use (u : UseItem)
   | const (c : ConstItem)
   | type (t : TypeItem)

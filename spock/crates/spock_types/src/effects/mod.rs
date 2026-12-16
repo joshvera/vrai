@@ -862,6 +862,9 @@ fn mention<'n>(t: &TypeExpr, names: &HashSet<&'n str>) -> Option<(Span, &'n str)
         TypeExprKind::AnyTrait(_, ts) | TypeExprKind::Tuple(ts) => {
             ts.iter().find_map(|a| mention(a, names))
         }
+        TypeExprKind::Fn { params, ret } => {
+            params.iter().chain([ret.as_ref()]).find_map(|a| mention(a, names))
+        }
         TypeExprKind::Range { .. } => None,
     }
 }
@@ -871,6 +874,7 @@ fn nested_ifaces(t: &TypeExpr, ifaces: &HashMap<&str, &InterfaceItem>, out: &mut
     let parts: Vec<&TypeExpr> = match &t.kind {
         TypeExprKind::Path(_, args) | TypeExprKind::AnyTrait(_, args) => args.iter().collect(),
         TypeExprKind::Tuple(ts) => ts.iter().collect(),
+        TypeExprKind::Fn { params, ret } => params.iter().chain([ret.as_ref()]).collect(),
         TypeExprKind::Range { .. } => Vec::new(),
     };
     for p in parts {
@@ -895,6 +899,11 @@ fn shape(t: &TypeExpr) -> String {
         TypeExprKind::Tuple(ts) => {
             format!("({})", ts.iter().map(shape).collect::<Vec<_>>().join(", "))
         }
+        TypeExprKind::Fn { params, ret } => format!(
+            "fn({}) -> {}",
+            params.iter().map(shape).collect::<Vec<_>>().join(", "),
+            shape(ret)
+        ),
         TypeExprKind::Range { .. } => {
             let text = format!("{:?}", t.kind);
             let mut out = String::new();

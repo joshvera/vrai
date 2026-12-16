@@ -35,10 +35,10 @@ theorem equality : ParamFormula same second second ys 5 :=
   .equal _ (.named four) (.neg _ (.named six))
 
 def allow : _root_.Surface.FnItem := ⟨false, .fn, ident "__law_x" 269, none,
-  [⟨ident "arg" 277, ty "Box" 282, ⟨277,285⟩⟩], ty "Bool" 290, .mk [] chain ⟨295,339⟩, ⟨266,339⟩⟩
+  [⟨ident "arg" 277, ty "Box" 282, ⟨277,285⟩⟩], ty "Bool" 290, .mk [] chain ⟨295,339⟩, ⟨266,339⟩, []⟩
 
 def safe : _root_.Surface.FnItem := ⟨false, .fn, ident "plain" 343, none,
-  [⟨ident "arg" 349, ty "Box" 354, ⟨349,357⟩⟩], ty "Bool" 362, .mk [] same ⟨367,408⟩, ⟨340,408⟩⟩
+  [⟨ident "arg" 349, ty "Box" 354, ⟨349,357⟩⟩], ty "Bool" 362, .mk [] same ⟨367,408⟩, ⟨340,408⟩, []⟩
 
 def impl : ImplItem :=
   { Receiver.impl with span := ⟨255,410⟩, items := [allow,safe] }

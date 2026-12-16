@@ -79,6 +79,94 @@ experimental-collections:
     lake build Pipeline.Surface.Tr.Collections.Set Pipeline.Surface.Tr.Collections.Map Pipeline.Surface.Tr.Collections.Sequence
     lake env lean -j1 scripts/CollectionsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 collection axiom reports'
 
+# Experimental #249. Check the binder controls even on a warm Lake cache.
+experimental-binders:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Binders.Consumers Pipeline.Surface.Tr.Binders.Images Pipeline.Surface.Tr.Binders.Sequence
+    lake env lean -j1 scripts/BindersTest.lean | tee /dev/stderr | grep -Fx 'Verified 19 binder axiom reports'
+
+# Experimental #248. Run the controls even with a warm Lake cache.
+experimental-whole-model:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census Surface.Json
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
+    grep -Fxq 'Verified 12 whole-model axiom reports' "$log"
+    grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
+
+# Both censuses compare the fixed translation-gaps inventory with current sources.
+# Keep complete graphs, including every sibling of an inventoried model.
+[private]
+whole-model-graphs exporter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dump=$(realpath {{quote(exporter)}})
+    (cd ../../spock && git ls-files -z -- 'examples/*.spock' 'specs/*.spock' | xargs -0 "$dump" --inventory) | python3 -B -c '
+    import json, sys
+    with open("../../research/translation-gaps/inventory.jsonl") as inventory:
+        next(inventory)
+        entries = {row["model"].rsplit(" ", 1)[0] for row in map(json.loads, inventory)}
+    outside = 0
+    for line in sys.stdin:
+        graph = json.loads(line)
+        if graph["entry"] in entries or not graph["models"]:
+            sys.stdout.write(line)
+        else:
+            outside += len(graph["models"])
+            print("Outside translation-gaps inventory:", graph["entry"], *graph["models"], file=sys.stderr)
+    if outside != 29:
+        sys.exit(f"Expected the 29 additional Spock 0.18 models outside the inventory, saw {outside}")
+    '
+
+# Pass the path to surface_ast_dump. Any prefilter survivor needs individual assessment.
+whole-model-census exporter: experimental-whole-model
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    dump=$(realpath {{quote(exporter)}})
+    "$dump" scripts/whole_model.spock > "$tmp/example"
+    just whole-model-graphs "$dump" > "$tmp/graphs"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/example"
+
+# Exercise the original theorem and the independently selected graph units.
+experimental-whole-batch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Surface.Json
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
+    grep -Fxq 'Verified 21 batch axiom reports' "$log"
+    grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
+
+# Run the baseline feature census and inspect every new two-action candidate.
+whole-model-refusals exporter output: experimental-whole-batch
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    dump=$(realpath {{quote(exporter)}})
+    (cd scripts/whole2 && "$dump" suite.spock) > "$tmp/suite"
+    just whole-model-graphs "$dump" > "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.RangeState.Census
+    lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
+    lake env lean -j1 --run scripts/Whole2Test.lean "$tmp/graphs" "$tmp/observations" "$tmp/suite" | tee "$tmp/controls"
+    grep -Fxq 'Checked fair_recovery.plant and missing-call control' "$tmp/controls"
+    grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
+    grep -Fxq 'Rejected plant mutation: wrong move_to body' "$tmp/controls"
+    python3 -B ../../docs/research/whole_model.py "$tmp/graphs" "$tmp/observations" ../../research/translation-gaps/inventory.jsonl {{quote(output)}}
+
+# Experimental #248. Exercise pure calls and the collection receiver bridge.
+experimental-calls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Calls.Comprehensions
+    lake env lean -j1 scripts/CallsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 call axiom reports'
+
 # Experimental #249. A successful elaboration alone would miss a dropped #eval.
 experimental-preservation:
     #!/usr/bin/env bash
@@ -95,6 +183,10 @@ experimental-preservation:
     lake build Pipeline.Surface.Tr.Domains.Choice Pipeline.Surface.Tr.Domains.Universal
     lake env lean -j1 scripts/DomainsTest.lean
     just experimental-collections
+    just experimental-binders
+    just experimental-whole-model
+    just experimental-whole-batch
+    just experimental-calls
     lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
     import sys
     from collections import Counter

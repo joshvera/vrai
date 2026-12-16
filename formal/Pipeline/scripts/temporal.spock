@@ -32,7 +32,7 @@ model mixed {
 
 model ignored {
     ..supported;
-    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+    fairness = [weakly_fair(State::idle, changes: fn(s: State) { s.b })];
 }
 
 model unclosed {
@@ -49,7 +49,7 @@ model unproved {
 // The only ignored key is fairness. There is no property error to mask it.
 model fairness_only {
     ..safety;
-    fairness = [weakly_fair(State::idle, changes: |s: State| s.b)];
+    fairness = [weakly_fair(State::idle, changes: fn(s: State) { s.b })];
 }
 
 model refuted {

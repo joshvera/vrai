@@ -19,11 +19,21 @@ use crate::{
     overlay::Overlay,
 };
 
+/// Severity of a diagnostic published to the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+    Note,
+}
+
 /// A diagnostic attributed to a path. A diagnostic the compiler left without a path is in
 /// the file that was checked.
 #[derive(Clone, Debug)]
 pub struct FileDiagnostic {
     pub path: String,
+    pub severity: DiagnosticSeverity,
+    pub code: Option<String>,
     pub message: String,
     pub span: Span,
     pub notes: Vec<(Span, String)>,
@@ -93,16 +103,61 @@ impl Checked {
     }
 
     pub fn diagnostics(&self) -> Vec<FileDiagnostic> {
-        self.authored
+        let mut out: Vec<FileDiagnostic> = self
+            .authored
             .diagnostics
             .iter()
             .map(|diagnostic| FileDiagnostic {
                 path: diagnostic.file.clone().unwrap_or_else(|| self.path.clone()),
+                severity: DiagnosticSeverity::Error,
+                code: None,
                 message: diagnostic.message.clone(),
                 span: diagnostic.span,
                 notes: diagnostic.notes.clone(),
             })
-            .collect()
+            .collect();
+        if !out.is_empty() {
+            return out;
+        }
+        // Run fast, static-only lints (`no_search: true`) on every lowered model so editors
+        // surface `symmetry-choose`, `symmetry-undeclared`, and `symmetry-inert` live without
+        // running state-space exploration on keystrokes.
+        let opts =
+            spock_lint::LintOptions { no_search: true, ..spock_lint::LintOptions::default() };
+        let mut seen = std::collections::HashSet::new();
+        for view in &self.authored.views {
+            if view.model.is_none() {
+                continue;
+            }
+            let report = spock_lint::lint(&self.path, &self.source, &view.program, &opts);
+            for lint in report.lints {
+                let path = lint
+                    .location
+                    .as_ref()
+                    .map(|l| l.file.clone())
+                    .unwrap_or_else(|| self.path.clone());
+                let ir_span = lint.span.unwrap_or(view.program.model.span);
+                let span = Span { lo: ir_span.lo, hi: ir_span.hi };
+                let message = format!("{}\nfix: {}", lint.message, lint.fix);
+                let key = (path.clone(), span.lo, span.hi, lint.code, message.clone());
+                if !seen.insert(key) {
+                    continue;
+                }
+                let severity = match lint.severity {
+                    "warning" => DiagnosticSeverity::Warning,
+                    _ => DiagnosticSeverity::Note,
+                };
+                out.push(FileDiagnostic {
+                    path,
+                    severity,
+                    code: Some(lint.code.to_owned()),
+                    message,
+                    span,
+                    notes: Vec::new(),
+                });
+            }
+        }
+        out
     }
 
     pub fn format(&self) -> Result<Option<String>, String> {
@@ -355,6 +410,9 @@ fn builtin_name(builtin: &ir::Builtin) -> &str {
         B::BitVec(_) => "fixed-width",
         // Internal: `--cover` wraps goals in it; no source writes it.
         B::Defined => "defined",
+        B::Float(_) => "float",
+        B::Rational(_) => "rational",
+        B::Text(_) => "text",
     }
 }
 
@@ -505,6 +563,24 @@ fn consider_item(item: &Item, offset: u32, found: &mut Option<Hit>) {
                 consider_model(entry, offset, found);
             }
         }
+        Item::Test(test) => {
+            if let Some(base) = &test.base
+                && contains(base.span, offset)
+            {
+                remember(found, Hit::Name { path: name_path(base), span: base.span });
+            }
+            for entry in &test.entries {
+                match &entry.value {
+                    ast::TestValue::Path(path) if contains(path.span, offset) => {
+                        remember(found, Hit::Name { path: path.clone(), span: path.span });
+                    }
+                    ast::TestValue::Call { arg, .. } if contains(arg.span, offset) => {
+                        remember(found, Hit::Name { path: arg.clone(), span: arg.span });
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 }
 
@@ -591,6 +667,12 @@ fn consider_type(ty: &ast::TypeExpr, offset: u32, found: &mut Option<Hit>) {
             consider_expr(lo, offset, found);
             consider_expr(hi, offset, found);
         }
+        ast::TypeExprKind::Fn { params, ret } => {
+            for p in params {
+                consider_type(p, offset, found);
+            }
+            consider_type(ret, offset, found);
+        }
     }
 }
 
@@ -661,6 +743,9 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
         ast::ExprKind::Match { scrutinee, arms } => {
             consider_expr(scrutinee, offset, found);
             for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    consider_expr(guard, offset, found);
+                }
                 consider_expr(&arm.body, offset, found);
             }
         }
@@ -702,12 +787,18 @@ fn consider_expr(expr: &Expr, offset: u32, found: &mut Option<Hit>) {
             consider_expr(set, offset, found);
             consider_block(outcome, offset, found);
         }
-        ast::ExprKind::Closure { params, body } => {
+        ast::ExprKind::Closure { params, ret, body, .. } => {
             for param in params {
-                consider_type(&param.ty, offset, found);
+                if let Some(ty) = &param.ty {
+                    consider_type(ty, offset, found);
+                }
+            }
+            if let Some(r) = ret {
+                consider_type(r, offset, found);
             }
             consider_expr(body, offset, found);
         }
+        ast::ExprKind::Try(inner) => consider_expr(inner, offset, found),
         _ => {}
     }
 }
@@ -841,6 +932,9 @@ fn declaration_text(file: &ast::File, name: &str) -> Option<String> {
             }
             Item::Model(model) if model.name.text == name => return Some("Model.".to_owned()),
             Item::Spec(spec) if spec.name.text == name => return Some("Spec.".to_owned()),
+            Item::Test(test) if test.name.text == name => {
+                return Some("Simulation / model-driven test.".to_owned());
+            }
             _ => {}
         }
     }
@@ -866,6 +960,7 @@ fn declaration_span(file: &ast::File, name: &str) -> Option<Span> {
             Item::Fn(f) if f.name.text == name => return Some(f.name.span),
             Item::Model(m) if m.name.text == name => return Some(m.name.span),
             Item::Spec(s) if s.name.text == name => return Some(s.name.span),
+            Item::Test(t) if t.name.text == name => return Some(t.name.span),
             Item::Impl(impl_) => {
                 for function in &impl_.items {
                     if function.name.text == name {
@@ -1001,6 +1096,14 @@ fn symbol_of(item: &Item) -> Option<Symbol> {
             kind: SymbolKind::Namespace,
             span: spec.span,
             selection: spec.name.span,
+            children: Vec::new(),
+        },
+        Item::Test(test) => Symbol {
+            name: test.name.text.clone(),
+            detail: Some("test".to_owned()),
+            kind: SymbolKind::Function,
+            span: test.span,
+            selection: test.name.span,
             children: Vec::new(),
         },
     })

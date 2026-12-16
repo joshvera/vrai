@@ -66,8 +66,16 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
         Type::Def(id) => *id,
         _ => return Vec::new(),
     };
-    let nfields = match &program.types[state_ty_id.index()].kind {
-        TypeDefKind::Struct(fs) if !fs.is_empty() && fs.len() <= 64 => fs.len(),
+    let (nfields, ghost_mask) = match &program.types[state_ty_id.index()].kind {
+        TypeDefKind::Struct(fs) if !fs.is_empty() && fs.len() <= 64 => {
+            let mut gmask = 0u64;
+            for (idx, f) in fs.iter().enumerate() {
+                if f.is_ghost() {
+                    gmask |= 1u64 << idx;
+                }
+            }
+            (fs.len(), gmask)
+        }
         _ => return Vec::new(),
     };
 
@@ -81,19 +89,14 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
 
     // Observable reads: all fields read by invariants, inductive invariants, constraints, terminal.
     let mut obs_reads = 0u64;
-    for &fid in m
-        .invariants
-        .iter()
-        .chain(&m.inductive)
-        .chain(&m.constraints)
-        .chain(&m.terminal)
-    {
+    for &fid in m.invariants.iter().chain(&m.inductive).chain(&m.constraints).chain(&m.terminal) {
         obs_reads |= analyzer.fn_reads(fid);
     }
 
-    // Per-arm (reads, writes, can_error).
+    // Per-arm (reads, writes, can_error, invisible).
     let mut reads = Vec::with_capacity(arms.len());
     let mut writes = Vec::with_capacity(arms.len());
+    let mut can_error = Vec::with_capacity(arms.len());
     let mut invisible = Vec::with_capacity(arms.len());
     let state_locals: HashSet<LocalId> = [LocalId(0)].into_iter().collect();
     for arm in &arms {
@@ -111,6 +114,7 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
         let inv = (w & obs_reads) == 0 && !can_err && w != 0;
         reads.push(r);
         writes.push(w);
+        can_error.push(can_err);
         invisible.push(inv);
     }
 
@@ -139,7 +143,11 @@ pub(crate) fn plan(program: &Program) -> Vec<PorStepPlan> {
             let mut b_reads = 0u64;
             for (j, &in_b) in b.iter().enumerate() {
                 if in_b {
-                    b_reads |= reads[j];
+                    // Non-interference (`ghost.rs`): `#field` ghost fields cannot affect boolean
+                    // guard enablement, EXCEPT an arm that can raise a runtime error (e.g.
+                    // `1 / self.#d` before a later `require false`) depends on the ghost fields
+                    // it reads for error behavior. Preserve ghost reads for error-capable arms.
+                    b_reads |= if can_error[j] { reads[j] } else { reads[j] & !ghost_mask };
                 }
             }
             let mut grew = false;
@@ -335,7 +343,11 @@ impl<'p> MaskAnalyzer<'p> {
             | ExprKind::Int(_)
             | ExprKind::Atom(_, _)
             | ExprKind::Local(_)
-            | ExprKind::BitVec(_) => {}
+            | ExprKind::BitVec(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => {}
             ExprKind::Unary(op, e) => {
                 if matches!(op, UnOp::Neg) && !is_small_int(self.p, e) {
                     *can_err = true;
@@ -377,6 +389,8 @@ impl<'p> MaskAnalyzer<'p> {
                         | Builtin::Subsets
                         | Builtin::Maps
                         | Builtin::BitVec(_)
+                        | Builtin::Float(spock_ir::float::FloatOp::ToInt)
+                        | Builtin::Text(spock_ir::TextOp::StrIndex | spock_ir::TextOp::StrSlice)
                 ) {
                     *can_err = true;
                 }

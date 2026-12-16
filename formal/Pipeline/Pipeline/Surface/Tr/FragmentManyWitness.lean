@@ -42,7 +42,7 @@ def safe : _root_.Surface.FnItem :=
   let p := stop u
   ⟨false,.fn,ident "plain" (p+31),none,
     [⟨ident "arg" (p+37),ty "Box" (p+42),⟨p+37,p+45⟩⟩],ty "Bool" (p+50),
-    (invariant u).body,⟨p+28,p+89⟩⟩
+    (invariant u).body,⟨p+28,p+89⟩,[]⟩
 
 def impl := { Scopes.impl with items := [allow u,safe u], span := ⟨255,stop u+91⟩ }
 

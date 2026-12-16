@@ -10,6 +10,7 @@ require_relative "trace/logger"
 require_relative "trace/notifications"
 require_relative "trace/recorder"
 require_relative "trace/drive"
+require_relative "trace/driver"
 
 module Spock
   module Trace
@@ -27,10 +28,12 @@ module Spock
         Recorder.new(**opts)
       end
 
-      # Drive a system from its spec through an adapter (see Drive): one fresh system per
-      # seed, from the block.
-      def drive(spec, **opts, &start)
-        Drive.drive(spec, **opts, &start)
+      # A positional spec starts an adapter session. Without a spec, run the
+      # stdio worker, including its block-only configuration form.
+      def drive(*args, **opts, &block)
+        return Driver.new(**opts, &block).run if args.empty?
+
+        Drive.drive(*args, **opts, &block)
       end
 
       # Low-level trace check against a .spock file (does not force strict defaults).
@@ -69,9 +72,8 @@ module Spock
       end
 
       # Zero-overhead production/scoped emission helpers.
-      # Forwards to any active Spock::Trace collector, and also to
-      # ActiveSupport::Notifications when defined and no collector already
-      # captured via notifications.
+      # Forwards to any active Spock::Trace collector; if no collector is active
+      # and ActiveSupport::Notifications is defined, instruments a `spock.*` event.
       def emit_init(state = nil, **state_kwargs)
         state = state_kwargs if state.nil? && !state_kwargs.empty?
         dispatch_emit(:init, nil, state, nil)
@@ -137,24 +139,40 @@ module Spock
       end
 
       def dispatch_emit(kind, action, state, args)
-        targets = @collector_mutex.synchronize do
-          return nil if @collectors.empty?
+        entries = @collector_mutex.synchronize { @collectors.dup }
+        current = Thread.current
+        candidates = entries.select do |entry|
+          owner = entry[:owner_thread]
+          (owner.nil? || owner.equal?(current)) && !entry[:recorder].closed?
+        end.map { |entry| entry[:recorder] }
 
-          current = Thread.current
-          @collectors.select do |entry|
-            owner = entry[:owner_thread]
-            (owner.nil? || owner == current) && !entry[:recorder].closed?
-          end.map { |entry| entry[:recorder] }
+        # Prepare every payload before selecting any recipient. A conversion
+        # can reenter emit or close. Never run it under the registry lock.
+        prepared = candidates.map do |rec|
+          [rec, rec.__send__(:prepare_emission, kind, state, action, args)]
+        end
+        targets = prepared.select { |rec, event| rec.__send__(:admit_emission, event) }
+
+        # A conversion can close every candidate. Publish only when nobody
+        # accepted, reusing prepared values to avoid repeating callbacks.
+        if targets.empty? && defined?(::ActiveSupport::Notifications)
+          event = prepared.find { |_, emission| emission.state }&.last || prepared.first&.last
+          payload = event&.state || Sanitizer.sanitize_state(state)
+          if kind == :step
+            payload = payload.merge("action" => action.to_s)
+            payload["args"] = event ? event.args : Sanitizer.sanitize_args(args) unless args.nil?
+          end
+          ::ActiveSupport::Notifications.instrument("spock.#{kind}", payload)
         end
 
-        targets.each do |rec|
+        targets.each do |rec, event|
           case kind
           when :init
-            rec.init(state)
+            rec.init(event)
           when :step
-            rec.step(action, state, args: args)
+            rec.step(event.action, event)
           when :observe
-            rec.observe(state)
+            rec.observe(event)
           end
         end
         nil

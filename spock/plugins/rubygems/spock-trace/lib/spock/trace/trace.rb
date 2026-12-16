@@ -85,18 +85,23 @@ module Spock
       end
 
       def lines
-        @mutex.synchronize { JSON.parse(JSON.generate(@records)) }
+        JSON.parse(JSON.generate(snapshot))
       end
 
       def to_ndjson
-        @mutex.synchronize do
-          return "" if @records.empty?
+        records = snapshot
+        return "" if records.empty?
 
-          @records.map { |rec| JSON.generate(rec) }.join("\n") + "\n"
-        end
+        records.map { |rec| JSON.generate(rec) }.join("\n") + "\n"
       end
 
       private
+
+      # Records are append-only. Capture the prefix under the lock, then
+      # serialize outside it because a value's to_json can reenter Recorder.
+      def snapshot
+        @mutex.synchronize { @records.dup }
+      end
 
       def normalize_action(action)
         act = action.is_a?(Symbol) ? action.to_s : action

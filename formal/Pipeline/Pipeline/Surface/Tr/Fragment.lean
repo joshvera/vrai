@@ -297,7 +297,7 @@ def requests (fs : List Binding) (spec : SpecItem) (model : ModelItem) :
 /-- Init is closed. Every other entry has exactly the state in scope,
 either the receiver or its single named parameter. -/
 def functionSize (s : Schema) (q : Requests) (method : Bool) (f : FnItem) : Option Size := do
-  guard (short f.name.text && !f.isSpec)
+  guard (short f.name.text && !f.isSpec && f.typeParams.isEmpty)
   let action := f.kind == .action
   let result := if action then SortTy.state else SortTy.bool
   guard (s.resolve method f.ret == some result)

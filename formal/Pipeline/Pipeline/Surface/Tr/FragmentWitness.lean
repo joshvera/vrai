@@ -29,20 +29,20 @@ def step (x : String) : FnItem :=
     .mk (.mk (.path (path "A" 170)) ⟨170,171⟩) (ret 175 187 (ref x 182)) ⟨170,187⟩,
     .mk (.mk .wild ⟨201,202⟩) (ret 206 216 (.mk (.int 0) ⟨213,214⟩)) ⟨201,216⟩]
   ⟨false, .action, ident "step" 96, receiver 101, [], ty "S" 110,
-    .mk [stmt] (.mk (.match_ (ref "A" 154) arms) ⟨148,227⟩) ⟨112,233⟩, ⟨89,233⟩⟩
+    .mk [stmt] (.mk (.match_ (ref "A" 154) arms) ⟨148,227⟩) ⟨112,233⟩, ⟨89,233⟩, []⟩
 
 def methods (x : String) : ImplItem :=
   { ty := ident "S" 42, typeParams := [], traitPath := none, traitArgs := [], tyArgs := []
     span := ⟨37,314⟩
     items := [
       ⟨false, .action, ident "start" 57, none, [], ty "S" 68,
-        .mk [] (ret 72 82 (.mk (.int 0) ⟨79,80⟩)) ⟨70,84⟩, ⟨50,84⟩⟩,
+        .mk [] (ret 72 82 (.mk (.int 0) ⟨79,80⟩)) ⟨70,84⟩, ⟨50,84⟩, []⟩,
       step x,
       ⟨false, .fn, ident "allowed" 241, receiver 249, [], ty "Bool" 258,
-        .mk [] (.mk (.bool true) ⟨265,269⟩) ⟨263,271⟩, ⟨238,271⟩⟩,
+        .mk [] (.mk (.bool true) ⟨265,269⟩) ⟨263,271⟩, ⟨238,271⟩, []⟩,
       ⟨false, .fn, ident "safe" 279, receiver 284, [], ty "Bool" 293,
         .mk [] (.mk (.binary .lt (field 300) (.mk (.int 2) ⟨309,310⟩)) ⟨300,310⟩)
-          ⟨298,312⟩, ⟨276,312⟩⟩] }
+          ⟨298,312⟩, ⟨276,312⟩, []⟩] }
 
 def spec : SpecItem := ⟨ident "behavior" 320, [
   .set (ident "init" 331) (methodRef "start" 338 346) ⟨331,347⟩,
@@ -85,6 +85,13 @@ theorem named_valid :
 
 theorem capture_valid : ∃ src, Valid (graph "__s") "demo" src := by
   simp only [← bounded_iff, ← Option.isSome_iff_exists]
+  decide +kernel
+
+-- The same captured step with a type parameter is outside this fragment.
+example :
+    let i := methods "__s"
+    let generic := { step "__s" with typeParams := [ident "T" 100] }
+    (bounded (withMethods { i with items := i.items.set 1 generic }) "demo").isNone = true := by
   decide +kernel
 
 end Pipeline.Surface.Tr.Fragment.Witness

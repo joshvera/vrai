@@ -11,7 +11,7 @@ use spock_syntax::{
     ast::{self, TypeExpr, TypeExprKind},
 };
 
-use super::{Body, Callable, Lowerer, R, generics::MonoBody};
+use super::{Arguments, Body, Callable, Lowerer, R, generics::MonoBody};
 
 /// Built-in type names an impl may name.
 const BUILTINS: [&str; 7] = ["Bool", "Int", "Nat", "Option", "Set", "Seq", "Map"];
@@ -61,8 +61,8 @@ impl<'a> Lowerer<'a> {
         }
         match self.callables.get(&key).cloned() {
             Some(Callable::Fn { id, params, ret }) if params.first() == Some(&recv.ty) => {
-                let mut lowered = vec![recv];
-                lowered.extend(self.call_args(b, args, &params[1..], &key, span)?);
+                let lowered =
+                    self.method_args(b, recv, args, &params, &key, span, Arguments::Function(id))?;
                 Ok(Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span)))
             }
             _ => Ok(Err((recv, None))),
@@ -90,7 +90,7 @@ impl<'a> Lowerer<'a> {
                         this.declare_mono_callable(key.clone(), owner, None, f)?;
                         this.pending_mono_bodies.push(MonoBody {
                             unit,
-                            owner_ty: owner,
+                            owner_ty: Some(owner),
                             key,
                             item: f,
                             subst: subst.clone(),
@@ -249,6 +249,9 @@ fn mentions(t: &TypeExpr, params: &HashSet<String>) -> bool {
         }
         TypeExprKind::AnyTrait(_, args) | TypeExprKind::Tuple(args) => {
             args.iter().any(|a| mentions(a, params))
+        }
+        TypeExprKind::Fn { params: args, ret } => {
+            args.iter().chain([ret.as_ref()]).any(|a| mentions(a, params))
         }
         TypeExprKind::Range { .. } => false,
     }

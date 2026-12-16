@@ -47,6 +47,7 @@ inductive Ty where
   | seq (t : Ty)
   | map (k v : Ty)
   | tuple (ts : List Ty)
+  | rational | float (bits : Nat) | char | str
   | bv (signed : Bool) (bits : Nat)
   deriving Inhabited, Repr
 
@@ -60,6 +61,8 @@ def instBEqTy.beq : Ty → Ty → Bool
   | .option a, .option b | .set a, .set b | .seq a, .seq b => instBEqTy.beq a b
   | .map k v, .map k' v' => instBEqTy.beq k k' && instBEqTy.beq v v'
   | .tuple xs, .tuple ys => instBEqTy.beqList xs ys
+  | .rational, .rational | .char, .char | .str, .str => true
+  | .float w, .float v => w == v
   | .bv s w, .bv s' w' => s == s' && w == w'
   | _, _ => false
 
@@ -294,6 +297,8 @@ structure St where
   boundNames : Std.HashMap String String := {}
   /-- Every expression's type, with its file and span, when `record` (D0.5). -/
   record : Bool := false
+  /-- Extra 0.18 typing rules for the differential only. Proof front ends leave this off. -/
+  staticOnly : Bool := false
   typed : Array (String × Span × Ty) := #[]
   /-- Every expression's type by its unit and span, when `record`: what `elab` reads (S4e).
   Two expressions of one unit at one span with different types are an error, so this is a
@@ -417,6 +422,10 @@ def defOf (id : Nat) : M TypeDef := return (← get).types[id]!
 def showTy (t : Ty) : M String := do
   match t with
   | .bool => return "Bool" | .int => return "Int" | .nat => return "Nat"
+  | .rational => return "Rational"
+  | .float w => return s!"f{w}"
+  | .char => return "Char"
+  | .str => return "String"
   | .bv s b => return s!"{if s then "i" else "u"}{b}"
   | .range lo hi =>
     let n := (← get).boundNames
@@ -433,6 +442,64 @@ def showQ (t : Ty) : M String := return s!"`{← showTy t}`"
 def isInt : Ty → Bool
   | .int | .range .. | .nat => true
   | _ => false
+
+def isDecimal : Ty → Bool
+  | .rational | .float _ => true
+  | _ => false
+
+def floatWidth? : String → Option Nat
+  | "f8" => some 8 | "f16" => some 16 | "f32" => some 32 | "f64" => some 64
+  | _ => none
+
+def scalarType? (name : String) : M (Option Ty) := do
+  let st ← get
+  let key ← q name
+  if !st.staticOnly || st.names.contains key || st.genericTypes.contains key ||
+      st.genericStructs.contains key || (st.tySubst.lookup name).isSome then return none
+  return match name with
+    | "Rational" => some .rational
+    | "String" => some .str
+    | "Char" => some .char
+    | _ => (floatWidth? name).map Ty.float
+
+/-- Type a parser decimal without rounding through the host's floating point.
+Rational.parse_decimal scales in i128, then requires both reduced parts to fit i64. -/
+def decimalType? (raw : String) (want : Option Ty) : Option Ty := do
+  let (body, width) ← match (raw.replace "_" "").splitOn "f" with
+    | [body] => some (body, none)
+    | [body, w] => do pure (body, some (← floatWidth? ("f" ++ w)))
+    | _ => none
+  let (mantissa, exponent) ← match (body.replace "E" "e").splitOn "e" with
+    | [m] => some (m, (0 : Int))
+    | [m, e] => do
+      let e := if e.startsWith "+" then (e.drop 1).toString else e
+      pure (m, ← e.toInt?)
+    | _ => none
+  -- The parser folds a leading minus into the Float token, including in
+  -- Rational context. Keep its sign for the asymmetric signed i64 limits.
+  let negative := mantissa.startsWith "-"
+  let magnitude := if negative then (mantissa.drop 1).toString else mantissa
+  let (whole, frac) ← match magnitude.splitOn "." with
+    | [w] => some (w, "")
+    | [w, f] => some (w, f)
+    | _ => none
+  guard (!whole.isEmpty && whole.toList.all Char.isDigit && frac.toList.all Char.isDigit)
+  if want == some .rational then
+    guard (width.isNone && exponent >= -(2^31) && exponent < 2^31)
+    let digits := (frac.toList.reverse.dropWhile (· == '0')).reverse
+    let n ← (whole ++ String.ofList digits).toNat?
+    if n != 0 then
+      let scale := exponent - Int.ofNat digits.length
+      guard (scale.natAbs <= 38)
+      let num := n * 10 ^ scale.toNat
+      let den := 10 ^ (-scale).toNat
+      guard (num < 2^127)
+      let common := Nat.gcd num den
+      let limit : Nat := if negative then 2^63 else 2^63 - 1
+      guard (num / common <= limit && den / common < 2^63)
+    return .rational
+  let fallback := match want with | some (.float w) => w | _ => 64
+  return .float (width.getD fallback)
 
 def isBv : Ty → Bool
   | .bv .. => true
@@ -600,7 +667,7 @@ def finite (t : Ty) : M Bool := do
     let go (t : Ty) (open_ : List Nat) := go t open_ n
     match t with
     | .bool | .range .. => return true
-    | .int | .nat | .seq _ | .bv .. => return false
+    | .rational | .float .. | .char | .str | .int | .nat | .seq _ | .bv .. => return false
     | .set t => go t open_
     | .map k v => return (← go k open_) && (← go v open_)
     | .tuple ts => ts.allM (go · open_)
@@ -664,6 +731,7 @@ def mentions (params : List String) : Nat → TypeExpr → Bool
   | 0, _ => false
   | n + 1, .mk (.path p args) _ =>
     (match p.segments with | [h] => params.contains h.text | _ => false) || args.any (mentions params n)
+  | n + 1, .mk (.fnType ts r) _ => ts.any (mentions params n) || mentions params n r
   | n + 1, .mk (.tuple ts) _ => ts.any (mentions params n)
   | _, _ => false
 
@@ -718,6 +786,8 @@ def namesIn (e : Expr) : List String :=
       | .binary _ l r => ex l ++ ex r
       | .range lo hi _ => ex lo ++ ex hi
       | .if_ c t o => ex c ++ bl t ++ (o.map ex).getD []
+      | .try_ v | .lambda _ _ _ v => ex v
+      | .guardedMatch s arms => ex s ++ arms.flatMap fun (.mk _ b _, g) => (g.map ex).getD [] ++ ex b
       | .match_ s arms => ex s ++ arms.flatMap fun (.mk _ b _) => ex b
       | .block b | .within _ b => bl b
       | .quant _ bs b => bs.flatMap bd ++ bl b

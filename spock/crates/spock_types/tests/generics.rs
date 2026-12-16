@@ -1,6 +1,6 @@
-use std::collections::HashMap;
 use spock_syntax::{Files, SourceRoot, parse};
 use spock_types::{Constants, Entry, load_entry, lower, models, models_in_entry};
+use std::collections::HashMap;
 
 fn ok(src: &str) -> spock_ir::Program {
     let file = parse(src).expect("parses");

@@ -254,7 +254,7 @@ model mc {
     fairness = [
         all r: Replica,
         o: Replica {
-            weakly_fair(|s: State| s.gossip(r, o))
+            weakly_fair(fn(s: State) { s.gossip(r, o) })
         },
     ];
 }
