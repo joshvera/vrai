@@ -379,6 +379,9 @@ jobs:
   # A push result can be superseded while the other suites run. Every PR,
   # including same-repository lanes, builds its exact head within this Gate.
   fragment:
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/fragment.yml
 
   required:
