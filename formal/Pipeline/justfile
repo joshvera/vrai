@@ -120,13 +120,16 @@ experimental-binders:
 experimental-whole-model:
     #!/usr/bin/env bash
     set -euo pipefail
-    lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census Surface.Json
+    lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census Pipeline.Surface.Tr.Whole.Records.InlineExample Surface.Json
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
     grep -Fxq 'Verified 17 whole-model axiom reports' "$log"
     grep -Fxq 'Checked sibling selection and rejected mismatched identities' "$log"
     grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
+    lake env lean -j1 scripts/WholeInlineTest.lean | tee "$log"
+    grep -Fxq 'Verified 12 inline axiom reports' "$log"
+    grep -Fq 'Checked both inline models' "$log"
 
 # Both censuses compare the fixed translation-gaps inventory with current sources.
 # Keep complete graphs, including every sibling of an inventoried model.
@@ -205,6 +208,12 @@ whole-model-refusals exporter output: experimental-whole-batch
     "$dump" scripts/whole_model.spock > "$tmp/frame-example"
     lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/frame-example" | tee "$tmp/frame"
     grep -Fxq '47/264 reached record checks with matching checker identities' "$tmp/frame"
+    lake build Pipeline.Surface.Tr.Whole.Records.InlineExample
+    "$dump" scripts/whole_inline.spock > "$tmp/inline-example"
+    lake env lean -j1 --run scripts/WholeInlineTest.lean "$tmp/graphs" "$tmp/inline-example" | tee "$tmp/inline"
+    grep -Fxq 'Verified 12 inline axiom reports' "$tmp/inline"
+    grep -Fq 'Checked both inline models' "$tmp/inline"
+    grep -Fxq '53/264 reached record checks (47 named + 6 inline), 0/6 match the counters layout' "$tmp/inline"
     lake build Pipeline.Surface.Tr.RangeState.Census Pipeline.Surface.Tr.CarTalk.Census
     lake env lean -j1 --run scripts/SumsEvenTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl | tee "$tmp/sums"
     grep -Fxq '264 models, 1 sums_even instance: [specs/sums_even.spock mc]' "$tmp/sums"
