@@ -1,0 +1,203 @@
+# Checker rules for [checkedCases](whole-bodies.md#statement-for-review)
+
+This is the case split for #440 at main `72cfa79c`. It covers the ordinary
+[recording checker](../../formal/Surface/Surface/Check/Model.lean#L1378)
+on graphs, including inputs the parser would never build. The unit of
+coverage is a successful typing branch of a reached body, including helper
+calls, constants and range bounds. The [limits](whole-bodies.md#closed-limits)
+are source predicates. The cases below describe proposed proof obligations.
+
+* **Layout**, **value**, **pattern** and **step** construct the corresponding
+  induction result after applying the child hypotheses. **Call** uses the
+  declaration and instantiates the value or step hypothesis for its body.
+  **Check** recovers a premise for these cases without emitting a term.
+* **Reject** means derive a contradiction from a successful ordinary check
+  at this position. Preserve that checker error on rejected inputs. **Static**
+  means the branch requires `staticOnly` or a type available only there.
+* At each node first check effective recording keys (`SiteConflict`), layout
+  and depth, then apply its rule, including the source fuel cost (`BodyFuel`).
+  Propagate child limits with their site. Only required enumerations incur
+  limits. A speculative probe must account for exhaustion even on fallback.
+
+## Entry and type rules
+
+[run](../../formal/Surface/Surface/Check/Model.lean#L1285) sequences
+`declareTypes`, `declareConsts`, `checkGivens`, `defineTypes`,
+`declareCallables`, `declareDerived` and `declareSpecs`. Recover checked
+symbols and type layouts. Invert `defineConsts` for the assigned value,
+`defineCallables` and `defineCallable` for the receiver and ordered parameters.
+`defineMono` and `drainPending` give the same split under substitution.
+`.fn` checks a value block against its result and `.action` a step block.
+Use both successful error checks, including the drain after `lowerModel`,
+and show `markRecursion` preserves the needed facts.
+
+`lowerModel` supplies the selected behavior and ordered state predicates via
+the request frame. `stateFormulaAt`, `historyPredicateAt`, `fairnessInAt`,
+`temporalAt` and `fairAt` check other request classes. The frame must discharge
+their exclusion, along with refinements, handlers and stateless requests,
+before applying this inventory. A declaration elsewhere in the graph need
+not be a reached root.
+
+The tables name all 47 depth-indexed judgments in
+[Check/Expr.lean](../../formal/Surface/Surface/Check/Expr.lean).
+The public wrappers instantiate `checkDepth`. Helpers in the same rows
+specify the successful branches of those judgments.
+
+| Checker rule | Case or limit |
+| --- | --- |
+| `tyAt` on `.tuple`, `.range` | Layout of the ordered product or integer interval. Follow both bounds and preserve inclusivity. |
+| `tyAt` on `.path`, `.anyTrait`, `.fnType` | Layout after substitution, `Self`, a local selected implementation, a qualified name or generic instantiation. Built-ins are Bool, Int, Nat, the eight fixed widths below, Set, Seq, Option and Map with arities 0, 1 or 2 as appropriate. Reject a function type, unselected trait or Temporal/Fairness as a value type. |
+| `namedTypeAt`, `bareAliasStepAt`, `typeNamedAt` | Check local and imported names, cached definitions, alias chains and expansion. Layout of atoms, structs and variants by declaration. Apply `RecursiveLayout`, `OpaqueLayout`, `LayoutDepth`, `TypeCheckDepth`. Static types use the static rows below. |
+| `boundConstAt`, `constTyAt` | Check canonical bound key, defining unit, exclusive upper adjustment, cached or freshly checked declaration type. Follow assigned values by value induction. Reject a type dependency cycle. A value cycle is `ConstantCycle`. |
+| `instGenericAt`, `instTysAt` | Layout by checked actual types. Reuse a cached instance or follow the newly allocated struct or variant definition. |
+| `matchPatAt`, `declareMonoAt`, `stampImplAt`, `ensureMonoAt` | Check implementation type matching, substitution and method registration. Invert the matching pending body using its own key. A nonmatch supplies no call rule. |
+| `defKey?At`, `pureMethodAt`, `selfCallAt`, `methodKey` | Check owner, Option or pure implementation lookup and receiver compatibility. Call the selected declaration. On a miss continue through the checker dispatch below. |
+
+## Expression rules
+
+The table covers all 37 [ExprKind](../../formal/Surface/Surface/Syntax.lean#L58)
+constructors. An expression used directly as an action tail also needs the
+step dispatch below.
+
+| Rule or form | Case or limit |
+| --- | --- |
+| `exprAt`, `exprInnerAt`, `expectedV` | Check the intrinsic type, ordinary or instance write and expected conversion. Split no expectation, compatible unchanged result, nonnegative literal retyped to Nat and recorded conversion. For nested Nat conversion descend through unequal option payloads, set elements, map values and tuple slots with `NatDepth` at zero. Reject incompatible expectations and negative Nat literals. |
+| `exprBodyAt` on `.bool`, `.int`, `.bitVec` | Value at Bool, Int or checked width, including contextual narrowing. `BitWidth` outside the finite table. `BitDigits` if after optional minus the maximal digit/underscore prefix has no digit. The checker tests the suffix alone. |
+| `.floatLit`, `.charLit`, `.strLit` | Static. Reject in ordinary bodies. |
+| `.path`, `pathExprAt`, `resolveCtorAt`, `usedCtor`, `usedCtorPath` | Value of local, scoped constant, model-constant atom, or nullary constructor resolved by expectation, unique name or qualified owner. Reject a bare function, ambiguous name or missing payload. |
+| `.genericPath`, `.selfValue` | Value of specialized nullary variant or checked receiver. Reject other standalone generic paths and absent self. Generic callees have their own call rule. |
+| `.tuple`, `.component`, `tupleTys?` | Value product in source order with or without component expectations, or projection at a checked index. |
+| `.set`, `.seq`, `sameTypeAt` | Value by common element type with context or sibling inference. Empty literals require context and the `EmptyLiteralType` split. Empty braces at map layout construct the empty map. |
+| `.map`, `.index` | Value by separate key and value inference or expected map. Empty pairs require both types. Index Map(K,V) with K to get V, Seq(T) with Int to get T. |
+| `.setOf`, `.seqOf` | Value after ordered binders, optional Bool filter and projection. `EmptySetOf` only for the set case. For sequences use literal traversal or required closed enumeration, subject to `SequenceBinder`, `SequenceDomain` and `OpenEnumeration`. Empty sequence binder list emits the filtered singleton or empty sequence. |
+| `.mapOf`, `mapOfAt` | Value with single binder as key, or comprehension over the tuple of binder names in order. Apply `MapKey` before invoking the set comprehension rule. |
+| `.struct`, `structExprAt` | Value by declared row for Self, named, inferred or specialized struct with optional base, or named variant payload. Explicit slots use destination conversion. Shorthand splits local, constructor, `ConstantShorthand`, `AtomShorthand` and `NestedNatShorthand`. |
+| `.field`, `derivedField` | Value by stored projection or call of checked derived function with the base as receiver. |
+| `.call`, `callExprAt`, `callArgsAt`, `positional` | Call a named or specialized function, inject the resolved constructor with ordered payload, or use the call table. Reject computed callees, named arguments, wrong arity, formulas and actions as values. |
+| `.method`, `methodExprAt` | Call the resolved receiver declaration, use the method table or call the selected pure implementation. Check `ReceiverForm` and `ForeignMethod`, plus `RecursiveSignature` and `NatRecursion` on recursive pure calls. A method name alone never selects an intrinsic. |
+| `.unary`, `.binary`, `.range` | Value by the finite operator table below, or two Int endpoints producing Set(Int) with inclusive or exclusive upper endpoint. |
+| `.if_`, `ifExprAt` | Value by Bool guards and branch blocks with final else. Recover nested spans and common result under expected type or inferred sibling join. Reject missing else. |
+| `.match_`, `needsContextAt` | Value by checked scrutinee and exhaustive scoped arms. Restore source order after context-driven inference, then apply flat or sequential match. |
+| `.block`, `blockAt` | Value by scoped let list then checked tail. Preserve the checker's loss of literal status after a statement. |
+| `.quant` | Value by the four quantifier rows below. |
+| `.any`, `.random` | Reject in value position. Use step rules at an action tail. |
+| `.hole`, `.guardedMatch`, `.try_`, `.within`, `.closure`, `.lambda` | Reject in ordinary bodies, including both lambda styles. |
+
+## Patterns, domains and steps
+
+| Rule or form | Case or limit |
+| --- | --- |
+| `patternAt` on `.wild`, `.path`, `.int`, `.bool`, `.bitVec` | Pattern by wildcard, binding, nullary constructor or literal test. Unsuffixed integers checked at a fixed width have an equality case. Explicit fixed-width patterns incur `BitPattern`. |
+| `.positional`, `.named`, `.tuple`, `.or` | Pattern by payload or tuple projections, shorthand names and omitted rest fields. Expand arm alternatives in order, checking equal bindings. `NestedAlternative` outside expansion, including in a guard. |
+| `heads`, `uncoveredAt`, `missing`, `exhaustive` | Check Bool, tuple, variant/Option or open head space. Split wildcard rows and constructor specializations, including alternative flattening. Require coverage for matches and a missing case for a pattern guard. |
+| `letPatternAt` | Check simple name, wildcard or recursive tuple binding. Recheck annotations under the effective unit with the bare struct `Self` recovery for values, or apply `AnnotationScope`. Reject other pure lets. Apply `RefutableBinding` where a destructuring projection would interpret a binding as a constructor test. |
+| `domainWantAt`, `valueDomainAt` | `.in_` checks a set, allowing sequences only for sums and sequence comprehensions. `.type` requires a finite type, rejecting full fixed-width domains. Enumerate Bool, intervals and atoms directly, products and variants (including Option) by rows, sets by powerset and maps by subsets of keys. Apply `UnenumerableType`, `ProductSize` or `OpenEnumeration` only where required. |
+| `bindersAt`, `namesAt` | Check left-to-right extension by a name or tuple, recorded pattern types and restrictions on dependent tuple parts. The names-only wrapper checks the parts list. |
+| `.all`, `.exists_` | Value from Boolean block under set or type binders. The empty list returns the block. |
+| `.choose`, `.sum` | Choice returns the bound type under a Bool predicate. Sum returns Nat on Nat, Int on Int or range. Apply `QuantifierBinder`, then `SequenceSum` on a sequence domain. Set sums may use symbolic recursion. |
+| `actionCallAt` | Call by checked receiver, plain path or specialized member. Preserve argument order, callee scope and result. Apply `ReceiverForm`, `ActionCycle` and `NatActionResult`. A miss falls through to value checking. |
+| `stepBlockAt`, `stepStmtAt` on `.let_` | Step by ordered scoped extension. Split choice, bound action returning a name or destructured tuple, and ordinary value binding. Check `ChoiceName`, `NatChoice`, `RefutableBinding` and `AnnotationScope` at the applicable branches. |
+| `.require`, `.requireLet` | Step by Bool guard or refutable pattern with bindings visible to the suffix. Reject both in value blocks. |
+| `stepBranchAt`, `stepAt` | Step block directly, else dispatch to random, any, if with mandatory else, exhaustive match, action call or value at the state type. Reject `.all` and `.exists_` as steps. |
+| `.random`, `.any` | Step by a set draw with a value block, or ordered binders followed by `.arms` (list of step branches) or `.block` (step block). Include empty lists and the maps choice optimization. |
+
+## Finite intrinsic signatures
+
+The tables enumerate schemas. Type variables range over checked types
+admitting the layout rule. `I` ranges over Int, Nat and intervals. `B` is
+one of `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`. Repeated B
+means identical signedness and width. `P` is `probeTy`, taking Nat to Int,
+Set(Nat) to Set(Int), and leaving every other type alone. Results below
+precede any enclosing expected conversion. Every unmarked row is a value
+case.
+
+### Operators
+
+[Binary checking](../../formal/Surface/Surface/Check/Expr.lean#L1617)
+uses `binaryAt` for Boolean chains, implication, membership and dispatch,
+`chain` for flattening and `typedChainAt` for repeated subtraction, union,
+intersection and concatenation. `defaultBinaryAt` propagates collection
+expectations or uses `pairAt`, `pairRhsAt` and `pairCheckedV`. These cover
+either context direction, a left literal inferred from a fixed-width right
+operand, and erasure to a common type. `binaryValuesAt` classifies the
+result using `arithmeticTy` and `bvBinary`. Carry the accumulator type
+through each chain, including repeated addition, multiplication, division
+and remainder. Use the sibling join for mixed union and concatenation.
+
+| Operator | Operands | Result or limit |
+| --- | --- | --- |
+| `.not` | Bool | Bool |
+| `.not` | B | `BitNot`. The checker returns B while the translation rule requires Bool. |
+| `.neg` | I or B | Int or the same B. Check a negated contextual integer as one literal before checking the operand. |
+| `.and`, `.or`, `.implies` | Bool, Bool | Bool |
+| `.eq`, `.ne` | any checked pair of common layout | Bool |
+| `.lt`, `.le`, `.gt`, `.ge` | I, I or B, B | Bool |
+| `.add`, `.mul`, `.div`, `.rem` | I, I | Nat exactly when both values are natural and at least one has type Nat, else Int |
+| `.sub` | I, I | Int |
+| `.add`, `.sub`, `.mul`, `.div`, `.rem`, `.intersect`, `.union`, `.xor`, `.shl`, `.shr` | B, B | B |
+| `.in_` | P(T), Set(T) | Bool. Also cover left-driven inference and literal sets at Int or B. |
+| `.le` | Set(T), Set(T) after pairing | Bool by subset |
+| `.sub`, `.intersect`, `.union` | paired sets, including the probe for difference and intersection | set at left type or joined union type |
+| `.concat` | paired sequences | sequence at joined type |
+
+### Calls and methods
+
+[Calls](../../formal/Surface/Surface/Check/Expr.lean#L1374) and
+[methods](../../formal/Surface/Surface/Check/Expr.lean#L1544) use the
+checker resolution branch, including its precedence over other meanings
+of the same text. A declared function, action or constructor has the
+ordered parameters of its declaration. A nullary constructor can also be a
+path. These are the only intrinsic alternatives in ordinary bodies.
+
+| Spelling and inputs | Result or limit |
+| --- | --- |
+| `None`, `Some(T)` with expected Option(T) | Option(T) via recorded constructor index 0 or 1 |
+| `Some(T)` without expected option | inferred Option(T) |
+| `Option::Some(T)` in the same inference branch | `InferredQualifiedSome`. The unresolved fallback only recognizes the one-segment name. A recorded qualified constructor uses injection. |
+| `maps(Set(K), Set(V))` | Set(Map(K,V)) |
+| `enabled(action returning S)`, `steps_to(action returning S, S)` | Bool via the step hypothesis at the predicate interpretation |
+| `one_of(Set(T))` | Step binding T only in a let. Include `one_of(maps(...))` with either closed keys or symbolic choice. Reject as a value. |
+| I or B receiver, `to_u8()`, `to_u16()`, `to_u32()`, `to_u64()`, `to_i8()`, `to_i16()`, `to_i32()`, `to_i64()` | the respective B destination |
+| B receiver, `to_int()` | Int |
+| B receiver, `wrapping_add(B)`, `wrapping_sub(B)`, `wrapping_mul(B)`, `wrapping_shl(B)`, `wrapping_shr(B)`, `saturating_add(B)`, `saturating_sub(B)`, `saturating_mul(B)` | same B, exactly `bvModifier` |
+| Int or interval receiver, `to_nat()` | Nat |
+| Set(T), Seq(T) or Map(K,V) receiver, `len()`, `is_empty()` | Int, Bool respectively, including the range length specialization |
+| Set(T) receiver, `subsets()` | Set(Set(T)) |
+| Set(Set(T)) receiver, `flatten()` | Set(T) |
+| Set(I) receiver, `min()`, `max()` | Nat for Nat elements, otherwise Int |
+| Map(K,V) receiver, `keys()`, `contains_key(P(K))` | Set(K), Bool respectively |
+| Map(K,V) receiver, `remove(P(K))`, `update(K,V)` | Map(K,V) |
+| Seq(T) receiver, `update(Int,T)`, `push(T)`, `tail()`, `slice(Int,Int)` | Seq(T) |
+| Seq(T) receiver, `head()`, `elements()` | T, Set(T) respectively |
+
+`always`, `eventually`, `leads_to`, `weakly_fair` and `strongly_fair`
+are rejected as ordinary value calls. Set `contains` is absent from the
+checker intrinsic cases even though the translator has that spelling.
+For any remaining method dispatch the checker must supply a declaration
+or reject. No limit is defined by absence from this table.
+
+### Static branches and closure of the split
+
+`checkModel` sets `staticOnly` to false. Invert `scalarType?`, the literal
+guards and the origins of operand types to exclude the following static
+rules. Keep `StaticScalar` for the corresponding layout failure if the
+entry point is ever widened.
+
+| Static inputs | Checked result |
+| --- | --- |
+| Rational or float D (`f8`, `f16`, `f32`, `f64`), unary negation, addition, subtraction, multiplication, division, also remainder for floats | D |
+| paired D comparisons and equality | Bool |
+| `Rational::new(Int,Int)`, `Rational::from_int(Int)`, `I.to_rational()` | Rational |
+| `Rational.floor()`, float `is_nan()` and `is_infinite()`, `String.chars()` | Int, Bool, Bool, Seq(Char) respectively |
+| Set((T,T)) receiver, `closure()`, `reachable(T)` or `reachable(Set(T))` | same relation, Set(T), Set(T) respectively |
+
+For the proof, invert a success of each checker judgment above. Split on
+the syntax constructor and then on every successful resolution, overload
+and context branch, including empty lists. Failed alternatives contribute
+only the facts used by the next branch. In particular the last method
+fallback is a selected pure implementation, and the last step fallback
+is an expression at the state type. Neither generates an unknown intrinsic.
+A residual checker success with no row blocks the proof. Require explicit
+constructor matches in the inversion lemmas and a contradiction for each
+error leaf. The inventory is a source audit for statement review. The
+kernel exhaustiveness obligation remains `checkedCases`.

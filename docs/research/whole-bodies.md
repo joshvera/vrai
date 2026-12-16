@@ -102,6 +102,11 @@ general coercion cases in the body proof.
 
 ## Cases and reusable lemmas
 
+The [rule inventory](whole-body-rules.md) is part of this statement. It maps
+the checker branches to the following induction cases, specific limits or
+checker rejections. It also enumerates the intrinsic signatures. A new
+successful checker rule creates a new proof obligation.
+
 | Checked case | Induction step |
 | --- | --- |
 | State and generated checks | Induct on type declarations and field lists. Build layouts for scalars, atoms, tuples, nested records, variants, options, sets, sequences and maps. Derive `stateOf` and the actual `typeOkOf`, including range checks in fields, keys and values. |
@@ -134,28 +139,43 @@ succeeds would reintroduce the premise we need to prove.
 | --- | --- |
 | `SiteConflict` | Two actual checker writes competing for one effective key disagree on a required observation, including a relevant specialization clash. |
 | `RecursiveLayout`, `StaticScalar`, `OpaqueLayout`, `BitWidth` | A cycle in a by-value type, a static-only rational, float, character or string, an unrepresented abstract type, or a width outside 8, 16, 32, 64. |
-| `LayoutDepth`, `TypeCheckDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400 or the local translation budget, with the path and remaining allowance. |
+| `LayoutDepth`, `TypeCheckDepth`, `NatDepth`, `BodyFuel` | A path exhausting layout depth 1000, generated-check depth 400, nested Nat comparison depth [64](../../formal/Pipeline/Pipeline/Surface/Tr/Cx.lean#L446) or the local translation budget, with the path and remaining allowance. |
 | `UnenumerableType`, `OpenEnumeration`, `ProductSize` | A type binder lacks a finite domain rule, a required closed enumeration cannot produce quotable values, or a tuple, record or constructor product exceeds [4096](../../formal/Pipeline/Pipeline/Surface/Limits.lean#L29). Above eight elements a powerset can stay symbolic. |
-| `MapKey`, `SequenceBinder`, `QuantifierBinder` | Map keys differ from the binder or binder tuple, sequence comprehension patterns are non-name patterns, or `choose` or `sum` lacks its single name binder. |
-| `BitPattern`, `NestedAlternative`, `RefutableBinding` | Bit-vector pattern, an or-pattern outside arm expansion, or a plain let or binder requiring a runtime test. `require let` explicitly supports that test. |
-| `IndirectCall`, `BuiltinForm`, `ForeignMethod` | First-class or computed callee, a resolved intrinsic signature outside the enumerated operator/call/method cases, or a cross-unit receiver function with arguments or a result layout other than Bool or Int. |
+| `MapKey` | The key and binders are neither one matching simple name nor an ordered tuple of at least two names matching one simple name per binder. This includes destructured binders and zero or one element tuples. |
+| `SequenceBinder`, `SequenceDomain` | A sequence comprehension binder is not a simple name, or its expression domain has sequence type but is not a literal sequence. A set domain uses the closed enumeration rule. |
+| `QuantifierBinder`, `SequenceSum` | A choice or sum lacks exactly one simple name binder, or a sum ranges over a sequence. |
+| `EmptySetOf`, `EmptyLiteralType` | A set comprehension has zero binders, or an empty sequence or set literal has an incompatible checked layout as defined below. |
+| `ConstantShorthand`, `AtomShorthand`, `NestedNatShorthand` | An omitted field value resolves to a constant or model atom, or resolves to a local at a nested Nat destination. For the last case `valueOf` checks a synthesized path directly, so the field name gets resolution but no expression-type write. Exclude an independent effective type write at that site. |
+| `BitPattern`, `NestedAlternative`, `RefutableBinding` | Explicit bit-vector pattern, an or-pattern outside arm expansion, or a plain let or binder read as a constructor test. A binding with the same spelling as a constructor needs a separate lookup check. |
+| `BitDigits`, `BitNot`, `InferredQualifiedSome` | Missing numeric prefix of a fixed-width literal, logical negation on a fixed-width operand, or the inference branch for `Option::Some` with no expected option. |
+| `ReceiverForm`, `ForeignMethod` | Call syntax supplies a receiver to a static declaration or omits a declared receiver, or a cross-unit pure receiver function takes arguments or has a result layout other than Bool or Int. |
+| `ChoiceName`, `AnnotationScope` | A choice binds a path other than a single identifier, or a let annotation needs a substitution or `Self` binding unavailable in the final unit-only context. Compare source resolution under both contexts. A plain value let at bare `Self` with a recorded struct owner recovers the owner and stays covered. |
 | `ConstantCycle`, `ActionCycle`, `RecursiveSignature` | A constant or action re-enters its active stack, or a recursive call changes its packed signature. Ordinary typed pure recursion stays in scope. |
-| `NatChoice`, `NatActionResult`, `NatRecursion` | A Nat-containing annotation on a choice or bound step, an action returning Nat, or recursive function parameters or result requiring the unsupported Nat conversion. |
+| `NatChoice`, `NatActionResult`, `NatRecursion` | A Nat-containing annotation on a choice or bound step (through tuple, option, set, sequence or map), an action returning Nat, or a recursive pure function with a top-level Nat parameter or result. |
 
-For `BuiltinForm`, compare the checker signature against a fixed table of
-operator overloads, constructors, `enabled`, `steps_to`, `maps`, numeric
-casts and modifiers, and [collection methods](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L942).
-A proof must identify a particular unmatched signature. For a tag excluded
-by the ordinary checker, prove the case impossible instead of manufacturing
-a checked negative fixture.
+### Four checked boundaries
 
-Use an exhaustive case split on [Surface syntax](../../formal/Surface/Surface/Syntax.lean#L58)
-and intrinsic signatures. For holes, unsupported generic paths, guarded
-matches, `try`, lambdas, temporal closures and `within`, invert the ordinary
-body checker rejection. Keep the original diagnostic. Effect operations,
-handler discipline, stateless models and unsupported requests belong to the
-outer frame. Missing typing facts, broken lookup or capture, and unexpected
-translator failures are proof defects. In particular, test a live `__base`
+[WholeBodyLimitsTest](../../formal/Pipeline/scripts/WholeBodyLimitsTest.lean)
+runs in `experimental-whole-batch`. Each pair shares a one-field state,
+initializer and identity successor. All eleven graphs must pass recording
+and supply the indicated site facts. Six must translate and five must give
+the specified translator diagnostic. The tests observe today's behavior.
+Once the scan exists, assert its witness on each negative graph and its
+absence on the partner, independently of the translation assertions.
+
+| Source predicate on a reached site | Rejected graph | Translating control |
+| --- | --- | --- |
+| `SequenceSum` at [sum](../../formal/Surface/Surface/Check/Expr.lean#L930) uses the checked type of the expression domain, before iterating it. | One name over `[1]` with domain type `Seq<Int>`, summing the name. | Same name and summand over `{1}` with type `Set<Int>`. Converting the sequence to a set would lose repetitions. |
+| `ConstantShorthand` requires [an omitted value](../../formal/Surface/Surface/Check/Expr.lean#L1213) and resolution `.const k` at the field name. | `State { x }` with constant `x = 7` and no local. | `State { x: x }` resolves the same constant at the value. A local or nullary constructor takes its own rule. |
+| `EmptyLiteralType` checks the outer constructor of the independently derived layout of the [recorded literal type](../../formal/Surface/Surface/Check/Expr.lean#L820). An empty sequence needs sequence layout. An empty set needs set or map layout. | `[]` and `{}` each in an `Int` field, both recorded as `Int`. | `[]` at `Seq<Int>`, `{}` at `Set<Int>` and at `Map<Int,Int>`. The separate empty map node already requires a map type. |
+| `EmptySetOf` is [`.setOf value [] filter`](../../formal/Surface/Surface/Check/Expr.lean#L845) for either filter option. No parser premise. | Constant projection `1`, no binders, no filter, recorded as `Set<Int>`. | Same projection and type with one unused name over `{1}`. Zero binders in `.seqOf` instead reach the append case. |
+
+### Proof boundary
+
+For an unreachable tag, prove impossibility from the ordinary checker.
+Effect operations, handler discipline, stateless models and unsupported
+requests belong to the outer frame. Missing required checker writes,
+broken lookup or capture, and unexpected translator failures are proof defects. In particular, test a live `__base`
 local under a computed spread, which currently binds [that same spelling](../../formal/Pipeline/Pipeline/Surface/Tr/Expr.lean#L387).
 A collision would require a translator fix before claiming the theorem.
 There is no catch-all limit.
