@@ -5,6 +5,9 @@ on:
   push:
     branches: ["codex/**", "claude/**"]
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
     outputs:
       checked:
         description: Commit whose full experimental recipe passed
@@ -15,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 180
     container:
       image: ubuntu:24.04
@@ -32,6 +35,42 @@ jobs:
     outputs:
       checked: ${{ steps.complete.outputs.checked }}
     steps:
+      - name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - name: Prepare disposable runner
         run: |
           export DEBIAN_FRONTEND=noninteractive
@@ -67,3 +106,11 @@ jobs:
           just fragment-ci
           test "$(git rev-parse HEAD)" = "$SOURCE"
           echo "checked=$SOURCE" >> "$GITHUB_OUTPUT"
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/fragment.yml@')
+    needs: [build]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

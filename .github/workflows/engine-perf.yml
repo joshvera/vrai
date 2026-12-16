@@ -2,7 +2,7 @@
 # and the weekly perf corpus (spock/bench/perf/models.txt), on the JIT and the VM, one worker.
 # For engine changes such as laying out struct fields of the state as their fields.
 name: engine-perf
-# Started by hand only (workflow_dispatch), on Jog runners by default.
+# Started by hand only (workflow_dispatch), on GitHub-hosted runners, never Jog.
 on:
   workflow_dispatch:
     inputs:
@@ -19,13 +19,50 @@ on:
 jobs:
   perf:
     if: ${{ !inputs.lower70 }}
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         backend: [jit, vm]
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -93,9 +130,10 @@ jobs:
       GIT_NO_REPLACE_OBJECTS: "1"
     permissions:
       contents: read
-    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 345
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -116,3 +154,11 @@ jobs:
           name: lower70-${{ github.run_id }}-${{ github.run_attempt }}
           path: lower70-results/
           if-no-files-found: error
+
+  scan-logs:
+    if: always()
+    needs: [perf, lower70]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
