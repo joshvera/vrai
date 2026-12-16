@@ -97,9 +97,12 @@ pub struct Covered {
     pub negated_guards: Option<Vec<negated_guards::NegatedGuardGoal>>,
     /// The goals a cap kept out, so none is left out silently.
     pub truncated: Vec<Truncated>,
-    /// How many state-space searches it took: 1 for actions alone, 2 when the goals fit in
+    /// Ordinary coverage searches: 1 for actions alone, 2 when the goals fit in
     /// one search, more when a family needed its own.
     pub searches: u32,
+    /// Separate accounting keeps the ordinary families' report stable.
+    #[cfg(feature = "experimental-history-goals")]
+    pub history_searches: u32,
     /// The goals' search's report when it failed though the model's check passed: the
     /// families other than actions then have no goals.
     pub failure: Option<Report>,

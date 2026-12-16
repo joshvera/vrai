@@ -267,6 +267,38 @@ mod ladder {
         }
     }
 
+    #[test]
+    fn nested_ghost_changes_do_not_split_the_visible_state() {
+        let source = include_str!("fixtures/history_nested.spock");
+        let sequence = source
+            .replace("aux: Aux,", "aux: Seq<Aux>,")
+            .replace("aux: Aux { n: 0, #tag: 0 }", "aux: [Aux { n: 0, #tag: 0 }]")
+            .replace(
+                "aux: Aux { ..self.aux, #tag: 1 - self.aux.#tag }",
+                "aux: [Aux { ..self.aux.head(), #tag: 1 - self.aux.head().#tag }]",
+            );
+        let map = source
+            .replace("aux: Aux,", "aux: Map<Bool, Aux>,")
+            .replace("aux: Aux { n: 0, #tag: 0 }", "aux: {false -> Aux { n: 0, #tag: 0 }}")
+            .replace(
+                "aux: Aux { ..self.aux, #tag: 1 - self.aux.#tag }",
+                "aux: self.aux.update(false, Aux { ..self.aux[false], #tag: 1 - self.aux[false].#tag })",
+            );
+        for model in [source, &sequence, &map] {
+            for workers in [1, 4] {
+                let p = common::load(model, "m");
+                let a = stages(&p, workers, 4, 10);
+                assert_eq!(a[0].distinct, 2);
+                assert_eq!(a[0].projected_distinct, 1, "a nested #tag leaked into projection");
+                let changed = model.replace("#tag: 1 - ", "n: 1 - ").replace(".#tag }", ".n }");
+                let p = common::load(&changed, "m");
+                let a = stages(&p, workers, 4, 10);
+                assert_eq!(a[0].distinct, 2);
+                assert_eq!(a[0].projected_distinct, 2, "visible n must still distinguish states");
+            }
+        }
+    }
+
     const TOY: &str = include_str!("fixtures/history_read_index.spock");
 
     #[test]

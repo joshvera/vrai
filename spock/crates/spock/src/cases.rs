@@ -907,7 +907,7 @@ mod tests {
 
     #[cfg(feature = "experimental-history-goals")]
     #[test]
-    fn history_keeps_existing_cases_byte_identical() {
+    fn history_keeps_the_ordinary_report_manifest_and_cases_byte_identical() {
         use spock_engine::cover::{Family, cover};
         let spec = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -932,32 +932,41 @@ mod tests {
                 progress: false,
                 ..spock_engine::Options::exact()
             };
-            let (report, covered) = cover(&program, &options, &families);
+            let (mut report, covered) = cover(&program, &options, &families);
             let covered = covered.unwrap();
             assert!(covered.failure.is_none(), "{:?}", covered.failure);
             assert_eq!(covered.history.is_some(), history);
             assert!(!covered.guards.as_ref().unwrap().is_empty());
             assert!(!covered.writes.as_ref().unwrap().is_empty());
-            let value = crate::cover_value(&sources, &report, Some(&covered), 0.0).unwrap();
+            assert_eq!(covered.history_searches, if history { 2 } else { 0 });
+            // Fix the two clocks and output directory at the serialization
+            // boundary. Compare every field of the ordinary reports.
+            report.elapsed = std::time::Duration::ZERO;
+            let text = crate::cover_text(&sources, &report, Some(&covered));
+            let mut value = crate::cover_value(&sources, &report, Some(&covered), 0.0).unwrap();
             let dir = tempfile::tempdir().unwrap();
             let files = write(
                 dir.path(),
                 spec,
                 None,
                 &program,
-                &["actions", "guards", "writes"],
+                &["action", "guard", "write"],
                 &value["coverage"],
             )
             .unwrap();
             assert!(!files.written.is_empty());
-            files
+            value["coverage"]["cases"] = files.json(Path::new("out"));
+            let report_bytes = serde_json::to_vec(&value).unwrap();
+            let manifest = std::fs::read(dir.path().join(MANIFEST)).unwrap();
+            let cases = files
                 .written
                 .into_iter()
                 .map(|name| {
                     let bytes = std::fs::read(dir.path().join(&name)).unwrap();
                     (name, bytes)
                 })
-                .collect::<std::collections::BTreeMap<_, _>>()
+                .collect::<std::collections::BTreeMap<_, _>>();
+            (text, report_bytes, manifest, cases)
         };
         assert_eq!(generate(false), generate(true));
     }

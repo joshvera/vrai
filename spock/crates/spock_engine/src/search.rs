@@ -3131,13 +3131,7 @@ impl<'a> Search<'a, '_> {
         let compiled = shared.compiled;
         let probe = compiled.history.as_ref().ok_or("missing history probe")?;
         let layout = &compiled.code.layout;
-        let visible: Vec<_> = shared
-            .program
-            .state_fields()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, f)| (!f.is_ghost()).then_some(i))
-            .collect();
+        let projection = crate::history::Projection::new(shared.program);
         let mut projected = rustc_hash::FxHashSet::default();
         let mut coverage = Coverage::default();
         for level in 0..self.frontiers.len() {
@@ -3149,9 +3143,7 @@ impl<'a> Search<'a, '_> {
                 // SAFETY: this frontier contains only IDs in this stage's seen set.
                 let got = unsafe { shared.seen.state(id) };
                 let cur = &as_words(&got)[..compiled.vars];
-                projected.insert(
-                    visible.iter().flat_map(|&i| layout.slots(i, cur)).copied().collect::<Vec<_>>(),
-                );
+                projected.insert(projection.key(shared.program, layout, &mut self.heap, cur)?);
                 if coverage.witnesses.len() == limit {
                     continue;
                 }
