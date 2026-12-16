@@ -2,7 +2,7 @@
 
 Design for Sol's review. Implementation waits for Josh's review. No measurements
 or new theorems yet. All source positions refer to the original `origin/main` base
-[`c452e1626db5891050e0080568019f2948b84aa9`](https://github.com/joshvera/vrai/tree/c452e1626db5891050e0080568019f2948b84aa9).
+[`c452e1626db5891050e0080568019f2948b84aa9`](https://github.com/vrai-lang/vrai/tree/c452e1626db5891050e0080568019f2948b84aa9).
 
 **Hypothesis.** When a step touches few components, an exact symbolic frontier
 can share enough structure across their combinations to halve peak process

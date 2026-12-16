@@ -6,7 +6,7 @@ walk modes. No arm has passed end-to-end preflight.
 
 ## Sources and evidence boundary
 
-- B is the pending [walk design](https://github.com/joshvera/vrai/blob/6ba383d3962f9b87e227b0f7527324a977c13aba/docs/research/walk-baseline.md)
+- B is the pending [walk design](https://github.com/vrai-lang/vrai/blob/6ba383d3962f9b87e227b0f7527324a977c13aba/docs/research/walk-baseline.md)
   on codex/walk200 at 6ba383d3962f9b87e227b0f7527324a977c13aba.
   Its pins (lines 9–13), panel (79–87) and arm definitions (21–59)
   are proposals. Reconcile them with the reviewed head before freezing.

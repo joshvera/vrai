@@ -10,7 +10,7 @@ It uses the following sibling worktrees under `.worktrees/` read-only.
 
 | Input | Checkout | Revision |
 | --- | --- | --- |
-| [#208](https://github.com/joshvera/vrai/issues/208) | codex/replay-collisions | ebcdf737e15aa69b57b980f322f7a41714b8bc56 |
+| [#208](https://github.com/vrai-lang/vrai/issues/208) | codex/replay-collisions | ebcdf737e15aa69b57b980f322f7a41714b8bc56 |
 | Replay M1 | review/replay-m1 | ae3983faf1c574832455c797bc3b4357b922776c |
 | Replay M1 revision (default) | review/replay-m1 | 25262363550c9493ae3e7e62c82b80d14e227983 |
 
@@ -77,7 +77,7 @@ The cache control passed once per revision (six filtered out at ae3983f,
 
 ## Shortcuts
 
-The [#208](https://github.com/joshvera/vrai/issues/208) model has one
+The [#208](https://github.com/vrai-lang/vrai/issues/208) model has one
 field, `x`. M1 accepts only cache and Tally mappings at finalization.
 The omitted-field probe therefore checks pending evidence only. The
 cache control covers actual publication. These checks make no claim
