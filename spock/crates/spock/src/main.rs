@@ -145,6 +145,9 @@ enum Command {
 /// What `spock check --cover` covers.
 #[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
 enum Cover {
+    /// Experimental ordered ghost predicates. Requires --experimental-history-goals.
+    #[cfg(feature = "experimental-history-goals")]
+    History,
     /// Experimental whole-action refusals. Requires --experimental-negated-guards.
     NegatedGuards,
     /// Each guard of each action of `next` (`require`s, a conjunction's parts apart): a
@@ -158,6 +161,20 @@ enum Cover {
     /// addendum found its witnesses find bugs sooner than walks; which wrong versions matter,
     /// one operator at a time, is unproven.
     Writes,
+}
+
+#[cfg(feature = "experimental-history-goals")]
+#[derive(clap::Args)]
+struct HistoryArgs {
+    /// Experimental. Enable --cover history for the model's ordered ghost predicates.
+    #[arg(long, requires = "cover")]
+    experimental_history_goals: bool,
+    /// Experimental. Maximum distinct witnesses retained per history stage (default 8).
+    #[arg(long, value_name = "K", requires = "experimental_history_goals")]
+    history_seeds: Option<std::num::NonZeroUsize>,
+    /// Experimental. Distinct-state budget per stage, checked between levels (defaults to --max-distinct).
+    #[arg(long, value_name = "N", requires = "experimental_history_goals")]
+    history_stage_max_distinct: Option<std::num::NonZeroU64>,
 }
 
 #[derive(clap::Args)]
@@ -248,6 +265,9 @@ struct CheckArgs {
         conflicts_with_all = ["symbolic", "gpu"]
     )]
     cover: Vec<Cover>,
+    #[cfg(feature = "experimental-history-goals")]
+    #[command(flatten)]
+    history: HistoryArgs,
     /// Experimental. Allow --cover negated-guards to search for concrete model refusals.
     #[arg(long, requires = "cover")]
     experimental_negated_guards: bool,
@@ -546,6 +566,22 @@ fn check(args: CheckArgs) -> ExitCode {
     if args.experimental_certified_run {
         return certified_run();
     }
+    #[cfg(feature = "experimental-history-goals")]
+    {
+        if args.cover.contains(&Cover::History) {
+            if !args.history.experimental_history_goals {
+                eprintln!("error: --cover history requires --experimental-history-goals");
+                return ExitCode::from(2);
+            }
+            if args.walk_seed.is_some() || args.walk_seeds.is_some() || args.walk_plans.is_some() {
+                eprintln!("error: --cover history does not support walks");
+                return ExitCode::from(2);
+            }
+        } else if args.history.experimental_history_goals {
+            eprintln!("error: --experimental-history-goals requires --cover history");
+            return ExitCode::from(2);
+        }
+    }
     if args.cover.contains(&Cover::NegatedGuards) {
         if !args.experimental_negated_guards {
             eprintln!("error: --cover negated-guards requires --experimental-negated-guards");
@@ -762,7 +798,17 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     }
     if !args.cover.is_empty() {
         let cases = args.cases.as_deref();
-        return check_cover(spec, &source, &program, &options, &args.cover, cases, &suite);
+        return check_cover(
+            spec,
+            &source,
+            &program,
+            &options,
+            &args.cover,
+            cases,
+            &suite,
+            #[cfg(feature = "experimental-history-goals")]
+            &args.history,
+        );
     }
     check_arms(spec, &source, &program, &options, suite.json)
 }
@@ -813,10 +859,23 @@ fn check_cover(
     cover: &[Cover],
     cases: Option<&std::path::Path>,
     suite: &suite::SuiteArgs,
+    #[cfg(feature = "experimental-history-goals")] history: &HistoryArgs,
 ) -> ExitCode {
     let families = families(cover);
     let started = std::time::Instant::now();
     let negated = cover.contains(&Cover::NegatedGuards);
+    #[cfg(feature = "experimental-history-goals")]
+    let searched = spock_engine::cover::with_history_budget(
+        program,
+        options,
+        &families,
+        negated,
+        history
+            .history_seeds
+            .unwrap_or(std::num::NonZeroUsize::new(8).unwrap_or(std::num::NonZeroUsize::MIN)),
+        history.history_stage_max_distinct.map(|n| n.get()).or(options.max_distinct),
+    );
+    #[cfg(not(feature = "experimental-history-goals"))]
     let searched = if negated {
         spock_engine::cover::negated_guards::cover(program, options, &families)
     } else {
@@ -838,6 +897,12 @@ fn check_cover(
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    #[cfg(feature = "experimental-history-goals")]
+    let history_budget = covered.as_ref().and_then(|c| c.history.as_ref()).is_some_and(|stages| {
+        stages.iter().any(|s| {
+            s.distinct > 0 && matches!(s.status, spock_engine::Status::BudgetExhausted { .. })
+        })
+    });
     let mut written = None;
     if let (Some(dir), Some(c)) = (cases, &covered) {
         let mut names: Vec<&str> = families.iter().map(|f| f.case_name()).collect();
@@ -899,6 +964,10 @@ fn check_cover(
         );
         return ExitCode::from(cases::CASE_CONFLICT);
     }
+    #[cfg(feature = "experimental-history-goals")]
+    if history_budget && report.outcome == Outcome::Ok {
+        return ExitCode::from(20);
+    }
     ExitCode::from(u8::try_from(report.outcome.exit_code()).unwrap_or(SPEC_ERROR))
 }
 
@@ -908,6 +977,8 @@ fn families(cover: &[Cover]) -> Vec<spock_engine::cover::Family> {
     let mut families: Vec<Family> = cover
         .iter()
         .filter_map(|c| match c {
+            #[cfg(feature = "experimental-history-goals")]
+            Cover::History => Some(Family::History),
             Cover::Guards => Some(Family::Guards),
             Cover::Writes => Some(Family::Writes),
             Cover::NegatedGuards => None,
@@ -982,6 +1053,10 @@ fn cover_value(
             }
             cov.insert("negated_guards".into(), entries.into());
         }
+        #[cfg(feature = "experimental-history-goals")]
+        if let Some(stages) = &c.history {
+            cov.insert("history".into(), json::history(sources, stages)?.into());
+        }
         cov.insert("searches".into(), c.searches.into());
         cov.insert("seconds".into(), cover_seconds.into());
         cov.insert("truncated".into(), truncated_json(program, &c.truncated));
@@ -1021,7 +1096,34 @@ fn cover_text(
         for t in &c.truncated {
             let _ = writeln!(text, "{}", truncated_text(program, t));
         }
-        for (f, _) in &c.unsupported {
+        #[cfg(feature = "experimental-history-goals")]
+        if let Some(stages) = &c.history {
+            let reached = stages.iter().filter(|s| !s.witnesses.is_empty()).count();
+            let _ = writeln!(text, "experimental history: {reached} of {} reached", stages.len());
+            for s in stages {
+                let _ = writeln!(
+                    text,
+                    "  {}. {}: {} (depth {}, {} seeds, {} states, {} projected)",
+                    s.stage,
+                    s.goal.name,
+                    s.status.as_str(),
+                    s.depth,
+                    s.seeds.len(),
+                    s.distinct,
+                    s.projected_distinct
+                );
+            }
+        }
+        for (f, reason) in &c.unsupported {
+            if *reason != spock_engine::cover::Unsupported::StepConstraints {
+                let _ = writeln!(
+                    text,
+                    "coverage: {} unsupported under {}",
+                    f.report_key(),
+                    reason.as_str()
+                );
+                continue;
+            }
             let _ = writeln!(
                 text,
                 "coverage: {} unsupported under step constraints: a taken input's step \
@@ -1036,7 +1138,7 @@ fn cover_text(
 /// How many goals of every family in a coverage report have `status`, with the actions
 /// the budget left unreached.
 fn count_status(coverage: &serde_json::Value, status: &str) -> usize {
-    let goals = ["guards", "writes", "negated_guards"]
+    let goals = ["guards", "writes", "negated_guards", "history"]
         .iter()
         .flat_map(|k| coverage[*k].as_array().into_iter().flatten())
         .filter(|g| g["status"] == status)
