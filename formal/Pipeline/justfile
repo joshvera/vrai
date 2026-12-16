@@ -206,6 +206,9 @@ whole-model-refusals exporter output: experimental-whole-batch
     "$dump" scripts/whole_records.spock > "$tmp/whole-records"
     lake env lean -j1 --run scripts/WholeRecordsTest.lean "$tmp/whole-records" "$tmp/graphs" | tee "$tmp/records-controls"
     grep -Fxq 'Verified 24 Whole.Records axiom reports' "$tmp/records-controls"
+    lake build Pipeline.Surface.Tr.Whole.Paired.Racy Pipeline.Surface.Tr.Whole.Paired.Peterson
+    lake env lean -j1 --run scripts/WholeRefinementTest.lean "$tmp/graphs" | tee "$tmp/paired-controls"
+    grep -Fxq 'Verified 5 paired refinement axiom reports' "$tmp/paired-controls"
     lake build Pipeline.Surface.Tr.TideFerry.Census
     lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
     lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census
