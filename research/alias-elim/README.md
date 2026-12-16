@@ -24,8 +24,9 @@ connects the experimental action result to evaluation, assuming every name
 in the supplied scope is defined. `Spike.compareModel` defaults to the old
 spike. Its optional experimental flag selects the new raw action comparison
 with no defined names for init and only `self` for next. It bypasses the
-spike's unproved normalization for those actions. The ordinary CLI and
-`modelEq` are unchanged.
+spike's unproved normalization for those actions. The original experiment left `modelEq` unchanged. The
+[Spock 0.18 repair](../../docs/F0020-lowering-validation.md) now uses this proved
+comparison for actions in `modelEq` and also handles leading pure lets.
 
 This law transfers no verdict. [F0020](../../docs/F0020-lowering-validation.md)
 still requires both a successful `checkLowering` and `IRSafe` for
