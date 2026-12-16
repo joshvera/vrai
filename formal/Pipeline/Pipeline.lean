@@ -40,6 +40,7 @@ import Pipeline.Surface.Tr.Preservation.ModelControls
 import Pipeline.Surface.Tr.Preservation.ModelLayout
 import Pipeline.Surface.Tr.RangeState.Census
 import Pipeline.Surface.Tr.LiveClock.Census
+import Pipeline.Surface.Tr.Handshake.Census
 import Pipeline.Surface.Cli
 import Pipeline.Lowering.Check
 import Pipeline.IR.Sym

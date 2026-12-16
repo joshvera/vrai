@@ -45,6 +45,14 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.LiveClock.admitLive,
   ``Pipeline.Surface.Tr.LiveClock.rejectStrong,
   ``Pipeline.Surface.Tr.LiveClock.rejectChangedProperties,
+  -- F0019 / #248: two-phase handshake, including spread and membership
+  ``Pipeline.Surface.Tr.Handshake.initBlock,
+  ``Pipeline.Surface.Tr.Handshake.spread,
+  ``Pipeline.Surface.Tr.Handshake.nextBlock,
+  ``Pipeline.Surface.Tr.Handshake.invariant,
+  ``Pipeline.Surface.Tr.Handshake.admitHandshake,
+  ``Pipeline.Surface.Tr.Handshake.rejectChangedStep,
+  ``Pipeline.Surface.Tr.Handshake.rejectChangedInvariant,
   -- F0019 / #249: model extension, including the two negative controls
   ``Pipeline.Surface.Tr.Fragment.Preservation.Extension.extend,
   ``Pipeline.Surface.Tr.Fragment.Preservation.Extension.winner,
