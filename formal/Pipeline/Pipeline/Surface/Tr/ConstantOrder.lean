@@ -1480,7 +1480,8 @@ value unit. A cached type keeps this step independent of type inference.
 -/
 
 def recordConstant (st : St) (sp : Span) (k : String) : St :=
-  {st with resAt := st.resAt.insert (st.cur, sp.lo, sp.hi) (.const k)}
+  {st with resAt := st.resAt.insert (st.cur, sp.lo, sp.hi) (.const k),
+           resClash := st.afterRes none st.cur sp.lo sp.hi (.const k)}
 
 theorem pathRecorded (st : St) (x : Ident) (sp : Span) (want : Option Check.Ty)
     (ty : Check.Ty) (depth : Nat) (recOn : st.record = true)

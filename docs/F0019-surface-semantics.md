@@ -223,6 +223,11 @@ including repeats. Each constraint and invariant also needs
 [BooleanAt](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean)
 for its checked state parameter, whether a receiver or a named argument.
 The old assembly theorem specializes the assumption list to empty.
+An [independent source traversal](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionReads.lean)
+fixes the ordered read sites before the block grammar verifies them.
+Conflicting resolutions reject the affected request or assumption read.
+The [omission control](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionControls.lean)
+shows that a grammar erasing all reads cannot cover the comparison in `one()`.
 
 [Records.assumptionsPreserved](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionSemantics.lean)
 equates the ordered source results with evaluation of the translated

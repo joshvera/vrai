@@ -132,9 +132,9 @@ experimental-whole-model:
     grep -Fxq 'Verified 35 constant axiom reports' "$log"
     grep -Fxq 'Checked both constant siblings, 3 reads each, shadow, callee, active key and fuel 4/5' "$log"
     grep -Fxq 'Rejected missing, duplicate, crossed, provenance, value, type, resolution, label, omission and request mutations' "$log"
-    lake build Pipeline.Surface.Tr.Whole.Records.AssumptionBlocks
+    lake build Pipeline.Surface.Tr.Whole.Records.AssumptionControls
     lake env lean -j1 scripts/WholeAssumptionsTest.lean | tee "$log"
-    grep -Fxq 'Verified 20 assumption axiom reports' "$log"
+    grep -Fxq 'Verified 25 assumption axiom reports' "$log"
     lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
     grep -Fxq 'Verified 17 whole-model axiom reports' "$log"
     grep -Fxq 'Checked sibling selection and rejected mismatched identities' "$log"
@@ -247,7 +247,7 @@ whole-model-refusals exporter output: experimental-whole-batch
     grep -Fxq 'Checked both constant siblings, 3 reads each, shadow, callee, active key and fuel 4/5' "$tmp/constants"
     grep -Fxq 'Rejected missing, duplicate, crossed, provenance, value, type, resolution, label, omission and request mutations' "$tmp/constants"
     grep -Fxq 'Constants 119/264 (64 first + 55 after atoms), 1 reached shape, 0 layout, 0 body, 0 new admissions' "$tmp/constants"
-    lake build Pipeline.Surface.Tr.Whole.Records.AssumptionBlocks
+    lake build Pipeline.Surface.Tr.Whole.Records.AssumptionControls
     cp scripts/whole_assumptions.spock "$tmp/selfInt.spock"
     sed 's/bad(self)/bad(s: State)/' "$tmp/selfInt.spock" > "$tmp/namedInt.spock"
     for form in self named; do
@@ -258,7 +258,7 @@ whole-model-refusals exporter output: experimental-whole-batch
     done
     lake env lean -j1 --run scripts/WholeAssumptionsTest.lean "$tmp/graphs" scripts/whole_assumptions.tsv \
         "$tmp/selfInt.graph" "$tmp/selfBool.graph" "$tmp/namedInt.graph" "$tmp/namedBool.graph" | tee "$tmp/assumptions"
-    grep -Fxq 'Verified 20 assumption axiom reports' "$tmp/assumptions"
+    grep -Fxq 'Verified 25 assumption axiom reports' "$tmp/assumptions"
     grep -Fxq 'Checked ordered assumptions, outcomes, mutations and 8 predicate signatures' "$tmp/assumptions"
     grep -Fxq 'Assumptions 75/119 (39 first + 36 after atoms), 3 atom only, 0 new admissions' "$tmp/assumptions"
     lake build Pipeline.Surface.Tr.Whole.Records.TemporalAssembly

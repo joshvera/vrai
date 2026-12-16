@@ -61,7 +61,7 @@ their own selection proof. Models without actions remain under
 
 ## Shared state-predicate signature
 
-Use [`Records.BodyLimits.BooleanAt` from #440](https://github.com/vrai-lang/vrai/blob/4b075aec/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L47)
+Use [`Records.BodyLimits.BooleanAt` from #440](https://github.com/vrai-lang/vrai/blob/79ef6e5f/formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/BodySites.lean#L63)
 as the single signature condition for every constraint and invariant in
 the assumptions, bodies and temporal frames.
 [Check.lowerModel](../../formal/Surface/Surface/Check/Model.lean#L1191)
@@ -107,8 +107,8 @@ theorem assumptionsComplete (rules : Sound G) (closed : ClosedSound A)
     (v : Valid (FromAssumptions ds cs a) g m p)
     (signatures : ∀ r ∈ p.predicates,
       BodyLimits.BooleanAt p.st (.def_ p.id) (asRoot r))
-    (h : Covered G p) (ha : ∀ r ∈ roots a, A.covers p r)
-    (reads : ValueCoverageA p ds cs a uses) :
+    (h : Covered G p)
+    (reads : ValueCoverageA A p ds cs a uses) :
     ∃ (t : TFull) (ts : List Closed), Front.run g m = .ok p.st ∧ trFull p.st = .ok t ∧
       accept g m = .ok t ∧ t.model.S = p.S ∧ t.model.M.Typed t.model.S ∧
       RetainsA p a ts t ∧ t.model.M.assumes = ts.map (·.e) ∧
@@ -135,6 +135,29 @@ fuel. Derive the lists from the syntax, including repeated calls. Reject
 uncovered children, cycles, missing records and insufficient budget.
 In [simple.five](../../spock/specs/simple.spock#L13), this must include
 `N` in `n_assump`, independently of the separate range obligation for `0..N`.
+
+### Fixing the read list independently of the grammar
+
+The [implementation](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionModel.lean)
+requires `CheckedBlock A ds cs st r xs` for each occurrence. It conjoins
+`sourceSites cs st r = some xs` with `A ds cs st r xs`. The
+[source traversal](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionReads.lean)
+starts at the selected declaration, follows the checker’s effective resolution
+key, and expands the selected model binding at each constant reference.
+Each outer read precedes its nested reads. Operands and calls retain their
+source order and actual budgets. The walk fails on an unsupported subtree.
+An empty list denotes a successful walk with no reads.
+
+Request paths reject conflicting ordinary resolutions. Body paths use
+#440’s `BodyLimits.resolution` to check the instance key when present and
+the ordinary key on fallback. A conflict on the effective key rejects
+the walk even if the final resolution has reverted to the expected value.
+
+The [negative control](../../formal/Pipeline/Pipeline/Surface/Tr/Whole/Records/AssumptionControls.lean)
+proves preservation for a grammar that always reports an empty read list.
+`rejectsOneOmission` proves this grammar cannot satisfy the coverage premise
+of either whole-model theorem for `one()`. Its comparison reads `N` at
+destination fuel 994 on both siblings.
 
 ### Assembly
 

@@ -16,7 +16,7 @@ inductive Tag where
   | constantShorthand | atomShorthand | nestedNatShorthand
   | bitPattern | nestedAlternative | refutableBinding
   | bitDigits | bitNot | inferredQualifiedSome
-  | receiverForm | foreignMethod | choiceName | annotationScope
+  | receiverForm | foreignMethod | unclassifiedIntrinsic | choiceName | annotationScope
   | constantCycle | actionCycle | recursiveSignature
   | natChoice | natActionResult | natRecursion
   deriving Repr, BEq
@@ -44,6 +44,14 @@ def missing {α} (c : Cx) (s : Span) (detail : String) : Except Problem α :=
 def typed (c : Cx) (s : Span) := c.tyAtRec c.unit s
 def resolved (c : Cx) (s : Span) := c.resAtRec c.unit s
 
+/-- Check the same key that supplies the resolution, including the ordinary
+fallback inside an instance. Path spans need not equal expression spans. -/
+def resolution (c : Cx) (s : Span) : Except Problem (Option Check.Res) := do
+  let owner := if c.st.monoRes.contains (c.key, c.unit, s.lo, s.hi) then some c.key else none
+  if c.st.resClash.contains (owner, c.unit, s.lo, s.hi) then
+    stop c s .siteConflict "conflicting name resolutions"
+  return resolved c s
+
 structure Root where
   key : String
   fn : FnItem
@@ -66,6 +74,8 @@ private def root (st : Check.St) (u : Nat) (e : Expr) : Except Problem Root := d
   let p ← match e.k with
     | .path p | .genericPath p _ (some _) => pure p
     | _ => throw bad
+  if st.resClash.contains (none, u, p.span.lo, p.span.hi) then
+    throw ⟨.limit .siteConflict, u, "", p.span, "conflicting request resolutions"⟩
   let some (.fn key) := st.resAt.get? (u, p.span.lo, p.span.hi) | throw bad
   let some (f, home) := st.fnDefs.get? key | throw { bad with key }
   return ⟨key, f, home, p.span⟩

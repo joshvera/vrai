@@ -44,9 +44,9 @@ private def shape (es : Whole2.Entries) : Except String Unit := do
 
 /-- Keep conflict priority observable even if another entry has an
 invalid predicate or a malformed formula. This is a screen, not select. -/
-private def inspect (g : Graph) (st : Check.St) (hist : History) : Except String Unit := do
+private def inspect (g : Graph) (st : Check.St) : Except String Unit := do
   shape st.model.entries
-  if let some w ← firstConflict g st hist 20000 then
+  if let some w ← firstConflict g st 20000 then
     throw s!"conflict {w.pos.group} {w.pos.item}"
   let some state := st.stateTy | throw "state"
   for (i,e) in Constants.bindings st.model.entries do
@@ -88,11 +88,11 @@ private def inspect (g : Graph) (st : Check.St) (hist : History) : Except String
     | _ => pure ()
 
 private def reads (g : Graph) (st : Check.St) : Except String (List Use) := do
-  inspect g st {}
-  let xs ← (trace g st {} 20000).mapError (fun err => s!"{st.model.name.text}: {repr err}")
-  let ys ← (trace g st {} 40000).mapError (fun err => reprStr err)
+  inspect g st
+  let xs ← (trace g st 20000).mapError (fun err => s!"{st.model.name.text}: {repr err}")
+  let ys ← (trace g st 40000).mapError (fun err => reprStr err)
   unless xs == ys do throw "allowance changed completed trace"
-  if (trace g st {} 1).isOk || (firstConflict g st {} 1).isOk then throw "partial success"
+  if (trace g st 1).isOk || (firstConflict g st 1).isOk then throw "partial success"
   return xs
 
 private def requests (xs : List Use) (k : String) := xs.filterMap fun u =>
@@ -149,33 +149,33 @@ private def collisions (g : Graph) : Except String Unit := do
     throw "temporal mutation"
   let loc := p.span
   let ordinary : Key := (none,0,loc.lo,loc.hi)
-  let h : History := ({} : History).insert ordinary
+  let h := st.resClash.insert ordinary
   for s in [broken,st] do
-    requireError (inspect g s h) "conflict constraints 1"
-    let some w ← firstConflict g s h 20000 | throw "missing clash"
+    requireError (inspect g { s with resClash := h }) "conflict constraints 1"
+    let some w ← firstConflict g { s with resClash := h } 20000 | throw "missing clash"
     unless query s w == some ordinary do throw "different site"
   let inst := "Cell::bad"
   let mono := { st with monoRes := st.monoRes.insert (inst,0,loc.lo,loc.hi) (.const "N") }
   let overrideKey : Key := (some inst,0,loc.lo,loc.hi)
-  requireError (inspect g mono h) "signature constraints 1"
-  requireError (inspect g mono (({} : History).insert overrideKey)) "conflict constraints 1"
+  requireError (inspect g { mono with resClash := h }) "signature constraints 1"
+  requireError (inspect g { mono with resClash := st.resClash.insert overrideKey }) "conflict constraints 1"
   let some (unused,0) := st.fnDefs.get? "unused" | throw "unused"
   let .mk [] (.mk (.binary .eq (.mk (.path q) _) _) _) _ := unused.body | throw "unrelated"
-  let unrelated : History := ({} : History).insert (none,0,q.span.lo,q.span.hi)
-  requireError (inspect g st unrelated) "signature constraints 1"
+  let unrelated := st.resClash.insert (none,0,q.span.lo,q.span.hi)
+  requireError (inspect g { st with resClash := unrelated }) "signature constraints 1"
 
 private def mutations (g : Graph) (xs : List Use) : Except String Unit := do
   let st ← Front.run g "joint"
   let es := st.model.entries
   let some e := es.find? (Requests.named "deadlock") | throw "deadlock"
-  requireError (inspect g (replace st (es ++ [e])) {}) "inventory"
+  requireError (inspect g (replace st (es ++ [e]))) "inventory"
   let some (.mk (.path path) _) := settingIn es "init" | throw "init"
   let stale := { st with resAt := st.resAt.erase (0,path.span.lo,path.span.hi) }
-  requireError (inspect g stale {}) "resolution"
-  if (trace g stale {} 20000).isOk then throw "missing mandatory resolution"
+  requireError (inspect g stale) "resolution"
+  if (trace g stale 20000).isOk then throw "missing mandatory resolution"
   let some d := st.consts.get? "N" | throw "binding"
   let wrong := { d with value := some (.mk (.int 2) d.item.span) }
-  requireError (inspect g { st with consts := st.consts.insert "N" wrong } {}) "slot"
+  requireError (inspect g { st with consts := st.consts.insert "N" wrong }) "slot"
   let fewer ← reads g (rewriteList st "assumptions" List.tail)
   unless requests fewer "assumptions" == ["other","good"] &&
       (modelReads "assumptions" fewer).length == 2 do throw "dropped occurrence"
@@ -192,7 +192,7 @@ private def mutations (g : Graph) (xs : List Use) : Except String Unit := do
   let b ← trFull broken
   unless a.model.M.fairness.isEmpty && b.model.M.fairness.isEmpty &&
       a.ignored.isEmpty && b.ignored.contains "fairness" &&
-      (inspect g empty {}).isOk && !(inspect g broken {}).isOk do
+      (inspect g empty).isOk && !(inspect g broken).isOk do
     throw "masked fairness failure"
 
 private def gates (g : Graph) : Except String Unit := do
@@ -210,7 +210,7 @@ private def gates (g : Graph) : Except String Unit := do
   let some (hidden,0) := s.fnDefs.get? "Cell::hidden" | throw "hidden"
   let .mk _ (.mk (.path localPath) _) _ := hidden.body | throw "hidden tail"
   let q := effective s (some "Cell::hidden") 0 localPath.span
-  requireError (inspect g s (({} : History).insert q)) "conflict invariants 0"
+  requireError (inspect g { s with resClash := s.resClash.insert q }) "conflict invariants 0"
   unless (modelReads "invariants" shadow).map (·.pos.item) == [1] &&
       requests shadow "invariants" == ["Cell::hidden","Cell::ok","Cell::hidden"] &&
       requests shadow "assumptions" == ["good"] do throw "shadowed repeated reference"
@@ -229,7 +229,7 @@ def exercise (g : Graph) : Except String Unit := do
       ("bad_constraint","signature constraints 1"),("bad_invariant","signature invariants 1"),
       ("bad_edge","signature step_properties 1")] do
     let st ← Front.run g m
-    requireError (inspect g st {}) why
+    requireError (inspect g st) why
   collisions g
   mutations g xs
   gates g

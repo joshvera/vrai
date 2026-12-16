@@ -86,14 +86,14 @@ theorem observations (h : ClosedPreserves A observe)
     (plain : NamedLt.Plain st) (tables : Atoms.Tables st ds)
     (slots : ∀ b ∈ cs, Constants.Slot st b) {sites : Occurrence → List Constants.Site}
     {rs ts} (pairs : AlignedA st rs ts) (installed : ∀ r ∈ rs, Installed file st r)
-    (covered : ∀ r ∈ rs, A ds cs st r (sites r)) :
+    (covered : ∀ r ∈ rs, CheckedBlock A ds cs st r (sites r)) :
     (rs.map Occurrence.expr).mapM (sourceAt observe file st.model.entries) =
       some (ts.map fun t => evalM elabCfg .empty (fun _ => none) t.e) := by
   induction pairs with
   | nil => rfl
   | @cons r t rs ts hit term _ ih =>
     have i := installed r (.head _)
-    obtain ⟨_,u,body,ev⟩ := h.block (covered r (.head _)) plain tables slots
+    obtain ⟨_,u,body,ev⟩ := h.block (covered r (.head _)).2 plain tables slots
     have same : assumption st r.expr = .ok u := by
       rw [assumption,hit]
       simp only [Bind.bind,Except.bind,i.free,i.args,Option.isSome_none,List.isEmpty_nil,

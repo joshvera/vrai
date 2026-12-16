@@ -32,10 +32,10 @@ theorem Corresponds.length {xs ss} (h : Corresponds xs ss) : xs.length = ss.leng
   | cons _ _ _ _ _ _ ih => simp only [List.length_cons,ih]
 
 structure LocalRoots (g : Graph) (m : String) (p : Input) (j : Inventory)
-    (hist : History) (uses : List Use) : Prop where
+    (uses : List Use) : Prop where
   checked : Check.checkModel g m true = .ok p.st
   base : Projects p j
-  trace : TraceCovered g p.st hist j uses
+  trace : TraceCovered g p.st j uses
   plain : NamedLt.Plain p.st
   tables : Atoms.Tables p.st j.ds
   slots : ∀ b ∈ j.cs, Constants.Slot p.st b
@@ -44,9 +44,9 @@ structure LocalRoots (g : Graph) (m : String) (p : Input) (j : Inventory)
     ∀ r ∈ j.assumptions.roots, Assumptions.Installed f p.st r
 
 variable {g : Graph} {m : String} {p : Input} {j : Inventory}
-  {hist : History} {xs : List Use}
+  {xs : List Use}
 
-theorem LocalRoots.bindings (h : LocalRoots g m p j hist xs)
+theorem LocalRoots.bindings (h : LocalRoots g m p j xs)
     (sites : Constants.Binding → List Constants.Site)
     (values : ∀ b ∈ j.cs, Constants.Bound p j.ds j.cs b (sites b))
     (matchReads : Corresponds (modelReads "binding" xs) (j.cs.flatMap sites)) :
@@ -59,9 +59,10 @@ theorem LocalRoots.bindings (h : LocalRoots g m p j hist xs)
   exact (src.sound h.plain h.tables h.slots).2 s hit
 
 theorem LocalRoots.closed {A : ClosedGrammar} (rules : ClosedSound A)
-    (h : LocalRoots g m p j hist xs)
+    (h : LocalRoots g m p j xs)
     (sites : Assumptions.Occurrence → List Constants.Site)
-    (covered : ∀ r ∈ j.assumptions.roots, A j.ds j.cs p.st r (sites r))
+    (covered : ∀ r ∈ j.assumptions.roots,
+      Assumptions.CheckedBlock A j.ds j.cs p.st r (sites r))
     (matchReads : Corresponds (modelReads "assumptions" xs)
       (j.assumptions.roots.flatMap sites)) :
     ConstantReads p.st j.cs (j.assumptions.roots.flatMap sites) ∧
@@ -83,7 +84,7 @@ def OpenBodySound (rule : OpenClause) : Prop :=
   ∀ {g p n Γ cx e}, rule g p n Γ cx e → ∃ fs, Temporal.Clause g p n Γ cx e fs
 
 theorem LocalRoots.fairness {rule : OpenClause} (body : OpenBodySound rule)
-    (h : LocalRoots g m p j hist xs)
+    (h : LocalRoots g m p j xs)
     (clauses : ∀ f, j.fair = some f → ∀ e ∈ f.clauses,
       rule g p 999 (Model.selfTy p.S) (Temporal.fairCx p) e) :
     j.read "fairness" = j.fair.map FairList.expr ∧

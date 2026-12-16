@@ -1,6 +1,6 @@
 import Lean.Util.CollectAxioms
 import Pipeline.Surface.Tr.Whole.Records.BindingChecks
-import Pipeline.Surface.Tr.Whole.Records.AssumptionBlocks
+import Pipeline.Surface.Tr.Whole.Records.AssumptionControls
 
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Assumptions.Controls
 open _root_.Surface TypedTLA BindingChecks
@@ -9,7 +9,8 @@ open _root_.Surface TypedTLA BindingChecks
   let audited := [``interleave,``expansion,``readings,``ignored,``requested,``otherwise,
     ``Installed.lookup,``ordered,``empty,``collect,``completeWithAssumptions,
     ``assumptionsComplete,``factor,``ClosedPreserves.sound,``observations,``assumptionsPreserved,
-    ``Scalar.Leaf.translate,``Scalar.Left.translate,``Scalar.Formula.translate,``Scalar.preserves]
+    ``Scalar.Leaf.translate,``Scalar.Left.translate,``Scalar.Formula.translate,``Scalar.preserves,
+    ``ValueCoverageA.segment,``discardPreserves,``rejectsDiscard,``oneSites,``rejectsOneOmission]
   for thm in audited do
     for ax in ← Lean.collectAxioms thm do
       unless [``propext,``Classical.choice,``Quot.sound].contains ax do
@@ -20,6 +21,7 @@ private def selectRoot (file : SourceFile) (st : Check.St) (x : SExpr) :
     Except String Occurrence := do
   let .mk (.path ⟨[id],sp⟩) value := x | throw "path"
   let [f] := functions file id.text | throw "source"
+  if st.resClash.contains (none,0,sp.lo,sp.hi) then throw "conflicting request"
   let some (.fn k) := st.resAt.get? (0,sp.lo,sp.hi) | throw "site"
   unless k == id.text do throw "key"
   let some (d,0) := st.fnDefs.get? k | throw "definition unit"
@@ -110,6 +112,7 @@ private def rejectMutations (file : SourceFile) (st : Check.St) (a : Request) :
   let f := x.decl
   let replace := fun (d : SFn) u => {st with fnDefs := st.fnDefs.insert key (d,u)}
   let tests := [("site",{st with resAt := st.resAt.erase (0,x.site.lo,x.site.hi)}),
+    ("conflicting request",{st with resClash := st.resClash.insert (none,0,x.site.lo,x.site.hi)}),
     ("definition unit",replace f 1),
     ("signature",{st with callables := st.callables.insert key (.fn [] .int)}),
     ("not closed",replace {f with selfParam := some ⟨.move,x.site⟩} 0),
@@ -125,39 +128,18 @@ private def rejectMutations (file : SourceFile) (st : Check.St) (a : Request) :
   let run := fun fuel => tr fuel .empty (fun _ => none) (x.cx st) leaf
   unless (run 5).toOption.isSome && (run 4).toOption.isNone do throw "fuel boundary"
 
--- Read walks for the scope control. A local shadows the constant and a
--- nullary call goes to the recorded declaration, spending five units.
-private def walk (cx : Cx) : Nat → SExpr → Option (List String)
-  | 0,_ => none
-  | _+1,.mk (.int _) _ | _+1,.mk (.bool _) _ => some []
-  | k+1,.mk (.path ⟨[x],sp⟩) _ => do
-    match ← cx.resAtRec cx.unit sp with
-    | .local_ n =>
-      guard (n == x.text && (cx.locals.lookup n).isSome)
-      return []
-    | .const n =>
-      guard (k >= 4 && x.text == n && !cx.consts.contains n)
-      let b ← cx.st.consts.get? n
-      guard b.fromModel
-      let some (.mk (.int _) _) := b.value | none
-      return [n]
-    | _ => none
-  | k+3,.mk (.binary .eq l r) _ => do return (← walk cx (k+1) l) ++ (← walk cx k r)
-  | k+5,.mk (.call (.mk (.path p) _) []) _ => do
-    let .fn key ← cx.resAtRec cx.unit p.span | none
-    guard (!cx.stack.contains key)
-    let (f,u) ← cx.st.fnDefs.get? key
-    let .mk [] tail _ := f.body | none
-    walk (Constants.callee cx key u) k tail
-  | _,_ => none
+  let .mk (.path p) _ := leaf | throw "read path"
+  let clash := {st with resClash := st.resClash.insert (none,0,p.span.lo,p.span.hi)}
+  if (sourceSites cs clash x).isSome then throw "conflicting constant read"
+  let override := (x.key,0,p.span.lo,p.span.hi)
+  let mono := {clash with monoRes := clash.monoRes.insert override (.const "N")}
+  unless (sourceSites cs mono x).isSome do throw "wrong fallback conflict"
+  let both := {mono with resClash := mono.resClash.insert (some x.key,0,p.span.lo,p.span.hi)}
+  if (sourceSites cs both x).isSome then throw "conflicting instance read"
 
-private def sites (st : Check.St) (r : Occurrence) : Option (List String) := do
-  let cx := r.cx st
-  match r.decl.body with
-  | .mk [] tail _ => walk cx 998 tail
-  | .mk [.let_ (.mk (.path ⟨[x],_⟩) _) none e _] tail _ =>
-    return (← walk cx 997 e) ++ (← walk (cx.bind x.text) 997 tail)
-  | _ => none
+-- Use the exact traversal required by ValueCoverageA, including fuel.
+private def sites (cs : List Constants.Binding) (st : Check.St) (r : Occurrence) :=
+  (sourceSites cs st r).map fun xs => xs.map (fun s => (s.binding.key,s.fuel))
 
 private def outcomesOK (g : Graph) (m : String) (st : Check.St) (a : Request) :
     Except String Unit := do
@@ -185,23 +167,31 @@ private def outcomesOK (g : Graph) (m : String) (st : Check.St) (a : Request) :
     | "scopes" => pure [yes,yes]
     | _ => throw "unknown sibling"
   unless actual == want do throw s!"target {repr actual}"
+  let some f := g.files.head? | throw "file"
+  let some cs := resolve f st | throw "bindings"
   let src := sourceResults Scalar.observe g m
   if m == "scopes" then
-    let accepts := fun st' (claims : List (List String)) => a.roots.mapM (sites st') == some claims
-    let claims := [[],["N"]]
+    let accepts := fun st' (claims : List (List (String × Nat))) => a.roots.mapM (sites cs st') == some claims
+    let claims := [[],[("N",989)]]
     unless accepts st claims && src.isNone do throw "shadow or missing transitive read"
-    if accepts st [[],[]] || accepts st [["N"],[]] then throw "omitted or misassigned read"
+    if accepts st [[],[]] || accepts st [[("N",989)],[]] then throw "omitted or misassigned read"
     let some (callee,0) := st.fnDefs.get? "one" | throw "callee"
     let .mk [] (.mk (.binary .eq (.mk (.path p) _) _) _) _ := callee.body | throw "read"
     let stale := {st with resAt := st.resAt.erase (0,p.span.lo,p.span.hi)}
     if accepts stale claims then throw "missing transitive resolution"
     return
   unless src == some want do throw "source observation"
+  for r in a.roots do
+    let expected := match r.key with
+      | "always_true" => []
+      | "boom" => [("N",991)]
+      | _ => [("N",994)]
+    unless sites cs st r == some expected do throw s!"{r.key}: wrong source reads"
   if m == "repeated" then
-    unless a.roots.mapM (sites st) == some [["N"],["N"],["N"]] do throw "multiplicity"
+    unless a.roots.mapM (sites cs st) == some (List.replicate 3 [("N",994)]) do
+      throw "multiplicity"
     let [x,y,z] := M.assumes | throw "target length"
     unless x == y && y == z do throw "distinct target expressions"
-    let some f := g.files.head? | throw "file"
     rejectMutations f st a
   let first := actual.zipIdx.find? fun (r,_) => !isTrue r
   let failure := match m with

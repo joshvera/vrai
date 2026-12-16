@@ -8,7 +8,6 @@ namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
 open _root_.Surface
 
 abbrev Key := Option String × Nat × Nat × Nat
-abbrev History := Std.HashSet Key
 
 /-- Same key as Cx.resAtRec. A missing instance entry uses ordinary
 history even when the current declaration is an instance. -/
@@ -205,13 +204,13 @@ def target (st : Check.St) (w : Work) : Option Target := do
     return ⟨k,loc,child,false⟩
   | _ => none
 
-def clashing (st : Check.St) (history : History) (w : Work) :=
-  (query st w).any history.contains
+def clashing (st : Check.St) (w : Work) :=
+  (query st w).any st.resClash.contains
 
 /-- Inspect the site even on a collision. Only the declaration edge is cut.
 Syntactic children (for example arguments of a call) remain discoverable. -/
-def children (st : Check.St) (history : History) (w : Work) : List Work :=
-  let more := if clashing st history w then [] else
+def children (st : Check.St) (w : Work) : List Work :=
+  let more := if clashing st w then [] else
     (target st w).toList.map Target.work
   w.number (syntaxKids w ++ more)
 

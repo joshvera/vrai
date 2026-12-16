@@ -49,21 +49,21 @@ def layout (g : Graph) (st : Check.St) : List Work :=
 def seeds (g : Graph) (st : Check.St) := entries st ++ layout g st
 
 /-- Least closure under source edges. Trace order is deliberately absent. -/
-inductive Reach (st : Check.St) (hist : History) (roots : List Work) : Work → Prop where
-  | root {w} (present : w ∈ roots) : Reach st hist roots w
-  | child {w x} (parent : Reach st hist roots w) (edge : x ∈ children st hist w) :
-      Reach st hist roots x
+inductive Reach (st : Check.St) (roots : List Work) : Work → Prop where
+  | root {w} (present : w ∈ roots) : Reach st roots w
+  | child {w x} (parent : Reach st roots w) (edge : x ∈ children st w) :
+      Reach st roots x
 
-def Reachable (g : Graph) (st : Check.St) (hist : History) (q : Key) : Prop :=
-  ∃ w, Reach st hist (seeds g st) w ∧ query st w = some q
+def Reachable (g : Graph) (st : Check.St) (q : Key) : Prop :=
+  ∃ w, Reach st (seeds g st) w ∧ query st w = some q
 
-def Clear (g : Graph) (st : Check.St) (hist : History) : Prop :=
-  ∀ q, Reachable g st hist q → hist.contains q = false
+def Clear (g : Graph) (st : Check.St) : Prop :=
+  ∀ q, Reachable g st q → st.resClash.contains q = false
 
 abbrev Seen := Std.HashSet Stamp
 
-private def enqueue (st : Check.St) (hist : History) (seen : Seen) (w : Work) :=
-  if w.stamp.any seen.contains then [] else children st hist w
+private def enqueue (st : Check.St) (seen : Seen) (w : Work) :=
+  if w.stamp.any seen.contains then [] else children st w
 
 private def mark (seen : Seen) (w : Work) :=
   match w.stamp with
@@ -73,25 +73,25 @@ private def mark (seen : Seen) (w : Work) :=
 /-- FIFO with declaration memoization. A work allowance is supplied by
 the caller, separately from all translation costs. Exhausting it is an
 inconclusive scan, never an all-clear or a source refusal. -/
-def scan (st : Check.St) (hist : History) :
+def scan (st : Check.St) :
     Nat → Seen → List Work → Except String (Option Work)
   | _, _, [] => .ok none
   | 0, _, _::_ => .error "unfinished collision walk"
   | n+1, seen, w::ws =>
-    if clashing st hist w then .ok (some w)
-    else scan st hist n (mark seen w) (ws ++ enqueue st hist seen w)
+    if clashing st w then .ok (some w)
+    else scan st n (mark seen w) (ws ++ enqueue st seen w)
 
-def firstConflict (g : Graph) (st : Check.St) (hist : History) (steps : Nat) :=
-  scan st hist steps {} (seeds g st)
+def firstConflict (g : Graph) (st : Check.St) (steps : Nat) :=
+  scan st steps {} (seeds g st)
 
-variable {g : Graph} {st : Check.St} {hist : History} {hit : Work}
+variable {g : Graph} {st : Check.St} {hit : Work}
 
 theorem firstConflict_sound {steps}
-    (found : firstConflict g st hist steps = .ok (some hit)) :
-    Reach st hist (seeds g st) hit ∧ clashing st hist hit = true := by
-  let P := Reach st hist (seeds g st)
+    (found : firstConflict g st steps = .ok (some hit)) :
+    Reach st (seeds g st) hit ∧ clashing st hit = true := by
+  let P := Reach st (seeds g st)
   have go (n : Nat) (seen : Seen) (xs : List Work) (all : ∀ w ∈ xs, P w)
-      (yes : scan st hist n seen xs = .ok (some hit)) : P hit ∧ clashing st hist hit = true := by
+      (yes : scan st n seen xs = .ok (some hit)) : P hit ∧ clashing st hit = true := by
     induction n generalizing seen xs with
     | zero => cases xs <;> simp [scan] at yes
     | succ n ih =>
@@ -114,8 +114,8 @@ theorem firstConflict_sound {steps}
             · exact Reach.child (all _ (.head _)) kid
   exact go steps {} _ (fun _ h => .root h) found
 
-theorem clear_excludes_hit {steps} (clear : Clear g st hist) :
-    firstConflict g st hist steps ≠ .ok (some hit) := by
+theorem clear_excludes_hit {steps} (clear : Clear g st) :
+    firstConflict g st steps ≠ .ok (some hit) := by
   intro found
   obtain ⟨reachable,bad⟩ := firstConflict_sound found
   unfold clashing at bad
