@@ -27,7 +27,7 @@ theorem lookup (es : List Entry) (k : String) :
   | cons e xs ih =>
     cases e <;> simp only [List.filter_cons,Bool.false_eq_true,↓reduceIte,List.findSome?_cons,ih] <;> rfl
 
-private def spec : Entry → Option Span
+def spec : Entry → Option Span
   | .spec _ sp => some sp
   | _ => none
 
@@ -45,7 +45,7 @@ private theorem skip (step : Entry → List Entry × Nat → E (ForInStep (List 
       rw [List.forIn_cons,other e acc _ h,List.reverse_cons,List.append_assoc]
       exact ih _ (by simpa [h] using no)
 
-private theorem expanded (st : Check.St) (no : st.model.entries.filterMap spec = []) :
+theorem expanded (st : Check.St) (no : st.model.entries.filterMap spec = []) :
     entriesIn st = .ok (st.model.entries,0) := by
   unfold entriesIn
   dsimp only
