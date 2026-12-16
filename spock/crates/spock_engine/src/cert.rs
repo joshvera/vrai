@@ -98,6 +98,16 @@ pub struct Helper {
 
 /// Builds the certificate, or says why there is none.
 pub(crate) fn build(raw: Raw) -> Result<Certificate, String> {
+    // Reject a failed collection before ranking indexes the graph by node number.
+    if let Some(error) = raw.states.error {
+        return Err(error);
+    }
+    // Binders bypass the node table. Check every instance before ranking the first.
+    for instance in raw.spec.iter().chain(&raw.helpers) {
+        for binder in &instance.binders {
+            spock_ir::value_bytes::check_supported(binder)?;
+        }
+    }
     let mut fairness = Vec::new();
     for inst in &raw.spec {
         let levels = Ranker::new(&raw, inst).levels()?;
@@ -139,6 +149,9 @@ pub struct Nodes {
     table: Table,
     /// Node `i` is entry `ids[i]`.
     ids: Vec<u32>,
+    // Collection is also used through FromIterator. Preserve its first error until
+    // build or serialization, so neither can publish a truncated graph.
+    error: Option<String>,
 }
 
 impl Nodes {
@@ -148,7 +161,12 @@ impl Nodes {
 
     /// Adds a state; a state is a struct, so a table entry.
     pub fn push(&mut self, v: &Value) {
-        self.ids.push(self.table.intern(v));
+        if self.error.is_none() {
+            match self.table.intern(v) {
+                Ok(id) => self.ids.push(id),
+                Err(error) => self.error = Some(error),
+            }
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -176,6 +194,9 @@ impl FromIterator<Value> for Nodes {
 
 impl Serialize for Nodes {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if let Some(error) = &self.error {
+            return Err(serde::ser::Error::custom(error));
+        }
         let mut seq = s.serialize_seq(Some(self.len()))?;
         for i in 0..self.len() {
             seq.serialize_element(&self.get(i))?;
@@ -369,24 +390,102 @@ fn components(raw: &Raw, inst: &Instance, nodes: &[usize]) -> Vec<Vec<usize>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn failed_node_encoding_stops_certificate_construction_and_output() {
+        let bad = Value::Tuple(vec![Value::Char('x')]);
+        let states: Nodes = [Value::Int(0), bad, Value::Int(2)].into_iter().collect();
+        let error = "certificate encoding does not support Char";
+        assert_eq!(states.len(), 1);
+        assert_eq!(serde_json::to_vec(&states).unwrap_err().to_string(), error);
+        let raw = Raw {
+            refinement: 0,
+            states,
+            initial: 1,
+            succ: vec![vec![1], vec![2], vec![0]],
+            spec: vec![inst(vec![true; 3], vec![vec![false]; 3])],
+            helpers: Vec::new(),
+        };
+        assert_eq!(build(raw).unwrap_err(), error);
+    }
+
     fn inst(enabled: Vec<bool>, taken: Vec<Vec<bool>>) -> Instance {
         Instance { fairness: 0, strong: false, binders: Vec::new(), enabled, taken }
+    }
+
+    fn rankable() -> Raw {
+        Raw {
+            refinement: 0,
+            states: [Value::Int(0), Value::Int(1), Value::Int(2)].into_iter().collect(),
+            initial: 1,
+            succ: vec![vec![1], vec![2], vec![0]],
+            spec: vec![inst(vec![true; 3], vec![vec![false], vec![false], vec![true]])],
+            helpers: vec![inst(vec![true; 3], vec![vec![true]; 3])],
+        }
+    }
+
+    #[test]
+    fn rejects_nested_helper_binders() {
+        let mut raw = rankable();
+        raw.helpers[0].binders = vec![Value::Tuple(vec![Value::Char('x')])];
+        assert_eq!(build(raw).unwrap_err(), "certificate encoding does not support Char");
+    }
+
+    #[test]
+    fn rejects_nested_specification_binders() {
+        let mut raw = rankable();
+        raw.spec[0].binders = vec![
+            Value::Int(1),
+            Value::Seq(vec![Value::Map(vec![(Value::String("key".into()), Value::Int(2))])]),
+        ];
+        assert_eq!(build(raw).unwrap_err(), "certificate encoding does not support String");
+    }
+
+    #[test]
+    fn all_instances_are_checked_before_ranking_the_first() {
+        use spock_ir::float::{FloatType, FloatVal};
+        for helper in [false, true] {
+            let mut raw = rankable();
+            raw.spec[0].taken = vec![vec![false]; 3];
+            assert!(Ranker::new(&raw, &raw.spec[0]).levels().is_err());
+            let mut later = inst(vec![true; 3], vec![vec![true]; 3]);
+            let (bad, name) = if helper {
+                (Value::Float(FloatVal::nan(FloatType::F32)), "Float")
+            } else {
+                (Value::Rational(spock_ir::Rational::from_i64(1)), "Rational")
+            };
+            later.binders =
+                vec![Value::Int(1), Value::Map(vec![(Value::Int(2), Value::Set(vec![bad]))])];
+            if helper {
+                raw.helpers.push(later);
+            } else {
+                raw.spec.push(later);
+            }
+            assert_eq!(
+                build(raw).unwrap_err(),
+                format!("certificate encoding does not support {name}")
+            );
+        }
+    }
+
+    #[test]
+    fn supported_binders_survive_ranking_and_publication() {
+        let mut raw = rankable();
+        let spec = vec![Value::Tuple(vec![Value::Bool(true), Value::Int(1)])];
+        let helper = vec![Value::Map(vec![(Value::Int(2), Value::Seq(vec![Value::Int(3)]))])];
+        raw.spec[0].binders = spec.clone();
+        raw.helpers[0].binders = helper.clone();
+        let cert = build(raw).unwrap();
+        assert_eq!(cert.fairness[0].binders, spec);
+        assert_eq!(cert.helpers[0].binders, helper);
+        serde_json::to_vec(&cert).unwrap();
     }
 
     /// Two-phase counter, 0 -> 1 -> 2 -> 0, where the step out of 2 is the `C` step and one
     /// helper takes every step: ranks fall towards 2.
     #[test]
     fn ranks_fall_towards_the_c_step() {
-        let raw = Raw {
-            refinement: 0,
-            states: [Value::Int(0), Value::Int(1), Value::Int(2)].into_iter().collect(),
-            initial: 1,
-            succ: vec![vec![1], vec![2], vec![0]],
-            spec: Vec::new(),
-            helpers: vec![inst(vec![true; 3], vec![vec![true]; 3])],
-        };
-        let spec = inst(vec![true; 3], vec![vec![false], vec![false], vec![true]]);
-        let levels = Ranker::new(&raw, &spec).levels().unwrap();
+        let raw = rankable();
+        let levels = Ranker::new(&raw, &raw.spec[0]).levels().unwrap();
         assert_eq!(levels, vec![vec![(2, Some(0))], vec![(1, Some(0))], vec![(0, Some(0))]]);
     }
 

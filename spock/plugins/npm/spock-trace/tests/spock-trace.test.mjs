@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import diagnosticsChannel from "node:diagnostics_channel";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -11,10 +12,12 @@ import {
   assertConforms,
   checkTrace,
   createCoverageTracker,
+  createDriveDispatcher,
   createRecorder,
   createTrace,
   expectConforms,
   formatReportSummary,
+  runDrive,
   sanitizeState,
 } from "../dist/esm/index.js";
 
@@ -369,5 +372,112 @@ describe("spock-trace", () => {
     rec.step("cancel", { free: 2, held: 0 });
     const { report } = await checkTrace(rec, SPEC, { model: "conserved" });
     assert.match(formatReportSummary(report), /trace conforms to/);
+  });
+
+  test("0-trace CoverageTracker does not vacuously pass requireAllActions / requireAllFields", () => {
+    const empty = createCoverageTracker();
+    const res = empty.check({ requireAllActions: true, requireAllFields: true });
+    assert.equal(res.ok, false);
+    assert.match(res.message, /no conforming traces recorded/);
+    assert.throws(() => empty.assertCoverage({ requireAllActions: true }), /no conforming traces/);
+    assert.throws(() => empty.assertCoverage({ requireAllFields: true }), /no conforming traces/);
+  });
+
+  test("trace checks accept local execution and refuse daemon or socket routing", async () => {
+    const localReport = await expectConforms(SPEC, "conserved", { daemon: false }, (rec) => {
+      rec.init({ free: 2, held: 0 });
+      rec.step("reserve", { free: 1, held: 1 });
+      rec.step("cancel", { free: 2, held: 0 });
+    });
+    assert.equal(localReport.outcome.kind, "matches");
+
+    const socket = "unused.sock";
+    for (const route of [{ daemon: true }, { socket }, { daemon: false, socket }]) {
+      await assert.rejects(
+        expectConforms(SPEC, "conserved", { ...route, spockBin: resolve(__dirname, "absent-spock") }, (rec) => {
+          rec.init({ free: 2, held: 0 });
+        }),
+        (err) => err instanceof SpockProtocolError && /local/i.test(err.message) && /daemon|socket/i.test(err.message),
+      );
+    }
+  });
+
+  test("runDrive & createDriveDispatcher handle mode = drive JSON stdio protocol", async () => {
+    let free = 2;
+    let held = 0;
+    let lastReset = null;
+    let quitCalled = false;
+
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const outChunks = [];
+    output.on("data", (chunk) => outChunks.push(chunk));
+
+    const loop = runDrive(
+      {
+        reset(ctx) {
+          lastReset = ctx;
+          free = 2;
+          held = 0;
+          return { free, held };
+        },
+        actions: {
+          reserve: async (delta = 1) => {
+            await Promise.resolve();
+            if (free < delta) throw new Error("insufficient stock");
+            free -= delta;
+            held += delta;
+            return { free, held };
+          },
+          "State::cancel": () => {
+            if (held <= 0) throw new Error("no held stock");
+            held -= 1;
+            free += 1;
+            return { free, held };
+          },
+        },
+        onQuit() {
+          quitCalled = true;
+        },
+      },
+      { input, output, exitOnQuit: false },
+    );
+
+    input.write('{"op":"reset","run":3,"seed":42,"faults":{"drop":10}}\n');
+    input.write('{"op":"step","action":"State::reserve","args":[1]}\n');
+    input.write('{"op":"step","action":"State::cancel","args":[]}\n');
+    input.write('{"op":"step","action":"State::cancel","args":[]}\n');
+    input.write('{"op":"step","action":"State::unknown","args":[]}\n');
+    input.write("not-json\n");
+    input.write('{"op":"quit"}\n');
+    input.end();
+
+    await loop;
+
+    assert.deepEqual(lastReset, { run: 3, seed: 42, faults: { drop: 10 } });
+    assert.equal(quitCalled, true);
+
+    const lines = Buffer.concat(outChunks)
+      .toString("utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+
+    assert.deepEqual(lines, [
+      { state: { free: 2, held: 0 } },
+      { state: { free: 1, held: 1 } },
+      { state: { free: 2, held: 0 } },
+      { error: "no held stock" },
+      { error: "unknown action: State::unknown" },
+      { error: lines[5].error },
+    ]);
+    assert.match(lines[5].error, /invalid JSON/);
+
+    const dispatch = createDriveDispatcher({
+      reset: () => ({ x: 0 }),
+      step: (action, args) => ({ action, args }),
+    });
+    const fallback = await dispatch('{"op":"step","action":"State::inc","args":[2]}');
+    assert.deepEqual(fallback, { response: { state: { action: "inc", args: [2] } }, quit: false });
   });
 });

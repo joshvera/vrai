@@ -33,8 +33,45 @@ module Spock
         super(nil)
         @recorder = recorder
         @mapper = mapper
-        @level_mutex = Mutex.new
+        reset_level_key
         self.level = level
+      end
+
+      def level
+        Thread.current[@thread_level_key] || super
+      end
+
+      # Assignments inside with_level belong to the innermost scope.
+      def level=(value)
+        return super unless @thread_level_key && Thread.current[@thread_level_key]
+
+        # Use stdlib validation without writing the shared threshold.
+        Thread.current[@thread_level_key] = ::Logger.new(nil, level: value).level
+      end
+      alias sev_threshold= level=
+
+      # Older stdlib loggers read @level directly in the predicates and
+      # alias sev_threshold to the original reader. Use the effective level.
+      alias sev_threshold level
+
+      def debug?
+        level <= ::Logger::DEBUG
+      end
+
+      def info?
+        level <= ::Logger::INFO
+      end
+
+      def warn?
+        level <= ::Logger::WARN
+      end
+
+      def error?
+        level <= ::Logger::ERROR
+      end
+
+      def fatal?
+        level <= ::Logger::FATAL
       end
 
       def debug(progname_or_msg = nil, payload = nil, **kwargs, &block)
@@ -80,13 +117,13 @@ module Spock
       end
       alias log add
 
-      # Compatible with Sidekiq::Logger#with_level
+      # Compatible with Sidekiq::Logger#with_level (thread-safe & re-entrant)
       def with_level(temp_level)
-        prev = level
-        self.level = normalize_level(temp_level)
+        prev = Thread.current[@thread_level_key]
+        Thread.current[@thread_level_key] = normalize_level(temp_level)
         yield
       ensure
-        self.level = prev
+        Thread.current[@thread_level_key] = prev
       end
 
       # Compatible with ActiveSupport::LoggerSilence#silence
@@ -95,6 +132,16 @@ module Spock
       end
 
       private
+
+      # A copy shares the recorder but has its own temporary log levels.
+      def initialize_copy(other)
+        super
+        reset_level_key
+      end
+
+      def reset_level_key
+        @thread_level_key = :"__spock_trace_logger_level_#{object_id}"
+      end
 
       def log_entry(severity, progname_or_msg, payload, kwargs, &block)
         return true if severity < level

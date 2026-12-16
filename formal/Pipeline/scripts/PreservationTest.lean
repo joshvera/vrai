@@ -4625,7 +4625,7 @@ private def graphBytes (strict : Bool) : String :=
   r##"i":73,"lo":72},"text":"S"}],"span":{"hi":73,"lo":72}},"type_args":[]}},"span":{"hi":82,"lo":72}}},"i"## ++
   r##"s_spec":false,"kind":"Action","name":{"span":{"hi":62,"lo":57},"text":"start"},"params":[],"ret":{"k"## ++
   r##"ind":{"Path":[{"segments":[{"span":{"hi":69,"lo":68},"text":"S"}],"span":{"hi":69,"lo":68}},[]]},"sp"## ++
-  r##"an":{"hi":69,"lo":68}},"self_param":null,"span":{"hi":84,"lo":50}},{"body":{"span":{"hi":286,"lo":11"## ++
+  r##"an":{"hi":69,"lo":68}},"self_param":null,"span":{"hi":84,"lo":50},"type_params":[]},{"body":{"span":{"hi":286,"lo":11"## ++
   r##"2},"stmts":[{"Let":{"pattern":{"kind":{"Path":{"segments":[{"span":{"hi":127,"lo":126},"text":"x"}],"## ++
   r##""span":{"hi":127,"lo":126}}},"span":{"hi":127,"lo":126}},"span":{"hi":146,"lo":122},"ty":null,"value"## ++
   r##"":{"kind":{"Binary":{"lhs":{"kind":{"Binary":{"lhs":{"kind":{"Field":{"base":{"kind":"SelfValue","sp"## ++
@@ -4656,18 +4656,18 @@ private def graphBytes (strict : Bool) : String :=
   r##"_args":[]}},"span":{"hi":269,"lo":259}}]}}},"span":{"hi":280,"lo":155}}},"is_spec":false,"kind":"Act"## ++
   r##"ion","name":{"span":{"hi":100,"lo":96},"text":"step"},"params":[],"ret":{"kind":{"Path":[{"segments""## ++
   r##":[{"span":{"hi":111,"lo":110},"text":"S"}],"span":{"hi":111,"lo":110}},[]]},"span":{"hi":111,"lo":11"## ++
-  r##"0}},"self_param":{"mode":"Move","span":{"hi":105,"lo":101}},"span":{"hi":286,"lo":89}},{"body":{"spa"## ++
+  r##"0}},"self_param":{"mode":"Move","span":{"hi":105,"lo":101}},"span":{"hi":286,"lo":89},"type_params":[]},{"body":{"spa"## ++
   r##"n":{"hi":324,"lo":316},"stmts":[],"tail":{"kind":{"Bool":true},"span":{"hi":322,"lo":318}}},"is_spec"## ++
   r##"":false,"kind":"Fn","name":{"span":{"hi":301,"lo":294},"text":"allowed"},"params":[],"ret":{"kind":{"## ++
   r##""Path":[{"segments":[{"span":{"hi":315,"lo":311},"text":"Bool"}],"span":{"hi":315,"lo":311}},[]]},"s"## ++
   r##"pan":{"hi":315,"lo":311}},"self_param":{"mode":"Move","span":{"hi":306,"lo":302}},"span":{"hi":324,""## ++
-  r##"lo":291}},{"body":{"span":{"hi":365,"lo":351},"stmts":[],"tail":{"kind":{"Binary":{"lhs":{"kind":{"F"## ++
+  r##"lo":291},"type_params":[]},{"body":{"span":{"hi":365,"lo":351},"stmts":[],"tail":{"kind":{"Binary":{"lhs":{"kind":{"F"## ++
   r##"ield":{"base":{"kind":"SelfValue","span":{"hi":357,"lo":353}},"field":{"span":{"hi":359,"lo":358},"t"## ++
   r##"ext":"n"}}},"span":{"hi":359,"lo":353}},"op":"Lt","rhs":{"kind":{"Int":2},"span":{"hi":363,"lo":362}"## ++
   r##"}}},"span":{"hi":363,"lo":353}}},"is_spec":false,"kind":"Fn","name":{"span":{"hi":336,"lo":332},"tex"## ++
   r##"t":"safe"},"params":[],"ret":{"kind":{"Path":[{"segments":[{"span":{"hi":350,"lo":346},"text":"Bool""## ++
   r##"}],"span":{"hi":350,"lo":346}},[]]},"span":{"hi":350,"lo":346}},"self_param":{"mode":"Move","span":{"## ++
-  r##""hi":341,"lo":337}},"span":{"hi":365,"lo":329}}],"span":{"hi":367,"lo":37},"trait_args":[],"trait_pa"## ++
+  r##""hi":341,"lo":337}},"span":{"hi":365,"lo":329},"type_params":[]}],"span":{"hi":367,"lo":37},"trait_args":[],"trait_pa"## ++
   r##"th":null,"ty":{"span":{"hi":43,"lo":42},"text":"S"},"ty_args":[],"type_params":[]}},{"Spec":{"entrie"## ++
   r##"s":[{"Set":{"key":{"span":{"hi":388,"lo":384},"text":"init"},"span":{"hi":400,"lo":384},"value":{"ki"## ++
   r##"nd":{"Path":{"segments":[{"span":{"hi":392,"lo":391},"text":"S"},{"span":{"hi":399,"lo":394},"text":"## ++

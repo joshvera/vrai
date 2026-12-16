@@ -1,0 +1,1457 @@
+// KeystoneDB storage layer (https://keystonedb.leostera.dev) for spock cloud:
+// - Table "artifacts": content-addressed SHA-256 blobs chunked across self-splitting SQLite DO shards
+//   (wrapped in KeystoneReadCache for immutable zero-latency L1/L2 reads).
+// - Table "jobs": active jobs, reverse-chronological job history, and per-job ordered log streams.
+// - Table "device_tokens": SHA-256 hashed scoped device tokens minted via Cloudflare Access login.
+
+import type { JsonValue, TupleKey } from "keystonedb/shared";
+import { HEX_SHA256 } from "./protocol.ts";
+
+const CHUNK_BYTES = 256 * 1024; // 256 KiB raw -> ~341 KiB base64 JSON string per Keystone row.
+const MAX_TS_INVERT = 9_999_999_999_999; // Year 2286 in ms; yields lexicographic newest-first scans.
+
+function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out as T;
+}
+
+function assertNoUndefinedJson(val: unknown): void {
+  if (val === undefined) throw new Error("KEYSTONE JSON value cannot be undefined");
+  if (Array.isArray(val)) {
+    for (const item of val) assertNoUndefinedJson(item);
+  } else if (val && typeof val === "object") {
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v === undefined) {
+        throw new Error(`KEYSTONE JSON object property "${k}" cannot be undefined`);
+      }
+      assertNoUndefinedJson(v);
+    }
+  }
+}
+
+export interface KeystoneTableLike {
+  get(key: TupleKey): Promise<{ readonly found: boolean; readonly value?: JsonValue }>;
+  put(
+    key: TupleKey,
+    value: JsonValue,
+    options?: { readonly ifAbsent?: true; readonly expected?: JsonValue; readonly ttlMs?: number },
+  ): Promise<unknown>;
+  rm(key: TupleKey): Promise<unknown>;
+  scan(
+    prefix: TupleKey,
+    options?: { readonly limit?: number; readonly direction?: "asc" | "desc" },
+  ): Promise<{
+    readonly entries: ReadonlyArray<{ readonly key: TupleKey; readonly value: JsonValue }>;
+    readonly cursor: string | null;
+  }>;
+  count?(prefix: TupleKey): Promise<{ readonly count: number }>;
+  stats?(): Promise<{
+    readonly totalRows: number;
+    readonly totalLiveBytes: number;
+    readonly shards: readonly unknown[];
+  }>;
+}
+
+export type JobKind = "test" | "check" | "prove";
+export type JobStatus = "running" | "passed" | "failed" | "error" | "cancelled";
+
+export interface JobRecord {
+  readonly id: string;
+  readonly kind: JobKind;
+  readonly status: JobStatus;
+  readonly spec: string;
+  readonly testName?: string;
+  readonly user: string;
+  readonly shardsRequested: number;
+  readonly shardsCompleted: number;
+  readonly startedAt: number;
+  readonly finishedAt?: number;
+  readonly updatedAt: number;
+  readonly wallMs?: number;
+  readonly failedSeed?: number | null;
+  readonly runnerIds: readonly string[];
+  readonly summary?: string;
+  readonly output?: JsonValue;
+}
+
+export interface JobLogEntry {
+  readonly seq: number;
+  readonly ts: number;
+  readonly level: "info" | "warn" | "error";
+  readonly runnerId: string;
+  readonly message: string;
+}
+
+export interface DeviceTokenRecord {
+  readonly id: string;
+  readonly user: string;
+  readonly email?: string;
+  readonly deviceName: string;
+  readonly createdAt: number;
+  readonly revoked: boolean;
+}
+
+export type SnapshotKind = "wasi-state" | "cwasm";
+
+export interface ArtifactMeta {
+  readonly hash: string;
+  readonly size: number;
+  readonly kind: string;
+  readonly name: string;
+  readonly storage: "keystone" | "r2";
+  readonly r2Key?: string;
+  readonly chunks?: number;
+  readonly createdAt: number;
+  readonly expiresAt?: number;
+}
+
+export interface SnapshotRecord {
+  readonly id: string;
+  readonly kind: SnapshotKind;
+  readonly wasmHash: string;
+  readonly r2Key: string;
+  readonly size: number;
+  readonly seed?: number;
+  readonly steps?: number;
+  readonly virtualNs?: number;
+  readonly memoryBytes?: number;
+  readonly label?: string;
+  readonly user: string;
+  readonly createdAt: number;
+}
+
+export type InstanceTypeName =
+  | "lite"
+  | "basic"
+  | "standard-1"
+  | "standard-2"
+  | "standard-3"
+  | "standard-4";
+
+export const VALID_INSTANCE_TYPES: ReadonlySet<InstanceTypeName> = new Set<InstanceTypeName>([
+  "lite",
+  "basic",
+  "standard-1",
+  "standard-2",
+  "standard-3",
+  "standard-4",
+]);
+
+export type ReasoningEffort = "off" | "low" | "medium" | "high";
+
+export interface CampaignDefaults {
+  readonly model: string;
+  readonly gatewayId: string;
+  readonly reasoningEffort: ReasoningEffort;
+  readonly temperature: number | null;
+  readonly topP: number | null;
+  readonly maxTokens: number;
+  readonly budgetUsd: number | null;
+  readonly maxTokensTotal: number | null;
+  readonly durationMs: number;
+  readonly maxIterations: number;
+  readonly maxConcurrentCampaigns: number;
+  readonly updatedAt: number;
+  readonly updatedBy?: string;
+}
+
+export interface AiPacingState {
+  readonly cooldownUntilMs: number;
+  readonly reason?: string;
+  readonly updatedAt: number;
+}
+
+export const DEFAULT_CAMPAIGN_DEFAULTS: CampaignDefaults = {
+  model: "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  gatewayId: "default",
+  reasoningEffort: "medium",
+  temperature: null,
+  topP: null,
+  maxTokens: 8192,
+  budgetUsd: 2.0,
+  maxTokensTotal: 500_000,
+  durationMs: 30 * 60 * 1000,
+  maxIterations: 40,
+  maxConcurrentCampaigns: 2,
+  updatedAt: 0,
+};
+
+export type RepoVisibility = "public" | "private";
+export type CampaignStatus =
+  | "active"
+  | "running"
+  | "paused"
+  | "completed"
+  | "budget_exhausted"
+  | "time_expired"
+  | "cancelled";
+
+export interface CampaignRecord {
+  readonly id: string;
+  readonly repo: string;
+  readonly baseSha: string;
+  readonly visibility: RepoVisibility;
+  readonly ecosystem?: string;
+  readonly durationMs?: number;
+  readonly budgetUsd?: number;
+  readonly spentUsd: number;
+  readonly status: CampaignStatus;
+  readonly notes?: string;
+  readonly user: string;
+  readonly startedBy?: string;
+  readonly attributedTo?: string;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export type FindingSeverity = "critical" | "high" | "medium" | "low";
+export type FindingStatus =
+  | "pending_verify"
+  | "verifying"
+  | "verified"
+  | "rejected"
+  | "review"
+  | "pr_opened"
+  | "merged"
+  | "dismissed";
+
+export type FindingTag =
+  | "correctness"
+  | "safety"
+  | "security"
+  | "concurrency"
+  | "reliability"
+  | "performance"
+  | "protocol"
+  | "api";
+
+export interface FindingSecurityTriage {
+  readonly model: string;
+  readonly isSecurityConcern: boolean;
+  readonly disclosurePath: "private_advisory" | "public_pr";
+  readonly securityProbability: number;
+  readonly advisoryProbability: number;
+  readonly confidence: number;
+  readonly vulnerabilityClass: string;
+  readonly severityScore: number;
+  readonly severityLabel: "none" | "low" | "medium" | "high" | "critical";
+  readonly tags: readonly FindingTag[];
+  readonly tagScores?: Readonly<Record<string, number>>;
+  readonly triagedAt: number;
+  readonly overriddenBy?: string;
+  readonly error?: string;
+}
+
+export interface FindingRecord {
+  readonly id: string;
+  readonly campaignId?: string;
+  readonly repo: string;
+  readonly baseSha: string;
+  readonly bugSlug: string;
+  readonly title: string;
+  readonly severity: FindingSeverity;
+  readonly ecosystem: string;
+  readonly visibility: RepoVisibility;
+  readonly status: FindingStatus;
+  readonly dedupKey: string;
+  readonly spockSeed?: number;
+  readonly spockReplayCmd?: string;
+  readonly reproCmd: string;
+  readonly suiteCmd?: string;
+  readonly repoArtifactHash?: string;
+  readonly vendorArtifactHash?: string;
+  readonly summary?: string;
+  readonly rejectionReason?: string;
+  readonly verifierDurationMs?: number;
+  readonly reproExitCode?: number;
+  readonly fixExitCode?: number;
+  readonly suiteExitCode?: number;
+  readonly artifactRepo?: string;
+  readonly artifactRemote?: string;
+  readonly reproFiles: readonly string[];
+  readonly fixFiles: readonly string[];
+  readonly r2Prefix: string;
+  readonly hasBundle: boolean;
+  readonly prUrl?: string;
+  readonly user: string;
+  readonly submittedBy?: string;
+  readonly attributedTo?: string;
+  readonly tags?: readonly string[];
+  readonly securityTriage?: FindingSecurityTriage;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly verifiedAt?: number;
+}
+
+export interface RunnerConfig {
+  /** Maximum concurrent container instances, or null for unlimited (scale as needed). */
+  readonly maxInstances: number | null;
+  readonly defaultShards: number;
+  readonly defaultInstanceType: InstanceTypeName;
+  readonly inactivityTimeoutMs: number;
+  readonly updatedAt: number;
+  readonly updatedBy?: string;
+}
+
+export const DEFAULT_RUNNER_CONFIG: RunnerConfig = {
+  maxInstances: null,
+  defaultShards: 4,
+  defaultInstanceType: "standard-1",
+  inactivityTimeoutMs: 300_000,
+  updatedAt: 0,
+};
+
+function encodeBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+function decodeBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function invertTs(ms: number): string {
+  const clamped = Math.max(0, Math.min(MAX_TS_INVERT, Math.floor(ms)));
+  return String(MAX_TS_INVERT - clamped).padStart(13, "0");
+}
+
+function asRecord(val: JsonValue | undefined): Record<string, JsonValue> | null {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) return null;
+  return val as Record<string, JsonValue>;
+}
+
+/**
+ * Recursively strip `undefined` object properties and coerce non-finite numbers to `null`
+ * so values always satisfy KeystoneDB's strict canonical JSON encoder (`@keystonedb/shared`).
+ */
+export function sanitizeKeystoneJson(value: unknown): JsonValue {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "boolean" || typeof value === "string") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeKeystoneJson(item));
+  }
+  if (typeof value === "object") {
+    const out: Record<string, JsonValue> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = sanitizeKeystoneJson(v);
+      }
+    }
+    return out;
+  }
+  return String(value);
+}
+
+export class SpockStorage {
+  private readonly artifacts: KeystoneTableLike;
+  private readonly jobs: KeystoneTableLike;
+  private readonly tokens: KeystoneTableLike;
+  private readonly snapshots: KeystoneTableLike;
+  private readonly config: KeystoneTableLike;
+  private readonly campaigns: KeystoneTableLike;
+  private readonly findings: KeystoneTableLike;
+  private readonly logSeqs = new Map<string, number>();
+
+  constructor(tables: {
+    artifacts: KeystoneTableLike;
+    jobs: KeystoneTableLike;
+    tokens: KeystoneTableLike;
+    snapshots?: KeystoneTableLike;
+    config?: KeystoneTableLike;
+    campaigns?: KeystoneTableLike;
+    findings?: KeystoneTableLike;
+  }) {
+    this.artifacts = tables.artifacts;
+    this.jobs = tables.jobs;
+    this.tokens = tables.tokens;
+    this.snapshots = tables.snapshots ?? new MemoryKeystoneTable();
+    this.config = tables.config ?? new MemoryKeystoneTable();
+    this.campaigns = tables.campaigns ?? new MemoryKeystoneTable();
+    this.findings = tables.findings ?? new MemoryKeystoneTable();
+  }
+
+  // -------------------------------------------------------------------------
+  // Content-addressed artifacts (table: "artifacts")
+  // -------------------------------------------------------------------------
+
+  async hasArtifact(hash: string): Promise<boolean> {
+    if (!HEX_SHA256.test(hash)) return false;
+    const res = await this.artifacts.get(["meta", hash]);
+    return res.found;
+  }
+
+  async getArtifactMeta(hash: string): Promise<ArtifactMeta | null> {
+    if (!HEX_SHA256.test(hash)) return null;
+    const res = await this.artifacts.get(["meta", hash]);
+    if (!res.found) return null;
+    const rec = asRecord(res.value);
+    if (!rec) return null;
+    const storage = rec.storage === "r2" ? "r2" : "keystone";
+    return {
+      hash,
+      size: Number(rec.size ?? 0),
+      kind: String(rec.kind ?? "blob"),
+      name: String(rec.name ?? hash),
+      storage,
+      ...(typeof rec.r2Key === "string" ? { r2Key: rec.r2Key } : {}),
+      ...(typeof rec.chunks === "number" ? { chunks: rec.chunks } : {}),
+      createdAt: Number(rec.createdAt ?? 0),
+      ...(typeof rec.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
+    };
+  }
+
+  async putArtifactR2Meta(
+    hash: string,
+    kind: string,
+    name: string,
+    size: number,
+    r2Key: string,
+    ttlMs?: number,
+  ): Promise<{ hash: string; size: number; existed: boolean; storage: "r2"; expiresAt?: number }> {
+    if (!HEX_SHA256.test(hash)) {
+      throw new Error(`invalid artifact hash: ${hash}`);
+    }
+    const existing = await this.artifacts.get(["meta", hash]);
+    if (existing.found) {
+      const rec = asRecord(existing.value);
+      return {
+        hash,
+        size: Number(rec?.size ?? size),
+        existed: true,
+        storage: "r2",
+        ...(typeof rec?.expiresAt === "number" ? { expiresAt: rec.expiresAt } : {}),
+      };
+    }
+    const now = Date.now();
+    const expiresAt = ttlMs && ttlMs > 0 ? now + ttlMs : undefined;
+    await this.artifacts.put(
+      ["meta", hash],
+      {
+        hash,
+        size,
+        kind,
+        name,
+        storage: "r2",
+        r2Key,
+        createdAt: now,
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+      },
+      { ifAbsent: true, ...(ttlMs && ttlMs > 0 ? { ttlMs } : {}) },
+    );
+    return {
+      hash,
+      size,
+      existed: false,
+      storage: "r2",
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+    };
+  }
+
+  async checkArtifacts(
+    hashes: readonly string[],
+  ): Promise<{ present: string[]; missing: string[] }> {
+    const present: string[] = [];
+    const missing: string[] = [];
+    await Promise.all(
+      hashes.map(async (h) => {
+        if (await this.hasArtifact(h)) present.push(h);
+        else missing.push(h);
+      }),
+    );
+    return { present, missing };
+  }
+
+  async putArtifact(
+    hash: string,
+    kind: string,
+    name: string,
+    data: ArrayBuffer | Uint8Array,
+  ): Promise<{ hash: string; size: number; existed: boolean }> {
+    if (!HEX_SHA256.test(hash)) {
+      throw new Error(`invalid artifact hash: ${hash}`);
+    }
+    const existing = await this.artifacts.get(["meta", hash]);
+    if (existing.found) {
+      const rec = asRecord(existing.value);
+      return { hash, size: Number(rec?.size ?? 0), existed: true };
+    }
+
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const totalChunks = Math.max(1, Math.ceil(bytes.byteLength / CHUNK_BYTES));
+
+    // Write all chunks first, then publish metadata with CAS `ifAbsent: true`
+    // so readers never observe partial uploads.
+    for (let idx = 0; idx < totalChunks; idx++) {
+      const start = idx * CHUNK_BYTES;
+      const end = Math.min(start + CHUNK_BYTES, bytes.byteLength);
+      const b64 = encodeBase64(bytes.subarray(start, end));
+      await this.artifacts.put(["chunk", hash, idx], b64);
+    }
+
+    await this.artifacts.put(
+      ["meta", hash],
+      {
+        hash,
+        size: bytes.byteLength,
+        kind,
+        name,
+        chunks: totalChunks,
+        createdAt: Date.now(),
+      },
+      { ifAbsent: true },
+    );
+    return { hash, size: bytes.byteLength, existed: false };
+  }
+
+  async getArtifact(hash: string): Promise<ArrayBuffer | null> {
+    if (!HEX_SHA256.test(hash)) return null;
+    const metaRes = await this.artifacts.get(["meta", hash]);
+    if (!metaRes.found) return null;
+    const meta = asRecord(metaRes.value);
+    if (!meta) return null;
+    const totalSize = Number(meta.size ?? 0);
+    const totalChunks = Number(meta.chunks ?? 1);
+    const out = new Uint8Array(totalSize);
+
+    let offset = 0;
+    for (let idx = 0; idx < totalChunks; idx++) {
+      const chunkRes = await this.artifacts.get(["chunk", hash, idx]);
+      if (!chunkRes.found || typeof chunkRes.value !== "string") return null;
+      const slice = decodeBase64(chunkRes.value);
+      out.set(slice, offset);
+      offset += slice.byteLength;
+    }
+    return out.buffer;
+  }
+
+  // -------------------------------------------------------------------------
+  // Jobs & live logs (table: "jobs")
+  // -------------------------------------------------------------------------
+
+  async createJob(input: {
+    id: string;
+    kind: JobKind;
+    spec: string;
+    testName?: string;
+    user: string;
+    shardsRequested: number;
+  }): Promise<JobRecord> {
+    const now = Date.now();
+    const record: JobRecord = {
+      id: input.id,
+      kind: input.kind,
+      status: "running",
+      spec: input.spec,
+      ...(input.testName ? { testName: input.testName } : {}),
+      user: input.user,
+      shardsRequested: input.shardsRequested,
+      shardsCompleted: 0,
+      startedAt: now,
+      updatedAt: now,
+      runnerIds: [],
+    };
+    const inv = invertTs(now);
+    const json = record as unknown as JsonValue;
+    await Promise.all([
+      this.jobs.put(["active", record.id], json),
+      this.jobs.put(["job", inv, record.id], json),
+      this.jobs.put(["job_by_id", record.id], { inv, record: json }),
+    ]);
+    await this.appendLog(
+      record.id,
+      "info",
+      "coordinator",
+      `started ${record.kind} job for ${record.spec}${record.testName ? `::${record.testName}` : ""} (${record.shardsRequested} shard(s))`,
+    );
+    return record;
+  }
+
+  async updateJobProgress(
+    jobId: string,
+    patch: {
+      shardsCompleted?: number;
+      runnerIds?: readonly string[];
+      summary?: string;
+    },
+  ): Promise<void> {
+    const existing = await this.jobs.get(["job_by_id", jobId]);
+    const wrap = asRecord(existing.value);
+    if (!existing.found || !wrap || typeof wrap.inv !== "string") return;
+    const prev = wrap.record as unknown as JobRecord;
+    const next: JobRecord = {
+      ...prev,
+      shardsCompleted: patch.shardsCompleted ?? prev.shardsCompleted,
+      runnerIds: patch.runnerIds ?? prev.runnerIds,
+      ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+      updatedAt: Date.now(),
+    };
+    const json = next as unknown as JsonValue;
+    await Promise.all([
+      this.jobs.put(["active", jobId], json),
+      this.jobs.put(["job", wrap.inv, jobId], json),
+      this.jobs.put(["job_by_id", jobId], { inv: wrap.inv, record: json }),
+    ]);
+  }
+
+  async finishJob(
+    jobId: string,
+    outcome: {
+      status: Exclude<JobStatus, "running">;
+      shardsCompleted: number;
+      wallMs: number;
+      runnerIds: readonly string[];
+      failedSeed?: number | null;
+      summary: string;
+      output?: JsonValue;
+    },
+  ): Promise<JobRecord | null> {
+    const existing = await this.jobs.get(["job_by_id", jobId]);
+    const wrap = asRecord(existing.value);
+    if (!existing.found || !wrap || typeof wrap.inv !== "string") return null;
+    const prev = wrap.record as unknown as JobRecord;
+    const now = Date.now();
+    const next: JobRecord = {
+      ...prev,
+      status: outcome.status,
+      shardsCompleted: outcome.shardsCompleted,
+      finishedAt: now,
+      updatedAt: now,
+      wallMs: outcome.wallMs,
+      runnerIds: outcome.runnerIds,
+      ...(outcome.failedSeed !== undefined ? { failedSeed: outcome.failedSeed } : {}),
+      summary: outcome.summary,
+      ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    };
+    const json = sanitizeKeystoneJson(next);
+    await Promise.all([
+      this.jobs.rm(["active", jobId]),
+      this.jobs.put(["job", wrap.inv, jobId], json),
+      this.jobs.put(["job_by_id", jobId], { inv: wrap.inv, record: json }),
+    ]);
+    await this.appendLog(
+      jobId,
+      outcome.status === "error" ? "error" : outcome.status === "cancelled" ? "warn" : "info",
+      "coordinator",
+      `finished (${outcome.status}) in ${outcome.wallMs}ms: ${outcome.summary}`,
+    );
+    return next;
+  }
+
+  async cancelJob(jobId: string, reason = "cancelled by user"): Promise<JobRecord | null> {
+    const existing = await this.jobs.get(["job_by_id", jobId]);
+    const wrap = asRecord(existing.value);
+    if (!existing.found || !wrap || typeof wrap.inv !== "string") return null;
+    const prev = wrap.record as unknown as JobRecord;
+    if (prev.status !== "running") return prev;
+    const now = Date.now();
+    const wallMs = Math.max(0, now - prev.startedAt);
+    const next: JobRecord = {
+      ...prev,
+      status: "cancelled",
+      finishedAt: now,
+      updatedAt: now,
+      wallMs,
+      summary: reason,
+    };
+    const json = next as unknown as JsonValue;
+    await Promise.all([
+      this.jobs.rm(["active", jobId]),
+      this.jobs.put(["job", wrap.inv, jobId], json),
+      this.jobs.put(["job_by_id", jobId], { inv: wrap.inv, record: json }),
+    ]);
+    await this.appendLog(jobId, "warn", "coordinator", `cancelled after ${wallMs}ms: ${reason}`);
+    return next;
+  }
+
+  async appendLog(
+    jobId: string,
+    level: JobLogEntry["level"],
+    runnerId: string,
+    message: string,
+  ): Promise<JobLogEntry> {
+    const seq = (this.logSeqs.get(jobId) ?? 0) + 1;
+    this.logSeqs.set(jobId, seq);
+    const entry: JobLogEntry = {
+      seq,
+      ts: Date.now(),
+      level,
+      runnerId,
+      message,
+    };
+    await this.jobs.put(["log", jobId, seq], entry as unknown as JsonValue);
+    return entry;
+  }
+
+  async listActiveJobs(limit = 50): Promise<JobRecord[]> {
+    const res = await this.jobs.scan(["active"], { limit, direction: "asc" });
+    return res.entries.map((e) => e.value as unknown as JobRecord);
+  }
+
+  async listRecentJobs(limit = 50): Promise<JobRecord[]> {
+    const res = await this.jobs.scan(["job"], { limit, direction: "asc" });
+    return res.entries.map((e) => e.value as unknown as JobRecord);
+  }
+
+  async getJob(jobId: string): Promise<JobRecord | null> {
+    const res = await this.jobs.get(["job_by_id", jobId]);
+    const wrap = asRecord(res.value);
+    if (!res.found || !wrap) return null;
+    return wrap.record as unknown as JobRecord;
+  }
+
+  async getJobLogs(jobId: string, afterSeq = 0, limit = 200): Promise<JobLogEntry[]> {
+    const res = await this.jobs.scan(["log", jobId], {
+      limit: Math.min(limit + afterSeq, 1000),
+      direction: "asc",
+    });
+    return res.entries
+      .map((e) => e.value as unknown as JobLogEntry)
+      .filter((entry) => entry.seq > afterSeq)
+      .slice(0, limit);
+  }
+
+  // -------------------------------------------------------------------------
+  // Device tokens (table: "device_tokens")
+  // -------------------------------------------------------------------------
+
+  async saveDeviceToken(tokenHash: string, rec: DeviceTokenRecord): Promise<void> {
+    await this.tokens.put(["token", tokenHash], rec as unknown as JsonValue);
+  }
+
+  async lookupDeviceToken(
+    tokenHash: string,
+  ): Promise<{ user: string; email?: string; revoked?: boolean } | null> {
+    const res = await this.tokens.get(["token", tokenHash]);
+    if (!res.found) return null;
+    const rec = asRecord(res.value);
+    if (!rec || typeof rec.user !== "string") return null;
+    return {
+      user: rec.user,
+      ...(typeof rec.email === "string" ? { email: rec.email } : {}),
+      revoked: Boolean(rec.revoked),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // DST WASI snapshots metadata index (table: "snapshots", blobs in R2)
+  // -------------------------------------------------------------------------
+
+  async saveSnapshotMeta(rec: SnapshotRecord): Promise<void> {
+    const json = rec as unknown as JsonValue;
+    const inv = invertTs(rec.createdAt);
+    await Promise.all([
+      this.snapshots.put(["snapshot", rec.id], json),
+      this.snapshots.put(["by_time", inv, rec.id], json),
+      this.snapshots.put(["by_wasm", rec.wasmHash, rec.kind, rec.id], json),
+    ]);
+  }
+
+  async getSnapshotMeta(id: string): Promise<SnapshotRecord | null> {
+    const res = await this.snapshots.get(["snapshot", id]);
+    if (!res.found) return null;
+    return res.value as unknown as SnapshotRecord;
+  }
+
+  async findCwasmSnapshot(wasmHash: string): Promise<SnapshotRecord | null> {
+    const res = await this.snapshots.scan(["by_wasm", wasmHash, "cwasm"], {
+      limit: 1,
+      direction: "desc",
+    });
+    if (res.entries.length === 0) return null;
+    return res.entries[0].value as unknown as SnapshotRecord;
+  }
+
+  async listSnapshots(opts?: {
+    wasmHash?: string;
+    kind?: SnapshotKind;
+    limit?: number;
+  }): Promise<SnapshotRecord[]> {
+    const limit = opts?.limit ?? 50;
+    const prefix: TupleKey = opts?.wasmHash
+      ? opts.kind
+        ? ["by_wasm", opts.wasmHash, opts.kind]
+        : ["by_wasm", opts.wasmHash]
+      : ["by_time"];
+    const res = await this.snapshots.scan(prefix, { limit, direction: "asc" });
+    const items = res.entries.map((e) => e.value as unknown as SnapshotRecord);
+    return opts?.kind && !opts.wasmHash ? items.filter((s) => s.kind === opts.kind) : items;
+  }
+
+  // -------------------------------------------------------------------------
+  // Runtime runner configuration (table: "config")
+  // -------------------------------------------------------------------------
+
+  async getRunnerConfig(): Promise<RunnerConfig> {
+    const res = await this.config.get(["runner"]);
+    if (!res.found) return DEFAULT_RUNNER_CONFIG;
+    const rec = asRecord(res.value);
+    if (!rec) return DEFAULT_RUNNER_CONFIG;
+    const rawMax = rec.maxInstances;
+    const maxInstances =
+      rawMax === null || rawMax === undefined
+        ? null
+        : typeof rawMax === "number" && Number.isInteger(rawMax) && rawMax > 0
+          ? rawMax
+          : null;
+    const defaultShards =
+      typeof rec.defaultShards === "number" &&
+      Number.isInteger(rec.defaultShards) &&
+      rec.defaultShards > 0
+        ? rec.defaultShards
+        : DEFAULT_RUNNER_CONFIG.defaultShards;
+    const defaultInstanceType =
+      typeof rec.defaultInstanceType === "string" &&
+      VALID_INSTANCE_TYPES.has(rec.defaultInstanceType as InstanceTypeName)
+        ? (rec.defaultInstanceType as InstanceTypeName)
+        : DEFAULT_RUNNER_CONFIG.defaultInstanceType;
+    const inactivityTimeoutMs =
+      typeof rec.inactivityTimeoutMs === "number" &&
+      Number.isInteger(rec.inactivityTimeoutMs) &&
+      rec.inactivityTimeoutMs >= 5_000
+        ? rec.inactivityTimeoutMs
+        : DEFAULT_RUNNER_CONFIG.inactivityTimeoutMs;
+    const updatedAt = typeof rec.updatedAt === "number" ? rec.updatedAt : 0;
+    const updatedBy = typeof rec.updatedBy === "string" ? rec.updatedBy : undefined;
+    return {
+      maxInstances,
+      defaultShards,
+      defaultInstanceType,
+      inactivityTimeoutMs,
+      updatedAt,
+      ...(updatedBy ? { updatedBy } : {}),
+    };
+  }
+
+  async updateRunnerConfig(
+    patch: {
+      maxInstances?: number | null;
+      defaultShards?: number;
+      defaultInstanceType?: string;
+      inactivityTimeoutMs?: number;
+    },
+    updatedBy?: string,
+  ): Promise<RunnerConfig> {
+    const cur = await this.getRunnerConfig();
+    let maxInstances = cur.maxInstances;
+    if ("maxInstances" in patch) {
+      if (patch.maxInstances === null) {
+        maxInstances = null;
+      } else if (
+        typeof patch.maxInstances === "number" &&
+        Number.isInteger(patch.maxInstances) &&
+        patch.maxInstances > 0
+      ) {
+        maxInstances = patch.maxInstances;
+      } else {
+        throw new Error("maxInstances must be a positive integer or null (unlimited)");
+      }
+    }
+    let defaultShards = cur.defaultShards;
+    if (patch.defaultShards !== undefined) {
+      if (
+        typeof patch.defaultShards !== "number" ||
+        !Number.isInteger(patch.defaultShards) ||
+        patch.defaultShards < 1
+      ) {
+        throw new Error("defaultShards must be a positive integer");
+      }
+      defaultShards = patch.defaultShards;
+    }
+    let defaultInstanceType = cur.defaultInstanceType;
+    if (patch.defaultInstanceType !== undefined) {
+      if (!VALID_INSTANCE_TYPES.has(patch.defaultInstanceType as InstanceTypeName)) {
+        throw new Error(
+          `invalid defaultInstanceType: expected one of ${Array.from(VALID_INSTANCE_TYPES).join(", ")}`,
+        );
+      }
+      defaultInstanceType = patch.defaultInstanceType as InstanceTypeName;
+    }
+    let inactivityTimeoutMs = cur.inactivityTimeoutMs;
+    if (patch.inactivityTimeoutMs !== undefined) {
+      if (
+        typeof patch.inactivityTimeoutMs !== "number" ||
+        !Number.isInteger(patch.inactivityTimeoutMs) ||
+        patch.inactivityTimeoutMs < 5_000
+      ) {
+        throw new Error("inactivityTimeoutMs must be an integer >= 5000");
+      }
+      inactivityTimeoutMs = patch.inactivityTimeoutMs;
+    }
+    const next: RunnerConfig = {
+      maxInstances,
+      defaultShards,
+      defaultInstanceType,
+      inactivityTimeoutMs,
+      updatedAt: Date.now(),
+      ...(updatedBy ? { updatedBy } : {}),
+    };
+    await this.config.put(["runner"], next as unknown as JsonValue);
+    return next;
+  }
+
+  async getCampaignDefaults(): Promise<CampaignDefaults> {
+    const res = await this.config.get(["campaign_defaults"]);
+    const raw = asRecord(res.value);
+    if (!res.found || !raw) return { ...DEFAULT_CAMPAIGN_DEFAULTS };
+    const effort = raw.reasoningEffort;
+    return {
+      model:
+        typeof raw.model === "string" && raw.model.trim()
+          ? raw.model.trim()
+          : DEFAULT_CAMPAIGN_DEFAULTS.model,
+      gatewayId:
+        typeof raw.gatewayId === "string" && raw.gatewayId.trim()
+          ? raw.gatewayId.trim()
+          : DEFAULT_CAMPAIGN_DEFAULTS.gatewayId,
+      reasoningEffort:
+        effort === "off" || effort === "low" || effort === "medium" || effort === "high"
+          ? effort
+          : DEFAULT_CAMPAIGN_DEFAULTS.reasoningEffort,
+      temperature:
+        typeof raw.temperature === "number" && Number.isFinite(raw.temperature)
+          ? raw.temperature
+          : null,
+      topP: typeof raw.topP === "number" && Number.isFinite(raw.topP) ? raw.topP : null,
+      maxTokens:
+        typeof raw.maxTokens === "number" && Number.isInteger(raw.maxTokens) && raw.maxTokens >= 256
+          ? raw.maxTokens
+          : DEFAULT_CAMPAIGN_DEFAULTS.maxTokens,
+      budgetUsd:
+        raw.budgetUsd === null
+          ? null
+          : typeof raw.budgetUsd === "number" && Number.isFinite(raw.budgetUsd) && raw.budgetUsd >= 0.05
+            ? raw.budgetUsd
+            : DEFAULT_CAMPAIGN_DEFAULTS.budgetUsd,
+      maxTokensTotal:
+        raw.maxTokensTotal === null
+          ? null
+          : typeof raw.maxTokensTotal === "number" &&
+              Number.isInteger(raw.maxTokensTotal) &&
+              raw.maxTokensTotal >= 1000
+            ? raw.maxTokensTotal
+            : DEFAULT_CAMPAIGN_DEFAULTS.maxTokensTotal,
+      durationMs:
+        typeof raw.durationMs === "number" && Number.isInteger(raw.durationMs) && raw.durationMs >= 60_000
+          ? raw.durationMs
+          : DEFAULT_CAMPAIGN_DEFAULTS.durationMs,
+      maxIterations:
+        typeof raw.maxIterations === "number" &&
+        Number.isInteger(raw.maxIterations) &&
+        raw.maxIterations >= 1
+          ? raw.maxIterations
+          : DEFAULT_CAMPAIGN_DEFAULTS.maxIterations,
+      maxConcurrentCampaigns:
+        typeof raw.maxConcurrentCampaigns === "number" &&
+        Number.isInteger(raw.maxConcurrentCampaigns) &&
+        raw.maxConcurrentCampaigns >= 1
+          ? Math.min(20, raw.maxConcurrentCampaigns)
+          : DEFAULT_CAMPAIGN_DEFAULTS.maxConcurrentCampaigns,
+      updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : 0,
+      ...(typeof raw.updatedBy === "string" ? { updatedBy: raw.updatedBy } : {}),
+    };
+  }
+
+  async updateCampaignDefaults(
+    patch: {
+      model?: string;
+      gatewayId?: string;
+      reasoningEffort?: ReasoningEffort | string;
+      temperature?: number | null;
+      topP?: number | null;
+      maxTokens?: number;
+      budgetUsd?: number | null;
+      maxTokensTotal?: number | null;
+      durationMs?: number;
+      maxIterations?: number;
+      maxConcurrentCampaigns?: number;
+    },
+    updatedBy?: string,
+  ): Promise<CampaignDefaults> {
+    const cur = await this.getCampaignDefaults();
+    let model = cur.model;
+    if (patch.model !== undefined) {
+      const m = patch.model.trim();
+      if (!m || m.length > 160) throw new Error("model must be a non-empty model ID");
+      model = m;
+    }
+    let gatewayId = cur.gatewayId;
+    if (patch.gatewayId !== undefined) {
+      const g = patch.gatewayId.trim();
+      if (!g || g.length > 80) throw new Error("gatewayId must be non-empty");
+      gatewayId = g;
+    }
+    let reasoningEffort = cur.reasoningEffort;
+    if (patch.reasoningEffort !== undefined) {
+      if (
+        patch.reasoningEffort !== "off" &&
+        patch.reasoningEffort !== "low" &&
+        patch.reasoningEffort !== "medium" &&
+        patch.reasoningEffort !== "high"
+      ) {
+        throw new Error("reasoningEffort must be one of: off, low, medium, high");
+      }
+      reasoningEffort = patch.reasoningEffort;
+    }
+    let temperature = cur.temperature;
+    if ("temperature" in patch) {
+      if (patch.temperature === null) {
+        temperature = null;
+      } else if (
+        typeof patch.temperature === "number" &&
+        Number.isFinite(patch.temperature) &&
+        patch.temperature >= 0 &&
+        patch.temperature <= 2
+      ) {
+        temperature = Number(patch.temperature.toFixed(2));
+      } else {
+        throw new Error("temperature must be between 0 and 2, or null");
+      }
+    }
+    let topP = cur.topP;
+    if ("topP" in patch) {
+      if (patch.topP === null) {
+        topP = null;
+      } else if (
+        typeof patch.topP === "number" &&
+        Number.isFinite(patch.topP) &&
+        patch.topP > 0 &&
+        patch.topP <= 1
+      ) {
+        topP = Number(patch.topP.toFixed(2));
+      } else {
+        throw new Error("topP must be between 0 and 1, or null");
+      }
+    }
+    let maxTokens = cur.maxTokens;
+    if (patch.maxTokens !== undefined) {
+      if (
+        typeof patch.maxTokens !== "number" ||
+        !Number.isInteger(patch.maxTokens) ||
+        patch.maxTokens < 256 ||
+        patch.maxTokens > 1_000_000
+      ) {
+        throw new Error("maxTokens must be an integer between 256 and 1000000");
+      }
+      maxTokens = patch.maxTokens;
+    }
+    let budgetUsd = cur.budgetUsd;
+    if ("budgetUsd" in patch) {
+      if (patch.budgetUsd === null) {
+        budgetUsd = null;
+      } else if (
+        typeof patch.budgetUsd === "number" &&
+        Number.isFinite(patch.budgetUsd) &&
+        patch.budgetUsd >= 0.05 &&
+        patch.budgetUsd <= 100_000
+      ) {
+        budgetUsd = Number(patch.budgetUsd.toFixed(2));
+      } else {
+        throw new Error("budgetUsd must be between 0.05 and 100000, or null");
+      }
+    }
+    let maxTokensTotal = cur.maxTokensTotal;
+    if ("maxTokensTotal" in patch) {
+      if (patch.maxTokensTotal === null) {
+        maxTokensTotal = null;
+      } else if (
+        typeof patch.maxTokensTotal === "number" &&
+        Number.isInteger(patch.maxTokensTotal) &&
+        patch.maxTokensTotal >= 1000 &&
+        patch.maxTokensTotal <= 10_000_000_000
+      ) {
+        maxTokensTotal = patch.maxTokensTotal;
+      } else {
+        throw new Error("maxTokensTotal must be an integer >= 1000, or null");
+      }
+    }
+    if (budgetUsd === null && maxTokensTotal === null) {
+      throw new Error("At least one of budgetUsd or maxTokensTotal must be set");
+    }
+    let durationMs = cur.durationMs;
+    if (patch.durationMs !== undefined) {
+      if (
+        typeof patch.durationMs !== "number" ||
+        !Number.isInteger(patch.durationMs) ||
+        patch.durationMs < 60_000
+      ) {
+        throw new Error("durationMs must be an integer >= 60000");
+      }
+      durationMs = patch.durationMs;
+    }
+    let maxIterations = cur.maxIterations;
+    if (patch.maxIterations !== undefined) {
+      if (
+        typeof patch.maxIterations !== "number" ||
+        !Number.isInteger(patch.maxIterations) ||
+        patch.maxIterations < 1 ||
+        patch.maxIterations > 50_000
+      ) {
+        throw new Error("maxIterations must be an integer between 1 and 50000");
+      }
+      maxIterations = patch.maxIterations;
+    }
+    let maxConcurrentCampaigns = cur.maxConcurrentCampaigns;
+    if (patch.maxConcurrentCampaigns !== undefined) {
+      if (
+        typeof patch.maxConcurrentCampaigns !== "number" ||
+        !Number.isInteger(patch.maxConcurrentCampaigns) ||
+        patch.maxConcurrentCampaigns < 1 ||
+        patch.maxConcurrentCampaigns > 20
+      ) {
+        throw new Error("maxConcurrentCampaigns must be an integer between 1 and 20");
+      }
+      maxConcurrentCampaigns = patch.maxConcurrentCampaigns;
+    }
+    const next: CampaignDefaults = {
+      model,
+      gatewayId,
+      reasoningEffort,
+      temperature,
+      topP,
+      maxTokens,
+      budgetUsd,
+      maxTokensTotal,
+      durationMs,
+      maxIterations,
+      maxConcurrentCampaigns,
+      updatedAt: Date.now(),
+      ...(updatedBy ? { updatedBy } : {}),
+    };
+    await this.config.put(["campaign_defaults"], sanitizeKeystoneJson(next));
+    return next;
+  }
+
+  async getAiPacing(): Promise<AiPacingState> {
+    const res = await this.config.get(["ai_pacing"]);
+    const obj = res.found ? asRecord(res.value) : null;
+    if (!obj) return { cooldownUntilMs: 0, updatedAt: 0 };
+    return {
+      cooldownUntilMs: typeof obj.cooldownUntilMs === "number" ? obj.cooldownUntilMs : 0,
+      ...(typeof obj.reason === "string" ? { reason: obj.reason } : {}),
+      updatedAt: typeof obj.updatedAt === "number" ? obj.updatedAt : 0,
+    };
+  }
+
+  async recordAiCooldown(untilMs: number, reason: string): Promise<AiPacingState> {
+    const cur = await this.getAiPacing();
+    const effectiveUntil = Math.max(cur.cooldownUntilMs, Math.floor(untilMs));
+    const next: AiPacingState = {
+      cooldownUntilMs: effectiveUntil,
+      reason: reason.slice(0, 240),
+      updatedAt: Date.now(),
+    };
+    await this.config.put(["ai_pacing"], sanitizeKeystoneJson(next));
+    return next;
+  }
+
+  // -------------------------------------------------------------------------
+  // DST Campaigns (table: "campaigns")
+  // -------------------------------------------------------------------------
+
+  async createCampaign(input: {
+    id: string;
+    repo: string;
+    baseSha: string;
+    visibility: RepoVisibility;
+    ecosystem?: string;
+    durationMs?: number;
+    budgetUsd?: number;
+    notes?: string;
+    user: string;
+    startedBy?: string;
+    attributedTo?: string;
+  }): Promise<CampaignRecord> {
+    const now = Date.now();
+    const record: CampaignRecord = {
+      id: input.id,
+      repo: input.repo,
+      baseSha: input.baseSha,
+      visibility: input.visibility,
+      ...(input.ecosystem ? { ecosystem: input.ecosystem } : {}),
+      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+      ...(input.budgetUsd !== undefined ? { budgetUsd: input.budgetUsd } : {}),
+      spentUsd: 0,
+      status: "active",
+      ...(input.notes ? { notes: input.notes } : {}),
+      user: input.user,
+      startedBy: input.startedBy ?? input.user,
+      attributedTo: input.attributedTo ?? input.startedBy ?? input.user,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const inv = invertTs(now);
+    const json = sanitizeKeystoneJson(record);
+    await Promise.all([
+      this.campaigns.put(["campaign", inv, record.id], json),
+      this.campaigns.put(["campaign_by_id", record.id], { inv, record: json }),
+    ]);
+    return record;
+  }
+
+  async getCampaign(id: string): Promise<CampaignRecord | null> {
+    const res = await this.campaigns.get(["campaign_by_id", id]);
+    const wrap = asRecord(res.value);
+    if (!res.found || !wrap) return null;
+    return wrap.record as unknown as CampaignRecord;
+  }
+
+  async listCampaigns(limit = 50): Promise<CampaignRecord[]> {
+    const res = await this.campaigns.scan(["campaign"], { limit, direction: "asc" });
+    return res.entries.map((e) => e.value as unknown as CampaignRecord);
+  }
+
+  async updateCampaign(
+    id: string,
+    patch: Partial<
+      Pick<CampaignRecord, "status" | "spentUsd" | "notes" | "startedBy" | "attributedTo">
+    >,
+  ): Promise<CampaignRecord | null> {
+    const res = await this.campaigns.get(["campaign_by_id", id]);
+    const wrap = asRecord(res.value);
+    if (!res.found || !wrap || typeof wrap.inv !== "string") return null;
+    const prev = wrap.record as unknown as CampaignRecord;
+    const next: CampaignRecord = {
+      ...prev,
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.spentUsd !== undefined ? { spentUsd: patch.spentUsd } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+      ...(patch.startedBy !== undefined ? { startedBy: patch.startedBy } : {}),
+      ...(patch.attributedTo !== undefined ? { attributedTo: patch.attributedTo } : {}),
+      updatedAt: Date.now(),
+    };
+    const json = sanitizeKeystoneJson(next);
+    await Promise.all([
+      this.campaigns.put(["campaign", wrap.inv, id], json),
+      this.campaigns.put(["campaign_by_id", id], { inv: wrap.inv, record: json }),
+    ]);
+    return next;
+  }
+
+  // -------------------------------------------------------------------------
+  // Verified 2-Commit Findings (table: "findings")
+  // -------------------------------------------------------------------------
+
+  async findFindingByDedupKey(dedupKey: string): Promise<FindingRecord | null> {
+    const idx = await this.findings.get(["dedup", dedupKey]);
+    if (!idx.found || typeof idx.value !== "string") return null;
+    return this.getFinding(idx.value);
+  }
+
+  async createFinding(
+    record: FindingRecord,
+    opts?: { force?: boolean },
+  ): Promise<{ finding: FindingRecord; deduplicated: boolean }> {
+    if (!opts?.force) {
+      const existing = await this.findFindingByDedupKey(record.dedupKey);
+      if (existing) {
+        return { finding: existing, deduplicated: true };
+      }
+    }
+    const clean = sanitizeKeystoneJson(record) as unknown as FindingRecord;
+    const inv = invertTs(clean.createdAt);
+    const json = clean as unknown as JsonValue;
+    await Promise.all([
+      this.findings.put(["finding", inv, clean.id], json),
+      this.findings.put(["finding_by_id", clean.id], { inv, record: json }),
+      this.findings.put(["dedup", clean.dedupKey], clean.id),
+    ]);
+    return { finding: clean, deduplicated: false };
+  }
+
+  async getFinding(id: string): Promise<FindingRecord | null> {
+    const res = await this.findings.get(["finding_by_id", id]);
+    const wrap = asRecord(res.value);
+    if (!res.found || !wrap) return null;
+    return wrap.record as unknown as FindingRecord;
+  }
+
+  async listFindings(filter?: {
+    status?: FindingStatus;
+    repo?: string;
+    campaignId?: string;
+    limit?: number;
+  }): Promise<FindingRecord[]> {
+    const limit = Math.min(200, Math.max(1, filter?.limit ?? 50));
+    const res = await this.findings.scan(["finding"], { limit: 200, direction: "asc" });
+    let rows = res.entries.map((e) => e.value as unknown as FindingRecord);
+    if (filter?.status) rows = rows.filter((f) => f.status === filter.status);
+    if (filter?.repo) {
+      const q = filter.repo.trim().toLowerCase();
+      rows = rows.filter((f) => f.repo.toLowerCase().includes(q));
+    }
+    if (filter?.campaignId) rows = rows.filter((f) => f.campaignId === filter.campaignId);
+    return rows.slice(0, limit);
+  }
+
+  async updateFinding(
+    id: string,
+    patch: Partial<
+      Pick<
+        FindingRecord,
+        | "status"
+        | "summary"
+        | "rejectionReason"
+        | "verifierDurationMs"
+        | "reproExitCode"
+        | "fixExitCode"
+        | "suiteExitCode"
+        | "hasBundle"
+        | "prUrl"
+        | "verifiedAt"
+        | "repoArtifactHash"
+        | "vendorArtifactHash"
+        | "artifactRepo"
+        | "artifactRemote"
+        | "submittedBy"
+        | "attributedTo"
+        | "tags"
+        | "securityTriage"
+      >
+    >,
+  ): Promise<FindingRecord | null> {
+    const res = await this.findings.get(["finding_by_id", id]);
+    const wrap = asRecord(res.value);
+    if (!res.found || !wrap || typeof wrap.inv !== "string") return null;
+    const prev = wrap.record as unknown as FindingRecord;
+    const next = sanitizeKeystoneJson({
+      ...prev,
+      ...patch,
+      updatedAt: Date.now(),
+    }) as unknown as FindingRecord;
+    const json = next as unknown as JsonValue;
+    await Promise.all([
+      this.findings.put(["finding", wrap.inv, id], json),
+      this.findings.put(["finding_by_id", id], { inv: wrap.inv, record: json }),
+    ]);
+    return next;
+  }
+
+  /** Transition any finding stalled in `verifying` past `staleMs` to `rejected`. */
+  async reapStaleVerifyingFindings(staleMs = 10 * 60 * 1000): Promise<FindingRecord[]> {
+    const stuck = await this.listFindings({ status: "verifying", limit: 100 });
+    const now = Date.now();
+    const reaped: FindingRecord[] = [];
+    for (const f of stuck) {
+      if (now - f.updatedAt > staleMs) {
+        const updated = await this.updateFinding(f.id, {
+          status: "rejected",
+          rejectionReason: `verifier timed out (stalled >${Math.round(staleMs / 60_000)}m)`,
+        });
+        if (updated) reaped.push(updated);
+      }
+    }
+    return reaped;
+  }
+
+  async storageStats(): Promise<{
+    engine: "keystonedb";
+    artifacts?: { rows: number; liveBytes: number; shards: number };
+    jobs?: { rows: number; liveBytes: number; shards: number };
+  }> {
+    const [artStats, jobStats, recentJobs] = await Promise.all([
+      this.artifacts.stats?.().catch(() => undefined),
+      this.jobs.stats?.().catch(() => undefined),
+      this.listRecentJobs(100).catch(() => [] as JobRecord[]),
+    ]);
+    const jobRows = Math.max(jobStats?.totalRows ?? 0, recentJobs.length);
+    return {
+      engine: "keystonedb",
+      ...(artStats
+        ? {
+            artifacts: {
+              rows: artStats.totalRows,
+              liveBytes: artStats.totalLiveBytes,
+              shards: artStats.shards.length,
+            },
+          }
+        : {}),
+      ...(jobStats || recentJobs.length > 0
+        ? {
+            jobs: {
+              rows: jobRows,
+              liveBytes: jobStats?.totalLiveBytes ?? 0,
+              shards: jobStats?.shards.length ?? 0,
+            },
+          }
+        : {}),
+    };
+  }
+}
+
+/** Lightweight in-memory KeystoneTable implementation for unit/integration tests. */
+export class MemoryKeystoneTable implements KeystoneTableLike {
+  private readonly rows = new Map<string, { key: TupleKey; value: JsonValue }>();
+
+  private encodeKey(key: TupleKey): string {
+    return key
+      .map((item) => {
+        if (typeof item === "number") return `N:${String(item).padStart(16, "0")}`;
+        if (typeof item === "string") return `S:${item}`;
+        return `J:${JSON.stringify(item)}`;
+      })
+      .join("\u0000");
+  }
+
+  async get(key: TupleKey): Promise<{ readonly found: boolean; readonly value?: JsonValue }> {
+    const hit = this.rows.get(this.encodeKey(key));
+    return hit ? { found: true, value: hit.value } : { found: false };
+  }
+
+  async put(
+    key: TupleKey,
+    value: JsonValue,
+    options?: { readonly ifAbsent?: true },
+  ): Promise<{ written: boolean }> {
+    assertNoUndefinedJson(value);
+    const enc = this.encodeKey(key);
+    if (options?.ifAbsent && this.rows.has(enc)) {
+      return { written: false };
+    }
+    this.rows.set(enc, { key, value });
+    return { written: true };
+  }
+
+  async rm(key: TupleKey): Promise<{ deleted: boolean }> {
+    return { deleted: this.rows.delete(this.encodeKey(key)) };
+  }
+
+  async scan(
+    prefix: TupleKey,
+    options?: { readonly limit?: number; readonly direction?: "asc" | "desc" },
+  ): Promise<{
+    readonly entries: ReadonlyArray<{ readonly key: TupleKey; readonly value: JsonValue }>;
+    readonly cursor: string | null;
+  }> {
+    const matched = Array.from(this.rows.entries())
+      .filter(([, row]) => prefix.every((seg, i) => row.key[i] === seg))
+      .sort(([a], [b]) => (options?.direction === "desc" ? b.localeCompare(a) : a.localeCompare(b)))
+      .slice(0, options?.limit ?? 100)
+      .map(([, row]) => row);
+    return { entries: matched, cursor: null };
+  }
+
+  async stats(): Promise<{
+    readonly totalRows: number;
+    readonly totalLiveBytes: number;
+    readonly shards: readonly unknown[];
+  }> {
+    let bytes = 0;
+    for (const row of this.rows.values()) {
+      bytes += JSON.stringify(row.value).length;
+    }
+    return { totalRows: this.rows.size, totalLiveBytes: bytes, shards: [{ id: "mem-0" }] };
+  }
+}

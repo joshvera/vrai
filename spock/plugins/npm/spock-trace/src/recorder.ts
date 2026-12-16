@@ -44,6 +44,17 @@ export function getActiveRecorder(): Recorder | undefined {
   return recorderStorage.getStore();
 }
 
+// The runner also checks routing supplied by JavaScript callers. Spread reads
+// own enumerable getters once, but skips inherited and non-enumerable options.
+function copyOptions(
+  options: ExpectOptions & { daemon?: boolean | undefined; socket?: string | undefined } = {},
+) {
+  const copy = { ...options };
+  if (!Object.hasOwn(copy, "daemon") && "daemon" in options) copy.daemon = options.daemon;
+  if (!Object.hasOwn(copy, "socket") && "socket" in options) copy.socket = options.socket;
+  return copy;
+}
+
 function attachEvent(
   emitter: EventSourceLike,
   event: string,
@@ -369,26 +380,25 @@ class SpockRecorder implements Recorder {
     }
   }
 
+  #checkOptions(options?: ConformOptions): ConformOptions {
+    if (!this.#actionsOnly || options?.fields !== undefined) return options ?? {};
+    const copy = copyOptions(options);
+    copy.fields = false;
+    return copy;
+  }
+
   async check(
     spec: string,
     options?: ConformOptions | undefined,
   ): Promise<{ report: TraceReport; exitCode: number }> {
-    const merged: ConformOptions =
-      this.#actionsOnly && options?.fields === undefined
-        ? { ...options, fields: false }
-        : (options ?? {});
-    return runCheckTrace(this.trace, spec, merged);
+    return runCheckTrace(this.trace, spec, this.#checkOptions(options));
   }
 
   async assertConforms(
     spec: string,
     options?: ConformOptions | undefined,
   ): Promise<TraceReport> {
-    const merged: ConformOptions =
-      this.#actionsOnly && options?.fields === undefined
-        ? { ...options, fields: false }
-        : (options ?? {});
-    return runAssertConforms(this.trace, spec, merged);
+    return runAssertConforms(this.trace, spec, this.#checkOptions(options));
   }
 
   [Symbol.dispose](): void {
@@ -438,7 +448,10 @@ export async function expectConforms(
       opts = { model: modelOrOptions };
       fn = optionsOrFn;
     } else if (typeof maybeFn === "function") {
-      opts = { ...optionsOrFn, model: optionsOrFn.model ?? modelOrOptions };
+      const copy = copyOptions(optionsOrFn);
+      if (!Object.hasOwn(copy, "model")) copy.model = optionsOrFn.model;
+      copy.model ??= modelOrOptions;
+      opts = copy;
       fn = maybeFn;
     } else {
       throw new TypeError("spock-trace: expectConforms requires a callback function");

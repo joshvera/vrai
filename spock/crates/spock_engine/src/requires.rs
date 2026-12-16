@@ -25,7 +25,11 @@
 //! A require inside `any` is negated for every choice: `a#k` is enabled when some choice has
 //! that require false and the rest true, and `a` is then disabled for every choice.
 
-use spock_ir::{Action, ActionId, BinOp, Builtin, Expr, ExprKind, Program, Span, Step, Type, UnOp};
+use std::collections::{HashMap, HashSet};
+
+use spock_ir::{
+    Action, ActionId, BinOp, Builtin, Expr, ExprKind, LocalId, Program, Span, Step, Type, UnOp,
+};
 
 use crate::report::{Coverage, State};
 
@@ -134,56 +138,104 @@ pub(crate) struct Goal {
     form: Form,
     /// The goal action, `a@k`.
     goal: ActionId,
-    /// The type of the states it yields.
-    state_ty: spock_ir::Ty,
 }
 
-/// Whether goals can be about `action`, one `next` binds: a method of the state (its first
-/// parameter `self`, as the goals' stutter yields it) of the program as written (below
-/// `base`), not `Init`, and not hidden. A free action, as `reset()`, has action goals only.
-pub(crate) fn probeable(program: &Program, action: ActionId, base: usize) -> bool {
+/// Only original, visible actions can lead to probes. An action that does
+/// an operation must finish once it has (F0014), even inside a wrapper.
+fn can_probe(program: &Program, id: ActionId, base: usize) -> bool {
+    id.index() < base
+        && id != program.model.init
+        && !program.model.role(id).hidden()
+        && program.actions[id.index()].op.is_none()
+        && !program.does_op(id)
+}
+
+/// A probe stutters by yielding the receiver. Free actions can forward the
+/// current state to a method but have no probes of their own.
+fn probeable(program: &Program, action: ActionId) -> bool {
     let a = &program.actions[action.index()];
-    action != program.model.init
-        && !program.model.role(action).hidden()
-        && action.index() < base
-        // An action that does an operation must finish once it has (F0014): a goal that
-        // stutters after it, or a mutated write, would break what its result means.
-        && !program.does_op(action)
-        && a.op.is_none()
-        && a.params > 0
-        && a.locals.first().is_some_and(|l| {
-            l.name == "self" && *program.ty(l.ty) == spock_ir::Type::Def(program.state)
-        })
+    a.params > 0
+        && a.locals
+            .first()
+            .is_some_and(|l| l.name == "self" && *program.ty(l.ty) == Type::Def(program.state))
 }
 
-/// The actions with guard goals: those `next` binds and those they tail-call, transitively,
-/// that are [`probeable`].
+/// A call and the positions that still carry the current state. The same action
+/// can be called with both a forwarded receiver and a newly constructed state.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct Call {
+    action: ActionId,
+    current: Vec<LocalId>,
+}
+
+impl Call {
+    fn follows(&self, program: &Program, base: usize) -> bool {
+        let a = &program.actions[self.action.index()];
+        let method = a.locals.first().is_some_and(|l| l.name == "self");
+        (!method || self.current.contains(&LocalId(0))) && can_probe(program, self.action, base)
+    }
+}
+
+fn returns(then: &Step, local: LocalId) -> bool {
+    matches!(then, Step::Yield(Expr { kind: ExprKind::Local(l), .. }) if *l == local)
+}
+
+/// Follow the same local aliases and argument positions as the compiler's
+/// bind_value. Only a tail bind can name a step. A previous bind can still be
+/// necessary to compute its arguments, so preserve that bind and visit its rest.
+fn visit_tails(step: &mut Step, current: &[LocalId], visit: &mut impl FnMut(&mut Step, Call)) {
+    match step {
+        Step::Bind { local, action, args, then } if returns(then, *local) => {
+            let current = args
+                .iter()
+                .enumerate()
+                .filter_map(|(i, arg)| {
+                    matches!(arg.kind, ExprKind::Local(l) if current.contains(&l))
+                        .then_some(LocalId(i as u32))
+                })
+                .collect();
+            let call = Call { action: *action, current };
+            visit(step, call);
+        }
+        Step::Let { local, value, then } => {
+            let alias = matches!(value.kind, ExprKind::Local(l) if current.contains(&l));
+            let mut locals = current.to_vec();
+            locals.retain(|l| l != local);
+            if alias {
+                locals.push(*local);
+            }
+            visit_tails(then, &locals, visit);
+        }
+        Step::OneOf { local, then, .. } | Step::Bind { local, then, .. } => {
+            let mut locals = current.to_vec();
+            locals.retain(|l| l != local);
+            visit_tails(then, &locals, visit);
+        }
+        Step::Yield(_) | Step::Random { .. } | Step::Stop => {}
+        _ => each_child_mut(step, &mut |s| visit_tails(s, current, visit)),
+    }
+}
+
+/// Methods that can name an input, including outer methods with their own
+/// guards. The sole parameter of next is current regardless of its spelling.
 pub(crate) fn guarded(program: &Program, base: usize) -> Vec<ActionId> {
-    let next = program.model.next;
-    let skip = |a: &ActionId| {
-        *a == program.model.init || program.model.role(*a).hidden() || a.index() >= base
-    };
-    // Every action `next` reaches through binds, not only those it binds itself: a trace
-    // names a step by the innermost action it tail-calls, so a PlusCal label that a
-    // `process` action calls is an input, and its requires are guards.
+    let mut pending = vec![Call { action: program.model.next, current: vec![LocalId(0)] }];
+    let mut visited = HashSet::new();
     let mut bound = Vec::new();
-    binds(&program.actions[next.index()].body, &mut bound);
-    let mut i = 0;
-    while i < bound.len() {
-        let a = bound[i];
-        i += 1;
-        if skip(&a) {
+    while let Some(caller) = pending.pop() {
+        if !visited.insert(caller.clone()) {
             continue;
         }
-        let mut inner = Vec::new();
-        tail_calls(&program.actions[a.index()].body, &mut inner);
-        for b in inner {
-            if !bound.contains(&b) {
-                bound.push(b);
+        let mut body = program.actions[caller.action.index()].body.clone();
+        visit_tails(&mut body, &caller.current, &mut |_, call| {
+            if call.follows(program, base) {
+                if probeable(program, call.action) {
+                    bound.push(call.action);
+                }
+                pending.push(call);
             }
-        }
+        });
     }
-    bound.retain(|a| probeable(program, *a, base));
     bound.sort_by_key(|a| a.index());
     bound.dedup();
     bound
@@ -274,158 +326,123 @@ pub(crate) fn augment(program: &Program, base: usize) -> (Program, Vec<Goal>) {
                     span: original.span,
                     op: None,
                 });
-                goals.push(Goal { action, index, part, span, form, goal, state_ty: params[0].ty });
+                goals.push(Goal { action, index, part, span, form, goal });
             }
         }
     }
-    let mut body = out.actions[next.index()].body.clone();
-    bind_goals(&mut body, &goals);
-    let mut wraps = Wraps { program, base, made: std::collections::HashMap::new() };
-    bind_called_goals(&mut body, &goals, &mut wraps, &mut out);
-    out.actions[next.index()].body = body;
+    let entries: Vec<_> = goals.iter().map(|g| (g.action, g.goal)).collect();
+    bind_direct(&mut out.actions[next.index()].body, &entries);
+    bind_called_goals(&mut out, base, &entries);
     (out, goals)
 }
 
-/// The wrappers that reach a callee's goal action through the actions that call it.
-struct Wraps<'a> {
-    program: &'a Program,
-    base: usize,
-    /// `(caller, goal action)` to the wrapper already made.
-    made: std::collections::HashMap<(ActionId, ActionId), ActionId>,
+/// Bind a family's entries at direct calls on the current state. A tail bind
+/// already returns the right local, including its state type and source span.
+pub(crate) fn bind_direct(step: &mut Step, entries: &[(ActionId, ActionId)]) {
+    visit_tails(step, &[LocalId(0)], &mut |step, call| {
+        if call.current.contains(&LocalId(0)) {
+            let mine = entries.iter().filter(|(a, _)| *a == call.action).map(|(_, entry)| *entry);
+            add_alternatives(step, mine);
+        }
+    });
 }
 
-impl Wraps<'_> {
-    /// Whether `from`'s body binds `to`, directly or through actions it binds.
-    fn reaches(&self, from: ActionId, to: ActionId) -> bool {
-        let mut seen = vec![from];
-        let mut i = 0;
-        while i < seen.len() {
-            let a = seen[i];
-            i += 1;
-            if a.index() >= self.base {
-                continue;
+fn alternatives(step: &Step, entries: impl Iterator<Item = ActionId>) -> Vec<Step> {
+    entries
+        .map(|entry| {
+            let mut probe = step.clone();
+            if let Step::Bind { action, .. } = &mut probe {
+                *action = entry;
             }
-            let mut inner = Vec::new();
-            tail_calls(&self.program.actions[a.index()].body, &mut inner);
-            for b in inner {
-                if b == to {
-                    return true;
-                }
-                if !seen.contains(&b) {
-                    seen.push(b);
-                }
-            }
-        }
-        false
-    }
-
-    /// `caller` with each path to `goal.action` ending in `goal.goal` instead, and every
-    /// other path stopped: a stutter, enabled where the caller's path reaches a state and
-    /// arguments where the callee's goal holds. The caller is copied as written, so the goal
-    /// conditions that read `enabled` of it see the model's own action.
-    fn wrap(&mut self, caller: ActionId, goal: &Goal, out: &mut Program) -> ActionId {
-        if let Some(&made) = self.made.get(&(caller, goal.goal)) {
-            return made;
-        }
-        let original = &self.program.actions[caller.index()];
-        let id = ActionId(out.actions.len() as u32);
-        self.made.insert((caller, goal.goal), id);
-        out.actions.push(Action {
-            name: format!("{}>{}", original.name, out.actions[goal.goal.index()].name),
-            params: original.params,
-            locals: original.locals.clone(),
-            body: Step::Stop,
-            span: original.span,
-            op: None,
-        });
-        let mut body = original.body.clone();
-        self.retarget(&mut body, goal, out);
-        out.actions[id.index()].body = body;
-        id
-    }
-
-    fn retarget(&mut self, step: &mut Step, goal: &Goal, out: &mut Program) {
-        match step {
-            Step::Yield(_) | Step::Random { .. } => *step = Step::Stop,
-            Step::Bind { local, action, then, args } => {
-                let target = if !on_self(args) {
-                    // A call on a state the caller made is the caller's step, not one the
-                    // callee names: its goal there would yield that state, not a stutter.
-                    None
-                } else if *action == goal.action {
-                    Some(goal.goal)
-                } else if self.reaches(*action, goal.action) {
-                    Some(self.wrap(*action, goal, out))
-                } else {
-                    None
-                };
-                match target {
-                    Some(t) => {
-                        *action = t;
-                        let span = goal.span;
-                        **then = Step::Yield(Expr {
-                            kind: ExprKind::Local(*local),
-                            ty: goal.state_ty,
-                            span,
-                        });
-                    }
-                    None => *step = Step::Stop,
-                }
-            }
-            _ => each_child_mut(step, &mut |s| self.retarget(s, goal, out)),
-        }
-    }
+            probe
+        })
+        .collect()
 }
 
-/// Wherever `step` binds an action that reaches, through binds of its own, an action with
-/// goals, it also binds a wrapper of the action it binds whose only paths end in the goal
-/// (see [`Wraps::wrap`]), with the same arguments.
-fn bind_called_goals(step: &mut Step, goals: &[Goal], wraps: &mut Wraps, out: &mut Program) {
-    each_child_mut(step, &mut |s| bind_called_goals(s, goals, wraps, out));
-    let original = step.clone();
-    if let Step::Bind { local, action, args, .. } = &original {
-        if action.index() >= wraps.base {
-            return;
-        }
-        let mine: Vec<&Goal> = goals
-            .iter()
-            .filter(|g| g.action != *action && wraps.reaches(*action, g.action))
-            .collect();
-        if mine.is_empty() {
-            return;
-        }
-        let mut branches = vec![original.clone()];
-        for goal in mine {
-            let wrapper = wraps.wrap(*action, goal, out);
-            branches.push(Step::Bind {
-                local: *local,
-                action: wrapper,
-                args: args.clone(),
-                then: Box::new(Step::Yield(Expr {
-                    kind: ExprKind::Local(*local),
-                    ty: goal.state_ty,
-                    span: goal.span,
-                })),
-            });
-        }
+fn add_alternatives(step: &mut Step, entries: impl Iterator<Item = ActionId>) {
+    let mut branches = alternatives(step, entries);
+    if !branches.is_empty() {
+        branches.insert(0, std::mem::replace(step, Step::Stop));
         *step = Step::Any(branches);
     }
 }
 
-/// The actions `step` calls on its own `self`, the calls that name a step (as TLC names it
-/// by the innermost disjunct): a call on a state the action made is part of its own step.
-fn tail_calls(step: &Step, out: &mut Vec<ActionId>) {
-    each_child(step, &mut |s| tail_calls(s, out));
-    if let Step::Bind { action, args, .. } = step
-        && on_self(args)
-    {
-        out.push(*action);
+/// One wrapper per caller and set of current-state parameters, shared by all
+/// entries of this family. Only probes may yield. Keep the caller's branches
+/// in place so an earlier match arm still prevents later arms from firing.
+struct Wraps<'a> {
+    program: &'a mut Program,
+    base: usize,
+    entries: &'a [(ActionId, ActionId)],
+    made: HashMap<Call, Option<ActionId>>,
+}
+
+impl Wraps<'_> {
+    fn wrap(&mut self, caller: Call) -> Option<ActionId> {
+        if let Some(&wrapper) = self.made.get(&caller) {
+            return wrapper;
+        }
+        self.made.insert(caller.clone(), None);
+        let mut wrapper = self.program.actions[caller.action.index()].clone();
+        let mut reached = false;
+        stop_returns(&mut wrapper.body);
+        visit_tails(&mut wrapper.body, &caller.current, &mut |step, inner| {
+            if !inner.follows(self.program, self.base) {
+                *step = Step::Stop;
+                return;
+            }
+            let action = inner.action;
+            let nested = self.wrap(inner);
+            let direct = self.entries.iter().filter(|(a, _)| *a == action).map(|(_, entry)| *entry);
+            let branches = alternatives(step, direct.chain(nested));
+            if branches.is_empty() {
+                *step = Step::Stop;
+            } else {
+                *step = Step::Any(branches);
+                reached = true;
+            }
+        });
+        if !reached {
+            return None;
+        }
+        let id = ActionId(self.program.actions.len() as u32);
+        wrapper.name = format!("{}>probes@{}", wrapper.name, id.0);
+        self.program.actions.push(wrapper);
+        self.made.insert(caller, Some(id));
+        Some(id)
     }
 }
 
-/// Whether a bind's first argument, the callee's `self`, is the caller's own `self`.
-fn on_self(args: &[Expr]) -> bool {
-    matches!(args.first(), Some(Expr { kind: ExprKind::Local(spock_ir::LocalId(0)), .. }))
+/// A tail bind's yield returns its probe's state and must remain intact.
+fn stop_returns(step: &mut Step) {
+    match step {
+        Step::Yield(_) | Step::Random { .. } => *step = Step::Stop,
+        Step::Bind { local, then, .. } if returns(then, *local) => {}
+        _ => each_child_mut(step, &mut stop_returns),
+    }
+}
+
+/// Bind probes reached through one or more intermediate actions. Skip the
+/// direct alternatives already in next and never follow synthetic actions.
+pub(crate) fn bind_called_goals(
+    program: &mut Program,
+    base: usize,
+    entries: &[(ActionId, ActionId)],
+) {
+    if entries.is_empty() {
+        return;
+    }
+    let next = program.model.next.index();
+    let mut body = program.actions[next].body.clone();
+    let mut wraps = Wraps { program, base, entries, made: HashMap::new() };
+    visit_tails(&mut body, &[LocalId(0)], &mut |step, call| {
+        if call.follows(wraps.program, base)
+            && let Some(id) = wraps.wrap(call)
+        {
+            add_alternatives(step, std::iter::once(id));
+        }
+    });
+    program.actions[next].body = body;
 }
 
 /// The actions `step` binds.
@@ -567,34 +584,6 @@ fn self_ty(step: &Step) -> Option<spock_ir::Ty> {
         }
     });
     found
-}
-
-/// Wherever `step` binds an action with goals, it binds the goals too, with the same
-/// arguments and continuation.
-fn bind_goals(step: &mut Step, goals: &[Goal]) {
-    each_child_mut(step, &mut |s| bind_goals(s, goals));
-    let original = step.clone();
-    if let Step::Bind { local, action, args, then } = &original {
-        let mine: Vec<&Goal> = goals.iter().filter(|g| g.action == *action).collect();
-        if mine.is_empty() {
-            return;
-        }
-        let mut branches = vec![original.clone()];
-        for goal in mine {
-            // The goal's step is a stutter: it yields the state as it was, whatever `next`
-            // would make of the action's successor.
-            let _ = then;
-            let ty = goal.state_ty;
-            let span = goal.span;
-            branches.push(Step::Bind {
-                local: *local,
-                action: goal.goal,
-                args: args.clone(),
-                then: Box::new(Step::Yield(Expr { kind: ExprKind::Local(*local), ty, span })),
-            });
-        }
-        *step = Step::Any(branches);
-    }
 }
 
 pub(crate) fn each_child(step: &Step, f: &mut impl FnMut(&Step)) {

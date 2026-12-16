@@ -350,6 +350,14 @@ export async function checkTrace(
   spec: string,
   options?: ConformOptions | undefined,
 ): Promise<{ report: TraceReport; exitCode: number }> {
+  // JavaScript callers can also pass upstream routing options.
+  const daemon = options && "daemon" in options && options.daemon === true;
+  const socket = options && "socket" in options && options.socket;
+  if (daemon || socket) {
+    throw new SpockProtocolError(
+      "spock trace checks run locally. Omit the socket and set daemon to false or leave it unset.",
+    );
+  }
   const ndjson = normalizeTraceInput(input);
   if (ndjson.length === 0) {
     throw new SpockProtocolError("cannot check an empty trace");

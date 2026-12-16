@@ -280,6 +280,27 @@ fn prove_here(
         };
     }
 
+    // 0.25. When COI projected dead fields (such as unused `#field` ghost fields), try proving
+    //       the projected program directly so Z3/cvc5 never encodes dead ghost state. If the
+    //       proof succeeds, COI bisimulation guarantees validity on the full program; on CTI or
+    //       Unknown, fall through to the unprojected program so decoded traces show all fields.
+    if let Some(coi) = &coi_for_epr {
+        let silent = ProveProgress::new(&Silent);
+        let projected_report = prove_smt_body(&coi.program, options, &silent, started);
+        if projected_report.outcome == ProveOutcome::Proved {
+            return projected_report;
+        }
+    }
+
+    prove_smt_body(program, options, progress, started)
+}
+
+fn prove_smt_body(
+    program: &Program,
+    options: &ProveOptions,
+    progress: &ProveProgress,
+    started: Instant,
+) -> ProveReport {
     progress.phase(ProvePhase::Encoding);
     let enc = match encode_for(program, options.solver) {
         Ok(enc) => enc,
@@ -1031,31 +1052,30 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
         let branch_name = format!("{}#{}", enc.program.actions[b.action.index()].name, bi + 1);
         let init_prefix = branch_smt(enc, b, false);
 
-        if !b.choose_defined.is_empty() {
-            let mut body = Source::from(init_prefix.clone());
-            writeln!(body, "(assert (not {}))", crate::encode::smt_and(&b.choose_defined));
-            tasks.push(VcTask {
-                kind: ObligationKind::WellDefined,
-                label: format!("{branch_name} satisfies choose witness"),
-                action: Some(b.action),
-                target: "choose witness".to_owned(),
-                fast_bodies: Vec::new(),
-                relaxed: None,
-                body: body.into_string(),
-                has_pre: false,
-                has_post: true,
-                step_args: b.args.clone(),
-                uncertain_order: false,
-            });
-        }
-
-        if !b.eval_checks.is_empty() {
+        if !b.choose_defined.is_empty() || !b.eval_checks.is_empty() {
             let mut eval_prefix = Source::default();
             for sk in &b.skolems {
                 sk.declare(&mut eval_prefix);
             }
             for ax in &b.axioms {
                 writeln!(eval_prefix, "(assert {ax})");
+            }
+            if !b.choose_defined.is_empty() {
+                let mut body = eval_prefix.clone();
+                writeln!(body, "(assert (not {}))", crate::encode::smt_and(&b.choose_defined));
+                tasks.push(VcTask {
+                    kind: ObligationKind::WellDefined,
+                    label: format!("{branch_name} satisfies choose witness"),
+                    action: Some(b.action),
+                    target: "choose witness".to_owned(),
+                    fast_bodies: Vec::new(),
+                    relaxed: None,
+                    body: body.into_string(),
+                    has_pre: false,
+                    has_post: false,
+                    step_args: b.args.clone(),
+                    uncertain_order: false,
+                });
             }
             for ev in &b.eval_checks {
                 if ev_proved_total(ev) {
@@ -1304,32 +1324,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
             step_prefix.clone()
         };
 
-        if !b.choose_defined.is_empty() {
-            let goal = crate::encode::smt_and(&b.choose_defined);
-            let fast_bodies = wd_fast_bodies(
-                has_pre_wd.then_some(step_prefix.as_str()),
-                &step_prefix_with_wd,
-                &goal,
-                None,
-            );
-            let mut body = Source::from(step_prefix_with_wd.clone());
-            writeln!(body, "(assert (not {goal}))");
-            tasks.push(VcTask {
-                kind: ObligationKind::WellDefined,
-                label: format!("{act_name} satisfies choose witness"),
-                action: Some(b.action),
-                target: "choose witness".to_owned(),
-                fast_bodies,
-                relaxed: None,
-                body: body.into_string(),
-                has_pre: true,
-                has_post: true,
-                step_args: b.args.clone(),
-                uncertain_order: false,
-            });
-        }
-
-        if !b.eval_checks.is_empty() {
+        if !b.choose_defined.is_empty() || !b.eval_checks.is_empty() {
             let mut eval_prefix_no_wd = pre_block.clone();
             let mut eval_prefix = Source::from(pre_block_with_wd.clone());
             for sk in &b.skolems {
@@ -1339,6 +1334,30 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
             for ax in &b.axioms {
                 writeln!(eval_prefix_no_wd, "(assert {ax})");
                 writeln!(eval_prefix, "(assert {ax})");
+            }
+            if !b.choose_defined.is_empty() {
+                let goal = crate::encode::smt_and(&b.choose_defined);
+                let fast_bodies = wd_fast_bodies(
+                    has_pre_wd.then_some(eval_prefix_no_wd.as_str()),
+                    &eval_prefix,
+                    &goal,
+                    None,
+                );
+                let mut body = eval_prefix.clone();
+                writeln!(body, "(assert (not {goal}))");
+                tasks.push(VcTask {
+                    kind: ObligationKind::WellDefined,
+                    label: format!("{act_name} satisfies choose witness"),
+                    action: Some(b.action),
+                    target: "choose witness".to_owned(),
+                    fast_bodies,
+                    relaxed: None,
+                    body: body.into_string(),
+                    has_pre: true,
+                    has_post: false,
+                    step_args: b.args.clone(),
+                    uncertain_order: false,
+                });
             }
             for ev in &b.eval_checks {
                 if ev_proved_total(ev) {
@@ -2423,7 +2442,9 @@ fn attach_transcript_on_err<T>(res: Result<T, String>, session: &Session) -> Res
     })
 }
 
-/// Replaces whole-identifier occurrences of `from` with `to` in an SMT-LIB2 string.
+/// Replaces whole-identifier occurrences of `from` with `to` in an SMT-LIB2 string,
+/// skipping string literals (`"..."` with `""` escapes), quoted symbols (`|...|`), and
+/// line comments (`;...\n`).
 pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
     let bytes = input.as_bytes();
     let fbytes = from.as_bytes();
@@ -2431,6 +2452,47 @@ pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
     let mut i = 0;
     let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     while i < bytes.len() {
+        if bytes[i] == b'"' {
+            // SMT-LIB2 string literal: `""` is an escaped quote inside the literal.
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'"' {
+                    i += 1;
+                    if i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str(&input[start..i]);
+            continue;
+        }
+        if bytes[i] == b'|' {
+            // SMT-LIB2 quoted symbol: verbatim until matching `|`.
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                let b = bytes[i];
+                i += 1;
+                if b == b'|' {
+                    break;
+                }
+            }
+            out.push_str(&input[start..i]);
+            continue;
+        }
+        if bytes[i] == b';' {
+            // SMT-LIB2 line comment.
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push_str(&input[start..i]);
+            continue;
+        }
         if bytes[i..].starts_with(fbytes) {
             let before_ok = i == 0 || !is_id(bytes[i - 1]);
             let after_i = i + fbytes.len();
@@ -2441,8 +2503,10 @@ pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
                 continue;
             }
         }
-        out.push(bytes[i] as char);
-        i += 1;
+        // Preserve multi-byte UTF-8 characters safely.
+        let Some(ch) = input[i..].chars().next() else { break };
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out.into_string()
 }

@@ -379,7 +379,7 @@ SCOPES = {
     "C7": "trace examples (sensor_trace and ewd998_chan trace)",
     "C8": "pinned redb model",
     "C9": "pinned raft-rs models",
-    "C10": "pinned consensus, byte-identical to specs/consensus.spock",
+    "C10": "pinned consensus, exact 0.18 migration in specs/consensus.spock",
 }
 
 
@@ -557,6 +557,24 @@ def inventory_baseline(root, base):
     return dispositions(headline_inventory(base_ledger(), manifest, bootstrap=True)), {}
 
 
+def check_consensus(root: Path) -> None:
+    # The full testbed file is in the review packet. Keep its original byte pin.
+    packet = (root / "docs/review/headline-claims.md").read_bytes()
+    excerpt = packet.partition(b"<!-- item: paxos.consensus -->")[2]
+    pinned = excerpt.partition(b"```rust\n")[2].partition(b"```")[0]
+    require(sha256(pinned).hexdigest() == "82713e196e139caa6bf9f61c61a8f8daccdc093873489dd4236be6eff10086d9",
+            "C10: review excerpt differs from testbed@4fe6f53")
+
+    # Spock rejects pipe closures. Reproduce only this file's formatter edits so
+    # any additional change to the corpus, including whitespace, still fails.
+    migrated = pinned.replace(b"{ v for v: Value }", b"{v for v: Value}")
+    migrated = migrated.replace(b"any v: Value { State { chosen: {v} } }",
+                                b"any v: Value {\n            State { chosen: {v} }\n        }")
+    migrated = migrated.replace(b"|s: State| !s.chosen.is_empty()", b"fn(s: State) { !s.chosen.is_empty() }")
+    require((root / "spock/specs/consensus.spock").read_bytes() == migrated,
+            "C10: corpus copy differs from the migration of testbed@4fe6f53")
+
+
 def check_inventory(path, ledger, base, write=False):
     import tomllib
 
@@ -564,9 +582,7 @@ def check_inventory(path, ledger, base, write=False):
     manifest = tomllib.loads((root / ITEMS).read_text())
     generated = headline_inventory(ledger, manifest)
     if any(c["id"] == "C10" for c in manifest["claim"]):
-        digest = sha256((root / "spock/specs/consensus.spock").read_bytes()).hexdigest()
-        require(digest == "82713e196e139caa6bf9f61c61a8f8daccdc093873489dd4236be6eff10086d9",
-                "C10: corpus copy differs from testbed@4fe6f53")
+        check_consensus(root)
     if write:
         (root / INVENTORY).write_text(generated)
         return

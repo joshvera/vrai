@@ -362,7 +362,7 @@ impl Session {
                 cmd.args(["-in", "-smt2"]);
             }
             Solver::Cvc5 => {
-                cmd.args(["--lang", "smt2", "--arrays-exp", "--pre-skolem-quant=on"]);
+                cmd.args(["--lang", "smt2", "--arrays-exp", "--fp-exp", "--pre-skolem-quant=on"]);
                 if !timeout.is_zero() {
                     cmd.arg(format!("--tlimit-per={ms}"));
                 }

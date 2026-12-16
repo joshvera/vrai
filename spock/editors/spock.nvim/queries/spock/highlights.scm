@@ -38,6 +38,7 @@
 
 [
   "const"
+  "test"
   "model"
   "spec"
   "let"
@@ -82,6 +83,9 @@
   (negative_literal)
 ] @number
 
+(float_literal) @number.float
+(char_literal) @character
+(string_literal) @string
 (boolean_literal) @boolean
 
 [

@@ -59,7 +59,7 @@ def allow : _root_.Surface.FnItem :=
   { Arguments.allow with body := .mk [] chain ⟨295,352⟩, span := ⟨266,352⟩ }
 
 def safe : _root_.Surface.FnItem := ⟨false, .fn, ident "plain" 356, none,
-  [⟨ident "arg" 362, ty "Box" 367, ⟨362,370⟩⟩], ty "Bool" 375, .mk [] same ⟨380,411⟩, ⟨353,411⟩⟩
+  [⟨ident "arg" 362, ty "Box" 367, ⟨362,370⟩⟩], ty "Bool" 375, .mk [] same ⟨380,411⟩, ⟨353,411⟩, []⟩
 
 def impl : ImplItem :=
   { Receiver.impl with span := ⟨255,413⟩, items := [allow,safe] }

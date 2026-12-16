@@ -44,7 +44,7 @@ structure PredicateSites where
 def PredicateSites.header (p : PredicateSites) (name : String) (e : SExpr) : Header :=
   (some (Witness.ident "S" 42),
     ⟨false, .fn, Witness.ident name p.name, Witness.receiver p.receiver, [],
-      Witness.ty "Bool" p.result, .mk [] e p.block, p.extent⟩)
+      Witness.ty "Bool" p.result, .mk [] e p.block, p.extent, []⟩)
 
 /-- Locations outside step. The two predicate expressions and the zero
 initializer have the same syntax and labels at every placement. -/
@@ -81,7 +81,7 @@ def reset (p : Surround) : IntRecord :=
 def start (p : Surround) : Header :=
   (some (Witness.ident "S" 42),
     ⟨false, .action, Witness.ident "start" p.name, none, [], Witness.ty "S" p.result,
-      .mk [] p.reset.term p.block, p.init⟩)
+      .mk [] p.reset.term p.block, p.init, []⟩)
 
 def allowed (p : Surround) := p.constraint.header "allowed" (.mk (.bool true) p.truth)
 

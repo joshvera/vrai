@@ -33,8 +33,34 @@ const MAP: u8 = 9;
 const BITVEC: u8 = 10;
 const REF: u8 = 11;
 
-/// Appends `v`'s encoding to `out`.
-pub fn encode(v: &Value, out: &mut Vec<u8>) {
+/// Check the whole value before writing any bytes or interning even its first child.
+pub fn check_supported(v: &Value) -> Result<(), String> {
+    match v {
+        Value::Bool(_) | Value::Int(_) | Value::Atom(..) | Value::BitVec(_) => Ok(()),
+        Value::Struct(_, xs)
+        | Value::Ctor(_, _, xs)
+        | Value::Tuple(xs)
+        | Value::Set(xs)
+        | Value::Seq(xs) => xs.iter().try_for_each(check_supported),
+        Value::Map(entries) => entries.iter().try_for_each(|(k, v)| {
+            check_supported(k)?;
+            check_supported(v)
+        }),
+        Value::Float(_) => Err("certificate encoding does not support Float".into()),
+        Value::Rational(_) => Err("certificate encoding does not support Rational".into()),
+        Value::Char(_) => Err("certificate encoding does not support Char".into()),
+        Value::String(_) => Err("certificate encoding does not support String".into()),
+    }
+}
+
+/// Appends `v`'s encoding to `out`, leaving it unchanged on error.
+pub fn encode(v: &Value, out: &mut Vec<u8>) -> Result<(), String> {
+    check_supported(v)?;
+    let start = out.len();
+    encode_value(v, out).inspect_err(|_| out.truncate(start))
+}
+
+fn encode_value(v: &Value, out: &mut Vec<u8>) -> Result<(), String> {
     match v {
         Value::Bool(b) => out.push(if *b { TRUE } else { FALSE }),
         Value::Int(i) => {
@@ -49,48 +75,50 @@ pub fn encode(v: &Value, out: &mut Vec<u8>) {
         Value::Struct(t, fields) => {
             out.push(STRUCT);
             uvarint(u64::from(t.0), out);
-            all(fields, out);
+            all(fields, out)?;
         }
         Value::Ctor(t, i, payload) => {
             out.push(CTOR);
             uvarint(u64::from(t.0), out);
             uvarint(u64::from(*i), out);
-            all(payload, out);
+            all(payload, out)?;
         }
         Value::Tuple(xs) => {
             out.push(TUPLE);
-            all(xs, out);
+            all(xs, out)?;
         }
         Value::Set(xs) => {
             out.push(SET);
-            all(xs, out);
+            all(xs, out)?;
         }
         Value::Seq(xs) => {
             out.push(SEQ);
-            all(xs, out);
+            all(xs, out)?;
         }
         Value::Map(entries) => {
             out.push(MAP);
             uvarint(entries.len() as u64, out);
             for (k, x) in entries {
-                encode(k, out);
-                encode(x, out);
+                encode_value(k, out)?;
+                encode_value(x, out)?;
             }
         }
         Value::BitVec(b) => {
             out.push(BITVEC);
-            let json = serde_json::to_vec(b).expect("a bit vector is JSON");
+            let json = serde_json::to_vec(b).map_err(|e| e.to_string())?;
             uvarint(json.len() as u64, out);
             out.extend_from_slice(&json);
         }
+        Value::Float(_) | Value::Rational(_) | Value::Char(_) | Value::String(_) => {
+            return check_supported(v);
+        }
     }
+    Ok(())
 }
 
-fn all(xs: &[Value], out: &mut Vec<u8>) {
+fn all(xs: &[Value], out: &mut Vec<u8>) -> Result<(), String> {
     uvarint(xs.len() as u64, out);
-    for x in xs {
-        encode(x, out);
-    }
+    xs.iter().try_for_each(|x| encode_value(x, out))
 }
 
 /// Appends `n` as an unsigned LEB128 varint.
@@ -178,7 +206,8 @@ impl Reader<'_> {
                 let n = self.uvarint()? as usize;
                 let end = self.at.checked_add(n).filter(|e| *e <= self.bytes.len());
                 let end = end.ok_or("a bit vector runs past the end")?;
-                let b = serde_json::from_slice(&self.bytes[self.at..end]).map_err(|e| e.to_string())?;
+                let b =
+                    serde_json::from_slice(&self.bytes[self.at..end]).map_err(|e| e.to_string())?;
                 self.at = end;
                 Value::BitVec(b)
             }
@@ -237,65 +266,69 @@ impl Table {
     }
 
     /// `v`'s entry, added with its compound parts if it is new.
-    pub fn intern(&mut self, v: &Value) -> u32 {
+    pub fn intern(&mut self, v: &Value) -> Result<u32, String> {
+        check_supported(v)?;
+        self.intern_value(v)
+    }
+
+    fn intern_value(&mut self, v: &Value) -> Result<u32, String> {
         let mut entry = Vec::new();
-        let child = |t: &mut Self, x: &Value, out: &mut Vec<u8>| {
+        let child = |t: &mut Self, x: &Value, out: &mut Vec<u8>| -> Result<(), String> {
             if compound(x) {
                 out.push(REF);
-                uvarint(u64::from(t.intern(x)), out);
+                uvarint(u64::from(t.intern_value(x)?), out);
             } else {
-                encode(x, out);
+                encode_value(x, out)?;
             }
+            Ok(())
         };
         let children = |t: &mut Self, xs: &[Value], out: &mut Vec<u8>| {
             uvarint(xs.len() as u64, out);
-            for x in xs {
-                child(t, x, out);
-            }
+            xs.iter().try_for_each(|x| child(t, x, out))
         };
         match v {
             Value::Struct(ty, xs) => {
                 entry.push(STRUCT);
                 uvarint(u64::from(ty.0), &mut entry);
-                children(self, xs, &mut entry);
+                children(self, xs, &mut entry)?;
             }
             Value::Ctor(ty, i, xs) => {
                 entry.push(CTOR);
                 uvarint(u64::from(ty.0), &mut entry);
                 uvarint(u64::from(*i), &mut entry);
-                children(self, xs, &mut entry);
+                children(self, xs, &mut entry)?;
             }
             Value::Tuple(xs) => {
                 entry.push(TUPLE);
-                children(self, xs, &mut entry);
+                children(self, xs, &mut entry)?;
             }
             Value::Set(xs) => {
                 entry.push(SET);
-                children(self, xs, &mut entry);
+                children(self, xs, &mut entry)?;
             }
             Value::Seq(xs) => {
                 entry.push(SEQ);
-                children(self, xs, &mut entry);
+                children(self, xs, &mut entry)?;
             }
             Value::Map(kvs) => {
                 entry.push(MAP);
                 uvarint(kvs.len() as u64, &mut entry);
                 for (k, x) in kvs {
-                    child(self, k, &mut entry);
-                    child(self, x, &mut entry);
+                    child(self, k, &mut entry)?;
+                    child(self, x, &mut entry)?;
                 }
             }
             // A scalar on its own (a state that is one): stored as it is.
-            _ => encode(v, &mut entry),
+            _ => encode_value(v, &mut entry)?,
         }
         if let Some(&id) = self.index.get(entry.as_slice()) {
-            return id;
+            return Ok(id);
         }
         let id = self.ends.len() as u32;
         self.bytes.extend_from_slice(&entry);
         self.ends.push(self.bytes.len() as u64);
         self.index.insert(entry.into_boxed_slice(), id);
-        id
+        Ok(id)
     }
 
     /// Entry `id`, decoded.
@@ -319,6 +352,59 @@ pub fn compound(v: &Value) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn unsupported_values_leave_the_output_and_table_unchanged() {
+        use crate::float::{FloatType, FloatVal};
+        let mut table = Table::new();
+        let id = table.intern(&sample()).unwrap();
+        let before = table.clone();
+        let mut out = vec![123, 45];
+        for (bad, name) in [
+            (Value::Float(FloatVal::nan(FloatType::F32)), "Float"),
+            (Value::Rational(crate::Rational::from_i64(1)), "Rational"),
+            (Value::Char('x'), "Char"),
+            (Value::String("text".into()), "String"),
+        ] {
+            let first = Value::Seq(vec![Value::Int(77)]);
+            for value in [
+                bad.clone(),
+                Value::Struct(TypeId(1), vec![first.clone(), bad.clone()]),
+                Value::Ctor(TypeId(2), 0, vec![first.clone(), bad.clone()]),
+                Value::Tuple(vec![first.clone(), bad.clone()]),
+                Value::Set(vec![first.clone(), bad.clone()]),
+                Value::Seq(vec![first.clone(), bad.clone()]),
+                Value::Map(vec![(bad.clone(), first.clone())]),
+                Value::Map(vec![(first.clone(), bad.clone())]),
+                Value::Struct(TypeId(3), vec![first, Value::Seq(vec![Value::Tuple(vec![bad])])]),
+            ] {
+                let error = format!("certificate encoding does not support {name}");
+                assert_eq!(encode(&value, &mut out), Err(error.clone()));
+                assert_eq!(out, [123, 45]);
+                assert_eq!(table.intern(&value), Err(error));
+                assert_eq!(table.bytes, before.bytes);
+                assert_eq!(table.ends, before.ends);
+                assert_eq!(table.index, before.index);
+            }
+        }
+        assert_eq!(table.intern(&sample()), Ok(id));
+        assert_eq!(table.get(id), sample());
+    }
+
+    #[test]
+    fn bit_vector_bytes_are_stable_inline_and_in_a_table() {
+        let v = Value::BitVec("1u8".parse().unwrap());
+        let json = br#"{"type":"u8","value":"1"}"#;
+        let mut expected = vec![10, json.len() as u8];
+        expected.extend_from_slice(json);
+        let mut out = Vec::new();
+        encode(&v, &mut out).unwrap();
+        assert_eq!(out, expected);
+        let mut table = Table::new();
+        let id = table.intern(&v).unwrap();
+        assert_eq!(table.bytes(), expected);
+        assert_eq!(table.get(id), v);
+    }
+
     fn sample() -> Value {
         Value::Struct(
             TypeId(3),
@@ -340,7 +426,7 @@ mod tests {
     #[test]
     fn values_round_trip() {
         let mut out = Vec::new();
-        encode(&sample(), &mut out);
+        encode(&sample(), &mut out).unwrap();
         let (back, used) = decode(&out).unwrap();
         assert_eq!(back, sample());
         assert_eq!(used, out.len());
@@ -350,13 +436,13 @@ mod tests {
     #[test]
     fn tags_are_stable() {
         let mut out = Vec::new();
-        encode(&sample(), &mut out);
+        encode(&sample(), &mut out).unwrap();
         assert_eq!(
             out,
             [
                 4, 3, 10, 2, 0, 2, 1, 2, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 2, 254,
-                255, 255, 255, 255, 255, 255, 255, 255, 1, 1, 3, 1, 2, 5, 2, 1, 1, 8, 1, 2, 216,
-                4, 6, 0, 7, 1, 0, 9, 1, 3, 1, 0, 2, 14
+                255, 255, 255, 255, 255, 255, 255, 255, 1, 1, 3, 1, 2, 5, 2, 1, 1, 8, 1, 2, 216, 4,
+                6, 0, 7, 1, 0, 9, 1, 3, 1, 0, 2, 14
             ]
         );
     }
@@ -364,7 +450,7 @@ mod tests {
     #[test]
     fn truncated_input_is_an_error() {
         let mut out = Vec::new();
-        encode(&sample(), &mut out);
+        encode(&sample(), &mut out).unwrap();
         for n in 0..out.len() {
             assert!(decode(&out[..n]).is_err(), "{n}");
         }
@@ -374,14 +460,14 @@ mod tests {
     #[test]
     fn a_table_stores_shared_parts_once() {
         let mut t = Table::new();
-        let a = t.intern(&sample());
+        let a = t.intern(&sample()).unwrap();
         let size = t.bytes().len();
         let entries = t.len();
-        assert_eq!(t.intern(&sample()), a);
+        assert_eq!(t.intern(&sample()).unwrap(), a);
         assert_eq!((t.bytes().len(), t.len()), (size, entries));
         assert_eq!(t.get(a), sample());
         let pair = Value::Tuple(vec![sample(), sample()]);
-        let b = t.intern(&pair);
+        let b = t.intern(&pair).unwrap();
         assert_eq!(t.len(), entries + 1);
         assert_eq!(t.get(b), pair);
         // Entry b: a tuple of two references to entry a.

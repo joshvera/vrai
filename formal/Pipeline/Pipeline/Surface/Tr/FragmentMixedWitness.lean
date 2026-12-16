@@ -34,7 +34,7 @@ def allow : _root_.Surface.FnItem :=
   { Receiver.allow with body := .mk [] chain ⟨291,335⟩, span := ⟨266,335⟩ }
 
 def safe : _root_.Surface.FnItem := ⟨false, .fn, ident "plain" 339, receiver 345, [],
-  ty "Bool" 354, .mk [] same ⟨359,400⟩, ⟨336,400⟩⟩
+  ty "Bool" 354, .mk [] same ⟨359,400⟩, ⟨336,400⟩, []⟩
 
 def impl : ImplItem :=
   { Receiver.impl with span := ⟨255,402⟩, items := [allow,safe] }

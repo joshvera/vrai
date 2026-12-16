@@ -41,7 +41,7 @@ def allow := { Scopes.allow with
 
 def safe : _root_.Surface.FnItem :=
   ⟨false,.fn,ident "plain" 361,none,[⟨ident "arg" 367,ty "Box" 372,⟨367,375⟩⟩],
-    ty "Bool" 380,.mk [] (direct u) ⟨386,433⟩,⟨358,433⟩⟩
+    ty "Bool" 380,.mk [] (direct u) ⟨386,433⟩,⟨358,433⟩,[]⟩
 
 def impl := { Scopes.impl with items := [allow u,safe u], span := ⟨255,435⟩ }
 
