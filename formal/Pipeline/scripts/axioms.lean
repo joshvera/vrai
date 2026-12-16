@@ -46,7 +46,7 @@ def kernel : List Lean.Name := [``Pipeline.checkTree_sound, ``Pipeline.rep_sound
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.clear_excludes_hit,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Visits.run,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.visits_of_success,
-  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.trPath_missing,
+  ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Budget.padding_cut,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Budget.measured,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Visits.measured,
   ``Pipeline.Surface.Tr.Fragment.Whole.Records.Joint.Visits.reachable,

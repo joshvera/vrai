@@ -1,27 +1,50 @@
 import Pipeline.Surface.Tr.Whole.Records.JointSites
 import Pipeline.Surface.Tr.Props
 
-/-! F0019 / #449. Measure a constant at its actual trPath call. Redirect
-one recorded resolution in a persistent copy of the checker state to a
-missing key outside the identifier alphabet. The original entry point
-runs up to that lookup, so special forms, coercions, and inline calls cost
-exactly what the translator charges. Never demand successful translation
-of the request or retain a target term. Reach does not import this module. -/
+/-! F0019 / #449. Measure a constant by replaying its request against a
+persistent copy of the recording. Vary only the cost of the selected
+lookup. Two adjacent probes must straddle the transition from a fixed
+refusal to fuel exhaustion. The translator (including its refusal
+stability theorem) is unchanged. Neither probe can translate the request
+successfully. Reach does not import this module. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
 open _root_.Surface
 
-theorem trPath_missing {cx : Cx} {sp : Span} {key : String}
-    (hit : cx.resAtRec cx.unit sp = some (.const key))
-    (absent : cx.st.consts.get? key = none) (n : Nat) (Φ : TypedTLA.FnTyEnv)
-    (Γ : TypedTLA.TyEnv) :
-    trPath (n+1) Φ Γ cx sp = .error (missingConstant key (n+2)) := by
-  rw [trPath.eq_def]
-  simp only [Cx.res,hit,absent,Bind.bind,Except.bind,pure,Except.pure]
-  <;> rfl
-
 namespace Budget
 
-def marker := "$joint.read"
+private def marker := "$joint.read"
+def stop := "translator: self outside a method"
+
+/-- A constant has no self. Each preceding Boolean costs exactly one
+step of trList. Use a fresh unit so there are no source coercions. -/
+def padding (n : Nat) : List SExpr :=
+  List.replicate n (.mk (.bool true) default) ++ [.mk .selfValue default]
+
+theorem padding_cut (cx : Cx) (Φ : TypedTLA.FnTyEnv) (Γ : TypedTLA.TyEnv)
+    (closed : cx.self = none) (plain : cx.wantAtRec cx.unit default = none)
+    (n : Nat) :
+    trList (n+2) Φ Γ cx (padding n) = .error stop ∧
+    trList (n+1) Φ Γ cx (padding n) = fuelErr := by
+  have head (k : Nat) : tr (k+1) Φ Γ cx (.mk (.bool true) default) =
+      .ok ⟨.bool,Tm.boolLit true⟩ := by
+    rw [tr.eq_def]; simp only [plain] <;> rfl
+  induction n with
+  | zero =>
+    have last : tr 1 Φ Γ cx (.mk .selfValue default) = .error stop := by
+      rw [tr.eq_def]; simp only [plain,closed] <;> rfl
+    constructor
+    · rw [show padding 0 = [.mk .selfValue default] from rfl,trList.eq_def]
+      simp only [last,Bind.bind,Except.bind] <;> rfl
+    · rw [show padding 0 = [.mk .selfValue default] from rfl,trList.eq_def]
+      simp only [tr.eq_1,Bind.bind,Except.bind] <;> rfl
+  | succ n ih =>
+    have more : padding (n+1) = .mk (.bool true) default :: padding n := by
+      simp only [padding,List.replicate_succ,List.cons_append]
+    constructor
+    · rw [more,trList.eq_def]
+      simp only [head,ih.1,Bind.bind,Except.bind] <;> rfl
+    · rw [more,trList.eq_def]
+      simp only [head,ih.2,Bind.bind,Except.bind] <;> rfl
 
 private def redirect (st : Check.St) : Key → Check.St
   | (none,u,l,h) =>
@@ -62,30 +85,55 @@ private def run (st : Check.St) (p : Position) : E Unit := do
     discard (trFair S 999 (Model.selfTy S) cx ref)
   | _ => throw "unexpected read root"
 
-def replay (st : Check.St) (p : Position) (q : Key) : E Unit :=
-  if st.consts.contains marker then .error "reserved observation key"
-  else run (redirect st q) p
+/-- Only the selected resolution reads the probe. Keep the caller's
+real declared type and layout. The tuple never returns a value. -/
+def replay (st : Check.St) (p : Position) (q : Key) (n : Nat) : E Unit := do
+  if st.consts.contains marker then throw "reserved observation key"
+  let some (.const k) := recorded st q | throw "missing constant resolution"
+  let some d := st.consts.get? k | throw "missing constant declaration"
+  let probe := { d with
+    valueUnit := st.units.size
+    value := some (.mk (.tuple (padding n)) default) }
+  run { (redirect st q) with consts := st.consts.insert marker probe } p
 
-/-- Do not accept a diagnostic just because it ends in a number. -/
-def measure (st : Check.St) (p : Position) (q : Key) : Option Nat :=
-  match replay st p q with
+private def findCut (attempt : Nat → E Unit) : Nat → Nat → Nat → Nat
+  | 0,lo,_ => lo
+  | n+1,lo,hi =>
+    if hi ≤ lo+1 then lo else
+    let mid := (lo+hi)/2
+    match attempt mid with
+    | .error msg =>
+      if msg == stop then findCut attempt n mid hi else findCut attempt n lo mid
+    | .ok _ => lo
+
+private def reply : E Unit → Option String
   | .ok _ => none
-  | .error msg =>
-    let n := (msg.splitOn " ").getLast?.bind String.toNat?
-    n.filter fun k => msg == missingConstant marker k
+  | .error msg => some msg
 
-theorem measured {st p q n} (hit : measure st p q = some n) :
-    replay st p q = .error (missingConstant marker n) := by
+private theorem replied {x : E Unit} {s : String} (h : reply x = some s) :
+    x = .error s := by
+  cases x <;> simp_all [reply]
+
+/-- tr → trPath → trDest → trAt → tr (tuple) → trList accounts for
+five steps before the list. The last element needs another two.
+The search is only an optimization. Both observations are mandatory. -/
+def measure (st : Check.St) (p : Position) (q : Key) : Option Nat :=
+  let attempt := replay st p q
+  let n := findCut attempt 10 0 1000
+  if reply (attempt n) = some stop ∧ reply (attempt (n+1)) = some exhausted then some (n+7)
+  else none
+
+def Witness (st : Check.St) (p : Position) (q : Key) (k : Nat) : Prop :=
+  ∃ n, k = n+7 ∧ replay st p q n = .error stop ∧
+    replay st p q (n+1) = .error exhausted
+
+theorem measured {st p q k} (hit : measure st p q = some k) : Witness st p q k := by
   unfold measure at hit
-  cases h : replay st p q with
-  | ok => simp [h] at hit
-  | error msg =>
-    rw [h] at hit
-    change ((msg.splitOn " ").getLast?.bind String.toNat?).filter
-      (fun k => msg == missingConstant marker k) = some n at hit
-    have exactMsg : msg = missingConstant marker n :=
-      eq_of_beq (Option.filter_eq_some_iff.mp hit).2
-    rw [exactMsg]
+  dsimp only at hit
+  split at hit
+  · rename_i ok
+    exact ⟨_,(Option.some.inj hit).symm,replied ok.1,replied ok.2⟩
+  · contradiction
 
 end Budget
 end Pipeline.Surface.Tr.Fragment.Whole.Records.Joint

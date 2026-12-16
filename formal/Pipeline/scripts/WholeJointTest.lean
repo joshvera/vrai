@@ -12,7 +12,7 @@ open _root_.Surface
     ``IndexedSplit.projected,``IndexedSplit.absent,``Projects.points,``Projects.flag,
     ``Projects.readings,``recorded_effective,``inspected_reachable,
     ``firstConflict_sound,``clear_excludes_hit,``Visits.run,``visits_of_success,
-    ``trPath_missing,``Budget.measured,``Visits.measured,
+    ``Budget.padding_cut,``Budget.measured,``Visits.measured,
     ``Visits.reachable,``TraceCovered.trace_eq,``TraceCovered.lookup,``uses_unique,
     ``Corresponds.length,``LocalRoots.bindings,``LocalRoots.closed,``LocalRoots.fairness]
   for thm in audited do

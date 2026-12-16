@@ -198,12 +198,12 @@ theorem visits_of_success (ok : walk st n ws = .ok xs) :
           exact ⟨k+1,.step h v⟩
 
 /-- Every emitted constant on a completed walk is tied to an actual
-lookup fault with that fuel in the indexed request. This also applies to
+pair of adjacent translator outcomes at that fuel in the indexed request. This also applies to
 walks outside the fixture grammar and to reads before a signature error. -/
 theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
     {key slot number} (read : x.payload = .constant key slot number) :
     ∃ q, x.lookupKey = some q ∧
-      Budget.replay st x.pos q = .error (missingConstant Budget.marker x.fuel) := by
+      Budget.Witness st x.pos q x.fuel := by
   induction h with
   | done => cases mem
   | @step w tail _ _ ok _ ih =>
@@ -223,8 +223,7 @@ theorem Visits.measured (h : Visits st ws n xs) {x : Use} (mem : x ∈ xs)
           have hit : Budget.measure st w.pos site = some k := by
             simpa only [budget,e,q,Option.bind_some] using b
           refine ⟨site,q,?_⟩
-          change Budget.replay st w.pos site =
-            .error (missingConstant Budget.marker ((budget st w).getD 0))
+          change Budget.Witness st w.pos site ((budget st w).getD 0)
           rw [b]
           exact Budget.measured hit
     · exact ih later
