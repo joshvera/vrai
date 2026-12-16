@@ -115,7 +115,8 @@ class WorkflowEnvironment(unittest.TestCase):
         token = b"jog_" + b"x" * 32
         lines = [b"Current runner: jog-12345678-123456789abc", b"  JOG_TOKEN: ***",
                  b"  SCCACHE_WEBDAV_TOKEN: " + token, b"  CCACHE_REMOTE_STORAGE: https://host|bearer-token=***",
-                 b"https://cache/" + token, base64.b64encode(token), b"  TURBO_TOKEN: unexpected"]
+                 b"https://cache/" + token, base64.b64encode(token), b"  TURBO_TOKEN: unexpected",
+                 b"c=$" + b"{JOG_TOKEN:i:1}"]
         self.assertEqual(list(findings(lines)), [(3, "SCCACHE_WEBDAV_TOKEN"), (5, "JOG_TOKEN"),
                                                 (6, "JOG_TOKEN"), (7, "TURBO_TOKEN")])
 
