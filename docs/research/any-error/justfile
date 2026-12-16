@@ -1,0 +1,58 @@
+# Compare the note's CLI observations, including expected nonzero exits.
+replay $spock="../../../spock/target/release/spock":
+    #!/usr/bin/env python3
+    import json
+    import os
+    import subprocess
+    from difflib import unified_diff
+    from pathlib import Path
+
+    binary = os.environ["spock"]
+    subprocess.run([binary, "--version"], check=True)
+    expected = Path("observed.tsv").read_text().splitlines()
+    actual = ["spec\texit\tkind\tgenerated\tdistinct\tcause\tline:column\tdetail"]
+    for spec in sorted(Path(".").glob("*.spock")):
+        run = subprocess.run(
+            [binary, "check", "--json", "--no-config", "--workers", "1",
+             "--ignore-expect", "--no-cache", spec.name],
+            stdout=subprocess.PIPE, text=True,
+        )
+        report = json.loads(run.stdout)
+        outcome = report["outcome"]
+        loc = outcome.get("location")
+        row = (spec.name, run.returncode, outcome["kind"], report["generated"],
+               report["distinct"], outcome.get("cause", "-"),
+               f"{loc['line']}:{loc['column']}" if loc else "-",
+               outcome.get("message", outcome.get("name", "-")))
+        actual.append("\t".join(map(str, row)))
+    if actual != expected:
+        print("\n".join(unified_diff(expected, actual, "observed.tsv", "replay", lineterm="")))
+        raise SystemExit(1)
+    print(f"{len(actual) - 1} cases matched observed.tsv")
+
+# Experimental F0019 differential. Use a fresh workspace so the VM test
+# module cannot enter the CLI or the export tools, even on a repeated run.
+agreement:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=$(cd ../../.. && pwd)
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/spock" "$work/tools"
+    cp -R "$root/spock/"{Cargo.toml,Cargo.lock,README.md,.cargo,crates} "$work/spock/"
+    cp -R "$root/tools/spock" "$work/tools/"
+    cp "$work/tools/spock/ir_dump.rs" "$work/spock/crates/spock_types/examples/"
+    export CARGO_TARGET_DIR="$work/target"
+    (cd "$work/spock" && cargo +1.97 build --locked --release --bin spock &&
+        cargo +1.97 build --locked --release -p spock_types --example ir_dump --example ast_dump)
+    binary="$work/target/release/spock"
+    python3 -B agreement.py export "$work" "$binary"
+    engine="$work/spock/crates/spock_engine"
+    cp "$engine/bench/choice_probe.rs" "$engine/src/"
+    printf '\n#[cfg(test)] mod choice_probe;\n' >> "$engine/src/lib.rs"
+    (cd "$work/spock" && CHOICE_IR="$work/ir" cargo +1.97 test --release --locked \
+        -p spock_engine --lib -- --exact choice_probe::choice_prefixes)
+    (cd "$root/formal/Pipeline" && lake build Pipeline.Surface.Tr.Domains.Choice SpockIR.Json SpockIR.Eval Surface.Json &&
+        lake env lean -j1 --run ChoiceAgreement.lean "$work/inputs.jsonl" > "$work/lean.jsonl")
+    python3 -B agreement.py check "$work" "$binary"
+    just replay "$binary"

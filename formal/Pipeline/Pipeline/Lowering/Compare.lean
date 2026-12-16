@@ -1,5 +1,5 @@
 import Pipeline.Lowering.Lift
-import Pipeline.FreeVars
+import Pipeline.Lowering.Alias
 
 /-!
 # Spike: normalising and comparing the lifted model with `elabModel`'s
@@ -227,9 +227,28 @@ def partE (name : String) (lifted elabd : TE) : Part :=
   let (a, b) := (normE lifted, normE elabd)
   if a == b then { name, ok := true } else { name, ok := false, diff := firstDiff (showE a) (showE b) }
 
-def partA (name : String) (lifted elabd : TA) : Part :=
-  let (a, b) := (normA lifted, normA elabd)
-  if eqA a b then { name, ok := true } else { name, ok := false, diff := firstDiff (showA a) (showA b) }
+/-- With the experimental flag, compare the raw actions using the defined variables
+in scope. The spike's usual normalizer would already have dropped undefined aliases. -/
+def partA (name : String) (lifted elabd : TA)
+    (experimentalAliases : Option (List Var) := none) : Part :=
+  let (a, b, ok) := match experimentalAliases with
+    | some D => (lifted, elabd, Alias.aeqRight Pipeline.Surface.elabCfg D lifted elabd)
+    | none =>
+      let (a, b) := (normA lifted, normA elabd)
+      (a, b, eqA a b)
+  if ok then { name, ok := true } else { name, ok := false, diff := firstDiff (showA a) (showA b) }
+
+/-- The opt-in action result alone, with no assertion about the spike's lift. -/
+theorem partA_alias_sound {name : String} {D : List Var} {a b : TA} {ρ : TypedTLA.ValEnv}
+    (h : (partA name a b (some D)).ok = true) (hD : ∀ z ∈ D, ρ z ≠ none) :
+    TypedTLA.evalActionM Pipeline.Surface.elabCfg ρ a =
+      TypedTLA.evalActionM Pipeline.Surface.elabCfg ρ b := by
+  apply Alias.aeqRight_sound _ hD
+  unfold partA at h
+  dsimp only at h
+  split at h
+  · assumption
+  · cases h
 
 def partL (name : String) (lifted elabd : List TE) : List Part :=
   if lifted.length != elabd.length then
@@ -244,7 +263,8 @@ def liftFn (c : LCx) (f : SpockIR.FnId) (params : List Var) : L TE := do
   liftE c σ fn.body
 
 /-- The lifted model's parts against a front end's model, in the order of `Model`'s fields. -/
-def compareModel (P : SpockIR.Program) (r : Pipeline.Surface.Meaning) : Except String (List Part) := do
+def compareModel (P : SpockIR.Program) (r : Pipeline.Surface.Meaning)
+    (experimentalAliases : Bool := false) : Except String (List Part) := do
   let ctx ← match SpockIR.Ctx.load P with
     | .ok c => pure c
     | .error e => throw s!"constants: {e.msg}"
@@ -275,7 +295,9 @@ def compareModel (P : SpockIR.Program) (r : Pipeline.Surface.Meaning) : Except S
     | _, _, _ => [{ name := "types", ok := false, diff := s!"declared types: lifted {tyOk.isSome}, elab {typed}" }]
   let deadlock : Part := { name := "deadlock", ok := m.deadlock == M.deadlock,
                            diff := s!"{m.deadlock} vs {M.deadlock}" }
-  return partL "assumes" assumes M.assumes ++ [partA "init" init M.init, partA "next" next M.next] ++
+  let scope (vars : List Var) := if experimentalAliases then some vars else none
+  return partL "assumes" assumes M.assumes ++
+    [partA "init" init M.init (scope []), partA "next" next M.next (scope ["self"])] ++
     partL "invs" invs elabInvs ++ partL "constraints" cons M.constraints ++
     partL "stepConstraints" scons M.stepConstraints ++ partL "stepProps" sprops M.stepProps ++
     [deadlock] ++ types

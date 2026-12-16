@@ -1,0 +1,1 @@
+cd spock && rustfmt +stable --edition 2024 --config skip_children=true crates/spock_engine/src/factored.rs crates/spock_engine/src/factored/*.rs crates/spock/src/main.rs crates/spock/src/suite/run.rs

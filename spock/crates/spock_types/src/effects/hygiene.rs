@@ -57,6 +57,7 @@ fn type_name(item: &Item) -> Option<&str> {
         | Item::Const(_)
         | Item::Use(_)
         | Item::Spec(_)
+        | Item::Test(_)
         | Item::Model(_) => None,
     }
 }
@@ -68,11 +69,12 @@ fn type_params(item: &Item) -> Option<&[Ident]> {
         Item::Type(t) => Some(&t.type_params),
         Item::Trait(t) => Some(&t.type_params),
         Item::Impl(i) => Some(&i.type_params),
+        Item::Fn(f) => Some(&f.type_params),
         Item::Interface(_)
-        | Item::Fn(_)
         | Item::Const(_)
         | Item::Use(_)
         | Item::Spec(_)
+        | Item::Test(_)
         | Item::Model(_) => None,
     }
 }
@@ -99,11 +101,12 @@ fn rename(item: &mut Item, map: &HashMap<String, String>) {
             }
             &mut t.type_params
         }
+        Item::Fn(f) => &mut f.type_params,
         Item::Interface(_)
-        | Item::Fn(_)
         | Item::Const(_)
         | Item::Use(_)
         | Item::Spec(_)
+        | Item::Test(_)
         | Item::Model(_) => return,
     };
     for p in binders.iter_mut() {

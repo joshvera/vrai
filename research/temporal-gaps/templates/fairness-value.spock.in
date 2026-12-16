@@ -1,0 +1,25 @@
+type Proc;
+struct State { busy: Map<Proc, Bool> }
+
+impl State {
+    action init() -> State { State { busy: { p -> false for p: Proc } } }
+    action do(self, p: Proc) -> State {
+        require !self.busy[p];
+        State { busy: self.busy.update(p, true) }
+    }
+    action rsp(self, p: Proc) -> State {
+        require self.busy[p];
+        State { busy: self.busy.update(p, false) }
+    }
+    action do_or_rsp(self, p: Proc) -> State { any { self.do(p), self.rsp(p) } }
+    action next(self) -> State { any p: Proc { self.do_or_rsp(p) } }
+    @DEFINITION@
+}
+
+model witness {
+    type Proc = {p1, p2};
+    init = State::init;
+    next = State::next;
+    fairness = [all p: Proc { weakly_fair(|s: State| s.do_or_rsp(p)) }];
+    properties = [State::@PROPERTY@];
+}

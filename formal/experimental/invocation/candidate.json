@@ -1,0 +1,9 @@
+{
+  "request_sha256": "8cdb5550e9db2fb2f27b3793c4b38c83ed09709b2581c8f7bfc1bfba17a384a1",
+  "ir_sha256": "37141740b560793787cbcc70a2e2ec33c60de4c0b39840dd229d2088fa4b2db4",
+  "states": [
+    {"Struct":[2,[{"Int":0},{"Map":[[{"Atom":[0,0]},{"Ctor":[1,0,[]]}]]},{"Map":[[{"Atom":[0,0]},{"Int":0}]]}]]},
+    {"Struct":[2,[{"Int":0},{"Map":[[{"Atom":[0,0]},{"Ctor":[1,1,[]]}]]},{"Map":[[{"Atom":[0,0]},{"Int":0}]]}]]},
+    {"Struct":[2,[{"Int":1},{"Map":[[{"Atom":[0,0]},{"Ctor":[1,2,[]]}]]},{"Map":[[{"Atom":[0,0]},{"Int":0}]]}]]}
+  ]
+}

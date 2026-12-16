@@ -1,0 +1,53 @@
+cd spock && GIT_NO_REPLACE_OBJECTS=1 cargo +1.97 clippy --locked --profile gate --target-dir '/private/tmp/factored-spike.DCfjCg'/target -p spock_engine -p spock-cli --all-targets --no-deps
+    Blocking waiting for file lock on build directory
+    Checking spock_ir v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_ir)
+    Checking cranelift-native v0.138.0
+    Checking cranelift-module v0.138.0
+    Checking cranelift-frontend v0.138.0
+    Checking spock_syntax v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_syntax)
+    Checking spock_cache v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_cache)
+   Compiling spock-cli v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock)
+    Checking cranelift-jit v0.138.0
+    Checking spock_types v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_types)
+    Checking spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Checking spock_smt v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_smt)
+    Checking spock_lsp v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_lsp)
+    Checking spock_report v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_report)
+    Checking spock_gpu v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_gpu)
+    Checking spock_check v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_check)
+    Checking spock_trace v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_trace)
+warning: items after a test module
+    --> crates/spock_engine/src/compile.rs:3526:1
+     |
+3526 | mod tests {
+     | ^^^^^^^^^
+...
+3697 | fn handle_uses(then: &Step, l: LocalId, pair: bool) -> usize {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3752 | fn yield_shape(p: &Program, body: &Step, ty: Ty) -> Option<bool> {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+3771 | fn yields_once(body: &Step) -> bool {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#items_after_test_module
+     = note: `#[warn(clippy::items_after_test_module)]` on by default
+     = help: move the items to before the test module was defined
+
+warning: items after a test module
+    --> crates/spock_engine/src/trace.rs:3222:1
+     |
+3222 | mod tests {
+     | ^^^^^^^^^
+...
+3399 | fn field_name(program: &Program, i: u32) -> String {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#items_after_test_module
+     = help: move the items to before the test module was defined
+
+warning: `spock_engine` (lib test) generated 2 warnings (run `cargo clippy --fix --lib -p spock_engine --tests -- --no-deps` to apply 2 suggestions)
+    Finished `gate` profile [optimized] target(s) in 2m 05s
+warning: the following packages contain code that will be rejected by a future version of Rust: block v0.1.6
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report future-incompatibilities --id 1`

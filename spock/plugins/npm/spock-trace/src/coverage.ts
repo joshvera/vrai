@@ -3,6 +3,7 @@ import type {
   CoverageResult,
   CoverageSnapshot,
   CoverageTracker,
+  TraceCoverageSummary,
   TraceReport,
 } from "./types.js";
 
@@ -32,6 +33,39 @@ function fieldObserved(
   return found;
 }
 
+function coverageNames(names: readonly string[], field: string): string[] {
+  if (!Array.isArray(names)) {
+    throw new TypeError("coverage." + field + " must be an array of strings");
+  }
+  const copy = [...names];
+  if (copy.some((name) => typeof name !== "string")) {
+    throw new TypeError("coverage." + field + " must contain only strings");
+  }
+  return copy;
+}
+
+function snapshotCoverage(summary: TraceCoverageSummary): TraceCoverageSummary {
+  if (summary === null || typeof summary !== "object" || Array.isArray(summary)) {
+    throw new TypeError("coverage must be an object");
+  }
+  return {
+    actions: coverageNames(summary.actions, "actions"),
+    leaf_actions: coverageNames(summary.leaf_actions, "leaf_actions"),
+    missing_actions: coverageNames(summary.missing_actions, "missing_actions"),
+    observed_fields: coverageNames(summary.observed_fields, "observed_fields"),
+    spec_fields: coverageNames(summary.spec_fields, "spec_fields"),
+    missing_fields: coverageNames(summary.missing_fields, "missing_fields"),
+    stutters: summary.stutters,
+  };
+}
+
+function checkedTotal(total: number, count: number, field: string): number {
+  if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(total + count)) {
+    throw new TypeError(field + " and its total must be nonnegative safe integers");
+  }
+  return total + count;
+}
+
 /** Create a suite-level coverage tracker that accumulates coverage across conforming traces. */
 export function createCoverageTracker(): CoverageTracker {
   let traces = 0;
@@ -44,11 +78,17 @@ export function createCoverageTracker(): CoverageTracker {
 
   return {
     record(report: TraceReport): void {
-      traces += 1;
-      lines += report.states;
-      const cov = report.coverage;
-      if (!cov) return;
-      stutters += cov.stutters;
+      // Read and validate the whole report contribution before granting any credit.
+      const { states, coverage } = report;
+      const cov = coverage === undefined ? undefined : snapshotCoverage(coverage);
+      const nextTraces = checkedTotal(traces, 1, "traces");
+      const nextLines = checkedTotal(lines, states, "states");
+      const nextStutters = checkedTotal(stutters, cov === undefined ? 0 : cov.stutters, "coverage.stutters");
+
+      traces = nextTraces;
+      lines = nextLines;
+      stutters = nextStutters;
+      if (cov === undefined) return;
       for (const a of cov.actions) actions.add(a);
       for (const a of cov.leaf_actions) leafActions.add(a);
       for (const f of cov.observed_fields) fields.add(f);
@@ -97,6 +137,9 @@ export function createCoverageTracker(): CoverageTracker {
       }
 
       const problems: string[] = [];
+      if (traces === 0 && (req.requireAllActions || req.requireAllFields)) {
+        problems.push("no conforming traces recorded (cannot verify requireAllActions/requireAllFields)");
+      }
       if (missingActions.length > 0) {
         problems.push(`missing actions: ${missingActions.sort().join(", ")}`);
       }

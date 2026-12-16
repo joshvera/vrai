@@ -1,0 +1,36 @@
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+
+    action next(self) -> State {
+        match self.x {
+            n if n == 0 => State { x: 1 },
+            n if n <= 1 => State { x: 2 },
+            n if 1 / n == 1 => State { x: 3 },
+            _ => self,
+        }
+    }
+
+    fn bounded(self) -> Bool { self.x <= 2 }
+    fn skips_one(self) -> Bool { self.x != 1 }
+    fn skips_two(self) -> Bool { self.x != 2 }
+}
+
+model ordered {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+}
+
+model first {
+    init = State::init;
+    next = State::next;
+    invariants = [State::skips_one];
+}
+
+model fallthrough {
+    init = State::init;
+    next = State::next;
+    invariants = [State::skips_two];
+}

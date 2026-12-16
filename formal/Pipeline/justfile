@@ -1,0 +1,1999 @@
+# Experimental #248. The complete run reports each in-bounds refusal and fails.
+# Pass the path to surface_ast_dump. The controls run checks the source boundary,
+# axiom audit and successful translations separately from the regression fixtures.
+experimental-fragment exporter mode="complete": fragment-build
+    just fragment-check {{quote(exporter)}} {{quote(mode)}}
+
+[private]
+fragment-build:
+    lake build Pipeline.Surface.Tr.FragmentComplete Pipeline.Surface.Tr.FragmentReceiverWitness \
+        Pipeline.Surface.Tr.FragmentReceiverConjunction Pipeline.Surface.Tr.FragmentGuardSequence \
+        Pipeline.Surface.Tr.FragmentReuse Pipeline.Surface.Tr.FragmentAnySites \
+        Pipeline.Surface.Tr.FragmentChoicePredicates \
+        Pipeline.Surface.Tr.FragmentChoicePrefix Pipeline.Surface.Tr.FragmentGuardChoice \
+        Pipeline.Surface.Tr.Preservation.GuardedBuilder Pipeline.Surface.Tr.Preservation.BodyBudget \
+        Pipeline.Surface.Tr.Preservation.Witness Pipeline.Surface.Tr.Reading Surface.Json
+
+# For an already built, matching Lean environment.
+fragment-check exporter mode="complete":
+    lake env lean -j1 --run scripts/FragmentTest.lean --experimental-fragment {{quote(exporter)}} {{quote(mode)}}
+
+# Compare #387 with its merge base on exactly the same parser graphs.
+binder-graphs exporter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    base=d8c90c3047b03e6fe24544a18af82e616c9a197b
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    dump=$(realpath {{quote(exporter)}})
+    (cd ../../spock && git ls-files -z -- 'examples/*.spock' 'specs/*.spock' > "$tmp/files" && xargs -0 "$dump" < "$tmp/files") > "$tmp/graphs"
+    test "$(tr -cd '\0' < "$tmp/files" | wc -c)" -eq "$(wc -l < "$tmp/graphs")"
+    "$dump" scripts/capture.spock scripts/capture-relay.spock > "$tmp/controls"
+    test "$(wc -l < "$tmp/controls")" -eq 2
+    lake build Pipeline.Surface.Tr.Fx Surface.Json
+    # Put the old translator in its own namespace. Qualify Base's Expr
+    # because importing Fx also brings the erased surface Expr into scope.
+    {
+        echo 'import Pipeline.Surface.Tr.Fx'
+        echo 'import Surface.Json'
+        echo 'open Pipeline.Surface.Tr (alphaEq alphaFuel)'
+        for mod in Base Cx Pattern Expr Model Props Full Fx; do
+            git show "$base:formal/Pipeline/Pipeline/Surface/Tr/$mod.lean" |
+                sed -e '/^import /d' -e 's/^  e : Expr$/  e : TypedTLA.Expr/' \
+                    -e 's/^namespace Pipeline\.Surface\.Tr$/namespace Pipeline.Surface.Before/' \
+                    -e 's/^end Pipeline\.Surface\.Tr$/end Pipeline.Surface.Before/'
+            echo
+        done
+        cat scripts/BinderGraphs.lean
+    } > "$tmp/Compare.lean"
+    lake env lean -j1 --run "$tmp/Compare.lean" "$tmp/graphs" "$tmp/controls"
+
+# Set SLEAN_BIN to the absolute path of the installed slean 4.36.0-slean.1.4.0 bin/lean.
+# Use matching stock imports already built in this checkout. No download or fallback.
+# Experimental single-file feedback via SLEAN_BIN. Acceptance still requires stock Lean.
+experimental-slean leaf:
+    @leaf={{quote(leaf)}}; \
+    case "$leaf" in [[:alnum:]_./]*.lean) test -f "$leaf" ;; *) false ;; esac || \
+        { echo 'Expected one existing .lean source path' >&2; exit 2; }; \
+    case "${SLEAN_BIN:-}" in /*) test -f "$SLEAN_BIN" && test -x "$SLEAN_BIN" ;; *) false ;; esac || \
+        { echo 'Set SLEAN_BIN to the absolute path of an installed slean executable' >&2; exit 2; }; \
+    lib=.lake/build/lib/lean; \
+    LEAN_PATH="$lib:../Surface/$lib:../Cert/$lib:../SpockIR/$lib:../Composed/$lib:../TypedTLA/$lib" \
+        "$SLEAN_BIN" -j1 -M1536 "$leaf"
+
+# Pass dotted names such as Pipeline.Surface.Tr.FragmentSyntax and Pipeline.Surface.Tr.Fragment.
+# Each check reads existing stock imports. Earlier modules in the list do not refresh them.
+# Experimental SLEAN_BIN feedback in argument order. Acceptance still requires stock Lean.
+[positional-arguments]
+experimental-slean-modules +modules:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for module in "$@"; do
+        if [[ ! "$module" =~ ^Pipeline(\.[A-Za-z_][A-Za-z0-9_]*)*$ ]]; then
+            echo "Expected a dotted Pipeline module name, got '$module'" >&2
+            exit 2
+        fi
+    done
+    for module in "$@"; do
+        echo "Checking $module"
+        just experimental-slean "${module//.//}.lean"
+    done
+
+# Exercise the installed compiler with two valid modules and a false proof.
+[private]
+experimental-slean-modules-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    cp justfile "$tmp/"
+    cd "$tmp"
+    mkdir -p Pipeline/Test
+    printf '%s\n' 'theorem firstProof : True := trivial' '#check firstProof' > Pipeline/Test/First.lean
+    printf '%s\n' 'theorem secondProof : True := trivial' '#check secondProof' > Pipeline/Test/Second.lean
+    echo 'example : (1 : Nat) = 2 := by rfl' > Pipeline/Test/Bad.lean
+    just experimental-slean-modules Pipeline.Test.First Pipeline.Test.Second | tee valid.log
+    grep -q 'firstProof' valid.log
+    grep -q 'secondProof' valid.log
+    if just experimental-slean-modules Pipeline.Test.Bad Pipeline.Test.Second > bad.log 2>&1 ||
+       ! grep -q 'Bad.lean:.*rfl' bad.log || grep -q 'secondProof' bad.log; then
+        cat bad.log
+        echo 'Expected the false proof to stop module feedback' >&2
+        exit 1
+    fi
+
+# Experimental #249. Require the audit to run, including on a warm Lake cache.
+experimental-collections:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Collections.Set Pipeline.Surface.Tr.Collections.Map Pipeline.Surface.Tr.Collections.Sequence
+    lake env lean -j1 scripts/CollectionsTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 collection axiom reports'
+
+# Experimental #249. Check the binder controls even on a warm Lake cache.
+experimental-binders:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Binders.Consumers Pipeline.Surface.Tr.Binders.Images Pipeline.Surface.Tr.Binders.Sequence
+    lake env lean -j1 scripts/BindersTest.lean | tee /dev/stderr | grep -Fx 'Verified 22 binder axiom reports'
+
+# Experimental #248. Run the controls even with a warm Lake cache.
+experimental-whole-model:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Whole.Example Pipeline.Surface.Tr.Whole.Census Surface.Json
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/WholeModelTest.lean | tee "$log"
+    grep -Fxq 'Verified 12 whole-model axiom reports' "$log"
+    grep -Fxq 'Checked mixed whole model and missing-resolution control' "$log"
+
+# Both censuses compare the fixed translation-gaps inventory with current sources.
+# Keep complete graphs, including every sibling of an inventoried model.
+[private]
+whole-model-graphs exporter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dump=$(realpath {{quote(exporter)}})
+    (cd ../../spock && git ls-files -z -- 'examples/*.spock' 'specs/*.spock' | xargs -0 "$dump" --inventory) | python3 -B -c '
+    import json, sys
+    with open("../../research/translation-gaps/inventory.jsonl") as inventory:
+        next(inventory)
+        entries = {row["model"].rsplit(" ", 1)[0] for row in map(json.loads, inventory)}
+    outside = 0
+    for line in sys.stdin:
+        graph = json.loads(line)
+        if graph["entry"] in entries or not graph["models"]:
+            sys.stdout.write(line)
+        else:
+            outside += len(graph["models"])
+            print("Outside translation-gaps inventory:", graph["entry"], *graph["models"], file=sys.stderr)
+    if outside != 29:
+        sys.exit(f"Expected the 29 additional Spock 0.18 models outside the inventory, saw {outside}")
+    '
+
+# Pass the path to surface_ast_dump. Any prefilter survivor needs individual assessment.
+whole-model-census exporter: experimental-whole-model
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    dump=$(realpath {{quote(exporter)}})
+    "$dump" scripts/whole_model.spock > "$tmp/example"
+    just whole-model-graphs "$dump" > "$tmp/graphs"
+    lake env lean -j1 --run scripts/WholeModelTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl "$tmp/example"
+
+# Exercise the original theorem and the independently selected graph units.
+experimental-whole-batch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Whole2.Plant Pipeline.Surface.Tr.Whole2.Pair Surface.Json
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    lake env lean -j1 scripts/Whole2Test.lean | tee "$log"
+    grep -Fxq 'Verified 21 batch axiom reports' "$log"
+    grep -Fxq 'Checked two imported specs and mixed initializers' "$log"
+
+# Run the baseline feature census and inspect every new two-action candidate.
+whole-model-refusals exporter output: experimental-whole-batch
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    dump=$(realpath {{quote(exporter)}})
+    (cd scripts/whole2 && "$dump" suite.spock) > "$tmp/suite"
+    just whole-model-graphs "$dump" > "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.TideFerry.Census
+    lake env lean -j1 --run scripts/TideFerryTest.lean "$tmp/graphs"
+    lake build Pipeline.Surface.Tr.RangeState.Census
+    lake env lean -j1 --run scripts/RangeStateTest.lean "$tmp/graphs" ../../research/translation-gaps/inventory.jsonl
+    lake build Pipeline.Surface.Tr.LiveClock.Census
+    lake env lean -j1 --run scripts/LiveClockTest.lean "$tmp/graphs"
+    lake env lean -j1 --run scripts/Whole2Test.lean "$tmp/graphs" "$tmp/observations" "$tmp/suite" | tee "$tmp/controls"
+    grep -Fxq 'Checked fair_recovery.plant and missing-call control' "$tmp/controls"
+    grep -Fxq 'Rejected plant mutation: expected deadlock = false' "$tmp/controls"
+    grep -Fxq 'Rejected plant mutation: wrong move_to body' "$tmp/controls"
+    python3 -B ../../docs/research/whole_model.py "$tmp/graphs" "$tmp/observations" ../../research/translation-gaps/inventory.jsonl {{quote(output)}}
+
+# Experimental #248. Exercise pure calls and the collection receiver bridge.
+experimental-calls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Calls.Comprehensions
+    lake env lean -j1 scripts/CallsTest.lean | tee /dev/stderr | grep -Fx 'Verified 25 call axiom reports'
+
+# Experimental #249. A successful elaboration alone would miss a dropped #eval.
+experimental-preservation:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    lake build Pipeline.Surface.Tr.Preservation.RecordReordered Pipeline.Surface.Tr.Preservation.Match Pipeline.Surface.Tr.Preservation.Front Pipeline.Surface.Tr.Preservation.Chain Pipeline.Surface.Tr.Preservation.LetChoice Pipeline.Surface.Tr.Preservation.Rebind Pipeline.Surface.Tr.Preservation.MultiLet Pipeline.Surface.Tr.Preservation.NestedExample Pipeline.Surface.Tr.Preservation.SequenceControl Pipeline.Surface.Tr.Preservation.ReplayControl Pipeline.Surface.Tr.Preservation.OrderedControl Pipeline.Surface.Tr.Preservation.GuardControl Pipeline.Surface.Tr.Preservation.OrderLocalControl Pipeline.Surface.Tr.Preservation.OrderFieldControl Pipeline.Surface.Tr.Preservation.ReceiverControl Pipeline.Surface.Tr.Preservation.ScalarReplay Pipeline.Surface.Tr.Preservation.ScalarTransport Pipeline.Surface.Tr.Preservation.ScalarVerdict Pipeline.Surface.Tr.Preservation.ScalarInvariance Pipeline.Surface.Tr.Preservation.MethodMove Pipeline.Surface.Tr.Preservation.ScalarFiniteReplay Pipeline.Surface.Tr.Preservation.NamedReflection Pipeline.Surface.Tr.Preservation.NamedForward Pipeline.Surface.Tr.Preservation.InvariantMove Pipeline.Surface.Tr.Preservation.NamedEquivalence Pipeline.Surface.Tr.Preservation.RecursiveControl Pipeline.Surface.Tr.Preservation.LexicalEvents Pipeline.Surface.Tr.Preservation.PureGuard Pipeline.Surface.Tr.Preservation.PureSafety Pipeline.Surface.Tr.Preservation.PureMove Pipeline.Surface.Tr.Preservation.PureActionMove Pipeline.Surface.Tr.Preservation.PureReturnMove Pipeline.Surface.Tr.Preservation.PureExtent Pipeline.Surface.Tr.Preservation.PureBody Pipeline.Surface.Tr.Preservation.PureDecl Pipeline.Surface.Tr.Preservation.PureSurround Pipeline.Surface.Tr.Preservation.PureThreshold Pipeline.Surface.Tr.Preservation.PureCrossing Pipeline.Surface.Tr.Preservation.ScalarLift Pipeline.Surface.Tr.Preservation.ScalarCapture Pipeline.Surface.Tr.Preservation.ScalarGraph Pipeline.Surface.Tr.Preservation.ScalarIRTrace Pipeline.Surface.Tr.Preservation.ScalarIRNamed Pipeline.Surface.Tr.Preservation.ScalarIREnd Pipeline.Surface.Tr.Preservation.ScalarIRFaults Pipeline.Surface.Tr.Preservation.ScalarIRPrefixes Pipeline.Surface.Tr.Preservation.ScalarIRFirst Pipeline.Surface.Tr.Preservation.ScalarIRScan Pipeline.Surface.Tr.Preservation.ScalarIRWitness Pipeline.Surface.Tr.Preservation.ScalarIRConverse Pipeline.Surface.Tr.Preservation.ScalarIRCover Pipeline.Surface.Tr.Preservation.ScalarIRDual Pipeline.Surface.Tr.Preservation.ReceiverSafety Pipeline.Surface.Tr.Preservation.Reuse Pipeline.Surface.Tr.Preservation.BudgetConsumers Pipeline.Surface.Tr.Preservation.ForestBudget Pipeline.Surface.Tr.Preservation.ForestSites Pipeline.Surface.Tr.Preservation.ChoiceBridge Pipeline.Surface.Tr.Preservation.Successive Pipeline.Surface.Tr.Preservation.FiniteEdits Pipeline.Surface.Tr.Preservation.Regroup Pipeline.Surface.Tr.Preservation.GuardedRegroup Pipeline.Surface.Tr.Preservation.GuardedDepth Pipeline.Surface.Tr.Preservation.GuardedHistory Pipeline.Surface.Tr.Preservation.ReplayJoin Pipeline.Surface.Tr.Preservation.ReplaySegments Pipeline.Surface.Tr.Preservation.ChoiceForest Pipeline.Surface.Tr.Preservation.ChoiceBounds Pipeline.Surface.Tr.Preservation.SelectedForest Pipeline.Surface.Tr.Preservation.StateEntry Pipeline.Surface.Tr.Preservation.HelperArgs Pipeline.Surface.Tr.Preservation.InlineResolution Pipeline.Surface.Tr.Preservation.MixedActuals Pipeline.Surface.Tr.Preservation.ParamReturn Pipeline.Surface.Tr.Preservation.PrefixSelection
+    lake build Pipeline.Surface.Tr.Preservation.MixedExamples
+    lake build Pipeline.Surface.Tr.Preservation.ActionExtension
+    lake build Pipeline.Surface.Tr.Preservation.MatchPreservation
+    lake env lean -j1 scripts/MatchTest.lean | awk '
+        { print }
+        /^Verified first-match dispatch and 5 checked steps$/ { ok = 1 }
+        END { exit !ok }
+    '
+    lake build Pipeline.Surface.Tr.Domains.Choice Pipeline.Surface.Tr.Domains.Universal
+    lake env lean -j1 scripts/DomainsTest.lean
+    just experimental-collections
+    just experimental-binders
+    just experimental-whole-model
+    just experimental-whole-batch
+    just experimental-calls
+    lake env lean -j1 scripts/PreservationTest.lean | python3 -c '
+    import sys
+    from collections import Counter
+
+    audits = """
+    Composition.actual
+    Composition.static_scope
+    Composition.bindings
+    Composition.scope_layout
+    Composition.uniform
+    Composition.method
+    Composition.picked
+    Composition.free
+    Composition.siblings
+    Composition.choice
+    Composition.forest
+    Composition.bare
+    Composition.guarded
+    Composition.selected
+    Composition.Examples.layout
+    Composition.Examples.put_site
+    Composition.Examples.reset_leaf
+    Composition.Examples.put
+    Composition.Examples.put_leaf
+    Composition.Examples.mismatched
+    Composition.Examples.nested
+    Composition.Examples.running
+    Composition.Examples.observed
+    Composition.Examples.outcomes
+    Composition.Examples.skipped
+    Composition.Examples.insufficient
+    Composition.Examples.increment_body
+    Composition.Examples.increment_leaf
+    Composition.Examples.fixed_leaf
+    Composition.Examples.extended_choice
+    Composition.Examples.boundaries
+    HelperArgs.scope_self
+    HelperArgs.bind_literals
+    HelperArgs.evaluate
+    HelperArgs.bind_evaluates
+    HelperArgs.missing_actual
+    HelperArgs.argument_control
+    Number.translate Number.term Guard.translate checked_result IntegerResult.casesOf
+    Number.evaluate Guard.evaluate Same.append alternatives Body.preserves selected_block
+    selected_step retained_next Cases.observed_iff Cases.strict_boundary Cases.mixed_error
+    Cases.first_arm Cases.mixed_body Cases.next_decl Cases.mixed_step Cases.strict_body
+    Cases.strict_step Cases.match_steps
+    Cases.Recording.Slots.split Cases.Recording.strict_block Cases.Recording.mixed_block
+    Cases.strict_trace Cases.mixed_trace Cases.Trace.advance Cases.Trace.front Cases.Trace.accepted
+    Cases.strict_accepted Cases.mixed_accepted Cases.Corresponds.outcome
+    Cases.strict_control Cases.mixed_control
+    Cases.Recording.require_result Cases.Recording.field_add_flat Cases.Recording.chain_test
+    Cases.chain_trace Cases.chain_accepted Cases.chain_recordings Cases.chain_source
+    Cases.chain_outcomes Cases.chain_control Cases.chain_comparison Cases.chain_receiver
+    Cases.mixed_dropped_error
+    RelatedEnv.start RelatedEnv.extend strictLet
+    Cases.Recording.Slots.pushScope Cases.Recording.save_scope Cases.Recording.ok_bind
+    Cases.Recording.result_step Cases.Recording.sum_run Cases.Recording.sum_shape Cases.sum_form
+    Cases.Recording.bind_int Cases.Recording.let_block Cases.let_form Cases.let_trace Cases.let_recordings
+    Cases.let_accepted Cases.outer_value Cases.let_source Cases.let_outcomes Cases.let_control
+    Cases.Recording.choice_block Cases.let_choice_trace Cases.let_choice_accepted Cases.let_choice_control
+    Cases.Recording.bind_value Cases.Recording.write_scope Cases.Recording.Slots.afterNames
+    Cases.Recording.bind_local Cases.Recording.rebind_block Cases.return_value Cases.selected_execute
+    Cases.Recording.sibling_block Cases.sibling_form Cases.Recording.increment_tree Cases.Recording.increment_block
+    Cases.increment_form Cases.rebind_trace Cases.rebind_choice_trace Cases.rebind_recordings
+    Cases.rebind_choice_recordings Cases.increment_value Cases.rebind_execute Cases.rebind_source
+    Cases.rebind_outcomes Cases.sibling_execute Cases.rebind_choice_source Cases.rebind_choice_outcomes
+    Cases.rebind_requires_old Cases.rebind_control Cases.rebind_choice_control
+    Cases.Recording.Visits.done Cases.Recording.Visits.cons Cases.Recording.Visits.block
+    Cases.Visible.push Cases.Visible.read Cases.Suffix.done Cases.Suffix.cons Cases.Suffix.pair
+    Cases.Suffix.start Cases.Suffix.trace Cases.Suffix.choice Cases.Suffix.increment
+    Cases.local_suffix Cases.local_trace Cases.local_choice_trace Cases.Trace.local_readings
+    Cases.local_recordings Cases.local_choice_recordings Cases.local_pair_value Cases.local_execute
+    Cases.local_source Cases.local_outcomes Cases.local_choice_source Cases.local_choice_outcomes
+    Cases.local_control Cases.local_choice_control
+    Cases.visit_names Cases.flat_names Cases.integer_path Cases.arithmetic_children
+    Cases.operand_number Cases.Suffix.operand Cases.step_input Cases.first_branch_input
+    Cases.return_int Cases.initializer_input Cases.operand_width Cases.nested_suffix
+    Cases.nested_ranges Cases.nested_trace Cases.nested_choice_trace Cases.Trace.resolved
+    Cases.nested_accepted Cases.nested_choice_accepted Cases.nested_location Cases.nested_tree
+    Cases.nested_recordings Cases.nested_value Cases.nested_execute Cases.nested_source
+    Cases.nested_outcomes Cases.nested_choice_source Cases.nested_choice_outcomes
+    Cases.nested_control Cases.nested_choice_control
+    Cases.Recording.Visits.finish Cases.Suffix.finish Cases.child_depth Cases.sized_member
+    Cases.step_size Cases.choice_size Cases.sum_input Cases.operand_depth Cases.loop_input
+    Cases.Aligned.start Cases.Aligned.push Cases.series_int Cases.Series.suffix Cases.Series.block
+    Cases.series_accepted Cases.series_choice_accepted Cases.Series.take Cases.updates_series
+    Cases.prefix_outcome Cases.prefix_control Cases.series_control
+    Cases.Recording.Slots.withFrame Cases.Recording.return_local Cases.Recording.Framed.finish
+    Cases.Recording.Framed.cons Cases.Recording.Framed.block Cases.Series.framed Cases.lexical_input
+    Cases.Recording.Framed.choice Cases.Recording.Framed.outer Cases.Suffix.lexical
+    Cases.lexical_trace Cases.lexical_accepted Cases.lexical_control
+    Cases.step_depth Cases.branch_input Cases.Recording.branch_run Cases.branch_form
+    Cases.series_loop Cases.Recording.outer_run Cases.Levels.base Cases.Levels.shift_tree
+    Cases.Levels.Layer.push Cases.Levels.arms_fit Cases.Levels.push_fit Cases.Levels.descend
+    Cases.Levels.trace Cases.Levels.accepted Cases.Levels.bottom_series Cases.Levels.control
+    Cases.ChoiceList.inputs Cases.ChoiceList.Input.block Cases.ChoiceList.Input.initializer
+    Cases.ChoiceList.Checked.block Cases.ChoiceList.bind_checked Cases.ChoiceList.Arm.checked
+    Cases.ChoiceList.CheckedList.cons Cases.ChoiceList.Arms.checked Cases.ChoiceList.CheckedList.choice
+    Cases.ChoiceList.CheckedList.trace Cases.ChoiceList.accepted Cases.Series.earlier
+    Cases.ChoiceList.sample_arms Cases.ChoiceList.control
+    Cases.Levels.descendAt Cases.ChoiceList.Arm.series Cases.ChoiceList.nested_checked
+    Cases.ChoiceList.Arm.width Cases.ChoiceList.Arms.before Cases.ChoiceList.placement
+    Cases.ChoiceList.compact_series Cases.ChoiceList.second_control Cases.ChoiceList.third_control
+    Cases.ChoiceList.Input.condition Cases.ChoiceList.condition_lt Cases.ChoiceList.require_read
+    Cases.ChoiceList.guarded_checked Cases.ChoiceList.guarded_control
+    Cases.ChoiceList.checked_lt Cases.ChoiceList.require_step Cases.ChoiceList.require_suffix
+    Cases.ChoiceList.Input.after_require Cases.ChoiceList.guarded_layer
+    Cases.ChoiceList.suffix_arms Cases.ChoiceList.suffix_control
+    Cases.ChoiceList.Guarded.room Cases.Recording.Slots.advance Cases.ChoiceList.aligned_lt
+    Cases.ChoiceList.require_visible Cases.ChoiceList.require_framed Cases.ChoiceList.Input.guard_loop
+    Cases.ChoiceList.Guarded.derive Cases.ChoiceList.Guarded.layer Cases.ChoiceList.pre_arms Cases.ChoiceList.pre_control
+    Cases.ChoiceList.Statements.of_series Cases.ChoiceList.Guarded.test Cases.ChoiceList.Guarded.bind
+    Cases.ChoiceList.Statements.derive Cases.ChoiceList.interleaved_arms Cases.ChoiceList.interleaved_control
+    Cases.statement_loop Cases.ChoiceList.aligned_lt_at Cases.ChoiceList.Statements.deriveAt
+    Cases.Levels.descendStatements Cases.ChoiceList.nestedStatements Cases.ChoiceList.guarded_nested_checked
+    Cases.ChoiceList.interleaved_shape Cases.ChoiceList.nested_guards_arms Cases.ChoiceList.nested_guards_control
+    Cases.ChoiceList.Statements.room Cases.ChoiceList.Leaf.width Cases.ChoiceList.Direct.width Cases.Levels.descendWithin
+    Cases.ChoiceList.CheckedListAt.nil Cases.ChoiceList.CheckedListAt.cons Cases.ChoiceList.CheckedListAt.runChoice
+    Cases.ChoiceList.CheckedListAt.choice Cases.ChoiceList.CheckedAt.block Cases.ChoiceList.localResult_fit
+    Cases.ChoiceList.InputAt.children Cases.ChoiceList.InputAt.block Cases.ChoiceList.Leaf.checked
+    Cases.ChoiceList.Direct.checked Cases.ChoiceList.Checked.ofAt
+    Cases.ChoiceList.direct_strict_arms Cases.ChoiceList.direct_strict_control
+    Cases.ChoiceList.direct_guarded_arms Cases.ChoiceList.direct_guarded_control
+    Cases.ChoiceList.InputAt.initializer Cases.ChoiceList.InputAt.condition Cases.ChoiceList.checked_lt_at
+    Cases.ChoiceList.guarded_checked_at Cases.ChoiceList.bind_checked_at
+    Cases.ChoiceList.compute_arms Cases.ChoiceList.compute_control Cases.ChoiceList.gate_arms Cases.ChoiceList.gate_control
+    Cases.Recording.FramedAt.finish Cases.Recording.FramedAt.cons Cases.Recording.FramedAt.block Cases.statement_loop_at
+    Cases.ChoiceList.StatementsAt.room Cases.ChoiceList.Statements.atReturn Cases.ChoiceList.require_framed_at
+    Cases.ChoiceList.StatementsAt.derive Cases.ChoiceList.sequence_checked_at
+    Cases.ChoiceList.two_sites_arms Cases.ChoiceList.two_sites_control
+    Cases.ChoiceList.late_sites_arms Cases.ChoiceList.late_sites_control
+    Cases.Recording.FramedTail.cons Cases.Recording.FramedTail.block Cases.statement_loop_tail
+    Cases.ChoiceList.Prefix.room Cases.ChoiceList.StatementsAt.toPrefix Cases.ChoiceList.require_tail Cases.ChoiceList.Prefix.derive
+    Cases.ChoiceList.ScopedList.nil Cases.ChoiceList.ScopedList.cons Cases.ChoiceList.ScopedList.runChoice Cases.ChoiceList.ScopedList.choice
+    Cases.ChoiceList.InputIn.children Cases.ChoiceList.InputIn.block Cases.ChoiceList.ScopedList.finish Cases.ChoiceList.ScopedArm.after
+    Cases.ChoiceList.ScopedArm.read Cases.ChoiceList.ScopedArm.sequence Cases.ChoiceList.ScopedArm.levels
+    Cases.ChoiceList.Leaf.scoped Cases.ChoiceList.Direct.scoped
+    Cases.ChoiceList.captured_arms Cases.ChoiceList.captured_control Cases.ChoiceList.guarded_tail_arms Cases.ChoiceList.guarded_tail_control
+    Cases.ChoiceList.Input.nestedDepth Cases.ChoiceList.Direct.nestedRoom Cases.ChoiceList.Arm.nestedBounds
+    Cases.ChoiceList.overlap_arms Cases.ChoiceList.overlap_control
+    Cases.ChoiceList.outer_capture_arms Cases.ChoiceList.outer_capture_control
+    Cases.ChoiceList.atInput Cases.ChoiceList.shiftThen
+    Cases.ChoiceList.alias_return_arms Cases.ChoiceList.alias_return_control
+    Cases.ChoiceList.final_return_arms Cases.ChoiceList.final_return_control Cases.ChoiceList.final_return_rejected
+    Cases.Recording.return_named Cases.Recording.FramedTail.finishName Cases.series_int_at
+    Cases.ChoiceList.LocalName.lookup Cases.ChoiceList.LocalName.fit
+    Cases.ChoiceList.ScopedArm.localRead Cases.ChoiceList.ScopedArm.named
+    Cases.ChoiceList.shadow_return_arms Cases.ChoiceList.shadow_return_control
+    Cases.ChoiceList.long_return_arms Cases.ChoiceList.long_return_control Cases.ChoiceList.unbound_return_rejected
+    Cases.ChoiceList.enum_return_arms Cases.ChoiceList.enum_return_control
+    Cases.ChoiceList.constructor_fallback Cases.ChoiceList.enum_return_rejected Cases.ChoiceList.return_boundaries
+    Cases.ChoiceList.Prefix.inScope Cases.ChoiceList.PrefixIn.room Cases.ChoiceList.Direct.inScope Cases.ChoiceList.DirectIn.width
+    Cases.ChoiceList.Earlier.start Cases.ChoiceList.Earlier.push Cases.ChoiceList.Initializer.integer Cases.ChoiceList.PrefixIn.derive
+    Cases.ChoiceList.ScopedArm.afterIn Cases.ChoiceList.ScopedArm.namedIn Cases.ChoiceList.DirectIn.scoped
+    Cases.ChoiceList.guarded_copy_arms Cases.ChoiceList.guarded_copy_control
+    Cases.ChoiceList.inherited_copy_arms Cases.ChoiceList.inherited_copy_control Cases.ChoiceList.bare_fallback
+    Cases.ChoiceList.choice_children Cases.ChoiceList.Arm.casesIn Cases.ChoiceList.Arm.prepend
+    Cases.ChoiceList.choice_placed Cases.ChoiceList.root_placed Cases.ChoiceList.Arms.directIn Cases.ChoiceList.DirectIn.atRoot
+    Cases.ChoiceList.endpoint_control Cases.ChoiceList.choice_depth_control
+    Cases.ChoiceList.OrderedIn.cons Cases.ChoiceList.choice_ranges Cases.ChoiceList.root_ranges
+    Cases.ChoiceList.Branches.place Cases.ChoiceList.Alternatives.place Cases.ChoiceList.Alternatives.accepted
+    Cases.ChoiceList.guarded_copy_shape Cases.ChoiceList.inherited_copy_shape
+    Cases.ChoiceList.read_pair_order Cases.ChoiceList.read_pair_control
+    Cases.ChoiceList.suffix_end Cases.ChoiceList.block_room Cases.ChoiceList.OrderedIn.block
+    Cases.ChoiceList.guarded_copy_at Cases.ChoiceList.inherited_copy_at Cases.ChoiceList.copy_room_control
+    Cases.ChoiceList.suffix_inside Cases.ChoiceList.prefix_sites Cases.ChoiceList.PrefixSites.room
+    Cases.ChoiceList.PrefixSites.bind Cases.ChoiceList.PrefixSites.check Cases.ChoiceList.compute_loc
+    Cases.ChoiceList.guarded_loc Cases.ChoiceList.PrefixShape.place Cases.ChoiceList.nested_room
+    Cases.ChoiceList.LocalName.source_lookup Cases.ChoiceList.Covers.start Cases.ChoiceList.Covers.push
+    Cases.ChoiceList.initializer_of_integer Cases.ChoiceList.InputIn.source_loop Cases.ChoiceList.SourceLoop.bind
+    Cases.ChoiceList.SourceLoop.check Cases.ChoiceList.SourceLoop.finish Cases.ChoiceList.SourceLoop.lookup
+    Cases.ChoiceList.SourceLoop.returned_integer Cases.ChoiceList.PrefixShape.returned Cases.ChoiceList.shadowed_fallback
+    Cases.ChoiceList.IntegerPrefix.copy Cases.ChoiceList.IntegerPrefix.derive Cases.ChoiceList.guarded_site
+    Cases.ChoiceList.inherited_site Cases.ChoiceList.guarded_copies Cases.ChoiceList.inherited_copies
+    Cases.ChoiceList.copies_control Cases.ChoiceList.hidden_not_integer
+    Cases.ChoiceList.Supported.derive Cases.ChoiceList.Supported.atRoot Cases.ChoiceList.Supported.resolved
+    Cases.ChoiceList.fork_copies Cases.ChoiceList.fork_copies_control
+    Cases.ChoiceList.IntegerPrefix.ofSyntax Cases.ChoiceList.guarded_syntax
+    Cases.ChoiceList.inherited_syntax Cases.ChoiceList.prefix_scope_control
+    Cases.ChoiceList.Supported.returnX Cases.ChoiceList.Supported.accepted
+    Cases.ChoiceList.gate_at Cases.ChoiceList.guarded_tail_at Cases.ChoiceList.choice_literal_control
+    Cases.ChoiceList.Supported.ofSyntax Cases.ChoiceList.choice_form_control Cases.ChoiceList.choice_scope_control
+    Cases.ChoiceList.choice_name_control Cases.ChoiceList.choice_enum_control
+    Cases.ChoiceList.Supported.trace Cases.ChoiceList.Supported.enclosed
+    Cases.ChoiceList.Supported.realize Cases.ChoiceList.direct_guarded_at
+    Cases.ChoiceList.late_sites_at Cases.ChoiceList.enclosed_guard_control
+    Cases.Trace.replay_model Cases.Corresponds.failed_origin Cases.Corresponds.named_edge
+    Cases.Trace.replay_two Cases.Recording.operand_step Cases.ChoiceList.ScopedList.empty_scope
+    Cases.Origin.traces Cases.Origin.controls Cases.Origin.IR.orders
+    Ordered.checked_ir Ordered.lower_number Cases.Order.branches Cases.Order.aggregate
+    Cases.Trace.ordered_next Cases.Trace.ordered_replay Cases.Origin.middle_trace
+    Cases.Order.controls Cases.Order.middle_position
+    Ordered.no_recs Ordered.lower_guard Cases.Order.guarded_body Cases.Order.guarded_branches
+    Cases.Order.scan_returns Cases.Order.live_some Cases.Order.guarded_aggregate
+    Cases.Order.GuardedNext.returns Cases.Trace.ordered_guards Cases.Order.equivalent
+    Cases.Order.GuardedNext.program Cases.Trace.guarded_program Cases.Origin.between_trace
+    Cases.Order.guard_trace Cases.Order.guard_controls
+    Ordered.Slots.push Ordered.Values.push Ordered.Stored.push Ordered.compute_empty
+    Ordered.lower_in Ordered.test_empty Ordered.lower_test Cases.Order.walk_zero
+    Cases.Order.lexical_body Cases.Order.lexical_branches Cases.Order.LexicalNext.zero
+    Cases.Trace.ordered_in Cases.Order.LexicalNext.program Cases.Trace.lexical_program
+    Cases.Origin.between_locals Cases.Order.local_trace Cases.Order.local_controls
+    Ordered.SelfSlot.push Ordered.SelfValue.push Ordered.SelfStored.push
+    Ordered.compute_none Ordered.lower_at Ordered.test_none Ordered.lower_test_at
+    Cases.Order.walk_none Cases.Order.body_at Cases.Order.branches_at Cases.Trace.ordered_at
+    Cases.Order.NextAt.program Cases.Trace.receiver_program
+    Cases.Order.field_trace Cases.Order.field_shape Cases.Order.field_control Cases.Order.field_controls
+    Cases.Order.tail_frame Cases.Order.tail_form Cases.Receiver.read_field Cases.Receiver.Operand.binary
+    Cases.Receiver.operand Cases.Receiver.condition Cases.Receiver.finish Cases.Receiver.prepend
+    Cases.Receiver.derive Cases.Receiver.Traversal.trace Cases.Receiver.trace Cases.Receiver.program
+    Cases.Receiver.chain Cases.Receiver.controls
+    Cases.fixed_selection Cases.Order.translate_bind Cases.ScalarDemo.original Cases.ScalarDemo.distinct
+    Cases.ScalarDemo.fixed Cases.ScalarDemo.trace Cases.ScalarDemo.accepted Cases.ScalarDemo.lowering
+    Cases.ScalarDemo.ir_init Cases.ScalarDemo.ir_safe Cases.ScalarDemo.ir_events Cases.ScalarDemo.ir_stream
+    Cases.ScalarDemo.ir_next Cases.ScalarDemo.source_next Cases.ScalarDemo.bridge Cases.ScalarDemo.Bridge.edge
+    Cases.ScalarDemo.violation Cases.ScalarDemo.control
+    Cases.ScalarDemo.Export.exact_program Cases.ScalarDemo.Export.checked Cases.ScalarDemo.Export.reset Cases.ScalarDemo.Export.safe
+    Cases.ScalarDemo.Export.stream Cases.ScalarDemo.Export.transport Cases.ScalarDemo.Export.Transport.edge
+    Cases.ScalarDemo.Export.Run.reach Cases.ScalarDemo.Export.Run.expansion Cases.ScalarDemo.Export.Run.named
+    Cases.ScalarDemo.Export.violation Cases.ScalarDemo.Export.control Cases.ScalarDemo.Export.decoded Cases.ScalarDemo.Export.unique
+    Cases.ScalarDemo.fits Cases.ScalarDemo.valid_iff Cases.ScalarDemo.room Cases.ScalarDemo.excess
+    Cases.ScalarDemo.family Cases.ScalarDemo.supported Cases.ScalarDemo.recognized Cases.ScalarDemo.Family.complete
+    Cases.ScalarDemo.Family.steps Cases.ScalarDemo.Family.source Cases.ScalarDemo.Family.typed Cases.ScalarDemo.Family.exported
+    Cases.ScalarDemo.Family.replay Cases.ScalarDemo.Family.extended Cases.ScalarDemo.Family.safe Cases.ScalarDemo.Family.named
+    Cases.ScalarDemo.boundary
+    Cases.ScalarDemo.Sites.shape Cases.ScalarDemo.Sites.places Cases.ScalarDemo.Sites.recordings
+    Cases.ScalarDemo.Sites.fits Cases.ScalarDemo.Sites.valid_iff Cases.ScalarDemo.Sites.trace Cases.ScalarDemo.Sites.accepted
+    Cases.ScalarDemo.Sites.preserve Cases.ScalarDemo.Sites.Preserved.edges Cases.ScalarDemo.Sites.Preserved.source
+    Cases.ScalarDemo.Sites.Preserved.verdict Cases.ScalarDemo.Sites.Preserved.endpoint
+    Cases.ScalarDemo.Sites.Preserved.named_results Cases.ScalarDemo.Sites.relocate
+    Cases.ScalarDemo.Sites.layouts Cases.ScalarDemo.Sites.invalid
+    Cases.BlockAt.fixed_selection Cases.BlockAt.placed Cases.BlockAt.accepted
+    Cases.ScalarDemo.Sites.contain Cases.ScalarDemo.Sites.places_at Cases.ScalarDemo.Sites.fits_at
+    Cases.ScalarDemo.Sites.valid_at Cases.ScalarDemo.Sites.trace_at Cases.ScalarDemo.Sites.accepted_at
+    Cases.ScalarDemo.Sites.fixed_at Cases.ScalarDemo.Sites.preserve_at Cases.ScalarDemo.Sites.PreservedAt.edges
+    Cases.ScalarDemo.Sites.PreservedAt.source Cases.ScalarDemo.Sites.PreservedAt.verdict Cases.ScalarDemo.Sites.PreservedAt.endpoint
+    Cases.ScalarDemo.Sites.PreservedAt.named_results Cases.ScalarDemo.Sites.relocate_at Cases.ScalarDemo.Sites.blocks
+    Cases.ScalarDemo.Sites.neighbors
+    Cases.BlockAt.MethodSites.fixed_selection Cases.BlockAt.MethodSites.placed
+    Cases.BlockAt.MethodSites.accepted Cases.ScalarDemo.Sites.contain_in
+    Cases.ScalarDemo.Sites.places_method Cases.ScalarDemo.Sites.recordings_in
+    Cases.ScalarDemo.Sites.fits_method Cases.ScalarDemo.Sites.valid_method
+    Cases.ScalarDemo.Sites.trace_method Cases.ScalarDemo.Sites.accepted_method
+    Cases.ScalarDemo.Sites.fixed_method Cases.ScalarDemo.Sites.preserve_method
+    Cases.ScalarDemo.Sites.PreservedMethod.edges Cases.ScalarDemo.Sites.PreservedMethod.source
+    Cases.ScalarDemo.Sites.PreservedMethod.verdict Cases.ScalarDemo.Sites.PreservedMethod.endpoint
+    Cases.ScalarDemo.Sites.PreservedMethod.named_results Cases.ScalarDemo.Sites.relocate_method
+    Cases.ScalarDemo.Sites.methods Cases.ScalarDemo.Sites.method_neighbors
+    Cases.BlockAt.MethodSites.selection_in Cases.BlockAt.MethodSites.placed_in
+    Cases.BlockAt.MethodSites.accepted_in Cases.ScalarDemo.Sites.places_in
+    Cases.ScalarDemo.Sites.fits_in Cases.ScalarDemo.Sites.valid_in
+    Cases.ScalarDemo.Sites.trace_in Cases.ScalarDemo.Sites.accepted_in
+    Cases.ScalarDemo.Sites.fixed_in Cases.ScalarDemo.Sites.preserve_in
+    Cases.ScalarDemo.Sites.PreservedIn.edges Cases.ScalarDemo.Sites.PreservedIn.source
+    Cases.ScalarDemo.Sites.PreservedIn.verdict Cases.ScalarDemo.Sites.PreservedIn.endpoint
+    Cases.ScalarDemo.Sites.PreservedIn.named_results Cases.ScalarDemo.Sites.relocate_in
+    Cases.ScalarDemo.Sites.surroundings Cases.ScalarDemo.Sites.surrounding_neighbors
+    Cases.BlockAt.MethodSites.read_owner Cases.BlockAt.MethodSites.owner_placement
+    Cases.BlockAt.MethodSites.move_owner Cases.BlockAt.MethodSites.selection_owned
+    Cases.BlockAt.MethodSites.placed_owned Cases.BlockAt.MethodSites.accepted_owned
+    Cases.ScalarDemo.Sites.places_owned Cases.ScalarDemo.Sites.fits_owned
+    Cases.ScalarDemo.Sites.valid_owned Cases.ScalarDemo.Sites.owner_window
+    Cases.ScalarDemo.Sites.trace_owned Cases.ScalarDemo.Sites.accepted_owned
+    Cases.ScalarDemo.Sites.fixed_owned Cases.ScalarDemo.Sites.preserve_owned
+    Cases.ScalarDemo.Sites.PreservedOwned.edges Cases.ScalarDemo.Sites.PreservedOwned.source
+    Cases.ScalarDemo.Sites.PreservedOwned.verdict Cases.ScalarDemo.Sites.PreservedOwned.endpoint
+    Cases.ScalarDemo.Sites.PreservedOwned.named_results Cases.ScalarDemo.Sites.relocate_owned
+    Cases.ScalarDemo.Sites.move_iff Cases.ScalarDemo.Sites.owner_windows
+    Cases.BlockAt.Outer.read_eq Cases.BlockAt.Outer.separate
+    Cases.BlockAt.MethodSites.file_placement Cases.BlockAt.MethodSites.move_file
+    Cases.BlockAt.MethodSites.selection_file Cases.BlockAt.MethodSites.placed_file
+    Cases.BlockAt.MethodSites.accepted_file Cases.ScalarDemo.Sites.places_file
+    Cases.ScalarDemo.Sites.fits_file Cases.ScalarDemo.Sites.valid_file
+    Cases.ScalarDemo.Sites.file_window Cases.ScalarDemo.Sites.trace_file
+    Cases.ScalarDemo.Sites.accepted_file Cases.ScalarDemo.Sites.fixed_file
+    Cases.ScalarDemo.Sites.preserve_file Cases.ScalarDemo.Sites.PreservedFile.edges
+    Cases.ScalarDemo.Sites.PreservedFile.source Cases.ScalarDemo.Sites.PreservedFile.verdict
+    Cases.ScalarDemo.Sites.PreservedFile.endpoint Cases.ScalarDemo.Sites.PreservedFile.named_results
+    Cases.ScalarDemo.Sites.relocate_file Cases.ScalarDemo.Sites.move_file_iff
+    Cases.ScalarDemo.Sites.file_windows Cases.ScalarDemo.Sites.file_neighbors
+    Cases.BlockAt.MethodSites.file_checks Cases.ScalarDemo.Sites.method_placement
+    Cases.ScalarDemo.Sites.read_methods Cases.ScalarDemo.Sites.valid_rebind
+    Cases.ScalarDemo.Sites.PreservedFile.recording Cases.ScalarDemo.Sites.relocate_rebind
+    Cases.ScalarDemo.Sites.valid_methods Cases.ScalarDemo.Sites.move_methods_iff
+    Cases.ScalarDemo.Sites.internal_iff Cases.ScalarDemo.Sites.joint_windows
+    Cases.ScalarDemo.Sites.joint_neighbors Cases.ScalarDemo.Sites.compact_move
+    Cases.ScalarDemo.repeat_endpoint Cases.ScalarDemo.finite_replay
+    Cases.ScalarDemo.Sites.PreservedFile.finite_replay Cases.ScalarDemo.Sites.PreservedFile.replay_error
+    Cases.sourceLine Cases.Trace.reflect_named
+    Cases.sourceHop Cases.Trace.forward_named
+    Cases.ScalarDemo.Sites.Comparison.placement Cases.ScalarDemo.Sites.Comparison.valid
+    Cases.ScalarDemo.Sites.Comparison.relocate Cases.ScalarDemo.Sites.Comparison.window
+    Cases.ScalarDemo.Sites.Comparison.atBytes_valid Cases.ScalarDemo.Sites.Comparison.overlap
+    Cases.ScalarDemo.Sites.Comparison.shifted Cases.Trace.named_iff
+    Cases.Corresponds.expansion_agreement
+    Cases.BlockAt.MethodSites.CorrespondsIn.expansion_agreement
+    Cases.ExpansionAgreement.deadlock Cases.ExpansionAgreement.enabled
+    Cases.Trace.deadlock Cases.Trace.reset_failure
+    Cases.strict_deadlock Cases.mixed_failure
+    Cases.ScalarDemo.Sites.PreservedFile.no_deadlock
+    Cases.Trace.finite_deadlock Cases.EndAgreement.refutes Cases.one_edge_deadlock
+    Cases.Corresponds.reachable_end Cases.Trace.reachable_replay Cases.Trace.refute_at
+    Cases.Receiver.reachable_overflow
+    Cases.Trace.scalar_safety Cases.ChoiceList.safe_cycle Cases.survivor_gap
+    IntLayout.Layout.installed IntLayout.Layout.lay IntLayout.layout_fields IntLayout.row_lookup
+    IntLayout.index IntLayout.field_term IntLayout.field_value IntLayout.construct_source
+    IntLayout.update_source IntLayout.okOfWp IntLayout.variable_term IntLayout.variable_at IntLayout.fields_run
+    IntLayout.packaged IntLayout.at_shape IntLayout.self_term IntLayout.construct_wp IntLayout.update_wp
+    IntLayout.project_wp IntLayout.literal IntLayout.construct IntLayout.update IntLayout.receiver
+    IntLayout.project IntLayout.ordinary_projection IntLayout.unchanged IntLayout.rejects
+    IntLayout.Example.plain IntLayout.Example.integer IntLayout.Example.declared
+    IntLayout.Example.receiver_input IntLayout.Example.entries IntLayout.Example.patch
+    IntLayout.Example.pair_layout IntLayout.Example.pair_construct IntLayout.Example.pair_project
+    IntLayout.Example.pair_self IntLayout.Example.pair_update IntLayout.Example.pair_swapped
+    IntLayout.Example.reordered
+    MixedLayout.Layout.installed MixedLayout.Layout.lay MixedLayout.Layout.layout_fields MixedLayout.index
+    MixedLayout.field_value MixedLayout.Written.overlay MixedLayout.row_lookup MixedLayout.construct_source
+    MixedLayout.update_source MixedLayout.fields_run MixedLayout.packaged MixedLayout.at_shape
+    MixedLayout.self_term MixedLayout.construct_wp MixedLayout.update_wp MixedLayout.project_wp
+    MixedLayout.construct MixedLayout.update MixedLayout.receiver MixedLayout.project
+    MixedLayout.ordinary_projection MixedLayout.unchanged MixedLayout.rejects
+    MixedLayout.Example.constructor_input MixedLayout.Example.permuted MixedLayout.Example.reordered
+    MixedLayout.Example.expected MixedLayout.Example.swapped MixedLayout.Example.wrong_tag
+    ChoiceShape.Forest.append ChoiceShape.Forest.all Cases.ForestStep.plain Cases.ForestStep.selected
+    Cases.ForestStep.withPair Cases.ForestStep.paired Cases.ForestStep.receiver_control Cases.ForestStep.error_control
+    Cases.DirectSafety.Supports.trace Cases.DirectSafety.Supports.constant Cases.DirectSafety.Supports.safety
+    Cases.DirectSafety.supported Cases.DirectSafety.withGuard Cases.DirectSafety.guarded_control
+    Cases.DirectSafety.touching_control
+    Cases.ReceiverSafety.traversal Cases.ReceiverSafety.fits Cases.ReceiverSafety.raw
+    Cases.ReceiverSafety.safety Cases.ReceiverSafety.control
+    Cases.ReceiverSafety.ArmOrder.traversal Cases.ReceiverSafety.ArmOrder.fits Cases.ReceiverSafety.ArmOrder.parts
+    Cases.ReceiverSafety.ArmOrder.raw Cases.ReceiverSafety.ArmOrder.safety Cases.ReceiverSafety.ArmOrder.control
+    Cases.ReceiverSafety.Flat.traversal Cases.ReceiverSafety.Flat.fits Cases.ReceiverSafety.Flat.parts
+    Cases.ReceiverSafety.Flat.raw Cases.ReceiverSafety.Flat.safety Cases.ReceiverSafety.Flat.control
+    Cases.ReceiverSafety.Flat.Forest.traversal Cases.ReceiverSafety.Flat.Forest.fits Cases.ReceiverSafety.Flat.Forest.parts
+    Cases.ReceiverSafety.Flat.Forest.raw Cases.ReceiverSafety.Flat.Forest.safety Cases.ReceiverSafety.Flat.Forest.control
+    Cases.ReceiverSafety.GuardedShift.traversal Cases.ReceiverSafety.GuardedShift.fits Cases.ReceiverSafety.GuardedShift.parts
+    Cases.ReceiverSafety.GuardedShift.raw Cases.ReceiverSafety.GuardedShift.safety Cases.ReceiverSafety.GuardedShift.control
+    Cases.ReceiverSafety.Flat.Gated.traversal Cases.ReceiverSafety.Flat.Gated.parts Cases.ReceiverSafety.Flat.Gated.raw
+    Cases.ReceiverSafety.Flat.Gated.retained Cases.ReceiverSafety.Flat.Gated.safety Cases.ReceiverSafety.Flat.Gated.control
+    Cases.ReceiverSafety.Flat.Gated.traversalAt Cases.ReceiverSafety.Flat.Gated.partsAt Cases.ReceiverSafety.Flat.Gated.rawAt
+    Cases.ReceiverSafety.Flat.Gated.retainedAt Cases.ReceiverSafety.Flat.Gated.safetyAt Cases.ReceiverSafety.Flat.Gated.twins_control
+    Cases.ReceiverSafety.Flat.Recursive.traversal Cases.ReceiverSafety.Flat.Recursive.raw Cases.ReceiverSafety.Flat.Recursive.retained
+    Cases.ReceiverSafety.Flat.Recursive.safety Cases.ReceiverSafety.Flat.Recursive.enabled Cases.ReceiverSafety.Flat.Recursive.disabled
+    Cases.ReceiverSafety.Flat.Recursive.checked_traversal Cases.ReceiverSafety.Flat.Recursive.checked_raw Cases.ReceiverSafety.Flat.Recursive.checked_retained
+    Cases.ReceiverSafety.Flat.Recursive.checked_safety Cases.ReceiverSafety.Flat.Recursive.guard_overflow Cases.ReceiverSafety.Flat.Recursive.guard_false
+    Cases.ReceiverSafety.Flat.Recursive.guard_underflow Cases.ReceiverSafety.Flat.Recursive.guard_minimum Cases.ReceiverSafety.Flat.Recursive.subtract_minimum
+    Cases.ReceiverSafety.Flat.Recursive.Calc.evaluate Cases.ReceiverSafety.Flat.Recursive.GuardPair.condition Cases.ReceiverSafety.Flat.Recursive.GuardPair.failed
+    Cases.ReceiverSafety.Flat.Recursive.GuardPair.evaluate Cases.ReceiverSafety.Flat.Recursive.intermediate_overflow Cases.ReceiverSafety.Flat.Recursive.intermediate_disabled
+    Cases.LexicalGuard.Operand.translate Cases.LexicalGuard.Operand.evaluate Cases.LexicalGuard.comparison
+    Cases.LexicalGuard.shadow Cases.LexicalGuard.require_scope Cases.LexicalGuard.retained
+    Cases.LexicalGuard.accepted Cases.LexicalGuard.action_accepted Cases.LexicalGuard.outside_trace
+    Cases.LexicalGuard.pure_trace
+    Cases.LexicalGuard.block_boundary Cases.LexicalGuard.block_arm Cases.LexicalGuard.visible
+    Cases.LexicalGuard.failed
+    Cases.BlockAt.MethodSites.realize_file Cases.Corresponds.local_iff Cases.Corresponds.scalar_safety
+    Cases.LexicalGuard.compose Cases.LexicalGuard.snapshot Cases.LexicalGuard.block_test
+    Cases.LexicalGuard.checked_return Cases.LexicalGuard.guard_site Cases.LexicalGuard.branches
+    Cases.LexicalGuard.traversal Cases.LexicalGuard.pure_accepted Cases.LexicalGuard.restored
+    Cases.LexicalGuard.pure_failed
+    Cases.LexicalGuard.composeFrom Cases.LexicalGuard.OrderedFrom.snapshot
+    Cases.LexicalGuard.adjusted_traversal Cases.LexicalGuard.adjusted_accepted
+    Cases.LexicalGuard.BoundAgreement.two_steps Cases.LexicalGuard.safe_pure
+    Cases.LexicalGuard.unsafe_pure
+    Cases.LexicalGuard.GuardSites.block_test
+    Cases.LexicalGuard.GuardSites.fits
+    Cases.LexicalGuard.GuardSites.block_arm
+    Cases.LexicalGuard.GuardSites.branches
+    Cases.LexicalGuard.GuardSites.location
+    Cases.LexicalGuard.GuardSites.ranges
+    Cases.LexicalGuard.GuardSites.traversal
+    Cases.LexicalGuard.GuardSites.accepted
+    Cases.LexicalGuard.GuardSites.raw
+    Cases.LexicalGuard.GuardSites.events
+    Cases.LexicalGuard.GuardSites.safe_at
+    Cases.LexicalGuard.GuardSites.unsafe_at
+    Cases.LexicalGuard.GuardSites.touching
+    Cases.LexicalGuard.GuardSites.overlaps
+    Cases.LexicalGuard.composeAt
+    Cases.LexicalGuard.GuardSites.block_at
+    Cases.LexicalGuard.ActionSites.shape
+    Cases.LexicalGuard.ActionSites.placed
+    Cases.LexicalGuard.ActionSites.Placed.room
+    Cases.LexicalGuard.ActionSites.Placed.ranges
+    Cases.LexicalGuard.ActionSites.Placed.branches
+    Cases.LexicalGuard.ActionSites.Placed.traversal
+    Cases.LexicalGuard.ActionSites.accepted
+    Cases.LexicalGuard.SiteAgreement.two_steps
+    Cases.LexicalGuard.ActionSites.raw
+    Cases.LexicalGuard.ActionSites.events
+    Cases.LexicalGuard.ActionSites.safe_at
+    Cases.LexicalGuard.ActionSites.unsafe_at
+    Cases.LexicalGuard.ActionSites.valid_pair
+    Cases.LexicalGuard.ActionSites.overlaps
+    Cases.LexicalGuard.RecordSite.room
+    Cases.LexicalGuard.RecordSite.Room.width
+    Cases.LexicalGuard.RecordSite.Room.range
+    Cases.LexicalGuard.RecordSite.Room.local_fit
+    Cases.LexicalGuard.RecordSite.Room.literal_step
+    Cases.LexicalGuard.RecordSite.Room.read_step
+    Cases.LexicalGuard.Returns.fixed
+    Cases.LexicalGuard.Returns.placed
+    Cases.LexicalGuard.Returns.Placed.room
+    Cases.LexicalGuard.Returns.Placed.ranges
+    Cases.LexicalGuard.GuardSites.block_read
+    Cases.LexicalGuard.checked_record
+    Cases.LexicalGuard.Returns.Placed.branches
+    Cases.LexicalGuard.Returns.Placed.traversal
+    Cases.LexicalGuard.Returns.accepted
+    Cases.LexicalGuard.Returns.raw
+    Cases.LexicalGuard.Returns.events
+    Cases.LexicalGuard.Returns.safe_at
+    Cases.LexicalGuard.Returns.unsafe_at
+    Cases.LexicalGuard.Returns.valid_pair
+    Cases.LexicalGuard.Returns.overlaps
+    Cases.LexicalGuard.Returns.enclosed
+    Cases.LexicalGuard.Returns.Enclosed.init_room
+    Cases.LexicalGuard.Returns.Enclosed.room
+    Cases.LexicalGuard.Returns.Enclosed.ranges
+    Cases.LexicalGuard.Returns.Placed.enclosed
+    Cases.LexicalGuard.composeChoice
+    Cases.LexicalGuard.Returns.Enclosed.branches
+    Cases.LexicalGuard.Returns.Enclosed.traversal
+    Cases.LexicalGuard.Returns.accepted_at
+    Cases.LexicalGuard.ChoiceAgreement.two_steps
+    Cases.LexicalGuard.Returns.raw_at
+    Cases.LexicalGuard.Returns.safe_choice
+    Cases.LexicalGuard.Returns.unsafe_choice
+    Cases.LexicalGuard.Returns.valid_extents
+    Cases.LexicalGuard.Returns.invalid_extents
+    Cases.BlockAt.MethodSites.CorrespondsIn.reach_body
+    Cases.BlockAt.MethodSites.CorrespondsIn.safety_body
+    Cases.LexicalGuard.Returns.body_room
+    Cases.LexicalGuard.Returns.Enclosed.traverse_body
+    Cases.LexicalGuard.Returns.accepted_body
+    Cases.LexicalGuard.BodyAgreement.two_steps
+    Cases.LexicalGuard.Returns.raw_body
+    Cases.LexicalGuard.Returns.safe_body
+    Cases.LexicalGuard.Returns.unsafe_body
+    Cases.LexicalGuard.Returns.valid_bodies
+    Cases.LexicalGuard.Returns.invalid_bodies
+    Cases.LexicalGuard.Returns.decl_room
+    Cases.LexicalGuard.Returns.Enclosed.in_standard
+    Cases.LexicalGuard.Returns.Within.init_room
+    Cases.LexicalGuard.Returns.Within.room
+    Cases.LexicalGuard.Returns.Within.ranges
+    Cases.LexicalGuard.GuardSites.block_read_in
+    Cases.LexicalGuard.Returns.Within.branches
+    Cases.LexicalGuard.Returns.Within.traverse_decl
+    Cases.LexicalGuard.Returns.accepted_decl
+    Cases.LexicalGuard.MethodAgreement.outcome
+    Cases.LexicalGuard.MethodAgreement.two_steps
+    Cases.LexicalGuard.Returns.raw_decl
+    Cases.LexicalGuard.Returns.safe_decl
+    Cases.LexicalGuard.Returns.unsafe_decl
+    Cases.LexicalGuard.Returns.valid_decls
+    Cases.LexicalGuard.Returns.invalid_decls
+    Cases.BlockAt.MethodSites.CorrespondsIn.reach_file
+    Cases.BlockAt.MethodSites.CorrespondsIn.safety_file
+    Cases.LexicalGuard.Returns.file_room
+    Cases.LexicalGuard.FileAgreement.standard
+    Cases.LexicalGuard.Returns.accepted_file
+    Cases.LexicalGuard.MethodAgreement.asFile
+    Cases.LexicalGuard.FileAgreement.outcome
+    Cases.LexicalGuard.FileAgreement.two_steps
+    Cases.LexicalGuard.Returns.raw_file
+    Cases.LexicalGuard.Returns.safe_file
+    Cases.LexicalGuard.Returns.unsafe_file
+    Cases.LexicalGuard.FileAgreement.compare
+    Cases.LexicalGuard.Returns.move_file_iff
+    Cases.LexicalGuard.Returns.valid_surround
+    Cases.LexicalGuard.Returns.owner_window
+    Cases.LexicalGuard.Returns.adjacent_overlaps
+    Cases.BlockAt.MethodSites.selection_threshold
+    Cases.BlockAt.MethodSites.placed_threshold
+    Cases.BlockAt.MethodSites.realize_threshold
+    Cases.BlockAt.MethodSites.threshold_fits
+    Cases.BlockAt.MethodSites.threshold_fixed
+    Cases.BlockAt.MethodSites.threshold_eval
+    Cases.BlockAt.MethodSites.CorrespondsIn.reach_threshold
+    Cases.BlockAt.MethodSites.CorrespondsIn.safety_threshold
+    Cases.LexicalGuard.Returns.threshold_room
+    Cases.LexicalGuard.ThresholdAgreement.two
+    Cases.LexicalGuard.Returns.accepted_threshold
+    Cases.LexicalGuard.ThresholdPath.two
+    Cases.LexicalGuard.ThresholdAgreement.outcome
+    Cases.LexicalGuard.ThresholdAgreement.two_steps
+    Cases.LexicalGuard.FileAgreement.asThreshold
+    Cases.LexicalGuard.Returns.raw_threshold
+    Cases.LexicalGuard.Returns.loop_threshold
+    Cases.LexicalGuard.Returns.cross_threshold
+    Cases.LexicalGuard.ThresholdAgreement.predicates
+    Cases.LexicalGuard.Returns.threshold_window
+    Cases.LexicalGuard.interval_reach
+    Cases.LexicalGuard.Returns.cross_rows
+    Cases.LexicalGuard.Returns.cross_source
+    Cases.LexicalGuard.Returns.cross_typed
+    Cases.LexicalGuard.Returns.cross_invariant
+    Cases.LexicalGuard.Returns.cross_failure
+    Cases.LexicalGuard.Returns.cross_global
+    Cases.LexicalGuard.Returns.guard_fits
+    Cases.LexicalGuard.Returns.failure_window
+    Cases.LexicalGuard.Returns.offset_rows
+    Cases.LexicalGuard.Returns.offset_end
+    Cases.LexicalGuard.Returns.offset_expansion
+    Cases.LexicalGuard.Returns.offset_source
+    Cases.LexicalGuard.Returns.offset_typed
+    Cases.LexicalGuard.Returns.offset_top
+    Cases.LexicalGuard.Returns.offset_invariant
+    Cases.LexicalGuard.Returns.offset_global
+    Cases.LexicalGuard.bounded_stride
+    Cases.LexicalGuard.Returns.adjusted_fits
+    Cases.LexicalGuard.Returns.adjusted_rows
+    Cases.LexicalGuard.Returns.adjusted_complete
+    Cases.LexicalGuard.Returns.adjusted_edge
+    Cases.LexicalGuard.Returns.adjusted_stationary
+    Cases.LexicalGuard.Returns.stationary_pair
+    Cases.LexicalGuard.Returns.adjusted_clean
+    Cases.LexicalGuard.Returns.adjusted_safe
+    Cases.LexicalGuard.Returns.adjusted_typed_edge
+    Cases.LexicalGuard.Returns.stationary_typed
+    Cases.LexicalGuard.Returns.adjusted_failure
+    Cases.LexicalGuard.Returns.adjusted_global
+    Cases.LexicalGuard.ThreeArm.valid
+    Cases.LexicalGuard.ThreeArm.exact_target
+    Cases.LexicalGuard.ThreeArm.compared
+    Cases.LexicalGuard.ThreeArm.refused
+    Cases.LexicalGuard.ThreeArm.loaded
+    Cases.LexicalGuard.ThreeArm.reset
+    Cases.LexicalGuard.ThreeArm.enabled
+    Cases.LexicalGuard.ThreeArm.disabled
+    Cases.LexicalGuard.ThreeArm.changed
+    Cases.LexicalGuard.ThreeArm.mutant_reaches_one
+    Cases.LexicalGuard.ThreeArm.reachable
+    Cases.LexicalGuard.ThreeArm.safe_ir
+    Cases.LexicalGuard.ThreeArm.checked
+    Cases.LexicalGuard.ThreeArm.Dump.exact_tree
+    Cases.LexicalGuard.ThreeArm.Dump.exact_decode
+    Cases.LexicalGuard.ThreeArm.Dump.loaded
+    Cases.LexicalGuard.ThreeArm.Dump.distinct
+    Cases.LexicalGuard.ThreeArm.Dump.compared
+    Cases.LexicalGuard.ThreeArm.Dump.refused
+    Cases.LexicalGuard.ThreeArm.Dump.enabled
+    Cases.LexicalGuard.ThreeArm.Dump.disabled
+    Cases.LexicalGuard.ThreeArm.Dump.changed
+    Cases.LexicalGuard.ThreeArm.Dump.cover
+    Cases.LexicalGuard.ThreeArm.Dump.both
+    Cases.LexicalGuard.ThreeArm.Dump.safe_ir
+    Cases.LexicalGuard.ThreeArm.Dump.checked
+    Cases.LexicalGuard.ThreeArm.Dump.recognized
+    Cases.LexicalGuard.Returns.bind_choice
+    Cases.LexicalGuard.Returns.Within.preserves_arms
+    Cases.LexicalGuard.ThreeArm.translate_choice
+    Cases.LexicalGuard.ThreeArm.File.valid
+    Cases.LexicalGuard.ThreeArm.File.sizes
+    Cases.LexicalGuard.ThreeArm.File.distinct
+    Cases.LexicalGuard.ThreeArm.File.traversal
+    Cases.LexicalGuard.ThreeArm.File.agreement
+    Cases.LexicalGuard.ThreeArm.File.checked
+    Cases.LexicalGuard.ThreeArm.File.recognized
+    Cases.LexicalGuard.Returns.inferred
+    Cases.LexicalGuard.Returns.execute_adjusted
+    Cases.LexicalGuard.ThreeArm.translate_adjusted
+    Cases.LexicalGuard.ThreeArm.File.operand_bounds
+    Cases.LexicalGuard.ThreeArm.File.traversal_at
+    Cases.LexicalGuard.ThreeArm.File.agreement_at
+    Cases.LexicalGuard.ThreeArm.File.window
+    Cases.LexicalGuard.ThreeArm.File.rows_at
+    Cases.LexicalGuard.ThreeArm.File.stationary_at
+    Cases.LexicalGuard.ThreeArm.File.classified
+    Cases.LexicalGuard.ThreeArm.File.two
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.exact_program
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.loaded
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.pairs
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.descent
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.hit
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.failed
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.direct
+    Cases.LexicalGuard.ThreeArm.Dump.Descent.invariant
+    Cases.LexicalGuard.ThreeArm.File.descend
+    Cases.LexicalGuard.ThreeArm.File.underflow
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.loaded
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.compared
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.stream
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.successors
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.permit
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.start
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.predicate
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.zero
+    Cases.LexicalGuard.ThreeArm.Dump.Unary.invariant
+    Cases.LexicalGuard.ThreeArm.File.expansions
+    Cases.LexicalGuard.ThreeArm.File.ir_path
+    Cases.LexicalGuard.ThreeArm.File.classified_ir
+    Cases.LexicalGuard.ThreeArm.File.ir_reflect
+    Cases.LexicalGuard.ThreeArm.File.ir_iff
+    Cases.LexicalGuard.ThreeArm.File.max_excluded
+    Cases.LexicalGuard.ThreeArm.File.typed_iff
+    Cases.LexicalGuard.ThreeArm.File.reachable
+    Cases.LexicalGuard.ThreeArm.File.zero_boundary
+    Cases.LexicalGuard.ThreeArm.File.line_iff
+    Cases.LexicalGuard.ThreeArm.File.steps_iff
+    Cases.LexicalGuard.ThreeArm.File.end_iff
+    Cases.LexicalGuard.ThreeArm.File.finite
+    Cases.LexicalGuard.ThreeArm.File.failed_end
+    Cases.LexicalGuard.ThreeArm.File.finite_ir
+    Cases.LexicalGuard.ThreeArm.File.zero_escape
+    Cases.LexicalGuard.ThreeArm.File.named_results
+    Cases.LexicalGuard.ThreeArm.File.named_iff
+    Cases.LexicalGuard.ThreeArm.File.named_cases
+    Cases.LexicalGuard.ThreeArm.File.named_overlap
+    Cases.LexicalGuard.ThreeArm.File.local_ir
+    Cases.LexicalGuard.ThreeArm.File.end_replay
+    Cases.LexicalGuard.ThreeArm.File.first_return
+    Cases.LexicalGuard.ThreeArm.File.end_expansion
+    Cases.LexicalGuard.ThreeArm.File.fault_replay
+    Cases.LexicalGuard.ThreeArm.File.raw_endpoints
+    Cases.LexicalGuard.ThreeArm.File.fault_origin
+    Cases.LexicalGuard.ThreeArm.File.fault_named
+    Cases.LexicalGuard.ThreeArm.File.finite_fault
+    Cases.LexicalGuard.ThreeArm.File.fault_cases
+    Cases.LexicalGuard.ThreeArm.File.ir_cut
+    Cases.LexicalGuard.ThreeArm.File.positive_prefixes
+    Cases.LexicalGuard.ThreeArm.File.zero_predecessor
+    Cases.LexicalGuard.ThreeArm.File.prefix_iff
+    Cases.LexicalGuard.ThreeArm.File.fault_prefixes
+    Cases.LexicalGuard.ThreeArm.File.first_fault
+    Cases.LexicalGuard.ThreeArm.File.earliest_prefix
+    Cases.LexicalGuard.ThreeArm.File.earlier_safe
+    Cases.LexicalGuard.ThreeArm.File.first_named_state
+    Cases.LexicalGuard.ThreeArm.File.first_named_iff
+    Cases.LexicalGuard.ThreeArm.File.extract_named
+    Cases.LexicalGuard.ThreeArm.File.first_named
+    Cases.LexicalGuard.ThreeArm.File.Scan.source_hit
+    Cases.LexicalGuard.ThreeArm.File.Scan.ir_hit
+    Cases.LexicalGuard.ThreeArm.File.Scan.scan_some
+    Cases.LexicalGuard.ThreeArm.File.Scan.scan_none
+    Cases.LexicalGuard.ThreeArm.File.Scan.typed_first
+    Cases.LexicalGuard.ThreeArm.File.Scan.agreement
+    Cases.LexicalGuard.ThreeArm.File.Scan.none_on_path
+    Cases.LexicalGuard.ThreeArm.File.Scan.replay_reason
+    Cases.LexicalGuard.ThreeArm.File.Scan.earlier_local
+    Cases.LexicalGuard.ThreeArm.File.Scan.ordinary_first
+    Cases.LexicalGuard.ThreeArm.File.Scan.miss_replay
+    Cases.LexicalGuard.ThreeArm.File.Scan.witness
+    Cases.LexicalGuard.ThreeArm.File.Scan.from_replay
+    Cases.LexicalGuard.ThreeArm.File.Scan.least_replay
+    Cases.LexicalGuard.ThreeArm.File.Scan.replay_exists
+    Cases.LexicalGuard.ThreeArm.File.Scan.closed_iff
+    Cases.LexicalGuard.ThreeArm.File.Scan.closed_sound
+    Cases.LexicalGuard.ThreeArm.File.Scan.cover_iff
+    Cases.LexicalGuard.ThreeArm.File.Scan.cycle
+    Cases.LexicalGuard.ThreeArm.File.Scan.positive
+    Cases.LexicalGuard.ThreeArm.File.Scan.descent_fault
+    Cases.LexicalGuard.ThreeArm.File.Scan.counter_budget
+    Cases.LexicalGuard.ThreeArm.File.Scan.counter_sound
+    Cases.LexicalGuard.ThreeArm.File.Scan.exclusive
+    Cases.LexicalGuard.ThreeArm.File.Scan.alternatives
+    Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.keys
+    Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.Agrees
+    Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedRun
+    Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedRows
+    Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedVals
+    Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.CheckAt
+    Cases.ReceiverSafety.Flat.Recursive.FlatBudget.steps
+    Cases.ReceiverSafety.Flat.Recursive.FlatBudget.request
+    Cases.ReceiverSafety.Flat.Recursive.FlatBudget.keys
+    Cases.ReceiverSafety.Flat.Recursive.FlatBudget.Stable
+    Cases.ReceiverSafety.Flat.Recursive.FlatBudget.lowN
+    Cases.ReceiverSafety.Flat.Recursive.FlatBudget.Sees
+    Cases.ReceiverSafety.Flat.Recursive.FlatBudget.mutant
+    Number.recombine
+    Guard.recombine
+    Body.recombine
+    Body.budgets
+    Cases.BudgetAgreement
+    Cases.ReceiverSafety.Flat.Recursive.SiteChoices.resolve
+    Cases.ReceiverSafety.Flat.Recursive.SiteChoices.checked
+    ChoiceBridge.choice_excluded
+    Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.Forest.plan
+    """.split()
+    observations = """strict n=-1 -> [1], error=false
+    strict n=0 -> [], error=false
+    strict n=1 -> [], error=false
+    false n=0 -> [], error=false
+    true n=0 -> [1], error=false
+    overflow n=0 -> [], error=true
+    mixed n=0 -> [1], error=true
+    disabled n=0 -> [1], error=false
+    ordered n=2 -> [1, 2, 1, 3], error=true
+    constructor n=0 -> [], error=false
+    wildcard n=0 -> [1], error=false
+    short circuit n=0 -> [], error=false
+    underflow n=-9223372036854775808 -> [], error=true
+    minimum n=-9223372036854775807 -> [1], error=false
+    after error n=0 -> [1], error=true
+    strict unused let n=0 -> [], error=true
+    nearest binder n=7 -> [2], error=false
+    lexical n=7 -> [7], error=false
+    ordered repeat (trace, clean, named) = (true, true, true)
+    safe final (trace, clean, named) = (true, true, false)
+    reversed repeat (trace, clean, named) = (false, true, false)
+    endpoint 9223372036854775805 (trace, clean, named) = (true, true, true)
+    interior 9223372036854775805 (trace, clean, named) = (true, true, true)
+    endpoint 9223372036854775806 (trace, clean, named) = (true, true, true)
+    interior 9223372036854775806 (trace, clean, named) = (true, false, false)
+    endpoint 9223372036854775807 (trace, clean, named) = (true, true, true)
+    interior 9223372036854775807 (trace, clean, named) = (true, false, false)
+    forward reset (true, false, true, true, false)
+    forward single (true, true, true, true, true)
+    forward repeat (true, true, true, true, true)
+    forward branch (true, true, true, true, true)
+    forward safe last (true, false, true, true, false)
+    forward past violation (true, true, true, true, true)
+    forward wrong index (true, true, true, true, false)
+    forward missing edge (false, true, false, true, false)
+    forward free stutter (false, true, false, true, false)
+    forward mixed first (false, true, true, false, false)
+    forward mixed last (false, true, true, false, false)
+    forward mixed middle (false, true, true, false, false)
+    forward overflow one (true, true, true, true, true)
+    forward overflow one extended (false, true, false, false, false)
+    forward overflow two (true, true, true, true, true)
+    forward overflow two extended (false, true, false, false, false)
+    forward last repeat (true, true, true, true, true)
+    invariant shift [301,311)
+    invariant touch [298,305)
+    invariant wide [298,311)
+    iff direct (true, true, true, true)
+    iff ordered repeated (true, true, true, true)
+    iff earlier violation (true, true, true, true)
+    iff same labels different endpoint (false, true, true, false)
+    iff safe final (false, true, true, false)
+    iff index (false, true, true, false)
+    iff empty (false, false, true, false)
+    iff reset (false, true, true, false)
+    iff missing reset (false, false, true, false)
+    iff wrong direction (false, false, true, false)
+    iff unknown state (false, false, true, false)
+    iff unjustified stutter (false, false, true, false)
+    iff spurious later reset (false, false, true, false)
+    iff real self-edge (true, true, true, true)
+    iff non-integer origin (false, false, true, false)
+    iff non-integer reset (false, false, true, false)
+    iff non-integer head (false, false, true, false)
+    iff partial candidate first (false, true, false, false)
+    iff partial error first (false, true, false, false)
+    iff partial repeated (false, true, false, false)
+    iff partial single (false, true, false, false)
+    iff first sum endpoint (true, true, true, true)
+    iff first sum origin (false, false, false, false)
+    iff second sum endpoint (true, true, true, true)
+    iff second sum origin (false, false, false, false)
+    iff last valid repeat (true, true, true, true)
+    strict deadlock=true, error=false, replay=true
+    overflow deadlock=false, error=true, replay=true
+    mixed deadlock=false, error=true, replay=true
+    error first deadlock=false, error=true, replay=true
+    constructor deadlock=true, error=false, replay=true
+    wildcard deadlock=false, error=false, replay=false
+    endpoint enabled some (false, false, false) member=true clean=true replay=false
+    endpoint first dead some (true, false, false) member=true clean=true replay=true
+    endpoint false stutter none member=false clean=true replay=false
+    endpoint reversed none member=false clean=true replay=false
+    endpoint empty none member=false clean=true replay=false
+    endpoint wrong head none member=false clean=true replay=false
+    endpoint dirty endpoint some (false, true, false) member=true clean=true replay=true
+    endpoint dirty origin none member=true clean=false replay=true
+    endpoint dirty interior none member=true clean=false replay=true
+    endpoint repeat violation some (false, false, true) member=true clean=true replay=true
+    endpoint earlier violation some (false, false, false) member=true clean=true replay=false
+    endpoint overflow some (false, true, true) member=true clean=true replay=true
+    endpoint past overflow none member=false clean=false replay=false
+    before overflow n=0 -> [4, 1, 2, 1], error=false
+    surviving siblings n=1 -> [1, 2, 1], error=true
+    last fitting addition n=1 -> [4, 1, 2, 1], error=false
+    blocked after step n=1 -> [], error=false
+    endpoint failed at one some (false, true, false) member=true clean=true replay=true
+    endpoint direct two some (false, true, true) member=true clean=true replay=true
+    endpoint two via failure none member=true clean=false replay=true
+    endpoint repeat via failure none member=true clean=false replay=true
+    endpoint invented reset none member=false clean=true replay=false
+    endpoint last fitting origin some (false, false, false) member=true clean=true replay=false
+    endpoint two via clean some (false, true, true) member=true clean=true replay=true
+    endpoint repeat via clean some (false, false, false) member=true clean=true replay=false
+    endpoint two fits some (false, false, true) member=true clean=true replay=true
+    reachable failed (actual, exempt, denied, off) = (true, true, true, true)
+    reachable enabled (actual, exempt, denied, off) = (false, false, false, false)
+    reachable empty (actual, exempt, denied, off) = (true, false, true, false)
+    cycle reset n=0 -> [0, 1, 1], error=false
+    cycle return n=1 -> [0, 1, 1], error=false
+    cycle last fitting n=9223372036854775805 -> [0, 1, 1], error=false
+    cycle second overflow n=9223372036854775806 -> [], error=true
+    cycle first overflow n=9223372036854775807 -> [], error=true
+    changed sibling n=0 -> [0, 1, 2], error=false
+    reach gap n=0 -> [1], error=true
+    reachable empty n=1 -> [], error=false
+    endpoint real cycle some (false, false, false) member=true clean=true replay=false
+    endpoint unreachable overflow none member=false clean=true replay=false
+    endpoint unreachable violation none member=false clean=true replay=false
+    endpoint added violation some (false, false, true) member=true clean=true replay=true
+    endpoint survivor gap none member=true clean=false replay=true
+    safety cycle verify=true refute=false
+    safety sibling verify=false refute=true
+    safety survivor verify=false refute=true
+    safety empty verify=false refute=true
+    direct nested n=0 -> [0, 1, 0, 1], error=false
+    direct no implicit let n=9223372036854775807 -> [0, 1, 0, 1], error=false
+    direct changed sum n=0 -> [0, 2, 0, 1], error=false
+    direct overflow n=0 -> [0, 0, 1], error=true
+    direct last fitting n=1 -> [0, 9223372036854775807, 0, 1], error=false
+    endpoint direct invariant some (false, false, true) member=true clean=true replay=true
+    endpoint direct incomplete none member=true clean=false replay=true
+    direct closed verify=true refute=false
+    direct unsafe verify=false refute=true
+    direct overflow verify=false refute=true
+    direct depth 16 n=0 -> [1], error=false
+    direct eight arms n=0 -> [0, 1, 2, 3, 4, 5, 6, 7], error=false
+    direct rejected depth 17, overlapping sibling and ninth arm = true
+    receiver reset n=0 -> [0, 1], error=false
+    receiver duplicate n=1 -> [1, 1], error=false
+    receiver signed reset n=0 -> [-9223372036854775808, 1], error=false
+    receiver reached underflow n=-9223372036854775808 -> [1], error=true
+    receiver lower edge n=-9223372036854775807 -> [-9223372036854775808, 1], error=false
+    receiver below edge n=-9223372036854775808 -> [1], error=true
+    receiver upper edge n=9223372036854775806 -> [9223372036854775807, 1], error=false
+    receiver above edge n=9223372036854775807 -> [1], error=true
+    receiver bad sibling n=0 -> [0, 2], error=false
+    endpoint receiver second step some (false, false, true) member=true clean=true replay=true
+    endpoint receiver failure some (false, true, false) member=true clean=true replay=true
+    endpoint receiver dirty survivor none member=true clean=false replay=false
+    receiver stationary verify=true refute=false
+    receiver underflow verify=false refute=true
+    receiver sibling verify=false refute=true
+    receiver rejected corrupted owner, wrong field and out-of-range literals = true
+    ordered receiver [(128, 132), (128, 134), (137, 157), (128, 157), (121, 159), (192, 193), (185, 195)] errors=[true, false]
+    ordered receiver [(128, 129), (121, 131), (192, 196), (192, 198), (201, 221), (192, 221), (185, 223)] errors=[false, true]
+    literal first reset n=0 -> [1, 0], error=false
+    literal first duplicate n=1 -> [1, 1], error=false
+    literal first signed n=0 -> [1, -9223372036854775808], error=false
+    literal first underflow n=-9223372036854775808 -> [1], error=true
+    literal first upper edge n=9223372036854775806 -> [1, 9223372036854775807], error=false
+    literal first overflow n=9223372036854775807 -> [1], error=true
+    endpoint literal first failure some (false, true, false) member=true clean=true replay=true
+    endpoint literal first dirty survivor none member=true clean=false replay=false
+    literal first verdicts, corrupted second receiver and reversed placement checked = true
+    flat singleton n=1 -> [1], error=false
+    flat eight n=0 -> [1, 0, 0, 1, 0, 1, 1, 0], error=false
+    flat eighth violation n=0 -> [1, 0, 0, 1, 0, 1, 1, 2], error=false
+    flat middle reset n=0 -> [1, -9223372036854775808, 1], error=false
+    flat middle underflow n=-9223372036854775808 -> [1, 1], error=true
+    flat one overflow n=9223372036854775806 -> [1, 9223372036854775807, 0, 1], error=true
+    flat two overflows n=9223372036854775807 -> [1, 0, 1], error=true
+    flat n=-9223372036854775808 errors=[false, true, false]
+    flat n=9223372036854775806 errors=[false, false, false, true, false]
+    flat n=9223372036854775807 errors=[false, true, false, true, false]
+    endpoint flat middle failure some (false, true, false) member=true clean=true replay=true
+    endpoint flat dirty duplicate none member=true clean=false replay=false
+    flat eight verify=true refute=false
+    flat eighth verify=false refute=true
+    flat middle verify=false refute=true
+    flat ordered visits, both receiver hits, ninth arm, overlap and end checks = true
+    nested receiver reset n=0 -> [1, -9223372036854775808, 1, 0], error=false
+    nested receiver reached n=-9223372036854775808 -> [1, 1, 0], error=true
+    nested middle errors=[false, true, false, false]
+    endpoint nested receiver failure some (false, true, false) member=true clean=true replay=true
+    endpoint nested dirty survivor none member=true clean=false replay=false
+    nested one overflow n=9223372036854775806 -> [9223372036854775807, 1], error=true
+    nested two overflows n=9223372036854775807 -> [1], error=true
+    nested shifts n=9223372036854775806 errors=[false, true, false]
+    nested shifts n=9223372036854775807 errors=[true, true, false]
+    nested depth limit n=1 -> [1], error=false
+    nested safe n=0 -> [0, 1, 0], error=false
+    nested literal violation n=0 -> [0, 2, 0], error=false
+    nested steady verify=true refute=false
+    nested literal verify=false refute=true
+    nested underflow verify=false refute=true
+    nested depth verify=true refute=false
+    nested eighth arm n=0 -> [0, 0, 0, 0, 0, 0, 0, 0], error=false
+    nested recordings, receiver hits, depth, arity and containment checked = true
+    guarded reset n=0 -> [-3, 1], error=false
+    guarded reached underflow n=-3 -> [-3, 1], error=true
+    guarded second addition n=9223372036854775806 -> [-3, 1], error=true
+    guarded first addition n=9223372036854775807 -> [-3, 1], error=true
+    guarded n=0 errors=[false, false, false]
+    guarded n=-3 errors=[false, true, false]
+    guarded n=9223372036854775806 errors=[false, true, false]
+    guarded n=9223372036854775807 errors=[false, true, false]
+    endpoint guarded underflow some (false, true, false) member=true clean=true replay=true
+    endpoint guarded dirty survivor none member=true clean=false replay=false
+    guarded safe duplicate n=-3 -> [-3, 1, 1], error=false
+    guarded false suppresses overflow n=1 -> [-3, 1], error=false
+    guarded strict equality n=-2 -> [-3, 1], error=false
+    endpoint guarded enabled then disabled some (false, false, false) member=true clean=true replay=false
+    guarded unsafe shift n=-3 -> [-3, 2, 1], error=false
+    endpoint guarded named violation some (false, false, true) member=true clean=true replay=true
+    endpoint guarded no shortcut none member=false clean=true replay=false
+    guarded strict verify=true refute=false
+    guarded upper verify=true refute=false
+    guarded violation verify=false refute=true
+    guarded underflow verify=false refute=true
+    guarded recordings and both receiver hits checked = true
+    gated forest reset n=0 -> [-3, 1], error=false
+    gated forest underflow n=-3 -> [-3, 1, 1, 1], error=true
+    gated forest second sum n=9223372036854775806 -> [-3, 1], error=true
+    gated forest first sum n=9223372036854775807 -> [-3, 1], error=true
+    gated n=0 events=0 errors=[] matched=true
+    gated n=-3 events=3 errors=[false, true, false] matched=true
+    gated n=9223372036854775806 events=1 errors=[true] matched=true
+    gated n=9223372036854775807 events=1 errors=[true] matched=true
+    endpoint gated forest failure some (false, true, false) member=true clean=true replay=true
+    endpoint gated forest dirty survivor none member=true clean=false replay=false
+    gated forest duplicates n=-3 -> [-3, 1, 1, 1, 1], error=false
+    gated equality n=-2 -> [-3, 1], error=false
+    endpoint gated boundary some (false, false, false) member=true clean=true replay=false
+    gated non-strict mutation adds [1,-1,1] at -2 = true
+    gated forest shift violation n=-3 -> [-3, 1, 2, 1, 1], error=false
+    endpoint gated named violation some (false, false, true) member=true clean=true replay=true
+    gated reentry n=-5 -> [-3, -5, -1, 1], error=false
+    endpoint gated leaf reentry some (false, false, false) member=true clean=true replay=false
+    gated literal violation n=-3 -> [-3, 2, 1, 1], error=false
+    gated repeat verify=true refute=false
+    gated upper verify=true refute=false
+    gated literal verify=false refute=true
+    gated shift verify=false refute=true
+    gated error verify=false refute=true
+    gated recordings, both receivers, overlap and strict containment checked = true
+    twins reset n=0 -> [-3, 1], error=false
+    twins underflow n=-3 -> [-3, 1, 1], error=true
+    twins second sum n=9223372036854775806 -> [-3, 1], error=true
+    twins first sum n=9223372036854775807 -> [-3, 1], error=true
+    twins n=0 events=0 errors=[] matched=true
+    twins n=-3 events=2 errors=[false, true] matched=true
+    twins n=9223372036854775806 events=1 errors=[true] matched=true
+    twins reversed n=-3 -> [-3, 1, 1], error=true
+    twins n=-3 events=2 errors=[true, false] matched=true
+    twins two failures n=-9223372036854775808 -> [-3, -9223372036854775804, 1], error=true
+    twins n=-9223372036854775808 events=3 errors=[true, true, false] matched=true
+    endpoint twins failure some (false, true, false) member=true clean=true replay=true
+    endpoint twins dirty survivor none member=true clean=false replay=false
+    twins duplicates n=-3 -> [-3, 1, 1, 1], error=false
+    twins equality n=-2 -> [-3, 1], error=false
+    endpoint twins boundary some (false, false, false) member=true clean=true replay=false
+    twins non-strict mutation adds [2,-1] at -2 = true
+    twins violation n=-3 -> [-3, 1, 2, 1], error=false
+    endpoint twins named violation some (false, false, true) member=true clean=true replay=true
+    twins upper verify=true refute=false
+    twins shift verify=false refute=true
+    twins error verify=false refute=true
+    twins recordings, three receivers, overlap and fixed widths checked = true
+    recursive reset n=0 -> [-3, 1], error=false
+    recursive enabled n=-3 -> [-3, 1, 1, 1], error=true
+    recursive disabled n=-3 -> [-3, 1, 1, 1], error=false
+    recursive unreachable n=-4 -> [-3, 1, 1, 1], error=true
+    recursive outer blocks true inner n=0 -> [-3, 1], error=false
+    recursive b=-2 n=0 errors=[false, false] matched=true
+    recursive b=-2 n=-3 errors=[false, false, true, false, false] matched=true
+    recursive b=-3 n=-3 errors=[false, false, false, false] matched=true
+    recursive b=-3 n=-4 errors=[false, false, true, false, false] matched=true
+    endpoint recursive underflow some (false, true, false) member=true clean=true replay=true
+    endpoint recursive dirty survivor none member=true clean=false replay=false
+    endpoint recursive clean survivor some (false, false, false) member=true clean=true replay=false
+    endpoint recursive unreachable error none member=false clean=true replay=false
+    recursive inner mutation changes only error, outer adds duplicates = true
+    recursive deadlock n=0 -> [], error=false
+    endpoint recursive no enabled arm some (true, false, false) member=true clean=true replay=true
+    recursive two enabled n=0 -> [2], error=false
+    endpoint recursive named violation some (true, false, true) member=true clean=true replay=true
+    recursive disabled verify=true refute=false
+    recursive enabled verify=false refute=true
+    recursive deadlock verify=false refute=true
+    recursive deep verify=false refute=true
+    recursive nested depth=15 third depth=17
+    recursive recordings, receiver hits, placement, depth and range checked = true
+    guard reset n=0 -> [1, 1, 1], error=false
+    guard overflow n=1 -> [1, 1, 1], error=true
+    guard fits n=1 -> [1, 1, 1], error=false
+    guard outer blocks overflow n=2 -> [1, 1], error=false
+    guard takes body n=0 -> [1, 1, 2, 3, 1], error=false
+    guard equality n=1 -> [1, 1, 1], error=false
+    guard underflow n=-1 -> [1, 1, 1], error=true
+    arithmetic b=9223372036854775807 n=0 errors=[false, false, false] matched=true
+    arithmetic b=9223372036854775807 n=1 errors=[false, false, true, false] matched=true
+    arithmetic b=9223372036854775807 n=2 errors=[false, false] matched=true
+    arithmetic b=9223372036854775806 n=1 errors=[false, false, false] matched=true
+    arithmetic b=-1 n=0 errors=[false, false, false, false, false] matched=true
+    arithmetic b=-9223372036854775808 n=-1 errors=[false, false, true, false] matched=true
+    endpoint guard failed at first successor some (false, true, false) member=true clean=true replay=true
+    endpoint guard dirty survivor none member=true clean=false replay=true
+    endpoint guard clean survivor some (false, false, false) member=true clean=true replay=false
+    endpoint guard named violation some (false, false, true) member=true clean=true replay=true
+    arithmetic equality mutation enables both children = true
+    arithmetic fits verify=true refute=false
+    arithmetic overflow verify=false refute=true
+    arithmetic live verify=false refute=true
+    arithmetic recordings, receiver hits, placement and offset range checked = true
+    subtract reset n=0 -> [-2, -2, -2], error=false
+    subtract underflow n=-2 -> [-2, -2, -2], error=true
+    subtract exactly MIN n=-2 -> [-2, -2, -2], error=false
+    subtract MIN fits n=-1 -> [-2, -2, -2], error=false
+    subtract MIN fails n=0 -> [-2, -2, -2], error=true
+    subtract MIN skipped n=2 -> [-2, -2], error=false
+    subtract enabled n=0 -> [-2, -2, 2, 3, -2], error=false
+    subtract q=9223372036854775807 n=-2 errors=[false, false, true, false] matched=true
+    subtract q=9223372036854775806 n=-2 errors=[false, false, false] matched=true
+    subtract q=-9223372036854775808 n=-1 errors=[false, false, false] matched=true
+    subtract q=-9223372036854775808 n=0 errors=[false, false, true, false] matched=true
+    subtract q=1 n=0 errors=[false, false, false, false, false] matched=true
+    endpoint subtract reached failure some (false, true, false) member=true clean=true replay=true
+    endpoint subtract dirty repeat none member=true clean=false replay=true
+    endpoint subtract clean repeat some (false, false, false) member=true clean=true replay=false
+    endpoint subtract named violation some (false, false, true) member=true clean=true replay=true
+    subtract reversed operands, addition and negated MIN distinguished = true
+    subtract boundary verify=true refute=false
+    subtract underflow verify=false refute=true
+    subtract minimum verify=false refute=true
+    subtract recordings, receiver hits and both literal bounds checked = true
+    nested reset n=0 -> [1, 1, 1], error=false
+    nested intermediate overflow n=1 -> [1, 1, 1], error=true
+    nested skipped n=2 -> [1, 1], error=false
+    nested flat prefix overflow n=1 -> [1, 1, 1], error=true
+    nested disabled n=1 -> [1, 1, 1], error=false
+    nested enabled n=0 -> [1, 1, 2, 3, 1], error=false
+    nested equality n=1 -> [1, 1, 1], error=false
+    nested reversed n=0 -> [1, 1, 1], error=false
+    nested flat=false q=9223372036854775807 n=1 errors=[false, false, true, false] matched=true
+    nested flat=true q=9223372036854775807 n=1 errors=[false, false, true, false] matched=true
+    nested flat=false q=9223372036854775806 n=1 errors=[false, false, false] matched=true
+    nested flat=false q=0 n=0 errors=[false, false, false, false, false] matched=true
+    endpoint nested reached failure some (false, true, false) member=true clean=true replay=true
+    endpoint nested dirty repeat none member=true clean=false replay=true
+    endpoint nested clean repeat some (false, false, false) member=true clean=true replay=false
+    endpoint nested named violation some (false, false, true) member=true clean=true replay=true
+    nested reassociation loses the intermediate error = true
+    nested disabled verify=true refute=false
+    nested mixed verify=false refute=true
+    nested flat verify=false refute=true
+    nested mixed and flat writes, receiver and literal range checked = true
+    lexical shadow n=0 -> [1, 1, 2], error=false
+    lexical equality n=1 -> [1, 3], error=false
+    lexical disabled n=0 -> [1, 2], error=false
+    lexical failed n=1 -> [1, 3], error=true
+    lexical outer n=9223372036854775807 -> [], error=true
+    lexical block restore n=0 -> [1, 2, 2], error=false
+    lexical block equality n=1 -> [1, 3], error=false
+    lexical block overflow n=1 -> [1, 3], error=true
+    lexical events action n=0 errors=[false, false, false] matched=true
+    lexical events block n=0 errors=[false, false, false] matched=true
+    lexical events equality n=1 errors=[false, false, false] matched=true
+    lexical events failed n=1 errors=[false, true, false] matched=true
+    lexical events inner n=1 errors=[false, true, false] matched=true
+    lexical events outer n=9223372036854775807 errors=[true] matched=true
+    endpoint lexical reached failure some (false, true, false) member=true clean=true replay=true
+    endpoint lexical dirty repeat none member=true clean=false replay=true
+    endpoint lexical clean repeat some (false, false, false) member=true clean=true replay=false
+    endpoint lexical named violation some (false, false, true) member=true clean=true replay=true
+    lexical stale guard and leaked shadow distinguished = true
+    lexical action and block writes, local hits and range checked = true
+    pure restored n=0 -> [1, 2, 2], error=false
+    pure lifted n=0 -> [1, 3, 2], error=false
+    pure equality n=1 -> [1, 3], error=false
+    pure before overflow n=0 -> [1, 2], error=false
+    pure reached overflow n=1 -> [1, 3], error=true
+    pure outer overflow n=9223372036854775807 -> [], error=true
+    endpoint pure inner error some (false, true, false) member=true clean=true replay=true
+    endpoint pure survivor none member=true clean=false replay=true
+    endpoint pure clean sibling some (false, false, true) member=true clean=true replay=true
+    endpoint pure simultaneous some (false, true, true) member=true clean=true replay=true
+    pure lifted let and stale read change different returns = true
+    pure ordered error and exact named index = true
+    pure receiver and all return hits required = true
+    restoring reset n=0 -> [1, 0, 0], error=false
+    restoring loop n=1 -> [1, 1, 1], error=false
+    restoring unreachable MAX n=9223372036854775807 -> [], error=true
+    neighbor reset n=0 -> [1, 1, 1], error=false
+    neighbor step n=1 -> [1, 2, 2], error=false
+    neighbor violation n=2 -> [1, 3], error=false
+    endpoint restoring loop some (false, false, false) member=true clean=true replay=false
+    endpoint restoring excluded none member=false clean=true replay=false
+    endpoint neighbor violation some (false, false, true) member=true clean=true replay=true
+    restoring lifted let introduces named violation = true
+    restoring both reachable origins complete with enabled middle arm = true
+    moved shadow reset n=0 -> [1, 0, 0], error=false
+    moved shadow loop n=1 -> [1, 1, 1], error=false
+    moved shadow neighbor n=1 -> [1, 2, 2], error=false
+    moved shadow disabled n=2 -> [1, 3], error=false
+    moved shadow overflow n=1 -> [1, 3], error=true
+    endpoint moved shadow loop some (false, false, false) member=true clean=true replay=false
+    endpoint moved shadow violation some (false, false, true) member=true clean=true replay=true
+    moved shadow ordered error = true
+    moved shadow seven types and two resolutions relocated = true
+    moved shadow rejected three overlapping layouts = true
+    action sites reset n=0 -> [1, 0, 0], error=false
+    action sites restored n=1 -> [1, 1, 1], error=false
+    action sites outer overflow n=9223372036854775807 -> [], error=true
+    action sites witness n=1 -> [1, 2, 2], error=false
+    action sites disabled n=2 -> [1, 3], error=false
+    action sites inner overflow n=1 -> [1, 3], error=true
+    action sites error between surviving returns = true
+    endpoint action sites loop some (false, false, false) member=true clean=true replay=false
+    endpoint action sites violation some (false, false, true) member=true clean=true replay=true
+    action sites tight loop n=1 -> [1, 1, 1], error=false
+    action sites tight violation n=1 -> [1, 2, 2], error=false
+    action sites flattened sum and three return recordings = true
+    action sites five invalid boundaries rejected = true
+    wide returns reset n=0 -> [1, 0, 0], error=false
+    wide returns restored n=1 -> [1, 1, 1], error=false
+    wide returns witness n=1 -> [1, 2, 2], error=false
+    wide returns disabled n=2 -> [1, 3], error=false
+    wide returns overflow n=1 -> [1, 3], error=true
+    wide returns error between surviving records = true
+    endpoint wide returns loop some (false, false, false) member=true clean=true replay=false
+    endpoint wide returns violation some (false, false, true) member=true clean=true replay=true
+    compact returns loop n=1 -> [1, 1, 1], error=false
+    compact returns witness n=1 -> [1, 2, 2], error=false
+    compact returns MAX n=9223372036854775807 -> [], error=true
+    wide returns relocated all records and both local reads = true
+    wide returns six invalid placements rejected = true
+    early choice reset n=0 -> [1, 0, 0], error=false
+    early choice restored n=1 -> [1, 1, 1], error=false
+    early choice violation n=1 -> [1, 2, 2], error=false
+    early choice disabled n=2 -> [1, 3], error=false
+    late choice restored n=1 -> [1, 1, 1], error=false
+    late choice violation n=1 -> [1, 2, 2], error=false
+    late choice MAX n=9223372036854775807 -> [], error=true
+    late choice overflow n=1 -> [1, 3], error=true
+    late choice error between survivors = true
+    endpoint early choice loop some (false, false, false) member=true clean=true replay=false
+    endpoint late choice witness some (false, false, true) member=true clean=true replay=true
+    choice records past old boundaries = true
+    choice six invalid extents rejected = true
+    full body reset n=0 -> [1, 0, 0], error=false
+    full body restored n=1 -> [1, 1, 1], error=false
+    full body violation n=1 -> [1, 2, 2], error=false
+    short body restored n=1 -> [1, 1, 1], error=false
+    short body violation n=1 -> [1, 2, 2], error=false
+    short body disabled n=2 -> [1, 3], error=false
+    short body MAX n=9223372036854775807 -> [], error=true
+    short body overflow n=1 -> [1, 3], error=true
+    short body ordered error = true
+    endpoint short body loop some (false, false, false) member=true clean=true replay=false
+    endpoint full body witness some (false, false, true) member=true clean=true replay=true
+    short body both return lookups required = true
+    six invalid method bodies rejected = true
+    wide method reset n=0 -> [1, 0, 0], error=false
+    wide method restored n=1 -> [1, 1, 1], error=false
+    wide method violation n=1 -> [1, 2, 2], error=false
+    tight method restored n=1 -> [1, 1, 1], error=false
+    tight method violation n=1 -> [1, 2, 2], error=false
+    wide method disabled n=2 -> [1, 3], error=false
+    wide method MAX n=9223372036854775807 -> [], error=true
+    wide method overflow n=1 -> [1, 3], error=true
+    wide method ordered error = true
+    endpoint tight method loop some (false, false, false) member=true clean=true replay=false
+    endpoint wide method witness some (false, false, true) member=true clean=true replay=true
+    wide method both return lookups required = true
+    seven invalid declarations rejected = true
+    surround original restored n=1 -> [1, 1, 1], error=false
+    surround original violation n=1 -> [1, 2, 2], error=false
+    surround last owner n=1 -> [1, 2, 2], error=false
+    surround reset n=0 -> [1, 0, 0], error=false
+    surround restored n=1 -> [1, 1, 1], error=false
+    surround disabled n=2 -> [1, 3], error=false
+    surround MAX n=9223372036854775807 -> [], error=true
+    surround overflow n=1 -> [1, 3], error=true
+    surround ordered error = true
+    endpoint surround loop some (false, false, false) member=true clean=true replay=false
+    endpoint surround witness some (false, false, true) member=true clean=true replay=true
+    surround reset, invariant and local recordings required = true
+    surround six invalid boundaries rejected = true
+    endpoint bound loop one some (false, false, true) member=true clean=true replay=true
+    endpoint bound loop two some (false, false, false) member=true clean=true replay=false
+    endpoint bound cross two some (false, false, true) member=true clean=true replay=true
+    endpoint bound cross three some (false, false, false) member=true clean=true replay=false
+    endpoint bound reset zero some (false, false, true) member=true clean=true replay=true
+    bound duplicate n=1 -> [1, 1, 1], error=false
+    bound disabled n=2 -> [1, 3], error=false
+    bound MIN n=0 -> [1, 0, 0], error=false
+    bound MAX n=2 -> [1, 2, 2], error=false
+    bound strict n=9223372036854775807 -> [], error=true
+    bound mixed n=1 -> [1, 3], error=true
+    bound error between siblings = true
+    bound invalid neighbors rejected = true
+    endpoint cross prefix some (false, false, false) member=true clean=true replay=false
+    endpoint cross advance some (false, false, true) member=true clean=true replay=true
+    endpoint cross raised some (false, false, false) member=true clean=true replay=false
+    endpoint cross revisit some (false, false, false) member=true clean=true replay=false
+    endpoint cross invalid jump none member=false clean=true replay=false
+    cross equal n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    cross before n=9223372036854775805 -> [1, 9223372036854775806], error=false
+    cross guard n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    cross outer n=9223372036854775807 -> [], error=true
+    cross ordered guard failure = true
+    cross failed origin retains typed candidates = true
+    endpoint offset at reset some (false, true, false) member=true clean=true replay=true
+    endpoint offset dirty edge none member=true clean=false replay=true
+    endpoint offset before some (false, false, false) member=true clean=true replay=false
+    endpoint offset first some (false, true, false) member=true clean=true replay=true
+    endpoint offset beyond none member=true clean=false replay=true
+    offset equal n=0 -> [1, 1], error=false
+    offset enabled n=0 -> [1, 1, 1], error=false
+    offset negative n=9223372036854775806 -> [1, 9223372036854775807, 9223372036854775807], error=false
+    offset zero n=9223372036854775806 -> [1, 9223372036854775807], error=false
+    offset outer n=9223372036854775807 -> [], error=true
+    offset disabled n=0 -> [1, 1], error=false
+    offset overflow n=0 -> [1, 1], error=true
+    offset error between duplicates = true
+    offset signed endpoints = true
+    offset invalid neighbors rejected = true
+    endpoint stride repeated some (false, false, false) member=true clean=true replay=false
+    endpoint stride named some (false, false, true) member=true clean=true replay=true
+    endpoint stride neighbor some (false, false, false) member=true clean=true replay=false
+    endpoint stride guard some (false, true, false) member=true clean=true replay=true
+    endpoint stride dirty none member=true clean=false replay=true
+    endpoint stride descend some (false, true, false) member=true clean=true replay=true
+    endpoint stride ascend some (false, true, true) member=true clean=true replay=true
+    endpoint stride gap none member=false clean=true replay=false
+    stride restored n=0 -> [1, 0, 0], error=false
+    stride disabled n=1 -> [1, 1], error=false
+    stride overflow n=1 -> [1, 1], error=true
+    stride intermediate n=9223372036854775807 -> [], error=true
+    stride negative n=0 -> [1, -1, -1], error=false
+    stride minimum n=-9223372036854775807 -> [], error=true
+    stride maximum n=0 -> [], error=true
+    stride underflow n=0 -> [1, -1], error=true
+    stride underflow preserves typed candidates = true
+    stride invalid neighbors rejected = true
+    lift enabled n=0 -> [1, 0, 0], error=false
+    lift disabled n=1 -> [1, 1], error=false
+    lift constrained three-arm model passed = true
+    lift non-strict guard refused = true
+    lift dropped constraint refused = true
+    lift both IR paths reach one in order = true
+    lift reachable IR multiplicity differs = true
+    export enabled n=0 -> [1, 0, 0], error=false
+    export disabled n=1 -> [1, 1], error=false
+    export strict=true recognized, checked and replayed = true
+    export strict=false recognized, checked and replayed = true
+    export rejected constraint, slot, field, model and syntax substitutions = true
+    strict graph matches complete capture and inventory = true
+    file enabled n=0 -> [1, 0, 0], error=false
+    file disabled n=1 -> [1, 1], error=false
+    file initializer overflow n=9223372036854775807 -> [], error=true
+    file matched pairs passed and both crossed guards refused = true
+    unary range, recordings and strict-only capture match = true
+    unary restored n=0 -> [1, -1, -1], error=false
+    unary disabled n=2 -> [1, 1], error=false
+    unary intermediate n=9223372036854775807 -> [], error=true
+    unary underflow n=-9223372036854775808 -> [], error=true
+    unary guard overflow n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    unary largest operand n=0 -> [1, -9223372036854775806, -9223372036854775806], error=false
+    unary reachable failure n=-9223372036854775806 -> [], error=true
+    descent graph, IR, aligned and crossed lowering pairs = true
+    descent n=0 -> [1, -1, -1], error=false
+    descent n=1 -> [1, 0, 0], error=false
+    descent n=-9223372036854775807 -> [1, -9223372036854775808, -9223372036854775808], error=false
+    descent n=-9223372036854775808 -> [], error=true
+    descent IR underflow at MIN with invariant true, false at 2 = true
+    parameter five aligned, twenty crossed = true
+    parameter 0 n=0 -> [1, 1], error=false
+    parameter 0 n=1 -> [1, 2], error=false
+    parameter 3 n=0 -> [1, -2, -2], error=false
+    parameter 9223372036854775807 n=0 -> [1, -9223372036854775806, -9223372036854775806], error=false
+    parameter mixed n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    parameter initializer n=-9223372036854775806 -> [], error=true
+    parameter zero violates at 2, MAX underflows with invariant true = true
+    reflection n=9223372036854775805 -> [1, 9223372036854775806], error=false
+    reflection n=9223372036854775806 -> [1, 9223372036854775807], error=true
+    reflection n=9223372036854775807 -> [], error=true
+    reflection MAX-1 shared, MAX typed only with no raw successor = true
+    unary trace reset endpoint=some 0 admitted=true failure=some false
+    unary trace repeat endpoint=some 1 admitted=true failure=some false
+    unary trace ordered endpoint=some 1 admitted=true failure=some false
+    unary trace skipped endpoint=none admitted=false failure=none
+    unary trace false repeat endpoint=none admitted=false failure=none
+    unary trace malformed endpoint=none admitted=false failure=none
+    unary trace backwards endpoint=none admitted=false failure=none
+    unary trace empty endpoint=none admitted=false failure=none
+    unary trace final overflow endpoint=some (-9223372036854775806) admitted=true failure=some true
+    unary trace blocked endpoint=none admitted=false failure=none
+    unary trace alternate endpoint=some 1 admitted=true failure=some false
+    unary named violation (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named crossed (holds, error)=none witness=false wrongIndex=false
+    unary named skipped (holds, error)=none witness=false wrongIndex=false
+    unary named returned (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named repeat (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named stutter (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named overflow (holds, error)=some (true, true) witness=false wrongIndex=false
+    unary named escape (holds, error)=none witness=false wrongIndex=false
+    endpoint unary live some (false, false, false) member=true clean=true replay=false
+    endpoint unary violating some (false, false, true) member=true clean=true replay=true
+    endpoint unary failed some (false, true, false) member=true clean=true replay=true
+    endpoint unary blocked none member=false clean=false replay=false
+    endpoint unary crossed none member=false clean=true replay=false
+    unary end n=9223372036854775806 raw=[1, 9223372036854775807] error=true deadlock=false
+    unary end n=-9223372036854775808 raw=[] error=true deadlock=false
+    endpoint unary fits MIN some (false, false, false) member=true clean=true replay=false
+    endpoint unary from MIN some (false, true, false) member=true clean=true replay=true
+    endpoint unary early underflow some (false, true, false) member=true clean=true replay=true
+    endpoint unary wrong stride none member=false clean=true replay=false
+    endpoint unary past failure none member=false clean=false replay=false
+    endpoint unary other arm some (false, false, false) member=true clean=true replay=false
+    endpoint unary reset repeat some (false, false, false) member=true clean=true replay=false
+    endpoint unary named only some (false, false, true) member=true clean=true replay=true
+    unary named through MIN prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named through MIN prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named through MIN final (holds, error)=some (true, true) witness=false wrongIndex=false
+    unary named blocked after MIN prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named blocked after MIN prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named blocked after MIN prefix 3 (holds, error)=some (true, true) witness=false wrongIndex=false
+    unary named blocked after MIN final (holds, error)=none witness=false wrongIndex=false
+    unary named overlap precursor prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named overlap precursor prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named overlap precursor prefix 3 (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named overlap precursor final (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named returned twice prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named returned twice prefix 2 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named returned twice prefix 3 (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary named returned twice prefix 4 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named returned twice final (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named loop prefix 1 (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary named loop final (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary prefix MAX-2 violates safe before the guard error at MAX-1
+    unary named first exact (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary earliest exact found=true length=some 3
+    unary named first multiple (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary earliest multiple found=true length=some 3
+    unary named first repeated (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary earliest repeated found=true length=some 4
+    unary named first return (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary earliest return found=true length=some 3
+    unary named first crossed (holds, error)=none witness=false wrongIndex=false
+    unary earliest crossed found=false length=none
+    unary named first stable (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary earliest stable found=false length=none
+    unary named first fault (holds, error)=some (true, true) witness=false wrongIndex=false
+    unary earliest fault found=false length=none
+    unary named first reset only (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary earliest reset only found=false length=none
+    unary named first delayed (holds, error)=some (false, false) witness=true wrongIndex=false
+    unary earliest delayed found=true length=some 4
+    unary named first late recovery (holds, error)=some (true, false) witness=false wrongIndex=false
+    unary earliest late recovery found=true length=some 4
+    unary named first broken tail (holds, error)=none witness=false wrongIndex=false
+    unary earliest broken tail found=true length=some 3
+    unary named first gap (holds, error)=none witness=false wrongIndex=false
+    unary earliest gap found=false length=none
+    unary named first fault escape (holds, error)=none witness=false wrongIndex=false
+    unary earliest fault escape found=false length=none
+    unary named first empty (holds, error)=none witness=false wrongIndex=false
+    unary earliest empty found=false length=none
+    unary witness recovery named=true ordinary=true last=false fault=false
+    unary witness revisit named=true ordinary=true last=true fault=false
+    unary witness at end named=true ordinary=true last=true fault=false
+    unary witness stutter named=false ordinary=false last=false fault=false
+    unary witness expansion only named=false ordinary=true last=true fault=true
+    unary witness reset named=false ordinary=false last=false fault=false
+    unary converse same endpoint lengths=[5, 3] found=true last=true
+    unary converse consecutive lengths=[5, 4, 3] found=true last=true
+    unary converse recovered lengths=[9, 8, 7, 5, 4] found=true last=false
+    unary converse only final lengths=[3] found=true last=true
+    unary converse stutter lengths=[] found=false last=false
+    unary converse only fault lengths=[] found=false last=true
+    unary cover cycle admitted=true miss=true expanded=true holds=true closed=true pass=true
+    unary cover reordered repeat admitted=true miss=true expanded=true holds=true closed=true pass=true
+    unary cover empty set admitted=true miss=true expanded=true holds=true closed=false pass=false
+    unary cover missing reset admitted=true miss=true expanded=true holds=true closed=false pass=false
+    unary cover missing successor admitted=true miss=true expanded=true holds=true closed=false pass=false
+    unary cover empty path admitted=false miss=true expanded=true holds=true closed=true pass=false
+    unary cover bad edge admitted=false miss=true expanded=true holds=true closed=true pass=false
+    unary cover same sample admitted=true miss=true expanded=true holds=true closed=false pass=false
+    unary cover named admitted=true miss=false expanded=true holds=false closed=false pass=false
+    unary cover fault admitted=true miss=true expanded=false holds=true closed=false pass=false
+    unary dual safe edges=0 budget=0 cover=true witness=false
+    unary dual safe incomplete edges=0 budget=3 cover=false witness=false
+    unary dual named short edges=2 budget=1 cover=false witness=false
+    unary dual named exact edges=2 budget=2 cover=false witness=true
+    unary dual symbolic bound edges=9223372036854775808 budget=3 cover=false witness=false
+    unary dual MAX edges=1 budget=1 cover=false witness=true
+    unary dual MIN short edges=2 budget=1 cover=false witness=false
+    unary dual MIN exact edges=2 budget=2 cover=false witness=true
+    unary dual past MIN edges=1 budget=2 cover=false witness=true
+    unary dual remainder edges=3 budget=4 cover=false witness=true
+    budget nested n=-9223372036854775807 -> [-9223372036854775808, -9223372036854775808], error=true
+    budget nested n=-1 -> [-2, -3, -2], error=false
+    budget nested n=0 -> [], error=false
+    budget nested n=9223372036854775807 -> [], error=true
+    budget flat n=0 -> [7, -2, 2, 7, -1], error=false
+    budget flat n=-9223372036854775807 -> [7, 2, 7, -9223372036854775808], error=true
+    budget flat mutant kept ordered rows and lost only the error""".splitlines()
+    mutation = "mutant admitted exactly the additional boundary transition 0 -> 1 on these inputs"
+
+    # Reuse, budgets and guarded choices have fixed inventories.
+    # Check exact sets including empty ones, independent of printed order.
+    reuse = {}
+    for required, names in [
+        (set(), """
+        ForestSelection.unique
+        ForestSelection.body_iff
+        ForestSelection.duplicate_control
+        ForestSelection.prefix_control
+        StateEntry.ret_singleton
+        ParamReturn.parameter_control
+        Cases.Reuse.Arms.nil
+        Cases.ReceiverSafety.Flat.Recursive.CutExample.firstGroup
+        Cases.ReceiverSafety.Flat.Recursive.CutExample.secondGroup
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.steps
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.children
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.steps
+        Cases.ReceiverSafety.Flat.Recursive.GuardPath.here
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.steps
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.pick
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.literals
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.shifts
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.erased
+        Cases.ReceiverSafety.Flat.Recursive.surround
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.leaves
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.kids
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.steps
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.pick
+        Cases.ReceiverSafety.Flat.Recursive.splice
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.withLeaves
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.middle
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.twice
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.withMiddle
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.pairs
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.splitActions
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Site
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.rebuild
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.roundTrip
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.nil
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.keep
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.group
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Ready
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Grouping
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.typed_flat
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.literal
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.shift
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.mixedArms
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.nestedArms
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.edits
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.swapped
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.dropped
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.testDepth
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.nil
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.leaf
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.guard
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.group
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.nil
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.keep
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.guard
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.group
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.refl
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.inside
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.changes
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.light
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Stage
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.originalSite
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.innerSite
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.outerSite
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.editsAtDepth
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.swapKids
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.dropDup
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.dropMiddle
+        Cases.ReceiverSafety.Flat.Recursive.ReplayJoin.join_stable
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.firstEdit
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.sharedEdit
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.lastEdit
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.padding
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.erase
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.typedOnly
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Chain
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Chain.nil
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Chain.cons
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Block
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.edits
+        """),
+        ({"propext"}, """
+        ParamReturn.pick_independent
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_marks
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_append
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Stable.at_stage
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Packed.wrapAll
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.wrap
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.wrap
+        """),
+        # Lean 4.37 uses Classical.choice in list indexing and sparse matches.
+        ({"propext", "Classical.choice"}, """
+        Cases.ReceiverSafety.Flat.Recursive.GuardPath
+        Cases.ReceiverSafety.Flat.Recursive.GuardPath.step
+        Cases.ReceiverSafety.Flat.Recursive.locate
+        Cases.ReceiverSafety.Flat.Recursive.sourceFrame
+        Cases.ReceiverSafety.Flat.Recursive.targetFrame
+        Cases.ReceiverSafety.Flat.Recursive.edit
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.stale_widths
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Restarts
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.segmented
+        """),
+        ({"propext", "Quot.sound"}, """
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_returns
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.uniqueTarget
+        Cases.ReceiverSafety.Flat.Recursive.FlatBudget.uniqueSource
+        Cases.ReceiverSafety.Flat.Recursive.FlatBudget.readRows
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.maxDepth_le
+        """),
+        ({"propext", "Classical.choice", "Quot.sound"}, """
+        Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.append
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.replay_eq
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.grouped
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.grouped_guard
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.mono
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped.mono
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.at_budget
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_events
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.guarded_choice
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.occurrence_control
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.guard_control
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.singleton_return
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_append
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_returns
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_inspect
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_eval
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.depth_control
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.ordered
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.fold
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.preserves
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_choice
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_labels
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_depth_control
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_guard_control
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.select_labels
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.shape_labels
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.preserves
+        Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.overflow_control
+        ChoiceBridge.add_term
+        ChoiceBridge.check_term
+        ChoiceBridge.wrap
+        ChoiceBridge.gate_arm
+        ChoiceBridge.Arms.render
+        ChoiceBridge.receiver_bind_block
+        ChoiceBridge.stepActOf_receiver_block
+        ChoiceBridge.capture_step_block
+        ChoiceBridge.translate
+        ChoiceBridge.translate_preserves
+        ChoiceBridge.Plan.derive
+        ChoiceBridge.Plan.preserves
+        ChoiceBridge.Arms.valid_bounds
+        ChoiceBridge.translate_preserves_of_valid
+        StateEntry.selected_input
+        StateEntry.receiver_has_no_extra
+        StateEntry.named_context
+        StateEntry.Input.enter
+        StateEntry.selected_state_entry
+        StateEntry.record_width
+        StateEntry.old_return_width
+        StateEntry.complete_return
+        StateEntry.literal_return
+        StateEntry.width_control
+        InlineResolution.Found.read
+        InlineResolution.wrong_instance
+        InlineResolution.dispatch
+        InlineResolution.Layouts.params
+        InlineResolution.Ready.lookup
+        InlineResolution.resolve
+        InlineResolution.free_call
+        InlineResolution.self_call
+        InlineResolution.missing_receiver
+        InlineResolution.missing_signature
+        InlineResolution.shifted_method
+        InlineResolution.shifted_eval
+        InlineResolution.overflow_control
+        MixedActuals.name_separate
+        MixedActuals.translate_value
+        MixedActuals.evaluate_value
+        MixedActuals.Scope.retains
+        MixedActuals.keeps_push
+        MixedActuals.failure_sticks
+        MixedActuals.bind_mixed
+        MixedActuals.int_layouts
+        MixedActuals.mixed_method
+        MixedActuals.order_control
+        ParamReturn.visible_push
+        ParamReturn.visible_after
+        ParamReturn.lookup_after
+        ParamReturn.reads_after
+        ParamReturn.param_term
+        ParamReturn.body_result
+        ParamReturn.after_args
+        ParamReturn.realized
+        ParamReturn.return_method
+        ForestSelection.onNext_iff
+        ForestSelection.atNext_iff
+        ForestSelection.selected_iff
+        ForestSelection.prefix_exit
+        ForestSelection.prefix_run
+        ForestSelection.prepare
+        ForestSelection.prepared_iff
+        Cases.ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.translate_preserves_of_selected_forest
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_control
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.shiftedForm
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.construct
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.budgetBody
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.caller
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.tested
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Budget.mixedControl
+        Cases.ReceiverSafety.Flat.Recursive.FlatBudget.construct
+        Cases.ReceiverSafety.Flat.Recursive.FlatBudget.rebuilt
+        Cases.ReceiverSafety.Flat.Recursive.FlatBudget.caller
+        Cases.ReceiverSafety.Flat.Recursive.FlatBudget.observe
+        Cases.ReceiverSafety.Flat.Recursive.FlatBudget.control
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestLift
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestControl
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestFits
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestAll
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl
+        Cases.Trace.allBudgets
+        Cases.ReceiverSafety.Flat.Recursive.SiteChoices.allBudgets
+        Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes.translate_preserves_of_forest
+        Cases.Reuse.segment
+        Cases.Reuse.Cuts
+        Cases.Reuse.Arms
+        Cases.Reuse.Arms.cons
+        Cases.Reuse.Arms.cuts
+        Cases.Reuse.Arms.drop
+        Cases.Reuse.Arms.slice
+        Cases.Reuse.retained_arms
+        Cases.Reuse.retained_cuts
+        Cases.ReceiverSafety.Flat.Recursive.compose
+        Cases.ReceiverSafety.Flat.Recursive.CutExample.request
+        Cases.ReceiverSafety.Flat.Recursive.CutExample.control
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.request
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.Sees
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.control
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.dropped_error
+        Cases.ReceiverSafety.Flat.Recursive.Guarded
+        Cases.ReceiverSafety.Flat.Recursive.Guarded.mk
+        Cases.ReceiverSafety.Flat.Recursive.Guarded.condition
+        Cases.ReceiverSafety.Flat.Recursive.Guarded.children
+        Cases.ReceiverSafety.Flat.Recursive.retained_guard
+        Cases.ReceiverSafety.Flat.Recursive.Guarded.slice
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.request
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.runSource
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.runTarget
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.Sees
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.control
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.dropped_error
+        Cases.ReceiverSafety.Flat.Recursive.Along
+        Cases.ReceiverSafety.Flat.Recursive.Along.here
+        Cases.ReceiverSafety.Flat.Recursive.Along.step
+        Cases.ReceiverSafety.Flat.Recursive.retained_path
+        Cases.ReceiverSafety.Flat.Recursive.Along.slice
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.request
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.Seen
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.control
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.short_circuit
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.dropped_error
+        Cases.ReceiverSafety.Flat.Recursive.rebuildSource
+        Cases.ReceiverSafety.Flat.Recursive.rebuildTarget
+        Cases.ReceiverSafety.Flat.Recursive.Along.reconstruct
+        Cases.ReceiverSafety.Flat.Recursive.reconstructed_step
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.request
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.Seen
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.control
+        Cases.ReceiverSafety.Flat.Recursive.Along.replacement
+        Cases.ReceiverSafety.Flat.Recursive.replacement_step
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.regroup
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.repeat_failure
+        Cases.ReceiverSafety.Flat.Recursive.Along.reopen
+        Cases.ReceiverSafety.Flat.Recursive.successive_step
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.staggered
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.observe
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.Preserved
+        Cases.ReceiverSafety.Flat.Recursive.FiniteEdits.finite_step
+        Cases.ReceiverSafety.Flat.Recursive.RebuildExample.finite_round_trip
+        Cases.ReceiverSafety.Flat.Recursive.PathExample.masked_history
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Ready.run
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.source_tail
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.target_tail
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.Grouping.observe_eq
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.stable
+        Cases.ReceiverSafety.Flat.Recursive.Regroup.regroup_step
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.mixed_history
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.discriminate_regrouping
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.test_run
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.guard_run
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.tail
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Target.run
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped.observe_eq
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.stable
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.guarded_step
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.guarded_history
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.depth_controls
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped.observe_mono
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Forest.lower_bound
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.test_boundary
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.child_boundary
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.reuse_eight
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.Grouped.agree
+        Cases.ReceiverSafety.Flat.Recursive.GuardedRegroup.history_step
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.stage_bounds
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.unequal_depths
+        Cases.ReceiverSafety.Flat.Recursive.NestedExample.reject_mutations
+        Cases.ReceiverSafety.Flat.Recursive.ReplayJoin.split
+        Cases.ReceiverSafety.Flat.Recursive.ReplayJoin.split_step
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.mixed_split
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.empty_split
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Chain.extend
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.Chain.compose
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.restarts
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.segmented_eq
+        Cases.ReceiverSafety.Flat.Recursive.ReplaySegments.repeated_step
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.repeated_mixed
+        Cases.ReceiverSafety.Flat.Recursive.SliceExample.repeated_empty
+        """),
+    ]:
+        for name in names.split():
+            if name in reuse:
+                sys.exit(f"Duplicate Reuse audit: {name}")
+            reuse[name] = required
+    audits.extend(reuse)
+
+    if len(reuse) != 321 or len(set(audits)) != 1603 or len(set(observations)) != 709:
+        sys.exit("Incomplete preservation checklist")
+    prefix = "Pipeline.Surface.Tr.Fragment.Preservation."
+    allowed = {"propext", "Classical.choice", "Quot.sound"}
+    expected = Counter(prefix + name for name in audits)
+    expected.update(observations + [mutation])
+    seen = Counter()
+    mismatches = []
+    for line in sys.stdin:
+        print(line, end="")
+        line = line.rstrip("\n")
+        if line.startswith(prefix):
+            name, _, deps = line.partition(": ")
+            if not (deps.startswith("[") and deps.endswith("]")):
+                sys.exit(f"Malformed axiom audit: {line}")
+            used = [] if deps == "[]" else deps[1:-1].split(", ")
+            if not set(used) <= allowed:
+                sys.exit(f"Unexpected axiom: {line}")
+            required = reuse.get(name.removeprefix(prefix))
+            if required is not None and Counter(used) != Counter(required):
+                mismatches.append(f"Expected {sorted(required)} for {name}, got {deps}")
+            line = name
+        seen[line] += 1
+    if mismatches:
+        sys.exit("\n".join(mismatches))
+    if seen != expected:
+        sys.exit(f"Missing: {expected - seen}\nUnexpected: {seen - expected}")
+    print(f"Verified {len(audits)} preservation audits, {len(observations)} observations and the guard mutation")
+    '
+    lake env lean -j1 scripts/MatchFuel.lean | awk '
+        { print }
+        /^match fuel: 4928 cases, 3299 retained, [0-9]+ added, 0 lost$/ { ok = 1 }
+        END { exit !ok }
+    '
+    echo "Built and audited Pipeline.Surface.Tr.Preservation.ChoiceForest and Pipeline.Surface.Tr.Preservation.ChoiceBounds"
+    echo "Built and audited Pipeline.Surface.Tr.Preservation.SelectedForest"
+    echo "Built and audited Pipeline.Surface.Tr.Preservation.StateEntry and Pipeline.Surface.Tr.Preservation.HelperArgs"
+    echo "Built and audited Pipeline.Surface.Tr.Preservation.InlineResolution"
+    echo "Built and audited Pipeline.Surface.Tr.Preservation.MixedActuals"
+    echo "Built and audited Pipeline.Surface.Tr.Preservation.ParamReturn"
+    echo "Built and audited Pipeline.Surface.Tr.Preservation.PrefixSelection"

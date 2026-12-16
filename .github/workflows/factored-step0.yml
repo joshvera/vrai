@@ -1,0 +1,49 @@
+name: Experimental explicit search baseline
+on:
+  workflow_dispatch:
+  # Dispatch needs the file on main; until it merges, a push to this branch runs it.
+  push:
+    branches: [codex/factored-step0]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GIT_NO_REPLACE_OBJECTS: "1"
+    defaults:
+      run:
+        working-directory: research/factored-step0
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - name: Prepare one private target
+        run: |
+          echo "STEP0_TARGET=$(mktemp -d "$RUNNER_TEMP/step0.XXXXXXXX")" >> "$GITHUB_ENV"
+          rustup toolchain install 1.97 --profile minimal
+      - name: Build and check controls
+        run: |
+          mkdir -p "$STEP0_TARGET/evidence"
+          just factored-sanity | tee "$STEP0_TARGET/evidence/sanity.log"
+          just --no-deps factored-seeds | tee "$STEP0_TARGET/evidence/seeds.log"
+          just factored-provenance
+      - name: Measure interleaved searches
+        env:
+          STEP0_PANEL: hosted
+          STEP0_RUNNER: ${{ runner.environment }}
+        run: |
+          just --no-deps factored-step0
+          just factored-load
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factored-step0-${{ github.sha }}
+          path: ${{ env.STEP0_TARGET }}/evidence
+          if-no-files-found: error
+      - name: Publish decision after evidence upload
+        if: success()
+        run: cat "$STEP0_TARGET/evidence/panel/summary.md" >> "$GITHUB_STEP_SUMMARY"

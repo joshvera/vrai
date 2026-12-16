@@ -1,0 +1,76 @@
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 6.94s
+1299aa350c6f42c073c1cdd318af2b149810db9799dc208a753b8fffe94571ab  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+5 tests, 0 benchmarks
+
+running 5 tests
+test factored::controls::factored_commit ... ok: distinct=90 generated=319 depth=9 exit=0
+ok depth=1 frontier=1 cumulative=4 generated=4
+ok depth=2 frontier=3 cumulative=12 generated=15
+ok depth=3 frontier=8 cumulative=28 generated=44
+ok depth=4 frontier=16 cumulative=51 generated=104
+ok depth=5 frontier=23 cumulative=72 generated=188
+ok depth=6 frontier=21 cumulative=85 generated=260
+ok depth=7 frontier=13 cumulative=89 generated=302
+ok depth=8 frontier=4 cumulative=90 generated=315
+ok depth=9 frontier=1 cumulative=90 generated=319
+gap: distinct=6 generated=6 depth=3 exit=150
+once: distinct=42 generated=75 depth=5 exit=150
+ok
+test factored::controls::factored_differentials ... m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=10
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=0 generated=0 depth=0 exit=150
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=2 generated=3 depth=2 exit=12
+m: distinct=1 generated=1 depth=1 exit=12
+m: distinct=4 generated=4 depth=4 exit=12
+m: distinct=2 generated=2 depth=2 exit=12
+m: distinct=2 generated=2 depth=2 exit=12
+m: distinct=1 generated=1 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=1
+m: distinct=1 generated=1 depth=1 exit=11
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=3 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=3
+m: distinct=1 generated=3 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=3
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=1 depth=1 exit=150
+m: distinct=1 generated=2 depth=1 exit=0
+m depth=1 frontier=1 cumulative=1 generated=2
+ok
+test factored::controls::factored_jit_parent_order ... false: Report { distinct: 3, generated: 3, depth: 2, elapsed: 624µs, outcome: InvariantViolated { name: "State::avoid_two", trace: [State { action: None, args: [], fields: [Int(0)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(2)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+true: Report { distinct: 3, generated: 3, depth: 2, elapsed: 625.333µs, outcome: InvariantViolated { name: "State::avoid_three", trace: [State { action: None, args: [], fields: [Int(1)] }, State { action: Some(ActionId(1)), args: [], fields: [Int(3)] }] }, unchecked: [], search: Some(SearchStats { seen: Plain, distinct_by_depth: [2] }), witnesses: [] }
+ok
+test factored::controls::factored_order_and_removed_candidate ... m: distinct=3 generated=3 depth=2 exit=12
+m: distinct=3 generated=3 depth=2 exit=12
+ok
+test factored::controls::factored_ring_every_subset ... 64/64 exact ring subsets, early and delayed
+bag: distinct=6 generated=7 depth=6 exit=0
+bag depth=1 frontier=1 cumulative=2 generated=2
+bag depth=2 frontier=1 cumulative=3 generated=3
+bag depth=3 frontier=1 cumulative=4 generated=4
+bag depth=4 frontier=1 cumulative=5 generated=5
+bag depth=5 frontier=1 cumulative=6 generated=6
+bag depth=6 frontier=1 cumulative=6 generated=7
+bag: distinct=3 generated=4 depth=3 exit=12
+ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 101 filtered out; finished in 0.07s
+

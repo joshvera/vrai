@@ -1,0 +1,11 @@
+   Compiling spock_engine v0.15.0 (/Users/vera/github/vrai/.worktrees/codex/factored-spike/spock/crates/spock_engine)
+    Finished `gate` profile [optimized] target(s) in 28.34s
+483139bd9f1229364b32bd66888df1c2fa8fdab2fe03805ab6c21dcfbf660d80  /private/tmp/factored-spike.DCfjCg/target/gate/deps/spock_engine-395f2ccc7eefce4a
+2 tests, 0 benchmarks
+
+running 2 tests
+test factored::refusals::factored_image_alone_blocks_dispatch ... ok
+test factored::refusals::factored_settings_are_independently_refused ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 107 filtered out; finished in 0.02s
+

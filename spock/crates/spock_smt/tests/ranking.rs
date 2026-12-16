@@ -240,12 +240,12 @@ impl State {
 }
 model procs {
     init = State::init; next = State::next; deadlock = false;
-    fairness = [all p: Proc { weakly_fair(|s: State| s.step(p)) }, weakly_fair(State::far)];
+    fairness = [all p: Proc { weakly_fair(fn(s: State) { s.step(p) }) }, weakly_fair(State::far)];
     invariants = [State::bounded];
     properties = [State::live];
     rankings = [ranking(State::live, [(State::left, State::far)])];
 }
-model others { ..procs; fairness = [all p: Proc { weakly_fair(|s: State| s.other(p)) }, weakly_fair(State::far)]; }
+model others { ..procs; fairness = [all p: Proc { weakly_fair(fn(s: State) { s.other(p) }) }, weakly_fair(State::far)]; }
 "#;
 
 #[test]

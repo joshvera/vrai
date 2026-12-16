@@ -1,0 +1,16 @@
+type E = | A { x: Bool } | B
+struct S { e: E }
+impl S {
+    action start() -> S { S { e: B } }
+    action step(self) -> S {
+        let __s = self.e;
+        match A {
+            A => S { e: __s },
+            _ => S { e: A },
+        }
+    }
+    fn allowed(self) -> Bool { true }
+    fn safe(self) -> Bool { self.e == B }
+}
+spec behavior { init = S::start; next = S::step; }
+model demo { spec = behavior; constraints = [S::allowed]; invariants = [S::safe]; }

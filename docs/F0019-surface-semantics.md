@@ -79,6 +79,188 @@ bounds independently of what the current translator happens to accept.
 typed model for validated pairs. Neither proposed result by itself verifies the Rust parser,
 source graph export or execution of the binary.
 
+### Experimental whole-model composition (#248)
+
+[Whole.combined](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Extension.lean)
+proves that a graph satisfying `Whole.Valid` and `Covered Actions Tests` passes
+the recording frontend, `trFull` and `accept`. The resulting typed model satisfies
+[Retains](../formal/Pipeline/Pipeline/Surface/Tr/FragmentComplete.lean).
+It uses the selected init and next actions, one constraint and one invariant,
+their names and deadlock checking. The request plan permits an explicit true
+deadlock setting or the default. It excludes other settings, even empty
+fairness lists. No extra or ignored requests remain.
+
+[Valid](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Frame.lean) requires one file,
+one model without a base, one explicit spec and one record with field `n: Int`.
+It checks declarations, placement and the effective requests independently of
+translation. It also requires successful `Surface.Check.checkModel` with recording,
+an effect-free context and agreement of specific checker tables with the source.
+Deriving those facts from raw syntax alone remains open. Extra helper declarations
+are allowed. Coverage concerns the selected bodies and their called helpers.
+
+The closed initializer constructs the record from an i64 literal. The other
+entries take a moved receiver and have a single tail expression. The next action
+can mix finite integer choices and calls to declared action methods under nested
+alternatives. Calls use the `S` layout, integer literal or shifted-field arguments
+and a body accepted by the scalar body builder. The two tests can independently
+use scalar guards or integer membership in a filtered or unfiltered comprehension.
+The entry budget is 1000, with each descent charged by the grammar. Body and
+scalar builders start at depth 16. This judgment does not use the older
+`Fragment.Valid` size metric. The result makes no claim about choice errors
+or successor semantics. The translator and its handling of errors are unchanged.
+
+In `formal/Pipeline`, `experimental-preservation` includes `experimental-whole-model`.
+It audits the proofs and runs the mixed example and a missing-resolution control.
+[Example.instanceOf](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Example.lean)
+proves the example's selection and body coverage conditional on the frontend run,
+table facts and builder checks. The concrete run is an executable observation.
+`whole-model-census` takes the path to `surface_ast_dump`, compares the parsed
+fixture to the Lean graph and matches exported model names against the inventory.
+
+At `d909990f`, **0 of 264** corpus models qualify. The first failing
+[necessary conditions](../formal/Pipeline/Pipeline/Surface/Tr/Whole/Census.lean)
+were file count (43), model list (142), spec count (66) and record layout (13).
+The last group contains twelve multi-field records and one record whose only
+field is `pc`. No model reached body analysis. The census stops for
+individual analysis if a model passes all these preliminary checks.
+
+**Lexical binding (#387).** Helper arguments read the caller's locals even
+after translation has introduced earlier formals. The inliner reserves a
+prefix disjoint from live target names, including aliases, the receiver and
+locals needed when suspended callers resume. Nested actions inherit those
+reservations without inheriting the caller's source lookup table. A recursive
+call unpacks its arguments from a temporary whose name contains `$`, outside
+the source identifier alphabet.
+Resolution and recursion still use the original function key. Quantifiers
+translate their domain in the outer scope and give a shadowing binder a
+fresh target. In [capture.spock](../formal/Pipeline/scripts/capture.spock),
+the second argument of `fair(1, x)` must read the quantified 7.
+[capture-relay.spock](../formal/Pipeline/scripts/capture-relay.spock)
+reads that 7 after a nested action binds its own `x`.
+[capture-recursive.spock](../formal/Pipeline/scripts/capture-recursive.spock)
+returns 7 even with a formal named `__args`. The `experimental-fragment`
+recipe evaluates these next and fairness actions. The Pipeline recipe
+`binder-graphs` takes the path to `surface_ast_dump` and compares the corpus
+against the translator at `d8c90c30`. It reports exact matches separately
+from changes to bound names and checks that both captured fairness cases
+fail the comparison.
+
+The integer guard proofs distinguish a fresh quantifier binding from
+locals retained in the enclosing scope. [Domains.outerRead](../formal/Pipeline/Pipeline/Surface/Tr/Domains/Universal.lean)
+preserves the original target of each unrelated local using its recorded
+resolution, lookup and type. The `experimental-binders` recipe checks
+`all x in 0..=1 { x < y }` with an outer `x = 12`. The same translated
+term returns true for `y = 2` and false for `y = 1`.
+
+Effect substitution puts the suspended workload under handler bindings.
+The translator reserves the handler's hidden names for init, next and
+fairness, including nested actions. Both translation and the direct reading
+check `wfB` and `fwfB` before exposing the substituted model. In
+[capture-effect.spock](../formal/Pipeline/scripts/capture-effect.spock),
+`experimental-fragment` checks that both readings clear node 0 while
+the handler sends to node 1. It also checks that a typed collision in
+either next or fairness prevents a direct reading.
+
+**Experimental graph batches (#248).** [Whole2.combined](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Composition.lean)
+runs `accept` in input order and pairs every output with the corresponding
+source request. [Job.original](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Batch.lean)
+uses `Whole.combined` unchanged. The second case checks each selected model
+against its original graph. A claim about one model gives no guarantee for
+an unchecked sibling. Files, models and specs can coexist. A model selects
+one spec, possibly imported, or supplies its actions directly.
+
+[Selection](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Selection.lean)
+requires the checked entries to agree with a model without a base. The new
+plan consists of qualified init and next references in order and an optional
+deadlock flag. It checks the declarations, recording sites, spec lookup and
+owning unit. [Kept](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Model.lean)
+fixes both translated actions, deadlock, state spelling and all remaining
+metadata. It allows no ignored setting or extra predicate.
+
+[Mixed layouts](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Layout.lean)
+use #379. Integers, booleans and nullary variants do not generate implicit
+range predicates. The initializer currently supports integer and Boolean
+literals, with one write per field in any order. Next can return the receiver.
+For a single integer field it can also match the field against integer
+patterns and a final wildcard. Arms can nest unbound alternatives, return the
+receiver, or call a method constructing the record from an integer parameter.
+This is translation coverage only. Choice errors and successor semantics
+are unchanged.
+
+[Pair.both](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Pair.lean)
+covers two models using different specs from a second file. The two
+initializers differ in order and values. The deadlock settings differ too.
+[Plant.admitted](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Plant.lean)
+covers `specs/fair_recovery.spock plant`, including all three calls to
+`State::move_to`. The theorem leaves unused declarations in place.
+Both results require the recording checker run and explicit table facts.
+The executable checks observe these inputs and the parser agreement.
+None of the proofs assumes translator success.
+
+The [controls](../formal/Pipeline/scripts/Whole2Test.lean) run with
+`experimental-whole-batch` under `experimental-preservation`. For the full
+census, `whole-model-refusals` takes the matching `surface_ast_dump` path
+and a JSONL output path in `formal/Pipeline`. It checks the two-file fixture
+and the complete plant graph against the parser and removes a helper
+resolution to check that translation fails. Of 264 inventory models,
+**one** survives the two-action filter and has a coverage witness. The two
+imported test models are outside the inventory.
+
+The [diagnostic](research/whole_model.py) records all applicable baseline
+structural refusals and feature families per model. It follows effective
+settings and reachable helper bodies. The 229 spec-count refusals comprise
+214 without a declared spec and 15 with multiple specs. Two more models
+declare a spec but supply inline actions. Counts overlap across columns.
+The old record test rejects 190 layouts and 74 record counts.
+There are 168 multiple-model and 43 multi-file cases.
+
+For planning, count each distinct feature family once and exclude the 104
+models with observed ignored requests. Enumerate unions of requirements
+through cost 19. An optimal bundle needs no feature outside the union of
+the models it unlocks. These are projections at the diagnostic's granularity.
+They do not establish sufficiency, translation cost or a theorem for the
+other models.
+
+| Families | Maximum projected models | Example |
+| --- | ---: | --- |
+| 7 | 1 | `sums_even.mc` (stateless) |
+| 8 | 1 | `fair_recovery.plant` or `die_hard.die_hard` (stateful) |
+| 11 | 2 | `hour_clock.hc` and `hc2` |
+| 13 | 3 | `ab_correctness.two_data`, `asynch_interface.three_data`, `channel.three_data` |
+| 15 | 4 | Previous three plus `die_hard.die_hard` |
+| 17 | 5 | Add `hour_clock.hc` |
+| 19 | 6 | Add `hour_clock.hc2` |
+
+**Experimental action calls (#249).** [ActionComposition](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionComposition.lean)
+evaluates positional integer arguments in the caller and runs one resolved helper body
+in a fresh scope. The state has one integer field, `n`. Receiver methods use the Body
+builder. Free actions return a parameter in a record. The source declaration at each
+site must agree with the checker’s resolution and declaration tables.
+[ActionForest](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/ActionForest.lean)
+composes these calls under nested binder-free choices and leading `require` statements.
+For a selected receiver step it proves translation and equality of ordered successors
+and the error bit, including overflow. The examples supply checker entries directly.
+This leaves parser acceptance, derivation of those entries and recursive calls open.
+The `experimental-preservation` recipe checks these proofs.
+
+**Experimental first-match actions (#249).** [FirstMatch.dispatch](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/MatchDispatch.lean)
+aligns the source's first written match with the translator's branch for each
+nullary constructor. The arm list must cover the tags, possibly with a final
+wildcard. A selected arm that runs `require false` produces no successors and
+no error. A later wildcard cannot run in its place.
+[FirstMatch.preserves](../formal/Pipeline/Pipeline/Surface/Tr/Preservation/MatchPreservation.lean)
+lifts this result to a single integer field and a constructor path at the head
+of `S::step`. It needs matching source and checker lookups and evidence for
+each arm body. The `experimental-preservation` recipe exercises real checker
+recordings on synthetic two- and three-tag trees. Deriving the recordings
+from arbitrary accepted graphs remains open.
+
+The result preserves the selected body's ordered candidates and error bit.
+If a nested choice mixes candidates and errors, Lean retains both in its raw
+result and rejects expansion on error. Serial Spock search stops at the first
+error, as described in the [scope ledger](research/scope-ledger.md). This
+theorem makes no claim about serial search order.
+
 ### C4 review cases
 
 **Fairness.** Support weak and strong fairness with a `changes:` view
@@ -323,6 +505,25 @@ The note follows RFD0001, and the engine where RFD0001 is silent; each is a reco
    exhaustive with it (above).
 9. Constants are evaluated once, before anything else; an erroring constant fails the model.
 
+### Experimental integer collections (#249)
+
+The [collection proofs](../formal/Pipeline/Pipeline/Surface/Tr/Collections/Image.lean)
+use the finite interval binder's ordered enumeration and lexical extension.
+For a single named integer binder, the source image keeps each selected body
+value in order. A failed filter or selected body fails the image. Sets sort
+and deduplicate the result. A map comprehension with the binder as key pairs
+each distinct key with its own unfiltered value, including repeated values.
+An integer sequence literal evaluates every element and retains positions
+and duplicates. Indexing starts at zero. Missing keys, negative positions
+and positions at or beyond the length give evaluation errors.
+
+The theorems assume the scalar layout, local checker facts and bounded scalar
+derivations in related environments. They connect the source operations to
+the typed translator and evaluator. Frontend acceptance, IR lowering and
+engine execution remain separate obligations. The Pipeline recipe
+`experimental-preservation` runs `experimental-collections` for the concrete
+translation controls and axiom audit.
+
 ### Explicit initialization (#170)
 
 For `pipeline verdict`, a checked model without declared or inherited behavior checks its
@@ -339,6 +540,34 @@ disagreement observed on another backend still fails the comparison unless expli
 allowed, and the report records which backends timed out.
 
 ## The differential
+
+For Spock 0.18, `Check.checkStatic` widens static typing for the 13 models in
+`fee_split_rational`, `fp_drift_vs_rational`, `protocol_frames`, `quorum_rational`,
+`token_bucket_rational` and `wait_for_deadlock`. D0 and D0.5 check the scalar types,
+contextual decimal literals, operations and relation endpoints used there. An accepted
+type says nothing about rounding, arithmetic results or the edges a closure reaches.
+
+Proved and certified scope is unchanged. Proof and contract entry points keep the
+narrow checker. The new scalar types have no proof layout, and the existing erasure
+and certificate refusals still apply.
+
+The [refusal ledger](../ci/elab_refused.txt) records those 13 models and the seven
+below. None earns agreement credit. CI flags a listed model if it becomes comparable
+or disappears from the corpus.
+
+| Experimental-language exclusions | First proof translation refusal |
+| --- | --- |
+| `escrow_ghost` · `conserved_escrow`, `leaked_fee` | Struct destructuring in a `let` binding |
+| `generic_pipeline` · `calibrated_batch`, `unclipped_gain` | Generic function `map_seq<A, B>` |
+| `order_pipeline` · `unchecked_discount`, `validated_orders` | Type arguments on `Result<Int, Reject>` |
+
+**Concrete translation needs a bound (`MAX_ATTEMPTS`).** The
+[`ddmin_unbounded` model](../spock/specs/ddmin.spock#L579) leaves constants symbolic.
+The concrete translator checks every file-level constant and stops at `MAX_ATTEMPTS`.
+Rust takes the inductive proof path and finds integer overflow in `State::subset_hit`.
+The expression `(idx + 1) * best_len` can exceed the signed 64-bit range before
+division. The model deliberately leaves sizes unbounded. It does not declare an
+expected overflow.
 
 Phase A (no M3 dependency):
 
@@ -840,6 +1069,28 @@ Josh decided (Dec 11) to replace `elab` by the translator, with the verdicts tha
 the kernel moved to compiled checking, since `check`'s string-keyed hash maps do not reduce in
 the kernel. That cutover is done (below), and so is (B), in the form below.
 
+**Translation fuel (experimental, #249).** Temporaries that used to depend on fuel now
+use lexical depth and a role prefixed by `$`, outside the source identifier alphabet.
+Flat matches use `$m` for the remaining sum and `$p` for a bound payload, so source locals
+named `__m` or `__p` remain visible in arm bodies.
+
+A speculative match or comprehension retries only after a completed refusal. Exhaustion
+propagates, so increasing the budget cannot switch one successful translation to another.
+For a flat expression match, `matchChain` walks the constructor list structurally. Each
+branch gets the same budget. In both expressions and steps, `fieldLets` builds payload
+projections without spending the arm body's fuel. At the 1,000 units used by `stepIn`,
+a wildcard match still fits after 496 ordinary lets and a `Some(y) => 1 + 1` arm fits
+after 495. The `experimental-preservation` recipe also checks generated matches against
+the budgets accepted at `1943249e` before the fuel changes.
+
+`Tr/Fuel.lean` proves that increasing fuel preserves the exact `trBlock` and `trBlockA` result
+for every success and every refusal except exhaustion. This includes the `blockTr` action
+specialization. For a recorded `Body` with its `Layout`, `Body.uniform` gives one action for
+all sufficient depth and fuel pairs. In related environments the ordered rows and error bit
+are stable, including on arithmetic errors. The independent source evaluator also reports
+depth exhaustion as an error, so this depth claim requires a sufficient starting depth.
+The minima in `Body.budgets` are for derivations. The translator may succeed earlier.
+
 **The cutover (implemented, Dec 11).** The typed translator is the only front end; `Elab.lean`
 is deleted. A `Frontend` (`Surface/Meaning.lean`) carries what a verdict reads of a file (the
 model, effect form, refinements, the diff's reading, the symmetric model and refinements,
@@ -1110,5 +1361,5 @@ error.
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it. This is not the semantic scope (see "What may be relied on").
 
-- [#158](https://github.com/joshvera/vrai/issues/158): the Lean checker and translator refuse the spock 0.16 features (closures, match guards, `?`, generic fns, `#ghost`, floats, `Char`, `String`). #131 is parked.
+- [#158](https://github.com/joshvera/vrai/issues/158): proof translation still excludes closures, match guards, `?`, generic fns, `#ghost`, floats, `Char` and `String`. The differential checks a subset statically. #131 is parked.
 - [#175](https://github.com/joshvera/vrai/issues/175): no temporal claim inventory across the corpus yet (requested claims, omissions, slow models), and no new temporal operators.

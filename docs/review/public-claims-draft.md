@@ -1,15 +1,16 @@
 # Proposed public guarantees · #86
 
-**Draft for Josh Vera. No sign-off.** Vrai `c3ce108c7e980d62400bcb0543adba4910813ad7`.
+**Draft for Josh Vera. No sign-off.** Local Vrai `origin/main` at `b6941261834f606c7b8f46737684cdbeb38e430a`.
 
 C1 distinguishes safety from specific failures. C2 gives stabilization under weak fairness.
 C3 maps fair runs and identifies when they exist. C4 defines the accepted source model.
-C5 transfers safety from checked IR. C6 transfers invariants and, with progress assumptions,
-liveness. C7 rules out false alarms for simulated drivers. C8 records historical bounded
-redb checks against a store that permits arbitrary recovery values.
+C5 transfers safety from checked IR. C6 gives the conditions for transferring effect verdicts.
+C7 rules out false alarms for simulated drivers. C8 records three bounded redb checks
+against the corrected store.
 
 **Reading order for Josh.** Start with C4 and C5 to fix the meaning of the inputs, then
-read C1–C3 and C6–C7. Revisit C8 after the corrected certificate evidence arrives.
+read C1–C3 and C6–C7. For C8, compare the corrected evidence with the
+historical excerpts and the pending pin update.
 The bold sentences are proposed copy. The evidence below supplements the
 [reading packet](headline-claims.md). Only a human can sign [REVIEW.md](../../REVIEW.md).
 
@@ -48,6 +49,8 @@ requires separate evidence.**
 - `Proofs/Elab.lean` contrasts one and two processes in lost update. The Rust/Lean
   verdict differential includes the overwritten booking in `ci/verdicts_quick.txt`.
   CI selection alone gives no theorem and a Rust diagnostic needs its own witness.
+  [#273](https://github.com/joshvera/vrai/issues/273) tracks the open end-to-end
+  guarantee for arbitrary files checked by the released binary.
 
 ## C2 · Stabilization
 
@@ -90,7 +93,7 @@ closure ensures such runs exist when the model admits an initial state.**
   failure from two controls. `Proofs/ConstrainedRefine.lean`'s `pruned_fairC` and
   `pruned_engine_none` show why unrestricted enabledness can change the answer.
 
-## C4 · Source meaning after #127
+## C4 · Source meaning
 
 **For an ordinary model accepted from an exported source graph, Lean establishes
 that the translated model is well typed and supplies the meaning used for verdicts.**
@@ -116,6 +119,10 @@ and all translated properties holding on fair runs. Safety alone allows gaps.
 The mixed and unclosed fixtures in `formal/Pipeline/scripts/temporal.spock` exercise
 these boundaries. `ci/elabdiff.py` compares elaboration against exported IR on bounded
 reachable states and samples. Refusals and inconclusive comparisons supply no agreement.
+The [#271 baseline](../../research/translation-gaps/README.md) gives 264 accepted
+models and 41 untranslated temporal requests in 33 models. Translation
+completeness ([#248](https://github.com/joshvera/vrai/issues/248)) and semantic
+preservation ([#249](https://github.com/joshvera/vrai/issues/249)) remain open.
 
 ## C5 · Lowering
 
@@ -130,8 +137,9 @@ admitted state and local checks over IR reachability. `IRLocal` includes only th
 model's own step properties. Neither reverse transfer nor transfer of reported IR
 violations follows.
 
-`ci/lowercheck_proved.txt` lists 188 expected acceptances at this base. Refusals
-and matches from the experimental normalizer have no such guarantee. Applying this to
+The #271 baseline counts 188 passing proved checks and 76 unproved pairs,
+including 45 matches from the experimental normalizer alone. Only a passing
+proved check supplies the validation premise for transfer. Applying this to
 a file relies on pairing its actual exports. `ci/walkdiff.py` samples Rust walks
 against Lean. Neither those comparisons nor Rust printing `ok` establishes `IRSafe`.
 
@@ -181,39 +189,46 @@ operations and supplied observations. Fuel exhaustion gives no answer.
 `E/EffectAnswer.lean`'s `verdict_answers` covers listed, loop-free actions and handlers.
 
 [F0022](../F0022-in-process-driving.md) reports matching cache traces across four
-bindings for 100 seeds on each of two models. This cannot establish Rust conformance,
-absence of false acceptance of real executions, complete transport or full trace
-termination. Without an explicit end marker (#159), a truncated stream can look complete.
+bindings for 100 seeds on each of two models. The frozen clean-walk runs add
+six S60 and twelve D60/W60 cases with complete observations and rejecting
+corruption controls. Experimental failure capture and the pending offline
+reader supply a separate line of evidence. See the [replay findings](findings.md#capture-and-offline-replay)
+for the scope and remaining gaps. These runs supply no Lean simulation for a
+concrete Rust adapter or driver. Stream completion is a separate obligation.
+Without an explicit end marker ([#159](https://github.com/joshvera/vrai/issues/159)),
+a truncated stream can look complete.
 
-## C8 · Historical redb evidence (pending: redb certificates being rebuilt in redb8)
+## C8 · Bounded redb model crash safety
 
-**Historical Lean certificate checks covered bounded redb models against a two-key
-store whose crash rule permits recovery of an arbitrary pair of values.**
+**Proposed for Josh.** At testbed `890601b`, the three bounded redb models
+below refine `store::main` through `State::as_store`. After a crash,
+recovery serves either the previous durable pair or the interrupted write
+retained in the down state.
 
-At testbed [4fe6f53](https://github.com/joshvera/conformance-testbed/tree/4fe6f535acebe1cfb04239606b2497d62ad8f519/specs/redb),
-`store.spock` updates both keys together. Durable commits and integrity checks update
-`dur`, halt preserves it and open restores it. But `next` supplies arbitrary values
-to `crash`, which can retain the old pair or install those values without identifying
-an interrupted write. In `redb.spock`, `as_store` reads history at the primary or
-recovered index. The eviction-enabled `cert` declares refinement with three versions
-and deadlock checking disabled throughout.
+| Model | Disk | VMAX / NV | IR-bound Lean chunks |
+|---|---|---|---|
+| `cert_noevict` | Reorder without early eviction | 3 / 3 | 16/16 passed |
+| `cert5` | Reorder without early eviction | 5 / 2 | 16/16 passed |
+| `cert_strict` | Strict, which ignores evictions | 3 / 3 | 16/16 passed |
 
-The [historical report](https://github.com/joshvera/conformance-testbed/blob/4fe6f535acebe1cfb04239606b2497d62ad8f519/eval/redb/README.md)
-records pre-eviction checks at testbed `ea85613` and `3012440`. It calls the
-three-version Reorder case `cert_noevict` (then named `cert`) and also reports
-`cert_strict` (both with three values) and `cert5` (five versions, two values).
-Two wrong mappings failed.
-Separately, at `8ccdb07`, neither set of 4,800 clean Reorder walks was rejected.
-The default and small caches exposed 21 and 22 of 22 seeded faults respectively.
-These observations and bounded checks establish no general crash guarantee for redb.
-The packet records that even a torn store passed. Testbed #44 (`327384b`) subsequently
-exposed the interrupted write in the down state and tightened the page-write rule.
-The corrected certificate rerun belongs to `redb8` and remains pending. No historical pass carries over.
+The [corrected runs](redb-reproduction.md#corrected-runs) used the compiled
+Lean checker on the exported IR. VMAX bounds version IDs. NV counts values
+per key, including absence. The passes rely on the compiled checker,
+source-to-IR translation and the binding to the intended IR. They supply
+bounded certificate evidence about these models. A per-file kernel theorem
+about the source would require a separate result
+([F0014](../F0014-effects-and-certificates.md)).
 
-Trust boundary for these historical checks: they ran the compiled `spockcert` chunk checker
-against an embedded IR export. That trusts the checker's compilation, the source-to-IR
-translation and the binding of each certificate to its intended export. The runs produced
-no per-file Lean theorem, so a pass is not a kernel-checked statement about the `.spock`
-source ([F0014](../F0014-effects-and-certificates.md), lines 440 to 455).
+In the [historical excerpts](headline-claims.md#c8-redb-model-crash-safety-under-reordering-without-early-eviction-or-on-a-strict-disk)
+at testbed `4fe6f53`, the crash action could choose arbitrary recovery
+values. Testbed [#44](https://github.com/joshvera/conformance-testbed/pull/44)
+retains the interrupted write in the down state and tightens the page-write
+rule. Spock rejects the torn-pair and missing-page controls under the
+corrected spec.
 
-**Status: pending.** The redb certificates are being rebuilt (`redb8`). C8 is not for publication as historical evidence; it will be revised and published after the corrected rerun lands and Josh signs it.
+**Pending.** [#259](https://github.com/joshvera/vrai/issues/259) tracks
+re-pinning the excerpts and reconciling the property ledger. Testbed
+[PR 48](https://github.com/joshvera/conformance-testbed/pull/48) proposes
+bounding the eviction-enabled Reorder case. The branch reports a Spock
+search and no certificate for that case. Any extension to the three
+configurations above needs its own evidence and Josh's review.

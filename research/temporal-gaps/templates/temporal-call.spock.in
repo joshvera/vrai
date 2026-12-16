@@ -1,0 +1,27 @@
+type Node;
+struct State { synced: Bool }
+
+impl State {
+    action init() -> State { State { synced: false } }
+    action gossip(self, from: Node, to: Node) -> State {
+        require from != to;
+        State { synced: true }
+    }
+    action next(self) -> State { any n: Node, o: Node { self.gossip(n, o) } }
+    fn gossips(self, next: State) -> Bool {
+        next == self || exists n: Node, o: Node { steps_to(self.gossip(n, o), next) }
+    }
+    fn only_gossips_eventually() -> Temporal {
+        eventually(always(State::gossips))
+    }
+    fn in_sync(self) -> Bool { self.synced }
+    @DEFINITION@
+}
+
+model witness {
+    type Node = {n1, n2, n3};
+    init = State::init;
+    next = State::next;
+    fairness = [@FAIRNESS@];
+    properties = [State::@PROPERTY@];
+}

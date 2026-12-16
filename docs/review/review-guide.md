@@ -66,6 +66,35 @@ Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issu
 - [ ] Check public wording against the evidence and explain any Rust and Lean disagreement in the affected design. Follow [REVIEW.md](../../REVIEW.md) for changes to reviewed statements.\
   Why it matters. Public claims must stay within the established guarantee, and only a human reviewer signs a claim.
 
+## Fix rounds
+
+- The independent reviewer classifies each finding as blocking or
+  non-blocking and records the reason in the review. Name the affected
+  requirement or guarantee, the concrete consequence and what would
+  resolve it.
+- A finding blocks when it identifies a material defect against the
+  original brief, an affected guarantee or an applicable repository
+  rule. This includes unsound or vacuous checks, regressions, false
+  passes and materially misleading evidence, even when the reported
+  conclusion happens to be correct. Use BLOCKED ON EVIDENCE when the
+  available evidence cannot establish the required result.
+- Record additional hardening and improvements outside those conditions
+  as non-blocking. They do not trigger a fix round.
+- The author answers each blocker with a fix and regression evidence or
+  with counterevidence. The reviewer records its disposition. The
+  coordinator records unresolved disagreements in the PR or linked
+  issue and escalates disputed scope or guarantee changes to Josh.
+- When findings share a cause, address that cause together. Check the
+  other paths that rely on the same assumption.
+- After two fix rounds, pause before authorizing a third. The advisor
+  reviews the original brief, findings, changes and remaining evidence
+  gaps. Record whether to continue, narrow the scope or restart, and
+  state the acceptance conditions for the next review. An advisory
+  scope check does not waive a blocker or replace independent review.
+- On recheck, verify the outstanding findings and inspect the changes
+  for regressions. Report new material defects. Do not require unrelated
+  improvements as a condition of acceptance.
+
 ## Verdict
 
 - **READY** when you inspected the proposed head and found no material issue or evidence gap.

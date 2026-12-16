@@ -94,7 +94,9 @@ structure OpMark where
   deriving Repr
 
 /-- The `op` marks of a program's actions, read from its JSON (the mirror `SpockIR.Action`
-does not keep them). -/
+does not keep them). Only explicit `effect` declarations supply these marks. Never infer
+them from trait metadata or opaque fields: plain `any Trait` has both. With no operations
+`Layout.of` reports the model outside the calculus before checking any action. -/
 def decodeOpMarks (j : Lean.Json) : Except String (Array (Option OpMark)) := do
   let acts ← arr (← field j "actions")
   let marks ← acts.mapM fun a => match fieldOpt a "op" with

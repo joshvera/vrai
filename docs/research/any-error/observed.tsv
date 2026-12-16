@@ -1,0 +1,13 @@
+spec	exit	kind	generated	distinct	cause	line:column	detail
+constraint.spock	150	error	2	1	undefined	8:33	computing the successors of a state: evaluating S::positive: division by zero
+excluded.spock	12	invariant	2	1	-	-	S::positive
+init.spock	150	error	0	0	undefined	3:33	computing the initial states: division by zero
+nested.spock	150	error	2	2	undefined	6:40	computing the successors of a state: integer overflow
+nestedok.spock	0	ok	5	3	-	-	-
+off.spock	0	ok	1	1	-	-	-
+posxz.spock	150	error	1	1	undefined	6:22	computing the successors of a state: integer overflow
+poszx.spock	12	invariant	2	2	-	-	S::positive
+xx.spock	150	error	1	1	undefined	6:22	computing the successors of a state: integer overflow
+xz.spock	150	error	1	1	undefined	6:22	computing the successors of a state: integer overflow
+zx.spock	150	error	2	2	undefined	6:34	computing the successors of a state: integer overflow
+zz.spock	0	ok	5	2	-	-	-

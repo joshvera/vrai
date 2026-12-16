@@ -33,7 +33,14 @@ use super::{
 pub(crate) enum Engine {
     /// Explicit-state search; a model that leaves types or constants unbound is proved
     /// instead, when it has anything to prove.
-    Explicit { gpu: bool, max_distinct: Option<u64>, coi: bool, por: bool, proof: ProofSettings },
+    Explicit {
+        gpu: bool,
+        max_distinct: Option<u64>,
+        max_memory_bytes: Option<u64>,
+        coi: bool,
+        por: bool,
+        proof: ProofSettings,
+    },
     /// Bounded symbolic search.
     Symbolic(SymbolicSettings),
     /// An inductive proof of every model.
@@ -131,15 +138,19 @@ pub(crate) fn run(cases: &[Case], config: &RunConfig, observer: &dyn Observer) -
         .then(|| config.cache.dir.clone().or_else(Cache::default_path))
         .flatten()
         .and_then(|path| Cache::open(&path));
+    let cache_session = cache.as_ref().map(Cache::session);
     let work = |index, share| {
         let case = &cases[index];
         observer.started(index, case, share);
         let context = Context { index, case, observer };
-        let run = run_case(&context, share, config, cache.as_ref());
+        let run = run_case(&context, share, config, cache_session.as_ref());
         observer.finished(index, case, &run);
         run
     };
     let scheduled = schedule(cases.len(), config.budget, &work);
+    if let Some(session) = cache_session {
+        session.commit();
+    }
     let runs = scheduled
         .slots
         .into_iter()
@@ -222,7 +233,7 @@ fn run_case(
     context: &Context<'_>,
     workers: NonZeroUsize,
     config: &RunConfig,
-    cache: Option<&Cache>,
+    cache: Option<&spock_check::Session<'_>>,
 ) -> CaseRun {
     let case = context.case;
     let model = match &case.subject {
@@ -248,12 +259,13 @@ fn run_case(
                 Err(problem) => CaseRun::not_run(problem, NotRunCause::Source),
             }
         }
-        Engine::Explicit { gpu, max_distinct, coi, por, .. } => {
+        Engine::Explicit { gpu, max_distinct, max_memory_bytes, coi, por, .. } => {
             let options = Options {
                 workers: workers.get(),
                 progress: config.engine_progress,
                 max_distinct: *max_distinct,
                 expected_distinct: None,
+                max_memory_bytes: *max_memory_bytes,
                 coi: *coi,
                 por: *por,
             };
@@ -271,13 +283,38 @@ fn unbound_problem(case: &Case) -> FileProblem {
     FileProblem { detail: format!("{}: {message}\n", case.spec), message, location: None }
 }
 
-fn explicit(loaded: Loaded, options: &Options, cache: Option<&Cache>, gpu: bool) -> CaseRun {
+// Ordinary local checks promise a full-state result. The engine can also search
+// a view quotient, which need not preserve the model's properties. Pure-past
+// safety already refuses views with a more specific error before search.
+pub(crate) fn view_refusal(program: &Program) -> Option<&'static str> {
+    let model = &program.model;
+    model.view.as_ref()?;
+    if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
+        return None;
+    }
+    Some("spock check doesn't check views on the full state graph")
+}
+
+fn explicit(
+    loaded: Loaded,
+    options: &Options,
+    cache: Option<&spock_check::Session<'_>>,
+    gpu: bool,
+) -> CaseRun {
+    if let Some(message) = view_refusal(&loaded.program) {
+        let problem = FileProblem {
+            message: message.to_owned(),
+            detail: format!("{}: {message}\n", loaded.program.model.name),
+            location: None,
+        };
+        return CaseRun::not_run(problem, NotRunCause::Source);
+    }
     let mut notes = Vec::new();
     let gpu_report = if gpu { check_on_gpu(&loaded.program, options, &mut notes) } else { None };
     let (report, cached) = match gpu_report {
         Some(report) => (report, false),
         None => {
-            let checked = spock_check::check(&loaded.program, options, cache);
+            let checked = spock_check::check_in(&loaded.program, options, cache);
             notes.extend(checked.source.note().map(|note| format!("spock: {note}")));
             (checked.report, matches!(checked.source, Source::Cache { .. }))
         }
@@ -313,18 +350,20 @@ fn check_on_gpu(
     let label = gpu_label();
     match spock_gpu::check(program, options, spock_gpu::Backend::Auto) {
         Ok(spock_gpu::GpuCheckResult::Checked { report, stats, int_bits, replayed_on_cpu }) => {
-            let words = if stats.state_words == 1 { "word" } else { "words" };
-            notes.push(if replayed_on_cpu {
-                format!(
-                    "spock: checked on {label} ({} {words}, {int_bits}b ints; replayed on CPU)",
-                    stats.state_words
-                )
-            } else {
-                format!(
-                    "spock: checked on {label} ({} {words}, {int_bits}b ints, jit {:.1} ms, bfs {:.1} ms)",
-                    stats.state_words, stats.compile_ms, stats.bfs_ms
-                )
-            });
+            if !report.outcome.is_out_of_memory() {
+                let words = if stats.state_words == 1 { "word" } else { "words" };
+                notes.push(if replayed_on_cpu {
+                    format!(
+                        "spock: checked on {label} ({} {words}, {int_bits}b ints; replayed on CPU)",
+                        stats.state_words
+                    )
+                } else {
+                    format!(
+                        "spock: checked on {label} ({} {words}, {int_bits}b ints, jit {:.1} ms, bfs {:.1} ms)",
+                        stats.state_words, stats.compile_ms, stats.bfs_ms
+                    )
+                });
+            }
             Some(report)
         }
         Ok(spock_gpu::GpuCheckResult::Ineligible(why)) => {

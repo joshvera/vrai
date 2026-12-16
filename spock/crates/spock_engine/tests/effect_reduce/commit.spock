@@ -5,7 +5,7 @@
 type Node = 0..2;
 type Gap = 0..0;
 
-trait Net {
+effect Net {
     action new() -> Self;
     action send(self, to: Node) -> Self;
     action recv(self) -> (Self, Node);

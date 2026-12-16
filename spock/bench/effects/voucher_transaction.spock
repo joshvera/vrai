@@ -44,7 +44,7 @@ type Msg = | HolderPrepared(Holder) | CounterpartyPrepared(Counterparty) | Commi
 // The messages (F0014), broadcast and never consumed, as an effect. `recv` blocks until every
 // named message has been sent: one operation, so a step that waits for two messages does not
 // block after its first operation.
-trait Msgs {
+effect Msgs {
     action new() -> Self;
     action send(self, m: Msg) -> Self;
     action recv(self, ms: Set<Msg>) -> Self;

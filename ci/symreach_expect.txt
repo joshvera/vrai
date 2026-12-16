@@ -1,4 +1,4 @@
-# ci/symreach.py --expect: the verdict each model with a symmetry must get (bad: the engine's
+# ci/symreach.py --expect: spec:model verdict for each symmetry comparison (bad: the engine's
 # verdict differs from the plain search's; unsound: it answers on a model whose reachable
 # states are not closed under its group, with no warning; choose_tie: the symmetry refusal;
 # capped: skipped, the plain search passes --cap states;
@@ -6,18 +6,20 @@
 # two_phase_sym.spock's shared_wire_sym and shared_wire_order_sym no longer load (a sequence in
 # atom order under a symmetry is an error), so they have no IR and no row; before that fix
 # they were unsound and bad (bench/effects/symmetry/README.md).
-three_sym good
-broadcast_sym good
-bag_sym good
-inboxes_sym good
+bench/effects/two_phase.spock:three_sym good
+bench/effects/two_phase_inline.spock:three_sym good
+bench/effects/symmetry/two_phase_sym.spock:broadcast_sym good
+bench/effects/symmetry/two_phase_sym.spock:bag_sym good
+bench/effects/symmetry/two_phase_sym.spock:inboxes_sym good
 # lowest_sym: the engine refuses it since the choose-tie refusal (a `choose` whose pick depends
 # on atom names under the symmetry): an error, not a verdict. It used to answer "108 ok, warns".
-lowest_sym choose_tie
+bench/effects/symmetry/two_phase_sym.spock:lowest_sym choose_tie
 # eight_sym: over 100,000 plain states, past --cap.
-eight_sym capped
-sync_sym good
-buffered_sym good
-issue_sym good
-transfer_sym good
-redeem_sym good
-cancel_sym good
+bench/effects/two_phase.spock:eight_sym capped
+bench/effects/two_phase_inline.spock:eight_sym capped
+bench/effects/symmetry/replicas_disk_sym.spock:sync_sym good
+bench/effects/symmetry/replicas_disk_sym.spock:buffered_sym good
+bench/effects/voucher_transaction.spock:issue_sym good
+bench/effects/voucher_transaction.spock:transfer_sym good
+bench/effects/voucher_transaction.spock:redeem_sym good
+bench/effects/voucher_transaction.spock:cancel_sym good

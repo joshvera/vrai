@@ -151,7 +151,7 @@ half is the wrong flavour of refinement for this case (§5).
   `spock prove`, not a refinement type system: subtyping and Horn-clause solving inside the Lean
   surface checker and the elab typing theorem would cost far more than obligations do, and
   models are closed programs, so the inference such a system offers is whole-model invariant
-  inference, already planned as `spock prove --infer` (Spacer).
+  inference, an [archived proposal](../../docs/research/unbounded-liveness/README.md).
 - Inference state of the art (Josh: "no one has good liquid type inference yet?") is covered by
   the thread "Research solver-free refinement type inference"
   ([report](https://claude.ai/artifact/ETXAEcNHd81a4gAJd4gBAX)). It treats `requires`/`ensures`

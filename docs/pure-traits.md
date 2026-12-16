@@ -5,7 +5,7 @@ in the Lean surface checker (`formal/Surface/Surface/Pure.lean`, see [Lean](#lea
 
 ## Purpose
 
-An effect trait (`action`s, `&self` reads, `any Net`) describes a component with state that
+An explicit `effect` (`action`s, `&self` reads, `any Net`) describes a component with state that
 the model steps. Some abstractions have no state and no steps: an algebra over values. The
 motivating case is Garage's bucket table (Garage is an S3-compatible store in Rust;
 `garage_util::crdt`): every field of a bucket row is a state-based CRDT, `Lww<T>` breaks a
@@ -47,7 +47,8 @@ impl<T: Crdt> Crdt for Lww<T> {
   block over its parameters; its first parameter must have type `Self`.
 - Bounds are written on impl type parameters, `impl<K, V: Crdt + Eq> ..`, and may only
   name pure traits.
-- A trait is pure when it has a law, or when it has no type parameters and every member is
+- Only `trait` declarations can be pure. An `effect` cannot declare laws.
+  A trait is pure when it has a law, or when it has no type parameters and every member is
   a `fn` taking `self` by value or no `self`. A trait with laws and an `action` or a `&self`
   read is an error.
 

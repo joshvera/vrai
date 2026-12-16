@@ -5,7 +5,7 @@ The gate runs a suite only when a change touches one of the paths its filter lis
 the suite reads but its filter leaves out lets a breaking change skip the suite. This checks the
 inputs that can be found mechanically:
 
-  1. the suite's own workflow file and `.github/workflows/gate.yml` are listed;
+  1. the suite's workflow and `.github/workflows/gate.yml` are listed;
   2. every local composite action the workflow uses (`uses: ./.github/actions/X`) is listed;
   3. every Lake package under formal/ that the workflow names, and every local package it
      requires (transitively, from its lake-manifest.json), is listed as `formal/<Pkg>/**`
@@ -29,7 +29,7 @@ WORKFLOWS = ".github/workflows"
 def parse_filters(gate_text):
     """{suite: [pattern]} from the `filters: |` block of dorny/paths-filter."""
     lines = gate_text.splitlines()
-    start = next(i for i, l in enumerate(lines) if re.match(r"\s*filters:\s*\|\s*$", l))
+    start = next(i for i, line in enumerate(lines) if re.match(r"\s*filters:\s*\|\s*$", line))
     base = None
     filters, current = {}, None
     for line in lines[start + 1:]:
@@ -102,7 +102,7 @@ def main():
         if wf is None:
             missing.append((suite, "(no job calls a local workflow for this filter)"))
             continue
-        wf_text = "\n".join(re.sub(r"(^|\s)#.*$", "", l) for l in open(wf).read().splitlines())
+        wf_text = "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in open(wf).read().splitlines())
         need = {wf, gate}
         need |= {a.rstrip("/") + "/" for a in re.findall(r"uses:\s*\./(\.github/actions/[\w.-]+)", wf_text)}
         for pkg in sorted(packages_named(wf_text)):

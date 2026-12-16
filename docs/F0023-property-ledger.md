@@ -242,6 +242,29 @@ Accepted by Josh on 2026-12-12.
 4. **CI expectations.** A corpus model may pass with a reviewed partial result. CI fails on missing accounting, regressions and disagreements, and shows semantic completion separately.
 5. **Refutation threshold.** An engine-reported violation becomes `refuted` only after it replays against the same model and settings. Until then it is `unknown`, with the original violation shown prominently.
 
+Accepted by Josh on 2026-12-13.
+
+6. **Reusable function proofs.** Give each requested function summary
+   its own ledger entry under the model, following
+   [F0026](F0026-contracts.md#4-one-ladder-in-f0023). Record the resolved
+   function instance and bindings, input domain, assumptions, precondition,
+   postcondition, source graph digest, effective settings, evaluation mode,
+   checker revision, proof evidence and dependency keys. Link each caller
+   duty to its enclosing instance and call site. Record dependencies on
+   callees, including calls inside predicates.
+
+   Require a matching Lean proof for every summary a modular proof uses.
+   A missing, stale or refused callee proof entry blocks every claim that
+   depends on it, directly or transitively. Reject circular discharge.
+   Record a dependent check blocked before it runs as `unchecked`, with
+   the unavailable prerequisite identified. Preserve independent results
+   and the existing rules for missing or malformed evidence.
+
+   This decision adds no implemented request kind, changes no existing
+   ledger row or claim, and leaves standalone checking experimental.
+   The function-summary pilot follows the contracts work and the bounded
+   source-fragment proofs.
+
 ## Shortcuts
 
 Deliberately deferred work. Each one has an open [`shortcut`](https://github.com/joshvera/vrai/issues?q=label%3Ashortcut) issue that says what was skipped, why, the risk and what closes it.

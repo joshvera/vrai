@@ -1,0 +1,18 @@
+type E = | A | None | Some
+type Other = | None | Some
+struct S { None: E }
+impl S {
+    action start() -> S { S { None } }
+    action step(self) -> S {
+        let x: E = None;
+        let y = E::None;
+        let z: E = Some;
+        let w = E::Some;
+        require x == y && z == w;
+        S { None: Some }
+    }
+    fn allowed(self) -> Bool { true }
+    fn safe(self) -> Bool { None == self.None }
+}
+spec behavior { init = S::start; next = S::step; }
+model demo { spec = behavior; constraints = [S::allowed]; invariants = [S::safe]; }

@@ -1487,7 +1487,8 @@ theorem trStep_ok : ∀ n, TrOK L n
         (List.getElem?_eq_getElem hi')).1
     | random l d o => rw [trStep] at h; xs at h
     | bind l a args ks =>
-      rw [trStep] at h
+      -- Keep the argument match intact until we know which kind of action this is.
+      rw [trStep.eq_def] at h
       cases hmk : L.mark a with
       | some mk =>
         simp only [hmk] at h

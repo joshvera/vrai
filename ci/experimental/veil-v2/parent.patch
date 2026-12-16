@@ -1,0 +1,143 @@
+diff --git a/formal/Composed/Composed/VeilSafety.lean b/formal/Composed/Composed/VeilSafety.lean
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc7249ef1020d8bc1988b86c47699a67558f8e0b
+--- /dev/null
++++ b/formal/Composed/Composed/VeilSafety.lean
+@@ -0,0 +1,137 @@
++import Composed.Veil
++import Composed.System
++
++/-!
++# Conditional safety transfer for the local Veil transcription
++
++The successful steps of the selected programs must preserve a supplied
++predicate. Exception coverage is separate because a throwing run need
++not contribute a step. Partial correctness permits divergence.
++-/
++
++namespace Composed.VeilSafety
++
++open TypedTLA
++
++variable {ρ σ : Type}
++
++/-- Fix the reader and keep the selected programs in list order. -/
++def image (r : ρ) (init : σ → Prop) (xs : List (Veil.Prog ρ σ Unit)) : Spec σ Int :=
++  ⟨init, xs.map (Veil.ofVeil r)⟩
++
++/-- Exclude each integer exception under the partial demonic reading. -/
++def noThrowAt (x : Veil.Prog ρ σ Unit) (r : ρ) (s : σ) : Prop :=
++  ∀ ex : Int, Veil.wpD (· ≠ ex) True x (fun _ _ _ => True) r s
++
++theorem noThrow_iff (x : Veil.Prog ρ σ Unit) (r : ρ) (s : σ) :
++    noThrowAt x r s ↔ ¬ (Veil.ofVeil r x).Errs s := by
++  constructor
++  · rintro excludes ⟨e, t, run⟩
++    have wp := (Veil.wpD_iff (· ≠ e) True x (fun _ _ _ => True) r s).mp (excludes e)
++    have impossible : e ≠ e := (Act.wpD_iff.mp wp).2 (.err e t) run
++    exact impossible rfl
++  · intro clean ex
++    apply (Veil.wpD_iff _ _ _ _ _ _).mpr
++    refine Act.wpD_iff.mpr ⟨fun _ => trivial, ?_⟩
++    intro out run
++    cases out with
++    | ok => trivial
++    | err e t => exact (clean ⟨e, t, run⟩).elim
++
++/-- Every image behavior, including its stutters, inherits the certificate
++when all selected programs are covered at states satisfying `nt`. -/
++theorem transfer (r : ρ) (init reach safe nt : σ → Prop) (xs : List (Veil.Prog ρ σ Unit))
++    (base : ∀ s, init s → reach s)
++    (step : ∀ x ∈ xs, ∀ s t, reach s → Veil.toTransition x r s t → reach t)
++    (cert : ∀ s, reach s → safe s ∧ nt s)
++    (covers : ∀ s, nt s → ∀ x ∈ xs, noThrowAt x r s)
++    {b : Behavior σ} (hb : (image r init xs).IsBehavior b) :
++    ∀ k, safe (b k) ∧ nt (b k) ∧ (image r init xs).ErrFree (b k) := by
++  have triples : ∀ a ∈ (image r init xs).actions,
++      Act.Triple reach a (fun _ => reach) (fun _ _ => False) := by
++    intro a ha
++    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
++    intro s hs out run
++    cases out with
++    | ok u t => exact step x hx s t hs ((Veil.toTransition_iff x r s t).mpr ⟨u, run⟩)
++    | err e t =>
++      exact (noThrow_iff x r s).mp (covers s (cert s hs).2 x hx) ⟨e, t, run⟩
++  have inv := Spec.inv_rule _ base triples hb
++  simp only [Satisfies, Behavior.drop, Nat.add_zero] at inv
++  intro k
++  obtain ⟨hs, clean⟩ := inv k
++  exact ⟨(cert _ hs).1, (cert _ hs).2, clean⟩
++
++namespace Controls
++
++def identity : Veil.Prog Unit Nat Unit := .pure ()
++def throwing : Veil.Prog Unit Nat Unit := .vis Veil.setThenThrow .pure
++def disabled : Veil.Prog Unit Unit Unit := .pickCont Unit (fun _ => False) .pure
++
++/-- The exception is observed in the updated state despite the absence of a step. -/
++theorem throw_only :
++    (∀ t, ¬ Veil.toTransition throwing () 0 t) ∧
++    (Veil.ofVeil () throwing).Run 0 (.err 0 1) ∧
++    (Veil.ofVeil () throwing).Errs 0 ∧ ¬ noThrowAt throwing () 0 := by
++  have run : (Veil.ofVeil () throwing).Run 0 (.err 0 1) :=
++    .bindErr ((Veil.operational_iff Veil.setThenThrow () 0 1 (.error 0)).mp
++      Veil.exception_keeps_state.1)
++  have err : (Veil.ofVeil () throwing).Errs 0 := ⟨0, 1, run⟩
++  exact ⟨Veil.exception_keeps_state.2.2, run, err, fun h => (noThrow_iff _ _ _).mp h err⟩
++
++/-- Both actions lack a successful step. Only the empty choice halts. -/
++theorem disabled_and_divergent :
++    (noThrowAt disabled () () ∧ ¬ Veil.enabled disabled () () ∧
++      (Veil.ofVeil () disabled).Halts ()) ∧
++    (noThrowAt Veil.divAct () () ∧ ¬ Veil.enabled Veil.divAct () () ∧
++      (Veil.ofVeil () Veil.divAct).Diverges ()) := by
++  refine ⟨⟨fun _ _ h => h.elim, ?_, ?_⟩, fun _ => True.intro, fun h => h,
++    Veil.demonFail_partial.2.1⟩
++  · rintro ⟨_, h, _⟩
++    exact h
++  · exact .bind .step (fun _ _ _ => .step)
++
++/-- A real self-loop supplies a behavior. Transfer covers all behaviors here. -/
++theorem identity_safe :
++    (image () (· = 0) [identity]).next 0 0 ∧
++    (image () (· = 0) [identity]).IsBehavior (fun _ => 0) ∧
++    ∀ b, (image () (· = 0) [identity]).IsBehavior b →
++      ∀ k, b k = 0 ∧ b k ≤ 0 ∧ (image () (· = 0) [identity]).ErrFree (b k) := by
++  have loop : (image () (· = 0) [identity]).next 0 0 :=
++    ⟨Veil.ofVeil () identity, .head _, (), Act.run_pure.mpr rfl⟩
++  refine ⟨loop, ⟨rfl, fun _ => .inl loop⟩, ?_⟩
++  intro b hb
++  refine transfer () (· = 0) (· = 0) (· = 0) (· ≤ 0) [identity]
++    (fun _ hs => hs) ?_ (fun _ hs => ⟨hs, Nat.le_of_eq hs⟩) ?_ hb
++  · intro x hx s t hs edge
++    obtain rfl := List.mem_singleton.mp hx
++    exact (edge () s ⟨rfl, rfl⟩).2.symm.trans hs
++  · intro s _ x hx
++    obtain rfl := List.mem_singleton.mp hx
++    exact fun _ => True.intro
++
++/-- Omitting the throwing action from coverage leaves the same successful
++steps at reset while the enlarged image can fail on the constant behavior. -/
++theorem missing_action :
++    (∀ x ∈ [identity], noThrowAt x () 0) ∧
++    ¬ (∀ x ∈ [identity, throwing], noThrowAt x () 0) ∧
++    (∀ t, (image () (· = 0) [identity, throwing]).next 0 t ↔
++      (image () (· = 0) [identity]).next 0 t) ∧
++    (image () (· = 0) [identity, throwing]).IsBehavior (fun _ => 0) ∧
++    ¬ (image () (· = 0) [identity, throwing]).ErrFree 0 := by
++  have same (t : Nat) : (image () (· = 0) [identity, throwing]).next 0 t ↔
++      (image () (· = 0) [identity]).next 0 t := by
++    simp only [Spec.next, image, List.map_cons, List.map_nil, List.mem_cons,
++      List.not_mem_nil, or_false, or_and_right, exists_or, exists_eq_left]
++    exact or_iff_left (fun h => throw_only.1 t ((Veil.toTransition_iff _ _ _ _).mpr h))
++  have loop := (same 0).mpr identity_safe.1
++  refine ⟨?_, fun all => throw_only.2.2.2 (all throwing (by simp)), same,
++    ⟨rfl, fun _ => .inl loop⟩, ?_⟩
++  · intro x hx
++    obtain rfl := List.mem_singleton.mp hx
++    exact fun _ => True.intro
++  · intro clean
++    exact clean _ (.tail _ (.head _)) throw_only.2.2.1
++
++end Controls
++end Composed.VeilSafety

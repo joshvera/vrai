@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Development comparison only. Source agreement for these forms is pending.
+experimental-upstream = []
+
 [dependencies]
 spock_ir = { workspace = true }
 spock_syntax = { workspace = true }

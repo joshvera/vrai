@@ -418,7 +418,9 @@ impl<'e, 'f> Walk<'e, 'f> {
                     lets(b, &mut types);
                 }
             }
-            ExprKind::Closure { params, .. } => types.extend(params.iter().map(|p| &p.ty)),
+            ExprKind::Closure { params, ret, .. } => {
+                types.extend(params.iter().filter_map(|p| p.ty.as_ref()).chain(ret))
+            }
             ExprKind::Block(b) | ExprKind::Within { body: b, .. } => lets(b, &mut types),
             ExprKind::If { then, .. } => lets(then, &mut types),
             ExprKind::Random { outcome, .. } => lets(outcome, &mut types),
@@ -704,6 +706,9 @@ impl<'e, 'f> Walk<'e, 'f> {
                 for arm in arms {
                     let mut w = self.clone();
                     w.shadow(&arm.pattern)?;
+                    if let Some(guard) = &arm.guard {
+                        w.expr(guard)?;
+                    }
                     w.step(&arm.body)?;
                 }
                 Ok(())

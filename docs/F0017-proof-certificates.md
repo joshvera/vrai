@@ -176,6 +176,24 @@ theorem SafeCertC.leadsToFC (C : SafeCertC M) (Reg : Val → Prop) (enter …) (
 - In Lean these are the fields of `SafeCertC` and `RefCertC`: 1 is `init` and `global`; 2 is `step`; 3, 4 and 5 are `local_`; 6 is `sim`.
 - The VCs are encoded over mathematical `Int`. Where the bounds VCs hold, every checked result equals the mathematical one, so the encoded `next` is the checked `next` (rev 5 §4).
 
+### Checked division and remainder in #319 [impl]
+
+Spock v0.18.0 (`59c04aa3b50a7cb5f9dc74837fcf101a427d4668`) expects
+`audit2_5` to prove both operations over unbounded SMT integers. Vrai checks
+the quotient against the signed 64-bit range. With invariant `true`, the
+inductive step admits `x = -9223372036854775808`. Then `x / -1` would be
+`9223372036854775808`, so the step fails its well-definedness obligation.
+Starting at zero and dividing by −1 only reaches zero.
+
+The remainder `x % -1` is zero even at that counterexample. Computing it
+does not require a representable quotient. Both operations still reject a
+zero divisor. The separate regressions
+`audit2_5_checked_division_overflows_at_min` and
+`audit2_5_remainder_by_minus_one_is_defined_for_every_int` check the exact
+induction counterexample and the remainder proof respectively. The
+`modmin` and `modzero` constant cases check proof and bounded symbolic
+execution. See [the differential finding](diffo.md#finding-i64min---1).
+
 ### The invariant
 
 `I` = `type_ok`, `inv` (as M1), and one new conjunct:

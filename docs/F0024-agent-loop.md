@@ -17,6 +17,52 @@ If the contract appears wrong, report the conflicting trace and propose a separa
 change. Changing the model, dropping an observation or weakening a check requires
 fresh approval from Josh. A run under a changed contract answers a different question.
 
+### Experimental Lean statement freeze
+
+Before a proof attempt, Josh selects a Lake package under `formal/`, an importable
+module and one or more fully qualified theorem names. For example, run
+`just experimental-spec-freeze Cert Cert.Closure LeslieSim.LiveOracle.run_node`.
+Keep the resulting `formal/spec-freeze.json` in an independently reviewed commit.
+The recipe refuses to overwrite it. An unfinished theorem may use `sorry` when
+recording. After the repair, run `just experimental-spec-check` with the original
+manifest. A missing manifest, unfinished proof or digest mismatch fails the check.
+
+Lean reads the compiled module and follows constants from the elaborated theorem
+types through referenced types, definition bodies, inductive constructors and
+recursor rules. SHA-256 covers these terms, the target selection, Lean version,
+transitive import edges and declared axiom names. Proof terms may change.
+During recording and verification, Lean replays the selected declarations and
+their proof dependencies through the kernel. The checker starts from its own
+Lean environment and reuses only matching declarations. It rejects unsafe and
+partial dependencies that replay would skip. Only `propext`, `Classical.choice`
+and `Quot.sound` are allowed axioms at verification. Even an unused new axiom
+in the import graph or a new import for a tactic changes the freeze.
+Run `just experimental-spec-controls` to exercise the boundary on a disposable
+Lake package, including invalid proofs in the target and an imported helper.
+
+Gate compares the complete Git history locally for changes under `formal/`,
+including the manifest. It compares a PR head with its merge base and a push
+to main with the previous tip. An incomplete comparison blocks the gate.
+Removing or replacing a base manifest fails the check.
+
+The CI recipe runs in a clean worktree at the PR base (the previous tip on
+push). It takes only regular Lean sources from the head. The package and its
+local dependencies must already have matching TOML configuration, manifests
+and toolchain pins on the base. A network-disabled Linux container builds the
+candidate without access to the checker. After it exits, a second container
+runs the base extractor directly with stock Lean and read-only module data.
+The host compares the resulting audit and digest to the pin. Run
+`just experimental-spec-isolation-controls` on a Linux runner with Docker to
+check this boundary. The local record and check recipes assume trusted inputs.
+
+Without a base pin, a new manifest establishes only consistency with the head.
+Compare it to the independently retained digest before accepting the first freeze.
+Changes to the contract, toolchain or freeze mechanism require separate approval.
+The check trusts the workflow, runner, container runtime and image, Lean's
+compiled-module reader, kernel and base checker. It verifies compiled declarations.
+It does not certify compiler provenance, establish that a Lean statement describes
+the deployed program or replace the model and observation checks above.
+
 ## 2. Sunday's demonstration includes a client failure
 
 **Decided (Josh, 2026-12-12)**
@@ -94,6 +140,56 @@ The [replay profile](research/agent-loop/failure-replay.md) accepts took
 replies with `saw` omitted or set to `[]`. Both represent zero hook
 observations. Any other value prevents publication.
 
+### Experimental M2 offline confirmation
+
+**Decided (Josh, 2026-12-12).** Accept only sequential took-only evidence.
+The hidden `experimental-replay` verb requires the original manifest BLAKE3
+from an independent source (`--package-id`). The trusted host selects the
+reviewed checker (`--checker`, defaulting to the reader executable). Its bytes
+must match the seal. No cross-build fallback is allowed. A replacement ID
+can describe a different self-consistent package.
+
+Exit 14 confirms the first divergence at the final event under the sealed
+model, instance and state limit. The actual action, arguments and complete
+mapped state come from that trace row. Compare all reported misses, including
+duplicates, up to the checker's three-predecessor cap. A differing model step
+is the expected successor. Unsupported evidence, a missing or mismatched ID,
+or disagreement exits 150. Omitted `saw` and `[]` both mean zero hooks.
+
+Validate both reports as plain traces, including every matched step, its
+complete model values and the producer's coverage record. The first step
+matches line 1 with no action or arguments. A null line requires an action
+the model declares hidden. Every later numbered event names an action, so
+a stutter is impossible in this profile. Timing and file paths can differ.
+Compare reported misses with their multiplicities in any order.
+
+Use `just replay-m2-base`, `just replay-m2` and `just replay-m2-controls`
+with one private target directory under `/private/tmp`. The base recipe also
+takes a clean checkout of `5ab15990`. It verifies the revision before and
+after building and checks the pinned executable's own version. The controls
+distinguish three questions.
+
+- What did ordinary batch already reject? The base executable classifies
+  73 traces. The clean `5ab15990` run returned 150 for 10, matched 15
+  and diverged on 48. All 73 packages must exit 150 under M2. A batch
+  result says nothing about package identity.
+- Does the reader enforce identity? M1 lacks the replay command. On a fresh
+  M1 seal the reader must confirm 14, then return 150 when only the supplied
+  ID or checker changes or the ID is missing. The historical #244 checker
+  remains pinned separately for the corruption and rehash exports and #247
+  Tally batch fixtures.
+- Which readers accepted malformed evidence? On the original host, passing
+  the first build's checkout as the optional second controls argument also
+  checks four first-build regressions, 14 repinned report mutations against
+  `d7c9b2f` and seven impossible behavior cases against `23be33b`. Each must
+  confirm 14 before its fix and exit 150 afterward. A separate batch report
+  from the cache's `background` model exercises a real hidden write-back.
+  `just replay-m2-eof` checks a real terminal record with and without
+  trailing output under optimized Python.
+
+These experimental checks cannot attest reset, process waits or the identity
+of the system that emitted the observations.
+
 ## 5. Specify what would qualify a backend replacement
 
 **Decided (Josh, 2026-12-12)**
@@ -118,7 +214,9 @@ The demo establishes neither application equivalence nor general implementation 
 Deliberate deferrals pending tracking links from the respective workstreams.
 
 - **Composition.** Enforce observation projections and preservation obligations when scope changes.
-- **Replay.** Package failure evidence and reproducible commands for use across coding agents.
+- **Replay.** Exact live reproduction and repair verification remain open.
+  [#208](https://github.com/joshvera/vrai/issues/208) tracks refusals and
+  mid-call observations outside the experimental took-only profile.
 - **Rewrite.** Write acceptance criteria and map each replacement claim to its required evidence.
 
 [F0022's #159](https://github.com/joshvera/vrai/issues/159) separately tracks the missing

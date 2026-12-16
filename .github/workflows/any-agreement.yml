@@ -1,0 +1,31 @@
+name: Experimental choice-error agreement
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/any-agreement-018]
+    paths:
+      - docs/research/any-error/**
+      - formal/Pipeline/ChoiceAgreement.lean
+      - spock/crates/spock_engine/bench/choice_probe.rs
+      - .github/workflows/any-agreement.yml
+
+permissions:
+  contents: read
+
+jobs:
+  agreement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LEAN_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: verdicts
+          save: "false"
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just docs/research/any-error/agreement

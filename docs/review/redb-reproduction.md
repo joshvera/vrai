@@ -1,10 +1,14 @@
 # C8 redb reproduction at testbed #44
 
-**Unresolved.** Keep all three C8 pins at `4fe6f53`. The corrected store rejects
-both negative controls. The eviction-enabled `cert` named by C8 has an unbounded
-pending sequence even with three versions. A certificate for a different disk
-or with eviction disabled cannot establish that claim. Josh decides on any
-narrower statement and sign-off.
+**Status.** The [reading packet](headline-claims.md) limits C8 to the three
+corrected certificate runs below. The excerpts still pin `4fe6f53`.
+[#259](https://github.com/joshvera/vrai/issues/259) tracks moving those pins
+and reconciling the property inventory. The eviction-enabled `cert` in the
+historical excerpt has an unbounded pending sequence at the tested revision
+even with three versions. Testbed [PR 48](https://github.com/joshvera/conformance-testbed/pull/48)
+proposes bounding that queue and reports a Spock search. A certificate for
+that case remains open. The narrowed C8 wording is unsigned: Josh decides
+whether to sign it.
 
 ## Corrected runs
 
