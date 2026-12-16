@@ -18,6 +18,8 @@ on:
       - spock/crates/spock_engine/tests/history.rs
       - spock/crates/spock_engine/tests/fixtures/history_*.spock
       - spock/crates/spock/src/cases.rs
+      - spock/crates/spock/src/main.rs
+      - spock/crates/spock/Cargo.toml
       - .github/workflows/history-flat.yml
 permissions:
   contents: read
@@ -36,9 +38,20 @@ jobs:
       - run: just history-carriers
       - run: just history-flat
 
+  cases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - run: rustup toolchain install 1.97 --profile minimal
+      - run: just history-cases
+
   scan-logs:
     if: always()
-    needs: [flat]
+    needs: [flat, cases]
     permissions:
       actions: read
       contents: read
