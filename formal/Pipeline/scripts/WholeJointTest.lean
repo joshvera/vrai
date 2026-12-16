@@ -9,6 +9,7 @@ open _root_.Surface
 #eval show Lean.CoreM Unit from do
   let audited := [``IndexedSplit.reconstruct,``IndexedSplit.interleave,``IndexedSplit.lookup,
     ``IndexedSplit.expansion,``IndexedSplit.assumptionItems,``IndexedSplit.fairValue,
+    ``IndexedSplit.projected,``IndexedSplit.absent,``Projects.points,``Projects.flag,
     ``Projects.readings,``recorded_effective,``inspected_reachable,
     ``firstConflict_sound,``clear_excludes_hit,``Visits.run,``visits_of_success,
     ``Visits.reachable,``TraceCovered.trace_eq,``TraceCovered.lookup,``uses_unique,

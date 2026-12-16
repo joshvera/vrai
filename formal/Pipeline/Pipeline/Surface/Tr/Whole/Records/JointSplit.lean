@@ -5,7 +5,7 @@ import Pipeline.Surface.Tr.Whole.Records.TemporalFrame
 recording or requiring a particular order between distinct settings. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
 open _root_.Surface
-open Preservation.Extension (Readings refs)
+open Preservation.Extension (Points Readings refs)
 
 structure Raw where
   pos : Nat
@@ -88,6 +88,22 @@ theorem IndexedSplit.lookup (h : IndexedSplit es j) (k : String) :
   unfold Inventory.read
   cases j.raw k <;> simp [Raw.pair,settingIn]
 
+theorem IndexedSplit.projected (h : IndexedSplit es j) (k : String) :
+    j.read k = settingIn (es.filter (Requests.named k)) k := by
+  rw [← h.lookup]
+  exact Requests.project es k _ (by intro n e sp eq; simp [Requests.named,eq])
+
+theorem IndexedSplit.absent (h : IndexedSplit es j) {k : String} (outside : k ∉ keys) :
+    j.read k = none := by
+  rw [h.projected]
+  have empty : es.filter (Requests.named k) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro e he hit
+    have ok := h.vocabulary e he
+    cases e <;> simp [Requests.named] at hit
+    simp [supported,hit,outside] at ok
+  simp [empty,settingIn]
+
 theorem IndexedSplit.expansion (h : IndexedSplit st.model.entries j) :
     entriesIn st = .ok (st.model.entries,0) := by
   apply Atoms.expanded
@@ -123,17 +139,33 @@ theorem Projects.readings {p : Input} (h : Projects p j) : Readings p.st j.read 
   apply (show ∀ x : Bool, x = true → (!x) = false from fun x hx => by rw [hx]; rfl)
   exact List.any_eq_true.mpr ⟨_,(List.mem_filter.mp mem).1,rfl⟩
 
+theorem Projects.points {p : Input} {g : Graph} (h : Projects p j)
+    (i : p.init.Installed g p.st p.unit) (n : p.next.Installed g p.st p.unit) :
+    Points p.st j.read p.unit "init" p.init.resolved ∧
+    Points p.st j.read p.unit "next" p.next.resolved := by
+  refine ⟨⟨p.init.path,p.init.valueSpan,?_,i.site,i.table⟩,
+          ⟨p.next.path,p.next.valueSpan,?_,n.site,n.table⟩⟩
+  · rw [h.split.projected,h.init]; rfl
+  · rw [h.split.projected,h.next]; rfl
+
+theorem Projects.flag {p : Input} (h : Projects p j) :
+    (match j.read "deadlock" with
+     | none => p.deadlock = true
+     | some (.mk (.bool b) _) => p.deadlock = b
+     | _ => False) := by
+  rw [h.split.projected,h.deadlock]
+  unfold Input.deadlock
+  cases p.flag <;> rfl
+
 theorem IndexedSplit.assumptionItems (h : IndexedSplit es j) :
     refs j.read "assumptions" = j.assumptions.roots.map Assumptions.Occurrence.expr := by
   unfold refs
-  rw [← h.lookup, Requests.project es "assumptions" (Requests.named "assumptions")
-    (by intro n e sp eq; simp [Requests.named,eq]), h.assumptions]
+  rw [h.projected,h.assumptions]
   cases j.assumptions <;> rfl
 
 theorem IndexedSplit.fairValue (h : IndexedSplit es j) :
     j.read "fairness" = j.fair.map FairList.expr := by
-  rw [← h.lookup, Requests.project es "fairness" (Requests.named "fairness")
-    (by intro n e sp eq; simp [Requests.named,eq]), h.fair]
+  rw [h.projected,h.fair]
   cases j.fair <;> rfl
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
