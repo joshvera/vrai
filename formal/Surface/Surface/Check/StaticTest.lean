@@ -18,8 +18,11 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
   let edges := fun x => Expr.mk (.set [.mk (.tuple [n, x]) default]) default
   let rational := Expr.mk (.path ⟨[⟨"Rational", default⟩, ⟨"new", default⟩], default⟩) default
   let make := fun (args : List Expr) => Expr.mk (.call rational (args.map (.mk none ·))) default
+  let add := fun x y => Expr.mk (.binary .add x y) default
+  let sum := add (decimal "1.0f32") (decimal "2.0")
   let cases : List (Expr × Option Ty × Ty) := [
     (make [n, n], none, .rational),
+    (add sum (decimal "3.0"), none, .float 32),
     (decimal "0.1", some .rational, .rational),
     (decimal "-1.5", some .rational, .rational),
     (decimal "-9223372036854775808.0", some .rational, .rational),
@@ -40,6 +43,7 @@ private def method (e : Expr) (name : String) (args : List Expr := []) : Expr :=
   let (found, _) ← IO.ofExcept (((ty named).run userType).mapError (·.msg))
   unless found == .def_ 0 do throw (IO.userError "scalar shadows a declared type")
   let invalid : List (Expr × Option Ty) := [
+    (add sum (decimal "3.0f16"), none),
     (make [n], none), (make [n, b], none),
     (decimal "1.0f16", some .rational), (decimal "1.0f16", some (.float 32)),
     (decimal "9223372036854775808.0", some .rational),
