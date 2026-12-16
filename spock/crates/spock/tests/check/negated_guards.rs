@@ -212,3 +212,52 @@ fn unsupported_alternative_has_a_reason_and_no_case() {
     assert_eq!(row["status"], "unsupported");
     assert!(row["case"].is_null());
 }
+
+#[test]
+fn replay_requires_the_recorded_refusal_in_the_callers_domain() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = dir.path().join("cases");
+    let c = cases.to_str().unwrap();
+    let run =
+        spock(&["check", LOG, "--model", "mem", FLAG, "--cover", "negated-guards", "--cases", c]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let goal = manifest_goal(&cases, "negated_guard", "State::write", None).unwrap();
+    let path = cases.join(goal["case"].as_str().unwrap());
+    let original = fs::read(&path).unwrap();
+    let case: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let reject = |edited: &serde_json::Value| {
+        fs::write(&path, edited.to_string()).unwrap();
+        let (code, report) = json(&["cases", "check", c]);
+        assert_eq!(code, 21, "{edited} {report}");
+        assert_eq!(report["conflicts"].as_array().unwrap().len(), 1);
+        assert_eq!(report["conflicts"][0]["case"], goal["case"]);
+    };
+    for args in [json!([]), json!([99]), json!(["0"]), json!([0, 1])] {
+        let mut edited = case.clone();
+        edited["inputs"].as_array_mut().unwrap().last_mut().unwrap()["args"] = args;
+        reject(&edited);
+    }
+    let mut deleted = case.clone();
+    deleted["inputs"].as_array_mut().unwrap().pop();
+    reject(&deleted);
+    let mut other = case.clone();
+    other["inputs"].as_array_mut().unwrap().last_mut().unwrap()["action"] = "State::bump".into();
+    reject(&other);
+    let mut earlier = case.clone();
+    earlier["inputs"].as_array_mut().unwrap().remove(0);
+    reject(&earlier);
+    fs::write(&path, original).unwrap();
+
+    // The same action and guard, but next no longer offers the call at round 3.
+    let source = include_str!("../../../../examples/effects/keyed_log.spock");
+    let changed = dir.path().join("changed.spock");
+    for model in [
+        source.replace("any k: Node {", "require self.round < 3; any k: Node {"),
+        source.replace("self.round < 3", "self.round <= 2"),
+    ] {
+        fs::write(&changed, model).unwrap();
+        let (code, report) = json(&["cases", "check", c, "--spec", changed.to_str().unwrap()]);
+        assert_eq!(code, 21, "{report}");
+        assert_eq!(report["conflicts"].as_array().unwrap().len(), 2);
+    }
+}

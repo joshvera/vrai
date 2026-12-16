@@ -16,6 +16,8 @@
 //! the old case is kept and the run exits 21. `DIR/goals.json` is the manifest: every goal the
 //! last run of each family had, its status, and its case file if there is one.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
@@ -103,10 +105,14 @@ fn goal_keys(coverage: &Value) -> Vec<(&'static str, Vec<String>)> {
 
 /// The id of each goal of `coverage`, in [`goal_keys`]' order.
 pub(crate) fn ids(model: &str, coverage: &Value) -> Result<Vec<String>, String> {
-    let mut seen: std::collections::HashMap<(String, Vec<String>), usize> = Default::default();
-    let mut taken: std::collections::HashMap<String, Vec<String>> = Default::default();
+    key_ids(model, goal_keys(coverage))
+}
+
+fn key_ids(model: &str, keys: Vec<(&str, Vec<String>)>) -> Result<Vec<String>, String> {
+    let mut seen: HashMap<(String, Vec<String>), usize> = Default::default();
+    let mut taken: HashMap<String, Vec<String>> = Default::default();
     let mut out = Vec::new();
-    for (family, key) in goal_keys(coverage) {
+    for (family, key) in keys {
         let n = seen.entry((family.to_string(), key.clone())).or_default();
         let occurrence = *n;
         *n += 1;
@@ -447,11 +453,8 @@ struct CaseFile {
     spec: String,
     model: String,
     goal: String,
-    #[allow(dead_code)]
     family: String,
-    #[allow(dead_code)]
     action: Value,
-    #[allow(dead_code)]
     describes: Value,
     #[allow(dead_code)]
     source: String,
@@ -527,7 +530,6 @@ struct Manifest {
     #[allow(dead_code)]
     #[serde(default)]
     truncated: Value,
-    #[allow(dead_code)]
     goals: Vec<Value>,
 }
 
@@ -536,6 +538,63 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     let text =
         std::fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     serde_json::from_str(&text).map_err(|e| format!("reading {}: {e}", path.display()))
+}
+
+// Resolve the recorded identity against the spec being replayed, including
+// duplicate occurrences. A different guard can refuse exactly the same input.
+struct Probes {
+    program: spock_ir::Program,
+    entries: HashMap<String, spock_engine::cover::RefusalProbe>,
+}
+
+impl Probes {
+    fn new(sources: &spock_report::Sources<'_>, family: &str) -> Result<Self, String> {
+        let (program, probes) = match family {
+            "guard" => spock_engine::requires::replay_probes(sources.program),
+            "negated_guard" => spock_engine::cover::negated_guards::replay_probes(sources.program),
+            _ => return Err(format!("unknown refusal family {family}")),
+        };
+        let mut keys = Vec::new();
+        for probe in &probes {
+            let mut parts = vec![normalize(&program.actions[probe.action.index()].name)];
+            for &span in &probe.spans {
+                let text = crate::require_text(sources, span).ok_or("missing guard source text")?;
+                parts.push(canonical(&text));
+            }
+            keys.push((family, parts));
+        }
+        let ids = key_ids(&program.model.name, keys)?;
+        Ok(Self { program, entries: ids.into_iter().zip(probes).collect() })
+    }
+
+    fn resolve(
+        &self,
+        case: &CaseFile,
+        sources: &spock_report::Sources<'_>,
+    ) -> Option<spock_ir::ActionId> {
+        let probe = self.entries.get(&case.goal)?;
+        let input = case.inputs.last()?;
+        if !matches!(input.expect, CaseExpect::Refused)
+            || case.inputs.iter().rev().skip(1).any(|i| matches!(i.expect, CaseExpect::Refused))
+            || case.action != input.action
+            || self.program.actions[probe.action.index()].name != input.action
+        {
+            return None;
+        }
+        let conditions = match case.family.as_str() {
+            "guard" => std::slice::from_ref(&case.describes),
+            _ => case.describes.as_array()?.as_slice(),
+        };
+        if conditions.len() != probe.spans.len() {
+            return None;
+        }
+        for (&span, condition) in probe.spans.iter().zip(conditions) {
+            if canonical(&crate::require_text(sources, span)?) != canonical(condition.as_str()?) {
+                return None;
+            }
+        }
+        Some(probe.entry)
+    }
 }
 
 fn check(args: &CheckArgs) -> ExitCode {
@@ -557,13 +616,22 @@ fn check(args: &CheckArgs) -> ExitCode {
     }
     let model = Some(manifest.model.clone());
     let spec = args.spec.clone().unwrap_or_else(|| manifest.spec.clone());
-    let (_, program) = match load(&spec, model.as_deref()) {
+    let (source, program) = match load(&spec, model.as_deref()) {
         Ok(loaded) => loaded,
         Err(not) => {
             eprint!("{}", not.text);
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    let sources = spock_report::Sources {
+        spec: &spec,
+        source: &source,
+        program: &program,
+        files: &spock_report::Disk,
+        color: false,
+    };
+    let guards = OnceCell::new();
+    let negated = OnceCell::new();
     let mut names: Vec<String> = match std::fs::read_dir(&args.dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
@@ -589,6 +657,9 @@ fn check(args: &CheckArgs) -> ExitCode {
             Some(format!("is a case of model {}, not {}", case.model, manifest.model))
         } else if !same_spec(&case.spec, &manifest.spec) {
             Some(format!("is a case of {}, not {}", case.spec, manifest.spec))
+        } else if manifest.goals.iter().any(|g| g["id"] == case.goal && g["family"] != case.family)
+        {
+            Some("has a different family from its manifest goal".into())
         } else if case.inputs.is_empty() {
             Some("has no inputs".into())
         } else if format!("{}.json", case.goal) != *name {
@@ -600,10 +671,41 @@ fn check(args: &CheckArgs) -> ExitCode {
             return fail(format!("{} {problem}", path.display()));
         }
         let inputs = &case.inputs;
-        let expects: Vec<_> = inputs.iter().map(|i| i.expect.engine()).collect();
+        let last = inputs.len() - 1;
+        let mut expects: Vec<_> = inputs.iter().map(|i| i.expect.engine()).collect();
+        let cache = match case.family.as_str() {
+            "guard" => Some(&guards),
+            "negated_guard" => Some(&negated),
+            _ => None,
+        };
+        // The same behavior must take the prefix and enable this exact
+        // refusal stutter. Absence of a matching ordinary step proves neither
+        // that the arguments belong to the caller domain nor that a guard failed.
+        let (target, entry) = if let Some(cache) = cache {
+            let probes = match cache.get_or_init(|| Probes::new(&sources, &case.family)) {
+                Ok(probes) => probes,
+                Err(message) => return fail(format!("{}: {message}", path.display())),
+            };
+            let Some(entry) = probes.resolve(&case, &sources) else {
+                conflicts.push((
+                    name.clone(),
+                    last,
+                    format!("missing or mismatched refusal probe for goal {}", case.goal),
+                ));
+                continue;
+            };
+            expects[last] = spock_engine::walk::Expect::Taken;
+            (&probes.program, Some(entry))
+        } else {
+            (&program, None)
+        };
         let matches = |i: usize, action: spock_ir::ActionId, values: &[spock_engine::Value]| {
             let input = &inputs[i];
-            if program.actions[action.index()].name != input.action {
+            if let Some(probe) = entry.filter(|_| i == last) {
+                if action != probe {
+                    return false;
+                }
+            } else if !program.actions.get(action.index()).is_some_and(|a| a.name == input.action) {
                 return false;
             }
             let got: Vec<Value> =
@@ -619,7 +721,7 @@ fn check(args: &CheckArgs) -> ExitCode {
         if let Some(n) = args.workers {
             options.workers = n;
         }
-        let report = spock_engine::replay(&program, &options, &replay);
+        let report = spock_engine::replay(target, &options, &replay);
         match &report.outcome {
             spock_engine::Outcome::Ok => {}
             spock_engine::Outcome::Error { message, .. } => {
@@ -638,14 +740,23 @@ fn check(args: &CheckArgs) -> ExitCode {
             None => agree.push(name.clone()),
             Some(d) => {
                 let input = &inputs[d.input];
-                let why = format!(
-                    "input {} ({} {}) expects {}, but the model {} it",
-                    d.input + 1,
-                    input.action,
-                    Value::Array(input.args.clone()),
-                    input.expect.name(),
-                    if d.taken { "takes" } else { "refuses" },
-                );
+                let why = if entry.is_some() && d.input == last {
+                    format!(
+                        "input {} ({} {}) does not witness the recorded guard refusal",
+                        last + 1,
+                        input.action,
+                        Value::Array(input.args.clone())
+                    )
+                } else {
+                    format!(
+                        "input {} ({} {}) expects {}, but the model {} it",
+                        d.input + 1,
+                        input.action,
+                        Value::Array(input.args.clone()),
+                        input.expect.name(),
+                        if d.taken { "takes" } else { "refuses" },
+                    )
+                };
                 conflicts.push((name.clone(), d.input, why));
             }
         }

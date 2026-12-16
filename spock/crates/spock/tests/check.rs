@@ -790,11 +790,16 @@ fn cases_check_says_which_input_the_spec_now_takes_differently() {
     let (code, report) = json(&["cases", "check", c]);
     assert_eq!(code, 21, "{report}");
     let conflicts = report["conflicts"].as_array().unwrap();
-    assert_eq!(conflicts.len(), 1, "{report}");
-    for conflict in conflicts {
-        let why = conflict["why"].as_str().unwrap();
-        assert!(why.contains("(State::stop []) expects taken, but the model refuses it"), "{why}");
-    }
+    // The other case still ends in a refusal, but its recorded guard is gone.
+    assert_eq!(conflicts.len(), 2, "{report}");
+    let reasons: Vec<_> = conflicts.iter().map(|c| c["why"].as_str().unwrap()).collect();
+    assert!(
+        reasons
+            .iter()
+            .any(|why| why.contains("(State::stop []) expects taken, but the model refuses it")),
+        "{report}"
+    );
+    assert!(reasons.iter().any(|why| why.contains("mismatched refusal probe")), "{report}");
 }
 
 #[test]
