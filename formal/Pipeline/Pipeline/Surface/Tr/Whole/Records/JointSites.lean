@@ -1,4 +1,3 @@
-import Pipeline.Surface.Tr.Whole.Records.JointSplit
 import Pipeline.Surface.Tr.Whole.Records.TemporalSyntax
 
 /-! F0019 / #449. Source edges shared by conflict discovery and occurrence
@@ -31,7 +30,7 @@ inductive Part where
   | ty (t : TypeExpr)
   | pat (p : _root_.Surface.Pattern)
   | domain (b : SBinder)
-  | entry (e : ModelEntry)
+  | entry (e : _root_.Surface.ModelEntry)
   | clause (e : SExpr)
 
 structure Position where

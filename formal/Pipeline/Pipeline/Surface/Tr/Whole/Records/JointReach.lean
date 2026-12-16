@@ -5,7 +5,7 @@ the checked entry order. It has no eligibility or signature filter. -/
 namespace Pipeline.Surface.Tr.Fragment.Whole.Records.Joint
 open _root_.Surface
 
-private def rawRoots : ModelEntry × Nat → List Work
+private def rawRoots : _root_.Surface.ModelEntry × Nat → List Work
   | (.set k e _,i) =>
     (listOf e).zipIdx.map fun (x,n) =>
       { part := if k.text == "fairness" then .clause x else .expr x

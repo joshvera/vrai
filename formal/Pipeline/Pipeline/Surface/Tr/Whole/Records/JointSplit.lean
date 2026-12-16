@@ -13,22 +13,22 @@ structure Raw where
   value : SExpr
   span : Span
 
-def Raw.pair (key : String) (r : Raw) : ModelEntry × Nat :=
+def Raw.pair (key : String) (r : Raw) : _root_.Surface.ModelEntry × Nat :=
   (.set ⟨key,r.keySpan⟩ r.value r.span,r.pos)
 
-def selectKey (es : List (ModelEntry × Nat)) (k : String) :=
+def selectKey (es : List (_root_.Surface.ModelEntry × Nat)) (k : String) :=
   es.filter fun x => Requests.named k x.1
 
 def keys := ["init","next","constraints","invariants","deadlock","assumptions",
   "terminal","step_constraints"] ++ Requests.keys
 
-def supported : ModelEntry → Bool
+def supported : _root_.Surface.ModelEntry → Bool
   | .atoms .. | .const .. => true
   | .set n _ _ => keys.contains n.text
   | _ => false
 
 structure Inventory where
-  indexed : List (ModelEntry × Nat)
+  indexed : List (_root_.Surface.ModelEntry × Nat)
   ds : List Atoms.Binding
   cs : List Constants.Binding
   raw : String → Option Raw
@@ -47,7 +47,7 @@ structure IndexedSplit (es : Whole2.Entries) (j : Inventory) : Prop where
   settings : ∀ k, selectKey j.indexed k = ((j.raw k).map (Raw.pair k)).toList
   assumptions : es.filter (Requests.named "assumptions") = j.assumptions.entry
   fair : es.filter (Requests.named "fairness") =
-    (j.fair.map fun f => ModelEntry.set ⟨"fairness",f.key⟩ f.expr f.setting).toList
+    (j.fair.map fun f => _root_.Surface.ModelEntry.set ⟨"fairness",f.key⟩ f.expr f.setting).toList
 
 variable {es : Whole2.Entries} {j : Inventory} {st : Check.St}
 
@@ -71,7 +71,7 @@ theorem IndexedSplit.interleave (h : IndexedSplit es j) :
       | exact .constant (ih _)
       | exact .other (ih _)
 
-private theorem erase (xs : List (ModelEntry × Nat)) (k : String) :
+private theorem erase (xs : List (_root_.Surface.ModelEntry × Nat)) (k : String) :
     (xs.map Prod.fst).filter (Requests.named k) = (selectKey xs k).map Prod.fst := by
   unfold selectKey
   induction xs with
