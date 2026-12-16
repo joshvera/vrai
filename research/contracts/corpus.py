@@ -33,6 +33,24 @@ ORDER = ("symmetry over RM, but this sequence lists RM's atoms in spock's order,
          "which renaming them changes: the reduced search would miss states")
 
 
+# Core identities added after the property census, Rust lowering and
+# Surface contracts' exact first refusal, including earlier front-end limits.
+ADDITIONS = Path(__file__).with_name("core-018.txt")
+
+
+def additions() -> dict[str, tuple[str | None, str]]:
+    rows = {}
+    for line in ADDITIONS.read_text().splitlines():
+        key, rust, lean = line.split(" | ")
+        if key in rows:
+            raise ValueError(f"duplicate core identity {key}")
+        rows[key] = (None if rust == "ok" else rust, lean)
+    return rows
+
+
+EXTRA = additions()
+
+
 @dataclass(frozen=True)
 class Observation:
     code: int
@@ -62,8 +80,9 @@ def check_declarations(graph: dict, models: list[str]) -> None:
                              "declares contracts, add reviewed expectations")
 
 
-def check_responses(outputs: dict[str, Observation], rust: Observation) -> None:
-    lean = Observation(150, "", NO_REQUEST + "\n")
+def check_responses(outputs: dict[str, Observation], rust: Observation,
+                    surface_reason: str = NO_REQUEST) -> None:
+    lean = Observation(150, "", surface_reason + "\n")
     expected = {"lean-off": lean}
     for mode in MODES:
         expected["rust-" + mode] = rust
@@ -73,23 +92,26 @@ def check_responses(outputs: dict[str, Observation], rust: Observation) -> None:
 
 
 def classify(requests: int, baseline: bytes, enabled: bytes,
-             outputs: dict[str, Observation], warnings: str = "") -> str:
+             outputs: dict[str, Observation], warnings: str = "",
+             surface_reason: str = NO_REQUEST) -> str:
     if requests != 0:
         raise ValueError(f"{requests} applicable contract requests need an expectation")
     if not baseline or baseline != enabled:
         raise ValueError("ordinary and contract IR differ")
-    check_responses(outputs, Observation(150, "", warnings + NO_REQUEST + "\n"))
+    check_responses(outputs, Observation(150, "", warnings + NO_REQUEST + "\n"), surface_reason)
     return NO_REQUEST
 
 
 def check_surface(d0: Observation, total: int) -> None:
     wider = [f"wider {f} {m}: lower.rs rejects: {ORDER}" for f, m in PARTIAL]
-    summary = (f"models: {total-len(wider)} agree (0 rejected by both, "
-               f"0 with the same first message), {len(wider)} accepted only by check, "
+    rejected = [(k, r, l) for k, (r, l) in EXTRA.items() if r]
+    messages = [f"msg {k}: lower.rs: {r} | check: {l}" for k, r, l in rejected if r != l]
+    summary = (f"models: {total-len(wider)} agree ({len(rejected)} rejected by both, "
+               f"{len(rejected)-len(messages)} with the same first message), {len(wider)} accepted only by check, "
                "0 rejected only by check (D0 failures); 0 entries the parser rejected")
     if d0.code or d0.stderr:
         raise ValueError(f"Surface failure: {d0}")
-    require_exact("Surface baseline", [*wider, summary], d0.stdout.splitlines())
+    require_exact("Surface baseline", [*wider, *messages, summary], d0.stdout.splitlines())
 
 
 def inventory(files: list[str], cmd: list[str]) -> dict[str, dict]:
@@ -112,6 +134,12 @@ def observe(spec: str, model: str, graph: Path) -> dict[str, Observation]:
     return outputs
 
 
+def expected_response(spec: str, model: str) -> tuple[str | None, str]:
+    if (spec, model) in PARTIAL:
+        return ORDER, NO_REQUEST
+    return EXTRA.get(f"{spec} {model}", (None, NO_REQUEST))
+
+
 def compare(graph: Path, spec: str, model: str, loaded: dict, row: dict) -> None:
     ir = graph.with_suffix(".ir")
     ir.unlink(missing_ok=True)
@@ -119,13 +147,15 @@ def compare(graph: Path, spec: str, model: str, loaded: dict, row: dict) -> None
     outputs = observe(spec, model, graph)
     row["ordinary"] = asdict(ordinary)
     row["observations"] = {k: asdict(v) for k, v in outputs.items()}
-    if (spec, model) in PARTIAL:
+    refusal, surface = expected_response(spec, model)
+    row["surface_reason"] = surface
+    if refusal:
         if (ordinary.code != 150 or ordinary.stdout or ir.exists() or
-                ordinary.stderr.splitlines()[:1] != ["error: " + ORDER] or
-                loaded.get("errors") != [ORDER]):
-            raise ValueError(f"unexpected symmetry result: {ordinary}")
-        check_responses(outputs, ordinary)
-        row.update(status="refused", reason=ORDER, surface_reason=NO_REQUEST)
+                ordinary.stderr.splitlines()[:1] != ["error: " + refusal] or
+                loaded.get("errors") != [refusal]):
+            raise ValueError(f"unexpected lowering result: {ordinary}")
+        check_responses(outputs, ordinary, surface)
+        row.update(status="refused", reason=refusal)
         return
     if ordinary.code != 0 or not ir.is_file():
         raise ValueError(f"ordinary lowering failed: {ordinary}")
@@ -135,7 +165,7 @@ def compare(graph: Path, spec: str, model: str, loaded: dict, row: dict) -> None
     row["ir_sha256"] = hashlib.sha256(baseline).hexdigest()
     row["enabled_ir_sha256"] = hashlib.sha256(enabled).hexdigest()
     row["requests"] = loaded["requests"]
-    row["reason"] = classify(loaded["requests"], baseline, enabled, outputs, ordinary.stderr)
+    row["reason"] = classify(loaded["requests"], baseline, enabled, outputs, ordinary.stderr, surface)
     row["status"] = "refused"
 
 
@@ -150,6 +180,7 @@ def main(out: Path) -> None:
                 if not line.startswith("#") and " | model | " in line]
     if len(expected) < 264:
         raise ValueError("expected at least 264 reviewed core identities")
+    expected.extend(EXTRA)
     require_exact("core", expected, [f"{f} {m}" for f, g in graphs.items()
                                     if not f.startswith("bench/") for m in g["models"]])
     effects = sum(len(g["models"]) for f, g in graphs.items() if f.startswith("bench/"))
@@ -160,7 +191,7 @@ def main(out: Path) -> None:
         "recipe": "just corpus", "flags": MODES, "core": len(expected), "effects": effects,
         "run": os.environ.get("GITHUB_RUN_ID"), "attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
         "sha256": {p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
-                   for p in [CLI, DUMP, OBSERVER, SURFACE, str(LEDGER), *files]},
+                   for p in [CLI, DUMP, OBSERVER, SURFACE, str(LEDGER), str(ADDITIONS), *files]},
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     counts = {"core": Counter(), "effects": Counter()}
@@ -186,7 +217,7 @@ def main(out: Path) -> None:
                 row = {"group": group, "entry": spec, "model": model}
                 try:
                     error = entry["lowered"][model]
-                    if error != (ORDER if (spec, model) in PARTIAL else None):
+                    if error != expected_response(spec, model)[0]:
                         raise ValueError(f"unexpected baseline: {error}")
                     compare(graph, spec, model, loaded, row)
                 except (ValueError, subprocess.TimeoutExpired, OSError) as error:
@@ -197,8 +228,8 @@ def main(out: Path) -> None:
     summary = ["| Corpus | Passed | Refused with reason | Failed |", "|---|---:|---:|---:|"]
     for group, c in counts.items():
         summary.append(f"| {group} | {c['passed']} | {c['refused']} | {c['failed']} |")
-    summary.extend(["", f"Both checkers refuse with `{NO_REQUEST}` except on the two",
-                    "pre-existing Rust symmetry refusals below. Neither emits contract evidence.",
+    summary.extend(["", "All modes must refuse each model with its expected diagnostic.",
+                    "See models.jsonl for Rust and Surface reasons. No contract evidence is emitted.",
                     f"Elapsed {time.monotonic()-started:.1f} seconds.", "", d0.stdout])
     report = "\n".join(summary)
     print(report)

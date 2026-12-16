@@ -1,7 +1,7 @@
 """Fail-closed controls for F0026 accounting. Run via just corpus-test."""
 import unittest
 
-from corpus import ORDER, WIRE, Observation, check_declarations, check_surface, classify, require_exact
+from corpus import EXTRA, ORDER, WIRE, Observation, check_declarations, check_surface, classify, require_exact
 
 
 class CorpusTests(unittest.TestCase):
@@ -21,16 +21,32 @@ class CorpusTests(unittest.TestCase):
                 require_exact("models", ["a", "b"], got)
 
     def test_same_count_different_surface_gap_is_a_failure(self):
-        d0 = (f"wider {WIRE} shared_wire_order_sym: lower.rs rejects: {ORDER}\n"
+        messages = "".join(f"msg {k}: lower.rs: {r} | check: {l}\n"
+                           for k, (r, l) in EXTRA.items() if r and r != l)
+        d0 = messages + (f"wider {WIRE} shared_wire_order_sym: lower.rs rejects: {ORDER}\n"
               f"wider {WIRE} shared_wire_sym: lower.rs rejects: {ORDER}\n"
-              "models: 318 agree (0 rejected by both, 0 with the same first message), "
+              "models: 347 agree (7 rejected by both, 1 with the same first message), "
               "2 accepted only by check, 0 rejected only by check (D0 failures); "
               "0 entries the parser rejected\n")
-        check_surface(Observation(0, d0, ""), 320)
+        check_surface(Observation(0, d0, ""), 349)
         for changed in (d0.replace("shared_wire_sym", "other"), d0.replace(ORDER, "other"),
-                        d0.replace("318 agree", "317 agree")):
+                        d0.replace("347 agree", "346 agree"), d0.replace("leaked_fee", "other")):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
-                check_surface(Observation(0, changed, ""), 320)
+                check_surface(Observation(0, changed, ""), 349)
+
+    def test_front_end_refusal_must_match_the_model_in_every_mode(self):
+        rust = Observation(150, "", "model has no contracts\n")
+        reason = EXTRA["examples/fee_split_rational.spock exact_split"][1]
+        lean = Observation(150, "", "there's no type Rational\n")
+        outputs = {"lean-off": lean}
+        for mode in ("feasibility", "provider", "public-feasibility", "public-provider"):
+            outputs["lean-" + mode] = lean
+            outputs["rust-" + mode] = rust
+        classify(0, b"ir", b"ir", outputs, surface_reason=reason)
+        with self.assertRaises(ValueError):
+            classify(0, b"ir", b"ir", outputs)
+        with self.assertRaises(ValueError):
+            classify(0, b"ir", b"ir", outputs | {"lean-provider": rust}, surface_reason=reason)
 
     def test_only_the_expected_refusal_is_compatible(self):
         refusal = Observation(150, "", "model has no contracts\n")

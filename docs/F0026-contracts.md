@@ -568,7 +568,10 @@ are compatibility checks. The two SharedWire symmetry models in
 [`two_phase_sym.spock`](../spock/bench/effects/symmetry/two_phase_sym.spock)
 already fail Rust lowering because their queue depends on atom order.
 Surface accepts the setting and reports no contracts. The job checks
-these two identities and diagnostics separately. A new request needs
+these two identities and diagnostics separately. The [Spock 0.18 additions](../research/contracts/core-018.txt)
+pin 29 more core models by identity, Rust lowering result and Surface
+refusal. Seven already fail Rust lowering. On 13 more, Surface reports
+a front-end limit before checking for contracts. A new request needs
 an explicit expectation. The passing and breaking controls exercise
 the contract evaluator. These comparisons are executable observations,
 with no claim about summary reuse or whole-model safety.
