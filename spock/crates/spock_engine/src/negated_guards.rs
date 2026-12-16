@@ -52,6 +52,23 @@ pub fn cover(
     crate::cover::cover_selected(program, options, families, true)
 }
 
+/// Rebuild only supported whole-action refusal probes in their original
+/// caller domains. A missing or unsupported goal cannot validate an old case.
+pub fn replay_probes(program: &Program) -> (Program, Vec<crate::cover::RefusalProbe>) {
+    let mut out = program.clone();
+    let probes = augment(program, &mut out)
+        .into_iter()
+        .filter_map(|g| {
+            Some(crate::cover::RefusalProbe {
+                action: g.action,
+                spans: g.spans,
+                entry: g.entry.ok()?,
+            })
+        })
+        .collect();
+    (out, probes)
+}
+
 pub(super) struct Goal {
     action: ActionId,
     spans: Vec<Span>,

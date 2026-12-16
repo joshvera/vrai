@@ -35,6 +35,15 @@ pub enum Family {
     Writes,
 }
 
+/// A positive test of refusal for case replay. The final input must match
+/// `entry` in the augmented program with the recorded arguments. Its stutter
+/// is evidence for the guard, never a step of the case's prefix.
+pub struct RefusalProbe {
+    pub action: ActionId,
+    pub spans: Vec<spock_ir::Span>,
+    pub entry: ActionId,
+}
+
 /// What the search found for each family asked for.
 #[derive(Debug, Default)]
 pub struct Covered {

@@ -250,6 +250,22 @@ fn methods(program: &Program, base: usize, eligible: Eligible) -> Vec<ActionId> 
     bound
 }
 
+/// Rebuild guard probes for replay. A case records the failing guard, not
+/// whether later guards also hold. Both witness forms satisfy ShortCircuit.
+pub fn replay_probes(program: &Program) -> (Program, Vec<crate::cover::RefusalProbe>) {
+    let (out, goals) = augment(program, program.actions.len());
+    let probes = goals
+        .into_iter()
+        .filter(|g| g.form == Form::ShortCircuit)
+        .map(|g| crate::cover::RefusalProbe {
+            action: g.action,
+            spans: vec![g.span],
+            entry: g.goal,
+        })
+        .collect();
+    (out, probes)
+}
+
 /// The program with the negated and goal actions added, and `next` binding the goals. Only
 /// actions below `base`, those of the program as written, get goals.
 pub(crate) fn augment(program: &Program, base: usize) -> (Program, Vec<Goal>) {
