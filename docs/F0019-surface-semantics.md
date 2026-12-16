@@ -419,6 +419,8 @@ In `refuted`, the bit really does stay off, which also violates the invariant th
 In `mixed`, one property holds and another is unsupported. Neither individual success
 justifies aggregate success. Closure under constraints and checking whether an implication's
 trigger can ever occur remain open in [#163](https://github.com/vrai-lang/vrai/issues/163).
+The [temporal obligations design](research/temporal-obligations.md) gives separate
+evidence requirements for counting steps, extending prefixes and witnessing triggers.
 
 **Guards and arm order.** A false `require` disables the branch. An evaluation error
 remains an error. A `match` selects the first matching pattern. If that arm executes
