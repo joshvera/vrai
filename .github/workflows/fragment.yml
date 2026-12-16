@@ -15,13 +15,13 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 180
     container:
       image: ubuntu:24.04
       options: --memory=12g --memory-swap=12g
     env:
-      SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
+      SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
       GIT_NO_REPLACE_OBJECTS: "1"
       LEAN_NUM_THREADS: "2"
       CARGO_BUILD_JOBS: "2"
