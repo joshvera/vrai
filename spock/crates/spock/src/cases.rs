@@ -9,6 +9,8 @@
 //! the id; an edit of what the goal's own text says makes it a new
 //! goal.
 //!
+//! Both files record the canonical entry and, when the entry no longer implies
+//! the effective RFD0020 import root, an explicit `root`.
 //! `DIR/<id>.json` is one goal's case: `{version, spec, model, goal, family, action, describes,
 //! source, drivable, inputs: [{action, args, expect}]}`, where `expect` is `taken`, `refused`
 //! or `either` (a hidden step, which a driver can neither give nor wait for, so a case with one is
@@ -24,7 +26,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use crate::{SPEC_ERROR, load};
+use crate::{SPEC_ERROR, load_with_root, source_root};
 
 /// The exit code of a case that conflicts with the spec, or with what a run now gives.
 pub(crate) const CASE_CONFLICT: u8 = 21;
@@ -278,14 +280,59 @@ fn write_whole(path: &Path, text: &str, replace: bool) -> std::io::Result<()> {
     written
 }
 
-// Old case files can still contain relative paths. Keep exact matches usable
-// with --spec even if the original file is no longer available.
-fn same_spec(left: &str, right: &str) -> bool {
-    left == right
-        || matches!(
-            (Path::new(left).canonicalize(), Path::new(right).canonicalize()),
-            (Ok(a), Ok(b)) if a == b
-        )
+#[derive(serde::Deserialize, PartialEq, Eq)]
+struct SpecIdentity {
+    spec: String,
+    root: Option<String>,
+}
+
+impl SpecIdentity {
+    fn resolve(spec: &str, root: Option<&Path>) -> Result<Self, String> {
+        let imports = source_root(spec, root).map_err(|e| e.to_string())?;
+        let resolve = |path: &Path| {
+            path.canonicalize()
+                .map_err(|e| format!("resolving {}: {e}", path.display()))?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "resolved path isn't UTF-8".to_owned())
+        };
+        let spec = resolve(Path::new(spec))?;
+        let dir = imports.dir();
+        let root = resolve(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })?;
+        // Keep ordinary v1 files byte-identical. A missing root always means
+        // infer it from the spelling in that file, including during migration.
+        let inferred = spock_types::SourceRoot::infer(&spec);
+        let root = (inferred.dir() != Path::new(&root)).then_some(root);
+        Ok(Self { spec, root })
+    }
+
+    fn record(&self, value: &mut Value) {
+        value["spec"] = self.spec.as_str().into();
+        if let Some(root) = &self.root {
+            value["root"] = root.as_str().into();
+        }
+    }
+
+    fn check_existing(&self, path: &Path, old: &Self) -> Result<(), String> {
+        if self != old && *self != Self::resolve(&old.spec, old.root.as_deref().map(Path::new))? {
+            return Err(format!("{} belongs to a different spec or import root", path.display()));
+        }
+        Ok(())
+    }
+}
+
+fn case_names(dir: &Path) -> Result<Vec<String>, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("reading {}: {e}", dir.display()))?;
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("reading {}: {e}", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".json") && name != MANIFEST && !name.starts_with('.') {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
 }
 
 /// Writes the cases and the manifest of a `--cover` run to `dir`. A case already there is
@@ -295,12 +342,12 @@ fn same_spec(left: &str, right: &str) -> bool {
 pub(crate) fn write(
     dir: &Path,
     spec: &str,
+    root: Option<&Path>,
     model: &str,
     families: &[&str],
     coverage: &Value,
 ) -> Result<Written, String> {
-    let resolved = Path::new(spec).canonicalize().map_err(|e| format!("resolving {spec}: {e}"))?;
-    let spec = resolved.to_str().ok_or("the resolved spec path isn't UTF-8")?;
+    let identity = SpecIdentity::resolve(spec, root)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let manifest_path = dir.join(MANIFEST);
     let old: Option<Value> = match std::fs::read_to_string(&manifest_path) {
@@ -320,10 +367,20 @@ pub(crate) fn write(
             old["model"]
         ));
     }
-    if let Some(old) = &old
-        && !old["spec"].as_str().is_some_and(|previous| same_spec(previous, spec))
-    {
-        return Err(format!("{} holds cases of a different spec: {}", dir.display(), old["spec"]));
+    // Validate even cases retained from other families before changing any
+    // file. Older runs could mix aliases under the same canonical entry.
+    if let Some(old) = &old {
+        let stored = serde::Deserialize::deserialize(old)
+            .map_err(|e| format!("reading {}: {e}", manifest_path.display()))?;
+        identity.check_existing(&manifest_path, &stored)?;
+    }
+    for name in case_names(dir)? {
+        let path = dir.join(name);
+        // A malformed file has no identity to migrate. Leave it to the
+        // existing conflict path below, which keeps the file and exits 21.
+        if let Ok(stored) = read_json::<SpecIdentity>(&path) {
+            identity.check_existing(&path, &stored)?;
+        }
     }
     let mut out = Written::default();
     let mut listed = Vec::new();
@@ -332,9 +389,8 @@ pub(crate) fn write(
         let path = dir.join(&name);
         if let Some(inputs) = &goal.inputs {
             let drivable = inputs.iter().all(|i| i["expect"] != "either");
-            let case = json!({
+            let mut case = json!({
                 "version": VERSION,
-                "spec": spec,
                 "model": model,
                 "goal": goal.id,
                 "family": goal.family,
@@ -344,6 +400,7 @@ pub(crate) fn write(
                 "drivable": drivable,
                 "inputs": inputs,
             });
+            identity.record(&mut case);
             let text = serde_json::to_string_pretty(&case).expect("a case is JSON") + "\n";
             match write_whole(&path, &text, false) {
                 Ok(()) => out.written.push(name.clone()),
@@ -353,7 +410,10 @@ pub(crate) fn write(
                     let kept: Option<Value> = std::fs::read_to_string(&path)
                         .ok()
                         .and_then(|t| serde_json::from_str(&t).ok());
-                    if kept.is_some_and(|k| k["inputs"] == case["inputs"]) {
+                    if kept.is_some_and(|k| {
+                        k["inputs"] == case["inputs"]
+                            && <SpecIdentity as serde::Deserialize>::deserialize(&k).is_ok()
+                    }) {
                         out.identical.push(name.clone());
                     } else {
                         out.conflicts.push(name.clone());
@@ -394,15 +454,15 @@ pub(crate) fn write(
         .filter(|g| !families.contains(&g["family"].as_str().unwrap_or_default()))
         .cloned();
     let goals: Vec<Value> = kept.chain(listed).collect();
-    let manifest = json!({
+    let mut manifest = json!({
         "version": VERSION,
-        "spec": spec,
         "model": model,
         "complete": coverage["complete"],
         // Goals a cap kept out of this run's families: they have no case, and no entry.
         "truncated": coverage.get("truncated").cloned().unwrap_or(json!([])),
         "goals": goals,
     });
+    identity.record(&mut manifest);
     let text = serde_json::to_string_pretty(&manifest).expect("a manifest is JSON") + "\n";
     write_whole(&manifest_path, &text, true)
         .map_err(|e| format!("writing {}: {e}", manifest_path.display()))?;
@@ -451,6 +511,7 @@ pub fn run(args: CasesArgs) -> ExitCode {
 struct CaseFile {
     version: u64,
     spec: String,
+    root: Option<String>,
     model: String,
     goal: String,
     family: String,
@@ -524,6 +585,7 @@ impl CaseExpect {
 struct Manifest {
     version: u64,
     spec: String,
+    root: Option<String>,
     model: String,
     #[allow(dead_code)]
     complete: Value,
@@ -597,6 +659,18 @@ impl Probes {
     }
 }
 
+fn same_spec(case: &CaseFile, manifest: &Manifest) -> bool {
+    // Keep --spec usable when the recorded source has since moved.
+    if case.spec == manifest.spec && case.root == manifest.root {
+        return true;
+    }
+    matches!(
+        (SpecIdentity::resolve(&case.spec, case.root.as_deref().map(Path::new)),
+         SpecIdentity::resolve(&manifest.spec, manifest.root.as_deref().map(Path::new))),
+        (Ok(a), Ok(b)) if a == b
+    )
+}
+
 fn check(args: &CheckArgs) -> ExitCode {
     let fail = |message: String| {
         eprintln!("spock cases check: {message}");
@@ -615,8 +689,12 @@ fn check(args: &CheckArgs) -> ExitCode {
         ));
     }
     let model = Some(manifest.model.clone());
-    let spec = args.spec.clone().unwrap_or_else(|| manifest.spec.clone());
-    let (source, program) = match load(&spec, model.as_deref()) {
+    // An explicit replacement spec starts its own source graph.
+    let (spec, root) = match &args.spec {
+        Some(path) => (path, None),
+        None => (&manifest.spec, manifest.root.as_deref().map(Path::new)),
+    };
+    let (source, program) = match load_with_root(spec, model.as_deref(), root, false) {
         Ok(loaded) => loaded,
         Err(not) => {
             eprint!("{}", not.text);
@@ -624,7 +702,7 @@ fn check(args: &CheckArgs) -> ExitCode {
         }
     };
     let sources = spock_report::Sources {
-        spec: &spec,
+        spec,
         source: &source,
         program: &program,
         files: &spock_report::Disk,
@@ -632,15 +710,10 @@ fn check(args: &CheckArgs) -> ExitCode {
     };
     let guards = OnceCell::new();
     let negated = OnceCell::new();
-    let mut names: Vec<String> = match std::fs::read_dir(&args.dir) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".json") && n != MANIFEST && !n.starts_with('.'))
-            .collect(),
-        Err(e) => return fail(format!("reading {}: {e}", args.dir.display())),
+    let names = match case_names(&args.dir) {
+        Ok(names) => names,
+        Err(e) => return fail(e),
     };
-    names.sort();
     let mut agree = Vec::new();
     let mut conflicts = Vec::new();
     for name in &names {
@@ -655,8 +728,8 @@ fn check(args: &CheckArgs) -> ExitCode {
             Some(format!("is version {}; this spock reads version {VERSION}", case.version))
         } else if case.model != manifest.model {
             Some(format!("is a case of model {}, not {}", case.model, manifest.model))
-        } else if !same_spec(&case.spec, &manifest.spec) {
-            Some(format!("is a case of {}, not {}", case.spec, manifest.spec))
+        } else if !same_spec(&case, &manifest) {
+            Some(format!("is a case of a different spec or import root ({})", case.spec))
         } else if manifest.goals.iter().any(|g| g["id"] == case.goal && g["family"] != case.family)
         {
             Some("has a different family from its manifest goal".into())

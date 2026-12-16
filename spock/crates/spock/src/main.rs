@@ -457,6 +457,17 @@ fn load_mode(
     load_mode_with_color(spec, model, root, mode, in_color(&std::io::stderr()))
 }
 
+// RFD0020 infers imports from the invocation path, before resolving links.
+fn source_root(
+    spec: &str,
+    root: Option<&std::path::Path>,
+) -> Result<spock_types::SourceRoot, spock_types::SourceRootError> {
+    match root {
+        Some(dir) => Ok(spock_types::SourceRoot::new(dir)),
+        None => spock_types::SourceRoot::infer_on_disk(spec),
+    }
+}
+
 fn load_mode_with_color(
     spec: &str,
     model: Option<&str>,
@@ -469,14 +480,11 @@ fn load_mode_with_color(
         message: err.to_string(),
         location: None,
     })?;
-    let root = match root {
-        Some(dir) => spock_types::SourceRoot::new(dir),
-        None => spock_types::SourceRoot::infer_on_disk(spec).map_err(|error| NotLoaded {
-            text: format!("{spec}: {error}\n"),
-            message: error.to_string(),
-            location: None,
-        })?,
-    };
+    let root = source_root(spec, root).map_err(|error| NotLoaded {
+        text: format!("{spec}: {error}\n"),
+        message: error.to_string(),
+        location: None,
+    })?;
     let entry =
         spock_types::Entry { path: spec, source: &source, root: &root, files: &spock_report::Disk };
     let loaded = match mode {
@@ -727,7 +735,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     }
     if !args.cover.is_empty() {
         let cases = args.cases.as_deref();
-        return check_cover(spec, &source, &program, &options, &args.cover, cases, suite.json);
+        return check_cover(spec, &source, &program, &options, &args.cover, cases, &suite);
     }
     check_arms(spec, &source, &program, &options, suite.json)
 }
@@ -777,7 +785,7 @@ fn check_cover(
     options: &Options,
     cover: &[Cover],
     cases: Option<&std::path::Path>,
-    json_out: bool,
+    suite: &suite::SuiteArgs,
 ) -> ExitCode {
     use spock_engine::cover::Family;
     let families = families(cover);
@@ -817,7 +825,14 @@ fn check_cover(
         if negated {
             names.push("negated_guard");
         }
-        match cases::write(dir, spec, &program.model.name, &names, &value["coverage"]) {
+        match cases::write(
+            dir,
+            spec,
+            suite.root.as_deref(),
+            &program.model.name,
+            &names,
+            &value["coverage"],
+        ) {
             Ok(w) => {
                 // A goal the budget didn't reach has no case yet; a larger budget adds it.
                 let missed = count_status(&value["coverage"], "budget_exhausted");
@@ -830,7 +845,7 @@ fn check_cover(
             }
         }
     }
-    if json_out {
+    if suite.json {
         if let (Some(w), Some(dir), Some(cov)) =
             (&written, cases, value.get_mut("coverage").and_then(|c| c.as_object_mut()))
         {

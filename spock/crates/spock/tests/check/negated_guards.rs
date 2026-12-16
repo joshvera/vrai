@@ -82,7 +82,10 @@ fn effectful_cases_round_trip_and_conflicts_preserve_the_file() {
     fs::write(&path, &changed).unwrap();
     assert_eq!(spock(&["cases", "check", cases]).code, 21);
     assert_eq!(spock(&args).code, 21);
-    assert_eq!(fs::read_to_string(path).unwrap(), changed);
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    fs::write(&path, "{").unwrap();
+    assert_eq!(spock(&args).code, 21);
+    assert_eq!(fs::read_to_string(path).unwrap(), "{");
 }
 
 #[test]
@@ -259,5 +262,102 @@ fn replay_requires_the_recorded_refusal_in_the_callers_domain() {
         let (code, report) = json(&["cases", "check", c, "--spec", changed.to_str().unwrap()]);
         assert_eq!(code, 21, "{report}");
         assert_eq!(report["conflicts"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[cfg(unix)]
+mod import_root {
+    use super::{FLAG, fs, spock};
+    use serde_json::Value;
+    use std::path::Path;
+
+    const MODULE: &str = include_str!("../../../../examples/effects/ring_spec.spock");
+
+    fn ring() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(!root.ancestors().any(|p| p.ends_with("spec")));
+        fs::create_dir(root.join("sub")).unwrap();
+        fs::write(
+            root.join("sub/token_ring.spock"),
+            include_str!("../../../../examples/effects/token_ring.spock"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("sub/token_ring.spock", root.join("token_ring.spock")).unwrap();
+        fs::write(root.join("ring_spec.spock"), MODULE).unwrap();
+        dir
+    }
+
+    fn generate(root: &Path, entry: &str, explicit: bool, expected: i32) {
+        let path = root.join(entry);
+        let cases = root.join("cases");
+        let mut args = vec![
+            "check",
+            path.to_str().unwrap(),
+            "--model",
+            "bag",
+            FLAG,
+            "--cover",
+            "negated-guards",
+            "--cases",
+            cases.to_str().unwrap(),
+        ];
+        if explicit {
+            args.extend(["--root", root.to_str().unwrap()]);
+        }
+        let run = spock(&args);
+        assert_eq!(run.code, expected, "{}{}", run.stdout, run.stderr);
+    }
+
+    fn replay(root: &Path, expected: i32) {
+        let run = spock(&["cases", "check", root.join("cases").to_str().unwrap()]);
+        assert_eq!(run.code, expected, "{}{}", run.stdout, run.stderr);
+    }
+
+    #[test]
+    fn symlink_and_explicit_root_replay_when_target_has_no_module() {
+        let dir = ring();
+        let root = dir.path();
+        generate(root, "token_ring.spock", false, 0);
+        replay(root, 0);
+        // Replay must be independent of the link once the identity is saved.
+        fs::remove_file(root.join("token_ring.spock")).unwrap();
+        generate(root, "sub/token_ring.spock", true, 0);
+        replay(root, 0);
+    }
+
+    #[test]
+    fn a_different_valid_module_cannot_replace_the_recorded_import() {
+        let dir = ring();
+        let root = dir.path();
+        fs::write(root.join("sub/ring_spec.spock"), MODULE.replace("n == 0", "n == 1")).unwrap();
+        generate(root, "token_ring.spock", false, 0);
+        replay(root, 0);
+        fs::remove_file(root.join("ring_spec.spock")).unwrap();
+        replay(root, 150);
+        fs::write(root.join("ring_spec.spock"), MODULE).unwrap();
+
+        let manifest = root.join("cases/goals.json");
+        let mut goals: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        let case = root.join("cases").join(goals["goals"][0]["case"].as_str().unwrap());
+        let mut record: Value = serde_json::from_slice(&fs::read(&case).unwrap()).unwrap();
+        // A legacy manifest infers the root from its own original spelling.
+        for (path, data) in [(&manifest, &mut goals), (&case, &mut record)] {
+            data.as_object_mut().unwrap().remove("root");
+            data["spec"] = root.join("token_ring.spock").to_str().unwrap().into();
+            fs::write(path, data.to_string()).unwrap();
+        }
+        replay(root, 0);
+        generate(root, "sub/token_ring.spock", false, 150);
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), goals.to_string());
+        generate(root, "sub/token_ring.spock", true, 0);
+        replay(root, 0);
+
+        // The same check applies to an old case kept under a newer manifest.
+        record["spec"] = root.join("sub/token_ring.spock").to_str().unwrap().into();
+        fs::write(&case, record.to_string()).unwrap();
+        replay(root, 150);
+        generate(root, "token_ring.spock", false, 150);
+        assert_eq!(fs::read_to_string(case).unwrap(), record.to_string());
     }
 }
