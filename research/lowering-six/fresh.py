@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import shutil
@@ -43,7 +44,8 @@ def export(base: Path, out: Path) -> None:
     files = [out / "corpus.jsonl", out / "exports.jsonl", *sorted((out / "ir").glob("*.json"))]
     manifest = "".join(f"{r.digest(p)}  {p.relative_to(out)}\n" for p in files)
     (out / "exports.sha256").write_text(manifest)
-    print(f"exports SHA-256 {r.digest(out / 'exports.sha256')}", flush=True)
+    r.expect(r.digest(out / "exports.sha256"), r.PINS["exports"], "corpus export manifest SHA-256")
+    print(f"exports SHA-256 {r.PINS['exports']}", flush=True)
 
 
 def check_result(row: r.JsonObject, verdict: r.JsonObject, code: int, improved: bool) -> None:
@@ -118,6 +120,22 @@ def sweep(pipeline: Path, out: Path, rows: list[r.JsonObject], improved: set[str
           f"refused=68, differences={8 - len(improved)}", flush=True)
 
 
+def regenerate(out: Path, current: bool) -> None:
+    """Emit reviewable observations from the actual run, keeping measured times in the raw log."""
+    whole = r.decode((out / "whole-models.jsonl").read_bytes(), "whole models")
+    fixtures = r.decode((out / "fixtures.jsonl").read_bytes(), "fixtures")
+    comparisons = [{key: row[key] for key in ("entry", "model", "exit", "verdict")} for row in whole]
+    for row in comparisons:
+        for field in ("load_ms", "elab_ms", "check_ms"):
+            row["verdict"][field] = "@elapsed-ms"
+    observed = dict(comparisons=comparisons, fixtures=fixtures)
+    if not current:
+        pinned = r.load_json((r.HERE / "expected.json").read_bytes(), "expected.json")
+        r.match_observation(observed, pinned, "regenerated expected.json")
+    dest = "current.json" if current else "expected.json"
+    r.publish(out / dest, (json.dumps(observed, sort_keys=True, indent=2) + "\n").encode())
+
+
 def main(current: bool, out: Path) -> None:
     base = r.REPO / "pinned"
     subject = r.REPO if current else base
@@ -151,6 +169,7 @@ def main(current: bool, out: Path) -> None:
     env = os.environ.copy()
     env["LEAN_PATH"] = os.pathsep.join(str(Path(p).resolve()) for p in env["LEAN_PATH"].split(os.pathsep))
     r.check_fixtures(out, pipeline, lean, env, models, expected)
+    regenerate(out, current)
     sweep(pipeline, out, r.inventory(data)[1], improved)
 
 

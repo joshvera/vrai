@@ -8,6 +8,7 @@ on:
       - .github/actions/lean/**
       - .github/actions/pipeline-build/**
       - research/lowering-six/**
+      - "!research/lowering-six/*.md"
       - research/translation-gaps/inventory.jsonl
       - formal/Pipeline/lean-toolchain
       - formal/Pipeline/Main.lean
@@ -59,6 +60,7 @@ jobs:
           path: |
             ${{ runner.temp }}/replay.log
             ${{ runner.temp }}/results/*.sha256
+            ${{ runner.temp }}/results/*.json
             ${{ runner.temp }}/results/fixtures.jsonl
             ${{ runner.temp }}/results/pairs.jsonl
             ${{ runner.temp }}/results/whole-models.jsonl
