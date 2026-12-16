@@ -1,0 +1,142 @@
+//! F0027 experimental CLI and case contract.
+#![cfg(feature = "experimental-history-goals")]
+
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command};
+
+const FORK: &str = include_str!("../../spock_engine/tests/fixtures/history_fork.spock");
+
+fn run(dir: &Path, args: &[&str], code: i32) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(dir)
+        .env("SPOCK_CACHE_DIR", dir.join("cache"))
+        .args(args)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(code), "{args:?}\n{stdout}\n{stderr}");
+    if code == 2 { stderr } else { stdout }
+}
+
+fn cover(dir: &Path, source: &str, extra: &[&str], code: i32) -> Value {
+    fs::write(dir.join("m.spock"), source).unwrap();
+    let mut args = vec![
+        "check",
+        "--experimental-history-goals",
+        "--cover",
+        "history",
+        "--json",
+        "--workers",
+        "1",
+        "m.spock",
+    ];
+    args.extend(extra);
+    serde_json::from_str::<Value>(&run(dir, &args, code)).unwrap()["coverage"].take()
+}
+
+#[test]
+fn opt_in_walks_empty_inventory_and_lint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("m.spock"), FORK).unwrap();
+    assert!(
+        run(d, &["check", "--cover", "history", "m.spock"], 2)
+            .contains("requires --experimental-history-goals")
+    );
+    for walk in ["--walk-seed", "--walk-seeds"] {
+        assert!(
+            run(
+                d,
+                &[
+                    "check",
+                    "--experimental-history-goals",
+                    "--cover",
+                    "history",
+                    walk,
+                    "1",
+                    "m.spock"
+                ],
+                2
+            )
+            .contains("walk")
+        );
+    }
+    assert!(
+        run(d, &["lint", "--no-search", "--json", "m.spock"], 0)
+            .contains("experimental-history-goals")
+    );
+    let ordinary = run(d, &["check", "--cover", "guards", "--json", "m.spock"], 0);
+    let ordinary: Value = serde_json::from_str(&ordinary).unwrap();
+    assert!(ordinary["coverage"].get("history").is_none());
+    let empty = FORK.replace("covers = [Reads::started, Reads::done];", "");
+    assert_eq!(cover(d, &empty, &[], 0)["history"], json!([]));
+}
+
+#[test]
+fn stable_ids_bounded_seeds_and_ordinary_family_parity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let base = cover(d, FORK, &[], 0);
+    let h = &base["history"];
+    assert_eq!(h[0]["goal"], "Reads::started");
+    assert_eq!(h[0]["carrier"], "#reads");
+    assert_eq!(h[0]["shortest"], true);
+    assert_eq!(h[1]["stage"], 2);
+    assert_eq!(h[1]["shortest"], false);
+    assert_eq!(h[1]["status"], "reached");
+    assert_eq!(h[1]["trace"].as_array().unwrap().len(), 3);
+    let bounded = cover(d, FORK, &["--history-seeds", "1"], 20);
+    assert_eq!(bounded["history"][1]["status"], "budget_exhausted");
+    assert_eq!(bounded["history"][1]["seeds"].as_array().unwrap().len(), 1);
+    let reformatted = FORK.replace("self.#n == 3", "(self.#n  ==  3)");
+    let mixed = cover(d, &reformatted, &["--cover", "guards,writes"], 0);
+    assert_eq!(mixed["history"][1]["id"], h[1]["id"]);
+    let plain: Value = serde_json::from_str(&run(
+        d,
+        &["check", "--cover", "guards,writes", "--json", "m.spock"],
+        0,
+    ))
+    .unwrap();
+    for family in ["guards", "writes"] {
+        assert_eq!(mixed[family], plain["coverage"][family]);
+    }
+    let changed = cover(d, &FORK.replace("self.#n == 3", "self.#n == 2"), &[], 0);
+    assert_ne!(changed["history"][1]["id"], h[1]["id"]);
+    let limited =
+        cover(d, &FORK.replace("Reads::started, ", ""), &["--history-stage-max-distinct", "1"], 20);
+    assert_eq!(limited["history"][0]["status"], "budget_exhausted");
+    assert_eq!(limited["complete"], true);
+}
+
+#[test]
+fn cases_check_replays_initial_and_later_goals_and_rejects_wrong_prefixes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let source = FORK.replace("Reads::started,", "Reads::empty, Reads::started,");
+    let result = cover(d, &source, &["--cases", "out"], 0);
+    let h = &result["history"];
+    let file = |i: usize| d.join(format!("out/{}.json", h[i]["id"].as_str().unwrap()));
+    let case = |i| serde_json::from_slice::<Value>(&fs::read(file(i)).unwrap()).unwrap();
+    assert_eq!(case(0)["inputs"], json!([]));
+    let mut final_case = case(2);
+    assert_eq!(final_case["family"], "history");
+    assert_eq!(final_case["stages"][0]["input_index"], 0);
+    assert_eq!(final_case["stages"][2]["input_index"], 2);
+    assert_eq!(final_case["inputs"].as_array().unwrap().len(), 2);
+    assert!(
+        final_case["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["expect"] == "taken" && i.get("ops").is_none())
+    );
+    run(d, &["cases", "check", "out"], 0);
+    // The prefix is legal, but the final predicate is false after just start(2).
+    final_case["inputs"].as_array_mut().unwrap().pop();
+    final_case["stages"][2]["input_index"] = 1.into();
+    fs::write(file(2), serde_json::to_vec(&final_case).unwrap()).unwrap();
+    run(d, &["cases", "check", "out"], 21);
+    cover(d, &source, &["--cases", "out"], 21);
+    assert_eq!(case(2), final_case);
+}
