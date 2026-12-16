@@ -124,6 +124,43 @@ The last group contains twelve multi-field records and one record whose only
 field is `pc`. No model reached body analysis. The census stops for
 individual analysis if a model passes all these preliminary checks.
 
+**Lexical binding (#387).** Helper arguments read the caller's locals even
+after translation has introduced earlier formals. The inliner reserves a
+prefix disjoint from live target names, including aliases, the receiver and
+locals needed when suspended callers resume. Nested actions inherit those
+reservations without inheriting the caller's source lookup table. A recursive
+call unpacks its arguments from a temporary whose name contains `$`, outside
+the source identifier alphabet.
+Resolution and recursion still use the original function key. Quantifiers
+translate their domain in the outer scope and give a shadowing binder a
+fresh target. In [capture.spock](../formal/Pipeline/scripts/capture.spock),
+the second argument of `fair(1, x)` must read the quantified 7.
+[capture-relay.spock](../formal/Pipeline/scripts/capture-relay.spock)
+reads that 7 after a nested action binds its own `x`.
+[capture-recursive.spock](../formal/Pipeline/scripts/capture-recursive.spock)
+returns 7 even with a formal named `__args`. The `experimental-fragment`
+recipe evaluates these next and fairness actions. The Pipeline recipe
+`binder-graphs` takes the path to `surface_ast_dump` and compares the corpus
+against the translator at `d8c90c30`. It reports exact matches separately
+from changes to bound names and checks that both captured fairness cases
+fail the comparison.
+
+The integer guard proofs distinguish a fresh quantifier binding from
+locals retained in the enclosing scope. [Domains.outerRead](../formal/Pipeline/Pipeline/Surface/Tr/Domains/Universal.lean)
+preserves the original target of each unrelated local using its recorded
+resolution, lookup and type. The `experimental-binders` recipe checks
+`all x in 0..=1 { x < y }` with an outer `x = 12`. The same translated
+term returns true for `y = 2` and false for `y = 1`.
+
+Effect substitution puts the suspended workload under handler bindings.
+The translator reserves the handler's hidden names for init, next and
+fairness, including nested actions. Both translation and the direct reading
+check `wfB` and `fwfB` before exposing the substituted model. In
+[capture-effect.spock](../formal/Pipeline/scripts/capture-effect.spock),
+`experimental-fragment` checks that both readings clear node 0 while
+the handler sends to node 1. It also checks that a typed collision in
+either next or fairness prevents a direct reading.
+
 **Experimental graph batches (#248).** [Whole2.combined](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Composition.lean)
 runs `accept` in input order and pairs every output with the corresponding
 source request. [Job.original](../formal/Pipeline/Pipeline/Surface/Tr/Whole2/Batch.lean)

@@ -19,7 +19,12 @@ private def table : Check.St :=
 private def schema : Schema := ⟨"S", [], [("n", .int)]⟩
 private def ctx := (Capture.stepCx table).bind "x"
 private def outer := Γ.extend "step.x" .int
-private def inner := outer.extend "step.x" .int
+private def qcx := ctx.quantVar "x"
+
+-- A second shadow must also avoid the first fresh binder.
+#guard qcx.name "x" != ctx.name "x"
+#guard ((qcx.bind "x").quantVar "x").name "x" != qcx.name "x"
+
 private def ρ : Locals := ("x", .scalar (.int 12)) :: receiver "n" 0
 private def η := (targetEnv 0).extend "step.x" (.int 12)
 private def top : Int := 9223372036854775807
@@ -32,17 +37,30 @@ private def result : SExpr :=
   .mk (.struct (path "S" 32) [] [(ident "n" 36, some add)] none) ⟨32,70⟩
 private def test : SExpr := .mk (.binary .lt add (.mk (.int top) ⟨66,85⟩)) ⟨40,85⟩
 
-private def sumTerm : Tm .empty inner .int :=
-  Tm.add (varTerm (x := "step.x") (by rfl)) (Tm.intLit top)
+private def inner (cx : Cx) := outer.extend (cx.name "x") .int
+
+private def sumTerm (cx : Cx) : Tm .empty (inner cx) .int :=
+  Tm.add (varTerm (x := cx.name "x") (by simp [inner, TyEnv.extend])) (Tm.intLit top)
 
 local macro "sites" : tactic => `(tactic|
-  simp [bvAt, Cx.tyAtRec, Cx.patTyRec, Cx.resAtRec, ctx, Capture.stepCx, Cx.bind,
+  simp [bvAt, Cx.tyAtRec, Cx.patTyRec, Cx.resAtRec, qcx, Cx.quantVar, ctx, Capture.stepCx, Cx.bind,
     Cx.bindVar, table, add, ref, path, ident, _root_.Surface.Expr.sp, interval,
     Interval.pat, Endpoint.expr, show "x".utf8ByteSize = 1 from rfl])
 
-private theorem expression {k : Nat} :
-    Number 0 (ctx.bind "x") "n" inner 2 (k+5) add sumTerm :=
-  .op _ true (.read (ident "x" 40) (by sites) rfl rfl) (.lit top (by sites)) (by sites) (by sites)
+private theorem expression {k : Nat} (fn : String) (parent : Option String) :
+    let cx := { ctx with fn }
+    ScopedScalar (intTarget parent) 0 "n" (cx.bind "x") (inner cx) [] .int 2 (k+5) add (sumTerm cx) := by
+  intro cx
+  have eq := intTarget_bind parent cx "x"
+  have typed : inner cx (intTarget parent (cx.bind "x") "x") = some .int := by
+    rw [eq]
+    simp [inner,TyEnv.extend]
+  have h : ScopedScalar (intTarget parent) 0 "n" (cx.bind "x") (inner cx) [] .int 1 (k+2)
+      (ref "x" 40) (varTerm typed) :=
+    .read (cx := cx.bind "x") (target := intTarget parent)
+      (ident "x" 40) (by unfold cx; sites) (congrArg some eq.symm) typed
+  simp only [eq] at h
+  exact .op _ true h (.lit top (by unfold cx; sites)) (by unfold cx; sites) (by unfold cx; sites)
 
 def Outcomes (b : Interval) (vs : List Val) (error : Bool) (truth : EvalRes) : Prop :=
   (∃ a, stepTr outer ctx 14 (.mk (.any [b.binder] (.block (.mk [] result ⟨30,72⟩))) ⟨0,72⟩) =
@@ -59,10 +77,10 @@ private theorem both (l u : Endpoint) (incl : Bool) (r : Reads ctx (interval l u
   have h := derive (k := 8) (Δ := outer) layout r
   have env : RelatedEnv "n" ctx ρ η :=
     (RelatedEnv.start "n" 0 table).extend (x := "x") (by decide) (by decide) 12
-  have act : Body 0 "n" (ctx.bind "x") inner 3 11 [] result :=
-    .ret (path "S" 32) (ident "n" 36) rfl (by sites) (expression (k := 0))
-  have guard : Guard 0 (ctx.bind "x") "n" inner 3 9 test (Tm.lt sumTerm (Tm.intLit top)) :=
-    .lt _ (expression (k := 1)) (.lit top (by sites)) (by sites) (by sites)
+  have act : Body 0 "n" (ctx.bind "x") (inner ctx) 3 11 [] result :=
+    .ret (path "S" 32) (ident "n" 36) rfl (by sites) (expression (k := 0) ctx.fn none)
+  have guard : QuantGuard 0 ctx "x" "n" outer 3 9 test (Tm.lt (sumTerm qcx) (Tm.intLit top)) :=
+    .lt _ (expression (k := 1) qcx.fn (some ctx.fn)) (.lit top (by sites)) (by sites) (by sites)
   obtain ⟨a,atStep,sa⟩ := choice h act ⟨30,72⟩ ⟨0,72⟩
   obtain ⟨t,atTest,st⟩ := universal h guard ⟨30,87⟩ ⟨0,87⟩
   refine ⟨⟨a,atStep,?_⟩,⟨t,atTest,?_⟩⟩

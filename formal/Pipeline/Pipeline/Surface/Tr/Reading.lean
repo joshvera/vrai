@@ -21,6 +21,7 @@ open TypedTLA
 /-- The translator's reading of a model's effect form, its handler substituted
 (`Diff.Reading.fx`). Its state has another layout, so no predicate of a step. -/
 def Reading.ofTrFx (st0 : _root_.Surface.Check.St) (t : TFx) : E Reading := do
+  checkSubstitution t.F
   let st := fxSt st0 (← boundOf st0) none
   let isTypes (n : String) : Bool := n == typesName || n == handlerTypesName
   return { model := t.F.subst, state := t.state
