@@ -341,9 +341,18 @@ mod import_root {
         let mut goals: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
         let case = root.join("cases").join(goals["goals"][0]["case"].as_str().unwrap());
         let mut record: Value = serde_json::from_slice(&fs::read(&case).unwrap()).unwrap();
-        // A legacy manifest infers the root from its own original spelling.
+        // 0d030960 saved the canonical entry without its invocation root.
+        // It cannot distinguish the two source graphs, even when both load.
         for (path, data) in [(&manifest, &mut goals), (&case, &mut record)] {
             data.as_object_mut().unwrap().remove("root");
+            fs::write(path, data.to_string()).unwrap();
+        }
+        replay(root, 150);
+        generate(root, "sub/token_ring.spock", false, 150);
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), goals.to_string());
+
+        // A legacy manifest infers the root from its own original spelling.
+        for (path, data) in [(&manifest, &mut goals), (&case, &mut record)] {
             data["spec"] = root.join("token_ring.spock").to_str().unwrap().into();
             fs::write(path, data.to_string()).unwrap();
         }

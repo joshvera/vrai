@@ -9,8 +9,8 @@
 //! the id; an edit of what the goal's own text says makes it a new
 //! goal.
 //!
-//! Both files record the canonical entry and, when the entry no longer implies
-//! the effective RFD0020 import root, an explicit `root`.
+//! Both files record the canonical entry and an explicit RFD0020 `root`
+//! for imports or when the canonical entry would imply a different root.
 //! `DIR/<id>.json` is one goal's case: `{version, spec, model, goal, family, action, describes,
 //! source, drivable, inputs: [{action, args, expect}]}`, where `expect` is `taken`, `refused`
 //! or `either` (a hidden step, which a driver can neither give nor wait for, so a case with one is
@@ -287,7 +287,7 @@ struct SpecIdentity {
 }
 
 impl SpecIdentity {
-    fn resolve(spec: &str, root: Option<&Path>) -> Result<Self, String> {
+    fn resolve(spec: &str, root: Option<&Path>, imported: bool) -> Result<Self, String> {
         let imports = source_root(spec, root).map_err(|e| e.to_string())?;
         let resolve = |path: &Path| {
             path.canonicalize()
@@ -299,11 +299,22 @@ impl SpecIdentity {
         let spec = resolve(Path::new(spec))?;
         let dir = imports.dir();
         let root = resolve(if dir.as_os_str().is_empty() { Path::new(".") } else { dir })?;
-        // Keep ordinary v1 files byte-identical. A missing root always means
-        // infer it from the spelling in that file, including during migration.
+        // A single-file model with the default root needs no extra field.
         let inferred = spock_types::SourceRoot::infer(&spec);
-        let root = (inferred.dir() != Path::new(&root)).then_some(root);
+        let root = (imported || inferred.dir() != Path::new(&root)).then_some(root);
         Ok(Self { spec, root })
+    }
+
+    fn recorded(spec: &str, root: Option<&str>, imported: bool) -> Result<Self, String> {
+        let identity = Self::resolve(spec, root.map(Path::new), imported)?;
+        // Earlier writers resolved the entry symlink but discarded its import
+        // root. Only a retained invocation spelling can recover that context.
+        if imported && root.is_none() && identity.spec == spec {
+            return Err(format!(
+                "{spec} imports modules but its legacy case identity lacks an import root. Regenerate in a fresh directory from the original invocation path"
+            ));
+        }
+        Ok(identity)
     }
 
     fn record(&self, value: &mut Value) {
@@ -313,8 +324,8 @@ impl SpecIdentity {
         }
     }
 
-    fn check_existing(&self, path: &Path, old: &Self) -> Result<(), String> {
-        if self != old && *self != Self::resolve(&old.spec, old.root.as_deref().map(Path::new))? {
+    fn check_existing(&self, path: &Path, old: &Self, imported: bool) -> Result<(), String> {
+        if self != old && *self != Self::recorded(&old.spec, old.root.as_deref(), imported)? {
             return Err(format!("{} belongs to a different spec or import root", path.display()));
         }
         Ok(())
@@ -343,11 +354,13 @@ pub(crate) fn write(
     dir: &Path,
     spec: &str,
     root: Option<&Path>,
-    model: &str,
+    program: &spock_ir::Program,
     families: &[&str],
     coverage: &Value,
 ) -> Result<Written, String> {
-    let identity = SpecIdentity::resolve(spec, root)?;
+    let model = program.model.name.as_str();
+    let imported = program.files.len() > 1;
+    let identity = SpecIdentity::resolve(spec, root, imported)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let manifest_path = dir.join(MANIFEST);
     let old: Option<Value> = match std::fs::read_to_string(&manifest_path) {
@@ -372,14 +385,14 @@ pub(crate) fn write(
     if let Some(old) = &old {
         let stored = serde::Deserialize::deserialize(old)
             .map_err(|e| format!("reading {}: {e}", manifest_path.display()))?;
-        identity.check_existing(&manifest_path, &stored)?;
+        identity.check_existing(&manifest_path, &stored, imported)?;
     }
     for name in case_names(dir)? {
         let path = dir.join(name);
         // A malformed file has no identity to migrate. Leave it to the
         // existing conflict path below, which keeps the file and exits 21.
         if let Ok(stored) = read_json::<SpecIdentity>(&path) {
-            identity.check_existing(&path, &stored)?;
+            identity.check_existing(&path, &stored, imported)?;
         }
     }
     let mut out = Written::default();
@@ -659,14 +672,14 @@ impl Probes {
     }
 }
 
-fn same_spec(case: &CaseFile, manifest: &Manifest) -> bool {
+fn same_spec(case: &CaseFile, manifest: &Manifest, imported: bool) -> bool {
     // Keep --spec usable when the recorded source has since moved.
     if case.spec == manifest.spec && case.root == manifest.root {
         return true;
     }
     matches!(
-        (SpecIdentity::resolve(&case.spec, case.root.as_deref().map(Path::new)),
-         SpecIdentity::resolve(&manifest.spec, manifest.root.as_deref().map(Path::new))),
+        (SpecIdentity::recorded(&case.spec, case.root.as_deref(), imported),
+         SpecIdentity::recorded(&manifest.spec, manifest.root.as_deref(), imported)),
         (Ok(a), Ok(b)) if a == b
     )
 }
@@ -701,6 +714,14 @@ fn check(args: &CheckArgs) -> ExitCode {
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    let imported = program.files.len() > 1;
+    if args.spec.is_none()
+        && imported
+        && manifest.root.is_none()
+        && let Err(message) = SpecIdentity::recorded(spec, None, true)
+    {
+        return fail(message);
+    }
     let sources = spock_report::Sources {
         spec,
         source: &source,
@@ -728,7 +749,7 @@ fn check(args: &CheckArgs) -> ExitCode {
             Some(format!("is version {}; this spock reads version {VERSION}", case.version))
         } else if case.model != manifest.model {
             Some(format!("is a case of model {}, not {}", case.model, manifest.model))
-        } else if !same_spec(&case, &manifest) {
+        } else if !same_spec(&case, &manifest, imported) {
             Some(format!("is a case of a different spec or import root ({})", case.spec))
         } else if manifest.goals.iter().any(|g| g["id"] == case.goal && g["family"] != case.family)
         {

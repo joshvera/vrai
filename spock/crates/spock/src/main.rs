@@ -825,14 +825,7 @@ fn check_cover(
         if negated {
             names.push("negated_guard");
         }
-        match cases::write(
-            dir,
-            spec,
-            suite.root.as_deref(),
-            &program.model.name,
-            &names,
-            &value["coverage"],
-        ) {
+        match cases::write(dir, spec, suite.root.as_deref(), program, &names, &value["coverage"]) {
             Ok(w) => {
                 // A goal the budget didn't reach has no case yet; a larger budget adds it.
                 let missed = count_status(&value["coverage"], "budget_exhausted");
