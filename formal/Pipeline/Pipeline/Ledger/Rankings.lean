@@ -19,7 +19,8 @@ def Level.value (r : Level) (M : Model) (s : Val) : Option Nat :=
 
 theorem Level.value_iff (r : Level) (M : Model) (s : Val) (n : Nat) :
     r.value M s = some n ↔ M.ev (Model.env s) r.rank = .ok (.int (.ofNat n)) := by
-  exact True.intro
+  unfold value
+  split <;> grind
 
 /-- VC 4 also covers the separate fair action (Spock 0.18,
 `spock_smt/src/encode.rs:704–733,4567–4591`). A successful candidate
