@@ -10,6 +10,11 @@ open _root_.Surface TypedTLA Std.Do
 def mapsAt (m p fnSpan outer : Span) (d r : SExpr) : SExpr :=
   callAt ⟨[⟨"maps",m⟩],p⟩ fnSpan outer [.mk none d,.mk none r]
 
+/-- The inliner evaluates later actuals under earlier lets. A fresh call
+key alone does not protect caller variables in a synthetic scope. -/
+def CallerVar (cx : Cx) (v : Var) : Prop :=
+  v ∈ cx.locals.map Prod.snd ∨ cx.self = some v
+
 mutual
 inductive Form : Cx → (Δ : TyEnv) → Nat → SExpr → Term Δ → Prop where
   | int {cx : Cx} {Δ : TyEnv} {k s} (n : Int) (plain : cx.wantAtRec cx.unit s = none)
@@ -69,12 +74,32 @@ inductive Bindings : Cx → Cx → (Δ : TyEnv) → Nat → List Param → List 
   | next {cx own : Cx} {Δ : TyEnv} {k e ps slots args body ty sp}
       {x : Ident} {a : Slot} {v : Tm .empty Δ a.target}
       {rest : Term (Δ.extend (own.name x.text) a.target)}
+      (apart : ¬ CallerVar cx (own.name x.text))
       (actual : Form cx Δ k e ⟨_,v⟩)
       (tail : Bindings cx (own.bind x.text) (Δ.extend (own.name x.text) a.target)
         (k+2) ps slots args body rest) :
       Bindings cx own Δ (k+3) (.mk x ty sp :: ps) (a :: slots) (.mk none e :: args)
         body ⟨_,Tm.letIn (own.name x.text) v rest.tm⟩
 end
+
+/-- Each formal update leaves every caller lookup unchanged, including
+when the formal and the caller local have the same type. -/
+theorem Bindings.preserves {cx own : Cx} {Δ : TyEnv} {k ps slots args body out}
+    (h : Bindings cx own Δ k ps slots args body out)
+    {x : Ident} {ty sp} (param : Param.mk x ty sp ∈ ps)
+    {v : Var} (visible : CallerVar cx v) (ρ : ValEnv) (value : Val) :
+    (ρ.extend (own.name x.text) value) v = ρ v := by
+  induction ps generalizing own Δ k slots args out with
+  | nil => cases param
+  | cons p ps ih =>
+    cases h with
+    | next apart _ tail =>
+      rcases List.mem_cons.mp param with eq | later
+      · cases eq
+        have ne : v ≠ own.name x.text := fun e => apart (e ▸ visible)
+        simp [ValEnv.extend, ne]
+      · have keep := ih tail later
+        exact keep
 
 private theorem typeAt {cx : Cx} {s : Span} (a : Slot)
     (read : cx.tyAtRec cx.unit s = some a.source) : cx.tyAt s = .ok a.target := by
@@ -134,7 +159,7 @@ theorem translate {cx : Cx} {Δ : TyEnv} {k e out} (h : Form cx Δ k e out) :
   | method site op _ _ recv args => exact applyMethod site op recv args
   | helper site _ ih => exact invoke site _ ih
   | done _ ih => simp only [List.map_nil,bindParams,trBlock,ih]
-  | next _ _ actual tail => exact bindNext actual tail
+  | next _ _ _ actual tail => exact bindNext actual tail
 
 theorem translateWP {cx : Cx} {Δ : TyEnv} {k e out} (h : Form cx Δ k e out)
     (Q : PostCond (Term Δ) (.except String .pure)) :

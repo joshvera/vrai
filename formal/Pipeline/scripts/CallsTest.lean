@@ -25,26 +25,28 @@ private def takeFn : SFn :=
     ret := seqTy, body := .mk [] slice (s 15), span := s 16 }
 
 private def ctx : Cx :=
-  { unit := 0, fn := "test", st := {
+  { unit := 0, fn := "init", locals := [("seed","init.seed")], st := {
     units := #[], model := default
     fnDefs := (∅ : Std.HashMap String (SFn × Nat)).insert "take" (takeFn,0)
     callables := (∅ : Std.HashMap String Check.Callable).insert "take" (.fn [.seq .int,.int] (.seq .int))
-    resAt := (((∅ : Std.HashMap (Nat × Nat × Nat) Check.Res).insert (0,10,11) (.local_ "xs")).insert
-      (0,13,14) (.local_ "n")).insert (0,20,21) (.fn "take")
+    resAt := ((((∅ : Std.HashMap (Nat × Nat × Nat) Check.Res).insert (0,10,11) (.local_ "xs")).insert
+      (0,13,14) (.local_ "n")).insert (0,20,21) (.fn "take")).insert (0,21,22) (.local_ "seed")
     tyAt := ((((∅ : Std.HashMap (Nat × Nat × Nat) Check.Ty).insert (0,10,11) (.seq .int)).insert
       (0,21,22) (.seq .int)).insert (0,23,24) (.seq .int)).insert (0,28,29) .bool } }
 
+/-- The caller declares `let seed: Seq<Int> = []` before the call. -/
 private def pushed : SExpr :=
-  .mk (.method (.mk (.seq []) (s 21)) (ident "push" 25) [.mk none (lit 7 22)]) (s 23)
+  .mk (.method (ref "seed" 21) (ident "push" 25) [.mk none (lit 7 22)]) (s 23)
 private def input := callAt (path "take" 20) (s 20) (s 27)
   [.mk none pushed,.mk none (lit 1 24)]
-private def outer : TyEnv := fun _ => none
+private def outer : TyEnv := TyEnv.extend (fun _ => none) "init.seed" (.seq .int)
+private def seed : Tm .empty outer (.seq .int) := ⟨.var "init.seed",.var rfl⟩
 private def inner := (outer.extend "take.xs" (.seq .int)).extend "take.n" .int
 private def own := ((enter ctx "take" 0).bind "xs").bind "n"
 private def xs : Tm .empty inner (.seq .int) := ⟨.var "take.xs",.var rfl⟩
 private def n : Tm .empty inner .int := ⟨.var "take.n",.var rfl⟩
 private def value : Tm .empty outer (.seq .int) :=
-  Tm.seqAppend (Tm.seqEmpty .int) (Tm.seqSingle (Tm.intLit 7))
+  Tm.seqAppend seed (Tm.seqSingle (Tm.intLit 7))
 private def wrap (body : Tm .empty inner (.seq .int)) : Term outer :=
   ⟨_,Tm.letIn "take.xs" value (Tm.letIn "take.n" (Tm.intLit 1) body)⟩
 
@@ -61,9 +63,9 @@ private theorem body : Form own inner 5 slice ⟨_,Tm.seqSlice xs (Tm.intLit 0) 
   · exact ⟨by sites,by sites,by sites,trivial⟩
 
 private theorem actual : Form ctx outer 6 pushed ⟨_,value⟩ := by
-  apply Form.method (k := 3) (e := .mk (.seq []) (s 21)) (m := s 25) (s := s 23)
-    _ (.push (Tm.seqEmpty .int) (lit 7 22,Tm.intLit 7))
-  · exact .emptySeq (by sites) (by sites)
+  apply Form.method (k := 3) (e := ref "seed" 21) (m := s 25) (s := s 23)
+    _ (.push seed (lit 7 22,Tm.intLit 7))
+  · exact .localVar (x := "seed") (v := "init.seed") (by sites) (by sites) rfl rfl
   · simp
     exact .int 7 (by sites) (by sites)
   · exact ⟨by sites,by sites,by sites,trivial⟩
@@ -76,8 +78,9 @@ theorem composed :
   have second : Form ctx (outer.extend "take.xs" (.seq .int)) 5 (lit 1 24) ⟨_,Tm.intLit 1⟩ :=
     .int 1 (by sites) (by sites)
   exact .helper (k := 9) (fnSpan := s 20) (args := [.mk none pushed,.mk none (lit 1 24)]) h
-    (.next (a := .seq) (k := 6) (own := enter ctx "take" 0) (x := ident "xs" 1) actual
-      (.next (a := .int) (k := 5) (x := ident "n" 2) second (.done body)))
+    (.next (a := .seq) (k := 6) (own := enter ctx "take" 0) (x := ident "xs" 1)
+      (by unfold CallerVar; decide) actual
+      (.next (a := .int) (k := 5) (x := ident "n" 2) (by unfold CallerVar; decide) second (.done body)))
 
 theorem swapped :
     tr 12 .empty outer ctx input ≠ .ok (wrap (Tm.seqSlice xs n (Tm.intLit 0))) := by
@@ -91,6 +94,58 @@ theorem wrongReceiver :
   rw [composed]
   intro eq
   cases congrArg (fun t : Term outer => t.tm.e) (Except.ok.inj eq)
+
+/-- Fairness binds x at fair.x. The first formal has the same spelling
+and type, but the second argument must still read the caller's 7. -/
+private def secondFn (key : String) : SFn :=
+  { isSpec := false, kind := .fn, name := ident key 30, selfParam := none,
+    params := [.mk (ident "x" 31) intTy (s 31),.mk (ident "y" 32) intTy (s 32)],
+    ret := intTy, body := .mk [] (ref "y" 33) (s 34), span := s 35 }
+
+private def caller (key : String) : Cx :=
+  { unit := 0, fn := "fair", self := some "self", locals := [("x","fair.x")], st := {
+    units := #[], model := default
+    fnDefs := (∅ : Std.HashMap String (SFn × Nat)).insert key (secondFn key,0)
+    callables := (∅ : Std.HashMap String Check.Callable).insert key (.fn [.int,.int] .int)
+    resAt := (((∅ : Std.HashMap (Nat × Nat × Nat) Check.Res).insert (0,33,34) (.local_ "y")).insert
+      (0,36,37) (.fn key)).insert (0,38,39) (.local_ "x") } }
+
+private def env := TyEnv.extend (fun _ => none) "fair.x" .int
+private def args : List SArg := [.mk none (lit 1 37),.mk none (ref "x" 38)]
+private def values := ValEnv.extend (fun _ => none) "fair.x" (.int 7)
+
+theorem laterReadsCaller :
+    (tr 12 .empty env (caller "pick") (callAt (path "pick" 36) (s 36) (s 39) args)).map
+      (fun t => evalM elabCfg .empty values t.tm.e) = .ok (.ok (.int 7)) := by
+  let mid := env.extend "pick.x" .int
+  let read : Tm .empty mid .int := ⟨.var "fair.x",.var rfl⟩
+  let result : Tm .empty (mid.extend "pick.y" .int) .int := ⟨.var "pick.y",.var rfl⟩
+  have site : Resolved (caller "pick") (path "pick" 36) (s 39) "pick"
+      (secondFn "pick") 0 [.int,.int] .int := by
+    constructor <;> first | rfl | simp [caller, Cx.wantAtRec, Cx.resAtRec, path, s,
+      Slot.source, Std.HashMap.getElem_insert]
+  have built : Form (caller "pick") env 12 (callAt (path "pick" 36) (s 36) (s 39) args)
+      ⟨_,Tm.letIn "pick.x" (Tm.intLit 1) (Tm.letIn "pick.y" read result)⟩ := by
+    refine .helper (k := 9) site
+      (.next (a := .int) (k := 6) (x := ident "x" 31) ?_ (.int 1 ?_ ?_)
+        (.next (a := .int) (k := 5) (x := ident "y" 32) ?_
+          (.localVar (x := "x") (v := "fair.x") ?_ ?_ rfl rfl)
+          (.done (.localVar (x := "y") (v := "pick.y") ?_ ?_ rfl rfl))))
+    all_goals simp [caller, CallerVar, Cx.name, enter, Cx.bind, Cx.bindVar, Cx.wantAtRec,
+      Cx.resAtRec, Cx.tyAtRec, bvAt, path, ident, s, Std.HashMap.getElem_insert]
+  rw [translate built]
+  rfl
+
+/-- Renaming the helper to fair leaves the key off the stack but
+would overwrite fair.x with 1. No binding certificate can authorize it. -/
+theorem rejectsCapture {k body out} :
+    ¬ Bindings (caller "fair") (enter (caller "fair") "fair" 0) env k
+      (secondFn "fair").params [.int,.int] args body out := by
+  intro h
+  have keep := h.preserves (x := ident "x" 31) (ty := intTy) (sp := s 31)
+    (List.Mem.head _) (v := "fair.x") (Or.inl (List.Mem.head _)) values (.int 1)
+  change some (Val.int 1) = some (Val.int 7) at keep
+  contradiction
 
 theorem recursive {cx : Cx} {p sp key f u slots a} (active : key ∈ cx.stack) :
     ¬ Resolved cx p sp key f u slots a := by
@@ -135,6 +190,7 @@ theorem updatedKeys {cx : Cx} {Δ : TyEnv} {k : Nat} {base : SExpr}
 private def audited : List Lean.Name := [
   ``integerAt, ``applyMethod, ``Slot.layout, ``Slot.layouts, ``destination, ``ofSpec,
   ``bindNext, ``invoke, ``translate, ``translateWP, ``withReceiver, ``imageMin,
+  ``Bindings.preserves, ``laterReadsCaller, ``rejectsCapture,
   ``composed, ``swapped, ``wrongReceiver, ``recursive, ``nested, ``badType, ``updatedKeys]
 
 #eval show Lean.CoreM Unit from do
