@@ -311,14 +311,14 @@ def copyInit : IntRecord :=
 def copyMethods : ImplItem :=
   { orderedMethods with items := [
     ⟨false, .action, ident "step" 57, receiver 62, [], ty "S" 71,
-      copyStep.body .selfValue ⟨73,103⟩, ⟨50,103⟩⟩,
+      copyStep.body .selfValue ⟨73,103⟩, ⟨50,103⟩, []⟩,
     ⟨false, .action, ident "start" 115, none, [], ty "S" 126,
-      .mk [] copyInit.term ⟨128,142⟩, ⟨108,142⟩⟩,
+      .mk [] copyInit.term ⟨128,142⟩, ⟨108,142⟩, []⟩,
     ⟨false, .fn, ident "allowed" 150, receiver 158, [], ty "Bool" 167,
-      .mk [] (.mk (.unary .not (.mk (.bool false) ⟨175,180⟩)) ⟨174,180⟩) ⟨172,182⟩, ⟨147,182⟩⟩,
+      .mk [] (.mk (.unary .not (.mk (.bool false) ⟨175,180⟩)) ⟨174,180⟩) ⟨172,182⟩, ⟨147,182⟩, []⟩,
     ⟨false, .fn, ident "safe" 190, receiver 195, [], ty "Bool" 204,
       .mk [] (.mk (.unary .not (.mk (.unary .not (.mk (.bool true) ⟨213,217⟩)) ⟨212,217⟩))
-        ⟨211,217⟩) ⟨209,219⟩, ⟨187,219⟩⟩] }
+        ⟨211,217⟩) ⟨209,219⟩, ⟨187,219⟩, []⟩] }
 
 def copyGraph := withMethods copyMethods
 

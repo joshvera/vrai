@@ -257,6 +257,7 @@ impl Manifest {
             spec.to_str().ok_or("invalid entry")?,
             Some(&self.model),
             Some(&root.join("model")),
+            crate::in_color(&std::io::stderr()),
         )
         .map_err(|e| e.message)?;
         self.mapping

@@ -18,15 +18,15 @@ def record : IntRecord :=
   ⟨ident "Box" 125, ⟨125,128⟩, ident "count" 131, 1, ⟨138,139⟩, ⟨125,141⟩⟩
 
 def reset : _root_.Surface.FnItem := ⟨false, .action, ident "reset" 108, none, [], ty "Box" 119,
-  .mk [] record.term ⟨123,143⟩, ⟨101,143⟩⟩
+  .mk [] record.term ⟨123,143⟩, ⟨101,143⟩, []⟩
 
 def advance : _root_.Surface.FnItem := ⟨false, .action, ident "advance" 151, none,
   [.mk (ident "old" 159) (ty "Box" 164) ⟨159,167⟩], ty "Box" 172,
-  .mk [] (ref "old" 178) ⟨176,183⟩, ⟨144,183⟩⟩
+  .mk [] (ref "old" 178) ⟨176,183⟩, ⟨144,183⟩, []⟩
 
 def rule : _root_.Surface.FnItem := ⟨false, .fn, ident "rule" 187, none,
   [.mk (ident "arg" 192) (ty "Box" 197) ⟨192,200⟩], ty "Bool" 205,
-  .mk [] (.mk (.unary .not (.mk (.bool false) ⟨213,218⟩)) ⟨212,218⟩) ⟨210,220⟩, ⟨184,220⟩⟩
+  .mk [] (.mk (.unary .not (.mk (.bool false) ⟨213,218⟩)) ⟨212,218⟩) ⟨210,220⟩, ⟨184,220⟩, []⟩
 
 def file : SourceFile := ⟨"shared.spock", some "shared", ⟨[
   .model model,

@@ -11,6 +11,8 @@
 //! `--inventory` adds the resolved IR names for the property differential. Keep these
 //! separate from the parser tree and the model list, including synthesized refinements.
 //! A file that doesn't parse, or whose uses can't be read, gives `{"entry", "error"}`.
+mod graph;
+
 use serde_json::json;
 use spock_types::{Constants, Disk, Entry, SourceRoot};
 use std::path::Path;
@@ -154,6 +156,8 @@ fn dump(
     }
     if rewritten {
         out["rewritten"] = json!(lifted);
+        graph::add_closure_names(&mut out["rewritten"]);
     }
+    graph::add_closure_names(&mut out["files"]);
     out
 }

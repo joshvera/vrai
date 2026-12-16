@@ -94,7 +94,7 @@ def namedLt : NamedLt :=
 def namedHeader : Header :=
   (some (ident "S" 42),
     ⟨false, .fn, ident "safe" 279, none, [.mk (ident "s" 284) (ty "S" 287) ⟨284,288⟩],
-      ty "Bool" 293, .mk [] (namedLt.term namedLt.kind) ⟨298,312⟩, ⟨276,312⟩⟩)
+      ty "Bool" 293, .mk [] (namedLt.term namedLt.kind) ⟨298,312⟩, ⟨276,312⟩, []⟩)
 
 theorem named_source {src : Source} (v : Valid named "demo" src) :
     src.invariant = ⟨["S", "safe"], namedHeader.2⟩ := by
@@ -138,7 +138,7 @@ def shadowLt : NamedLt :=
 def shadowHeader : Header :=
   (some orderedMethods.ty,
     ⟨false, .fn, ident "safe" 126, none, [.mk (ident "A" 131) (ty "S" 134) ⟨131,135⟩],
-      ty "Bool" 140, .mk [] (shadowLt.term shadowLt.kind) ⟨145,155⟩, ⟨123,155⟩⟩)
+      ty "Bool" 140, .mk [] (shadowLt.term shadowLt.kind) ⟨145,155⟩, ⟨123,155⟩, []⟩)
 
 def shadowGraph : Graph :=
   withMethods {orderedMethods with items := orderedMethods.items.set 2 shadowHeader.2}

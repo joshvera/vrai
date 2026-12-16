@@ -65,10 +65,11 @@ private theorem sort_eq {x : Option SortTy} {y : SortTy} (h : (x == some y) = tr
     rw [eq_of_beq h]
 
 private theorem function_shape {s q method f n} (h : functionSize s q method f = some n) :
-    s.resolve method f.ret = some (resultSort f) ∧ Params s method f := by
+    f.typeParams = [] ∧ s.resolve method f.ret = some (resultSort f) ∧ Params s method f := by
   unfold functionSize at h
   simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨_, _, _, ret, ps⟩ := h
+  obtain ⟨_, valid, _, ret, ps⟩ := h
+  refine ⟨List.isEmpty_iff.mp (Bool.and_eq_true_iff.mp (guarded valid)).2, ?_⟩
   constructor
   · exact sort_eq (guarded ret)
   · split at ps <;> try contradiction
@@ -130,6 +131,7 @@ structure Signatures (s : Schema) (xs : List _root_.Surface.Item) : Prop where
   simple : ∀ i ∈ xs, SimpleItem s i
   typed : ∀ a ∈ xs.flatMap headers, Signature s a
   unique : ((xs.flatMap headers).map headerKey).Nodup
+  mono : ∀ a ∈ xs.flatMap headers, a.2.typeParams = []
 
 /-- Source declarations determine the callable paths, arities and types
 before any checker pass. -/
@@ -168,12 +170,15 @@ theorem signature_inputs {g : Graph} {m : String} {src : Source} (v : Valid g m 
       have n := List.all_eq_true.mp notBuiltin.2 r.name.text (.head _)
       simpa [Check.builtinTypes] using (Bool.and_eq_true_iff.mp n).2
     exact ⟨rfl, other, List.isEmpty_iff.mp derived.1.1.1.2⟩
-  suffices inputs : ∀ i ∈ f.ast.items, SimpleItem s i ∧ ∀ a ∈ headers i, Signature s a by
-    have good : ∀ a ∈ f.ast.items.flatMap headers, Signature s a := by
+  suffices inputs : ∀ i ∈ f.ast.items, SimpleItem s i ∧
+      ∀ a ∈ headers i, a.2.typeParams = [] ∧ Signature s a by
+    have checked : ∀ a ∈ f.ast.items.flatMap headers, a.2.typeParams = [] ∧ Signature s a := by
       intro a ha
       obtain ⟨i, hi, ha⟩ := List.mem_flatMap.mp ha
       exact (inputs i hi).2 a ha
-    exact ⟨⟨r, mem, facts.1⟩, facts.2.1, fun i hi => (inputs i hi).1, good, keys_unique good paths⟩
+    have good : ∀ a ∈ f.ast.items.flatMap headers, Signature s a := fun a ha => (checked a ha).2
+    exact ⟨⟨r, mem, facts.1⟩, facts.2.1, fun i hi => (inputs i hi).1, good,
+      keys_unique good paths, fun a ha => (checked a ha).1⟩
   intro i hi
   obtain ⟨_, pi⟩ := each_success parts i hi
   cases i <;> try solve | constructor <;> first | trivial | simp [headers]
@@ -194,13 +199,15 @@ theorem signature_inputs {g : Graph} {m : String} {src : Source} (v : Valid g m 
     · intro a ha
       obtain ⟨fn, hin, rfl⟩ := List.mem_map.mp ha
       obtain ⟨_, hfn⟩ := each_success methods fn hin
-      exact ⟨simple.1.1.1.1, function_shape hfn⟩
+      obtain ⟨mono, shape⟩ := function_shape hfn
+      exact ⟨mono, simple.1.1.1.1, shape⟩
   · rename_i fn
     refine ⟨trivial, ?_⟩
     intro a ha
     simp only [headers, List.mem_singleton] at ha
     subst a
-    exact ⟨free_identifier v.2.1 hf hi, function_shape pi⟩
+    obtain ⟨mono, shape⟩ := function_shape pi
+    exact ⟨mono, free_identifier v.2.1 hf hi, shape⟩
 
 open _root_.Surface.Check
 

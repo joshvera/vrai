@@ -62,6 +62,7 @@ impl<'a> Lowerer<'a> {
                 );
             }
         };
+        self.check_state_function(map, r.map.span, "refinement image")?;
         let refined = Refined {
             name: format!("refines {} via {}", r.spec.text(), r.map.text()),
             map: Some(map),

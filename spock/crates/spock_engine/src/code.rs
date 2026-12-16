@@ -43,6 +43,10 @@ pub(crate) enum Op1 {
     CtorOf,
     /// The integer as a `Nat`: itself, an error if it is negative (RFD0018).
     ToNat,
+    /// How many subsets the set `a` has, without building them.
+    SubsetsLen,
+    /// Transitive closure `r+` of a binary relation `Set<(A, A)>` (bitset Warshall for `|V| <= 64`).
+    RelClosure,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -87,6 +91,14 @@ pub(crate) enum Op2 {
     RangeLen,
     /// How many the set `a..b` has.
     RangeLenExcl,
+    /// The `b`-th subset of set `a`, in Spock's canonical set order.
+    SubsetAt,
+    /// How many elements `maps(a, b)` has, without building it.
+    MapsLen,
+    /// Reflexive-transitive reachability `r*(b)` from root set `b` over relation `a` (bitset BFS).
+    RelReachable,
+    /// Relational composition `a.join(b)`: `{(x, z) | (x, y) ∈ a, (y, z) ∈ b}` via linear hash-join.
+    RelJoin,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,6 +109,10 @@ pub(crate) enum Op3 {
     SetIndex,
     /// The elements `b..c` of a sequence.
     Slice,
+    /// The `c`-th map of `maps(a, b)`, in Spock's canonical map order.
+    MapAt,
+    /// Whether map `a` is in `maps(b, c)`, without building `maps(b, c)`.
+    InMaps,
 }
 
 /// What a builder makes of the words pushed into it.
@@ -191,6 +207,14 @@ pub(crate) enum Inst {
         field: u32,
         src: Reg,
     },
+    /// Writes the `idx`-th map of `maps(keys, vals)` straight into the next state's map
+    /// field `field`, without interning the map when `keys` matches the field's slot domain.
+    StoreMapAt {
+        field: u32,
+        keys: Reg,
+        vals: Reg,
+        idx: Reg,
+    },
     /// Copies the map field `field` from the current state into the next one.
     CopyField {
         field: u32,
@@ -261,6 +285,17 @@ pub(crate) enum Inst {
         hi: Reg,
         inclusive: bool,
     },
+    /// Iterates over the indices `0..|vals|^|keys|` of `maps(keys, vals)`.
+    IterMaps {
+        it: u32,
+        keys: Reg,
+        vals: Reg,
+    },
+    /// Iterates over the indices `0..2^|src|` of `src.subsets()`.
+    IterSubsets {
+        it: u32,
+        src: Reg,
+    },
     IterNext {
         it: u32,
         dst: Reg,
@@ -315,6 +350,26 @@ pub(crate) enum Inst {
         dst: Reg,
         a: Reg,
         b: Option<Reg>,
+    },
+    Float {
+        op: spock_ir::float::FloatOp,
+        dst: Reg,
+        a: Reg,
+        b: Option<Reg>,
+    },
+    Rational {
+        op: spock_ir::RationalOp,
+        dst: Reg,
+        a: Reg,
+        b: Option<Reg>,
+    },
+    Text {
+        op: spock_ir::TextOp,
+        dst: Reg,
+        a: Reg,
+        b: Option<Reg>,
+        c: Option<Reg>,
+        option_ty: Option<u32>,
     },
     /// A struct's or a tuple's field.
     Field {
@@ -399,6 +454,9 @@ impl Inst {
             | Inst::Op2 { dst, .. }
             | Inst::Op3 { dst, .. }
             | Inst::BitVec { dst, .. }
+            | Inst::Float { dst, .. }
+            | Inst::Rational { dst, .. }
+            | Inst::Text { dst, .. }
             | Inst::Field { dst, .. }
             | Inst::SetField { dst, .. }
             | Inst::Payload { dst, .. }
@@ -409,6 +467,7 @@ impl Inst {
             | Inst::Fresh { .. }
             | Inst::PutSlot { .. }
             | Inst::StoreField { .. }
+            | Inst::StoreMapAt { .. }
             | Inst::CopyField { .. }
             | Inst::Jump { .. }
             | Inst::Test { .. }
@@ -424,6 +483,8 @@ impl Inst {
             | Inst::Fail { .. }
             | Inst::IterStart { .. }
             | Inst::IterRange { .. }
+            | Inst::IterMaps { .. }
+            | Inst::IterSubsets { .. }
             | Inst::BuildStart { .. }
             | Inst::BuildPush { .. }
             | Inst::RetFn { .. }
@@ -586,11 +647,42 @@ pub(crate) struct Code {
     /// binders. The runtime keeps such a set or map within `MAX_ELEMENTS` elements
     /// (`Vm::build_room`). None for a builder that a collection or the code itself bounds.
     pub limited: Vec<Option<Build>>,
-    /// The machine code of the finished program (RFD0004, slice 5), which every run runs.
-    pub native: Option<crate::vm::Native>,
+    /// The machine code of the finished program (RFD0004, slice 5), initialized either eagerly
+    /// or lazily when a tiered search crosses its promotion threshold.
+    pub native: std::sync::OnceLock<crate::vm::Native>,
+    /// Instruction positions that machine code may start at, for lazy tier-up.
+    pub native_entries: Vec<usize>,
+    /// Whether this code should be promoted to Cranelift machine code once hot.
+    pub wants_native: bool,
+    /// Whether `init` iterates over large function/subset spaces (e.g. `IterMaps`) and
+    /// should promote to native machine code before running `Search::initial`.
+    pub init_heavy: bool,
 }
 
 impl Code {
+    /// Compiles machine code for this `Code` if `wants_native` is set and not yet compiled.
+    pub(crate) fn promote_native(&self, store: &crate::store::Store) -> crate::rt::Result<()> {
+        if !self.wants_native || self.native.get().is_some() {
+            return Ok(());
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let built =
+                crate::vm::Native::compile(self, &self.native_entries, store).map_err(|e| {
+                    crate::rt::Error::new(format!("the engine couldn't make machine code: {e}"))
+                })?;
+            let _ = self.native.set(built);
+            Ok(())
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = store;
+            Err(crate::rt::Error::new(
+                "wasm can't run machine code made at run time: check with the VM's loop",
+            ))
+        }
+    }
+
     /// Each arm, and whether a run of this code took it (read after the run).
     pub(crate) fn arm_hits(&self) -> Vec<(crate::report::Arm, bool)> {
         let hits = self.hits.iter().map(|h| h.load(std::sync::atomic::Ordering::Relaxed));
@@ -663,7 +755,7 @@ pub(crate) struct PorCandidate {
 
 /// A compiled model: its code, and the entries the search runs.
 pub(crate) struct Compiled {
-    pub code: Code,
+    pub code: std::sync::Arc<Code>,
     /// The slots in a state: `code.layout`'s.
     pub vars: usize,
     pub init: Entry,
@@ -694,10 +786,31 @@ pub(crate) struct Compiled {
     /// The model's symmetry, if it has one: then a state's key is its least renaming
     /// (RFD0007). The search makes it once the assumptions hold.
     pub symmetry: Option<crate::symmetry::Symmetry>,
+    /// The model's view, if it has one: then a state's key is the 1-word value of `view(state)`
+    /// (or `view(least_renaming(state))` under symmetry, RFD0007).
+    pub view: Option<Predicate>,
     /// Whether a state without successors is a deadlock.
     pub deadlock: bool,
     /// A state without successors where this holds is not a deadlock.
     pub terminal: Option<Predicate>,
     /// Static ample-set candidates for safety + deadlock BFS POR (`Options::por`).
     pub por_candidates: Vec<PorCandidate>,
+}
+
+impl Compiled {
+    /// Whether the seen set stores a separate key after each state (symmetry or view, RFD0007).
+    pub(crate) fn keyed(&self) -> bool {
+        self.symmetry.is_some() || self.view.is_some()
+    }
+
+    /// Number of `Word`s stored per seen-set entry (state + optional key).
+    pub(crate) fn entry_words(&self) -> usize {
+        if self.view.is_some() {
+            self.vars + 1
+        } else if self.symmetry.is_some() {
+            2 * self.vars
+        } else {
+            self.vars
+        }
+    }
 }

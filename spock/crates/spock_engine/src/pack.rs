@@ -418,7 +418,9 @@ fn code_of(
         Type::Seq(_) => coded(Small::None, &[Tag::Seq]),
         Type::Tuple(_) => coded(Small::None, &[Tag::Tuple]),
         Type::BitVec(_) => coded(Small::None, &[Tag::BitVec]),
-        Type::Int | Type::Nat => Code::Raw,
+        Type::Int | Type::Nat | Type::Char | Type::String | Type::Float(_) | Type::Rational => {
+            Code::Raw
+        }
     }
 }
 

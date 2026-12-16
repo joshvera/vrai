@@ -4,7 +4,7 @@
 //! list, as `Int`, takes the values `next` binds it to instead, when `next` fixes them
 //! (`any c in 0..=MAX { self.read(c) }`, a literal), and not from the state.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use spock_ir::{
     Action, ActionId, BinOp, Builtin, ConstId, Domain, Expr, ExprKind, LocalId, Program, Step, Ty,
@@ -89,7 +89,7 @@ pub fn constants(program: &Program) -> Option<Vec<Value>> {
 /// The values of each of `params`, in the trace's JSON, or why the action has no finite list
 /// of inputs: an `Int` or sequence argument that `next` doesn't bind to a fixed list
 /// (`bound`, from [`bound`]), a range bound the engine didn't evaluate and that isn't a
-/// literal, or more than [`MAX_INPUTS`] inputs.
+/// literal, an unsupported scalar, or more than [`MAX_INPUTS`] inputs.
 pub fn domains(
     program: &Program,
     consts: Option<&[Value]>,
@@ -102,7 +102,10 @@ pub fn domains(
         let values = match values(program, consts, *ty, &mut Vec::new()) {
             Ok(values) => values,
             Err(why) => match bound.and_then(|b| b.get(i)).and_then(Option::as_ref) {
-                Some(values) => values.clone(),
+                Some(values) => {
+                    check_bound_type(program, *ty)?;
+                    values.clone()
+                }
                 None => return Err(why),
             },
         };
@@ -113,6 +116,40 @@ pub fn domains(
         out.push(values.iter().map(|v| spock_report::json::value_json(program, v)).collect());
     }
     Ok(out)
+}
+
+/// A fixed argument can supply a finite list for an unbounded type, but it cannot
+/// make an unsupported scalar enumerable. Check the declared type even when the
+/// values don't expose the payload (an empty sequence or `None`, for example).
+fn check_bound_type(program: &Program, ty: Ty) -> Result<(), String> {
+    let mut pending = vec![ty];
+    let mut seen = HashSet::new();
+    while let Some(ty) = pending.pop() {
+        if !seen.insert(ty) {
+            continue;
+        }
+        match program.ty(ty) {
+            Type::Float(_) | Type::Rational | Type::Char | Type::String => {
+                return Err(unsupported_scalar(program, ty));
+            }
+            Type::Set(t) | Type::Seq(t) => pending.push(*t),
+            Type::Map(k, v) => pending.extend([*v, *k]),
+            Type::Tuple(items) => pending.extend(items.iter().rev().copied()),
+            Type::Def(id) => match &program.def(*id).kind {
+                TypeDefKind::Struct(fields) => pending.extend(fields.iter().rev().map(|f| f.ty)),
+                TypeDefKind::Variant(ctors) => {
+                    pending.extend(ctors.iter().flat_map(|c| &c.fields).rev().map(|f| f.ty));
+                }
+                TypeDefKind::Atoms(_) | TypeDefKind::Abstract => {}
+            },
+            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn unsupported_scalar(program: &Program, ty: Ty) -> String {
+    format!("input enumeration does not support {}", program.show(ty))
 }
 
 fn values(
@@ -130,6 +167,9 @@ fn values(
     };
     Ok(match program.ty(ty) {
         Type::Bool => vec![Value::Bool(false), Value::Bool(true)],
+        Type::Float(_) | Type::Rational | Type::Char | Type::String => {
+            return Err(unsupported_scalar(program, ty));
+        }
         Type::Range { lo, hi } => {
             let (lo, hi) = (const_int(program, consts, *lo)?, const_int(program, consts, *hi)?);
             if hi >= lo {
@@ -511,5 +551,67 @@ impl Bound<'_> {
             }
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_values_cannot_hide_unsupported_input_types() {
+        let source = r#"
+            struct State { on: Bool }
+            impl State {
+                action init() -> State { State { on: false } }
+                action send(self, tag: Option<String>) -> State { self }
+                action flip(self, on: Bool) -> State { Self { on } }
+                action next(self) -> State { any { self.send(None), self.flip(true) } }
+            }
+            model m { init = State::init; next = State::next; }
+        "#;
+        let p = spock_types::load("inputs.spock", source, None).unwrap();
+        let (listed, omitted) = all(&p);
+        assert_eq!(
+            omitted,
+            [("State::send".to_owned(), "input enumeration does not support String".to_owned())]
+        );
+        assert_eq!(
+            listed,
+            [
+                serde_json::json!({"action": "State::flip", "args": [false]}),
+                serde_json::json!({"action": "State::flip", "args": [true]}),
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_scalar_domains_refuse_even_empty_fixed_sequences() {
+        let source = r#"
+            struct State { on: Bool }
+            impl State {
+                action init() -> State { State { on: false } }
+                action next(self) -> State { self }
+            }
+            model m { init = State::init; next = State::next; }
+        "#;
+        let mut p = spock_types::load("inputs.spock", source, None).unwrap();
+        let fixed = vec![Some(vec![Value::Seq(vec![])])];
+        let int = p.intern(Type::Int);
+        let ints = p.intern(Type::Seq(int));
+        assert_eq!(
+            domains(&p, None, &[ints], Some(&fixed)).unwrap(),
+            [vec![serde_json::json!([])]]
+        );
+        for scalar in
+            [Type::Float(spock_ir::float::FloatType::F8), Type::Rational, Type::Char, Type::String]
+        {
+            let ty = p.intern(scalar);
+            let pair = p.intern(Type::Map(int, ty));
+            let items = p.intern(Type::Seq(pair));
+            let why = format!("input enumeration does not support {}", p.show(ty));
+            assert_eq!(domains(&p, None, &[ty], None).unwrap_err(), why);
+            assert_eq!(domains(&p, None, &[items], Some(&fixed)).unwrap_err(), why);
+        }
     }
 }

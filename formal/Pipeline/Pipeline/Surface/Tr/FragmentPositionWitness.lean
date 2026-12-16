@@ -18,7 +18,7 @@ def lateInit : IntRecord :=
 
 def lateHeader : Header :=
   (some (ident "S" 341), ⟨false, .action, ident "start" 356, none, [], ty "S" 367,
-    .mk [] lateInit.term ⟨369,383⟩, ⟨349,383⟩⟩)
+    .mk [] lateInit.term ⟨369,383⟩, ⟨349,383⟩, []⟩)
 
 def splitFile : SourceFile :=
   let first := {pairedMethods with items := pairedMethods.items.take 3, span := ⟨37,157⟩}

@@ -266,6 +266,13 @@ def find_spock_binary(spock_bin: str | Path | None = None) -> Path:
     return Path(found)
 
 
+def _require_local_validation(daemon: bool | None, socket: str | Path | None) -> None:
+    if (daemon is not None and daemon is not False) or socket is not None:
+        raise SpockProtocolError(
+            "spock trace checks run locally. Omit the socket and set daemon to False or leave it unset."
+        )
+
+
 def _build_command(
     binary: Path,
     spec: Path,
@@ -278,7 +285,10 @@ def _build_command(
     require_all_fields: bool = False,
     require_fields: Sequence[str] = (),
     max_stutters: int | None = None,
+    daemon: bool | None = None,
+    socket: str | Path | None = None,
 ) -> list[str]:
+    _require_local_validation(daemon, socket)
     cmd = [str(binary), "trace", str(spec), "-"]
     if model is not None:
         cmd.extend(["--model", model])
@@ -296,23 +306,37 @@ def _build_command(
         cmd.extend(["--require-fields", ",".join(require_fields)])
     if max_stutters is not None:
         cmd.extend(["--max-stutters", str(max_stutters)])
+    if daemon is False:
+        cmd.append("--no-daemon")
     cmd.append("--json")
     return cmd
 
 
-def _parse_coverage(raw: Any) -> TraceCoverage | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, Mapping):
+def _parse_count(value: object, field: str) -> int:
+    # The wire counts are unsigned usize values. JSON booleans are not counts.
+    if type(value) is not int or not 0 <= value < 2**64:
+        raise SpockProtocolError(f"spock trace {field} must be an unsigned 64-bit integer")
+    return value
+
+
+def _parse_coverage(raw: object) -> TraceCoverage:
+    if not isinstance(raw, dict):
         raise SpockProtocolError("spock trace coverage field is not an object")
+
+    def names(key: str) -> tuple[str, ...]:
+        values = raw.get(key)
+        if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
+            raise SpockProtocolError(f"spock trace coverage.{key} must be an array of strings")
+        return tuple(values)
+
     return TraceCoverage(
-        actions=tuple(str(x) for x in raw.get("actions", ())),
-        leaf_actions=tuple(str(x) for x in raw.get("leaf_actions", ())),
-        missing_actions=tuple(str(x) for x in raw.get("missing_actions", ())),
-        observed_fields=tuple(str(x) for x in raw.get("observed_fields", ())),
-        spec_fields=tuple(str(x) for x in raw.get("spec_fields", ())),
-        missing_fields=tuple(str(x) for x in raw.get("missing_fields", ())),
-        stutters=int(raw.get("stutters", 0)),
+        actions=names("actions"),
+        leaf_actions=names("leaf_actions"),
+        missing_actions=names("missing_actions"),
+        observed_fields=names("observed_fields"),
+        spec_fields=names("spec_fields"),
+        missing_fields=names("missing_fields"),
+        stutters=_parse_count(raw.get("stutters"), "coverage.stutters"),
     )
 
 
@@ -394,13 +418,13 @@ def _parse_report(
         model=doc.get("model") if isinstance(doc.get("model"), str) else None,
         trace=str(doc.get("trace", "")),
         outcome=outcome,
-        states=int(doc.get("states", 0)),
+        states=_parse_count(doc.get("states"), "states"),
         matched=int(doc.get("matched", 0)),
         most=int(doc.get("most", 0)),
         generated=int(doc.get("generated", 0)),
         seconds=float(doc.get("seconds", 0.0)),
         behavior=tuple(doc.get("behavior", ())),
-        coverage=_parse_coverage(doc.get("coverage")),
+        coverage=_parse_coverage(doc["coverage"]) if "coverage" in doc else None,
         exit_code=completed.returncode,
         observed_fail_step=observed_fail_step,
     )
@@ -421,12 +445,16 @@ def check_trace(
     require_fields: Sequence[str] = (),
     max_stutters: int | None = None,
     coverage: CoverageTracker | None = None,
+    daemon: bool | None = None,
+    socket: str | Path | None = None,
 ) -> TraceReport:
     """Validate `trace` against `spec` using `spock trace --json`.
 
     Unlike `assert_conforms`, this low-level function only enables coverage gates
-    that you pass explicitly.
+    that you pass explicitly. Checks run locally by default. Pass `daemon=False`
+    for explicit local execution. A daemon or socket request raises `SpockProtocolError`.
     """
+    _require_local_validation(daemon, socket)
     ndjson = (
         trace.to_ndjson()
         if isinstance(trace, Trace)
@@ -448,6 +476,8 @@ def check_trace(
         require_all_fields=require_all_fields,
         require_fields=require_fields,
         max_stutters=max_stutters,
+        daemon=daemon,
+        socket=socket,
     )
     env = {**os.environ, "NO_COLOR": "1"}
     try:
@@ -488,12 +518,17 @@ def assert_conforms(
     require_fields: Sequence[str] = (),
     max_stutters: int | None = None,
     coverage: CoverageTracker | None = None,
+    daemon: bool | None = None,
+    socket: str | Path | None = None,
 ) -> TraceReport:
     """Assert that `trace` conforms to `spec`, raising SpockConformanceError on failure.
 
     Strict coverage defaults (`require_all_actions=True`, `require_all_fields=True`,
     `max_stutters=0`) are enforced automatically unless `partial=True`,
     `fields=False`, `actions=False`, or explicit overrides are supplied.
+
+    Checks run locally. Daemon or socket requests and CLI/spec/infrastructure
+    errors (exit 150, `outcome.kind == "error"`) raise `SpockProtocolError`.
     """
     __tracebackhide__ = True
     eff_actions, eff_fields, eff_stutters = resolve_strict_coverage(
@@ -518,7 +553,11 @@ def assert_conforms(
         require_fields=require_fields,
         max_stutters=eff_stutters,
         coverage=coverage,
+        daemon=daemon,
+        socket=socket,
     )
     if not report.matches:
+        if report.kind == "error":
+            raise SpockProtocolError(report.summary(), exit_code=report.exit_code)
         raise SpockConformanceError(report)
     return report

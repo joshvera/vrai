@@ -60,6 +60,7 @@ mutual
           | _ => .mk (.anyTrait p []) sp
         | .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (ty m))) sp
         | .mk (.tuple ts) sp => .mk (.tuple (ts.map (ty m))) sp
+        | .mk (.fnType ts r) sp => .mk (.fnType (ts.map (ty m)) (ty m r)) sp
         | t@(.mk (.range ..) _) => t
 
   def blockAt (fuel : Nat) (m : Sub) : Block → Block :=
@@ -123,6 +124,11 @@ mutual
         | .binary op l r => .binary op (expr m l) (expr m r)
         | .range lo hi inc => .range (expr m lo) (expr m hi) inc
         | .if_ c t o => .if_ (expr m c) (block m t) (o.map (expr m))
+        | .try_ v => .try_ (expr m v)
+        | .guardedMatch s arms => .guardedMatch (expr m s) (arms.map fun (.mk p b sp, g) =>
+            (.mk p (expr m b) sp, g.map (expr m)))
+        | .lambda style ps r b => .lambda style
+            (ps.map fun (.mk p t sp) => .mk p (t.map (ty m)) sp) (r.map (ty m)) (expr m b)
         | .match_ s arms => .match_ (expr m s) (arms.map fun (.mk p b sp) => .mk p (expr m b) sp)
         | .block b => .block (block m b)
         | .within k b => .within k (block m b)
@@ -227,6 +233,8 @@ def selfToAt (name : String) : Nat → TypeExpr → TypeExpr
       | _, _ => p
     .mk (.path p (args.map (selfToAt name n))) sp
   | n + 1, .mk (.anyTrait p ts) sp => .mk (.anyTrait p (ts.map (selfToAt name n))) sp
+  | n + 1, .mk (.fnType ts r) sp =>
+    .mk (.fnType (ts.map (selfToAt name n)) (selfToAt name n r)) sp
   | n + 1, .mk (.tuple ts) sp => .mk (.tuple (ts.map (selfToAt name n))) sp
   | _ + 1, t => t
 
