@@ -15,13 +15,18 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     container:
-      image: ubuntu:24.04
+      # Copy the digest from the Publish fragment image summary after changing its inputs.
+      image: ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     env:
       SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
@@ -71,27 +76,6 @@ jobs:
               mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
             fi
           fi
-      - name: Prepare disposable runner
-        run: |
-          export DEBIAN_FRONTEND=noninteractive
-          # A mirror can change between fetching the index and the packages.
-          for attempt in 1 2 3; do
-            if apt-get update --error-on=any &&
-              apt-get install -y --no-install-recommends git ca-certificates curl build-essential \
-                pkg-config libssl-dev python3 xz-utils unzip zstd z3; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then exit 1; fi
-            sleep "$((5 * attempt))"
-          done
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
-          curl -fsSL https://github.com/casey/just/releases/download/1.50.0/just-1.50.0-x86_64-unknown-linux-musl.tar.gz \
-            | tar -xz -C "$HOME/.cargo/bin" just
-          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            | sh -s -- -y --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.SOURCE }}
@@ -102,7 +86,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          (cd formal/Pipeline && elan toolchain install "$(cat lean-toolchain)")
+          cmp formal/Pipeline/lean-toolchain /opt/fragment/lean-toolchain
           just fragment-ci
           test "$(git rev-parse HEAD)" = "$SOURCE"
           echo "checked=$SOURCE" >> "$GITHUB_OUTPUT"

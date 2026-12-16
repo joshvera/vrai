@@ -304,4 +304,5 @@ remains available at its original revision. Use its `replay` and `test`
 recipes there with the pinned clock source. The Spock 0.18 source at
 `826428a7` fails that digest check. The historical Python result applies
 only to the archived temporal witness. This theorem makes no temporal
-claim. #177 stays open.
+claim. [F0023](F0023-property-ledger.md#evidence-tiers) describes the separate
+experimental temporal replay for #177.
