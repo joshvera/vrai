@@ -28,7 +28,7 @@ env:
   UPSTREAM_REF: e8cf7034b34d8b755793f15f5ba43c8313d893c9
 jobs:
   build:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
     strategy:
       matrix:
         build: [head, upstream]
@@ -73,7 +73,7 @@ jobs:
           retention-days: 7
   perf:
     needs: build
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
