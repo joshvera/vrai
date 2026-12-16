@@ -1,7 +1,7 @@
 name: Invocation cover
 on:
   push:
-    branches: ["codex/execution-binding", "codex/execution-binding-r*", "codex/plan-b-scalar"]
+    branches: ["codex/execution-binding", "codex/execution-binding-r*", "codex/plan-b-scalar", "codex/certified-run"]
   workflow_call:
     secrets:
       JOG_TOKEN:
@@ -17,7 +17,8 @@ jobs:
     env:
       SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
     steps:
-      - name: Mask runner cache credentials
+      - &mask-cache
+        name: Mask runner cache credentials
         shell: bash
         working-directory: .
         env:
@@ -74,9 +75,32 @@ jobs:
           rustup toolchain install 1.97 --profile minimal --no-self-update
           just experimental-scalar "$RUNNER_TEMP/scalar-evidence"
 
+  certified-run:
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
+    timeout-minutes: 60
+    env:
+      SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: pipeline
+          save: "false"
+      - name: Audit certified_run_sound and check captured answers and refusals
+        working-directory: formal/experimental/certified
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          rustup toolchain install 1.97 --profile minimal --no-self-update
+          just gate "$RUNNER_TEMP/certified-run"
+
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/invocation-cover.yml@')
-    needs: [proof]
+    needs: [proof, certified-run]
     permissions:
       actions: read
       contents: read

@@ -1,0 +1,35 @@
+default:
+    @just --list
+
+# Experimental. Build the complete tool set in a fresh absolute directory.
+build out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export GIT_NO_REPLACE_OBJECTS=1
+    out={{quote(out)}}
+    [[ "$out" == /* && ! -e "$out" ]]
+    mkdir -m 700 "$out"
+    cd "$(git rev-parse --show-toplevel)"
+    test -z "$(git status --porcelain --untracked-files=normal -- formal spock)"
+    git rev-parse HEAD > "$out/build.txt"
+    (
+      cd formal/Pipeline
+      lean --version >> "$out/build.txt"
+      lake build certified-check
+      lake env lean ../experimental/certified/Audit.lean
+      cp .lake/build/bin/certified-check "$out/"
+    )
+    (
+      cd spock
+      rustc +1.97 --version >> "$out/build.txt"
+      export CARGO_TARGET_DIR="$out/target"
+      cargo +1.97 build --locked -p spock-cli --bin spock --features experimental-certified-run
+      cargo +1.97 build --locked -p spock_types --example ast_dump --features experimental-certified-run
+      cp "$out/target/debug/spock" "$out/target/debug/examples/ast_dump" "$out/"
+    )
+    git diff --quiet "$(head -1 "$out/build.txt")" -- formal spock
+    cat "$out/build.txt"
+
+# Run the opt-in public command and the capture substitution controls.
+gate out: (build out)
+    python3 -I -B -u controls.py {{quote(out)}}
