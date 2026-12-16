@@ -121,7 +121,8 @@ def main (args : List String) : IO UInt32 := do
     IO.println line
     return if ok then 0 else 1
   | ["props", graph, model] =>
-    let (line, ok) := propsLine (← loadFrontend graph) model
+    let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
+    let (line, ok) := propsLine (Tr.Frontend.tr g) model (Tr.reportRefusals g model)
     IO.println line
     return if ok then 0 else 1
   | ["fxrefine", graph, model, k] =>
