@@ -9,9 +9,9 @@
 # for example on a push to main whose files under a suite's paths equal those of a run
 # that passed it (ci/memo.py, keyed on the files the suite's filter below matches). `remember` records each suite that passed.
 #
-# Runners: GitHub's ubuntu-latest by default (free for this public repository: 4 vCPU, 16 GB).
-# Set the repository variables CI_RUNNER and CI_RUNNER_16GB (for example to jog and jog-4vcpu)
-# to move the gate's jobs without a code change.
+# Runners: Jog by default.
+# Set CI_RUNNER and CI_RUNNER_16GB to override the default labels.
+
 #
 # Not gates, so not here: pipeline.yml (about 75 minutes: nightly on main and by hand),
 # paper.yml (builds and commits draft PDFs), effects-eval.yml and engine-perf.yml
@@ -35,7 +35,7 @@ permissions:
 
 jobs:
   changes:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     permissions:
       contents: read
       pull-requests: read
@@ -299,7 +299,7 @@ jobs:
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
       (needs.changes.outputs.verdicts == 'true' && needs.changes.outputs.verdicts-hit != 'true')
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -384,7 +384,7 @@ jobs:
   required:
     if: always()
     needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - name: fragment passed at this head and every other suite passed or was skipped
         env:
@@ -408,7 +408,7 @@ jobs:
   remember:
     if: always() && needs.changes.result == 'success'
     needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER || 'jog' }}
     steps:
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'

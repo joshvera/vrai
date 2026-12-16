@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   proof:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'jog-4vcpu' }}
     timeout-minutes: 60
     env:
       SOURCE: ${{ github.event_name == 'push' && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
