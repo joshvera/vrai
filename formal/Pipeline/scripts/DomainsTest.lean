@@ -47,12 +47,20 @@ local macro "sites" : tactic => `(tactic|
     Cx.bindVar, table, add, ref, path, ident, _root_.Surface.Expr.sp, interval,
     Interval.pat, Endpoint.expr, show "x".utf8ByteSize = 1 from rfl])
 
-private theorem expression {k : Nat} (fn : String) :
+private theorem expression {k : Nat} (fn : String) (parent : Option String) :
     let cx := { ctx with fn }
-    Number 0 (cx.bind "x") "n" (inner cx) 2 (k+5) add (sumTerm cx) :=
-  .op _ true (.read (ident "x" 40) (by sites) rfl
-    (by simp [inner, TyEnv.extend, ident, Cx.bind, Cx.bindVar, Cx.name]))
-    (.lit top (by sites)) (by sites) (by sites)
+    ScopedScalar (intTarget parent) 0 "n" (cx.bind "x") (inner cx) [] .int 2 (k+5) add (sumTerm cx) := by
+  intro cx
+  have eq := intTarget_bind parent cx "x"
+  have typed : inner cx (intTarget parent (cx.bind "x") "x") = some .int := by
+    rw [eq]
+    simp [inner,TyEnv.extend]
+  have h : ScopedScalar (intTarget parent) 0 "n" (cx.bind "x") (inner cx) [] .int 1 (k+2)
+      (ref "x" 40) (varTerm typed) :=
+    .read (cx := cx.bind "x") (target := intTarget parent)
+      (ident "x" 40) (by unfold cx; sites) (congrArg some eq.symm) typed
+  simp only [eq] at h
+  exact .op _ true h (.lit top (by unfold cx; sites)) (by unfold cx; sites) (by unfold cx; sites)
 
 def Outcomes (b : Interval) (vs : List Val) (error : Bool) (truth : EvalRes) : Prop :=
   (∃ a, stepTr outer ctx 14 (.mk (.any [b.binder] (.block (.mk [] result ⟨30,72⟩))) ⟨0,72⟩) =
@@ -70,9 +78,9 @@ private theorem both (l u : Endpoint) (incl : Bool) (r : Reads ctx (interval l u
   have env : RelatedEnv "n" ctx ρ η :=
     (RelatedEnv.start "n" 0 table).extend (x := "x") (by decide) (by decide) 12
   have act : Body 0 "n" (ctx.bind "x") (inner ctx) 3 11 [] result :=
-    .ret (path "S" 32) (ident "n" 36) rfl (by sites) (expression (k := 0) ctx.fn)
-  have guard : Guard 0 (qcx.bind "x") "n" (inner qcx) 3 9 test (Tm.lt (sumTerm qcx) (Tm.intLit top)) :=
-    .lt _ (expression (k := 1) qcx.fn) (.lit top (by sites)) (by sites) (by sites)
+    .ret (path "S" 32) (ident "n" 36) rfl (by sites) (expression (k := 0) ctx.fn none)
+  have guard : QuantGuard 0 ctx "x" "n" outer 3 9 test (Tm.lt (sumTerm qcx) (Tm.intLit top)) :=
+    .lt _ (expression (k := 1) qcx.fn (some ctx.fn)) (.lit top (by sites)) (by sites) (by sites)
   obtain ⟨a,atStep,sa⟩ := choice h act ⟨30,72⟩ ⟨0,72⟩
   obtain ⟨t,atTest,st⟩ := universal h guard ⟨30,87⟩ ⟨0,87⟩
   refine ⟨⟨a,atStep,?_⟩,⟨t,atTest,?_⟩⟩

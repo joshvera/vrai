@@ -64,61 +64,78 @@ def noteAt (ty : Check.Ty) (cx : Cx) (p : Span) : Option _root_.Surface.TypeExpr
   | none => .ok ty
   | some ann => cx.letAnnotation ann p
 
+/-- A guard can inherit integer locals from the scope outside a quantifier.
+Prefer the current target for the binder and block locals. In either case
+the read rule still requires the actual lexical lookup and type. -/
+abbrev intTarget : Option String → Cx → String → Var
+  | none => Cx.name
+  | some fn => fun cx x =>
+    if cx.locals.lookup x = some (cx.name x) then cx.name x else fn ++ "." ++ x
+
+theorem intTarget_bind (parent : Option String) (cx : Cx) (x : String) :
+    intTarget parent (cx.bind x) x = cx.name x := by
+  cases parent <;> simp [intTarget,Cx.bind,Cx.bindVar,Cx.name]
+
+theorem intTarget_other (parent : Option String) (cx : Cx) {x y : String} (ne : y ≠ x) :
+    intTarget parent (cx.bind x) y = intTarget parent cx y := by
+  cases parent <;>
+    simp [intTarget,Cx.bind,Cx.bindVar,Cx.name,List.lookup,beq_eq_false_iff_ne.mpr ne] <;> rfl
+
 /-- A scalar expression in a lexical scope. Grouping and a nonempty block
 preserve the result sort of the tail, independently of the initializer sort.
 The source descends once per block. Translation also spends fuel per binding.
 A flattened sum needs only the bit-vector dispatch at intermediate spans. -/
-inductive ScalarAt (id : Nat) (key : String) : Cx → (Δ : TyEnv) → List String →
+inductive ScopedScalar (target : Cx → String → Var) (id : Nat) (key : String) : Cx → (Δ : TyEnv) → List String →
     (ty : Ty) → Nat → Nat → SExpr → Tm .empty Δ ty → Prop
   | lit {cx Δ flags d k sp} (n : Int) (plain : bvAt cx sp = none) :
-      ScalarAt id key cx Δ flags .int (d+1) (k+1) (.mk (.int n) sp) (Tm.intLit n)
+      ScopedScalar target id key cx Δ flags .int (d+1) (k+1) (.mk (.int n) sp) (Tm.intLit n)
   | negative {cx Δ flags d k p sp} (n : Int) (fits : i64 n = true) (plain : bvAt cx sp = none) :
-      ScalarAt id key cx Δ flags .int (d+2) (k+1) (.mk (.unary .neg (.mk (.int n) p)) sp) (Tm.intLit (-n))
+      ScopedScalar target id key cx Δ flags .int (d+2) (k+1) (.mk (.unary .neg (.mk (.int n) p)) sp) (Tm.intLit (-n))
   | read {cx Δ flags d k p sp} (x : Ident)
       (hit : cx.resAtRec cx.unit p = some (.local_ x.text))
-      (bound : cx.locals.lookup x.text = some (cx.name x.text))
-      (typed : Δ (cx.name x.text) = some .int) :
-      ScalarAt id key cx Δ flags .int (d+1) (k+2) (.mk (.path ⟨[x],p⟩) sp)
+      (bound : cx.locals.lookup x.text = some (target cx x.text))
+      (typed : Δ (target cx x.text) = some .int) :
+      ScopedScalar target id key cx Δ flags .int (d+1) (k+2) (.mk (.path ⟨[x],p⟩) sp)
         (varTerm typed)
   | field {cx Δ flags d k base sp} (x : Ident) (name : x.text = key)
       (slot : Δ "self" = some .int) (hit : cx.tyAtRec cx.unit base = some (.def_ id)) :
-      ScalarAt id key cx Δ flags .int (d+2) (k+3) (.mk (.field (.mk .selfValue base) x) sp) (varTerm slot)
+      ScopedScalar target id key cx Δ flags .int (d+2) (k+3) (.mk (.field (.mk .selfValue base) x) sp) (varTerm slot)
   | op {cx Δ flags d k l r a b} (sp : Span) (add : Bool)
-      (left : ScalarAt id key cx Δ flags .int d k l a) (right : ScalarAt id key cx Δ flags .int d k r b)
+      (left : ScopedScalar target id key cx Δ flags .int d k l a) (right : ScopedScalar target id key cx Δ flags .int d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      ScalarAt id key cx Δ flags .int (d+1) (k+3) (.mk (.binary (if add then .add else .sub) l r) sp)
+      ScopedScalar target id key cx Δ flags .int (d+1) (k+3) (.mk (.binary (if add then .add else .sub) l r) sp)
         (if add then Tm.add a b else Tm.sub a b)
 
   | flag {cx Δ flags d k} (sp : Span) (b : Bool) :
-      ScalarAt id key cx Δ flags .bool (d+1) (k+1) (.mk (.bool b) sp) (Tm.boolLit b)
+      ScopedScalar target id key cx Δ flags .bool (d+1) (k+1) (.mk (.bool b) sp) (Tm.boolLit b)
   | lt {cx Δ flags d k l r a b} (sp : Span)
-      (left : ScalarAt id key cx Δ flags .int d k l a) (right : ScalarAt id key cx Δ flags .int d k r b)
+      (left : ScopedScalar target id key cx Δ flags .int d k l a) (right : ScopedScalar target id key cx Δ flags .int d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      ScalarAt id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .lt l r) sp) (Tm.lt a b)
+      ScopedScalar target id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .lt l r) sp) (Tm.lt a b)
 
   | conj {cx Δ flags d k l r a b} (sp : Span)
-      (left : ScalarAt id key cx Δ flags .bool d k l a) (right : ScalarAt id key cx Δ flags .bool d k r b)
+      (left : ScopedScalar target id key cx Δ flags .bool d k l a) (right : ScopedScalar target id key cx Δ flags .bool d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      ScalarAt id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .and l r) sp) (Tm.and a b)
+      ScopedScalar target id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .and l r) sp) (Tm.and a b)
 
-  | group {cx Δ flags ty d k e t} (sp inner : Span) (arg : ScalarAt id key cx Δ flags ty d k e t) :
-      ScalarAt id key cx Δ flags ty (d+1) (k+2) (.mk (.block (.mk [] e inner)) sp) t
-  | neg {cx Δ flags d k e t} (sp : Span) (arg : ScalarAt id key cx Δ flags .bool d k e t) :
-      ScalarAt id key cx Δ flags .bool (d+1) (k+2) (.mk (.unary .not e) sp) (Tm.not t)
+  | group {cx Δ flags ty d k e t} (sp inner : Span) (arg : ScopedScalar target id key cx Δ flags ty d k e t) :
+      ScopedScalar target id key cx Δ flags ty (d+1) (k+2) (.mk (.block (.mk [] e inner)) sp) t
+  | neg {cx Δ flags d k e t} (sp : Span) (arg : ScopedScalar target id key cx Δ flags .bool d k e t) :
+      ScopedScalar target id key cx Δ flags .bool (d+1) (k+2) (.mk (.unary .not e) sp) (Tm.not t)
   | equal {cx Δ flags d k l r a b} (sp : Span)
-      (left : ScalarAt id key cx Δ flags .bool d (k+1) l a) (right : ScalarAt id key cx Δ flags .bool d k r b)
+      (left : ScopedScalar target id key cx Δ flags .bool d (k+1) l a) (right : ScopedScalar target id key cx Δ flags .bool d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      ScalarAt id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
+      ScopedScalar target id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
   | intEq {cx Δ flags d k l r a b} (sp : Span)
-      (left : ScalarAt id key cx Δ flags .int d (k+1) l a) (right : ScalarAt id key cx Δ flags .int d k r b)
+      (left : ScopedScalar target id key cx Δ flags .int d (k+1) l a) (right : ScopedScalar target id key cx Δ flags .int d k r b)
       (lhs : bvAt cx l.sp = none) (rhs : bvAt cx r.sp = none) :
-      ScalarAt id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
+      ScopedScalar target id key cx Δ flags .bool (d+1) (k+3) (.mk (.binary .eq l r) sp) (Tm.eq a b)
 
   | flagRead {cx : Cx} {Δ : TyEnv} {flags : List String} {d k p sp} (x : Ident)
       (live : x.text ∈ flags) (hit : cx.resAtRec cx.unit p = some (.local_ x.text))
       (bound : cx.locals.lookup x.text = some (cx.name x.text))
       (typed : Δ (cx.name x.text) = some .bool) :
-      ScalarAt id key cx Δ flags .bool (d+1) (k+2) (.mk (.path ⟨[x],p⟩) sp)
+      ScopedScalar target id key cx Δ flags .bool (d+1) (k+2) (.mk (.path ⟨[x],p⟩) sp)
         ⟨.var (cx.name x.text),.var typed⟩
   | bindFlag {cx : Cx} {Δ : TyEnv} {flags : List String} {ty : Ty} {d k}
       {v : SExpr} {t ss e} {x : Ident} {r : Tm .empty (Δ.extend (cx.name x.text) .bool) ty}
@@ -127,10 +144,10 @@ inductive ScalarAt (id : Nat) (key : String) : Cx → (Δ : TyEnv) → List Stri
       (name : one ⟨[x],p⟩ = some x.text) (fresh : x.text ≠ "self")
       (label : ann.all (fun a => typeName a == some "Bool") = true)
       (note : noteAt .bool cx v.sp ann = .ok .bool)
-      (init : ScalarAt id key cx Δ flags .bool d k v t)
-      (rest : ScalarAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .bool)
+      (init : ScopedScalar target id key cx Δ flags .bool d k v t)
+      (rest : ScopedScalar target id key (cx.bind x.text) (Δ.extend (cx.name x.text) .bool)
         (x.text :: flags) ty (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer) r) :
-      ScalarAt id key cx Δ flags ty (d+1) (k+3) (.mk (.block (.mk
+      ScopedScalar target id key cx Δ flags ty (d+1) (k+3) (.mk (.block (.mk
           (.let_ (.mk (.path ⟨[x],p⟩) pat) ann v stmt :: ss) e inner)) outer)
         (Tm.letIn (cx.name x.text) t r)
   | bindInt {cx : Cx} {Δ : TyEnv} {flags : List String} {ty : Ty} {d k}
@@ -140,12 +157,14 @@ inductive ScalarAt (id : Nat) (key : String) : Cx → (Δ : TyEnv) → List Stri
       (name : one ⟨[x],p⟩ = some x.text) (fresh : x.text ≠ "self")
       (label : ann.all (fun a => typeName a == some "Int") = true)
       (note : noteAt .int cx v.sp ann = .ok .int)
-      (init : ScalarAt id key cx Δ flags .int d k v t)
-      (rest : ScalarAt id key (cx.bind x.text) (Δ.extend (cx.name x.text) .int)
+      (init : ScopedScalar target id key cx Δ flags .int d k v t)
+      (rest : ScopedScalar target id key (cx.bind x.text) (Δ.extend (cx.name x.text) .int)
         (x.text :: flags) ty (d+1) (k+2) (.mk (.block (.mk ss e inner)) outer) r) :
-      ScalarAt id key cx Δ flags ty (d+1) (k+3) (.mk (.block (.mk
+      ScopedScalar target id key cx Δ flags ty (d+1) (k+3) (.mk (.block (.mk
           (.let_ (.mk (.path ⟨[x],p⟩) pat) ann v stmt :: ss) e inner)) outer)
         (Tm.letIn (cx.name x.text) t r)
+
+abbrev ScalarAt := ScopedScalar Cx.name
 
 abbrev Number (id : Nat) (cx : Cx) (key : String) (Δ : TyEnv) :=
   ScalarAt id key cx Δ [] .int
@@ -188,7 +207,7 @@ private theorem intTr {ann t} {v : SExpr}
     simp only [noteAt] at note
     simp [note,init] <;> rfl
 
-theorem ScalarAt.translate {ty t} (h : ScalarAt id key cx Δ flags ty d k e t)
+theorem ScalarAt.translate {target ty t} (h : ScopedScalar target id key cx Δ flags ty d k e t)
     (layout : Layout s id cx key) (extra : Nat) :
     tr (extra+k) .empty Δ cx e = .ok ⟨ty,t⟩ := by
   induction h generalizing extra with
@@ -290,7 +309,7 @@ theorem Number.term {t} (h : Number id cx key Δ d k e t) (layout : Layout s id 
     tr k .empty Δ cx e = .ok ⟨.int,t⟩ := by
   simpa only [Nat.zero_add] using h.translate layout 0
 
-theorem GuardAt.term {t} (h : GuardAt id key cx Δ flags d k e t) (layout : Layout s id cx key) :
+theorem GuardAt.term {target t} (h : ScopedScalar target id key cx Δ flags .bool d k e t) (layout : Layout s id cx key) :
     tr k .empty Δ cx e = .ok ⟨.bool,t⟩ := by
   simpa only [Nat.zero_add] using ScalarAt.translate h layout 0
 
@@ -330,25 +349,28 @@ theorem IntegerResult.casesOf {v w} (h : IntegerResult v w) :
 /-- Inside a pure guard block a Boolean binding may shadow an action local.
 Only the visible type at a name can be read. -/
 structure ValuesAt (key : String) (cx : Cx) (Δ : TyEnv) (flags : List String)
-    (ρ : Locals) (η : ValEnv) : Prop where
+    (ρ : Locals) (η : ValEnv) (parent : Option String := none) : Prop where
   self : ∃ n, ρ.lookup "self" = some (.state (row key n)) ∧ η "self" = some (.int n)
-  names : ∀ x, cx.locals.lookup x = some (cx.name x) → Δ (cx.name x) = some .int →
-    ∃ i, ρ.lookup x = some (.scalar (.int i)) ∧ η (cx.name x) = some (.int i)
+  names : ∀ x, cx.locals.lookup x = some (intTarget parent cx x) → Δ (intTarget parent cx x) = some .int →
+    ∃ i, ρ.lookup x = some (.scalar (.int i)) ∧ η (intTarget parent cx x) = some (.int i)
+  apart : ∀ y, cx.locals.lookup y = some (intTarget parent cx y) →
+    ∀ x, y ≠ x → intTarget parent cx y ≠ cx.name x
   flagsOk : ∀ x ∈ flags, Δ (cx.name x) = some .bool →
     ∃ b, ρ.lookup x = some (.scalar (.bool b)) ∧ η (cx.name x) = some (.bool b)
 
 theorem RelatedEnv.values (env : RelatedEnv key cx ρ η) (Δ : TyEnv) :
     ValuesAt key cx Δ [] ρ η :=
-  ⟨env.self,fun x hit _ => env.names x hit,fun _ h => by cases h⟩
+  ⟨env.self,fun x hit _ => env.names x hit,
+   fun y _ x ne => by simp [intTarget,Cx.name,ne],fun _ h => by cases h⟩
 
 inductive LocalPair : Ty → Scalar → Val → Prop
   | flag (b : Bool) : LocalPair .bool (.bool b) (.bool b)
   | num (i : Int) : LocalPair .int (.int i) (.int i)
 
-theorem ValuesAt.extend (env : ValuesAt key cx Δ flags ρ η) {x : String} (fresh : x ≠ "self")
+theorem ValuesAt.extend {parent} (env : ValuesAt key cx Δ flags ρ η parent) {x : String} (fresh : x ≠ "self")
     {ty v w} (pair : LocalPair ty v w) :
     ValuesAt key (cx.bind x) (Δ.extend (cx.name x) ty) (x :: flags)
-      ((x,.scalar v) :: ρ) (η.extend (cx.name x) w) := by
+      ((x,.scalar v) :: ρ) (η.extend (cx.name x) w) parent := by
   constructor
   · have apart : "self" ≠ cx.name x := by
       intro same
@@ -359,17 +381,25 @@ theorem ValuesAt.extend (env : ValuesAt key cx Δ flags ρ η) {x : String} (fre
   · intro y hit typed
     by_cases eq : y = x
     · subst y
+      rw [intTarget_bind] at typed ⊢
       cases pair with
-      | flag => simp [TyEnv.extend,Cx.bind,Cx.bindVar,Cx.name] at typed
-      | num i => exact ⟨i,by simp,by simp [ValEnv.extend,Cx.name,Cx.bind,Cx.bindVar]⟩
-    have old : cx.locals.lookup y = some (cx.name y) := by
-      simpa [Cx.bind,Cx.bindVar,List.lookup,beq_eq_false_iff_ne.mpr eq,Cx.name] using hit
-    have apart : cx.name y ≠ cx.name x := by simp [Cx.name,eq]
-    change Δ.extend _ _ (cx.name y) = _ at typed
+      | flag => simp [TyEnv.extend] at typed
+      | num i => exact ⟨i,by simp,by simp [ValEnv.extend]⟩
+    rw [intTarget_other parent cx eq] at hit typed ⊢
+    have old : cx.locals.lookup y = some (intTarget parent cx y) := by
+      simpa [Cx.bind,Cx.bindVar,List.lookup,beq_eq_false_iff_ne.mpr eq] using hit
+    have apart := env.apart y old x eq
     simp only [TyEnv.extend,apart,↓reduceIte] at typed
     obtain ⟨i,h,u⟩ := env.names y old typed
-    exact ⟨i,by simp [List.lookup,beq_eq_false_iff_ne.mpr eq,h],show η.extend _ _ (cx.name y) = _ by
-      simp [ValEnv.extend,apart,u]⟩
+    exact ⟨i,by simp [List.lookup,beq_eq_false_iff_ne.mpr eq,h],by simp [ValEnv.extend,apart,u]⟩
+  · intro y hit z ne
+    by_cases eq : y = x
+    · subst y
+      rw [intTarget_bind]
+      simp [Cx.name,Cx.bind,Cx.bindVar,ne]
+    rw [intTarget_other parent cx eq] at hit ⊢
+    apply env.apart y _ z ne
+    simpa [Cx.bind,Cx.bindVar,List.lookup,beq_eq_false_iff_ne.mpr eq] using hit
   · intro y live typed
     by_cases eq : y = x
     · subst y
@@ -397,8 +427,8 @@ def ResultAt : Ty → Option Value → EvalRes → Prop
 private theorem failed (ty : Ty) : ResultAt ty none .err := by
   cases ty <;> first | exact IntegerResult.error | exact BooleanResult.error | exact ⟨rfl,rfl⟩
 
-theorem ScalarAt.agrees {ty t} (h : ScalarAt id key cx Δ flags ty d k e t) (s : Schema)
-    (env : ValuesAt key cx Δ flags ρ η) (want : Option SortTy) :
+theorem ScalarAt.agrees {parent ty t} (h : ScopedScalar (intTarget parent) id key cx Δ flags ty d k e t) (s : Schema)
+    (env : ValuesAt key cx Δ flags ρ η parent) (want : Option SortTy) :
     ResultAt ty (value s true d ρ want e) (evalM elabCfg .empty η t.e) := by
   induction h generalizing ρ η want with
   | lit v =>
@@ -526,9 +556,10 @@ theorem Number.evaluate {t} (h : Number id cx key Δ d k e t) (s : Schema) (env 
     (want : Option SortTy) :
     IntegerResult (value s true d ρ want e)
       (evalM elabCfg .empty η t.e) := by
-  exact ScalarAt.agrees h s (env.values Δ) want
+  exact ScalarAt.agrees (parent := none) h s (env.values Δ) want
 
-theorem GuardAt.evaluate {t} (h : GuardAt id key cx Δ flags d k e t) (s : Schema) (env : ValuesAt key cx Δ flags ρ η) (want : Option SortTy) :
+theorem GuardAt.evaluate {parent t} (h : ScopedScalar (intTarget parent) id key cx Δ flags .bool d k e t)
+    (s : Schema) (env : ValuesAt key cx Δ flags ρ η parent) (want : Option SortTy) :
     BooleanResult (value s true d ρ want e)
       (evalM elabCfg .empty η t.e) := by
   exact ScalarAt.agrees h s env want
@@ -536,6 +567,6 @@ theorem GuardAt.evaluate {t} (h : GuardAt id key cx Δ flags d k e t) (s : Schem
 theorem Guard.evaluate {t} (h : Guard id cx key Δ d k e t) (s : Schema) (env : RelatedEnv key cx ρ η) :
     BooleanResult (value s true d ρ (some .bool) e)
       (evalM elabCfg .empty η t.e) := by
-  exact GuardAt.evaluate h s (env.values Δ) (some .bool)
+  exact GuardAt.evaluate (parent := none) h s (env.values Δ) (some .bool)
 
 end Pipeline.Surface.Tr.Fragment.Preservation

@@ -145,6 +145,13 @@ against the translator at `d8c90c30`. It reports exact matches separately
 from changes to bound names and checks that both captured fairness cases
 fail the comparison.
 
+The integer guard proofs distinguish a fresh quantifier binding from
+locals retained in the enclosing scope. [Domains.outerRead](../formal/Pipeline/Pipeline/Surface/Tr/Domains/Universal.lean)
+preserves the original target of each unrelated local using its recorded
+resolution, lookup and type. The `experimental-binders` recipe checks
+`all x in 0..=1 { x < y }` with an outer `x = 12`. The same translated
+term returns true for `y = 2` and false for `y = 1`.
+
 Effect substitution puts the suspended workload under handler bindings.
 The translator reserves the handler's hidden names for init, next and
 fairness, including nested actions. Both translation and the direct reading

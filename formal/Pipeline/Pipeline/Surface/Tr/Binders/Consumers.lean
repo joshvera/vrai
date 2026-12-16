@@ -57,8 +57,7 @@ abbrev Site.scope (x : Site) (cx : Cx) := cx.quantVar x.name.text
 variable {t : Tm .empty (Δ.extend ((x.scope cx).name x.name.text) .int) .bool}
 
 private theorem quantifierWP (all : Bool) (h : Ready s id key cx Δ k x dom u src)
-    (body : Guard id ((x.scope cx).bind x.name.text) key (Δ.extend ((x.scope cx).name x.name.text) .int)
-      d (k+1) e t) (Q : PostCond (Tm .empty Δ .bool) (.except String .pure)) :
+    (body : Domains.QuantGuard id cx x.name.text key Δ d (k+1) e t) (Q : PostCond (Tm .empty Δ .bool) (.except String .pure)) :
     Triple (trQuant (k+5) .empty Δ cx all [x.binder dom] [] e)
       (Q.1 (if all then Tm.forallIn ((x.scope cx).name x.name.text) u t
         else Tm.existsIn ((x.scope cx).name x.name.text) u t)) Q := by
@@ -77,12 +76,11 @@ private theorem quantifierWP (all : Bool) (h : Ready s id key cx Δ k x dom u sr
       else Tm.existsIn ((x.scope cx).name x.name.text) u test)⟧ Q).down
   have layout : Layout s id ((x.scope cx).bind x.name.text) key :=
     ⟨h.layout.fields, ⟨h.layout.target.plain, h.layout.target.slot⟩, h.layout.self⟩
-  simp only [trBlockAt.eq_def, trBlock.eq_def, body.term layout]
+  simp only [trBlockAt.eq_def, trBlock.eq_def, GuardAt.term body layout]
   assumption
 
 theorem quantifier (all : Bool) (h : Ready s id key cx Δ k x dom u src)
-    (body : Guard id ((x.scope cx).bind x.name.text) key (Δ.extend ((x.scope cx).name x.name.text) .int)
-      d (k+1) e t) (inner outer : Span) :
+    (body : Domains.QuantGuard id cx x.name.text key Δ d (k+1) e t) (inner outer : Span) :
     ∃ v : Tm .empty Δ .bool,
       trAt (k+7) .empty Δ cx .bool
         (.mk (.quant (if all then .all else .exists_) [x.binder dom] (.mk [] e inner)) outer) = .ok v ∧
@@ -100,7 +98,7 @@ theorem quantifier (all : Bool) (h : Ready s id key cx Δ k x dom u src)
     have agree := (h.visits env).quantifier all
       (f := fun v => value s true d (x.push ρ v) (some .bool) e)
       (g := fun v => evalM elabCfg .empty (η.extend ((x.scope cx).name x.name.text) v) t.e)
-      (fun i => body.evaluate s (Domains.quantExtend env (h.extend env i)))
+      (fun i => GuardAt.evaluate body s (Domains.quantExtend env (h.extend env i)) (some .bool))
     cases all <;> simp only [Bool.false_eq_true, ↓reduceIte, Tm.forallIn, Tm.existsIn,
       evalM_forallIn, evalM_existsIn] <;> exact agree
 
