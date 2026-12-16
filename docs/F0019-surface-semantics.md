@@ -205,7 +205,9 @@ flag. [FIFO](../spock/specs/fifo.spock#L14-L15) passes with endpoints 0
 and 1. Both [Hanoi models](../spock/specs/hanoi.spock#L10-L12) read `D` and
 `N`. The [helper fixture](../formal/Pipeline/scripts/whole_bounds.spock)
 reads an initialized constant through two calls and shadows it in a
-separate bound. Only the first bound depends on that constant.
+separate bound. It also checks the recordings for `Box { END: END }` and
+`Box { END }`. Both read the constant unless a local shadows it. Shorthand
+uses the field name's span in the helper's unit and instance.
 
 [ValueCoverage](research/whole-constants-frame.md) checks all bindings in a
 closed context, then visits every selected body and supported callee. The

@@ -171,8 +171,39 @@ private def boundReads (st : Check.St) (u : Nat) (e : SExpr) (depth := 1000) :
   if hits.contains none then throw "incomplete bound traversal"
   return (hits.filterMap id).eraseDups.mergeSort
 
+-- Check the fixture's syntax and checker recordings independently of the scan.
+private def fieldBounds (st : Check.St) : Except String Unit := do
+  for (owner,root,expected) in [("explicit_end","explicit_end",["END"]),
+      ("short_end","short_upper",["END"]),("local_end","local_end",[])] do
+    let some (f,u) := st.fnDefs.get? owner | throw s!"missing {owner}"
+    let .mk ss _ _ := f.body
+    let some (.let_ _ _ (.mk (.struct _ _ [(field,value)] none) _) _) := ss.getLast?
+      | throw s!"expected one Box field in {owner}"
+    unless field.text == "END" && value.isSome == (owner == "explicit_end") do
+      throw s!"wrong field spelling in {owner}"
+    let sp := match value with
+      | some rhs => rhs.sp
+      | none => field.span
+    match st.resAt.get? (u,sp.lo,sp.hi), expected with
+    | some (.const "END"), ["END"] | some (.local_ "END"), [] => pure ()
+    | _, _ => throw s!"unexpected checker resolution in {owner}"
+    let some (e,0,true) := st.boundExprs.get? s!"({root}() - 1)" | throw s!"missing bound {root}"
+    let names ← boundReads st 0 e
+    unless names == expected do throw s!"{root} bound reads {names}, expected {expected}"
+    if owner == "short_end" then
+      let mask := fun key unit =>
+        {st with monoRes := st.monoRes.insert (key,unit,sp.lo,sp.hi) (.local_ "END")}
+      let other := mask owner (u+1)
+      let moved := {other with fnDefs := st.fnDefs.insert owner (f,u+1)}
+      unless (← boundReads (mask owner u) 0 e).isEmpty &&
+          (← boundReads (mask root u) 0 e) == ["END"] &&
+          (← boundReads other 0 e) == ["END"] &&
+          (← boundReads moved 0 e).isEmpty do
+        throw "wrong shorthand instance or unit"
+
 private def boundControl (g : Graph) : Except String Unit := do
   let st ← Front.run g "test"
+  fieldBounds st
   let some d := st.consts.get? "END" | throw "missing initialized constant"
   let upper := "(upper() - 1)"
   let shadow := "(shadow() - 1)"
@@ -245,6 +276,7 @@ private def bucket (g : Graph) (m : String) : Except String (Option (String × S
 def run (graphs fixture bounds : String) : IO Unit := do
   let helper ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile bounds) >>= decodeGraph)
   IO.ofExcept (boundControl helper)
+  IO.println "Checked explicit, shorthand and shadowed field bounds against checker resolutions"
   IO.println "Checked initialized constant through two helpers, shadow, instance key, recursion and truncation"
   let parsed ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile fixture) >>= decodeGraph)
   unless encGraph parsed == encGraph Siblings.graph do throw <| IO.userError "whole_constants.spock drift"

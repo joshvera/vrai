@@ -17,7 +17,8 @@ private def domains (bs : List SBinder) := bs.filterMap fun
   | .mk _ (.type _) _ => none
 
 /-- Range types have their own roots in boundExprs. Visit value expressions
-only. Field shorthands are locals or constructors, never constant reads. -/
+only. As in Check.structExprAt, a shorthand field is a path at the field
+span. An explicit field has only its supplied value to resolve. -/
 def children : SExpr → List SExpr
   | .mk k _ => match k with
     | .int _ | .bool _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _
@@ -26,7 +27,9 @@ def children : SExpr → List SExpr
     | .map es => es.flatMap fun (k,v) => [k,v]
     | .mapOf k v bs => domains bs ++ [k,v]
     | .setOf v bs f | .seqOf v bs f => domains bs ++ f.toList ++ [v]
-    | .struct _ _ fs base => base.toList ++ fs.filterMap Prod.snd
+    | .struct _ _ fs base => base.toList ++ fs.map fun
+      | (_,some v) => v
+      | (name,none) => .mk (.path ⟨[name],name.span⟩) name.span
     | .call e args | .method e _ args => e :: args.map fun (.mk _ v) => v
     | .field e _ | .component e _ _ | .unary _ e | .try_ e
     | .closure _ e | .lambda _ _ _ e => [e]
