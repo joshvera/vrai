@@ -111,8 +111,10 @@ def parity(output: str, code: int) -> str | None:
     if (code == 101 and f"test {PACKED_TEST} ... FAILED" in output and
             "test result: FAILED. 0 passed; 1 failed; 0 ignored;" in output):
         for line in output.splitlines():
-            if re.search(r"(counts|outcome) mismatch \(CPU vs PackedCpu\)", line):
-                return line
+            # Return the fixture-led diagnostic, without libtest's assertion prefix.
+            witness = line.removeprefix("assertion `left == right` failed: ")
+            if re.fullmatch(r"inline/\w+: (counts|outcome) mismatch \(CPU vs PackedCpu\)", witness):
+                return witness
     raise ValueError(f"no decisive packed comparison: {output[-1200:]}")
 
 

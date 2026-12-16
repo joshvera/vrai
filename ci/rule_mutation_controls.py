@@ -251,6 +251,22 @@ class RuleMutation(unittest.TestCase):
         with self.assertRaises(ValueError):
             rules.replay_flags(prefix, "inline/int_auto_widen_300: counts mismatch")
 
+    def test_packed_assertion_ends_replay_at_failing_fixture(self):
+        flags = {"inline/lost_update_viol": True, "inline/int_auto_widen_300": False,
+                 "inline/deadlock": True, "inline/bitset64_step_prop": False,
+                 "inline/slab_84bit": False}
+        for last, kind, count in [("inline/slab_84bit", "counts", 5), ("inline/int_auto_widen_300", "outcome", 2)]:
+            with self.subTest(last=last):
+                expected = dict(list(flags.items())[:count])
+                raw = "".join(f"rule-replay {k} {str(v).lower()}\n" for k, v in expected.items())
+                raw += ("test parity_inline_violations_and_features ... FAILED\n"
+                        f"assertion `left == right` failed: {last}: {kind} mismatch (CPU vs PackedCpu)\n"
+                        "test result: FAILED. 0 passed; 1 failed; 0 ignored;")
+                witness = rules.parity(raw, 101)
+                self.assertEqual(rules.replay_flags(raw, witness), expected)
+                with self.assertRaises(ValueError):
+                    rules.replay_flags(raw.replace(f"rule-replay {last}", "missing"), witness)
+
     def test_packed_parity_requires_named_comparison(self):
         name = "parity_inline_violations_and_features"
         ok = f"test {name} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out"
